@@ -29,7 +29,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $eid = (int)($_POST['id'] ?? 0);
             if ($eid > 0) $redirect = 'automation.php?edit=' . $eid;   // keep the editor open (preserve ?edit= flow)
             $r = script_save($eid, (string)($_POST['name'] ?? ''), (string)($_POST['description'] ?? ''),
-                             (string)($_POST['language'] ?? 'powershell'), (string)($_POST['body'] ?? ''), (int)$user['id']);
+                             (string)($_POST['language'] ?? 'powershell'), (string)($_POST['body'] ?? ''),
+                             (int)$user['id'], ['risk_level' => $_POST['risk_level'] ?? null]);
             if ($r['ok']) { audit((int)$user['id'], null, 'script_save', 'script#' . $r['id']); $_SESSION['mp_flash'] = ['ok', 'Script saved.'];
                 if ($eid === 0) mp_guide_set('script', (int)$r['id']);   // brand-new script — the bar walks approve → schedule
             }
@@ -135,7 +136,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                         mp_guide_set('script', $xid);
                     }
                 } else {
-                    $r = script_save(0, $tpl['name'], $tpl['desc'], $tpl['language'], $tpl['body'], (int)$user['id']);
+                    $playbookRisk = automation_playbook_risk_level((string)$tpl['key']);
+                    $r = script_save(0, $tpl['name'], $tpl['desc'], $tpl['language'], $tpl['body'],
+                        (int)$user['id'], ['risk_level' => $playbookRisk]);
                     if ($r['ok']) { audit((int)$user['id'], null, 'playbook_add', $tpl['name']); $_SESSION['mp_flash'] = ['ok', 'Added "' . $tpl['name'] . '" to the script library. Next: approve it on the Approvals page (top menu), then set its schedule in the Scheduled tasks tile.'];
                         mp_guide_set('script', (int)$r['id']);   // UX sweep: the bar walks approve → schedule → approve → turn on
                     }
@@ -431,12 +434,13 @@ if ($mpGuide): ?>
     <div class="mp-empty"><span class="mp-empty-ico">📄</span>No repair scripts yet — add one below, or save a ready-made fix.</div>
   <?php else: ?>
     <table class="grid mini" data-viewtarget data-sortable>
-      <thead><tr><th>Name</th><th>Type</th><th class="mp-vl">Description</th><th class="mp-vd">Version</th><th class="mp-vd">Times&nbsp;run</th><th class="mp-vd">Updated</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
+      <thead><tr><th>Name</th><th>Type</th><th>Risk</th><th class="mp-vl">Description</th><th class="mp-vd">Version</th><th class="mp-vd">Times&nbsp;run</th><th class="mp-vd">Updated</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
       <tbody>
       <?php foreach ($scripts as $s): ?>
         <tr>
           <td><b><?= e($s['name']) ?></b> <?= $approvalBadge($approvalStateOf('script', (int)$s['id']), 'script', (int)$s['id']) ?></td>
           <td class="muted small"><?= e($s['language']) ?></td>
+          <td class="muted small"><?= e((string)($s['risk_level'] ?? 'not set')) ?></td>
           <td class="muted small mp-vl"><?= e($s['description']) ?></td>
           <td class="muted small mp-vd">v<?= (int)$s['version'] ?></td>
           <td class="muted small mp-vd"><?= (int)$s['run_count'] ?></td>
@@ -444,6 +448,7 @@ if ($mpGuide): ?>
           <?php if ($isAdmin): ?>
           <td style="white-space:nowrap">
             <a class="btn-sm btn-ghost" href="automation.php?edit=<?= (int)$s['id'] ?>">Edit</a>
+            <?php if (($s['tenant_id'] ?? null) !== null): ?><a class="btn-sm btn-ghost" href="script_library_publish_review.php?script=<?= (int)$s['id'] ?>">Share</a><?php endif; ?>
             <form method="post" style="display:inline" onsubmit="return confirm('Delete this script?')">
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="script_delete"><input type="hidden" name="id" value="<?= (int)$s['id'] ?>">
               <button class="btn-sm btn-danger">Delete</button>
@@ -469,6 +474,12 @@ if ($mpGuide): ?>
         <option value="powershell"<?= $editing && $editing['language'] === 'powershell' ? ' selected' : '' ?>>PowerShell</option>
         <option value="cmd"<?= $editing && $editing['language'] === 'cmd' ? ' selected' : '' ?>>cmd</option>
       </select></label>
+      <label>Risk<select name="risk_level" required>
+        <option value=""<?= !$editing || !in_array($editing['risk_level'] ?? null, ['low', 'medium', 'high'], true) ? ' selected' : '' ?> disabled>Choose risk</option>
+        <?php foreach (['low' => 'Low', 'medium' => 'Medium', 'high' => 'High'] as $riskValue => $riskLabel): ?>
+          <option value="<?= e($riskValue) ?>"<?= $editing && ($editing['risk_level'] ?? null) === $riskValue ? ' selected' : '' ?>><?= e($riskLabel) ?></option>
+        <?php endforeach; ?>
+      </select></label>
       <label style="flex:1">Description<input name="description" value="<?= $editing ? e($editing['description']) : '' ?>" placeholder="optional"></label>
     </div>
     <div class="rule-editor-row">
@@ -477,7 +488,7 @@ if ($mpGuide): ?>
     <div class="rule-editor-actions mp-sticky-actions">
       <button class="btn-sm btn-primary"><?= $editing ? 'Save changes' : 'Add script' ?></button>
       <?php if ($editing): ?><a class="btn-sm btn-ghost" href="automation.php">Cancel</a><?php endif; ?>
-      <span class="muted small">Runs with full administrator rights on the device. Test on one computer before using it on all of them.</span>
+      <span class="muted small">Risk is part of the approved version. Changing it requires a new approval. Scripts run with full administrator rights; test on one computer first.</span>
     </div>
   </form>
   </details>

@@ -195,7 +195,8 @@ function mp_community_mine($pdo, $before, int $limit): array {
 }
 function mp_community_mine_detail($pdo, $publication): array {
     mp_fixture_event('mine_detail', ['publication' => $publication]);
-    return ['ok' => true, 'reason' => 'owned', 'publication' => mp_fixture_publication(true)];
+    $active = ($GLOBALS['mp_fixture_scenario'] ?? '') === 'active_mine';
+    return ['ok' => true, 'reason' => 'owned', 'publication' => mp_fixture_publication(!$active)];
 }
 function mp_builtin_script_catalog(): array {
     return [[
@@ -500,6 +501,34 @@ slc('Mine list and detail never issue Community import authority in either gate 
     && !str_contains($mineListEnabled['html'], '<form')
     && !str_contains($mineDetail['html'], '<form')
     && !str_contains($mineDetailEnabled['html'], '<form'));
+
+$activeMine = script_library_controller_run(
+    $root, 'GET', 'view=mine&publication=18446744073709551615', 'active_mine'
+);
+$activeMineIssues = slc_events_named($activeMine, 'review_token_issue');
+$activeMineIssue = $activeMineIssues[0]['detail'] ?? [];
+$activeMineInputs = slc_hidden_inputs($activeMine['html']);
+slc('an active owned Mine detail issues exactly one owner-withdrawal intent even with all release gates off',
+    $activeMine['status'] === 200
+    && count($activeMineIssues) === 1
+    && ($activeMineIssue['tenant_id'] ?? null) === 23
+    && ($activeMineIssue['user_id'] ?? null) === 77
+    && ($activeMineIssue['action'] ?? null) === 'withdraw'
+    && ($activeMineIssue['evidence'] ?? null) === [
+        'publication_id' => '18446744073709551615',
+        'catalog_revision' => str_repeat('a', 64),
+    ]
+    && $activeMineInputs === [
+        'csrf' => str_repeat('c', 64),
+        'action' => 'withdraw',
+        'review_token' => str_repeat('b', 64),
+    ]
+    && str_contains($activeMine['html'], 'action="script_library_withdraw.php"')
+    && str_contains($activeMine['html'], 'name="reason_code"'));
+slc('withdrawal authority is digest-persisted and the session closes before sensitive rendering',
+    ($activeMine['events'][7]['detail']['session_active'] ?? null) === false
+    && str_contains($activeMine['session_bytes'], hash('sha256', str_repeat('b', 64)))
+    && !str_contains($activeMine['session_bytes'], str_repeat('b', 64)));
 
 $builtInList = script_library_controller_run($root, 'GET', 'view=built-in');
 slc('Built-in list performs no library or global-count gather and remains escaped and body-free',

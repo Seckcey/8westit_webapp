@@ -2,9 +2,11 @@
 
 **Checkpoint date:** 2026-08-21
 
-**Feature source baseline:** `f23ddb01aa60cf651915f733a223a970bc5c707d` (merged to `main`)
+**Previous merged feature baseline:** `f23ddb01aa60cf651915f733a223a970bc5c707d`
 
-**Operational state:** merged source only; not deployed
+**Current source slice:** `codex/script-community-publish-withdraw` (publish + owner withdrawal; merge record pending)
+
+**Operational state:** source only; not deployed
 
 This is the canonical restart point for the larger approved script library, tenant-to-tenant script
 sharing, and the remaining Self-Healing v2 rollout. It records what reached GitHub, what is deliberately
@@ -19,6 +21,7 @@ still off, and the next bounded slice. It is not a production release authorizat
 | [#373](https://github.com/Seckcey/8westit_webapp/pull/373) | Protected Mine publisher-history index path |
 | [#375](https://github.com/Seckcey/8westit_webapp/pull/375) | Admin-only, read-only Mine / Community / Built-in hub |
 | [#376](https://github.com/Seckcey/8westit_webapp/pull/376) | Default-off, import-only private-copy action |
+| Current `codex/script-community-publish-withdraw` slice | Default-off reviewed publish plus always-available owner withdrawal |
 
 PR #376 completed the source chain at `f23ddb01aa60cf651915f733a223a970bc5c707d`. Its
 [GitHub Actions run](https://github.com/Seckcey/8westit_webapp/actions/runs/32547299488) completed
@@ -38,6 +41,19 @@ suite: 1,307 tests total, 1,029 passed, 278 skipped, and 0 failed.
 - The import action is source-reachable only behind the literal boolean
   `script_community.import_enabled=true`. It consumes a server-bound, single-use review token and creates a
   private tenant-owned copy. It does not approve, schedule, automate, dispatch, or execute the script.
+- Human-authored scripts can declare Low, Medium, or High risk. The declaration is version-bound, changing it
+  makes the old approval stale, and a human editor cannot lower mandatory review on an AI-created script.
+- A separate admin-only, GET-only share review displays one exact tenant-owned body, declared risk, derived
+  risk signals, and current approval evidence. Only an exact approved, human-authored, non-imported version
+  may receive a single-use publish intent.
+- The publish POST action is source-reachable only behind literal boolean
+  `script_community.publish_enabled=true`, which ships default off. It freezes the reviewed version through
+  the closed transactional store and cannot approve, schedule, automate, dispatch, or execute it.
+- An active owned Mine detail can issue a single-use withdrawal intent even when publish/import gates are off.
+  The POST action accepts one finite reason code, preserves the full publication identity, and appends the
+  terminal withdrawal through the closed store. It never changes an existing tenant copy.
+- Native same-session race proofs show that publish and withdrawal each burn one reviewed intent durably
+  before the database/store boundary, so two replays can produce only one matching store call.
 
 ## What is not live
 
@@ -45,35 +61,36 @@ suite: 1,307 tests total, 1,029 passed, 278 skipped, and 0 failed.
   production, and none has a successful live receipt.
 - Production migration tools have not been synchronized for this chain; no portal bytes from these slices
   have been deployed.
-- The community import release gate has not been enabled in production.
+- The community publish and import release gates have not been enabled in production.
 - No production community publication, withdrawal, import, or confirmed upgrade has occurred.
-- Publish, withdraw, and confirmed-upgrade controllers remain unreachable.
+- Publish and withdrawal controllers exist only in unshipped source. Confirmed upgrade remains unreachable.
 - No Self-Healing v2 policy, named-device canary, client rollout, or fleet-wide rollout has been authorized.
 
 ## Next bounded implementation slice
 
-Implement **publish and withdraw together** on a fresh `codex/` branch from the then-current `origin/main`.
-Before editing, verify that `f23ddb01aa60cf651915f733a223a970bc5c707d` is an ancestor of that branch.
-Publication creates cross-tenant visibility, so the same slice must include its immediate recall path.
+Implement **confirmed upgrade** on a fresh `codex/` branch from the then-current `origin/main`. Before editing,
+verify that the merged publish/withdraw slice is an ancestor of that branch. An upgrade replaces an existing
+private tenant copy with a newer frozen publication from the same publisher/source lineage; it must never be
+an unattended update.
 
 The slice must preserve these boundaries:
 
-- Publish only an exact current, tenant-owned human script whose exact version has a current approval.
-- Freeze an immutable snapshot; never let a subscriber execute against the publisher's mutable row.
-- Require a server-held, single-use reviewed intent. Tenant, actor, publication, script revision, and
-  approval authority must come from authenticated server state, not browser fields.
+- Upgrade only an unchanged local private copy with exact current local fingerprint evidence.
+- Require a newer active publication from the same publisher and original source lineage.
+- Show the complete current local body and target frozen body plus risk/provenance differences before action.
+- Require a server-held, single-use reviewed intent and an explicit replacement confirmation. Tenant, actor,
+  local script, publication, fingerprints, and revisions must come from authenticated server state, not browser fields.
 - Burn the intent durably before the storage mutation, and close the session write lock before database
-  work, matching the proven import concurrency boundary.
-- Keep withdrawal available as an emergency recall even when new publishing is disabled.
-- Withdrawal is append-only and stops future imports; it never edits or deletes existing tenant copies.
-- Keep publishing and withdrawal separate from confirmed upgrade. Upgrade is the following slice and must
-  require an explicit review and replacement confirmation.
+  work, matching the proven import/publish/withdraw concurrency boundary.
+- Increment the local script version so every previous approval becomes stale; never approve, schedule,
+  automate, dispatch, or run the upgraded copy.
+- Keep publish/import gates and owner withdrawal independent of the upgrade gate and workflow.
 
 Suggested restart prompt:
 
-> Continue tenant script sharing from the latest `origin/main`, verifying that it contains feature baseline
-> `f23ddb01aa60cf651915f733a223a970bc5c707d`. Begin the publish/withdraw slice on a new `codex/` branch. Do
-> not deploy, apply migrations, or change production gates without separate approval.
+> Continue tenant script sharing from the latest `origin/main`, verifying that it contains the merged
+> publish/withdraw slice recorded above. Begin the confirmed-upgrade slice on a new `codex/` branch. Do not
+> deploy, apply migrations, or change production gates without separate approval.
 
 ## Later release order — separately authorized
 

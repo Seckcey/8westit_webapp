@@ -1,6 +1,6 @@
 'use strict';
 
-/** Community-script runtime guard for the GET review surface and default-off POST import action. */
+/** Community-script runtime guard for reviewed publish/import and always-available owner withdrawal. */
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -14,11 +14,18 @@ const rel = {
   reviewIntent: 'portal/lib/script_community_review_token.php',
   surfaceLib: 'portal/lib/script_library_surface.php',
   surfacePage: 'portal/public/script_library.php',
+  publishReviewPage: 'portal/public/script_library_publish_review.php',
+  publishPage: 'portal/public/script_library_publish.php',
   importPage: 'portal/public/script_library_import.php',
+  withdrawPage: 'portal/public/script_library_withdraw.php',
   surfaceProof: 'portal/tests/script_library_surface_test.php',
   controllerProof: 'portal/tests/script_library_controller_test.php',
+  publishReviewProof: 'portal/tests/script_library_publish_review_controller_test.php',
   importControllerProof: 'portal/tests/script_library_import_controller_test.php',
+  managementControllerProof: 'portal/tests/script_library_management_controller_test.php',
   importSessionProof: 'portal/tests/script_community_import_session_test.php',
+  managementSessionProof: 'portal/tests/script_community_management_session_test.php',
+  riskProof: 'portal/tests/script_risk_declaration_test.php',
   pure: 'portal/tests/script_community_test.php',
   reviewIntentProof: 'portal/tests/script_community_review_token_test.php',
   runtimeDb: 'portal/tests/script_community_runtime_db_test.php',
@@ -67,7 +74,8 @@ function communityTableWrites(source) {
 test('every community-runtime artifact exists and the database-free proofs pass', (t) => {
   for (const file of Object.values(rel)) assert.ok(fs.existsSync(path.join(REPO_ROOT, file)), `${file} must exist`);
   for (const proof of [rel.pure, rel.reviewIntentProof, rel.surfaceProof, rel.controllerProof,
-    rel.importControllerProof, rel.importSessionProof]) {
+    rel.publishReviewProof, rel.importControllerProof, rel.managementControllerProof,
+    rel.importSessionProof, rel.managementSessionProof, rel.riskProof]) {
     try {
       const out = execFileSync('php', [proof], { cwd: REPO_ROOT, encoding: 'utf8' });
       assert.match(out, /(?:ALL \d+ (?:ASSERTIONS|CHECKS) PASSED|\d+ passed, 0 failed)/, out);
@@ -134,7 +142,7 @@ test('the shared-table writer guard catches MySQL rewrite and deletion variants'
   );
 });
 
-test('community APIs derive tenant context and reach only their exact review/import entrypoints', () => {
+test('community APIs derive tenant context and reach only their exact reviewed entrypoints', () => {
   const store = stripComments(read(rel.store));
   for (const fn of communityApis) {
     const signature = store.match(new RegExp(`function\\s+${fn}\\s*\\(([^)]*)\\)`, 's'));
@@ -151,7 +159,8 @@ test('community APIs derive tenant context and reach only their exact review/imp
   const applicationPhp = execFileSync('git', ['ls-files', 'portal'], {
     cwd: REPO_ROOT,
     encoding: 'utf8',
-  }).split(/\r?\n/).concat(rel.surfacePage, rel.importPage)
+  }).split(/\r?\n/).concat(rel.surfacePage, rel.publishReviewPage, rel.publishPage,
+    rel.importPage, rel.withdrawPage)
     .filter((file, index, files) => files.indexOf(file) === index)
     .filter((file) => file.endsWith('.php')
     && file !== rel.store
@@ -181,6 +190,17 @@ test('community APIs derive tenant context and reach only their exact review/imp
         'mp_community_upgrade']) {
         assert.doesNotMatch(code, new RegExp(`\\b${api}\\s*\\(`),
           `the import action must not invoke ${api}`);
+      }
+      continue;
+    }
+    if (file === rel.publishPage || file === rel.withdrawPage) {
+      const expected = file === rel.publishPage ? 'mp_community_publish' : 'mp_community_withdraw';
+      assert.match(code, /script_community_store\.php/,
+        `${file} must use the closed store instead of direct shared-table SQL`);
+      assert.equal((code.match(new RegExp(`\\b${expected}\\s*\\(`, 'g')) || []).length, 1,
+        `${file} must invoke exactly ${expected}`);
+      for (const api of communityApis.filter((candidate) => candidate !== expected)) {
+        assert.doesNotMatch(code, new RegExp(`\\b${api}\\s*\\(`), `${file} must not invoke ${api}`);
       }
       continue;
     }
@@ -226,13 +246,20 @@ test('the Script Library review route stays admin-only, GET-only, escaped, and m
     'missing, foreign, own, withdrawn, and inactive detail must share one neutral response');
   assert.doesNotMatch(page, /\$_(?:POST|REQUEST|FILES)\b|csrf_check\s*\(/i,
     'the GET review page must not parse or handle a state-changing request');
-  assert.equal((page.match(/mp_community_review_token_issue\s*\(/g) || []).length, 1,
-    'the complete Community detail may issue exactly one import review intent');
+  assert.equal((page.match(/mp_community_review_token_issue\s*\(/g) || []).length, 2,
+    'exclusive Community/Mine details may issue one import or owner-withdrawal review intent');
+  assert.equal((page.match(/'import'\s*,\s*\[/g) || []).length, 1,
+    'Community detail must issue exactly one import action binding');
+  assert.equal((page.match(/'withdraw'\s*,\s*\[/g) || []).length, 1,
+    'active Mine detail must issue exactly one withdrawal action binding');
   assert.match(page, /mp_script_library_import_enabled\s*\(\s*cfg\('script_community', null\)\s*\)/,
     'the GET surface must use the literal-true fail-closed import gate');
   assert.match(page,
     /<form method="post" action="script_library_import\.php" autocomplete="off">[\s\S]*name="csrf"[\s\S]*name="action" value="import"[\s\S]*name="review_token"[\s\S]*<\/form>/,
-    'the reviewed form must submit only the CSRF value, literal action, and opaque review token');
+    'the reviewed import form must submit only the CSRF value, literal action, and opaque review token');
+  assert.match(page,
+    /<form method="post" action="script_library_withdraw\.php" autocomplete="off">[\s\S]*name="csrf"[\s\S]*name="action" value="withdraw"[\s\S]*name="review_token"[\s\S]*name="reason_code"[\s\S]*<\/form>/,
+    'the reviewed owner-withdrawal form may add only one finite reason choice');
   for (const authority of ['tenant_id', 'uid', 'publication_id', 'catalog_revision']) {
     assert.doesNotMatch(page, new RegExp(`name=["']${authority}["']`, 'i'),
       `the form must not submit ${authority}`);
@@ -245,6 +272,8 @@ test('the Script Library review route stays admin-only, GET-only, escaped, and m
   }
   assert.doesNotMatch(page, /\(int\)[^\n]*(?:publication|before|next_before_id)|(?:publication|before|next_before_id)[^\n]*\(int\)/i,
     'unsigned publication identities and cursors must never be narrowed to native integers');
+  assert.doesNotMatch(page, /mp_script_library_(?:publish|withdraw)_enabled\s*\(/,
+    'the Mine containment path must not depend on a publish or withdrawal release gate');
 });
 
 test('the import action burns reviewed intent durably before its one private-copy store call', () => {
@@ -305,6 +334,108 @@ test('the import action burns reviewed intent durably before its one private-cop
   assert.match(page, /'already_imported' => \[200,/);
 });
 
+test('the publish review is an escaped GET-only evidence page with a default-off exact-version intent', () => {
+  const page = stripComments(read(rel.publishReviewPage));
+  const httpsAt = page.indexOf('enforce_https()');
+  const adminAt = page.indexOf('require_admin()');
+  const methodAt = page.indexOf("$_SERVER['REQUEST_METHOD']");
+  const parserAt = page.indexOf('mp_script_library_publish_review_request(');
+  const sourceAt = page.indexOf('script_get(');
+  const approvalAt = page.indexOf("automation_approval_state('script'");
+  const gateAt = page.indexOf("mp_script_library_publish_enabled(cfg('script_community', null))");
+  const issueAt = page.indexOf('mp_community_review_token_issue(');
+  assert.ok(httpsAt >= 0 && httpsAt < adminAt && adminAt < methodAt && methodAt < parserAt
+    && parserAt < sourceAt && sourceAt < approvalAt && gateAt < issueAt,
+  'auth, GET guard, strict selector, source, approval, literal gate, and intent must stay ordered');
+  assert.match(page, /header\('Allow: GET'\)/);
+  assert.match(page, /layout_header\('Share script', \$user, false, true\)/);
+  assert.match(page, /layout_footer\(true\)/);
+  assert.match(page, /automation_approval_script_fingerprint\(\$script\)/,
+    'the displayed source bytes must produce an independently checked fingerprint');
+  assert.match(page, /hash_equals\(\$displayedFingerprint, \$approvalFingerprint\)/,
+    'the approval read and displayed bytes must agree before an intent is issued');
+  assert.match(page, /mp_community_publish_eligibility\(/,
+    'the GET review must apply the pure owner, provenance, risk, runtime, and approval contract');
+  assert.equal((page.match(/mp_community_review_token_issue\s*\(/g) || []).length, 1);
+  assert.match(page,
+    /<form method="post" action="script_library_publish\.php" autocomplete="off">[\s\S]*name="csrf"[\s\S]*name="action" value="publish"[\s\S]*name="review_token"[\s\S]*<\/form>/,
+    'publish form authority must be only CSRF plus one opaque server-side binding');
+  assert.match(page, /e\(\(string\)\(\$script\['body'\] \?\? ''\)\)/,
+    'the exact source body must cross the HTML boundary only through the shared escaper');
+  assert.doesNotMatch(page, /\$_(?:POST|REQUEST|FILES)\b|csrf_check\s*\(/i,
+    'publish review must not accept a state-changing request');
+  assert.doesNotMatch(page, /script_community_store\.php|\bmp_community_(?:publish|withdraw|import|upgrade)\s*\(/,
+    'publish review must not expose a mutation or shared-table store');
+  for (const authority of ['tenant_id', 'uid', 'source_script_id', 'source_fingerprint']) {
+    assert.doesNotMatch(page, new RegExp(`name=["']${authority}["']`, 'i'),
+      `the browser must not submit publish authority ${authority}`);
+  }
+});
+
+test('publish and withdrawal POST controllers burn exact bindings before one closed-store mutation', () => {
+  const sampleConfig = stripComments(read('portal/config/config.sample.php'));
+  const publish = stripComments(read(rel.publishPage));
+  const withdraw = stripComments(read(rel.withdrawPage));
+  assert.match(sampleConfig,
+    /'script_community'\s*=>\s*\[[\s\S]{0,300}'publish_enabled'\s*=>\s*false[\s\S]{0,120}'import_enabled'\s*=>\s*false/,
+    'both outward sharing switches must ship explicitly off');
+
+  const publishOrder = [
+    publish.indexOf('enforce_https()'), publish.indexOf('require_admin()'),
+    publish.indexOf("$_SERVER['REQUEST_METHOD']"),
+    publish.indexOf('mp_script_library_publish_request($_POST, $rawBody)'), publish.indexOf('csrf_check()'),
+    publish.indexOf("mp_script_library_publish_enabled(cfg('script_community', null))"),
+    publish.indexOf('tenant_require()'), publish.indexOf('mp_community_review_token_consume('),
+    publish.indexOf('$burnSaved = mp_script_library_publish_session_write_close()'),
+    publish.indexOf('db()'), publish.indexOf('mp_community_publish('),
+  ];
+  assert.ok(publishOrder.every((position) => position >= 0)
+    && publishOrder.every((position, index) => index === 0 || publishOrder[index - 1] < position),
+  'publish must stay ordered auth-parser-CSRF-gate-tenant-consume-close-DB-store');
+  assert.equal((publish.match(/\bmp_community_publish\s*\(/g) || []).length, 1);
+  assert.match(publish,
+    /mp_community_publish\(\s*\$pdo,\s*\(int\)\$binding\['source_script_id'\],\s*\(int\)\$binding\['uid'\],\s*\(string\)\$binding\['source_fingerprint'\]/s,
+    'publish mutation authority must come only from the consumed server binding');
+  assert.doesNotMatch(publish, /\bmp_community_(?:withdraw|import|upgrade)\s*\(/);
+
+  const withdrawOrder = [
+    withdraw.indexOf('enforce_https()'), withdraw.indexOf('require_admin()'),
+    withdraw.indexOf("$_SERVER['REQUEST_METHOD']"),
+    withdraw.indexOf('mp_script_library_withdraw_request($_POST, $rawBody)'), withdraw.indexOf('csrf_check()'),
+    withdraw.indexOf('mp_script_library_withdraw_reason('), withdraw.indexOf('tenant_require()'),
+    withdraw.indexOf('mp_community_review_token_consume('),
+    withdraw.indexOf('$burnSaved = mp_script_library_withdraw_session_write_close()'),
+    withdraw.indexOf('db()'), withdraw.indexOf('mp_community_withdraw('),
+  ];
+  assert.ok(withdrawOrder.every((position) => position >= 0)
+    && withdrawOrder.every((position, index) => index === 0 || withdrawOrder[index - 1] < position),
+  'withdraw must stay ordered auth-parser-CSRF-fixed-reason-tenant-consume-close-DB-store');
+  assert.equal((withdraw.match(/\bmp_community_withdraw\s*\(/g) || []).length, 1);
+  assert.match(withdraw,
+    /mp_community_withdraw\(\s*\$pdo,\s*\(string\)\$binding\['publication_id'\],\s*\(int\)\$binding\['uid'\],\s*\(string\)\$binding\['catalog_revision'\],\s*\$withdrawalReason/s,
+    'withdrawal authority and revision must be server-bound and its reason server-mapped');
+  assert.doesNotMatch(withdraw, /\(int\)\s*\$binding\['publication_id'\]/,
+    'withdrawal must preserve the full unsigned BIGINT publication identity');
+  assert.doesNotMatch(withdraw, /\bcfg\s*\(|mp_script_library_(?:publish|withdraw)_enabled\s*\(/,
+    'publisher withdrawal is containment and must remain reachable without a release gate');
+  assert.doesNotMatch(withdraw, /\bmp_community_(?:publish|import|upgrade)\s*\(/);
+
+  for (const [name, page] of [['publish', publish], ['withdraw', withdraw]]) {
+    assert.match(page, /header\('Allow: POST'\)/, `${name} must advertise POST only`);
+    assert.match(page, /Cache-Control: no-store, private, max-age=0/);
+    assert.match(page, /Referrer-Policy: no-referrer/);
+    assert.match(page, /if \(!\$burnSaved \|\| session_status\(\) === PHP_SESSION_ACTIVE\) \$respond\('storage'\)/,
+      `${name} must fail closed unless the one-time burn is durably saved`);
+    assert.doesNotMatch(page, /\$_REQUEST\b|<form\b/i,
+      `${name} action must not use collapsed request authority or render another mutation form`);
+    assert.doesNotMatch(page, /script_community_(?:publications|withdrawals)/,
+      `${name} action must not bypass the closed store`);
+    for (const execution of ['approval_decide', 'script_run_on_agent', 'schedule_save', 'automation_save', 'queue_job']) {
+      assert.doesNotMatch(page, new RegExp(`\\b${execution}\\s*\\(`), `${name} must not reach ${execution}`);
+    }
+  }
+});
+
 test('the community library is deterministic and database-free', () => {
   const code = stripComments(read(rel.lib));
   for (const forbidden of [
@@ -352,11 +483,12 @@ test('review tokens expose only the reviewed session-array boundary and remain s
   }
 });
 
-test('review-token APIs reach only exact issuance and import-consumption entrypoints', () => {
+test('review-token APIs reach only exact review issuance and mutation-consumption entrypoints', () => {
   const applicationPhp = execFileSync('git', ['ls-files', 'portal'], {
     cwd: REPO_ROOT,
     encoding: 'utf8',
-  }).split(/\r?\n/).concat(rel.surfacePage, rel.importPage)
+  }).split(/\r?\n/).concat(rel.surfacePage, rel.publishReviewPage, rel.publishPage,
+    rel.importPage, rel.withdrawPage)
     .filter((file, index, files) => files.indexOf(file) === index)
     .filter((file) => file.endsWith('.php')
     && file !== rel.reviewIntent
@@ -365,11 +497,16 @@ test('review-token APIs reach only exact issuance and import-consumption entrypo
   for (const file of applicationPhp) {
     const code = stripComments(read(file));
     if (file === rel.surfacePage) {
+      assert.equal((code.match(/\bmp_community_review_token_issue\s*\(/g) || []).length, 2);
+      assert.doesNotMatch(code, /\bmp_community_review_token_consume\s*\(/);
+      continue;
+    }
+    if (file === rel.publishReviewPage) {
       assert.equal((code.match(/\bmp_community_review_token_issue\s*\(/g) || []).length, 1);
       assert.doesNotMatch(code, /\bmp_community_review_token_consume\s*\(/);
       continue;
     }
-    if (file === rel.importPage) {
+    if ([rel.publishPage, rel.importPage, rel.withdrawPage].includes(file)) {
       assert.equal((code.match(/\bmp_community_review_token_consume\s*\(/g) || []).length, 1);
       assert.doesNotMatch(code, /\bmp_community_review_token_issue\s*\(/);
       continue;
@@ -514,6 +651,34 @@ test('ordinary execution surfaces never read shared publication rows', () => {
   }
 });
 
+test('human scripts declare version-bound risk before tenant sharing', () => {
+  const scripts = stripComments(read('portal/lib/scripts.php'));
+  const automationLib = stripComments(read('portal/lib/automation.php'));
+  const automationPage = stripComments(read('portal/public/automation.php'));
+  assert.match(scripts, /array_key_exists\('risk_level', \$meta\)/,
+    'script saves must distinguish omitted legacy metadata from an explicit declaration');
+  assert.match(scripts,
+    /UPDATE scripts SET name=\?, description=\?, language=\?, body=\?, risk_level=\?, review_required=CASE WHEN generated_by_ai=1 THEN 1 ELSE \? END, version=version\+1 WHERE id=\? AND tenant_id=\?/,
+    'a human risk change must be versioned and strictly tenant-owned');
+  assert.match(scripts, /review_required=CASE WHEN generated_by_ai=1 THEN 1 ELSE \? END/,
+    'a human edit must never lower mandatory review on an AI-created script');
+  assert.match(scripts, /in_array\(\$risk, \['medium', 'high'\], true\) \? 1 : 0/,
+    'medium and high declarations must derive review-required unless an explicit AI policy overrides it');
+  assert.match(automationPage, /<select name="risk_level" required>/,
+    'the human script editor must require an explicit risk choice');
+  assert.match(automationPage,
+    /script_library_publish_review\.php\?script=<\?= \(int\)\$s\['id'\] \?>/,
+    'tenant-owned script rows must expose the separate share review');
+  assert.match(automationPage, /\(\$s\['tenant_id'\] \?\? null\) !== null/,
+    'built-in NULL-tenant rows must never expose the tenant publish path');
+  assert.match(automationPage, /\['risk_level' => \$_POST\['risk_level'\] \?\? null\]/,
+    'the editor must send only its explicit declaration into script_save metadata');
+  assert.match(automationLib, /function automation_playbook_risk_level\s*\(/);
+  for (const pair of ["'clear_temp' => 'medium'", "'flush_dns' => 'low'", "'restart_spooler' => 'medium'"]) {
+    assert.ok(automationLib.includes(pair), `legacy playbook risk map must retain ${pair}`);
+  }
+});
+
 test('approval and self-healing fail closed on forged community provenance', () => {
   const approval = stripComments(read('portal/lib/automation_approval.php'));
   const catalog = stripComments(read('portal/lib/script_catalog.php'));
@@ -530,9 +695,13 @@ test('CI runs the pure, audit, schema, and runtime proofs exactly once', () => {
     'php portal/tests/script_community_test.php',
     'php portal/tests/script_library_surface_test.php',
     'php portal/tests/script_library_controller_test.php',
+    'php portal/tests/script_library_publish_review_controller_test.php',
     'php portal/tests/script_library_import_controller_test.php',
+    'php portal/tests/script_library_management_controller_test.php',
     'php portal/tests/script_community_import_session_test.php',
+    'php portal/tests/script_community_management_session_test.php',
     'php portal/tests/script_community_review_token_test.php',
+    'php portal/tests/script_risk_declaration_test.php',
     'php portal/tests/audit_write_test.php',
     'php tools/deploy/tests/script_community_foundation_migration_db_test.php',
     'php tools/deploy/tests/script_community_mine_index_verifier_test.php',
@@ -544,13 +713,14 @@ test('CI runs the pure, audit, schema, and runtime proofs exactly once', () => {
   }
 });
 
-test('the handoff is honest about the default-off import-only, unapplied boundary', () => {
+test('the handoff is honest about source-only sharing, containment, and the unapplied boundary', () => {
   const doc = read(rel.doc).toLowerCase();
-  for (const phrase of ['implemented in source only', 'admin-only review surface', 'get-only',
+  for (const phrase of ['implemented in source only', 'admin-only, get-only',
     'no data insert, update, delete, or backfill',
     'publisher history', 'withdrawn publications', 'never silently delete or rewrite',
-    'import-only review-token boundary', 'post-only', 'session-lock/concurrency',
-    'publish, withdrawal, and upgrade mutations remain unreachable', 'sensitive, no-store',
+    'review-token boundary', 'post-only', 'session-lock/concurrency',
+    'confirmed upgrade remains unreachable', 'sensitive, no-store',
+    'withdrawal deliberately has no release gate', 'human-authored scripts now require',
     'no schema has been applied', 'no portal bytes have been deployed', 'default off',
     'twenty-first (21st) fixed protected selection', 'apply milepost script community mine index migration',
     'synced milepost script community mine index tools for <target-sha>', 'algorithm=inplace', 'lock=none',

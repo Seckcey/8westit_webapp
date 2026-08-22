@@ -25,6 +25,28 @@ function mp_script_library_bigint($value): ?string
     return $value;
 }
 
+/** Normalize one canonical positive MySQL INT identity without coercion. */
+function mp_script_library_int_id($value): ?int
+{
+    if (is_int($value)) return $value > 0 && $value <= 4294967295 ? $value : null;
+    if (!is_string($value) || preg_match('/^[1-9][0-9]{0,9}$/D', $value) !== 1) return null;
+    if (strlen($value) > 10 || (strlen($value) === 10 && strcmp($value, '4294967295') > 0)) return null;
+    return (int)$value;
+}
+
+/** Parse the exact source-script selector used by the separate publish review page. */
+function mp_script_library_publish_review_request(array $query, ?string $rawQuery = null): array
+{
+    if (array_keys($query) !== ['script']) return ['ok' => false, 'reason' => 'invalid_request'];
+    $scriptId = mp_script_library_int_id($query['script']);
+    if ($scriptId === null) return ['ok' => false, 'reason' => 'invalid_request'];
+    $canonical = 'script=' . $scriptId;
+    if ($rawQuery !== null && $rawQuery !== $canonical) {
+        return ['ok' => false, 'reason' => 'invalid_request'];
+    }
+    return ['ok' => true, 'script_id' => $scriptId];
+}
+
 /**
  * Parse the complete Script Library query contract.
  *
@@ -172,10 +194,126 @@ function mp_script_library_import_request(array $post, ?string $rawBody = null):
     ];
 }
 
+/** Parse the exact publish POST contract. Source identity and fingerprint never come from the browser. */
+function mp_script_library_publish_request(array $post, ?string $rawBody = null): array
+{
+    return mp_script_library_review_action_request($post, 'publish', $rawBody);
+}
+
+/** Parse the exact withdrawal POST contract. Only a finite, non-authoritative reason code is submitted. */
+function mp_script_library_withdraw_request(array $post, ?string $rawBody = null): array
+{
+    $refusal = static fn (): array => ['ok' => false, 'reason' => 'invalid_request'];
+    $expectedKeys = ['action', 'csrf', 'reason_code', 'review_token'];
+    $actualKeys = array_keys($post);
+    foreach ($actualKeys as $key) {
+        if (!is_string($key)) return $refusal();
+    }
+    sort($actualKeys, SORT_STRING);
+    if ($actualKeys !== $expectedKeys) return $refusal();
+
+    $csrf = $post['csrf'];
+    $action = $post['action'];
+    $reasonCode = $post['reason_code'];
+    $reviewToken = $post['review_token'];
+    if (!is_string($csrf) || preg_match('/^[0-9a-f]{64}$/D', $csrf) !== 1
+        || !is_string($action) || $action !== 'withdraw'
+        || !is_string($reasonCode) || mp_script_library_withdraw_reason($reasonCode) === null
+        || !is_string($reviewToken) || preg_match('/^[0-9a-f]{64}$/D', $reviewToken) !== 1) {
+        return $refusal();
+    }
+
+    if ($rawBody !== null) {
+        if ($rawBody === '') return $refusal();
+        $rawValues = [];
+        foreach (explode('&', $rawBody) as $pair) {
+            if (preg_match('/^(csrf|action|reason_code|review_token)=([0-9a-z_]+)$/D', $pair, $match) !== 1
+                || array_key_exists($match[1], $rawValues)) {
+                return $refusal();
+            }
+            $rawValues[$match[1]] = $match[2];
+        }
+        if (count($rawValues) !== 4) return $refusal();
+        foreach ([
+            'csrf' => $csrf,
+            'action' => $action,
+            'reason_code' => $reasonCode,
+            'review_token' => $reviewToken,
+        ] as $key => $value) {
+            if (!array_key_exists($key, $rawValues) || $rawValues[$key] !== $value) return $refusal();
+        }
+    }
+
+    return [
+        'ok' => true,
+        'action' => 'withdraw',
+        'reason_code' => $reasonCode,
+        'review_token' => $reviewToken,
+    ];
+}
+
+/** Shared exact three-field parser for review-token actions with no browser-supplied mutation arguments. */
+function mp_script_library_review_action_request(array $post, string $expectedAction, ?string $rawBody = null): array
+{
+    $refusal = static fn (): array => ['ok' => false, 'reason' => 'invalid_request'];
+    if (!in_array($expectedAction, ['publish'], true)) return $refusal();
+    $expectedKeys = ['action', 'csrf', 'review_token'];
+    $actualKeys = array_keys($post);
+    foreach ($actualKeys as $key) {
+        if (!is_string($key)) return $refusal();
+    }
+    sort($actualKeys, SORT_STRING);
+    if ($actualKeys !== $expectedKeys) return $refusal();
+
+    $csrf = $post['csrf'];
+    $action = $post['action'];
+    $reviewToken = $post['review_token'];
+    if (!is_string($csrf) || preg_match('/^[0-9a-f]{64}$/D', $csrf) !== 1
+        || !is_string($action) || $action !== $expectedAction
+        || !is_string($reviewToken) || preg_match('/^[0-9a-f]{64}$/D', $reviewToken) !== 1) {
+        return $refusal();
+    }
+
+    if ($rawBody !== null) {
+        if ($rawBody === '') return $refusal();
+        $rawValues = [];
+        foreach (explode('&', $rawBody) as $pair) {
+            if (preg_match('/^(csrf|action|review_token)=([0-9a-z]+)$/D', $pair, $match) !== 1
+                || array_key_exists($match[1], $rawValues)) {
+                return $refusal();
+            }
+            $rawValues[$match[1]] = $match[2];
+        }
+        if (count($rawValues) !== 3) return $refusal();
+        foreach (['csrf' => $csrf, 'action' => $action, 'review_token' => $reviewToken] as $key => $value) {
+            if (!array_key_exists($key, $rawValues) || $rawValues[$key] !== $value) return $refusal();
+        }
+    }
+
+    return ['ok' => true, 'action' => $expectedAction, 'review_token' => $reviewToken];
+}
+
 /** Missing, malformed, and merely truthy configuration all keep tenant-to-tenant imports off. */
 function mp_script_library_import_enabled($config): bool
 {
     return is_array($config) && ($config['import_enabled'] ?? null) === true;
+}
+
+/** Missing, malformed, and merely truthy configuration all keep cross-tenant publishing off. */
+function mp_script_library_publish_enabled($config): bool
+{
+    return is_array($config) && ($config['publish_enabled'] ?? null) === true;
+}
+
+/** Map a finite operator choice to one fixed, durable withdrawal reason. */
+function mp_script_library_withdraw_reason(string $code): ?string
+{
+    return [
+        'safety_concern' => 'Withdrawn because of a safety concern.',
+        'incorrect_behavior' => 'Withdrawn because the script behaved incorrectly.',
+        'superseded' => 'Withdrawn because a newer publication replaces it.',
+        'no_longer_supported' => 'Withdrawn because the publisher no longer supports it.',
+    ][$code] ?? null;
 }
 
 /** Fixed Built-in projection. Returns null for a malformed code-catalogue entry. */

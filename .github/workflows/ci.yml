@@ -431,11 +431,13 @@ jobs:
           set -euo pipefail
           php portal/tests/suite_auth_policy_test.php
 
-      # Self-Healing v2 mutation paths stay dark. Script Community import is source-built behind its literal-true,
-      # default-off release gate. These tests cover the expanded
+      # Self-Healing v2 execution paths stay dark. Script Community publish/import are source-built behind
+      # separate literal-true, default-off release gates; publisher withdrawal stays available for containment.
+      # These tests cover the expanded
       # canonical library, exact trigger/profile contract, Windows-only endpoint boundary, outcome state
-      # machine, approval drift, passive deployment verifier, the GET-only library review contract,
-      # strict import controller, real persistent-session replay exclusion, database-free single-use review
+      # machine, approval drift, passive deployment verifier, GET-only library review contracts,
+      # strict publish/import/withdraw controllers, real persistent-session replay exclusion, human risk
+      # declarations, database-free single-use review
       # tokens, and the exact protected publisher-history index contract. No production/external database,
       # jobs, agents, migration, production mutation, or deployment is touched.
       - name: Run Self-Healing v2 Slice 1 tests (PHP, DB-free)
@@ -447,9 +449,13 @@ jobs:
           php portal/tests/script_community_test.php
           php portal/tests/script_library_surface_test.php
           php portal/tests/script_library_controller_test.php
+          php portal/tests/script_library_publish_review_controller_test.php
           php portal/tests/script_library_import_controller_test.php
+          php portal/tests/script_library_management_controller_test.php
           php portal/tests/script_community_import_session_test.php
+          php portal/tests/script_community_management_session_test.php
           php portal/tests/script_community_review_token_test.php
+          php portal/tests/script_risk_declaration_test.php
           php portal/tests/jobs_lib_test.php
           php portal/tests/self_healing_test.php
           php portal/tests/self_healing_integration_test.php

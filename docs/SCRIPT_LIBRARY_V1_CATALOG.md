@@ -149,10 +149,13 @@ the provenance required on a community copy; see
 [`resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md). That migration is unapplied. An admin-only
 GET review page and separate import-only POST action are merged on `main` through
 `f23ddb01aa60cf651915f733a223a970bc5c707d`; import remains behind the literal-true, default-off
-`script_community.import_enabled` gate. It copies one fully reviewed frozen revision into a private,
-tenant-owned row without running it or approving scheduled/automatic use; the existing confirmed manual
-per-device admin run remains available. It never links execution to another tenant's mutable source.
-Publish/withdraw is the next bounded slice; confirmed upgrade follows. Category columns, moderation, and
+`script_community.import_enabled` gate. The current source slice adds required version-bound risk declarations
+for human scripts, an exact-source share review, publish behind its own literal-true/default-off gate, and
+publisher-owned withdrawal that stays available even when sharing gates are off. Publish freezes an approved
+human-authored tenant script; import copies one reviewed frozen revision into a private tenant row; withdrawal
+stops discovery and future imports without editing existing copies. None runs a script or approves
+scheduled/automatic use, and ordinary execution never links to another tenant's mutable source. Confirmed
+private-copy upgrade is the next bounded slice. Category columns, moderation, and
 script parameters remain future work. Ordinary
 script/execution queries are not widened to read publication rows. The AI Scripting Assistant continues to
 save through its existing reviewed path; the built-in catalog remains separate human-authored content.
