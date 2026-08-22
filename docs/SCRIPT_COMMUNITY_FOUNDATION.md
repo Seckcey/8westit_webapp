@@ -113,7 +113,7 @@ They do not accept tenant identity from a caller; they derive the bound tenant, 
 active tenant administrator, and re-run the pure contract while the participating rows are locked.
 Mutations and tenant-attributed audit evidence use the same PDO and commit or roll back together.
 
-The adapter implements these source-only operations:
+The adapter implements these closed operations:
 
 - publish one exact current, human-authored, tenant-owned script version only while its exact approval
   fingerprint remains approved, producing a detached frozen snapshot;
@@ -263,7 +263,7 @@ is refused rather than resumed or rewritten.
 
 ## Remaining slices and production gates
 
-The source-only application adapter includes the tenant-bound Mine publisher-history read model, including owned
+The dark-deployed application adapter includes the tenant-bound Mine publisher-history read model, including owned
 withdrawn publications. The Mine / Community / Built-in review, default-off copy-on-import, exact-source
 publish review, default-off publish action, always-available owner withdrawal, and confirmed upgrade are
 merged on `main` through `2470415280e8eda2638d62c5a9ad17ca2d7fe36a` via PR #384. Confirmed upgrade replaces
