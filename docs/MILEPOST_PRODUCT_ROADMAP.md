@@ -13,9 +13,13 @@ finished empty and inert. No portal bytes shipped, the accepted live portal SHA 
 `641dd6b04da9f1f2d143ea844b1c0cdb9512d439`, all community publish/import/upgrade gates remain off, and no live
 sharing, withdrawal, upgrade, v2 policy, job, or activation occurred.** The live installer/RustDesk divergence
 has been reconciled by tree evidence without merging its branch: all eight fixes have reviewed mainline
-counterparts, all hotfix runtime files are byte-identical at the audited target except `api/jobs.php`, whose
-delta adds the fail-closed v2 contract, and protected audit `32555370118` proved a 34-file/zero-deletion release
-against the exact live baseline. Portal deployment still requires a separate explicit authorization. See the
+counterparts, all hotfix runtime files are byte-identical at the first audited target except `api/jobs.php`, whose
+delta adds the fail-closed v2 contract, and protected audit `32555370118` proved the original 34-file/zero-deletion
+release against the exact live baseline. PR #387 then added the bounded installer-ticket expiry fix. Its main
+push CI `32556047632` passed, and refreshed protected audit `32556337500` pinned exact target
+`17b8fadf7eb1f468b7e9760aa32a488c36686b3e` and proved 39 changed deployable files / zero deletions against the
+220-file live baseline, with the Mine-index migration plan-only and `config.php` untouched. Portal deployment
+still requires a separate explicit authorization. See the
 [`database-foundation production record`](deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md)
 and canonical [`resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md).
 

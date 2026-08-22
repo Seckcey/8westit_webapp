@@ -60,6 +60,18 @@ changes, proved the receiver state matches `641dd6b04da9f1f2d143ea844b1c0cdb9512
 for the live deployable baseline. The apparent hotfix-rollback blocker is therefore cleared without merging the
 divergent live branch. This record still does not authorize deploying portal bytes.
 
+PR #387 subsequently merged a bounded Windows installer-ticket expiry and RustDesk viewer-guidance fix. Main
+push CI [`32556047632`](https://github.com/Seckcey/8westit_webapp/actions/runs/32556047632) passed. Because that
+changed the release package after the first audit, protected read-only audit
+[`32556337500`](https://github.com/Seckcey/8westit_webapp/actions/runs/32556337500) pinned exact target
+`17b8fadf7eb1f468b7e9760aa32a488c36686b3e` and repeated the proof. It built 39 changed deployable files, zero
+deletions, and a 220-file baseline; release archive SHA-256
+`87d59ac9c86cf2c8cd75c1dda5b26762444636fe048c3e4fe68e926261ca3c81`; migration archive SHA-256
+`df57099709b45e3979d8744d912ef8e08ee625e918cdfa541e0dd345b0e31709`. The Mine-index migration remained
+plan-only with no database connection or changes, `config.php` remained untouched, the receiver state still
+matched `641dd6b04da9f1f2d143ea844b1c0cdb9512d439`, and the audit returned `AUDIT OK`. This refreshed run is the
+current release-candidate evidence; it is still not deployment authorization.
+
 ## Production migration-tool synchronization
 
 The ten required server-side migration files were exported from the exact merge target into one archive and
@@ -95,7 +107,7 @@ verified before installation.
 ## Next safe slice
 
 The source-tree reconciliation and read-only protected audit are complete; no hotfix-branch merge is needed.
-The next separately authorized protected portal release must target the then-current exact `main`, select the
-Mine-index tail, re-verify the entire receipted chain, and stream the 34-file application delta with every new
-switch still off. A later named house-device canary and named-tenant sharing test remain separate, bounded
-decisions.
+The next separately authorized protected portal release must target exact audited candidate
+`17b8fadf7eb1f468b7e9760aa32a488c36686b3e` if it is still the current `main`, select the Mine-index tail,
+re-verify the entire receipted chain, and stream the 39-file application delta with every new switch still off.
+A later named house-device canary and named-tenant sharing test remain separate, bounded decisions.
