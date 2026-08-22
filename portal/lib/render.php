@@ -275,8 +275,22 @@ function layout_header(
             . "frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
     }
     $u = $user;
+    $suitePreferences = is_array($_SESSION['suite_preferences'] ?? null)
+        ? $_SESSION['suite_preferences'] : suite_preferences_defaults();
     ?><!doctype html>
-<html lang="en">
+<html lang="<?= e((string)$suitePreferences['locale']) ?>"
+      data-preferences-source="8west-id"
+      data-density="<?= e((string)$suitePreferences['density']) ?>"
+      data-contrast="<?= e((string)$suitePreferences['contrast']) ?>"
+      data-motion="<?= e((string)$suitePreferences['motion']) ?>"
+      data-time-zone="<?= e((string)$suitePreferences['time_zone']) ?>"
+      data-date-format="<?= e((string)$suitePreferences['date_format']) ?>"
+      data-time-format="<?= e((string)$suitePreferences['time_format']) ?>"
+      data-default-product="<?= e((string)($suitePreferences['default_product'] ?? '')) ?>"
+      data-westy-detail="<?= e((string)$suitePreferences['westy_detail']) ?>"
+      data-notifications-enabled="<?= $suitePreferences['notifications_enabled'] ? 'true' : 'false' ?>"
+      data-quiet-hours-start="<?= e((string)($suitePreferences['quiet_hours_start'] ?? '')) ?>"
+      data-quiet-hours-end="<?= e((string)($suitePreferences['quiet_hours_end'] ?? '')) ?>">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

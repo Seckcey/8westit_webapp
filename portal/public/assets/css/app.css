@@ -879,3 +879,12 @@ details.mp-collapse > summary.mp-collapse-sum .mp-tile-sum { font-weight: 400; }
 #westy-panel .westy-card-global { margin-top: 8px; font-weight: 700; color: #b42318; }
 #westy-panel .westy-card-global-check { display: block; margin-top: 4px; color: #b42318; }
 #westy-panel .westy-card-actions { display: flex; gap: 8px; margin-top: 10px; }
+
+/* 8 West ID global presentation preferences. */
+html[data-density="compact"] body{font-size:14px}
+html[data-density="compact"] main{padding-top:14px;padding-bottom:14px}
+html[data-density="compact"] .panel,html[data-density="compact"] .card{padding-top:12px;padding-bottom:12px}
+html[data-contrast="high"]{--line:#65758a;--muted:#34455b;--slate:#34455b}
+html[data-theme="dark"][data-contrast="high"]{--line:#b8c6d8;--muted:#e5edf7;--slate:#e5edf7}
+html[data-motion="reduce"] *,html[data-motion="reduce"] *::before,html[data-motion="reduce"] *::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+@media (prefers-reduced-motion:reduce){html[data-motion="system"] *,html[data-motion="system"] *::before,html[data-motion="system"] *::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}

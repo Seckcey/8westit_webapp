@@ -29,7 +29,7 @@ $csrf = csrf_token();
 layout_header('My Account', $user);
 ?>
 <div class="page-head"><h2>My Account</h2></div>
-<p class="page-sub">Your sign-in details and how Milepost looks for you.</p>
+<p class="page-sub">Your Milepost sign-in details and suite-wide profile settings.</p>
 <?php if ($flash): ?><div class="alert alert-ok"><?= e($flash) ?></div><?php endif; ?>
 <?php if ($err): ?><div class="alert"><?= e($err) ?></div><?php endif; ?>
 
@@ -49,12 +49,8 @@ layout_header('My Account', $user);
 </section>
 
 <section class="card" style="max-width:520px">
-  <h3>Appearance</h3>
-  <p class="muted small">Choose how Milepost looks. &ldquo;System&rdquo; follows your device&rsquo;s light or dark setting.</p>
-  <div class="appearance-pick" role="group" aria-label="Appearance">
-    <button type="button" data-theme-set="light"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg> Light</button>
-    <button type="button" data-theme-set="dark"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg> Dark</button>
-    <button type="button" data-theme-set="system"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></svg> System</button>
-  </div>
+  <h3>Global settings</h3>
+  <p class="muted small">Theme, density, contrast, motion, regional formats, notifications, avatar, default app, and Westy detail are managed once in 8 West ID.</p>
+  <a class="btn-primary" href="https://id.8westit.com/settings.php">Manage global settings</a>
 </section>
 <?php layout_footer();
