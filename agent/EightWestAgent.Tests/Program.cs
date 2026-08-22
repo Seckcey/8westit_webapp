@@ -3550,6 +3550,8 @@ namespace EightWest.Agent.Tests
                     {
                         Discovered = true, Running = true, State = "running",
                     },
+                    ServiceRecoveryForTests = timeout =>
+                        new KeyValuePair<bool, string>(true, ""),
                 };
                 var applied = relayApply.ApplyRelayConfig();
                 Assert(applied.Success && applied.ConfigChanged && applied.RestartRequired
@@ -3625,6 +3627,8 @@ namespace EightWest.Agent.Tests
                     {
                         Discovered = true, Running = true, State = "running",
                     },
+                    ServiceRecoveryForTests = timeout =>
+                        new KeyValuePair<bool, string>(true, ""),
                 };
                 var mismatchMerged = mergeManager.ApplyRelayConfig();
                 var mergedAuthorityBytes = File.ReadAllText(mergePath);
