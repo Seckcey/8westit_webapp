@@ -992,7 +992,10 @@ jobs:
       # endpoint-diagnostics support suite. Network, hashing, signature, process-launch, registry,
       # service, event-log, and cleanup seams are mocked; no test contacts production.
       - name: Run Windows bootstrap, downloader, and support-tool tests (Pester)
-        shell: pwsh
+        # The downloadable bootstrap is contractually Windows PowerShell 5.1 compatible and uses
+        # Windows-only .NET Framework ACL overloads. Run its real ProgramData integration in that
+        # exact inbox runtime; PowerShell 7 does not expose Directory.CreateDirectory(path, ACL).
+        shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           # Pin Pester to an EXACT version (not a floating minimum) for reproducibility. 5.8.0 is
