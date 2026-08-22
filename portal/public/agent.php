@@ -872,7 +872,7 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
 <?php
 };
 
-// The one Repair form (admin-only, 1.21.2+ agents). Rendered inside the failure banner when
+// The one Repair form (admin-only, 1.21.3+ agents). Rendered inside the failure banner when
 // setup failed, degraded, or requires repair (so the fix is where the problem is announced), else in the
 // Advanced details block. Single definition — the POST handler above stays the sole
 // authorization/CSRF/version gate.

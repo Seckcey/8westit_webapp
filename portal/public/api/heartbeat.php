@@ -14,7 +14,7 @@
  * the sanitized status records whether THIS heartbeat supplied a verified credential;
  * historical storage is never accepted as current-heartbeat proof. rustdesk_version /
  * rustdesk_status are the RustDesk inventory. Legacy and non-Windows agents may omit status and
- * keep prior storage; Windows v2 builds get a current non-ready receipt when they omit it so an
+ * keep prior storage; Windows v3 builds get a current non-ready receipt when they omit it so an
  * older ready receipt can never ride a newer heartbeat.
  */
 declare(strict_types=1);
@@ -27,7 +27,7 @@ require_once __DIR__ . '/../../lib/winget.php';
 require_once __DIR__ . '/../../lib/lan.php';
 require_once __DIR__ . '/../../lib/policy.php';   // effective policy → monitor_services directive
 require_once __DIR__ . '/../../lib/capabilities.php';   // R3: capability advertise sanitize/store
-require_once __DIR__ . '/../../lib/rustdesk.php';       // Windows v2 status-omission fail-closed floor
+require_once __DIR__ . '/../../lib/rustdesk.php';       // Windows v3 status-omission fail-closed floor
 require_once __DIR__ . '/../../lib/isolation.php';      // 6.1c: measured isolation state + events (pure)
 require_once __DIR__ . '/../../lib/alerts.php';         // 6.1c: latched alerts for agent-reported isolation events
 require_once __DIR__ . '/../../lib/snmp_client_secrets.php'; // 7.3: recurring gate + explicit one-target tests
@@ -108,16 +108,16 @@ if ($rdId !== ''
 // and re-encode canonically. A reported root always replaces the prior root; an absent or
 // malformed nested remote report is deliberately omitted so stale readiness closes immediately.
 // Only an entirely absent rustdesk_status key from a legacy/non-Windows agent preserves storage.
-// A Windows v2 build is required to report the complete readiness root; omission writes a fresh,
+// A Windows v3 build is required to report the complete readiness root; omission writes a fresh,
 // server-owned non-ready receipt. That prevents an old ready=true receipt from remaining launchable
 // while this same endpoint advances last_seen with a blank/missing current credential.
 require_once __DIR__ . '/../../lib/remote_readiness.php';
 $rdStatus = '';
 $rdStatusReported = array_key_exists('rustdesk_status', $in);
-$windowsV2Heartbeat = mp_agent_platform($agent) === 'windows'
+$windowsV3Heartbeat = mp_agent_platform($agent) === 'windows'
     && (rustdesk_readiness_repair_supported($ver)
         || rustdesk_readiness_repair_supported((string)($agent['agent_version'] ?? '')));
-if ($rdStatusReported || $windowsV2Heartbeat) {
+if ($rdStatusReported || $windowsV3Heartbeat) {
     $rdStatus = mp_remote_status_sanitize(
         $rdStatusReported ? $in['rustdesk_status'] : [],
         $rdId,
