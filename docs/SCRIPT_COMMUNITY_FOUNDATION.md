@@ -1,12 +1,13 @@
 # Community Script Library — Reviewed Publish, Withdraw, Import, and Confirmed Upgrade
 
-**Status: implemented in source only. The community application chain is merged on GitHub through
-`963a3d27253223f02a2c5a8c815e0a681970399a` via PR #380, including reviewed publish and owner withdrawal;
-the current source slice adds the previously unreachable confirmed-upgrade workflow. Publish, import, and
-confirmed upgrade each have a separate literal-true release gate that is
-default off. Withdrawal deliberately has no release gate so a publisher retains an emergency recall path.
-Nothing in this feature has been applied, deployed, published, shared, imported, withdrawn, approved,
-enabled, scheduled, or executed in production.** See the canonical
+**Status: the application is implemented in source only; its database foundation is applied. The complete
+community application chain is merged on GitHub through `2470415280e8eda2638d62c5a9ad17ca2d7fe36a` via
+PR #384, including reviewed publish, owner withdrawal, and confirmed private-copy upgrade. Publish, import,
+and confirmed upgrade each have a separate literal-true release gate that is default off.
+Withdrawal deliberately has no release gate so a publisher retains an emergency recall path after a future portal
+release. The four ordered database migrations now have verified production receipts, but no feature portal
+bytes have been deployed and nothing has been published, shared, imported, withdrawn, approved, enabled,
+scheduled, or executed in production.** See the canonical
 [`2026-08-21 resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md) for the merged PR chain and exact
 restart point.
 
@@ -218,13 +219,16 @@ restore the consumed record.
   consumption/store entrypoints, proves escaped detail plus body-free summaries, and ensures
   execution surfaces never read the shared publication tables.
 
-## Protected migration paths — source-built, not applied
+## Protected migration paths — applied database-only
 
 The foundation remains the twentieth fixed protected selection, `script_community_foundation`. The separate
 publisher-history index is the twenty-first (21st) fixed protected selection,
 `script_community_mine_index`. Each migration, contract, applier, archive record, and recovery behavior is
-checksum-pinned. Neither has a production receipt; neither has been applied to production or deployed with
-portal code. They accept no caller-provided SQL, path, database, or command.
+checksum-pinned. Database-only protected runs
+[`32554169787`](https://github.com/Seckcey/8westit_webapp/actions/runs/32554169787) and
+[`32554210713`](https://github.com/Seckcey/8westit_webapp/actions/runs/32554210713) applied them after their
+ordered prerequisites, verified exact schema and empty feature state, and wrote production receipts. Neither
+run deployed portal code. They accept no caller-provided SQL, path, database, or command.
 
 An authorized foundation run uses two separate, exact confirmations plus a target-bound synchronization attestation:
 
@@ -257,11 +261,11 @@ is refused rather than resumed or rewritten.
 
 ## Remaining slices and production gates
 
-The source-only adapter includes the tenant-bound Mine publisher-history read model, including owned
+The source-only application adapter includes the tenant-bound Mine publisher-history read model, including owned
 withdrawn publications. The Mine / Community / Built-in review, default-off copy-on-import, exact-source
-publish review, default-off publish action, and always-available owner withdrawal are merged on `main` through
-`963a3d27253223f02a2c5a8c815e0a681970399a` via PR #380. The current source slice adds confirmed upgrade of an
-unchanged private copy. It requires a separate complete old/new review and explicit replacement confirmation,
+publish review, default-off publish action, always-available owner withdrawal, and confirmed upgrade are
+merged on `main` through `2470415280e8eda2638d62c5a9ad17ca2d7fe36a` via PR #384. Confirmed upgrade replaces
+only an unchanged private copy. It requires a separate complete old/new review and explicit replacement confirmation,
 increments the local version so prior approvals become stale, and keeps the resulting copy inside the tenant's
 existing execution boundaries. Confirmed manual admin run remains available, while scheduled or automatic use
 retains its approval and release gates. No publication may execute directly.
@@ -275,14 +279,14 @@ intent, and the separate confirmed-upgrade review invokes only its fifth bounded
 consume only their matching action token and invoke only their matching store mutation. No API, cron, approval,
 schedule, dispatch, job, or
 execution path reads a publication. This application slice adds no schema;
-the Mine index is a separate protected migration. No schema has been applied to production, and neither
-community migration has a live receipt. No portal bytes have been deployed for this slice. The
-checksum-pinned protected path is implemented in source, but server-tool synchronization, operator
-confirmation, backup verification, protected apply, receipt verification, and any portal release remain
-separate human-authorized gates. The future production sequence is strict: four separate database-only
-`migrate` runs apply Self-Healing v2 storage first, built-in catalog provenance second, and this community
-foundation third, then the Mine publisher-history index fourth. Those runs package and apply one fixed migration
-each; they build or stream no portal bytes and do not change accepted deployment state. One later portal deploy
+the Mine index was a separate protected migration. All four schemas have been applied to production in four
+separate database-only runs, with live receipts, exact verification, and zero data insert, update, delete, or
+backfill by the feature chain. No portal bytes have been deployed for this slice. Server-tool synchronization,
+operator confirmation, backup verification, protected apply, and receipt verification are complete; any portal
+release remains a separate human-authorized gate. The completed production sequence used four separate
+database-only `migrate` runs: Self-Healing v2 storage first, built-in catalog provenance second, this community
+foundation third, and the Mine publisher-history index fourth. They built or streamed no portal bytes and did
+not change accepted deployment state. One later portal deploy
 must select the Mine-index tail again so
 the protected runner idempotently re-verifies the complete receipted chain before any portal bytes stream.
 Applying either community schema does not authorize a portal release, shared publishing, a gate change, an automatic fix,

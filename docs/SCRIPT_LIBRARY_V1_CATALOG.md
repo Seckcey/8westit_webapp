@@ -1,15 +1,15 @@
 # Script Library v1.3 — Built-in Script Catalog (code-defined, copy-on-import)
 
 **Status: implemented in code and merged on GitHub through
-`963a3d27253223f02a2c5a8c815e0a681970399a` via PR #380. Importing adds inert library rows only; it activates nothing.**
+`2470415280e8eda2638d62c5a9ad17ca2d7fe36a` via PR #384. Importing adds inert library rows only; it activates nothing.**
 The built-in provenance foundation adds a separately protected, additive database migration
 (`portal/db/migrations/2026-08-21_script_catalog_provenance.sql`) for three nullable `scripts` fields:
 the stable catalog key, exact catalog revision, and import timestamp. The checksum-pinned contract,
-exact verifier, advisory-locking protected applier, and migration-first release plumbing are implemented
-in source, but the migration **has not been applied or deployed to production**. There is no live-schema
-or successful production receipt evidence. Production still requires tooling synchronization, explicit
-confirmation, backup, the protected apply, an exact receipt, and a separately authorized portal release.
-The application, migration, and protected plumbing therefore remain source-ready, not live. This changes
+exact verifier, advisory-locking protected applier, and migration-first release plumbing are implemented.
+Protected database-only run `32554130808` applied the migration after verifying the Self-Healing prerequisite
+and a logical backup, then proved exact schema, zero provenanced rows, no backfill, and a successful receipt.
+The application portal code remains undeployed and still requires a separately authorized portal release.
+The database shape is live; the catalog application remains source-ready. This changes
 no Phase 4A activation posture: **no automation is
 production-ready** (`production_ready` remains false), both automation master gates stay wherever the
 operator set them (DEFAULT-OFF in code), and catalog import creates no approval decision. The separate
@@ -146,10 +146,12 @@ These fields still identify imports from the **built-in, code-reviewed catalog**
 community foundation defines immutable publication snapshots, source-tenant attribution, withdrawal, and
 the provenance required on a community copy; see
 [`SCRIPT_COMMUNITY_FOUNDATION.md`](SCRIPT_COMMUNITY_FOUNDATION.md) and the canonical
-[`resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md). That migration is unapplied. An admin-only
-GET review page and separate import-only POST action are merged on `main` with the wider Community application
-chain through `963a3d27253223f02a2c5a8c815e0a681970399a` via PR #380; import remains behind the literal-true,
-default-off `script_community.import_enabled` gate. PR #380 adds required version-bound risk declarations
+[`resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md). The catalog-provenance, community-foundation,
+and Mine-index migrations are now applied with exact production receipts; they inserted or backfilled no
+feature data. The feature portal code remains undeployed. An admin-only GET review page and separate import-only
+POST action are merged on `main` with the wider Community application chain through
+`2470415280e8eda2638d62c5a9ad17ca2d7fe36a` via PR #384; import remains behind the literal-true, default-off
+`script_community.import_enabled` gate. PR #380 added required version-bound risk declarations
 for human scripts, an exact-source share review, publish behind its own literal-true/default-off gate, and
 publisher-owned withdrawal that stays available even when sharing gates are off. Publish freezes an approved
 human-authored tenant script; import copies one reviewed frozen revision into a private tenant row; withdrawal
@@ -157,7 +159,7 @@ stops discovery and future imports without editing existing copies. The current 
 separate complete old/new review and explicit replacement for only an unchanged private copy from a newer frozen
 publication in the same publisher/source lineage; it increments the local version so old approvals become stale.
 None runs a script or approves scheduled/automatic use, and ordinary execution never links to another tenant's
-mutable source. Category columns, moderation, and
+mutable source. PR #384 completed confirmed upgrade and its independent default-off gate. Category columns, moderation, and
 script parameters remain future work. Ordinary
 script/execution queries are not widened to read publication rows. The AI Scripting Assistant continues to
 save through its existing reviewed path; the built-in catalog remains separate human-authored content.
