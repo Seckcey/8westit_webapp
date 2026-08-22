@@ -102,10 +102,10 @@ rather than in the slice, on purpose.
   checksum-pinned protected path is also source-built, but the migration is unapplied and has no production
   receipt. The separate `(publisher_tenant_id, id)` Mine publisher-history index and its protected path are
   source-built as the twenty-first selection, but that migration is also unapplied, undeployed, and has no
-  production receipt. Its GET-only review hub and first import-only controller/session slice are merged on
-  GitHub through `f23ddb01aa60cf651915f733a223a970bc5c707d`. The current source slice adds version-bound
-  human risk declarations, exact-source publish review, default-off publish, and always-available owner
-  withdrawal. Publish/import remain behind separate literal-true, default-off switches; confirmed upgrade is
+  production receipt. Its GET-only review hub, import controller, version-bound human risk declarations,
+  exact-source publish review, default-off publish, and always-available owner withdrawal are merged on
+  GitHub through `963a3d27253223f02a2c5a8c815e0a681970399a` via PR #380. Publish/import remain behind separate
+  literal-true, default-off switches; confirmed upgrade is
   the next bounded application slice. The exact restart record is
   [`docs/SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md`](docs/SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md).
 - **Shared-catalogue writes** (`tool_set_enabled`). Both production `tool_actions` rows are
@@ -191,7 +191,7 @@ precede those two; the Mine publisher-history index is the fourth ordered migrat
 exact community foundation. V2 accepts only a current built-in catalog revision copied into a script owned by the
 automation's tenant—legacy, NULL/shared, and community scripts do not become eligible by matching a name or body.
 
-### Community script library — publish/withdraw source-built; confirmed upgrade next
+### Community script library — publish/withdraw merged, not deployed; confirmed upgrade next
 Atera-style sharing is now an active product track: a tenant's script stays private unless explicitly
 published, and an approved immutable publication will be visible to other tenants to import. It is designed in
 [`docs/PHASE_7_T0_TENANCY_DECISIONS.md`](docs/PHASE_7_T0_TENANCY_DECISIONS.md) §4. Moderate size —
@@ -216,7 +216,7 @@ GET-only Mine / Community / Built-in hub exposes only the four tenant-bound read
 catalog. Summaries are body-free; frozen detail is escaped and served no-store. On a complete visible
 other-tenant detail, the literal-true `script_community.import_enabled` gate may issue one server-bound review
 intent. Its dedicated POST action accepts exactly CSRF + `action=import` + opaque token, durably burns that
-intent before import storage, and may call only the private-copy import. The current source slice adds:
+intent before import storage, and may call only the private-copy import. PR #380 adds:
 
 - a required Low/Medium/High declaration for human scripts, stored on the version bump so old approval becomes
   stale; medium/high require review, and human edits cannot lower mandatory review on AI-created scripts;
@@ -232,8 +232,9 @@ intent before import storage, and may call only the private-copy import. The cur
 Real two-process native-session races prove one same-session publish or withdrawal token produces exactly one
 matching store call while the replay sees the durable burn. No tenant, actor, script/publication identity,
 fingerprint, or revision is re-accepted as browser authority. The earlier review/import chain is merged through
-PR #376 at `f23ddb01aa60cf651915f733a223a970bc5c707d`; the publish/withdraw source slice is tracked as
-[PR #380](https://github.com/Seckcey/8westit_webapp/pull/380) and in the canonical restart handoff.
+PR #376 at `f23ddb01aa60cf651915f733a223a970bc5c707d`; the publish/withdraw source slice is merged as
+[PR #380](https://github.com/Seckcey/8westit_webapp/pull/380) at
+`963a3d27253223f02a2c5a8c815e0a681970399a` and recorded in the canonical restart handoff.
 Confirmed upgrade remains unreachable and is the next bounded application slice.
 It must compare the unchanged local copy with a newer same-lineage frozen publication, show both bodies and
 risk/provenance differences, require explicit replacement confirmation, and increment the local version so

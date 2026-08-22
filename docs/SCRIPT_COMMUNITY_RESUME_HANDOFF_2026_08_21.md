@@ -2,11 +2,10 @@
 
 **Checkpoint date:** 2026-08-21
 
-**Previous merged feature baseline:** `f23ddb01aa60cf651915f733a223a970bc5c707d`
+**Merged feature baseline:** `963a3d27253223f02a2c5a8c815e0a681970399a`
 
-**Current source slice:** [PR #380](https://github.com/Seckcey/8westit_webapp/pull/380) from
-`codex/script-community-publish-withdraw` (publish + owner withdrawal; GitHub is the source of truth for
-its current merge and CI state)
+**Latest completed source slice:** [PR #380](https://github.com/Seckcey/8westit_webapp/pull/380), merged as
+`963a3d27253223f02a2c5a8c815e0a681970399a` (publish + owner withdrawal)
 
 **Operational state:** source only; not deployed
 
@@ -14,7 +13,7 @@ This is the canonical restart point for the larger approved script library, tena
 sharing, and the remaining Self-Healing v2 rollout. It records what reached GitHub, what is deliberately
 still off, and the next bounded slice. It is not a production release authorization.
 
-## GitHub source chain
+## Merged GitHub source chain
 
 | PR | Capability |
 | --- | --- |
@@ -29,6 +28,11 @@ PR #376 completed the source chain at `f23ddb01aa60cf651915f733a223a970bc5c707d`
 [GitHub Actions run](https://github.com/Seckcey/8westit_webapp/actions/runs/32547299488) completed
 successfully, including the required `ci-gate`. A clean LF checkout also completed the full Node repository
 suite: 1,307 tests total, 1,029 passed, 278 skipped, and 0 failed.
+
+PR #380 extended that chain at `963a3d27253223f02a2c5a8c815e0a681970399a`. Its
+[GitHub Actions run](https://github.com/Seckcey/8westit_webapp/actions/runs/32550974190) completed successfully,
+including the required `ci-gate`, full repository guards, two-tenant MySQL proof, and Windows installer and
+agent checks.
 
 ## What is now source-complete
 
@@ -65,7 +69,8 @@ suite: 1,307 tests total, 1,029 passed, 278 skipped, and 0 failed.
   have been deployed.
 - The community publish and import release gates have not been enabled in production.
 - No production community publication, withdrawal, import, or confirmed upgrade has occurred.
-- Publish and withdrawal controllers exist only in unshipped source. Confirmed upgrade remains unreachable.
+- Publish and withdrawal controllers are merged but remain in unshipped source. Confirmed upgrade remains
+  unreachable.
 - No Self-Healing v2 policy, named-device canary, client rollout, or fleet-wide rollout has been authorized.
 
 ## Next bounded implementation slice
