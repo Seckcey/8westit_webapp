@@ -792,6 +792,177 @@ try {
         && ($page1['next_before_id'] ?? null) === $highPublication
         && ($page2['items'][0]['id'] ?? null) === $publication1);
 
+    /* Publisher-side Mine is a dark, read-only history model, including terminal withdrawals. */
+    $pdo->exec('DELETE FROM scripts WHERE tenant_id=1 AND id=101');
+    $mineCountsBefore = [
+        'publications' => (int)$pdo->query('SELECT COUNT(*) FROM script_community_publications')->fetchColumn(),
+        'withdrawals' => (int)$pdo->query('SELECT COUNT(*) FROM script_community_withdrawals')->fetchColumn(),
+        'scripts' => (int)$pdo->query('SELECT COUNT(*) FROM scripts')->fetchColumn(),
+        'audits' => (int)$pdo->query('SELECT COUNT(*) FROM audit_log')->fetchColumn(),
+    ];
+    $minePage1 = community_runtime_scope(1, 11, static function () use ($pdo): array {
+        return mp_community_mine($pdo, null, 1);
+    });
+    $minePage2 = community_runtime_scope(1, 11, static function () use ($pdo, $minePage1): array {
+        return mp_community_mine($pdo, $minePage1['next_before_id'] ?? null, 1);
+    });
+    $minePage3 = community_runtime_scope(1, 11, static function () use ($pdo, $minePage2): array {
+        return mp_community_mine($pdo, $minePage2['next_before_id'] ?? null, 1);
+    });
+    $mineMaxCursor = community_runtime_scope(1, 11, static function () use ($pdo): array {
+        return mp_community_mine($pdo, '18446744073709551615', 1);
+    });
+    $mineItems = [
+        $minePage1['items'][0] ?? [],
+        $minePage2['items'][0] ?? [],
+        $minePage3['items'][0] ?? [],
+    ];
+    community_runtime_check('Mine paginates exact owned BIGINT identities without duplicate or drop',
+        array_column($mineItems, 'id') === [$highPublication, $publication2, $publication1]
+        && ($minePage1['next_before_id'] ?? null) === $highPublication
+        && ($minePage2['next_before_id'] ?? null) === $publication2
+        && ($minePage3['next_before_id'] ?? null) === null
+        && ($mineMaxCursor['items'][0]['id'] ?? null) === $highPublication);
+    community_runtime_check('Mine lists active and withdrawn owned history with a body-free actor-free whitelist',
+        ($mineItems[0]['withdrawn'] ?? null) === false
+        && ($mineItems[1]['withdrawn'] ?? null) === true
+        && ($mineItems[2]['withdrawn'] ?? null) === false
+        && is_string($mineItems[1]['withdrawn_at'] ?? null)
+        && !array_key_exists('body', $mineItems[0])
+        && !array_key_exists('published_by', $mineItems[0])
+        && !array_key_exists('withdrawn_by', $mineItems[1])
+        && !array_key_exists('withdrawal_reason', $mineItems[1]));
+
+    $importerMine = community_runtime_scope(2, 21, static function () use ($pdo): array {
+        return mp_community_mine($pdo, null, 20);
+    });
+    community_runtime_check('Mine SQL ownership scope never mistakes imported copies for publications',
+        !empty($importerMine['ok']) && ($importerMine['items'] ?? null) === []
+        && array_key_exists('next_before_id', $importerMine)
+        && $importerMine['next_before_id'] === null);
+
+    $mineActiveDetail = community_runtime_scope(1, 11, static function () use ($pdo, $publication1): array {
+        return mp_community_mine_detail($pdo, $publication1);
+    });
+    $mineWithdrawnDetail = community_runtime_scope(1, 11, static function () use ($pdo, $publication2): array {
+        return mp_community_mine_detail($pdo, $publication2);
+    });
+    community_runtime_check('Mine detail survives private-source edit and deletion with exact frozen material',
+        ($mineActiveDetail['publication']['body'] ?? null) === $sourceBody
+        && ($mineActiveDetail['publication']['withdrawn'] ?? null) === false
+        && ($mineActiveDetail['publication']['withdrawal_reason'] ?? null) === null
+        && ($mineWithdrawnDetail['publication']['body'] ?? null) === 'Write-Output version2'
+        && ($mineWithdrawnDetail['publication']['withdrawn'] ?? null) === true
+        && ($mineWithdrawnDetail['publication']['withdrawal_reason'] ?? null) === 'Superseded by publisher'
+        && !array_key_exists('published_by', $mineActiveDetail['publication'] ?? [])
+        && !array_key_exists('withdrawn_by', $mineWithdrawnDetail['publication'] ?? []));
+
+    $foreignMineDetail = community_runtime_scope(2, 21, static function () use ($pdo, $publication1): array {
+        return mp_community_mine_detail($pdo, $publication1);
+    });
+    $foreignWithdrawnMineDetail = community_runtime_scope(2, 21, static function () use (
+        $pdo, $publication2
+    ): array {
+        return mp_community_mine_detail($pdo, $publication2);
+    });
+    $missingMineDetail = community_runtime_scope(2, 21, static function () use ($pdo): array {
+        return mp_community_mine_detail($pdo, '999999999');
+    });
+    community_runtime_check('Mine detail collapses foreign and missing identities to one refusal',
+        ($foreignMineDetail['reason'] ?? '') === 'not_visible'
+        && ($foreignWithdrawnMineDetail['reason'] ?? '') === 'not_visible'
+        && !array_key_exists('publication', $foreignWithdrawnMineDetail)
+        && ($missingMineDetail['reason'] ?? '') === 'not_visible');
+
+    $invalidMineCursor = community_runtime_scope(1, 11, static function () use ($pdo): array {
+        return mp_community_mine($pdo, 0, 20);
+    });
+    $invalidMineLimit = community_runtime_scope(1, 11, static function () use ($pdo): array {
+        return mp_community_mine($pdo, null, 51);
+    });
+    $ambientMine = community_runtime_scope(1, 11, static function () use ($pdo): array {
+        $pdo->beginTransaction();
+        try { return mp_community_mine($pdo, null, 20); }
+        finally { if ($pdo->inTransaction()) $pdo->rollBack(); }
+    });
+    $suspendedMine = community_runtime_scope(3, 31, static function () use ($pdo): array {
+        return mp_community_mine($pdo, null, 20);
+    });
+    community_runtime_check('Mine refuses invalid pagination, ambient transactions, and suspended tenants',
+        ($invalidMineCursor['reason'] ?? '') === 'invalid_request'
+        && ($invalidMineLimit['reason'] ?? '') === 'invalid_request'
+        && ($ambientMine['reason'] ?? '') === 'transaction_active'
+        && ($suspendedMine['reason'] ?? '') === 'tenant_inactive');
+
+    $other->exec("UPDATE users SET role='tech' WHERE tenant_id=1 AND id=11");
+    try {
+        $revokedMine = community_runtime_scope(1, 11, static function () use ($pdo): array {
+            return mp_community_mine($pdo, null, 20);
+        });
+    } finally {
+        $other->exec("UPDATE users SET role='admin' WHERE tenant_id=1 AND id=11");
+    }
+    community_runtime_check('Mine rechecks the current actor role from live database state',
+        ($revokedMine['reason'] ?? '') === 'actor_not_admin');
+
+    $highBody = (string)$pdo->query(
+        "SELECT body FROM script_community_publications WHERE id=$highPublication"
+    )->fetchColumn();
+    $tamperPublication = $other->prepare('UPDATE script_community_publications SET body=? WHERE id=?');
+    $tamperPublication->execute(['Write-Output tampered-publication', $highPublication]);
+    try {
+        $corruptMine = community_runtime_scope(1, 11, static function () use ($pdo): array {
+            return mp_community_mine($pdo, null, 20);
+        });
+    } finally {
+        $tamperPublication->execute([$highBody, $highPublication]);
+    }
+    community_runtime_check('Mine fails closed on corrupt owned publication evidence',
+        ($corruptMine['reason'] ?? '') === 'storage_unavailable');
+
+    $tamperWithdrawal = $other->prepare(
+        'UPDATE script_community_withdrawals SET reason=? WHERE publication_id=?'
+    );
+    try {
+        $tamperWithdrawal->execute([' Superseded by publisher ', $publication2]);
+        $corruptMineWithdrawal = community_runtime_scope(1, 11, static function () use (
+            $pdo, $publication2
+        ): array {
+            return mp_community_mine_detail($pdo, $publication2);
+        });
+    } finally {
+        $tamperWithdrawal->execute(['Superseded by publisher', $publication2]);
+    }
+    community_runtime_check('Mine detail fails closed on corrupt owned withdrawal evidence',
+        ($corruptMineWithdrawal['reason'] ?? '') === 'storage_unavailable');
+
+    $originalWithdrawnAt = (string)$pdo->query(
+        "SELECT withdrawn_at FROM script_community_withdrawals WHERE publication_id=$publication2"
+    )->fetchColumn();
+    $tamperWithdrawalTime = $other->prepare(
+        'UPDATE script_community_withdrawals SET withdrawn_at=? WHERE publication_id=?'
+    );
+    try {
+        $tamperWithdrawalTime->execute(['1000-01-01 00:00:00', $publication2]);
+        $earlyMineWithdrawal = community_runtime_scope(1, 11, static function () use (
+            $pdo, $publication2
+        ): array {
+            return mp_community_mine_detail($pdo, $publication2);
+        });
+    } finally {
+        $tamperWithdrawalTime->execute([$originalWithdrawnAt, $publication2]);
+    }
+    community_runtime_check('Mine detail rejects withdrawal evidence that predates publication',
+        ($earlyMineWithdrawal['reason'] ?? '') === 'storage_unavailable');
+
+    $mineCountsAfter = [
+        'publications' => (int)$pdo->query('SELECT COUNT(*) FROM script_community_publications')->fetchColumn(),
+        'withdrawals' => (int)$pdo->query('SELECT COUNT(*) FROM script_community_withdrawals')->fetchColumn(),
+        'scripts' => (int)$pdo->query('SELECT COUNT(*) FROM scripts')->fetchColumn(),
+        'audits' => (int)$pdo->query('SELECT COUNT(*) FROM audit_log')->fetchColumn(),
+    ];
+    community_runtime_check('Mine reads create no state or audit evidence', $mineCountsAfter === $mineCountsBefore);
+
     /* Audit failure must roll back the protected state write on the same PDO transaction. */
     $pdo->exec("INSERT INTO scripts
         (id,tenant_id,name,description,language,platform,risk_level,generated_by_ai,

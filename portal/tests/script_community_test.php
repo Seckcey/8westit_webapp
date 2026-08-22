@@ -259,6 +259,15 @@ ct('publisher authorization plans one separate exact withdrawal record', !empty(
     && ($withdrawalRecord['reason'] ?? null) === 'Publisher withdrew this revision.'
     && ($withdrawalRecord['withdrawn_by'] ?? null) === 19
     && ($withdrawalRecord['withdrawn_at'] ?? null) === '2026-08-21 14:00:00');
+$earlyWithdrawal = array_merge($snapshot, [
+    'withdrawn_by' => 19,
+    'withdrawn_at' => '2026-08-21 12:34:55',
+]);
+ct('withdrawal evidence can never predate its immutable publication',
+    in_array('invalid_withdrawal_order', mp_community_snapshot_problems($earlyWithdrawal), true)
+    && (mp_community_withdrawal_plan(
+        $snapshot, 'publisher', 7, 19, '2026-08-21 12:34:55', 'Impossible chronology'
+    )['reason'] ?? '') === 'invalid_withdraw_context');
 ct('withdrawal planning leaves the immutable publication byte-for-byte unchanged',
     $snapshot === $beforeWithdrawal
     && ($snapshot['catalog_revision'] ?? null) === $revision

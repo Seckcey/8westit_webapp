@@ -183,7 +183,7 @@ portal release. The community foundation is a third ordered, also-undeployed pro
 precede those two. V2 accepts only a current built-in catalog revision copied into a script owned by the
 automation's tenant—legacy, NULL/shared, and community scripts do not become eligible by matching a name or body.
 
-### Community script library — dark runtime built; tenant UI next
+### Community script library — dark Mine read model built; tenant UI next
 Atera-style sharing is now an active product track: a tenant's script stays private unless explicitly
 published, and an approved immutable publication will be visible to other tenants to import. It is designed in
 [`docs/PHASE_7_T0_TENANCY_DECISIONS.md`](docs/PHASE_7_T0_TENANCY_DECISIONS.md) §4. Moderate size —
@@ -195,16 +195,20 @@ it is evidence, not a hidden import approval. NULL/shared rows are copy-on-impor
 tenant's row. The dark runtime
 now includes immutable publication snapshots, source-tenant attribution, append-only withdrawal, exact
 community-copy provenance, approval-fingerprint binding, a closed transaction/audit adapter, forward-only
-confirmed upgrades, and pure plus disposable-MySQL proofs. It is documented in
+confirmed upgrades, tenant-bound Mine publisher-history reads that include owned withdrawn publications,
+and pure plus disposable-MySQL proofs. It is documented in
 [`docs/SCRIPT_COMMUNITY_FOUNDATION.md`](docs/SCRIPT_COMMUNITY_FOUNDATION.md). No page, API route, controller,
 cron, or Mine / Community / Built-in UI loads the adapter, so no sharing action is reachable yet, and its
-migration has no protected live production receipt. Its fixed checksum-pinned path, exact S1/S2 empty-prefix
+migration has no protected live production receipt. The Mine reads are source-only and no schema or portal
+deploy is part of this slice. Its fixed checksum-pinned path, exact S1/S2 empty-prefix
 recovery, confirmation, and tool-synchronization gates are implemented in source only. The authorized
 production shape is three ordered
 database-only `migrate` runs (Self-Healing v2, catalog provenance, community foundation), followed by one final
 community-tail portal deploy that idempotently re-verifies all receipts and live schema before streaming code.
 Server synchronization, protected apply, receipt verification, and tenant-facing controllers/UI remain
 future gates. Every import creates a private, inert tenant-owned copy and never grants execution approval.
+Before high-volume community growth, add a separately protected `(publisher_tenant_id, id)` Mine index;
+the current bounded keyset query is correct but may sort a publisher's growing history.
 
 ## Larger phases still open
 

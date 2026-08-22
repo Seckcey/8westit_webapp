@@ -255,9 +255,12 @@ function mp_community_store_attach_withdrawal(PDO $pdo, array $publication, bool
             || !is_string($publication['catalog_revision'] ?? null)
             || !is_string($withdrawal['catalog_revision'] ?? null)
             || !hash_equals($publication['catalog_revision'], $withdrawal['catalog_revision'])
-            || !is_string($reason) || trim($reason) === ''
+            || !is_string($reason) || trim($reason) === '' || trim($reason) !== $reason
             || mp_community_text_length($reason) > MP_COMMUNITY_DESCRIPTION_MAX_CHARS
-            || str_contains($reason, "\0")) {
+            || str_contains($reason, "\0")
+            || !mp_community_datetime_valid($withdrawal['withdrawn_at'] ?? null)
+            || !mp_community_datetime_valid($publication['published_at'] ?? null)
+            || strcmp((string)$withdrawal['withdrawn_at'], (string)$publication['published_at']) < 0) {
             throw new RuntimeException('community withdrawal evidence mismatch');
         }
     }
@@ -560,6 +563,148 @@ function mp_community_store_summary(array $snapshot): array
         'risk_signals' => mp_script_risk_signals((string)$snapshot['body']),
         'published_at' => (string)$snapshot['published_at'],
     ];
+}
+
+/**
+ * Whitelisted publisher-owned review material. The caller must first attach and validate the
+ * withdrawal evidence. Actor identifiers never leave this adapter through a Mine read.
+ */
+function mp_community_store_owned_view(array $snapshot, bool $includeBody): array
+{
+    if (mp_community_snapshot_problems($snapshot, true) !== []) {
+        throw new RuntimeException('community owned snapshot invalid');
+    }
+    $withdrawal = $snapshot['_withdrawal'] ?? null;
+    $withdrawn = ($snapshot['withdrawn_at'] ?? null) !== null;
+    if ($withdrawn !== is_array($withdrawal)) {
+        throw new RuntimeException('community owned withdrawal evidence unavailable');
+    }
+    $withdrawalReason = null;
+    if ($withdrawn) {
+        $withdrawalReason = $withdrawal['reason'] ?? null;
+        if (!is_string($withdrawalReason) || trim($withdrawalReason) !== $withdrawalReason
+            || strcmp((string)$snapshot['withdrawn_at'], (string)$snapshot['published_at']) < 0) {
+            throw new RuntimeException('community owned withdrawal evidence invalid');
+        }
+    }
+
+    $view = [
+        'id' => mp_community_store_bigint($snapshot['id'] ?? null),
+        'catalog_key' => (string)$snapshot['catalog_key'],
+        'catalog_revision' => (string)$snapshot['catalog_revision'],
+        'publisher_tenant_id' => mp_community_store_int_id($snapshot['publisher_tenant_id'] ?? null),
+        'source_script_id' => mp_community_store_int_id($snapshot['source_script_id'] ?? null),
+        'source_script_version' => mp_community_store_int_id($snapshot['source_script_version'] ?? null),
+        'name' => (string)$snapshot['name'],
+        'description' => (string)$snapshot['description'],
+        'language' => (string)$snapshot['language'],
+        'platform' => (string)$snapshot['platform'],
+        'risk_level' => (string)$snapshot['risk_level'],
+        'review_required' => (int)$snapshot['review_required'],
+        'risk_signals' => mp_script_risk_signals((string)$snapshot['body']),
+        'published_at' => (string)$snapshot['published_at'],
+        'withdrawn' => $withdrawn,
+        'withdrawn_at' => $withdrawn ? (string)$snapshot['withdrawn_at'] : null,
+    ];
+    if ($includeBody) {
+        $view['body'] = (string)$snapshot['body'];
+        $view['withdrawal_reason'] = $withdrawalReason;
+    }
+    return $view;
+}
+
+/** List this tenant's active and withdrawn publications with unsigned-BIGINT keyset pagination. */
+function mp_community_mine(PDO $pdo, int|string|null $beforeId = null, int $limit = 20): array
+{
+    try { $tenantId = tenant_require(); } catch (Throwable $e) {
+        return mp_community_store_refusal('tenant_mismatch');
+    }
+    if ($pdo->inTransaction()) return mp_community_store_refusal('transaction_active');
+    $before = $beforeId === null ? null : mp_community_store_bigint($beforeId);
+    if (($beforeId !== null && $before === null) || $limit < 1 || $limit > 50) {
+        return mp_community_store_refusal('invalid_request');
+    }
+
+    return mp_community_store_read($pdo, static function () use ($pdo, $tenantId, $before, $limit): array {
+        $authority = mp_community_store_read_tenant($pdo, $tenantId);
+        if (empty($authority['ok'])) return $authority;
+        if ($before === null) {
+            $statement = $pdo->prepare(
+                'SELECT id, catalog_key, catalog_revision, publisher_tenant_id, source_script_id,
+                        source_script_version, name, description, language, platform, risk_level,
+                        review_required, body, published_by, published_at
+                   FROM script_community_publications
+                  WHERE publisher_tenant_id=?
+                  ORDER BY id DESC LIMIT 51'
+            );
+            $statement->execute([$tenantId]);
+        } else {
+            $statement = $pdo->prepare(
+                'SELECT id, catalog_key, catalog_revision, publisher_tenant_id, source_script_id,
+                        source_script_version, name, description, language, platform, risk_level,
+                        review_required, body, published_by, published_at
+                   FROM script_community_publications
+                  WHERE publisher_tenant_id=? AND id<?
+                  ORDER BY id DESC LIMIT 51'
+            );
+            $statement->execute([$tenantId, $before]);
+        }
+        $rows = $statement->fetchAll();
+        if (!is_array($rows)) throw new RuntimeException('community Mine rows unavailable');
+
+        $validated = [];
+        foreach ($rows as $row) {
+            if (!is_array($row)
+                || mp_community_store_int_id($row['publisher_tenant_id'] ?? null) !== $tenantId) {
+                throw new RuntimeException('community Mine ownership mismatch');
+            }
+            $snapshot = mp_community_store_attach_withdrawal($pdo, $row, false);
+            if (mp_community_snapshot_problems($snapshot, true) !== []) {
+                throw new RuntimeException('community Mine snapshot invalid');
+            }
+            $validated[] = $snapshot;
+        }
+
+        $hasMore = count($validated) > $limit;
+        $items = [];
+        foreach (array_slice($validated, 0, $limit) as $snapshot) {
+            $items[] = mp_community_store_owned_view($snapshot, false);
+        }
+        $next = $hasMore && $items !== []
+            ? (string)$items[count($items) - 1]['id']
+            : null;
+        return ['ok' => true, 'reason' => 'listed', 'items' => $items, 'next_before_id' => $next];
+    });
+}
+
+/** Return one owned frozen publication, including body and validated withdrawal reason for review. */
+function mp_community_mine_detail(PDO $pdo, int|string $publicationId): array
+{
+    try { $tenantId = tenant_require(); } catch (Throwable $e) {
+        return mp_community_store_refusal('tenant_mismatch');
+    }
+    if ($pdo->inTransaction()) return mp_community_store_refusal('transaction_active');
+    $publication = mp_community_store_bigint($publicationId);
+    if ($publication === null) return mp_community_store_refusal('invalid_request');
+
+    return mp_community_store_read($pdo, static function () use ($pdo, $tenantId, $publication): array {
+        $authority = mp_community_store_read_tenant($pdo, $tenantId);
+        if (empty($authority['ok'])) return $authority;
+        $snapshot = mp_community_store_read_publication($pdo, $publication);
+        if ($snapshot === null
+            || mp_community_store_int_id($snapshot['publisher_tenant_id'] ?? null) !== $tenantId) {
+            return mp_community_store_refusal('not_visible');
+        }
+        $snapshot = mp_community_store_attach_withdrawal($pdo, $snapshot, false);
+        if (mp_community_snapshot_problems($snapshot, true) !== []) {
+            throw new RuntimeException('community Mine detail invalid');
+        }
+        return [
+            'ok' => true,
+            'reason' => 'owned',
+            'publication' => mp_community_store_owned_view($snapshot, true),
+        ];
+    });
 }
 
 /** Browse active, unwithdrawn, other-tenant publications with unsigned-BIGINT keyset pagination. */

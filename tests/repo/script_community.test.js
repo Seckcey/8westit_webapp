@@ -18,6 +18,17 @@ const rel = {
   doc: 'docs/SCRIPT_COMMUNITY_FOUNDATION.md',
 };
 
+const communityApis = [
+  'mp_community_publish',
+  'mp_community_withdraw',
+  'mp_community_browse',
+  'mp_community_detail',
+  'mp_community_mine',
+  'mp_community_mine_detail',
+  'mp_community_import',
+  'mp_community_upgrade',
+];
+
 function read(file) { return fs.readFileSync(path.join(REPO_ROOT, file), 'utf8').replace(/\r\n/g, '\n'); }
 function stripComments(source) {
   return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/[^\n]*/g, '$1');
@@ -46,10 +57,13 @@ test('every dark-runtime artifact exists and the pure proof passes', (t) => {
 
 test('the closed community store is the only application writer to immutable shared records', () => {
   const store = stripComments(read(rel.store));
-  for (const fn of ['mp_community_publish', 'mp_community_withdraw', 'mp_community_browse',
-    'mp_community_detail', 'mp_community_import', 'mp_community_upgrade']) {
+  for (const fn of communityApis) {
     assert.match(store, new RegExp(`function\\s+${fn}\\s*\\(`), `store must expose ${fn}`);
   }
+  const exposedApis = [...store.matchAll(/^function\s+(mp_community_(?!store_)[a-z0-9_]+)\s*\(/gim)]
+    .map((match) => match[1]);
+  assert.deepEqual(exposedApis.sort(), [...communityApis].sort(),
+    'the dark store must expose exactly the eight reviewed APIs');
   assert.match(store, /INSERT\s+INTO\s+script_community_publications\b/i,
     'publication must append one frozen record');
   assert.match(store, /INSERT\s+INTO\s+script_community_withdrawals\b/i,
@@ -96,8 +110,7 @@ test('the shared-table writer guard catches MySQL rewrite and deletion variants'
 
 test('community APIs derive tenant context and remain unreachable from application entrypoints and libraries', () => {
   const store = stripComments(read(rel.store));
-  for (const fn of ['mp_community_publish', 'mp_community_withdraw', 'mp_community_browse',
-    'mp_community_detail', 'mp_community_import', 'mp_community_upgrade']) {
+  for (const fn of communityApis) {
     const signature = store.match(new RegExp(`function\\s+${fn}\\s*\\(([^)]*)\\)`, 's'));
     assert.ok(signature, `store must define ${fn}`);
     assert.doesNotMatch(signature[1], /tenant/i, `${fn} must not accept caller-supplied tenant identity`);
@@ -118,7 +131,7 @@ test('community APIs derive tenant context and remain unreachable from applicati
     && !file.startsWith('portal/db/'));
   for (const file of applicationPhp) {
     const code = stripComments(read(file));
-    assert.doesNotMatch(code, /script_community_store\.php|\bmp_community_(?:publish|withdraw|browse|detail|import|upgrade)\s*\(/,
+    assert.doesNotMatch(code, /script_community_store\.php|\bmp_community_(?:publish|withdraw|browse|detail|mine|mine_detail|import|upgrade)\s*\(/,
       `${file} must not expose or invoke the dark community runtime`);
   }
 });
@@ -217,8 +230,9 @@ test('CI runs the pure, audit, schema, and runtime proofs exactly once', () => {
 test('the handoff is honest about the dark, unapplied boundary', () => {
   const doc = read(rel.doc).toLowerCase();
   for (const phrase of ['implemented in source only', 'no page', 'no data insert, update, delete, or backfill',
-    'never silently delete or rewrite', 'three separate database-only',
-    'they build or stream no portal bytes', 'one later portal deploy']) {
+    'publisher history', 'withdrawn publications', 'never silently delete or rewrite',
+    'no schema has been applied', 'no portal bytes have been deployed', 'no page, route, controller, api, cron',
+    'three separate database-only', 'they build or stream no portal bytes', 'one later portal deploy']) {
     assert.ok(doc.includes(phrase), `community foundation doc must state: ${phrase}`);
   }
   assert.ok(!/\b\d{1,3}(?:\.\d{1,3}){3}\b/.test(doc), 'the doc must contain no infrastructure address');
