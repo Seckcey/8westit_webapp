@@ -29,25 +29,36 @@ canonical marker was and remains `641dd6b04da9f1f2d143ea844b1c0cdb9512d439`.
 The live SHA belongs to `origin/codex/production-installer-result-hotfix`. It contains eight already-live
 Windows installer and RustDesk hotfix commits after merge base
 `77d2c0ecf6f74d474aa83d649b27d57f1c7e7580`; those commit identities are not ancestors of current `main`.
-`git cherry` shows three are patch-equivalent to work already in `main` and five remain patch-unique. All 24
-paths touched by the hotfix line were also changed on `main`; a read-only three-way merge simulation reports
-11 textual-conflict paths:
+An initial ancestry-only comparison found three patch-equivalent commits, five non-equivalent patches, and 11
+textual conflicts in a dry branch merge. That established that merging the live branch would be unsafe, but it
+did not establish that the deployed fixes were absent from the target tree.
 
-- `portal/public/api/jobs.php`
-- `portal/tests/ImmutableInstallerBootstrap.Tests.ps1`
-- `portal/tests/capabilities_test.php`
-- `portal/tests/immutable_delivery_test.php`
-- `portal/tests/job_dispatch_test.php`
-- `portal/tests/jobs_lib_test.php`
-- `portal/tests/remote_readiness_db_test.php`
-- `portal/tests/remote_readiness_test.php`
-- `portal/tests/rustdesk_reliability_test.php`
-- `tests/repo/macos_remote_m1.test.js`
-- `tests/repo/platform_job_contract.test.js`
+A follow-on range and tree audit closed that question. Each live change has a deliberate reviewed mainline
+counterpart:
 
-Therefore no portal release was attempted. Streaming current `main` without first reconciling the five unique
-patches and their later mainline evolution could remove already-running fixes. This record does not authorize
-merging that other branch or deploying portal bytes.
+| Live commit | Reviewed mainline counterpart | Evidence |
+| --- | --- | --- |
+| `68fa55a` | `6f7542a` in PR #369 | patch-equivalent bootstrap fix |
+| `bc60e5c` | `ef848ac` in PR #369 | patch-equivalent payload pin |
+| `60f0057` | `562a6f1` in PR #369 | current-proof remote gate, retained through later job-safety work |
+| `a030790` | `fc94de1` in PR #374 | expanded RustDesk ownership and v3-readiness release |
+| `f0126af` | `9a34270` in PR #378 | patch-equivalent empty-result initialization |
+| `b45e577` | `2b1b002` in PR #379 | handoff fix plus disposable Windows integration proof |
+| `79d18d5` | `4ce4c7a` in PR #381 | pre-cache diagnostics plus explicit stage tests |
+| `641dd6b` | `2dadd92` in PR #383 | empty-residue recovery plus stronger ACL/product/process evidence |
+
+At audited target `9baf068a4fefa6368447d2b7223d71bc066cad8a`, 13 of the 24 hotfix-touched paths are byte-identical to live.
+Ten of the remaining 11 are tests and are excluded from the portal release. The only changed deployable overlap,
+`public/api/jobs.php`, retains the platform/capability gate and adds the fail-closed Self-Healing v2 claim and
+strict result-normalization contract. No installer-delivery, bootstrap, RustDesk, readiness, capability, agent,
+heartbeat, requeue, deploy-page, or remote-page runtime file appears in the release delta.
+
+Protected read-only audit
+[`32555370118`](https://github.com/Seckcey/8westit_webapp/actions/runs/32555370118) then built the exact target
+release as 34 changed files, zero deletions, planned the Mine-index migration with no database connection or
+changes, proved the receiver state matches `641dd6b04da9f1f2d143ea844b1c0cdb9512d439`, and returned `AUDIT OK`
+for the live deployable baseline. The apparent hotfix-rollback blocker is therefore cleared without merging the
+divergent live branch. This record still does not authorize deploying portal bytes.
 
 ## Production migration-tool synchronization
 
@@ -83,9 +94,8 @@ verified before installation.
 
 ## Next safe slice
 
-First reconcile the five patch-unique live changes and the three patch-equivalent commit identities with current
-`main` in a separately reviewed integration change, resolving the 11 conflict files without overwriting either
-line. Only after that source-history problem is resolved may a separately
-authorized protected portal release select the Mine-index tail, re-verify the entire receipted chain, and
-stream the application with every new switch still off. A later named house-device canary and named-tenant
-sharing test remain separate, bounded decisions.
+The source-tree reconciliation and read-only protected audit are complete; no hotfix-branch merge is needed.
+The next separately authorized protected portal release must target the then-current exact `main`, select the
+Mine-index tail, re-verify the entire receipted chain, and stream the 34-file application delta with every new
+switch still off. A later named house-device canary and named-tenant sharing test remain separate, bounded
+decisions.

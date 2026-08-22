@@ -11,9 +11,11 @@ required order through database-only protected runs `32554087421`, `32554130808`
 `32554210713`, each with its own verified backup, exact-schema proof, and receipt. Every new feature surface
 finished empty and inert. No portal bytes shipped, the accepted live portal SHA stayed
 `641dd6b04da9f1f2d143ea844b1c0cdb9512d439`, all community publish/import/upgrade gates remain off, and no live
-sharing, withdrawal, upgrade, v2 policy, job, or activation occurred.** The next portal release is deliberately
-blocked until current `main` is reconciled with the live installer/RustDesk line: three commits are
-patch-equivalent, five patches remain unique, and a dry merge reports 11 conflict files. See the
+sharing, withdrawal, upgrade, v2 policy, job, or activation occurred.** The live installer/RustDesk divergence
+has been reconciled by tree evidence without merging its branch: all eight fixes have reviewed mainline
+counterparts, all hotfix runtime files are byte-identical at the audited target except `api/jobs.php`, whose
+delta adds the fail-closed v2 contract, and protected audit `32555370118` proved a 34-file/zero-deletion release
+against the exact live baseline. Portal deployment still requires a separate explicit authorization. See the
 [`database-foundation production record`](deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md)
 and canonical [`resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md).
 

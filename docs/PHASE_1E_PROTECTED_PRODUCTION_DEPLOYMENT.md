@@ -153,13 +153,15 @@ below are retained as historical evidence:
 > `641dd6b04da9f1f2d143ea844b1c0cdb9512d439` is the accepted live portal state as of 2026-08-21 PDT.
 > It is the tip of the live-only Windows installer/RustDesk hotfix line on
 > `origin/codex/production-installer-result-hotfix`: eight commits after merge base
-> `77d2c0ecf6f74d474aa83d649b27d57f1c7e7580` that are not ancestors of current `main`. Three are
-> patch-equivalent to mainline changes, five remain patch-unique, all 24 touched paths overlap mainline work,
-> and a dry merge reports 11 conflict files. The marker was
+> `77d2c0ecf6f74d474aa83d649b27d57f1c7e7580` that are not ancestors of current `main`. A follow-on range/tree
+> audit proved all eight have reviewed mainline counterparts (PRs #369/#374/#378/#379/#381/#383). Thirteen of
+> 24 hotfix-touched paths are byte-identical; ten of the 11 differences are non-deployed tests, and the only
+> deployed overlap adds the v2 job-claim/result safety contract. Protected read-only audit `32555370118`
+> built 34 changes / 0 deletions and returned `AUDIT OK` against the exact live baseline. No hotfix-branch merge
+> is required. The marker was
 > re-read before every Self-Healing/script-library database-only migration and after the fourth run; it did
-> not change. Current `main` is `2470415280e8eda2638d62c5a9ad17ca2d7fe36a`, so a portal release must not
-> stream until the two source lines are deliberately reconciled; otherwise it could remove already-live
-> installer/remote-support fixes. The database-only runs and receipts are recorded in
+> not change. The audited source target was `9baf068a4fefa6368447d2b7223d71bc066cad8a`; portal bytes remain
+> undeployed pending a separate explicit authorization. The database-only runs and receipts are recorded in
 > [`deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md`](deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md).
 >
 > Earlier accepted production, now historical:
