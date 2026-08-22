@@ -126,9 +126,10 @@ The database portion of this deployment plumbing is now live. Production-side to
 exact source target `2470415280e8eda2638d62c5a9ad17ca2d7fe36a` and hash-verified, then protected database-only
 run [`32554087421`](https://github.com/Seckcey/8westit_webapp/actions/runs/32554087421) made a verified backup,
 applied the migration, verified both exact tables empty, and wrote receipt
-`milepost-migration-receipt-20260822T052054Z-2470415280e8eda2638d62c5a9ad17ca2d7fe36a.json`. Portal code has
-not been streamed, the passive verifier has not been scheduled, and no policy, approval, automation, job, or
-outcome has been created. Full evidence is in the
+`milepost-migration-receipt-20260822T052054Z-2470415280e8eda2638d62c5a9ad17ca2d7fe36a.json`. The dark portal
+code later deployed at `17b8fadf7eb1f468b7e9760aa32a488c36686b3e` through run `32556446765`. The passive
+verifier has not been scheduled, and no policy, approval, automation, job, or outcome has been created. Full
+evidence is in the
 [`database-foundation production record`](deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md).
 
 ## Separate gates after Slice 1
@@ -140,13 +141,12 @@ outcome has been created. Full evidence is in the
    `f4a1abb2fcbf1f99c79a0ff8b3bbed133e1c86bf121d098dcb3ee9bb09f3e793`; the prior tools remain in a
    server-side rollback directory.
 3. Reconcile the current production host, checkout, exact SHA, database state, cron inventory, automation
-   switches, enabled rows, and approval inventory. **Host, SHA, database prerequisites, and community gates
-   were reconciled before the database runs. The live portal is `641dd6b04da9f1f2d143ea844b1c0cdb9512d439`
-   and contains eight hotfix commits absent from current `main`; source-history reconciliation remains a hard
-   prerequisite to portal deployment.**
-4. Deploy dark. **The pinned v2 migration and all three dependent script-library migrations are complete with
-   verified empty state.** Portal code deployment, passive-verifier scheduling, and signed-in zero-behavior
-   acceptance remain. Do not import, approve, enable, or flip a switch.
+   switches, enabled rows, and approval inventory. **Complete for the dark release: the live portal is
+   `17b8fadf7eb1f468b7e9760aa32a488c36686b3e`; exact-tree and zero-delta post-audit evidence passed.**
+4. Deploy dark. **Complete.** The pinned v2 migration and all three dependent script-library migrations are
+   verified empty, the portal source is deployed, and all new release gates remain off. Passive-verifier
+   scheduling and a signed-in zero-behavior/canary decision remain separate. Do not import, approve, enable, or
+   flip a switch.
 5. Separately authorize one named Windows house device and exact repair for a success and deliberate-failure
    canary. Prove fresh recovery, failure classification, duplicate suppression, circuit breaking, kill-switch
    behavior, tenant isolation, and zero jobs to foreign, Mac, Linux, stale, archived, isolated, or maintenance

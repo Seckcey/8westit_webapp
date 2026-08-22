@@ -6,7 +6,10 @@
 
 **Source merge:** [PR #384](https://github.com/Seckcey/8westit_webapp/pull/384)
 
-**Live portal state before and after:** `641dd6b04da9f1f2d143ea844b1c0cdb9512d439`
+**Live portal state during the database-only window:** `641dd6b04da9f1f2d143ea844b1c0cdb9512d439`
+
+**Application release:** deployed dark at `17b8fadf7eb1f468b7e9760aa32a488c36686b3e` through protected run
+[`32556446765`](https://github.com/Seckcey/8westit_webapp/actions/runs/32556446765)
 
 ## Result
 
@@ -23,8 +26,9 @@ community publish/import/upgrade gates remained false.
 ## Reconciled release boundary
 
 `origin/main` and the reviewed source target were both
-`2470415280e8eda2638d62c5a9ad17ca2d7fe36a` immediately before every dispatch. The production receiver's
-canonical marker was and remains `641dd6b04da9f1f2d143ea844b1c0cdb9512d439`.
+`2470415280e8eda2638d62c5a9ad17ca2d7fe36a` immediately before every database-only dispatch. The production
+receiver's canonical marker stayed `641dd6b04da9f1f2d143ea844b1c0cdb9512d439` throughout that window and
+later advanced to `17b8fadf7eb1f468b7e9760aa32a488c36686b3e` through the protected application release below.
 
 The live SHA belongs to `origin/codex/production-installer-result-hotfix`. It contains eight already-live
 Windows installer and RustDesk hotfix commits after merge base
@@ -57,8 +61,9 @@ Protected read-only audit
 [`32555370118`](https://github.com/Seckcey/8westit_webapp/actions/runs/32555370118) then built the exact target
 release as 34 changed files, zero deletions, planned the Mine-index migration with no database connection or
 changes, proved the receiver state matches `641dd6b04da9f1f2d143ea844b1c0cdb9512d439`, and returned `AUDIT OK`
-for the live deployable baseline. The apparent hotfix-rollback blocker is therefore cleared without merging the
-divergent live branch. This record still does not authorize deploying portal bytes.
+for the live deployable baseline. The apparent hotfix-rollback blocker was therefore cleared without merging
+the divergent live branch. That database-only checkpoint did not authorize portal deployment; the later
+`17b8fad…` release was separately authorized and is recorded below.
 
 ## Production migration-tool synchronization
 
@@ -82,9 +87,12 @@ verified before installation.
 | 3 | `script_community_foundation` | [32554169787](https://github.com/Seckcey/8westit_webapp/actions/runs/32554169787) | `milepost-dbbackup-20260822T052249Z-2470415280e8eda2638d62c5a9ad17ca2d7fe36a.sql`; SHA-256 `828cd67b82f7fea484652e4e7f70277144a8785477fdfa227462946f2dcb87cf` | `milepost-migration-receipt-20260822T052249Z-2470415280e8eda2638d62c5a9ad17ca2d7fe36a.json` | Immutable publication/withdrawal evidence and copy provenance exact at S3 and empty. |
 | 4 | `script_community_mine_index` | [32554210713](https://github.com/Seckcey/8westit_webapp/actions/runs/32554210713) | `milepost-dbbackup-20260822T052347Z-2470415280e8eda2638d62c5a9ad17ca2d7fe36a.sql`; SHA-256 `ad2ddf4a0c128beb2614c1f0af65a6ff7d68d1100cf525e4ca87d43f323b4896` | `milepost-migration-receipt-20260822T052347Z-2470415280e8eda2638d62c5a9ad17ca2d7fe36a.json` | Exact Mine publisher-history index at I1; zero publication rows preserved. |
 
-## What remains off
+## Application release and what remains off
 
-- No portal bytes from PR #384 or its feature chain have been deployed.
+- The dark portal source from PR #384 and its feature chain is deployed. Before the stream, audit
+  `32556411324` re-verified the full receipted chain tail without a database write; deploy `32556446765`
+  idempotently re-verified the Mine index and released the application; post-audit `32556536097` proved a
+  zero-delta accepted tree.
 - No passive Self-Healing v2 verifier schedule has been installed.
 - No Self-Healing v2 policy or outcome exists.
 - No community script has been published, withdrawn, imported, or upgraded in production.
@@ -92,10 +100,10 @@ verified before installation.
   `script_community.upgrade_enabled` remain false.
 - No named-device canary, named-tenant sharing acceptance, client expansion, or fleet rollout has occurred.
 
-## Next safe slice
+## Next safe slices
 
-The source-tree reconciliation and read-only protected audit are complete; no hotfix-branch merge is needed.
-The next separately authorized protected portal release must target the then-current exact `main`, select the
-Mine-index tail, re-verify the entire receipted chain, and stream the 34-file application delta with every new
-switch still off. A later named house-device canary and named-tenant sharing test remain separate, bounded
-decisions.
+The source-tree reconciliation, dark portal release, and post-deploy audit are complete; no hotfix-branch merge
+is needed. Self-Healing v2 next requires a separately authorized named Windows house-device canary that proves
+fresh recovery and deliberate-failure evidence without expanding to a client. Script sharing next requires a
+separately authorized named-tenant acceptance test and explicit decisions for each publish/import/upgrade gate.
+Neither is authorized by this release.

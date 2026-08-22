@@ -150,7 +150,19 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `641dd6b04da9f1f2d143ea844b1c0cdb9512d439` is the accepted live portal state as of 2026-08-21 PDT.
+> `17b8fadf7eb1f468b7e9760aa32a488c36686b3e` is the accepted live portal state as of 2026-08-21 PDT.
+> PR #387 merged the Windows installer four-hour transfer window and private-relay viewer guidance. Exact-main
+> CI `32556047632` passed all 11 jobs. A first audit `32556332699` safely refused before production access
+> because the required, already database-staged Mine-index tail was omitted; corrected read-only audit
+> `32556411324` passed after exact server-tool hash verification. Protected deploy `32556446765` idempotently
+> re-verified that migration tail, advanced the portal, and preserved all new application switches off.
+> Post-deploy audit `32556536097` reported a zero-delta live tree. Direct EC2 checks proved the state marker,
+> active Apache/MySQL, exact Git blobs for all five changed installer/support runtime files, and a live Windows
+> transfer TTL of 14,400 seconds. **Next
+> `expected_current_sha=17b8fadf7eb1f468b7e9760aa32a488c36686b3e`.**
+>
+> Earlier accepted production, now historical:
+> `641dd6b04da9f1f2d143ea844b1c0cdb9512d439` was the accepted live portal state earlier on 2026-08-21 PDT.
 > It is the tip of the live-only Windows installer/RustDesk hotfix line on
 > `origin/codex/production-installer-result-hotfix`: eight commits after merge base
 > `77d2c0ecf6f74d474aa83d649b27d57f1c7e7580` that are not ancestors of current `main`. A follow-on range/tree
@@ -160,8 +172,9 @@ below are retained as historical evidence:
 > built 34 changes / 0 deletions and returned `AUDIT OK` against the exact live baseline. No hotfix-branch merge
 > is required. The marker was
 > re-read before every Self-Healing/script-library database-only migration and after the fourth run; it did
-> not change. The audited source target was `9baf068a4fefa6368447d2b7223d71bc066cad8a`; portal bytes remain
-> undeployed pending a separate explicit authorization. The database-only runs and receipts are recorded in
+> not change. The audited source target was `9baf068a4fefa6368447d2b7223d71bc066cad8a`; at that historical
+> checkpoint portal bytes were still pending separate authorization. The current `17b8fad…` release above
+> supersedes that pending state. The database-only runs and receipts are recorded in
 > [`deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md`](deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md).
 >
 > Earlier accepted production, now historical:
@@ -276,7 +289,8 @@ below are retained as historical evidence:
 > CLOSED 0/0; its ≈11-minute fail-closed window recorded in the roadmap), and the Slice A release
 > `1d0e63e…` (PR #299 — query-aware-only svc verifier; a first audit dispatch was correctly
 > REFUSED by the exact-SHA gate on a hand-typed SHA).
-> **Next `expected_current_sha=641dd6b04da9f1f2d143ea844b1c0cdb9512d439`.**
+> The next release now uses the current `17b8fad…` baseline recorded above; this historical block must not be
+> reused as an `expected_current_sha` instruction.
 >
 > Superseded (releases between T-2 and this one — `463aee10…` T-5 PR #291, `927d3296…` T-4 PR #289,
 > `1ac0920e…` T-3 follow-up PR #287, `a87a8384…` T-3 PR #285 — are recorded with full evidence in

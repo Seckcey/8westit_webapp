@@ -40,15 +40,39 @@ into this record.
 ## Verification
 
 - `php portal/tests/immutable_delivery_test.php`
-  - 160 checks passed before the Windows transfer helper assertion was added; the final suite includes the
-    additional transfer-window regression check.
+  - 161 checks passed, including the Windows transfer-window regression.
 - `Invoke-Pester portal/tests/ImmutableInstallerBootstrap.Tests.ps1`
   - 101 passed, 0 failed, 2 environment-dependent tests skipped.
 - PHP syntax checks passed for the changed delivery library, deployment page, remote page, and sample
   configuration.
 
-## Release boundary
+## Production release
 
-This document describes the prepared hotfix. It is not evidence that the branch was merged or deployed.
-Production is fixed only after the protected code release completes and a newly downloaded installer is
-accepted by the live manifest and artifact endpoints.
+The hotfix was merged in [PR #387](https://github.com/Seckcey/8westit_webapp/pull/387) as
+`17b8fadf7eb1f468b7e9760aa32a488c36686b3e`. The exact merge passed all 11 `main` CI jobs in
+[run 32556047632](https://github.com/Seckcey/8westit_webapp/actions/runs/32556047632).
+
+The protected release sequence was:
+
+1. An initial read-only dispatch, run `32556332699`, correctly refused before production access because the
+   target introduced a previously database-staged migration chain and the tail selection was omitted.
+2. The corrected read-only audit, [run 32556411324](https://github.com/Seckcey/8westit_webapp/actions/runs/32556411324),
+   selected the already-applied Mine-index tail, verified the exact server tools, planned the migration without
+   a database write, and proved the live `641dd6b…` baseline.
+3. Protected deploy [run 32556446765](https://github.com/Seckcey/8westit_webapp/actions/runs/32556446765)
+   idempotently re-verified the receipted migration tail and advanced the portal to `17b8fad…`.
+4. Zero-delta post-deploy audit
+   [run 32556536097](https://github.com/Seckcey/8westit_webapp/actions/runs/32556536097) passed with
+   `expected_sha=expected_current_sha=17b8fad…`.
+
+Direct EC2 acceptance then proved the receiver state marker is the exact merge SHA, Apache and MySQL are
+active, and the five changed installer/customer-support files are byte-identical to their Git blobs. Executing
+the deployed delivery helper against protected production configuration returned `14400` seconds. A fresh S16
+laptop also completed the normal Milepost download/install/enrollment path. That successful prompt install is
+useful acceptance evidence, but it is not a four-hour delay test; the four-hour behavior is established by the
+live helper result plus the regression suites above.
+
+RustDesk remains a separate operator boundary: Milepost-managed endpoints receive the protected relay profile
+automatically, while a separately installed stock technician viewer must use the matching protected 8 West
+viewer profile. Never put that profile or its credentials in source control, documentation, screenshots, or
+support logs.

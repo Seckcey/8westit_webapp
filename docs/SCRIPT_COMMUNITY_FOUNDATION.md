@@ -1,13 +1,14 @@
 # Community Script Library — Reviewed Publish, Withdraw, Import, and Confirmed Upgrade
 
-**Status: the application is implemented in source only; its database foundation is applied. The complete
-community application chain is merged on GitHub through `2470415280e8eda2638d62c5a9ad17ca2d7fe36a` via
-PR #384, including reviewed publish, owner withdrawal, and confirmed private-copy upgrade. Publish, import,
-and confirmed upgrade each have a separate literal-true release gate that is default off.
+**Status: the dark application is deployed and its database foundation is applied. The complete community
+application chain merged through `2470415280e8eda2638d62c5a9ad17ca2d7fe36a` via PR #384 and deployed with
+portal release `17b8fadf7eb1f468b7e9760aa32a488c36686b3e`, including reviewed publish, owner withdrawal, and
+confirmed private-copy upgrade. Publish, import, and confirmed upgrade each have a separate literal-true
+release gate that is default off.
 Withdrawal deliberately has no release gate so a publisher retains an emergency recall path after a future portal
-release. The four ordered database migrations now have verified production receipts, but no feature portal
-bytes have been deployed and nothing has been published, shared, imported, withdrawn, approved, enabled,
-scheduled, or executed in production.** See the canonical
+release. The four ordered database migrations have verified production receipts and the dark portal source
+deployed, but nothing has been published, shared, imported, withdrawn, approved, enabled, scheduled, or
+executed in production.** See the canonical
 [`2026-08-21 resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md) for the merged PR chain and exact
 restart point.
 
@@ -22,8 +23,9 @@ risk evidence, and current version-bound approval; it may issue a publish intent
 `public/script_library_upgrade_review.php` calls the fifth bounded read, shows the complete current local body
 beside the complete target frozen body, and may issue a single-use reviewed intent only while
 `script_community.upgrade_enabled` is literal `true`. The four POST actions may each invoke only their exact
-closed-store operation. None approves, schedules, automates, dispatches, or runs a script. They have not been
-deployed. Every execution path continues to read only a tenant's own mutable scripts plus product-built-in rows.
+closed-store operation. None approves, schedules, automates, dispatches, or runs a script. They are deployed
+behind the independent default-off gates. Every execution path continues to read only a tenant's own mutable
+scripts plus product-built-in rows.
 
 ## Safety boundary
 
@@ -281,13 +283,15 @@ schedule, dispatch, job, or
 execution path reads a publication. This application slice adds no schema;
 the Mine index was a separate protected migration. All four schemas have been applied to production in four
 separate database-only runs, with live receipts, exact verification, and zero data insert, update, delete, or
-backfill by the feature chain. No portal bytes have been deployed for this slice. Server-tool synchronization,
-operator confirmation, backup verification, protected apply, and receipt verification are complete; any portal
-release remains a separate human-authorized gate. The completed production sequence used four separate
+backfill by the feature chain. The dark portal source deployed at
+`17b8fadf7eb1f468b7e9760aa32a488c36686b3e` through protected run `32556446765`, after an idempotent
+Mine-index tail verification; every sharing switch remained off. Server-tool synchronization, operator
+confirmation, backup verification, protected apply, receipt verification, application deployment, and
+zero-delta post-audit are complete. The database sequence used four separate
 database-only `migrate` runs: Self-Healing v2 storage first, built-in catalog provenance second, this community
 foundation third, and the Mine publisher-history index fourth. They built or streamed no portal bytes and did
-not change accepted deployment state. One later portal deploy
-must select the Mine-index tail again so
-the protected runner idempotently re-verifies the complete receipted chain before any portal bytes stream.
-Applying either community schema does not authorize a portal release, shared publishing, a gate change, an automatic fix,
-or a canary.
+not change accepted deployment state during that database-only window. The later portal deploy selected the
+Mine-index tail again, as required, so the protected runner re-verified the complete receipted chain before the
+portal bytes streamed.
+Applying either community schema did not authorize the later portal release and still does not authorize shared
+publishing, a gate change, an automatic fix, or a canary.
