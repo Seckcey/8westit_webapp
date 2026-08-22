@@ -74,7 +74,7 @@ function mp_remote_page_render_viewer_guidance(): void
         a healthy endpoint as “Offline.” A stock viewer will not connect until its server profile is changed.
         <ol class="small" style="margin:10px 0 0 20px">
           <li>In RustDesk, open <b>Settings → Network</b> and unlock the network settings.</li>
-          <li>Import the protected 8 West server configuration from approved operator storage, then select <b>Apply</b>.</li>
+          <li>Import the protected 8 West viewer profile (ID server, relay server, and public key) from approved operator storage, then select <b>Apply</b>.</li>
           <li>Return here and select <b>Open RustDesk</b>.</li>
         </ol>
         Milepost intentionally does not display or embed the protected server profile here. Ask an 8 West
