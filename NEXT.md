@@ -246,11 +246,12 @@ with the index absent (I0) to reach the one exact indexed state (I1). Its separa
 `APPLY MILEPOST SCRIPT COMMUNITY MINE INDEX MIGRATION` and
 `SYNCED MILEPOST SCRIPT COMMUNITY MINE INDEX TOOLS FOR <target-sha>`. The four ordered database-only
 `migrate` runs are complete. The next release must select the Mine-index tail so it idempotently re-verifies all
-receipts and live schema before streaming code. That portal release is blocked until the divergent live
-installer/RustDesk line at `641dd6b04da9f1f2d143ea844b1c0cdb9512d439` is reconciled with current `main`:
-three commits are patch-equivalent, five patches remain unique, and a dry merge reports 11 conflict files.
-Streaming `main` first could roll back live behavior. Tenant-facing deployment, publish/import/upgrade gate
-decisions, and production sharing remain future gates. Owner withdrawal
+receipts and live schema before streaming code. The divergent live installer/RustDesk line at
+`641dd6b04da9f1f2d143ea844b1c0cdb9512d439` is reconciled by evidence without merging it: all eight changes have
+reviewed mainline counterparts, 13 runtime paths are byte-identical, ten remaining differences are tests, and
+the one deployed overlap adds the v2 job safety contract. Protected audit `32555370118` proved the exact live
+baseline and a 34-file/zero-deletion payload. Tenant-facing deployment, publish/import/upgrade gate decisions,
+and production sharing remain future gates. Owner withdrawal
   must remain available after any tenant-facing deployment. Every import creates a private
 tenant-owned copy without running it or approving scheduled/automatic use; the existing confirmed manual
 per-device admin run remains available. The index payload pins `SET SESSION lock_wait_timeout = 5`,

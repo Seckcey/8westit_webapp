@@ -118,12 +118,11 @@ The database order completed successfully as four separate protected runs:
 3. Community foundation — run `32554169787`
 4. Mine publisher-history index — run `32554210713`
 
-All four verified receipts now exist, but the live portal SHA
-`641dd6b04da9f1f2d143ea844b1c0cdb9512d439` contains a divergent installer/RustDesk hotfix line: three commits
-are patch-equivalent to mainline work, five patches remain unique, every one of its 24 paths also changed on
-`main`, and a dry merge reports 11 conflict files. The next bounded slice is to reconcile those source lines
-without overwriting either line.
-Only after that may a separately authorized portal release re-verify the full chain and stream code with all
-new gates still off. Self-Healing v2 then requires a named Windows house-device canary, fresh recovery and
-failure evidence, and a soak period before any named-client expansion. Tenant sharing still requires a named
-tenant acceptance test and separate gate decisions.
+All four verified receipts now exist. The divergent live installer/RustDesk branch was reconciled by range and
+tree evidence, not merged: all eight changes have reviewed mainline counterparts, the audited deployable target
+preserves the live hotfix runtime bytes, and its only changed overlap (`api/jobs.php`) adds v2 claim/result
+safety. Protected audit `32555370118` proved the exact live baseline and built 34 changed files with zero
+deletions. The next bounded slice is a separately authorized portal release that re-verifies the full chain and
+streams code with all new gates still off. Self-Healing v2 then requires a named Windows house-device canary,
+fresh recovery and failure evidence, and a soak period before any named-client expansion. Tenant sharing still
+requires a named tenant acceptance test and separate gate decisions.
