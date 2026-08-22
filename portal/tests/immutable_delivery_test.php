@@ -68,12 +68,12 @@ t('unknown extra field is rejected', id_verify_install_ticket($sub, $forge(array
 t('missing field is rejected', id_verify_install_ticket($sub, $forge(['v' => 1, 'purpose' => ID_PURPOSE_INSTALL, 'kid' => 5, 'iat' => $now, 'exp' => $now + 600]), $now) === null);
 t('non-int kid is rejected', id_verify_install_ticket($sub, $forge(array_merge($base, ['kid' => '5'])), $now) === null);
 t('invalid nonce shape is rejected', id_verify_install_ticket($sub, $forge(array_merge($base, ['nonce' => 'not/valid+base64=='])), $now) === null);
-t('excessive lifetime (> 60 min) is rejected', id_verify_install_ticket($sub, $forge(array_merge($base, ['exp' => $now + 3601])), $now) === null);
+t('excessive lifetime (> 4 hours) is rejected', id_verify_install_ticket($sub, $forge(array_merge($base, ['exp' => $now + 14401])), $now) === null);
 t('non-positive lifetime is rejected', id_verify_install_ticket($sub, $forge(array_merge($base, ['iat' => $now, 'exp' => $now])), $now) === null);
-t('maker clamps an over-long TTL to the 60-min ceiling', (static function () use ($sub, $now) {
+t('maker clamps an over-long TTL to the 4-hour ceiling', (static function () use ($sub, $now) {
     $tk = id_make_install_ticket($sub, 7, 99999, $now, str_repeat('a', 16));
-    // still valid now, but must be expired shortly after the 3600s ceiling
-    return id_verify_install_ticket($sub, $tk, $now) === 7 && id_verify_install_ticket($sub, $tk, $now + 3601) === null;
+    // still valid now, but must be expired shortly after the 14400s ceiling
+    return id_verify_install_ticket($sub, $tk, $now) === 7 && id_verify_install_ticket($sub, $tk, $now + 14401) === null;
 })());
 
 /* ── Authorization-header parsing ─────────────────────────────────────────────────────────────── */
@@ -88,12 +88,15 @@ t('does NOT read a query-string ticket', (static function () use ($ticket) {
     return $ok;
 })());
 
-/* ── Delivery config: legacy by default; hard TTL ceiling ─────────────────────────────────────── */
+/* ── Delivery config: legacy by default; transfer-safe TTL with hard ceiling ─────────────────── */
 t('mode defaults to legacy when unset', id_delivery_config([])['mode'] === 'legacy');
 t('mode defaults to legacy on an unknown value', id_delivery_config(['mode' => 'weird'])['mode'] === 'legacy');
 t('immutable mode is honored explicitly', id_delivery_config(['mode' => 'immutable'])['mode'] === 'immutable');
-t('ttl is clamped to the 3600s ceiling', id_delivery_config(['install_ticket_ttl_seconds' => 999999])['install_ticket_ttl_seconds'] === 3600);
+t('ttl defaults to the 4-hour transfer window', id_delivery_config([])['install_ticket_ttl_seconds'] === 14400);
+t('ttl is clamped to the 14400s ceiling', id_delivery_config(['install_ticket_ttl_seconds' => 999999])['install_ticket_ttl_seconds'] === 14400);
 t('ttl below the floor is raised', id_delivery_config(['install_ticket_ttl_seconds' => 1])['install_ticket_ttl_seconds'] === 60);
+t('Windows transfer tickets upgrade the former 30-minute config to four hours',
+    id_windows_transfer_ticket_ttl(['install_ticket_ttl_seconds' => 1800]) === 14400);
 t('thumbprints are normalized to 40-hex upper', id_delivery_config(['allowed_thumbprints' => ['aa:bb', str_repeat('a', 40)]])['allowed_thumbprints'] === [strtoupper(str_repeat('a', 40))]);
 
 /* ── Deployment-row validity ──────────────────────────────────────────────────────────────────── */

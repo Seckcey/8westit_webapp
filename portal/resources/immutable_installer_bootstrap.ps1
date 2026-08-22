@@ -34,6 +34,7 @@ $Script:LAST_INSTALL_STAGE = 'administrator_check'
 $Script:LAST_CACHE_PREP_STAGE = 'not_started'
 $Script:LAST_INSTALLER_EXIT_CODE = 1
 $Script:LAST_RESULT_LOG = $null
+$Script:LAST_HTTP_STATUS = 0
 
 function Test-MpIsAdministrator {
     $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
@@ -67,8 +68,20 @@ function Get-MpAuthHeaders([string]$Ticket) {
 function Invoke-MpManifestRequest {
     param([Parameter(Mandatory)][string]$Url, [Parameter(Mandatory)][string]$Ticket)
     # No redirects, no credentials in the URL, Authorization header only.
-    return Invoke-RestMethod -Method Get -Uri $Url -Headers (Get-MpAuthHeaders $Ticket) `
-        -MaximumRedirection 0 -TimeoutSec 60 -ErrorAction Stop
+    try {
+        return Invoke-RestMethod -Method Get -Uri $Url -Headers (Get-MpAuthHeaders $Ticket) `
+            -MaximumRedirection 0 -TimeoutSec 60 -ErrorAction Stop
+    } catch {
+        # Record only the numeric HTTP status for safe public guidance. Never retain or print the
+        # response body, request headers, ticket, or exception text.
+        $Script:LAST_HTTP_STATUS = 0
+        try {
+            if ($null -ne $_.Exception.Response -and $null -ne $_.Exception.Response.StatusCode) {
+                $Script:LAST_HTTP_STATUS = [int]$_.Exception.Response.StatusCode
+            }
+        } catch { $Script:LAST_HTTP_STATUS = 0 }
+        throw
+    }
 }
 
 function Invoke-MpArtifactDownload {
@@ -927,6 +940,7 @@ function Invoke-MilepostImmutableInstall {
     $Script:LAST_CACHE_PREP_STAGE = 'not_started'
     $Script:LAST_INSTALLER_EXIT_CODE = 1
     $Script:LAST_RESULT_LOG = $null
+    $Script:LAST_HTTP_STATUS = 0
 
     # This is the first operational gate. The generated CMD performs UAC elevation before it creates
     # even a temp directory; this second check prevents direct/non-elevated PS1 execution from reaching
@@ -1081,7 +1095,12 @@ function Get-MpSafeFailureGuidance {
         'input_validation' { return 'The generated Milepost install inputs did not pass validation.' }
         'protected_cache' { return 'Protected installer storage could not be prepared. Existing Milepost data was left untouched.' }
         'security_preflight' { return 'The local security-product check could not be completed.' }
-        'manifest_request' { return 'The laptop could not retrieve the Milepost install instructions.' }
+        'manifest_request' {
+            if ($Script:LAST_HTTP_STATUS -eq 401) {
+                return 'This downloaded installer is expired or invalid. Download a fresh Milepost installer and run it within four hours.'
+            }
+            return 'The laptop could not retrieve the Milepost install instructions. Check its internet connection, then download a fresh installer and retry.'
+        }
         'manifest_validation' { return 'The Milepost install instructions did not pass validation.' }
         'artifact_download' { return 'The signed Milepost installer could not be downloaded.' }
         'artifact_verification' { return 'The downloaded installer did not pass integrity or signing checks.' }

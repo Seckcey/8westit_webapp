@@ -48,7 +48,7 @@ return [
     // 'legacy' remains available as a rollback during migration.
     'installer_delivery' => [
         'mode'                       => 'legacy',        // 'legacy' | 'immutable'
-        'install_ticket_ttl_seconds' => 1800,            // install-ticket lifetime; HARD max 3600 (60 min)
+        'install_ticket_ttl_seconds' => 14400,           // install-ticket lifetime; HARD max 14400 (4 hours)
         'require_authenticode'       => false,           // when true, the bootstrap fails closed unless the
                                                          //   MSI is Authenticode-valid with an allowed signer
         'expected_publisher'         => '8 West Ventures, LLC', // required signer subject substring (when required; matches the issued Trusted Signing subject CN/O)
