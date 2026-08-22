@@ -8,6 +8,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/tenancy.php';   // the seam + the T-3 resolvers (tenant_resolve_by)
 require_once __DIR__ . '/client_dashboard.php';
+require_once __DIR__ . '/suite_preferences.php';
 
 /** Suite-wide MFA event contract shared by every 8 West IT 365 consumer. */
 const SUITE_MFA_POLICY_VERSION = 'suite-mfa-v1';
@@ -423,16 +424,17 @@ function suite_sso_refresh_claims(?array $verifiedClaims = null): void
     // The entitlement list rides the etag too: a product granted or revoked at id.8westit.com must
     // change the app drawer on the next token, not linger until the theme happens to change.
     $productsSig = json_encode($claims['8west:products'] ?? null);
+    $preferencesSig = json_encode($claims['8west:preferences'] ?? null);
     $etag = $claims['sub'] . '|' . ($claims['8west:theme'] ?? '') . '|' . ($claims['8west:avatar'] ?? '')
-        . '|' . (string)$productsSig . '|' . ($claims['exp'] ?? '');
+        . '|' . (string)$productsSig . '|' . (string)$preferencesSig . '|' . ($claims['exp'] ?? '');
     if (($_SESSION['suite_claims_etag'] ?? '') === $etag) return;
     $_SESSION['suite_claims_etag'] = $etag;
     // Stored verbatim from the VERIFIED token; suite_apps.php filters it closed-world at render.
     // Its presence is also how the drawer knows this is a suite session at all (a local Milepost
     // login never sets it), so it is written on every refresh — including as [] — never left stale.
     $_SESSION['suite_products'] = is_array($claims['8west:products'] ?? null) ? $claims['8west:products'] : [];
-    $_SESSION['suite_theme'] = in_array($claims['8west:theme'] ?? '', ['dark', 'light', 'system'], true)
-        ? $claims['8west:theme'] : 'system';
+    $_SESSION['suite_preferences'] = suite_preferences_from_claim($claims);
+    $_SESSION['suite_theme'] = $_SESSION['suite_preferences']['theme'];
     $_SESSION['suite_avatar'] = is_string($claims['8west:avatar'] ?? null) ? $claims['8west:avatar'] : null;
     // WHOSE avatar this is, keyed on the IMMUTABLE suite subject (`sub`, e.g. "t1u1") — the same
     // value users.suite_subject stores and that SSO already maps identities on.

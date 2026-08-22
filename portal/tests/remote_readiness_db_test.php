@@ -91,6 +91,7 @@ $libFiles = [
     'remote_readiness.php',
     'render.php',
     'suite_apps.php',
+    'suite_preferences.php',
     'tenancy.php',
 ];
 foreach ($libFiles as $file) {
