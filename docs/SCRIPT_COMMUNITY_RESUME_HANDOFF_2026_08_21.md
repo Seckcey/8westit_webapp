@@ -4,7 +4,9 @@
 
 **Previous merged feature baseline:** `f23ddb01aa60cf651915f733a223a970bc5c707d`
 
-**Current source slice:** `codex/script-community-publish-withdraw` (publish + owner withdrawal; merge record pending)
+**Current source slice:** [PR #380](https://github.com/Seckcey/8westit_webapp/pull/380) from
+`codex/script-community-publish-withdraw` (publish + owner withdrawal; GitHub is the source of truth for
+its current merge and CI state)
 
 **Operational state:** source only; not deployed
 
@@ -12,16 +14,16 @@ This is the canonical restart point for the larger approved script library, tena
 sharing, and the remaining Self-Healing v2 rollout. It records what reached GitHub, what is deliberately
 still off, and the next bounded slice. It is not a production release authorization.
 
-## Merged GitHub chain
+## GitHub source chain
 
-| PR | Merged capability |
+| PR | Capability |
 | --- | --- |
 | [#371](https://github.com/Seckcey/8westit_webapp/pull/371) | Tenant-bound Mine publisher-history read model |
 | [#372](https://github.com/Seckcey/8westit_webapp/pull/372) | Server-held, single-use review-intent tokens |
 | [#373](https://github.com/Seckcey/8westit_webapp/pull/373) | Protected Mine publisher-history index path |
 | [#375](https://github.com/Seckcey/8westit_webapp/pull/375) | Admin-only, read-only Mine / Community / Built-in hub |
 | [#376](https://github.com/Seckcey/8westit_webapp/pull/376) | Default-off, import-only private-copy action |
-| Current `codex/script-community-publish-withdraw` slice | Default-off reviewed publish plus always-available owner withdrawal |
+| [#380](https://github.com/Seckcey/8westit_webapp/pull/380) | Default-off reviewed publish plus always-available owner withdrawal |
 
 PR #376 completed the source chain at `f23ddb01aa60cf651915f733a223a970bc5c707d`. Its
 [GitHub Actions run](https://github.com/Seckcey/8westit_webapp/actions/runs/32547299488) completed

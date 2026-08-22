@@ -232,8 +232,9 @@ intent before import storage, and may call only the private-copy import. The cur
 Real two-process native-session races prove one same-session publish or withdrawal token produces exactly one
 matching store call while the replay sees the durable burn. No tenant, actor, script/publication identity,
 fingerprint, or revision is re-accepted as browser authority. The earlier review/import chain is merged through
-PR #376 at `f23ddb01aa60cf651915f733a223a970bc5c707d`; the publish/withdraw merge record is tracked in the
-canonical restart handoff. Confirmed upgrade remains unreachable and is the next bounded application slice.
+PR #376 at `f23ddb01aa60cf651915f733a223a970bc5c707d`; the publish/withdraw source slice is tracked as
+[PR #380](https://github.com/Seckcey/8westit_webapp/pull/380) and in the canonical restart handoff.
+Confirmed upgrade remains unreachable and is the next bounded application slice.
 It must compare the unchanged local copy with a newer same-lineage frozen publication, show both bodies and
 risk/provenance differences, require explicit replacement confirmation, and increment the local version so
 prior approval becomes stale. The canonical restart instructions and merge evidence are in
