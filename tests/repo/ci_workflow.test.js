@@ -916,6 +916,8 @@ test('the required test commands are actually present', () => {
     'php portal/tests/audit_write_test.php',
     'php portal/tests/script_catalog_test.php',
     'php portal/tests/script_community_test.php',
+    'php portal/tests/script_library_surface_test.php',
+    'php portal/tests/script_library_controller_test.php',
     'php portal/tests/self_healing_test.php',
     'php portal/tests/self_healing_integration_test.php',
     'php tools/deploy/tests/self_healing_v2_verifier_test.php',

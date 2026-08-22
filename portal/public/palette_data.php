@@ -31,6 +31,7 @@ $pages = [
     ['label' => 'My account',       'href' => 'account.php'],
 ];
 if (($u['role'] ?? '') === 'admin') {
+    $pages[] = ['label' => 'Script Library', 'href' => 'script_library.php'];
     $pages[] = ['label' => 'Users',    'href' => 'users.php'];
     $pages[] = ['label' => 'Policies', 'href' => 'policies.php'];
 }

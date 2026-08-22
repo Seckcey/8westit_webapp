@@ -1,13 +1,13 @@
-# Community Script Library — Dark Runtime
+# Community Script Library — Read-Only Runtime Foundation
 
-**Status: implemented in source only. Nothing in this slice is applied, deployed, published, shared,
-imported, approved, enabled, scheduled, or executed in production.**
+**Status: implemented in source only, including an admin-only read surface. Nothing in this slice is
+applied, deployed, published, shared, imported, approved, enabled, scheduled, or executed in production.**
 
 This slice builds the storage, pure decision contracts, and closed database-backed adapter needed for
-tenant-to-tenant script sharing. It deliberately adds no page, API route, controller, cron binding, or
-other reachable action. The adapter exists in source but no entry point calls it. The existing Script
-Library and every execution path therefore continue to read only a tenant's own mutable scripts plus
-product-built-in rows.
+tenant-to-tenant script sharing. `public/script_library.php` is now the sole source-built entry point: an
+admin-only, GET-only review page that may call the four whitelisted Community/Mine read APIs and the pure
+Built-in catalog. It exposes no sharing mutation and has not been deployed. Every execution path continues
+to read only a tenant's own mutable scripts plus product-built-in rows.
 
 ## Safety boundary
 
@@ -74,13 +74,14 @@ Approval fingerprints keep their historical legacy and built-in bytes unchanged.
 uses a distinct fingerprint contract that binds the importing tenant, publisher tenant, publication, stable
 key, and exact revision. Partial or forged community provenance fails closed.
 
-## Closed transactional adapter — built, still dark
+## Closed transactional adapter — reads surfaced, mutations still dark
 
-`portal/lib/script_community_store.php` is the sole application writer and is intentionally not loaded by
-any page, API, cron, or execution surface. Its mutation APIs do not accept tenant identity from a caller;
-they derive the bound tenant, require an active tenant administrator, and re-run the pure contract while
-the participating rows are locked. Mutations and tenant-attributed audit evidence use the same PDO and
-commit or roll back together.
+`portal/lib/script_community_store.php` is the sole application writer. Only `public/script_library.php`
+loads it from an application entry point, and that page may call only `mp_community_browse()`,
+`mp_community_detail()`, `mp_community_mine()`, and `mp_community_mine_detail()`. The mutation APIs remain unreachable.
+They do not accept tenant identity from a caller; they derive the bound tenant, require an
+active tenant administrator, and re-run the pure contract while the participating rows are locked.
+Mutations and tenant-attributed audit evidence use the same PDO and commit or roll back together.
 
 The adapter implements these source-only operations:
 
@@ -97,10 +98,10 @@ The adapter implements these source-only operations:
   stale without deleting decision history.
 
 Browse and Mine summaries do not include the script body. Their separate detail reads return the frozen
-body for a future escaped review screen; no route currently exposes those bytes. Mine is publisher history,
-so it includes the acting tenant's withdrawn publications without making them visible to other tenants or
-importable again. Withdrawal stops future imports but never silently deletes or rewrites an existing tenant
-copy.
+body only to the sensitive, no-store Script Library response, which escapes all cross-tenant text. Mine is
+publisher history, so it includes the acting tenant's withdrawn publications without making them visible to
+other tenants or importable again. Withdrawal stops future imports but never silently deletes or rewrites an
+existing tenant copy.
 
 ## Dark review-token boundary — built, still unreachable
 
@@ -125,7 +126,7 @@ accepted again as POST authority. Token consumption is only a reviewed-intent ha
 still recheck live administrator authority and every locked database invariant before writing.
 
 The pure array contract proves single-request behavior, but it does not itself own PHP's persistent session
-or lock. Before a route can ship, a persistent-session controller test must prove two concurrent POSTs cannot
+or lock. Before a mutation route can ship, a persistent-session controller test must prove two concurrent POSTs cannot
 both consume the same token and that the session lock is not released before the consumed state is durably
 saved. That session-lock/concurrency proof remains an explicit release gate.
 
@@ -135,6 +136,12 @@ saved. That session-lock/concurrency proof remains an explicit release gate.
   import-plan, exact-match, forward-upgrade, provenance, and inertness contracts.
 - `portal/tests/script_community_review_token_test.php` proves exact tenant/user/action/evidence binding,
   bounded expiry and retention, opaque single-use consumption, tamper refusal, and return-value whitelisting.
+- `portal/tests/script_library_surface_test.php` proves strict GET query parsing, full-width unsigned IDs,
+  body-free Built-in summaries, exact detail lookup, and the pure surface's no-I/O boundary.
+- `portal/tests/script_library_controller_test.php` executes the real page against hermetic read fixtures and
+  proves gate order, one selected Community/Mine adapter call per eligible request, no library/global-count
+  gather for invalid or Built-in views, neutral 404s, full-width IDs, escaped hostile detail, body-free
+  summaries, sensitive response mode, and the absence of library or operational writes.
 - `portal/tests/audit_write_test.php` proves explicit-PDO audit writes share the caller's transaction,
   remain compatible with the legacy wrapper, and refuse tenant-sensitive evidence without attribution.
 - `portal/tests/phase4a4_automation_approval_test.php` proves fingerprint compatibility and community
@@ -154,9 +161,9 @@ saved. That session-lock/concurrency proof remains an explicit release gate.
   metadata, unsigned keyset order, and `FORCE INDEX` service without filesort after the blocker is released.
 - `portal/tests/script_community_runtime_db_test.php` exercises the closed adapter against disposable MySQL
   with multiple tenants, immutable/readback proofs, idempotency, rollback, and competing-operation checks.
-- `tests/repo/script_community.test.js` pins the dark boundary, the review-token library's sole pure dependency,
-  its request/database/execution-free shape and complete application unreachability, and ensures execution
-  surfaces never read the shared publication tables.
+- `tests/repo/script_community.test.js` pins the one read-only entry point, keeps mutation/review-token APIs
+  unreachable, proves escaped detail plus body-free summaries, and ensures execution surfaces never read the
+  shared publication tables.
 
 ## Protected migration paths — source-built, not applied
 
@@ -198,13 +205,13 @@ is refused rather than resumed or rewritten.
 ## Remaining slices and production gates
 
 The source-only adapter now includes the tenant-bound Mine publisher-history read model, including owned
-withdrawn publications, and the separate source-only review-token handoff described above. The next
-application slice is a reachable admin-only Mine / Community / Built-in experience with explicit publish,
-withdraw, copy-on-import, and confirmed-upgrade actions. It must add route-level authorization, CSRF
-protection, escaped cross-tenant content, persistent-session concurrency proof, and browser/controller tests.
-No publication may be executed directly.
+withdrawn publications, and the separate source-only review-token handoff described above. The admin-only
+Mine / Community / Built-in review experience is source-built as a GET-only page. The next application slices
+are explicit publish/withdraw, copy-on-import, and confirmed-upgrade actions. Before any such mutation route
+can ship, it must add CSRF protection, persistent-session concurrency proof, and controller tests. No
+publication may be executed directly.
 
-Before those routes can ship, that slice must also:
+Before those mutation routes can ship, that slice must also:
 
 - present risk signals and declared risk as review evidence without silently granting approval;
 - require a separate explicit confirmation before replacing an older private copy; and
@@ -213,10 +220,11 @@ Before those routes can ship, that slice must also:
 Database CHECKs provide coarse shape protection; the locked adapter re-runs the stricter pure validation
 before every publication, withdrawal, import, or upgrade write.
 
-No page, route, controller, API, cron, or other action loads or invokes the Mine reads, review-token library,
-or any other community operation. The review-token slice itself adds no schema; the Mine index is a separate
-protected migration. No schema has been applied to production, and neither community migration has a live
-receipt. No portal bytes have been deployed for this slice. The
+Only the admin-only, GET-only `script_library.php` page loads the store or invokes the four Community/Mine
+read APIs. No route invokes a community mutation or the review-token library, and no API, cron, approval,
+schedule, dispatch, job, or execution path reads a publication. The review-token slice itself adds no schema;
+the Mine index is a separate protected migration. No schema has been applied to production, and neither
+community migration has a live receipt. No portal bytes have been deployed for this slice. The
 checksum-pinned protected path is implemented in source, but server-tool synchronization, operator
 confirmation, backup verification, protected apply, receipt verification, and any portal release remain
 separate human-authorized gates. The future production sequence is strict: four separate database-only
