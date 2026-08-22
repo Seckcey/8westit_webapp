@@ -175,6 +175,7 @@ function mp_nav_active(): string
         'enroll-keys.php' => 'deploy.php',
         'automation_review.php' => 'automation.php', 'automation_closeout.php' => 'automation.php',
         'script_audit.php' => 'automation.php', 'automation_approvals.php' => 'automation.php',
+        'script_library.php' => 'automation.php',
         'policy_preview.php' => 'policies.php',
     ];
     return $map[$page] ?? $page;

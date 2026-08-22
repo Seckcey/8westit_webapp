@@ -1,6 +1,6 @@
 'use strict';
 
-/** Dark community-script runtime guard. No route or production action is exercised here. */
+/** Community-script runtime guard. The sole application route is GET-only and read-only. */
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -12,6 +12,10 @@ const rel = {
   lib: 'portal/lib/script_community.php',
   store: 'portal/lib/script_community_store.php',
   reviewIntent: 'portal/lib/script_community_review_token.php',
+  surfaceLib: 'portal/lib/script_library_surface.php',
+  surfacePage: 'portal/public/script_library.php',
+  surfaceProof: 'portal/tests/script_library_surface_test.php',
+  controllerProof: 'portal/tests/script_library_controller_test.php',
   pure: 'portal/tests/script_community_test.php',
   reviewIntentProof: 'portal/tests/script_community_review_token_test.php',
   runtimeDb: 'portal/tests/script_community_runtime_db_test.php',
@@ -25,16 +29,20 @@ const rel = {
   doc: 'docs/SCRIPT_COMMUNITY_FOUNDATION.md',
 };
 
-const communityApis = [
+const communityMutationApis = [
   'mp_community_publish',
   'mp_community_withdraw',
+  'mp_community_import',
+  'mp_community_upgrade',
+];
+
+const communityReadApis = [
   'mp_community_browse',
   'mp_community_detail',
   'mp_community_mine',
   'mp_community_mine_detail',
-  'mp_community_import',
-  'mp_community_upgrade',
 ];
+const communityApis = [...communityMutationApis, ...communityReadApis];
 
 const communityReviewTokenApis = [
   'mp_community_review_token_issue',
@@ -53,9 +61,9 @@ function communityTableWrites(source) {
   return matches.map((statement) => statement.replace(/^['"]\s*/, ''));
 }
 
-test('every dark-runtime artifact exists and the pure proof passes', (t) => {
+test('every community-runtime artifact exists and the database-free proofs pass', (t) => {
   for (const file of Object.values(rel)) assert.ok(fs.existsSync(path.join(REPO_ROOT, file)), `${file} must exist`);
-  for (const proof of [rel.pure, rel.reviewIntentProof]) {
+  for (const proof of [rel.pure, rel.reviewIntentProof, rel.surfaceProof, rel.controllerProof]) {
     try {
       const out = execFileSync('php', [proof], { cwd: REPO_ROOT, encoding: 'utf8' });
       assert.match(out, /(?:ALL \d+ (?:ASSERTIONS|CHECKS) PASSED|\d+ passed, 0 failed)/, out);
@@ -122,7 +130,7 @@ test('the shared-table writer guard catches MySQL rewrite and deletion variants'
   );
 });
 
-test('community APIs derive tenant context and remain unreachable from application entrypoints and libraries', () => {
+test('community APIs derive tenant context and only the four reads reach the one review page', () => {
   const store = stripComments(read(rel.store));
   for (const fn of communityApis) {
     const signature = store.match(new RegExp(`function\\s+${fn}\\s*\\(([^)]*)\\)`, 's'));
@@ -139,15 +147,76 @@ test('community APIs derive tenant context and remain unreachable from applicati
   const applicationPhp = execFileSync('git', ['ls-files', 'portal'], {
     cwd: REPO_ROOT,
     encoding: 'utf8',
-  }).split(/\r?\n/).filter((file) => file.endsWith('.php')
+  }).split(/\r?\n/).concat(rel.surfacePage).filter((file, index, files) => files.indexOf(file) === index)
+    .filter((file) => file.endsWith('.php')
     && file !== rel.store
     && !file.startsWith('portal/tests/')
     && !file.startsWith('portal/db/'));
   for (const file of applicationPhp) {
     const code = stripComments(read(file));
-    assert.doesNotMatch(code, /script_community_store\.php|\bmp_community_(?:publish|withdraw|browse|detail|mine|mine_detail|import|upgrade)\s*\(/,
-      `${file} must not expose or invoke the dark community runtime`);
+    if (file === rel.surfacePage) {
+      assert.match(code, /script_community_store\.php/,
+        'the Script Library page must use the closed store instead of direct shared-table SQL');
+      for (const api of communityReadApis) {
+        assert.equal((code.match(new RegExp(`\\b${api}\\s*\\(`, 'g')) || []).length, 1,
+          `the Script Library page must invoke ${api} exactly once`);
+      }
+      for (const api of communityMutationApis) {
+        assert.doesNotMatch(code, new RegExp(`\\b${api}\\s*\\(`),
+          `the GET-only Script Library page must not invoke ${api}`);
+      }
+      continue;
+    }
+    assert.doesNotMatch(code,
+      /script_community_store\.php|\bmp_community_(?:publish|withdraw|browse|detail|mine|mine_detail|import|upgrade)\s*\(/,
+      `${file} must not expose or invoke the community runtime`);
   }
+});
+
+test('the sole Script Library route is admin-only, GET-only, escaped, and operationally inert', () => {
+  const raw = read(rel.surfacePage);
+  const page = stripComments(raw);
+  const httpsAt = page.indexOf('enforce_https()');
+  const adminAt = page.indexOf('require_admin()');
+  const methodAt = page.indexOf("$_SERVER['REQUEST_METHOD']");
+  const databaseAt = page.indexOf('db()');
+  assert.ok(httpsAt >= 0 && httpsAt < adminAt && adminAt < methodAt && methodAt < databaseAt,
+    'HTTPS and admin authority must precede the GET guard, which must precede library gathering');
+  assert.match(page, /\$_SERVER\['REQUEST_METHOD'\][^\n]*\?\? 'GET'\) !== 'GET'/,
+    'the route must allow only GET');
+  assert.match(page, /header\('Allow: GET'\)/);
+  assert.match(page, /http_response_code\(405\)/);
+  assert.match(page, /mp_script_library_request\(\$_GET, isset\(\$_SERVER\['QUERY_STRING'\]\)/,
+    'parsed and raw query values must pass together through the strict pure parser');
+  assert.match(page, /layout_header\('Script Library', \$user, false, true\)/,
+    'the page must suppress unrelated global-count reads and use the sensitive no-store response policy');
+  assert.match(page, /layout_footer\(true\)/,
+    'the sensitive review page must not widen its cross-origin surface in the footer');
+  assert.match(page,
+    /<div class="page-head">\s*<h2>Script Library<\/h2>\s*<a[^>]*>Back to Automatic Fixes<\/a>\s*<\/div>\s*<p class="page-sub">/s,
+    'the shared page subtitle must follow the header row so Milepost CSS cannot overlap the heading');
+  assert.match(page, /e\(\(string\)\(\$item\['body'\] \?\? ''\)\)/,
+    'frozen bodies must cross the HTML boundary only through the shared escaper');
+  for (const field of ['name', 'description', 'withdrawal_reason']) {
+    assert.match(page, new RegExp(`e\\([^\\n]{0,160}\\$item\\['${field}'\\]`),
+      `${field} must be escaped before rendering`);
+  }
+  assert.match(page, /\$declared = \(string\)\(\$item\['risk_level'\][^\n]+/,
+    'declared risk must be read into a presentation-only scalar');
+  assert.match(page, /declared risk:[^\n]+e\(\$declared\)/,
+    'declared risk must be escaped at the HTML boundary');
+  assert.match(page, /That publication is not available in this view\./,
+    'missing, foreign, own, withdrawn, and inactive detail must share one neutral response');
+  assert.doesNotMatch(page, /\$_(?:POST|REQUEST|FILES)\b|<form\b|csrf_(?:check|token)\s*\(/i,
+    'the review page must have no form or state-changing request boundary');
+  assert.doesNotMatch(page, /script_community_(?:publications|withdrawals)|\bmp_community_(?:publish|withdraw|import|upgrade)\s*\(/i,
+    'the route must neither issue direct shared-table SQL nor invoke a community mutation');
+  for (const call of ['audit', 'script_run_on_agent', 'schedule_save', 'automation_save', 'queue_job']) {
+    assert.doesNotMatch(page, new RegExp(`\\b${call}\\s*\\(`),
+      `the review page must not reach ${call}`);
+  }
+  assert.doesNotMatch(page, /\(int\)[^\n]*(?:publication|before|next_before_id)|(?:publication|before|next_before_id)[^\n]*\(int\)/i,
+    'unsigned publication identities and cursors must never be narrowed to native integers');
 });
 
 test('the community library is deterministic and database-free', () => {
@@ -361,6 +430,8 @@ test('CI runs the pure, audit, schema, and runtime proofs exactly once', () => {
   const ci = read('.github/workflows/ci.yml');
   for (const command of [
     'php portal/tests/script_community_test.php',
+    'php portal/tests/script_library_surface_test.php',
+    'php portal/tests/script_library_controller_test.php',
     'php portal/tests/script_community_review_token_test.php',
     'php portal/tests/audit_write_test.php',
     'php tools/deploy/tests/script_community_foundation_migration_db_test.php',
@@ -375,10 +446,12 @@ test('CI runs the pure, audit, schema, and runtime proofs exactly once', () => {
 
 test('the handoff is honest about the dark, unapplied boundary', () => {
   const doc = read(rel.doc).toLowerCase();
-  for (const phrase of ['implemented in source only', 'no page', 'no data insert, update, delete, or backfill',
+  for (const phrase of ['implemented in source only', 'admin-only read surface', 'get-only',
+    'sole source-built entry point', 'no data insert, update, delete, or backfill',
     'publisher history', 'withdrawn publications', 'never silently delete or rewrite',
     'dark review-token boundary', 'reads no request global', 'post-only', 'session-lock/concurrency',
-    'no schema has been applied', 'no portal bytes have been deployed', 'no page, route, controller, api, cron',
+    'mutation apis remain unreachable', 'sensitive, no-store', 'no schema has been applied',
+    'no portal bytes have been deployed', 'no route invokes a community mutation',
     'twenty-first (21st) fixed protected selection', 'apply milepost script community mine index migration',
     'synced milepost script community mine index tools for <target-sha>', 'algorithm=inplace', 'lock=none',
     'set session lock_wait_timeout = 5', 'pinned five-second session bound', 'metadata lock',

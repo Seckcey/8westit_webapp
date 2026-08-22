@@ -25,6 +25,10 @@ const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
 test('palette_data.php is a labels-only, read-only session-JSON endpoint with server-side admin gating', () => {
   assert.match(DATA, /if \(!\$u\) json_err\('Unauthorized', 401\)/, 'session-JSON 401 contract');
   assert.match(DATA, /\(\$u\['role'\] \?\? ''\) === 'admin'/, 'admin pages must be gated SERVER-side, not hidden client-side');
+  assert.match(DATA, /\['label' => 'Script Library', 'href' => 'script_library\.php'\]/,
+    'the tenant-sharing library must be discoverable in the command palette');
+  assert.ok(DATA.indexOf("['label' => 'Script Library'") > DATA.indexOf("($u['role'] ?? '') === 'admin'"),
+    'the Script Library palette entry must remain inside the server-side admin gate');
   assert.match(DATA, /is_archived = 0/, 'archived devices must not appear');
   assert.match(DATA, /LIMIT 500/, 'the device list must stay bounded');
   for (const forbidden of [/INSERT\s+INTO/i, /UPDATE\s+[a-z_]+\s+SET/i, /DELETE\s+FROM/i, /csrf_check\(/,
@@ -32,6 +36,8 @@ test('palette_data.php is a labels-only, read-only session-JSON endpoint with se
     assert.doesNotMatch(DATA, forbidden, `palette_data.php must not touch ${forbidden} — labels only`);
   }
   assert.match(DOC, /\| `palette_data\.php` \| session-json-read \|/, 'the API contract must inventory the endpoint');
+  assert.match(DOC, /\| `script_library\.php` \| session-page-admin \|/,
+    'the API contract must inventory the admin-only Script Library page');
 });
 
 test('the palette front-end is keyboard-first and injection-safe', () => {

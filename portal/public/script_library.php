@@ -1,0 +1,215 @@
+<?php
+/**
+ * Milepost Script Library — admin-only, GET-only review surface.
+ *
+ * Community and Mine reads come only from the tenant-bound, whitelisted store adapters. Built-in
+ * entries come from the code-defined catalog. This page displays library evidence and frozen bodies;
+ * it contains no action that changes library, approval, schedule, automation, job, or agent state.
+ */
+declare(strict_types=1);
+
+require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/script_community_store.php';
+require_once __DIR__ . '/../lib/script_library_surface.php';
+
+enforce_https();
+$user = require_admin();
+
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
+    security_headers();
+    header('Cache-Control: no-store, private, max-age=0');
+    header('Pragma: no-cache');
+    header('Referrer-Policy: no-referrer');
+    header('Allow: GET');
+    header('Content-Type: text/plain; charset=utf-8');
+    http_response_code(405);
+    exit('Method not allowed.');
+}
+
+$request = mp_script_library_request($_GET, isset($_SERVER['QUERY_STRING'])
+    && is_string($_SERVER['QUERY_STRING']) ? $_SERVER['QUERY_STRING'] : null);
+$view = !empty($request['ok']) ? (string)$request['view'] : 'community';
+$mode = !empty($request['ok']) ? (string)$request['mode'] : 'list';
+$result = [
+    'ok' => false,
+    'reason' => 'invalid_request',
+    'error' => 'The script-library request is invalid.',
+];
+$httpStatus = 400;
+
+if (!empty($request['ok'])) {
+    if ($view === 'built-in') {
+        $catalog = mp_builtin_script_catalog();
+        $result = $mode === 'detail'
+            ? mp_script_library_builtin_detail($catalog, (string)$request['entry'])
+            : mp_script_library_builtin_list($catalog);
+    } else {
+        try {
+            $pdo = db();
+            if ($view === 'mine') {
+                $result = $mode === 'detail'
+                    ? mp_community_mine_detail($pdo, (string)$request['publication'])
+                    : mp_community_mine($pdo, $request['before'], 20);
+            } else {
+                $result = $mode === 'detail'
+                    ? mp_community_detail($pdo, (string)$request['publication'])
+                    : mp_community_browse($pdo, $request['before'], 20);
+            }
+        } catch (Throwable $e) {
+            $result = [
+                'ok' => false,
+                'reason' => 'storage_unavailable',
+                'error' => 'Community-library storage is unavailable.',
+            ];
+        }
+    }
+
+    if (!empty($result['ok'])) {
+        $httpStatus = 200;
+    } else {
+        $reason = (string)($result['reason'] ?? 'storage_unavailable');
+        if ($reason === 'invalid_request') {
+            $httpStatus = 400;
+        } elseif ($mode === 'detail' && in_array($reason, ['not_visible', 'not_found'], true)) {
+            $httpStatus = 404;
+        } elseif (in_array($reason, ['actor_not_admin', 'tenant_inactive', 'tenant_mismatch'], true)) {
+            $httpStatus = 403;
+        } else {
+            $httpStatus = 503;
+        }
+    }
+}
+
+http_response_code($httpStatus);
+$riskCatalogue = mp_script_risk_catalogue();
+$tabs = [
+    'community' => ['Community', 'Shared by other tenants'],
+    'mine' => ['Mine', 'This tenant\'s publication history'],
+    'built-in' => ['Built-in', 'Milepost-maintained scripts'],
+];
+
+$renderRisk = static function (array $item) use ($riskCatalogue): void {
+    $declared = (string)($item['risk_level'] ?? 'unknown');
+    $class = $declared === 'low' ? 'tag-st-resolved' : ($declared === 'high' ? 'tag-st-open' : 'tag-st-acked');
+    ?><span class="tag <?= e($class) ?>">declared risk: <?= e($declared) ?></span><?php
+    $signals = is_array($item['risk_signals'] ?? null) ? $item['risk_signals'] : [];
+    if ($signals === []) {
+        ?><span class="tag">derived signals: none detected</span><?php
+        return;
+    }
+    foreach ($signals as $signal) {
+        $key = is_string($signal) ? $signal : '';
+        $label = is_array($riskCatalogue[$key] ?? null)
+            ? (string)($riskCatalogue[$key]['label'] ?? $key)
+            : 'Unrecognized signal';
+        ?><span class="tag tag-st-acked">signal: <?= e($label) ?></span><?php
+    }
+};
+
+$detailHref = static function (string $activeView, array $item): string {
+    if ($activeView === 'built-in') {
+        return 'script_library.php?view=built-in&entry=' . rawurlencode((string)($item['key'] ?? ''));
+    }
+    return 'script_library.php?view=' . rawurlencode($activeView)
+        . '&publication=' . rawurlencode((string)($item['id'] ?? ''));
+};
+
+layout_header('Script Library', $user, false, true);
+?>
+<div class="page-head">
+  <h2>Script Library</h2>
+  <a class="btn-sm btn-ghost" href="automation.php">Back to Automatic Fixes</a>
+</div>
+<p class="page-sub">Review Milepost built-ins and immutable script publications shared between tenants.</p>
+
+<section class="card">
+  <div class="seg" role="navigation" aria-label="Script Library views">
+    <?php foreach ($tabs as $tabKey => [$tabLabel, $tabTitle]): ?>
+      <a class="seg-btn<?= $view === $tabKey ? ' active' : '' ?>"
+         href="script_library.php?view=<?= e($tabKey) ?>"
+         title="<?= e($tabTitle) ?>"
+         <?= $view === $tabKey ? 'aria-current="page"' : '' ?>><?= e($tabLabel) ?></a>
+    <?php endforeach; ?>
+  </div>
+  <p class="muted small" style="margin:10px 0 0">
+    This is a review-only surface. A shared publication cannot run directly. Any later saved copy remains
+    inside the importing tenant's normal review and execution boundaries.
+  </p>
+</section>
+
+<?php if (empty($result['ok'])): ?>
+  <section class="card">
+    <div class="card-head"><h3><?= $httpStatus === 404 ? 'Publication unavailable' : 'Script Library unavailable' ?></h3></div>
+    <p class="muted"><?= e($httpStatus === 404
+        ? 'That publication is not available in this view.'
+        : (string)($result['error'] ?? 'The requested library view is unavailable.')) ?></p>
+  </section>
+<?php elseif ($mode === 'detail'): $item = is_array($result['publication'] ?? null) ? $result['publication'] : []; ?>
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h3><?= e((string)($item['name'] ?? 'Untitled script')) ?></h3>
+        <p class="muted small" style="margin:4px 0 0"><?= e((string)($item['description'] ?? '')) ?></p>
+      </div>
+      <a class="btn-sm btn-ghost" href="script_library.php?view=<?= e($view) ?>">Back to <?= e($tabs[$view][0]) ?></a>
+    </div>
+    <p style="display:flex;gap:6px;flex-wrap:wrap">
+      <?php $renderRisk($item); ?>
+      <span class="tag"><?= e((string)($item['language'] ?? 'unknown')) ?></span>
+      <span class="tag"><?= e((string)($item['platform'] ?? 'unknown')) ?></span>
+      <?php if (!empty($item['review_required'])): ?><span class="tag tag-st-acked">review required</span><?php endif; ?>
+      <?php if ($view === 'mine' && !empty($item['withdrawn'])): ?><span class="tag tag-st-open">withdrawn</span><?php endif; ?>
+    </p>
+    <?php if ($view !== 'built-in'): ?>
+      <dl class="muted small" style="display:grid;grid-template-columns:max-content 1fr;gap:4px 12px">
+        <dt>Publication</dt><dd><?= e((string)($item['id'] ?? '')) ?></dd>
+        <dt>Publisher</dt><dd><?= e('Tenant #' . (string)($item['publisher_tenant_id'] ?? '')) ?></dd>
+        <dt>Source version</dt><dd><?= e((string)($item['source_script_version'] ?? '')) ?></dd>
+        <dt>Published</dt><dd><?= e((string)($item['published_at'] ?? '')) ?> UTC</dd>
+        <dt>Revision</dt><dd style="overflow-wrap:anywhere"><?= e((string)($item['catalog_revision'] ?? '')) ?></dd>
+        <?php if ($view === 'mine' && !empty($item['withdrawn'])): ?>
+          <dt>Withdrawn</dt><dd><?= e((string)($item['withdrawn_at'] ?? '')) ?> UTC</dd>
+          <dt>Reason</dt><dd><?= e((string)($item['withdrawal_reason'] ?? '')) ?></dd>
+        <?php endif; ?>
+      </dl>
+    <?php else: ?>
+      <p class="muted small">Category: <?= e((string)($item['category'] ?? '')) ?> · catalog key: <?= e((string)($item['key'] ?? '')) ?></p>
+    <?php endif; ?>
+    <h4>Frozen script body</h4>
+    <pre style="white-space:pre-wrap;word-break:break-word;overflow:auto;max-height:520px;border:1px solid var(--border,#ccc);padding:10px;border-radius:6px"><?= e((string)($item['body'] ?? '')) ?></pre>
+    <p class="muted small">Declared risk and derived signals are review evidence, not an approval or a safety verdict.</p>
+  </section>
+<?php else: $items = is_array($result['items'] ?? null) ? $result['items'] : []; ?>
+  <section class="card">
+    <div class="card-head"><h3><?= e($tabs[$view][0]) ?> <span class="muted small">(<?= count($items) ?> on this page)</span></h3></div>
+    <?php if ($items === []): ?>
+      <div class="mp-empty"><?= e($view === 'mine'
+          ? 'This tenant has no publication history.'
+          : ($view === 'community' ? 'No shared publications are currently visible.' : 'No built-in scripts are available.')) ?></div>
+    <?php else: ?>
+      <?php foreach ($items as $item): if (!is_array($item)) continue; ?>
+        <article class="mp-panel" style="margin-top:10px">
+          <div class="mp-panel-title">
+            <a href="<?= e($detailHref($view, $item)) ?>"><?= e((string)($item['name'] ?? 'Untitled script')) ?></a>
+            <?php $renderRisk($item); ?>
+            <?php if ($view === 'mine' && !empty($item['withdrawn'])): ?><span class="tag tag-st-open">withdrawn</span><?php endif; ?>
+          </div>
+          <div class="mp-panel-sub muted small"><?= e((string)($item['description'] ?? '')) ?></div>
+          <div class="muted small" style="margin-top:6px">
+            <?= e((string)($item['language'] ?? 'unknown')) ?> · <?= e((string)($item['platform'] ?? 'unknown')) ?>
+            <?php if ($view !== 'built-in'): ?>
+              · <?= e('Tenant #' . (string)($item['publisher_tenant_id'] ?? '')) ?>
+              · <?= e((string)($item['published_at'] ?? '')) ?> UTC
+            <?php else: ?>
+              · <?= e((string)($item['category'] ?? '')) ?>
+            <?php endif; ?>
+          </div>
+        </article>
+      <?php endforeach; ?>
+    <?php endif; ?>
+    <?php $next = $result['next_before_id'] ?? null; if (is_string($next) && $next !== ''): ?>
+      <p style="margin-top:12px"><a class="btn-sm btn-ghost" href="script_library.php?view=<?= e($view) ?>&amp;before=<?= e(rawurlencode($next)) ?>">Older publications</a></p>
+    <?php endif; ?>
+  </section>
+<?php endif; ?>
+<?php layout_footer(true);

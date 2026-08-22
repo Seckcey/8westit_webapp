@@ -1,10 +1,11 @@
 <?php
 /**
- * Dark transactional adapter for tenant-to-tenant Script Community sharing.
+ * Closed transactional adapter for tenant-to-tenant Script Community sharing.
  *
  * This module only reads/writes the private `scripts` library, immutable community publication
  * snapshots, terminal withdrawal evidence, approval decisions, tenant/user authority, and the audit
- * ledger. It creates no route, UI, execution, schedule, automation, job, agent call, or schema change.
+ * ledger. Its four read APIs are consumed only by the admin GET review page; its mutation APIs remain
+ * unreachable. It creates no route, execution, schedule, automation, job, agent call, or schema change.
  * Imported rows are deliberately inert library content.
  */
 declare(strict_types=1);

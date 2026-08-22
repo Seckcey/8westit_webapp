@@ -141,12 +141,13 @@ An imported script is inert library content:
 
 ## Community sharing track
 
-These fields still identify imports from the **built-in, code-reviewed catalog**. The separate dark
+These fields still identify imports from the **built-in, code-reviewed catalog**. The separate source-only
 community foundation now defines immutable publication snapshots, source-tenant attribution, withdrawal,
 and the additional provenance required on a future community copy; see
-[`SCRIPT_COMMUNITY_FOUNDATION.md`](SCRIPT_COMMUNITY_FOUNDATION.md). That migration is source-only and
-unapplied, and there is still no page or route for one tenant to publish, browse, withdraw, or import a
-community script. The later tenant-facing flow must copy into a private tenant-owned row; ordinary
-script/execution queries must never be widened to read another tenant's mutable source row. Category
-columns, moderation, and script parameters remain future work. The AI Scripting Assistant continues to
-save through its existing reviewed path; the built-in catalog remains separate human-authored content.
+[`SCRIPT_COMMUNITY_FOUNDATION.md`](SCRIPT_COMMUNITY_FOUNDATION.md). That migration is unapplied. An
+admin-only GET review page is source-built for other-tenant Community reads and owned Mine history, but no
+route can publish, withdraw, import, upgrade, or execute a community script. The later mutation flow must
+copy into a private tenant-owned row; ordinary script/execution queries must never be widened to read another
+tenant's mutable source row. Category columns, moderation, and script parameters remain future work. The AI
+Scripting Assistant continues to save through its existing reviewed path; the built-in catalog remains
+separate human-authored content.
