@@ -40,8 +40,7 @@ into this record.
 ## Verification
 
 - `php portal/tests/immutable_delivery_test.php`
-  - 160 checks passed before the Windows transfer helper assertion was added; the final suite includes the
-    additional transfer-window regression check.
+  - 161 checks passed, including the Windows transfer-window regression check.
 - `Invoke-Pester portal/tests/ImmutableInstallerBootstrap.Tests.ps1`
   - 101 passed, 0 failed, 2 environment-dependent tests skipped.
 - PHP syntax checks passed for the changed delivery library, deployment page, remote page, and sample
@@ -49,6 +48,8 @@ into this record.
 
 ## Release boundary
 
-This document describes the prepared hotfix. It is not evidence that the branch was merged or deployed.
-Production is fixed only after the protected code release completes and a newly downloaded installer is
-accepted by the live manifest and artifact endpoints.
+The hotfix merged in PR #387 at `17b8fadf7eb1f468b7e9760aa32a488c36686b3e`. Main push CI `32556047632`
+passed, and the combined Self-Healing/script-library release audit `32556337500` returned `AUDIT OK` with 39
+changed deployable files and zero deletions. This is release-readiness evidence, not deployment evidence.
+Production is fixed only after a separately authorized protected code release completes and a newly downloaded
+installer is accepted by the live manifest and artifact endpoints.

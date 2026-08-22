@@ -121,8 +121,12 @@ The database order completed successfully as four separate protected runs:
 All four verified receipts now exist. The divergent live installer/RustDesk branch was reconciled by range and
 tree evidence, not merged: all eight changes have reviewed mainline counterparts, the audited deployable target
 preserves the live hotfix runtime bytes, and its only changed overlap (`api/jobs.php`) adds v2 claim/result
-safety. Protected audit `32555370118` proved the exact live baseline and built 34 changed files with zero
-deletions. The next bounded slice is a separately authorized portal release that re-verifies the full chain and
-streams code with all new gates still off. Self-Healing v2 then requires a named Windows house-device canary,
+safety. Protected audit `32555370118` proved the original 34-file/zero-deletion release. PR #387 then added the
+bounded installer-ticket expiry fix; push CI `32556047632` passed. Refreshed protected audit `32556337500`
+pinned exact target `17b8fadf7eb1f468b7e9760aa32a488c36686b3e`, proved the exact live baseline, built 39 changed deployable
+files with zero deletions against a 220-file baseline, planned the Mine-index migration without a database
+connection, and left `config.php` untouched. The next bounded slice is a separately authorized portal release
+that re-verifies the full chain and streams code with all new gates still off. Self-Healing v2 then requires a
+named Windows house-device canary,
 fresh recovery and failure evidence, and a soak period before any named-client expansion. Tenant sharing still
 requires a named tenant acceptance test and separate gate decisions.
