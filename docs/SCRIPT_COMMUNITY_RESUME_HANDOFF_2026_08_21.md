@@ -10,7 +10,8 @@
 **Database foundation:** applied in four protected, database-only production runs; exact evidence is in
 [`deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md`](deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md).
 
-**Operational state:** database foundation live and empty; feature application not deployed
+**Operational state:** database foundation live and empty; dark feature application deployed at
+`17b8fadf7eb1f468b7e9760aa32a488c36686b3e`; activation not started
 
 This is the canonical restart point for the larger approved script library, tenant-to-tenant script
 sharing, and the remaining Self-Healing v2 rollout. It records what reached GitHub, what is deliberately
@@ -78,13 +79,15 @@ successfully, including the required `ci-gate`, repository guards, and native tw
 - Native same-session race proof now includes confirmed upgrade, so two replays can reach only one matching
   replacement store call after the durable token burn.
 
-## What is not live
+## What remains off
 
-- The four migrations and their exact server-side tools are live, but no portal bytes from these slices have
-  been deployed. The database foundation is empty and inert.
+- The four migrations, exact server-side tools, and dark portal source are live. The database foundation is
+  still empty and inert.
 - The community publish, import, and upgrade release gates have not been enabled in production.
 - No production community publication, withdrawal, import, or confirmed upgrade has occurred.
-- Publish, withdrawal, import, and confirmed-upgrade controllers are merged but remain in unshipped source.
+- Publish, withdrawal, import, and confirmed-upgrade controllers are deployed but unreachable for normal use
+  while their independent release gates remain off. Owner withdrawal still requires an owned live publication;
+  none exists.
 - No Self-Healing v2 policy, named-device canary, client rollout, or fleet-wide rollout has been authorized.
 
 ## Completed bounded implementation slice
@@ -119,14 +122,10 @@ The database order completed successfully as four separate protected runs:
 4. Mine publisher-history index — run `32554210713`
 
 All four verified receipts now exist. The divergent live installer/RustDesk branch was reconciled by range and
-tree evidence, not merged: all eight changes have reviewed mainline counterparts, the audited deployable target
-preserves the live hotfix runtime bytes, and its only changed overlap (`api/jobs.php`) adds v2 claim/result
-safety. Protected audit `32555370118` proved the original 34-file/zero-deletion release. PR #387 then added the
-bounded installer-ticket expiry fix; push CI `32556047632` passed. Refreshed protected audit `32556337500`
-pinned exact target `17b8fadf7eb1f468b7e9760aa32a488c36686b3e`, proved the exact live baseline, built 39 changed deployable
-files with zero deletions against a 220-file baseline, planned the Mine-index migration without a database
-connection, and left `config.php` untouched. The next bounded slice is a separately authorized portal release
-that re-verifies the full chain and streams code with all new gates still off. Self-Healing v2 then requires a
-named Windows house-device canary,
-fresh recovery and failure evidence, and a soak period before any named-client expansion. Tenant sharing still
-requires a named tenant acceptance test and separate gate decisions.
+tree evidence, not merged: all eight changes have reviewed mainline counterparts, and the only changed deployed
+overlap (`api/jobs.php`) adds v2 claim/result safety. PR #387 then merged the remaining installer release fix;
+exact-main CI `32556047632`, pre-deploy audit `32556411324`, protected deploy `32556446765`, and post-audit
+`32556536097` passed. The application is now dark-deployed with all new gates still off. Self-Healing v2 next
+requires a separately authorized named Windows house-device canary, fresh recovery and failure evidence, and a
+soak period before any named-client expansion. Tenant sharing still requires a named-tenant acceptance test and
+separate gate decisions.

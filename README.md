@@ -183,6 +183,15 @@ the documented rollback, but production flipped to `immutable` with a real certi
 artifacts on 2026-07-19. The Authenticode gate is now open client-by-client under the ruling above. Details:
 **[`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md)**.
 
+**Current Windows install and Remote In state (2026-08-21):** production is at
+`17b8fadf7eb1f468b7e9760aa32a488c36686b3e`. A downloaded Windows bootstrap may be transferred to the target
+computer and started within four hours; an expired ticket now says to download a fresh copy instead of looking
+like a generic server failure. Milepost-managed endpoints receive the private RustDesk relay configuration
+automatically. A separately installed stock RustDesk technician viewer uses the public RustDesk network and
+will show an 8 West private ID as offline until the protected 8 West viewer profile is installed. The protected
+profile and credentials are never stored in this repository. Full release and acceptance evidence:
+**[`docs/deployment/WINDOWS_INSTALLER_TICKET_EXPIRY_HOTFIX_2026_08_21.md`](docs/deployment/WINDOWS_INSTALLER_TICKET_EXPIRY_HOTFIX_2026_08_21.md)**.
+
 **CI is test-only.** It references no repository or environment secret, runs only on GitHub-hosted runners
 with a read-only token, and contains no deployment step — **passing CI does not authorize deployment, and
 merging is not deployment.** Design,

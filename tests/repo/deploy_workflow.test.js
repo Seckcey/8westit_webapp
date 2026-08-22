@@ -616,12 +616,14 @@ test('the workflow migration is a FIXED selection with a DISTINCT phrase, applie
       `${legacy} portal-release prerequisite must not block a database-only staging run`);
   }
   const communityDoc = read('docs/SCRIPT_COMMUNITY_FOUNDATION.md');
-  assert.match(communityDoc, /application is implemented in source only/i,
-    'the protected workflow must not turn the dark application into a portal deployment claim');
+  assert.match(communityDoc, /dark application is deployed/i,
+    'the community handoff must record the separately authorized dark application release');
   assert.match(communityDoc, /all four schemas have been applied to production/i,
     'the community handoff must record the verified database-only production foundation');
-  assert.match(communityDoc, /no portal bytes have been deployed/i,
-    'the community handoff must retain the explicit undeployed portal boundary');
+  assert.match(communityDoc, /dark portal source deployed/i,
+    'the community handoff must record the deployed source without claiming activation');
+  assert.match(communityDoc, /release gate that is default off/i,
+    'the dark deployment must preserve the independent default-off release gates');
   assert.match(communityDoc, /SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY/,
     'the handoff must name the bounded S1/S2 recovery marker');
   assert.match(confirm, /SYNCED MILEPOST TENANT PROVISIONING TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,

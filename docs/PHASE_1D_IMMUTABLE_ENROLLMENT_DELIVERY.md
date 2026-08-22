@@ -1,8 +1,11 @@
 # Phase 1D — Immutable Enrollment Delivery
 
-**Status: IMPLEMENTED behind a DEFAULT-OFF config switch. Production remains LEGACY. The
-Authenticode wider-rollout gate remains CLOSED.** No production certificate exists, no production
-installer is signed, nothing is deployed, and no customer/fleet rollout is authorized.
+**Status: LIVE IN PRODUCTION.** Production uses the immutable path with a real 8 West certificate and signed
+artifacts; `legacy` remains the code-default rollback path. Wider rollout is still approved client by client,
+never inferred from the live delivery mechanism. The 2026-08-21 transfer-window hotfix is deployed at
+`17b8fadf7eb1f468b7e9760aa32a488c36686b3e`: Windows bootstraps retain a four-hour transfer window even when
+protected production configuration still carries the former 30-minute sample value. See the
+[`production incident record`](deployment/WINDOWS_INSTALLER_TICKET_EXPIRY_HOTFIX_2026_08_21.md).
 
 Phase 1D replaces the byte-patched enrollment-delivery architecture with an **immutable** MSI
 installation path, so that a signed MSI can be delivered without altering a single byte. It ships
@@ -22,7 +25,7 @@ migration rollback.
 ### Immutable (Phase 1D)
 1. `deploy.php` shows a link `…/download.php?t=<deployment-share-token>` — a signed token, **never
    the raw key**.
-2. `download.php` verifies the share token, rechecks the deployment row, issues a **short-lived
+2. `download.php` verifies the share token, rechecks the deployment row, issues a **time-limited
    install ticket**, and hands out a no-store `.cmd` bootstrap containing only the ticket and the
    non-secret portal URL.
 3. The bootstrap calls `installer_manifest.php` (ticket-authenticated) for the enrollment key, the
@@ -47,7 +50,7 @@ generic "decode any token" primitive, so one purpose can never be replayed as th
 | Purpose | `deployment-share` | `immutable-install` |
 | Carries | version, purpose, enrollment-row id | version, purpose, row id, issued-at, expiry, random nonce |
 | Raw key? | **No** | **No** |
-| Lifetime | long-lived; validity is the row's `is_active` + `expires_at`, rechecked every use | short-lived (default 4 hours; **hard max 4 hours**) |
+| Lifetime | long-lived; validity is the row's `is_active` + `expires_at`, rechecked every use | bounded (default 4 hours; **hard max 4 hours**) |
 | Where | deployment links / QR codes | the generated bootstrap + `Authorization` headers only |
 | Dies when | row disabled/expired/deleted, or `app_secret` rotates | it expires, or the row is disabled/expired, or `app_secret` rotates |
 

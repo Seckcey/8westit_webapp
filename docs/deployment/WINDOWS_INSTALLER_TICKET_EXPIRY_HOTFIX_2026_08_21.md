@@ -40,16 +40,42 @@ into this record.
 ## Verification
 
 - `php portal/tests/immutable_delivery_test.php`
-  - 161 checks passed, including the Windows transfer-window regression check.
+  - 161 checks passed, including the Windows transfer-window regression.
 - `Invoke-Pester portal/tests/ImmutableInstallerBootstrap.Tests.ps1`
   - 101 passed, 0 failed, 2 environment-dependent tests skipped.
 - PHP syntax checks passed for the changed delivery library, deployment page, remote page, and sample
   configuration.
 
-## Release boundary
+## Production release
 
-The hotfix merged in PR #387 at `17b8fadf7eb1f468b7e9760aa32a488c36686b3e`. Main push CI `32556047632`
-passed, and the combined Self-Healing/script-library release audit `32556337500` returned `AUDIT OK` with 39
-changed deployable files and zero deletions. This is release-readiness evidence, not deployment evidence.
-Production is fixed only after a separately authorized protected code release completes and a newly downloaded
-installer is accepted by the live manifest and artifact endpoints.
+The hotfix was merged in [PR #387](https://github.com/Seckcey/8westit_webapp/pull/387) as
+`17b8fadf7eb1f468b7e9760aa32a488c36686b3e`. The exact merge passed all 11 `main` CI jobs in
+[run 32556047632](https://github.com/Seckcey/8westit_webapp/actions/runs/32556047632).
+
+The protected release sequence was:
+
+1. An initial read-only dispatch, run `32556332699`, correctly refused before production access because the
+   target introduced a previously database-staged migration chain and the tail selection was omitted.
+2. Refreshed read-only audit
+   [run 32556337500](https://github.com/Seckcey/8westit_webapp/actions/runs/32556337500) pinned the 39-file,
+   zero-deletion release package. Final pre-deploy audit
+   [run 32556411324](https://github.com/Seckcey/8westit_webapp/actions/runs/32556411324) repeated the protected
+   proof after exact server-tool verification. Both selected the already-applied Mine-index tail, planned it
+   without a database write, and proved the live `641dd6b…` baseline.
+3. Protected deploy [run 32556446765](https://github.com/Seckcey/8westit_webapp/actions/runs/32556446765)
+   idempotently re-verified the receipted migration tail and advanced the portal to `17b8fad…`.
+4. Zero-delta post-deploy audit
+   [run 32556536097](https://github.com/Seckcey/8westit_webapp/actions/runs/32556536097) passed with
+   `expected_sha=expected_current_sha=17b8fad…`.
+
+Direct EC2 acceptance then proved the receiver state marker is the exact merge SHA, Apache and MySQL are
+active, and the five changed installer/customer-support files are byte-identical to their Git blobs. Executing
+the deployed delivery helper against protected production configuration returned `14400` seconds. A fresh S16
+laptop also completed the normal Milepost download/install/enrollment path. That successful prompt install is
+useful acceptance evidence, but it is not a four-hour delay test; the four-hour behavior is established by the
+live helper result plus the regression suites above.
+
+RustDesk remains a separate operator boundary: Milepost-managed endpoints receive the protected relay profile
+automatically, while a separately installed stock technician viewer must use the matching protected 8 West
+viewer profile. Never put that profile or its credentials in source control, documentation, screenshots, or
+support logs.
