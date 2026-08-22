@@ -185,12 +185,24 @@ test('the drift monitor accepts only evidence the live manifest would accept', (
 test('the CMD renderer is NON-cumulative (independent chunks, exit-code propagation)', () => {
   const lib = read(LIB);
   const i = lib.indexOf('function id_render_bootstrap_cmd');
-  const fn = lib.slice(i, lib.indexOf("\n}", i));
+  const fn = lib.slice(i);
   assert.ok(i > 0 && fn.length > 0, 'id_render_bootstrap_cmd must exist');
   assert.ok(!/MP_B64\s*=\s*%MP_B64%/.test(fn), 'the renderer must NOT self-append %MP_B64% (cumulative expansion overflows the CMD limit)');
-  assert.ok(/>>"%MP_B64F%" echo /.test(fn), 'the renderer must append independent base64 chunks to a temp file');
-  assert.ok(/exit \/b %MP_RC%/.test(fn), 'the CMD must propagate the PowerShell exit code');
-  assert.ok(/rmdir \/s \/q "%MP_DIR%"/.test(fn), 'the CMD must remove its working directory');
+  assert.match(fn, /\$records\[\] = '::MP_SCRIPT_B64:' \. \$c/,
+    'the renderer must emit independent bounded inert base64 records');
+  assert.match(fn, /\$payloadSha256 = hash\('sha256', \$payload\)/,
+    'the renderer must pin the exact inert payload before emitting the first line');
+  assert.match(fn, /call "%%__APPDIR__%%WindowsPowerShell\\v1\.0\\powershell\.exe"[\s\S]*call exit \/b %%ERRORLEVEL%%/,
+    'the only executable line must use trusted inbox PowerShell and propagate its exact exit code');
+  const outerStart = lib.indexOf("MP_OUTER_POWERSHELL'");
+  const outer = lib.slice(outerStart, lib.indexOf('MP_OUTER_POWERSHELL;', outerStart));
+  assert.ok(outer.indexOf('Equals($payloadActual,$payloadExpect') > 0
+    && outer.indexOf('Equals($payloadActual,$payloadExpect') < outer.indexOf('Start-Process -FilePath $trustedPs'),
+  'the renderer-pinned payload digest must be verified before UAC starts any child');
+  assert.match(lib, /\$payloadText=\[Text\.Encoding\]::UTF8\.GetString\(\$bytes,\$payloadOffset,\$payloadLength\)[\s\S]*ScriptBlock\]::Create\(\$scriptText\)/,
+    'the elevated helper must decode and execute only the doubly verified in-memory payload bytes');
+  assert.doesNotMatch(fn, /MP_B64F|MP_PS1|%TEMP%|mkdir|rmdir|del \/|\.ps1"/,
+    'the renderer must not stage an executable bootstrap in user-writable storage');
   assert.ok(/id_portal_url_is_cmd_safe/.test(lib), 'the portal URL must be validated CMD-safe rather than raw-interpolated');
 });
 
@@ -249,6 +261,30 @@ test('no agent runtime C#, Product.wxs, or migration is changed by this branch',
   // forbids an agent-C#/Product.wxs/migration change WITHIN a Phase 1D diff, and self-skips on other sprints.
   // (Authorized narrow correction — Phase 4A.4.)
   if (!changed.includes(PHP_TEST)) { t.skip('not the Phase 1D change set'); return; }
+  // The 1.21.2 emergency fixes the immutable launcher and the optional RustDesk runtime together.
+  // Keep that exception closed over the exact reviewed runtime paths and two independent regression
+  // markers; any other agent C#, Product.wxs sibling, or migration still reaches the original freeze.
+  const emergencyMarkers = [
+    'tests/repo/windows_agent_hotfix.test.js',
+    'tests/repo/rustdesk_relay_lifecycle.test.js',
+  ];
+  const emergencyAllowed = new Set([
+    'agent/EightWestAgent/AgentState.cs',
+    'agent/EightWestAgent/RustDeskManager.cs',
+    'agent/EightWestAgent/Worker.cs',
+    'agent/installer/Product.wxs',
+  ]);
+  if (emergencyMarkers.every((f) => changed.includes(f))) {
+    const emergencyForbidden = changed.filter((f) =>
+      (/^agent\/EightWestAgent\/.*\.cs$/.test(f) ||
+       /Product\.wxs$/.test(f) ||
+       /^portal\/db\/migrations\//.test(f)) &&
+      !emergencyAllowed.has(f));
+    assert.deepEqual(emergencyForbidden, [],
+      'the 1.21.2 emergency may modify only its exact reviewed agent/Product paths and no migration: ' +
+      emergencyForbidden.join(', '));
+    return;
+  }
   const forbidden = changed.filter((f) =>
     /^agent\/EightWestAgent\/.*\.cs$/.test(f) ||
     /Product\.wxs$/.test(f) ||

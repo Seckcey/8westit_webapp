@@ -9,6 +9,7 @@ const { REPO_ROOT } = require('./_helpers');
 
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const REMOTE = read('portal/public/remote.php');
+const READINESS = read('portal/lib/remote_readiness.php');
 const CI = read('.github/workflows/ci.yml');
 const RENDER = read('portal/lib/render.php');
 const AGENT = read('portal/public/agent.php');
@@ -24,7 +25,7 @@ const MAC_README = read('agent-mac/README.md');
 const MAC_RUSTDESK = read('agent-mac/rustdesk.go');
 const MAC_UNINSTALL = read('agent-mac/uninstall.sh');
 
-test('Mac GET is secret-free while Windows keeps its established direct handoff', () => {
+test('Mac GET is secret-free while Windows direct handoff honors central current readiness', () => {
   const post = REMOTE.indexOf("if ($method === 'POST')");
   const get = REMOTE.indexOf('// Resolve GET from a fresh tenant-owned row.');
   const macGet = REMOTE.indexOf('// macOS GET emits no endpoint secret.');
@@ -39,10 +40,42 @@ test('Mac GET is secret-free while Windows keeps its established direct handoff'
     'both Mac credential/URI responses must be reached only inside the POST boundary');
   assert.ok(calls[3] > get && calls[3] < macGet && /if \(\$remotePlatform === 'windows'\)/.test(REMOTE.slice(get, macGet)),
     'the only direct GET handoff must remain inside the explicit Windows branch');
-  assert.match(REMOTE, /\$windowsLegacy && !\$online/,
-    'Windows direct handoff must retain its offline warning');
-  assert.match(REMOTE, /\$windowsLegacy && \$provisionStatus === 'failed'/,
-    'Windows direct handoff must retain its failed-provisioning warning');
+  const windowsGet = REMOTE.slice(get, macGet);
+  assert.match(windowsGet, /mp_remote_page_find_agent\(\$pdo, \$tenantId, \$id, true\)[\s\S]*mp_remote_access_decision\([\s\S]*empty\(\$lockedDecision\['launch_allowed'\]\) \|\| empty\(\$lockedDecision\['credential_allowed'\]\)/,
+    'Windows GET must re-fetch and decide from a tenant-owned locked row immediately before disclosure');
+  assert.match(windowsGet, /audit\([\s\S]*remote_open[\s\S]*\$pdo->commit\(\)[\s\S]*mp_remote_page_render_handoff\(\$user, \$lockedAgent, \$lockedDecision/,
+    'the locked Windows snapshot must be the exact row audited and handed off');
+  assert.match(windowsGet, /empty\(\$decision\['launch_allowed'\]\) \|\| empty\(\$decision\['credential_allowed'\]\)/,
+    'Windows GET must block before handoff unless the central verdict permits launch and credential');
+  assert.match(windowsGet, /Milepost withheld the launch and stored credential/);
+  assert.match(windowsGet, /mp_remote_reason_text\(\(string\)\$reasonCode\)/,
+    'blocked Windows GET must render actionable fixed reason text');
+  assert.match(REMOTE, /\$authorized = \$verificationTest[\s\S]*test_launch_allowed[\s\S]*launch_allowed[\s\S]*credential_allowed/,
+    'the credential renderer itself must fail closed if a caller bypasses the route branch');
+});
+
+test('Windows readiness requires same-heartbeat ID presence, freshness, running service, and ready provisioning', () => {
+  assert.match(READINESS, /'status_received_at' => gmdate\(/,
+    'heartbeat sanitization must stamp status receipt time server-side');
+  assert.match(READINESS, /'id_present' => \$currentIdValid/,
+    'heartbeat sanitization must derive current ID presence from this heartbeat, not stored DB state');
+  assert.match(READINESS, /'device_id_binding' => \$currentIdValid \? hash\('sha256', \$currentId\) : ''/,
+    'heartbeat sanitization must bind the current ID without storing a second raw copy');
+  assert.match(READINESS, /\(\$status\['id_present'\] \?\? null\) !== true[\s\S]*hash_equals\(\$expectedBinding, \$reportedBinding\)/,
+    'id_present=false must close stale stored-ID launch even if a matching hash is present');
+  assert.match(READINESS, /\(\$status\['service'\] \?\? null\) !== 'running'/);
+  assert.match(READINESS, /MP_REMOTE_WINDOWS_READINESS_CONTRACT = 'windows_private_relay_v2'[\s\S]*\$status\['readiness_contract'\]/,
+    'legacy provisioning ok must not impersonate the new relay/service/credential/ID proof contract');
+  assert.match(READINESS, /\$provision !== 'ok'/);
+  assert.match(READINESS, /\(\$now - \$received\) > mp_remote_heartbeat_ttl\(\$agent\)/,
+    'a formerly healthy status must expire inside the endpoint heartbeat window');
+});
+
+test('viewer guidance explains private relay setup without reading or embedding its protected key', () => {
+  assert.match(REMOTE, /manually installed RustDesk viewer uses RustDesk’s public network by default/);
+  assert.match(REMOTE, /protected[\s\S]*viewer profile \(ID server, relay server, and public key\)/);
+  assert.doesNotMatch(REMOTE, /relay_key|cfg\(['"]rustdesk['"]/,
+    'the handoff may name the protected profile but must not read or render its key');
 });
 
 test('credential and test responses are private, non-cacheable, and no-referrer', () => {
@@ -116,8 +149,8 @@ test('all list/detail surfaces attach tenant-scoped receipts and use the central
   }
   assert.match(AGENT, /mp_remote_latest_receipt\(db\(\), tenant_require\(\), \$id\)/);
   assert.match(AGENT, /mp_remote_access_decision\(\$agent, \$remoteReceipt, \$online\)/);
-  assert.match(AGENT, /\$agentPlatform === 'macos' && empty\(\$remoteDecision\['launch_allowed'\]\)[\s\S]*reported; withheld until verification/,
-    'Mac detail must not expose the endpoint ID before normal launch is authorized');
+  assert.match(AGENT, /empty\(\$remoteDecision\['launch_allowed'\]\)[\s\S]*reported; withheld until current readiness passes/,
+    'detail must not expose a Mac or stale Windows endpoint ID before normal launch is authorized');
   assert.match(RENDER, /mp_remote_access_decision\(\$agent, \$receipt, \$online\)/);
   assert.match(STATUS, /mp_remote_access_decision\(\$r, \$remoteReceipts\[\$id\] \?\? null, \$isOnline\)/);
   assert.match(STATUS, /'can_remote'=> !empty\(\$remote\['launch_allowed'\]\)/);

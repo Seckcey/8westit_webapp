@@ -25,9 +25,13 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/capabilities.php';
+require_once __DIR__ . '/rustdesk.php';
 
 /** Typed refusal used when the platform/capability snapshot changes before a real-time push. */
 final class MpJobContractRefused extends RuntimeException {}
+
+/** Typed refusal when the locked endpoint cannot run the verified RustDesk repair contract. */
+final class MpRustDeskRepairRefused extends RuntimeException {}
 
 /**
  * Validate the agent-supplied terminal result fields without coercion.  Unknown statuses and
@@ -52,9 +56,10 @@ function mp_job_result_normalize(array $input): ?array
 }
 
 /**
- * Mint one jobs row and return its id (the canonical idempotency key). Fail-closed: an invalid
- * target or an option outside the reviewed vocabulary throws — it never silently mints a row in an
- * unreviewed shape.
+ * Mint one jobs row and return its id (the canonical idempotency key). A rustdesk_refresh reuses
+ * the existing queued/running id under the endpoint lock instead of minting a competing password
+ * rotation. Fail-closed: an invalid target or an option outside the reviewed vocabulary throws —
+ * it never silently mints a row in an unreviewed shape.
  *
  * $opts:
  *   status         null (default) | 'queued' | 'running'   — see the shape table above
@@ -127,7 +132,7 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
             throw new RuntimeException('mp_job_insert: tenant is not active');
         }
         $agent = $pdo->prepare(
-            'SELECT id, os_name, capabilities_json
+            'SELECT id, os_name, capabilities_json, agent_version
                FROM agents
               WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
         );
@@ -140,7 +145,38 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
         }
         $decision = mp_agent_job_decision($agentRow, $jobType);
         if (!$decision['ok']) {
+            if ($jobType === 'rustdesk_refresh') {
+                throw new MpRustDeskRepairRefused(
+                    'mp_job_insert: RustDesk repair contract refused ' . $decision['reason']
+                );
+            }
             throw new RuntimeException('mp_job_insert: agent job contract refused ' . $decision['reason']);
+        }
+
+        if ($jobType === 'rustdesk_refresh') {
+            // The agent row lock serializes every repair mint for this endpoint. Check the active
+            // range under that lock and reuse its canonical id, so concurrent/repeated clicks can
+            // never queue two password rotations that race each other.
+            $activeRepair = $pdo->prepare(
+                "SELECT id FROM jobs
+                  WHERE agent_id = ? AND job_type = 'rustdesk_refresh'
+                    AND status IN ('queued','running')
+                  ORDER BY id ASC LIMIT 1 FOR UPDATE"
+            );
+            if (!$activeRepair instanceof PDOStatement || $activeRepair->execute([$agentId]) !== true) {
+                throw new RuntimeException('mp_job_insert: active RustDesk repair check failed');
+            }
+            $activeRepairId = $activeRepair->fetchColumn();
+            if ($activeRepairId !== false) {
+                $jobId = (int)$activeRepairId;
+                if ($jobId <= 0) {
+                    throw new RuntimeException('mp_job_insert: invalid active RustDesk repair id');
+                }
+                if ($ownTransaction && !$pdo->commit()) {
+                    throw new RuntimeException('mp_job_insert: commit failed');
+                }
+                return $jobId;
+            }
         }
 
         $sql = 'INSERT INTO jobs (' . implode(', ', $cols) . ') VALUES (' . implode(',', $vals) . ')';
@@ -195,7 +231,7 @@ function mp_job_active_tenant_effect(
             throw new RuntimeException('mp_job_active_tenant_effect: tenant is not active');
         }
         $agent = $pdo->prepare(
-            'SELECT id, os_name, capabilities_json
+            'SELECT id, os_name, capabilities_json, agent_version
                FROM agents
               WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
         );

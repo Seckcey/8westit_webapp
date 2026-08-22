@@ -3,7 +3,8 @@
  * Remote-access handoff.
  *
  * A macOS GET is always a secret-free readiness page: it never contains the RustDesk
- * ID, password, or custom launch URI. Windows retains its established direct GET handoff.
+ * ID, password, or custom launch URI. Windows gets a direct handoff only after the same
+ * central verdict confirms a current ID, running service, and verified provisioning.
  * A fresh, tenant-owned row and its latest verification receipt are re-evaluated under a
  * row lock for every Mac POST before any credential is recorded or disclosed.
  */
@@ -61,23 +62,43 @@ function mp_remote_page_redirect(int $agentId, string $kind, string $message): n
     exit;
 }
 
+/** No relay setting is rendered here: operators obtain the protected profile out of band. */
+function mp_remote_page_render_viewer_guidance(): void
+{
+    ?>
+    <div class="mp-panel is-info" style="margin-top:18px">
+      <div class="mp-panel-title">Use the protected 8 West RustDesk viewer configuration</div>
+      <div class="mp-panel-sub">
+        A manually installed RustDesk viewer uses RustDesk’s public network by default. Milepost endpoint
+        IDs use the private 8 West ID and relay service, so an unconfigured viewer can incorrectly report
+        a healthy endpoint as “Offline.” Before connecting, have an 8 West administrator apply the protected
+        viewer profile (ID server, relay server, and public key) from approved operator storage. Milepost
+        intentionally does not display or embed that protected key here.
+      </div>
+    </div>
+    <?php
+}
+
 /** Render the only response that may contain the endpoint credential and launch URI. */
 function mp_remote_page_render_handoff(
     array $user,
     array $agent,
     array $decision,
     bool $verificationTest,
-    bool $windowsLegacy = false
+    bool $windowsDirect = false
 ): never {
+    $authorized = $verificationTest
+        ? (!empty($decision['test_launch_allowed']) && !empty($decision['credential_allowed']))
+        : (!empty($decision['launch_allowed']) && !empty($decision['credential_allowed']));
+    if (!$authorized) {
+        http_response_code(409);
+        exit('Remote access is no longer ready.');
+    }
     $agentId = (int)$agent['id'];
     $rustDeskId = (string)($agent['rustdesk_id'] ?? '');
     $password = (string)($agent['rustdesk_pass'] ?? '');
     $launchUri = 'rustdesk://' . rawurlencode($rustDeskId);
     $csrf = csrf_token();
-    $online = agent_is_online($agent);
-    $status = json_decode((string)($agent['rustdesk_status_json'] ?? ''), true);
-    $status = is_array($status) ? $status : null;
-    $provisionStatus = $status ? (string)($status['provision_status'] ?? '') : '';
 
     // The fourth layout flag replaces the baseline cache/referrer headers for this response.
     layout_header(
@@ -94,21 +115,9 @@ function mp_remote_page_render_handoff(
     </div>
     <p class="page-sub"><?= $verificationTest
         ? 'Use this one controlled attempt, then record whether unattended control worked.'
-        : ($windowsLegacy
+        : ($windowsDirect
             ? 'Open a remote-desktop session to see and control this computer’s screen.'
             : 'This credential is shown only after the current endpoint generation passed verification.') ?></p>
-
-    <?php if ($windowsLegacy && !$online): ?>
-      <div class="alert alert-warning">This computer hasn't checked in since
-        <b><?= e(time_ago($agent['last_seen_at'] ?? null)) ?></b>. It may be offline, so the connection may fail until it returns.</div>
-    <?php endif; ?>
-    <?php if ($windowsLegacy && $provisionStatus === 'failed'): ?>
-      <div class="alert alert-warning">Remote-access credential setup <b>failed</b>. The stored password may not work.
-        Use “Repair remote-access credentials” on the <a href="agent.php?id=<?= $agentId ?>">device page</a>.</div>
-    <?php elseif ($windowsLegacy && $provisionStatus === 'legacy'): ?>
-      <div class="alert alert-info">This password was stored before apply-verification existed. If RustDesk reports
-        “Wrong password,” use the repair action on the <a href="agent.php?id=<?= $agentId ?>">device page</a>.</div>
-    <?php endif; ?>
 
     <section class="card remote-card">
       <div class="creds">
@@ -132,6 +141,7 @@ function mp_remote_page_render_handoff(
         </div>
       </div>
 
+      <?php mp_remote_page_render_viewer_guidance(); ?>
       <p style="margin-top:18px"><a class="btn-primary btn-lg" href="<?= e($launchUri) ?>">Open RustDesk</a></p>
 
       <?php if ($verificationTest): ?>
@@ -343,19 +353,72 @@ if (!in_array($remotePlatform, ['windows', 'macos'], true)) {
     exit('Remote access is not available for this device.');
 }
 
-// Windows keeps its established direct GET handoff. M1's receipt/verification workflow is Mac-only.
+// Windows keeps a direct GET handoff, but only after a fresh tenant-scoped row lock and central
+// current-state verdict. The locked row/decision are the exact snapshot audited and handed off;
+// a concurrent heartbeat cannot mix an older authorization with a newer ID or credential.
+// A blocked response is deliberately secret-free: no stored ID, password, or launch URI.
 if ($remotePlatform === 'windows') {
-    if (empty($agent['rustdesk_id'])) {
-        layout_header('Connect', $user);
-        echo '<div class="alert alert-info">Remote access is still being set up on this computer — '
-           . 'check back after RustDesk reports its device ID.</div>';
-        echo '<p><a class="btn-ghost" href="agent.php?id=' . $id . '">&larr; Back</a></p>';
+    $pdo->beginTransaction();
+    try {
+        $lockedAgent = mp_remote_page_find_agent($pdo, $tenantId, $id, true);
+        if ($lockedAgent === null) {
+            $pdo->rollBack();
+            http_response_code(404);
+            exit('Agent not found.');
+        }
+        if (mp_agent_platform($lockedAgent) !== 'windows') {
+            $pdo->rollBack();
+            http_response_code(409);
+            exit('Remote access platform changed. Reload the device page.');
+        }
+        $lockedReceipt = mp_remote_latest_receipt($pdo, $tenantId, $id);
+        $lockedDecision = mp_remote_access_decision(
+            $lockedAgent,
+            $lockedReceipt,
+            agent_is_online($lockedAgent)
+        );
+
+        if (empty($lockedDecision['launch_allowed']) || empty($lockedDecision['credential_allowed'])) {
+            $pdo->commit();
+            $agent = $lockedAgent;
+            $decision = $lockedDecision;
+        } else {
+            audit((int)$user['id'], $id, 'remote_open',
+                'provider=rustdesk mode=unattended_user source=operator');
+            $pdo->commit();
+            mp_remote_page_render_handoff($user, $lockedAgent, $lockedDecision, false, true);
+        }
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $error;
+    }
+
+    if (empty($decision['launch_allowed']) || empty($decision['credential_allowed'])) {
+        layout_header('Remote access not ready', $user);
+        ?>
+        <div class="page-head">
+          <h2>Remote access is not ready</h2>
+          <a class="btn-ghost" href="agent.php?id=<?= $id ?>">&larr; Device details</a>
+        </div>
+        <div class="mp-panel is-warning" role="status">
+          <div class="mp-panel-title">Milepost withheld the launch and stored credential</div>
+          <div class="mp-panel-sub">Every current endpoint check must pass before Remote In is offered.</div>
+          <ul>
+          <?php foreach ((array)($decision['reason_codes'] ?? []) as $reasonCode): ?>
+            <li><?= e(mp_remote_reason_text((string)$reasonCode)) ?></li>
+          <?php endforeach; ?>
+          </ul>
+        </div>
+        <?php mp_remote_page_render_viewer_guidance(); ?>
+        <p><a class="btn-ghost" href="agent.php?id=<?= $id ?>">&larr; Back to device details</a></p>
+        <?php
         layout_footer();
         exit;
     }
-    audit((int)$user['id'], $id, 'remote_open',
-        'provider=rustdesk mode=unattended_user source=operator');
-    mp_remote_page_render_handoff($user, $agent, $decision, false, true);
+
+    // Defensive fail-closed guard: the ready branch above always exits through the renderer.
+    http_response_code(409);
+    exit('Remote access is no longer ready.');
 }
 
 // macOS GET emits no endpoint secret. Even a ready Mac yields only a CSRF form; sensitive-page

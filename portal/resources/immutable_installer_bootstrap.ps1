@@ -3,8 +3,8 @@
 
   Downloads the EXACT, UNMODIFIED agent MSI over ticket-authenticated portal endpoints, verifies it
   (size + SHA-256, and Authenticode when policy requires), then installs it with the real enrollment
-  key passed as an msiexec property. No MSI byte is changed; the key lives only in process memory and
-  transiently as the msiexec property.
+  key passed through the Windows Installer API. No MSI byte is changed; the key lives only in process
+  memory and transiently as a hidden MSI property, never in an elevated process command line.
 
   It NEVER prints the enrollment key, the ticket, the Authorization header, the manifest body, or a
   secret-bearing command line. Windows PowerShell 5.1 compatible; ASCII only; no ternaries.
@@ -25,9 +25,25 @@ $Script:AUTH_SCHEME = 'Milepost-Install'
 $Script:MANIFEST_PATH = '/installer_manifest.php'
 $Script:CACHE_VENDOR = '8WestIT'
 $Script:CACHE_NAME = 'InstallerCache'
+$Script:RESULT_LOG_NAME = 'MilepostInstallerResult.log'
 $Script:SYSTEM_SID = 'S-1-5-18'
 $Script:ADMINISTRATORS_SID = 'S-1-5-32-544'
 $Script:CREATOR_OWNER_SID = 'S-1-3-0'
+$Script:LAST_INSTALL_STAGE = 'administrator_check'
+$Script:LAST_INSTALLER_EXIT_CODE = 1
+$Script:LAST_RESULT_LOG = $null
+
+function Test-MpIsAdministrator {
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object System.Security.Principal.WindowsPrincipal($identity)
+    return $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Assert-MpAdministrator {
+    if (-not (Test-MpIsAdministrator)) {
+        throw 'Administrator approval is required before Milepost can prepare protected installer storage.'
+    }
+}
 
 function Assert-MpHttpsUrl([string]$Url) {
     if ([string]::IsNullOrWhiteSpace($Url)) { throw 'URL is empty.' }
@@ -126,11 +142,17 @@ function Assert-MpRegularPath {
     }
 }
 
-function Assert-MpTrustedInstallerOwner {
+function Get-MpInstallerOwnerSid {
     param([Parameter(Mandatory)][string]$Path)
 
     $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
-    $ownerSid = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+    return $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+}
+
+function Assert-MpTrustedInstallerOwner {
+    param([Parameter(Mandatory)][string]$Path)
+
+    $ownerSid = Get-MpInstallerOwnerSid -Path $Path
     if (@($Script:SYSTEM_SID, $Script:ADMINISTRATORS_SID) -notcontains $ownerSid) {
         throw ('Protected installer ancestor is not owned by SYSTEM or Builtin Administrators: ' + $Path)
     }
@@ -280,12 +302,9 @@ function Assert-MpProtectedAcl {
     }
 }
 
-function Set-MpInstallerCacheAcl {
-    param([Parameter(Mandatory)][string]$Path)
-
-    # Fail closed. The retained MSI is a privileged repair source and must not be replaceable by
-    # ordinary users. SID-based rules avoid localized account-name failures.
-    Assert-MpRegularPath -Path $Path -ExpectedType Directory
+function New-MpInstallerDirectorySecurity {
+    # SID-based rules avoid localized account-name failures. This descriptor is used both when a
+    # directory is created and when a previously trusted legacy directory is tightened.
     $admins = New-Object System.Security.Principal.SecurityIdentifier($Script:ADMINISTRATORS_SID)
     $system = New-Object System.Security.Principal.SecurityIdentifier($Script:SYSTEM_SID)
     $inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
@@ -297,9 +316,178 @@ function Set-MpInstallerCacheAcl {
     $acl.SetOwner($admins)
     $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($system, $rights, $inherit, $propagate, $allow)))
     $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($admins, $rights, $inherit, $propagate, $allow)))
+    return $acl
+}
+
+function Set-MpInstallerCacheAcl {
+    param([Parameter(Mandatory)][string]$Path)
+
+    # Fail closed. The retained MSI is a privileged repair source and must not be replaceable by
+    # ordinary users.
+    Assert-MpRegularPath -Path $Path -ExpectedType Directory
+    $acl = New-MpInstallerDirectorySecurity
     Set-Acl -LiteralPath $Path -AclObject $acl -ErrorAction Stop
     Assert-MpRegularPath -Path $Path -ExpectedType Directory
     Assert-MpProtectedAcl -Path $Path -ExpectedType Directory
+}
+
+function New-MpProtectedInstallerDirectory {
+    param([Parameter(Mandatory)][string]$Path)
+
+    # Directory.CreateDirectory(path, DirectorySecurity) supplies the protected descriptor to the
+    # create operation itself on Windows PowerShell 5.1. There is no user-writable create-then-fix
+    # interval. A pre-existing path, including one planted in a race, is never adopted here.
+    if (Test-Path -LiteralPath $Path) {
+        throw ('Protected installer directory appeared before atomic creation: ' + $Path)
+    }
+    $acl = New-MpInstallerDirectorySecurity
+    try {
+        $null = [IO.Directory]::CreateDirectory($Path, $acl)
+    } catch {
+        throw ('Protected installer directory could not be created atomically: ' + $Path)
+    }
+    Assert-MpRegularPath -Path $Path -ExpectedType Directory
+    Assert-MpProtectedAcl -Path $Path -ExpectedType Directory
+}
+
+function Get-MpDirectoryChildren {
+    param([Parameter(Mandatory)][string]$Path)
+    return @(Get-ChildItem -LiteralPath $Path -Force -ErrorAction Stop)
+}
+
+function Remove-MpExactEmptyDirectory {
+    param([Parameter(Mandatory)][string]$Path)
+
+    # Never recurse. Directory.Delete(path, false) fails if a child appears after the force-inclusive
+    # proof, which closes the check/delete race without risking any state or log file.
+    Assert-MpRegularPath -Path $Path -ExpectedType Directory
+    if (@(Get-MpDirectoryChildren -Path $Path).Count -ne 0) {
+        throw ('Fresh-bootstrap residue is no longer empty; refusing to remove it: ' + $Path)
+    }
+    try {
+        [IO.Directory]::Delete($Path, $false)
+    } catch {
+        throw ('Fresh-bootstrap residue could not be removed safely: ' + $Path)
+    }
+    if (Test-Path -LiteralPath $Path) {
+        throw ('Fresh-bootstrap residue still exists after the bounded removal: ' + $Path)
+    }
+}
+
+function Test-MpAgentServiceExists {
+    # Service Control Manager registrations are backed by this exact machine registry key. A failed
+    # read is terminating, so inability to prove absence refuses recovery rather than looking absent.
+    return Test-Path -LiteralPath `
+        'Registry::HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\EightWestAgent' `
+        -ErrorAction Stop
+}
+
+function Test-MpAgentProductRegistered {
+    # Read the uninstall registry directly. Win32_Product is deliberately avoided because querying it
+    # can trigger MSI consistency checks and repairs.
+    $roots = @(
+        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+    )
+    foreach ($root in $roots) {
+        if (-not (Test-Path -LiteralPath $root -ErrorAction Stop)) { continue }
+        foreach ($productKey in @(Get-ChildItem -LiteralPath $root -ErrorAction Stop)) {
+            $product = Get-ItemProperty -LiteralPath $productKey.PSPath -ErrorAction Stop
+            $displayName = ''
+            if ($product.PSObject.Properties.Name -contains 'DisplayName') {
+                $displayName = [string]$product.DisplayName
+            }
+            if (@('Milepost Agent', 'EightWestAgent', '8 West IT Agent') -contains $displayName) {
+                return $true
+            }
+        }
+    }
+    return $false
+}
+
+function Test-MpAgentRegistryStateExists {
+    foreach ($path in @(
+        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\8WestIT\Agent',
+        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\8WestIT\Agent'
+    )) {
+        if (Test-Path -LiteralPath $path -ErrorAction Stop) { return $true }
+    }
+    return $false
+}
+
+function Test-MpAgentInstallDirectoryExists {
+    foreach ($root in @(
+        [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles),
+        [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFilesX86)
+    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique) {
+        if (Test-Path -LiteralPath (Join-Path $root '8 West IT\Agent') -ErrorAction Stop) { return $true }
+    }
+    return $false
+}
+
+function Assert-MpNoExistingAgentEvidenceForResidueRecovery {
+    if (Test-MpAgentServiceExists) {
+        throw 'EightWestAgent service exists; refusing fresh-bootstrap residue recovery.'
+    }
+    if (Test-MpAgentProductRegistered) {
+        throw 'Milepost Agent product registration exists; refusing fresh-bootstrap residue recovery.'
+    }
+    if (Test-MpAgentRegistryStateExists) {
+        throw 'Milepost Agent registry state exists; refusing fresh-bootstrap residue recovery.'
+    }
+    if (Test-MpAgentInstallDirectoryExists) {
+        throw 'Milepost Agent installation files exist; refusing fresh-bootstrap residue recovery.'
+    }
+}
+
+function Repair-MpPoisonedFreshBootstrapResidue {
+    param([Parameter(Mandatory)]$Paths)
+
+    if (-not (Test-Path -LiteralPath $Paths.Vendor)) { return $false }
+    Assert-MpRegularPath -Path $Paths.Vendor -ExpectedType Directory
+
+    $vendorOwnerSid = Get-MpInstallerOwnerSid -Path $Paths.Vendor
+    $vendorTrusted = @($Script:SYSTEM_SID, $Script:ADMINISTRATORS_SID) -contains $vendorOwnerSid
+    $vendorChildren = @(Get-MpDirectoryChildren -Path $Paths.Vendor)
+
+    if ($vendorChildren.Count -eq 0) {
+        if ($vendorTrusted) { return $false }
+        Assert-MpNoExistingAgentEvidenceForResidueRecovery
+        Remove-MpExactEmptyDirectory -Path $Paths.Vendor
+        return $true
+    }
+
+    # The only non-empty vendor shape eligible for recovery is one exact, empty InstallerCache
+    # directory left by the same interrupted fresh bootstrap. Agent, state, log, update, or any other
+    # child makes this a hard refusal.
+    if ($vendorChildren.Count -ne 1 -or
+        -not [string]::Equals([string]$vendorChildren[0].Name, $Script:CACHE_NAME,
+            [StringComparison]::OrdinalIgnoreCase)) {
+        if (-not $vendorTrusted) {
+            throw 'Untrusted Milepost data directory is not exact empty fresh-bootstrap residue; existing data was left untouched.'
+        }
+        return $false
+    }
+
+    Assert-MpRegularPath -Path $Paths.Cache -ExpectedType Directory
+    $cacheChildren = @(Get-MpDirectoryChildren -Path $Paths.Cache)
+    if ($cacheChildren.Count -ne 0) {
+        if (-not $vendorTrusted) {
+            throw 'Untrusted installer cache is not empty fresh-bootstrap residue; existing data was left untouched.'
+        }
+        return $false
+    }
+
+    $cacheOwnerSid = Get-MpInstallerOwnerSid -Path $Paths.Cache
+    $cacheTrusted = @($Script:SYSTEM_SID, $Script:ADMINISTRATORS_SID) -contains $cacheOwnerSid
+    if ($vendorTrusted -and $cacheTrusted) { return $false }
+
+    Assert-MpNoExistingAgentEvidenceForResidueRecovery
+    Remove-MpExactEmptyDirectory -Path $Paths.Cache
+    if (-not $vendorTrusted) {
+        Remove-MpExactEmptyDirectory -Path $Paths.Vendor
+    }
+    return $true
 }
 
 function Assert-MpInstallerCacheChain {
@@ -351,6 +539,12 @@ function Initialize-MpInstallerCache {
     Assert-MpTrustedInstallerOwner -Path $paths.ProgramData
     Assert-MpSafeProgramDataParentAcl -Path $paths.ProgramData
 
+    # The previous bootstrap could create the fixed vendor directory as a standard user and then
+    # fail while applying its administrator-only ACL. Recover only that exact empty residue. Every
+    # service, product, registry state, installed-file, log, state, or unknown-child signal refuses
+    # recovery, and the bounded remover never recurses.
+    $null = Repair-MpPoisonedFreshBootstrapResidue -Paths $paths
+
     # A pre-existing vendor directory may contain live Agent state/logs. Preserve every child, but
     # refuse to seize an attacker-owned directory. Securing this ancestor first closes the window in
     # which an ordinary user could swap InstallerCache while it is being created or protected.
@@ -358,11 +552,10 @@ function Initialize-MpInstallerCache {
         Assert-MpRegularPath -Path $paths.Vendor -ExpectedType Directory
         Assert-MpTrustedInstallerOwner -Path $paths.Vendor
         Assert-MpSafeExistingVendorAcl -Path $paths.Vendor
+        Set-MpInstallerCacheAcl -Path $paths.Vendor
     } else {
-        New-Item -ItemType Directory -Path $paths.Vendor -ErrorAction Stop | Out-Null
-        Assert-MpRegularPath -Path $paths.Vendor -ExpectedType Directory
+        New-MpProtectedInstallerDirectory -Path $paths.Vendor
     }
-    Set-MpInstallerCacheAcl -Path $paths.Vendor
     Assert-MpRegularPath -Path $paths.ProgramData -ExpectedType Directory
     Assert-MpTrustedInstallerOwner -Path $paths.ProgramData
     Assert-MpSafeProgramDataParentAcl -Path $paths.ProgramData
@@ -373,11 +566,10 @@ function Initialize-MpInstallerCache {
         Assert-MpRegularPath -Path $paths.Cache -ExpectedType Directory
         Assert-MpTrustedInstallerOwner -Path $paths.Cache
         Assert-MpSafeExistingInstallerCacheAcl -Path $paths.Cache
+        Set-MpInstallerCacheAcl -Path $paths.Cache
     } else {
-        New-Item -ItemType Directory -Path $paths.Cache -ErrorAction Stop | Out-Null
-        Assert-MpRegularPath -Path $paths.Cache -ExpectedType Directory
+        New-MpProtectedInstallerDirectory -Path $paths.Cache
     }
-    Set-MpInstallerCacheAcl -Path $paths.Cache
     $null = Assert-MpInstallerCacheChain -CacheRoot $paths.Cache
     return $paths.Cache
 }
@@ -506,19 +698,92 @@ function Test-MpAvastPresent {
 }
 
 # --- Install + cleanup seams (mocked by Pester) -----------------------------------------------------
+function Invoke-MpNativeInstaller {
+    param(
+        [Parameter(Mandatory)][string]$MsiPath,
+        [Parameter(Mandatory)][string]$PropertyValues
+    )
+
+    # MsiInstallProduct receives the enrollment property through an in-memory API argument. It never
+    # appears in an elevated msiexec.exe command line. INSTALLUILEVEL_NONE is the API equivalent of
+    # a quiet install; REBOOT=ReallySuppress is supplied by the caller. No MSI log is enabled here.
+    if (-not ('Milepost.NativeMsi' -as [type])) {
+        $null = Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace Milepost {
+    public static class NativeMsi {
+        [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+        public static extern uint MsiInstallProduct(string packagePath, string commandLine);
+
+        [DllImport("msi.dll")]
+        public static extern int MsiSetInternalUI(int level, IntPtr windowHandle);
+    }
+}
+'@ -ErrorAction Stop
+    }
+    $null = [Milepost.NativeMsi]::MsiSetInternalUI(2, [IntPtr]::Zero)
+    return [int][Milepost.NativeMsi]::MsiInstallProduct($MsiPath, $PropertyValues)
+}
+
 function Invoke-MpInstaller {
     param(
         [Parameter(Mandatory)][string]$MsiPath,
         [Parameter(Mandatory)][string]$EnrollKey,
         [Parameter(Mandatory)][string]$PortalUrl
     )
-    # Exact immutable install. The MSI path is QUOTED (it may contain spaces, e.g. a temp path under a
-    # user profile with spaces); ENROLLKEY (64-hex) and PORTAL (validated URL) contain no spaces. The key
-    # is an msiexec property - not written to disk, not echoed. A single argument STRING is used so the
-    # quoting is explicit and Start-Process cannot re-quote array elements.
-    $argString = '/i "' + $MsiPath + '" ENROLLKEY=' + $EnrollKey + ' PORTAL=' + $PortalUrl + ' /qn /norestart'
-    $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList $argString -Wait -PassThru
-    return [int]$p.ExitCode
+    if ($EnrollKey -notmatch '^[a-f0-9]{64}$') { throw 'Enrollment property has an invalid shape.' }
+    $null = Assert-MpHttpsUrl $PortalUrl
+    $properties = 'ENROLLKEY=' + $EnrollKey + ' PORTAL=' + $PortalUrl + ' REBOOT=ReallySuppress'
+    return Invoke-MpNativeInstaller -MsiPath $MsiPath -PropertyValues $properties
+}
+
+function Set-MpTextFile {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Text)
+    [IO.File]::WriteAllText($Path, $Text, [Text.Encoding]::ASCII)
+}
+
+function Add-MpTextFile {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Text)
+    [IO.File]::AppendAllText($Path, $Text, [Text.Encoding]::ASCII)
+}
+
+function Initialize-MpInstallerResultLog {
+    param([Parameter(Mandatory)][string]$CacheRoot)
+
+    $paths = Assert-MpInstallerCacheChain -CacheRoot $CacheRoot
+    $resultPath = Join-Path $paths.Cache $Script:RESULT_LOG_NAME
+    if (Test-Path -LiteralPath $resultPath) {
+        Assert-MpRegularPath -Path $resultPath -ExpectedType File
+        Assert-MpProtectedAcl -Path $resultPath -ExpectedType File
+    } else {
+        Set-MpTextFile -Path $resultPath -Text ''
+        Assert-MpRegularPath -Path $resultPath -ExpectedType File
+        Set-MpInstallerFileAcl -Path $resultPath
+    }
+    # Truncate only the exact protected result file. It never receives exception text, request data,
+    # a ticket, an Authorization header, a manifest body, an enrollment key, or an MSI property list.
+    Set-MpTextFile -Path $resultPath -Text ''
+    Assert-MpRegularPath -Path $resultPath -ExpectedType File
+    Assert-MpProtectedAcl -Path $resultPath -ExpectedType File
+    return $resultPath
+}
+
+function Write-MpInstallerResult {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][ValidateSet(
+            'protected_cache', 'security_preflight', 'manifest_request', 'manifest_validation',
+            'artifact_download', 'artifact_verification', 'cache_promotion', 'installer_launch',
+            'complete')][string]$Stage,
+        [Parameter(Mandatory)][ValidateSet('started', 'completed', 'failed', 'restart_required')][string]$Status,
+        [Parameter(Mandatory)][int]$ExitCode
+    )
+    Assert-MpRegularPath -Path $Path -ExpectedType File
+    Assert-MpProtectedAcl -Path $Path -ExpectedType File
+    $line = [DateTime]::UtcNow.ToString('o') + ' stage=' + $Stage + ' status=' + $Status +
+        ' exit_code=' + $ExitCode + [Environment]::NewLine
+    Add-MpTextFile -Path $Path -Text $line
 }
 
 function Remove-MpPath {
@@ -607,39 +872,81 @@ function Invoke-MilepostImmutableInstall {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$PortalBaseUrl, [Parameter(Mandatory)][string]$Ticket)
 
+    $Script:LAST_INSTALL_STAGE = 'administrator_check'
+    $Script:LAST_INSTALLER_EXIT_CODE = 1
+    $Script:LAST_RESULT_LOG = $null
+
+    # This is the first operational gate. The generated CMD performs UAC elevation before it creates
+    # even a temp directory; this second check prevents direct/non-elevated PS1 execution from reaching
+    # the network or ProgramData.
+    Assert-MpAdministrator
     $null = Assert-MpHttpsUrl $PortalBaseUrl                 # validate (throws on non-https)
     if (-not (Test-MpTicketShape $Ticket)) { throw 'Install ticket is malformed.' }
 
     $base = ($PortalBaseUrl.TrimEnd('/'))
     $manifestUrl = $base + $Script:MANIFEST_PATH
-
-    Write-Host 'Milepost: requesting installation manifest...'
-    $manifest = Invoke-MpManifestRequest -Url $manifestUrl -Ticket $Ticket
-    if (-not (Test-MpManifest -Manifest $manifest -PortalBaseUrl $base)) {
-        throw 'Installation manifest failed validation.'
-    }
-
-    $securityProducts = @(Get-MpSecurityProductNames)
-    if (Test-MpAvastPresent -Names $securityProducts) {
-        Write-Warning 'Avast/CloudCare was detected. Milepost will not disable or modify it. If installation is blocked, use the local Avast client to add only the Milepost Agent and RustDesk executable/folder exceptions (including Behavior Shield where applicable), then retry. Managed policy may require the CloudCare administrator.'
-    }
-
-    # Download directly into a protected staging directory on the same volume as the retained
-    # repair source. The final hash-plus-random filename contains no client identity or secret.
-    $cacheRoot = Initialize-MpInstallerCache
-    $work = Join-Path $cacheRoot ('.staging-' + [guid]::NewGuid().ToString('N'))
-    $null = Assert-MpInstallerCacheChain -CacheRoot $cacheRoot
-    New-Item -ItemType Directory -Path $work -ErrorAction Stop | Out-Null
-    Assert-MpRegularPath -Path $work -ExpectedType Directory
-    $null = Assert-MpInstallerCacheChain -CacheRoot $cacheRoot
-    $downloadedMsi = Join-Path $work 'download.msi'
+    $work = $null
     $cachedMsi = $null
+    $resultLog = $null
+    $stage = 'protected_cache'
+    $failureCode = 1
 
     try {
+        # Protected storage is established before the first network request. The result file has a
+        # fixed, supportable path but records only allow-listed stage/status/exit-code fields.
+        $Script:LAST_INSTALL_STAGE = $stage
+        $cacheRoot = Initialize-MpInstallerCache
+        $resultLog = Initialize-MpInstallerResultLog -CacheRoot $cacheRoot
+        $Script:LAST_RESULT_LOG = $resultLog
+        Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
+
+        $stage = 'security_preflight'
+        $Script:LAST_INSTALL_STAGE = $stage
+        Write-MpInstallerResult -Path $resultLog -Stage $stage -Status started -ExitCode 0
+        $securityProducts = @(Get-MpSecurityProductNames)
+        if (Test-MpAvastPresent -Names $securityProducts) {
+            Write-Warning 'Avast/CloudCare was detected. Milepost will not disable or modify it. If installation is blocked, use the local Avast client to add only the Milepost Agent and RustDesk executable/folder exceptions (including Behavior Shield where applicable), then retry. Managed policy may require the CloudCare administrator.'
+        }
+        Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
+
+        $stage = 'manifest_request'
+        $Script:LAST_INSTALL_STAGE = $stage
+        Write-MpInstallerResult -Path $resultLog -Stage $stage -Status started -ExitCode 0
+        Write-Host 'Milepost: requesting installation manifest...'
+        $manifest = Invoke-MpManifestRequest -Url $manifestUrl -Ticket $Ticket
+        Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
+
+        $stage = 'manifest_validation'
+        $Script:LAST_INSTALL_STAGE = $stage
+        Write-MpInstallerResult -Path $resultLog -Stage $stage -Status started -ExitCode 0
+        if (-not (Test-MpManifest -Manifest $manifest -PortalBaseUrl $base)) {
+            throw 'Installation manifest failed validation.'
+        }
+        Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
+
+        # Download directly into an atomically protected staging directory on the same volume as the
+        # retained repair source. The final hash-plus-random filename contains no identity or secret.
+        $work = Join-Path $cacheRoot ('.staging-' + [guid]::NewGuid().ToString('N'))
+        $null = Assert-MpInstallerCacheChain -CacheRoot $cacheRoot
+        New-MpProtectedInstallerDirectory -Path $work
+        $null = Assert-MpInstallerCacheChain -CacheRoot $cacheRoot
+        $downloadedMsi = Join-Path $work 'download.msi'
+
+        $stage = 'artifact_download'
+        $Script:LAST_INSTALL_STAGE = $stage
+        Write-MpInstallerResult -Path $resultLog -Stage $stage -Status started -ExitCode 0
         Write-Host 'Milepost: downloading the signed installer...'
-        Invoke-MpArtifactDownload -Url ([string]$manifest.artifact_url) -Ticket $Ticket -OutFile $downloadedMsi
+        $null = Invoke-MpArtifactDownload -Url ([string]$manifest.artifact_url) -Ticket $Ticket -OutFile $downloadedMsi
+        # Both ticket-authenticated requests are complete. Drop the short-lived credential from the
+        # PowerShell parameter and this child process's inherited environment before verification/install.
+        $Ticket = $null
+        $env:MP_TICKET = ''
+        Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
 
         # Verify EXACT size and SHA-256 before doing anything with the file.
+        $stage = 'artifact_verification'
+        $Script:LAST_INSTALL_STAGE = $stage
+        Write-MpInstallerResult -Path $resultLog -Stage $stage -Status started -ExitCode 0
         $len = Get-MpFileLength -Path $downloadedMsi
         if ($len -ne [int64]$manifest.bytes) { throw 'Downloaded installer size does not match the manifest.' }
         $sha = Get-MpFileSha256 -Path $downloadedMsi
@@ -652,23 +959,54 @@ function Invoke-MilepostImmutableInstall {
                 throw 'Installer failed the required Authenticode policy check.'
             }
         }
+        Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
 
+        $stage = 'cache_promotion'
+        $Script:LAST_INSTALL_STAGE = $stage
+        Write-MpInstallerResult -Path $resultLog -Stage $stage -Status started -ExitCode 0
         $cachedMsi = Publish-MpVerifiedInstaller -StagingPath $downloadedMsi -CacheRoot $cacheRoot `
             -Sha256 $sha -Bytes $len
+        Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
 
+        $stage = 'installer_launch'
+        $Script:LAST_INSTALL_STAGE = $stage
+        Write-MpInstallerResult -Path $resultLog -Stage $stage -Status started -ExitCode 0
         Write-Host 'Milepost: installing the agent...'
-        # This is intentionally adjacent to Start-Process: re-read every protected ancestor plus the
-        # final file ACL, size, hash, and (when required) Authenticode policy after cache promotion.
+        # This is intentionally adjacent to the Windows Installer API call: re-read every protected
+        # ancestor plus the file ACL, size, hash, and signing policy after cache promotion.
         Assert-MpCachedInstallerReady -MsiPath $cachedMsi -CacheRoot $cacheRoot -Sha256 $sha `
             -Bytes $len -Authenticode $manifest.authenticode
         $code = Invoke-MpInstaller -MsiPath $cachedMsi -EnrollKey ([string]$manifest.enrollment_key) -PortalUrl ([string]$manifest.portal_url)
+        $failureCode = [int]$code
+        $Script:LAST_INSTALLER_EXIT_CODE = [int]$code
         if ($code -eq 0) {
             Write-Host 'Milepost: installation completed.'
+            Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
         } elseif ($code -eq 3010) {
             Write-Host 'Milepost: installation completed; a restart is required to finish.'
+            Write-MpInstallerResult -Path $resultLog -Stage $stage -Status restart_required -ExitCode 3010
         } else {
             throw ('Windows Installer returned exit code ' + $code + '.')
         }
+
+        $stage = 'complete'
+        $Script:LAST_INSTALL_STAGE = $stage
+        $completeStatus = 'completed'
+        if ($code -eq 3010) { $completeStatus = 'restart_required' }
+        Write-MpInstallerResult -Path $resultLog -Stage $stage -Status $completeStatus -ExitCode ([int]$code)
+        return [int]$code
+    }
+    catch {
+        $failure = $_
+        $Script:LAST_INSTALL_STAGE = $stage
+        if ($failureCode -eq 0 -or $failureCode -eq 3010) { $failureCode = 1 }
+        $Script:LAST_INSTALLER_EXIT_CODE = [int]$failureCode
+        if (-not [string]::IsNullOrWhiteSpace([string]$resultLog)) {
+            try {
+                Write-MpInstallerResult -Path $resultLog -Stage $stage -Status failed -ExitCode ([int]$failureCode)
+            } catch { }
+        }
+        throw $failure
     }
     finally {
         # Remove only unverified/transient staging. The exact verified MSI remains in the ACL-restricted,
@@ -677,11 +1015,42 @@ function Invoke-MilepostImmutableInstall {
         # proving no registered ProductCode SourceList references it would recreate Error 1706. A future
         # bounded pruner must be registration-aware; this hotfix never deletes agent state, logs, or any
         # verified repair source.
-        Remove-MpPath -Path $work
+        if (-not [string]::IsNullOrWhiteSpace([string]$work)) {
+            Remove-MpPath -Path $work
+        }
+    }
+}
+
+function Get-MpSafeFailureGuidance {
+    param([Parameter(Mandatory)][string]$Stage)
+    switch ($Stage) {
+        'administrator_check' { return 'Windows administrator approval was not established.' }
+        'protected_cache' { return 'Protected installer storage could not be prepared. Existing Milepost data was left untouched.' }
+        'security_preflight' { return 'The local security-product check could not be completed.' }
+        'manifest_request' { return 'The laptop could not retrieve the Milepost install instructions.' }
+        'manifest_validation' { return 'The Milepost install instructions did not pass validation.' }
+        'artifact_download' { return 'The signed Milepost installer could not be downloaded.' }
+        'artifact_verification' { return 'The downloaded installer did not pass integrity or signing checks.' }
+        'cache_promotion' { return 'The verified installer could not be retained in protected storage.' }
+        'installer_launch' { return 'Windows Installer did not complete the Milepost Agent installation.' }
+        default { return 'The Milepost Agent installation did not complete.' }
     }
 }
 
 # Run the main flow only when executed directly (dot-sourcing, e.g. by Pester, just defines functions).
 if ($MyInvocation.InvocationName -ne '.') {
-    Invoke-MilepostImmutableInstall -PortalBaseUrl $PortalBaseUrl -Ticket $Ticket
+    $exitCode = 1
+    try {
+        $exitCode = [int](Invoke-MilepostImmutableInstall -PortalBaseUrl $PortalBaseUrl -Ticket $Ticket)
+    } catch {
+        $exitCode = [int]$Script:LAST_INSTALLER_EXIT_CODE
+        Write-Host ('Milepost: ' + (Get-MpSafeFailureGuidance -Stage $Script:LAST_INSTALL_STAGE)) -ForegroundColor Red
+        Write-Host ('Milepost: failure stage=' + $Script:LAST_INSTALL_STAGE + ' exit code=' + $exitCode + '.') -ForegroundColor Red
+        if (-not [string]::IsNullOrWhiteSpace([string]$Script:LAST_RESULT_LOG)) {
+            Write-Host ('Milepost: safe result log: ' + $Script:LAST_RESULT_LOG) -ForegroundColor Yellow
+        } else {
+            Write-Host 'Milepost: no result log was written because protected storage was not established.' -ForegroundColor Yellow
+        }
+    }
+    exit $exitCode
 }

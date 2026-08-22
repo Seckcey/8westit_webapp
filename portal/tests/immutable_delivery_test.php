@@ -155,12 +155,91 @@ t('no-store headers include nosniff', strpos($hdrs, 'X-Content-Type-Options: nos
 /* ── Bootstrap CMD: contains the ticket, never the key / a path / URL-embedded token ──────────── */
 $ps1 = "param([string]\$PortalBaseUrl,[string]\$Ticket)\nWrite-Host 'bootstrap'\n";
 $cmd = id_render_bootstrap_cmd($ps1, 'https://support.8westit.com', $ticket);
-t('CMD carries the ticket', strpos($cmd, $ticket) !== false);
-t('CMD carries the portal URL', strpos($cmd, 'https://support.8westit.com') !== false);
-t('CMD contains no raw enrollment key (no 64-hex)', !preg_match('/[a-f0-9]{64}/', $cmd));
+$markerOne = static function (string $source, string $prefix): ?string {
+    if (preg_match('/^' . preg_quote($prefix, '/') . '([A-Za-z0-9+\/]+={0,2})\r?$/m', $source, $m) !== 1) return null;
+    $decoded = base64_decode($m[1], true);
+    return is_string($decoded) ? $decoded : null;
+};
+t('CMD carries the ticket only as an inert data record',
+    $markerOne($cmd, '::MP_TICKET_B64:') === $ticket && strpos($cmd, $ticket) === false);
+t('CMD carries the portal URL only as an inert data record',
+    $markerOne($cmd, '::MP_PORTAL_B64:') === 'https://support.8westit.com'
+    && strpos($cmd, 'https://support.8westit.com') === false);
+$cmdPayloadOffset = strpos($cmd, "\r\n");
+$cmdPayload = $cmdPayloadOffset === false ? '' : substr($cmd, $cmdPayloadOffset + 2);
+$cmdPayloadSha = hash('sha256', $cmdPayload);
+preg_match_all('/[a-f0-9]{64}/', $cmd, $cmdHexValues);
+t('CMD contains only its non-secret renderer-pinned payload digest, never a raw enrollment key',
+    strpos($cmd, $key64) === false
+    && count($cmdHexValues[0]) === 1
+    && hash_equals($cmdPayloadSha, $cmdHexValues[0][0] ?? ''));
 t('CMD does not embed an artifact filesystem path', strpos($cmd, $tmp) === false && stripos($cmd, 'installers\\agent-template') === false);
 t('CMD does not put the ticket in a URL query', !preg_match('#\?[^\"]*' . preg_quote($ticket, '#') . '#', $cmd));
-t('CMD reads ticket/portal from env, not interpolated into the PS command', strpos($cmd, '$env:MP_TICKET') !== false && strpos($cmd, '$env:MP_PORTAL') !== false);
+t('CMD keeps ticket, portal, and bootstrap out of the elevated command line',
+    strpos($cmd, '$env:MP_TICKET') === false && strpos($cmd, '$env:MP_PORTAL') === false
+    && strpos($cmd, $ticket) === false && strpos($cmd, 'https://support.8westit.com') === false);
+t('CMD pins every interpreter to cmd.exe own trusted inbox directory',
+    strpos($cmd, 'set "__APPDIR__="') !== false
+    && strpos($cmd, 'call "%%__APPDIR__%%WindowsPowerShell\v1.0\powershell.exe"') !== false
+    && strpos($cmd, '$trustedPs=Join-Path $PSHOME') !== false
+    && strpos($cmd, 'Start-Process -FilePath $trustedPs') !== false
+    && strpos($cmd, 'Start-Process -FilePath $env:MP_CMD') === false
+    && !preg_match('/^powershell\b/im', $cmd));
+t('CMD avoids execution-policy overrides that endpoint security can reject',
+    strpos($cmd, '-ExecutionPolicy') === false
+    && substr_count($cmd, 'WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command') === 1);
+$dataStart = strpos($cmd, '::MP_PORTAL_B64:');
+$preElevation = $dataStart === false ? $cmd : substr($cmd, 0, $dataStart);
+t('CMD completes the direct PowerShell UAC handoff before inert ticket data', $dataStart !== false
+    && strpos($preElevation, $ticket) === false
+    && strpos($cmd, 'set "MP_TICKET=') === false
+    && strpos($cmd, ':mp_elevated') === false
+    && strpos($cmd, '--mp-elevated') === false);
+t('CMD performs no bootstrap filesystem or network mutation before elevation',
+    !preg_match('/(?:mkdir|rmdir|del \/|installer_manifest|installer_artifact|Invoke-WebRequest|Invoke-RestMethod)/i', $preElevation));
+$elevationLine = '';
+foreach (explode("\r\n", $cmd) as $cmdLine) {
+    if (strpos($cmdLine, '-Verb RunAs') !== false) { $elevationLine = $cmdLine; break; }
+}
+t('UAC command line contains only the script-path handoff, never install secrets',
+    $elevationLine !== ''
+    && strpos($elevationLine, '$env:MP_SELF') !== false
+    && strpos($elevationLine, $ticket) === false
+    && stripos($elevationLine, 'MP_TICKET') === false
+    && stripos($elevationLine, 'ENROLLKEY') === false
+    && stripos($elevationLine, 'Authorization') === false
+    && stripos($elevationLine, 'manifest') === false);
+t('CMD handles UAC cancellation visibly before returning the cancellation code',
+    strpos($cmd, 'NativeErrorCode -eq 1223') !== false
+    && strpos($cmd, '$cancelled=$true;$rc=1223') !== false
+    && strpos($cmd, 'Milepost installation was canceled') !== false
+    && strpos($cmd, 'Read-Host') !== false);
+t('CMD keeps install failures visible and names the durable safe result log',
+    strpos($cmd, 'Milepost installation failed with exit code') !== false
+    && strpos($cmd, 'C:\\ProgramData\\8WestIT\\InstallerCache\\MilepostInstallerResult.log') !== false
+    && strpos($cmd, 'Press Enter to close') !== false);
+t('CMD propagates the elevated child and PowerShell result codes',
+    strpos($cmd, '$rc=[int]$process.ExitCode') !== false
+    && strpos($cmd, 'exit $rc') !== false
+    && strpos($cmd, 'call exit /b %%ERRORLEVEL%%') !== false);
+$handoffSource = id_elevated_handoff_source();
+t('both PowerShell stages consume one renderer-pinned payload snapshot in memory',
+    strpos($cmd, 'ComputeHash($bytes)') !== false
+    && strpos($cmd, 'Start-Process -FilePath $trustedPs') !== false
+    && strpos($cmd, 'ComputeHash($bytes,$payloadOffset,$payloadLength)') !== false
+    && strpos($cmd, 'Equals($payloadActual,$payloadExpect') < strpos($cmd, 'Start-Process -FilePath $trustedPs')
+    && strpos($handoffSource, '[IO.FileShare]::Read') !== false
+    && strpos($handoffSource, 'ComputeHash($bytes)') !== false
+    && strpos($handoffSource, '$expectPayload=') !== false
+    && strpos($handoffSource, '$payloadText=[Text.Encoding]::UTF8.GetString($bytes,$payloadOffset,$payloadLength)') !== false
+    && strpos($handoffSource, '[ScriptBlock]::Create($scriptText)') !== false
+    && !preg_match('/(?:%TEMP%|MP_B64F|MP_PS1|\.ps1"|mkdir|rmdir|del \/|Start-Process[^\r\n]+MP_CMD)/i', $cmd));
+$cmdExecutableLines = array_values(array_filter(explode("\r\n", $cmd),
+    static fn(string $line): bool => $line !== '' && !str_starts_with($line, '::MP_')));
+t('CMD has exactly one first executable line and only inert digest-bound records after it',
+    count($cmdExecutableLines) === 1
+    && str_starts_with($cmdExecutableLines[0], '@setlocal ')
+    && strpos($cmdExecutableLines[0], 'call "%%__APPDIR__%%WindowsPowerShell') !== false);
 
 try { id_render_bootstrap_cmd($ps1, 'http://insecure', $ticket); $threw = false; } catch (Throwable $e) { $threw = true; }
 t('CMD rendering refuses a non-https portal', $threw);
@@ -232,22 +311,30 @@ $cmdLines = explode("\r\n", $cmdReal);
 $sub200 = str_repeat('X', 200);
 $maxExpanded = 0;
 foreach ($cmdLines as $ln) {
-    $ex = str_replace(['%MP_B64F%', '%MP_PS1%', '%MP_DIR%', '%TEMP%', '%ERRORLEVEL%', '%MP_RC%', '%MP_TICKET%', '%MP_PORTAL%'],
-        [$sub200 . '\\mp-ib-XXXXXXXX\\b.b64', $sub200 . '\\mp-ib-XXXXXXXX\\b.ps1', $sub200 . '\\mp-ib-XXXXXXXX', $sub200, '2147483647', '2147483647', $ticket, 'https://support.8westit.com'], $ln);
+    $ex = str_replace(['%MP_APPDIR%', '%MP_CMD%', '%MP_PS%', '%MP_SELF%', '%ERRORLEVEL%', '%MP_RC%', '%MP_TICKET%', '%MP_PORTAL%'],
+        [$sub200, $sub200 . '\\cmd.exe', $sub200 . '\\powershell.exe', $sub200 . '\\installer.cmd', '2147483647', '2147483647', $ticket, 'https://support.8westit.com'], $ln);
     $maxExpanded = max($maxExpanded, strlen($ex));
 }
 t('every emitted CMD line stays under the 8191 expanded-command limit', $maxExpanded < 8191);
 // Reconstruct the base64 from the independent chunk lines and decode byte-for-byte back to the PS1.
 $reB64 = '';
 foreach ($cmdLines as $ln) {
-    if (preg_match('/^>>"%MP_B64F%" echo (.+)$/', $ln, $mm)) { $reB64 .= $mm[1]; }
+    if (preg_match('/^::MP_SCRIPT_B64:([A-Za-z0-9+\/]+={0,2})$/', $ln, $mm)) { $reB64 .= $mm[1]; }
 }
 t('the CMD reconstructs the bootstrap PS1 byte-for-byte', base64_decode($reB64) === $realPs1);
-t('the real-bootstrap CMD carries the ticket', strpos($cmdReal, $ticket) !== false);
-t('the real-bootstrap CMD contains no 64-hex key', !preg_match('/[a-f0-9]{64}/', $cmdReal));
+t('the real-bootstrap CMD carries the ticket in its digest-bound data region',
+    $markerOne($cmdReal, '::MP_TICKET_B64:') === $ticket && strpos($cmdReal, $ticket) === false);
+$realPayloadOffset = strpos($cmdReal, "\r\n");
+$realPayload = $realPayloadOffset === false ? '' : substr($cmdReal, $realPayloadOffset + 2);
+preg_match_all('/[a-f0-9]{64}/', $cmdReal, $realHexValues);
+t('the real-bootstrap CMD contains only its non-secret payload digest, never a raw key',
+    strpos($cmdReal, $key64) === false
+    && count($realHexValues[0]) === 1
+    && hash_equals(hash('sha256', $realPayload), $realHexValues[0][0] ?? ''));
 // A portal URL requiring CMD-safe handling: a path is fine; metacharacters are refused.
 $cmdPath = id_render_bootstrap_cmd($realPs1, 'https://support.8westit.com/webapp/portal', $ticket);
-t('CMD handles a portal URL with a path segment', strpos($cmdPath, 'https://support.8westit.com/webapp/portal') !== false);
+t('CMD handles a portal URL with a path segment',
+    $markerOne($cmdPath, '::MP_PORTAL_B64:') === 'https://support.8westit.com/webapp/portal');
 $safePortalUrls = [
     'https://portal.example',
     'https://portal.example:8443/milepost/install',

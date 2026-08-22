@@ -47,6 +47,10 @@ final class CaptureStmt extends PDOStatement
         if ($this->pdo->failInsert && stripos($this->rec['sql'], 'INSERT INTO jobs') !== false) {
             return false;
         }
+        if (stripos($this->rec['sql'], 'INSERT INTO jobs') !== false
+            && ($params[2] ?? null) === 'rustdesk_refresh') {
+            $this->pdo->activeRepairJobId = (int)$this->pdo->insertId;
+        }
         return true;
     }
 
@@ -54,6 +58,9 @@ final class CaptureStmt extends PDOStatement
     {
         if (stripos($this->rec['sql'], 'SELECT status FROM tenants') !== false) {
             return $this->pdo->tenantStatus;
+        }
+        if (stripos($this->rec['sql'], "job_type = 'rustdesk_refresh'") !== false) {
+            return $this->pdo->activeRepairJobId;
         }
         return false;
     }
@@ -65,6 +72,7 @@ final class CaptureStmt extends PDOStatement
                 'id' => $this->rec['params'][0] ?? 1,
                 'os_name' => $this->pdo->agentOsName,
                 'capabilities_json' => $this->pdo->agentCapabilities,
+                'agent_version' => $this->pdo->agentVersion,
             ];
         }
         return false;
@@ -79,6 +87,8 @@ final class CapturePdo extends PDO
     public bool $agentFound = true;
     public string $agentOsName = 'Microsoft Windows 11 Pro';
     public string $agentCapabilities = '["powershell_jobs","action_patch_install"]';
+    public string $agentVersion = '1.21.2';
+    public int|false $activeRepairJobId = false;
     public bool $failInsert = false;
     public bool $failCommit = false;
     public string $insertId = '77';
@@ -147,6 +157,11 @@ function runtime_throws(callable $f): bool
     try { $f(); return false; } catch (RuntimeException $e) { return true; }
 }
 
+function rustdesk_repair_refused(callable $f): bool
+{
+    try { $f(); return false; } catch (MpRustDeskRepairRefused $e) { return true; }
+}
+
 function invalid_throws(callable $f): bool
 {
     try { $f(); return false; } catch (InvalidArgumentException $e) { return true; }
@@ -160,7 +175,7 @@ t('A: tenant lock, agent lock, then INSERT are the only statements', count($pdo-
 t('A: tenant is locked first', sqlnorm($pdo->executed[0]['sql']) === 'SELECT status FROM tenants WHERE id = ? FOR UPDATE'
     && $pdo->executed[0]['params'] === [7]);
 t('A: current non-archived ownership is locked second',
-    sqlnorm($pdo->executed[1]['sql']) === 'SELECT id, os_name, capabilities_json FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
+    sqlnorm($pdo->executed[1]['sql']) === 'SELECT id, os_name, capabilities_json, agent_version FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
     && $pdo->executed[1]['params'] === [12, 7]);
 t('A: plain SQL is the historical four-column INSERT', $insert !== null
     && sqlnorm($insert['sql']) === 'INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)');
@@ -264,6 +279,50 @@ $pdo->agentCapabilities = '[]';
 t('J2: Windows without the required capability is refused',
     runtime_throws(fn() => mp_job_insert($pdo, 12, 5, 'powershell', 'whoami')));
 t('J2: missing-capability refusal happens before INSERT', first_record($pdo, 'INSERT INTO jobs') === null);
+
+/* J3. RustDesk repair rechecks the locked version and serializes active-job deduplication. */
+$pdo = new CapturePdo();
+$pdo->agentCapabilities = '["rustdesk_remote_in"]';
+$pdo->agentVersion = '1.21.1';
+t('J3: a post-render downgrade is refused from the locked current version',
+    rustdesk_repair_refused(fn() => mp_job_insert($pdo, 12, 5, 'rustdesk_refresh', '')));
+t('J3: downgrade refusal runs only tenant + current-agent locks and never reaches job lookup or INSERT',
+    count($pdo->executed) === 2 && first_record($pdo, 'FROM jobs') === null
+    && first_record($pdo, 'INSERT INTO jobs') === null && $pdo->rollbacks === 1);
+
+$pdo = new CapturePdo();
+$pdo->agentCapabilities = '[]';
+$pdo->agentVersion = '1.21.2';
+t('J3: a post-render capability loss is a typed repair refusal, not an uncaught generic failure',
+    rustdesk_repair_refused(fn() => mp_job_insert($pdo, 12, 5, 'rustdesk_refresh', '')));
+t('J3: missing-capability repair refusal also stops before job lookup or INSERT',
+    count($pdo->executed) === 2 && first_record($pdo, 'FROM jobs') === null
+    && first_record($pdo, 'INSERT INTO jobs') === null && $pdo->rollbacks === 1);
+
+$pdo = new CapturePdo();
+$pdo->agentCapabilities = '["rustdesk_remote_in"]';
+$firstRepairId = mp_job_insert($pdo, 12, 5, 'rustdesk_refresh', '');
+$secondRepairId = mp_job_insert($pdo, 12, 5, 'rustdesk_refresh', '');
+$repairInserts = array_values(array_filter(
+    $pdo->executed,
+    static fn(array $rec): bool => stripos($rec['sql'], 'INSERT INTO jobs') !== false
+        && (($rec['params'][2] ?? null) === 'rustdesk_refresh')
+));
+$repairChecks = array_values(array_filter(
+    $pdo->executed,
+    static fn(array $rec): bool => stripos($rec['sql'], "job_type = 'rustdesk_refresh'") !== false
+));
+t('J3: repeated repair returns the same canonical active job id and inserts only once',
+    $firstRepairId === 77 && $secondRepairId === 77
+    && count($repairInserts) === 1 && count($repairChecks) === 2);
+t('J3: active dedupe covers queued and running jobs under FOR UPDATE',
+    str_contains(sqlnorm($repairChecks[0]['sql']), "status IN ('queued','running')")
+    && str_contains(sqlnorm($repairChecks[0]['sql']), 'LIMIT 1 FOR UPDATE'));
+t('J3: the agent row lock precedes each dedupe lookup, serializing concurrent repair mints',
+    stripos($pdo->executed[1]['sql'], 'FROM agents') !== false
+    && stripos($pdo->executed[2]['sql'], "job_type = 'rustdesk_refresh'") !== false
+    && stripos($pdo->executed[5]['sql'], 'FROM agents') !== false
+    && stripos($pdo->executed[6]['sql'], "job_type = 'rustdesk_refresh'") !== false);
 
 /* K. Caller-owned transactions remain caller-owned on success and failure. */
 $pdo = new CapturePdo();

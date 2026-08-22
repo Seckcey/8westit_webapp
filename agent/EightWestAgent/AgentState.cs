@@ -35,6 +35,12 @@ namespace EightWest.Agent
     /// </summary>
     public class AgentState
     {
+        public const string RustDeskProvisionOkStatus = "ok";
+        public const string RustDeskProvisionDegradedStatus = "degraded";
+        public const string RustDeskProvisionLegacyStatus = "legacy";
+        public const string RustDeskProvisionRepairApplyingStatus = "repair_applying";
+        public const string RustDeskProvisionRepairRequiredStatus = "repair_required";
+
         public string AgentUid { get; set; } = "";
         public string AuthToken { get; set; } = "";
         public string RustDeskPassword { get; set; } = "";
@@ -49,10 +55,14 @@ namespace EightWest.Agent
 
         /// <summary>
         /// RustDesk credential provisioning state (reliability fix). A password is reported
-        /// to the portal ONLY when <see cref="RustDeskPasswordApplied"/> is true — i.e. the
-        /// `--password` command verifiably succeeded on this endpoint. Status values:
-        /// "" (never attempted), "ok", "failed", "legacy" (password predates verification —
-        /// grandfathered on upgrade so an agent update never rotates or re-applies it).
+        /// to the portal ONLY when <see cref="HasVerifiedRustDeskCredential"/> is true — i.e.
+        /// the `--password` command verifiably succeeded on this endpoint. Canonical values:
+        /// "" (never attempted), "applying", "ok", "degraded" (retryable optional failure),
+        /// "legacy" (password predates verification), and "repair_required" (an explicit
+        /// credential mutation may have occurred but could not be verified, so routine work
+        /// may neither report nor rotate it). "repair_applying" is the durable crash marker
+        /// for explicit Repair. Older "failed"/"interrupted" values
+        /// normalize to "degraded" so the portal and runtime use one retryable-failure term.
         /// Detail strings are sanitized (never contain the password).
         /// </summary>
         public bool RustDeskPasswordApplied { get; set; } = false;
@@ -261,9 +271,34 @@ namespace EightWest.Agent
                 && s.RustDeskProvisionStatus.Length == 0)
             {
                 s.RustDeskPasswordApplied = true;
-                s.RustDeskProvisionStatus = "legacy";
+                s.RustDeskProvisionStatus = RustDeskProvisionLegacyStatus;
                 s.RustDeskProvisionDetail = "password predates apply-verification (set by agent <= 1.5.x)";
             }
+            // 1.21.1 used the same failed/applying tokens for first-time provisioning and
+            // explicit credential Repair. A repair failure restored the old Applied=true flag
+            // even after the daemon might have accepted a new password, so blindly converting
+            // every old failure to retryable degraded can resurrect/report the wrong password.
+            // Only the unmistakably unprovisioned shape (no applied proof, no stored password,
+            // no repair/daemon-ack detail) may auto-retry. Every ambiguous credential-bearing
+            // legacy shape requires another explicit Repair and is never reportable.
+            var legacyFailure = s.RustDeskProvisionStatus == "failed"
+                || s.RustDeskProvisionStatus == "interrupted"
+                || s.RustDeskProvisionStatus == "applying";
+            var detail = s.RustDeskProvisionDetail ?? "";
+            var legacyMayBeRepair = s.RustDeskPasswordApplied
+                || !string.IsNullOrEmpty(s.RustDeskPassword)
+                || detail.IndexOf("repair", StringComparison.OrdinalIgnoreCase) >= 0
+                || detail.IndexOf("daemon ack", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (legacyFailure && legacyMayBeRepair)
+            {
+                s.RustDeskPasswordApplied = false;
+                s.RustDeskProvisionStatus = RustDeskProvisionRepairRequiredStatus;
+                s.RustDeskProvisionDetail =
+                    "legacy credential mutation was interrupted or unverified; explicit Repair is required";
+            }
+            else if (s.RustDeskProvisionStatus == "failed"
+                || s.RustDeskProvisionStatus == "interrupted")
+                s.RustDeskProvisionStatus = RustDeskProvisionDegradedStatus;
             // CRASH RECOVERY: "applying" is written just before a --password attempt. Seeing
             // it at load means the process died mid-apply — the endpoint's real password is
             // now UNKNOWN (the daemon may or may not have taken the new one). Treat the
@@ -272,9 +307,17 @@ namespace EightWest.Agent
             if (s.RustDeskProvisionStatus == "applying")
             {
                 s.RustDeskPasswordApplied = false;
-                s.RustDeskProvisionStatus = "interrupted";
+                s.RustDeskProvisionStatus = RustDeskProvisionDegradedStatus;
                 s.RustDeskProvisionDetail = "a password apply was interrupted (service restart/power loss) — re-provisioning";
             }
+            if (s.RustDeskProvisionStatus == RustDeskProvisionRepairApplyingStatus)
+            {
+                s.RustDeskPasswordApplied = false;
+                s.RustDeskProvisionStatus = RustDeskProvisionRepairRequiredStatus;
+                s.RustDeskProvisionDetail = "credential repair was interrupted; explicit Repair is required";
+            }
+            if (s.RustDeskProvisionStatus == RustDeskProvisionRepairRequiredStatus)
+                s.RustDeskPasswordApplied = false;
             return s;
         }
 
@@ -284,8 +327,20 @@ namespace EightWest.Agent
         /// portal treats as "keep what you have". Centralized so no caller can bypass the
         /// applied-check. Exercised directly by tests.
         /// </summary>
+        public bool HasVerifiedRustDeskCredential()
+            => RustDeskPasswordApplied
+               && !string.IsNullOrEmpty(RustDeskPassword)
+               && RustDeskProvisionStatus != RustDeskProvisionLegacyStatus
+               && RustDeskProvisionStatus != RustDeskProvisionRepairRequiredStatus
+               && RustDeskProvisionStatus != RustDeskProvisionRepairApplyingStatus;
+
+        public bool RustDeskCredentialNeedsExplicitRepair()
+            => RustDeskProvisionStatus == RustDeskProvisionLegacyStatus
+               || RustDeskProvisionStatus == RustDeskProvisionRepairRequiredStatus
+               || RustDeskProvisionStatus == RustDeskProvisionRepairApplyingStatus;
+
         public string ReportablePassword()
-            => RustDeskPasswordApplied ? (RustDeskPassword ?? "") : "";
+            => HasVerifiedRustDeskCredential() ? (RustDeskPassword ?? "") : "";
 
         /// <summary>Pure retry schedule: first failure 10m, then 30m, 1h, 2h, capped at 6h.</summary>
         public static TimeSpan RustDeskProvisionRetryDelay(int consecutiveFailures)

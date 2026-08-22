@@ -185,10 +185,13 @@ foreach ($requirements as $requirement) {
         && isset($reg[$requirement['capability']]);
 }
 check($contractShapeOk, 'F2 every current job is explicitly Windows-only and names a registered capability');
+check(($requirements['rustdesk_refresh']['min_agent_version'] ?? null) === '1.21.2',
+      'F2b verified RustDesk repair carries its 1.21.2 floor in the shared job contract');
 
 $allJobCaps = array_values(array_unique(array_column($requirements, 'capability')));
 $windowsAll = [
     'os_name' => 'Microsoft Windows 11 Pro',
+    'agent_version' => '1.21.2',
     'capabilities_json' => json_encode($allJobCaps),
 ];
 $allAllowed = true;
@@ -226,6 +229,26 @@ check(mp_agent_supports_capability(
 check(mp_agent_supports_capability(['os_name' => 'macOS', 'capabilities_json' => '["macos_rustdesk_remote_in"]'], 'macos_rustdesk_remote_in')
       && mp_agent_allowed_job_types(['os_name' => 'macOS', 'capabilities_json' => '["macos_rustdesk_remote_in"]']) === [],
       'F11 Mac remote readiness grants no existing job type');
+check(mp_agent_job_decision([
+          'os_name' => 'Microsoft Windows 11 Pro',
+          'agent_version' => '1.21.1',
+          'capabilities_json' => '["rustdesk_remote_in"]',
+      ], 'rustdesk_refresh')['reason'] === 'agent_version_unsupported',
+      'F12 RustDesk repair refuses a capable agent below the shared 1.21.2 floor');
+check(mp_agent_job_decision([
+          'os_name' => 'Microsoft Windows 11 Pro',
+          'agent_version' => '1.21.2',
+          'capabilities_json' => '[]',
+      ], 'rustdesk_refresh')['reason'] === 'capability_missing',
+      'F13 agent 1.21.2 without the current remote-access advertisement is still refused');
+$oldRemoteAgent = [
+    'os_name' => 'Microsoft Windows 11 Pro',
+    'agent_version' => '1.21.1',
+    'capabilities_json' => '["rustdesk_remote_in"]',
+];
+check(!in_array('rustdesk_refresh', mp_agent_allowed_job_types($oldRemoteAgent), true)
+      && in_array('rustdesk_update', mp_agent_allowed_job_types($oldRemoteAgent), true),
+      'F14 the repair floor does not weaken or remove the separate legacy RustDesk update contract');
 
 echo "\n" . ($fail === 0 ? 'PHASE 6 R3 CAPABILITY TESTS PASSED' : 'PHASE 6 R3 CAPABILITY TESTS FAILED') . " ($pass pass, $fail fail)\n";
 exit($fail === 0 ? 0 : 1);

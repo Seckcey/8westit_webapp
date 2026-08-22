@@ -22,6 +22,7 @@ namespace EightWest.Agent
         public Action QueueSecurityPreflight { get; set; }
         public Func<KeyValuePair<bool, string>> RustDeskSetup { get; set; }
         public Action RustDeskProvisioningFinished { get; set; }
+        public Func<DateTime> UtcNow { get; set; }
     }
 
     /// <summary>
@@ -30,6 +31,8 @@ namespace EightWest.Agent
     /// </summary>
     public class Worker
     {
+        public const string RustDeskReadinessContract = "windows_private_relay_v2";
+
         // Reported to the portal (enroll/heartbeat) and used by the Updater/SelfHeal as the
         // RUNNING process version. Derived from the executing assembly (set by the csproj
         // <Version>) rather than a hand-maintained literal: a stale literal kept reporting an
@@ -47,7 +50,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.21.1";
+            return "1.21.2";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -102,6 +105,8 @@ namespace EightWest.Agent
         // background cycle and is stopped within one heartbeat when the directive disappears.
         private bool _snmpCollectorEnabled = false;
         private bool _rustConfigured = false;
+        public static readonly TimeSpan RustDeskRevalidationInterval = TimeSpan.FromSeconds(90);
+        private DateTime _nextRustDeskRevalidationAtUtc = DateTime.MinValue;
         // Guards the background RustDesk setup thread (install + verified provisioning can
         // take minutes; it must never stall the heartbeat loop or run twice concurrently).
         private bool _rustSetupBusy = false;
@@ -681,8 +686,22 @@ namespace EightWest.Agent
 
         private void QueueRustDeskProvisioningIfDue()
         {
-            if (_coreHealthy && _state.ShouldAttemptRustDeskProvision(DateTime.UtcNow))
-                TrySetupRustDesk();
+            if (!_coreHealthy) return;
+            var now = RuntimeUtcNow();
+            bool due;
+            lock (_rustManagerGate)
+            {
+                due = _rustConfigured
+                    ? now >= _nextRustDeskRevalidationAtUtc
+                    : _state.ShouldAttemptRustDeskProvision(now);
+            }
+            if (due) TrySetupRustDesk(now);
+        }
+
+        private DateTime RuntimeUtcNow()
+        {
+            var testClock = _runtimeTestHooks?.UtcNow;
+            return (testClock == null ? DateTime.UtcNow : testClock()).ToUniversalTime();
         }
 
         private int Heartbeat()
@@ -784,6 +803,7 @@ namespace EightWest.Agent
                 _rust = NewRustDeskManager();
                 unchecked { _rustManagerGeneration++; }
                 _rustConfigured = false;
+                _nextRustDeskRevalidationAtUtc = DateTime.MinValue;
             }
         }
 
@@ -801,6 +821,21 @@ namespace EightWest.Agent
                 _rust = manager;
                 unchecked { _rustManagerGeneration++; }
                 _rustConfigured = false;
+                _nextRustDeskRevalidationAtUtc = DateTime.MinValue;
+                // A relay/key rotation supersedes the proof captured by the prior manager.
+                // Expire the ID/service receipt immediately so the next heartbeat cannot bind
+                // an old identity to the new portal directive while setup is still queued.
+                var prior = Volatile.Read(ref _rustSnapshot)
+                    ?? RustDeskRuntimeSnapshot.Unavailable();
+                Volatile.Write(ref _rustSnapshot, new RustDeskRuntimeSnapshot
+                {
+                    Installed = manager != null && prior.Installed,
+                    ExePath = "",
+                    DeviceId = "",
+                    Version = prior.Version ?? "",
+                    ServiceState = manager == null ? "unavailable" : "revalidating",
+                    ConfigWarnings = new List<string>(),
+                });
             }
         }
 
@@ -910,7 +945,7 @@ namespace EightWest.Agent
 
         /// <summary>
         /// Heartbeat body. rustdesk_pass is reported ONLY once the password verifiably
-        /// applied on this endpoint (RustDeskPasswordApplied) — an empty value tells the
+        /// applied on this endpoint (HasVerifiedRustDeskCredential) — an empty value tells the
         /// portal to KEEP its stored credential (heartbeat.php's CASE WHEN guard), so a
         /// failed provisioning can never overwrite a working one. rustdesk_version and
         /// rustdesk_status carry the RustDesk inventory (Phase 4); old portals ignore
@@ -918,15 +953,21 @@ namespace EightWest.Agent
         /// </summary>
         private Dictionary<string, object> BuildHeartbeatBody()
         {
+            // Capture one immutable receipt for the whole heartbeat. Reading the ID and status
+            // separately would permit a background refresh between reads and could bind an old
+            // ID to new service/readiness facts (or the reverse).
+            var rustSnapshot = Volatile.Read(ref _rustSnapshot)
+                ?? RustDeskRuntimeSnapshot.Unavailable();
+            var rustFields = BuildRustDeskHeartbeatFields(rustSnapshot, _rustUpdateBusy);
             var body = new Dictionary<string, object>
             {
                 ["last_user"] = LoggedInUser(),
                 ["local_ip"] = LocalIp(),
                 ["agent_version"] = Version,
-                ["rustdesk_id"] = CachedRustDeskId(),
+                ["rustdesk_id"] = rustFields["rustdesk_id"],
                 ["rustdesk_pass"] = _state.ReportablePassword(),
-                ["rustdesk_version"] = CachedRustDeskVersion(),
-                ["rustdesk_status"] = BuildRustDeskStatus(),
+                ["rustdesk_version"] = rustFields["rustdesk_version"],
+                ["rustdesk_status"] = rustFields["rustdesk_status"],
                 // Phase 6 R3: capability advertisement (compile-time set above; old portals ignore it).
                 ["capabilities"] = AdvertisedCapabilities,
                 // Phase 6.1c (D5, ruled Option B): the MEASURED isolation state — the badge reads
@@ -972,7 +1013,28 @@ namespace EightWest.Agent
         /// <summary>RustDesk inventory/diagnostics blob (sanitized — never contains the password).</summary>
         private Dictionary<string, object> BuildRustDeskStatus()
         {
-            if (_rustUpdateBusy)
+            var snapshot = Volatile.Read(ref _rustSnapshot)
+                ?? RustDeskRuntimeSnapshot.Unavailable();
+            return BuildRustDeskStatus(snapshot, _rustUpdateBusy);
+        }
+
+        private Dictionary<string, object> BuildRustDeskHeartbeatFields(
+            RustDeskRuntimeSnapshot snapshot, bool updateBusy)
+        {
+            snapshot = snapshot ?? RustDeskRuntimeSnapshot.Unavailable();
+            return new Dictionary<string, object>
+            {
+                ["rustdesk_id"] = updateBusy ? "" : (snapshot.DeviceId ?? ""),
+                ["rustdesk_version"] = snapshot.Version ?? "",
+                ["rustdesk_status"] = BuildRustDeskStatus(snapshot, updateBusy),
+            };
+        }
+
+        private Dictionary<string, object> BuildRustDeskStatus(
+            RustDeskRuntimeSnapshot snapshot, bool updateBusy)
+        {
+            var provisionStatus = ReportableRustDeskProvisionStatus(updateBusy);
+            if (updateBusy)
             {
                 // Don't probe the install while it's being replaced; report the transition.
                 return new Dictionary<string, object>
@@ -980,7 +1042,9 @@ namespace EightWest.Agent
                     ["installed"] = true,
                     ["exe_path"] = "",
                     ["service"] = "updating",
-                    ["provision_status"] = _state.RustDeskProvisionStatus ?? "",
+                    ["id_present"] = false,
+                    ["readiness_contract"] = RustDeskReadinessContract,
+                    ["provision_status"] = provisionStatus,
                     ["provision_detail"] = _state.RustDeskProvisionDetail ?? "",
                     ["provision_at"] = _state.RustDeskProvisionAtUtc ?? "",
                     ["update_status"] = "running",
@@ -989,13 +1053,15 @@ namespace EightWest.Agent
                     ["config_warnings"] = new List<string>(),
                 };
             }
-            var snapshot = Volatile.Read(ref _rustSnapshot) ?? RustDeskRuntimeSnapshot.Unavailable();
+            snapshot = snapshot ?? RustDeskRuntimeSnapshot.Unavailable();
             return new Dictionary<string, object>
             {
                 ["installed"] = snapshot.Installed,
                 ["exe_path"] = snapshot.ExePath ?? "",
                 ["service"] = snapshot.ServiceState ?? "not-probed",
-                ["provision_status"] = _state.RustDeskProvisionStatus ?? "",
+                ["id_present"] = !string.IsNullOrWhiteSpace(snapshot.DeviceId),
+                ["readiness_contract"] = RustDeskReadinessContract,
+                ["provision_status"] = provisionStatus,
                 ["provision_detail"] = _state.RustDeskProvisionDetail ?? "",
                 ["provision_at"] = _state.RustDeskProvisionAtUtc ?? "",
                 ["update_status"] = _state.RustDeskUpdateStatus ?? "",
@@ -1004,6 +1070,23 @@ namespace EightWest.Agent
                 ["config_warnings"] = snapshot.ConfigWarnings == null
                     ? new List<string>() : new List<string>(snapshot.ConfigWarnings),
             };
+        }
+
+        private string ReportableRustDeskProvisionStatus(bool updateBusy)
+        {
+            var stored = _state?.RustDeskProvisionStatus ?? "";
+            bool configuredThisProcess;
+            lock (_rustManagerGate) configuredThisProcess = _rustConfigured;
+
+            // The fixed v2 contract describes proof produced by this runtime, not merely the
+            // presence of an old persisted "ok" token. In particular, 1.21.1 status did not
+            // prove authoritative relay read-back, current ID, or endpoint reachability. On
+            // every process start (and during update/manager rotation), fail closed until the
+            // optional background verifier has completed all v2 gates in this process.
+            if (stored == AgentState.RustDeskProvisionOkStatus
+                && (!configuredThisProcess || updateBusy))
+                return AgentState.RustDeskProvisionDegradedStatus;
+            return stored;
         }
 
         /// <summary>
@@ -1792,19 +1875,39 @@ namespace EightWest.Agent
         /// password. Runs on a background thread (install + service waits can take minutes —
         /// the heartbeat loop must keep breathing) and retries with persisted bounded backoff
         /// until the whole chain succeeds. Ordering is strict: install → relay config → service ready
-        /// → generate → apply → verify → only then persist + report. A failed apply persists
-        /// a "failed" status (visible on the portal) and NEVER the password.
+        /// → generate → apply → verify → current ID read-back → only then report "ok". A
+        /// retryable failure persists canonical "degraded" status. A password is retained only
+        /// after its own apply verification; relay/key/ID values never enter status detail.
         /// Idempotent: once a password is applied (or grandfathered "legacy"), routine setup
         /// re-runs — service restarts, re-enrolls, agent upgrades — never touch it again;
         /// only the explicit Repair job rotates credentials.
         /// </summary>
-        private void TrySetupRustDesk()
+        private void TrySetupRustDesk(DateTime nowUtc)
         {
             RustDeskManager rust;
             long generation;
             lock (_rustManagerGate)
             {
-                if (_rust == null || _rustConfigured || _rustSetupBusy) return;
+                if (_rust == null || _rustSetupBusy) return;
+                if (_rustConfigured && nowUtc < _nextRustDeskRevalidationAtUtc) return;
+                if (!_rustConfigured && !_state.ShouldAttemptRustDeskProvision(nowUtc)) return;
+                if (_rustConfigured)
+                {
+                    // Expire the cached proof BEFORE queuing live probes. The heartbeat that
+                    // just scheduled this pass may have used the prior receipt once, but a
+                    // slow/hung optional pass can never stamp it as current forever.
+                    var prior = Volatile.Read(ref _rustSnapshot)
+                        ?? RustDeskRuntimeSnapshot.Unavailable();
+                    Volatile.Write(ref _rustSnapshot, new RustDeskRuntimeSnapshot
+                    {
+                        Installed = prior.Installed,
+                        ExePath = "",
+                        DeviceId = "",
+                        Version = prior.Version ?? "",
+                        ServiceState = "revalidating",
+                        ConfigWarnings = new List<string>(),
+                    });
+                }
                 _rustSetupBusy = true;
                 rust = _rust;
                 generation = _rustManagerGeneration;
@@ -1822,16 +1925,27 @@ namespace EightWest.Agent
                             RuntimeDiagnostics.Phase("rustdesk_provisioning_stale_result_ignored");
                             return;
                         }
-                        if (ok) RecordRustDeskProvisionSuccess(detail);
+                        if (ok)
+                        {
+                            MarkRustConfigured(rust, generation);
+                            RecordRustDeskProvisionSuccess(detail);
+                        }
                         else if (detail == "execution_gate_cancelled_service_stopping")
                             RuntimeDiagnostics.Phase("rustdesk_provisioning_cancelled_service_stopping");
-                        else RecordRustDeskProvisionFailure(detail);
+                        else
+                        {
+                            ClearRustConfigured(rust, generation);
+                            RecordRustDeskProvisionFailure(detail);
+                        }
                     },
                     ex =>
                     {
                         if (IsCurrentRustDeskManager(rust, generation))
+                        {
+                            ClearRustConfigured(rust, generation);
                             RecordRustDeskProvisionFailure(
                                 "setup_exception " + RuntimeDiagnostics.DescribeException(ex));
+                        }
                         else
                             RuntimeDiagnostics.Phase("rustdesk_provisioning_stale_exception_ignored");
                     },
@@ -1855,8 +1969,11 @@ namespace EightWest.Agent
             {
                 lock (_rustManagerGate) _rustSetupBusy = false;
                 if (IsCurrentRustDeskManager(rust, generation))
+                {
+                    ClearRustConfigured(rust, generation);
                     RecordRustDeskProvisionFailure(
                         "queue_exception " + RuntimeDiagnostics.DescribeException(ex));
+                }
             }
         }
 
@@ -1894,31 +2011,53 @@ namespace EightWest.Agent
                         ? "test_setup_no_detail" : testResult.Value;
                     return testResult.Key;
                 }
-                if (!rust.IsInstalled && !rust.EnsureInstalled())
+                // EnsureInstalled also repairs the incomplete manual-install shape where
+                // rustdesk.exe exists but the SCM service does not, and recovers a stopped
+                // service. It remains bounded, pinned, trusted, and wholly optional.
+                if (!rust.EnsureInstalled())
                 {
                     outcomeDetail = rust.LastInstallResult == null
                         ? "install_failed" : rust.LastInstallResult.SafeSummary();
                     return false;
                 }
-                rust.ApplyRelayConfig();
+                var relay = rust.ApplyRelayConfig();
+                if (relay == null || !relay.Success)
+                {
+                    outcomeDetail = relay == null
+                        ? "relay_apply_returned_no_result"
+                        : relay.SafeSummary();
+                    return false;
+                }
 
                 // Already provisioned (or grandfathered from a pre-1.6.0 agent): the password
                 // is NEVER touched here — that is the no-rotation guarantee for
-                // check-ins/restarts/upgrades. But DO recover the service: an interrupted
-                // update or unclean shutdown can leave RustDesk stopped, and nothing else
-                // would restart it until a reboot. Best-effort, bounded (45s inside this
-                // background thread), sanitized log only.
-                if (_state.RustDeskPasswordApplied && !string.IsNullOrEmpty(_state.RustDeskPassword))
+                // check-ins/restarts/upgrades. Full success still requires a CURRENT readable
+                // device ID after relay/service verification. The manager makes at most one
+                // bounded, session-safe service restart when an otherwise-ready client has no ID.
+                if (_state.RustDeskCredentialNeedsExplicitRepair())
                 {
-                    string svcReason;
-                    if (!rust.EnsureServiceRunning(45000, out svcReason))
+                    // A pre-verification credential is intentionally retained, but it is not
+                    // proof. Routine background work must neither rotate it nor promote it to
+                    // ok; an explicit credential Repair is the only authorized transition.
+                    var legacyReadiness = rust.VerifyProvisioningReadiness(
+                        relay, credentialReady: false);
+                    outcomeDetail = legacyReadiness == null
+                        ? "credential_requires_explicit_repair readiness_returned_no_result"
+                        : legacyReadiness.SafeSummary();
+                    return false;
+                }
+
+                if (_state.HasVerifiedRustDeskCredential())
+                {
+                    var readiness = rust.VerifyProvisioningReadiness(relay, credentialReady: true);
+                    if (readiness == null || !readiness.Success)
                     {
-                        outcomeDetail = "service_recovery_failed reason="
-                            + RuntimeDiagnostics.SafeToken(svcReason, 160);
+                        outcomeDetail = readiness == null
+                            ? "provisioning_readiness_returned_no_result"
+                            : readiness.SafeSummary();
                         return false;
                     }
-                    MarkRustConfigured(rust, generation);
-                    outcomeDetail = "service_recovered_running";
+                    outcomeDetail = readiness.SafeSummary();
                     return true;
                 }
 
@@ -1926,28 +2065,49 @@ namespace EightWest.Agent
                 // Crash marker: if we die between the daemon taking the password and the
                 // success Save below, NormalizeLoaded sees "applying" and re-provisions
                 // instead of trusting a possibly-stale credential.
-                _state.RustDeskProvisionStatus = "applying";
-                _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
-                SaveStateQuiet();
+                string intentFailure;
+                if (!TryPersistRustDeskPasswordApplyIntent(
+                        explicitRepair: false, out intentFailure))
+                {
+                    outcomeDetail = intentFailure;
+                    return false;
+                }
 
                 string detail;
                 if (rust.TryApplyPassword(pw, out detail))
                 {
+                    // The credential itself is now verified. Persist it even if the final ID
+                    // gate is temporarily degraded so retries never rotate a working password.
                     _state.RustDeskPassword = pw;
                     _state.RustDeskPasswordApplied = true;
-                    _state.RustDeskProvisionStatus = "ok";
-                    _state.RustDeskProvisionDetail = detail;
+                    var readiness = rust.VerifyProvisioningReadiness(relay, credentialReady: true);
+                    if (readiness == null || !readiness.Success)
+                    {
+                        outcomeDetail = readiness == null
+                            ? "provisioning_readiness_returned_no_result"
+                            : readiness.SafeSummary();
+                        _state.RustDeskProvisionStatus = AgentState.RustDeskProvisionDegradedStatus;
+                        _state.RustDeskProvisionDetail = outcomeDetail;
+                        _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
+                        _state.Save();
+                        return false;
+                    }
+                    _state.RustDeskProvisionStatus = AgentState.RustDeskProvisionOkStatus;
+                    _state.RustDeskProvisionDetail = readiness.SafeSummary();
                     _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
                     _state.Save();
-                    MarkRustConfigured(rust, generation);
-                    Log.Info("RustDesk is ready for remote support — password applied and verified (" + detail + ").");
-                    outcomeDetail = detail;
+                    Log.Info("RustDesk is ready for remote support; local gates and private-server reachability are verified.");
+                    outcomeDetail = readiness.SafeSummary();
                     return true;
                 }
                 else
                 {
+                    var applyResult = rust.LastPasswordApplyResult;
                     _state.RustDeskPasswordApplied = false;
-                    _state.RustDeskProvisionStatus = "failed";
+                    _state.RustDeskProvisionStatus = applyResult != null
+                            && applyResult.MutationMayHaveOccurred
+                        ? AgentState.RustDeskProvisionRepairRequiredStatus
+                        : AgentState.RustDeskProvisionDegradedStatus;
                     _state.RustDeskProvisionDetail = detail;
                     _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
                     _state.Save();   // password NOT persisted, NOT reported
@@ -1961,8 +2121,9 @@ namespace EightWest.Agent
         private void RecordRustDeskProvisionSuccess(string detail)
         {
             _state.ResetRustDeskProvisionBackoff();
-            if (_state.RustDeskProvisionStatus != "ok" && _state.RustDeskPasswordApplied)
-                _state.RustDeskProvisionStatus = "ok";
+            if (_state.RustDeskProvisionStatus != AgentState.RustDeskProvisionOkStatus
+                && _state.HasVerifiedRustDeskCredential())
+                _state.RustDeskProvisionStatus = AgentState.RustDeskProvisionOkStatus;
             _state.RustDeskProvisionDetail = string.IsNullOrEmpty(detail) ? "ready" : detail;
             _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
             SaveStateQuiet();
@@ -1972,7 +2133,11 @@ namespace EightWest.Agent
         private void RecordRustDeskProvisionFailure(string detail)
         {
             var delay = _state.ApplyRustDeskProvisionFailure(DateTime.UtcNow);
-            _state.RustDeskProvisionStatus = "degraded";
+            // "legacy" is a distinct, known-unverified credential state rather than a
+            // verified credential that temporarily degraded. Preserve that sentinel so a
+            // routine retry can never fall through to generating/rotating a password.
+            if (!_state.RustDeskCredentialNeedsExplicitRepair())
+                _state.RustDeskProvisionStatus = AgentState.RustDeskProvisionDegradedStatus;
             _state.RustDeskProvisionDetail = string.IsNullOrEmpty(detail) ? "optional provisioning failed" : detail;
             _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
             SaveStateQuiet();
@@ -1990,11 +2155,74 @@ namespace EightWest.Agent
         /// </summary>
         private void MarkRustConfigured(RustDeskManager rust, long generation)
         {
+            var nextValidation = RuntimeUtcNow().Add(RustDeskRevalidationInterval);
             lock (_rustManagerGate)
             {
                 if (CanCommitRustDeskManagerGeneration(_rustManagerGeneration, generation,
                         ReferenceEquals(rust, _rust)))
+                {
                     _rustConfigured = true;
+                    _nextRustDeskRevalidationAtUtc = nextValidation;
+                }
+            }
+        }
+
+        private void ClearRustConfigured(RustDeskManager rust, long generation)
+        {
+            lock (_rustManagerGate)
+            {
+                if (CanCommitRustDeskManagerGeneration(_rustManagerGeneration, generation,
+                        ReferenceEquals(rust, _rust)))
+                {
+                    _rustConfigured = false;
+                    _nextRustDeskRevalidationAtUtc = DateTime.MinValue;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Persist the pre-mutation password receipt. This write is deliberately NOT best-effort:
+        /// without it, a power/process loss after --password could reboot into disk state that
+        /// still reports the old credential as verified. Every in-memory field is restored when
+        /// the durable marker cannot be written, and callers must abort before touching RustDesk.
+        /// </summary>
+        private bool TryPersistRustDeskPasswordApplyIntent(
+            bool explicitRepair, out string failureDetail)
+        {
+            failureDetail = "";
+            var priorPassword = _state.RustDeskPassword;
+            var priorApplied = _state.RustDeskPasswordApplied;
+            var priorStatus = _state.RustDeskProvisionStatus;
+            var priorDetail = _state.RustDeskProvisionDetail;
+            var priorAt = _state.RustDeskProvisionAtUtc;
+            _state.RustDeskProvisionStatus = explicitRepair
+                ? AgentState.RustDeskProvisionRepairApplyingStatus
+                : "applying";
+            _state.RustDeskProvisionDetail = "password apply intent persisted before endpoint mutation";
+            _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
+            try
+            {
+                // Save twice intentionally. Save() atomically replaces the primary while
+                // retaining the former primary as state.json.bak; the second committed write
+                // makes BOTH recovery candidates carry "applying". Otherwise a corrupt primary
+                // after endpoint mutation could fall back to an old verified credential.
+                _state.Save();
+                _state.Save();
+                RuntimeDiagnostics.Phase("rustdesk_password_apply_intent_persisted");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _state.RustDeskPassword = priorPassword;
+                _state.RustDeskPasswordApplied = priorApplied;
+                _state.RustDeskProvisionStatus = priorStatus;
+                _state.RustDeskProvisionDetail = priorDetail;
+                _state.RustDeskProvisionAtUtc = priorAt;
+                failureDetail = "password_apply_intent_persist_failed "
+                    + RuntimeDiagnostics.DescribeException(ex);
+                RuntimeDiagnostics.Phase("rustdesk_password_apply_intent_persist_failed",
+                    RuntimeDiagnostics.DescribeException(ex));
+                return false;
             }
         }
 
@@ -2009,55 +2237,130 @@ namespace EightWest.Agent
         /// <summary>
         /// Admin-triggered "Repair RustDesk credentials" (job_type rustdesk_refresh):
         /// generate a NEW password → apply → verify → persist → push an immediate check-in
-        /// so the portal row updates atomically with a verified value. On failure the
-        /// previous stored credential (agent and portal) is left untouched.
+        /// so the portal row updates atomically with a verified value. A password-apply
+        /// failure after command launch marks the old credential unverified because the endpoint
+        /// may have changed. If the password applies but final ID or endpoint-reachability
+        /// gates fail, retain that verified credential and report degraded.
         /// </summary>
         private JobResult RepairRustDeskCredentials()
         {
             EnsureRustDeskManager();
             long generation;
             var rust = SnapshotRustDeskManager(out generation);
-            if (rust == null || !rust.IsInstalled)
-                return new JobResult { Success = false, ExitCode = 1, Output = "RustDesk is not installed on this endpoint." };
+            if (rust == null || !rust.EnsureInstalled())
+                return new JobResult
+                {
+                    Success = false,
+                    ExitCode = 1,
+                    Output = "RustDesk is not ready on this endpoint; optional repair remains retryable."
+                };
+
+            var relay = rust.ApplyRelayConfig();
+            if (relay == null || !relay.Success)
+                return new JobResult
+                {
+                    Success = false,
+                    ExitCode = 1,
+                    Output = "RustDesk private relay verification failed: "
+                        + (relay == null ? "no result" : relay.SafeSummary())
+                };
 
             var pw = RustDeskManager.GeneratePassword();
             // Crash marker (see SetupRustDeskCore): if we die mid-apply the endpoint's real
             // password is unknown — NormalizeLoaded re-provisions instead of trusting state.
+            var priorPassword = _state.RustDeskPassword;
             var priorApplied = _state.RustDeskPasswordApplied;
-            _state.RustDeskProvisionStatus = "applying";
-            _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
-            SaveStateQuiet();
+            var priorStatus = _state.RustDeskProvisionStatus;
+            var priorDetail = _state.RustDeskProvisionDetail;
+            var priorAt = _state.RustDeskProvisionAtUtc;
+            string intentFailure;
+            if (!TryPersistRustDeskPasswordApplyIntent(
+                    explicitRepair: true, out intentFailure))
+            {
+                return new JobResult
+                {
+                    Success = false,
+                    ExitCode = 1,
+                    Output = "Credential repair was not started because its safety receipt "
+                        + "could not be persisted. Nothing changed; retry later.",
+                };
+            }
 
             string detail;
             if (!rust.TryApplyPassword(pw, out detail))
             {
-                _state.RustDeskPasswordApplied = priorApplied;   // stored credential unchanged
-                _state.RustDeskProvisionStatus = "failed";
-                _state.RustDeskProvisionDetail = "repair: " + detail;
-                _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
+                var applyResult = rust.LastPasswordApplyResult;
+                var mutationUncertain = applyResult != null
+                    && applyResult.MutationMayHaveOccurred;
+                if (mutationUncertain)
+                {
+                    // Once a command may have reached the daemon, failure is not proof that the
+                    // endpoint kept the old value. Retain it only as a recovery reference and
+                    // require another explicit Repair; periodic work may not rotate/promote it.
+                    _state.RustDeskPassword = priorPassword;
+                    _state.RustDeskPasswordApplied = false;
+                    _state.RustDeskProvisionStatus =
+                        AgentState.RustDeskProvisionRepairRequiredStatus;
+                    _state.RustDeskProvisionDetail = "repair: " + detail;
+                    _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
+                }
+                else
+                {
+                    // Service/executable refusal before command launch cannot have changed the
+                    // endpoint. Restore the prior proof byte-for-byte.
+                    _state.RustDeskPassword = priorPassword;
+                    _state.RustDeskPasswordApplied = priorApplied;
+                    _state.RustDeskProvisionStatus = priorStatus;
+                    _state.RustDeskProvisionDetail = priorDetail;
+                    _state.RustDeskProvisionAtUtc = priorAt;
+                }
                 SaveStateQuiet();
                 Log.Warn("RustDesk credential repair FAILED (" + detail + ").");
                 return new JobResult
                 {
                     Success = false, ExitCode = 1,
-                    Output = "Credential repair failed: " + detail + ". Milepost's stored password was not changed." +
-                             (detail.Contains("daemon acked")
-                                 ? " NOTE: the endpoint acknowledged the new password before verification failed, so its state is uncertain — run Repair again."
-                                 : "")
+                    Output = mutationUncertain
+                        ? "Credential repair could not be verified after the command may have reached the endpoint. The prior stored value is unverified and will not be reported; run Repair again."
+                        : "Credential repair stopped before the password command could mutate the endpoint. The prior verified credential remains unchanged."
                 };
             }
 
             _state.RustDeskPassword = pw;
             _state.RustDeskPasswordApplied = true;
-            _state.RustDeskProvisionStatus = "ok";
-            _state.RustDeskProvisionDetail = "repair: " + detail;
+            var readiness = rust.VerifyProvisioningReadiness(relay, credentialReady: true);
+            if (readiness == null || !readiness.Success)
+            {
+                _state.RustDeskProvisionStatus = AgentState.RustDeskProvisionDegradedStatus;
+                _state.RustDeskProvisionDetail = readiness == null
+                    ? "repair: provisioning readiness returned no result"
+                    : "repair: " + readiness.SafeSummary();
+                _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
+                SaveStateQuiet();
+                RefreshRustDeskSnapshot(rust, generation);
+                PushHeartbeatQuiet();
+                return new JobResult
+                {
+                    Success = false,
+                    ExitCode = 1,
+                    Output = "Credential was verified, but remote support is still degraded: "
+                        + (readiness == null ? "no readiness result" : readiness.SafeSummary())
+                        + ". The verified credential was retained; retry remains safe."
+                };
+            }
+            _state.RustDeskProvisionStatus = AgentState.RustDeskProvisionOkStatus;
+            _state.RustDeskProvisionDetail = "repair: " + readiness.SafeSummary();
             _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
             SaveStateQuiet();   // even if this write hiccups, the heartbeat below delivers the verified value
+            MarkRustConfigured(rust, generation);
             Log.Info("RustDesk credentials repaired and verified.");
             RefreshRustDeskSnapshot(rust, generation);
             PushHeartbeatQuiet();   // deliver the new credential + status now
-            var id = rust.GetId();
-            return new JobResult { Success = true, ExitCode = 0, Output = "New permanent password applied and verified (" + detail + "). Device ID " + (id == "" ? "not readable" : id) + ". The portal credential updates on this check-in." };
+            return new JobResult
+            {
+                Success = true,
+                ExitCode = 0,
+                Output = "New permanent password applied; relay, service, credential, and device ID are verified. The portal credential updates on this check-in."
+            };
         }
 
         /// <summary>

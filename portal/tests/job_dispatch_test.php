@@ -63,6 +63,7 @@ final class CaptureStmt extends PDOStatement
                 'id' => $this->rec['params'][0] ?? 1,
                 'os_name' => $this->pdo->agentOsName,
                 'capabilities_json' => $this->pdo->agentCapabilities,
+                'agent_version' => $this->pdo->agentVersion,
             ];
         }
         if (stripos($this->rec['sql'], 'FROM jobs') !== false && $this->pdo->jobFound) {
@@ -81,9 +82,11 @@ final class CapturePdo extends PDO
     public bool $jobFound = true;
     public string $agentOsName = 'Microsoft Windows 11 Pro';
     public string $agentCapabilities = '["powershell_jobs"]';
+    public string $agentVersion = '1.21.2';
     public string $jobType = '';
     public bool $suspendAfterFirstCommit = false;
     public bool $removeCapabilitiesAfterFirstCommit = false;
+    public bool $downgradeAfterFirstCommit = false;
     public string $insertId = '55';
     public int $begins = 0;
     public int $commits = 0;
@@ -113,6 +116,9 @@ final class CapturePdo extends PDO
         }
         if ($this->removeCapabilitiesAfterFirstCommit && $this->commits === 1) {
             $this->agentCapabilities = '[]';
+        }
+        if ($this->downgradeAfterFirstCommit && $this->commits === 1) {
+            $this->agentVersion = '1.21.1';
         }
         return true;
     }
@@ -263,6 +269,30 @@ t('I: the running row is terminalized instead of returned to polling', $expired 
     && $expired['params'] === ['Refused by the agent platform and capability contract.', 55, 7]);
 t('I: the terminal refusal commits under the second lock transaction', $pdo->begins === 2
     && $pdo->commits === 2 && $pdo->rollbacks === 0 && !$pdo->inTransaction());
+
+/* J. A RustDesk repair downgrade after RT mint is rechecked before payload delivery. */
+$pdo = new CapturePdo();
+$pdo->agentCapabilities = '["rustdesk_remote_in"]';
+$pdo->downgradeAfterFirstCommit = true;
+$delivered = false;
+$contractRefused = false;
+try {
+    mp_job_dispatch_rt(
+        $pdo, 7, 3, 'rustdesk_refresh', '', [], $online,
+        static function () use (&$delivered) { $delivered = true; return ['delivered' => true]; }
+    );
+} catch (MpJobContractRefused $e) {
+    $contractRefused = true;
+}
+$expired = first_record($pdo, "UPDATE jobs SET status='expired'");
+t('J: post-mint downgrade raises the typed contract refusal before any RT push',
+    $contractRefused && !$delivered);
+t('J: downgraded RustDesk repair is terminalized and never demoted to poll',
+    $expired !== null && first_record($pdo, "status='queued'") === null);
+t('J: real-time authorization locks and selects the current agent version',
+    count(array_filter($pdo->executed, static fn(array $rec): bool =>
+        stripos($rec['sql'], 'FROM agents') !== false
+        && stripos($rec['sql'], 'agent_version') !== false)) === 2);
 
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 1.6.3 DISPATCH TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }
