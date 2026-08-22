@@ -4,7 +4,16 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-08-21 — **The Self-Healing v2 and tenant script-sharing source chain is merged on GitHub
+Last revised: 2026-08-22 — **The fresh-Windows installer incident is CLOSED.** Source is merged through
+PR #383 at `55ebf212`; the reviewed production subset is live at overlay `641dd6b`. The final repair replaces
+the broad uninstall-registry scan with an exact Milepost UpgradeCode query, safely recovers only exact empty
+noncanonical cache residue, and reports precise pre-log operations without exposing secrets. Managed remote
+support remains separate from core-agent health and is shown only after current readiness verification.
+Customer impact, root cause, all six merged PRs, production evidence, support codes, rollback boundaries, and
+approved customer wording are consolidated in
+[`deployment/WINDOWS_INSTALLER_INCIDENT_CLOSEOUT_2026_08_22.md`](deployment/WINDOWS_INSTALLER_INCIDENT_CLOSEOUT_2026_08_22.md).
+
+Previous revision 2026-08-21 — **The Self-Healing v2 and tenant script-sharing source chain is merged on GitHub
 through `963a3d27253223f02a2c5a8c815e0a681970399a` via PR #380, including version-bound human risk
 declarations, exact-source publish review, default-off publish, and always-available owner withdrawal. The
 isolated confirmed-upgrade source slice now adds complete old/new review, exact single-use evidence, explicit

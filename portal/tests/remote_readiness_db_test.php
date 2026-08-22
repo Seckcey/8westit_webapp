@@ -682,8 +682,8 @@ foreach ([['administrator', $adminSession], ['technician', $techSession]] as [$l
     m1_db_ok(strpos($windowsGet, $windowsId) !== false
         && strpos($windowsGet, $windowsPassword) !== false
         && strpos($windowsGet, 'rustdesk://' . rawurlencode($windowsId)) !== false
-        && strpos($windowsGet, 'manually installed RustDesk viewer') !== false
-        && strpos($windowsGet, 'public network by default') !== false,
+        && strpos($windowsGet, 'standard RustDesk app may incorrectly show this computer as “Offline”') !== false
+        && strpos($windowsGet, 'managed 8 West IT service') !== false,
         "$label receives the handoff only after current Windows readiness passes");
 }
 m1_db_ok($auditCount('remote_open', 104) === 2,
@@ -715,8 +715,8 @@ m1_db_ok(strpos($blockedWindows, 'RustDesk Windows service is not running') !== 
     && strpos($blockedWindows, $windowsPassword) === false
     && strpos($blockedWindows, 'rustdesk://') === false,
     'blocked Windows GET explains the stopped service without ID, credential, or launch disclosure');
-m1_db_ok(strpos($blockedWindows, 'public network by default') !== false
-    && strpos($blockedWindows, 'protected 8 West RustDesk viewer configuration') !== false,
+m1_db_ok(strpos($blockedWindows, 'standard RustDesk app may incorrectly show this computer as “Offline”') !== false
+    && strpos($blockedWindows, '8 West IT remote-support viewer') !== false,
     'blocked Windows GET still explains the protected private-relay viewer requirement');
 m1_db_ok($auditCount('remote_open', 104) === 2,
     'blocked Windows GET creates no remote-open audit');

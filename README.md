@@ -148,15 +148,17 @@ Follow **`relay/README.md`** — spin up a $5 VPS, run `docker compose up -d`, o
    msiexec /i EightWestAgent.msi ENROLLKEY=<key> PORTAL=https://support.8westit.com /qn
    ```
    The computer appears on the Dashboard within ~1 minute.
-5. **RustDesk installs itself automatically.** A few minutes after the agent installs, it
-   downloads + silently installs RustDesk, points it at your relay, and **Remote In** activates.
+5. **Managed remote support is prepared after Milepost is healthy.** This normally takes a few
+   additional minutes. Milepost enables **Remote In** only after it verifies that the remote-support
+   service is running and connected to the managed 8 West IT service. Installing a separate copy of
+   RustDesk does not connect the computer to Milepost remote support.
 
 ---
 
 ## Daily use
 - **Dashboard** — live online/offline, who's logged in, public IP, last-seen. Auto-refreshes.
 - **Computer page** — full hardware/software inventory, run PowerShell/CMD (as SYSTEM), restart, view command output.
-- **Remote In** — opens a RustDesk session through your relay using the agent's reported ID + unattended password.
+- **Remote In** — starts a managed support session only after Milepost verifies that the computer is ready.
 
 ## Security notes
 - All agent ↔ portal traffic is HTTPS with a per-agent bearer token (only a hash is stored).

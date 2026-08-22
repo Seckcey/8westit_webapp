@@ -98,6 +98,14 @@ test('the deployment link uses a share token (not the raw key) in immutable mode
   assert.ok(s.indexOf("download.php?t=") > 0 && s.indexOf("download.php?t=") < keyUrl, 'the immutable link (token) must precede the legacy link');
 });
 
+test('the guided Windows install copy is customer-facing and explains managed remote support', () => {
+  const s = read(DEPLOY);
+  assert.match(s, /choose <b>Yes<\/b> when Windows asks for permission/i);
+  assert.match(s, /support code you can share with 8 West IT/i);
+  assert.match(s, /Managed remote support may take a few more minutes/i);
+  assert.doesNotMatch(s, /works on offline\/locked-down networks/i);
+});
+
 test('the immutable download branch audits no key or ticket', () => {
   const s = read(DL);
   const immStart = s.indexOf('IMMUTABLE ENROLLMENT DELIVERY');

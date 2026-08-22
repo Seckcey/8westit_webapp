@@ -892,11 +892,11 @@ $render_system = function () use ($online, $agent, $id, $curVer, $auEnabled, $gl
   <section class="card" style="align-self:start">
     <h3>Device details</h3>
     <?php if ($hasRemoteSurface && $rdFailed): ?>
-      <div class="alert alert-warning">Remote-access setup is
-        <b><?= $rdRepairRequired ? 'waiting for administrator repair' : ($rdDegraded ? 'degraded and retrying' : 'failed') ?></b> on this computer —
+      <div class="alert alert-warning">Managed remote support is
+        <b><?= $rdRepairRequired ? 'waiting for administrator repair' : ($rdDegraded ? 'not ready yet and retrying' : 'not ready') ?></b> on this computer —
         <?= $rdRepairRequired
             ? 'automatic retry cannot safely change this state. Use Repair remote access below.'
-            : 'Remote In is withheld until the RustDesk service is running and setup reports verified ready.' ?>
+            : 'Milepost will keep Remote In unavailable until it verifies that remote support is ready.' ?>
         <span class="muted small"><?= e((string)($rdStatus['provision_detail'] ?? '')) ?></span>
         <?php if ($isWindows && $isAdmin && $rdRepairAgentOk): ?>
           <?php $render_rd_repair(); ?>
@@ -928,8 +928,9 @@ $render_system = function () use ($online, $agent, $id, $curVer, $auEnabled, $gl
       </div>
     <?php elseif ($agentPlatform === 'windows' && empty($remoteDecision['launch_allowed'])): ?>
       <div class="alert alert-warning">
-        <b>Windows Remote In is withheld.</b> Milepost requires a current endpoint ID, a running RustDesk
-        service, and verified-ready provisioning before it will reveal the stored credential or launch.
+        <b>Remote In is not ready on this Windows computer.</b> Milepost has not yet verified every part of
+        the managed remote-support connection. A separately installed RustDesk app is not automatically
+        connected to Milepost.
         <?php if (!empty($remoteDecision['reason_codes'])): ?>
           <ul><?php foreach ((array)$remoteDecision['reason_codes'] as $reasonCode): ?>
             <li><?= e(mp_remote_reason_text((string)$reasonCode)) ?></li>
@@ -940,7 +941,7 @@ $render_system = function () use ($online, $agent, $id, $curVer, $auEnabled, $gl
         <?php elseif ($isAdmin && !$rdRepairAgentOk && !$rdFailed): ?>
           <p class="muted small"><?= e($rdRepairBlockedCopy) ?></p>
         <?php endif; ?>
-        <a href="remote.php?id=<?= $id ?>">Open remote-access readiness and viewer setup guidance</a>.
+        <a href="remote.php?id=<?= $id ?>">Open remote-support status and setup guidance</a>.
       </div>
     <?php endif; ?>
     <dl class="kv">
@@ -973,7 +974,7 @@ $render_system = function () use ($online, $agent, $id, $curVer, $auEnabled, $gl
             : (empty($remoteDecision['launch_allowed'])
                 ? 'reported; withheld until current readiness passes'
                 : e((string)$agent['rustdesk_id'])) ?></dd>
-        <dt>Remote client (RustDesk)</dt><dd>
+        <dt>Remote-support software</dt><dd>
           <?= e($rdVer !== '' ? $rdVer : 'version not reported') ?>
           <?php if ($rdStatus): ?>
             <span class="muted small">· service <?= e((string)($rdStatus['service'] ?? '—')) ?></span>

@@ -79,9 +79,9 @@ test('Windows readiness requires same-heartbeat ID presence, freshness, running 
     'a formerly healthy status must expire inside the endpoint heartbeat window');
 });
 
-test('viewer guidance explains private relay setup without reading or embedding its protected key', () => {
-  assert.match(REMOTE, /manually installed RustDesk viewer uses RustDesk’s public network by default/);
-  assert.match(REMOTE, /protected[\s\S]*viewer profile \(ID server, relay server, and public key\)/);
+test('viewer guidance explains the managed service without reading or embedding protected settings', () => {
+  assert.match(REMOTE, /standard RustDesk app may incorrectly show this computer as “Offline”/);
+  assert.match(REMOTE, /approved 8 West IT viewer[\s\S]*protected viewer profile/);
   assert.doesNotMatch(REMOTE, /relay_key|cfg\(['"]rustdesk['"]/,
     'the handoff may name the protected profile but must not read or render its key');
 });

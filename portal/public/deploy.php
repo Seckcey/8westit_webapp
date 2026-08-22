@@ -229,16 +229,16 @@ layout_header('Add Computers', $user);
 <section class="card deploy-ready" data-mp-tour="deploy-ready">
   <h3>✅ Deployment ready</h3>
   <?php if ($immutableDelivery): ?>
-  <p class="muted">Send this link to the client, or scan the QR on the computer you're setting up.
-     Download &amp; open the single <code>.cmd</code>, then approve the Windows administrator prompt. It asks
-     before downloading or writing anything, verifies the installer, and enrolls under the client.</p>
-  <p class="muted small">Keep the installer windows open until Milepost reports completion. If it fails,
-     the error stays visible and points to a safe local result log for support.</p>
+  <p class="muted">Send this link to the client, or scan the QR code on the computer you're setting up.
+     Open the downloaded Milepost installer and choose <b>Yes</b> when Windows asks for permission.</p>
+  <p class="muted small">Leave the installer window open until it says Milepost is finished. If something
+     goes wrong, the message will stay on screen with a support code you can share with 8 West IT.</p>
   <?php else: ?>
   <p class="muted">Send this link to the client, or scan the QR on the computer you're setting up.
      Download &amp; run the single <code>.msi</code> — it installs and auto-enrolls under the client. No extra steps.</p>
   <?php endif; ?>
-  <p class="muted small">After the install finishes, the computer appears on your Dashboard within a minute.</p>
+  <p class="muted small">After installation, the computer usually appears on your Dashboard within a minute.
+     Managed remote support may take a few more minutes while Milepost safely prepares and verifies it.</p>
   <div class="deploy-share">
     <div class="qr" id="qr-new"></div>
     <div class="deploy-link">
@@ -303,8 +303,8 @@ layout_header('Add Computers', $user);
       </label>
     </div>
     <label class="check"><input type="checkbox" name="bundle" checked>
-      Include remote-support client in the installer
-      <span class="opt">(~24&nbsp;MB, works on offline/locked-down networks; uncheck for a ~1&nbsp;MB installer that fetches it on first run)</span>
+      Include managed remote support
+      <span class="opt">Recommended. This larger download includes everything Milepost needs to prepare remote support without a second download.</span>
     </label>
     <button class="btn-primary" data-mp-tour="deploy-submit">Generate deployment</button>
   </form>

@@ -320,7 +320,7 @@ echo "== agent.php render (status visibility + gating) ==\n";
 ok(strpos($html, 'setup failed') !== false || strpos($html, 'credential setup') !== false,
     'failed provisioning is VISIBLE to the administrator on the device page');
 ok(strpos($html, 'Repair remote access') !== false, 'admin sees the Repair button');
-ok(strpos($html, '>Remote In</a>') === false && strpos($html, 'Windows Remote In is withheld') !== false,
+ok(strpos($html, '>Remote In</a>') === false && strpos($html, 'Remote In is not ready on this Windows computer') !== false,
     'failed provisioning withholds the Windows Remote In action and explains why');
 [, $html] = run_page('agent.php', ['method' => 'GET', 'get' => ['id' => 4], 'session' => $TECH]);
 ok(strpos($html, 'Repair remote access') === false, 'tech does NOT see the Repair button');
@@ -414,9 +414,9 @@ ok(strpos($html, 'RustDesk setup failed') !== false
 ok(strpos($html, 'rustdesk://123456789') !== false, 'launch URI built from the device ID');
 ok(strpos($html, 'EXAMPLE_VERIFIED_PASSWORD') !== false,
     'ready Windows handoff includes the stored unattended credential');
-ok(strpos($html, 'manually installed RustDesk viewer') !== false
-   && strpos($html, 'public network by default') !== false
-   && strpos($html, 'protected 8 West RustDesk viewer configuration') !== false,
+ok(strpos($html, 'standard RustDesk app may incorrectly show this computer as “Offline”') !== false
+   && strpos($html, 'managed 8 West IT service') !== false
+   && strpos($html, '8 West IT remote-support viewer') !== false,
     'ready handoff explains why an unconfigured manual viewer reports private IDs offline');
 [, $html] = run_page('remote.php', ['method' => 'GET', 'get' => ['id' => 5], 'session' => $ADMIN]);
 ok(strpos($html, 'rustdesk://12%2034') !== false, 'launch URI is rawurlencoded (space -> %20-style escape)');

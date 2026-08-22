@@ -217,14 +217,14 @@ t('CMD handles UAC cancellation visibly before returning the cancellation code',
     && strpos($cmd, 'Milepost installation was canceled') !== false
     && strpos($cmd, 'Read-Host') !== false);
 t('CMD keeps install failures visible and names the durable safe result log',
-    strpos($cmd, 'Milepost installation failed with exit code') !== false
-    && strpos($cmd, 'Milepost secure handoff failed before installation; stage=') !== false
-    && strpos($cmd, 'Milepost bootstrap failed before protected logging; stage=') !== false
-    && strpos($cmd, 'If InstallerCache is absent: stage=bootstrap_process') !== false
+    strpos($cmd, 'Milepost could not complete the installation.') !== false
+    && strpos($cmd, 'Support code: MP-HANDOFF-') !== false
+    && strpos($cmd, 'Support code: MP-PREP-') !== false
+    && strpos($cmd, 'Support code: MP-INSTALL-1.') !== false
     && strpos($cmd, 'C:\\ProgramData\\8WestIT\\InstallerCache\\MilepostInstallerResult.log') !== false
     && strpos($cmd, 'Press Enter to close') !== false);
 t('CMD exposes every secret-free protected-cache operation code before a result log exists',
-    strpos($cmd, 'Milepost protected storage failed; cache_step=') !== false
+    strpos($cmd, 'Support code: MP-STORAGE-') !== false
     && strpos($cmd, '$rc -ge 221 -and $rc -le 239') !== false
     && strpos($cmd, "@('paths_resolution','programdata_path','programdata_owner','programdata_acl'") !== false
     && strpos($cmd, "'residue_inspection','residue_evidence','residue_removal'") !== false
