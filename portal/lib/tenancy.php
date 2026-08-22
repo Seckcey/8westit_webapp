@@ -94,6 +94,10 @@ final class MpTenantBinding
  *   - `tenant_provision_requests` — the global control-plane identity ledger beside `tenants`, not
  *     tenant-owned application data. Its cross-registry reads/writes live behind the provisioning
  *     receiver; tenant-facing onboarding may ask only whether its own bound tenant has a receipt.
+ *   - `script_community_publications` and `script_community_withdrawals` — global sharing
+ *     control-plane records. A publication is intentionally visible across tenant boundaries, while
+ *     ownership and visibility are enforced by the closed script-community store. No ordinary tenant
+ *     query may treat either table as tenant-owned application data or compose its own access policy.
  *   - every table carrying `agent_id` or `client_id` (agents, jobs, alerts, inventory, audit_log,
  *     the metric tables, …). They reach a tenant through their parent, so the seam scopes them via
  *     the join. A second `tenant_id` on those would be a copy of the parent's value that can

@@ -100,7 +100,7 @@ rather than in the slice, on purpose.
   remain separate authorization gates. The dark community foundation now defines application-contract
   immutable publications, append-only withdrawals, and imported-copy attribution in source. Its own fixed,
   checksum-pinned protected path is also source-built, but the migration is unapplied and has no production
-  receipt; the tenant-facing sharing flow remains a separate UI/runtime slice.
+  receipt; the tenant-facing sharing flow remains a separate controller/UI slice.
 - **Shared-catalogue writes** (`tool_set_enabled`). Both production `tool_actions` rows are
   NULL-tenant built-ins, so the catalogue predicate is *required* — a strict one would make Governed
   Quick Actions permanently un-toggleable. The cost is real and now documented in the code: at tenant
@@ -183,25 +183,28 @@ portal release. The community foundation is a third ordered, also-undeployed pro
 precede those two. V2 accepts only a current built-in catalog revision copied into a script owned by the
 automation's tenant—legacy, NULL/shared, and community scripts do not become eligible by matching a name or body.
 
-### Community script library — dark foundation built; tenant flow next
+### Community script library — dark runtime built; tenant UI next
 Atera-style sharing is now an active product track: a tenant's script stays private unless explicitly
 published, and an approved immutable publication will be visible to other tenants to import. It is designed in
 [`docs/PHASE_7_T0_TENANCY_DECISIONS.md`](docs/PHASE_7_T0_TENANCY_DECISIONS.md) §4. Moderate size —
 roughly one Phase 6 slice — because the hard safety work already exists: an imported script is inert
-until an operator approves that exact revision, and the 4A.5 risk classification runs on import.
+until an operator approves that exact revision.
 Import **copies**, never links, so a publisher can never edit a script already running in someone
-else's fleet. NULL/shared rows are copy-on-import and cannot overwrite a tenant's row. The dark foundation
-now adds immutable publication snapshots, source-tenant attribution, a separate withdrawal record, exact
-community-copy provenance, approval-fingerprint binding, and database/pure tests. It is documented in
-[`docs/SCRIPT_COMMUNITY_FOUNDATION.md`](docs/SCRIPT_COMMUNITY_FOUNDATION.md). It adds no publish action,
-cross-tenant browse/import query, or Mine / Community / Built-in UI, and its migration has no protected
-live production receipt yet. Its fixed checksum-pinned path, exact S1/S2 empty-prefix recovery, confirmation, and
-tool-synchronization gates are implemented in source only. The authorized production shape is three ordered
+else's fleet. The 4A.5 risk classifier is recomputed from each frozen publication body for future review;
+it is evidence, not a hidden import approval. NULL/shared rows are copy-on-import and cannot overwrite a
+tenant's row. The dark runtime
+now includes immutable publication snapshots, source-tenant attribution, append-only withdrawal, exact
+community-copy provenance, approval-fingerprint binding, a closed transaction/audit adapter, forward-only
+confirmed upgrades, and pure plus disposable-MySQL proofs. It is documented in
+[`docs/SCRIPT_COMMUNITY_FOUNDATION.md`](docs/SCRIPT_COMMUNITY_FOUNDATION.md). No page, API route, controller,
+cron, or Mine / Community / Built-in UI loads the adapter, so no sharing action is reachable yet, and its
+migration has no protected live production receipt. Its fixed checksum-pinned path, exact S1/S2 empty-prefix
+recovery, confirmation, and tool-synchronization gates are implemented in source only. The authorized
+production shape is three ordered
 database-only `migrate` runs (Self-Healing v2, catalog provenance, community foundation), followed by one final
 community-tail portal deploy that idempotently re-verifies all receipts and live schema before streaming code.
-Server synchronization, protected apply, receipt verification, tenant-facing actions, and executed two-tenant
-race proofs remain future gates. Every import must create a private, inert tenant-owned copy and never grant
-execution approval.
+Server synchronization, protected apply, receipt verification, and tenant-facing controllers/UI remain
+future gates. Every import creates a private, inert tenant-owned copy and never grants execution approval.
 
 ## Larger phases still open
 

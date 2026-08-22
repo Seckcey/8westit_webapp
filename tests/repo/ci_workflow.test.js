@@ -854,7 +854,9 @@ test('the required test commands are actually present', () => {
     ['script-community foundation migration DB test', /php tools\/deploy\/tests\/script_community_foundation_migration_db_test\.php/],
     ['script-community foundation protected migration DB test', /php tools\/deploy\/tests\/script_community_foundation_protected_migration_db_test\.php/],
     ['script-community foundation protected pure verifier', /php tools\/deploy\/tests\/script_community_foundation_verifier_test\.php/],
+    ['explicit-PDO audit seam tests', /php portal\/tests\/audit_write_test\.php/],
     ['script-community pure contract tests', /php portal\/tests\/script_community_test\.php/],
+    ['script-community runtime concurrency DB test', /php portal\/tests\/script_community_runtime_db_test\.php/],
     ['self-healing catalog contract tests', /php portal\/tests\/script_catalog_test\.php/],
     ['self-healing lifecycle tests', /php portal\/tests\/self_healing_test\.php/],
     ['self-healing catalog integration tests', /php portal\/tests\/self_healing_integration_test\.php/],
@@ -909,6 +911,7 @@ test('the required test commands are actually present', () => {
   );
 
   for (const command of [
+    'php portal/tests/audit_write_test.php',
     'php portal/tests/script_catalog_test.php',
     'php portal/tests/script_community_test.php',
     'php portal/tests/self_healing_test.php',
@@ -936,6 +939,7 @@ test('the required test commands are actually present', () => {
   const catalogProvenanceDbCommand = 'php tools/deploy/tests/script_catalog_provenance_migration_db_test.php';
   const communityFoundationDbCommand = 'php tools/deploy/tests/script_community_foundation_migration_db_test.php';
   const communityFoundationProtectedDbCommand = 'php tools/deploy/tests/script_community_foundation_protected_migration_db_test.php';
+  const communityRuntimeDbCommand = 'php portal/tests/script_community_runtime_db_test.php';
   const selfHealingDbCommand = 'php tools/deploy/tests/self_healing_v2_migration_db_test.php';
   const selfHealingRuntimeDbCommand = 'php tools/deploy/tests/self_healing_v2_runtime_db_test.php';
   assert.equal(
@@ -958,11 +962,17 @@ test('the required test commands are actually present', () => {
     1,
     'the script-community protected migration DB test must appear exactly once inside portal-db-tenancy'
   );
+  assert.equal(
+    dbJob.split(/\r?\n/).filter((line) => line.trim() === communityRuntimeDbCommand).length,
+    1,
+    'the script-community runtime concurrency DB test must appear exactly once inside portal-db-tenancy'
+  );
   assert.ok(
     dbJob.indexOf(catalogProvenanceDbCommand) < dbJob.indexOf(communityFoundationDbCommand)
       && dbJob.indexOf(communityFoundationDbCommand) < dbJob.indexOf(communityFoundationProtectedDbCommand)
-      && dbJob.indexOf(communityFoundationProtectedDbCommand) < dbJob.indexOf('php portal/tests/linux_inventory_db_test.php'),
-    'the community schema and protected-runner proofs must follow provenance in strict order before the Linux suite'
+      && dbJob.indexOf(communityFoundationProtectedDbCommand) < dbJob.indexOf(communityRuntimeDbCommand)
+      && dbJob.indexOf(communityRuntimeDbCommand) < dbJob.indexOf('php portal/tests/linux_inventory_db_test.php'),
+    'the community schema, protected runner, and runtime proofs must follow provenance in strict order before the Linux suite'
   );
   assert.equal(
     dbJob.split(/\r?\n/).filter((line) => line.trim() === selfHealingDbCommand).length,

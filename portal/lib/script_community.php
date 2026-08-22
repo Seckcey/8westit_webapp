@@ -4,7 +4,7 @@
  *
  * This module deliberately has no bootstrap, database, session, route, approval mutation, scheduling,
  * automation, job, or agent dependency.  It only validates values and builds immutable publication and
- * inert import payloads for a later transactional adapter.
+ * inert import payloads for the separate transactional adapter.
  */
 declare(strict_types=1);
 
@@ -432,6 +432,184 @@ function mp_community_import_plan(
         'created_by' => $actor,
     ];
     return ['ok' => true, 'reason' => 'create', 'action' => 'create', 'row' => $row];
+}
+
+/**
+ * Exact immutable-publication match for one stored tenant-owned private copy.  Operational history fields
+ * (`run_count`, creator, and timestamps) are deliberately outside this comparison.  The local version only
+ * has to be a valid positive counter because a no-op save may have advanced it without changing copied bytes.
+ */
+function mp_community_imported_row_matches_snapshot(
+    array $snapshot,
+    array $row,
+    $targetTenantId
+): bool {
+    $target = mp_community_positive_id($targetTenantId);
+    $rowTenant = mp_community_positive_id($row['tenant_id'] ?? null);
+    if ($target === null || $rowTenant !== $target
+        || mp_community_positive_id($row['id'] ?? null) === null
+        || mp_community_positive_id($row['version'] ?? null) === null
+        || mp_community_snapshot_problems($snapshot, true) !== []
+        || mp_community_provenance_state($row) !== 'valid') return false;
+
+    $publication = mp_community_positive_bigint($snapshot['id'] ?? null);
+    $rowPublication = mp_community_positive_bigint($row['community_publication_id'] ?? null);
+    $publisher = mp_community_positive_id($snapshot['publisher_tenant_id'] ?? null);
+    $rowPublisher = mp_community_positive_id($row['community_publisher_tenant_id'] ?? null);
+    if ($publication === null || $rowPublication === null || (string)$publication !== (string)$rowPublication
+        || $publisher === null || $rowPublisher !== $publisher) return false;
+
+    foreach (['name', 'description', 'language', 'platform', 'body', 'risk_level'] as $field) {
+        if (!array_key_exists($field, $row) || !is_string($row[$field])
+            || $row[$field] !== $snapshot[$field]) return false;
+    }
+    $key = $row['catalog_key'] ?? null;
+    $revision = $row['catalog_revision'] ?? null;
+    return is_string($key) && hash_equals((string)$snapshot['catalog_key'], $key)
+        && is_string($revision) && hash_equals((string)$snapshot['catalog_revision'], $revision)
+        && mp_community_datetime_valid($row['catalog_imported_at'] ?? null)
+        && mp_community_flag($row['generated_by_ai'] ?? null) === 0
+        && ($row['ai_review_status'] ?? null) === 'none'
+        && mp_community_flag($row['review_required'] ?? null)
+            === mp_community_flag($snapshot['review_required'] ?? null);
+}
+
+/**
+ * Plan one explicit forward-only replacement of an exact private copy by a newer immutable publication from
+ * the same publisher/source lineage.  A later transactional adapter must lock and re-run this contract, use
+ * the returned old provenance/version as compare-and-swap evidence, increment `version` exactly once, and
+ * make every approval for the prior fingerprint stale without deleting append-only decision history.
+ */
+function mp_community_import_upgrade_plan(
+    array $existingRow,
+    array $existingSnapshot,
+    array $targetSnapshot,
+    $targetTenantId,
+    $actorId,
+    string $importedAt,
+    string $publisherStatus
+): array {
+    $target = mp_community_positive_id($targetTenantId);
+    $actor = mp_community_positive_id($actorId);
+    if ($target === null || $actor === null || !mp_community_datetime_valid($importedAt)) {
+        return mp_community_refusal(
+            'invalid_upgrade_context',
+            'The importing tenant, actor, or timestamp is invalid.'
+        );
+    }
+    if (mp_community_snapshot_problems($existingSnapshot, true) !== []) {
+        return mp_community_refusal(
+            'invalid_existing_snapshot',
+            'The existing publication snapshot is invalid.'
+        );
+    }
+    if (mp_community_snapshot_problems($targetSnapshot, true) !== []) {
+        return mp_community_refusal(
+            'invalid_target_snapshot',
+            'The replacement publication snapshot is invalid.'
+        );
+    }
+
+    $targetPublisher = mp_community_positive_id($targetSnapshot['publisher_tenant_id'] ?? null);
+    if ($targetPublisher === $target) {
+        return mp_community_refusal('same_tenant', 'A tenant cannot import its own publication.');
+    }
+    if (!mp_community_imported_row_matches_snapshot($existingSnapshot, $existingRow, $target)) {
+        return mp_community_refusal(
+            'existing_copy_mismatch',
+            'The private copy no longer exactly matches its imported publication.'
+        );
+    }
+
+    $existingPublisher = mp_community_positive_id($existingSnapshot['publisher_tenant_id'] ?? null);
+    $existingSource = mp_community_positive_id($existingSnapshot['source_script_id'] ?? null);
+    $targetSource = mp_community_positive_id($targetSnapshot['source_script_id'] ?? null);
+    if ($existingPublisher !== $targetPublisher || $existingSource !== $targetSource
+        || !hash_equals((string)$existingSnapshot['catalog_key'], (string)$targetSnapshot['catalog_key'])) {
+        return mp_community_refusal(
+            'lineage_mismatch',
+            'The replacement publication is not from the same source lineage.'
+        );
+    }
+
+    $visible = mp_community_visibility($targetSnapshot, $publisherStatus);
+    if (empty($visible['ok'])) return $visible;
+
+    $existingPublication = mp_community_positive_bigint($existingSnapshot['id'] ?? null);
+    $targetPublication = mp_community_positive_bigint($targetSnapshot['id'] ?? null);
+    $samePublication = $existingPublication !== null && $targetPublication !== null
+        && (string)$existingPublication === (string)$targetPublication;
+    if ($samePublication
+        && hash_equals((string)$existingSnapshot['catalog_revision'], (string)$targetSnapshot['catalog_revision'])) {
+        if (!mp_community_imported_row_matches_snapshot($targetSnapshot, $existingRow, $target)) {
+            return mp_community_refusal(
+                'existing_copy_mismatch',
+                'The private copy no longer exactly matches its imported publication.'
+            );
+        }
+        return [
+            'ok' => true,
+            'reason' => 'up_to_date',
+            'action' => 'none',
+            'script_id' => mp_community_positive_id($existingRow['id']),
+            'expected_version' => mp_community_positive_id($existingRow['version']),
+            'changes' => null,
+            'requires_approval_invalidation' => false,
+        ];
+    }
+
+    $existingSourceVersion = mp_community_positive_id($existingSnapshot['source_script_version'] ?? null);
+    $targetSourceVersion = mp_community_positive_id($targetSnapshot['source_script_version'] ?? null);
+    if ($samePublication || $existingSourceVersion === null || $targetSourceVersion === null
+        || $targetSourceVersion <= $existingSourceVersion) {
+        return mp_community_refusal(
+            'not_forward',
+            'Only a newer publication from the same source lineage can replace this copy.'
+        );
+    }
+
+    $scriptId = mp_community_positive_id($existingRow['id'] ?? null);
+    $expectedVersion = mp_community_positive_id($existingRow['version'] ?? null);
+    if ($expectedVersion === 4294967295) {
+        return mp_community_refusal(
+            'version_exhausted',
+            'The private copy cannot advance to another version.'
+        );
+    }
+
+    $changes = [
+        'name' => (string)$targetSnapshot['name'],
+        'description' => (string)$targetSnapshot['description'],
+        'language' => (string)$targetSnapshot['language'],
+        'platform' => (string)$targetSnapshot['platform'],
+        'body' => (string)$targetSnapshot['body'],
+        'risk_level' => (string)$targetSnapshot['risk_level'],
+        'generated_by_ai' => 0,
+        'ai_review_status' => 'none',
+        'review_required' => (int)$targetSnapshot['review_required'],
+        'catalog_key' => (string)$targetSnapshot['catalog_key'],
+        'catalog_revision' => (string)$targetSnapshot['catalog_revision'],
+        'catalog_imported_at' => $importedAt,
+        'community_publication_id' => $targetPublication,
+        'community_publisher_tenant_id' => $targetPublisher,
+    ];
+    return [
+        'ok' => true,
+        'reason' => 'upgrade',
+        'action' => 'update',
+        'script_id' => $scriptId,
+        'target_tenant_id' => $target,
+        'actor_id' => $actor,
+        'expected_version' => $expectedVersion,
+        'expected' => [
+            'catalog_key' => (string)$existingSnapshot['catalog_key'],
+            'catalog_revision' => (string)$existingSnapshot['catalog_revision'],
+            'community_publication_id' => $existingPublication,
+            'community_publisher_tenant_id' => $existingPublisher,
+        ],
+        'changes' => $changes,
+        'requires_approval_invalidation' => true,
+    ];
 }
 
 /** Community-specific provenance state; ordinary legacy and built-in catalog provenance is "absent". */

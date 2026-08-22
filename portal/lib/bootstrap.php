@@ -118,23 +118,95 @@ function security_headers(): void
 }
 
 /**
- * Does audit_log carry the Phase 7 T-2 tenant_id column yet? Probed once per process and cached,
- * exactly like mp_tenant_registry_exists() in tenancy.php — the probe is what makes the stamping code
- * below correct whichever side of the T-2 migration this code is deployed on. Never cache a failure
- * as truth the other way: an unreachable DB reads as "no column", and the fallback INSERT then fails
- * loudly on its own terms.
+ * Does audit_log carry the Phase 7 T-2 tenant_id column yet? Probed once per PDO and cached. The
+ * connection is explicit when a caller already owns a transaction; the optional default preserves
+ * the historical probe API for ordinary audit() callers. Never cache one connection's result as the
+ * answer for another connection: runtime adapters and their disposable-DB tests may legitimately use
+ * different schemas in one process.
+ *
+ * A failed probe reads as "no column". Legacy audit() then attempts its historical pre-T-2 INSERT and
+ * fails loudly if storage itself is unavailable. Callers that require tenant-aware evidence pass
+ * tenantColumnRequired=true to mp_audit_write(), which refuses instead of degrading.
  */
-function mp_audit_has_tenant_column(): bool
+function mp_audit_has_tenant_column(?PDO $pdo = null): bool
 {
-    static $has = null;
-    if ($has === null) {
-        try {
-            $has = db()->query("SHOW COLUMNS FROM audit_log LIKE 'tenant_id'")->fetch() !== false;
-        } catch (Throwable $e) {
-            $has = false;
+    $connection = $pdo ?? db();
+    static $hasByConnection = null;
+    if (!$hasByConnection instanceof WeakMap) $hasByConnection = new WeakMap();
+    if (isset($hasByConnection[$connection])) return $hasByConnection[$connection];
+
+    $has = false;
+    try {
+        if ((string)$connection->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+            // Fixed table name, used only by hermetic tests. Production remains MySQL.
+            $st = $connection->query("PRAGMA table_info('audit_log')");
+            if ($st instanceof PDOStatement) {
+                foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $column) {
+                    if ((string)($column['name'] ?? '') === 'tenant_id') {
+                        $has = true;
+                        break;
+                    }
+                }
+            }
+        } else {
+            $st = $connection->query("SHOW COLUMNS FROM audit_log LIKE 'tenant_id'");
+            $has = $st instanceof PDOStatement && $st->fetch() !== false;
+        }
+    } catch (Throwable $e) {
+        $has = false;
+    }
+    $hasByConnection[$connection] = $has;
+    return $has;
+}
+
+/**
+ * Write one audit row through the supplied PDO.
+ *
+ * This is the transaction-safe primitive. It never resolves tenant context and never calls db(); a
+ * caller may therefore make its state mutation and durable audit evidence one atomic transaction.
+ * tenantColumnRequired is for tenant-sensitive writes that must refuse on pre-T-2/drifted storage
+ * rather than silently produce an unattributed legacy row.
+ */
+function mp_audit_write(
+    PDO $pdo,
+    ?int $tenantId,
+    ?int $userId,
+    ?int $agentId,
+    string $action,
+    string $detail = '',
+    ?string $ip = null,
+    bool $tenantColumnRequired = false
+): void {
+    foreach ([$tenantId, $userId, $agentId] as $identity) {
+        if ($identity !== null && ($identity <= 0 || $identity > 4294967295)) {
+            throw new InvalidArgumentException('invalid audit identity');
         }
     }
-    return $has;
+    if (trim($action) === '' || mb_strlen($action) > 64 || str_contains($action, "\0")) {
+        throw new InvalidArgumentException('invalid audit action');
+    }
+
+    $hasTenantColumn = mp_audit_has_tenant_column($pdo);
+    if ($tenantColumnRequired && (!$hasTenantColumn || $tenantId === null)) {
+        throw new RuntimeException('tenant-aware audit storage unavailable');
+    }
+
+    $boundedDetail = mb_substr($detail, 0, 512);
+    $boundedIp = mb_substr($ip ?? client_ip(), 0, 45);
+    if ($hasTenantColumn) {
+        $stmt = $pdo->prepare(
+            'INSERT INTO audit_log (tenant_id, user_id, agent_id, action, detail, ip) VALUES (?,?,?,?,?,?)'
+        );
+        $params = [$tenantId, $userId, $agentId, $action, $boundedDetail, $boundedIp];
+    } else {
+        $stmt = $pdo->prepare(
+            'INSERT INTO audit_log (user_id, agent_id, action, detail, ip) VALUES (?,?,?,?,?)'
+        );
+        $params = [$userId, $agentId, $action, $boundedDetail, $boundedIp];
+    }
+    if (!$stmt instanceof PDOStatement || $stmt->execute($params) !== true || $stmt->rowCount() !== 1) {
+        throw new RuntimeException('audit write failed');
+    }
 }
 
 /**
@@ -155,17 +227,8 @@ function audit(?int $userId, ?int $agentId, string $action, string $detail = '')
     if (function_exists('tenant_effective')) {
         try { $tenantId = tenant_effective(); } catch (Throwable $e) { $tenantId = null; }
     }
-    if (mp_audit_has_tenant_column()) {
-        $stmt = db()->prepare(
-            'INSERT INTO audit_log (tenant_id, user_id, agent_id, action, detail, ip) VALUES (?,?,?,?,?,?)'
-        );
-        $stmt->execute([$tenantId, $userId, $agentId, $action, mb_substr($detail, 0, 512), client_ip()]);
-        return;
-    }
-    $stmt = db()->prepare(
-        'INSERT INTO audit_log (user_id, agent_id, action, detail, ip) VALUES (?,?,?,?,?)'
-    );
-    $stmt->execute([$userId, $agentId, $action, mb_substr($detail, 0, 512), client_ip()]);
+    $pdo = db();
+    mp_audit_write($pdo, $tenantId, $userId, $agentId, $action, $detail, client_ip(), false);
 }
 
 function e(string $s): string
