@@ -105,17 +105,22 @@ verified before installation.
   `32556411324` re-verified the full receipted chain tail without a database write; deploy `32556446765`
   idempotently re-verified the Mine index and released the application; post-audit `32556536097` proved a
   zero-delta accepted tree.
-- No passive Self-Healing v2 verifier schedule has been installed.
-- No Self-Healing v2 policy or outcome exists.
-- No community script has been published, withdrawn, imported, or upgraded in production.
+- **Superseded 2026-08-22:** the passive verifier is now installed every minute and the event runner cadence
+  is corrected to every minute. See the
+  [`Frankie canary record`](SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md).
+- **Superseded 2026-08-22:** one retained device-scoped policy/automation and one `healed` outcome now exist;
+  their temporary assignment and automation are Off after the successful canary.
+- No community script has been published, withdrawn, imported, or upgraded in production. The house tenant
+  did explicitly import/link the built-in catalog; that is not a community sharing action.
 - `script_community.publish_enabled`, `script_community.import_enabled`, and
   `script_community.upgrade_enabled` remain false.
-- No named-device canary, named-tenant sharing acceptance, client expansion, or fleet rollout has occurred.
+- The named-device success canary passed on `8WV-FRANKIE`; no named-tenant sharing acceptance, client
+  expansion, or fleet rollout has occurred.
 
 ## Next safe slices
 
-The source-tree reconciliation, dark portal release, and post-deploy audit are complete; no hotfix-branch merge
-is needed. Self-Healing v2 next requires a separately authorized named Windows house-device canary that proves
-fresh recovery and deliberate-failure evidence without expanding to a client. Script sharing next requires a
-separately authorized named-tenant acceptance test and explicit decisions for each publish/import/upgrade gate.
-Neither is authorized by this release.
+The source-tree reconciliation, dark portal release, post-deploy audit, passive runtime installation, and
+named-device success canary are complete. Self-Healing v2 next requires a safe deliberate-failure/duplicate/
+circuit/kill-switch drill, then soak and explicitly named-client expansion approval. Script sharing next
+requires a separately authorized named-tenant acceptance test and explicit decisions for each
+publish/import/upgrade gate.

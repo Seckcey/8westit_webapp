@@ -1,13 +1,14 @@
 # Self-Healing v2 — Slice 1 safety and outcome contract
 
-**Status (2026-08-21): the source chain is merged on GitHub, all four ordered database foundations are live,
-and the portal is dark-deployed at `17b8fadf7eb1f468b7e9760aa32a488c36686b3e` through protected run
-`32556446765`; zero-delta post-audit `32556536097` passed. No passive verifier schedule, v2 policy, approval,
-enabled automation, canary, or client expansion exists.** Nothing in this slice imports a script, approves or
-enables an automation, changes either automation master switch, installs a cron entry, applies a database
-migration, deploys code, or expands service to a client. Those are separate, explicit release gates. The
-canonical restart record is
-[`SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md).
+**Status (2026-08-22): Slice 1 is deployed and its named-device success canary passed.** The application was
+dark-deployed first, and the source chain plus all four ordered database foundations remain live at portal release
+`17b8fadf7eb1f468b7e9760aa32a488c36686b3e`. The passive verifier and event runner now execute every minute.
+The house tenant imported/linked all 46 available built-in entries, and one exact approved Spooler v2 rule
+detected, repaired, and outcome-verified a controlled stop on `8WV-FRANKIE` (agent 4). The final outcome is
+`healed / alert_resolved`; the temporary automation and policy assignment are back Off, the service remains
+healthy, and no other tenant or device received a v2 job. Full evidence is in the
+[`Frankie canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md). Fleet/client expansion,
+deliberate-failure/circuit testing, and tenant-to-tenant sharing acceptance remain separate gates.
 
 ## What Slice 1 adds
 
@@ -129,10 +130,14 @@ exact source target `2470415280e8eda2638d62c5a9ad17ca2d7fe36a` and hash-verified
 run [`32554087421`](https://github.com/Seckcey/8westit_webapp/actions/runs/32554087421) made a verified backup,
 applied the migration, verified both exact tables empty, and wrote receipt
 `milepost-migration-receipt-20260822T052054Z-2470415280e8eda2638d62c5a9ad17ca2d7fe36a.json`. The dark portal
-code later deployed at `17b8fadf7eb1f468b7e9760aa32a488c36686b3e` through run `32556446765`. The passive
-verifier has not been scheduled, and no policy, approval, automation, job, or outcome has been created. Full
-evidence is in the
-[`database-foundation production record`](deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md).
+code later deployed at `17b8fadf7eb1f468b7e9760aa32a488c36686b3e` through run `32556446765`, with
+zero-delta post-audit `32556536097`. On
+2026-08-22 the passive verifier was installed every minute, the event runner was corrected from every 24
+minutes to every minute, and the bounded Frankie success canary produced one retained `healed` outcome.
+Foundation evidence is in the
+[`database-foundation production record`](deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md);
+runtime evidence is in the
+[`Frankie canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md).
 
 ## Separate gates after Slice 1
 
@@ -146,14 +151,12 @@ evidence is in the
    switches, enabled rows, and approval inventory. **Complete for the dark release: the live portal is
    `17b8fadf7eb1f468b7e9760aa32a488c36686b3e`; exact-tree and zero-delta post-audit evidence passed.**
 4. Deploy dark. **Complete.** The pinned v2 migration and all three dependent script-library migrations are
-   verified empty, the portal source is deployed, and all new release gates remain off. Passive-verifier
-   scheduling and a signed-in zero-behavior/canary decision remain separate. Do not import, approve, enable, or
-   flip a switch.
-5. Separately authorize one named Windows house device and exact repair for a success and deliberate-failure
-   canary. Prove fresh recovery, failure classification, duplicate suppression, circuit breaking, kill-switch
-   behavior, tenant isolation, and zero jobs to foreign, Mac, Linux, stale, archived, isolated, or maintenance
-   endpoints.
+   verified and the portal source is deployed.
+5. Separately authorize one named Windows house device and exact repair. **Success half complete:** the Frankie
+   Spooler canary proved fresh recovery, outcome verification, tenant/device isolation, and zero jobs to
+   foreign or ineligible endpoints; all temporary controls are back Off. Deliberate-failure classification,
+   duplicate suppression, circuit breaking, and kill-switch behavior still need a safe non-destructive drill.
 6. Expand only after a soak period, and only to explicitly named clients under a separate approval.
 
-Until those gates are completed with live evidence, Self-Healing v2 is dark-deployed but not activated or
-canary-proven.
+Until the remaining gates are completed with live evidence, Self-Healing v2 is success-canary-proven on one
+named house device but is not approved for client or fleet expansion.
