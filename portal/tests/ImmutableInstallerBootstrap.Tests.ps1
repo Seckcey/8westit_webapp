@@ -237,8 +237,79 @@ Describe 'Generated CMD renderer-pinned elevated handoff compatibility' {
             # but before the elevated process opens it. The old digest must reject the new bytes.
             [IO.File]::AppendAllText($cmdPath, "::MP_SCRIPT_B64:QQ==`r`n", [Text.Encoding]::ASCII)
             & $trustedPs -NoProfile -EncodedCommand $encodedChild
-            $LASTEXITCODE | Should -Be 1
+            $LASTEXITCODE | Should -Be 203
         } finally {
+            Remove-Item -LiteralPath $cmdPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'runs the complete generated CMD through plain-command child handoff on an elevated disposable runner' -Skip:(-not $env:GITHUB_ACTIONS) {
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+        $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) |
+            Should -BeTrue
+
+        $deliverySource = Get-Content (Resolve-Path "$PSScriptRoot/../lib/installer_delivery.php") -Raw
+        $elevatedMatch = [regex]::Match($deliverySource,
+            "(?s)return <<<'MP_ELEVATED_POWERSHELL'\r?\n(?<body>.*?)\r?\nMP_ELEVATED_POWERSHELL;")
+        $outerMatch = [regex]::Match($deliverySource,
+            '(?s)\$source = <<<''MP_OUTER_POWERSHELL''\r?\n(?<body>.*?)\r?\nMP_OUTER_POWERSHELL;')
+        $elevatedMatch.Success | Should -BeTrue
+        $outerMatch.Success | Should -BeTrue
+        $elevatedSource = $elevatedMatch.Groups['body'].Value
+        $outerSource = (($outerMatch.Groups['body'].Value.Trim() -split '\r?\n') |
+            ForEach-Object { $_.Trim() }) -join ''
+
+        $cmdPath = Join-Path $env:RUNNER_TEMP ('mp-complete-handoff-' + [guid]::NewGuid().ToString('N') + '.cmd')
+        $sentinelPath = $cmdPath + '.started'
+        $oldSentinel = $env:MP_COMPLETE_HANDOFF_SENTINEL
+        try {
+            $env:MP_COMPLETE_HANDOFF_SENTINEL = $sentinelPath
+            $bootstrap = @'
+param([string]$PortalBaseUrl,[string]$Ticket)
+if ($PortalBaseUrl -cne 'https://support.example.test' -or $Ticket -cne 'benign.test-ticket') { exit 91 }
+[IO.File]::WriteAllText($env:MP_COMPLETE_HANDOFF_SENTINEL, 'started')
+exit 0
+'@
+            $records = New-Object System.Collections.Generic.List[string]
+            $encodedItems = @(
+                [pscustomobject]@{ Prefix = '::MP_HANDOFF_B64:'; Value = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($elevatedSource)) }
+                [pscustomobject]@{ Prefix = '::MP_PORTAL_B64:'; Value = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('https://support.example.test')) }
+                [pscustomobject]@{ Prefix = '::MP_TICKET_B64:'; Value = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('benign.test-ticket')) }
+                [pscustomobject]@{ Prefix = '::MP_SCRIPT_B64:'; Value = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($bootstrap)) }
+            )
+            foreach ($encodedItem in $encodedItems) {
+                $prefix = $encodedItem.Prefix
+                $value = $encodedItem.Value
+                for ($offset = 0; $offset -lt $value.Length; $offset += 4000) {
+                    $length = [Math]::Min(4000, $value.Length - $offset)
+                    $records.Add($prefix + $value.Substring($offset, $length))
+                }
+            }
+            $payload = ($records -join "`r`n") + "`r`n"
+            $hasher = [Security.Cryptography.SHA256]::Create()
+            try {
+                $payloadDigest = ([BitConverter]::ToString(
+                    $hasher.ComputeHash([Text.Encoding]::ASCII.GetBytes($payload)))).Replace('-', '').ToLowerInvariant()
+            } finally {
+                $hasher.Dispose()
+            }
+            $handoff = $outerSource.Replace('__MP_RENDERED_PAYLOAD_SHA__', $payloadDigest)
+            $handoff | Should -Not -Match '"|%|__MP_RENDERED_PAYLOAD_SHA__'
+            $firstLine = '@setlocal EnableExtensions DisableDelayedExpansion' +
+                ' & set "MP_SELF=%~f0"' +
+                ' & set "__APPDIR__="' +
+                ' & call "%%__APPDIR__%%WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "' +
+                $handoff + '" & call exit /b %%ERRORLEVEL%%'
+            [IO.File]::WriteAllText($cmdPath, $firstLine + "`r`n" + $payload, [Text.Encoding]::ASCII)
+
+            $trustedCmd = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'
+            & $trustedCmd /d /c $cmdPath
+            $LASTEXITCODE | Should -Be 0
+            [IO.File]::ReadAllText($sentinelPath) | Should -Be 'started'
+        } finally {
+            $env:MP_COMPLETE_HANDOFF_SENTINEL = $oldSentinel
+            Remove-Item -LiteralPath $sentinelPath -Force -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $cmdPath -Force -ErrorAction SilentlyContinue
         }
     }

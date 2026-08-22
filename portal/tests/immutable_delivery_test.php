@@ -187,6 +187,8 @@ t('CMD pins every interpreter to cmd.exe own trusted inbox directory',
     && !preg_match('/^powershell\b/im', $cmd));
 t('CMD avoids execution-policy overrides that endpoint security can reject',
     strpos($cmd, '-ExecutionPolicy') === false
+    && strpos($cmd, '-EncodedCommand') === false
+    && strpos($cmd, "\$q=[char]34;\$arguments='-NoProfile -Command '") !== false
     && substr_count($cmd, 'WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command') === 1);
 $dataStart = strpos($cmd, '::MP_PORTAL_B64:');
 $preElevation = $dataStart === false ? $cmd : substr($cmd, 0, $dataStart);
@@ -216,6 +218,7 @@ t('CMD handles UAC cancellation visibly before returning the cancellation code',
     && strpos($cmd, 'Read-Host') !== false);
 t('CMD keeps install failures visible and names the durable safe result log',
     strpos($cmd, 'Milepost installation failed with exit code') !== false
+    && strpos($cmd, 'Milepost secure handoff failed before installation; stage=') !== false
     && strpos($cmd, 'C:\\ProgramData\\8WestIT\\InstallerCache\\MilepostInstallerResult.log') !== false
     && strpos($cmd, 'Press Enter to close') !== false);
 t('CMD propagates the elevated child and PowerShell result codes',
@@ -231,6 +234,9 @@ t('both PowerShell stages consume one renderer-pinned payload snapshot in memory
     && strpos($handoffSource, '[IO.FileShare]::Read') !== false
     && strpos($handoffSource, 'ComputeHash($bytes)') !== false
     && strpos($handoffSource, '$expectPayload=') !== false
+    && strpos($handoffSource, "\$handoffStage='binding'") !== false
+    && strpos($handoffSource, "\$handoffCode=201") !== false
+    && strpos($handoffSource, 'exit $handoffCode') !== false
     && strpos($handoffSource, '$payloadText=[Text.Encoding]::UTF8.GetString($bytes,$payloadOffset,$payloadLength)') !== false
     && strpos($handoffSource, '[ScriptBlock]::Create($scriptText)') !== false
     && !preg_match('/(?:%TEMP%|MP_B64F|MP_PS1|\.ps1"|mkdir|rmdir|del \/|Start-Process[^\r\n]+MP_CMD)/i', $cmd));
