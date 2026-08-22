@@ -8,8 +8,9 @@ the stable catalog key, exact catalog revision, and import timestamp. The checks
 exact verifier, advisory-locking protected applier, and migration-first release plumbing are implemented.
 Protected database-only run `32554130808` applied the migration after verifying the Self-Healing prerequisite
 and a logical backup, then proved exact schema, zero provenanced rows, no backfill, and a successful receipt.
-The application portal code remains undeployed and still requires a separately authorized portal release.
-The database shape is live; the catalog application remains source-ready. This changes
+The application portal was dark-deployed at `17b8fadf7eb1f468b7e9760aa32a488c36686b3e` through protected run
+`32556446765`; zero-delta post-audit `32556536097` accepted it with every new switch still off. The database
+shape and catalog application are live, but no import, publication, upgrade, or automatic repair was activated. This changes
 no Phase 4A activation posture: **no automation is
 production-ready** (`production_ready` remains false), both automation master gates stay wherever the
 operator set them (DEFAULT-OFF in code), and catalog import creates no approval decision. The separate
@@ -142,15 +143,14 @@ An imported script is inert library content:
 
 ## Community sharing track
 
-These fields still identify imports from the **built-in, code-reviewed catalog**. The separate source-only
+These fields still identify imports from the **built-in, code-reviewed catalog**. The separate dark-deployed
 community foundation defines immutable publication snapshots, source-tenant attribution, withdrawal, and
 the provenance required on a community copy; see
 [`SCRIPT_COMMUNITY_FOUNDATION.md`](SCRIPT_COMMUNITY_FOUNDATION.md) and the canonical
 [`resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md). The catalog-provenance, community-foundation,
 and Mine-index migrations are now applied with exact production receipts; they inserted or backfilled no
-feature data. The feature portal code remains undeployed. An admin-only GET review page and separate import-only
-POST action are merged on `main` with the wider Community application chain through
-`2470415280e8eda2638d62c5a9ad17ca2d7fe36a` via PR #384; import remains behind the literal-true, default-off
+feature data. The feature portal is dark-deployed: its admin-only GET review page and separate import-only
+POST action are present in production with the wider Community application chain, while import remains behind the literal-true, default-off
 `script_community.import_enabled` gate. PR #380 added required version-bound risk declarations
 for human scripts, an exact-source share review, publish behind its own literal-true/default-off gate, and
 publisher-owned withdrawal that stays available even when sharing gates are off. Publish freezes an approved

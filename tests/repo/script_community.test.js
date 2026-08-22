@@ -40,6 +40,8 @@ const rel = {
   mineVerifier: 'tools/deploy/tests/script_community_mine_index_verifier_test.php',
   mineDb: 'tools/deploy/tests/script_community_mine_index_migration_db_test.php',
   doc: 'docs/SCRIPT_COMMUNITY_FOUNDATION.md',
+  catalogDoc: 'docs/SCRIPT_LIBRARY_V1_CATALOG.md',
+  nextDoc: 'NEXT.md',
 };
 
 const communityMutationApis = [
@@ -818,4 +820,27 @@ test('the handoff is honest about the dark application release, applied database
     assert.ok(doc.includes(phrase), `community foundation doc must state: ${phrase}`);
   }
   assert.ok(!/\b\d{1,3}(?:\.\d{1,3}){3}\b/.test(doc), 'the doc must contain no infrastructure address');
+});
+
+test('current-state catalog handoff documents do not describe the dark release as undeployed', () => {
+  const docs = `${read(rel.catalogDoc)}\n${read(rel.nextDoc)}`.toLowerCase().replace(/\s+/g, ' ');
+  for (const phrase of [
+    '17b8fadf7eb1f468b7e9760aa32a488c36686b3e',
+    '32556446765',
+    '32556536097',
+    'dark-deployed',
+    'production community gates remain off',
+  ]) {
+    assert.ok(docs.includes(phrase), `current-state handoff documents must state: ${phrase}`);
+  }
+  for (const stalePhrase of [
+    'application remains source-only',
+    'database live; application merged, not deployed',
+    'hub and all four actions remain source-only',
+    'application portal code remains undeployed',
+    'catalog application remains source-ready',
+    'feature portal code remains undeployed',
+  ]) {
+    assert.ok(!docs.includes(stalePhrase), `current-state handoff documents must remove: ${stalePhrase}`);
+  }
 });
