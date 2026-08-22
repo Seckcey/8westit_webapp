@@ -631,6 +631,8 @@ function id_elevated_handoff_source(): string
 {
     return <<<'MP_ELEVATED_POWERSHELL'
 $ErrorActionPreference='Stop'
+$handoffStage='binding'
+$handoffCode=201
 $self=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__MP_SELF_B64__'))
 $expectFile='__MP_EXPECT_FILE_SHA__'
 $expectPayload='__MP_EXPECT_PAYLOAD_SHA__'
@@ -640,6 +642,8 @@ try {
         $expectPayload -notmatch '^[0-9a-f]{64}$') {
         throw 'invalid handoff binding'
     }
+    $handoffStage='source_read'
+    $handoffCode=202
     $stream=[IO.File]::Open($self,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
     try {
         if ($stream.Length -lt 1 -or $stream.Length -gt 1048576) { throw 'invalid handoff size' }
@@ -659,6 +663,8 @@ try {
     }
     $payloadOffset=$lineEnd+1
     $payloadLength=$bytes.Length-$payloadOffset
+    $handoffStage='source_digest'
+    $handoffCode=203
     $hasher=[Security.Cryptography.SHA256]::Create()
     try {
         $actualFile=([BitConverter]::ToString($hasher.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()
@@ -677,6 +683,8 @@ try {
         throw 'handoff digest mismatch'
     }
 
+    $handoffStage='payload_records'
+    $handoffCode=204
     $payloadText=[Text.Encoding]::UTF8.GetString($bytes,$payloadOffset,$payloadLength)
     $lines=$payloadText -split '\r?\n'
     $portalPrefix='::MP_PORTAL_B64:'
@@ -702,15 +710,20 @@ try {
         }
         [void]$builder.Append($part)
     }
+    $handoffStage='bootstrap_decode'
+    $handoffCode=205
     $portal=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($portal64))
     $ticket=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($ticket64))
     $scriptText=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($builder.ToString()))
     $block=[ScriptBlock]::Create($scriptText)
+    $handoffStage='bootstrap_start'
+    $handoffCode=206
     & $block -PortalBaseUrl $portal -Ticket $ticket
     exit 0
 } catch {
-    Write-Host 'Milepost: the secure administrator handoff failed before installation.' -ForegroundColor Red
-    exit 1
+    Write-Host ('Milepost: secure administrator handoff failed; stage=' + $handoffStage +
+        ' exit code=' + $handoffCode + '.') -ForegroundColor Red
+    exit $handoffCode
 }
 MP_ELEVATED_POWERSHELL;
 }
@@ -719,19 +732,22 @@ MP_ELEVATED_POWERSHELL;
  * PowerShell 5.1 source executed by the trusted inbox PowerShell named on the CMD's already-parsed
  * first line. The payload digest placeholder is replaced by PHP before download; unlike the complete
  * file digest calculated later for cross-UAC coherence, this digest is a renderer-owned trust anchor.
+ * The elevated helper is passed as a quote-checked plain -Command argument. It contains only code,
+ * the base64 file path, and digests (never the ticket/key), and avoids endpoint policies that block
+ * encoded PowerShell before the bootstrap can establish its protected result log.
  */
 function id_outer_handoff_source(): string
 {
     $source = <<<'MP_OUTER_POWERSHELL'
-$ErrorActionPreference='Stop';$rc=1;$cancelled=$false;$launcherFailed=$false;try{
-$self=$env:MP_SELF;$payloadExpect='__MP_RENDERED_PAYLOAD_SHA__';if([string]::IsNullOrWhiteSpace($self)-or $payloadExpect -notmatch '^[0-9a-f]{64}$'){throw 'binding'};
-$stream=[IO.File]::Open($self,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read);try{if($stream.Length -lt 1 -or $stream.Length -gt 1048576){throw 'size'};$bytes=New-Object byte[] ([int]$stream.Length);$offset=0;while($offset -lt $bytes.Length){$read=$stream.Read($bytes,$offset,$bytes.Length-$offset);if($read -le 0){throw 'read'};$offset+=$read}}finally{$stream.Dispose()};
+$ErrorActionPreference='Stop';$rc=1;$cancelled=$false;$launcherFailed=$false;$outerStage='binding';try{
+$self=$env:MP_SELF;$payloadExpect='__MP_RENDERED_PAYLOAD_SHA__';if([string]::IsNullOrWhiteSpace($self)-or $payloadExpect -notmatch '^[0-9a-f]{64}$'){throw 'binding'};$outerStage='source_read';
+$stream=[IO.File]::Open($self,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read);try{if($stream.Length -lt 1 -or $stream.Length -gt 1048576){throw 'size'};$bytes=New-Object byte[] ([int]$stream.Length);$offset=0;while($offset -lt $bytes.Length){$read=$stream.Read($bytes,$offset,$bytes.Length-$offset);if($read -le 0){throw 'read'};$offset+=$read}}finally{$stream.Dispose()};$outerStage='source_layout';
 $lineEnd=[Array]::IndexOf($bytes,[byte]10);if($lineEnd -lt 1 -or $bytes[$lineEnd-1] -ne 13 -or $lineEnd+1 -ge $bytes.Length){throw 'layout'};$payloadOffset=$lineEnd+1;$payloadLength=$bytes.Length-$payloadOffset;
-$hasher=[Security.Cryptography.SHA256]::Create();try{$fileExpect=([BitConverter]::ToString($hasher.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()}finally{$hasher.Dispose()};$hasher=[Security.Cryptography.SHA256]::Create();try{$payloadActual=([BitConverter]::ToString($hasher.ComputeHash($bytes,$payloadOffset,$payloadLength))).Replace('-','').ToLowerInvariant()}finally{$hasher.Dispose()};if(-not [string]::Equals($payloadActual,$payloadExpect,[StringComparison]::Ordinal)){throw 'payload'};
-$payloadText=[Text.Encoding]::UTF8.GetString($bytes,$payloadOffset,$payloadLength);$lines=$payloadText -split '\r?\n';$prefix='::MP_HANDOFF_B64:';$rows=@($lines|Where-Object{$_.StartsWith($prefix,[StringComparison]::Ordinal)});if($rows.Count -lt 1){throw 'records'};$builder=New-Object Text.StringBuilder;foreach($row in $rows){$part=$row.Substring($prefix.Length);if($part.Length -lt 1 -or $part.Length -gt 4000 -or $part -notmatch '^[A-Za-z0-9+/]+={0,2}$'){throw 'record'};[void]$builder.Append($part)};$template=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($builder.ToString()));
-$path64=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($self));$child=$template.Replace('__MP_SELF_B64__',$path64).Replace('__MP_EXPECT_FILE_SHA__',$fileExpect).Replace('__MP_EXPECT_PAYLOAD_SHA__',$payloadExpect);if($child.Contains('__MP_')){throw 'placeholder'};$trustedPs=Join-Path $PSHOME 'powershell.exe';if(-not [IO.File]::Exists($trustedPs)){throw 'runtime'};$encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child));$arguments='-NoProfile -EncodedCommand '+$encoded;$identity=[Security.Principal.WindowsIdentity]::GetCurrent();$principal=New-Object Security.Principal.WindowsPrincipal($identity);
+$outerStage='source_digest';$hasher=[Security.Cryptography.SHA256]::Create();try{$fileExpect=([BitConverter]::ToString($hasher.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()}finally{$hasher.Dispose()};$hasher=[Security.Cryptography.SHA256]::Create();try{$payloadActual=([BitConverter]::ToString($hasher.ComputeHash($bytes,$payloadOffset,$payloadLength))).Replace('-','').ToLowerInvariant()}finally{$hasher.Dispose()};if(-not [string]::Equals($payloadActual,$payloadExpect,[StringComparison]::Ordinal)){throw 'payload'};
+$outerStage='payload_records';$payloadText=[Text.Encoding]::UTF8.GetString($bytes,$payloadOffset,$payloadLength);$lines=$payloadText -split '\r?\n';$prefix='::MP_HANDOFF_B64:';$rows=@($lines|Where-Object{$_.StartsWith($prefix,[StringComparison]::Ordinal)});if($rows.Count -lt 1){throw 'records'};$builder=New-Object Text.StringBuilder;foreach($row in $rows){$part=$row.Substring($prefix.Length);if($part.Length -lt 1 -or $part.Length -gt 4000 -or $part -notmatch '^[A-Za-z0-9+/]+={0,2}$'){throw 'record'};[void]$builder.Append($part)};$template=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($builder.ToString()));
+$outerStage='child_build';$path64=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($self));$child=$template.Replace('__MP_SELF_B64__',$path64).Replace('__MP_EXPECT_FILE_SHA__',$fileExpect).Replace('__MP_EXPECT_PAYLOAD_SHA__',$payloadExpect);if($child.Contains('__MP_')-or $child.IndexOf([char]34) -ge 0){throw 'child'};$trustedPs=Join-Path $PSHOME 'powershell.exe';if(-not [IO.File]::Exists($trustedPs)){throw 'runtime'};$q=[char]34;$arguments='-NoProfile -Command '+$q+$child+$q;$identity=[Security.Principal.WindowsIdentity]::GetCurrent();$principal=New-Object Security.Principal.WindowsPrincipal($identity);$outerStage='child_launch';
 if($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){$process=Start-Process -FilePath $trustedPs -ArgumentList $arguments -NoNewWindow -Wait -PassThru -ErrorAction Stop}else{Write-Host 'Milepost needs Windows administrator approval before it downloads or writes anything.';$process=Start-Process -FilePath $trustedPs -ArgumentList $arguments -Verb RunAs -Wait -PassThru -ErrorAction Stop};$rc=[int]$process.ExitCode
-}catch [ComponentModel.Win32Exception]{$launcherFailed=$true;if($_.Exception.NativeErrorCode -eq 1223){$cancelled=$true;$rc=1223}else{$rc=1}}catch{$launcherFailed=$true;$rc=1};if($rc -eq 3010){Write-Host 'Milepost installation completed; restart Windows to finish.'}elseif($rc -ne 0){if($cancelled){Write-Host 'Milepost installation was canceled. Nothing was downloaded or written.' -ForegroundColor Red}elseif($launcherFailed){Write-Host 'Milepost could not start the secure administrator handoff. Nothing was changed.' -ForegroundColor Red}else{Write-Host ('Milepost installation failed with exit code '+$rc+'.') -ForegroundColor Red;Write-Host 'Safe result log: C:\ProgramData\8WestIT\InstallerCache\MilepostInstallerResult.log' -ForegroundColor Yellow};[void](Read-Host 'Press Enter to close')};exit $rc
+}catch [ComponentModel.Win32Exception]{$launcherFailed=$true;if($_.Exception.NativeErrorCode -eq 1223){$cancelled=$true;$rc=1223}else{$rc=1}}catch{$launcherFailed=$true;$rc=1};if($rc -eq 3010){Write-Host 'Milepost installation completed; restart Windows to finish.'}elseif($rc -ne 0){if($cancelled){Write-Host 'Milepost installation was canceled. Nothing was downloaded or written.' -ForegroundColor Red}elseif($launcherFailed){Write-Host ('Milepost could not start the secure administrator handoff; stage='+$outerStage+'. Nothing was changed.') -ForegroundColor Red}elseif($rc -ge 201 -and $rc -le 206){$handoffStage=@('binding','source_read','source_digest','payload_records','bootstrap_decode','bootstrap_start')[$rc-201];Write-Host ('Milepost secure handoff failed before installation; stage='+$handoffStage+' exit code='+$rc+'.') -ForegroundColor Red}else{Write-Host ('Milepost installation failed with exit code '+$rc+'.') -ForegroundColor Red;Write-Host 'Safe result log: C:\ProgramData\8WestIT\InstallerCache\MilepostInstallerResult.log' -ForegroundColor Yellow};[void](Read-Host 'Press Enter to close')};exit $rc
 MP_OUTER_POWERSHELL;
 
     $lines = preg_split('/\r\n|\r|\n/', trim($source));
