@@ -433,7 +433,8 @@ jobs:
 
       # Self-Healing v2 and Script Community review intent stay dark: these tests cover the expanded
       # canonical library, exact trigger/profile contract, Windows-only endpoint boundary, outcome state
-      # machine, approval drift, passive deployment verifier, and database-free single-use review tokens.
+      # machine, approval drift, passive deployment verifier, database-free single-use review tokens,
+      # and the exact protected publisher-history index payload/state contract.
       # No production/external database, jobs, agents, migration, route, or deployment is touched.
       - name: Run Self-Healing v2 Slice 1 tests (PHP, DB-free)
         shell: bash
@@ -449,6 +450,7 @@ jobs:
           php tools/deploy/tests/self_healing_v2_verifier_test.php
           php tools/deploy/tests/script_catalog_provenance_verifier_test.php
           php tools/deploy/tests/script_community_foundation_verifier_test.php
+          php tools/deploy/tests/script_community_mine_index_verifier_test.php
 
       # Phase 6.0a: script-signal alerts — marker contract, attribution gating, error-run inertness,
       # and the open/refresh/resolve choreography. DB-free (stubs + capture double): no config.php,
@@ -698,6 +700,7 @@ jobs:
           php tools/deploy/tests/script_catalog_provenance_migration_db_test.php
           php tools/deploy/tests/script_community_foundation_migration_db_test.php
           php tools/deploy/tests/script_community_foundation_protected_migration_db_test.php
+          php tools/deploy/tests/script_community_mine_index_migration_db_test.php
           php portal/tests/script_community_runtime_db_test.php
           php tools/deploy/tests/onboarding_tutorial_state_migration_db_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php

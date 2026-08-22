@@ -195,6 +195,30 @@ if [[ "$SCEN" == script_community_foundation_* ]]; then
   ARCHIVECOMMUNITY="$PKGCOMMUNITY/milepost-migration.tar.gz"
 fi
 
+# The Mine publisher-history index is in-review in this worktree. Package its exact LF-normalized blob from
+# an isolated Git tree so its hermetic protected-runner scenarios never depend on developer staging state.
+ARCHIVEMINEINDEX=""
+if [[ "$SCEN" == script_community_mine_index_* ]]; then
+  MINE_INDEX_PACKAGING_ROOT="$WORK/script-community-mine-index-packaging"
+  mkdir -p "$MINE_INDEX_PACKAGING_ROOT/tools/deploy" \
+    "$MINE_INDEX_PACKAGING_ROOT/portal/db/migrations"
+  cp "$DEPLOY/build_migration.sh" "$DEPLOY/lib.sh" "$DEPLOY/migration_lib.sh" \
+    "$MINE_INDEX_PACKAGING_ROOT/tools/deploy/"
+  cp "$ROOT/portal/db/migrations/2026-08-21_script_community_mine_index.sql" \
+    "$MINE_INDEX_PACKAGING_ROOT/portal/db/migrations/"
+  git -C "$MINE_INDEX_PACKAGING_ROOT" init -q
+  git -C "$MINE_INDEX_PACKAGING_ROOT" config core.autocrlf input
+  git -C "$MINE_INDEX_PACKAGING_ROOT" add tools/deploy portal/db/migrations
+  git -C "$MINE_INDEX_PACKAGING_ROOT" -c user.name='Milepost Migration Test' \
+    -c user.email='migration-test@invalid.example' commit -qm 'fixture'
+  MINE_INDEX_TARGET="$(git -C "$MINE_INDEX_PACKAGING_ROOT" rev-parse HEAD)"
+  PKGMINEINDEX="$WORK/pkgmineindex"; mkdir -p "$PKGMINEINDEX"
+  ( cd "$MINE_INDEX_PACKAGING_ROOT" && bash tools/deploy/build_migration.sh \
+    "$MINE_INDEX_TARGET" script_community_mine_index "$PKGMINEINDEX" ) >/dev/null 2>&1 \
+    || { echo "  [FAIL] could not build the script-community Mine-index migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
+  ARCHIVEMINEINDEX="$PKGMINEINDEX/milepost-migration.tar.gz"
+fi
+
 # ── canned applier responses (introspect/apply). Overridden per scenario. ────────────────────────────────
 INTRO_ABSENT='{"action":"introspect","table_exists":false,"schema_ok":false,"row_count":null,"mismatches":["table absent"]}'
 INTRO_OK='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":0,"mismatches":[]}'
@@ -272,12 +296,22 @@ COMMUNITY_INTRO_NONEMPTY_PREFIX='{"action":"introspect","recovery_state":"DRIFT"
 COMMUNITY_INTRO_RESERVED_COLLISION='{"action":"introspect","recovery_state":"DRIFT","table_exists":false,"schema_ok":false,"row_count":0,"row_count_is_bounded_surface_presence":true,"publication_row_count":0,"withdrawal_row_count":0,"community_script_row_count":0,"reserved_prefix_row_count":1,"column_exists":false,"column_ok":false,"partial_create_ok":false,"present_objects":[],"drift":true,"mismatches":["reserved community catalog-key prefix already present before scripts extension"]}'
 COMMUNITY_APPLY_OK='{"action":"apply","ok":true,"recovery_state":"S3","table_exists":true,"schema_ok":true,"row_count":0,"row_count_is_bounded_surface_presence":true,"publication_row_count":0,"withdrawal_row_count":0,"community_script_row_count":0,"reserved_prefix_row_count":0,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_objects":["table:script_community_publications","table:script_community_withdrawals","column:community_publication_id","column:community_publisher_tenant_id","index:idx_scripts_community_publication","index:idx_scripts_community_publisher_tenant","foreign-key:fk_scripts_community_publication","foreign-key:fk_scripts_community_publisher_tenant"],"drift":false,"mismatches":[]}'
 
+# Mine-index row_count is the exact publication count. Both I0 and I1 may be populated; only the exact
+# foundation/index relationship changes. The selected contract owns the superseding I1 verdict.
+MINE_INDEX_INTRO_I0_POPULATED='{"action":"introspect","prerequisites_ok":true,"prerequisite_mismatches":[],"recovery_state":"I0","table_exists":true,"schema_ok":false,"foundation_schema_ok":true,"row_count":3,"row_count_is_publication_row_count":true,"index_exists":false,"index_ok":false,"column_exists":false,"column_ok":false,"partial_create_ok":false,"present_objects":[],"drift":false,"mismatches":["Mine publisher index absent"]}'
+MINE_INDEX_INTRO_I1_POPULATED='{"action":"introspect","prerequisites_ok":true,"prerequisite_mismatches":[],"recovery_state":"I1","table_exists":true,"schema_ok":true,"foundation_schema_ok":true,"row_count":3,"row_count_is_publication_row_count":true,"index_exists":true,"index_ok":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_objects":["index:idx_scriptcommunitypub_publisher_id"],"drift":false,"mismatches":[]}'
+MINE_INDEX_INTRO_I1_INCONSISTENT='{"action":"introspect","prerequisites_ok":true,"prerequisite_mismatches":[],"recovery_state":"I1","table_exists":true,"schema_ok":true,"foundation_schema_ok":true,"row_count":3,"row_count_is_publication_row_count":true,"index_exists":true,"index_ok":false,"column_exists":true,"column_ok":false,"partial_create_ok":false,"present_objects":["index:idx_scriptcommunitypub_publisher_id"],"drift":false,"mismatches":[]}'
+MINE_INDEX_INTRO_DRIFT='{"action":"introspect","prerequisites_ok":false,"prerequisite_mismatches":["Mine publisher index definition mismatch"],"recovery_state":"DRIFT","table_exists":true,"schema_ok":false,"foundation_schema_ok":true,"row_count":3,"row_count_is_publication_row_count":true,"index_exists":true,"index_ok":false,"column_exists":true,"column_ok":false,"partial_create_ok":false,"present_objects":["index:idx_scriptcommunitypub_publisher_id"],"drift":true,"mismatches":["Mine publisher index definition mismatch"]}'
+MINE_INDEX_APPLY_OK='{"action":"apply","ok":true,"resumed_from":"I0","recovery_state":"I1","table_exists":true,"schema_ok":true,"foundation_schema_ok":true,"row_count":3,"row_count_is_publication_row_count":true,"index_exists":true,"index_ok":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_objects":["index:idx_scriptcommunitypub_publisher_id"],"drift":false,"mismatches":[]}'
+
 STUB_INTROSPECT="$WORK/introspect.json"; printf '%s' "$INTRO_ABSENT" > "$STUB_INTROSPECT"
 STUB_APPLY="$WORK/apply.json";           printf '%s' "$APPLY_OK"    > "$STUB_APPLY"
 STUB_SELF_HEALING_PREREQ="$WORK/introspect-self-healing-prerequisite.json"
 STUB_CATALOG_PREREQ="$WORK/introspect-catalog-prerequisite.json"
+STUB_COMMUNITY_PREREQ="$WORK/introspect-community-prerequisite.json"
 printf '%s' "$SELF_HEALING_V2_INTRO_EXACT_EMPTY" > "$STUB_SELF_HEALING_PREREQ"
 printf '%s' "$CATALOG_PROVENANCE_INTRO_EXACT_EMPTY" > "$STUB_CATALOG_PREREQ"
+printf '%s' "$COMMUNITY_INTRO_S3_POPULATED" > "$STUB_COMMUNITY_PREREQ"
 
 # ── MP_PHP stub: pass -r snippets and the DB-free subcommands (validate-manifest / backup-defaults) to REAL
 #    php; serve introspect/apply from the canned files. ───────────────────────────────────────────────────
@@ -294,6 +328,9 @@ case "\${2:-}" in
     elif [[ "\$base" == "apply_script_catalog_provenance_migration.php" \
             && "\${MP_STUB_SELECTED_ID:-}" != "script_catalog_provenance" ]]; then
       cat "$STUB_CATALOG_PREREQ"
+    elif [[ "\$base" == "apply_script_community_foundation_migration.php" \
+            && "\${MP_STUB_SELECTED_ID:-}" != "script_community_foundation" ]]; then
+      cat "$STUB_COMMUNITY_PREREQ"
     else
       cat "$STUB_INTROSPECT"
     fi
@@ -412,6 +449,12 @@ run_migrate_script_community_foundation() { # <mode> — hybrid CREATE/CREATE/AL
   OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
         MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_SELECTED_ID=script_community_foundation \
         bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVECOMMUNITY" 2>&1)"; RC=$?
+}
+
+run_migrate_script_community_mine_index() { # <mode> — populated row-preserving Mine index ALTER
+  OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+        MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_SELECTED_ID=script_community_mine_index \
+        bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVEMINEINDEX" 2>&1)"; RC=$?
 }
 
 seed_receipt() { # writes a matching receipt so the idempotent-retry path can find one. Args: <id> <exec_sha>
@@ -868,17 +911,68 @@ JSON
 
 seed_script_community_foundation_receipt() {
   local target ts backup sha exec_sha
-  target="$COMMUNITY_TARGET"; ts="20260821T150000Z"
+  target="${1:-$COMMUNITY_TARGET}"; ts="${2:-20260821T150000Z}"
   backup="$BK/milepost-dbbackup-$ts-$target.sql"
   printf '%s\n' '-- verified script-community foundation receipt backup' \
     'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
   sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
-  exec_sha="$(cd "$COMMUNITY_PACKAGING_ROOT" && bash -c \
+  exec_sha="$(cd "$ROOT" && bash -c \
     'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field script_community_foundation exec_sha256')"
   cat > "$BK/milepost-migration-receipt-$ts-$target.json" <<JSON
 {
   "kind": "milepost-migration-receipt",
   "migrationId": "script_community_foundation",
+  "table": "script_community_publications",
+  "checksum": "$exec_sha",
+  "targetSha": "$target",
+  "appliedAtUtc": "$ts",
+  "backupFile": "$(basename "$backup")",
+  "backupSha256": "$sha",
+  "verification": "ok"
+}
+JSON
+}
+
+seed_script_community_mine_index_intent() {
+  local target ts backup sha size exec_sha
+  target="${1:-$MINE_INDEX_TARGET}"; ts="${2:-20260821T160000Z}"
+  backup="$BK/milepost-dbbackup-$ts-$target.sql"
+  printf '%s\n' '-- pre-DDL verified script-community Mine-index backup' \
+    'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
+  sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
+  size="$(wc -c < "$backup" | tr -d ' ')"
+  exec_sha="$(cd "$MINE_INDEX_PACKAGING_ROOT" && bash -c \
+    'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field script_community_mine_index exec_sha256')"
+  cat > "$BK/milepost-migration-intent-$ts-$target.json" <<JSON
+{
+  "kind": "milepost-migration-intent",
+  "schemaVersion": "1.0.0",
+  "migrationId": "script_community_mine_index",
+  "table": "script_community_publications",
+  "checksum": "$exec_sha",
+  "targetSha": "$target",
+  "preparedAtUtc": "$ts",
+  "backupFile": "$(basename "$backup")",
+  "backupSha256": "$sha",
+  "backupSizeBytes": $size,
+  "verification": "backup_verified"
+}
+JSON
+}
+
+seed_script_community_mine_index_receipt() {
+  local target ts backup sha exec_sha
+  target="${1:-$MINE_INDEX_TARGET}"; ts="${2:-20260821T170000Z}"
+  backup="$BK/milepost-dbbackup-$ts-$target.sql"
+  printf '%s\n' '-- verified script-community Mine-index receipt backup' \
+    'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
+  sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
+  exec_sha="$(cd "$MINE_INDEX_PACKAGING_ROOT" && bash -c \
+    'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field script_community_mine_index exec_sha256')"
+  cat > "$BK/milepost-migration-receipt-$ts-$target.json" <<JSON
+{
+  "kind": "milepost-migration-receipt",
+  "migrationId": "script_community_mine_index",
   "table": "script_community_publications",
   "checksum": "$exec_sha",
   "targetSha": "$target",
@@ -897,6 +991,10 @@ seed_script_catalog_provenance_prerequisites() {
 seed_script_community_foundation_prerequisites() {
   seed_self_healing_v2_receipt
   seed_script_catalog_provenance_receipt
+}
+
+seed_script_community_mine_index_prerequisites() {
+  seed_script_community_foundation_receipt "$MINE_INDEX_TARGET" 20260821T150000Z
 }
 
 migration_receipt_count() { # <migration-id>
@@ -2228,6 +2326,236 @@ case "$SCEN" in
     [[ "$before" == "$after" ]] || fail "script-community foundation receipted drift created a new backup"
     [[ "$(migration_receipt_count script_community_foundation)" == "1" ]] \
       || fail "script-community foundation receipted drift replaced or duplicated its selected receipt"
+    finish ;;
+
+  script_community_mine_index_bad_archive_refuses)
+    BAD="$WORK/script-community-mine-index-bad-archive"; mkdir -p "$BAD/pkg"
+    tar -xzf "$ARCHIVEMINEINDEX" -C "$BAD/pkg"
+    printf '%s\n' '-- unapproved extra payload' > "$BAD/pkg/migration/unapproved.sql"
+    ( cd "$BAD/pkg" && tar --sort=name --owner=0 --group=0 --numeric-owner \
+      --mtime="UTC 2020-01-01" -czf ../bad.tar.gz migration manifests )
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
+          bash "$DEPLOY/remote_migrate.sh" apply "$BAD/bad.tar.gz" 2>&1)"; RC=$?
+    (( RC != 0 )) || fail "script-community Mine index should refuse an archive with an extra payload"
+    grep -Eqi "archive|entry|member|refused" <<<"$OUT" \
+      || fail "script-community Mine-index bad archive refusal was not explicit: $OUT"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] \
+      || fail "script-community Mine-index bad archive touched the backup root"
+    finish ;;
+
+  script_community_mine_index_hash_mismatch_refuses)
+    BAD="$WORK/script-community-mine-index-bad-hash"; mkdir -p "$BAD/pkg"
+    tar -xzf "$ARCHIVEMINEINDEX" -C "$BAD/pkg"
+    sed -i '0,/script_community_publications/s//script_community_publicationx/' \
+      "$BAD/pkg/migration/2026-08-21_script_community_mine_index.sql"
+    ( cd "$BAD/pkg" && tar --sort=name --owner=0 --group=0 --numeric-owner \
+      --mtime="UTC 2020-01-01" -czf ../bad.tar.gz migration manifests )
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
+          bash "$DEPLOY/remote_migrate.sh" apply "$BAD/bad.tar.gz" 2>&1)"; RC=$?
+    (( RC != 0 )) || fail "script-community Mine index should refuse a checksum-mismatched payload"
+    grep -qi "checksum mismatch" <<<"$OUT" \
+      || fail "script-community Mine-index hash refusal was not explicit: $OUT"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] \
+      || fail "script-community Mine-index bad hash touched the backup root"
+    finish ;;
+
+  script_community_mine_index_audit)
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          bash "$DEPLOY/remote_migrate.sh" audit "$ARCHIVEMINEINDEX" 2>&1)"; RC=$?
+    (( RC == 0 )) || fail "script-community Mine-index audit exited $RC: $OUT"
+    grep -q "MIGRATION AUDIT" <<<"$OUT" || fail "script-community Mine-index audit did not print the plan"
+    grep -Eqi "publisher_tenant_id.*id|online.*index|row-preserving" <<<"$OUT" \
+      || fail "script-community Mine-index audit lost its exact row-preserving index boundary: $OUT"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] \
+      || fail "script-community Mine-index audit wrote under the backup root"
+    finish ;;
+
+  script_community_mine_index_missing_foundation_refuses)
+    printf '%s' "$MINE_INDEX_INTRO_I0_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$MINE_INDEX_APPLY_OK" > "$STUB_APPLY"
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_mine_index apply
+    (( RC != 0 )) || fail "script-community Mine index should require the receipted foundation predecessor"
+    grep -Eqi "script-community foundation.*prerequisite.*receipt|prerequisite lacks" <<<"$OUT" \
+      || fail "script-community Mine-index missing-foundation refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-community Mine-index missing-foundation refusal created a backup"
+    [[ "$(migration_receipt_count script_community_mine_index)" == "0" ]] \
+      || fail "script-community Mine-index missing-foundation refusal wrote its receipt"
+    finish ;;
+
+  script_community_mine_index_tampered_foundation_backup_refuses)
+    seed_script_community_mine_index_prerequisites
+    printf '%s' "$MINE_INDEX_INTRO_I0_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$MINE_INDEX_APPLY_OK" > "$STUB_APPLY"
+    printf '%s\n' 'tampered after foundation receipt' >> "$BK"/milepost-dbbackup-*.sql
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_mine_index apply
+    (( RC != 0 )) || fail "script-community Mine index should refuse a foundation receipt with changed backup evidence"
+    grep -Eqi "script-community foundation.*prerequisite.*receipt|prerequisite lacks" <<<"$OUT" \
+      || fail "script-community Mine-index tampered-foundation refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-community Mine-index tampered-foundation refusal created a selected backup"
+    [[ "$(migration_receipt_count script_community_mine_index)" == "0" ]] \
+      || fail "script-community Mine-index tampered-foundation refusal wrote its receipt"
+    finish ;;
+
+  script_community_mine_index_drifted_foundation_refuses)
+    seed_script_community_mine_index_prerequisites
+    printf '%s' "$MINE_INDEX_INTRO_I0_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$COMMUNITY_INTRO_DRIFT" > "$STUB_COMMUNITY_PREREQ"
+    printf '%s' "$MINE_INDEX_APPLY_OK" > "$STUB_APPLY"
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_mine_index apply
+    (( RC != 0 )) || fail "script-community Mine index should refuse a drifted foundation predecessor at I0"
+    grep -Eqi "script-community foundation.*live schema.*drift" <<<"$OUT" \
+      || fail "script-community Mine-index foundation-drift refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-community Mine-index foundation-drift refusal created a selected backup"
+    [[ "$(migration_receipt_count script_community_mine_index)" == "0" ]] \
+      || fail "script-community Mine-index foundation-drift refusal wrote its receipt"
+    finish ;;
+
+  script_community_mine_index_backup_refuses)
+    seed_script_community_mine_index_prerequisites
+    printf '%s' "$MINE_INDEX_INTRO_I0_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$MINE_INDEX_APPLY_OK" > "$STUB_APPLY"
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_DUMP_FAIL=1 \
+          MP_STUB_SELECTED_ID=script_community_mine_index \
+          bash "$DEPLOY/remote_migrate.sh" apply "$ARCHIVEMINEINDEX" 2>&1)"; RC=$?
+    (( RC != 0 )) || fail "script-community Mine index should refuse when its backup fails"
+    grep -qi "backup failed" <<<"$OUT" \
+      || fail "script-community Mine-index backup refusal was not explicit: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" && fail "script-community Mine index applied after backup failure"
+    [[ "$(migration_receipt_count script_community_mine_index)" == "0" ]] \
+      || fail "script-community Mine index wrote its receipt after backup failure"
+    finish ;;
+
+  script_community_mine_index_apply_success)
+    seed_script_community_mine_index_prerequisites
+    printf '%s' "$MINE_INDEX_INTRO_I0_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$MINE_INDEX_APPLY_OK" > "$STUB_APPLY"
+    run_migrate_script_community_mine_index apply
+    (( RC == 0 )) || fail "script-community Mine-index I0 apply exited $RC: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "script-community Mine-index I0 apply did not report success: $OUT"
+    grep -q "3 publication rows preserved" <<<"$OUT" \
+      || fail "script-community Mine-index I0 apply lost its populated row-preservation evidence: $OUT"
+    grep -Eqi "no publication.*activation created" <<<"$OUT" \
+      || fail "script-community Mine-index I0 apply lost its inert boundary: $OUT"
+    [[ "$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')" == "2" ]] \
+      || fail "script-community Mine-index I0 apply lacks its selected plus prerequisite backups"
+    [[ "$(find "$BK" -name 'milepost-migration-intent-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "script-community Mine-index I0 apply lacks exactly one intent"
+    [[ "$(migration_receipt_count script_community_mine_index)" == "1" ]] \
+      || fail "script-community Mine-index I0 apply lacks exactly one selected receipt"
+    grep -q '"migrationId": "script_community_mine_index"' "$BK"/milepost-migration-intent-*.json \
+      || fail "script-community Mine-index I0 intent has the wrong migration id"
+    finish ;;
+
+  script_community_mine_index_inconsistent_i1_refuses)
+    seed_script_community_mine_index_prerequisites
+    printf '%s' "$MINE_INDEX_INTRO_I1_INCONSISTENT" > "$STUB_INTROSPECT"
+    printf '%s' "$COMMUNITY_INTRO_DRIFT" > "$STUB_COMMUNITY_PREREQ"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_mine_index apply
+    (( RC != 0 )) || fail "script-community Mine index should refuse inconsistent I1 fields"
+    grep -Eqi "I1 fields are inconsistent|introspection contract is invalid" <<<"$OUT" \
+      || fail "script-community Mine-index inconsistent-I1 refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-community Mine-index inconsistent-I1 refusal created a selected backup"
+    [[ "$(migration_receipt_count script_community_mine_index)" == "0" ]] \
+      || fail "script-community Mine-index inconsistent-I1 refusal wrote its receipt"
+    finish ;;
+
+  script_community_mine_index_populated_without_intent_refuses)
+    seed_script_community_mine_index_prerequisites
+    printf '%s' "$MINE_INDEX_INTRO_I1_POPULATED" > "$STUB_INTROSPECT"
+    # At exact I1 the selected contract must supersede the older foundation verifier. This deliberate
+    # foundation drift fixture proves the runner does not consult that frozen live shape on retry.
+    printf '%s' "$COMMUNITY_INTRO_DRIFT" > "$STUB_COMMUNITY_PREREQ"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_mine_index apply
+    (( RC != 0 )) || fail "script-community Mine index should refuse populated I1 without receipt or intent"
+    grep -Eqi "I1.*without.*receipt|verified pre-DDL recovery intent|manual review" <<<"$OUT" \
+      || fail "script-community Mine-index populated-without-intent refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-community Mine-index populated-without-intent refusal created a selected backup"
+    [[ "$(migration_receipt_count script_community_mine_index)" == "0" ]] \
+      || fail "script-community Mine-index populated-without-intent refusal wrote its receipt"
+    finish ;;
+
+  script_community_mine_index_populated_receipt_gap_recovery)
+    seed_script_community_mine_index_prerequisites
+    printf '%s' "$MINE_INDEX_INTRO_I1_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$COMMUNITY_INTRO_DRIFT" > "$STUB_COMMUNITY_PREREQ"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    historical_target=5555555555555555555555555555555555555555
+    seed_script_community_mine_index_intent "$historical_target" 20260820T160000Z
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_mine_index apply
+    (( RC == 0 )) || fail "script-community Mine-index populated receipt-gap recovery exited $RC: $OUT"
+    grep -q "MIGRATION RECOVERED" <<<"$OUT" \
+      || fail "script-community Mine-index populated receipt-gap recovery was not reported: $OUT"
+    grep -q "3 publication rows preserved" <<<"$OUT" \
+      || fail "script-community Mine-index recovery lost its populated row evidence: $OUT"
+    grep -q "ALTER was not rerun" <<<"$OUT" \
+      || fail "script-community Mine-index recovery did not prove no ALTER replay: $OUT"
+    [[ -n "$(find "$BK" -name "milepost-migration-receipt-*-$historical_target.json" 2>/dev/null)" ]] \
+      || fail "script-community Mine-index recovery did not preserve the historical intent target identity"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-community Mine-index recovery created a new backup"
+    [[ "$(migration_receipt_count script_community_mine_index)" == "1" ]] \
+      || fail "script-community Mine-index recovery lacks exactly one selected receipt"
+
+    run_migrate_script_community_mine_index apply
+    (( RC == 0 )) || fail "script-community Mine index could not verify its recovered historical receipt: $OUT"
+    grep -q "MIGRATION ALREADY APPLIED" <<<"$OUT" \
+      || fail "script-community Mine-index second recovery retry did not use the recovered receipt: $OUT"
+    [[ "$(migration_receipt_count script_community_mine_index)" == "1" ]] \
+      || fail "script-community Mine-index historical recovery duplicated its selected receipt"
+    finish ;;
+
+  script_community_mine_index_populated_idempotent_retry)
+    seed_script_community_mine_index_prerequisites
+    printf '%s' "$MINE_INDEX_INTRO_I1_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$COMMUNITY_INTRO_DRIFT" > "$STUB_COMMUNITY_PREREQ"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_script_community_mine_index_receipt
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_mine_index apply
+    (( RC == 0 )) || fail "script-community Mine-index populated idempotent retry exited $RC: $OUT"
+    grep -q "MIGRATION ALREADY APPLIED" <<<"$OUT" \
+      || fail "script-community Mine-index populated idempotent retry was not reported: $OUT"
+    grep -q "3 publication rows preserved" <<<"$OUT" \
+      || fail "script-community Mine-index populated idempotent retry lost its row evidence: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-community Mine-index populated idempotent retry created a new backup"
+    [[ -z "$(find "$BK" -name 'milepost-migration-intent-*.json' 2>/dev/null)" ]] \
+      || fail "script-community Mine-index populated idempotent retry created an intent"
+    [[ "$(migration_receipt_count script_community_mine_index)" == "1" ]] \
+      || fail "script-community Mine-index populated idempotent retry replaced or duplicated its selected receipt"
+    finish ;;
+
+  script_community_mine_index_receipted_drift_refuses)
+    seed_script_community_mine_index_prerequisites
+    printf '%s' "$MINE_INDEX_INTRO_DRIFT" > "$STUB_INTROSPECT"
+    printf '%s' "$COMMUNITY_INTRO_DRIFT" > "$STUB_COMMUNITY_PREREQ"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_script_community_mine_index_receipt
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_mine_index apply
+    (( RC != 0 )) || fail "script-community Mine index should refuse drift after a receipt"
+    grep -Eqi "receipted.*no longer matches|drift|manual review" <<<"$OUT" \
+      || fail "script-community Mine-index receipted-drift refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-community Mine-index receipted drift created a new backup"
+    [[ "$(migration_receipt_count script_community_mine_index)" == "1" ]] \
+      || fail "script-community Mine-index receipted drift replaced or duplicated its selected receipt"
     finish ;;
 
   migrate_audit)
