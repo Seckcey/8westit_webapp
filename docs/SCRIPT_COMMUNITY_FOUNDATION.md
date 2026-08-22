@@ -1,16 +1,13 @@
 # Community Script Library — Reviewed Publish, Withdraw, Import, and Confirmed Upgrade
 
-**Status: the dark application is deployed and its database foundation is applied. The complete community
-application chain merged through `2470415280e8eda2638d62c5a9ad17ca2d7fe36a` via PR #384 and deployed with
+**Status: the application and database foundation are deployed, and the Community release gates are live.
+The complete community application chain merged through `2470415280e8eda2638d62c5a9ad17ca2d7fe36a` via PR #384 and deployed with
 portal release `17b8fadf7eb1f468b7e9760aa32a488c36686b3e`, including reviewed publish, owner withdrawal, and
-confirmed private-copy upgrade. Publish, import, and confirmed upgrade each have a separate literal-true
-release gate that is default off.
-Withdrawal deliberately has no release gate so a publisher retains an emergency recall path after a future portal
-release. The four ordered database migrations have verified production receipts and the dark portal source
-deployed, but nothing has been published, shared, imported, withdrawn, approved, enabled, scheduled, or
-executed in production.** See the canonical
-[`2026-08-21 resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md) for the merged PR chain and exact
-restart point.
+confirmed private-copy upgrade. Publish, import, and confirmed upgrade each retain an independent literal-true
+gate and all three were activated on 2026-08-22. Withdrawal deliberately has no release gate. The Community
+shelf starts at zero real publications/imports; no synthetic share was created.** See the historical
+[`2026-08-21 resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md) and the current
+[`production activation record`](deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
 
 This slice builds the storage, pure decision contracts, and closed database-backed adapter needed for
 tenant-to-tenant script sharing. `public/script_library.php` remains an admin-only, GET-only review page

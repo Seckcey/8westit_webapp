@@ -1,5 +1,9 @@
 # Self-Healing v2 and Script Community — Database Foundation Production Record
 
+> **Historical foundation record:** production activation followed on 2026-08-22. Current gates, tenant
+> records, and rollback evidence are in
+> [`SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md`](SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
+
 **Change window:** 2026-08-21 PDT / 2026-08-22 UTC
 
 **Application source target:** `2470415280e8eda2638d62c5a9ad17ca2d7fe36a`

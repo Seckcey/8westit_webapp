@@ -1,14 +1,13 @@
 # Self-Healing v2 — Slice 1 safety and outcome contract
 
-**Status (2026-08-22): Slice 1 is deployed and its named-device success canary passed.** The application was
-dark-deployed first, and the source chain plus all four ordered database foundations remain live at portal release
-`17b8fadf7eb1f468b7e9760aa32a488c36686b3e`. The passive verifier and event runner now execute every minute.
-The house tenant imported/linked all 46 available built-in entries, and one exact approved Spooler v2 rule
-detected, repaired, and outcome-verified a controlled stop on `8WV-FRANKIE` (agent 4). The final outcome is
-`healed / alert_resolved`; the temporary automation and policy assignment are back Off, the service remains
-healthy, and no other tenant or device received a v2 job. Full evidence is in the
-[`Frankie canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md). Fleet/client expansion,
-deliberate-failure/circuit testing, and tenant-to-tenant sharing acceptance remain separate gates.
+**Status (2026-08-22): Slice 1 is deployed, canary-proven, and live for both active tenants.** The application
+was dark-deployed first, and the source chain plus all four ordered database foundations remain live at portal
+release `17b8fadf7eb1f468b7e9760aa32a488c36686b3e`. The passive verifier and event runner execute every minute.
+The named Spooler canary first produced `healed / alert_resolved` on `8WV-FRANKIE` with no foreign-device or
+foreign-tenant job. Frankie then authorized direct pre-launch activation: each active tenant now has all 47
+Built-in scripts, one global production-signal policy, and six exact approved/enabled rules covering five
+guarded repairs. See the [`canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md) and
+[`production activation record`](deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
 
 ## What Slice 1 adds
 
@@ -152,11 +151,8 @@ runtime evidence is in the
    `17b8fadf7eb1f468b7e9760aa32a488c36686b3e`; exact-tree and zero-delta post-audit evidence passed.**
 4. Deploy dark. **Complete.** The pinned v2 migration and all three dependent script-library migrations are
    verified and the portal source is deployed.
-5. Separately authorize one named Windows house device and exact repair. **Success half complete:** the Frankie
-   Spooler canary proved fresh recovery, outcome verification, tenant/device isolation, and zero jobs to
-   foreign or ineligible endpoints; all temporary controls are back Off. Deliberate-failure classification,
-   duplicate suppression, circuit breaking, and kill-switch behavior still need a safe non-destructive drill.
-6. Expand only after a soak period, and only to explicitly named clients under a separate approval.
-
-Until the remaining gates are completed with live evidence, Self-Healing v2 is success-canary-proven on one
-named house device but is not approved for client or fleet expansion.
+5. Separately authorize one named Windows house device and exact repair. **Complete:** the Frankie Spooler
+   canary proved fresh recovery, outcome verification, tenant/device isolation, and zero jobs to foreign or
+   ineligible endpoints; its temporary controls are back Off.
+6. Expand only after explicit approval. **Complete for the two active pre-launch tenants on 2026-08-22.**
+   Future real alerts are the feedback loop; no manufactured failure drill is required by the activation ruling.

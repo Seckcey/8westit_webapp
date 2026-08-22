@@ -10,15 +10,14 @@ Protected database-only run `32554130808` applied the migration after verifying 
 and a logical backup, then proved exact schema, zero provenanced rows, no backfill, and a successful receipt.
 The application portal was dark-deployed at `17b8fadf7eb1f468b7e9760aa32a488c36686b3e` through protected run
 `32556446765`; zero-delta post-audit `32556536097` accepted it with every new switch still off. On 2026-08-22
-the house tenant explicitly processed all 46 available built-in selections: 29 new private copies and 17
-exact legacy links; one local name conflict was safely left untouched. Import ran no script and enabled no
-schedule or automatic fix. One separately approved Spooler repair later passed the bounded Frankie v2 success
-canary and was returned Off. No community publication, import, or upgrade has occurred. This changes
-no Phase 4A activation posture: **no automation is
-production-ready** (`production_ready` remains false), both automation master gates stay wherever the
-operator set them (DEFAULT-OFF in code), and catalog import creates no approval decision. The separate
-Self-Healing v2 storage migration does not change this import boundary. See the
-[`Frankie canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md).
+the house tenant first processed 46 entries while preserving one differing local-name conflict. During the
+later authorized activation that local script was safely renamed and its schedule restored, allowing the
+canonical 47th entry to import. Both active tenants now own all 47 Built-in entries. Catalog import itself
+still runs no script and creates no approval or enablement; the five repair scripts and six rules per tenant
+were separately version-approved and enabled through their normal guarded paths. Community
+publish/import/upgrade gates are live, while the Community shelf starts at zero real publications. See the
+[`canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md) and
+[`production activation record`](deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
 
 ## What this is
 
