@@ -628,17 +628,25 @@ function mp_community_mine(PDO $pdo, int|string|null $beforeId = null, int $limi
     return mp_community_store_read($pdo, static function () use ($pdo, $tenantId, $before, $limit): array {
         $authority = mp_community_store_read_tenant($pdo, $tenantId);
         if (empty($authority['ok'])) return $authority;
-        $select =
-            'SELECT id, catalog_key, catalog_revision, publisher_tenant_id, source_script_id,
-                    source_script_version, name, description, language, platform, risk_level,
-                    review_required, body, published_by, published_at
-               FROM script_community_publications
-              WHERE publisher_tenant_id=?';
         if ($before === null) {
-            $statement = $pdo->prepare($select . ' ORDER BY id DESC LIMIT 51');
+            $statement = $pdo->prepare(
+                'SELECT id, catalog_key, catalog_revision, publisher_tenant_id, source_script_id,
+                        source_script_version, name, description, language, platform, risk_level,
+                        review_required, body, published_by, published_at
+                   FROM script_community_publications
+                  WHERE publisher_tenant_id=?
+                  ORDER BY id DESC LIMIT 51'
+            );
             $statement->execute([$tenantId]);
         } else {
-            $statement = $pdo->prepare($select . ' AND id<? ORDER BY id DESC LIMIT 51');
+            $statement = $pdo->prepare(
+                'SELECT id, catalog_key, catalog_revision, publisher_tenant_id, source_script_id,
+                        source_script_version, name, description, language, platform, risk_level,
+                        review_required, body, published_by, published_at
+                   FROM script_community_publications
+                  WHERE publisher_tenant_id=? AND id<?
+                  ORDER BY id DESC LIMIT 51'
+            );
             $statement->execute([$tenantId, $before]);
         }
         $rows = $statement->fetchAll();
