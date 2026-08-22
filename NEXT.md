@@ -103,8 +103,10 @@ rather than in the slice, on purpose.
   receipt. The separate `(publisher_tenant_id, id)` Mine publisher-history index and its protected path are
   source-built as the twenty-first selection, but that migration is also unapplied, undeployed, and has no
   production receipt. Its GET-only review hub and the first import-only controller/session slice are now
-  source-built. Import remains behind a separate literal-true, default-off release switch; publish,
-  withdrawal, and confirmed upgrade remain separate slices.
+  merged on GitHub through `f23ddb01aa60cf651915f733a223a970bc5c707d`. Import remains behind a
+  separate literal-true, default-off release switch; publish/withdraw is the next bounded slice and confirmed
+  upgrade follows. The exact restart record is
+  [`docs/SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md`](docs/SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md).
 - **Shared-catalogue writes** (`tool_set_enabled`). Both production `tool_actions` rows are
   NULL-tenant built-ins, so the catalogue predicate is *required* — a strict one would make Governed
   Quick Actions permanently un-toggleable. The cost is real and now documented in the code: at tenant
@@ -188,7 +190,7 @@ precede those two; the Mine publisher-history index is the fourth ordered migrat
 exact community foundation. V2 accepts only a current built-in catalog revision copied into a script owned by the
 automation's tenant—legacy, NULL/shared, and community scripts do not become eligible by matching a name or body.
 
-### Community script library — default-off private-copy import source-built; publishing actions next
+### Community script library — default-off private-copy import merged; publish/withdraw next
 Atera-style sharing is now an active product track: a tenant's script stays private unless explicitly
 published, and an approved immutable publication will be visible to other tenants to import. It is designed in
 [`docs/PHASE_7_T0_TENANCY_DECISIONS.md`](docs/PHASE_7_T0_TENANCY_DECISIONS.md) §4. Moderate size —
@@ -198,7 +200,7 @@ existing confirmed per-device manual run.
 Import **copies**, never links, so a publisher can never edit a script already running in someone
 else's fleet. The 4A.5 risk classifier is recomputed from each frozen publication body for future review;
 it is evidence, not a hidden import approval. NULL/shared rows are copy-on-import and cannot overwrite a
-tenant's row. The dark runtime
+tenant's row. The source-only runtime
 now includes immutable publication snapshots, source-tenant attribution, append-only withdrawal, exact
 community-copy provenance, approval-fingerprint binding, a closed transaction/audit adapter, forward-only
 confirmed upgrades, tenant-bound Mine publisher-history reads that include owned withdrawn publications,
@@ -208,15 +210,20 @@ raw value is returned once while the session retains only its SHA-256 digest and
 library reads no request globals, opens no session, accepts no PDO, writes no audit, and reaches no
 approval, scheduling, dispatch, or execution surface. These seams have pure plus disposable-MySQL proofs and
 are documented in
-[`docs/SCRIPT_COMMUNITY_FOUNDATION.md`](docs/SCRIPT_COMMUNITY_FOUNDATION.md). A source-built admin-only,
+[`docs/SCRIPT_COMMUNITY_FOUNDATION.md`](docs/SCRIPT_COMMUNITY_FOUNDATION.md). An admin-only,
 GET-only Mine / Community / Built-in hub exposes only the four tenant-bound read APIs plus the pure Built-in
 catalog. Summaries are body-free; frozen detail is escaped and served no-store. On a complete visible
 other-tenant detail, the literal-true `script_community.import_enabled` gate may issue one server-bound review
 intent. Its dedicated POST action accepts exactly CSRF + `action=import` + opaque token, durably burns that
 intent before import storage, and may call only the private-copy import. A real two-process file-session test
 proves one same-session token produces one store call and a session-write failure produces none. No
-tenant/actor/publication/revision is re-accepted as browser authority. Publish, withdrawal, and confirmed
-upgrade remain unreachable. Neither the foundation nor Mine-index migration has a protected live production
+tenant/actor/publication/revision is re-accepted as browser authority. The review/import chain is merged on
+GitHub through PR #376 at `f23ddb01aa60cf651915f733a223a970bc5c707d`; publish, withdrawal, and confirmed
+upgrade remain unreachable. The next bounded implementation slice pairs publish with withdrawal so every
+new cross-tenant publication has an immediate recall path; confirmed upgrade follows separately. The
+canonical restart instructions and merged PR evidence are in
+[`docs/SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md`](docs/SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md).
+Neither the foundation nor Mine-index migration has a protected live production
 receipt, and neither migration has been applied or deployed to production. The hub and import slice are
 source-only, the import gate remains off in the sample, and no portal deploy or gate flip is part of them. The
 foundation's fixed checksum-pinned path, exact S1/S2 empty-prefix recovery,

@@ -1,6 +1,7 @@
 # Script Library v1.3 — Built-in Script Catalog (code-defined, copy-on-import)
 
-**Status: implemented in code. Importing adds inert library rows only; it activates nothing.**
+**Status: implemented in code and merged on GitHub through
+`f23ddb01aa60cf651915f733a223a970bc5c707d`. Importing adds inert library rows only; it activates nothing.**
 The built-in provenance foundation adds a separately protected, additive database migration
 (`portal/db/migrations/2026-08-21_script_catalog_provenance.sql`) for three nullable `scripts` fields:
 the stable catalog key, exact catalog revision, and import timestamp. The checksum-pinned contract,
@@ -144,12 +145,14 @@ An imported script is inert library content:
 These fields still identify imports from the **built-in, code-reviewed catalog**. The separate source-only
 community foundation defines immutable publication snapshots, source-tenant attribution, withdrawal, and
 the provenance required on a community copy; see
-[`SCRIPT_COMMUNITY_FOUNDATION.md`](SCRIPT_COMMUNITY_FOUNDATION.md). That migration is unapplied. An
-admin-only GET review page is source-built for other-tenant Community reads and owned Mine history. A
-separate import-only POST action is also source-built behind the literal-true, default-off
+[`SCRIPT_COMMUNITY_FOUNDATION.md`](SCRIPT_COMMUNITY_FOUNDATION.md) and the canonical
+[`resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md). That migration is unapplied. An admin-only
+GET review page and separate import-only POST action are merged on `main` through
+`f23ddb01aa60cf651915f733a223a970bc5c707d`; import remains behind the literal-true, default-off
 `script_community.import_enabled` gate. It copies one fully reviewed frozen revision into a private,
 tenant-owned row without running it or approving scheduled/automatic use; the existing confirmed manual
 per-device admin run remains available. It never links execution to another tenant's mutable source.
-Publish, withdraw, upgrade, category columns, moderation, and script parameters remain future work. Ordinary
+Publish/withdraw is the next bounded slice; confirmed upgrade follows. Category columns, moderation, and
+script parameters remain future work. Ordinary
 script/execution queries are not widened to read publication rows. The AI Scripting Assistant continues to
 save through its existing reviewed path; the built-in catalog remains separate human-authored content.
