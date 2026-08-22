@@ -11,7 +11,9 @@ const { REPO_ROOT } = require('./_helpers');
 const rel = {
   lib: 'portal/lib/script_community.php',
   store: 'portal/lib/script_community_store.php',
+  reviewIntent: 'portal/lib/script_community_review_token.php',
   pure: 'portal/tests/script_community_test.php',
+  reviewIntentProof: 'portal/tests/script_community_review_token_test.php',
   runtimeDb: 'portal/tests/script_community_runtime_db_test.php',
   migration: 'portal/db/migrations/2026-08-21_script_community_foundation.sql',
   db: 'tools/deploy/tests/script_community_foundation_migration_db_test.php',
@@ -29,6 +31,11 @@ const communityApis = [
   'mp_community_upgrade',
 ];
 
+const communityReviewTokenApis = [
+  'mp_community_review_token_issue',
+  'mp_community_review_token_consume',
+];
+
 function read(file) { return fs.readFileSync(path.join(REPO_ROOT, file), 'utf8').replace(/\r\n/g, '\n'); }
 function stripComments(source) {
   return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/[^\n]*/g, '$1');
@@ -43,15 +50,17 @@ function communityTableWrites(source) {
 
 test('every dark-runtime artifact exists and the pure proof passes', (t) => {
   for (const file of Object.values(rel)) assert.ok(fs.existsSync(path.join(REPO_ROOT, file)), `${file} must exist`);
-  try {
-    const out = execFileSync('php', [rel.pure], { cwd: REPO_ROOT, encoding: 'utf8' });
-    assert.match(out, /(?:ALL \d+ (?:ASSERTIONS|CHECKS) PASSED|\d+ passed, 0 failed)/, out);
-  } catch (error) {
-    if (error && error.code === 'ENOENT' && process.env.GITHUB_ACTIONS !== 'true') {
-      t.skip('php CLI is unavailable locally');
-      return;
+  for (const proof of [rel.pure, rel.reviewIntentProof]) {
+    try {
+      const out = execFileSync('php', [proof], { cwd: REPO_ROOT, encoding: 'utf8' });
+      assert.match(out, /(?:ALL \d+ (?:ASSERTIONS|CHECKS) PASSED|\d+ passed, 0 failed)/, out);
+    } catch (error) {
+      if (error && error.code === 'ENOENT' && process.env.GITHUB_ACTIONS !== 'true') {
+        t.skip('php CLI is unavailable locally');
+        return;
+      }
+      assert.fail(`${proof} failed:\n${(error.stdout || '') + (error.stderr || '')}`);
     }
-    assert.fail(`community pure proof failed:\n${(error.stdout || '') + (error.stderr || '')}`);
   }
 });
 
@@ -151,6 +160,54 @@ test('the community library is deterministic and database-free', () => {
   assert.match(code, /262144/, 'shared script bodies must have an explicit byte bound');
 });
 
+test('review tokens expose only the reviewed session-array boundary and remain side-effect free', () => {
+  const code = stripComments(read(rel.reviewIntent));
+  const compact = code.replace(/\s+/g, ' ');
+  assert.match(compact,
+    /function mp_community_review_token_issue\s*\(\s*array\s*&\$session,\s*int\s*\$tenantId,\s*int\s*\$userId,\s*string\s*\$action,\s*array\s*\$evidence,\s*int\s*\$now\s*\)\s*:\s*array/,
+    'issue must accept only the supplied session, server-derived authority, exact evidence, and time');
+  assert.match(compact,
+    /function mp_community_review_token_consume\s*\(\s*array\s*&\$session,\s*string\s*\$opaqueToken,\s*int\s*\$tenantId,\s*int\s*\$userId,\s*string\s*\$action,\s*int\s*\$now\s*\)\s*:\s*array/,
+    'consume must accept only the supplied session, opaque token, server-derived authority, action, and time');
+  for (const api of communityReviewTokenApis) {
+    assert.equal((code.match(new RegExp(`function\\s+${api}\\s*\\(`, 'g')) || []).length, 1,
+      `review-token library must define ${api} exactly once`);
+  }
+  const dependencies = [...code.matchAll(/\b(?:require_once|require|include_once|include)\b[^;]*;/g)]
+    .map((match) => match[0].replace(/\s+/g, ' ').trim());
+  assert.deepEqual(dependencies, ["require_once __DIR__ . '/script_community.php';"],
+    'the review-token library may depend only on the database-free community contract');
+  for (const forbidden of [
+    /\$_(?:GET|POST|REQUEST|COOKIE|FILES|SERVER|ENV|SESSION)\b/,
+    /\b(?:session_start|session_write_close|setcookie|header|filter_input)\s*\(/i,
+    /\bPDO\b/, /\b(?:audit|mp_audit(?:_write)?)\s*\(/, /\bdb\s*\(/,
+    /\btenant_(?:query|prepare|require)\s*\(/,
+    /\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|TRUNCATE)\b/i,
+    /\bmp_community_(?:publish|withdraw|browse|detail|mine|mine_detail|import|upgrade)\s*\(/,
+    /\b(?:curl_|file_put_contents|fopen|mail|exec|shell_exec|proc_open)\s*\(/i,
+  ]) assert.doesNotMatch(code, forbidden, `dark review-token library must remain isolated (${forbidden})`);
+  for (const surface of ['script_schedules', 'automations', 'jobs', 'is_enabled', 'script_run_on_agent',
+    'schedule_save', 'automation_save', 'queue_job']) {
+    assert.ok(!code.includes(surface), `dark review-token library must not reach ${surface}`);
+  }
+});
+
+test('review-token APIs remain unreachable from every application entrypoint and library', () => {
+  const applicationPhp = execFileSync('git', ['ls-files', 'portal'], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+  }).split(/\r?\n/).filter((file) => file.endsWith('.php')
+    && file !== rel.reviewIntent
+    && !file.startsWith('portal/tests/')
+    && !file.startsWith('portal/db/'));
+  for (const file of applicationPhp) {
+    const code = stripComments(read(file));
+    assert.doesNotMatch(code,
+      /script_community_review_token\.php|\bmp_community_review_token_[a-z_]+\s*\(/,
+      `${file} must not expose or invoke the dark review-token boundary`);
+  }
+});
+
 test('the migration creates frozen publications and separate withdrawals without data DML', () => {
   const sql = stripComments(read(rel.migration));
   assert.doesNotMatch(sql, /^\s*(?:INSERT|UPDATE|DELETE|REPLACE|TRUNCATE)\b/im,
@@ -218,6 +275,7 @@ test('CI runs the pure, audit, schema, and runtime proofs exactly once', () => {
   const ci = read('.github/workflows/ci.yml');
   for (const command of [
     'php portal/tests/script_community_test.php',
+    'php portal/tests/script_community_review_token_test.php',
     'php portal/tests/audit_write_test.php',
     'php tools/deploy/tests/script_community_foundation_migration_db_test.php',
     'php portal/tests/script_community_runtime_db_test.php',
@@ -231,6 +289,7 @@ test('the handoff is honest about the dark, unapplied boundary', () => {
   const doc = read(rel.doc).toLowerCase();
   for (const phrase of ['implemented in source only', 'no page', 'no data insert, update, delete, or backfill',
     'publisher history', 'withdrawn publications', 'never silently delete or rewrite',
+    'dark review-token boundary', 'reads no request global', 'post-only', 'session-lock/concurrency',
     'no schema has been applied', 'no portal bytes have been deployed', 'no page, route, controller, api, cron',
     'three separate database-only', 'they build or stream no portal bytes', 'one later portal deploy']) {
     assert.ok(doc.includes(phrase), `community foundation doc must state: ${phrase}`);

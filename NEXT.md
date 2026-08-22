@@ -183,7 +183,7 @@ portal release. The community foundation is a third ordered, also-undeployed pro
 precede those two. V2 accepts only a current built-in catalog revision copied into a script owned by the
 automation's tenant—legacy, NULL/shared, and community scripts do not become eligible by matching a name or body.
 
-### Community script library — dark Mine read model built; tenant UI next
+### Community script library — dark Mine and review-token seams built; tenant UI next
 Atera-style sharing is now an active product track: a tenant's script stays private unless explicitly
 published, and an approved immutable publication will be visible to other tenants to import. It is designed in
 [`docs/PHASE_7_T0_TENANCY_DECISIONS.md`](docs/PHASE_7_T0_TENANCY_DECISIONS.md) §4. Moderate size —
@@ -196,11 +196,20 @@ tenant's row. The dark runtime
 now includes immutable publication snapshots, source-tenant attribution, append-only withdrawal, exact
 community-copy provenance, approval-fingerprint binding, a closed transaction/audit adapter, forward-only
 confirmed upgrades, tenant-bound Mine publisher-history reads that include owned withdrawn publications,
-and pure plus disposable-MySQL proofs. It is documented in
+and a separate database-free single-use review-token contract that binds tenant, authenticated user, action,
+canonical reviewed ID/fingerprint/revision evidence, and expiry before returning that evidence once. The
+raw value is returned once while the session retains only its SHA-256 digest and bound record. The token
+library reads no request globals, opens no session, accepts no PDO, writes no audit, and reaches no
+approval, scheduling, dispatch, or execution surface. These seams have pure plus disposable-MySQL proofs and
+are documented in
 [`docs/SCRIPT_COMMUNITY_FOUNDATION.md`](docs/SCRIPT_COMMUNITY_FOUNDATION.md). No page, API route, controller,
 cron, or Mine / Community / Built-in UI loads the adapter, so no sharing action is reachable yet, and its
-migration has no protected live production receipt. The Mine reads are source-only and no schema or portal
-deploy is part of this slice. Its fixed checksum-pinned path, exact S1/S2 empty-prefix
+migration has no protected live production receipt. The Mine reads and review-token handoff are source-only;
+this token slice adds no schema and no portal deploy is part of it. A future controller must issue a token
+only after full-body review, accept mutation authority through POST-only CSRF + action + opaque token (plus a
+bounded withdrawal reason when applicable), and never re-accept tenant/actor/ID/fingerprint/revision fields
+as POST authority. A persistent-session concurrency test must still prove the PHP session lock prevents two
+requests consuming one token before any route can ship. Its fixed checksum-pinned path, exact S1/S2 empty-prefix
 recovery, confirmation, and tool-synchronization gates are implemented in source only. The authorized
 production shape is three ordered
 database-only `migrate` runs (Self-Healing v2, catalog provenance, community foundation), followed by one final

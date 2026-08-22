@@ -89,10 +89,39 @@ so it includes the acting tenant's withdrawn publications without making them vi
 importable again. Withdrawal stops future imports but never silently deletes or rewrites an existing tenant
 copy.
 
+## Dark review-token boundary — built, still unreachable
+
+`portal/lib/script_community_review_token.php` adds a database-free, source-only handoff between a future
+full-body review screen and one later mutation request. No UI or application surface loads it: no page,
+route, controller, API, cron, or other entry point. It opens no session, reads no request global, accepts no PDO,
+writes no audit record, and cannot publish, withdraw, import, upgrade, approve, schedule, dispatch, or run a
+script.
+
+An issued opaque token is single-purpose and session-scoped. Its server-held record binds the exact tenant,
+authenticated user, action, canonical evidence for that reviewed action, and expiry. That evidence carries
+the exact source/local/publication identities and fingerprint or revision needed by the selected operation;
+the opaque value itself is not authority to substitute any of them. The raw token is returned once while the
+session retains only its SHA-256 digest and bound record. Consumption is single-use and returns the previously
+bound evidence only when tenant, user, action, expiry, and token all still match.
+
+A future controller must derive tenant and user identity from the authenticated server-side context and may
+issue a token only after rendering the complete frozen body and review evidence. Its mutation boundary must
+be POST-only: CSRF token, action, and opaque review token, plus a bounded withdrawal reason only when that
+action requires one. Tenant, actor, source/local/publication IDs, fingerprint, and revision must not be
+accepted again as POST authority. Token consumption is only a reviewed-intent handoff; the closed store must
+still recheck live administrator authority and every locked database invariant before writing.
+
+The pure array contract proves single-request behavior, but it does not itself own PHP's persistent session
+or lock. Before a route can ship, a persistent-session controller test must prove two concurrent POSTs cannot
+both consume the same token and that the session lock is not released before the consumed state is durably
+saved. That session-lock/concurrency proof remains an explicit release gate.
+
 ## Validation
 
 - `portal/tests/script_community_test.php` proves the pure identity, revision, eligibility, visibility,
   import-plan, exact-match, forward-upgrade, provenance, and inertness contracts.
+- `portal/tests/script_community_review_token_test.php` proves exact tenant/user/action/evidence binding,
+  bounded expiry and retention, opaque single-use consumption, tamper refusal, and return-value whitelisting.
 - `portal/tests/audit_write_test.php` proves explicit-PDO audit writes share the caller's transaction,
   remain compatible with the legacy wrapper, and refuse tenant-sensitive evidence without attribution.
 - `portal/tests/phase4a4_automation_approval_test.php` proves fingerprint compatibility and community
@@ -106,8 +135,9 @@ copy.
   payload, prerequisite, exact-schema, empty-prefix, and fail-closed recovery classifications without a live DB.
 - `portal/tests/script_community_runtime_db_test.php` exercises the closed adapter against disposable MySQL
   with multiple tenants, immutable/readback proofs, idempotency, rollback, and competing-operation checks.
-- `tests/repo/script_community.test.js` pins the dark boundary and ensures execution surfaces never read the
-  shared publication tables.
+- `tests/repo/script_community.test.js` pins the dark boundary, the review-token library's sole pure dependency,
+  its request/database/execution-free shape and complete application unreachability, and ensures execution
+  surfaces never read the shared publication tables.
 
 ## Protected migration path — source-built, not applied
 
@@ -136,10 +166,11 @@ or mismatched backup is drift and is refused before further DDL.
 ## Remaining slices and production gates
 
 The source-only adapter now includes the tenant-bound Mine publisher-history read model, including owned
-withdrawn publications. The next application slice is a reachable admin-only Mine / Community / Built-in
-experience with explicit publish, withdraw, copy-on-import, and confirmed-upgrade actions. It must add
-route-level authorization, CSRF protection, escaped cross-tenant content, and browser/controller tests. No
-publication may be executed directly.
+withdrawn publications, and the separate source-only review-token handoff described above. The next
+application slice is a reachable admin-only Mine / Community / Built-in experience with explicit publish,
+withdraw, copy-on-import, and confirmed-upgrade actions. It must add route-level authorization, CSRF
+protection, escaped cross-tenant content, persistent-session concurrency proof, and browser/controller tests.
+No publication may be executed directly.
 
 Before those routes can ship, that slice must also:
 
@@ -150,8 +181,9 @@ Before those routes can ship, that slice must also:
 Database CHECKs provide coarse shape protection; the locked adapter re-runs the stricter pure validation
 before every publication, withdrawal, import, or upgrade write.
 
-No page, route, controller, API, cron, or other action loads or invokes the Mine reads or any other community
-operation. No schema has been applied and no portal bytes have been deployed for this slice. The
+No page, route, controller, API, cron, or other action loads or invokes the Mine reads, review-token library,
+or any other community operation. This token slice adds no schema. No schema has been applied.
+No portal bytes have been deployed for this slice. The
 checksum-pinned protected path is implemented in source, but server-tool synchronization, operator
 confirmation, backup verification, protected apply, receipt verification, and any portal release remain
 separate human-authorized gates. The future production sequence is strict: three separate database-only

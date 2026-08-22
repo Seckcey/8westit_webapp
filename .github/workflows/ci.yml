@@ -431,9 +431,10 @@ jobs:
           set -euo pipefail
           php portal/tests/suite_auth_policy_test.php
 
-      # Self-Healing v2 Slice 1 stays dark: these tests cover the expanded canonical library, exact
-      # trigger/profile contract, Windows-only endpoint boundary, outcome state machine, approval drift,
-      # and the passive deployment verifier. No database, jobs, agents, migration, or deployment is touched.
+      # Self-Healing v2 and Script Community review intent stay dark: these tests cover the expanded
+      # canonical library, exact trigger/profile contract, Windows-only endpoint boundary, outcome state
+      # machine, approval drift, passive deployment verifier, and database-free single-use review tokens.
+      # No production/external database, jobs, agents, migration, route, or deployment is touched.
       - name: Run Self-Healing v2 Slice 1 tests (PHP, DB-free)
         shell: bash
         run: |
@@ -441,6 +442,7 @@ jobs:
           php portal/tests/audit_write_test.php
           php portal/tests/script_catalog_test.php
           php portal/tests/script_community_test.php
+          php portal/tests/script_community_review_token_test.php
           php portal/tests/jobs_lib_test.php
           php portal/tests/self_healing_test.php
           php portal/tests/self_healing_integration_test.php
