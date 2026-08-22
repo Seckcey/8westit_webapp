@@ -585,6 +585,46 @@ try {
     community_runtime_check('new revision cannot bypass the confirmed-upgrade path',
         empty($directNewImport['ok']) && ($directNewImport['reason'] ?? '') === 'upgrade_required');
 
+    $upgradeReview = community_runtime_scope(2, 21, static function () use ($pdo, $publication2): array {
+        return mp_community_upgrade_review($pdo, $publication2);
+    });
+    $reviewLocal = $upgradeReview['local'] ?? null;
+    $reviewTarget = $upgradeReview['target'] ?? null;
+    community_runtime_check('upgrade review resolves the tenant copy from the visible target and returns exact old/new evidence',
+        !empty($upgradeReview['ok']) && ($upgradeReview['reason'] ?? '') === 'upgrade_available'
+        && ($upgradeReview['action'] ?? '') === 'update'
+        && is_array($reviewLocal) && is_array($reviewTarget)
+        && (int)$reviewLocal['id'] === $scriptId
+        && (string)$reviewLocal['publication_id'] === $publication1
+        && (string)$reviewTarget['id'] === $publication2
+        && (string)$reviewLocal['body'] === 'Write-Output version1'
+        && (string)$reviewTarget['body'] === 'Write-Output version2'
+        && (string)$reviewLocal['fingerprint'] === automation_approval_script_fingerprint($importedRow)
+        && (string)$reviewTarget['catalog_revision'] === $revision2
+        && !array_key_exists('published_by', $reviewTarget)
+        && !array_key_exists('source_script_id', $reviewTarget));
+    $alreadyCurrentReview = community_runtime_scope(2, 21, static function () use ($pdo, $publication1): array {
+        return mp_community_upgrade_review($pdo, $publication1);
+    });
+    $noLocalReview = community_runtime_scope(4, 41, static function () use ($pdo, $publication2): array {
+        return mp_community_upgrade_review($pdo, $publication2);
+    });
+    $hiddenReview = community_runtime_scope(2, 21, static function () use ($pdo): array {
+        return mp_community_upgrade_review($pdo, '999999999');
+    });
+    community_runtime_check('upgrade review separates already-current, missing-local, and hidden-target outcomes',
+        !empty($alreadyCurrentReview['ok']) && ($alreadyCurrentReview['reason'] ?? '') === 'up_to_date'
+        && ($alreadyCurrentReview['action'] ?? '') === 'none'
+        && empty($noLocalReview['ok']) && ($noLocalReview['reason'] ?? '') === 'local_copy_missing'
+        && empty($hiddenReview['ok']) && ($hiddenReview['reason'] ?? '') === 'not_visible');
+    $pdo->exec("UPDATE scripts SET body='Write-Output locally-edited' WHERE tenant_id=2 AND id=$scriptId");
+    $editedReview = community_runtime_scope(2, 21, static function () use ($pdo, $publication2): array {
+        return mp_community_upgrade_review($pdo, $publication2);
+    });
+    $pdo->exec("UPDATE scripts SET body='Write-Output version1' WHERE tenant_id=2 AND id=$scriptId");
+    community_runtime_check('upgrade review refuses an edited private copy before issuing replacement evidence',
+        empty($editedReview['ok']) && ($editedReview['reason'] ?? '') === 'stale_local');
+
     $pdo->exec("UPDATE scripts SET run_count=9 WHERE tenant_id=2 AND id=$scriptId");
     $pdo->exec("INSERT INTO script_schedules(tenant_id,script_id,is_enabled) VALUES (2,$scriptId,0)");
     $localBefore = $pdo->query("SELECT * FROM scripts WHERE id=$scriptId")->fetch();

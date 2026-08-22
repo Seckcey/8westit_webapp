@@ -4,8 +4,9 @@
  *
  * This module only reads/writes the private `scripts` library, immutable community publication
  * snapshots, terminal withdrawal evidence, approval decisions, tenant/user authority, and the audit
- * ledger. Its four read APIs are consumed only by the admin GET review page; its mutation APIs remain
- * unreachable. It creates no route, execution, schedule, automation, job, agent call, or schema change.
+ * ledger. Its bounded read APIs are consumed only by admin GET review pages, and each mutation is exposed
+ * only through its matching reviewed POST action. It creates no execution, schedule, automation, job,
+ * agent call, or schema change.
  * Imported rows are deliberately inert library content.
  */
 declare(strict_types=1);
@@ -816,6 +817,123 @@ function mp_community_detail(PDO $pdo, int|string $publicationId): array
             'body' => (string)$snapshot['body'],
             'published_at' => (string)$snapshot['published_at'],
         ]];
+    });
+}
+
+/**
+ * Return the complete old/new evidence for one possible confirmed private-copy upgrade.
+ *
+ * The caller selects only a visible target publication. The tenant-owned local script is resolved from
+ * that target's stable catalogue lineage inside the authenticated tenant scope, then its exact imported
+ * publication and current fingerprint are revalidated. The mutation adapter will lock and repeat every
+ * invariant; this read exists only to bind one complete rendered review to a later single-use intent.
+ */
+function mp_community_upgrade_review(PDO $pdo, int|string $publicationId): array
+{
+    try { $tenantId = tenant_require(); } catch (Throwable $e) {
+        return mp_community_store_refusal('tenant_mismatch');
+    }
+    if ($pdo->inTransaction()) return mp_community_store_refusal('transaction_active');
+    $publication = mp_community_store_bigint($publicationId);
+    if ($publication === null) return mp_community_store_refusal('invalid_request');
+
+    return mp_community_store_read($pdo, static function () use ($pdo, $tenantId, $publication): array {
+        $authority = mp_community_store_read_tenant($pdo, $tenantId);
+        if (empty($authority['ok'])) return $authority;
+        $actorId = mp_community_store_int_id($authority['row']['id'] ?? null);
+        if ($actorId === null) return mp_community_store_refusal('actor_not_admin');
+
+        $target = mp_community_store_read_publication($pdo, $publication);
+        if ($target === null
+            || mp_community_store_int_id($target['publisher_tenant_id'] ?? null) === $tenantId) {
+            return mp_community_store_refusal('not_visible');
+        }
+        $visible = mp_community_visibility($target, (string)($target['publisher_status'] ?? ''));
+        if (empty($visible['ok'])) return mp_community_store_refusal('not_visible');
+
+        $localStatement = tenant_prepare(
+            $pdo,
+            'SELECT * FROM scripts WHERE tenant_id=? AND catalog_key=?',
+            $tenantId
+        );
+        $localStatement->execute([$tenantId, (string)$target['catalog_key']]);
+        $local = $localStatement->fetch();
+        if (!is_array($local)) return mp_community_store_refusal('local_copy_missing');
+
+        $oldPublication = mp_community_store_bigint($local['community_publication_id'] ?? null);
+        if ($oldPublication === null) return mp_community_store_refusal('local_copy_missing');
+        $existing = mp_community_store_read_publication($pdo, $oldPublication);
+        if ($existing === null) return mp_community_store_refusal('local_copy_missing');
+
+        $plan = mp_community_import_upgrade_plan(
+            $local,
+            $existing,
+            $target,
+            $tenantId,
+            $actorId,
+            gmdate('Y-m-d H:i:s'),
+            (string)($target['publisher_status'] ?? '')
+        );
+        if (empty($plan['ok'])) {
+            $reason = (string)($plan['reason'] ?? 'storage_unavailable');
+            if ($reason === 'existing_copy_mismatch') return mp_community_store_refusal('stale_local');
+            if (in_array($reason, ['withdrawn', 'publisher_inactive'], true)) {
+                return mp_community_store_refusal('not_visible');
+            }
+            return $plan;
+        }
+
+        $localId = mp_community_store_int_id($local['id'] ?? null);
+        $localVersion = mp_community_store_int_id($local['version'] ?? null);
+        $localFingerprint = automation_approval_script_fingerprint($local);
+        if ($localId === null || $localVersion === null
+            || preg_match('/^[0-9a-f]{64}$/D', $localFingerprint) !== 1) {
+            throw new RuntimeException('community upgrade local evidence unavailable');
+        }
+
+        $localView = [
+            'id' => $localId,
+            'version' => $localVersion,
+            'name' => (string)$local['name'],
+            'description' => (string)$local['description'],
+            'language' => (string)$local['language'],
+            'platform' => (string)$local['platform'],
+            'risk_level' => (string)$local['risk_level'],
+            'review_required' => (int)$local['review_required'],
+            'risk_signals' => mp_script_risk_signals((string)$local['body']),
+            'body' => (string)$local['body'],
+            'catalog_key' => (string)$local['catalog_key'],
+            'catalog_revision' => (string)$local['catalog_revision'],
+            'catalog_imported_at' => (string)$local['catalog_imported_at'],
+            'publication_id' => $oldPublication,
+            'publisher_tenant_id' => mp_community_store_int_id($existing['publisher_tenant_id'] ?? null),
+            'source_script_version' => mp_community_store_int_id($existing['source_script_version'] ?? null),
+            'published_at' => (string)$existing['published_at'],
+            'fingerprint' => $localFingerprint,
+        ];
+        $targetView = [
+            'id' => $publication,
+            'catalog_key' => (string)$target['catalog_key'],
+            'catalog_revision' => (string)$target['catalog_revision'],
+            'publisher_tenant_id' => mp_community_store_int_id($target['publisher_tenant_id'] ?? null),
+            'source_script_version' => mp_community_store_int_id($target['source_script_version'] ?? null),
+            'name' => (string)$target['name'],
+            'description' => (string)$target['description'],
+            'language' => (string)$target['language'],
+            'platform' => (string)$target['platform'],
+            'risk_level' => (string)$target['risk_level'],
+            'review_required' => (int)$target['review_required'],
+            'risk_signals' => mp_script_risk_signals((string)$target['body']),
+            'body' => (string)$target['body'],
+            'published_at' => (string)$target['published_at'],
+        ];
+        return [
+            'ok' => true,
+            'reason' => ($plan['action'] ?? null) === 'none' ? 'up_to_date' : 'upgrade_available',
+            'action' => (string)($plan['action'] ?? ''),
+            'local' => $localView,
+            'target' => $targetView,
+        ];
     });
 }
 

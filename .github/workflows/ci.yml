@@ -450,6 +450,7 @@ jobs:
           php portal/tests/script_library_surface_test.php
           php portal/tests/script_library_controller_test.php
           php portal/tests/script_library_publish_review_controller_test.php
+          php portal/tests/script_library_upgrade_review_controller_test.php
           php portal/tests/script_library_import_controller_test.php
           php portal/tests/script_library_management_controller_test.php
           php portal/tests/script_community_import_session_test.php

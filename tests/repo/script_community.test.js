@@ -1,6 +1,6 @@
 'use strict';
 
-/** Community-script runtime guard for reviewed publish/import and always-available owner withdrawal. */
+/** Community-script runtime guard for reviewed publish/import/upgrade and always-available owner withdrawal. */
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -18,11 +18,14 @@ const rel = {
   publishPage: 'portal/public/script_library_publish.php',
   importPage: 'portal/public/script_library_import.php',
   withdrawPage: 'portal/public/script_library_withdraw.php',
+  upgradeReviewPage: 'portal/public/script_library_upgrade_review.php',
+  upgradePage: 'portal/public/script_library_upgrade.php',
   surfaceProof: 'portal/tests/script_library_surface_test.php',
   controllerProof: 'portal/tests/script_library_controller_test.php',
   publishReviewProof: 'portal/tests/script_library_publish_review_controller_test.php',
   importControllerProof: 'portal/tests/script_library_import_controller_test.php',
   managementControllerProof: 'portal/tests/script_library_management_controller_test.php',
+  upgradeReviewProof: 'portal/tests/script_library_upgrade_review_controller_test.php',
   importSessionProof: 'portal/tests/script_community_import_session_test.php',
   managementSessionProof: 'portal/tests/script_community_management_session_test.php',
   riskProof: 'portal/tests/script_risk_declaration_test.php',
@@ -46,12 +49,13 @@ const communityMutationApis = [
   'mp_community_upgrade',
 ];
 
-const communityReadApis = [
+const communityHubReadApis = [
   'mp_community_browse',
   'mp_community_detail',
   'mp_community_mine',
   'mp_community_mine_detail',
 ];
+const communityReadApis = [...communityHubReadApis, 'mp_community_upgrade_review'];
 const communityApis = [...communityMutationApis, ...communityReadApis];
 
 const communityReviewTokenApis = [
@@ -75,7 +79,7 @@ test('every community-runtime artifact exists and the database-free proofs pass'
   for (const file of Object.values(rel)) assert.ok(fs.existsSync(path.join(REPO_ROOT, file)), `${file} must exist`);
   for (const proof of [rel.pure, rel.reviewIntentProof, rel.surfaceProof, rel.controllerProof,
     rel.publishReviewProof, rel.importControllerProof, rel.managementControllerProof,
-    rel.importSessionProof, rel.managementSessionProof, rel.riskProof]) {
+    rel.upgradeReviewProof, rel.importSessionProof, rel.managementSessionProof, rel.riskProof]) {
     try {
       const out = execFileSync('php', [proof], { cwd: REPO_ROOT, encoding: 'utf8' });
       assert.match(out, /(?:ALL \d+ (?:ASSERTIONS|CHECKS) PASSED|\d+ passed, 0 failed)/, out);
@@ -97,7 +101,7 @@ test('the closed community store is the only application writer to immutable sha
   const exposedApis = [...store.matchAll(/^function\s+(mp_community_(?!store_)[a-z0-9_]+)\s*\(/gim)]
     .map((match) => match[1]);
   assert.deepEqual(exposedApis.sort(), [...communityApis].sort(),
-    'the dark store must expose exactly the eight reviewed APIs');
+    'the closed store must expose exactly the nine reviewed APIs');
   assert.match(store, /INSERT\s+INTO\s+script_community_publications\b/i,
     'publication must append one frozen record');
   assert.match(store, /INSERT\s+INTO\s+script_community_withdrawals\b/i,
@@ -160,7 +164,7 @@ test('community APIs derive tenant context and reach only their exact reviewed e
     cwd: REPO_ROOT,
     encoding: 'utf8',
   }).split(/\r?\n/).concat(rel.surfacePage, rel.publishReviewPage, rel.publishPage,
-    rel.importPage, rel.withdrawPage)
+    rel.importPage, rel.withdrawPage, rel.upgradeReviewPage, rel.upgradePage)
     .filter((file, index, files) => files.indexOf(file) === index)
     .filter((file) => file.endsWith('.php')
     && file !== rel.store
@@ -171,13 +175,23 @@ test('community APIs derive tenant context and reach only their exact reviewed e
     if (file === rel.surfacePage) {
       assert.match(code, /script_community_store\.php/,
         'the Script Library page must use the closed store instead of direct shared-table SQL');
-      for (const api of communityReadApis) {
+      for (const api of communityHubReadApis) {
         assert.equal((code.match(new RegExp(`\\b${api}\\s*\\(`, 'g')) || []).length, 1,
           `the Script Library page must invoke ${api} exactly once`);
       }
       for (const api of communityMutationApis) {
         assert.doesNotMatch(code, new RegExp(`\\b${api}\\s*\\(`),
           `the GET-only Script Library page must not invoke ${api}`);
+      }
+      continue;
+    }
+    if (file === rel.upgradeReviewPage) {
+      assert.match(code, /script_community_store\.php/,
+        'the upgrade review must resolve evidence only through the closed store');
+      assert.equal((code.match(/\bmp_community_upgrade_review\s*\(/g) || []).length, 1,
+        'the upgrade review must invoke exactly one bounded evidence read');
+      for (const api of communityApis.filter((candidate) => candidate !== 'mp_community_upgrade_review')) {
+        assert.doesNotMatch(code, new RegExp(`\\b${api}\\s*\\(`), `${file} must not invoke ${api}`);
       }
       continue;
     }
@@ -193,8 +207,9 @@ test('community APIs derive tenant context and reach only their exact reviewed e
       }
       continue;
     }
-    if (file === rel.publishPage || file === rel.withdrawPage) {
-      const expected = file === rel.publishPage ? 'mp_community_publish' : 'mp_community_withdraw';
+    if (file === rel.publishPage || file === rel.withdrawPage || file === rel.upgradePage) {
+      const expected = file === rel.publishPage ? 'mp_community_publish'
+        : (file === rel.withdrawPage ? 'mp_community_withdraw' : 'mp_community_upgrade');
       assert.match(code, /script_community_store\.php/,
         `${file} must use the closed store instead of direct shared-table SQL`);
       assert.equal((code.match(new RegExp(`\\b${expected}\\s*\\(`, 'g')) || []).length, 1,
@@ -205,7 +220,7 @@ test('community APIs derive tenant context and reach only their exact reviewed e
       continue;
     }
     assert.doesNotMatch(code,
-      /script_community_store\.php|\bmp_community_(?:publish|withdraw|browse|detail|mine|mine_detail|import|upgrade)\s*\(/,
+      /script_community_store\.php|\bmp_community_(?:publish|withdraw|browse|detail|mine|mine_detail|import|upgrade|upgrade_review)\s*\(/,
       `${file} must not expose or invoke the community runtime`);
   }
 });
@@ -377,8 +392,8 @@ test('publish and withdrawal POST controllers burn exact bindings before one clo
   const publish = stripComments(read(rel.publishPage));
   const withdraw = stripComments(read(rel.withdrawPage));
   assert.match(sampleConfig,
-    /'script_community'\s*=>\s*\[[\s\S]{0,300}'publish_enabled'\s*=>\s*false[\s\S]{0,120}'import_enabled'\s*=>\s*false/,
-    'both outward sharing switches must ship explicitly off');
+    /'script_community'\s*=>\s*\[[\s\S]{0,300}'publish_enabled'\s*=>\s*false[\s\S]{0,120}'import_enabled'\s*=>\s*false[\s\S]{0,120}'upgrade_enabled'\s*=>\s*false/,
+    'all three outward sharing and replacement switches must ship explicitly off');
 
   const publishOrder = [
     publish.indexOf('enforce_https()'), publish.indexOf('require_admin()'),
@@ -436,6 +451,72 @@ test('publish and withdrawal POST controllers burn exact bindings before one clo
   }
 });
 
+test('confirmed upgrade is a complete old-new GET review followed by one exact default-off replacement', () => {
+  const review = stripComments(read(rel.upgradeReviewPage));
+  const action = stripComments(read(rel.upgradePage));
+  const reviewOrder = [
+    review.indexOf('enforce_https()'), review.indexOf('require_admin()'),
+    review.indexOf("$_SERVER['REQUEST_METHOD']"),
+    review.indexOf('mp_script_library_upgrade_review_request('), review.indexOf('db()'),
+    review.indexOf('mp_community_upgrade_review('),
+    review.indexOf("mp_script_library_upgrade_enabled(cfg('script_community', null))"),
+    review.indexOf('mp_community_review_token_issue('),
+  ];
+  assert.ok(reviewOrder.every((position) => position >= 0)
+    && reviewOrder.every((position, index) => index === 0 || reviewOrder[index - 1] < position),
+  'upgrade review must stay ordered auth-GET-parser-closed-read-gate-intent');
+  assert.match(review, /header\('Allow: GET'\)/);
+  assert.match(review, /layout_header\('Replace private script copy', \$user, false, true\)/);
+  assert.match(review, /layout_footer\(true\)/);
+  assert.equal((review.match(/\bmp_community_upgrade_review\s*\(/g) || []).length, 1);
+  assert.equal((review.match(/\bmp_community_review_token_issue\s*\(/g) || []).length, 1);
+  assert.match(review,
+    /'upgrade'\s*,\s*\[[\s\S]*'local_script_id'\s*=>\s*\$local\['id'\][\s\S]*'publication_id'\s*=>\s*\$target\['id'\][\s\S]*'local_fingerprint'\s*=>\s*\$local\['fingerprint'\][\s\S]*'catalog_revision'\s*=>\s*\$target\['catalog_revision'\]/,
+    'review intent must bind exact server-read local and target evidence');
+  assert.match(review, /e\(\(string\)\(\$local\['body'\] \?\? ''\)\)/,
+    'the complete current body must be escaped');
+  assert.match(review, /e\(\(string\)\(\$target\['body'\] \?\? ''\)\)/,
+    'the complete target body must be escaped');
+  assert.match(review,
+    /<form method="post" action="script_library_upgrade\.php" autocomplete="off">[\s\S]*name="csrf"[\s\S]*name="action" value="upgrade"[\s\S]*name="review_token"[\s\S]*name="confirm" value="replace" required[\s\S]*<\/form>/,
+    'replacement form must use only CSRF, opaque binding, literal action, and explicit finite confirmation');
+  for (const authority of ['tenant_id', 'uid', 'local_script_id', 'publication_id',
+    'local_fingerprint', 'catalog_revision']) {
+    assert.doesNotMatch(review, new RegExp(`name=["']${authority}["']`, 'i'),
+      `upgrade review form must not submit ${authority}`);
+  }
+
+  const actionOrder = [
+    action.indexOf('enforce_https()'), action.indexOf('require_admin()'),
+    action.indexOf("$_SERVER['REQUEST_METHOD']"),
+    action.indexOf('mp_script_library_upgrade_request($_POST, $rawBody)'), action.indexOf('csrf_check()'),
+    action.indexOf("mp_script_library_upgrade_enabled(cfg('script_community', null))"),
+    action.indexOf('tenant_require()'), action.indexOf('mp_community_review_token_consume('),
+    action.indexOf('$burnSaved = mp_script_library_upgrade_session_write_close()'),
+    action.indexOf('db()'), action.indexOf('mp_community_upgrade('),
+  ];
+  assert.ok(actionOrder.every((position) => position >= 0)
+    && actionOrder.every((position, index) => index === 0 || actionOrder[index - 1] < position),
+  'upgrade must stay ordered auth-parser-confirmation-CSRF-gate-tenant-consume-close-DB-store');
+  assert.match(action, /MP_SCRIPT_LIBRARY_UPGRADE_BODY_MAX_BYTES\s*=\s*640/);
+  assert.equal((action.match(/\bmp_community_upgrade\s*\(/g) || []).length, 1);
+  assert.match(action,
+    /\$pdo = db\(\);\s*\$result = mp_community_upgrade\(\s*\$pdo,\s*\(int\)\$binding\['local_script_id'\],\s*\(string\)\$binding\['publication_id'\],\s*\(int\)\$binding\['uid'\],\s*\(string\)\$binding\['local_fingerprint'\],\s*\(string\)\$binding\['catalog_revision'\],\s*true\s*\)/s,
+    'all replacement authority must come from the consumed server binding and the parsed finite confirmation');
+  assert.doesNotMatch(action, /\(int\)\$binding\['publication_id'\]/,
+    'upgrade must preserve the full unsigned target publication identity');
+  assert.doesNotMatch(action, /\$_POST\s*\[[^\]]*(?:tenant|uid|actor|script|publication|fingerprint|revision)/i,
+    'browser values must never supply replacement authority');
+  assert.match(action, /if \(!\$burnSaved \|\| session_status\(\) === PHP_SESSION_ACTIVE\) \$respond\('storage'\)/);
+  assert.doesNotMatch(action, /\bmp_community_(?:publish|withdraw|import|upgrade_review)\s*\(/);
+  for (const page of [review, action]) {
+    for (const execution of ['approval_decide', 'script_run_on_agent', 'schedule_save', 'automation_save', 'queue_job']) {
+      assert.doesNotMatch(page, new RegExp(`\\b${execution}\\s*\\(`),
+        `confirmed upgrade surfaces must not reach ${execution}`);
+    }
+  }
+});
+
 test('the community library is deterministic and database-free', () => {
   const code = stripComments(read(rel.lib));
   for (const forbidden of [
@@ -474,7 +555,7 @@ test('review tokens expose only the reviewed session-array boundary and remain s
     /\bPDO\b/, /\b(?:audit|mp_audit(?:_write)?)\s*\(/, /\bdb\s*\(/,
     /\btenant_(?:query|prepare|require)\s*\(/,
     /\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|TRUNCATE)\b/i,
-    /\bmp_community_(?:publish|withdraw|browse|detail|mine|mine_detail|import|upgrade)\s*\(/,
+    /\bmp_community_(?:publish|withdraw|browse|detail|mine|mine_detail|import|upgrade|upgrade_review)\s*\(/,
     /\b(?:curl_|file_put_contents|fopen|mail|exec|shell_exec|proc_open)\s*\(/i,
   ]) assert.doesNotMatch(code, forbidden, `isolated review-token library must remain isolated (${forbidden})`);
   for (const surface of ['script_schedules', 'automations', 'jobs', 'is_enabled', 'script_run_on_agent',
@@ -488,7 +569,7 @@ test('review-token APIs reach only exact review issuance and mutation-consumptio
     cwd: REPO_ROOT,
     encoding: 'utf8',
   }).split(/\r?\n/).concat(rel.surfacePage, rel.publishReviewPage, rel.publishPage,
-    rel.importPage, rel.withdrawPage)
+    rel.importPage, rel.withdrawPage, rel.upgradeReviewPage, rel.upgradePage)
     .filter((file, index, files) => files.indexOf(file) === index)
     .filter((file) => file.endsWith('.php')
     && file !== rel.reviewIntent
@@ -506,7 +587,12 @@ test('review-token APIs reach only exact review issuance and mutation-consumptio
       assert.doesNotMatch(code, /\bmp_community_review_token_consume\s*\(/);
       continue;
     }
-    if ([rel.publishPage, rel.importPage, rel.withdrawPage].includes(file)) {
+    if (file === rel.upgradeReviewPage) {
+      assert.equal((code.match(/\bmp_community_review_token_issue\s*\(/g) || []).length, 1);
+      assert.doesNotMatch(code, /\bmp_community_review_token_consume\s*\(/);
+      continue;
+    }
+    if ([rel.publishPage, rel.importPage, rel.withdrawPage, rel.upgradePage].includes(file)) {
       assert.equal((code.match(/\bmp_community_review_token_consume\s*\(/g) || []).length, 1);
       assert.doesNotMatch(code, /\bmp_community_review_token_issue\s*\(/);
       continue;
@@ -698,6 +784,7 @@ test('CI runs the pure, audit, schema, and runtime proofs exactly once', () => {
     'php portal/tests/script_library_publish_review_controller_test.php',
     'php portal/tests/script_library_import_controller_test.php',
     'php portal/tests/script_library_management_controller_test.php',
+    'php portal/tests/script_library_upgrade_review_controller_test.php',
     'php portal/tests/script_community_import_session_test.php',
     'php portal/tests/script_community_management_session_test.php',
     'php portal/tests/script_community_review_token_test.php',
@@ -713,13 +800,13 @@ test('CI runs the pure, audit, schema, and runtime proofs exactly once', () => {
   }
 });
 
-test('the handoff is honest about source-only sharing, containment, and the unapplied boundary', () => {
+test('the handoff is honest about source-only sharing, confirmed upgrade, containment, and the unapplied boundary', () => {
   const doc = read(rel.doc).toLowerCase();
   for (const phrase of ['implemented in source only', 'admin-only, get-only',
     'no data insert, update, delete, or backfill',
     'publisher history', 'withdrawn publications', 'never silently delete or rewrite',
     'review-token boundary', 'post-only', 'session-lock/concurrency',
-    'confirmed upgrade remains unreachable', 'sensitive, no-store',
+    'confirmed upgrade', 'complete current local body', 'single-use reviewed intent', 'sensitive, no-store',
     'withdrawal deliberately has no release gate', 'human-authored scripts now require',
     'no schema has been applied', 'no portal bytes have been deployed', 'default off',
     'twenty-first (21st) fixed protected selection', 'apply milepost script community mine index migration',

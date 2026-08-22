@@ -153,9 +153,11 @@ default-off `script_community.import_enabled` gate. PR #380 adds required versio
 for human scripts, an exact-source share review, publish behind its own literal-true/default-off gate, and
 publisher-owned withdrawal that stays available even when sharing gates are off. Publish freezes an approved
 human-authored tenant script; import copies one reviewed frozen revision into a private tenant row; withdrawal
-stops discovery and future imports without editing existing copies. None runs a script or approves
-scheduled/automatic use, and ordinary execution never links to another tenant's mutable source. Confirmed
-private-copy upgrade is the next bounded slice. Category columns, moderation, and
+stops discovery and future imports without editing existing copies. The current confirmed-upgrade slice adds a
+separate complete old/new review and explicit replacement for only an unchanged private copy from a newer frozen
+publication in the same publisher/source lineage; it increments the local version so old approvals become stale.
+None runs a script or approves scheduled/automatic use, and ordinary execution never links to another tenant's
+mutable source. Category columns, moderation, and
 script parameters remain future work. Ordinary
 script/execution queries are not widened to read publication rows. The AI Scripting Assistant continues to
 save through its existing reviewed path; the built-in catalog remains separate human-authored content.

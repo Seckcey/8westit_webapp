@@ -202,7 +202,8 @@ spr('non-GET refuses before source or approval reads', $post['status'] === 405
     && spr_names($post) === ['https', 'admin', 'security_headers'] && $post['html'] === 'Method not allowed.');
 $invalid = spr_run($root, 'GET', 'script=01');
 spr('invalid selector returns fixed 400 without source or approval reads', $invalid['status'] === 400
-    && !in_array('script_get', spr_names($invalid), true) && !str_contains($invalid['html'], '01'));
+    && !in_array('script_get', spr_names($invalid), true)
+    && str_contains($invalid['html'], 'The share request is invalid.'));
 $off = spr_run($root, 'GET', 'script=7');
 spr('default-off review renders exact escaped evidence but no publish authority', $off['status'] === 200
     && str_contains($off['html'], '&lt;/pre&gt;&lt;script&gt;body_attack&lt;/script&gt;')
