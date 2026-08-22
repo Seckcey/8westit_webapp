@@ -1,7 +1,7 @@
 # Script Library v1.3 — Built-in Script Catalog (code-defined, copy-on-import)
 
 **Status: implemented in code and merged on GitHub through
-`f23ddb01aa60cf651915f733a223a970bc5c707d`. Importing adds inert library rows only; it activates nothing.**
+`963a3d27253223f02a2c5a8c815e0a681970399a` via PR #380. Importing adds inert library rows only; it activates nothing.**
 The built-in provenance foundation adds a separately protected, additive database migration
 (`portal/db/migrations/2026-08-21_script_catalog_provenance.sql`) for three nullable `scripts` fields:
 the stable catalog key, exact catalog revision, and import timestamp. The checksum-pinned contract,
@@ -147,9 +147,9 @@ community foundation defines immutable publication snapshots, source-tenant attr
 the provenance required on a community copy; see
 [`SCRIPT_COMMUNITY_FOUNDATION.md`](SCRIPT_COMMUNITY_FOUNDATION.md) and the canonical
 [`resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md). That migration is unapplied. An admin-only
-GET review page and separate import-only POST action are merged on `main` through
-`f23ddb01aa60cf651915f733a223a970bc5c707d`; import remains behind the literal-true, default-off
-`script_community.import_enabled` gate. The current source slice adds required version-bound risk declarations
+GET review page and separate import-only POST action are merged on `main` with the wider Community application
+chain through `963a3d27253223f02a2c5a8c815e0a681970399a` via PR #380; import remains behind the literal-true,
+default-off `script_community.import_enabled` gate. PR #380 adds required version-bound risk declarations
 for human scripts, an exact-source share review, publish behind its own literal-true/default-off gate, and
 publisher-owned withdrawal that stays available even when sharing gates are off. Publish freezes an approved
 human-authored tenant script; import copies one reviewed frozen revision into a private tenant row; withdrawal

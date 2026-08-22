@@ -1,8 +1,8 @@
 # Community Script Library — Reviewed Publish, Withdraw, and Private-Copy Import
 
-**Status: implemented in source only. The foundation and default-off import baseline is merged on GitHub
-through `f23ddb01aa60cf651915f733a223a970bc5c707d`; this document also covers the reviewed publish and
-owner-withdraw application slice. Publish and import each have a separate literal-true release gate that is
+**Status: implemented in source only. The community application chain is merged on GitHub through
+`963a3d27253223f02a2c5a8c815e0a681970399a` via PR #380, including reviewed publish and owner withdrawal.
+Publish and import each have a separate literal-true release gate that is
 default off. Withdrawal deliberately has no release gate so a publisher retains an emergency recall path.
 Nothing in this feature has been applied, deployed, published, shared, imported, withdrawn, approved,
 enabled, scheduled, or executed in production.** See the canonical
@@ -125,7 +125,7 @@ publisher history, so it includes the acting tenant's withdrawn publications wit
 other tenants or importable again. Withdrawal stops future imports but never silently deletes or rewrites an
 existing tenant copy.
 
-## Review-token boundary — source-built; publish/import default off
+## Review-token boundary — merged in source; publish/import default off
 
 `portal/lib/script_community_review_token.php` supplies the database-free handoff between full-body review
 and a later publish, Community import, Mine withdrawal, or confirmed-upgrade request. The helper itself opens
@@ -248,9 +248,9 @@ is refused rather than resumed or rewritten.
 ## Remaining slices and production gates
 
 The source-only adapter includes the tenant-bound Mine publisher-history read model, including owned
-withdrawn publications. The earlier Mine / Community / Built-in review and default-off copy-on-import baseline
-is merged on `main` through `f23ddb01aa60cf651915f733a223a970bc5c707d`. The current source slice adds the
-separate exact-source publish review, default-off publish action, and always-available owner withdrawal. The
+withdrawn publications. The Mine / Community / Built-in review, default-off copy-on-import, exact-source
+publish review, default-off publish action, and always-available owner withdrawal are merged on `main` through
+`963a3d27253223f02a2c5a8c815e0a681970399a` via PR #380. The
 next bounded application slice is confirmed upgrade of an unchanged private copy. No publication may execute
 directly.
 
