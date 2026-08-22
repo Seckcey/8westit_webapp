@@ -26,10 +26,12 @@ $Script:MANIFEST_PATH = '/installer_manifest.php'
 $Script:CACHE_VENDOR = '8WestIT'
 $Script:CACHE_NAME = 'InstallerCache'
 $Script:RESULT_LOG_NAME = 'MilepostInstallerResult.log'
+$Script:AGENT_UPGRADE_CODE = '{7B3F2A14-9C6E-4D2B-AE51-8F0C2D6A1E90}'
 $Script:SYSTEM_SID = 'S-1-5-18'
 $Script:ADMINISTRATORS_SID = 'S-1-5-32-544'
 $Script:CREATOR_OWNER_SID = 'S-1-3-0'
 $Script:LAST_INSTALL_STAGE = 'administrator_check'
+$Script:LAST_CACHE_PREP_STAGE = 'not_started'
 $Script:LAST_INSTALLER_EXIT_CODE = 1
 $Script:LAST_RESULT_LOG = $null
 
@@ -382,27 +384,27 @@ function Test-MpAgentServiceExists {
         -ErrorAction Stop
 }
 
-function Test-MpAgentProductRegistered {
-    # Read the uninstall registry directly. Win32_Product is deliberately avoided because querying it
-    # can trigger MSI consistency checks and repairs.
-    $roots = @(
-        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
-        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
-    )
-    foreach ($root in $roots) {
-        if (-not (Test-Path -LiteralPath $root -ErrorAction Stop)) { continue }
-        foreach ($productKey in @(Get-ChildItem -LiteralPath $root -ErrorAction Stop)) {
-            $product = Get-ItemProperty -LiteralPath $productKey.PSPath -ErrorAction Stop
-            $displayName = ''
-            if ($product.PSObject.Properties.Name -contains 'DisplayName') {
-                $displayName = [string]$product.DisplayName
-            }
-            if (@('Milepost Agent', 'EightWestAgent', '8 West IT Agent') -contains $displayName) {
-                return $true
-            }
+function Get-MpRelatedAgentProductCodes {
+    param([Parameter(Mandatory)][string]$UpgradeCode)
+
+    # Query only the committed Milepost UpgradeCode through the read-only Windows Installer API.
+    # Enumerating every OEM/application uninstall key made fresh-bootstrap recovery depend on every
+    # unrelated registry ACL on the laptop. Win32_Product remains deliberately avoided because it can
+    # trigger MSI consistency checks and repairs.
+    $installer = $null
+    try {
+        $installer = New-Object -ComObject WindowsInstaller.Installer -ErrorAction Stop
+        return @($installer.RelatedProducts($UpgradeCode))
+    }
+    finally {
+        if ($null -ne $installer) {
+            $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer)
         }
     }
-    return $false
+}
+
+function Test-MpAgentProductRegistered {
+    return @(Get-MpRelatedAgentProductCodes -UpgradeCode $Script:AGENT_UPGRADE_CODE).Count -gt 0
 }
 
 function Test-MpAgentRegistryStateExists {
@@ -443,6 +445,7 @@ function Assert-MpNoExistingAgentEvidenceForResidueRecovery {
 function Repair-MpPoisonedFreshBootstrapResidue {
     param([Parameter(Mandatory)]$Paths)
 
+    $Script:LAST_CACHE_PREP_STAGE = 'residue_inspection'
     if (-not (Test-Path -LiteralPath $Paths.Vendor)) { return $false }
     Assert-MpRegularPath -Path $Paths.Vendor -ExpectedType Directory
 
@@ -451,8 +454,26 @@ function Repair-MpPoisonedFreshBootstrapResidue {
     $vendorChildren = @(Get-MpDirectoryChildren -Path $Paths.Vendor)
 
     if ($vendorChildren.Count -eq 0) {
-        if ($vendorTrusted) { return $false }
-        Assert-MpNoExistingAgentEvidenceForResidueRecovery
+        # A canonical protected directory is already safe and does not need recovery. Any other exact
+        # empty shape can be removed non-recursively and atomically recreated, including a trusted-owner
+        # directory whose incomplete prior run left a noncanonical DACL.
+        if ($vendorTrusted) {
+            try {
+                Assert-MpProtectedAcl -Path $Paths.Vendor -ExpectedType Directory
+                return $false
+            } catch { }
+        }
+        $Script:LAST_CACHE_PREP_STAGE = 'residue_evidence'
+        try {
+            Assert-MpNoExistingAgentEvidenceForResidueRecovery
+        } catch {
+            # Existing installations may legitimately retain a trusted, noncanonical legacy vendor
+            # directory. Preserve it and let the normal owner/DACL adoption gates decide whether it is
+            # safe to tighten. An untrusted owner is never adopted.
+            if ($vendorTrusted) { return $false }
+            throw
+        }
+        $Script:LAST_CACHE_PREP_STAGE = 'residue_removal'
         Remove-MpExactEmptyDirectory -Path $Paths.Vendor
         return $true
     }
@@ -480,13 +501,24 @@ function Repair-MpPoisonedFreshBootstrapResidue {
 
     $cacheOwnerSid = Get-MpInstallerOwnerSid -Path $Paths.Cache
     $cacheTrusted = @($Script:SYSTEM_SID, $Script:ADMINISTRATORS_SID) -contains $cacheOwnerSid
-    if ($vendorTrusted -and $cacheTrusted) { return $false }
-
-    Assert-MpNoExistingAgentEvidenceForResidueRecovery
-    Remove-MpExactEmptyDirectory -Path $Paths.Cache
-    if (-not $vendorTrusted) {
-        Remove-MpExactEmptyDirectory -Path $Paths.Vendor
+    if ($vendorTrusted -and $cacheTrusted) {
+        try {
+            Assert-MpProtectedAcl -Path $Paths.Vendor -ExpectedType Directory
+            Assert-MpProtectedAcl -Path $Paths.Cache -ExpectedType Directory
+            return $false
+        } catch { }
     }
+
+    $Script:LAST_CACHE_PREP_STAGE = 'residue_evidence'
+    try {
+        Assert-MpNoExistingAgentEvidenceForResidueRecovery
+    } catch {
+        if ($vendorTrusted -and $cacheTrusted) { return $false }
+        throw
+    }
+    $Script:LAST_CACHE_PREP_STAGE = 'residue_removal'
+    Remove-MpExactEmptyDirectory -Path $Paths.Cache
+    Remove-MpExactEmptyDirectory -Path $Paths.Vendor
     return $true
 }
 
@@ -531,12 +563,16 @@ function Set-MpInstallerFileAcl {
 }
 
 function Initialize-MpInstallerCache {
+    $Script:LAST_CACHE_PREP_STAGE = 'paths_resolution'
     $paths = Get-MpInstallerCachePaths
 
     # Never rewrite ProgramData itself. It must already be an ordinary directory owned by a trusted
     # Windows principal before any privileged vendor/cache creation occurs beneath it.
+    $Script:LAST_CACHE_PREP_STAGE = 'programdata_path'
     Assert-MpRegularPath -Path $paths.ProgramData -ExpectedType Directory
+    $Script:LAST_CACHE_PREP_STAGE = 'programdata_owner'
     Assert-MpTrustedInstallerOwner -Path $paths.ProgramData
+    $Script:LAST_CACHE_PREP_STAGE = 'programdata_acl'
     Assert-MpSafeProgramDataParentAcl -Path $paths.ProgramData
 
     # The previous bootstrap could create the fixed vendor directory as a standard user and then
@@ -549,13 +585,17 @@ function Initialize-MpInstallerCache {
     # refuse to seize an attacker-owned directory. Securing this ancestor first closes the window in
     # which an ordinary user could swap InstallerCache while it is being created or protected.
     if (Test-Path -LiteralPath $paths.Vendor) {
+        $Script:LAST_CACHE_PREP_STAGE = 'vendor_validation'
         Assert-MpRegularPath -Path $paths.Vendor -ExpectedType Directory
         Assert-MpTrustedInstallerOwner -Path $paths.Vendor
         Assert-MpSafeExistingVendorAcl -Path $paths.Vendor
+        $Script:LAST_CACHE_PREP_STAGE = 'vendor_security'
         Set-MpInstallerCacheAcl -Path $paths.Vendor
     } else {
+        $Script:LAST_CACHE_PREP_STAGE = 'vendor_creation'
         New-MpProtectedInstallerDirectory -Path $paths.Vendor
     }
+    $Script:LAST_CACHE_PREP_STAGE = 'vendor_verification'
     Assert-MpRegularPath -Path $paths.ProgramData -ExpectedType Directory
     Assert-MpTrustedInstallerOwner -Path $paths.ProgramData
     Assert-MpSafeProgramDataParentAcl -Path $paths.ProgramData
@@ -563,13 +603,17 @@ function Initialize-MpInstallerCache {
     Assert-MpProtectedAcl -Path $paths.Vendor -ExpectedType Directory
 
     if (Test-Path -LiteralPath $paths.Cache) {
+        $Script:LAST_CACHE_PREP_STAGE = 'cache_validation'
         Assert-MpRegularPath -Path $paths.Cache -ExpectedType Directory
         Assert-MpTrustedInstallerOwner -Path $paths.Cache
         Assert-MpSafeExistingInstallerCacheAcl -Path $paths.Cache
+        $Script:LAST_CACHE_PREP_STAGE = 'cache_security'
         Set-MpInstallerCacheAcl -Path $paths.Cache
     } else {
+        $Script:LAST_CACHE_PREP_STAGE = 'cache_creation'
         New-MpProtectedInstallerDirectory -Path $paths.Cache
     }
+    $Script:LAST_CACHE_PREP_STAGE = 'cache_verification'
     $null = Assert-MpInstallerCacheChain -CacheRoot $paths.Cache
     return $paths.Cache
 }
@@ -754,18 +798,22 @@ function Add-MpTextFile {
 function Initialize-MpInstallerResultLog {
     param([Parameter(Mandatory)][string]$CacheRoot)
 
+    $Script:LAST_CACHE_PREP_STAGE = 'result_log_validation'
     $paths = Assert-MpInstallerCacheChain -CacheRoot $CacheRoot
     $resultPath = Join-Path $paths.Cache $Script:RESULT_LOG_NAME
     if (Test-Path -LiteralPath $resultPath) {
         Assert-MpRegularPath -Path $resultPath -ExpectedType File
         Assert-MpProtectedAcl -Path $resultPath -ExpectedType File
     } else {
+        $Script:LAST_CACHE_PREP_STAGE = 'result_log_create'
         Set-MpTextFile -Path $resultPath -Text ''
         Assert-MpRegularPath -Path $resultPath -ExpectedType File
+        $Script:LAST_CACHE_PREP_STAGE = 'result_log_security'
         Set-MpInstallerFileAcl -Path $resultPath
     }
     # Truncate only the exact protected result file. It never receives exception text, request data,
     # a ticket, an Authorization header, a manifest body, an enrollment key, or an MSI property list.
+    $Script:LAST_CACHE_PREP_STAGE = 'result_log_verification'
     Set-MpTextFile -Path $resultPath -Text ''
     Assert-MpRegularPath -Path $resultPath -ExpectedType File
     Assert-MpProtectedAcl -Path $resultPath -ExpectedType File
@@ -876,6 +924,7 @@ function Invoke-MilepostImmutableInstall {
     param([Parameter(Mandatory)][string]$PortalBaseUrl, [Parameter(Mandatory)][string]$Ticket)
 
     $Script:LAST_INSTALL_STAGE = 'administrator_check'
+    $Script:LAST_CACHE_PREP_STAGE = 'not_started'
     $Script:LAST_INSTALLER_EXIT_CODE = 1
     $Script:LAST_RESULT_LOG = $null
 
@@ -1054,6 +1103,34 @@ function Get-MpPrecacheProcessExitCode {
     }
 }
 
+function Get-MpProtectedCacheProcessExitCode {
+    param([Parameter(Mandatory)][string]$Stage)
+    # Exact, secret-free operation codes for failures before the protected result log exists. These
+    # remain wrapper-only codes and never contain an exception message, path from input, identity, or ACL.
+    switch ($Stage) {
+        'paths_resolution' { return 221 }
+        'programdata_path' { return 222 }
+        'programdata_owner' { return 223 }
+        'programdata_acl' { return 224 }
+        'residue_inspection' { return 225 }
+        'residue_evidence' { return 226 }
+        'residue_removal' { return 227 }
+        'vendor_validation' { return 228 }
+        'vendor_security' { return 229 }
+        'vendor_creation' { return 230 }
+        'vendor_verification' { return 231 }
+        'cache_validation' { return 232 }
+        'cache_security' { return 233 }
+        'cache_creation' { return 234 }
+        'cache_verification' { return 235 }
+        'result_log_validation' { return 236 }
+        'result_log_create' { return 237 }
+        'result_log_security' { return 238 }
+        'result_log_verification' { return 239 }
+        default { return 213 }
+    }
+}
+
 # Run the main flow only when executed directly (dot-sourcing, e.g. by Pester, just defines functions).
 if ($MyInvocation.InvocationName -ne '.') {
     $exitCode = 1
@@ -1062,10 +1139,17 @@ if ($MyInvocation.InvocationName -ne '.') {
     } catch {
         $exitCode = [int]$Script:LAST_INSTALLER_EXIT_CODE
         if ([string]::IsNullOrWhiteSpace([string]$Script:LAST_RESULT_LOG)) {
-            $exitCode = [int](Get-MpPrecacheProcessExitCode -Stage $Script:LAST_INSTALL_STAGE)
+            if ($Script:LAST_INSTALL_STAGE -eq 'protected_cache') {
+                $exitCode = [int](Get-MpProtectedCacheProcessExitCode -Stage $Script:LAST_CACHE_PREP_STAGE)
+            } else {
+                $exitCode = [int](Get-MpPrecacheProcessExitCode -Stage $Script:LAST_INSTALL_STAGE)
+            }
         }
         Write-Host ('Milepost: ' + (Get-MpSafeFailureGuidance -Stage $Script:LAST_INSTALL_STAGE)) -ForegroundColor Red
         Write-Host ('Milepost: failure stage=' + $Script:LAST_INSTALL_STAGE + ' exit code=' + $exitCode + '.') -ForegroundColor Red
+        if ($Script:LAST_INSTALL_STAGE -eq 'protected_cache') {
+            Write-Host ('Milepost: protected-cache step=' + $Script:LAST_CACHE_PREP_STAGE + '.') -ForegroundColor Yellow
+        }
         if (-not [string]::IsNullOrWhiteSpace([string]$Script:LAST_RESULT_LOG)) {
             Write-Host ('Milepost: safe result log: ' + $Script:LAST_RESULT_LOG) -ForegroundColor Yellow
         } else {

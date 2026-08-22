@@ -869,6 +869,30 @@ Describe 'Exact fresh-bootstrap residue recovery' {
         }
     }
 
+    It 'recreates a trusted-owner exact empty vendor when an interrupted run left a noncanonical ACL' {
+        Mock Test-Path { $true }
+        Mock Get-MpInstallerOwnerSid { 'S-1-5-32-544' }
+        Mock Get-MpDirectoryChildren { @() }
+        Mock Assert-MpProtectedAcl { throw 'test noncanonical inherited ACL' }
+
+        Repair-MpPoisonedFreshBootstrapResidue -Paths $script:CachePaths | Should -BeTrue
+        Should -Invoke Test-MpAgentServiceExists -Times 1 -Exactly
+        Should -Invoke Remove-MpExactEmptyDirectory -Times 1 -Exactly -ParameterFilter {
+            $Path -eq $script:CachePaths.Vendor
+        }
+    }
+
+    It 'retains an already canonical trusted-owner empty vendor without running recovery probes' {
+        Mock Test-Path { $true }
+        Mock Get-MpInstallerOwnerSid { 'S-1-5-32-544' }
+        Mock Get-MpDirectoryChildren { @() }
+        Mock Assert-MpProtectedAcl { }
+
+        Repair-MpPoisonedFreshBootstrapResidue -Paths $script:CachePaths | Should -BeFalse
+        Should -Invoke Test-MpAgentServiceExists -Times 0 -Exactly
+        Should -Invoke Remove-MpExactEmptyDirectory -Times 0 -Exactly
+    }
+
     It 'removes an exact empty cache residue, then the exact empty untrusted vendor, without recursion' {
         Mock Test-Path { $true }
         Mock Get-MpInstallerOwnerSid { 'S-1-5-21-1000' }
@@ -920,6 +944,19 @@ Describe 'Exact fresh-bootstrap residue recovery' {
     }
 }
 
+Describe 'Exact Windows Installer product evidence' {
+    It 'uses only the committed Milepost UpgradeCode for read-only MSI registration evidence' {
+        Mock Get-MpRelatedAgentProductCodes { @() }
+        Test-MpAgentProductRegistered | Should -BeFalse
+        Should -Invoke Get-MpRelatedAgentProductCodes -Times 1 -Exactly -ParameterFilter {
+            $UpgradeCode -eq '{7B3F2A14-9C6E-4D2B-AE51-8F0C2D6A1E90}'
+        }
+
+        Mock Get-MpRelatedAgentProductCodes { @('{11111111-1111-1111-1111-111111111111}') }
+        Test-MpAgentProductRegistered | Should -BeTrue
+    }
+}
+
 Describe 'Read-only Avast preflight' {
     It 'classifies Avast and CloudCare names without changing security settings' {
         Test-MpAvastPresent -Names @('Microsoft Defender Antivirus', 'Avast Business Antivirus') | Should -BeTrue
@@ -934,6 +971,20 @@ Describe 'Secret-safe durable installer result' {
         Get-MpPrecacheProcessExitCode -Stage input_validation | Should -Be 212
         Get-MpPrecacheProcessExitCode -Stage protected_cache | Should -Be 213
         Get-MpPrecacheProcessExitCode -Stage unknown | Should -Be 1
+    }
+
+    It 'maps every protected-cache operation to a distinct secret-free process exit code' {
+        $stages = @(
+            'paths_resolution', 'programdata_path', 'programdata_owner', 'programdata_acl',
+            'residue_inspection', 'residue_evidence', 'residue_removal', 'vendor_validation',
+            'vendor_security', 'vendor_creation', 'vendor_verification', 'cache_validation',
+            'cache_security', 'cache_creation', 'cache_verification', 'result_log_validation',
+            'result_log_create', 'result_log_security', 'result_log_verification'
+        )
+        for ($index = 0; $index -lt $stages.Count; $index++) {
+            Get-MpProtectedCacheProcessExitCode -Stage $stages[$index] | Should -Be (221 + $index)
+        }
+        Get-MpProtectedCacheProcessExitCode -Stage unknown | Should -Be 213
     }
 
     It 'writes only allow-listed stage, status, UTC time, and numeric exit code' {
@@ -1149,7 +1200,7 @@ Describe 'End-to-end install flow (all seams mocked)' {
 }
 
 Describe 'Disposable hosted-runner protected-cache integration' -Skip:(-not $env:GITHUB_ACTIONS) {
-    It 'creates, verifies, logs to, and removes the real fresh ProgramData cache' {
+    It 'recovers an exact empty noncanonical vendor, then verifies and logs to the real cache' {
         $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
         $principal = New-Object Security.Principal.WindowsPrincipal($identity)
         $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) |
@@ -1162,8 +1213,12 @@ Describe 'Disposable hosted-runner protected-cache integration' -Skip:(-not $env
 
         $createdVendor = $false
         try {
-            $cache = Initialize-MpInstallerCache
+            $null = [IO.Directory]::CreateDirectory($paths.Vendor)
             $createdVendor = $true
+            @(Get-ChildItem -LiteralPath $paths.Vendor -Force).Count | Should -Be 0
+            { Assert-MpProtectedAcl -Path $paths.Vendor -ExpectedType Directory } | Should -Throw
+
+            $cache = Initialize-MpInstallerCache
             $cache | Should -Be $paths.Cache
             $resultLog = Initialize-MpInstallerResultLog -CacheRoot $cache
             Write-MpInstallerResult -Path $resultLog -Stage protected_cache -Status completed -ExitCode 0

@@ -223,6 +223,14 @@ t('CMD keeps install failures visible and names the durable safe result log',
     && strpos($cmd, 'If InstallerCache is absent: stage=bootstrap_process') !== false
     && strpos($cmd, 'C:\\ProgramData\\8WestIT\\InstallerCache\\MilepostInstallerResult.log') !== false
     && strpos($cmd, 'Press Enter to close') !== false);
+t('CMD exposes every secret-free protected-cache operation code before a result log exists',
+    strpos($cmd, 'Milepost protected storage failed; cache_step=') !== false
+    && strpos($cmd, '$rc -ge 221 -and $rc -le 239') !== false
+    && strpos($cmd, "@('paths_resolution','programdata_path','programdata_owner','programdata_acl'") !== false
+    && strpos($cmd, "'residue_inspection','residue_evidence','residue_removal'") !== false
+    && strpos($cmd, "'vendor_validation','vendor_security','vendor_creation','vendor_verification'") !== false
+    && strpos($cmd, "'cache_validation','cache_security','cache_creation','cache_verification'") !== false
+    && strpos($cmd, "'result_log_validation','result_log_create','result_log_security','result_log_verification')") !== false);
 t('CMD propagates the elevated child and PowerShell result codes',
     strpos($cmd, '$rc=[int]$process.ExitCode') !== false
     && strpos($cmd, 'exit $rc') !== false
