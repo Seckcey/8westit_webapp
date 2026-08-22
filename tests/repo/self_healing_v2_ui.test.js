@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Self-Healing v2 Slice 1 repository guard. Source-only and test-only: no DB, agent, job, network,
+ * Self-Healing v2 Slice 1 repository guard. Repository-only and test-only: no DB, agent, job, network,
  * migration, deployment, approval, or activation is performed here.
  */
 const test = require('node:test');
@@ -43,6 +43,30 @@ const POLICY_LIB = readN('portal/lib/policy.php');
 const POLICY_ADMIN = readN('portal/lib/policy_admin.php');
 const POLICIES_PAGE = readN('portal/public/policies.php');
 const PATCH_ACTION = readN('portal/public/patches_action.php');
+const SLICE_DOC = readN('docs/SELF_HEALING_V2_SLICE1.md');
+const COMMUNITY_DOC = readN('docs/SCRIPT_COMMUNITY_FOUNDATION.md');
+
+test('current v2 handoff states the exact dark release without claiming it is undeployed', () => {
+  const sliceDoc = SLICE_DOC.toLowerCase().replace(/\s+/g, ' ');
+  for (const phrase of [
+    'dark-deployed',
+    '17b8fadf7eb1f468b7e9760aa32a488c36686b3e',
+    '32556446765',
+    '32556536097',
+    'not activated or canary-proven',
+  ]) {
+    assert.ok(sliceDoc.includes(phrase), `v2 handoff must state: ${phrase}`);
+  }
+  assert.ok(!sliceDoc.includes('but it is not deployed'), 'v2 handoff must not call the dark release undeployed');
+  assert.ok(!sliceDoc.includes('merged code—not fully deployed'),
+    'v2 handoff must distinguish dark deployment from later activation');
+
+  const communityDoc = COMMUNITY_DOC.toLowerCase().replace(/\s+/g, ' ');
+  assert.ok(communityDoc.includes('dark-deployed application adapter'),
+    'community handoff must describe the application adapter as dark-deployed');
+  assert.ok(!communityDoc.includes('source-only application adapter'),
+    'community handoff must not call the deployed adapter source-only');
+});
 
 test('v2 saves are forced Off and derive immutable limits from the locked catalog script', () => {
   const fn = phpFunction(LIB, 'automation_v2_save');
