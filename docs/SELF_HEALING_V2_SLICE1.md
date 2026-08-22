@@ -1,8 +1,11 @@
 # Self-Healing v2 — Slice 1 safety and outcome contract
 
-**Status (2026-08-21): implementation slice only. Nothing in this slice imports a script, approves or
-enables an automation, changes either automation master switch, installs a cron entry, applies a database
-migration, deploys code, or expands service to a client.** Those are separate, explicit release gates.
+**Status (2026-08-21): the source chain is merged on GitHub through
+`f23ddb01aa60cf651915f733a223a970bc5c707d`, but it is not deployed. Nothing in this slice imports a script,
+approves or enables an automation, changes either automation master switch, installs a cron entry, applies
+a database migration, deploys code, or expands service to a client.** Those are separate, explicit release
+gates. The canonical restart record is
+[`SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md).
 
 ## What Slice 1 adds
 
@@ -125,9 +128,10 @@ and no policy, approval, automation, job, or outcome has been created by this wo
 
 ## Separate gates after Slice 1
 
-1. Review and merge the implementation PR. **Complete in PR #362.**
-2. Review and merge the protected migration/deployment plumbing, then synchronize and hash-check its exact
-   server-side tools as one reviewed unit. **Implemented in code; production synchronization is not done.**
+1. Review and merge the implementation and follow-on source chain. **Complete in GitHub through PR #376 at
+   `f23ddb01aa60cf651915f733a223a970bc5c707d`; this is merge evidence, not deployment evidence.**
+2. Synchronize and hash-check the exact protected migration/deployment tools as one reviewed unit.
+   **Implemented in code; production synchronization is not done.**
 3. Reconcile the current production host, checkout, exact SHA, database state, cron inventory, automation
    switches, enabled rows, and approval inventory.
 4. Deploy dark: apply the pinned migration first, deploy code second, install the passive verifier schedule,
@@ -139,4 +143,4 @@ and no policy, approval, automation, job, or outcome has been created by this wo
    endpoints.
 6. Expand only after a soak period, and only to explicitly named clients under a separate approval.
 
-Until those gates are completed with live evidence, Self-Healing v2 is implemented code—not fully deployed.
+Until those gates are completed with live evidence, Self-Healing v2 is merged code—not fully deployed.

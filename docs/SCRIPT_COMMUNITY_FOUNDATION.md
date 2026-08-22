@@ -1,8 +1,11 @@
 # Community Script Library — Default-Off Import Slice
 
-**Status: implemented in source only, including an admin-only review surface and an import-only action
+**Status: implemented in source only and merged on GitHub through
+`f23ddb01aa60cf651915f733a223a970bc5c707d`, including an admin-only review surface and an import-only action
 behind a literal-true release gate that is default off. Nothing in this slice is applied, deployed,
-published, shared, imported, approved, enabled, scheduled, or executed in production.**
+published, shared, imported, approved, enabled, scheduled, or executed in production.** See the canonical
+[`2026-08-21 resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md) for the merged PR chain and exact
+restart point.
 
 This slice builds the storage, pure decision contracts, and closed database-backed adapter needed for
 tenant-to-tenant script sharing. `public/script_library.php` remains an admin-only, GET-only review page
@@ -222,10 +225,11 @@ is refused rather than resumed or rewritten.
 ## Remaining slices and production gates
 
 The source-only adapter includes the tenant-bound Mine publisher-history read model, including owned
-withdrawn publications. The admin-only Mine / Community / Built-in review experience is source-built as a
-GET-only page, and copy-on-import is now source-built behind its separate default-off gate. The next
-application slices are explicit publish/withdraw and confirmed upgrade actions. No publication may be
-executed directly.
+withdrawn publications. The admin-only Mine / Community / Built-in review experience and copy-on-import
+action are merged on `main` through `f23ddb01aa60cf651915f733a223a970bc5c707d`; the page remains GET-only
+and import remains behind its separate default-off gate. The next bounded application slice is explicit
+publish and withdrawal together, followed by confirmed upgrade. Publication must not ship without its
+immediate recall path, and no publication may be executed directly.
 
 Before those mutation routes can ship, that slice must also:
 
