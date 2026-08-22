@@ -9,7 +9,7 @@ in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md), which
 Keeping a second status ledger is how the recorded production SHA fell two deploys behind the
 running server on 2026-08-08 — so this file deliberately does not repeat status.
 
-**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-21.
+**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-22.
 The RPM-DC1 RustDesk relay repair and agent 1.16.1 restart acceptance are closed in
 [`docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md`](docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md).
 Phase 7's code, schema, routing, explicit predicates, T-SR remediation, and atomic lifecycle/reclaim
@@ -176,17 +176,21 @@ fallback removed). Deploy record lives in the roadmap.
 
 ### Self-Healing v2 controlled deployment
 
-Slice 1 and the protected two-table migration path are implemented in code. The database foundation is now
-live and empty: production tools were synchronized from exact target `2470415280e8eda2638d62c5a9ad17ca2d7fe36a`,
-then protected database-only run `32554087421` verified its backup, applied both exact tables, wrote a receipt,
-and proved no policy, outcome, job, approval, or activation was created. The portal release, passive-verifier
-schedule, and a named Windows canary remain separate gates. The first-release
+Slice 1 and the protected two-table migration path are implemented in code. The database foundation and dark
+portal are live. The passive verifier and event runner now execute every minute, and the bounded
+`8WV-FRANKIE` Spooler success canary passed with one `healed / alert_resolved` outcome and zero foreign-device
+or foreign-tenant runs. The temporary automation and policy assignment are back Off. Exact evidence and
+rollback checksums are in
+[`docs/deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md`](docs/deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md).
+The first-release
 guard now makes the migration mandatory before any portal bytes containing the v2 runtime can stream, while
 the migration itself creates no policies, outcomes, jobs, approvals, or activation. The built-in catalog
 provenance migration, community foundation, and Mine publisher-history index were then applied in their exact
 required order through runs `32554130808`, `32554169787`, and `32554210713`. All four live receipts exist.
 V2 accepts only a current built-in catalog revision copied into a script owned by the
 automation's tenant—legacy, NULL/shared, and community scripts do not become eligible by matching a name or body.
+Next: design a non-destructive failure/duplicate/circuit/kill-switch drill, then soak and seek explicit
+named-client expansion approval. Do not treat the one-device success canary as fleet approval.
 
 ### Community script library — database and dark application live; activation not started
 Atera-style sharing is now an active product track: a tenant's script stays private unless explicitly

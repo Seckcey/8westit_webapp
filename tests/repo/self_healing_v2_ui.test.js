@@ -46,20 +46,23 @@ const PATCH_ACTION = readN('portal/public/patches_action.php');
 const SLICE_DOC = readN('docs/SELF_HEALING_V2_SLICE1.md');
 const COMMUNITY_DOC = readN('docs/SCRIPT_COMMUNITY_FOUNDATION.md');
 
-test('current v2 handoff states the exact dark release without claiming it is undeployed', () => {
+test('current v2 handoff states the exact dark release and bounded canary result', () => {
   const sliceDoc = SLICE_DOC.toLowerCase().replace(/\s+/g, ' ');
   for (const phrase of [
     'dark-deployed',
     '17b8fadf7eb1f468b7e9760aa32a488c36686b3e',
     '32556446765',
     '32556536097',
-    'not activated or canary-proven',
+    'named-device success canary passed',
+    'not approved for client or fleet expansion',
   ]) {
     assert.ok(sliceDoc.includes(phrase), `v2 handoff must state: ${phrase}`);
   }
   assert.ok(!sliceDoc.includes('but it is not deployed'), 'v2 handoff must not call the dark release undeployed');
   assert.ok(!sliceDoc.includes('merged code—not fully deployed'),
     'v2 handoff must distinguish dark deployment from later activation');
+  assert.ok(!sliceDoc.includes('not activated or canary-proven'),
+    'v2 handoff must not preserve the superseded pre-canary status');
 
   const communityDoc = COMMUNITY_DOC.toLowerCase().replace(/\s+/g, ' ');
   assert.ok(communityDoc.includes('dark-deployed application adapter'),
