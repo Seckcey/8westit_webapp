@@ -1069,3 +1069,53 @@ Describe 'End-to-end install flow (all seams mocked)' {
         $out | Should -Not -Match ([regex]::Escape($script:Ticket))
     }
 }
+
+Describe 'Disposable hosted-runner protected-cache integration' -Skip:(-not $env:GITHUB_ACTIONS) {
+    It 'creates, verifies, logs to, and removes the real fresh ProgramData cache' {
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+        $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) |
+            Should -BeTrue
+
+        $paths = Get-MpInstallerCachePaths
+        if (Test-Path -LiteralPath $paths.Vendor) {
+            throw 'Disposable runner unexpectedly contains pre-existing Milepost ProgramData; refusing cleanup.'
+        }
+
+        $createdVendor = $false
+        try {
+            $cache = Initialize-MpInstallerCache
+            $createdVendor = $true
+            $cache | Should -Be $paths.Cache
+            $resultLog = Initialize-MpInstallerResultLog -CacheRoot $cache
+            Write-MpInstallerResult -Path $resultLog -Stage protected_cache -Status completed -ExitCode 0
+            Assert-MpInstallerCacheChain -CacheRoot $cache | Should -Not -BeNullOrEmpty
+            (Get-Content -LiteralPath $resultLog -Raw) |
+                Should -Match 'stage=protected_cache status=completed exit_code=0'
+        }
+        finally {
+            if ($createdVendor) {
+                $expectedVendor = [IO.Path]::GetFullPath('C:\ProgramData\8WestIT').TrimEnd('\')
+                $expectedCache = [IO.Path]::GetFullPath('C:\ProgramData\8WestIT\InstallerCache').TrimEnd('\')
+                if (-not [string]::Equals($paths.Vendor, $expectedVendor,
+                        [StringComparison]::OrdinalIgnoreCase) -or
+                    -not [string]::Equals($paths.Cache, $expectedCache,
+                        [StringComparison]::OrdinalIgnoreCase)) {
+                    throw 'Disposable cache cleanup path escaped its exact scope.'
+                }
+                $resultPath = Join-Path $paths.Cache $Script:RESULT_LOG_NAME
+                if (Test-Path -LiteralPath $resultPath -PathType Leaf) {
+                    [IO.File]::Delete($resultPath)
+                }
+                if (@(Get-ChildItem -LiteralPath $paths.Cache -Force).Count -ne 0) {
+                    throw 'Disposable cache contains unexpected children; refusing recursive cleanup.'
+                }
+                [IO.Directory]::Delete($paths.Cache, $false)
+                if (@(Get-ChildItem -LiteralPath $paths.Vendor -Force).Count -ne 0) {
+                    throw 'Disposable vendor directory contains unexpected children; refusing recursive cleanup.'
+                }
+                [IO.Directory]::Delete($paths.Vendor, $false)
+            }
+        }
+    }
+}
