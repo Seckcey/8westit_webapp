@@ -612,7 +612,7 @@ try {
         && (int)$reviewLocal['id'] === $scriptId
         && (string)$reviewLocal['publication_id'] === $publication1
         && (string)$reviewTarget['id'] === $publication2
-        && (string)$reviewLocal['body'] === 'Write-Output version1'
+        && (string)$reviewLocal['body'] === $sourceBody
         && (string)$reviewTarget['body'] === 'Write-Output version2'
         && (string)$reviewLocal['fingerprint'] === automation_approval_script_fingerprint($importedRow)
         && (string)$reviewTarget['catalog_revision'] === $revision2
@@ -643,7 +643,8 @@ try {
     $editedReview = community_runtime_scope(2, 21, static function () use ($pdo, $publication2): array {
         return mp_community_upgrade_review($pdo, $publication2);
     });
-    $pdo->exec("UPDATE scripts SET body='Write-Output version1' WHERE tenant_id=2 AND id=$scriptId");
+    $restoreImportedBody = $pdo->prepare('UPDATE scripts SET body=? WHERE tenant_id=? AND id=?');
+    $restoreImportedBody->execute([$sourceBody, 2, $scriptId]);
     community_runtime_check('upgrade review refuses an edited private copy before issuing replacement evidence',
         empty($editedReview['ok']) && ($editedReview['reason'] ?? '') === 'stale_local');
 
