@@ -739,7 +739,10 @@ function Invoke-MpInstaller {
 }
 
 function Set-MpTextFile {
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Text)
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Text
+    )
     [IO.File]::WriteAllText($Path, $Text, [Text.Encoding]::ASCII)
 }
 
