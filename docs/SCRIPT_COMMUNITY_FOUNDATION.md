@@ -41,8 +41,21 @@ existing catalog-provenance CHECK with the stricter combined contract. It:
   complete community tuple. Partial claims and use of the reserved `community_` namespace without a
   matching publication are rejected by the database.
 
-The migration performs no data insert, update, delete, or backfill. Existing script rows and existing
+The foundation migration performs no data insert, update, delete, or backfill. Existing script rows and existing
 built-in provenance remain unchanged.
+
+`portal/db/migrations/2026-08-21_script_community_mine_index.sql` is a fourth, separate additive migration.
+It adds the visible, nonunique BTREE `idx_scriptcommunitypub_publisher_id` on the full ascending columns
+`(publisher_tenant_id, id)`, matching Mine's tenant-equality plus descending-ID keyset query. Its sole ALTER
+pins `ALGORITHM=INPLACE` and `LOCK=NONE`, and its preceding exact
+`SET SESSION lock_wait_timeout = 5` bounds metadata-lock acquisition. It creates no publication or withdrawal
+and performs no data insert, update, delete, replace, truncate, load, or backfill.
+
+Those online-DDL clauses refuse a table-copy or write-blocking fallback, but they do not make the operation
+resource-free. MySQL still needs a metadata lock at the start and end; a blocker makes this ALTER refuse within
+the pinned five-second session bound rather than wait indefinitely. Index construction also needs temporary space,
+disk headroom, and I/O. A future operator must inspect metadata-lock blockers and available temporary space before
+the separately authorized database-only apply.
 
 ## Pure sharing contract
 
@@ -133,23 +146,37 @@ saved. That session-lock/concurrency proof remains an explicit release gate.
   contract/applier through exact S0, S1, S2, and S3 states against the same disposable MySQL service.
 - `tools/deploy/tests/script_community_foundation_verifier_test.php` proves the protected migration's pinned
   payload, prerequisite, exact-schema, empty-prefix, and fail-closed recovery classifications without a live DB.
+- `tools/deploy/tests/script_community_mine_index_verifier_test.php` proves the fourth migration's exact
+  payload, I0/I1 classifier, populated-foundation allowance, drift refusals, and protected applier behavior.
+- `tools/deploy/tests/script_community_mine_index_migration_db_test.php` applies the real prerequisite and
+  Mine-index payloads to disposable MySQL 8.0.46, proves a held metadata lock refuses within the pinned bound
+  with I0 unchanged, then proves byte-identical publication/withdrawal rows and `AUTO_INCREMENT`, exact index
+  metadata, unsigned keyset order, and `FORCE INDEX` service without filesort after the blocker is released.
 - `portal/tests/script_community_runtime_db_test.php` exercises the closed adapter against disposable MySQL
   with multiple tenants, immutable/readback proofs, idempotency, rollback, and competing-operation checks.
 - `tests/repo/script_community.test.js` pins the dark boundary, the review-token library's sole pure dependency,
   its request/database/execution-free shape and complete application unreachability, and ensures execution
   surfaces never read the shared publication tables.
 
-## Protected migration path — source-built, not applied
+## Protected migration paths — source-built, not applied
 
-The migration is now the twentieth fixed protected selection, `script_community_foundation`. Its migration,
-contract, applier, archive metadata, and recovery behavior are checksum-pinned; it still has no production
-receipt and has not been applied or deployed. It accepts no caller-provided SQL, path, database, or command.
+The foundation remains the twentieth fixed protected selection, `script_community_foundation`. The separate
+publisher-history index is the twenty-first (21st) fixed protected selection,
+`script_community_mine_index`. Each migration, contract, applier, archive record, and recovery behavior is
+checksum-pinned. Neither has a production receipt; neither has been applied to production or deployed with
+portal code. They accept no caller-provided SQL, path, database, or command.
 
-An authorized migration run uses two separate, exact confirmations plus a target-bound synchronization attestation:
+An authorized foundation run uses two separate, exact confirmations plus a target-bound synchronization attestation:
 
 - database-only workflow confirmation: `MIGRATE MILEPOST DATABASE ONLY`
 - migration confirmation: `APPLY MILEPOST SCRIPT COMMUNITY FOUNDATION MIGRATION`
 - server-tool synchronization: `SYNCED MILEPOST SCRIPT COMMUNITY FOUNDATION TOOLS FOR <target-sha>`
+
+The later Mine-index run is separately authorized with these exact values:
+
+- database-only workflow confirmation: `MIGRATE MILEPOST DATABASE ONLY`
+- migration confirmation: `APPLY MILEPOST SCRIPT COMMUNITY MINE INDEX MIGRATION`
+- server-tool synchronization: `SYNCED MILEPOST SCRIPT COMMUNITY MINE INDEX TOOLS FOR <target-sha>`
 
 Before plan or apply, the applier must prove that the connected database principal has effective,
 schema-wide `TRIGGER` privilege. Without that proof MySQL can hide trigger definitions from metadata, so
@@ -162,6 +189,11 @@ plus withdrawals prefix while `scripts` is still pre-community (S2). Only those 
 resumable, and only when the original intent and backup verify. The protected runner marks either path with
 `SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY`; a populated prefix, wrong order, altered object, missing intent,
 or mismatched backup is drift and is refused before further DDL.
+
+The Mine-index contract starts only from the exact complete community foundation with its candidate index
+absent (I0); populated active and withdrawn history is allowed. Its only successful transition adds the one
+exact index and reaches I1. An extra, hidden, prefixed, reordered, unique, malformed, or otherwise drifted index
+is refused rather than resumed or rewritten.
 
 ## Remaining slices and production gates
 
@@ -182,14 +214,16 @@ Database CHECKs provide coarse shape protection; the locked adapter re-runs the 
 before every publication, withdrawal, import, or upgrade write.
 
 No page, route, controller, API, cron, or other action loads or invokes the Mine reads, review-token library,
-or any other community operation. This token slice adds no schema. No schema has been applied.
-No portal bytes have been deployed for this slice. The
+or any other community operation. The review-token slice itself adds no schema; the Mine index is a separate
+protected migration. No schema has been applied to production, and neither community migration has a live
+receipt. No portal bytes have been deployed for this slice. The
 checksum-pinned protected path is implemented in source, but server-tool synchronization, operator
 confirmation, backup verification, protected apply, receipt verification, and any portal release remain
-separate human-authorized gates. The future production sequence is strict: three separate database-only
+separate human-authorized gates. The future production sequence is strict: four separate database-only
 `migrate` runs apply Self-Healing v2 storage first, built-in catalog provenance second, and this community
-foundation third. Those runs package and apply one fixed migration each; they build or stream no portal bytes
-and do not change accepted deployment state. One later portal deploy must select the community tail again so
+foundation third, then the Mine publisher-history index fourth. Those runs package and apply one fixed migration
+each; they build or stream no portal bytes and do not change accepted deployment state. One later portal deploy
+must select the Mine-index tail again so
 the protected runner idempotently re-verifies the complete receipted chain before any portal bytes stream.
-Applying this schema does not authorize a portal release, shared publishing, a gate change, an automatic fix,
+Applying either community schema does not authorize a portal release, shared publishing, a gate change, an automatic fix,
 or a canary.

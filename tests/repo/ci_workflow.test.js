@@ -854,6 +854,8 @@ test('the required test commands are actually present', () => {
     ['script-community foundation migration DB test', /php tools\/deploy\/tests\/script_community_foundation_migration_db_test\.php/],
     ['script-community foundation protected migration DB test', /php tools\/deploy\/tests\/script_community_foundation_protected_migration_db_test\.php/],
     ['script-community foundation protected pure verifier', /php tools\/deploy\/tests\/script_community_foundation_verifier_test\.php/],
+    ['script-community Mine-index migration DB test', /php tools\/deploy\/tests\/script_community_mine_index_migration_db_test\.php/],
+    ['script-community Mine-index protected pure verifier', /php tools\/deploy\/tests\/script_community_mine_index_verifier_test\.php/],
     ['explicit-PDO audit seam tests', /php portal\/tests\/audit_write_test\.php/],
     ['script-community pure contract tests', /php portal\/tests\/script_community_test\.php/],
     ['script-community runtime concurrency DB test', /php portal\/tests\/script_community_runtime_db_test\.php/],
@@ -919,6 +921,7 @@ test('the required test commands are actually present', () => {
     'php tools/deploy/tests/self_healing_v2_verifier_test.php',
     'php tools/deploy/tests/script_catalog_provenance_verifier_test.php',
     'php tools/deploy/tests/script_community_foundation_verifier_test.php',
+    'php tools/deploy/tests/script_community_mine_index_verifier_test.php',
   ]) {
     assert.equal(
       phpLintBlock.split(/\r?\n/).filter((line) => line.trim() === command).length,
@@ -929,16 +932,19 @@ test('the required test commands are actually present', () => {
   const selfHealingVerifier = 'php tools/deploy/tests/self_healing_v2_verifier_test.php';
   const catalogProvenanceVerifier = 'php tools/deploy/tests/script_catalog_provenance_verifier_test.php';
   const communityFoundationVerifier = 'php tools/deploy/tests/script_community_foundation_verifier_test.php';
+  const communityMineIndexVerifier = 'php tools/deploy/tests/script_community_mine_index_verifier_test.php';
   assert.ok(
     phpLintBlock.indexOf(selfHealingVerifier) < phpLintBlock.indexOf(catalogProvenanceVerifier)
-      && phpLintBlock.indexOf(catalogProvenanceVerifier) < phpLintBlock.indexOf(communityFoundationVerifier),
-    'protected pure verifiers must run in Self-Healing v2, catalog-provenance, community-foundation order'
+      && phpLintBlock.indexOf(catalogProvenanceVerifier) < phpLintBlock.indexOf(communityFoundationVerifier)
+      && phpLintBlock.indexOf(communityFoundationVerifier) < phpLintBlock.indexOf(communityMineIndexVerifier),
+    'protected pure verifiers must run in Self-Healing v2, catalog-provenance, community-foundation, Mine-index order'
   );
 
   const dbJob = jobBlock(CODE, 'portal-db-tenancy');
   const catalogProvenanceDbCommand = 'php tools/deploy/tests/script_catalog_provenance_migration_db_test.php';
   const communityFoundationDbCommand = 'php tools/deploy/tests/script_community_foundation_migration_db_test.php';
   const communityFoundationProtectedDbCommand = 'php tools/deploy/tests/script_community_foundation_protected_migration_db_test.php';
+  const communityMineIndexDbCommand = 'php tools/deploy/tests/script_community_mine_index_migration_db_test.php';
   const communityRuntimeDbCommand = 'php portal/tests/script_community_runtime_db_test.php';
   const selfHealingDbCommand = 'php tools/deploy/tests/self_healing_v2_migration_db_test.php';
   const selfHealingRuntimeDbCommand = 'php tools/deploy/tests/self_healing_v2_runtime_db_test.php';
@@ -967,12 +973,18 @@ test('the required test commands are actually present', () => {
     1,
     'the script-community runtime concurrency DB test must appear exactly once inside portal-db-tenancy'
   );
+  assert.equal(
+    dbJob.split(/\r?\n/).filter((line) => line.trim() === communityMineIndexDbCommand).length,
+    1,
+    'the script-community Mine-index migration DB test must appear exactly once inside portal-db-tenancy'
+  );
   assert.ok(
     dbJob.indexOf(catalogProvenanceDbCommand) < dbJob.indexOf(communityFoundationDbCommand)
       && dbJob.indexOf(communityFoundationDbCommand) < dbJob.indexOf(communityFoundationProtectedDbCommand)
-      && dbJob.indexOf(communityFoundationProtectedDbCommand) < dbJob.indexOf(communityRuntimeDbCommand)
+      && dbJob.indexOf(communityFoundationProtectedDbCommand) < dbJob.indexOf(communityMineIndexDbCommand)
+      && dbJob.indexOf(communityMineIndexDbCommand) < dbJob.indexOf(communityRuntimeDbCommand)
       && dbJob.indexOf(communityRuntimeDbCommand) < dbJob.indexOf('php portal/tests/linux_inventory_db_test.php'),
-    'the community schema, protected runner, and runtime proofs must follow provenance in strict order before the Linux suite'
+    'the community schema, protected runner, Mine-index, and runtime proofs must follow provenance in strict order before the Linux suite'
   );
   assert.equal(
     dbJob.split(/\r?\n/).filter((line) => line.trim() === selfHealingDbCommand).length,

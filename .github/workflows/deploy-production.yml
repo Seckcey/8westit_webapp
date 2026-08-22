@@ -63,9 +63,10 @@ on:
           - self_healing_v2
           - script_catalog_provenance
           - script_community_foundation
+          - script_community_mine_index
         default: none
       migration_confirmation:
-        description: "Exact phrase per selection: tenant provisioning → APPLY MILEPOST TENANT PROVISIONING MIGRATION; onboarding → APPLY MILEPOST ONBOARDING TUTORIAL STATE MIGRATION; SNMP foundation → APPLY MILEPOST PHASE7_3 SNMP FOUNDATION MIGRATION; SNMP client secrets → APPLY MILEPOST PHASE7_3 SNMP CLIENT SECRETS MIGRATION; SNMP health → APPLY MILEPOST PHASE7_3 SNMP HEALTH MONITORING MIGRATION; SNMP network alerts → APPLY MILEPOST PHASE7_3 SNMP NETWORK ALERTS MIGRATION; SNMP interfaces → APPLY MILEPOST PHASE7_3 SNMP INTERFACES MIGRATION; SNMP LLDP → APPLY MILEPOST PHASE7_3 SNMP LLDP TOPOLOGY MIGRATION; SNMP interface history → APPLY MILEPOST PHASE7_3 SNMP INTERFACE HISTORY MIGRATION; SNMP network rules → APPLY MILEPOST PHASE7_3 SNMP NETWORK RULES MIGRATION; Self-Healing v2 → APPLY MILEPOST SELF HEALING V2 MIGRATION; script catalog provenance → APPLY MILEPOST SCRIPT CATALOG PROVENANCE MIGRATION; script community foundation → APPLY MILEPOST SCRIPT COMMUNITY FOUNDATION MIGRATION"
+        description: "Exact phrase per selection: tenant provisioning → APPLY MILEPOST TENANT PROVISIONING MIGRATION; onboarding → APPLY MILEPOST ONBOARDING TUTORIAL STATE MIGRATION; SNMP foundation → APPLY MILEPOST PHASE7_3 SNMP FOUNDATION MIGRATION; SNMP client secrets → APPLY MILEPOST PHASE7_3 SNMP CLIENT SECRETS MIGRATION; SNMP health → APPLY MILEPOST PHASE7_3 SNMP HEALTH MONITORING MIGRATION; SNMP network alerts → APPLY MILEPOST PHASE7_3 SNMP NETWORK ALERTS MIGRATION; SNMP interfaces → APPLY MILEPOST PHASE7_3 SNMP INTERFACES MIGRATION; SNMP LLDP → APPLY MILEPOST PHASE7_3 SNMP LLDP TOPOLOGY MIGRATION; SNMP interface history → APPLY MILEPOST PHASE7_3 SNMP INTERFACE HISTORY MIGRATION; SNMP network rules → APPLY MILEPOST PHASE7_3 SNMP NETWORK RULES MIGRATION; Self-Healing v2 → APPLY MILEPOST SELF HEALING V2 MIGRATION; script catalog provenance → APPLY MILEPOST SCRIPT CATALOG PROVENANCE MIGRATION; script community foundation → APPLY MILEPOST SCRIPT COMMUNITY FOUNDATION MIGRATION; script community Mine index → APPLY MILEPOST SCRIPT COMMUNITY MINE INDEX MIGRATION"
         required: false
         type: string
       migration_server_tooling_confirmation:
@@ -267,11 +268,11 @@ jobs:
           bash tools/deploy/ssh_setup.sh
 
       # ── Protected migration FIRST (only when selected). The old production code does not depend on the
-      #    new additive table, so applying it before the code deploy is safe and keeps the existing portal
+      #    new additive schema object, so applying it before the code deploy is safe and keeps the existing portal
       #    rollback recoverable. In audit mode this only plans the migration (no database connection). ──────
       # The receiver and migration runners are operator-installed OUTSIDE the deployable portal tree. The
       # release archive cannot update them. This catalog addition therefore requires an explicit,
-      # target-SHA-bound attestation that migration_lib.sh, remote_migrate.sh, and its PHP applier were
+      # target-SHA-bound attestation that migration_lib.sh, remote_migrate.sh, and its PHP applier + contract were
       # synced and hash-checked on the server before even a remote audit is attempted.
       - name: Confirm migration phrase and server-tool sync
         shell: bash

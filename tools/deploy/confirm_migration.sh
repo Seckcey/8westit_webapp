@@ -82,17 +82,20 @@ if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$patching_marker" ]]; th
   fi
 fi
 
-# Self-Healing v2, catalog provenance, and community sharing landed as one ordered migration chain. A
+# Self-Healing v2, catalog provenance, community sharing, and its Mine index land as one ordered migration
+# chain. A
 # database-only migrate run may stage exactly one newly introduced member at a time; the remote verifier
 # enforces schema/receipt prerequisites between members. A release-capable audit/deploy must select the
 # newest introduced member so the final idempotent pass proves the chain tail before portal bytes stream.
 self_healing_v2_marker="portal/db/migrations/2026-08-21_self_healing_v2.sql"
 script_catalog_provenance_marker="portal/db/migrations/2026-08-21_script_catalog_provenance.sql"
 script_community_foundation_marker="portal/db/migrations/2026-08-21_script_community_foundation.sql"
+script_community_mine_index_marker="portal/db/migrations/2026-08-21_script_community_mine_index.sql"
 pending_chain=()
 if [[ -f "$REPO_ROOT/$self_healing_v2_marker" \
       || -f "$REPO_ROOT/$script_catalog_provenance_marker" \
-      || -f "$REPO_ROOT/$script_community_foundation_marker" ]]; then
+      || -f "$REPO_ROOT/$script_community_foundation_marker" \
+      || -f "$REPO_ROOT/$script_community_mine_index_marker" ]]; then
   [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
     || { echo "REFUSED: migration prerequisite check requires the exact target SHA"; exit 1; }
   [[ "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
@@ -104,7 +107,8 @@ if [[ -f "$REPO_ROOT/$self_healing_v2_marker" \
   for chain_entry in \
     "self_healing_v2:$self_healing_v2_marker" \
     "script_catalog_provenance:$script_catalog_provenance_marker" \
-    "script_community_foundation:$script_community_foundation_marker"; do
+    "script_community_foundation:$script_community_foundation_marker" \
+    "script_community_mine_index:$script_community_mine_index_marker"; do
     chain_selection="${chain_entry%%:*}"
     chain_marker="${chain_entry#*:}"
     if git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_TARGET_SHA}:$chain_marker" 2>/dev/null \
@@ -252,6 +256,14 @@ if [[ "$selection" == "script_community_foundation" ]]; then
     || { echo "REFUSED: sync and hash-check the script-community foundation server migration tools for the exact target SHA first"; exit 1; }
   echo "server migration tooling sync attestation accepted"
 fi
+if [[ "$selection" == "script_community_mine_index" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: script-community Mine-index migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST SCRIPT COMMUNITY MINE INDEX TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the script-community Mine-index server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
 
 if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
   case "${MP_MIGRATION_SELECTION:-}" in
@@ -334,6 +346,10 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
     script_community_foundation)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST SCRIPT COMMUNITY FOUNDATION MIGRATION" ]] \
         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST SCRIPT COMMUNITY FOUNDATION MIGRATION'"; exit 1; }
+      ;;
+    script_community_mine_index)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST SCRIPT COMMUNITY MINE INDEX MIGRATION" ]] \
+        || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST SCRIPT COMMUNITY MINE INDEX MIGRATION'"; exit 1; }
       ;;
     *)
       echo "REFUSED: unknown migration selection" >&2; exit 1 ;;

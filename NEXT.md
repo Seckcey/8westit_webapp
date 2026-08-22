@@ -100,7 +100,9 @@ rather than in the slice, on purpose.
   remain separate authorization gates. The dark community foundation now defines application-contract
   immutable publications, append-only withdrawals, and imported-copy attribution in source. Its own fixed,
   checksum-pinned protected path is also source-built, but the migration is unapplied and has no production
-  receipt; the tenant-facing sharing flow remains a separate controller/UI slice.
+  receipt. The separate `(publisher_tenant_id, id)` Mine publisher-history index and its protected path are
+  source-built as the twenty-first selection, but that migration is also unapplied, undeployed, and has no
+  production receipt; the tenant-facing sharing flow remains a separate controller/UI slice.
 - **Shared-catalogue writes** (`tool_set_enabled`). Both production `tool_actions` rows are
   NULL-tenant built-ins, so the catalogue predicate is *required* — a strict one would make Governed
   Quick Actions permanently un-toggleable. The cost is real and now documented in the code: at tenant
@@ -180,10 +182,11 @@ the migration itself creates no policies, outcomes, jobs, approvals, or activati
 provenance migration is a separate, also-undeployed database change. Its protected path is implemented in
 source but has not been production-applied or receipted, and remains mandatory before the provenance-aware
 portal release. The community foundation is a third ordered, also-undeployed protected migration and cannot
-precede those two. V2 accepts only a current built-in catalog revision copied into a script owned by the
+precede those two; the Mine publisher-history index is the fourth ordered migration and cannot precede the
+exact community foundation. V2 accepts only a current built-in catalog revision copied into a script owned by the
 automation's tenant—legacy, NULL/shared, and community scripts do not become eligible by matching a name or body.
 
-### Community script library — dark Mine and review-token seams built; tenant UI next
+### Community script library — dark Mine, review-token, and protected index seams built; tenant UI next
 Atera-style sharing is now an active product track: a tenant's script stays private unless explicitly
 published, and an approved immutable publication will be visible to other tenants to import. It is designed in
 [`docs/PHASE_7_T0_TENANCY_DECISIONS.md`](docs/PHASE_7_T0_TENANCY_DECISIONS.md) §4. Moderate size —
@@ -203,21 +206,27 @@ library reads no request globals, opens no session, accepts no PDO, writes no au
 approval, scheduling, dispatch, or execution surface. These seams have pure plus disposable-MySQL proofs and
 are documented in
 [`docs/SCRIPT_COMMUNITY_FOUNDATION.md`](docs/SCRIPT_COMMUNITY_FOUNDATION.md). No page, API route, controller,
-cron, or Mine / Community / Built-in UI loads the adapter, so no sharing action is reachable yet, and its
-migration has no protected live production receipt. The Mine reads and review-token handoff are source-only;
-this token slice adds no schema and no portal deploy is part of it. A future controller must issue a token
-only after full-body review, accept mutation authority through POST-only CSRF + action + opaque token (plus a
-bounded withdrawal reason when applicable), and never re-accept tenant/actor/ID/fingerprint/revision fields
-as POST authority. A persistent-session concurrency test must still prove the PHP session lock prevents two
-requests consuming one token before any route can ship. Its fixed checksum-pinned path, exact S1/S2 empty-prefix
-recovery, confirmation, and tool-synchronization gates are implemented in source only. The authorized
-production shape is three ordered
-database-only `migrate` runs (Self-Healing v2, catalog provenance, community foundation), followed by one final
-community-tail portal deploy that idempotently re-verifies all receipts and live schema before streaming code.
-Server synchronization, protected apply, receipt verification, and tenant-facing controllers/UI remain
-future gates. Every import creates a private, inert tenant-owned copy and never grants execution approval.
-Before high-volume community growth, add a separately protected `(publisher_tenant_id, id)` Mine index;
-the current bounded keyset query is correct but may sort a publisher's growing history.
+cron, or Mine / Community / Built-in UI loads the adapter, so no sharing action is reachable yet. Neither its
+foundation nor Mine-index migration has a protected live production receipt, and neither migration has been
+applied or deployed to production. The Mine reads and review-token handoff are source-only; this token slice
+adds no schema and no portal deploy is part of it. A future controller must issue a token only after full-body
+review, accept mutation authority through POST-only CSRF + action + opaque token (plus a bounded withdrawal
+reason when applicable), and never re-accept tenant/actor/ID/fingerprint/revision fields as POST authority. A
+persistent-session concurrency test must still prove the PHP session lock prevents two requests consuming one
+token before any route can ship. The foundation's fixed checksum-pinned path, exact S1/S2 empty-prefix recovery,
+confirmation, and tool-synchronization gates are implemented in source only. The Mine index is the twenty-first
+(21st) fixed protected selection, `script_community_mine_index`; it permits only the exact populated foundation
+with the index absent (I0) to reach the one exact indexed state (I1). Its separate authorization pins
+`APPLY MILEPOST SCRIPT COMMUNITY MINE INDEX MIGRATION` and
+`SYNCED MILEPOST SCRIPT COMMUNITY MINE INDEX TOOLS FOR <target-sha>`. The authorized production shape is four
+ordered database-only `migrate` runs (Self-Healing v2, catalog provenance, community foundation, Mine index),
+followed by one final Mine-index tail portal deploy that idempotently re-verifies all receipts and live schema
+before streaming code. Server synchronization, protected apply, receipt verification, and tenant-facing
+controllers/UI remain future gates. Every import creates a private, inert tenant-owned copy and never grants
+execution approval. The index payload pins `SET SESSION lock_wait_timeout = 5`, online `ALGORITHM=INPLACE`, and
+`LOCK=NONE`; metadata-lock acquisition therefore refuses within the short session bound instead of waiting
+indefinitely. A future operator must still inspect metadata-lock blockers, temporary-space and disk headroom,
+and I/O before its separately authorized apply.
 
 ## Larger phases still open
 

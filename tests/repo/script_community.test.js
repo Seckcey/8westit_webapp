@@ -17,6 +17,11 @@ const rel = {
   runtimeDb: 'portal/tests/script_community_runtime_db_test.php',
   migration: 'portal/db/migrations/2026-08-21_script_community_foundation.sql',
   db: 'tools/deploy/tests/script_community_foundation_migration_db_test.php',
+  mineMigration: 'portal/db/migrations/2026-08-21_script_community_mine_index.sql',
+  mineContract: 'tools/deploy/script_community_mine_index_migration_contract.php',
+  mineApplier: 'tools/deploy/apply_script_community_mine_index_migration.php',
+  mineVerifier: 'tools/deploy/tests/script_community_mine_index_verifier_test.php',
+  mineDb: 'tools/deploy/tests/script_community_mine_index_migration_db_test.php',
   doc: 'docs/SCRIPT_COMMUNITY_FOUNDATION.md',
 };
 
@@ -247,6 +252,87 @@ test('scripts provenance permits only absent, built-in, or exact community tuple
     'the old provenance CHECK must be replaced by the combined contract');
 });
 
+test('the separate Mine index payload is one exact online additive ALTER with no data mutation', () => {
+  const sql = stripComments(read(rel.mineMigration)).trim();
+  const compact = sql.replace(/\s+/g, ' ');
+  assert.equal(compact,
+    "SET NAMES utf8mb4; SET time_zone = '+00:00'; SET SESSION lock_wait_timeout = 5; "
+      + 'ALTER TABLE script_community_publications '
+      + 'ADD KEY idx_scriptcommunitypub_publisher_id (publisher_tenant_id, id), '
+      + 'ALGORITHM=INPLACE, LOCK=NONE;',
+    'the Mine index payload must remain the exact bounded online-DDL statement');
+  assert.equal((sql.match(/^\s*ALTER\s+TABLE\b/gim) || []).length, 1,
+    'the Mine index payload must contain exactly one ALTER TABLE');
+  assert.doesNotMatch(sql,
+    /^\s*(?:INSERT|UPDATE|DELETE|REPLACE|TRUNCATE|LOAD|CREATE|DROP|RENAME)\b/im,
+    'the Mine index payload must not mutate data or create/drop/rename another object');
+
+  const contract = read(rel.mineContract);
+  assert.match(contract, /const MP_SCMI_MIGRATION_ID = 'script_community_mine_index';/,
+    'the protected artifact must pin the Mine migration identity');
+  assert.match(contract,
+    /const MP_SCMI_MIGRATION_REPO_PATH = 'portal\/db\/migrations\/2026-08-21_script_community_mine_index\.sql';/,
+    'the protected artifact must pin the sole Mine migration path');
+  assert.match(contract, /const MP_SCMI_INDEX = 'idx_scriptcommunitypub_publisher_id';/,
+    'the protected artifact must pin the exact index name');
+  assert.match(contract, /const MP_SCMI_LOCK_WAIT_SECONDS = 5;/,
+    'the protected artifact must pin a short metadata-lock wait');
+  assert.match(read(rel.mineApplier),
+    /require_once __DIR__ \. '\/script_community_mine_index_migration_contract\.php';/,
+    'the protected applier must load the pinned Mine contract');
+  assert.match(contract,
+    /function scmi_bound_metadata_lock_wait\(PDO \$pdo\): void[\s\S]*SET SESSION lock_wait_timeout = ' \. MP_SCMI_LOCK_WAIT_SECONDS/,
+    'the sole contract must expose the pinned metadata-lock session guard');
+  assert.match(read(rel.mineApplier),
+    /scmi_bound_metadata_lock_wait\(\$pdo\);/,
+    'every applier connection must bound metadata-lock waits before introspection');
+  assert.match(contract,
+    /function scmi_migration_snapshot\(PDO \$pdo, string \$schema\): array[\s\S]*scmi_bound_metadata_lock_wait\(\$pdo\);[\s\S]*scfm_require_schema_trigger_privilege/,
+    'standalone snapshot callers must be bounded before their first metadata read');
+  const lockSessionAt = contract.indexOf('$pdo->exec($statements[2]);');
+  const preflightAt = contract.indexOf('$pre = scmi_migration_snapshot($pdo, $schema);');
+  assert.ok(lockSessionAt >= 0 && preflightAt >= 0 && lockSessionAt < preflightAt,
+    'direct contract callers must establish the bounded session before preflight reads');
+});
+
+test('Mine uses the exact tenant-leading unsigned keyset queries matched by the new index', () => {
+  const store = stripComments(read(rel.store));
+  const mineMatch = store.match(
+    /function\s+mp_community_mine\s*\([\s\S]*?(?=function\s+mp_community_mine_detail)/
+  );
+  assert.ok(mineMatch, 'the complete Mine list function must be present');
+  const mine = mineMatch[0].replace(/\s+/g, ' ');
+  const firstPage = 'FROM script_community_publications WHERE publisher_tenant_id=? ORDER BY id DESC LIMIT 51';
+  const nextPage = 'FROM script_community_publications WHERE publisher_tenant_id=? AND id<? ORDER BY id DESC LIMIT 51';
+  assert.equal(mine.split(firstPage).length - 1, 1,
+    'Mine must have exactly one tenant-scoped first-page query');
+  assert.equal(mine.split(nextPage).length - 1, 1,
+    'Mine must have exactly one tenant-scoped unsigned-cursor query');
+  assert.doesNotMatch(mine, /\bOFFSET\b/i, 'Mine pagination must remain keyset-only');
+
+  const dbProof = read(rel.mineDb);
+  for (const proof of [
+    /information_schema\.STATISTICS/,
+    /idx_scriptcommunitypub_publisher_id/,
+    /\[1, 'publisher_tenant_id'\], \[2, 'id'\]/,
+    /AUTO_INCREMENT/,
+    /INFORMATION_SCHEMA\.TABLES\.AUTO_INCREMENT truncates values above INT64_MAX/,
+    /9223372036854775808/,
+    /SELECT @@SESSION\.lock_wait_timeout/,
+    /\$timeoutDriverCode === 1205/,
+    /\$blockedState\['recovery_state'\] \?\? null\) === 'I0'/,
+    /FORCE INDEX \(idx_scriptcommunitypub_publisher_id\)/,
+    /stripos\(\$extra, 'filesort'\) === false/,
+  ]) assert.match(dbProof, proof, `the real-MySQL proof must retain ${proof}`);
+  assert.ok(
+    dbProof.includes("'SHOW CREATE TABLE `' . $schema . '`.`script_community_publications`'"),
+    'the unsigned counter proof must read SHOW CREATE TABLE from the isolated test schema',
+  );
+  assert.doesNotMatch(dbProof,
+    /SELECT CAST\(AUTO_INCREMENT AS CHAR\)[\s\S]*information_schema\.TABLES/,
+    'the unsigned counter proof must not use MySQL 8.0\'s signed-width INFORMATION_SCHEMA view');
+});
+
 test('ordinary execution surfaces never read shared publication rows', () => {
   const executionFiles = [
     'portal/lib/scripts.php',
@@ -278,6 +364,8 @@ test('CI runs the pure, audit, schema, and runtime proofs exactly once', () => {
     'php portal/tests/script_community_review_token_test.php',
     'php portal/tests/audit_write_test.php',
     'php tools/deploy/tests/script_community_foundation_migration_db_test.php',
+    'php tools/deploy/tests/script_community_mine_index_verifier_test.php',
+    'php tools/deploy/tests/script_community_mine_index_migration_db_test.php',
     'php portal/tests/script_community_runtime_db_test.php',
   ]) {
     assert.equal(ci.split('\n').filter((line) => line.trim() === command).length, 1,
@@ -291,7 +379,11 @@ test('the handoff is honest about the dark, unapplied boundary', () => {
     'publisher history', 'withdrawn publications', 'never silently delete or rewrite',
     'dark review-token boundary', 'reads no request global', 'post-only', 'session-lock/concurrency',
     'no schema has been applied', 'no portal bytes have been deployed', 'no page, route, controller, api, cron',
-    'three separate database-only', 'they build or stream no portal bytes', 'one later portal deploy']) {
+    'twenty-first (21st) fixed protected selection', 'apply milepost script community mine index migration',
+    'synced milepost script community mine index tools for <target-sha>', 'algorithm=inplace', 'lock=none',
+    'set session lock_wait_timeout = 5', 'pinned five-second session bound', 'metadata lock',
+    'temporary space', 'four separate database-only', 'mine-index tail',
+    'they build or stream no portal bytes', 'one later portal deploy']) {
     assert.ok(doc.includes(phrase), `community foundation doc must state: ${phrase}`);
   }
   assert.ok(!/\b\d{1,3}(?:\.\d{1,3}){3}\b/.test(doc), 'the doc must contain no infrastructure address');
