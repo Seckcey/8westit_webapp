@@ -74,6 +74,12 @@ if (!$already) {
         $sigLib = __DIR__ . '/../../../lib/script_signal.php';
         if (is_file($sigLib)) { require_once $sigLib; script_signal_handle_completion(db(), $jobId, $agentId, $status, $output); }
     } catch (Throwable $e) { /* signal evaluation must never break the result write */ }
+
+    // Smarter Alerts custom metrics (same post-write hook as the poll result path).
+    try {
+        $metricLib = __DIR__ . '/../../../lib/script_metric.php';
+        if (is_file($metricLib)) { require_once $metricLib; script_metric_handle_completion(db(), $jobId, $agentId, $status, $output); }
+    } catch (Throwable $e) { /* metric evaluation must never break the result write */ }
 }
 
 // Run even for an idempotent already-terminal delivery: it is a cheap chance to converge an outcome whose
