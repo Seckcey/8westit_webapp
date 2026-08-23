@@ -96,8 +96,8 @@ test('the suppression seam exists ONLY at notification time (alerts stay truthfu
 });
 
 test('alert_dependency is authorable-but-server-only, with strict validation', () => {
-  assert.match(ADMIN, /'monitor_services', 'alert_dependency', 'sensor_av_posture', 'sensor_rw_canary', 'sensor_usb_storage'\]/,
-    'the authorable-key list must include alert_dependency (and the 6.1a/6.1b/6.2b sensor keys appended after it)');
+  assert.match(ADMIN, /'monitor_services', 'monitor_processes', 'monitor_event_logs', 'alert_dependency', 'sensor_av_posture', 'sensor_rw_canary', 'sensor_usb_storage'\]/,
+    'the authorable-key list must include Smarter Alerts directives, alert_dependency, and the later sensor keys');
   assert.match(ADMIN, /case 'alert_dependency':/, 'policy_validate_doc must own an alert_dependency case');
   assert.match(ADMIN, /only gateway_device/, 'unknown subkeys must be refused');
   // The server-only etag exclusion is pinned in phase1f1_policy_core.test.js. The former agent

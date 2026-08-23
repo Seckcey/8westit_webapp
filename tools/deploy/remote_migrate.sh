@@ -105,7 +105,8 @@ mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK")" "$(mp_canon "
    && -f "$HERE/apply_script_community_foundation_migration.php" \
    && -f "$HERE/script_community_foundation_migration_contract.php" \
    && -f "$HERE/apply_script_community_mine_index_migration.php" \
-   && -f "$HERE/script_community_mine_index_migration_contract.php" ]] \
+   && -f "$HERE/script_community_mine_index_migration_contract.php" \
+   && -f "$HERE/apply_smarter_alerts_v1_migration.php" ]] \
   || mp_die "a migration applier is missing"
 
 # ── Private staging + cleanup + lock ownership (never force-remove another owner's lock). ────────────────
@@ -180,6 +181,7 @@ case "$MIG_ID" in
   "$MPM_ID_SCRIPT_CATALOG_PROVENANCE") APPLIER="$HERE/apply_script_catalog_provenance_migration.php" ;;
   "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION") APPLIER="$HERE/apply_script_community_foundation_migration.php" ;;
   "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX") APPLIER="$HERE/apply_script_community_mine_index_migration.php" ;;
+  "$MPM_ID_SMARTER_ALERTS") APPLIER="$HERE/apply_smarter_alerts_v1_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
 
@@ -270,6 +272,8 @@ if [[ "$MODE" == "audit" ]]; then
   elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" ]]; then
     mp_log "  action       : would SET SESSION lock_wait_timeout=5, then atomically ALTER the exact $TABLE foundation to add the nonunique (publisher_tenant_id,id) Mine history index with ALGORITHM=INPLACE and LOCK=NONE (preserves every publication and withdrawal; creates no script, approval, schedule, automation, job, dispatch, or activation) after a verified backup"
     mp_log "  scope        : the checksum-pinned applier admits only I0 (exact foundation, index absent) and I1 (exact foundation plus exact index); populated I1 receipt gaps recover evidence only and never rerun the ALTER"
+  elif [[ "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" ]]; then
+    mp_log "  action       : would CREATE the additive tenant-owned $TABLE workflow table (requires tenants + users; inserts no rows; never resolves or hides alerts) after a verified backup"
   elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" ]]; then
     mp_log "  action       : would CREATE the additive $TABLE idempotency ledger (requires tenants; inserts no rows; runtime receiver remains DEFAULT-OFF) after a verified backup"
   elif [[ "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" ]]; then
@@ -645,6 +649,10 @@ find_verified_historical_feature_intent() {
 
 # Separate name keeps the onboarding branch explicit while reusing the same closed evidence verifier.
 find_verified_onboarding_tutorial_intent() {
+  find_verified_tenant_provision_intent
+}
+
+find_verified_smarter_alerts_intent() {
   find_verified_tenant_provision_intent
 }
 
@@ -1313,6 +1321,31 @@ elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" && "$PRE_EXISTS" == "true" ]]; t
     exit 0
   fi
   mp_die "REFUSED: table $TABLE already exists without an exact empty schema plus matching receipt or verified pre-DDL recovery intent — manual review required"
+elif [[ "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" ]]; then
+  # After its first receipt the workflow table may legitimately contain tenant-owned assignments and
+  # mute state. Before that receipt, only an exact empty table plus its verified pre-DDL intent may close
+  # a CREATE/receipt crash gap; any data or schema drift requires manual review.
+  if SMARTER_ALERTS_RECEIPT="$(find_strong_migration_receipt "$MIG_ID")"; then
+    if [[ "$PRE_SCHEMA_OK" == "true" ]]; then
+      mp_log "MIGRATION ALREADY APPLIED: $TABLE has the exact schema and a matching receipt (${PRE_ROWS:-0} workflow rows preserved)."
+      mp_log "  receipt: $(basename "$SMARTER_ALERTS_RECEIPT")"
+      exit 0
+    fi
+    mp_die "REFUSED: receipted $TABLE schema no longer matches the pinned post-state — manual review required"
+  fi
+  if [[ "$PRE_EXISTS" == "true" ]]; then
+    if [[ "$PRE_SCHEMA_OK" == "true" && "$PRE_ROWS" == "0" ]] \
+        && INTENT_FIELDS="$(find_verified_smarter_alerts_intent)"; then
+      IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT RECOVERY_INTENT_TARGET <<< "$INTENT_FIELDS"
+      RECOVERY_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+      RECEIPT_FILE="$(write_migration_receipt "$RECOVERY_TS" "$RECOVERY_BACKUP_BASE" "$RECOVERY_BACKUP_SHA" "$RECOVERY_INTENT_TARGET")" \
+        || mp_die "could not write the recovered migration receipt"
+      mp_log "MIGRATION RECOVERED: $TABLE is exact and empty; the pre-DDL intent and original logical backup verified byte-for-byte."
+      mp_log "  receipt: $(basename "$RECEIPT_FILE")"
+      exit 0
+    fi
+    mp_die "REFUSED: table $TABLE exists without an exact empty schema plus matching receipt or verified pre-DDL recovery intent — manual review required"
+  fi
 elif [[ "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" ]]; then
   # An exact, receipted table may legitimately contain per-user presentation rows after release. If a
   # matching receipt exists but the live schema is no longer exact, that is post-apply drift — never let
@@ -1426,7 +1459,7 @@ if [[ ( "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARD
         || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "$MIG_ID" == "$MPM_ID_SELF_HEALING_V2" \
         || "$MIG_ID" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" \
         || "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" \
-        || "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" ) \
+        || "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" || "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" ) \
       && "${ONBOARDING_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_CLIENT_PARTIAL_RECOVERY:-false}" != "true" \
@@ -1512,7 +1545,7 @@ if [[ ( "$MIG_ID" == "$MPM_ID_PHASE4A4" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISIO
        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_LLDP" \
        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_NRULES" \
        || "$MIG_ID" == "$MPM_ID_SELF_HEALING_V2" || "$MIG_ID" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" \
-       || "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" ) \
+       || "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" || "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" ) \
        && "$apply_rows" != "0" ]]; then
   mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
@@ -1557,6 +1590,8 @@ elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" ]]; then
   mp_log "MIGRATION APPLIED: immutable script-community publication/withdrawal evidence and copy-on-import scripts provenance verified exact at S3 and empty (no backfill, executable script, approval, schedule, automation, job, dispatch, or activation created)."
 elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" ]]; then
   mp_log "MIGRATION APPLIED: script-community Mine publisher-history index verified exact at I1 (${apply_rows} publication rows preserved; no publication, withdrawal, import, executable script, approval, schedule, automation, job, dispatch, or activation created)."
+elif [[ "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" ]]; then
+  mp_log "MIGRATION APPLIED: $TABLE created with exact tenant/user ownership and workflow indexes (zero rows; no alert hidden, acknowledged, resolved, assigned, or muted)."
 else
   mp_log "MIGRATION APPLIED: $TABLE created (additive; zero rows), schema verified exact."
 fi

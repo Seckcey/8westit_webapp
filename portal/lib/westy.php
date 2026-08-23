@@ -78,7 +78,7 @@ function westy_chat_system_prompt(): string
  */
 function westy_alert_rule_metric_keys(): array
 {
-    return ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow', 'agent_update_stalled'];
+    return ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'proc_running', 'eventlog_error_count', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow', 'agent_update_stalled'];
 }
 
 /**
@@ -217,7 +217,10 @@ function westy_drafts_grounding(array $inventory): string
          . 'settings — metrics_interval_s (whole seconds '
          . '15-3600), allow_remote (true/false), allowed_tools (list of tool names), deny (list of tool '
          . 'names), auto_approve_tiers (list, only "read" and/or "mutate"), max_blast_radius (1-100), '
-         . 'monitor_services (list of Windows service names, e.g. Spooler), alert_dependency '
+         . 'monitor_services (list of Windows service names, e.g. Spooler), monitor_processes '
+         . '(list of Windows executable names; use only names the user explicitly supplies and never guess), '
+         . 'monitor_event_logs ({"enabled": true/false, "interval_minutes": 1-60}; watches Error entries '
+         . 'in the System and Application logs and is enabled by default), alert_dependency '
          . '({"gateway_device": a real device id}), sensor_av_posture ({"enabled": true/false, '
          . '"interval_minutes": 5-1440}), sensor_rw_canary ({"enabled": true/false, "interval_minutes": '
          . '1-60} — ransomware canary + write-velocity sensing; detection only, it never takes any '

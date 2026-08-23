@@ -289,7 +289,7 @@ onboarding pipeline.
 
 | Phase | What is still missing |
 |---|---|
-| **2 — Monitoring & alerting** | Broader sensors (process, event-log, custom metrics), SMS and push channels, richer dependency modelling, NOC assign/mute workflow |
+| **2 — Monitoring & alerting** | Smarter Alerts v1 is source-ready but still needs its protected release and named-device acceptance. After that: custom metrics, SMS and push channels, richer dependency modelling, and later sensor breadth. |
 | **3 — Patch & software** | Ring rollout, health-gated promotion, automatic rollback, full compliance reporting, licence management |
 | **4 / 4A — Automation** | Complete capability coverage, hardening and production acceptance. Approved scheduled and event automation already runs; this is not activation from zero. Current measured posture lives only in the roadmap. |
 | **5 — Remote tools & technician UX** | Remaining background tools, remote-session hardening/recording/audit, mobile app, command palette |
@@ -345,6 +345,11 @@ These are real release or product decisions; no document or green test silently 
 ## Engineering-ready follow-ups
 
 These need no new product ruling, but their production effects still follow the normal release gate.
+
+- **Release and accept Smarter Alerts v1.** Apply the protected `smarter_alerts_v1` migration, merge through
+  green CI, sign Windows agent 1.22.0, then prove default-on Event Log sensing, one explicitly watched process,
+  tenant-safe assignment, and mute/unmute delivery behavior on a named device. Do not deploy or roll out from
+  the source-ready state alone. Scope and safety contract: [`docs/SMARTER_ALERTS_V1.md`](docs/SMARTER_ALERTS_V1.md).
 
 - **Release and accept the source-ready typed SNMP interface-rule slice.** Health, availability alerts,
   current interfaces, LLDP, and per-interface traffic/error/discard history remain released default-off at

@@ -82,6 +82,22 @@ if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$patching_marker" ]]; th
   fi
 fi
 
+# Smarter Alerts v1 needs its workflow table for assignment and muting. The runtime tolerates an absent
+# table during a rolling deploy, but the first completed release must apply the pinned foundation.
+smarter_alerts_marker="portal/db/migrations/2026-08-22_smarter_alerts_v1.sql"
+if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$smarter_alerts_marker" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: migration prerequisite check requires the exact target SHA"; exit 1; }
+  [[ "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: migration prerequisite check requires the exact accepted production SHA"; exit 1; }
+  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}^{commit}" 2>/dev/null \
+    || { echo "REFUSED: accepted production SHA is not a local commit"; exit 1; }
+  if ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$smarter_alerts_marker" 2>/dev/null; then
+    [[ "$selection" == "smarter_alerts_v1" ]] \
+      || { echo "REFUSED: smarter_alerts_v1 must be applied before the first portal release that contains Smarter Alerts v1"; exit 1; }
+  fi
+fi
+
 # Self-Healing v2, catalog provenance, community sharing, and its Mine index land as one ordered migration
 # chain. A
 # database-only migrate run may stage exactly one newly introduced member at a time; the remote verifier
@@ -264,6 +280,14 @@ if [[ "$selection" == "script_community_mine_index" ]]; then
     || { echo "REFUSED: sync and hash-check the script-community Mine-index server migration tools for the exact target SHA first"; exit 1; }
   echo "server migration tooling sync attestation accepted"
 fi
+if [[ "$selection" == "smarter_alerts_v1" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: Smarter Alerts migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST SMARTER ALERTS V1 TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the Smarter Alerts v1 server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
 
 if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
   case "${MP_MIGRATION_SELECTION:-}" in
@@ -350,6 +374,10 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
     script_community_mine_index)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST SCRIPT COMMUNITY MINE INDEX MIGRATION" ]] \
         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST SCRIPT COMMUNITY MINE INDEX MIGRATION'"; exit 1; }
+      ;;
+    smarter_alerts_v1)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST SMARTER ALERTS V1 MIGRATION" ]] \
+        || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST SMARTER ALERTS V1 MIGRATION'"; exit 1; }
       ;;
     *)
       echo "REFUSED: unknown migration selection" >&2; exit 1 ;;

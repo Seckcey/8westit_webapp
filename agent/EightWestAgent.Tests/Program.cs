@@ -607,6 +607,34 @@ namespace EightWest.Agent.Tests
             Assert(ServiceWatch.SanitizeName("SQL Server (MSSQLSERVER)") == "SQL Server MSSQLSERVER",
                 "parenthesised display-style names lose only the disallowed chars");
 
+            Console.WriteLine("== Smarter Alerts v1: process + Event Log directives ==");
+            Assert(ProcessWatch.ParseNames(null).Count == 0, "absent process list watches nothing");
+            Assert(ProcessWatch.ParseNames("explorer.exe").Count == 0, "a bare process string is not a list");
+            var pw = ProcessWatch.ParseNames(new object[] { "AcmeAgent.exe", "acmeagent", "Bad|Name", 42 });
+            Assert(pw.Count == 2, "process names canonicalize, dedupe case-insensitively, and drop non-strings");
+            Assert(pw[0] == "AcmeAgent", "an optional .exe suffix is removed from the canonical instance");
+            Assert(pw[1] == "BadName", "process-name punctuation outside the metric charset is removed");
+            var pwMany = new object[40];
+            for (int i = 0; i < 40; i++) pwMany[i] = "Proc" + i;
+            Assert(ProcessWatch.ParseNames(pwMany).Count == ProcessWatch.MaxProcesses, "process watches cap at 32");
+            Assert(ProcessWatch.SanitizeName(new string('p', 80)).Length == 64, "process names cap at 64 characters");
+            Assert(ProcessWatch.SanitizeName(".exe") == "", "an empty executable basename is refused");
+
+            var eventDefault = EventLogWatch.ParseDirective(null);
+            Assert(eventDefault.Enabled && eventDefault.IntervalMinutes == 5, "Event Log sensing is enabled by default at five minutes");
+            Assert(eventDefault.Logs.SequenceEqual(new[] { "System", "Application" }), "only the bounded System and Application logs are defaulted");
+            Assert(!EventLogWatch.ParseDirective("on").Enabled
+                   && !EventLogWatch.ParseDirective(new Dictionary<string, object> { ["enabled"] = 1 }).Enabled,
+                "a malformed Event Log directive or non-boolean enabled value fails closed");
+            Assert(!EventLogWatch.ParseDirective(new Dictionary<string, object> { ["enabled"] = false }).Enabled,
+                "an effective policy may explicitly disable Event Log sensing");
+            Assert(EventLogWatch.ParseDirective(new Dictionary<string, object> { ["enabled"] = true, ["interval_minutes"] = 0 }).IntervalMinutes == 1,
+                "Event Log cadence clamps to the one-minute floor");
+            Assert(EventLogWatch.ParseDirective(new Dictionary<string, object> { ["enabled"] = true, ["interval_minutes"] = 500 }).IntervalMinutes == 60,
+                "Event Log cadence clamps to the one-hour ceiling");
+            Assert(EventLogWatch.IsAllowedLog("system") && EventLogWatch.IsAllowedLog("Application") && !EventLogWatch.IsAllowedLog("Security"),
+                "the log allowlist is fixed and case-insensitive");
+
             Console.WriteLine("== Phase 6.1a AvPosture: directive parse + honesty rule (fail-closed, sensing only) ==");
             Assert(!AvPosture.ParseDirective(null).Enabled, "absent directive disables the sensor (DEFAULT-OFF by omission)");
             Assert(!AvPosture.ParseDirective("enabled").Enabled, "a non-object directive fails closed to disabled");
@@ -2456,7 +2484,7 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.21.3", "the RustDesk config-ownership hotfix agent reports version 1.21.3");
+            Assert(Worker.Version == "1.22.0", "the Smarter Alerts v1 agent reports version 1.22.0");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;

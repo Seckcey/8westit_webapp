@@ -307,6 +307,10 @@ try {
     $eff = effective_policy_for_agent((int)$agent['id'])['effective'] ?? [];
     $svcs = mp_monitor_services_sanitize($eff['monitor_services'] ?? null);
     if ($svcs !== []) $resp['monitor_services'] = $svcs;
+    $processes = mp_monitor_processes_sanitize($eff['monitor_processes'] ?? null);
+    if ($processes !== []) $resp['monitor_processes'] = $processes;
+    // Enabled by default. An explicit policy value {"enabled":false} is the safe stop control.
+    $resp['monitor_event_logs'] = mp_monitor_event_logs_sanitize($eff['monitor_event_logs'] ?? null);
     // Phase 6.1a: AV/EDR posture sensor directive (SENSING ONLY). Present only when the device's
     // effective policy enables it; absent/disabled policy => no key and the agent samples nothing
     // (DEFAULT-OFF by omission). Old agents ignore the unknown key.

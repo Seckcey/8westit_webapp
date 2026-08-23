@@ -72,6 +72,11 @@ function alert_default_thresholds(): array
         // watching one is the operator's statement that it must be up, so a sensible default rule
         // ships: critical when not running for 3 consecutive minutes (a policy can override).
         'svc_running'  => ['op' => 'lt', 'critical' => 1, 'for_min' => 3],
+        // Smarter Alerts v1. Process samples exist only for explicitly named executables.
+        'proc_running' => ['op' => 'lt', 'critical' => 1, 'for_min' => 3],
+        // Enabled-by-default System/Application Event Log sensor. A single Windows error is often
+        // harmless; five or more recent errors in one bounded window is treated as a burst.
+        'eventlog_error_count' => ['op' => 'gte', 'critical' => 5, 'for_min' => 0],
         // Phase 6.1a AV/EDR posture (samples exist ONLY while a sensor_av_posture policy enables
         // the sensor): a sample REPORTING real-time protection off for 5+ minutes is critical —
         // missing data never alerts (the platform's missing-data doctrine).
@@ -515,6 +520,7 @@ function alert_metric_label(string $mk, string $inst): string
         'cpu' => 'CPU', 'mem' => 'Memory', 'disk_pct' => 'Disk', 'disk_free_gb' => 'Disk free',
         'disk_health' => 'Disk health', 'net_up_kbps' => 'Upload', 'net_down_kbps' => 'Download',
         'temp_c' => 'Temperature', 'offline' => 'Offline', 'svc_running' => 'Service',
+        'proc_running' => 'Process', 'eventlog_error_count' => 'Event Log errors',
         'av_rtp_enabled' => 'AV real-time protection', 'av_tamper_protected' => 'AV tamper protection',
         'av_signature_age_days' => 'AV signature age',
         'rw_canary_tripped' => 'Ransomware canary', 'rw_write_velocity' => 'File-write velocity',

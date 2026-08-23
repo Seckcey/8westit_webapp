@@ -183,7 +183,7 @@ t('A: the metric allowlist mirrors alert_default_thresholds() bare keys minus of
     // gained a default rule and parity with alert_default_thresholds() forces it. 6.2b's
     // 'usb_storage_present' is NOT here: it ships with no default rule, like b4's 'rw_canary_count',
     // and parity is exact equality — an informational gauge in this list is a guard failure.
-    westy_alert_rule_metric_keys() === ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow', 'agent_update_stalled']);
+    westy_alert_rule_metric_keys() === ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'proc_running', 'eventlog_error_count', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow', 'agent_update_stalled']);
 
 /* ── B. Grounding: real inventory in, invention forbidden ────────────────────────────────────── */
 $g = westy_drafts_grounding([
@@ -197,7 +197,7 @@ t('B: grounding names the REAL inventory with ids',
     str_contains($g, 'FRANKIE_DESKTOP (id 2)') && str_contains($g, 'Front Desk (id 5)') && str_contains($g, 'Main Office (id 1)'));
 t('B: grounding marks the inventory as REAL', str_contains($g, 'REAL inventory'));
 t('B: grounding forbids invention', str_contains($g, 'never invent settings, ids, or names'));
-foreach (['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius', 'monitor_services', 'alert_dependency', 'sensor_av_posture'] as $k) {
+foreach (['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius', 'monitor_services', 'monitor_processes', 'monitor_event_logs', 'alert_dependency', 'sensor_av_posture'] as $k) {
     t('B: grounding documents the authorable key "' . $k . '"', str_contains($g, $k));
 }
 t('B: empty inventory degrades to (none), never invented names', str_contains(westy_drafts_grounding([]), '(none)'));

@@ -2,7 +2,7 @@
 # Milepost deploy — PROTECTED MIGRATION CATALOG + verifiers (Phase 4A.4).
 #
 # This is the SOLE authority for which migration may ever be applied by the protected mechanism. It is a
-# FIXED, hardcoded allow-list (currently twenty-one entries: the 4A.4 approval table, the 4A.8 ENUM widen that
+# FIXED, hardcoded allow-list (currently twenty-two entries: the 4A.4 approval table, the 4A.8 ENUM widen that
 # adds the 'assistant' subject kind to it, the 6.1c governed-host-isolation column + action seed, the
 # 6.1c jobs.job_type ENUM widen that lets the dispatch table store the two isolation job types, the
 # Phase 7 T-2 tenancy schema — the tenants anchor table plus the additive tenant_id columns, foreign keys
@@ -21,7 +21,7 @@
 #
 # shellcheck shell=bash
 
-# ── The fixed catalog. The ONLY selectable identifiers are the twenty-one pinned below. ─────────────────
+# ── The fixed catalog. The ONLY selectable identifiers are the twenty-two pinned below. ─────────────────
 # Fields are pinned to the exact migration committed at repository path REPO_PATH. FULL_SHA256 pins the
 # whole file (LF-normalized, as git stores it); EXEC_SHA256 pins the executable section (from the first
 # `SET NAMES utf8mb4;` through EOF) — the same value the runtime guard freezes. TABLE is the migration's
@@ -291,9 +291,19 @@ MPM_SIZE_BYTES_SCRIPT_COMMUNITY_MINE_INDEX="802"
 MPM_MAX_BYTES_SCRIPT_COMMUNITY_MINE_INDEX="65536"
 MPM_TABLE_SCRIPT_COMMUNITY_MINE_INDEX="script_community_publications"
 
+# Smarter Alerts v1: one additive tenant-owned workflow table shared by endpoint, network-device,
+# and interface alerts. The migration inserts no rows and never changes alert lifecycle state.
+MPM_ID_SMARTER_ALERTS="smarter_alerts_v1"
+MPM_REPO_PATH_SMARTER_ALERTS="portal/db/migrations/2026-08-22_smarter_alerts_v1.sql"
+MPM_FULL_SHA256_SMARTER_ALERTS="12d734acbf2f21ff89d2bbd6e90076c07b35ea435207ff56167b46e2142f0e44"
+MPM_EXEC_SHA256_SMARTER_ALERTS="942d8c30ab3086ff895130ec0b4d07f1fb8b99f75c59391ee5082e741eb6e9f4"
+MPM_MODE_SMARTER_ALERTS="100644"
+MPM_MAX_BYTES_SMARTER_ALERTS="65536"
+MPM_TABLE_SMARTER_ALERTS="alert_workflows"
+
 # mpm_is_known_id <id> — succeed ONLY for an allow-listed identifier. Never expands or evals input.
 mpm_is_known_id() {
-  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "${1:-}" == "$MPM_ID_SELF_HEALING_V2" || "${1:-}" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" ]]
+  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "${1:-}" == "$MPM_ID_SELF_HEALING_V2" || "${1:-}" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" || "${1:-}" == "$MPM_ID_SMARTER_ALERTS" ]]
 }
 
 # mpm_field <id> <field> — echo a pinned value for a KNOWN id. field ∈ {path,full_sha256,exec_sha256,mode,
@@ -365,6 +375,9 @@ mpm_field() {
   elif [[ "$id" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" ]]; then
     path="$MPM_REPO_PATH_SCRIPT_COMMUNITY_MINE_INDEX"; full="$MPM_FULL_SHA256_SCRIPT_COMMUNITY_MINE_INDEX"; esha="$MPM_EXEC_SHA256_SCRIPT_COMMUNITY_MINE_INDEX"
     mode="$MPM_MODE_SCRIPT_COMMUNITY_MINE_INDEX"; cap="$MPM_MAX_BYTES_SCRIPT_COMMUNITY_MINE_INDEX"; table="$MPM_TABLE_SCRIPT_COMMUNITY_MINE_INDEX"
+  elif [[ "$id" == "$MPM_ID_SMARTER_ALERTS" ]]; then
+    path="$MPM_REPO_PATH_SMARTER_ALERTS"; full="$MPM_FULL_SHA256_SMARTER_ALERTS"; esha="$MPM_EXEC_SHA256_SMARTER_ALERTS"
+    mode="$MPM_MODE_SMARTER_ALERTS"; cap="$MPM_MAX_BYTES_SMARTER_ALERTS"; table="$MPM_TABLE_SMARTER_ALERTS"
   else
     # Every allow-listed id has an EXPLICIT branch above. A trailing catch-all branch used to resolve to
     # the last entry's pins, so adding an id to mpm_is_known_id while forgetting it here would have
@@ -391,7 +404,7 @@ mpm_field() {
 # absolute/traversal/backslash/unexpected names — a fail-closed drop-in for mp_inspect_and_extract_archive's
 # entry validator.
 mpm_migration_entry_ok() {
-  local n="$1" isdir=0 base4 base8 base61c base61cje base7t2 base7t6 baseprov baseonboard basepatch basesnmp basesnmpclient basesnmphealth basesnmpalerts basesnmpinterfaces basesnmplldp basesnmpifh basesnmpnrules baseselfhealing basecatalogprovenance basecommunity basemineindex
+  local n="$1" isdir=0 base4 base8 base61c base61cje base7t2 base7t6 baseprov baseonboard basepatch basesnmp basesnmpclient basesnmphealth basesnmpalerts basesnmpinterfaces basesnmplldp basesnmpifh basesnmpnrules baseselfhealing basecatalogprovenance basecommunity basemineindex basesmarteralerts
   base4="$(basename "$MPM_REPO_PATH_PHASE4A4")"
   base8="$(basename "$MPM_REPO_PATH_PHASE4A8")"
   base61c="$(basename "$MPM_REPO_PATH_PHASE6_1C")"
@@ -413,6 +426,7 @@ mpm_migration_entry_ok() {
   basecatalogprovenance="$(basename "$MPM_REPO_PATH_SCRIPT_CATALOG_PROVENANCE")"
   basecommunity="$(basename "$MPM_REPO_PATH_SCRIPT_COMMUNITY_FOUNDATION")"
   basemineindex="$(basename "$MPM_REPO_PATH_SCRIPT_COMMUNITY_MINE_INDEX")"
+  basesmarteralerts="$(basename "$MPM_REPO_PATH_SMARTER_ALERTS")"
   [[ -n "$n" ]] || return 1
   [[ "$n" != /* ]] || return 1          # no absolute
   [[ "$n" != *\\* ]] || return 1        # no backslash / escaped control char
@@ -424,7 +438,7 @@ mpm_migration_entry_ok() {
   fi
   case "$n" in
     manifests/migration-metadata.json) return 0 ;;
-    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" || "$n" == "migration/$basesnmphealth" || "$n" == "migration/$basesnmpalerts" || "$n" == "migration/$basesnmpinterfaces" || "$n" == "migration/$basesnmplldp" || "$n" == "migration/$basesnmpifh" || "$n" == "migration/$basesnmpnrules" || "$n" == "migration/$baseselfhealing" || "$n" == "migration/$basecatalogprovenance" || "$n" == "migration/$basecommunity" || "$n" == "migration/$basemineindex" ]] && return 0; return 1 ;;
+    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" || "$n" == "migration/$basesnmphealth" || "$n" == "migration/$basesnmpalerts" || "$n" == "migration/$basesnmpinterfaces" || "$n" == "migration/$basesnmplldp" || "$n" == "migration/$basesnmpifh" || "$n" == "migration/$basesnmpnrules" || "$n" == "migration/$baseselfhealing" || "$n" == "migration/$basecatalogprovenance" || "$n" == "migration/$basecommunity" || "$n" == "migration/$basemineindex" || "$n" == "migration/$basesmarteralerts" ]] && return 0; return 1 ;;
     *) return 1 ;;
   esac
 }
@@ -454,6 +468,7 @@ mpm_id_for_basename() {
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_SCRIPT_CATALOG_PROVENANCE")" ]]; then printf '%s\n' "$MPM_ID_SCRIPT_CATALOG_PROVENANCE"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_SCRIPT_COMMUNITY_FOUNDATION")" ]]; then printf '%s\n' "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_SCRIPT_COMMUNITY_MINE_INDEX")" ]]; then printf '%s\n' "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_SMARTER_ALERTS")" ]]; then printf '%s\n' "$MPM_ID_SMARTER_ALERTS"; return 0; fi
   return 1
 }
 
