@@ -66,7 +66,7 @@ test('the old pre-Phase-7 hard rules and queue claims cannot return', () => {
   assert.doesNotMatch(NEXT, /Nothing below is blocked on engineering/);
   assert.doesNotMatch(NEXT, /Open for the founder before a second real MSP/);
   assert.doesNotMatch(ROADMAP, /\| 6, 7, 8, 9 \|[^\n]*Predominantly UNBUILT/);
-  assert.match(ROADMAP, /Last revised: 2026-08-22/);
+  assert.match(ROADMAP, /Last revised: 2026-08-23/);
 });
 
 test('T-0 and T-6 tell the truth about reclaim versus the implemented lifecycle', () => {

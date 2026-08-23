@@ -55,7 +55,7 @@ function suite_mfa_policy_evaluate(array $claims, int $now, int $maxAge, int $cl
     return ['compliant' => true, 'reason' => 'ok'];
 }
 
-/* ── 8 West ID suite SSO: minimal HS256 JWT verify (inlined so the portal has
+/* ── 8 West ID suite SSO: strict HS256/RS256 JWT verify (inlined so the portal has
    no new lib file; the Phase 5.1 hermetic fixture copies lib files by name). ── */
 function suite_jwt_b64url_decode(string $data): string
 {
