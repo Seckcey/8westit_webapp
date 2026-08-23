@@ -69,6 +69,9 @@ function suite_jwt_verify(string $token, string $secret, string $issuer): ?array
     if (count($parts) !== 3) return null;
     [$header, $body, $sig] = $parts;
 
+    $decodedHeader = json_decode(suite_jwt_b64url_decode($header), true);
+    if (!is_array($decodedHeader) || ($decodedHeader['alg'] ?? '') !== 'HS256') return null;
+
     $expected = rtrim(strtr(base64_encode(hash_hmac('sha256', "$header.$body", $secret, true)), '+/', '-_'), '=');
     if (!hash_equals($expected, $sig)) return null;
 
@@ -99,6 +102,11 @@ function suite_jwt_verify_reason(string $token, string $secret, string $issuer):
     if (count($parts) !== 3) return [null, 'malformed_token'];
     [$header, $body, $sig] = $parts;
 
+    $decodedHeader = json_decode(suite_jwt_b64url_decode($header), true);
+    if (!is_array($decodedHeader) || ($decodedHeader['alg'] ?? '') !== 'HS256') {
+        return [null, 'unexpected_algorithm'];
+    }
+
     $expected = rtrim(strtr(base64_encode(hash_hmac('sha256', "$header.$body", $secret, true)), '+/', '-_'), '=');
     if (!hash_equals($expected, $sig)) return [null, 'bad_signature'];
 
@@ -109,6 +117,105 @@ function suite_jwt_verify_reason(string $token, string $secret, string $issuer):
     if (empty($payload['sub']) || empty($payload['email'])) return [null, 'missing_claims'];
 
     return [$payload, null];
+}
+
+function suite_jwt_asn1_length(int $length): string
+{
+    if ($length < 128) return chr($length);
+    $bytes = ltrim(pack('N', $length), "\0");
+    return chr(0x80 | strlen($bytes)) . $bytes;
+}
+
+function suite_jwt_asn1_integer(string $bytes): string
+{
+    $bytes = ltrim($bytes, "\0") ?: "\0";
+    if ((ord($bytes[0]) & 0x80) !== 0) $bytes = "\0" . $bytes;
+    return "\x02" . suite_jwt_asn1_length(strlen($bytes)) . $bytes;
+}
+
+function suite_jwt_jwk_public_key(array $jwk): ?string
+{
+    if (($jwk['kty'] ?? '') !== 'RSA' || empty($jwk['n']) || empty($jwk['e'])) return null;
+    $modulus = suite_jwt_b64url_decode((string)$jwk['n']);
+    $exponent = suite_jwt_b64url_decode((string)$jwk['e']);
+    if ($modulus === '' || $exponent === '') return null;
+    $rsa = suite_jwt_asn1_integer($modulus) . suite_jwt_asn1_integer($exponent);
+    $rsa = "\x30" . suite_jwt_asn1_length(strlen($rsa)) . $rsa;
+    $algorithm = hex2bin('300d06092a864886f70d0101010500');
+    $bitString = "\x03" . suite_jwt_asn1_length(strlen($rsa) + 1) . "\0" . $rsa;
+    $spki = $algorithm . $bitString;
+    $spki = "\x30" . suite_jwt_asn1_length(strlen($spki)) . $spki;
+    return "-----BEGIN PUBLIC KEY-----\n" . chunk_split(base64_encode($spki), 64, "\n") . "-----END PUBLIC KEY-----\n";
+}
+
+/** @return array{0: array<string,mixed>|null,1:string|null} */
+function suite_jwt_verify_rs256_reason(string $token, array $jwks, string $issuer): array
+{
+    $parts = explode('.', $token);
+    if (count($parts) !== 3) return [null, 'malformed_token'];
+    [$header, $body, $sig] = $parts;
+    $decodedHeader = json_decode(suite_jwt_b64url_decode($header), true);
+    if (!is_array($decodedHeader) || ($decodedHeader['alg'] ?? '') !== 'RS256') return [null, 'unexpected_algorithm'];
+    $kid = (string)($decodedHeader['kid'] ?? '');
+    if ($kid === '') return [null, 'missing_kid'];
+    $match = null;
+    foreach ((array)($jwks['keys'] ?? []) as $jwk) {
+        if (is_array($jwk) && hash_equals((string)($jwk['kid'] ?? ''), $kid)) { $match = $jwk; break; }
+    }
+    if ($match === null || ($match['alg'] ?? 'RS256') !== 'RS256') return [null, 'unknown_kid'];
+    $publicKey = suite_jwt_jwk_public_key($match);
+    if ($publicKey === null) return [null, 'bad_jwk'];
+    if (openssl_verify($header . '.' . $body, suite_jwt_b64url_decode($sig), $publicKey, OPENSSL_ALGO_SHA256) !== 1) {
+        return [null, 'bad_signature'];
+    }
+    $payload = json_decode(suite_jwt_b64url_decode($body), true);
+    if (!is_array($payload)) return [null, 'bad_payload'];
+    if (($payload['iss'] ?? '') !== $issuer) return [null, 'wrong_issuer'];
+    if (($payload['exp'] ?? 0) < time()) return [null, 'expired_token'];
+    if (empty($payload['sub']) || empty($payload['email'])) return [null, 'missing_claims'];
+    return [$payload, null];
+}
+
+function suite_jwt_load_jwks(string $url, string $cachePath, int $ttl = 3600, bool $force = false): ?array
+{
+    $read = static function (string $path): ?array {
+        $decoded = is_readable($path) ? json_decode((string)file_get_contents($path), true) : null;
+        return is_array($decoded) && is_array($decoded['keys'] ?? null) ? $decoded : null;
+    };
+    if (!$force && is_file($cachePath) && filemtime($cachePath) >= time() - $ttl) return $read($cachePath);
+    $body = @file_get_contents($url, false, stream_context_create(['http' => ['timeout' => 3]]));
+    $decoded = is_string($body) ? json_decode($body, true) : null;
+    if (is_array($decoded) && is_array($decoded['keys'] ?? null)) {
+        $temp = $cachePath . '.' . bin2hex(random_bytes(6)) . '.tmp';
+        if (@file_put_contents($temp, $body, LOCK_EX) !== false) @rename($temp, $cachePath);
+        @unlink($temp);
+        return $decoded;
+    }
+    return is_file($cachePath) && filemtime($cachePath) >= time() - 86400 ? $read($cachePath) : null;
+}
+
+/** @return array{0: array<string,mixed>|null,1:string|null} */
+function suite_jwt_verify_configured(string $token, array $sso): array
+{
+    $parts = explode('.', $token);
+    $header = count($parts) === 3 ? json_decode(suite_jwt_b64url_decode($parts[0]), true) : null;
+    if (!is_array($header)) return [null, 'malformed_token'];
+    $alg = (string)($header['alg'] ?? '');
+    $allowed = (array)($sso['token_algorithms'] ?? ['HS256']);
+    $issuer = (string)($sso['issuer'] ?? 'https://id.8westit.com');
+    if (!in_array($alg, $allowed, true)) return [null, 'unexpected_algorithm'];
+    if ($alg === 'HS256') return suite_jwt_verify_reason($token, (string)($sso['sso_secret'] ?? ''), $issuer);
+    if ($alg !== 'RS256') return [null, 'unexpected_algorithm'];
+    $url = (string)($sso['jwks_url'] ?? rtrim($issuer, '/') . '/.well-known/jwks.json');
+    $cache = (string)($sso['jwks_cache_path'] ?? sys_get_temp_dir() . '/milepost-ewid-jwks.json');
+    $jwks = suite_jwt_load_jwks($url, $cache);
+    if ($jwks === null) return [null, 'jwks_unavailable'];
+    $result = suite_jwt_verify_rs256_reason($token, $jwks, $issuer);
+    if ($result[0] === null && $result[1] === 'unknown_kid') {
+        $fresh = suite_jwt_load_jwks($url, $cache, 3600, true);
+        if ($fresh !== null) $result = suite_jwt_verify_rs256_reason($token, $fresh, $issuer);
+    }
+    return $result;
 }
 
 /**
@@ -397,11 +504,7 @@ function suite_sso_current_claims_reason(): array
     if (!is_array($sso) || empty($sso['enabled'])) return [null, 'sso_disabled'];
     $token = (string)($_COOKIE[(string)($sso['cookie_name'] ?? 'ewid_token')] ?? '');
     if ($token === '') return [null, 'no_cookie'];
-    return suite_jwt_verify_reason(
-        $token,
-        (string)($sso['sso_secret'] ?? ''),
-        (string)($sso['issuer'] ?? 'https://id.8westit.com')
-    );
+    return suite_jwt_verify_configured($token, $sso);
 }
 
 /**
