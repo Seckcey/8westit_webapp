@@ -22,7 +22,11 @@
  */
 declare(strict_types=1);
 
-if (is_file(__DIR__ . '/../lib/alert_workflow.php')) require_once __DIR__ . '/../lib/alert_workflow.php';
+// The DB isolation harness copies this cron into a disposable portal tree and injects its own
+// bootstrap. Keep that seam pure; production still loads the real workflow helper before dispatch.
+if (!defined('MP_ALERTS_DISPATCH_SEAM_ONLY') && is_file(__DIR__ . '/../lib/alert_workflow.php')) {
+    require_once __DIR__ . '/../lib/alert_workflow.php';
+}
 if (!function_exists('alert_workflow_mute_reason')) {
     function alert_workflow_mute_reason(PDO $pdo, int $tenantId, string $source, int $sourceId, string $now): ?string
     { return null; }

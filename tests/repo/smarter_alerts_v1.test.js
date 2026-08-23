@@ -41,6 +41,7 @@ test('workflow is one tenant-owned table shared by all three alert families',()=
 });
 
 test('mute never hides or resolves an alert and every outbox checks current mute truth',()=>{
+  assert.match(DISPATCH,/!defined\('MP_ALERTS_DISPATCH_SEAM_ONLY'\)/,'the disposable DB harness must retain its injected bootstrap');
   assert.doesNotMatch(WORKFLOW,/UPDATE alerts SET status='resolved'/);
   assert.match(WORKFLOW,/UPDATE alert_deliveries SET status='skipped'/);
   assert.match(WORKFLOW,/UPDATE network_alert_deliveries SET status='skipped'/);
