@@ -1,6 +1,8 @@
 # Smarter Alerts v1
 
-Status: **implemented and tested in source; not merged, deployed, migrated, signed, or rolled out.**
+Status: **portal and additive migration deployed 2026-08-22 at
+`52315793178f487f01314b3f6fe276642acec170`; Windows agent 1.22.0 is not signed or rolled out, and
+named-device sensor acceptance remains open.**
 
 ## What v1 adds
 
@@ -29,8 +31,9 @@ Status: **implemented and tested in source; not merged, deployed, migrated, sign
 - Automatic discovery of customer-critical processes.
 - Custom metric authoring or richer dependency maps.
 
-## Release boundary
+## Remaining release boundary
 
-The source uses Windows agent version `1.22.0`. Releasing it requires green CI, a separately approved merge,
-the protected `smarter_alerts_v1` migration, a signed agent build, and a named-device acceptance check. None of
-those production actions are authorized by this implementation record.
+PR #396 merged with green CI. Protected audit `32610595157`, deploy `32610633946`, and zero-delta
+post-audit `32610701951` passed; the exact `alert_workflows` schema is live and the portal reports the
+accepted SHA above. The remaining boundary is the Windows side: sign agent version `1.22.0` and perform a
+separately authorized named-device acceptance check before any client or fleet rollout.

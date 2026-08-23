@@ -276,6 +276,13 @@ if ($method === 'POST') {
         if (is_file($sigLib)) { require_once $sigLib; script_signal_handle_completion($pdo, $jobId, (int)$agent['id'], $status, $output); }
     } catch (Throwable $e) { /* signal evaluation must never break the job result write */ }
 
+    // Smarter Alerts custom metrics: successful attributed scheduled scripts may report bounded
+    // custom_* numeric samples. Post-write and defensive, matching the script-signal hook above.
+    try {
+        $metricLib = __DIR__ . '/../../lib/script_metric.php';
+        if (is_file($metricLib)) { require_once $metricLib; script_metric_handle_completion($pdo, $jobId, (int)$agent['id'], $status, $output); }
+    } catch (Throwable $e) { /* metric evaluation must never break the job result write */ }
+
     // Self-Healing v2 outcome hook. Job persistence remains authoritative; the passive verifier catches a
     // missed convergence attempt, so outcome storage trouble cannot turn a real agent result into an HTTP error.
     try {

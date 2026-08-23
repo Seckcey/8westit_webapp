@@ -80,7 +80,8 @@ layout_header('Alerts', $user);
     </div>
     <p class="muted small">These rules apply to enrolled computers, not SNMP network-device incidents. The most specific rule wins: <b>Global → Client → Site → Group → Device</b>.
        Any measurement you don't set here falls back to Milepost's built-in defaults, so alerting
-       works out of the box.</p>
+       works out of the box. A custom measurement appears after a successful scheduled script prints
+       a full line like <code>MP-METRIC: custom_backup_age_hours=2</code>.</p>
     <div id="rules-list"><p class="small"><span class="mp-skel"></span> <span class="mp-skel"></span></p></div>
 
     <form id="rule-editor" class="rule-editor" hidden>

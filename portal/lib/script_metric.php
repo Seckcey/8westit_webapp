@@ -1,0 +1,103 @@
+<?php
+/**
+ * Milepost — Smarter Alerts: custom metrics from successful scheduled scripts.
+ *
+ * A scheduled script may print one or more complete lines shaped like:
+ *
+ *   MP-METRIC: custom_backup_age_hours=2
+ *
+ * Only attributed scheduled jobs with status `done` are accepted. Keys live in the reserved
+ * `custom_` namespace, values are finite and bounded, and one run may contribute at most sixteen
+ * unique keys. Samples reuse agent_metric_samples and the existing threshold-alert engine; there is
+ * no parallel state machine and no new database table.
+ *
+ * The completion hook runs after the durable job-result write and is best-effort. A broken metric
+ * line or storage/evaluation failure can never turn a real job result into an HTTP error.
+ */
+declare(strict_types=1);
+
+// Entry points have already loaded bootstrap. Alerts is conditional so the hermetic suite can
+// define alert stubs before this file is loaded and remain config/DB-free.
+if (!function_exists('alerts_evaluate')) {
+    $__mpAlerts = __DIR__ . '/alerts.php';
+    if (is_file($__mpAlerts)) require_once $__mpAlerts;
+}
+unset($__mpAlerts);
+
+const MP_SCRIPT_METRIC_MAX_SAMPLES = 16;
+const MP_SCRIPT_METRIC_ABS_MAX = 1000000000000.0;
+
+/**
+ * Pure evaluator. Returns a list of [metric_key, instance, value] samples.
+ *
+ * The whole trimmed line must match. Duplicate keys are deterministic (last valid value wins),
+ * malformed/out-of-range lines are ignored, and new keys beyond the sixteen-key ceiling are
+ * ignored. Instances/labels are deliberately not part of this first slice.
+ */
+function script_metric_eval(string $output): array
+{
+    if ($output === '') return [];
+    $values = [];
+    foreach (preg_split('/\r\n|\r|\n/', $output) as $line) {
+        $line = trim((string)$line);
+        if (!preg_match(
+            '/^MP-METRIC:\s*(custom_[a-z0-9][a-z0-9_]{0,32})\s*=\s*(-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)$/',
+            $line,
+            $m
+        )) continue;
+        $key = (string)$m[1];
+        $value = (float)$m[2];
+        if (!is_finite($value) || abs($value) > MP_SCRIPT_METRIC_ABS_MAX) continue;
+        if (!array_key_exists($key, $values) && count($values) >= MP_SCRIPT_METRIC_MAX_SAMPLES) continue;
+        $values[$key] = $value;
+    }
+
+    $samples = [];
+    foreach ($values as $key => $value) $samples[] = [$key, '', $value];
+    return $samples;
+}
+
+/**
+ * Store and evaluate custom samples from one completed scheduled job. Never throws ordinary
+ * failures; tenancy refusals remain loud so a caller cannot mistake a mis-scoped write for success.
+ */
+function script_metric_handle_completion(PDO $pdo, int $jobId, int $agentId, string $status, string $output): void
+{
+    try {
+        if ($jobId <= 0 || $agentId <= 0 || $status !== 'done') return;
+        $samples = script_metric_eval($output);
+        if (!$samples) return;
+
+        // Both job id and agent id must match the dispatch attribution. An ordinary ad-hoc/tool job
+        // cannot inject monitoring history merely by printing the marker.
+        $q = $pdo->prepare('SELECT schedule_id, script_id FROM script_dispatch_links WHERE job_id=? AND agent_id=?');
+        $q->execute([$jobId, $agentId]);
+        if (!is_array($q->fetch())) return;
+
+        $sampledAt = gmdate('Y-m-d H:i:s');
+        $ph = implode(',', array_fill(0, count($samples), '(?,?,?,?,?)'));
+        $ins = $pdo->prepare(
+            'INSERT INTO agent_metric_samples (agent_id, metric_key, instance, value, sampled_at) VALUES ' . $ph .
+            ' ON DUPLICATE KEY UPDATE value=VALUES(value)'
+        );
+        $args = [];
+        foreach ($samples as [$key, $instance, $value]) {
+            $args[] = $agentId;
+            $args[] = $key;
+            $args[] = $instance;
+            $args[] = $value;
+            $args[] = $sampledAt;
+        }
+        $ins->execute($args);
+
+        // Reuse the existing sustained-duration, hysteresis, dedupe, notification, and tenant-aware
+        // policy path. Storage remains useful even while the master alert gate is off.
+        if (function_exists('alerts_enabled') && function_exists('alerts_evaluate') && alerts_enabled()) {
+            alerts_evaluate($pdo, $agentId, $samples, $sampledAt);
+        }
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;
+    } catch (Throwable $e) {
+        error_log('script_metric_handle_completion failed (job ' . $jobId . '): ' . $e->getMessage());
+    }
+}

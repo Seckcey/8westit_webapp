@@ -516,6 +516,10 @@ function webhook_target_string(array $w): string
 
 function alert_metric_label(string $mk, string $inst): string
 {
+    if (preg_match('/^custom_([a-z0-9][a-z0-9_]{0,32})$/', $mk, $m)) {
+        $base = 'Custom: ' . ucfirst(str_replace('_', ' ', (string)$m[1]));
+        return $inst !== '' ? ($base . ' ' . $inst) : $base;
+    }
     $base = [
         'cpu' => 'CPU', 'mem' => 'Memory', 'disk_pct' => 'Disk', 'disk_free_gb' => 'Disk free',
         'disk_health' => 'Disk health', 'net_up_kbps' => 'Upload', 'net_down_kbps' => 'Download',

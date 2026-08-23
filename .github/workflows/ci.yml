@@ -474,6 +474,14 @@ jobs:
           set -euo pipefail
           php portal/tests/script_signal_test.php
 
+      # Smarter Alerts custom metrics: strict marker grammar, successful scheduled-job attribution,
+      # bounded storage, and existing-alert-engine reuse. DB-free capture-double suite.
+      - name: Run custom-metric tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/script_metric_test.php
+
       # Phase 6.0c: Westy chat bubble — schema contract, grounding prompt boundaries, and the
       # renderer's fail-closed behavior. DB-free (stubs only): no config.php, database, or provider.
       - name: Run Westy chat bubble tests (PHP, DB-free)
