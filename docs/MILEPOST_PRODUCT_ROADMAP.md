@@ -4,14 +4,14 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-08-22 — **Smarter Alerts v1 portal and database foundation are live; custom metrics are
-implemented in the next source slice.** Self-Healing v2 and tenant script sharing are live for both active tenants.
+Last revised: 2026-08-23 — **Smarter Alerts v1, scheduled-script custom metrics,
+and RS256 suite-token verification are live.** Self-Healing v2 and tenant script sharing are live for both active tenants.
 The passive verifier and event runner execute every minute. Both tenants have all 47 Built-in scripts, a
 global production-signal policy, and six exact approved/enabled v2 rules covering five guarded repairs.
 Community publish/import/upgrade gates are on; the shelf starts honestly at zero publications until a tenant
 shares its first real approved script. Production portal source is
-`52315793178f487f01314b3f6fe276642acec170`. Next protected release uses
-`expected_current_sha=52315793178f487f01314b3f6fe276642acec170`. PR #387 merged the four-hour Windows transfer
+`e99f4ea51b735f662af3f6ec719871bd4ad16d53`. The next protected release must
+use `expected_current_sha=e99f4ea51b735f662af3f6ec719871bd4ad16d53`. PR #387 merged the four-hour Windows transfer
 window, explicit expired-ticket diagnostics, and private-relay viewer guidance. Exact-main CI `32556047632`,
 pre-deploy audit `32556411324`, protected deploy `32556446765`, and zero-delta post-audit `32556536097` all
 passed. EC2 directly reported the exact accepted SHA, active Apache/MySQL, Git-identical changed runtime files,
@@ -34,12 +34,22 @@ endpoint, network availability, and interface alerts. Muting never hides or reso
 agent/package 1.22.0 is not signed or rolled out; named-device sensor acceptance remains open. See
 [`SMARTER_ALERTS_V1.md`](SMARTER_ALERTS_V1.md).
 
-Source checkpoint 2026-08-22 — **the migration-free custom-metrics follow-up is implemented on branch
-`codex/smarter-alerts-custom-metrics`, but is not merged or deployed.** Successful attributed scheduled
+Production checkpoint 2026-08-23 — **the migration-free custom-metrics
+follow-up merged in PR #397 and is deployed inside the current `e99f4ea`
+release.** Successful attributed scheduled
 scripts can emit up to sixteen finite, bounded `custom_*` numbers into the existing tenant-scoped metric and
 alert engine. Failed/unattributed jobs are inert; the rule editor exposes only keys observed under the bound
 tenant; there is no new agent, table, provider, SMS/push channel, instance label, or parallel alert engine.
 See [`SMARTER_ALERTS_CUSTOM_METRICS.md`](SMARTER_ALERTS_CUSTOM_METRICS.md).
+The release also carries PR #398's strict RS256/JWKS verifier in explicit
+`HS256,RS256` overlap. Exact-main CI run `32623133065`, protected deploy run
+`32623472376`, and receiver backup
+`/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260823T063928Z-e99f4ea51b735f662af3f6ec719871bd4ad16d53.wZv2ki`
+passed. A fresh signed-in 8 West ID session entered Milepost after the issuer
+switched to RS256 at `2026-08-23T07:04:43Z`. Keep overlap through at least
+`2026-08-23T16:04:43Z`; after a clean observation window, contract to
+RS256-only, repeat acceptance, and then remove Milepost's identity-only suite
+secret.
 
 Previous revision 2026-08-21 — The Self-Healing v2 and tenant script-sharing source chain was merged through
 `2470415280e8eda2638d62c5a9ad17ca2d7fe36a`; its four database foundations were applied in order through
@@ -59,7 +69,8 @@ error/discard rates on all 18 interfaces per AP. Discovery, LLDP, and availabili
 and the canary returned every SNMP gate, profile, collector, lease, marker, and timer to off/quiet state.
 The earlier real alert CRITICAL and RESOLVED messages are now provider-traced as delivered, closing the
 remaining mail evidence gap. This is one named-client scope, never fleet-wide authorization.
-**Current accepted production SHA `17b8fadf7eb1f468b7e9760aa32a488c36686b3e`; next
+**At that checkpoint the accepted production SHA was
+`17b8fadf7eb1f468b7e9760aa32a488c36686b3e`; the next deployment then used
 `expected_current_sha=17b8fadf7eb1f468b7e9760aa32a488c36686b3e`.** The `04f5633…` SNMP closeout release above is
 historical; the current live-only Windows installer/RustDesk hotfix line and the database-only feature
 foundation are reconciled in the new production record. Interface-history evidence:
@@ -925,7 +936,7 @@ bootstrapped on EC2: dedicated `mpdeploy` receiver identity (forced command, pin
 fail-closed on 104 discrepancies (103 mode-only + `.user.ini`) which were reconciled by approved plan, then
 `AUDIT OK` (run 29640186108) and the controlled adoption `ADOPT OK` (run 29640303064) recorded accepted
 baseline `28b8d537…`. **The EC2 tree IS the accepted protected-deployment baseline**, and protected deploys
-are live. Current production is `04f5633af560602e91e826cbf2cf29fb13a2e301`, the production-closeout
+are live. At that checkpoint production was `04f5633af560602e91e826cbf2cf29fb13a2e301`, the production-closeout
 record for the protected default-off SNMP health, availability-alert, interface-history, and LLDP release
 described at the top of this roadmap. The earlier
 `252a25d789f1ed3d5de8930b398cde1f7a8a9bfa` client-scoped setup/presentation release and
