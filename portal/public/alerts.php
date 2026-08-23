@@ -61,12 +61,12 @@ layout_header('Alerts', $user);
     <div class="alert" id="network-rules-unavailable" hidden>Interface alert rules are not ready yet; other alert sources below are still current.</div>
     <table class="grid">
       <thead>
-        <tr><th>Severity</th><th>Device</th><th>Problem</th><th>Started</th><th>Status</th><th></th></tr>
+        <tr><th>Severity</th><th>Device</th><th>Problem</th><th>Started</th><th>Status</th><th>Owner</th><th></th></tr>
       </thead>
       <tbody id="alerts-body">
-        <tr><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
-        <tr><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
-        <tr><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
+        <tr><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
+        <tr><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
+        <tr><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
       </tbody>
     </table>
   </section>
@@ -224,7 +224,7 @@ layout_header('Alerts', $user);
     const list = data.alerts || [];
     if (!list.length) {
       const tr = el('tr'); const td0 = el('td');
-      td0.colSpan = 6;
+      td0.colSpan = 7;
       td0.appendChild(emptyBox('✅', state === 'active'
         ? 'All clear — no active alerts right now.'
         : 'No alerts in this view.'));
@@ -240,9 +240,40 @@ layout_header('Alerts', $user);
       tr.appendChild(el('td', null, a.message));
       tr.appendChild(el('td', 'muted', humanAge(a.age_secs) + ' ago'));
       tr.appendChild(td(statusTag(a)));
+      const owner = el('td', 'muted small');
+      if (data.workflow_ready) {
+        const select = el('select');
+        const none = el('option', null, 'Unassigned'); none.value = '0'; select.appendChild(none);
+        for (const user of (data.workflow_users || [])) {
+          const option = el('option', null, user.name); option.value = String(user.id);
+          if (Number(a.assigned_user_id || 0) === Number(user.id)) option.selected = true;
+          select.appendChild(option);
+        }
+        select.addEventListener('change', async () => {
+          select.disabled = true;
+          const result = await post({action:'workflow_assign', source:a.workflow_source, id:a.id, assignee_id:select.value});
+          if (!result.ok) window.mpToast('Assignment failed'); else window.mpToast('Assignment saved');
+          load();
+        });
+        owner.appendChild(select);
+      } else owner.textContent = '—';
+      tr.appendChild(owner);
       const act = el('td');
       if (a.status === 'open') act.appendChild(btn('Acknowledge', 'btn-sm btn-ghost', () => act1(a.ack_action || 'ack', a.id)));
       if (a.can_resolve && (a.status === 'open' || a.status === 'acked')) act.appendChild(btn('Resolve', 'btn-sm btn-ghost', () => act1('resolve', a.id)));
+      if (data.workflow_ready && (a.status === 'open' || a.status === 'acked')) {
+        if (a.is_muted) {
+          const unmute = btn('Unmute', 'btn-sm btn-ghost', () => workflowMute(a, 0));
+          unmute.title = a.muted_until ? ('Muted until ' + a.muted_until + ' UTC') : 'Muted';
+          act.appendChild(unmute);
+        } else {
+          const choices = el('select', 'small');
+          [['15','15m'],['60','1h'],['240','4h'],['1440','1d']].forEach(([v,l]) => { const o=el('option',null,l);o.value=v;choices.appendChild(o); });
+          choices.value = '60';
+          act.appendChild(choices);
+          act.appendChild(btn('Mute', 'btn-sm btn-ghost', () => workflowMute(a, Number(choices.value))));
+        }
+      }
       tr.appendChild(act);
       body.appendChild(tr);
     }
@@ -266,6 +297,13 @@ layout_header('Alerts', $user);
         ? 'Acknowledged' : 'Resolved');
       load();
     }
+  }
+
+  async function workflowMute(alert, minutes) {
+    const result = await post({action:'workflow_mute', source:alert.workflow_source, id:alert.id, minutes});
+    if (result && result.ok) window.mpToast(minutes === 0 ? 'Notifications unmuted' : 'Notifications muted');
+    else window.mpToast('Mute change failed');
+    load();
   }
 
   /* ── Rules list ─────────────────────────────────────────────────────────── */

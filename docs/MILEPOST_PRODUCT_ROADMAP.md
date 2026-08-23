@@ -24,6 +24,15 @@ canonical [`resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md),
 [`Frankie canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md), and
 [`production activation record`](deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
 
+Source checkpoint 2026-08-22 — **Smarter Alerts v1 is implemented on branch
+`codex/smarter-alerts-v1`, but is not merged, deployed, migrated, signed, or rolled out.** The bounded slice
+adds default-on Windows System/Application Event Log error sensing, explicit-policy process watches, default
+alert rules, and tenant-safe technician assignment plus timed notification muting across endpoint, network
+availability, and interface alerts. Muting never hides or resolves an incident. The additive workflow table
+has a checksum-pinned protected migration path, and Windows agent/package version is 1.22.0. SMS/push, custom
+metrics, automatic process discovery, and richer dependency modelling remain later work. See
+[`SMARTER_ALERTS_V1.md`](SMARTER_ALERTS_V1.md).
+
 Previous revision 2026-08-21 — The Self-Healing v2 and tenant script-sharing source chain was merged through
 `2470415280e8eda2638d62c5a9ad17ca2d7fe36a`; its four database foundations were applied in order through
 database-only protected runs `32554087421`, `32554130808`, `32554169787`, and `32554210713`. At that checkpoint

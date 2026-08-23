@@ -22,6 +22,16 @@
  */
 declare(strict_types=1);
 
+// The DB isolation harness copies this cron into a disposable portal tree and injects its own
+// bootstrap. Keep that seam pure; production still loads the real workflow helper before dispatch.
+if (!defined('MP_ALERTS_DISPATCH_SEAM_ONLY') && is_file(__DIR__ . '/../lib/alert_workflow.php')) {
+    require_once __DIR__ . '/../lib/alert_workflow.php';
+}
+if (!function_exists('alert_workflow_mute_reason')) {
+    function alert_workflow_mute_reason(PDO $pdo, int $tenantId, string $source, int $sourceId, string $now): ?string
+    { return null; }
+}
+
 if (PHP_SAPI !== 'cli') {
     http_response_code(403);
     header('Content-Type: text/plain; charset=utf-8');
@@ -71,6 +81,15 @@ function mp_alert_dispatch_candidate(
             $lock->execute([(int)$candidate['id'], $tenantId, $now]);
             $current = $lock->fetch();
             if (!is_array($current)) return null;
+
+            $muteReason = alert_workflow_mute_reason($transactionPdo, $tenantId, 'endpoint', (int)$candidate['alert_id'], $now);
+            if ($muteReason !== null) {
+                $skip = tenant_prepare($transactionPdo,
+                    "UPDATE alert_deliveries SET status='skipped',last_error=? WHERE id=? AND tenant_id=? AND status='pending'",
+                    $tenantId);
+                $skip->execute([$muteReason,(int)$candidate['id'],$tenantId]);
+                return 'skipped';
+            }
 
             if (maintenance_active_for_agent((int)$candidate['agent_id'], $nowTs)) return 'held';
 
@@ -166,6 +185,11 @@ function mp_network_alert_dispatch_candidate(
             $current=$lock->fetch();
             if(!is_array($current))return null;
 
+            $muteReason=alert_workflow_mute_reason($transactionPdo,$tenantId,'network',(int)$candidate['network_alert_id'],$now);
+            if($muteReason!==null){$skip=tenant_prepare($transactionPdo,
+                "UPDATE network_alert_deliveries SET status='skipped',last_error=? WHERE id=? AND tenant_id=? AND status='pending'",$tenantId);
+                $skip->execute([$muteReason,(int)$candidate['id'],$tenantId]);return'skipped';}
+
             [$subject,$body]=snmp_network_alert_email_render($candidate,(string)$candidate['event'],$base);
             $channel=(string)$candidate['channel'];$err=null;$ok=false;
             try{
@@ -246,6 +270,10 @@ function mp_network_rule_dispatch_candidate(
                   AND (next_try_at IS NULL OR next_try_at<=?) FOR UPDATE",$tenantId);
             $lock->execute([(int)$candidate['id'],$tenantId,$now]);$current=$lock->fetch();
             if(!is_array($current))return null;
+            $muteReason=alert_workflow_mute_reason($tx,$tenantId,'network_rule',(int)$candidate['network_rule_alert_id'],$now);
+            if($muteReason!==null){$skip=tenant_prepare($tx,"UPDATE network_rule_deliveries SET status='skipped',last_error=?
+                WHERE id=? AND tenant_id=? AND status='pending'",$tenantId);
+                $skip->execute([$muteReason,(int)$candidate['id'],$tenantId]);return'skipped';}
             [$subject,$body]=snmp_network_rule_email_render($candidate,(string)$candidate['event'],$base);
             $channel=(string)$candidate['channel'];$err=null;$ok=false;
             try{
@@ -507,7 +535,7 @@ $sel = tenant_prepare($pdo,
 $sel->execute([tenant_require(), $now]);
 $rows = $sel->fetchAll();
 
-$sent = 0; $failed = 0; $retry = 0; $held = 0;
+$sent = 0; $failed = 0; $retry = 0; $held = 0; $skipped = 0;
 $tenantId = tenant_require();
 
 foreach ($rows as $candidate) {
@@ -534,8 +562,9 @@ foreach ($rows as $candidate) {
     elseif ($outcome === 'failed') $failed++;
     elseif ($outcome === 'retry') $retry++;
     elseif ($outcome === 'held') $held++;
+    elseif ($outcome === 'skipped') $skipped++;
 }
-$line("outbox: sent={$sent} retry={$retry} failed={$failed} held={$held} (scanned=" . count($rows) . ')');
+$line("outbox: sent={$sent} retry={$retry} failed={$failed} held={$held} skipped={$skipped} (scanned=" . count($rows) . ')');
 
 /* ── 2b) Drain the separate SNMP network-device delivery outbox. No agent maintenance,
           dependency, automation, or service-ticket semantics are inherited here. ──────────── */

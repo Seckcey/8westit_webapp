@@ -802,9 +802,10 @@ test('CI runs the pure, audit, schema, and runtime proofs exactly once', () => {
   }
 });
 
-test('the handoff is honest about the dark application release, applied database foundation, and containment', () => {
+test('the handoff is honest about the application release, live gates, database foundation, and containment', () => {
   const doc = read(rel.doc).toLowerCase().replace(/\s+/g, ' ');
-  for (const phrase of ['dark application is deployed', 'admin-only, get-only',
+  for (const phrase of ['application and database foundation are deployed', 'community release gates are live',
+    'all three were activated on 2026-08-22', 'admin-only, get-only',
     'no data insert, update, delete, or backfill',
     'publisher history', 'withdrawn publications', 'never silently delete or rewrite',
     'review-token boundary', 'post-only', 'session-lock/concurrency',
@@ -829,7 +830,7 @@ test('current-state catalog handoff documents do not describe the dark release a
     '32556446765',
     '32556536097',
     'dark-deployed',
-    'production community gates remain off',
+    'community publish/import/upgrade gates are live',
   ]) {
     assert.ok(docs.includes(phrase), `current-state handoff documents must state: ${phrase}`);
   }

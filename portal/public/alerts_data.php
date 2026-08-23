@@ -9,6 +9,7 @@ require_once __DIR__ . '/../lib/alerts.php';
 require_once __DIR__ . '/../lib/snmp_network_alerts.php';
 require_once __DIR__ . '/../lib/snmp_network_rules.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
+require_once __DIR__ . '/../lib/alert_workflow.php';
 enforce_https();
 if (!current_user()) json_err('Unauthorized', 401);
 
@@ -113,6 +114,9 @@ usort($alerts, static function (array $a, array $b): int {
     return strcmp((string)$b['opened_at'], (string)$a['opened_at']);
 });
 $alerts = array_slice($alerts, 0, 300);
+$workflowReady = alert_workflow_schema_available(db());
+$alerts = alert_workflow_attach($alerts, db(), $now);
+$workflowUsers = $workflowReady ? alert_workflow_users(db()) : [];
 
 // ── Scope options (tenant-bounded; small lists) ────────────────────────────────────────────────
 // T-7: each read is inline, seam-routed where it touches a scoped table, and tenant-bounded —
@@ -202,7 +206,7 @@ foreach (maintenance_windows_list() as $w) {
 // ── Metric catalog + built-in defaults (for the rule editor) ───────────────────────────────────
 $def     = alert_default_thresholds();
 $metrics = [];
-foreach (['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'net_up_kbps', 'net_down_kbps', 'temp_c'] as $mk) {
+foreach (['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'net_up_kbps', 'net_down_kbps', 'temp_c', 'proc_running', 'eventlog_error_count'] as $mk) {
     $metrics[] = [
         'key'     => $mk,
         'label'   => alert_metric_label($mk, ''),
@@ -217,6 +221,8 @@ json_out([
     'open_count' => alerts_open_count(),
     'network_alerts_ready' => $networkAlertsReady,
     'network_rules_ready' => $networkRulesReady,
+    'workflow_ready' => $workflowReady,
+    'workflow_users' => $workflowUsers,
     'alerts'     => $alerts,
     'rules'      => $rules,
     'windows'    => $windows,

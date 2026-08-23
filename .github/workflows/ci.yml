@@ -520,6 +520,13 @@ jobs:
           set -euo pipefail
           php portal/tests/alert_state_machine_test.php
 
+      - name: Run Smarter Alerts workflow tests (PHP, SQLite)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/alert_workflow_test.php
+          php tools/deploy/tests/smarter_alerts_v1_migration_fixture_tests.php
+
       # 8 West IT 365 app drawer: the entitlement filter behind the Office-style waffle. The property
       # under test is that the drawer shows ONLY the suite apps the verified token says the viewer is
       # entitled to — a fixed list would advertise apps they may not be licensed for. DB-free and
@@ -941,8 +948,8 @@ jobs:
           # 726 -> 735 with the no-redirect realtime handshake and token-isolation coverage.
           # 794 -> 803 with the private-relay v3 section-aware TOML ownership,
           # preservation, semantic no-op, auxiliary merge, idempotence, and truthful recovery evidence.
-          if (-not ($output -match 'ALL 803 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 803 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          if (-not ($output -match 'ALL 818 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 818 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   # ── Job 6 ─────────────────────────────────────────────────────────────────────────────────────────

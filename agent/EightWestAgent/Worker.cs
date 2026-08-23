@@ -50,7 +50,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.21.3";
+            return "1.22.0";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -77,6 +77,8 @@ namespace EightWest.Agent
         // Empty/absent = monitor nothing. The collector reference lets each heartbeat re-apply it.
         private MetricsCollector _metrics;
         private List<string> _watchedServices = new List<string>();
+        private List<string> _watchedProcesses = new List<string>();
+        private EventLogWatch.Directive _eventLogDirective = new EventLogWatch.Directive();
 
         // --- AV/EDR posture sensor (Phase 6.1a) --- advertised by the "sensor_av_posture"
         // heartbeat directive (SENSING ONLY). Overwritten every cycle; absent/disabled = sample
@@ -380,6 +382,8 @@ namespace EightWest.Agent
             {
                 _metrics = new MetricsCollector();
                 _metrics.SetWatchedServices(_watchedServices);   // apply any directive that arrived first
+                _metrics.SetWatchedProcesses(_watchedProcesses);
+                _metrics.SetEventLogWatch(_eventLogDirective);
                 _metrics.SetAvPosture(_avDirective.Enabled, _avDirective.IntervalMinutes); // 6.1a: same
                 _metrics.SetRwCanary(_rwDirective.Enabled, _rwDirective.IntervalMinutes,
                                      _rwDirective.TripOpen, _state.AgentUid);              // 6.1b: same
@@ -763,6 +767,15 @@ namespace EightWest.Agent
             _watchedServices = ServiceWatch.ParseNames(
                 resp.ContainsKey("monitor_services") ? resp["monitor_services"] : null);
             _metrics?.SetWatchedServices(_watchedServices);
+
+            // Smarter Alerts v1. Process names are explicitly chosen in policy; Event Log error
+            // burst sensing is enabled by default and may be disabled by policy.
+            _watchedProcesses = ProcessWatch.ParseNames(
+                resp.ContainsKey("monitor_processes") ? resp["monitor_processes"] : null);
+            _eventLogDirective = EventLogWatch.ParseDirective(
+                resp.ContainsKey("monitor_event_logs") ? resp["monitor_event_logs"] : null);
+            _metrics?.SetWatchedProcesses(_watchedProcesses);
+            _metrics?.SetEventLogWatch(_eventLogDirective);
 
             // Phase 6.1a: "sensor_av_posture" directive — the AV/EDR posture sensor (SENSING ONLY).
             // Overwritten every cycle (absent => disabled), so removing the policy stops the

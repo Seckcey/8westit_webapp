@@ -11,6 +11,7 @@ require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping se
 require_once __DIR__ . '/../lib/alerts.php';
 require_once __DIR__ . '/../lib/snmp_network_alerts.php';
 require_once __DIR__ . '/../lib/snmp_network_rules.php';
+require_once __DIR__ . '/../lib/alert_workflow.php';
 enforce_https();
 $user = current_user();
 if (!$user) json_err('Unauthorized', 401);
@@ -44,6 +45,24 @@ if ($action === 'resolve') {
     $id = (int)($_POST['id'] ?? 0);
     $ok = alert_manual_resolve($id);
     if ($ok) audit($uid, null, 'alert_resolve', 'alert#' . $id);
+    json_out(['ok' => $ok]);
+}
+
+if ($action === 'workflow_assign') {
+    $source = (string)($_POST['source'] ?? '');
+    $id = (int)($_POST['id'] ?? 0);
+    $assigneeId = (int)($_POST['assignee_id'] ?? 0);
+    $ok = alert_workflow_assign($source, $id, $assigneeId, $uid);
+    if ($ok) audit($uid, null, 'alert_assign', $source . '#'.$id . ' user#'.$assigneeId);
+    json_out(['ok' => $ok]);
+}
+
+if ($action === 'workflow_mute') {
+    $source = (string)($_POST['source'] ?? '');
+    $id = (int)($_POST['id'] ?? 0);
+    $minutes = (int)($_POST['minutes'] ?? -1);
+    $ok = alert_workflow_mute($source, $id, $minutes, $uid);
+    if ($ok) audit($uid, null, $minutes > 0 ? 'alert_mute' : 'alert_unmute', $source . '#'.$id . ' minutes='.$minutes);
     json_out(['ok' => $ok]);
 }
 

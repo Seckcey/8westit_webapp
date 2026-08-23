@@ -33,7 +33,7 @@
        (7 on FRANKIE_DESKTOP). Stamping the real version makes the next update a true major
        upgrade that sweeps every stale entry in one pass. -->
   <?ifndef AgentVersion ?>
-  <?define AgentVersion = "1.21.3.0" ?>
+  <?define AgentVersion = "1.22.0.0" ?>
   <?endif?>
 
   <!-- Fail before WiX emits any package when a caller omits or changes -arch x64.
