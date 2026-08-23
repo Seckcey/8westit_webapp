@@ -19,6 +19,7 @@ const REMOTE=read('tools/deploy/remote_migrate.sh');
 const CONFIRM=read('tools/deploy/confirm_migration.sh');
 const DEPLOY=read('.github/workflows/deploy-production.yml');
 const APPLIER=read('tools/deploy/apply_smarter_alerts_v1_migration.php');
+const TENANCY_DB=read('portal/tests/tenancy_db_test.php');
 
 test('enabled-by-default Event Log sensing is bounded and process watching stays explicit',()=>{
   assert.match(POLICY,/function mp_monitor_event_logs_sanitize/);
@@ -34,6 +35,7 @@ test('enabled-by-default Event Log sensing is bounded and process watching stays
 test('workflow is one tenant-owned table shared by all three alert families',()=>{
   assert.match(MIG,/CREATE TABLE IF NOT EXISTS alert_workflows/);
   assert.match(MIG,/PRIMARY KEY \(tenant_id, source_type, source_id\)/);
+  assert.match(TENANCY_DB,/CREATE TABLE alert_workflows/,'the real two-tenant fixture must model the current scoped-table world');
   assert.match(WORKFLOW,/MP_ALERT_WORKFLOW_SOURCES = \['endpoint', 'network', 'network_rule'\]/);
   assert.match(WORKFLOW,/alert_workflow_source_exists/);
   assert.match(WORKFLOW,/g\.tenant_id=\?/,'endpoint ownership must derive through the agent');
