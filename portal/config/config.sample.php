@@ -147,6 +147,11 @@ return [
         'issuer'      => 'https://id.8westit.com',
         'sso_secret'  => 'CHANGE_ME_96_HEX',
         'cookie_name' => 'ewid_token',
+        // Deploy with both algorithms, flip ID, then leave RS256 only and
+        // remove sso_secret after the eight-hour legacy-token drain.
+        'token_algorithms' => ['HS256'],
+        'jwks_url' => 'https://id.8westit.com/.well-known/jwks.json',
+        'jwks_cache_path' => '/tmp/milepost-ewid-jwks.json',
         // off | report | enforce. Keep report until the suite-wide rollout gate.
         'mfa_policy_mode' => 'report',
         'mfa_max_age' => 2592000,
