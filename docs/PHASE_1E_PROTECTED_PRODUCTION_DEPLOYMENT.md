@@ -150,16 +150,26 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `17b8fadf7eb1f468b7e9760aa32a488c36686b3e` is the accepted live portal state as of 2026-08-21 PDT.
-> PR #387 merged the Windows installer four-hour transfer window and private-relay viewer guidance. Exact-main
+> `a598bad9979177c4f7553769c10e314e53c0aab1` is the accepted live portal state as of 2026-08-24 PDT.
+> PR #400 merged the durable Windows service-monitor containment. Pre-deploy audit `32757363504` proved
+> the prior `e99f4ea51b735f662af3f6ec719871bd4ad16d53` baseline, protected deploy `32757587912` advanced the
+> portal, and zero-delta post-audit `32757735212` re-read the new marker and returned `AUDIT OK`. **Next
+> `expected_current_sha=a598bad9979177c4f7553769c10e314e53c0aab1`.**
+>
+> Earlier accepted production, now historical:
+> `e99f4ea51b735f662af3f6ec719871bd4ad16d53` carried PR #397's migration-free custom metrics and PR #398's
+> strict RS256/JWKS verifier. Exact-main CI `32623133065` and protected deploy `32623472376` passed before
+> PR #400 superseded that portal source.
+>
+> `17b8fadf7eb1f468b7e9760aa32a488c36686b3e` carried PR #387's Windows installer four-hour transfer window
+> and private-relay viewer guidance. Exact-main
 > CI `32556047632` passed all 11 jobs. A first audit `32556332699` safely refused before production access
 > because the required, already database-staged Mine-index tail was omitted; corrected read-only audit
 > `32556411324` passed after exact server-tool hash verification. Protected deploy `32556446765` idempotently
 > re-verified that migration tail, advanced the portal, and preserved all new application switches off.
 > Post-deploy audit `32556536097` reported a zero-delta live tree. Direct EC2 checks proved the state marker,
 > active Apache/MySQL, exact Git blobs for all five changed installer/support runtime files, and a live Windows
-> transfer TTL of 14,400 seconds. **Next
-> `expected_current_sha=17b8fadf7eb1f468b7e9760aa32a488c36686b3e`.**
+> transfer TTL of 14,400 seconds.
 >
 > Earlier accepted production, now historical:
 > `641dd6b04da9f1f2d143ea844b1c0cdb9512d439` was the accepted live portal state earlier on 2026-08-21 PDT.
@@ -177,7 +187,7 @@ below are retained as historical evidence:
 > accepted live state, and returned `AUDIT OK`. The marker was
 > re-read before every Self-Healing/script-library database-only migration and after the fourth run; it did
 > not change. The audited source target was `9baf068a4fefa6368447d2b7223d71bc066cad8a`; at that historical
-> checkpoint portal bytes were still pending separate authorization. The current `17b8fad…` release above
+> checkpoint portal bytes were still pending separate authorization. The later `17b8fad…` release above
 > supersedes that pending state. The database-only runs and receipts are recorded in
 > [`deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md`](deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md).
 >
