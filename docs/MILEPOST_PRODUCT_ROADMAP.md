@@ -5,7 +5,7 @@ status. Status prose does not live in `CLAUDE.md` (which holds only permanent ru
 here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-08-24 — **Smarter Alerts v1, scheduled-script custom metrics,
-and RS256 suite-token verification are live.** Self-Healing v2 and tenant script sharing are live for both active tenants.
+and RS256-only suite-token verification are live.** Self-Healing v2 and tenant script sharing are live for both active tenants.
 The passive verifier and event runner execute every minute. Both tenants have all 47 Built-in scripts, a
 global production-signal policy, and four exact approved/enabled v2 rules covering three guarded repairs.
 Production feedback showed that idle stopped BITS and Windows Update services are not outage signals; those
@@ -43,15 +43,19 @@ scripts can emit up to sixteen finite, bounded `custom_*` numbers into the exist
 alert engine. Failed/unattributed jobs are inert; the rule editor exposes only keys observed under the bound
 tenant; there is no new agent, table, provider, SMS/push channel, instance label, or parallel alert engine.
 See [`SMARTER_ALERTS_CUSTOM_METRICS.md`](SMARTER_ALERTS_CUSTOM_METRICS.md).
-The release also carries PR #398's strict RS256/JWKS verifier in explicit
-`HS256,RS256` overlap. Exact-main CI run `32623133065`, protected deploy run
+The release also carries PR #398's strict RS256/JWKS verifier. Exact-main CI run `32623133065`, protected deploy run
 `32623472376`, and receiver backup
 `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260823T063928Z-e99f4ea51b735f662af3f6ec719871bd4ad16d53.wZv2ki`
 passed. A fresh signed-in 8 West ID session entered Milepost after the issuer
-switched to RS256 at `2026-08-23T07:04:43Z`. Keep overlap through at least
-`2026-08-23T16:04:43Z`; after a clean observation window, contract to
-RS256-only, repeat acceptance, and then remove Milepost's identity-only suite
-secret.
+switched to RS256 at `2026-08-23T07:04:43Z`. After more than 21 hours of clean
+observation, production contracted to `RS256` only at
+`2026-08-24T04:17:47Z` and removed Milepost's identity-only suite secret. A
+generated legacy HS256 token was refused with `unexpected_algorithm`, the
+ordinary login route remained HTTP 200, the deployed application SHA stayed
+`e99f4ea`, and a fresh post-contraction ID session entered the dashboard
+without another login. No alert code or data changed. The transient first-attempt file
+mode regression, repair, backup, and rollback evidence are recorded in
+[`deployment/RS256_ONLY_CONFIG_CONTRACTION_2026_08_24.md`](deployment/RS256_ONLY_CONFIG_CONTRACTION_2026_08_24.md).
 
 Previous revision 2026-08-21 — The Self-Healing v2 and tenant script-sharing source chain was merged through
 `2470415280e8eda2638d62c5a9ad17ca2d7fe36a`; its four database foundations were applied in order through
