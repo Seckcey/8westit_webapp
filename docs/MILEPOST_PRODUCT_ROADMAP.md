@@ -12,11 +12,14 @@ Production feedback showed that idle stopped BITS and Windows Update services ar
 two monitors and their automations are now Off for both tenants, with their scripts retained for manual use.
 Community publish/import/upgrade gates are on; the shelf starts honestly at zero publications until a tenant
 shares its first real approved script. Production portal source is
-`e99f4ea51b735f662af3f6ec719871bd4ad16d53`. The next protected release must
-use `expected_current_sha=e99f4ea51b735f662af3f6ec719871bd4ad16d53`. PR #387 merged the four-hour Windows transfer
-window, explicit expired-ticket diagnostics, and private-relay viewer guidance. Exact-main CI `32556047632`,
-pre-deploy audit `32556411324`, protected deploy `32556446765`, and zero-delta post-audit `32556536097` all
-passed. EC2 directly reported the exact accepted SHA, active Apache/MySQL, Git-identical changed runtime files,
+`a598bad9979177c4f7553769c10e314e53c0aab1`. The next protected release must
+use `expected_current_sha=a598bad9979177c4f7553769c10e314e53c0aab1`. PR #400's durable Windows
+service-monitor containment is merged and deployed. Pre-deploy audit `32757363504`, protected deploy
+`32757587912`, and zero-delta post-audit `32757735212` all passed; the restricted receiver reported the exact
+accepted source `a598bad9979177c4f7553769c10e314e53c0aab1`. PR #387 earlier merged the four-hour Windows transfer
+window, explicit expired-ticket diagnostics, and private-relay viewer guidance. For that release, exact-main CI
+`32556047632`, pre-deploy audit `32556411324`, protected deploy `32556446765`, and zero-delta post-audit
+`32556536097` all passed. EC2 directly reported the exact accepted SHA, active Apache/MySQL, Git-identical runtime files,
 and a live ticket TTL of 14,400 seconds. A fresh S16 laptop completed normal install/enrollment. The
 Self-Healing/script-community schemas remain exact; one retained v2 policy/outcome lineage records the
 successful canary. Its temporary automation and assignment remain Off, separate from the new global rules.
@@ -37,7 +40,7 @@ agent/package 1.22.0 is not signed or rolled out; named-device sensor acceptance
 [`SMARTER_ALERTS_V1.md`](SMARTER_ALERTS_V1.md).
 
 Production checkpoint 2026-08-23 — **the migration-free custom-metrics
-follow-up merged in PR #397 and is deployed inside the current `e99f4ea`
+follow-up merged in PR #397 and was deployed inside the then-current `e99f4ea`
 release.** Successful attributed scheduled
 scripts can emit up to sixteen finite, bounded `custom_*` numbers into the existing tenant-scoped metric and
 alert engine. Failed/unattributed jobs are inert; the rule editor exposes only keys observed under the bound
@@ -76,9 +79,9 @@ and the canary returned every SNMP gate, profile, collector, lease, marker, and 
 The earlier real alert CRITICAL and RESOLVED messages are now provider-traced as delivered, closing the
 remaining mail evidence gap. This is one named-client scope, never fleet-wide authorization.
 **At that checkpoint the accepted production SHA was
-`17b8fadf7eb1f468b7e9760aa32a488c36686b3e`; the next deployment then used
-`expected_current_sha=17b8fadf7eb1f468b7e9760aa32a488c36686b3e`.** The `04f5633…` SNMP closeout release above is
-historical; the current live-only Windows installer/RustDesk hotfix line and the database-only feature
+`17b8fadf7eb1f468b7e9760aa32a488c36686b3e`; the next deployment used that SHA as its
+expected-current baseline.** The `04f5633…` SNMP closeout release above is
+historical; the later live-only Windows installer/RustDesk hotfix line and the database-only feature
 foundation are reconciled in the new production record. Interface-history evidence:
 [`deployment/SNMP_INTERFACE_HISTORY_CLOSEOUT_2026_08_16.md`](deployment/SNMP_INTERFACE_HISTORY_CLOSEOUT_2026_08_16.md).
 Full LLDP release and canary evidence:

@@ -28,10 +28,12 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = '17b8fadf7eb1f468b7e9760aa32a488c36686b3e';
+const CURRENT_PRODUCTION_SHA = 'a598bad9979177c4f7553769c10e314e53c0aab1';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  'e99f4ea51b735f662af3f6ec719871bd4ad16d53',  // Custom metrics + RS256/JWKS verifier release (superseded by PR #400 Windows service-monitor containment, 2026-08-24)
+  '17b8fadf7eb1f468b7e9760aa32a488c36686b3e',  // PR #387 installer transfer-window/private-relay release (superseded by the custom-metrics + RS256 release, 2026-08-23)
   '641dd6b04da9f1f2d143ea844b1c0cdb9512d439',  // Live-only Windows installer/RustDesk recovery line (superseded by PR #387 and the reconciled portal release, 2026-08-21)
   '04f5633af560602e91e826cbf2cf29fb13a2e301',  // SNMP interface-history production closeout (superseded by the live Windows installer/RustDesk hotfix line, 2026-08-21)
   'c6716ea5c4b8907b105325adb30681dfcaa0a7f1',  // SNMP interface-history capability release (superseded by its production-closeout record, 2026-08-16)
