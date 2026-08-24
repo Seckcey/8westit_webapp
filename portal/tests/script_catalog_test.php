@@ -104,10 +104,9 @@ t('long-running operations (SFC/DISM/AV scan) launch detached', $longRunnersDeta
 
 $profileKeys = array_keys(mp_catalog_self_heal_profiles());
 $expectedProfileKeys = [
-    'maint_clear_temp', 'fix_restart_spooler', 'fix_ensure_bits_running',
-    'fix_ensure_wuauserv_running', 'sec_defender_update_sigs',
+    'maint_clear_temp', 'fix_restart_spooler', 'sec_defender_update_sigs',
 ];
-t('exactly five canonical scripts carry valid self-heal profiles', $profileKeys === $expectedProfileKeys);
+t('exactly three canonical scripts carry valid self-heal profiles', $profileKeys === $expectedProfileKeys);
 $profileFields = [
     'triggers', 'cooldown_min', 'max_per_day', 'verification_timeout_min',
     'circuit_failure_limit', 'circuit_window_min', 'tenant_hourly_cap', 'eligible_seen_within_min',
@@ -118,21 +117,20 @@ foreach (mp_catalog_self_heal_profiles() as $profile) {
     $wantFields = $profileFields; sort($wantFields);
     if ($actualFields !== $wantFields || mp_catalog_self_heal_profile_validate($profile) !== []) $profilesStrict = false;
 }
-t('all five profiles use the strict complete schema', $profilesStrict);
+t('all three profiles use the strict complete schema', $profilesStrict);
 t('disk self-healing is scoped to the two exact C: rule keys',
     array_column(mp_catalog_self_heal_profile('maint_clear_temp')['triggers'], 'rule_key')
         === ['disk_pct:C:', 'disk_free_gb:C:']);
-t('service profiles use exact service rule identities',
-    mp_catalog_self_heal_profile('fix_restart_spooler')['triggers'][0]['rule_key'] === 'svc_running:Spooler'
-    && mp_catalog_self_heal_profile('fix_ensure_bits_running')['triggers'][0]['rule_key'] === 'svc_running:BITS'
-    && mp_catalog_self_heal_profile('fix_ensure_wuauserv_running')['triggers'][0]['rule_key'] === 'svc_running:wuauserv');
+t('the continuously-running Spooler profile uses its exact service rule identity',
+    mp_catalog_self_heal_profile('fix_restart_spooler')['triggers'][0]['rule_key'] === 'svc_running:Spooler');
+t('Manual BITS and Windows Update repairs are never self-healing recommendations',
+    mp_catalog_self_heal_profile('fix_ensure_bits_running') === null
+    && mp_catalog_self_heal_profile('fix_ensure_wuauserv_running') === null);
 t('Defender verification allows the 360-minute alert dwell to clear',
     mp_catalog_self_heal_profile('sec_defender_update_sigs')['verification_timeout_min'] === 390);
-t('services and disk use a 15-minute verification timeout',
+t('Spooler and disk repairs use a 15-minute verification timeout',
     mp_catalog_self_heal_profile('maint_clear_temp')['verification_timeout_min'] === 15
-    && mp_catalog_self_heal_profile('fix_restart_spooler')['verification_timeout_min'] === 15
-    && mp_catalog_self_heal_profile('fix_ensure_bits_running')['verification_timeout_min'] === 15
-    && mp_catalog_self_heal_profile('fix_ensure_wuauserv_running')['verification_timeout_min'] === 15);
+    && mp_catalog_self_heal_profile('fix_restart_spooler')['verification_timeout_min'] === 15);
 
 $serviceBodiesSafe = true;
 foreach (['fix_ensure_bits_running', 'fix_ensure_wuauserv_running'] as $key) {
@@ -143,6 +141,9 @@ foreach (['fix_ensure_bits_running', 'fix_ensure_wuauserv_running'] as $key) {
     }
 }
 t('new service repairs only start a stopped service and wait synchronously', $serviceBodiesSafe);
+t('Manual-service repair descriptions say idle Stopped is not a self-healing signal',
+    str_contains($byKey['fix_ensure_bits_running']['description'], 'idle is normal')
+    && str_contains($byKey['fix_ensure_wuauserv_running']['description'], 'idle is normal'));
 $stagingBody = $byKey['maint_milepost_disposable_staging_cleanup']['body'];
 t('staging cleanup selects only exact disposable direct-child names older than seven days',
     str_contains($stagingBody, "^\\.staging-[a-f0-9]{32}$")
@@ -179,7 +180,7 @@ t('overlong name is caught',        mp_catalog_validate([['name' => str_repeat('
 $sameNameDifferentCase = ['key' => 'x_second', 'name' => 'maintenance — x'] + $good;
 t('duplicate names are caught case-insensitively', mp_catalog_validate([$good, $sameNameDifferentCase]) !== []);
 
-$validProfile = mp_catalog_self_heal_profile('fix_ensure_bits_running');
+$validProfile = mp_catalog_self_heal_profile('sec_defender_update_sigs');
 t('a complete canonical profile validates', is_array($validProfile) && mp_catalog_self_heal_profile_validate($validProfile) === []);
 $profileExtra = $validProfile; $profileExtra['eligible'] = true;
 t('profile validation rejects unknown keys', mp_catalog_self_heal_profile_validate($profileExtra) !== []);
@@ -247,7 +248,7 @@ t('import timestamps accept only exact valid UTC DATETIME wire values',
     && !mp_catalog_imported_at_valid('2026-02-30 12:34:56')
     && !mp_catalog_imported_at_valid('2026-08-21T12:34:56Z'));
 
-$canonicalEntry = $byKey['fix_ensure_bits_running'];
+$canonicalEntry = $byKey['sec_defender_update_sigs'];
 $canonicalRow = [
     'tenant_id' => 7, 'name' => $canonicalEntry['name'], 'description' => $canonicalEntry['description'],
     'language' => $canonicalEntry['language'],
@@ -260,7 +261,7 @@ $canonicalRow = [
 ];
 $resolvedProfile = mp_catalog_self_heal_profile_for_script($canonicalRow);
 t('canonical imported script resolves its approved profile without returning a body',
-    is_array($resolvedProfile) && $resolvedProfile['catalog_key'] === 'fix_ensure_bits_running'
+    is_array($resolvedProfile) && $resolvedProfile['catalog_key'] === 'sec_defender_update_sigs'
     && $resolvedProfile['catalog_revision'] === mp_catalog_revision($canonicalEntry)
     && $resolvedProfile['catalog_name'] === $canonicalEntry['name'] && !array_key_exists('body', $resolvedProfile));
 t('global, unprovenanced, wrong-key, stale, and malformed provenance is ineligible',
@@ -285,9 +286,11 @@ t('wrong risk, platform, review state, or review flag is ineligible',
     && mp_catalog_self_heal_profile_for_script(['review_required' => 1] + $canonicalRow) === null);
 $recommendedNames = [];
 foreach ($cat as $entry) if (mp_catalog_automation_recommended_for($entry['name'])) $recommendedNames[] = $entry['name'];
-t('automation recommendation is limited to the same exact five canonical names',
+t('automation recommendation is limited to the same exact three canonical names',
     $recommendedNames === array_map(static fn(string $key): string => $byKey[$key]['name'], $expectedProfileKeys)
-    && !mp_catalog_automation_recommended_for($byKey['fix_network_reset']['name']));
+    && !mp_catalog_automation_recommended_for($byKey['fix_network_reset']['name'])
+    && !mp_catalog_automation_recommended_for($byKey['fix_ensure_bits_running']['name'])
+    && !mp_catalog_automation_recommended_for($byKey['fix_ensure_wuauserv_running']['name']));
 
 $rowSame = ['id' => 7, 'name' => $e1['name'], 'description' => $e1['description'],
     'language' => $e1['language'], 'platform' => $e1['language'], 'body' => $e1['body'],

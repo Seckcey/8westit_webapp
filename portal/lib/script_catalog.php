@@ -715,16 +715,9 @@ PS,
             'key' => 'fix_ensure_bits_running', 'category' => 'remediation',
             'name' => 'Repair — Ensure BITS service is running',
             'language' => 'powershell', 'risk_level' => 'low',
-            'description' => 'Idempotent service repair: starts BITS only when it is stopped, waits up to 30 seconds for Running, and makes no startup-type or transfer-queue changes.',
-            'self_heal' => [
-                'triggers' => [
-                    ['rule_key' => 'svc_running:BITS', 'metric_key' => 'svc_running', 'instance' => 'BITS'],
-                ],
-                'cooldown_min' => 120, 'max_per_day' => 3,
-                'verification_timeout_min' => 15,
-                'circuit_failure_limit' => 3, 'circuit_window_min' => 360,
-                'tenant_hourly_cap' => 10, 'eligible_seen_within_min' => 5,
-            ],
+            'description' => 'Manual repair for a diagnosed transfer failure: starts BITS only when it is stopped, waits up to 30 seconds for Running, and makes no startup-type or transfer-queue changes. A stopped Manual BITS service while idle is normal and is not a self-healing signal.',
+            // Deliberately no self_heal profile: BITS is Manual and normally returns to Stopped
+            // between transfers, so svc_running=0 cannot distinguish healthy idle from a failure.
             'body' => <<<'PS'
 $ErrorActionPreference = 'Stop'
 try {
@@ -746,16 +739,9 @@ PS,
             'key' => 'fix_ensure_wuauserv_running', 'category' => 'remediation',
             'name' => 'Repair — Ensure Windows Update service is running',
             'language' => 'powershell', 'risk_level' => 'low',
-            'description' => 'Idempotent service repair: starts Windows Update only when it is stopped, waits up to 30 seconds for Running, and makes no startup-type, cache, or update changes.',
-            'self_heal' => [
-                'triggers' => [
-                    ['rule_key' => 'svc_running:wuauserv', 'metric_key' => 'svc_running', 'instance' => 'wuauserv'],
-                ],
-                'cooldown_min' => 120, 'max_per_day' => 3,
-                'verification_timeout_min' => 15,
-                'circuit_failure_limit' => 3, 'circuit_window_min' => 360,
-                'tenant_hourly_cap' => 10, 'eligible_seen_within_min' => 5,
-            ],
+            'description' => 'Manual repair for diagnosed Windows Update work that cannot start: starts Windows Update only when it is stopped, waits up to 30 seconds for Running, and makes no startup-type, cache, or update changes. A stopped Manual/Trigger Start service while idle is normal and is not a self-healing signal.',
+            // Deliberately no self_heal profile: Windows Update is Manual/Trigger Start and normally
+            // stops while idle, so an always-running rule creates an alert/repair feedback loop.
             'body' => <<<'PS'
 $ErrorActionPreference = 'Stop'
 try {
@@ -1688,7 +1674,7 @@ function mp_catalog_schedule_hint_for(string $scriptName): ?array
 }
 
 
-/** PURE: true only for the five canonical entries with a valid, exact-trigger self-heal profile. */
+/** PURE: true only for the three canonical entries with a valid, exact-trigger self-heal profile. */
 function mp_catalog_automation_recommended_for(string $scriptName): bool
 {
     foreach (mp_builtin_script_catalog() as $e) {

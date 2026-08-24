@@ -1,11 +1,11 @@
 # Self-Healing v2 and tenant script sharing — production activation
 
-**Status: LIVE on 2026-08-22.** Frankie authorized direct production activation for this pre-launch
+**Status: LIVE on 2026-08-22; narrowed on 2026-08-24 after production feedback.** Frankie authorized direct production activation for this pre-launch
 product. The already-deployed Self-Healing v2 and Community application source was not changed. This
 activation changed the server-side release switches and tenant-owned production records through the
 application's existing import, version-bound approval, policy, and enablement paths.
 
-## Live result
+## Initial live result (2026-08-22)
 
 - `automation.enabled` remains true.
 - `script_community.publish_enabled`, `import_enabled`, and `upgrade_enabled` are now literal `true`.
@@ -25,6 +25,38 @@ Tenant 2 currently has no enrolled endpoints, so its enabled global rules are in
 devices join that tenant. Tenant 1 has ten Windows endpoints advertising the PowerShell job capability.
 Every rule still retains its code-defined cooldown, daily limit, verification window, circuit breaker,
 tenant hourly cap, eligibility window, exact script revision, and master kill switch.
+
+## Manual-service false-signal containment (2026-08-24)
+
+`FRANKIE_DESKTOP` showed that BITS and Windows Update were behaving like ordinary Windows demand services,
+not failed continuously-running services. Both had `Manual` start mode; Windows Update was also Trigger Start.
+In the preceding 48 hours, `wuauserv` produced 65 resolved alerts plus one open alert, while BITS had remained
+mostly idle and left alert 322 open since activation. Starting either service did not make "running forever"
+a valid recovery condition.
+
+The correction preserved historical evidence and narrowed only the unsafe signal and automation scope:
+
+- policies 12 and 13 now monitor `Spooler` only and continue Defender posture sampling;
+- automations 6, 7, 12, and 13 (BITS and Windows Update) are Off;
+- automations 3–5 and 8 for tenant 1, and 9–11 and 14 for tenant 2, remain enabled — four rules per tenant
+  covering temp cleanup, Spooler, and Defender signatures;
+- false alerts 322 and 425 were explicitly resolved through the application path; both email resolution
+  deliveries and both Safeharbor `resolved` events were delivered by `2026-08-24 04:22:02 UTC`;
+- after two already in-flight samples, the last BITS/Windows Update metric arrived at `04:22:42 UTC`; the next
+  agent check-in at `04:23:40 UTC` emitted Spooler only; and
+- the two stale breach timers were reset only after confirming the narrowed policy, no active matching alerts,
+  and no newer BITS/Windows Update samples. No samples, alerts, automation runs, approvals, or scripts were
+  deleted.
+
+The containment used an exact precondition-checked application transaction and retained this root-only
+rollback snapshot:
+
+- `/srv/8west/apps/milepost/deploy-state/backups/alert-storm-containment-20260824T042117Z.json`
+- SHA-256 `35e61f282cc4c2aa6ddc29c462696f54fdf52f5f809325dfd8874248a943eabd`
+
+No schema, config, or application-source deployment was part of the live containment. The paired source
+correction removes the two catalog `self_heal` profiles so a future import cannot recommend the same invalid
+automations; that source change requires its own normal release.
 
 ## Catalog conflict preserved
 
@@ -60,7 +92,8 @@ real alerts are allowed to exercise the feature naturally.
 - Cron-file SHA-256 remained
   `25a39c33556ab279f73c682580fe0da1649de8eb89c1ba41716d59089ae596a5`.
 
-Containment does not delete history: turn off automations 3–8 and 9–14 through the normal toggle path and
-disable assignments 16 and 17. To close Community publishing/import/upgrade, restore the recorded config
+Containment does not delete history. To contain all remaining automatic repair dispatch, turn off automations
+3–5 and 8 plus 9–11 and 14 through the normal toggle path and disable assignments 16 and 17; the BITS and
+Windows Update automations are already Off. To close Community publishing/import/upgrade, restore the recorded config
 backup after checking its checksum, ownership, and PHP syntax. Keep the passive verifier installed so retained
 outcomes can continue to converge.
