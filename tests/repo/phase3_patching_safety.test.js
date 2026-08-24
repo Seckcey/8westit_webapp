@@ -51,8 +51,10 @@ test('the worker preserves manager outcomes, durably queues results, and keeps s
     'a completed polling job is persisted before delivery');
   assert.match(WORKER, /else DrainResultOutboxViaRest\(\);/,
     'poll-only agents retry their durable result outbox');
-  assert.match(WORKER, /Name = "PatchScan"/);
-  assert.match(WORKER, /Name = "WingetScan"/);
+  assert.match(WORKER, /BackgroundWork\.Start\("PatchScan"/,
+    'patch scans use the exception-contained background runner');
+  assert.match(WORKER, /BackgroundWork\.Start\("WingetScan"/,
+    'winget scans use the exception-contained background runner');
 });
 
 test('manual and automated dispatch enforce master switches and install capabilities', () => {
@@ -70,14 +72,14 @@ test('manual and automated dispatch enforce master switches and install capabili
   assert.match(CRON, /patch_agent_supports_action\(\$pdo, \$aid, 'action_winget_install'\)/);
 });
 
-test('agent 1.21.0 retains the 1.16.0 capability boundary for patch installation', () => {
+test('agent 1.22.0 retains the 1.16.0 capability boundary for patch installation', () => {
   for (const key of ['action_patch_install', 'action_winget_install', 'action_patch_reboot']) {
     assert.match(CAPS, new RegExp(`'${key}'[^\\n]*'min_version' => '1\\.16\\.0'`));
     assert.match(WORKER, new RegExp(`"${key}"`));
   }
-  assert.match(CSPROJ, /<Version>1\.21\.0<\/Version>/);
-  assert.match(WIX, /AgentVersion = "1\.21\.0\.0"/);
-  assert.match(WORKER, /return "1\.21\.0";/, 'the assembly-version fallback moves with the release');
+  assert.match(CSPROJ, /<Version>1\.22\.0<\/Version>/);
+  assert.match(WIX, /AgentVersion = "1\.22\.0\.0"/);
+  assert.match(WORKER, /return "1\.22\.0";/, 'the assembly-version fallback moves with the release');
 });
 
 test('periodic scan cadence persists and controlled restart is bounded', () => {

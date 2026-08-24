@@ -1,6 +1,6 @@
 <?php
 /**
- * macOS Remote In M1 route/state-machine test (CLI only).
+ * macOS Remote In M1 plus Windows current-readiness route/state-machine test (CLI only).
  *
  * This suite is intentionally destructive and requires a real THROWAWAY MySQL database. It copies
  * the actual remote.php route and its runtime dependencies into a private temporary portal tree,
@@ -77,6 +77,10 @@ foreach (['/portal/lib', '/portal/public', '/portal/config', '/portal/tests'] as
 }
 
 $portalDir = dirname(__DIR__);
+// This outer orchestrator builds Windows status fixtures before copied routes run in child
+// processes. Load the pure contract source here; copying it below does not define constants in
+// this process, and duplicating the literal would let the fixture drift from production.
+require_once $portalDir . '/lib/remote_readiness.php';
 $libFiles = [
     'alerts.php',
     'auth.php',
@@ -87,6 +91,7 @@ $libFiles = [
     'remote_readiness.php',
     'render.php',
     'suite_apps.php',
+    'suite_preferences.php',
     'tenancy.php',
 ];
 foreach ($libFiles as $file) {
@@ -228,6 +233,34 @@ function m1_db_remote_status(string $rustDeskId, string $agentGeneration, string
     ], JSON_UNESCAPED_SLASHES);
 }
 
+function m1_db_windows_status(
+    string $rustDeskId,
+    string $receivedAt,
+    string $service = 'running',
+    string $provision = 'ok',
+    ?string $bindingId = null,
+    bool $idPresent = true,
+    bool $currentHeartbeatCredential = true
+): string {
+    return (string)json_encode([
+        'installed' => true,
+        'exe_path' => 'C:\\Program Files\\RustDesk\\rustdesk.exe',
+        'service' => $service,
+        'readiness_contract' => MP_REMOTE_WINDOWS_READINESS_CONTRACT,
+        'provision_status' => $provision,
+        'provision_detail' => $provision === 'ok' ? 'ready' : 'retry scheduled',
+        'provision_at' => $receivedAt,
+        'update_status' => '',
+        'update_detail' => '',
+        'update_at' => '',
+        'config_warnings' => [],
+        'status_received_at' => $receivedAt,
+        'id_present' => $idPresent,
+        'device_id_binding' => hash('sha256', $bindingId ?? $rustDeskId),
+        'credential_present_current_heartbeat' => $currentHeartbeatCredential,
+    ], JSON_UNESCAPED_SLASHES);
+}
+
 function m1_db_authorization_generation(string $agentGeneration, string $rustDeskId): string
 {
     return substr(hash('sha256', "milepost.remote.authorization.v1\0"
@@ -351,8 +384,9 @@ $agentInsert->execute([
     '["heartbeat_presence","inventory"]', $linuxId, $linuxPassword, null, $lastSeenAt, 0,
 ]);
 $agentInsert->execute([
-    104, 1, 101, 'm1-windows', 'WIN-M1', 'Windows Endpoint', 'Microsoft Windows 11 Pro', '1.6.0',
-    '["rustdesk_remote_in"]', $windowsId, $windowsPassword, null, $lastSeenAt, 0,
+    104, 1, 101, 'm1-windows', 'WIN-M1', 'Windows Endpoint', 'Microsoft Windows 11 Pro', '1.21.3',
+    '["rustdesk_remote_in"]', $windowsId, $windowsPassword,
+    m1_db_windows_status($windowsId, $observedAt), $lastSeenAt, 0,
 ]);
 $agentInsert->execute([
     201, 2, 201, 'm1-cross-tenant', 'OTHER-MAC', 'Other Tenant Mac', 'macOS 15.6', '0.3.0',
@@ -645,14 +679,101 @@ m1_db_ok(strpos($linuxPost, 'only for supported macOS devices') !== false
 foreach ([['administrator', $adminSession], ['technician', $techSession]] as [$label, $session]) {
     $windowsGet = m1_db_route($runner, $target, [
         'method' => 'GET', 'get' => ['id' => 104], 'session' => $session,
-    ], "$label Windows legacy GET");
+    ], "$label ready Windows GET");
     m1_db_ok(strpos($windowsGet, $windowsId) !== false
         && strpos($windowsGet, $windowsPassword) !== false
-        && strpos($windowsGet, 'rustdesk://' . rawurlencode($windowsId)) !== false,
-        "$label retains the established Windows direct-GET handoff");
+        && strpos($windowsGet, 'rustdesk://' . rawurlencode($windowsId)) !== false
+        && strpos($windowsGet, 'manually installed RustDesk viewer') !== false
+        && strpos($windowsGet, 'public network by default') !== false,
+        "$label receives the handoff only after current Windows readiness passes");
 }
 m1_db_ok($auditCount('remote_open', 104) === 2,
-    'Windows legacy handoffs remain audited for both support roles');
+    'ready Windows handoffs remain audited for both support roles');
+
+$setWindowsVersion = $pdo->prepare(
+    'UPDATE agents SET agent_version = ? WHERE id = 104 AND tenant_id = 1'
+);
+$setWindowsVersion->execute(['1.21.2']);
+$oldVersionWindows = m1_db_route($runner, $target, [
+    'method' => 'GET', 'get' => ['id' => 104], 'session' => $adminSession,
+], '1.21.2-v3 Windows GET');
+m1_db_ok(strpos($oldVersionWindows, 'current supported Milepost agent build') !== false
+    && strpos($oldVersionWindows, $windowsId) === false
+    && strpos($oldVersionWindows, $windowsPassword) === false
+    && strpos($oldVersionWindows, 'rustdesk://') === false
+    && $auditCount('remote_open', 104) === 2,
+    'a synthetic 1.21.2/v3 row is blocked without ID, credential, launch, or audit disclosure');
+$setWindowsVersion->execute(['1.21.3']);
+
+$setWindowsStatus = $pdo->prepare('UPDATE agents SET rustdesk_status_json = ? WHERE id = 104 AND tenant_id = 1');
+$setWindowsStatus->execute([m1_db_windows_status($windowsId, $observedAt, 'stopped')]);
+$blockedWindows = m1_db_route($runner, $target, [
+    'method' => 'GET', 'get' => ['id' => 104], 'session' => $adminSession,
+], 'stopped-service Windows GET');
+m1_db_ok(strpos($blockedWindows, 'RustDesk Windows service is not running') !== false
+    && strpos($blockedWindows, 'withheld the launch and stored credential') !== false
+    && strpos($blockedWindows, $windowsId) === false
+    && strpos($blockedWindows, $windowsPassword) === false
+    && strpos($blockedWindows, 'rustdesk://') === false,
+    'blocked Windows GET explains the stopped service without ID, credential, or launch disclosure');
+m1_db_ok(strpos($blockedWindows, 'public network by default') !== false
+    && strpos($blockedWindows, 'protected 8 West RustDesk viewer configuration') !== false,
+    'blocked Windows GET still explains the protected private-relay viewer requirement');
+m1_db_ok($auditCount('remote_open', 104) === 2,
+    'blocked Windows GET creates no remote-open audit');
+
+$setWindowsStatus->execute([
+    m1_db_windows_status($windowsId, $observedAt, 'running', 'ok', 'PREVIOUS-WINDOWS-ID'),
+]);
+$staleIdWindows = m1_db_route($runner, $target, [
+    'method' => 'GET', 'get' => ['id' => 104], 'session' => $techSession,
+], 'stale-ID Windows GET');
+m1_db_ok(strpos($staleIdWindows, 'was not confirmed by the same current status report') !== false
+    && strpos($staleIdWindows, $windowsId) === false
+    && strpos($staleIdWindows, $windowsPassword) === false
+    && strpos($staleIdWindows, 'rustdesk://') === false
+    && $auditCount('remote_open', 104) === 2,
+    'a stale stored Windows ID cannot authorize the direct credential handoff');
+
+$setWindowsStatus->execute([
+    m1_db_windows_status($windowsId, $observedAt, 'running', 'ok', $windowsId, false),
+]);
+$absentCurrentIdWindows = m1_db_route($runner, $target, [
+    'method' => 'GET', 'get' => ['id' => 104], 'session' => $adminSession,
+], 'status-ID-absent Windows GET');
+m1_db_ok(strpos($absentCurrentIdWindows, 'was not confirmed by the same current status report') !== false
+    && strpos($absentCurrentIdWindows, 'RustDesk Windows service is not running') === false
+    && strpos($absentCurrentIdWindows, 'has not reached verified ready') === false
+    && strpos($absentCurrentIdWindows, $windowsId) === false
+    && strpos($absentCurrentIdWindows, $windowsPassword) === false
+    && strpos($absentCurrentIdWindows, 'rustdesk://') === false
+    && $auditCount('remote_open', 104) === 2,
+    'id_present=false blocks a stale DB ID despite service=running and provision_status=ok');
+
+$setWindowsStatus->execute([
+    m1_db_windows_status($windowsId, $observedAt, 'running', 'ok', $windowsId, true, false),
+]);
+$historicalCredentialWindows = m1_db_route($runner, $target, [
+    'method' => 'GET', 'get' => ['id' => 104], 'session' => $adminSession,
+], 'historical-credential-only Windows GET');
+m1_db_ok(strpos($historicalCredentialWindows, 'did not confirm its unattended credential in this same heartbeat') !== false
+    && strpos($historicalCredentialWindows, $windowsId) === false
+    && strpos($historicalCredentialWindows, $windowsPassword) === false
+    && strpos($historicalCredentialWindows, 'rustdesk://') === false
+    && $auditCount('remote_open', 104) === 2,
+    'a historical stored Windows password cannot authorize a heartbeat that reported no credential');
+
+$setWindowsStatus->execute([
+    m1_db_windows_status($windowsId, $observedAt, 'running', 'repair_required'),
+]);
+$repairRequiredWindows = m1_db_route($runner, $target, [
+    'method' => 'GET', 'get' => ['id' => 104], 'session' => $adminSession,
+], 'repair-required Windows GET');
+m1_db_ok(strpos($repairRequiredWindows, 'administrator must use Repair remote access') !== false
+    && strpos($repairRequiredWindows, $windowsId) === false
+    && strpos($repairRequiredWindows, $windowsPassword) === false
+    && strpos($repairRequiredWindows, 'rustdesk://') === false,
+    'repair_required produces explicit administrator guidance without exposing the handoff');
 
 echo "== audit secrecy and attribution ==\n";
 $auditRows = $pdo->query('SELECT tenant_id,user_id,agent_id,action,detail FROM audit_log ORDER BY id')->fetchAll();

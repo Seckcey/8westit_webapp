@@ -24,11 +24,11 @@ presentation, lifecycle/retention cleanup, and the exact agent 1.20.0 capability
 activation row, `lldp_topology_enabled` defaults false and is false after canary closeout, and there is no
 activation UI.
 
-**Source-ready next slice (not deployed, migrated, or production-accepted):** typed exact-interface
-network rules consume only the already persisted complete interface snapshot and immutable reliability
-sample. The slice adds no collector operation, OID, agent build, polling cadence, job, automation, ticket,
-or trap path. Its protected schema and the independent `network_snmp.rules_enabled` gate are both inert by
-default; no policy exists until an administrator deliberately saves one for a current exact interface.
+**Deployed and accepted default-off:** typed exact-interface network rules consume only persisted complete
+interface snapshots and immutable reliability samples. The protected schema, signed-in UI, fresh-evidence
+open/streak/ack/recovery state machine, and notifications-off boundary passed a bounded RPM production
+canary; every policy and runtime gate is back off. See
+[`deployment/SNMP_NETWORK_RULES_CLOSEOUT_2026_08_16.md`](deployment/SNMP_NETWORK_RULES_CLOSEOUT_2026_08_16.md).
 
 ## Outcome
 
@@ -220,8 +220,9 @@ protected apply and received rows only during the separately started bounded can
 | `network_interface_metric_samples` | One immutable complete-report sample per exact device/run/interface, including traffic and reliability counter evidence plus honest transition state. |
 | `network_interface_metric_rollups` | Exact per-interface hour/day aggregates for six fixed metrics; no cross-interface totals. |
 
-The source-ready typed-rule migration adds four empty, directly tenant-owned tables. It has not yet been
-applied in production:
+The protected typed-rule migration added four directly tenant-owned tables. It was applied in production
+and accepted default-off during the bounded network-rules canary; every policy and runtime gate was returned
+to off at closeout:
 
 | Table | Purpose |
 |---|---|
@@ -390,7 +391,7 @@ can resolve them. Optional open/recovery delivery reuses the existing `alerts_di
 email/webhook senders. The alert path inserts no endpoint job, automation run, service ticket, or service
 outbox row; adds no endpoint directive or agent operation; opens no SNMP socket; and installs no new cron.
 
-## Typed exact-interface rule boundary (source-ready, not yet released)
+## Typed exact-interface rule boundary (deployed and accepted default-off)
 
 `portal/lib/snmp_network_rules.php` evaluates four fixed rule kinds: administratively-up link down,
 per-direction utilization, Counter32 error rate, and Counter32 discard rate. Numeric policies may choose
@@ -454,12 +455,6 @@ enable a profile, collector, discovery, recurring polling, SNMPv1, or SNMPv2c.
 
 ## Still required before any broader monitoring rollout
 
-- merge the typed-rule source through green Linux, Windows, and MySQL CI; protected-audit and apply its exact
-  four-table migration with a verified backup; deploy the portal with every gate off; and complete signed-in
-  empty/default-off acceptance before any rule policy is enabled;
-- run a separate named-client, exact-interface rule canary with notifications initially off, prove valid
-  state/streak/incident/ack/automatic-clear behavior without changing device configuration or generating
-  SNMP work, then separately approve any real delivery and return every rule switch and policy off;
 - extend hardware acceptance across representative SNMPv3 vendors and failure modes; and
 - separately review richer inventory and authenticated traps. Discovery expansion, health, interface or
   LLDP polling, any v2c exception, and every broader rollout remain separate owner decisions.

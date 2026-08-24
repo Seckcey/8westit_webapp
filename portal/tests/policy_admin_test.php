@@ -148,6 +148,20 @@ t('B3: duplicates collapse case-insensitively', mp_monitor_services_sanitize(['S
 t('B3: capped at 32', count(mp_monitor_services_sanitize(array_map(fn($i) => 'Svc' . $i, range(1, 40)))) === 32);
 t('B3: names capped at 64 chars', strlen(mp_monitor_services_sanitize([str_repeat('a', 100)])[0]) === 64);
 
+/* ── B5. Smarter Alerts v1 process and Event Log policy ─────────────────────────────────── */
+$r = policy_validate_doc(['monitor_processes' => ['AcmeAgent.exe', 'Worker Host']]);
+t('B5: process names accepted and .exe canonicalized', $r['ok'] === true && $r['doc']['monitor_processes'] === ['AcmeAgent', 'Worker Host']);
+t('B5: malformed process list refused', policy_validate_doc(['monitor_processes' => 'AcmeAgent.exe'])['ok'] === false);
+t('B5: invalid process punctuation refused by authoring', policy_validate_doc(['monitor_processes' => ['Bad|Name']])['ok'] === false);
+t('B5: process list capped at 32', policy_validate_doc(['monitor_processes' => array_map(fn($i) => 'Proc'.$i, range(1, 33))])['ok'] === false);
+t('B5: process serving is tolerant and case-insensitively deduped', mp_monitor_processes_sanitize(['Acme.exe','acme','Bad|Name']) === ['Acme','BadName']);
+$r = policy_validate_doc(['monitor_event_logs' => ['enabled' => true, 'interval_minutes' => 5]]);
+t('B5: Event Log policy accepts enabled + bounded cadence', $r['ok'] === true && $r['doc']['monitor_event_logs']['interval_minutes'] === 5);
+t('B5: Event Log policy refuses unknown controls', policy_validate_doc(['monitor_event_logs' => ['enabled' => true, 'logs' => ['Security']]])['ok'] === false);
+t('B5: Event Log policy refuses non-bool enabled', policy_validate_doc(['monitor_event_logs' => ['enabled' => 1]])['ok'] === false);
+t('B5: Event Log serving is enabled by default', mp_monitor_event_logs_sanitize(null) === ['enabled'=>true,'interval_minutes'=>5,'logs'=>['System','Application']]);
+t('B5: explicit Event Log off survives serving', mp_monitor_event_logs_sanitize(['enabled'=>false])['enabled'] === false);
+
 /* ── D. Scope + authorable-key helper surface ────────────────────────────────────────────── */
 t('D: scope types mirror the assignments ENUM',
     policy_admin_scope_types() === ['global', 'client', 'site', 'group', 'device']);
@@ -162,6 +176,8 @@ foreach ($authorable as $k) {
     $sample = ['metrics_interval_s' => 60, 'allow_remote' => true, 'allowed_tools' => ['x'],
                'deny' => ['x'], 'auto_approve_tiers' => ['read'], 'max_blast_radius' => 1,
                'monitor_services' => ['Spooler'],
+               'monitor_processes' => ['AcmeAgent.exe'],
+               'monitor_event_logs' => ['enabled' => true, 'interval_minutes' => 5],
                'alert_dependency' => ['gateway_device' => 5],
                'sensor_av_posture' => ['enabled' => true, 'interval_minutes' => 15],
                'sensor_rw_canary' => ['enabled' => true, 'interval_minutes' => 5],

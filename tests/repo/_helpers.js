@@ -28,10 +28,12 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = '04f5633af560602e91e826cbf2cf29fb13a2e301';
+const CURRENT_PRODUCTION_SHA = '17b8fadf7eb1f468b7e9760aa32a488c36686b3e';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  '641dd6b04da9f1f2d143ea844b1c0cdb9512d439',  // Live-only Windows installer/RustDesk recovery line (superseded by PR #387 and the reconciled portal release, 2026-08-21)
+  '04f5633af560602e91e826cbf2cf29fb13a2e301',  // SNMP interface-history production closeout (superseded by the live Windows installer/RustDesk hotfix line, 2026-08-21)
   'c6716ea5c4b8907b105325adb30681dfcaa0a7f1',  // SNMP interface-history capability release (superseded by its production-closeout record, 2026-08-16)
   '75861577fd0713cf229b166b07140ec06fbee67a',  // Default-off SNMP LLDP release (superseded by the interface-history/agent 1.21.0 release, 2026-08-16)
   '94669af321fe3bf5f8345034dd7aa280078640fc',  // Default-off SNMP health/alerts/interfaces release (superseded by the LLDP/agent 1.20.0 release, 2026-08-16)
@@ -154,6 +156,9 @@ const ACTIVE_DOC_ROOTS = [
   // Phase 7 macOS agent module README — active documentation (states the live install procedure and
   // the slice-7.1 scope), held to the same current-truth rules.
   'agent-mac/README.md',
+  // Linux L1 module README — active installation, packaging, service-account, and default-off
+  // deployment guidance. It is subject to the same current-truth path and secret guards.
+  'agent-linux/README.md',
   // Operational artifacts installed OUTSIDE the portal (marketing-root compatibility files). Their
   // README states a live production installation procedure, so it is active documentation and is held
   // to the same current-truth rules — a stale path there would be copied onto a live server by hand.

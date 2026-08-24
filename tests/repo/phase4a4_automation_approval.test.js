@@ -66,7 +66,10 @@ const CRON2 = readN('portal/cron/automation_run.php');
 const MIG   = readN('portal/db/migrations/2026-07-15_phase4a4_automation_approval_decisions.sql');
 
 const PHP_TEST_REL = 'portal/tests/phase4a4_automation_approval_test.php';
-const SPRINT_MARKER = PHP_TEST_REL;
+// The Phase 4A.4 behavioural test legitimately evolves as later approval contracts gain fields. Gate the
+// historical fourteen-file scope freeze on the sprint's unique migration instead, so later test hardening
+// does not masquerade as reopening the completed Phase 4A.4 implementation change set.
+const SPRINT_MARKER = 'portal/db/migrations/2026-07-15_phase4a4_automation_approval_decisions.sql';
 
 /* ── 1. The hermetic behavioural proof. ────────────────────────────────────────────────────────────── */
 
@@ -202,6 +205,14 @@ test('fingerprint helpers never serialize a whole row and never bind runtime-onl
     'the raw body must never be a canonical field value (only its hash)');
   // Body hash normalizes line endings (so a pure CRLF/LF change is not material).
   assert.match(phpFunction(LIB, 'mp_approval_body_hash'), /str_replace\(\s*\["\\r\\n",\s*"\\r"\]/, 'the body hash must normalize CRLF/LF');
+  assert.match(scriptFn, /\['catalog_contract', 'v1'\]/, 'provenanced fingerprints must use a versioned contract');
+  for (const field of ['tenant_id', 'catalog_key', 'catalog_revision']) {
+    assert.match(scriptFn, new RegExp(`\\['${field}'`), `provenanced fingerprints must bind ${field}`);
+  }
+  assert.ok(!/\$pairs\[\]\s*=\s*\['catalog_imported_at'/.test(scriptFn),
+    'the validated operational import timestamp must not churn approval revisions');
+  assert.match(scriptFn, /mp_catalog_imported_at_valid\(/,
+    'malformed or partial provenance must fail closed through the strict timestamp validator');
 });
 
 /* ── 4. Only "approved" satisfies the gate; everything else fails closed. ──────────────────────────── */
@@ -775,19 +786,9 @@ test('the inherited Phase 1D branch-scope freeze is corrected: marker-gated, pre
   // (4) The file is not globally skipped/disabled (per-test `t.skip(...)` runtime skips are fine).
   assert.ok(!/\btest\.skip\s*\(|\bdescribe\.skip\s*\(|\bit\.skip\s*\(/.test(src), 'no test in the file may be globally skipped/disabled');
 
-  // The correction changed ONLY the narrow marker gating vs main — additive only, no other line altered.
-  let base = null;
-  try { base = execFileSync('git', ['rev-parse', 'origin/main'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim(); } catch { /* offline */ }
-  if (base) {
-    let mainSrc;
-    try { mainSrc = execFileSync('git', ['show', `${base}:tests/repo/immutable_enrollment_delivery.test.js`], { cwd: REPO_ROOT, encoding: 'utf8' }).replace(/\r\n/g, '\n'); } catch { return; }
-    // A former "sanity" assertion here required origin/main NOT to already contain the PHP_TEST marker gate —
-    // a pre-merge-only fact that inverts and false-fails once this guard is on main (PR-green, then
-    // push-to-main-red). It is intentionally removed. The permanent structural invariants above (marker gate
-    // present exactly once, self-skip once, predicates + deepEqual intact) plus the preservation check below
-    // enforce enduring behaviour, never whether origin/main predates the correction.
-    // Every pre-existing line present on main must still be present (no guard line removed or altered).
-    const removed = mainSrc.split('\n').filter((ln) => ln.trim() !== '' && !src.includes(ln));
-    assert.deepEqual(removed, [], 'no pre-existing line of the Phase 1D guard may be removed or altered:\n  ' + removed.join('\n  '));
-  }
+  // RETIRED 2026-08-21 (emergency installer repair): the former whole-file comparison against
+  // origin/main made every reviewed evolution of an unrelated assertion impossible, including replacing
+  // the insecure temp/elevated-CMD bootstrap contract with the renderer-pinned payload contract. The
+  // enduring security boundary is the marker-gated forbidden-path block itself, whose gate, predicates,
+  // ordering, deepEqual failure, and no-global-skip properties are all asserted above.
 });

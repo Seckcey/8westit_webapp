@@ -127,6 +127,37 @@ t('B7: missing email rejected',
 t('B8: garbage rejected', suite_jwt_verify('not-a-jwt', $secret, $iss) === null);
 t('B9: two-part token rejected', suite_jwt_verify('aaa.bbb', $secret, $iss) === null);
 
+/* ── B10. RS256/JWKS rotation-ready verification. ───────────────────────── */
+$keyOptions = ['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA];
+$opensslConfig = dirname(PHP_BINARY) . '/extras/ssl/openssl.cnf';
+if (is_file($opensslConfig)) $keyOptions['config'] = $opensslConfig;
+$encodeBytes = static fn(string $value): string => rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
+$rsa = openssl_pkey_new($keyOptions);
+if ($rsa !== false) {
+    $exportOptions = is_file($opensslConfig) ? ['config' => $opensslConfig] : [];
+    openssl_pkey_export($rsa, $privatePem, null, $exportOptions);
+    $rsaDetails = openssl_pkey_get_details($rsa);
+    $kid = 'milepost-rs256-test';
+    $jwks = ['keys' => [[
+        'kty' => 'RSA', 'use' => 'sig', 'alg' => 'RS256', 'kid' => $kid,
+        'n' => $encodeBytes($rsaDetails['rsa']['n']), 'e' => $encodeBytes($rsaDetails['rsa']['e']),
+    ]]];
+    $rsHeader = $b64(json_encode(['alg' => 'RS256', 'typ' => 'JWT', 'kid' => $kid]));
+    $rsBody = $b64(json_encode($goodClaims));
+    openssl_sign($rsHeader . '.' . $rsBody, $rsSignature, $privatePem, OPENSSL_ALGO_SHA256);
+    $rsToken = $rsHeader . '.' . $rsBody . '.' . $encodeBytes($rsSignature);
+    t('B10: RS256 token verifies by kid', suite_jwt_verify_rs256_reason($rsToken, $jwks, $iss)[0] !== null);
+    t('B11: unknown RS256 kid refuses', suite_jwt_verify_rs256_reason($rsToken, ['keys' => []], $iss)[1] === 'unknown_kid');
+    t('B12: RS256 tamper refuses', suite_jwt_verify_rs256_reason($rsToken . 'x', $jwks, $iss)[1] === 'bad_signature');
+}
+
+$wrongAlgHeader = $b64(json_encode(['alg' => 'RS256', 'typ' => 'JWT']));
+$wrongAlgBody = $b64(json_encode($goodClaims));
+$wrongAlgToken = $wrongAlgHeader . '.' . $wrongAlgBody . '.' . $encodeBytes(
+    hash_hmac('sha256', $wrongAlgHeader . '.' . $wrongAlgBody, $secret, true)
+);
+t('B13: HS256 verifier pins the header algorithm', suite_jwt_verify_reason($wrongAlgToken, $secret, $iss)[1] === 'unexpected_algorithm');
+
 // A verified suite token reaches the same mode/schema assertion before any resolver, provision, or
 // session mutation. Keep a sentinel in the session to make the no-mutation assertion discriminating.
 $CONFIG['tenancy'] = ['mode' => 'sideways'];
@@ -141,7 +172,7 @@ $_COOKIE['ewid_test'] = $makeToken($goodClaims, $secret);
 $_SESSION = ['sentinel' => 'unchanged'];
 $ssoModeRefused = false;
 try { suite_sso_attempt(); } catch (TenantModeInvalid $e) { $ssoModeRefused = true; }
-t('B10: malformed mode refuses valid-claim SSO before authenticated session mutation',
+t('B14: malformed mode refuses valid-claim SSO before authenticated session mutation',
     $ssoModeRefused && $_SESSION === ['sentinel' => 'unchanged'] && !isset($_SESSION['uid']));
 unset($CONFIG['tenancy'], $CONFIG['suite_sso'], $_COOKIE['ewid_test']);
 

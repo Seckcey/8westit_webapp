@@ -109,6 +109,7 @@ try {
 require_once $root . '/portal/lib/tenancy_readiness.php';
 require_once $root . '/portal/lib/tenant_provisioning.php';
 require_once $root . '/portal/lib/alerts.php';
+require_once $portalDir . '/lib/script_catalog.php';
 define('MP_ALERTS_DISPATCH_SEAM_ONLY', true);
 require_once $portalDir . '/cron/alerts_dispatch.php';
 
@@ -168,7 +169,13 @@ $ddl = [
         username VARCHAR(64) NOT NULL, email VARCHAR(190) NULL, is_active TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE scripts (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NULL,
         name VARCHAR(160) NOT NULL, language VARCHAR(20) NOT NULL DEFAULT 'powershell',
-        body TEXT NULL, run_count INT NOT NULL DEFAULT 0, created_by INT NULL) ENGINE=InnoDB",
+        description VARCHAR(500) NOT NULL DEFAULT '', platform VARCHAR(20) NOT NULL DEFAULT 'powershell',
+        body TEXT NULL, risk_level VARCHAR(16) NOT NULL DEFAULT 'low', generated_by_ai TINYINT NOT NULL DEFAULT 0,
+        ai_review_status VARCHAR(16) NOT NULL DEFAULT 'none', review_required TINYINT NOT NULL DEFAULT 0,
+        catalog_key VARCHAR(64) NULL, catalog_revision CHAR(64) NULL, catalog_imported_at DATETIME NULL,
+        version INT NOT NULL DEFAULT 1, run_count INT NOT NULL DEFAULT 0, created_by INT NULL,
+        UNIQUE KEY uq_scripts_tenant_name (tenant_id, name),
+        UNIQUE KEY uq_scripts_tenant_catalog_key (tenant_id, catalog_key)) ENGINE=InnoDB",
     "CREATE TABLE script_schedules (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
         script_id INT NOT NULL, name VARCHAR(160) NOT NULL, is_enabled TINYINT NOT NULL DEFAULT 0,
         last_run_at DATETIME NULL) ENGINE=InnoDB",
@@ -188,6 +195,12 @@ $ddl = [
         event VARCHAR(16) NOT NULL DEFAULT 'open', channel VARCHAR(16) NOT NULL DEFAULT 'email',
         target VARCHAR(255) NOT NULL DEFAULT '', next_try_at DATETIME NULL, sent_at DATETIME NULL,
         last_error TEXT NULL) ENGINE=InnoDB",
+    "CREATE TABLE alert_workflows (tenant_id INT NOT NULL DEFAULT 1,
+        source_type VARCHAR(24) NOT NULL, source_id BIGINT NOT NULL, assigned_user_id INT NULL,
+        muted_until DATETIME NULL, mute_reason VARCHAR(255) NOT NULL DEFAULT '',
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (tenant_id,source_type,source_id)) ENGINE=InnoDB",
     "CREATE TABLE svc_outbox (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
         alert_id INT NOT NULL, event VARCHAR(16) NOT NULL DEFAULT 'opened', payload_json TEXT NULL,
         attempts INT NOT NULL DEFAULT 0,
@@ -582,6 +595,91 @@ $cat = tenant_prepare($pdo, 'SELECT name FROM scripts WHERE tenant_id IS NULL OR
 $cat->execute([2]);
 t('catalogue: tenant 2 sees the built-in plus its own, never tenant 1\'s',
     array_column($cat->fetchAll(), 'name') === ['builtin-audit', 'two-fix']);
+
+/* The import page may see the same NULL-or-mine catalogue read, but only owned rows are targets.
+   Canonical bytes still come from the reviewed code catalogue. */
+$pdo->exec("INSERT INTO scripts (tenant_id, name, description, language, platform, body)
+    VALUES (NULL, 'Maintenance — MySQL shared source', 'global bytes', 'powershell', 'powershell', 'global body')");
+$mysqlEntry = [
+    'key' => 'mysql_shared_source', 'category' => 'maintenance',
+    'name' => 'Maintenance — MySQL shared source', 'description' => 'tenant copy',
+    'language' => 'powershell', 'risk_level' => 'low', 'body' => 'tenant body',
+];
+$mysqlImportForTenant = static function (int $tenantId, array $entry) use ($pdo): array {
+    return tenant_scope($tenantId, static function () use ($pdo, $entry): array {
+        $tid = tenant_require();
+        $rows = tenant_query($pdo,
+            'SELECT id, tenant_id, name, description, language, platform, body, risk_level, generated_by_ai,
+                    ai_review_status, review_required, version, catalog_key, catalog_revision, catalog_imported_at
+             FROM scripts WHERE tenant_id IS NULL OR tenant_id = ?',
+            [$tid]);
+        $targets = mp_catalog_owned_rows_index($rows, $tid);
+        return mp_catalog_import($pdo,
+            mp_catalog_import_plan([$entry], [$entry['key']], $targets), $tid, $tid);
+    });
+};
+$mysqlImportT2 = $mysqlImportForTenant(2, $mysqlEntry);
+$mysqlImportT1 = $mysqlImportForTenant(1, $mysqlEntry);
+$mysqlCopies = $pdo->query("SELECT id, tenant_id, body, version, catalog_key, catalog_revision, catalog_imported_at FROM scripts
+    WHERE name='Maintenance — MySQL shared source'
+    ORDER BY tenant_id IS NULL DESC, tenant_id")->fetchAll();
+t('catalogue import: both tenants independently copy one MySQL NULL catalogue name',
+    $mysqlImportT1['ok'] && $mysqlImportT1['created'] === 1 && $mysqlImportT1['updated'] === 0
+    && $mysqlImportT1['claimed'] === 0
+    && $mysqlImportT2['ok'] && $mysqlImportT2['created'] === 1 && $mysqlImportT2['updated'] === 0
+    && $mysqlImportT2['claimed'] === 0
+    && count($mysqlCopies) === 3 && $mysqlCopies[0]['tenant_id'] === null
+    && $mysqlCopies[0]['body'] === 'global body' && $mysqlCopies[0]['catalog_key'] === null
+    && (int)$mysqlCopies[1]['tenant_id'] === 1 && $mysqlCopies[1]['body'] === 'tenant body'
+    && $mysqlCopies[1]['catalog_key'] === $mysqlEntry['key']
+    && $mysqlCopies[1]['catalog_revision'] === mp_catalog_revision($mysqlEntry)
+    && mp_catalog_imported_at_valid($mysqlCopies[1]['catalog_imported_at'])
+    && (int)$mysqlCopies[2]['tenant_id'] === 2 && $mysqlCopies[2]['body'] === 'tenant body'
+    && $mysqlCopies[2]['catalog_key'] === $mysqlEntry['key']
+    && $mysqlCopies[2]['catalog_revision'] === mp_catalog_revision($mysqlEntry)
+    && mp_catalog_imported_at_valid($mysqlCopies[2]['catalog_imported_at']));
+
+$mysqlEntryV2 = $mysqlEntry;
+$mysqlEntryV2['body'] = 'tenant 2 refreshed body';
+$mysqlUpdateT2 = $mysqlImportForTenant(2, $mysqlEntryV2);
+$mysqlAfterT2 = $pdo->query("SELECT tenant_id, body, catalog_revision FROM scripts
+    WHERE name='Maintenance — MySQL shared source'
+    ORDER BY tenant_id IS NULL DESC, tenant_id")->fetchAll();
+t('catalogue import: tenant 2 reimport leaves NULL and tenant 1 bytes unchanged',
+    $mysqlUpdateT2['ok'] && $mysqlUpdateT2['created'] === 0 && $mysqlUpdateT2['updated'] === 1
+    && $mysqlUpdateT2['claimed'] === 0
+    && $mysqlAfterT2[0]['tenant_id'] === null && $mysqlAfterT2[0]['body'] === 'global body'
+    && (int)$mysqlAfterT2[1]['tenant_id'] === 1 && $mysqlAfterT2[1]['body'] === 'tenant body'
+    && $mysqlAfterT2[1]['catalog_revision'] === mp_catalog_revision($mysqlEntry)
+    && (int)$mysqlAfterT2[2]['tenant_id'] === 2 && $mysqlAfterT2[2]['body'] === 'tenant 2 refreshed body'
+    && $mysqlAfterT2[2]['catalog_revision'] === mp_catalog_revision($mysqlEntryV2));
+
+// Same-revision reimport is still transactionally evidenced: mp_catalog_import executes its exact
+// tenant/key/version SELECT ... FOR UPDATE verifier on this real MySQL connection before reporting the skip.
+$mysqlVerifyT2 = $mysqlImportForTenant(2, $mysqlEntryV2);
+t('catalogue import: unchanged same-revision reimport verifies under lock and writes nothing',
+    $mysqlVerifyT2['ok'] && $mysqlVerifyT2['created'] === 0 && $mysqlVerifyT2['updated'] === 0
+    && $mysqlVerifyT2['claimed'] === 0 && count($mysqlVerifyT2['skipped']) === 1
+    && $mysqlVerifyT2['skipped'][0] === ['mysql_shared_source', 'up_to_date']);
+
+$mysqlBeforeAtomic = (int)$pdo->query('SELECT COUNT(*) FROM scripts')->fetchColumn();
+$mysqlAtomicEntry = $mysqlEntry;
+$mysqlAtomicEntry['key'] = 'mysql_atomic_create';
+$mysqlAtomicEntry['name'] = 'Maintenance — MySQL atomic create';
+$mysqlTenant1Target = $pdo->query("SELECT id, version, catalog_key FROM scripts
+    WHERE tenant_id=1 AND name='Maintenance — MySQL shared source'")->fetch();
+$mysqlAtomic = tenant_scope(2, static fn(): array => mp_catalog_import($pdo, [
+    'create' => [$mysqlAtomicEntry],
+    'update' => [[$mysqlEntryV2, (int)$mysqlTenant1Target['id'], (int)$mysqlTenant1Target['version']]],
+    'claim' => [], 'verify' => [],
+    'skip' => [],
+], 2, 2));
+t('catalogue import: MySQL wrong-tenant update fails and rolls back the whole batch',
+    !$mysqlAtomic['ok'] && $mysqlAtomic['created'] === 0 && $mysqlAtomic['updated'] === 0
+    && $mysqlAtomic['claimed'] === 0
+    && (int)$pdo->query('SELECT COUNT(*) FROM scripts')->fetchColumn() === $mysqlBeforeAtomic
+    && $pdo->query("SELECT body FROM scripts WHERE tenant_id=1
+        AND name='Maintenance — MySQL shared source'")->fetchColumn() === 'tenant body');
 
 /* ── 14) Cross-tenant write refusal on the plain UPDATE shape. ────────────────────────────────── */
 $xw = tenant_prepare($pdo, 'UPDATE users SET username = ? WHERE id = ? AND tenant_id = ?', 2);

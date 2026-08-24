@@ -1,6 +1,6 @@
 <?php
 /**
- * Milepost — Script Library v1.1: the BUILT-IN SCRIPT CATALOG (code-defined, import-on-demand).
+ * Milepost — Script Library v1.3: the BUILT-IN SCRIPT CATALOG (code-defined, copy-on-import).
  *
  * A curated, versioned catalog of common operational scripts, defined HERE in code (the repository is
  * the source of truth — the future shared/multitenant "global library"), and imported into the database
@@ -16,15 +16,15 @@
  *     `review_required` is still set for medium/high-risk entries (same policy the AI path applies).
  *   • Execution context every body is written for: the agent runs as SYSTEM, non-interactive
  *     (PowerShell via stdin, `-NoProfile -NonInteractive`), with a HARD 5-MINUTE timeout (JobRunner.cs).
- *     Long-running operations (SFC, DISM, AV scans) are launched DETACHED and report "started".
+ *     Long-running operations (SFC, DISM repair, AV scans) are launched DETACHED and report "started".
  *
  * The `scripts` table has no category column, so the category lives in the entry (for the import UI)
  * and in the imported name's prefix ("Maintenance — …"), which also groups the library list naturally.
  *
- * All pure helpers below take explicit inputs so they are exhaustively testable without a database;
- * only mp_catalog_import() touches a PDO, and it takes the PDO as a parameter for the same reason.
+ * All pure helpers below are deterministic and exhaustively testable without a database; only
+ * mp_catalog_import() touches a PDO, and it takes the PDO as a parameter for the same reason.
  *
- * PHASE 7 / T-1. `scripts` is a tenant-scoped table, so mp_catalog_import()'s two statements go
+ * PHASE 7 / T-1. `scripts` is a tenant-scoped table, so mp_catalog_import()'s four statements go
  * through the tenancy seam (tenant_prepare(), lib/tenancy.php). This file still requires NOTHING —
  * a require of tenancy.php would pull bootstrap.php in behind it and end the no-database property
  * above. Its one production caller, public/script_catalog.php, loads lib/auth.php (which requires
@@ -61,6 +61,16 @@ function mp_builtin_script_catalog(): array
             'name' => 'Maintenance — Clear temp files',
             'language' => 'powershell', 'risk_level' => 'medium',
             'description' => 'Deletes files older than 24 hours from C:\Windows\Temp and every local user profile\'s Temp folder. Files in use are skipped silently. Reports the space reclaimed.',
+            'self_heal' => [
+                'triggers' => [
+                    ['rule_key' => 'disk_pct:C:', 'metric_key' => 'disk_pct', 'instance' => 'C:'],
+                    ['rule_key' => 'disk_free_gb:C:', 'metric_key' => 'disk_free_gb', 'instance' => 'C:'],
+                ],
+                'cooldown_min' => 360, 'max_per_day' => 2,
+                'verification_timeout_min' => 15,
+                'circuit_failure_limit' => 2, 'circuit_window_min' => 1440,
+                'tenant_hourly_cap' => 10, 'eligible_seen_within_min' => 5,
+            ],
             'body' => <<<'PS'
 $ErrorActionPreference = 'SilentlyContinue'
 $cutoff = (Get-Date).AddHours(-24)
@@ -235,6 +245,79 @@ Remove-Item "$q\*" -Force
 Start-Service Spooler
 if ((Get-Service Spooler).Status -eq 'Running') { "Print queue cleared ($n job file(s) removed); spooler running."; exit 0 }
 "Spooler FAILED to restart after clearing the queue."; exit 1
+PS,
+        ],
+        [
+            'key' => 'maint_milepost_disposable_staging_cleanup', 'category' => 'maintenance',
+            'name' => 'Maintenance — Remove abandoned Milepost installer staging',
+            'language' => 'powershell', 'risk_level' => 'medium',
+            'description' => 'Deletes only abandoned, disposable .staging-* directories older than 7 days beneath Milepost\'s protected InstallerCache. Retained verified MSI repair sources and every Agent cache/state directory are explicitly outside its scope.',
+            'body' => <<<'PS'
+$ErrorActionPreference = 'Stop'
+try {
+  $programData = [Environment]::GetFolderPath([Environment+SpecialFolder]::CommonApplicationData)
+  if ([string]::IsNullOrWhiteSpace($programData)) { throw 'ProgramData is unavailable.' }
+  $root = [IO.Path]::GetFullPath((Join-Path (Join-Path $programData '8WestIT') 'InstallerCache')).TrimEnd('\')
+  if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+    'Milepost InstallerCache is not present; nothing to clean.'
+    exit 0
+  }
+  $rootItem = Get-Item -LiteralPath $root -Force
+  if (($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+    throw 'InstallerCache is a reparse point; cleanup refused.'
+  }
+
+  $cutoffUtc = (Get-Date).ToUniversalTime().AddDays(-7)
+  $candidates = @(Get-ChildItem -LiteralPath $root -Directory -Force | Where-Object {
+    $_.Name -cmatch '^\.staging-[a-f0-9]{32}$' -and $_.LastWriteTimeUtc -lt $cutoffUtc
+  } | Sort-Object LastWriteTimeUtc | Select-Object -First 20)
+  $removed = 0; $skipped = 0
+  foreach ($candidate in $candidates) {
+    $full = [IO.Path]::GetFullPath($candidate.FullName).TrimEnd('\')
+    $parent = [IO.Path]::GetDirectoryName($full).TrimEnd('\')
+    if (-not [string]::Equals($parent, $root, [StringComparison]::OrdinalIgnoreCase)) { $skipped++; continue }
+    if (($candidate.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { $skipped++; continue }
+
+    # Walk explicitly so no descendant junction is traversed before it is inspected. Build an exact
+    # deletion list, cap it at 1,000 entries, then delete files/directories without -Recurse.
+    $stack = New-Object System.Collections.Stack
+    $files = New-Object 'System.Collections.Generic.List[string]'
+    $dirs = New-Object 'System.Collections.Generic.List[string]'
+    $stack.Push($full)
+    $entryCount = 0; $unsafe = $false
+    while ($stack.Count -gt 0 -and -not $unsafe) {
+      $dir = [string]$stack.Pop()
+      foreach ($child in @(Get-ChildItem -LiteralPath $dir -Force)) {
+        $entryCount++
+        if ($entryCount -gt 1000) { $unsafe = $true; break }
+        if (($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { $unsafe = $true; break }
+        $childFull = [IO.Path]::GetFullPath($child.FullName).TrimEnd('\')
+        if (-not $childFull.StartsWith($full + '\', [StringComparison]::OrdinalIgnoreCase)) {
+          $unsafe = $true; break
+        }
+        if ($child.PSIsContainer) {
+          [void]$dirs.Add($childFull)
+          $stack.Push($childFull)
+        } else {
+          [void]$files.Add($childFull)
+        }
+      }
+    }
+    if ($unsafe) { $skipped++; continue }
+
+    foreach ($file in $files) { Remove-Item -LiteralPath $file -Force }
+    foreach ($dir in @($dirs | Sort-Object { $_.Length } -Descending)) {
+      Remove-Item -LiteralPath $dir -Force
+    }
+    Remove-Item -LiteralPath $full -Force
+    $removed++
+  }
+  "Disposable installer staging cleanup complete: removed=$removed skipped=$skipped."
+  exit 0
+} catch {
+  'Disposable installer staging cleanup failed safely; no retained repair source was targeted.'
+  exit 1
+}
 PS,
         ],
 
@@ -511,19 +594,169 @@ exit 0
 PS,
         ],
 
-        /* ══ Remediation & repair ═══════════════════════════════════════════════════════════════ */
+        /* Diagnostics continuation: bounded, read-only health probes. */
+
+        [
+            'key' => 'diag_component_store_checkhealth', 'category' => 'diagnostics',
+            'name' => 'Diagnostics — Component store quick health check',
+            'language' => 'powershell', 'risk_level' => 'low',
+            'description' => 'Read-only: runs the quick DISM /CheckHealth query synchronously and reports whether Windows has already marked the component store repairable. It does not scan, download, or repair anything.',
+            'body' => <<<'PS'
+$ErrorActionPreference = 'SilentlyContinue'
+$lines = @(& "$env:SystemRoot\System32\dism.exe" /Online /Cleanup-Image /CheckHealth /English 2>&1)
+$code = $LASTEXITCODE
+$lines | Select-Object -First 120
+"DISM CheckHealth exit code: $code"
+if ($code -eq 0 -or $code -eq 3010) { exit 0 }
+'DISM CheckHealth could not complete successfully; no repair was attempted.'
+exit 1
+PS,
+        ],
+        [
+            'key' => 'diag_time_sync_status', 'category' => 'diagnostics',
+            'name' => 'Diagnostics — Windows Time synchronization status',
+            'language' => 'powershell', 'risk_level' => 'low',
+            'description' => 'Read-only: reports Windows Time service state, configured source, and current synchronization status. It never starts the service, changes time, or requests a resynchronization.',
+            'body' => <<<'PS'
+$ErrorActionPreference = 'SilentlyContinue'
+$svc = Get-Service -Name w32time
+if (-not $svc) { 'Windows Time service is unavailable.'; exit 1 }
+"Windows Time service: $($svc.Status) (startup: $($svc.StartType))"
+'=== Configured time source ==='
+& "$env:SystemRoot\System32\w32tm.exe" /query /source 2>&1 | Select-Object -First 10
+$sourceCode = $LASTEXITCODE
+'=== Synchronization status ==='
+& "$env:SystemRoot\System32\w32tm.exe" /query /status 2>&1 | Select-Object -First 30
+$statusCode = $LASTEXITCODE
+if ($sourceCode -eq 0 -and $statusCode -eq 0) { exit 0 }
+'Windows Time status could not be queried completely; no configuration was changed.'
+exit 1
+PS,
+        ],
+        [
+            'key' => 'diag_print_subsystem_health', 'category' => 'diagnostics',
+            'name' => 'Diagnostics — Print subsystem health',
+            'language' => 'powershell', 'risk_level' => 'low',
+            'description' => 'Read-only: reports Spooler state, a capped printer inventory, and aggregate print-job health. It never emits document or owner names and never changes printers or queued jobs.',
+            'body' => <<<'PS'
+$ErrorActionPreference = 'SilentlyContinue'
+$spooler = Get-Service -Name Spooler
+if (-not $spooler) { 'Print Spooler service is unavailable.'; exit 1 }
+"Print Spooler: $($spooler.Status) (startup: $($spooler.StartType))"
+
+$printers = @(Get-CimInstance Win32_Printer -Property Name,DriverName,PortName,PrinterStatus,WorkOffline | Select-Object -First 31)
+$printerLimit = [Math]::Min($printers.Count, 30)
+"Printers shown: $printerLimit$(if ($printers.Count -gt 30) { ' (additional printers omitted)' } else { '' })"
+$printers | Select-Object -First 30 | ForEach-Object {
+  "  {0} | driver={1} | port={2} | status={3} | offline={4}" -f $_.Name, $_.DriverName, $_.PortName, $_.PrinterStatus, $_.WorkOffline
+}
+
+$jobs = @(Get-CimInstance Win32_PrintJob -Property JobStatus,Status,StatusMask | Select-Object -First 201)
+$sample = @($jobs | Select-Object -First 200)
+$flagged = @($sample | Where-Object {
+  ($_.Status -and $_.Status -notin @('OK', 'Normal')) -or
+  ($_.JobStatus -and $_.JobStatus -notmatch '^(Normal|Printing|Spooling)$')
+}).Count
+"Print jobs sampled: $($sample.Count)$(if ($jobs.Count -gt 200) { ' (additional jobs omitted)' } else { '' }); flagged states: $flagged"
+if ($spooler.Status -eq 'Running' -and $flagged -eq 0) { exit 0 }
+'Print subsystem needs review; this diagnostic changed nothing.'
+exit 1
+PS,
+        ],
+        [
+            'key' => 'diag_wu_error_history', 'category' => 'diagnostics',
+            'name' => 'Diagnostics — Windows Update error history (7 days)',
+            'language' => 'powershell', 'risk_level' => 'low',
+            'description' => 'Read-only: shows at most 20 targeted Windows Update failure events from the last 7 days with bounded messages. It does not scan for, download, install, or retry updates.',
+            'body' => <<<'PS'
+$ErrorActionPreference = 'SilentlyContinue'
+$logName = 'Microsoft-Windows-WindowsUpdateClient/Operational'
+$log = Get-WinEvent -ListLog $logName
+if (-not $log) { 'Windows Update operational event log is unavailable.'; exit 1 }
+$events = @(Get-WinEvent -FilterHashtable @{
+  LogName=$logName; Id=20,25,31,34; StartTime=(Get-Date).AddDays(-7)
+} -MaxEvents 20)
+if (-not $events) { 'No targeted Windows Update failure events found in the last 7 days.'; exit 0 }
+"Windows Update failure events shown: $($events.Count) (maximum 20)"
+foreach ($event in $events) {
+  $message = ([string]$event.Message -replace '\s+', ' ').Trim()
+  if ($message.Length -gt 240) { $message = $message.Substring(0, 240) + '...' }
+  "{0:u}  id={1}  {2}" -f $event.TimeCreated, $event.Id, $message
+}
+exit 0
+PS,
+        ],
+
+        /* Remediation & repair */
 
         [
             'key' => 'fix_restart_spooler', 'category' => 'remediation',
             'name' => 'Repair — Restart Print Spooler',
             'language' => 'powershell', 'risk_level' => 'medium',
             'description' => 'Restarts the Print Spooler service (jobs in the queue are preserved). The first fix for "can\'t print" tickets. Use "Clear print queue" instead if jobs are stuck.',
+            'self_heal' => [
+                'triggers' => [
+                    ['rule_key' => 'svc_running:Spooler', 'metric_key' => 'svc_running', 'instance' => 'Spooler'],
+                ],
+                'cooldown_min' => 60, 'max_per_day' => 3,
+                'verification_timeout_min' => 15,
+                'circuit_failure_limit' => 3, 'circuit_window_min' => 360,
+                'tenant_hourly_cap' => 10, 'eligible_seen_within_min' => 5,
+            ],
             'body' => <<<'PS'
 Restart-Service Spooler -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
 $st = (Get-Service Spooler).Status
 "Print Spooler: $st"
 if ($st -eq 'Running') { exit 0 } else { "Spooler did not reach Running."; exit 1 }
+PS,
+        ],
+        [
+            'key' => 'fix_ensure_bits_running', 'category' => 'remediation',
+            'name' => 'Repair — Ensure BITS service is running',
+            'language' => 'powershell', 'risk_level' => 'low',
+            'description' => 'Manual repair for a diagnosed transfer failure: starts BITS only when it is stopped, waits up to 30 seconds for Running, and makes no startup-type or transfer-queue changes. A stopped Manual BITS service while idle is normal and is not a self-healing signal.',
+            // Deliberately no self_heal profile: BITS is Manual and normally returns to Stopped
+            // between transfers, so svc_running=0 cannot distinguish healthy idle from a failure.
+            'body' => <<<'PS'
+$ErrorActionPreference = 'Stop'
+try {
+  $service = Get-Service -Name BITS
+  if ($service.Status -eq 'Running') { 'BITS is already running; no change needed.'; exit 0 }
+  Start-Service -Name BITS
+  $service.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(30))
+  $service.Refresh()
+  if ($service.Status -eq 'Running') { 'BITS started and reached Running.'; exit 0 }
+  'BITS did not reach Running within 30 seconds.'
+  exit 1
+} catch {
+  'BITS could not be started safely; no startup type or transfer jobs were changed.'
+  exit 1
+}
+PS,
+        ],
+        [
+            'key' => 'fix_ensure_wuauserv_running', 'category' => 'remediation',
+            'name' => 'Repair — Ensure Windows Update service is running',
+            'language' => 'powershell', 'risk_level' => 'low',
+            'description' => 'Manual repair for diagnosed Windows Update work that cannot start: starts Windows Update only when it is stopped, waits up to 30 seconds for Running, and makes no startup-type, cache, or update changes. A stopped Manual/Trigger Start service while idle is normal and is not a self-healing signal.',
+            // Deliberately no self_heal profile: Windows Update is Manual/Trigger Start and normally
+            // stops while idle, so an always-running rule creates an alert/repair feedback loop.
+            'body' => <<<'PS'
+$ErrorActionPreference = 'Stop'
+try {
+  $service = Get-Service -Name wuauserv
+  if ($service.Status -eq 'Running') { 'Windows Update is already running; no change needed.'; exit 0 }
+  Start-Service -Name wuauserv
+  $service.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(30))
+  $service.Refresh()
+  if ($service.Status -eq 'Running') { 'Windows Update started and reached Running.'; exit 0 }
+  'Windows Update did not reach Running within 30 seconds.'
+  exit 1
+} catch {
+  'Windows Update could not be started safely; no startup type, cache, or update state was changed.'
+  exit 1
+}
 PS,
         ],
         [
@@ -742,6 +975,15 @@ PS,
             'name' => 'Security — Update Defender signatures',
             'language' => 'powershell', 'risk_level' => 'low',
             'description' => 'Forces a Microsoft Defender security-intelligence (signature) update now and reports the before/after version.',
+            'self_heal' => [
+                'triggers' => [
+                    ['rule_key' => 'av_signature_age_days:Microsoft Defender Antivirus', 'metric_key' => 'av_signature_age_days', 'instance' => 'Microsoft Defender Antivirus'],
+                ],
+                'cooldown_min' => 720, 'max_per_day' => 1,
+                'verification_timeout_min' => 390,
+                'circuit_failure_limit' => 2, 'circuit_window_min' => 1440,
+                'tenant_hourly_cap' => 10, 'eligible_seen_within_min' => 5,
+            ],
             'body' => <<<'PS'
 $ErrorActionPreference = 'SilentlyContinue'
 $before = (Get-MpComputerStatus).AntivirusSignatureVersion
@@ -847,6 +1089,199 @@ PS,
 /* ── Pure helpers (no I/O) ───────────────────────────────────────────────────────────────────────── */
 
 /**
+ * Strictly validate one optional code-defined self-heal profile. Presence is eligibility: there is no
+ * separate boolean that could drift from the approved body. Exact trigger identity prevents a broad
+ * substring rule from silently expanding the repair's scope.
+ */
+function mp_catalog_self_heal_profile_validate(array $profile): array
+{
+    $problems = [];
+    $required = [
+        'triggers', 'cooldown_min', 'max_per_day', 'verification_timeout_min',
+        'circuit_failure_limit', 'circuit_window_min', 'tenant_hourly_cap',
+        'eligible_seen_within_min',
+    ];
+    $actual = array_keys($profile);
+    sort($actual, SORT_STRING);
+    $expected = $required;
+    sort($expected, SORT_STRING);
+    if ($actual !== $expected) $problems[] = 'profile keys must match the approved schema exactly';
+
+    $triggers = $profile['triggers'] ?? null;
+    if (!is_array($triggers) || !array_is_list($triggers) || count($triggers) < 1 || count($triggers) > 4) {
+        $problems[] = 'triggers must be a list containing 1-4 exact identities';
+    } else {
+        $seen = [];
+        foreach ($triggers as $i => $trigger) {
+            $where = "trigger #$i";
+            if (!is_array($trigger) || array_is_list($trigger)) {
+                $problems[] = "$where must be an object";
+                continue;
+            }
+            $triggerKeys = array_keys($trigger);
+            sort($triggerKeys, SORT_STRING);
+            if ($triggerKeys !== ['instance', 'metric_key', 'rule_key']) {
+                $problems[] = "$where keys must be rule_key, metric_key, instance exactly";
+                continue;
+            }
+            $rule = $trigger['rule_key'];
+            $metric = $trigger['metric_key'];
+            $instance = $trigger['instance'];
+            if (!is_string($rule) || $rule === '' || strlen($rule) > 80
+                || preg_match('/[\x00-\x1f\x7f]/', $rule)) {
+                $problems[] = "$where rule_key must be 1-80 printable characters";
+            }
+            if (!is_string($metric) || !preg_match('/^[a-z][a-z0-9_.-]{0,39}$/D', $metric)) {
+                $problems[] = "$where metric_key is invalid";
+            }
+            if (!is_string($instance) || $instance === '' || strlen($instance) > 64
+                || preg_match('/[\x00-\x1f\x7f]/', $instance)) {
+                $problems[] = "$where instance must be 1-64 printable characters";
+            }
+            if (is_string($rule) && is_string($metric) && is_string($instance)
+                && !hash_equals($metric . ':' . $instance, $rule)) {
+                $problems[] = "$where rule_key must exactly equal metric_key:instance";
+            }
+            if (is_string($rule)) {
+                $folded = function_exists('mb_strtolower') ? mb_strtolower($rule, 'UTF-8') : strtolower($rule);
+                if (isset($seen[$folded])) $problems[] = "$where duplicates an earlier rule_key";
+                $seen[$folded] = true;
+            }
+        }
+    }
+
+    $bounds = [
+        'cooldown_min' => [1, 10080],
+        'max_per_day' => [1, 1000],
+        'verification_timeout_min' => [1, 1440],
+        'circuit_failure_limit' => [1, 20],
+        // Stored in automation_v2_policies.circuit_window_min (SMALLINT + CHECK); keep the
+        // catalogue authoring boundary identical to the runtime/schema boundary.
+        'circuit_window_min' => [1, 1440],
+        'tenant_hourly_cap' => [1, 1000],
+        'eligible_seen_within_min' => [1, 60],
+    ];
+    foreach ($bounds as $field => [$min, $max]) {
+        $value = $profile[$field] ?? null;
+        if (!is_int($value) || $value < $min || $value > $max) {
+            $problems[] = "$field must be an integer from $min to $max";
+        }
+    }
+    if (is_int($profile['circuit_window_min'] ?? null)
+        && is_int($profile['verification_timeout_min'] ?? null)
+        && $profile['circuit_window_min'] < $profile['verification_timeout_min']) {
+        $problems[] = 'circuit_window_min must cover verification_timeout_min';
+    }
+    return $problems;
+}
+
+/** Valid, code-defined profiles keyed by canonical catalog key. Invalid metadata fails closed. */
+function mp_catalog_self_heal_profiles(): array
+{
+    $profiles = [];
+    foreach (mp_builtin_script_catalog() as $entry) {
+        if (!array_key_exists('self_heal', $entry) || !is_array($entry['self_heal'])) continue;
+        if (mp_catalog_self_heal_profile_validate($entry['self_heal']) !== []) continue;
+        $profiles[(string)$entry['key']] = $entry['self_heal'];
+    }
+    return $profiles;
+}
+
+/** Lookup a valid approved profile by its case-sensitive canonical catalog key. */
+function mp_catalog_self_heal_profile(string $catalogKey): ?array
+{
+    $profiles = mp_catalog_self_heal_profiles();
+    return $profiles[$catalogKey] ?? null;
+}
+
+/**
+ * Resolve a profile for an imported script only when every execution/provenance field still matches the
+ * canonical catalog entry. A renamed, hand-edited, AI-authored, or incorrectly reviewed row is ineligible.
+ */
+function mp_catalog_self_heal_profile_for_script(array $script): ?array
+{
+    $tenantId = $script['tenant_id'] ?? null;
+    $catalogKey = $script['catalog_key'] ?? null;
+    $catalogRevision = $script['catalog_revision'] ?? null;
+    $catalogImportedAt = $script['catalog_imported_at'] ?? null;
+    $communityPublicationId = $script['community_publication_id'] ?? null;
+    $communityPublisherTenantId = $script['community_publisher_tenant_id'] ?? null;
+    // Community publications are an independent supply-chain surface. They can never acquire a product
+    // built-in repair profile, including a forged/partial tuple whose execution bytes resemble a built-in.
+    if ($communityPublicationId !== null || $communityPublisherTenantId !== null
+        || (is_string($catalogKey) && strncmp($catalogKey, 'community_', 10) === 0)) return null;
+    if ((!is_int($tenantId) && !is_string($tenantId)) || (int)$tenantId <= 0
+        || !is_string($catalogKey) || $catalogKey === ''
+        || !is_string($catalogRevision) || preg_match('/^[0-9a-f]{64}$/D', $catalogRevision) !== 1
+        || !mp_catalog_imported_at_valid($catalogImportedAt)) return null;
+
+    foreach (mp_builtin_script_catalog() as $entry) {
+        if (!isset($entry['self_heal']) || !is_array($entry['self_heal'])) continue;
+        if ($catalogKey !== (string)$entry['key']) continue;
+        foreach (['name', 'description', 'language', 'platform', 'body', 'risk_level', 'ai_review_status'] as $field) {
+            if (!isset($script[$field]) || !is_string($script[$field])) return null;
+        }
+        if (!hash_equals(mp_catalog_revision($entry), $catalogRevision)) return null;
+        if ($script['name'] !== (string)$entry['name']) return null;
+        if ($script['description'] !== (string)$entry['description']) return null;
+        if ($script['language'] !== (string)$entry['language']) return null;
+        if ($script['platform'] !== (string)$entry['language']) return null;
+        if ($script['risk_level'] !== (string)$entry['risk_level']) return null;
+        if (mp_catalog_fingerprint($script) !== mp_catalog_fingerprint($entry)) return null;
+        $generatedByAi = $script['generated_by_ai'] ?? null;
+        if ($generatedByAi !== 0 && $generatedByAi !== '0') return null;
+        if ($script['ai_review_status'] !== 'none') return null;
+        $expectedReview = in_array($entry['risk_level'], ['medium', 'high'], true) ? 1 : 0;
+        $reviewRequired = $script['review_required'] ?? null;
+        if ($reviewRequired !== $expectedReview && $reviewRequired !== (string)$expectedReview) return null;
+        if (mp_catalog_self_heal_profile_validate($entry['self_heal']) !== []) return null;
+        return ['catalog_key' => $catalogKey, 'catalog_revision' => $catalogRevision,
+                'catalog_name' => (string)$entry['name']]
+            + $entry['self_heal'];
+    }
+    return null;
+}
+
+/**
+ * PURE canonical v2 contract shared by save/approval/enable/dispatch presentation. It binds the stored
+ * policy and legacy base limits to the exact current catalogue body and profile. No database access.
+ *
+ * @return array{ok:bool,mode:string,reason:string,policy:?array,profile:?array}
+ */
+function mp_catalog_self_heal_contract(array $automation, array $script): array
+{
+    $policy = $automation['v2_policy'] ?? null;
+    if ($policy === null) {
+        return ['ok' => true, 'mode' => 'legacy', 'reason' => 'ok', 'policy' => null, 'profile' => null];
+    }
+    $fail = ['ok' => false, 'mode' => 'v2', 'reason' => 'malformed', 'policy' => null, 'profile' => null];
+    if (!is_array($policy) || !function_exists('self_healing_v2_profile_bind')) return $fail;
+    $automationTenant = $automation['tenant_id'] ?? null;
+    $scriptTenant = $script['tenant_id'] ?? null;
+    if ((!is_int($automationTenant) && !is_string($automationTenant))
+        || (!is_int($scriptTenant) && !is_string($scriptTenant))
+        || (int)$automationTenant <= 0 || (int)$scriptTenant !== (int)$automationTenant) return $fail;
+    $profile = mp_catalog_self_heal_profile_for_script($script);
+    if (!is_array($profile)) return $fail;
+    $bound = self_healing_v2_profile_bind(
+        (int)($automation['id'] ?? 0),
+        $profile,
+        (string)($policy['match_rule_key'] ?? '')
+    );
+    if (empty($bound['ok']) || !is_array($bound['policy'] ?? null)) return $fail;
+    $approved = $bound['policy'];
+    foreach (['automation_id', 'match_rule_key', 'match_metric_key', 'match_instance',
+              'verification_timeout_min', 'circuit_failure_limit', 'circuit_window_min',
+              'tenant_hourly_cap', 'eligible_seen_within_min'] as $field) {
+        if (($policy[$field] ?? null) !== ($approved[$field] ?? null)) return $fail;
+    }
+    if (!hash_equals((string)$approved['match_rule_key'], (string)($automation['match_rule'] ?? ''))
+        || (int)($automation['cooldown_min'] ?? -1) !== (int)($profile['cooldown_min'] ?? -2)
+        || (int)($automation['max_per_day'] ?? -1) !== (int)($profile['max_per_day'] ?? -2)) return $fail;
+    return ['ok' => true, 'mode' => 'v2', 'reason' => 'ok', 'policy' => $approved, 'profile' => $profile];
+}
+
+/**
  * Validate the whole catalog. Returns a list of human-readable problems; [] means valid. Enforced by the
  * hermetic test AND at page load (fail loudly rather than import a malformed entry).
  */
@@ -857,24 +1292,84 @@ function mp_catalog_validate(array $catalog): array
     $cats = array_keys(mp_catalog_categories());
     foreach ($catalog as $i => $e) {
         $where = "entry #$i (" . (string)($e['key'] ?? '?') . ')';
+        $fieldInvalid = false;
         foreach (['key', 'category', 'name', 'language', 'risk_level', 'description', 'body'] as $f) {
-            if (!isset($e[$f]) || !is_string($e[$f]) || trim($e[$f]) === '') $problems[] = "$where: missing/empty '$f'";
+            if (!isset($e[$f]) || !is_string($e[$f]) || trim($e[$f]) === '') {
+                $problems[] = "$where: missing/empty '$f'";
+                $fieldInvalid = true;
+            }
         }
-        if ($problems) continue;   // field-level problems make the rest unreliable for this entry
-        if (!preg_match('/^[a-z0-9_]{3,64}$/', $e['key']))            $problems[] = "$where: key must be lowercase [a-z0-9_], 3-64 chars";
+        if ($fieldInvalid) continue;   // field-level problems make the rest unreliable for this entry
+        if (!preg_match('/^[a-z0-9_]{3,64}$/D', $e['key']))           $problems[] = "$where: key must be lowercase [a-z0-9_], 3-64 chars";
+        if (preg_match('/^[0-9a-f]{64}$/D', $e['key']) === 1)         $problems[] = "$where: 64-hex keys are reserved for community publications";
         if (!in_array($e['category'], $cats, true))                   $problems[] = "$where: unknown category '{$e['category']}'";
         if (!in_array($e['language'], ['powershell', 'cmd'], true))   $problems[] = "$where: language must be powershell|cmd";
+        if (array_key_exists('platform', $e) && $e['platform'] !== $e['language']) $problems[] = "$where: platform must match language";
         if (!in_array($e['risk_level'], ['low', 'medium', 'high'], true)) $problems[] = "$where: risk_level must be low|medium|high";
         // Character-count limits mirror the scripts table columns. mb_strlen when available (CI +
         // production have mbstring); byte-length strlen otherwise — strictly more conservative.
         $len = static fn(string $s): int => function_exists('mb_strlen') ? mb_strlen($s) : strlen($s);
         if ($len($e['name']) > 160)                                   $problems[] = "$where: name exceeds 160 chars";
         if ($len($e['description']) > 500)                            $problems[] = "$where: description exceeds 500 chars";
-        if (isset($keys[$e['key']]))                                  $problems[] = "$where: duplicate key";
-        if (isset($names[$e['name']]))                                $problems[] = "$where: duplicate name";
-        $keys[$e['key']] = true; $names[$e['name']] = true;
+        $fold = static fn(string $s): string => function_exists('mb_strtolower') ? mb_strtolower($s, 'UTF-8') : strtolower($s);
+        $keyIdentity = $fold($e['key']);
+        $nameIdentity = $fold($e['name']);
+        if (isset($keys[$keyIdentity]))                                $problems[] = "$where: duplicate key (case-insensitive)";
+        if (isset($names[$nameIdentity]))                              $problems[] = "$where: duplicate name (case-insensitive)";
+        $keys[$keyIdentity] = true; $names[$nameIdentity] = true;
+        if (array_key_exists('self_heal', $e)) {
+            if (!is_array($e['self_heal'])) {
+                $problems[] = "$where: self_heal must be an array when present";
+            } else {
+                foreach (mp_catalog_self_heal_profile_validate($e['self_heal']) as $problem) {
+                    $problems[] = "$where: self_heal $problem";
+                }
+            }
+        }
     }
     return $problems;
+}
+
+/** Canonical source revision for a built-in catalog entry (distinct from execution approval fingerprints). */
+function mp_catalog_revision(array $entry): string
+{
+    $normalize = static function ($value) use (&$normalize) {
+        if (is_string($value)) return str_replace(["\r\n", "\r"], "\n", $value);
+        if (!is_array($value)) return $value;
+        if (array_is_list($value)) return array_map($normalize, $value);
+        ksort($value, SORT_STRING);
+        foreach ($value as $key => $item) $value[$key] = $normalize($item);
+        return $value;
+    };
+    $risk = (string)($entry['risk_level'] ?? '');
+    $material = [
+        'key' => (string)($entry['key'] ?? ''),
+        'category' => (string)($entry['category'] ?? ''),
+        'name' => (string)($entry['name'] ?? ''),
+        'description' => (string)($entry['description'] ?? ''),
+        'language' => (string)($entry['language'] ?? ''),
+        'platform' => (string)($entry['language'] ?? ''),
+        'risk_level' => $risk,
+        'generated_by_ai' => 0,
+        'ai_review_status' => 'none',
+        'review_required' => in_array($risk, ['medium', 'high'], true) ? 1 : 0,
+        'body' => (string)($entry['body'] ?? ''),
+        'self_heal' => $entry['self_heal'] ?? null,
+    ];
+    $encoded = json_encode($normalize($material), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    return hash('sha256', "mp-catalog-revision-v1\n" . (is_string($encoded) ? $encoded : 'invalid'));
+}
+
+/** PDO/MySQL UTC DATETIME wire value used only as provenance-presence evidence, never hash material. */
+function mp_catalog_imported_at_valid($value): bool
+{
+    if (!is_string($value)
+        || preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $value) !== 1) return false;
+    $parsed = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $value, new DateTimeZone('UTC'));
+    $errors = DateTimeImmutable::getLastErrors();
+    return $parsed instanceof DateTimeImmutable
+        && ($errors === false || ((int)$errors['warning_count'] === 0 && (int)$errors['error_count'] === 0))
+        && $parsed->format('Y-m-d H:i:s') === $value;
 }
 
 /**
@@ -889,12 +1384,34 @@ function mp_catalog_fingerprint(array $entry): string
         . (string)($entry['language'] ?? '') . "\n" . $norm((string)($entry['body'] ?? '')));
 }
 
+/** Exact copied-field comparison; provenance is checked separately by mp_catalog_entry_status(). */
+function mp_catalog_row_matches_entry(array $entry, array $row): bool
+{
+    foreach (['name', 'description', 'language', 'platform', 'body', 'risk_level', 'ai_review_status'] as $field) {
+        if (!array_key_exists($field, $row) || !is_string($row[$field])) return false;
+    }
+    $expectedReview = in_array((string)($entry['risk_level'] ?? ''), ['medium', 'high'], true) ? 1 : 0;
+    $generatedByAi = $row['generated_by_ai'] ?? null;
+    $reviewRequired = $row['review_required'] ?? null;
+    return $row['name'] === (string)($entry['name'] ?? '')
+        && $row['description'] === (string)($entry['description'] ?? '')
+        && $row['language'] === (string)($entry['language'] ?? '')
+        && $row['platform'] === (string)($entry['language'] ?? '')
+        && $row['risk_level'] === (string)($entry['risk_level'] ?? '')
+        && $row['ai_review_status'] === 'none'
+        && ($generatedByAi === 0 || $generatedByAi === '0')
+        && ($reviewRequired === $expectedReview || $reviewRequired === (string)$expectedReview)
+        && mp_catalog_fingerprint($row) === mp_catalog_fingerprint($entry);
+}
+
 /**
- * PURE import status of one entry against the existing library row with the same name (null = none).
+ * PURE import status of one entry against the selected owned library row (null = none).
  *   'not_imported' — no library row with this name.
- *   'up_to_date'   — a row exists and its material fields match the catalog.
- *   'differs'      — a row exists but drifted (catalog updated since import, or the row was hand-edited).
+ *   'up_to_date'   — a provenance-linked row matches the current catalog revision and copied fields.
+ *   'differs'      — a linked row is on an older revision or was edited after import.
  *                    Importing OVERWRITES the row with the catalog version (the UI says so).
+ *   'legacy_exact' — an exact tenant-owned pre-provenance row may be explicitly linked without changing
+ *                    bytes or local version; there is deliberately no automatic backfill.
  *   'conflict_ai'  — a row with this name exists but is AI-generated. Import REFUSES to overwrite it:
  *                    an AI-authored script must never be silently replaced (or its review status masked)
  *                    by a catalog import. Rename one of the two first.
@@ -903,32 +1420,118 @@ function mp_catalog_entry_status(array $entry, ?array $row): string
 {
     if ($row === null) return 'not_imported';
     if (!empty($row['generated_by_ai'])) return 'conflict_ai';
-    $rowFp = mp_catalog_fingerprint([
-        'name' => (string)($row['name'] ?? ''), 'language' => (string)($row['language'] ?? ''),
-        'body' => (string)($row['body'] ?? ''),
-    ]);
-    return $rowFp === mp_catalog_fingerprint($entry) ? 'up_to_date' : 'differs';
+    $key = $row['catalog_key'] ?? null;
+    $revision = $row['catalog_revision'] ?? null;
+    $importedAt = $row['catalog_imported_at'] ?? null;
+    $hasAnyProvenance = $key !== null || $revision !== null || $importedAt !== null;
+    $hasFullProvenance = is_string($key) && $key !== ''
+        && is_string($revision) && preg_match('/^[0-9a-f]{64}$/D', $revision) === 1
+        && mp_catalog_imported_at_valid($importedAt);
+    if ($hasAnyProvenance && !$hasFullProvenance) return 'conflict_provenance';
+    if ($hasFullProvenance) {
+        if (!hash_equals((string)$entry['key'], $key)) return 'conflict_provenance';
+        return hash_equals(mp_catalog_revision($entry), $revision)
+            && mp_catalog_row_matches_entry($entry, $row) ? 'up_to_date' : 'differs';
+    }
+    return mp_catalog_row_matches_entry($entry, $row) ? 'legacy_exact' : 'conflict_name';
 }
 
 /**
- * PURE import plan for the selected keys. $existingByName: name => row (needs id, name, language, body,
- * generated_by_ai). Returns ['create'=>[entries], 'update'=>[[entry,row_id]], 'skip'=>[[key,reason]]] —
- * unknown keys and AI-name conflicts are skipped with a reason, up-to-date entries skip as 'up_to_date'.
+ * PURE target index for copy-on-import.
+ *
+ * Catalog/library reads deliberately include product-shipped rows (`tenant_id IS NULL`) as well as
+ * the current tenant's private rows. Canonical import bytes come from the reviewed code catalog; a
+ * shared database row is never an update target. This helper therefore returns only rows owned by
+ * $tenantId. The compatibility helper below returns those rows keyed by name; the primary index also
+ * keys them by stable catalog identity. Foreign rows are ignored defensively even though the production
+ * query never requests them.
+ *
+ * @param iterable<array<string,mixed>> $rows
+ * @return array<string,array<string,mixed>>
  */
-function mp_catalog_import_plan(array $catalog, array $selectedKeys, array $existingByName): array
+function mp_catalog_owned_rows_by_name(iterable $rows, int $tenantId): array
+{
+    return mp_catalog_owned_rows_index($rows, $tenantId)['by_name'];
+}
+
+/** Tenant-owned import targets indexed independently by stable catalog key and current local name. */
+function mp_catalog_owned_rows_index(iterable $rows, int $tenantId): array
+{
+    $owned = ['by_key' => [], 'by_name' => []];
+    if ($tenantId <= 0) return $owned;
+    foreach ($rows as $row) {
+        if (!is_array($row) || !array_key_exists('tenant_id', $row) || $row['tenant_id'] === null
+            || (int)$row['tenant_id'] !== $tenantId) continue;
+        $name = (string)($row['name'] ?? '');
+        if ($name !== '') $owned['by_name'][$name] = $row;
+        $key = $row['catalog_key'] ?? null;
+        if (is_string($key) && $key !== '') $owned['by_key'][$key] = $row;
+    }
+    return $owned;
+}
+
+/** Resolve one catalog entry against both owned indexes, including the two-row ambiguity case. */
+function mp_catalog_entry_resolution(array $entry, array $existingByKey, array $existingByName): array
+{
+    $key = (string)($entry['key'] ?? '');
+    $name = (string)($entry['name'] ?? '');
+    $keyRow = $existingByKey[$key] ?? null;
+    $nameRow = $existingByName[$name] ?? null;
+    if (is_array($keyRow) && is_array($nameRow)
+        && (int)($keyRow['id'] ?? 0) !== (int)($nameRow['id'] ?? 0)) {
+        return ['status' => 'conflict_provenance', 'row' => null];
+    }
+    $row = is_array($keyRow) ? $keyRow : (is_array($nameRow) ? $nameRow : null);
+    return ['status' => mp_catalog_entry_status($entry, $row), 'row' => $row];
+}
+
+/**
+ * PURE import plan for the selected keys. $existingIndex is the result of
+ * mp_catalog_owned_rows_index(); the historical name=>row shape is accepted as an unlinked legacy index.
+ * Stable key wins over mutable name. Exact unlinked legacy rows are explicit claim operations; differing
+ * or already-provenanced same-name rows are conflicts and are never silently adopted.
+ */
+function mp_catalog_import_plan(array $catalog, array $selectedKeys, array $existingIndex): array
 {
     $byKey = [];
     foreach ($catalog as $e) $byKey[(string)$e['key']] = $e;
-    $plan = ['create' => [], 'update' => [], 'skip' => []];
+    if (isset($existingIndex['by_key'], $existingIndex['by_name'])
+        && is_array($existingIndex['by_key']) && is_array($existingIndex['by_name'])) {
+        $existingByKey = $existingIndex['by_key'];
+        $existingByName = $existingIndex['by_name'];
+    } else {
+        $existingByName = $existingIndex;
+        $existingByKey = [];
+        foreach ($existingByName as $row) {
+            $key = is_array($row) ? ($row['catalog_key'] ?? null) : null;
+            if (is_string($key) && $key !== '') $existingByKey[$key] = $row;
+        }
+    }
+    $plan = ['create' => [], 'update' => [], 'claim' => [], 'verify' => [], 'skip' => []];
     foreach (array_values(array_unique(array_map('strval', $selectedKeys))) as $k) {
         if (!isset($byKey[$k])) { $plan['skip'][] = [$k, 'unknown_key']; continue; }
         $e = $byKey[$k];
-        $row = $existingByName[(string)$e['name']] ?? null;
-        switch (mp_catalog_entry_status($e, $row)) {
+        $resolution = mp_catalog_entry_resolution($e, $existingByKey, $existingByName);
+        $row = $resolution['row'];
+        if ($resolution['status'] === 'conflict_provenance' && $row === null) {
+            // An operator must resolve the local naming conflict explicitly; no tenant-owned row
+            // is silently overwritten or adopted, and UI rendering uses this same resolution.
+            $plan['skip'][] = [$k, 'conflict_provenance'];
+            continue;
+        }
+        switch ($resolution['status']) {
             case 'not_imported': $plan['create'][] = $e; break;
-            case 'differs':      $plan['update'][] = [$e, (int)$row['id']]; break;
-            case 'up_to_date':   $plan['skip'][]   = [$k, 'up_to_date']; break;
+            case 'differs':      $plan['update'][] = [$e, (int)$row['id'], (int)($row['version'] ?? 0)]; break;
+            case 'legacy_exact': $plan['claim'][]  = [$e, (int)$row['id'], (int)($row['version'] ?? 0)]; break;
+            case 'up_to_date':
+                // Preserve the idempotent user-facing skip, but re-check and lock the row inside
+                // the transaction so a concurrent edit cannot be reported as current evidence.
+                $plan['verify'][] = [$e, (int)$row['id'], (int)($row['version'] ?? 0)];
+                $plan['skip'][] = [$k, 'up_to_date'];
+                break;
             case 'conflict_ai':  $plan['skip'][]   = [$k, 'conflict_ai']; break;
+            case 'conflict_name': $plan['skip'][]  = [$k, 'conflict_name']; break;
+            case 'conflict_provenance': $plan['skip'][] = [$k, 'conflict_provenance']; break;
         }
     }
     return $plan;
@@ -943,11 +1546,12 @@ function mp_catalog_import_plan(array $catalog, array $selectedKeys, array $exis
  *
  * Create: a plain human-authored library row — generated_by_ai=0, ai_review_status='none',
  * review_required=1 only for medium/high risk (matching the standing review policy), created_by=$uid.
- * Update: overwrites the material + descriptive fields and risk, bumps version, and RE-ASSERTS the
- * human-authored provenance (the plan already refused AI-named rows, so this can only touch a
- * previously-imported or hand-authored row of the same name).
+ * Update: overwrites one provenance-linked copy's material + descriptive fields and risk, bumps
+ * version, and re-asserts the human-authored provenance. Claim: stamps provenance onto an exact
+ * tenant-owned legacy copy without changing its bytes or local version. Verify: locks an unchanged
+ * linked row and re-proves it is still current before an idempotent import may report success.
  *
- * Returns ['ok'=>bool, 'created'=>int, 'updated'=>int, 'skipped'=>array, 'error'=>?string]. Any SQL
+ * Returns ['ok'=>bool, 'created'=>int, 'updated'=>int, 'claimed'=>int, 'skipped'=>array, 'error'=>?string]. Any SQL
  * failure aborts with a GENERIC error — never a driver message.
  *
  * $tenantId stamps created rows (R2): an imported catalog script becomes the importing tenant's own
@@ -956,28 +1560,63 @@ function mp_catalog_import_plan(array $catalog, array $selectedKeys, array $exis
  */
 function mp_catalog_import(PDO $pdo, array $plan, int $uid, int $tenantId): array
 {
-    $created = 0; $updated = 0;
+    $created = 0; $updated = 0; $claimed = 0;
+    $ownsTransaction = false;
     try {
-        $ins = tenant_prepare($pdo, "INSERT INTO scripts (tenant_id, name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, created_by) VALUES (?,?,?,?,?,?,?,0,'none',?,?)");
-        $upd = tenant_prepare($pdo, "UPDATE scripts SET description=?, language=?, platform=?, body=?, risk_level=?, generated_by_ai=0, ai_review_status='none', review_required=?, version=version+1 WHERE id=? AND tenant_id=?");
+        if ($pdo->inTransaction()) {
+            throw new RuntimeException('catalog import requires its own transaction');
+        }
+        if (!$pdo->beginTransaction()) throw new RuntimeException('catalog import transaction did not start');
+        $ownsTransaction = true;
+        $verify = tenant_prepare($pdo, "SELECT * FROM scripts WHERE id=? AND tenant_id=? AND version=? AND catalog_key=? FOR UPDATE");
+        $ins = tenant_prepare($pdo, "INSERT INTO scripts (tenant_id, name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, catalog_key, catalog_revision, catalog_imported_at, created_by) VALUES (?,?,?,?,?,?,?,0,'none',?,?,?,CURRENT_TIMESTAMP,?)");
+        $upd = tenant_prepare($pdo, "UPDATE scripts SET name=?, description=?, language=?, platform=?, body=?, risk_level=?, generated_by_ai=0, ai_review_status='none', review_required=?, catalog_revision=?, catalog_imported_at=CURRENT_TIMESTAMP, version=version+1 WHERE id=? AND tenant_id=? AND version=? AND catalog_key=? AND generated_by_ai=0");
+        $claim = tenant_prepare($pdo, "UPDATE scripts SET catalog_key=?, catalog_revision=?, catalog_imported_at=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=? AND version=? AND catalog_key IS NULL AND catalog_revision IS NULL AND catalog_imported_at IS NULL AND name=? AND description=? AND language=? AND platform=? AND body=? AND risk_level=? AND generated_by_ai=0 AND ai_review_status='none' AND review_required=?");
+        foreach ($plan['verify'] ?? [] as [$e, $rowId, $expectedVersion]) {
+            $verify->execute([(int)$rowId, $tenantId, (int)$expectedVersion, $e['key']]);
+            $current = $verify->fetch();
+            if (!is_array($current) || mp_catalog_entry_status($e, $current) !== 'up_to_date') {
+                throw new RuntimeException('catalog import verification did not match one current owned row');
+            }
+        }
         foreach ($plan['create'] ?? [] as $e) {
             $reviewReq = in_array($e['risk_level'], ['medium', 'high'], true) ? 1 : 0;
-            $ins->execute([$tenantId, $e['name'], $e['description'], $e['language'], $e['language'], $e['body'], $e['risk_level'], $reviewReq, $uid]);
+            $ins->execute([$tenantId, $e['name'], $e['description'], $e['language'], $e['language'], $e['body'],
+                $e['risk_level'], $reviewReq, $e['key'], mp_catalog_revision($e), $uid]);
+            if ($ins->rowCount() !== 1) throw new RuntimeException('catalog import create did not affect one row');
             $created++;
         }
-        foreach ($plan['update'] ?? [] as [$e, $rowId]) {
+        foreach ($plan['update'] ?? [] as [$e, $rowId, $expectedVersion]) {
             $reviewReq = in_array($e['risk_level'], ['medium', 'high'], true) ? 1 : 0;
-            $upd->execute([$e['description'], $e['language'], $e['language'], $e['body'], $e['risk_level'], $reviewReq, (int)$rowId, $tenantId]);
+            $upd->execute([$e['name'], $e['description'], $e['language'], $e['language'], $e['body'],
+                $e['risk_level'], $reviewReq, mp_catalog_revision($e), (int)$rowId, $tenantId,
+                (int)$expectedVersion, $e['key']]);
+            if ($upd->rowCount() !== 1) throw new RuntimeException('catalog import update did not affect one owned row');
             $updated++;
         }
-        return ['ok' => true, 'created' => $created, 'updated' => $updated, 'skipped' => $plan['skip'] ?? [], 'error' => null];
+        foreach ($plan['claim'] ?? [] as [$e, $rowId, $expectedVersion]) {
+            $reviewReq = in_array($e['risk_level'], ['medium', 'high'], true) ? 1 : 0;
+            $claim->execute([$e['key'], mp_catalog_revision($e), (int)$rowId, $tenantId,
+                (int)$expectedVersion, $e['name'], $e['description'], $e['language'], $e['language'],
+                $e['body'], $e['risk_level'], $reviewReq]);
+            if ($claim->rowCount() !== 1) throw new RuntimeException('catalog import provenance claim did not affect one exact owned row');
+            $claimed++;
+        }
+        if (!$pdo->commit()) throw new RuntimeException('catalog import transaction did not commit');
+        $ownsTransaction = false;
+        return ['ok' => true, 'created' => $created, 'updated' => $updated, 'claimed' => $claimed,
+            'skipped' => $plan['skip'] ?? [], 'error' => null];
     } catch (TenantScopeMissing|TenantNotScoped $e) {
+        if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
         // NEVER swallowed. A tenancy refusal is not an import failure: reported as "Import failed."
         // it tells the operator the DATABASE rejected the write, when nothing was ever asked of the
         // database — and the honest 42S22 branch below would then point them at a production
         // migration they do not need. Let it escape: fail closed, loudly, where it can be seen.
         throw $e;
     } catch (Throwable $e) {
+        if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+        // The batch is atomic, so rolled-back intent is never reported as a persisted create/update.
+        $created = 0; $updated = 0; $claimed = 0;
         // Server-side detail goes to the private PHP log ONLY (bounded; never surfaced to the UI).
         $code = $e instanceof PDOException ? (string)$e->getCode() : '';
         error_log('[milepost] script catalog import failed (SQLSTATE ' . $code . '): '
@@ -989,16 +1628,17 @@ function mp_catalog_import(PDO $pdo, array $plan, int $uid, int $tenantId): arra
         // (everything shows "Not imported"), so this is the first write that trips over it.
         $error = 'Import failed.';
         if ($code === '42S22' || $code === '42S02') {
-            $error = 'Import failed: the script library database schema is missing the script-metadata '
-                . 'columns added by the 2026-07-04 migration (platform, risk_level, and the AI-review '
-                . 'fields). That migration must be applied to the production database through the '
+            $error = 'Import failed: the script library database schema is missing required metadata or '
+                . 'catalog-provenance columns. The 2026-07-04 script-metadata migration and the '
+                . '2026-08-21 catalog-provenance migration must be applied through the '
                 . 'protected, approval-gated mechanism before catalog import can work — importing is '
                 . 'refused rather than degraded, so no script is ever saved without its risk metadata.';
         } elseif ($code === '23000') {
             $error = 'Import failed: a library script with one of these names already exists in a way '
                 . 'that conflicts with the import. Rename the existing script, then retry.';
         }
-        return ['ok' => false, 'created' => $created, 'updated' => $updated, 'skipped' => $plan['skip'] ?? [], 'error' => $error];
+        return ['ok' => false, 'created' => $created, 'updated' => $updated, 'claimed' => $claimed,
+            'skipped' => $plan['skip'] ?? [], 'error' => $error];
     }
 }
 
@@ -1034,12 +1674,13 @@ function mp_catalog_schedule_hint_for(string $scriptName): ?array
 }
 
 
-/** PURE: true when a library script name matches a REMEDIATION catalog entry — repairs get the
-    alert-hook recommendation (a repair runs when something breaks); everything else gets the timer. */
+/** PURE: true only for the three canonical entries with a valid, exact-trigger self-heal profile. */
 function mp_catalog_automation_recommended_for(string $scriptName): bool
 {
     foreach (mp_builtin_script_catalog() as $e) {
-        if ((string)$e['name'] === $scriptName) return (string)$e['category'] === 'remediation';
+        if ((string)$e['name'] === $scriptName) {
+            return mp_catalog_self_heal_profile((string)$e['key']) !== null;
+        }
     }
     return false;
 }

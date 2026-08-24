@@ -23,6 +23,7 @@ require_once __DIR__ . '/../lib/noc.php';
 require_once __DIR__ . '/../lib/capabilities.php';   // R3: capability coverage fold
 require_once __DIR__ . '/../lib/snmp_network_alerts.php';
 require_once __DIR__ . '/../lib/snmp_network_rules.php';
+require_once __DIR__ . '/../lib/alert_workflow.php';
 
 enforce_https();
 $user = require_login();
@@ -84,6 +85,9 @@ if($networkRulesReady){
             'site_name'=>(string)($ruleAlert['site_name']??'')];
     }
 }
+$workflowReady = alert_workflow_schema_available(db());
+$alerts = alert_workflow_attach($alerts, db(), time());
+$workflowUsers = $workflowReady ? alert_workflow_users(db()) : [];
 
 $snap = noc_snapshot($agents, $alerts, $patchFleet, $patchOn);
 $k = $snap['kpis'];
@@ -161,7 +165,8 @@ layout_header('NOC', $user);
   </div>
 </div>
 <p class="page-sub">Fleet health at a glance — performance, per-client status, and who needs attention.</p>
-<p class="muted small">This board reads, links, and offers one action: acknowledging an alert (the same reviewed, audited action as the Alerts page). Counts can read low while a data source is temporarily unavailable — an empty section cannot tell "healthy" from "not reporting."</p>
+<p class="muted small">This board lets technicians acknowledge, assign, and temporarily mute alert notifications. Muting never hides or resolves the alert, and every action is audited. Counts can read low while a data source is temporarily unavailable — an empty section cannot tell "healthy" from "not reporting."</p>
+<?php if (!$workflowReady): ?><div class="alert">Alert assignment and muting are waiting for the Smarter Alerts database foundation; alert detection and acknowledgement still work.</div><?php endif; ?>
 <?php if (!$networkAlertsReady || !$networkRulesReady): ?><div class="alert">One or more network alert readers are not ready yet; computer health below is still current.</div><?php endif; ?>
 
 <?php if ($snap['empty']): ?>
@@ -193,7 +198,7 @@ layout_header('NOC', $user);
     <p class="muted small">No active alerts — or the alert reader was temporarily unavailable (an empty list cannot tell those apart). Full history on <a href="alerts.php">Alerts</a>.</p>
   <?php else: ?>
   <table class="grid mini">
-    <thead><tr><th>Severity</th><th>Device</th><th>Condition</th><th>Open for</th><th></th></tr></thead>
+    <thead><tr><th>Severity</th><th>Device</th><th>Condition</th><th>Open for</th><th>Owner</th><th></th></tr></thead>
     <tbody>
     <?php $sevTag = ['critical' => 'tag-sev-critical', 'warning' => 'tag-sev-warning', 'info' => 'tag'];
           foreach ($topAlerts['rows'] as $al): ?>
@@ -203,10 +208,17 @@ layout_header('NOC', $user);
         <td class="muted small"><?= e($al['message']) ?></td>
         <td class="muted small"><?= $al['age_min'] !== null ? e($al['age_min'] >= 60 ? intdiv($al['age_min'], 60) . 'h ' . ($al['age_min'] % 60) . 'm' : $al['age_min'] . 'm') : '(unknown)' ?></td>
         <td class="muted small">
+          <?php if ($workflowReady): ?><select data-owner data-source="<?= e($al['workflow_source']) ?>" data-id="<?= (int)$al['id'] ?>"><option value="0">Unassigned</option><?php foreach($workflowUsers as $wu): ?><option value="<?= (int)$wu['id'] ?>"<?= (int)($al['assigned_user_id']??0)===(int)$wu['id']?' selected':'' ?>><?= e($wu['name']) ?></option><?php endforeach; ?></select><?php else: ?>—<?php endif; ?>
+        </td>
+        <td class="muted small">
           <?php if ($al['status'] === 'open'): ?>
             <button type="button" class="btn-sm btn-ghost" data-ack="<?= (int)$al['id'] ?>" data-ack-action="<?= e($al['ack_action']) ?>">Acknowledge</button>
           <?php else: ?>
             acked
+          <?php endif; ?>
+          <?php if ($workflowReady): ?>
+            <?php if (!empty($al['is_muted'])): ?><button type="button" class="btn-sm btn-ghost" data-mute="0" data-source="<?= e($al['workflow_source']) ?>" data-id="<?= (int)$al['id'] ?>">Unmute</button>
+            <?php else: ?><button type="button" class="btn-sm btn-ghost" data-mute="60" data-source="<?= e($al['workflow_source']) ?>" data-id="<?= (int)$al['id'] ?>">Mute 1h</button><?php endif; ?>
           <?php endif; ?>
         </td>
       </tr>
@@ -360,6 +372,27 @@ layout_header('NOC', $user);
   // already-reviewed alerts_action.php (session + CSRF + audit there). This page only sends the
   // same request the Alerts page sends; on success the row flips to "acked" via textContent.
   const CSRF = <?= json_encode(csrf_token()) ?>;
+  async function workflowPost(params) {
+    params.csrf = CSRF;
+    const r = await fetch('alerts_action.php', { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:new URLSearchParams(params) });
+    return r.json().catch(() => ({ok:false}));
+  }
+  document.querySelectorAll('[data-owner]').forEach((select) => {
+    select.addEventListener('change', async () => {
+      select.disabled = true;
+      const result = await workflowPost({action:'workflow_assign', source:select.dataset.source, id:select.dataset.id, assignee_id:select.value});
+      if (!result.ok) { window.mpToast('Assignment failed'); location.reload(); return; }
+      window.mpToast('Assignment saved'); select.disabled = false;
+    });
+  });
+  document.querySelectorAll('[data-mute]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      const result = await workflowPost({action:'workflow_mute', source:button.dataset.source, id:button.dataset.id, minutes:button.dataset.mute});
+      if (!result.ok) { window.mpToast('Mute change failed'); button.disabled = false; return; }
+      window.mpToast(button.dataset.mute === '0' ? 'Notifications unmuted' : 'Notifications muted for 1 hour'); location.reload();
+    });
+  });
   document.querySelectorAll('[data-ack]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       btn.disabled = true;

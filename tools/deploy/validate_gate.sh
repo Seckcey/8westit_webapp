@@ -5,7 +5,8 @@
 # gated SHA concluded success (a newer failed run after an older success refuses). Untrusted inputs arrive
 # via the environment (validated as 40-hex) and are never interpolated into a shell string.
 #
-# audit/deploy: expected_sha must EQUAL github.sha (this workflow deploys the current main tip only).
+# audit/deploy/migrate: expected_sha must EQUAL github.sha. Migrate packages only one protected database
+#                       migration, but it is held to the same current-main-tip + latest-green-CI gate.
 # adopt       : a STATE-ONLY first-EC2 bootstrap that records the accepted production SHA — which is
 #               legitimately BEHIND the main tip — so it requires expected_sha == expected_current_sha
 #               (a no-op release, no code delta) instead. The receiver still writes state only if the live
@@ -17,7 +18,7 @@ source "$HERE/lib.sh"
 
 : "${GITHUB_REF:?}"; : "${GITHUB_SHA:?}"; : "${GITHUB_REPOSITORY:?}"; : "${GH_TOKEN:?}"
 : "${EXPECTED_SHA:?}"; : "${EXPECTED_CURRENT_SHA:?}"
-MODE="${MP_DEPLOY_MODE:-deploy}"   # unknown/unset mode falls back to the STRICT (github.sha-coupled) path
+MODE="${MP_DEPLOY_MODE:-deploy}"
 
 [[ "$GITHUB_REF" == "refs/heads/main" ]] || { echo "REFUSED: must run from refs/heads/main (got $GITHUB_REF)"; exit 1; }
 [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "REFUSED: expected_sha is not a 40-hex commit"; exit 1; }
@@ -35,9 +36,12 @@ if [[ "$MODE" == "adopt" ]]; then
   # The SHA being adopted must have had a green latest push-event CI run (proving it is real, built history).
   mp_require_green_latest_push_ci "$GITHUB_REPOSITORY" "$EXPECTED_SHA"
   echo "GATE OK (adopt): $EXPECTED_SHA has a green latest push-CI run; recording state only (main tip $GITHUB_SHA)"
-else
-  # AUDIT / DEPLOY deploy github.sha (the current main tip) only.
+elif [[ "$MODE" == "audit" || "$MODE" == "deploy" || "$MODE" == "migrate" ]]; then
+  # AUDIT / DEPLOY release github.sha; MIGRATE packages one protected migration from github.sha only.
   [[ "$EXPECTED_SHA" == "$GITHUB_SHA" ]] || { echo "REFUSED: expected_sha != github.sha (this workflow deploys github.sha only)"; exit 1; }
   mp_require_green_latest_push_ci "$GITHUB_REPOSITORY" "$GITHUB_SHA"
-  echo "GATE OK: main tip $GITHUB_SHA has a green latest push-CI run; expected_current=$EXPECTED_CURRENT_SHA"
+  echo "GATE OK ($MODE): main tip $GITHUB_SHA has a green latest push-CI run; expected_current=$EXPECTED_CURRENT_SHA"
+else
+  echo "REFUSED: unknown deployment mode '$MODE'"
+  exit 1
 fi

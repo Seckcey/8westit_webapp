@@ -8,6 +8,9 @@ namespace EightWest.Agent
     {
         private static readonly object Gate = new object();
 
+        // Assertion-harness seam. Null in production; tests must reset it in finally.
+        public static Action<string, string> SinkForTests;
+
         private static string Dir =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
                          "8WestIT", "Agent");
@@ -22,6 +25,12 @@ namespace EightWest.Agent
         {
             try
             {
+                var sink = SinkForTests;
+                if (sink != null)
+                {
+                    sink(level, msg ?? "");
+                    return;
+                }
                 lock (Gate)
                 {
                     Directory.CreateDirectory(Dir);

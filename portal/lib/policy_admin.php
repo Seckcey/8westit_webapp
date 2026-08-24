@@ -29,7 +29,7 @@ function policy_admin_scope_types(): array
  */
 function policy_admin_authorable_keys(): array
 {
-    return ['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius', 'monitor_services', 'alert_dependency', 'sensor_av_posture', 'sensor_rw_canary', 'sensor_usb_storage'];
+    return ['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius', 'monitor_services', 'monitor_processes', 'monitor_event_logs', 'alert_dependency', 'sensor_av_posture', 'sensor_rw_canary', 'sensor_usb_storage'];
 }
 
 /** Max entries in a tool list — a defensive cap (admin-only, but bounds doc size / etag work). */
@@ -103,6 +103,46 @@ function policy_validate_doc(array $doc): array
                     return ['ok' => false, 'error' => 'monitor_services may list at most 32 services.'];
                 }
                 $out[$key] = $clean;
+                break;
+            case 'monitor_processes':
+                if (!is_array($value) || policy_is_assoc($value)) {
+                    return ['ok' => false, 'error' => 'monitor_processes must be a list of Windows executable names.'];
+                }
+                $clean = [];
+                foreach ($value as $item) {
+                    if (!is_string($item) || trim($item) === '' || !preg_match('/^[A-Za-z0-9 ._\-]{1,68}$/', trim($item))) {
+                        return ['ok' => false, 'error' => 'monitor_processes entries must be executable names (letters, numbers, space . _ -, max 64 characters before an optional .exe).'];
+                    }
+                    $name = preg_replace('/\.exe$/i', '', trim($item));
+                    if ($name === '' || strlen($name) > 64) {
+                        return ['ok' => false, 'error' => 'monitor_processes entries must contain a process basename of at most 64 characters.'];
+                    }
+                    $clean[] = $name;
+                }
+                $clean = array_values(array_unique($clean));
+                if (count($clean) > 32) {
+                    return ['ok' => false, 'error' => 'monitor_processes may list at most 32 processes.'];
+                }
+                $out[$key] = $clean;
+                break;
+            case 'monitor_event_logs':
+                if (!is_array($value) || !policy_is_assoc($value)) {
+                    return ['ok' => false, 'error' => 'monitor_event_logs must be an object like {"enabled": true, "interval_minutes": 5}.'];
+                }
+                foreach ($value as $sub => $sv) {
+                    if (!in_array($sub, ['enabled', 'interval_minutes'], true)) {
+                        return ['ok' => false, 'error' => "monitor_event_logs does not accept '" . (string)$sub . "' — only enabled and interval_minutes."];
+                    }
+                }
+                $eventEnabled = $value['enabled'] ?? null;
+                if (!is_bool($eventEnabled)) {
+                    return ['ok' => false, 'error' => 'monitor_event_logs.enabled must be true or false.'];
+                }
+                $eventInterval = $value['interval_minutes'] ?? 5;
+                if (!is_int($eventInterval) || $eventInterval < 1 || $eventInterval > 60) {
+                    return ['ok' => false, 'error' => 'monitor_event_logs.interval_minutes must be a whole number between 1 and 60.'];
+                }
+                $out[$key] = ['enabled' => $eventEnabled, 'interval_minutes' => $eventInterval];
                 break;
             case 'alert_dependency':
                 // Phase 2.3 slice 3: name the gateway device this scope's devices sit behind.
@@ -308,9 +348,54 @@ function policy_admin_create(string $name, string $desc, array $validatedDoc, in
 {
     $name = mb_substr(trim($name), 0, 128);
     $desc = mb_substr(trim($desc), 0, 255);
-    tenant_prepare(db(), 'INSERT INTO policies (tenant_id, name, description, doc_json, created_by) VALUES (?,?,?,?,?)')
-        ->execute([tenant_require(), $name, $desc, json_encode($validatedDoc, JSON_UNESCAPED_SLASHES), $uid]);
-    return (int)db()->lastInsertId();
+    $pdo = db();
+    $tid = tenant_require();
+    return mp_active_tenant_write($pdo, $tid, static function (PDO $transactionPdo) use (
+        $tid, $name, $desc, $validatedDoc, $uid
+    ): int {
+        tenant_prepare($transactionPdo, 'INSERT INTO policies (tenant_id, name, description, doc_json, created_by) VALUES (?,?,?,?,?)')
+            ->execute([$tid, $name, $desc, json_encode($validatedDoc, JSON_UNESCAPED_SLASHES), $uid]);
+        return (int)$transactionPdo->lastInsertId();
+    });
+}
+
+/** Locked implementation for policy_admin_assign(); caller holds the active-tenant row. */
+function policy_admin_assign_locked(
+    PDO $pdo,
+    int $tid,
+    int $policyId,
+    string $scopeType,
+    ?int $scopeId,
+    int $priority
+): array {
+    $pc = tenant_prepare($pdo, 'SELECT id FROM policies WHERE id = ? AND tenant_id = ? FOR UPDATE');
+    $pc->execute([$policyId, $tid]);
+    if (!$pc->fetch()) return ['ok' => false, 'error' => 'Unknown policy.'];
+    if ($scopeType === 'global') {
+        $dup = tenant_prepare($pdo, "SELECT id FROM policy_assignments WHERE policy_id = ? AND scope_type = 'global' AND tenant_id = ? FOR UPDATE");
+        $dup->execute([$policyId, $tid]);
+        if ($dup->fetch()) return ['ok' => false, 'error' => 'That policy is already assigned globally.'];
+    } else {
+        if ($scopeType === 'client') {
+            $sc = tenant_prepare($pdo, 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?');
+            $sc->execute([$scopeId, $tid]);
+        } elseif ($scopeType === 'site') {
+            $sc = tenant_prepare($pdo, 'SELECT s.id FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? WHERE s.id = ?');
+            $sc->execute([$tid, $scopeId]);
+        } elseif ($scopeType === 'group') {
+            $sc = tenant_prepare($pdo, 'SELECT g.id FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id = ?');
+            $sc->execute([$tid, $scopeId]);
+        } else {
+            $sc = $pdo->prepare('SELECT id FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0');
+            $sc->execute([$scopeId, $tid]);
+        }
+        if ($scopeId === null || $scopeId <= 0 || !$sc->fetch()) {
+            return ['ok' => false, 'error' => 'That scope does not exist.'];
+        }
+    }
+    tenant_prepare($pdo, 'INSERT INTO policy_assignments (tenant_id, policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,?,1)')
+        ->execute([$tid, $policyId, $scopeType, $scopeId, $priority]);
+    return ['ok' => true];
 }
 
 /**
@@ -326,44 +411,17 @@ function policy_admin_assign(int $policyId, string $scopeType, ?int $scopeId, in
     if (!in_array($scopeType, policy_admin_scope_types(), true)) {
         return ['ok' => false, 'error' => 'Pick a valid scope.'];
     }
+    $scopeId = $scopeType === 'global' ? null : (int)$scopeId;
     $tid = tenant_require();
-    $pc = tenant_prepare(db(), 'SELECT id FROM policies WHERE id = ? AND tenant_id = ?');
-    $pc->execute([$policyId, $tid]);
-    if (!$pc->fetch()) return ['ok' => false, 'error' => 'Unknown policy.'];
-    if ($scopeType === 'global') {
-        $scopeId = null;
-        // MySQL treats each NULL scope_id as distinct, so uq_assign does NOT block duplicate
-        // global rows — guard it in the app so a policy can't be assigned globally twice.
-        $dup = tenant_prepare(db(), "SELECT id FROM policy_assignments WHERE policy_id = ? AND scope_type = 'global' AND tenant_id = ?");
-        $dup->execute([$policyId, $tid]);
-        if ($dup->fetch()) return ['ok' => false, 'error' => 'That policy is already assigned globally.'];
-    } else {
-        $scopeId = (int)$scopeId;
-        // OWNERSHIP, not mere existence: a scope target belonging to ANOTHER tenant must read as
-        // "does not exist" — the tenant-blind check this replaces would let an admin bind policy
-        // to a foreign client/site/group/device id. Literal statements per type (an interpolated
-        // table name is invisible to both tenancy scanners). sites/device_groups reach their
-        // tenant through clients; agents carries its own tenant_id (ruling R3); device-scope
-        // existence still excludes archived agents (consistency with member_set).
-        if ($scopeType === 'client') {
-            $sc = tenant_prepare(db(), 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?');
-            $sc->execute([$scopeId, $tid]);
-        } elseif ($scopeType === 'site') {
-            $sc = tenant_prepare(db(), 'SELECT s.id FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? WHERE s.id = ?');
-            $sc->execute([$tid, $scopeId]);
-        } elseif ($scopeType === 'group') {
-            $sc = tenant_prepare(db(), 'SELECT g.id FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id = ?');
-            $sc->execute([$tid, $scopeId]);
-        } else {
-            $sc = db()->prepare('SELECT id FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0');
-            $sc->execute([$scopeId, $tid]);
-        }
-        if ($scopeId <= 0 || !$sc->fetch()) {
-            return ['ok' => false, 'error' => 'That scope does not exist.'];
-        }
+    $result = mp_active_tenant_write(
+        db(),
+        $tid,
+        static fn(PDO $pdo): array => policy_admin_assign_locked(
+            $pdo, $tid, $policyId, $scopeType, $scopeId, $priority
+        )
+    );
+    if (!empty($result['ok'])) {
+        policy_refresh_scope_etags($scopeType, $scopeId);
     }
-    tenant_prepare(db(), 'INSERT INTO policy_assignments (tenant_id, policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,?,1)')
-        ->execute([tenant_require(), $policyId, $scopeType, $scopeId, $priority]);
-    policy_refresh_scope_etags($scopeType, $scopeId);
-    return ['ok' => true];
+    return $result;
 }

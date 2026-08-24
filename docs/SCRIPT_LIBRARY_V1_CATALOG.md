@@ -1,28 +1,44 @@
-# Script Library v1.1 — Built-in Script Catalog (code-defined, import-on-demand)
+# Script Library v1.3 — Built-in Script Catalog (code-defined, copy-on-import)
 
-**Status: implemented in code. Importing adds inert library rows only; it activates nothing.**
-This slice ships **no migration** (the existing `scripts` table is reused as-is), flips no switch,
-and leaves the Phase 4A posture untouched: **no automation is production-ready** (`production_ready`
-remains false), both automation master gates stay wherever the operator set them (DEFAULT-OFF in
-code), and `automation_approval_decisions` gains no rows from anything in this slice.
+**Status: implemented in code and merged on GitHub through
+`2470415280e8eda2638d62c5a9ad17ca2d7fe36a` via PR #384. Importing adds inert library rows only; it activates nothing.**
+The built-in provenance foundation adds a separately protected, additive database migration
+(`portal/db/migrations/2026-08-21_script_catalog_provenance.sql`) for three nullable `scripts` fields:
+the stable catalog key, exact catalog revision, and import timestamp. The checksum-pinned contract,
+exact verifier, advisory-locking protected applier, and migration-first release plumbing are implemented.
+Protected database-only run `32554130808` applied the migration after verifying the Self-Healing prerequisite
+and a logical backup, then proved exact schema, zero provenanced rows, no backfill, and a successful receipt.
+The application portal was dark-deployed at `17b8fadf7eb1f468b7e9760aa32a488c36686b3e` through protected run
+`32556446765`; zero-delta post-audit `32556536097` accepted it with every new switch still off. On 2026-08-22
+the house tenant first processed 46 entries while preserving one differing local-name conflict. During the
+later authorized activation that local script was safely renamed and its schedule restored, allowing the
+canonical 47th entry to import. Both active tenants now own all 47 Built-in entries. Catalog import itself
+still runs no script and creates no approval or enablement. Following the 2026-08-24 production-signal
+correction, four rules per tenant covering three repair scripts remain separately approved and enabled;
+the BITS and Windows Update entries remain manual. Community
+publish/import/upgrade gates are live, while the Community shelf starts at zero real publications. See the
+[`canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md) and
+[`production activation record`](deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
 
 ## What this is
 
-A curated catalog of **40 common operational scripts** for the fleet, defined **in code**
+A curated catalog of **47 common operational scripts** for the fleet, defined **in code**
 (`portal/lib/script_catalog.php`) and imported into the database script library only by an explicit
 admin action on the new **`portal/public/script_catalog.php`** page (linked from the Automatic Fixes
-hub, admin-only). The repository is the catalog's source of truth — versioned, reviewable in PRs, and
-the natural seed for the future multitenant shared library (catalog = global content; a tenant's
-imports = its own `scripts` rows).
+hub, admin-only). The repository is the catalog's source of truth — versioned and reviewable in PRs.
+Each explicit import creates or updates a copy owned by the importing tenant and records the built-in
+entry's stable key, its exact source revision, and when that revision was imported. This foundation does
+**not** let one tenant publish to another, and adds no Community browser, publication workflow, or
+cross-tenant script read.
 
 Categories (the `scripts` table has no category column, so the category lives in the entry and in the
 imported name's prefix, which groups the library list naturally):
 
 | Category | Prefix | Count | Character |
 |---|---|---|---|
-| Maintenance & cleanup | `Maintenance — ` | 10 | temp/caches/queues/update-cache hygiene |
-| Diagnostics & info | `Diagnostics — ` | 12 | **read-only** health/space/network/event/SMART/inventory reports |
-| Remediation & repair | `Repair — ` | 10 | spooler, network stack, SFC/DISM, WMI, BITS, search index, … |
+| Maintenance & cleanup | `Maintenance — ` | 11 | temp/caches/queues/update-cache hygiene |
+| Diagnostics & info | `Diagnostics — ` | 16 | **read-only** health/space/network/event/SMART/inventory reports |
+| Remediation & repair | `Repair — ` | 12 | spooler, network stack, SFC/DISM, WMI, BITS, search index, … |
 | Security & compliance | `Security — ` | 8 | Defender, firewall, BitLocker, local-admin/stale-account audits |
 
 Every body is written for the agent's real execution context: **SYSTEM account, non-interactive**
@@ -32,20 +48,72 @@ Operations that exceed that window (SFC, DISM, Defender scans, component cleanup
 external downloads. Risk levels are declared honestly per entry (`low`/`medium`/`high`); the Phase
 4A.5 safety audit independently re-derives signals from each body and deliberately over-flags.
 
+## Slice 1 additions and self-heal eligibility
+
+The seven net-new entries are deliberately bounded:
+
+- Two idempotent low-risk manual service repairs start only a stopped `BITS` or `wuauserv` service, wait
+  synchronously for `Running`, and never restart a running service, change its startup type, clear a
+  transfer/cache queue, or detach work. An idle stopped state is normal for these Manual/Trigger Start
+  services, so these scripts require a diagnosed problem and are not eligible for alert-driven automation.
+- One medium-risk maintenance entry removes only direct-child
+  `.staging-<32 lowercase hex>` directories older than seven days under
+  `%ProgramData%\8WestIT\InstallerCache`. It caps candidates at 20 and contents at 1,000, rejects the
+  cache root/candidate/any descendant reparse point before descent, and deletes from an exact list
+  without recursive traversal. Retained `milepost-agent-<sha256>-<nonce>.msi` Windows Installer repair
+  sources and all `Agent` cache/state directories remain protected and outside its target set.
+- Four low-risk diagnostics add synchronous DISM `/CheckHealth`, Windows Time status, capped print
+  subsystem health without document/owner names, and at most 20 targeted Windows Update failure events
+  from the last seven days. None performs a repair or detaches work.
+
+Only three canonical entries carry the optional strict `self_heal` profile and are eligible to be
+recommended for alert-driven automation: clear temp files (only exact `disk_pct:C:` and
+`disk_free_gb:C:` triggers), restart Spooler, and update Defender signatures. The BITS and Windows Update
+repairs deliberately carry no `self_heal` profile. Each profile supplies exact
+`rule_key`/`metric_key`/`instance` identity plus cooldown,
+daily cap, verification timeout, circuit-breaker, tenant hourly cap, and evidence-freshness limits.
+Defender uses a 390-minute verification window; Spooler and disk repairs use 15 minutes. The lookup
+fails closed unless the script is owned by the same tenant as the automation and carries a complete
+catalog key/revision/import-time record for the exact current built-in entry. A legacy row, a shared
+`tenant_id = NULL` row, an old catalog revision, or a row whose name, description, language/platform,
+body, risk, review state, or self-heal profile drifted from that entry is not eligible for v2.
+
+Profile metadata is code-defined policy, not an activation mechanism. The other 44 entries, including
+the staging cleanup and all new diagnostics, remain manual/scheduled-library content only. Importing
+any entry still creates or updates an inert script row and does not create, approve, or enable an
+automation.
+
 ## What import does — and does not do
 
 Import (CSRF-protected POST, admin-only, PRG) creates or updates rows in the **`scripts` table only**:
 
-- **Create**: a plain human-authored library row — `generated_by_ai=0`, `ai_review_status='none'`,
-  `review_required=1` for medium/high risk (the standing review policy), `created_by` = the importing
-  admin.
-- **Update** (an entry previously imported whose catalog version has since changed, or whose library
-  copy was hand-edited): overwrites body/description/language/risk with the catalog version, bumps
-  `version`, and re-asserts human provenance. The page labels these **"differs (import overwrites)"**
-  before you click.
-- **Refuse**: an entry whose name collides with an **AI-generated** library script is skipped — a
-  catalog import must never silently replace an AI script or mask its review status. Rename one first.
+- **Create**: a plain human-authored, tenant-owned library row — `generated_by_ai=0`,
+  `ai_review_status='none'`, `review_required=1` for medium/high risk (the standing review policy),
+  `created_by` = the importing admin, plus the stable catalog key, exact source revision, and import
+  timestamp.
+- **Exclude shared DB rows from adoption targets**: a product-shipped row with `tenant_id = NULL` is
+  never updated or copied by id. Canonical bytes come from the reviewed code catalog, and import
+  creates a separate row stamped with the importing tenant. If a shared row and a tenant-owned copy
+  have the same name, only the tenant-owned copy can be updated.
+- **Explicit legacy adoption**: an older tenant-owned row with no catalog provenance can be linked to
+  a key only when every copied field already equals that exact current built-in entry. The admin must
+  select the import; the migration performs no backfill, and there is no name-only claim or
+  body-similarity inference.
+- **Keep historical origin after local edits**: editing an imported copy does not erase or rewrite its
+  recorded source key, imported revision, or import time. It becomes a locally changed copy. It cannot
+  satisfy the exact-current v2 contract, but remains an ordinary tenant script.
+- **Update / re-import**: explicitly re-importing a linked older or locally changed copy overwrites its
+  name, body, description, language/platform, risk, and review fields with the current catalog entry,
+  records the current source revision and a new import time, and bumps `version`. The page labels this
+  **"differs (import overwrites)"** before the admin clicks.
+- **Refuse conflicts**: an AI-generated same-name script, a differing unlinked same-name script, partial
+  provenance, or a row already linked to a different catalog key is skipped rather than overwritten or
+  silently rebound.
 - **Idempotent**: re-importing an up-to-date entry writes nothing.
+- **Atomic and truthful**: a selected batch commits as one transaction. Every create/update must
+  affect exactly one tenant-owned row at the version the operator reviewed; a stale, concurrently
+  edited, or wrong-tenant target rolls the entire batch back and is reported as a failure instead of
+  a false "updated" count.
 
 **Import activates nothing.** The import path writes to no other table — never `script_schedules`,
 `automations`, or `jobs` — touches no `is_enabled` anywhere, and calls no dispatch/toggle/enable
@@ -55,23 +123,49 @@ An imported script is inert library content:
 - **Running one** stays the existing per-device manual action (admin/tech, per-device, audited).
 - **Scheduling or automating one** stays behind the DEFAULT-OFF master gates
   (`automation.scheduled_enabled` / `automation.enabled`) **and** Phase 4A.4 version-bound approval —
-  and a catalog **update to an approved script's body changes its fingerprint, which automatically
-  invalidates that approval** (the 4A.4 design working as intended).
+  explicit provenance adoption and every catalog re-import change the approval fingerprint, so an
+  earlier approval cannot authorize the newly linked or updated revision.
 - Nothing in this slice is production-ready, and Phase 4A remains **not complete**.
 
 ## Tests
 
-- `portal/tests/script_catalog_test.php` — hermetic: catalog content invariants (count, categories,
-  prefixes, no PS7 syntax, no prompts, long-runners detached), validation, fingerprint/status/plan
-  semantics, and the full import path against a throwaway in-memory SQLite (create/update/idempotence,
-  provenance, AI-conflict refusal, full-catalog end-to-end). Skips the DB section only when
+- `portal/tests/script_catalog_test.php` — hermetic: the 47-entry/category counts and exact seven new
+  keys; strict three-profile schema, exact trigger identities, canonical-row fail-closed lookup, and
+  staging/reparse/InstallerCache protections; plus prefixes, PS5.1/non-interactive bounds,
+  fingerprint/status/plan semantics, and the full import path against a throwaway in-memory SQLite
+  (create/update/idempotence, NULL-shared copy-on-import, atomic rollback, provenance, AI-conflict
+  refusal, full-catalog end-to-end). Skips the DB section only when
   `pdo_sqlite` is missing locally; **CI enforces it runs**.
 - `tests/repo/script_catalog.test.js` — repo guard: runs the PHP test in CI, pins the import-only SQL
   surface, the lib's purity (one parameterized-PDO function, no `db()`), the page's admin-first /
   CSRF / single-action / PRG shape, the unchanged hub POST action set, and this document's honesty.
+- `tools/deploy/tests/script_catalog_provenance_verifier_test.php` — DB-free contract proof for the
+  checksum-pinned payload, exact MySQL metadata signature, protected-object drift classification,
+  prerequisite audit, and exact fresh/final idempotency decisions for the single atomic ALTER.
+- `tools/deploy/tests/script_catalog_provenance_migration_db_test.php` — real throwaway MySQL 8.0.46
+  proof that the production contract preserves every existing script value, performs no provenance
+  backfill, audits the production-shaped base, applies/idempotently rechecks the exact schema, refuses
+  a concurrent advisory lock holder, and fails closed on protected-object drift.
 
-## Future (not in this slice)
+## Community sharing track
 
-Per-tenant catalogs, category columns, script parameters, and catalog versioning beyond the material
-fingerprint are all future work. The AI Scripting Assistant continues to save its own scripts through
-its existing reviewed path; the catalog is deliberately separate, human-authored content.
+These fields still identify imports from the **built-in, code-reviewed catalog**. The separate dark-deployed
+community foundation defines immutable publication snapshots, source-tenant attribution, withdrawal, and
+the provenance required on a community copy; see
+[`SCRIPT_COMMUNITY_FOUNDATION.md`](SCRIPT_COMMUNITY_FOUNDATION.md) and the canonical
+[`resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md). The catalog-provenance, community-foundation,
+and Mine-index migrations are now applied with exact production receipts; they inserted or backfilled no
+feature data. The feature portal is dark-deployed: its admin-only GET review page and separate import-only
+POST action are present in production with the wider Community application chain, while import remains behind the literal-true, default-off
+`script_community.import_enabled` gate. PR #380 added required version-bound risk declarations
+for human scripts, an exact-source share review, publish behind its own literal-true/default-off gate, and
+publisher-owned withdrawal that stays available even when sharing gates are off. Publish freezes an approved
+human-authored tenant script; import copies one reviewed frozen revision into a private tenant row; withdrawal
+stops discovery and future imports without editing existing copies. The current confirmed-upgrade slice adds a
+separate complete old/new review and explicit replacement for only an unchanged private copy from a newer frozen
+publication in the same publisher/source lineage; it increments the local version so old approvals become stale.
+None runs a script or approves scheduled/automatic use, and ordinary execution never links to another tenant's
+mutable source. PR #384 completed confirmed upgrade and its independent default-off gate. Category columns, moderation, and
+script parameters remain future work. Ordinary
+script/execution queries are not widened to read publication rows. The AI Scripting Assistant continues to
+save through its existing reviewed path; the built-in catalog remains separate human-authored content.

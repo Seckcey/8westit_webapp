@@ -9,7 +9,7 @@ in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md), which
 Keeping a second status ledger is how the recorded production SHA fell two deploys behind the
 running server on 2026-08-08 — so this file deliberately does not repeat status.
 
-**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-16.
+**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-22.
 The RPM-DC1 RustDesk relay repair and agent 1.16.1 restart acceptance are closed in
 [`docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md`](docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md).
 Phase 7's code, schema, routing, explicit predicates, T-SR remediation, and atomic lifecycle/reclaim
@@ -85,11 +85,28 @@ rather than in the slice, on purpose.
   tenant ≥2 a persistent tenant-local fault starves every later tenant. Byte-identical at one
   tenant. Deliberately not bundled: two of the four are pre-existing on `main`, so fixing two buys
   no coherence — do all four together.
-- **NULL-tenant built-in import semantics** (`script_catalog.php`) → **PR-2 re-baseline.** The
-  import name-matches NULL-tenant product rows but its `tenant_id=?` UPDATE can never touch them, so
-  a match would report "updated" and audit it while changing nothing. The right fix is copy-on-import
-  (a CREATE of a tenant-owned copy), which is a design decision, not a predicate. Zero NULL-tenant
-  script rows exist in production, so it is inert.
+- **NULL-tenant built-in import semantics — FIXED IN CODE 2026-08-21 (Script Library v1.3).**
+  `script_catalog.php` now excludes NULL/shared rows from its update targets and indexes only the
+  importing tenant's owned rows. Canonical bytes still come from the reviewed code catalog; import
+  creates a tenant-owned copy, uses version-CAS updates, and commits the selected batch atomically, so
+  it cannot report a zero-row shared/stale update as success or overwrite a concurrent tenant edit.
+  The follow-on built-in provenance foundation is now implemented in source: an explicit import records
+  the tenant copy's stable catalog key, exact revision, and import time; only an exact, unlinked legacy
+  copy may be explicitly adopted. Local edits retain that historical origin, and re-import is the
+  explicit overwrite/update action. Its additive migration, checksum contract, exact verifier,
+  advisory-locking protected applier, and migration-first release plumbing are now production-proven:
+  the catalog-provenance migration ran database-only as `32554130808` after a verified backup and exact
+  Self-Healing prerequisite check. The community foundation and separate `(publisher_tenant_id, id)` Mine
+  publisher-history index followed as `32554169787` and `32554210713`. Both finished exact and empty with
+  live receipts. The application was initially dark-deployed at
+  `17b8fadf7eb1f468b7e9760aa32a488c36686b3e` through protected run `32556446765`, with zero-delta
+  post-audit `32556536097`: its GET-only review hub, import controller,
+  version-bound human risk declarations, exact-source publish review, always-available owner withdrawal, and
+  confirmed upgrade were present behind separate literal-true switches. Those publish/import/upgrade switches
+  were activated on 2026-08-22; see the
+  [`production activation record`](docs/deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
+  The earlier exact restart record remains
+  [`docs/SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md`](docs/SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md).
 - **Shared-catalogue writes** (`tool_set_enabled`). Both production `tool_actions` rows are
   NULL-tenant built-ins, so the catalogue predicate is *required* — a strict one would make Governed
   Quick Actions permanently un-toggleable. The cost is real and now documented in the code: at tenant
@@ -159,15 +176,108 @@ fallback removed). Deploy record lives in the roadmap.
 > svc_auth strictness change alone. Verify with `git log -- portal/lib/lan.php` before believing
 > any "deferred LAN fix" claim.
 
-### Community script library — after T-2
-Atera-style sharing: a tenant's script stays private unless published, and published scripts are
-visible to every tenant to import. Designed in
+### Self-Healing v2 — live for both active tenants
+
+The database foundation, portal, passive verifier, and event runner are live. After the bounded
+`8WV-FRANKIE` success canary, Frankie authorized direct pre-launch production activation on 2026-08-22.
+Both active tenants now have the complete 47-script Built-in catalog, a global production-signal policy,
+and six exact approved/enabled v2 rules covering five guarded repairs. The house tenant uses automations
+3–8 and the Lifestyle tenant uses 9–14; the latter is inert until it enrolls an eligible Windows endpoint.
+Exact activation and rollback evidence is in
+[`docs/deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md`](docs/deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
+The first-release
+guard now makes the migration mandatory before any portal bytes containing the v2 runtime can stream, while
+the migration itself creates no policies, outcomes, jobs, approvals, or activation. The built-in catalog
+provenance migration, community foundation, and Mine publisher-history index were then applied in their exact
+required order through runs `32554130808`, `32554169787`, and `32554210713`. All four live receipts exist.
+V2 accepts only a current built-in catalog revision copied into a script owned by the
+automation's tenant—legacy, NULL/shared, and community scripts do not become eligible by matching a name or body.
+Next: use the product naturally, inspect real outcome evidence, and adjust the library or safety profiles from
+observed behavior. No manufactured failure drill is required for this pre-launch activation.
+
+### Community script library — live; first real publication pending
+Atera-style sharing is now an active product track: a tenant's script stays private unless explicitly
+published, and an approved immutable publication will be visible to other tenants to import. It is designed in
 [`docs/PHASE_7_T0_TENANCY_DECISIONS.md`](docs/PHASE_7_T0_TENANCY_DECISIONS.md) §4. Moderate size —
-roughly one Phase 6 slice — because the hard safety work already exists: an imported script is inert
-until an operator approves that exact revision, and the 4A.5 risk classification runs on import.
+roughly one Phase 6 slice — because the hard safety work already exists: import itself does not execute a
+script, and scheduled or automatic use requires approval of that exact revision. Administrators retain the
+existing confirmed per-device manual run.
 Import **copies**, never links, so a publisher can never edit a script already running in someone
-else's fleet. The schema program is complete; this remains deferred until a real second tenant makes
-the product useful and the NULL-tenant copy-on-import semantics are implemented.
+else's fleet. The 4A.5 risk classifier is recomputed from each frozen publication body for future review;
+it is evidence, not a hidden import approval. NULL/shared rows are copy-on-import and cannot overwrite a
+tenant's row. The dark-deployed runtime
+now includes immutable publication snapshots, source-tenant attribution, append-only withdrawal, exact
+community-copy provenance, approval-fingerprint binding, a closed transaction/audit adapter, forward-only
+confirmed upgrades, tenant-bound Mine publisher-history reads that include owned withdrawn publications,
+and a separate database-free single-use review-token contract that binds tenant, authenticated user, action,
+canonical reviewed ID/fingerprint/revision evidence, and expiry before returning that evidence once. The
+raw value is returned once while the session retains only its SHA-256 digest and bound record. The token
+library reads no request globals, opens no session, accepts no PDO, writes no audit, and reaches no
+approval, scheduling, dispatch, or execution surface. These seams have pure plus disposable-MySQL proofs and
+are documented in
+[`docs/SCRIPT_COMMUNITY_FOUNDATION.md`](docs/SCRIPT_COMMUNITY_FOUNDATION.md). An admin-only,
+GET-only Mine / Community / Built-in hub exposes only the four tenant-bound read APIs plus the pure Built-in
+catalog. Summaries are body-free; frozen detail is escaped and served no-store. On a complete visible
+other-tenant detail, the literal-true `script_community.import_enabled` gate may issue one server-bound review
+intent. Its dedicated POST action accepts exactly CSRF + `action=import` + opaque token, durably burns that
+intent before import storage, and may call only the private-copy import. PR #380 adds:
+
+- a required Low/Medium/High declaration for human scripts, stored on the version bump so old approval becomes
+  stale; medium/high require review, and human edits cannot lower mandatory review on AI-created scripts;
+- a separate admin-only, GET-only share review that displays the exact tenant-owned body, declared/derived risk
+  evidence, and current approval, then issues a publish intent only when
+  `script_community.publish_enabled === true`;
+- a POST-only publish action that accepts only CSRF + literal action + opaque token and calls only
+  `mp_community_publish()` with server-bound source/fingerprint authority; and
+- an active Mine-detail withdrawal intent and POST action that remain reachable with publish/import off,
+  accept one finite server-mapped reason code, preserve full unsigned publication identity, and call only
+  `mp_community_withdraw()`.
+
+Real two-process native-session races prove one same-session publish or withdrawal token produces exactly one
+matching store call while the replay sees the durable burn. No tenant, actor, script/publication identity,
+fingerprint, or revision is re-accepted as browser authority. The earlier review/import chain is merged through
+PR #376 at `f23ddb01aa60cf651915f733a223a970bc5c707d`; the publish/withdraw source slice is merged as
+[PR #380](https://github.com/Seckcey/8westit_webapp/pull/380) at
+`963a3d27253223f02a2c5a8c815e0a681970399a`. Confirmed upgrade is merged through
+[PR #384](https://github.com/Seckcey/8westit_webapp/pull/384) at
+`2470415280e8eda2638d62c5a9ad17ca2d7fe36a`; it compares the unchanged local copy with a newer same-lineage
+frozen publication, shows both bodies and risk/provenance differences, requires explicit replacement
+confirmation, and increments the local version so prior approval becomes stale. The canonical restart
+instructions and merge evidence are in
+[`docs/SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md`](docs/SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md).
+The foundation and Mine-index migrations have protected live production receipts. On 2026-08-22 Frankie
+authorized activation and the publish/import/upgrade gates were changed to literal `true`; owner withdrawal
+remains available. Both active tenants received all 47 Built-in catalog entries from the common code-defined
+source. The Community shelf currently has zero publications and zero imported Community copies because no
+synthetic publication was created merely as deployment evidence. The platform is ready for the first real
+approved tenant publication and another tenant's reviewed private-copy import. The foundation's fixed checksum-pinned path, exact S1/S2 empty-prefix recovery,
+confirmation, and tool-synchronization gates are production-proven. The Mine index is the twenty-first
+(21st) fixed protected selection, `script_community_mine_index`; it permits only the exact populated foundation
+with the index absent (I0) to reach the one exact indexed state (I1). Its separate authorization pins
+`APPLY MILEPOST SCRIPT COMMUNITY MINE INDEX MIGRATION` and
+`SYNCED MILEPOST SCRIPT COMMUNITY MINE INDEX TOOLS FOR <target-sha>`. The four ordered database-only
+`migrate` runs are complete. The protected `17b8fad…` application release selected the Mine-index tail and
+idempotently re-verified all receipts and live schema before streaming code. The historical divergent
+installer/RustDesk line at
+`641dd6b04da9f1f2d143ea844b1c0cdb9512d439` is reconciled by evidence without merging it: all eight changes have
+reviewed mainline counterparts, 13 runtime paths are byte-identical, ten remaining differences are tests, and
+the one deployed overlap adds the v2 job safety contract. Protected audit `32555370118` proved the original
+34-file/zero-deletion payload. After the bounded installer-ticket fix in PR #387 joined `main`, push CI
+`32556047632` passed and refreshed protected audit `32556337500` pinned target
+`17b8fadf7eb1f468b7e9760aa32a488c36686b3e`: 39 changed deployable files, zero deletions, a 220-file live
+baseline, the Mine-index migration planned with no database connection, and `config.php` untouched. A second
+pre-deploy audit `32556411324`, protected deploy `32556446765`, and zero-delta post-audit `32556536097` then
+advanced and accepted production at that exact SHA with the application source live. The later server-side
+activation is recorded in
+[`docs/deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md`](docs/deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
+Owner withdrawal
+  must remain available after any tenant-facing deployment. Every import creates a private
+tenant-owned copy without running it or approving scheduled/automatic use; the existing confirmed manual
+per-device admin run remains available. The index payload pins `SET SESSION lock_wait_timeout = 5`,
+online `ALGORITHM=INPLACE`, and
+`LOCK=NONE`; metadata-lock acquisition therefore refuses within the short session bound instead of waiting
+indefinitely. A future operator must still inspect metadata-lock blockers, temporary-space and disk headroom,
+and I/O before its separately authorized apply.
 
 ## Larger phases still open
 
@@ -179,7 +289,7 @@ onboarding pipeline.
 
 | Phase | What is still missing |
 |---|---|
-| **2 — Monitoring & alerting** | Broader sensors (process, event-log, custom metrics), SMS and push channels, richer dependency modelling, NOC assign/mute workflow |
+| **2 — Monitoring & alerting** | Remaining work: sign and accept Smarter Alerts agent 1.22.0 on a named device; release and accept the source-ready custom-metrics slice; then SMS and push channels, richer dependency modelling, and later sensor breadth. |
 | **3 — Patch & software** | Ring rollout, health-gated promotion, automatic rollback, full compliance reporting, licence management |
 | **4 / 4A — Automation** | Complete capability coverage, hardening and production acceptance. Approved scheduled and event automation already runs; this is not activation from zero. Current measured posture lives only in the roadmap. |
 | **5 — Remote tools & technician UX** | Remaining background tools, remote-session hardening/recording/audit, mobile app, command palette |
@@ -235,6 +345,18 @@ These are real release or product decisions; no document or green test silently 
 ## Engineering-ready follow-ups
 
 These need no new product ruling, but their production effects still follow the normal release gate.
+
+- **Finish Smarter Alerts v1 device acceptance.** The portal and exact `alert_workflows` schema are live.
+  Sign Windows agent 1.22.0, then prove default-on Event Log sensing, one explicitly watched process,
+  tenant-safe assignment, and mute/unmute delivery behavior on a separately approved named device. Do not
+  roll the agent out to a client or fleet from portal-release evidence alone. Scope and safety contract:
+  [`docs/SMARTER_ALERTS_V1.md`](docs/SMARTER_ALERTS_V1.md).
+
+- **Release and accept Smarter Alerts custom metrics.** Merge through green CI, use the protected
+  migration-free deploy path, then prove one successful attributed scheduled script stores a bounded
+  `custom_*` number and drives a tenant-scoped alert rule open and resolved. Prove failed/unattributed runs
+  are inert and another tenant cannot discover the key. Contract:
+  [`docs/SMARTER_ALERTS_CUSTOM_METRICS.md`](docs/SMARTER_ALERTS_CUSTOM_METRICS.md).
 
 - **Release and accept the source-ready typed SNMP interface-rule slice.** Health, availability alerts,
   current interfaces, LLDP, and per-interface traffic/error/discard history remain released default-off at

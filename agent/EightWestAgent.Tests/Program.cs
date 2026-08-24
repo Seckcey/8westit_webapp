@@ -2,20 +2,24 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Reflection;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using EightWest.Agent;
 using Lextm.SharpSnmpLib;
 
 namespace EightWest.Agent.Tests
 {
     /// <summary>
-    /// RustDesk-reliability assertion harness. Pure seams only: nothing here starts a
-    /// process, touches services, the registry, the network, or C:\ProgramData — safe to
-    /// run on any machine, including one with a live agent installed.
+    /// RustDesk-reliability assertion harness. It never mutates services, the registry,
+    /// the network, or C:\ProgramData. One timeout test starts and terminates an inert local
+    /// PowerShell sleep process to prove installer-timeout cleanup; all other checks use seams.
     /// </summary>
     internal static class Program
     {
@@ -138,23 +142,42 @@ namespace EightWest.Agent.Tests
             }
 
             Console.WriteLine("== Check-ins / restarts / upgrades do not rotate credentials ==");
-            // Pre-1.6.0 state.json (password, no flags) => grandfathered as applied/legacy,
-            // so routine setup skips the password step entirely (no re-apply, no rotation).
+            // Pre-1.6.0 state.json (password, no flags) => retained as legacy so routine
+            // setup skips the password step entirely (no re-apply, no rotation), but it is
+            // never mistaken for a credential that this agent actually verified.
             var legacy = AgentState.NormalizeLoaded(new AgentState
             {
                 RustDeskPassword = "OLD_FLEET_EXAMPLE",
                 RustDeskPasswordApplied = false,
                 RustDeskProvisionStatus = null,   // field absent in old json
             });
-            Assert(legacy.RustDeskPasswordApplied, "pre-1.6.0 password is grandfathered as applied");
+            Assert(legacy.RustDeskPasswordApplied,
+                "pre-1.6.0 applied marker remains retained for migration compatibility");
             Assert(legacy.RustDeskProvisionStatus == "legacy", "grandfathered status is 'legacy'");
             Assert(legacy.RustDeskPassword == "OLD_FLEET_EXAMPLE", "grandfathering never changes the stored value");
+            Assert(!legacy.HasVerifiedRustDeskCredential() && legacy.ReportablePassword() == "",
+                "a legacy credential is retained but never reported or treated as verified");
             var failedNorm = AgentState.NormalizeLoaded(new AgentState
             {
                 RustDeskPassword = "",
                 RustDeskProvisionStatus = "failed",
             });
-            Assert(!failedNorm.RustDeskPasswordApplied, "a recorded failure is NOT grandfathered into 'applied'");
+            Assert(!failedNorm.RustDeskPasswordApplied
+                   && failedNorm.RustDeskProvisionStatus == AgentState.RustDeskProvisionDegradedStatus,
+                "a clearly unprovisioned older routine failure normalizes to canonical degraded");
+            var failedRepairUpgrade = AgentState.NormalizeLoaded(new AgentState
+            {
+                RustDeskPassword = string.Concat("OLD_REPAIR_", "VALUE_MUST_NOT_REPORT"),
+                RustDeskPasswordApplied = true,
+                RustDeskProvisionStatus = "failed",
+                RustDeskProvisionDetail =
+                    "repair: daemon acked but the stored password value did not change",
+            });
+            Assert(!failedRepairUpgrade.RustDeskPasswordApplied
+                   && failedRepairUpgrade.RustDeskProvisionStatus
+                        == AgentState.RustDeskProvisionRepairRequiredStatus
+                   && failedRepairUpgrade.ReportablePassword() == "",
+                "a 1.21.1 failed explicit Repair with daemon-ack uncertainty upgrades to non-reportable repair-required");
             // Crash mid-apply: an "applying" marker at load means the endpoint's real
             // password is unknown — the credential must be treated as unproven.
             var interrupted = AgentState.NormalizeLoaded(new AgentState
@@ -163,9 +186,33 @@ namespace EightWest.Agent.Tests
                 RustDeskPasswordApplied = true,
                 RustDeskProvisionStatus = "applying",
             });
-            Assert(!interrupted.RustDeskPasswordApplied && interrupted.RustDeskProvisionStatus == "interrupted",
-                "an interrupted apply is never trusted (re-provisions with a fresh verified password)");
+            Assert(!interrupted.RustDeskPasswordApplied
+                   && interrupted.RustDeskProvisionStatus
+                        == AgentState.RustDeskProvisionRepairRequiredStatus,
+                "a 1.21.1 applying marker with an applied credential upgrades to explicit repair-required");
             Assert(interrupted.ReportablePassword() == "", "an interrupted-apply credential is never reported");
+            var routineInterrupted = AgentState.NormalizeLoaded(new AgentState
+            {
+                RustDeskPassword = "",
+                RustDeskPasswordApplied = false,
+                RustDeskProvisionStatus = "applying",
+                RustDeskProvisionDetail = "",
+            });
+            Assert(!routineInterrupted.RustDeskPasswordApplied
+                   && routineInterrupted.RustDeskProvisionStatus
+                        == AgentState.RustDeskProvisionDegradedStatus,
+                "only a clearly unprovisioned 1.21.1 routine apply may auto-retry as degraded");
+            var interruptedRepair = AgentState.NormalizeLoaded(new AgentState
+            {
+                RustDeskPassword = string.Concat("OLD_REPAIR_", "CREDENTIAL_FIXTURE"),
+                RustDeskPasswordApplied = true,
+                RustDeskProvisionStatus = AgentState.RustDeskProvisionRepairApplyingStatus,
+            });
+            Assert(!interruptedRepair.RustDeskPasswordApplied
+                   && interruptedRepair.RustDeskProvisionStatus
+                       == AgentState.RustDeskProvisionRepairRequiredStatus
+                   && interruptedRepair.ReportablePassword() == "",
+                "an interrupted explicit Repair becomes repair-required and cannot auto-rotate or report the prior value");
 
             Console.WriteLine("== Private relay identity survives restart and refreshes idempotently ==");
             var relayState = AgentState.NormalizeLoaded(new AgentState
@@ -274,6 +321,11 @@ namespace EightWest.Agent.Tests
 
             Console.WriteLine("== Update session gates (nothing destructive past an active session) ==");
             var hash64 = new string('a', 64);
+            var updateGateStagingRoot = Path.Combine(Path.GetTempPath(),
+                "ewa-update-gates-" + Guid.NewGuid().ToString("N"));
+            ProtectedRuntimeStaging.RootDirectoryOverrideForTests = updateGateStagingRoot;
+            try
+            {
             // Gate 1: session active BEFORE download -> postponed, download never starts.
             {
                 var m = new RustDeskManager("", "");
@@ -348,6 +400,12 @@ namespace EightWest.Agent.Tests
                 st2.RustDeskUpdateAttemptVersion = ""; st2.RustDeskUpdateAttemptAtUtc = "";   // what ClearRustDeskUpdateAttempt does
                 Assert(!st2.ShouldSkipRustDeskUpdate("9.9.9", TimeSpan.FromHours(2)), "cleared attempt allows an immediate retry after postponement");
             }
+            }
+            finally
+            {
+                ProtectedRuntimeStaging.RootDirectoryOverrideForTests = null;
+                try { if (Directory.Exists(updateGateStagingRoot)) Directory.Delete(updateGateStagingRoot, true); } catch { }
+            }
 
             Console.WriteLine("== --get-id output parsing (stderr-immune) ==");
             Assert(RustDeskManager.ParseIdOutput("123456789\r\n") == "123456789", "plain numeric ID parses");
@@ -355,7 +413,21 @@ namespace EightWest.Agent.Tests
                 "diagnostic lines with digits do NOT contaminate the ID");
             Assert(RustDeskManager.ParseIdOutput("my-custom-id42\n") == "my-custom-id42", "custom alphanumeric IDs survive");
             Assert(RustDeskManager.ParseIdOutput("error: cannot connect (code 5)\n") == "", "pure diagnostics yield no ID");
+            Assert(RustDeskManager.ParseIdOutput("Failed\n") == "",
+                "a diagnostic word that looks like a custom ID is never accepted");
             Assert(RustDeskManager.ParseIdOutput("") == "", "empty output yields no ID");
+            Assert(RustDeskManager.EvaluateIdCommandOutput("looks-like-id", 5, false) == ""
+                   && RustDeskManager.EvaluateIdCommandOutput("looks-like-id", 0, true) == ""
+                   && RustDeskManager.EvaluateIdCommandOutput("looks-like-id", 0, false)
+                       == "looks-like-id",
+                "--get-id stdout is usable only after a zero exit without timeout");
+            Assert(RustDeskManager.IsActiveOrUnknownSessionCommandLine(null)
+                   && RustDeskManager.IsActiveOrUnknownSessionCommandLine("   ")
+                   && RustDeskManager.IsActiveOrUnknownSessionCommandLine(
+                       @"C:\Program Files\RustDesk\rustdesk.exe --CM")
+                   && !RustDeskManager.IsActiveOrUnknownSessionCommandLine(
+                       @"C:\Program Files\RustDesk\rustdesk.exe --service"),
+                "unreadable session command lines fail closed and --cm matching is case-insensitive");
 
             Console.WriteLine("== TOML parsing (verification read-back) ==");
             const string toml = "id = '123456789'\r\npassword = 'ENC_VAL=='\r\nsalt = 'xyz'\r\n";
@@ -366,6 +438,85 @@ namespace EightWest.Agent.Tests
             Assert(RustDeskManager.ParseTomlValue("", "password") == "", "empty file => empty");
             Assert(RustDeskManager.ParseTomlValue("password = \"dq\"", "password") == "dq",
                 "double-quoted values parse too");
+
+            const string relayMergeHost = "relay.8westit.com";
+            const string relayMergeKey = "PUBLIC_KEY_FIXTURE";
+            var encryptedConfigCredentialFixture = string.Concat(
+                "ENCRYPTED_", "PASSWORD_FIXTURE");
+            var relayMergeSource = "# preserve root comment\r\n"
+                + "nat_type = 1\r\n"
+                + "rendezvous_server = 'stale-one.invalid:21116'\r\n"
+                + "rendezvous_server = 'stale-two.invalid:21116'\r\n"
+                + "device-id = 'RUSTDESK_OWNED_FIXTURE'\r\n"
+                + "[options]\r\n"
+                + "# preserve options comment\r\n"
+                + "key = 'STALE_KEY_ONE'\r\n"
+                + "password = '" + encryptedConfigCredentialFixture + "'\r\n"
+                + "verification-method = 'use-permanent-password'\r\n"
+                + "key = 'STALE_KEY_TWO'\r\n"
+                + "custom-rendezvous-server = 'stale.invalid'\r\n"
+                + "relay-server = 'stale.invalid'\r\n"
+                + "api-server = 'https://stale.invalid'\r\n"
+                + "[unrelated]\r\n"
+                + "key = 'UNRELATED_SECTION_KEY'\r\n";
+            Assert(!RustDeskManager.RelayOwnedConfigMatches(
+                    relayMergeSource, relayMergeHost, relayMergeKey),
+                "duplicate and stale owned relay keys fail the section-aware semantic match");
+            var relayMerged = RustDeskManager.MergeRelayConfigContent(
+                relayMergeSource, relayMergeHost, relayMergeKey);
+            Assert(RustDeskManager.RelayOwnedConfigMatches(
+                    relayMerged, relayMergeHost, relayMergeKey),
+                "relay merge leaves one canonical value for every Milepost-owned key");
+            Assert(relayMerged.Contains("# preserve root comment\r\n")
+                   && relayMerged.Contains("nat_type = 1\r\n")
+                   && relayMerged.Contains("device-id = 'RUSTDESK_OWNED_FIXTURE'\r\n")
+                   && relayMerged.Contains("# preserve options comment\r\n")
+                   && relayMerged.Contains(
+                       "password = '" + encryptedConfigCredentialFixture + "'\r\n")
+                   && relayMerged.Contains("verification-method = 'use-permanent-password'\r\n")
+                   && relayMerged.Contains("[unrelated]\r\nkey = 'UNRELATED_SECTION_KEY'\r\n"),
+                "relay merge preserves unrelated fields, sections, security settings, and comments");
+            Assert(RustDeskManager.MergeRelayConfigContent(
+                    relayMerged, relayMergeHost, relayMergeKey) == relayMerged,
+                "relay merge output is byte-idempotent after canonicalization");
+            var unsupportedRelayToml = new[]
+            {
+                "['options']\nkey = 'OLD'\n",
+                "[\"options\"]\nkey = 'OLD'\n",
+                "[[options]]\nkey = 'OLD'\n",
+                "[options]\n[options]\nkey = 'OLD'\n",
+                "[security]\nvalue = 1\n[security]\nvalue = 2\n",
+                "[rendezvous_server]\nvalue = 'TABLE_CONFLICT'\n",
+                "security = 'SCALAR_CONFLICT'\n[security]\nvalue = 1\n",
+                "nat_type = 1\nnat_type = 2\n",
+                "na\u00efve = 1\n",
+                "[options]\n\"key\" = 'OLD'\n",
+                "options.key = 'OLD'\n",
+                "options = { key = 'OLD' }\n",
+                "[\"vendor]security\"]\nrelay-server = 'PRESERVE'\n[options]\nkey = 'OLD'\n",
+                "[meta]\nblob = \"\"\"\n[options]\nkey = 'SPOOF'\n\"\"\"\n",
+                "nat_type = --1\n",
+                "nat_type = 1..2\n",
+                "nat_type = 1.2.3\n",
+                "device-id = \"invalid\\qescape\"\n",
+                "device-id = 'invalid\u007fcontrol'\n",
+            };
+            var unsupportedRelayTomlRefused = true;
+            foreach (var unsupported in unsupportedRelayToml)
+            {
+                unsupportedRelayTomlRefused = unsupportedRelayTomlRefused
+                    && !RustDeskManager.RelayOwnedConfigMatches(
+                        unsupported, relayMergeHost, relayMergeKey);
+                try
+                {
+                    RustDeskManager.MergeRelayConfigContent(
+                        unsupported, relayMergeHost, relayMergeKey);
+                    unsupportedRelayTomlRefused = false;
+                }
+                catch (InvalidDataException) { }
+            }
+            Assert(unsupportedRelayTomlRefused,
+                "alternate tables, quoted/dotted keys, inline options, quoted-bracket headers, and multiline spoofing fail closed");
 
             Console.WriteLine("== Self-update guards (anti-brick: version-increase-only) ==");
             Assert(UpdateGuards.IsVersionUpgrade("1.6.0", "1.7.0"), "a higher target is an upgrade");
@@ -455,6 +606,34 @@ namespace EightWest.Agent.Tests
                 "null/whitespace names sanitize to empty and are dropped");
             Assert(ServiceWatch.SanitizeName("SQL Server (MSSQLSERVER)") == "SQL Server MSSQLSERVER",
                 "parenthesised display-style names lose only the disallowed chars");
+
+            Console.WriteLine("== Smarter Alerts v1: process + Event Log directives ==");
+            Assert(ProcessWatch.ParseNames(null).Count == 0, "absent process list watches nothing");
+            Assert(ProcessWatch.ParseNames("explorer.exe").Count == 0, "a bare process string is not a list");
+            var pw = ProcessWatch.ParseNames(new object[] { "AcmeAgent.exe", "acmeagent", "Bad|Name", 42 });
+            Assert(pw.Count == 2, "process names canonicalize, dedupe case-insensitively, and drop non-strings");
+            Assert(pw[0] == "AcmeAgent", "an optional .exe suffix is removed from the canonical instance");
+            Assert(pw[1] == "BadName", "process-name punctuation outside the metric charset is removed");
+            var pwMany = new object[40];
+            for (int i = 0; i < 40; i++) pwMany[i] = "Proc" + i;
+            Assert(ProcessWatch.ParseNames(pwMany).Count == ProcessWatch.MaxProcesses, "process watches cap at 32");
+            Assert(ProcessWatch.SanitizeName(new string('p', 80)).Length == 64, "process names cap at 64 characters");
+            Assert(ProcessWatch.SanitizeName(".exe") == "", "an empty executable basename is refused");
+
+            var eventDefault = EventLogWatch.ParseDirective(null);
+            Assert(eventDefault.Enabled && eventDefault.IntervalMinutes == 5, "Event Log sensing is enabled by default at five minutes");
+            Assert(eventDefault.Logs.SequenceEqual(new[] { "System", "Application" }), "only the bounded System and Application logs are defaulted");
+            Assert(!EventLogWatch.ParseDirective("on").Enabled
+                   && !EventLogWatch.ParseDirective(new Dictionary<string, object> { ["enabled"] = 1 }).Enabled,
+                "a malformed Event Log directive or non-boolean enabled value fails closed");
+            Assert(!EventLogWatch.ParseDirective(new Dictionary<string, object> { ["enabled"] = false }).Enabled,
+                "an effective policy may explicitly disable Event Log sensing");
+            Assert(EventLogWatch.ParseDirective(new Dictionary<string, object> { ["enabled"] = true, ["interval_minutes"] = 0 }).IntervalMinutes == 1,
+                "Event Log cadence clamps to the one-minute floor");
+            Assert(EventLogWatch.ParseDirective(new Dictionary<string, object> { ["enabled"] = true, ["interval_minutes"] = 500 }).IntervalMinutes == 60,
+                "Event Log cadence clamps to the one-hour ceiling");
+            Assert(EventLogWatch.IsAllowedLog("system") && EventLogWatch.IsAllowedLog("Application") && !EventLogWatch.IsAllowedLog("Security"),
+                "the log allowlist is fixed and case-insensitive");
 
             Console.WriteLine("== Phase 6.1a AvPosture: directive parse + honesty rule (fail-closed, sensing only) ==");
             Assert(!AvPosture.ParseDirective(null).Enabled, "absent directive disables the sensor (DEFAULT-OFF by omission)");
@@ -2305,7 +2484,7 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.21.0", "the interface-history-capable agent reports version 1.21.0");
+            Assert(Worker.Version == "1.22.0", "the Smarter Alerts v1 agent reports version 1.22.0");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
@@ -2679,11 +2858,3036 @@ namespace EightWest.Agent.Tests
             Assert(UsbStorage.Sample(false) == null,
                 "policy-off => Sample returns null immediately — no sample, no WMI work (the AvPosture-style policy gate)");
 
+            Console.WriteLine("== 1.21.1 runtime diagnostics: secret-safe managed failure evidence ==");
+            var diagnosticSecret = string.Concat("ENROLLKEY_", "TOKEN_", "PASSWORD_", "TICKET_SENTINEL");
+            var safeFailure = RuntimeDiagnostics.DescribeException(new InvalidOperationException(diagnosticSecret));
+            Assert(!safeFailure.Contains(diagnosticSecret),
+                "managed failure diagnostics never copy Exception.Message secret material");
+            Assert(safeFailure.Contains("InvalidOperationException") && safeFailure.Contains("hresult=0x"),
+                "managed failure diagnostics retain type + HRESULT evidence");
+            var safeWin32 = RuntimeDiagnostics.DescribeException(
+                new System.ComponentModel.Win32Exception(5, diagnosticSecret));
+            Assert(safeWin32.Contains("win32=5") && !safeWin32.Contains(diagnosticSecret),
+                "Win32 diagnostics retain native error code without copying the sensitive message");
+            var secretBearingHttps =
+                "https://user:" + diagnosticSecret + "@Portal.Example:8443/private/path?token="
+                + diagnosticSecret + "#" + diagnosticSecret;
+            var secretBearingWss =
+                "wss://user:" + diagnosticSecret + "@Realtime.Example/socket?ticket="
+                + diagnosticSecret;
+            Assert(RuntimeDiagnostics.DescribeUrl(secretBearingHttps)
+                    == "https://portal.example:8443"
+                   && !RuntimeDiagnostics.DescribeUrl(secretBearingHttps).Contains(diagnosticSecret),
+                "URL diagnostics strip HTTPS userinfo, path, query, fragment, and tickets");
+            Assert(RuntimeDiagnostics.DescribeUrl(secretBearingWss) == "wss://realtime.example"
+                   && !RuntimeDiagnostics.DescribeUrl(secretBearingWss).Contains(diagnosticSecret),
+                "URL diagnostics strip secret-bearing realtime endpoints too");
+            Assert(RuntimeDiagnostics.DescribeUrl("not a URL?token=" + diagnosticSecret)
+                    == "unparseable",
+                "malformed URL diagnostics collapse to a fixed token without echoing input");
+            Assert(RustDeskManager.SafeUrlOriginForLog(secretBearingHttps)
+                    == RuntimeDiagnostics.DescribeUrl(secretBearingHttps),
+                "RustDesk URL logging uses the shared scheme-host-port sanitizer");
+            var apiForRedirectPolicy = new ApiClient("https://portal.example", diagnosticSecret);
+            var createApiRequest = typeof(ApiClient).GetMethod(
+                "CreateRequest", BindingFlags.Instance | BindingFlags.NonPublic);
+            var authenticatedRequest = (System.Net.HttpWebRequest)createApiRequest.Invoke(
+                apiForRedirectPolicy, new object[] { "GET", "/api/heartbeat.php", true, 1000, false });
+            Assert(!authenticatedRequest.AllowAutoRedirect
+                   && authenticatedRequest.Headers["Authorization"] == "Bearer " + diagnosticSecret,
+                "authenticated API requests retain their credential only on a no-redirect request");
+            try { authenticatedRequest.Abort(); } catch { }
+
+            Console.WriteLine("== 1.21.1 realtime opening handshake: actual request refuses redirects before token ==");
+            var realtimeTarget = new Uri("wss://realtime.example:8443/socket?tenant=known");
+            var handshakeRequest = NoRedirectRealtimeWebSocketConnector.CreateHandshakeRequest(
+                realtimeTarget, "milepost.v1");
+            Assert(!handshakeRequest.AllowAutoRedirect
+                   && handshakeRequest.Method == "GET"
+                   && handshakeRequest.RequestUri.Scheme == Uri.UriSchemeHttps
+                   && handshakeRequest.RequestUri.Host == realtimeTarget.Host
+                   && handshakeRequest.RequestUri.Port == realtimeTarget.Port
+                   && handshakeRequest.RequestUri.PathAndQuery == realtimeTarget.PathAndQuery
+                   && handshakeRequest.Headers["Sec-WebSocket-Protocol"] == "milepost.v1"
+                   && !string.IsNullOrWhiteSpace(handshakeRequest.Headers["Sec-WebSocket-Key"])
+                   && handshakeRequest.Headers["Authorization"] == null
+                   && handshakeRequest.Credentials == null
+                   && !handshakeRequest.UseDefaultCredentials,
+                "the actual net48 Upgrade request is credential-free and disables automatic redirects");
+            try { handshakeRequest.Abort(); } catch { }
+            Assert(NoRedirectRealtimeWebSocketConnector.IsAllowedTarget(realtimeTarget)
+                   && !NoRedirectRealtimeWebSocketConnector.IsAllowedTarget(
+                       new Uri("ws://realtime.example/socket"))
+                   && !NoRedirectRealtimeWebSocketConnector.IsAllowedTarget(
+                       new Uri("http://realtime.example/socket"))
+                   && !NoRedirectRealtimeWebSocketConnector.IsAllowedTarget(
+                       new Uri("wss://user:secret@realtime.example/socket"))
+                   && !NoRedirectRealtimeWebSocketConnector.IsAllowedTarget(
+                       new Uri("wss://realtime.example/socket#fragment")),
+                "only absolute WSS targets without userinfo or fragments reach the Upgrade request");
+            Assert(NoRedirectRealtimeWebSocketConnector.ComputeExpectedAccept(
+                       "dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
+                "Sec-WebSocket-Accept matches the independent RFC 6455 opening-handshake vector");
+
+            var connectAndServe = typeof(RealtimeClient).GetMethod(
+                "ConnectAndServe", BindingFlags.Instance | BindingFlags.NonPublic);
+            HttpWebRequest crossHostRequest = null;
+            var crossHostTokenCalls = 0;
+            var crossHostFactoryCalls = 0;
+            var crossHostStream = new TrackingDuplexStream();
+            var crossHostOwner = new TrackingDisposable();
+            var crossHostConnector = new NoRedirectRealtimeWebSocketConnector(
+                (request, ct) =>
+                {
+                    crossHostRequest = request;
+                    var headers = new WebHeaderCollection
+                    {
+                        [HttpResponseHeader.Location] = "wss://redirected.example/socket",
+                    };
+                    return Task.FromResult(new RealtimeWebSocketHandshakeResponse(
+                        302, request.RequestUri, headers, crossHostStream, crossHostOwner));
+                },
+                (stream, protocol) =>
+                {
+                    crossHostFactoryCalls++;
+                    return new TrackingWebSocket(protocol);
+                });
+            bool crossHostResult;
+            using (var metrics = new MetricsCollector())
+            {
+                var realtime = new RealtimeClient(realtimeTarget.AbsoluteUri,
+                    () => { crossHostTokenCalls++; return diagnosticSecret; },
+                    (action, args) => null, metrics, new AgentState(), null, null,
+                    crossHostConnector);
+                crossHostResult = ((Task<bool>)connectAndServe.Invoke(
+                    realtime, new object[] { CancellationToken.None }))
+                    .GetAwaiter().GetResult();
+            }
+            Assert(!crossHostResult && crossHostTokenCalls == 0
+                   && crossHostFactoryCalls == 0
+                   && crossHostRequest != null && !crossHostRequest.AllowAutoRedirect
+                   && crossHostRequest.Headers.AllKeys.All(key =>
+                       !(crossHostRequest.Headers[key] ?? "").Contains(diagnosticSecret))
+                   && crossHostStream.DisposeCalls == 1
+                   && crossHostOwner.DisposeCalls == 1,
+                "a cross-host 302 is refused before token acquisition, socket creation, or redirect IO");
+            try { crossHostRequest?.Abort(); } catch { }
+
+            HttpWebRequest downgradeRequest = null;
+            var downgradeTokenCalls = 0;
+            var downgradeFactoryCalls = 0;
+            var downgradeStream = new TrackingDuplexStream();
+            var downgradeOwner = new TrackingDisposable();
+            var downgradeConnector = new NoRedirectRealtimeWebSocketConnector(
+                (request, ct) =>
+                {
+                    downgradeRequest = request;
+                    var headers = new WebHeaderCollection
+                    {
+                        [HttpResponseHeader.Location] = "ws://realtime.example/socket",
+                    };
+                    return Task.FromResult(new RealtimeWebSocketHandshakeResponse(
+                        307, request.RequestUri, headers, downgradeStream, downgradeOwner));
+                },
+                (stream, protocol) =>
+                {
+                    downgradeFactoryCalls++;
+                    return new TrackingWebSocket(protocol);
+                });
+            bool downgradeResult;
+            using (var metrics = new MetricsCollector())
+            {
+                var realtime = new RealtimeClient(realtimeTarget.AbsoluteUri,
+                    () => { downgradeTokenCalls++; return diagnosticSecret; },
+                    (action, args) => null, metrics, new AgentState(), null, null,
+                    downgradeConnector);
+                downgradeResult = ((Task<bool>)connectAndServe.Invoke(
+                    realtime, new object[] { CancellationToken.None }))
+                    .GetAwaiter().GetResult();
+            }
+            Assert(!downgradeResult && downgradeTokenCalls == 0
+                   && downgradeFactoryCalls == 0
+                   && downgradeRequest != null && !downgradeRequest.AllowAutoRedirect
+                   && downgradeRequest.Headers.AllKeys.All(key =>
+                       !(downgradeRequest.Headers[key] ?? "").Contains(diagnosticSecret))
+                   && downgradeStream.DisposeCalls == 1
+                   && downgradeOwner.DisposeCalls == 1,
+                "a WSS-to-WS downgrade is refused before token acquisition, socket creation, or redirect IO");
+            try { downgradeRequest?.Abort(); } catch { }
+
+            HttpWebRequest mismatchedRequest = null;
+            var mismatchedFactoryCalls = 0;
+            var mismatchedStream = new TrackingDuplexStream();
+            var mismatchedOwner = new TrackingDisposable();
+            var mismatchedConnector = new NoRedirectRealtimeWebSocketConnector(
+                (request, ct) =>
+                {
+                    mismatchedRequest = request;
+                    return Task.FromResult(new RealtimeWebSocketHandshakeResponse(
+                        101, new Uri("https://redirected.example/socket"),
+                        new WebHeaderCollection(), mismatchedStream, mismatchedOwner));
+                },
+                (stream, protocol) =>
+                {
+                    mismatchedFactoryCalls++;
+                    return new TrackingWebSocket(protocol);
+                });
+            var mismatchOutcome = "";
+            try
+            {
+                mismatchedConnector.ConnectAsync(realtimeTarget, "milepost.v1",
+                    CancellationToken.None).GetAwaiter().GetResult();
+            }
+            catch (RealtimeWebSocketHandshakeException ex)
+            {
+                mismatchOutcome = ex.OutcomeCode;
+            }
+            Assert(mismatchOutcome == "response_target_mismatch"
+                   && mismatchedFactoryCalls == 0
+                   && mismatchedStream.DisposeCalls == 1
+                   && mismatchedOwner.DisposeCalls == 1,
+                "a differential 101 from a different origin is refused before WebSocket creation");
+            try { mismatchedRequest?.Abort(); } catch { }
+
+            HttpWebRequest acceptedRequest = null;
+            var acceptedStream = new TrackingDuplexStream();
+            var acceptedOwner = new TrackingDisposable();
+            var acceptedSocket = new TrackingWebSocket("milepost.v1");
+            var acceptedConnector = new NoRedirectRealtimeWebSocketConnector(
+                (request, ct) =>
+                {
+                    acceptedRequest = request;
+                    var headers = new WebHeaderCollection
+                    {
+                        ["Upgrade"] = "websocket",
+                        ["Connection"] = "Upgrade",
+                        ["Sec-WebSocket-Accept"] =
+                            NoRedirectRealtimeWebSocketConnector.ComputeExpectedAccept(
+                                request.Headers["Sec-WebSocket-Key"]),
+                        ["Sec-WebSocket-Protocol"] = "milepost.v1",
+                    };
+                    return Task.FromResult(new RealtimeWebSocketHandshakeResponse(
+                        101, request.RequestUri, headers, acceptedStream, acceptedOwner));
+                },
+                (stream, protocol) => acceptedSocket);
+            var acceptedConnection = acceptedConnector.ConnectAsync(
+                realtimeTarget, "milepost.v1", CancellationToken.None)
+                .GetAwaiter().GetResult();
+            Assert(acceptedConnection.Socket == acceptedSocket
+                   && acceptedRequest != null && !acceptedRequest.AllowAutoRedirect
+                   && acceptedRequest.Headers["Authorization"] == null,
+                "an exact same-origin 101 with the expected accept key and subprotocol is accepted");
+            acceptedConnection.Dispose();
+            acceptedConnection.Dispose();
+            Assert(acceptedSocket.DisposeCalls == 1
+                   && acceptedStream.DisposeCalls == 1
+                   && acceptedOwner.DisposeCalls == 1,
+                "connection disposal releases the socket, upgraded stream, and response owner exactly once");
+            try { acceptedRequest?.Abort(); } catch { }
+
+            HttpWebRequest canceledRequest = null;
+            var cancellationObserved = false;
+            var canceledFactoryCalls = 0;
+            var cancelConnector = new NoRedirectRealtimeWebSocketConnector(
+                async (request, ct) =>
+                {
+                    canceledRequest = request;
+                    try
+                    {
+                        await Task.Delay(Timeout.Infinite, ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        cancellationObserved = true;
+                        throw;
+                    }
+                    throw new InvalidOperationException("unreachable");
+                },
+                (stream, protocol) =>
+                {
+                    canceledFactoryCalls++;
+                    return new TrackingWebSocket(protocol);
+                });
+            var cancellationReturned = false;
+            using (var cancellation = new CancellationTokenSource())
+            {
+                cancellation.CancelAfter(100);
+                try
+                {
+                    cancelConnector.ConnectAsync(realtimeTarget, "milepost.v1",
+                        cancellation.Token).GetAwaiter().GetResult();
+                }
+                catch (OperationCanceledException)
+                {
+                    cancellationReturned = true;
+                }
+            }
+            Assert(cancellationReturned && cancellationObserved
+                   && canceledFactoryCalls == 0
+                   && canceledRequest != null && !canceledRequest.AllowAutoRedirect
+                   && canceledRequest.Headers["Authorization"] == null,
+                "service cancellation interrupts the opening handshake without creating a token-bearing socket");
+            try { canceledRequest?.Abort(); } catch { }
+
+            Console.WriteLine("== 1.21.1 RustDesk download redirects: bounded HTTPS/no-userinfo policy ==");
+            string redirectTarget;
+            Assert(RustDeskManager.IsAllowedInstallerDownloadUrl(
+                    "https://github.com/rustdesk/release.exe?ticket=" + diagnosticSecret)
+                   && !RustDeskManager.IsAllowedInstallerDownloadUrl(
+                       "https://user:" + diagnosticSecret + "@github.com/release.exe"),
+                "installer downloads require HTTPS with no embedded credentials");
+            Assert(RustDeskManager.TryResolveInstallerDownloadRedirect(
+                       "https://github.com/releases/start", "../assets/rd.exe?sig=" + diagnosticSecret,
+                       0, out redirectTarget)
+                   && redirectTarget.StartsWith("https://github.com/assets/rd.exe", StringComparison.Ordinal),
+                "a relative HTTPS redirect resolves against the current trusted hop");
+            Assert(RustDeskManager.TryResolveInstallerDownloadRedirect(
+                       "https://github.com/releases/start", "https://release-assets.githubusercontent.com/rd.exe",
+                       1, out redirectTarget)
+                   && redirectTarget.StartsWith("https://release-assets.githubusercontent.com/", StringComparison.Ordinal),
+                "an unauthenticated pinned download may follow an HTTPS cross-host release redirect");
+            Assert(!RustDeskManager.TryResolveInstallerDownloadRedirect(
+                       "https://github.com/releases/start", "http://release-assets.example/rd.exe",
+                       0, out redirectTarget),
+                "an HTTP downgrade is refused at every redirect hop");
+            Assert(!RustDeskManager.TryResolveInstallerDownloadRedirect(
+                       "https://github.com/releases/start", "https://user:secret@release-assets.example/rd.exe",
+                       0, out redirectTarget),
+                "a redirect containing userinfo is refused before any request");
+            Assert(!RustDeskManager.TryResolveInstallerDownloadRedirect(
+                       "https://github.com/releases/start", "", 0, out redirectTarget)
+                   && !RustDeskManager.TryResolveInstallerDownloadRedirect(
+                       "https://github.com/releases/start", "http://[invalid", 0, out redirectTarget),
+                "missing or malformed redirect locations fail closed");
+            Assert(!RustDeskManager.TryResolveInstallerDownloadRedirect(
+                       "https://github.com/releases/start", "https://release-assets.example/rd.exe",
+                       RustDeskManager.MaxInstallerDownloadRedirects, out redirectTarget),
+                "a sixth redirect is refused by the fixed hop bound");
+
+            Console.WriteLine("== 1.21.1 read-only Avast/CloudCare preflight classification ==");
+            Assert(SecurityProductPreflight.IsAvastProductName("Avast Business Security"),
+                "Avast Business product names are detected");
+            Assert(SecurityProductPreflight.IsAvastProductName("CloudCare Agent"),
+                "CloudCare product/service names are detected");
+            Assert(!SecurityProductPreflight.IsAvastProductName("Microsoft Defender Antivirus"),
+                "unrelated security products are not mislabeled as Avast");
+
+            Console.WriteLine("== 1.21.1 RustDesk provisioning retry: persistent bounded backoff (pure) ==");
+            Assert(AgentState.RustDeskProvisionRetryDelay(1) == TimeSpan.FromMinutes(10),
+                "first provisioning failure backs off 10 minutes");
+            Assert(AgentState.RustDeskProvisionRetryDelay(2) == TimeSpan.FromMinutes(30),
+                "second provisioning failure backs off 30 minutes");
+            Assert(AgentState.RustDeskProvisionRetryDelay(3) == TimeSpan.FromHours(1),
+                "third provisioning failure backs off one hour");
+            Assert(AgentState.RustDeskProvisionRetryDelay(4) == TimeSpan.FromHours(2),
+                "fourth provisioning failure backs off two hours");
+            Assert(AgentState.RustDeskProvisionRetryDelay(999) == TimeSpan.FromHours(6),
+                "persistent provisioning failures cap at six hours");
+            var retryState = new AgentState();
+            var retryNow = new DateTime(2026, 8, 20, 12, 0, 0, DateTimeKind.Utc);
+            Assert(retryState.ShouldAttemptRustDeskProvision(retryNow),
+                "fresh state permits the first optional provisioning attempt");
+            var firstDelay = retryState.ApplyRustDeskProvisionFailure(retryNow);
+            Assert(firstDelay == TimeSpan.FromMinutes(10)
+                   && retryState.RustDeskProvisionFailureCount == 1,
+                "recording failure advances the persistent counter and returns its delay");
+            Assert(!retryState.ShouldAttemptRustDeskProvision(retryNow.AddMinutes(9)),
+                "retry is suppressed before the persisted deadline");
+            Assert(retryState.ShouldAttemptRustDeskProvision(retryNow.AddMinutes(10)),
+                "retry becomes due exactly at the persisted deadline");
+            retryState.ApplyRustDeskProvisionFailure(retryNow.AddMinutes(10));
+            Assert(retryState.RustDeskProvisionFailureCount == 2
+                   && !retryState.ShouldAttemptRustDeskProvision(retryNow.AddMinutes(39)),
+                "a second failure persists the 30-minute backoff across restart-style checks");
+            retryState.ResetRustDeskProvisionBackoff();
+            Assert(retryState.RustDeskProvisionFailureCount == 0
+                   && retryState.RustDeskProvisionNextAttemptAtUtc == ""
+                   && retryState.ShouldAttemptRustDeskProvision(retryNow),
+                "verified success clears the retry ledger and permits future recovery work");
+            var normalizedRetry = AgentState.NormalizeLoaded(new AgentState
+            {
+                RustDeskProvisionFailureCount = -7,
+                RustDeskProvisionNextAttemptAtUtc = null,
+            });
+            Assert(normalizedRetry.RustDeskProvisionFailureCount == 0
+                   && normalizedRetry.RustDeskProvisionNextAttemptAtUtc == "",
+                "older/corrupt retry fields normalize safely without inventing a delay");
+
+            Console.WriteLine("== 1.21.1 RustDesk installer: structured launch/postcondition outcomes ==");
+            Func<int, RustDeskProcessLaunchResult> exited = code => new RustDeskProcessLaunchResult
+            {
+                LaunchAttempted = true, StartSucceeded = true, Returned = true, ExitCode = code,
+            };
+            var installOk = RustDeskManager.EvaluateInstallerOutcome(
+                true, exited(0), true, true, true, "running");
+            Assert(installOk.Success && installOk.OutcomeCode == "installed_running",
+                "validated launch + zero exit + executable + Running service is success");
+            Assert(!RustDeskManager.EvaluateInstallerOutcome(
+                    false, exited(0), true, true, true, "running").Success,
+                "a non-validated installer can never succeed");
+            var deniedProcess = new RustDeskProcessLaunchResult
+            {
+                LaunchAttempted = true, StartSucceeded = false, Win32ErrorCode = 5,
+                FailureType = "System.ComponentModel.Win32Exception",
+            };
+            var deniedInstall = RustDeskManager.EvaluateInstallerOutcome(
+                true, deniedProcess, false, false, false, "not-installed");
+            Assert(!deniedInstall.Success && deniedInstall.OutcomeCode == "launch_denied_or_failed"
+                   && deniedInstall.SafeSummary().Contains("win32=5"),
+                "application-control denial is a structured degraded result with Win32 evidence");
+            var timedProcess = new RustDeskProcessLaunchResult
+            {
+                LaunchAttempted = true, StartSucceeded = true, TimedOut = true,
+                KilledAfterTimeout = true,
+            };
+            Assert(RustDeskManager.EvaluateInstallerOutcome(
+                    true, timedProcess, false, false, false, "not-installed").OutcomeCode
+                    == "installer_timeout",
+                "installer timeout is distinguished from bad exit and service failure");
+            Assert(RustDeskManager.EvaluateInstallerOutcome(
+                    true, exited(1603), false, false, false, "not-installed").OutcomeCode
+                    == "installer_bad_exit",
+                "non-zero vendor installer exit is recorded honestly");
+            Assert(RustDeskManager.EvaluateInstallerOutcome(
+                    true, exited(0), false, false, false, "not-installed").OutcomeCode
+                    == "executable_missing",
+                "zero exit without rustdesk.exe is not success");
+            Assert(RustDeskManager.EvaluateInstallerOutcome(
+                    true, exited(0), true, false, false, "not-installed").OutcomeCode
+                    == "service_missing",
+                "present executable without a RustDesk service is degraded");
+            Assert(RustDeskManager.EvaluateInstallerOutcome(
+                    true, exited(0), true, true, false, "stopped").OutcomeCode
+                    == "service_not_running",
+                "a discovered but stopped RustDesk service is degraded");
+
+            Console.WriteLine("== 1.21.1 RustDesk incomplete-install repair + stopped-service recovery ==");
+            var repairRoot = Path.Combine(Path.GetTempPath(),
+                "ewa-rustdesk-repair-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(repairRoot);
+            var repairInstaller = Path.Combine(repairRoot, "rustdesk-setup.exe");
+            File.WriteAllText(repairInstaller, "pinned trusted repair fixture");
+            ProtectedRuntimeStaging.RootDirectoryOverrideForTests = repairRoot;
+            try
+            {
+                var repairInstallerHash = ComputeSha(repairInstaller);
+
+                var freshActiveTrustChecks = 0;
+                var freshActiveLaunches = 0;
+                var freshActiveInstall = new RustDeskManager(
+                    "relay.8westit.com", "protected-public-key-fixture",
+                    "https://updates.test/rustdesk.exe", repairInstallerHash)
+                {
+                    BundledInstallerPathOverrideForTests = repairInstaller,
+                    InstalledProbeForTests = () => false,
+                    SessionProbe = () => true,
+                    InstallerTrustEvaluator = path =>
+                    {
+                        freshActiveTrustChecks++;
+                        return RustDeskInstallerTrust.EvaluatePolicy(
+                            true, "RustDesk", "CN=RustDesk, O=RustDesk");
+                    },
+                    InstallerProcessRunner = (path, args, timeout) =>
+                    {
+                        freshActiveLaunches++;
+                        return exited(0);
+                    },
+                };
+                Assert(!freshActiveInstall.EnsureInstalled()
+                       && freshActiveTrustChecks == 0
+                       && freshActiveLaunches == 0
+                       && freshActiveInstall.LastInstallResult.OutcomeCode
+                            == "active_or_unknown_session_deferred_installer",
+                    "a fresh install defers before source work when a portable RustDesk session is active");
+
+                var freshUnknownLaunches = 0;
+                var freshUnknownInstall = new RustDeskManager(
+                    "relay.8westit.com", "protected-public-key-fixture",
+                    "https://updates.test/rustdesk.exe", repairInstallerHash)
+                {
+                    BundledInstallerPathOverrideForTests = repairInstaller,
+                    InstalledProbeForTests = () => false,
+                    SessionProbe = () => throw new InvalidOperationException(
+                        "fresh session probe unavailable"),
+                    InstallerProcessRunner = (path, args, timeout) =>
+                    {
+                        freshUnknownLaunches++;
+                        return exited(0);
+                    },
+                };
+                Assert(!freshUnknownInstall.EnsureInstalled()
+                       && freshUnknownLaunches == 0
+                       && freshUnknownInstall.LastInstallResult.OutcomeCode
+                            == "active_or_unknown_session_deferred_installer",
+                    "a fresh install also fails closed before mutation when session state is unknown");
+
+                var activeRepairLaunches = 0;
+                var activeRepair = new RustDeskManager(
+                    "relay.8westit.com", "protected-public-key-fixture",
+                    "https://updates.test/rustdesk.exe", repairInstallerHash)
+                {
+                    BundledInstallerPathOverrideForTests = repairInstaller,
+                    InstalledProbeForTests = () => true,
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = false, Running = false, State = "not-installed",
+                    },
+                    SessionProbe = () => true,
+                    InstallerProcessRunner = (path, args, timeout) =>
+                    {
+                        activeRepairLaunches++;
+                        return exited(0);
+                    },
+                };
+                Assert(!activeRepair.EnsureInstalled()
+                       && activeRepairLaunches == 0
+                       && activeRepair.LastInstallResult.OutcomeCode
+                            == "active_or_unknown_session_deferred_installer",
+                    "an incomplete manual install never launches an installer during an active portable session");
+
+                var unknownRepairLaunches = 0;
+                var unknownRepair = new RustDeskManager(
+                    "relay.8westit.com", "protected-public-key-fixture",
+                    "https://updates.test/rustdesk.exe", repairInstallerHash)
+                {
+                    BundledInstallerPathOverrideForTests = repairInstaller,
+                    InstalledProbeForTests = () => true,
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = false, Running = false, State = "not-installed",
+                    },
+                    SessionProbe = () => throw new InvalidOperationException(
+                        "session provider unavailable"),
+                    InstallerProcessRunner = (path, args, timeout) =>
+                    {
+                        unknownRepairLaunches++;
+                        return exited(0);
+                    },
+                };
+                Assert(!unknownRepair.EnsureInstalled()
+                       && unknownRepairLaunches == 0
+                       && unknownRepair.LastInstallResult.OutcomeCode
+                            == "active_or_unknown_session_deferred_installer",
+                    "an unknown session state fails closed before incomplete-install repair mutation");
+
+                var raceRepairProbes = 0;
+                var raceRepairTrustChecks = 0;
+                var raceRepairLaunches = 0;
+                var raceRepair = new RustDeskManager(
+                    "relay.8westit.com", "protected-public-key-fixture",
+                    "https://updates.test/rustdesk.exe", repairInstallerHash)
+                {
+                    BundledInstallerPathOverrideForTests = repairInstaller,
+                    InstalledProbeForTests = () => true,
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = false, Running = false, State = "not-installed",
+                    },
+                    SessionProbe = () => ++raceRepairProbes == 2,
+                    InstallerTrustEvaluator = path =>
+                    {
+                        raceRepairTrustChecks++;
+                        return RustDeskInstallerTrust.EvaluatePolicy(
+                            true, "RustDesk", "CN=RustDesk, O=RustDesk");
+                    },
+                    InstallerProcessRunner = (path, args, timeout) =>
+                    {
+                        raceRepairLaunches++;
+                        return exited(0);
+                    },
+                };
+                Assert(!raceRepair.EnsureInstalled()
+                       && raceRepairProbes == 2 && raceRepairTrustChecks == 2
+                       && raceRepairLaunches == 0
+                       && raceRepair.LastInstallResult.OutcomeCode
+                            == "active_or_unknown_session_deferred_installer",
+                    "a session appearing after bundled validation is rechecked immediately before installer launch");
+
+                var downloadedRepairProbes = 0;
+                var downloadedRepairCalls = 0;
+                var downloadedRepairLaunches = 0;
+                string downloadedRepairPath = null;
+                var downloadedRepair = new RustDeskManager(
+                    "relay.8westit.com", "protected-public-key-fixture",
+                    "https://updates.test/rustdesk.exe", repairInstallerHash)
+                {
+                    BundledInstallerPathOverrideForTests = Path.Combine(
+                        repairRoot, "missing-bundle.exe"),
+                    InstalledProbeForTests = () => true,
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = false, Running = false, State = "not-installed",
+                    },
+                    SessionProbe = () => ++downloadedRepairProbes == 2,
+                    DownloadFunc = (url, hash, path) =>
+                    {
+                        downloadedRepairCalls++;
+                        downloadedRepairPath = path;
+                        File.Copy(repairInstaller, path, true);
+                        return true;
+                    },
+                    InstallerTrustEvaluator = path => RustDeskInstallerTrust.EvaluatePolicy(
+                        true, "RustDesk", "CN=RustDesk, O=RustDesk"),
+                    InstallerProcessRunner = (path, args, timeout) =>
+                    {
+                        downloadedRepairLaunches++;
+                        return exited(0);
+                    },
+                };
+                Assert(!downloadedRepair.EnsureInstalled()
+                       && downloadedRepairCalls == 1
+                       && downloadedRepairProbes == 2
+                       && downloadedRepairLaunches == 0
+                       && downloadedRepairPath != null
+                       && !File.Exists(downloadedRepairPath),
+                    "downloaded incomplete-install repair rechecks the session after network/trust work and cleans the deferred payload");
+
+                var repairProcessCalls = 0;
+                var repairCompleted = false;
+                var incompleteInstall = new RustDeskManager(
+                    "relay.8westit.com", "protected-public-key-fixture",
+                    "https://updates.test/rustdesk.exe", repairInstallerHash)
+                {
+                    BundledInstallerPathOverrideForTests = repairInstaller,
+                    InstalledProbeForTests = () => true,
+                    SessionProbe = () => false,
+                    ServiceProbeForTests = () => repairCompleted
+                        ? new RustDeskServiceStatus
+                        {
+                            Discovered = true, Running = true, State = "running",
+                        }
+                        : new RustDeskServiceStatus
+                        {
+                            Discovered = false, Running = false, State = "not-installed",
+                        },
+                    InstallerTrustEvaluator = path => RustDeskInstallerTrust.EvaluatePolicy(
+                        true, "RustDesk", "CN=RustDesk, O=RustDesk"),
+                    InstallerProcessRunner = (path, args, timeout) =>
+                    {
+                        repairProcessCalls++;
+                        repairCompleted = true;
+                        return new RustDeskProcessLaunchResult
+                        {
+                            LaunchAttempted = true,
+                            StartSucceeded = true,
+                            Returned = true,
+                            ExitCode = 0,
+                        };
+                    },
+                };
+                Assert(incompleteInstall.EnsureInstalled()
+                       && repairProcessCalls == 1
+                       && incompleteInstall.LastInstallResult.Success
+                       && incompleteInstall.LastInstallResult.OutcomeCode == "installed_running",
+                    "executable-present/service-missing is repaired through the pinned trusted installer and verified Running");
+
+                var stoppedRecovered = false;
+                var stoppedInstallerCalls = 0;
+                var stoppedInstall = new RustDeskManager("relay.8westit.com", "protected-public-key-fixture")
+                {
+                    InstalledProbeForTests = () => true,
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = true,
+                        Running = stoppedRecovered,
+                        State = stoppedRecovered ? "running" : "stopped",
+                    },
+                    ServiceRecoveryForTests = timeout =>
+                    {
+                        stoppedRecovered = true;
+                        return new KeyValuePair<bool, string>(true, "");
+                    },
+                    InstallerProcessRunner = (path, args, timeout) =>
+                    {
+                        stoppedInstallerCalls++;
+                        return exited(0);
+                    },
+                };
+                Assert(stoppedInstall.EnsureInstalled()
+                       && stoppedRecovered
+                       && stoppedInstallerCalls == 0
+                       && stoppedInstall.LastInstallResult.OutcomeCode
+                           == "existing_service_recovered_running",
+                    "a stopped registered service is recovered in place without invoking an installer");
+            }
+            finally
+            {
+                ProtectedRuntimeStaging.RootDirectoryOverrideForTests = null;
+                try { Directory.Delete(repairRoot, true); } catch { }
+            }
+
+            Console.WriteLine("== 1.21.3 RustDesk relay: semantic merge/restart/re-read postconditions ==");
+            const string relayHostFixture = "relay.8westit.com";
+            const string relayKeyFixture = "PROTECTED_PUBLIC_KEY_SENTINEL_7f3d";
+            const string passwordLeakFixture = "PASSWORD_SENTINEL_32d8";
+            const string serviceDetailLeakFixture = "SERVICE_DETAIL_SENTINEL_51ab";
+            var expectedRelayToml = RustDeskManager.MergeRelayConfigContent(
+                "", relayHostFixture, relayKeyFixture);
+            var relayPostcondition = RustDeskManager.EvaluateRelayPostcondition(
+                true, expectedRelayToml, relayHostFixture, relayKeyFixture, serviceRunning: true);
+            var multilinePostconditionSpoof = "rendezvous_server = '"
+                + relayHostFixture + ":21116'\n[meta]\nblob = \"\"\"\n[options]\n"
+                + "custom-rendezvous-server = '" + relayHostFixture + "'\n"
+                + "relay-server = '" + relayHostFixture + "'\napi-server = ''\n"
+                + "key = '" + relayKeyFixture + "'\n\"\"\"\n";
+            Assert(relayPostcondition.Success
+                   && relayPostcondition.OutcomeCode == "relay_config_and_service_verified",
+                "authoritative host + protected key + Running service is the only successful relay postcondition");
+            Assert(!RustDeskManager.EvaluateRelayPostcondition(
+                       true, expectedRelayToml.Replace(relayKeyFixture, "different-key"),
+                       relayHostFixture, relayKeyFixture, true).Success
+                   && !RustDeskManager.EvaluateRelayPostcondition(
+                       true, expectedRelayToml, relayHostFixture, relayKeyFixture, false).Success
+                   && RustDeskManager.EvaluateRelayPostcondition(
+                       false, null, relayHostFixture, relayKeyFixture, true).OutcomeCode
+                       == "authoritative_config_reread_failed"
+                   && RustDeskManager.EvaluateRelayPostcondition(
+                       true, multilinePostconditionSpoof, relayHostFixture,
+                       relayKeyFixture, true).OutcomeCode
+                       == "authoritative_config_unsupported_syntax",
+                "key mismatch, stopped service, unreadable config, and multiline spoofing all fail closed");
+            Assert(!relayPostcondition.SafeSummary().Contains(relayKeyFixture)
+                   && !relayPostcondition.SafeSummary().Contains(passwordLeakFixture)
+                   && !relayPostcondition.SafeSummary().Contains(relayHostFixture),
+                "relay receipts expose match booleans only, never protected values or credentials");
+
+            var relayTestRoot = Path.Combine(Path.GetTempPath(),
+                "ewa-relay-apply-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(relayTestRoot);
+            var relayLogs = new List<string>();
+            var relayDiagnostics = new List<string>();
+            var priorRelayLogSink = Log.SinkForTests;
+            var priorRelayDiagnosticSink = RuntimeDiagnostics.DiagnosticSinkForTests;
+            Log.SinkForTests = (level, message) => relayLogs.Add(level + " " + message);
+            RuntimeDiagnostics.DiagnosticSinkForTests = relayDiagnostics.Add;
+            try
+            {
+                var successDir = Path.Combine(relayTestRoot, "success");
+                var successRestartCalls = 0;
+                var relayApply = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = successDir,
+                    RelayConfigDirectoriesOverrideForTests = new[] { successDir },
+                    SessionProbe = () => false,
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                    {
+                        if (phase == "start") successRestartCalls++;
+                        return new KeyValuePair<bool, string>(true, "");
+                    },
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = true, Running = true, State = "running",
+                    },
+                    ServiceRecoveryForTests = timeout =>
+                        new KeyValuePair<bool, string>(true, ""),
+                };
+                var applied = relayApply.ApplyRelayConfig();
+                Assert(applied.Success && applied.ConfigChanged && applied.RestartRequired
+                       && applied.RestartSucceeded && applied.ReadBackSucceeded
+                       && successRestartCalls == 1,
+                    "a changed LocalService config is restarted, re-read, and verified before success");
+
+                var successConfigPath = Path.Combine(successDir, "RustDesk2.toml");
+                var rustDeskManagedMutation = File.ReadAllText(successConfigPath)
+                    .Replace("[options]\n", "[options]\n"
+                        + "# RustDesk-managed values must survive\n"
+                        + "password = '" + passwordLeakFixture + "'\n"
+                        + "verification-method = 'use-permanent-password'\n")
+                    + "\n[security]\napprove-mode = 'password'\n";
+                File.WriteAllText(successConfigPath, rustDeskManagedMutation);
+                var semanticSessionProbeCalls = 0;
+                relayApply.SessionProbe = () =>
+                {
+                    semanticSessionProbeCalls++;
+                    throw new InvalidOperationException("a semantic no-op must not probe sessions");
+                };
+                var semanticNoOp = relayApply.ApplyRelayConfig();
+                Assert(semanticNoOp.Success && !semanticNoOp.ConfigChanged
+                       && !semanticNoOp.RestartRequired
+                       && successRestartCalls == 1 && semanticSessionProbeCalls == 0
+                       && File.ReadAllText(successConfigPath) == rustDeskManagedMutation,
+                    "RustDesk password/security mutations do not trigger a session probe, rewrite, restart, or degraded receipt");
+
+                var mergeDir = Path.Combine(relayTestRoot, "owned-key-merge");
+                var mergeAuxDir = Path.Combine(relayTestRoot, "owned-key-merge-aux");
+                Directory.CreateDirectory(mergeDir);
+                Directory.CreateDirectory(mergeAuxDir);
+                var mergePath = Path.Combine(mergeDir, "RustDesk2.toml");
+                var mergeAuxPath = Path.Combine(mergeAuxDir, "RustDesk2.toml");
+                var preservedConfigCredentialFixture = string.Concat(
+                    "PRESERVED_", "PASSWORD_FIXTURE");
+                var auxiliaryConfigCredentialFixture = string.Concat(
+                    "AUXILIARY_", "PASSWORD_FIXTURE");
+                var mismatchedManagedConfig = "# authority comment\r\n"
+                    + "nat_type = 1\r\n"
+                    + "rendezvous_server = 'old-one.invalid:21116'\r\n"
+                    + "rendezvous_server = 'old-two.invalid:21116'\r\n"
+                    + "[options]\r\n"
+                    + "password = '" + preservedConfigCredentialFixture + "'\r\n"
+                    + "verification-method = 'use-permanent-password'\r\n"
+                    + "key = 'OLD_KEY_ONE'\r\n"
+                    + "key = 'OLD_KEY_TWO'\r\n"
+                    + "relay-server = 'old.invalid'\r\n"
+                    + "custom-rendezvous-server = 'old.invalid'\r\n"
+                    + "api-server = 'https://old.invalid'\r\n"
+                    + "[vendor-security]\r\n"
+                    + "key = 'VENDOR_SECTION_KEY'\r\n";
+                var mismatchedAuxConfig = "# auxiliary comment\n"
+                    + "auxiliary-owned = 'PRESERVE_AUXILIARY'\n"
+                    + "rendezvous_server = 'aux-old.invalid:21116'\n"
+                    + "[options]\n"
+                    + "password = '" + auxiliaryConfigCredentialFixture + "'\n"
+                    + "key = 'AUX_OLD_KEY'\n";
+                File.WriteAllText(mergePath, mismatchedManagedConfig);
+                File.WriteAllText(mergeAuxPath, mismatchedAuxConfig);
+                var mergeRestartCalls = 0;
+                var mergeManager = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = mergeDir,
+                    RelayConfigDirectoriesOverrideForTests = new[] { mergeDir, mergeAuxDir },
+                    SessionProbe = () => false,
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                    {
+                        if (phase == "start") mergeRestartCalls++;
+                        return new KeyValuePair<bool, string>(true, "");
+                    },
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = true, Running = true, State = "running",
+                    },
+                    ServiceRecoveryForTests = timeout =>
+                        new KeyValuePair<bool, string>(true, ""),
+                };
+                var mismatchMerged = mergeManager.ApplyRelayConfig();
+                var mergedAuthorityBytes = File.ReadAllText(mergePath);
+                var mergedAuxiliaryBytes = File.ReadAllText(mergeAuxPath);
+                Assert(mismatchMerged.Success && mismatchMerged.ConfigChanged
+                       && mismatchMerged.RestartRequired && mergeRestartCalls == 1
+                       && RustDeskManager.RelayOwnedConfigMatches(
+                           mergedAuthorityBytes, relayHostFixture, relayKeyFixture)
+                       && mergedAuthorityBytes.Contains("# authority comment\r\n")
+                       && mergedAuthorityBytes.Contains("nat_type = 1\r\n")
+                       && mergedAuthorityBytes.Contains(
+                           "password = '" + preservedConfigCredentialFixture + "'\r\n")
+                       && mergedAuthorityBytes.Contains(
+                            "verification-method = 'use-permanent-password'\r\n")
+                       && mergedAuthorityBytes.Contains(
+                            "[vendor-security]\r\nkey = 'VENDOR_SECTION_KEY'\r\n")
+                       && File.ReadAllText(Path.Combine(
+                           mergeDir, "RustDesk2.toml.milepost-backup"))
+                            == mismatchedManagedConfig
+                       && !Directory.GetFiles(mergeDir,
+                           ".RustDesk2.toml.milepost-*.tmp").Any(),
+                    "a real mismatch atomically replaces with backup and preserves RustDesk-owned authority bytes");
+                Assert(RustDeskManager.RelayOwnedConfigMatches(
+                           mergedAuxiliaryBytes, relayHostFixture, relayKeyFixture)
+                       && mergedAuxiliaryBytes.Contains("# auxiliary comment\n")
+                       && mergedAuxiliaryBytes.Contains(
+                           "auxiliary-owned = 'PRESERVE_AUXILIARY'\n")
+                       && mergedAuxiliaryBytes.Contains(
+                           "password = '" + auxiliaryConfigCredentialFixture + "'\n"),
+                    "each auxiliary profile is merged from its own bytes instead of receiving an authoritative-file overwrite");
+                var mergeProbeCallsOnNoOp = 0;
+                mergeManager.SessionProbe = () =>
+                {
+                    mergeProbeCallsOnNoOp++;
+                    return true;
+                };
+                var secondMergedApply = mergeManager.ApplyRelayConfig();
+                Assert(secondMergedApply.Success && !secondMergedApply.ConfigChanged
+                       && !secondMergedApply.RestartRequired && mergeRestartCalls == 1
+                       && mergeProbeCallsOnNoOp == 0
+                       && File.ReadAllText(mergePath) == mergedAuthorityBytes
+                       && File.ReadAllText(mergeAuxPath) == mergedAuxiliaryBytes,
+                    "canonical authority and auxiliary output is byte-idempotent and bypasses the conservative session gate");
+
+                var relayReadyReceipt = new RustDeskRelayApplyResult { Success = true };
+                var idRestartCalls = 0;
+                var idProbeCalls = 0;
+                var regeneratedEndpointPorts = new List<int>();
+                var regeneratedId = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = successDir,
+                    RelayConfigReaderForTests = path => expectedRelayToml,
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = true, Running = true, State = "running",
+                    },
+                    DeviceIdProbeForTests = () => ++idProbeCalls >= 2 ? "123456789" : "",
+                    EndpointReachabilityProbeForTests = (host, port, timeout) =>
+                    {
+                        regeneratedEndpointPorts.Add(port);
+                        return host == relayHostFixture
+                            && timeout == RustDeskManager.EndpointReachabilityTimeoutMs;
+                    },
+                    SessionProbe = () => false,
+                    ServiceRestartForTests = timeout =>
+                    {
+                        idRestartCalls++;
+                        return new KeyValuePair<bool, string>(true, "");
+                    },
+                }.VerifyProvisioningReadiness(relayReadyReceipt, credentialReady: true);
+                Assert(regeneratedId.Success && regeneratedId.DeviceIdPresent
+                       && regeneratedId.IdRecoveryAttempted
+                       && regeneratedId.IdRecoveryRestartSucceeded
+                       && idRestartCalls == 1 && idProbeCalls == 2
+                       && regeneratedEndpointPorts.SequenceEqual(new[]
+                       {
+                           RustDeskManager.RendezvousTcpPort,
+                           RustDeskManager.RelayTcpPort,
+                       }),
+                    "an otherwise-ready client gets one bounded ID restart, then verifies both private-server TCP endpoints");
+
+                var existingIdRestartCalls = 0;
+                var existingId = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = true, Running = true, State = "running",
+                    },
+                    DeviceIdProbeForTests = () => "987654321",
+                    EndpointReachabilityProbeForTests = (host, port, timeout) => true,
+                    ServiceRestartForTests = timeout =>
+                    {
+                        existingIdRestartCalls++;
+                        return new KeyValuePair<bool, string>(true, "");
+                    },
+                }.VerifyProvisioningReadiness(relayReadyReceipt, credentialReady: true);
+                Assert(existingId.Success && !existingId.IdRecoveryAttempted
+                        && existingIdRestartCalls == 0,
+                    "a current readable ID bypasses the recovery restart entirely");
+
+                var unreachablePorts = new List<int>();
+                var unreachableRendezvous = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = true, Running = true, State = "running",
+                    },
+                    DeviceIdProbeForTests = () => "persisted-id-is-not-connectivity-proof",
+                    EndpointReachabilityProbeForTests = (host, port, timeout) =>
+                    {
+                        unreachablePorts.Add(port);
+                        return port == RustDeskManager.RelayTcpPort;
+                    },
+                }.VerifyProvisioningReadiness(relayReadyReceipt, credentialReady: true);
+                Assert(!unreachableRendezvous.Success
+                       && unreachableRendezvous.EndpointReachabilityChecked
+                       && !unreachableRendezvous.RendezvousEndpointReachable
+                       && unreachableRendezvous.RelayEndpointReachable
+                       && unreachableRendezvous.OutcomeCode == "rendezvous_endpoint_unreachable"
+                       && unreachablePorts.SequenceEqual(new[]
+                       {
+                           RustDeskManager.RendezvousTcpPort,
+                           RustDeskManager.RelayTcpPort,
+                       }),
+                    "a persisted ID stays degraded when the configured hbbs rendezvous endpoint is unreachable");
+
+                var unreachableRelay = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = true, Running = true, State = "running",
+                    },
+                    DeviceIdProbeForTests = () => "persisted-id-fixture",
+                    EndpointReachabilityProbeForTests = (host, port, timeout) =>
+                        port == RustDeskManager.RendezvousTcpPort,
+                }.VerifyProvisioningReadiness(relayReadyReceipt, credentialReady: true);
+                Assert(!unreachableRelay.Success
+                       && unreachableRelay.RendezvousEndpointReachable
+                       && !unreachableRelay.RelayEndpointReachable
+                       && unreachableRelay.OutcomeCode == "relay_endpoint_unreachable",
+                    "v3 readiness stays degraded when hbbs is reachable but the configured hbbr relay is not");
+
+                var endpointProbeSecret = string.Concat("ENDPOINT_PROBE_", "SECRET_SENTINEL_88cf");
+                var throwingEndpoint = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = true, Running = true, State = "running",
+                    },
+                    DeviceIdProbeForTests = () => "persisted-id-fixture",
+                    EndpointReachabilityProbeForTests = (host, port, timeout) =>
+                        throw new InvalidOperationException(endpointProbeSecret),
+                }.VerifyProvisioningReadiness(relayReadyReceipt, credentialReady: true);
+                Assert(!throwingEndpoint.Success
+                       && throwingEndpoint.OutcomeCode == "rendezvous_endpoint_unreachable"
+                       && !throwingEndpoint.SafeSummary().Contains(endpointProbeSecret),
+                    "endpoint-probe exceptions fail closed without exposing dependency text");
+
+                var absentIdRestartCalls = 0;
+                var absentIdEndpointCalls = 0;
+                var absentId = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = successDir,
+                    RelayConfigReaderForTests = path => expectedRelayToml,
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = true, Running = true, State = "running",
+                    },
+                    DeviceIdProbeForTests = () => "",
+                    EndpointReachabilityProbeForTests = (host, port, timeout) =>
+                    {
+                        absentIdEndpointCalls++;
+                        return true;
+                    },
+                    SessionProbe = () => false,
+                    ServiceRestartForTests = timeout =>
+                    {
+                        absentIdRestartCalls++;
+                        return new KeyValuePair<bool, string>(true, "");
+                    },
+                }.VerifyProvisioningReadiness(relayReadyReceipt, credentialReady: true);
+                Assert(!absentId.Success && absentId.IdRecoveryAttempted
+                       && absentIdRestartCalls == 1
+                       && absentIdEndpointCalls == 0
+                       && absentId.OutcomeCode == "device_id_not_readable",
+                    "an absent ID stays degraded after one restart without wasting endpoint probes");
+
+                var idSessionRestartCalls = 0;
+                var sessionBlockedId = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = true, Running = true, State = "running",
+                    },
+                    DeviceIdProbeForTests = () => "",
+                    SessionProbe = () => true,
+                    ServiceRestartForTests = timeout =>
+                    {
+                        idSessionRestartCalls++;
+                        return new KeyValuePair<bool, string>(true, "");
+                    },
+                }.VerifyProvisioningReadiness(relayReadyReceipt, credentialReady: true);
+                Assert(!sessionBlockedId.Success && sessionBlockedId.ActiveSessionDeferred
+                       && idSessionRestartCalls == 0,
+                    "missing-ID recovery never restarts RustDesk while a session is active");
+
+                var writeCallsDuringSession = 0;
+                var restartCallsDuringSession = 0;
+                var sessionDeferred = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = Path.Combine(relayTestRoot, "session"),
+                    RelayConfigDirectoriesOverrideForTests = new[] { Path.Combine(relayTestRoot, "session") },
+                    RelayConfigReaderForTests = path => null,
+                    RelayConfigWriterForTests = (path, content) =>
+                    {
+                        writeCallsDuringSession++;
+                        return true;
+                    },
+                    SessionProbe = () => true,
+                    ServiceRestartForTests = timeout =>
+                    {
+                        restartCallsDuringSession++;
+                        return new KeyValuePair<bool, string>(true, "");
+                    },
+                }.ApplyRelayConfig();
+                Assert(!sessionDeferred.Success && sessionDeferred.ActiveSessionDeferred
+                       && writeCallsDuringSession == 0 && restartCallsDuringSession == 0,
+                    "an active remote session defers a config-changing write/restart before mutation");
+
+                var unknownSessionWrites = 0;
+                var unknownSessionRestarts = 0;
+                var unknownSession = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = Path.Combine(relayTestRoot, "session-unknown"),
+                    RelayConfigDirectoriesOverrideForTests = new[] { Path.Combine(relayTestRoot, "session-unknown") },
+                    RelayConfigReaderForTests = path => null,
+                    RelayConfigWriterForTests = (path, content) =>
+                    {
+                        unknownSessionWrites++;
+                        return true;
+                    },
+                    SessionProbe = () => throw new InvalidOperationException(
+                        "WMI denied " + relayKeyFixture + " " + passwordLeakFixture),
+                    ServiceRestartForTests = timeout =>
+                    {
+                        unknownSessionRestarts++;
+                        return new KeyValuePair<bool, string>(true, "");
+                    },
+                }.ApplyRelayConfig();
+                Assert(!unknownSession.Success && unknownSession.ActiveSessionDeferred
+                       && unknownSessionWrites == 0 && unknownSessionRestarts == 0,
+                    "an unknown/failed session probe fails closed before config mutation or restart");
+
+                var raceAuthority = Path.Combine(relayTestRoot, "stopped-mutation-authority");
+                var raceAuxiliary = Path.Combine(relayTestRoot, "stopped-mutation-auxiliary");
+                Directory.CreateDirectory(raceAuthority);
+                const string priorRelayContent = "rendezvous_server = 'prior.invalid:21116'\r\n"
+                    + "[options]\r\nkey = 'PRIOR_KEY_SENTINEL'\r\n";
+                var raceAuthorityPath = Path.Combine(raceAuthority, "RustDesk2.toml");
+                File.WriteAllText(raceAuthorityPath, priorRelayContent);
+                var lateRustDeskCredentialFixture = string.Concat(
+                    "LATE_RUSTDESK_", "PASSWORD_FIXTURE");
+                var raceEvents = new List<string>();
+                var racedApplyManager = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = raceAuthority,
+                    RelayConfigDirectoriesOverrideForTests = new[] { raceAuthority, raceAuxiliary },
+                    SessionProbe = () =>
+                    {
+                        raceEvents.Add("session");
+                        return false;
+                    },
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                    {
+                        raceEvents.Add(phase);
+                        if (phase == "stop")
+                        {
+                            var lateRustDeskRewrite = File.ReadAllText(raceAuthorityPath)
+                                .Replace("[options]\r\n", "[options]\r\npassword = '"
+                                    + lateRustDeskCredentialFixture + "'\r\n");
+                            File.WriteAllText(raceAuthorityPath, lateRustDeskRewrite);
+                        }
+                        return new KeyValuePair<bool, string>(true, "");
+                    },
+                    RelayConfigWriterForTests = (directory, content) =>
+                    {
+                        var role = string.Equals(directory, raceAuthority,
+                            StringComparison.OrdinalIgnoreCase) ? "write-authority" : "write-auxiliary";
+                        raceEvents.Add(role);
+                        Directory.CreateDirectory(directory);
+                        var file = Path.Combine(directory, "RustDesk2.toml");
+                        var changed = !File.Exists(file) || File.ReadAllText(file) != content;
+                        File.WriteAllText(file, content);
+                        return changed;
+                    },
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = true, Running = true, State = "running",
+                    },
+                };
+                var stoppedMutationApplied = racedApplyManager.ApplyRelayConfig();
+                var expectedRaceEvents = new[]
+                {
+                    "session", "session", "stop", "write-authority", "start",
+                    "session", "write-auxiliary",
+                };
+                Assert(stoppedMutationApplied.Success && stoppedMutationApplied.ConfigChanged
+                       && stoppedMutationApplied.RestartRequired
+                       && stoppedMutationApplied.RestartSucceeded
+                       && raceEvents.SequenceEqual(expectedRaceEvents)
+                       && File.ReadAllText(raceAuthorityPath).Contains(
+                           "password = '" + lateRustDeskCredentialFixture + "'")
+                       && RustDeskManager.RelayOwnedConfigMatches(
+                           File.ReadAllText(raceAuthorityPath), relayHostFixture, relayKeyFixture)
+                       && RustDeskManager.RelayOwnedConfigMatches(
+                           File.ReadAllText(Path.Combine(raceAuxiliary, "RustDesk2.toml")),
+                           relayHostFixture, relayKeyFixture),
+                    "stop-first mutation re-reads late RustDesk bytes, writes while stopped, starts, then merges auxiliaries");
+
+                var failedMutationDir = Path.Combine(relayTestRoot, "stopped-mutation-failure");
+                Directory.CreateDirectory(failedMutationDir);
+                var failedMutationPath = Path.Combine(failedMutationDir, "RustDesk2.toml");
+                File.WriteAllText(failedMutationPath, priorRelayContent);
+                var freshStoppedCredentialFixture = string.Concat(
+                    "FRESH_STOPPED_", "PASSWORD_FIXTURE");
+                var freshStoppedSnapshot = priorRelayContent.Replace(
+                    "[options]\r\n", "[options]\r\npassword = '"
+                        + freshStoppedCredentialFixture + "'\r\n");
+                var failureEvents = new List<string>();
+                var failedStoppedMutation = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = failedMutationDir,
+                    RelayConfigDirectoriesOverrideForTests = new[] { failedMutationDir },
+                    SessionProbe = () => false,
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                    {
+                        failureEvents.Add(phase);
+                        if (phase == "stop")
+                            File.WriteAllText(failedMutationPath, freshStoppedSnapshot);
+                        return new KeyValuePair<bool, string>(true, "");
+                    },
+                    RelayConfigWriterForTests = (directory, content) =>
+                    {
+                        failureEvents.Add("write");
+                        File.WriteAllText(Path.Combine(directory, "RustDesk2.toml"),
+                            "partial = 'invalid'\r\n");
+                        return true;
+                    },
+                }.ApplyRelayConfig();
+                var failedMutationMarker = Path.Combine(
+                    failedMutationDir, "Milepost.relay-restart-required");
+                Assert(!failedStoppedMutation.Success
+                       && failedStoppedMutation.RestartSucceeded
+                       && failedStoppedMutation.OutcomeCode
+                            == "authoritative_config_write_verification_failed"
+                       && failureEvents.SequenceEqual(new[] { "stop", "write", "start" })
+                       && File.ReadAllText(failedMutationPath) == freshStoppedSnapshot
+                       && File.Exists(failedMutationMarker),
+                    "failed stopped-phase verification restores the fresh stopped snapshot, always starts, and preserves restart debt");
+                var failedMutationRetryStarts = 0;
+                var safeRetryAfterRace = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = failedMutationDir,
+                    RelayConfigDirectoriesOverrideForTests = new[] { failedMutationDir },
+                    SessionProbe = () => false,
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                    {
+                        if (phase == "start") failedMutationRetryStarts++;
+                        return new KeyValuePair<bool, string>(true, "");
+                    },
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = true, Running = true, State = "running",
+                    },
+                }.ApplyRelayConfig();
+                Assert(safeRetryAfterRace.Success && safeRetryAfterRace.RestartRequired
+                       && failedMutationRetryStarts == 1
+                       && !File.Exists(failedMutationMarker),
+                    "the next safe stopped-phase retry applies authority and clears debt only after final proof");
+
+                var stopFailureDir = Path.Combine(relayTestRoot, "stopped-mutation-stop-failure");
+                var stopFailureCallbacks = 0;
+                var stopFailurePhases = new List<string>();
+                var stopFailure = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = stopFailureDir,
+                    RelayConfigDirectoriesOverrideForTests = new[] { stopFailureDir },
+                    SessionProbe = () => false,
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                    {
+                        stopFailurePhases.Add(phase);
+                        return new KeyValuePair<bool, string>(phase == "start-recovery",
+                            phase == "start-recovery" ? "" : "simulated stop failure");
+                    },
+                    RelayConfigWriterForTests = (directory, content) =>
+                    {
+                        stopFailureCallbacks++;
+                        return true;
+                    },
+                }.ApplyRelayConfig();
+                Assert(!stopFailure.Success
+                       && stopFailure.OutcomeCode == "service_stop_failed_before_config_mutation"
+                       && stopFailureCallbacks == 0
+                       && stopFailure.RestartSucceeded
+                       && stopFailurePhases.SequenceEqual(
+                           new[] { "stop", "start-recovery" })
+                       && File.Exists(Path.Combine(
+                           stopFailureDir, "Milepost.relay-restart-required")),
+                    "a stop failure skips mutation, attempts bounded Running recovery, and leaves durable restart debt");
+
+                var crashMarkerDir = Path.Combine(relayTestRoot, "crash-marker");
+                var interruptedRestart = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = crashMarkerDir,
+                    RelayConfigDirectoriesOverrideForTests = new[] { crashMarkerDir },
+                    SessionProbe = () => false,
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                        new KeyValuePair<bool, string>(phase == "stop",
+                            phase == "stop" ? "" : "simulated termination before restart"),
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = true, Running = true, State = "running",
+                    },
+                }.ApplyRelayConfig();
+                var durableRestartMarker = Path.Combine(
+                    crashMarkerDir, "Milepost.relay-restart-required");
+                Assert(!interruptedRestart.Success && interruptedRestart.ConfigChanged
+                       && File.Exists(durableRestartMarker),
+                    "a write whose restart did not complete leaves a durable restart-required marker");
+                var resumedRestartCalls = 0;
+                var resumedAfterProcessLoss = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = crashMarkerDir,
+                    RelayConfigDirectoriesOverrideForTests = new[] { crashMarkerDir },
+                    SessionProbe = () => false,
+                    ServiceRestartForTests = timeout =>
+                    {
+                        resumedRestartCalls++;
+                        return new KeyValuePair<bool, string>(true, "");
+                    },
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = true, Running = true, State = "running",
+                    },
+                }.ApplyRelayConfig();
+                Assert(resumedAfterProcessLoss.Success
+                       && resumedAfterProcessLoss.RestartRequired
+                       && resumedRestartCalls == 1
+                       && !File.Exists(durableRestartMarker),
+                    "a new manager consumes the durable marker and restarts before accepting an already-matching file");
+
+                var writeFailure = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = Path.Combine(relayTestRoot, "write-fail"),
+                    RelayConfigDirectoriesOverrideForTests = new[] { Path.Combine(relayTestRoot, "write-fail") },
+                    RelayConfigReaderForTests = path => null,
+                    RelayConfigWriterForTests = (path, content) =>
+                        throw new InvalidOperationException("write denied " + relayKeyFixture
+                            + " " + passwordLeakFixture),
+                    SessionProbe = () => false,
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                        new KeyValuePair<bool, string>(true, ""),
+                }.ApplyRelayConfig();
+                Assert(!writeFailure.Success
+                       && writeFailure.OutcomeCode == "authoritative_config_write_failed",
+                    "authoritative relay write failure is structured and retryable");
+
+                var restartFailureDir = Path.Combine(relayTestRoot, "restart-fail");
+                var restartFailurePhases = new List<string>();
+                var restartFailure = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = restartFailureDir,
+                    RelayConfigDirectoriesOverrideForTests = new[] { restartFailureDir },
+                    SessionProbe = () => false,
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                    {
+                        restartFailurePhases.Add(phase);
+                        var succeeded = phase == "stop" || phase == "confirm-stopped"
+                            || phase == "start-recovery";
+                        return new KeyValuePair<bool, string>(succeeded,
+                            succeeded ? "" : "restart denied " + relayKeyFixture + " "
+                                + passwordLeakFixture + " " + serviceDetailLeakFixture);
+                    },
+                }.ApplyRelayConfig();
+                Assert(!restartFailure.Success
+                       && restartFailure.RestartSucceeded
+                       && restartFailure.OutcomeCode
+                            == "service_start_failed_mutation_rolled_back"
+                       && restartFailurePhases.SequenceEqual(new[]
+                       {
+                           "stop", "start", "confirm-stopped", "start-recovery",
+                       })
+                       && !File.Exists(Path.Combine(restartFailureDir, "RustDesk2.toml"))
+                       && File.Exists(Path.Combine(
+                           restartFailureDir, "Milepost.relay-restart-required")),
+                    "failed initial start restores the stopped snapshot, retries start once, and keeps restart debt");
+
+                var unrecoveredStartDir = Path.Combine(relayTestRoot, "restart-unrecovered");
+                var unrecoveredStartPhases = new List<string>();
+                var unrecoveredDiagnosticStart = relayDiagnostics.Count;
+                var unrecoveredStart = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = unrecoveredStartDir,
+                    RelayConfigDirectoriesOverrideForTests = new[] { unrecoveredStartDir },
+                    SessionProbe = () => false,
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                    {
+                        unrecoveredStartPhases.Add(phase);
+                        var succeeded = phase == "stop" || phase == "confirm-stopped";
+                        return new KeyValuePair<bool, string>(succeeded,
+                            succeeded ? "" : "simulated start failure");
+                    },
+                }.ApplyRelayConfig();
+                var unrecoveredDiagnostics = string.Join("\n",
+                    relayDiagnostics.Skip(unrecoveredDiagnosticStart));
+                Assert(!unrecoveredStart.Success
+                       && !unrecoveredStart.RestartSucceeded
+                       && unrecoveredStart.OutcomeCode
+                            == "service_start_failed_mutation_rolled_back"
+                       && unrecoveredStartPhases.SequenceEqual(new[]
+                       {
+                           "stop", "start", "confirm-stopped", "start-recovery",
+                       })
+                       && unrecoveredDiagnostics.Contains(
+                           "rustdesk_relay_service_start_failure_contained")
+                       && !unrecoveredDiagnostics.Contains(
+                           "rustdesk_relay_service_start_recovered")
+                       && File.Exists(Path.Combine(
+                           unrecoveredStartDir, "Milepost.relay-restart-required")),
+                    "failed start recovery reports a contained failure, never a false recovered phase");
+
+                var readCalls = 0;
+                var rereadFailure = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = Path.Combine(relayTestRoot, "reread-fail"),
+                    RelayConfigDirectoriesOverrideForTests = new[] { Path.Combine(relayTestRoot, "reread-fail") },
+                    RelayConfigReaderForTests = path =>
+                    {
+                        readCalls++;
+                        return readCalls == 3 ? expectedRelayToml : null;
+                    },
+                    RelayConfigWriterForTests = (path, content) => true,
+                    SessionProbe = () => false,
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                        new KeyValuePair<bool, string>(true, ""),
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = true, Running = true, State = "running",
+                    },
+                }.ApplyRelayConfig();
+                Assert(!rereadFailure.Success && readCalls == 4
+                       && rereadFailure.OutcomeCode == "authoritative_config_reread_failed",
+                    "post-restart authoritative re-read failure stays degraded and retryable");
+
+                var allRelayEvidence = string.Join("\n", relayLogs.Concat(relayDiagnostics)
+                    .Concat(new[]
+                    {
+                        writeFailure.SafeSummary(),
+                        restartFailure.SafeSummary(),
+                        rereadFailure.SafeSummary(),
+                        regeneratedId.SafeSummary(),
+                        existingId.SafeSummary(),
+                        unreachableRendezvous.SafeSummary(),
+                        unreachableRelay.SafeSummary(),
+                        throwingEndpoint.SafeSummary(),
+                         absentId.SafeSummary(),
+                         unknownSession.SafeSummary(),
+                         semanticNoOp.SafeSummary(),
+                         mismatchMerged.SafeSummary(),
+                         secondMergedApply.SafeSummary(),
+                         stoppedMutationApplied.SafeSummary(),
+                         failedStoppedMutation.SafeSummary(),
+                         stopFailure.SafeSummary(),
+                         safeRetryAfterRace.SafeSummary(),
+                         interruptedRestart.SafeSummary(),
+                        resumedAfterProcessLoss.SafeSummary(),
+                    }));
+                Assert(!allRelayEvidence.Contains(relayKeyFixture)
+                       && !allRelayEvidence.Contains(passwordLeakFixture)
+                       && !allRelayEvidence.Contains(preservedConfigCredentialFixture)
+                       && !allRelayEvidence.Contains(auxiliaryConfigCredentialFixture)
+                       && !allRelayEvidence.Contains(lateRustDeskCredentialFixture)
+                       && !allRelayEvidence.Contains(freshStoppedCredentialFixture)
+                       && !allRelayEvidence.Contains(serviceDetailLeakFixture)
+                       && !allRelayEvidence.Contains("PRIOR_KEY_SENTINEL")
+                       && !allRelayEvidence.Contains(endpointProbeSecret)
+                       && !allRelayEvidence.Contains("123456789")
+                       && !allRelayEvidence.Contains("987654321"),
+                    "relay/ID recovery evidence never leaks the protected key, password, or device ID");
+            }
+            finally
+            {
+                Log.SinkForTests = priorRelayLogSink;
+                RuntimeDiagnostics.DiagnosticSinkForTests = priorRelayDiagnosticSink;
+                try { Directory.Delete(relayTestRoot, true); } catch { }
+            }
+
+            Console.WriteLine("== 1.21.1 RustDesk installer: pinned hash + trusted vendor signature gate ==");
+            const string purslaneSubject =
+                "CN=PURSLANE, O=PURSLANE, S=North West, C=SG, SERIALNUMBER=53481265A";
+            var purslaneTrust = RustDeskInstallerTrust.EvaluatePolicy(
+                true, "PURSLANE", purslaneSubject);
+            Assert(purslaneTrust.Success && purslaneTrust.SignerCode == "purslane",
+                "trusted PURSLANE Authenticode identity satisfies the vendor allowlist");
+            Assert(RustDeskInstallerTrust.EvaluatePolicy(
+                    true, "RustDesk", "CN=RustDesk, O=RustDesk").Success,
+                "trusted exact RustDesk publisher identity satisfies the vendor allowlist");
+            Assert(!RustDeskInstallerTrust.EvaluatePolicy(
+                    false, "PURSLANE", purslaneSubject, unchecked((int)0x800B0109)).Success,
+                "an allowed publisher name cannot rescue an invalid/untrusted signature");
+            Assert(!RustDeskInstallerTrust.EvaluatePolicy(
+                    true, "Contoso", "CN=Contoso, O=Contoso").Success,
+                "a different trusted publisher cannot sign an executable Milepost will run as RustDesk");
+            Assert(!RustDeskInstallerTrust.IsAllowedVendorIdentity(
+                    "Not RustDesk", "CN=Not RustDesk, O=PURSLANE Support"),
+                "publisher matching is exact and rejects substring lookalikes");
+            Assert(!RustDeskInstallerTrust.IsAllowedVendorIdentity("", ""),
+                "missing signer identity is never accepted by the public classifier");
+
+            var dualGateOk = RustDeskInstallerTrust.EvaluateExecutionGate(true, purslaneTrust);
+            Assert(dualGateOk.Success && dualGateOk.OutcomeCode == "hash_and_vendor_signature_valid",
+                "execution is allowed only when the pinned hash and trusted vendor signature both pass");
+            Assert(!RustDeskInstallerTrust.EvaluateExecutionGate(false, purslaneTrust).Success,
+                "trusted vendor signature does not substitute for a pinned SHA-256 match");
+            Assert(!RustDeskInstallerTrust.EvaluateExecutionGate(true,
+                    RustDeskInstallerTrust.EvaluatePolicy(false, "PURSLANE", purslaneSubject)).Success,
+                "a pinned SHA-256 match does not substitute for Authenticode trust");
+            Assert(!RustDeskInstallerTrust.EvaluateExecutionGate(true,
+                    RustDeskInstallerTrust.EvaluatePolicy(true, "Contoso", "CN=Contoso")).Success,
+                "a pinned hash and generally trusted signature still require the RustDesk vendor identity");
+
+            var harnessSourcePath = Path.GetFullPath(Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory, @"..\..\..\Program.cs"));
+            string harnessSource;
+            try { harnessSource = File.ReadAllText(harnessSourcePath); }
+            catch { harnessSource = ""; }
+            var conditionallyIgnoredArtifactIdentifier = "bundled" + "Installer";
+            var conditionallyIgnoredArtifactPath = "installer\\rustdesk-" + "setup.exe";
+            Assert(harnessSource.Length > 0
+                   && harnessSource.IndexOf(conditionallyIgnoredArtifactIdentifier,
+                       StringComparison.Ordinal) < 0
+                   && harnessSource.IndexOf(conditionallyIgnoredArtifactPath,
+                       StringComparison.OrdinalIgnoreCase) < 0,
+                "the executable harness source contains no conditionally ignored bundled-installer path");
+
+            var validationSeamFile = Path.Combine(Path.GetTempPath(),
+                "ewa-rustdesk-trust-seam-" + Guid.NewGuid().ToString("N") + ".bin");
+            try
+            {
+                File.WriteAllText(validationSeamFile, "not an executable; validation seam only");
+                var seamHash = ComputeSha(validationSeamFile);
+                var trustCalls = 0;
+                var seamManager = new RustDeskManager("", "");
+                seamManager.InstallerTrustEvaluator = path =>
+                {
+                    trustCalls++;
+                    return RustDeskInstallerTrust.EvaluatePolicy(true, "PURSLANE", purslaneSubject);
+                };
+                var validateInstaller = typeof(RustDeskManager).GetMethod(
+                    "ValidateInstallerForExecution", BindingFlags.Instance | BindingFlags.NonPublic);
+                var badHashGate = (RustDeskInstallerValidationResult)validateInstaller.Invoke(
+                    seamManager, new object[] { validationSeamFile, new string('0', 64) });
+                Assert(!badHashGate.Success && trustCalls == 0,
+                    "hash failure short-circuits before even the injected signature checker");
+                var seamGate = (RustDeskInstallerValidationResult)validateInstaller.Invoke(
+                    seamManager, new object[] { validationSeamFile, seamHash });
+                Assert(seamGate.Success && trustCalls == 1,
+                    "the manager's test seam proves the real pre-execution path requires signature approval");
+            }
+            finally { try { File.Delete(validationSeamFile); } catch { } }
+
+            Console.WriteLine("== 1.21.1 x86-to-x64 registry view migration: allowlisted + secret-safe ==");
+            Assert(LegacyRegistryMigration.IsAllowedValueName("PortalUrl")
+                   && LegacyRegistryMigration.IsAllowedValueName("EnrollKey"),
+                "only known install-time configuration names are eligible for migration");
+            Assert(!LegacyRegistryMigration.IsAllowedValueName("AuthToken")
+                   && !LegacyRegistryMigration.IsAllowedValueName("AgentUid")
+                   && !LegacyRegistryMigration.IsAllowedValueName("RustDeskPassword"),
+                "state, token, UID, and unattended password are never migrated through the registry");
+            var registrySecret = string.Concat("ENROLL-", "KEY-MUST-", "NOT-BE-LOGGED");
+            var migrationPlan = LegacyRegistryMigration.BuildCopyPlan(
+                new Dictionary<string, string>
+                {
+                    ["PortalUrl"] = "https://portal.8westit.com",
+                    ["EnrollKey"] = registrySecret,
+                    ["AuthToken"] = "not-allowlisted",
+                    ["AgentUid"] = "not-allowlisted",
+                },
+                new Dictionary<string, string>
+                {
+                    ["PortalUrl"] = "https://canonical.8westit.com",
+                });
+            Assert(migrationPlan.Count == 1 && migrationPlan.ContainsKey("EnrollKey"),
+                "the migration plan copies an allowed missing value and nothing else");
+            Assert(!migrationPlan.ContainsKey("PortalUrl"),
+                "an existing canonical 64-bit value always wins over the legacy 32-bit view");
+            Assert(!migrationPlan.ContainsKey("AuthToken") && !migrationPlan.ContainsKey("AgentUid"),
+                "unapproved legacy values cannot enter the canonical registry view");
+            var cleanupPlan = LegacyRegistryMigration.BuildLegacyCleanupPlan(
+                new Dictionary<string, string>
+                {
+                    ["PortalUrl"] = "https://legacy.8westit.com",
+                    ["EnrollKey"] = registrySecret,
+                    ["AuthToken"] = "not-allowlisted",
+                },
+                new Dictionary<string, string>
+                {
+                    ["PortalUrl"] = "https://canonical.8westit.com",
+                    ["EnrollKey"] = registrySecret,
+                    ["AuthToken"] = "not-allowlisted",
+                });
+            Assert(cleanupPlan.Count == 2 && cleanupPlan.Contains("EnrollKey")
+                   && cleanupPlan.Contains("PortalUrl"),
+                "every known Registry32 value is removable once Registry64 is authoritative, including conflicts");
+            Assert(!cleanupPlan.Contains("AuthToken"),
+                "unknown registry values remain outside the canonical cleanup plan");
+            Assert(LegacyRegistryMigration.CanDeleteLegacyKey(
+                    new string[0], new string[0]),
+                "the legacy key itself is removable only after it is completely empty");
+            Assert(!LegacyRegistryMigration.CanDeleteLegacyKey(
+                       new[] { "UnknownValue" }, new string[0])
+                   && !LegacyRegistryMigration.CanDeleteLegacyKey(
+                       new string[0], new[] { "UnknownSubKey" }),
+                "any unknown value or subkey prevents deletion of the legacy key");
+            var migrationSummary = new LegacyRegistryMigration.Result
+            {
+                Applicable = true,
+                LegacyKeyFound = true,
+                ValuesCopied = migrationPlan.Count,
+                OutcomeCode = "values_migrated",
+            }.SafeSummary();
+            Assert(!migrationSummary.Contains(registrySecret)
+                   && !migrationSummary.Contains("EnrollKey")
+                   && migrationSummary.Contains("values_copied=1"),
+                "migration diagnostics report only a count and never a config name or secret value");
+
+            Console.WriteLine("== 1.21.1 x86-to-x64 side-by-side config migration + rollback guard ==");
+            var legacyConfigJson = "{\"PortalUrl\":\"https://127.0.0.1\","
+                + "\"EnrollKey\":\"" + registrySecret + "\","
+                + "\"RustDeskUrl\":\"https://127.0.0.1/rustdesk.exe\","
+                + "\"RustDeskSha256\":\"" + new string('a', 64) + "\","
+                + "\"RealtimeUrl\":\"wss://127.0.0.1/realtime\","
+                + "\"RealtimeEnabled\":\"0\",\"AutoUpdateEnabled\":\"0\"}";
+            Dictionary<string, string> legacyConfigValues;
+            int unknownConfigFields;
+            Assert(LegacyConfigFileMigration.TryReadKnownValues(
+                       legacyConfigJson, out legacyConfigValues, out unknownConfigFields)
+                   && legacyConfigValues.Count == 7 && unknownConfigFields == 0,
+                "all seven supported string config.json fields are eligible for canonical migration");
+            Assert(!LegacyConfigFileMigration.TryReadKnownValues(
+                       "{\"RealtimeEnabled\":false}", out legacyConfigValues, out unknownConfigFields),
+                "a non-string known config value fails closed instead of changing its meaning");
+            Assert(LegacyConfigFileMigration.TryReadKnownValues(
+                       "{\"PortalUrl\":\"https://127.0.0.1\",\"FutureSetting\":\"keep-me\"}",
+                       out legacyConfigValues, out unknownConfigFields)
+                   && legacyConfigValues.Count == 1 && unknownConfigFields == 1,
+                "unknown config fields are detected so the legacy source is preserved");
+            Assert(LegacyConfigFileMigration.RegistrationsProveCommittedUpgrade(
+                       new[] { new KeyValuePair<string, string>("Milepost Agent", "1.21.1.0") },
+                       "1.21.1"),
+                "one new-enough Milepost registration proves the committed x64 upgrade gate");
+            Assert(!LegacyConfigFileMigration.RegistrationsProveCommittedUpgrade(
+                       new[]
+                       {
+                           new KeyValuePair<string, string>("Milepost Agent", "1.21.0.0"),
+                           new KeyValuePair<string, string>("Milepost Agent", "1.21.1.0"),
+                       }, "1.21.1"),
+                "duplicate old and new product registrations prevent legacy-file cleanup");
+            Assert(!LegacyConfigFileMigration.RegistrationsProveCommittedUpgrade(
+                       new[] { new KeyValuePair<string, string>("Milepost Agent", "1.21.0.0") },
+                       "1.21.1"),
+                "the accidental 1.21.0 registration cannot authorize destructive cleanup");
+            var enrollmentPlaceholder = "8WESTIT-ENROLLKEY-PLACEHOLDER-" + new string('0', 34);
+            Assert(LegacyConfigFileMigration.ShouldReplaceCanonicalValue(
+                       "EnrollKey", enrollmentPlaceholder, registrySecret)
+                   && LegacyConfigFileMigration.ShouldReplaceCanonicalValue(
+                       "PortalUrl", "https://support.8westit.com", "https://127.0.0.1",
+                       portalDefaultReplacementAllowed: true),
+                "real config.json identity values supersede only the MSI enrollment/portal defaults");
+            Assert(!LegacyConfigFileMigration.ShouldReplaceCanonicalValue(
+                       "EnrollKey", "explicit-non-default-value", registrySecret)
+                   && !LegacyConfigFileMigration.ShouldReplaceCanonicalValue(
+                       "PortalUrl", "https://support.8westit.com", "https://127.0.0.1",
+                       portalDefaultReplacementAllowed: false)
+                   && !LegacyConfigFileMigration.ShouldReplaceCanonicalValue(
+                       "PortalUrl", "https://explicit.example.test", "https://127.0.0.1"),
+                "explicit or pre-existing canonical Registry64 identity remains authoritative over legacy config.json");
+            Assert(LegacyConfigFileMigration.CommitMarkerMatches("1.21.1", "1.21.1")
+                   && !LegacyConfigFileMigration.CommitMarkerMatches("1.21.0", "1.21.1")
+                   && !LegacyConfigFileMigration.CommitMarkerMatches("invalid", "1.21.1"),
+                "only a new-enough post-InstallFinalize marker can authorize legacy cleanup");
+            Assert(LegacyConfigFileMigration.ShouldRetryCleanup(
+                       new LegacyConfigFileMigration.Result
+                        {
+                            LegacyFileFound = true,
+                            OutcomeCode = "cleanup_waiting_for_committed_x64_product_post_finalize_marker_missing",
+                        })
+                   && LegacyConfigFileMigration.ShouldRetryCleanup(
+                       new LegacyConfigFileMigration.Result
+                       {
+                           LegacyFileRemoved = true,
+                           LegacyDirectoryRemoved = false,
+                           OutcomeCode = "legacy_config_cleanup_failed_IOException",
+                       })
+                   && !LegacyConfigFileMigration.ShouldRetryCleanup(
+                       new LegacyConfigFileMigration.Result
+                       {
+                           LegacyFileFound = true,
+                           OutcomeCode = "legacy_config_reparse_refused",
+                       }),
+                "legacy-file cleanup retries transient commit/file locks but not unsafe reparse sources");
+            Assert(LegacyRegistryMigration.ShouldRetryCleanup(
+                       new LegacyRegistryMigration.Result
+                       {
+                           OutcomeCode = "cleanup_waiting_for_committed_x64_product_post_finalize_marker_missing",
+                       })
+                   && !LegacyRegistryMigration.ShouldRetryCleanup(
+                       new LegacyRegistryMigration.Result { OutcomeCode = "canonical_already_complete" }),
+                "Registry32 cleanup retries a missing commit marker and stops after canonical completion");
+            var fileMigrationSummary = new LegacyConfigFileMigration.Result
+            {
+                Applicable = true,
+                LegacyFileFound = true,
+                ValuesCopied = 7,
+                OutcomeCode = "legacy_config_canonicalized",
+            }.SafeSummary();
+            Assert(!fileMigrationSummary.Contains(registrySecret)
+                   && !fileMigrationSummary.Contains("EnrollKey")
+                   && fileMigrationSummary.Contains("values_copied=7"),
+                "legacy config diagnostics expose only sanitized counts and outcomes");
+
+            Console.WriteLine("== 1.21.1 core/optional boundary: cached snapshot + outer containment ==");
+            var snapshotWorker = new Worker();
+            var workerType = typeof(Worker);
+            workerType.GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(snapshotWorker, new AgentState
+                {
+                    RustDeskPassword = string.Concat("OLD_VERIFIED_", "CREDENTIAL_FIXTURE"),
+                    RustDeskPasswordApplied = true,
+                    RustDeskProvisionStatus = AgentState.RustDeskProvisionOkStatus,
+                });
+            workerType.GetField("_rustSnapshot", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(snapshotWorker, new RustDeskRuntimeSnapshot
+                {
+                    Installed = false,
+                    DeviceId = "cached-id",
+                    Version = "cached-version",
+                    ServiceState = "blocked",
+                    ConfigWarnings = new List<string> { "cached warning" },
+                });
+            var cachedStatus = (Dictionary<string, object>)workerType
+                .GetMethod("BuildRustDeskStatus",
+                    BindingFlags.Instance | BindingFlags.NonPublic, null,
+                    Type.EmptyTypes, null)
+                .Invoke(snapshotWorker, null);
+            Assert((string)cachedStatus["service"] == "blocked"
+                   && !(bool)cachedStatus["installed"]
+                   && (bool)cachedStatus["id_present"]
+                   && (string)cachedStatus["readiness_contract"]
+                        == Worker.RustDeskReadinessContract
+                   && (string)cachedStatus["provision_status"]
+                        == AgentState.RustDeskProvisionDegradedStatus,
+                "a persisted pre-v3 ok token is non-launchable until this process completes the v3 background proof");
+            var cachedId = (string)workerType
+                .GetMethod("CachedRustDeskId", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(snapshotWorker, null);
+            var cachedVersion = (string)workerType
+                .GetMethod("CachedRustDeskVersion", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(snapshotWorker, null);
+            Assert(cachedId == "cached-id" && cachedVersion == "cached-version",
+                "heartbeat/realtime ID + version providers read cache only");
+
+            var receiptSnapshot = new RustDeskRuntimeSnapshot
+            {
+                Installed = true,
+                DeviceId = "receipt-id",
+                Version = "receipt-version",
+                ServiceState = "running",
+                ConfigWarnings = new List<string>(),
+            };
+            workerType.GetField("_rustSnapshot", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(snapshotWorker, new RustDeskRuntimeSnapshot
+                {
+                    Installed = false,
+                    DeviceId = "newer-id",
+                    Version = "newer-version",
+                    ServiceState = "stopped",
+                    ConfigWarnings = new List<string>(),
+                });
+            workerType.GetField("_rustConfigured", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(snapshotWorker, true);
+            var receiptFields = (Dictionary<string, object>)workerType
+                .GetMethod("BuildRustDeskHeartbeatFields",
+                    BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(snapshotWorker, new object[] { receiptSnapshot, false });
+            var receiptStatus = (Dictionary<string, object>)receiptFields["rustdesk_status"];
+            Assert((string)receiptFields["rustdesk_id"] == "receipt-id"
+                   && (string)receiptFields["rustdesk_version"] == "receipt-version"
+                   && (string)receiptStatus["service"] == "running"
+                   && (bool)receiptStatus["id_present"]
+                   && (string)receiptStatus["provision_status"]
+                        == AgentState.RustDeskProvisionOkStatus,
+                "one v3-verified heartbeat receipt binds ID, version, service, ID presence, and ready status");
+            var updatingFields = (Dictionary<string, object>)workerType
+                .GetMethod("BuildRustDeskHeartbeatFields",
+                    BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(snapshotWorker, new object[] { receiptSnapshot, true });
+            var updatingStatus = (Dictionary<string, object>)updatingFields["rustdesk_status"];
+            Assert((string)updatingFields["rustdesk_id"] == ""
+                   && (string)updatingStatus["service"] == "updating"
+                   && !(bool)updatingStatus["id_present"]
+                   && (string)updatingStatus["readiness_contract"]
+                        == "windows_private_relay_v3"
+                   && (string)updatingStatus["provision_status"]
+                        == AgentState.RustDeskProvisionDegradedStatus,
+                "the update-transition status is non-launchable and carries the same fixed readiness contract");
+            workerType.GetMethod("ReplaceRustDeskManager",
+                    BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(snapshotWorker, new object[] { new RustDeskManager(
+                    "rotated-relay.example.test", "ROTATED_PUBLIC_KEY_FIXTURE") });
+            var replacedManagerStatus = (Dictionary<string, object>)workerType
+                .GetMethod("BuildRustDeskStatus",
+                    BindingFlags.Instance | BindingFlags.NonPublic, null,
+                    Type.EmptyTypes, null)
+                .Invoke(snapshotWorker, null);
+            Assert((string)replacedManagerStatus["service"] == "revalidating"
+                   && !(bool)replacedManagerStatus["id_present"],
+                "a relay-manager replacement immediately expires the prior manager's ID/service proof");
+
+            var diagnosticLines = new List<string>();
+            var workerLogLines = new List<string>();
+            RuntimeDiagnostics.DiagnosticSinkForTests = diagnosticLines.Add;
+            Log.SinkForTests = (level, message) => workerLogLines.Add(level + " " + message);
+            try
+            {
+                var workerStateRoot = Path.Combine(Path.GetTempPath(),
+                    "ewa-worker-failure-isolation-" + Guid.NewGuid().ToString("N"));
+                AgentState.StorageDirectoryOverrideForTests = workerStateRoot;
+                var workerState = new AgentState();
+                var workerUnderTest = new Worker();
+                workerType.GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(workerUnderTest, workerState);
+                workerType.GetField("_rust", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(workerUnderTest, new RustDeskManager("", ""));
+
+                var setupFinished = new ManualResetEvent(false);
+                var heartbeatCalls = 0;
+                var rustDeskSetupCalls = 0;
+                var realtimeStarts = 0;
+                var preflightQueues = 0;
+                workerUnderTest.SetRuntimeTestHooksForTests(new WorkerRuntimeTestHooks
+                {
+                    Heartbeat = () => { heartbeatCalls++; return 0; },
+                    StartRealtime = () => realtimeStarts++,
+                    QueueSecurityPreflight = () => preflightQueues++,
+                    RustDeskSetup = () =>
+                    {
+                        rustDeskSetupCalls++;
+                        throw new System.ComponentModel.Win32Exception(5, diagnosticSecret);
+                    },
+                    RustDeskProvisioningFinished = () => setupFinished.Set(),
+                });
+
+                try
+                {
+                    bool firstCycleEscaped = false;
+                    try { workerUnderTest.RunCoreAndRustDeskCycleForTests(); }
+                    catch { firstCycleEscaped = true; }
+                    Assert(!firstCycleEscaped && heartbeatCalls == 1
+                           && realtimeStarts == 1 && preflightQueues == 1,
+                        "the real Worker records first core health before queuing optional startup work");
+                    Assert(setupFinished.WaitOne(TimeSpan.FromSeconds(5)) && rustDeskSetupCalls == 1,
+                        "the real Worker queues optional RustDesk provisioning and contains a Win32 launch denial");
+
+                    DateTime nextAttempt;
+                    Assert(workerState.RustDeskProvisionStatus == "degraded"
+                           && workerState.RustDeskProvisionFailureCount == 1
+                           && DateTime.TryParse(workerState.RustDeskProvisionNextAttemptAtUtc, null,
+                               System.Globalization.DateTimeStyles.RoundtripKind, out nextAttempt)
+                           && nextAttempt.ToUniversalTime() > DateTime.UtcNow,
+                        "a contained application-control failure persists degraded state and bounded retry backoff");
+                    Assert(workerState.RustDeskProvisionDetail.Contains("win32=5")
+                           && workerLogLines.Any(line => line.Contains("RustDesk remote support is degraded"))
+                           && diagnosticLines.Any(line => line.Contains("phase=rustdesk_provisioning_failed")
+                               && line.Contains("retry_seconds=600")),
+                        "the Worker logs structured degradation and the first ten-minute retry");
+
+                    var successPhase = diagnosticLines.FindIndex(
+                        line => line.Contains("phase=first_heartbeat_succeeded"));
+                    var queuedPhase = diagnosticLines.FindIndex(
+                        line => line.Contains("phase=rustdesk_provisioning_queued"));
+                    Assert(successPhase >= 0 && queuedPhase > successPhase,
+                        "RustDesk provisioning is queued only after the first heartbeat succeeds");
+
+                    bool secondCycleEscaped = false;
+                    try { workerUnderTest.RunCoreAndRustDeskCycleForTests(); }
+                    catch { secondCycleEscaped = true; }
+                    Assert(!secondCycleEscaped && heartbeatCalls == 2,
+                        "a subsequent core heartbeat runs after the optional Win32 failure with no escaped exception");
+                    Assert(rustDeskSetupCalls == 1
+                           && !workerState.ShouldAttemptRustDeskProvision(DateTime.UtcNow),
+                        "the persisted retry deadline prevents an immediate unbounded RustDesk retry");
+                    Assert(diagnosticLines.Any(line => line.Contains("phase=background_failed")
+                               && line.Contains("win32=5"))
+                           && diagnosticLines.All(line => !line.Contains(diagnosticSecret))
+                           && workerLogLines.All(line => !line.Contains(diagnosticSecret))
+                           && !workerState.RustDeskProvisionDetail.Contains(diagnosticSecret),
+                        "Worker-level failure evidence keeps native diagnostics without leaking exception secrets");
+                }
+                finally
+                {
+                    workerUnderTest.ResetRuntimeTestHooksForTests();
+                    setupFinished.Dispose();
+                    AgentState.StorageDirectoryOverrideForTests = null;
+                    try { if (Directory.Exists(workerStateRoot)) Directory.Delete(workerStateRoot, true); } catch { }
+                }
+
+                var idAbsentStateRoot = Path.Combine(Path.GetTempPath(),
+                    "ewa-worker-id-absent-" + Guid.NewGuid().ToString("N"));
+                AgentState.StorageDirectoryOverrideForTests = idAbsentStateRoot;
+                var idAbsentWorkerState = new AgentState();
+                var idAbsentWorker = new Worker();
+                workerType.GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(idAbsentWorker, idAbsentWorkerState);
+                workerType.GetField("_rust", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(idAbsentWorker, new RustDeskManager("", ""));
+                using (var idAbsentFinished = new ManualResetEvent(false))
+                {
+                    idAbsentWorker.SetRuntimeTestHooksForTests(new WorkerRuntimeTestHooks
+                    {
+                        Heartbeat = () => 0,
+                        StartRealtime = () => { },
+                        QueueSecurityPreflight = () => { },
+                        RustDeskSetup = () => new KeyValuePair<bool, string>(false,
+                            "outcome=device_id_not_readable relay_verified=true service_running=true credential_ready=true id_present=false"),
+                        RustDeskProvisioningFinished = () => idAbsentFinished.Set(),
+                    });
+                    try
+                    {
+                        idAbsentWorker.RunCoreAndRustDeskCycleForTests();
+                        DateTime idAbsentNext;
+                        Assert(idAbsentFinished.WaitOne(TimeSpan.FromSeconds(5))
+                               && idAbsentWorkerState.RustDeskProvisionStatus
+                                   == AgentState.RustDeskProvisionDegradedStatus
+                               && idAbsentWorkerState.RustDeskProvisionFailureCount == 1
+                               && DateTime.TryParse(
+                                   idAbsentWorkerState.RustDeskProvisionNextAttemptAtUtc,
+                                   null,
+                                   System.Globalization.DateTimeStyles.RoundtripKind,
+                                   out idAbsentNext)
+                               && idAbsentNext.ToUniversalTime() > DateTime.UtcNow,
+                            "service Running + relay valid + credential ready + ID absent becomes degraded with bounded retry");
+                    }
+                    finally
+                    {
+                        idAbsentWorker.ResetRuntimeTestHooksForTests();
+                        AgentState.StorageDirectoryOverrideForTests = null;
+                        try { if (Directory.Exists(idAbsentStateRoot)) Directory.Delete(idAbsentStateRoot, true); } catch { }
+                    }
+                }
+
+                var legacyStateRoot = Path.Combine(Path.GetTempPath(),
+                    "ewa-worker-legacy-credential-" + Guid.NewGuid().ToString("N"));
+                var legacyRelayRoot = Path.Combine(legacyStateRoot, "relay");
+                AgentState.StorageDirectoryOverrideForTests = legacyStateRoot;
+                var retainedLegacyPassword = string.Concat("LEGACY_UNVERIFIED_", "RETAINED_FIXTURE");
+                var legacyWorkerState = AgentState.NormalizeLoaded(new AgentState
+                {
+                    RustDeskPassword = retainedLegacyPassword,
+                    RustDeskPasswordApplied = true,
+                    RustDeskProvisionStatus = AgentState.RustDeskProvisionLegacyStatus,
+                });
+                var legacyRestartCalls = 0;
+                var legacyManager = new RustDeskManager(
+                    "legacy-relay.example.test", "LEGACY_PUBLIC_KEY_FIXTURE")
+                {
+                    ServiceConfigDirectoryOverrideForTests = legacyRelayRoot,
+                    RelayConfigDirectoriesOverrideForTests = new[] { legacyRelayRoot },
+                    InstalledProbeForTests = () => true,
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = true, Running = true, State = "running",
+                    },
+                    DeviceIdProbeForTests = () => "legacy-device-id-fixture",
+                    SessionProbe = () => false,
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                    {
+                        if (phase == "start") legacyRestartCalls++;
+                        return new KeyValuePair<bool, string>(true, "");
+                    },
+                };
+                var legacyWorker = new Worker();
+                workerType.GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(legacyWorker, legacyWorkerState);
+                workerType.GetField("_rust", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(legacyWorker, legacyManager);
+                using (var legacyFinished = new ManualResetEvent(false))
+                {
+                    legacyWorker.SetRuntimeTestHooksForTests(new WorkerRuntimeTestHooks
+                    {
+                        Heartbeat = () => 0,
+                        StartRealtime = () => { },
+                        QueueSecurityPreflight = () => { },
+                        RustDeskProvisioningFinished = () => legacyFinished.Set(),
+                    });
+                    try
+                    {
+                        legacyWorker.RunCoreAndRustDeskCycleForTests();
+                        Assert(legacyFinished.WaitOne(TimeSpan.FromSeconds(5))
+                               && legacyRestartCalls == 1
+                               && legacyWorkerState.RustDeskProvisionStatus
+                                   == AgentState.RustDeskProvisionLegacyStatus
+                               && legacyWorkerState.RustDeskProvisionDetail
+                                   .Contains("credential_not_verified")
+                               && legacyWorkerState.RustDeskPassword == retainedLegacyPassword
+                               && !legacyWorkerState.HasVerifiedRustDeskCredential()
+                               && legacyWorkerState.ReportablePassword() == "",
+                            "legacy + verified relay/service/current ID stays unverified and never rotates or promotes the retained credential");
+                    }
+                    finally
+                    {
+                        legacyWorker.ResetRuntimeTestHooksForTests();
+                        AgentState.StorageDirectoryOverrideForTests = null;
+                        try { if (Directory.Exists(legacyStateRoot)) Directory.Delete(legacyStateRoot, true); } catch { }
+                    }
+                }
+
+                Console.WriteLine("== 1.21.2 RustDesk password pre-mutation receipt is durable ==");
+                var intentFailureRoot = Path.Combine(Path.GetTempPath(),
+                    "ewa-password-intent-failure-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(intentFailureRoot);
+                var intentStateBlocker = Path.Combine(intentFailureRoot, "state-path-is-a-file");
+                File.WriteAllText(intentStateBlocker, "force Directory.CreateDirectory failure");
+                var intentRelayRoot = Path.Combine(intentFailureRoot, "relay");
+                AgentState.StorageDirectoryOverrideForTests = intentStateBlocker;
+                var routinePasswordApplyCalls = 0;
+                var intentManager = new RustDeskManager(
+                    "intent-relay.example.test", "INTENT_PUBLIC_KEY_FIXTURE")
+                {
+                    ServiceConfigDirectoryOverrideForTests = intentRelayRoot,
+                    RelayConfigDirectoriesOverrideForTests = new[] { intentRelayRoot },
+                    InstalledProbeForTests = () => true,
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = true, Running = true, State = "running",
+                    },
+                    ServiceRecoveryForTests = timeout =>
+                        new KeyValuePair<bool, string>(true, ""),
+                    SessionProbe = () => false,
+                    ServiceRestartForTests = timeout =>
+                        new KeyValuePair<bool, string>(true, ""),
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                        new KeyValuePair<bool, string>(true, ""),
+                    PasswordApplyForTests = password =>
+                    {
+                        routinePasswordApplyCalls++;
+                        return new RustDeskPasswordApplyResult
+                        {
+                            Success = true,
+                            CommandAttempted = true,
+                            MutationMayHaveOccurred = true,
+                            OutcomeCode = "test_applied",
+                            Detail = "applied",
+                        };
+                    },
+                };
+                var intentWorkerState = new AgentState
+                {
+                    RustDeskProvisionStatus = "prior-unconfigured",
+                    RustDeskProvisionDetail = "prior detail",
+                    RustDeskProvisionAtUtc = "prior time",
+                };
+                var intentWorker = new Worker();
+                workerType.GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(intentWorker, intentWorkerState);
+                workerType.GetField("_rust", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(intentWorker, intentManager);
+                using (var intentFinished = new ManualResetEvent(false))
+                {
+                    intentWorker.SetRuntimeTestHooksForTests(new WorkerRuntimeTestHooks
+                    {
+                        Heartbeat = () => 0,
+                        StartRealtime = () => { },
+                        QueueSecurityPreflight = () => { },
+                        RustDeskProvisioningFinished = () => intentFinished.Set(),
+                    });
+                    try
+                    {
+                        intentWorker.RunCoreAndRustDeskCycleForTests();
+                        Assert(intentFinished.WaitOne(TimeSpan.FromSeconds(5))
+                               && routinePasswordApplyCalls == 0
+                               && intentWorkerState.RustDeskProvisionStatus
+                                   == AgentState.RustDeskProvisionDegradedStatus
+                               && !intentWorkerState.RustDeskProvisionDetail
+                                   .Contains("applying")
+                               && intentWorkerState.RustDeskProvisionDetail
+                                   .Contains("password_apply_intent_persist_failed")
+                               && intentWorkerState.RustDeskPassword == ""
+                               && !intentWorkerState.RustDeskPasswordApplied,
+                            "routine setup aborts before --password when the durable applying receipt cannot be saved");
+                    }
+                    finally
+                    {
+                        intentWorker.ResetRuntimeTestHooksForTests();
+                    }
+                }
+
+                const string verifiedPriorCredential = "VERIFIED_PRIOR_CREDENTIAL_FIXTURE";
+                var repairIntentState = new AgentState
+                {
+                    RustDeskPassword = verifiedPriorCredential,
+                    RustDeskPasswordApplied = true,
+                    RustDeskProvisionStatus = AgentState.RustDeskProvisionOkStatus,
+                    RustDeskProvisionDetail = "prior verified detail",
+                    RustDeskProvisionAtUtc = "2026-08-20T12:00:00.0000000Z",
+                };
+                var repairIntentApplyCalls = 0;
+                intentManager.PasswordApplyForTests = password =>
+                {
+                    repairIntentApplyCalls++;
+                    return new RustDeskPasswordApplyResult
+                    {
+                        Success = true,
+                        CommandAttempted = true,
+                        MutationMayHaveOccurred = true,
+                        OutcomeCode = "test_applied",
+                        Detail = "applied",
+                    };
+                };
+                var repairIntentWorker = new Worker();
+                workerType.GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(repairIntentWorker, repairIntentState);
+                workerType.GetField("_rust", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(repairIntentWorker, intentManager);
+                var repairIntentResult = (JobResult)workerType
+                    .GetMethod("RepairRustDeskCredentials",
+                        BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(repairIntentWorker, null);
+                Assert(!repairIntentResult.Success && repairIntentApplyCalls == 0
+                       && repairIntentState.RustDeskPassword == verifiedPriorCredential
+                       && repairIntentState.RustDeskPasswordApplied
+                       && repairIntentState.RustDeskProvisionStatus
+                           == AgentState.RustDeskProvisionOkStatus
+                       && repairIntentState.RustDeskProvisionDetail == "prior verified detail"
+                       && repairIntentState.RustDeskProvisionAtUtc
+                           == "2026-08-20T12:00:00.0000000Z"
+                       && repairIntentState.ReportablePassword()
+                           == verifiedPriorCredential,
+                    "explicit repair restores every prior in-memory field and never runs --password when its safety receipt cannot persist");
+
+                var uncertainRepairStateRoot = Path.Combine(
+                    intentFailureRoot, "uncertain-repair-state");
+                AgentState.StorageDirectoryOverrideForTests = uncertainRepairStateRoot;
+                var uncertainRepairState = new AgentState
+                {
+                    RustDeskPassword = verifiedPriorCredential,
+                    RustDeskPasswordApplied = true,
+                    RustDeskProvisionStatus = AgentState.RustDeskProvisionOkStatus,
+                };
+                var uncertainRepairApplyCalls = 0;
+                intentManager.PasswordApplyForTests = password =>
+                {
+                    uncertainRepairApplyCalls++;
+                    return new RustDeskPasswordApplyResult
+                    {
+                        Success = false,
+                        CommandAttempted = true,
+                        MutationMayHaveOccurred = true,
+                        OutcomeCode = "daemon_acked_but_unchanged",
+                        Detail = "daemon acked but verification was unchanged",
+                    };
+                };
+                var uncertainRepairWorker = new Worker();
+                workerType.GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(uncertainRepairWorker, uncertainRepairState);
+                workerType.GetField("_rust", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(uncertainRepairWorker, intentManager);
+                var uncertainRepairResult = (JobResult)workerType
+                    .GetMethod("RepairRustDeskCredentials",
+                        BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(uncertainRepairWorker, null);
+                var uncertainReload = AgentState.Load();
+                Assert(!uncertainRepairResult.Success && uncertainRepairApplyCalls == 1
+                       && uncertainRepairState.RustDeskPassword == verifiedPriorCredential
+                       && !uncertainRepairState.RustDeskPasswordApplied
+                       && uncertainRepairState.RustDeskProvisionStatus
+                           == AgentState.RustDeskProvisionRepairRequiredStatus
+                       && uncertainRepairState.ReportablePassword() == ""
+                       && !uncertainReload.RustDeskPasswordApplied
+                       && uncertainReload.RustDeskProvisionStatus
+                           == AgentState.RustDeskProvisionRepairRequiredStatus
+                       && uncertainReload.ReportablePassword() == "",
+                    "once a repair command is attempted without verification, the prior credential remains only a recovery reference and is never reported as valid");
+
+                using (var uncertainRoutineFinished = new ManualResetEvent(false))
+                {
+                    uncertainRepairWorker.SetRuntimeTestHooksForTests(new WorkerRuntimeTestHooks
+                    {
+                        Heartbeat = () => 0,
+                        StartRealtime = () => { },
+                        QueueSecurityPreflight = () => { },
+                        RustDeskProvisioningFinished = () => uncertainRoutineFinished.Set(),
+                    });
+                    try
+                    {
+                        uncertainRepairWorker.RunCoreAndRustDeskCycleForTests();
+                        Assert(uncertainRoutineFinished.WaitOne(TimeSpan.FromSeconds(5))
+                               && uncertainRepairApplyCalls == 1
+                               && uncertainRepairState.RustDeskProvisionStatus
+                                   == AgentState.RustDeskProvisionRepairRequiredStatus
+                               && uncertainRepairState.RustDeskPassword
+                                   == verifiedPriorCredential
+                               && uncertainRepairState.ReportablePassword() == "",
+                            "periodic setup cannot rotate or promote a daemon-acked-but-unverified repair");
+                    }
+                    finally
+                    {
+                        uncertainRepairWorker.ResetRuntimeTestHooksForTests();
+                    }
+                }
+
+                var timeoutRepairStateRoot = Path.Combine(
+                    intentFailureRoot, "timeout-repair-state");
+                AgentState.StorageDirectoryOverrideForTests = timeoutRepairStateRoot;
+                var timeoutRepairState = new AgentState
+                {
+                    RustDeskPassword = verifiedPriorCredential,
+                    RustDeskPasswordApplied = true,
+                    RustDeskProvisionStatus = AgentState.RustDeskProvisionOkStatus,
+                };
+                var timeoutRepairCalls = 0;
+                intentManager.PasswordApplyForTests = password =>
+                {
+                    timeoutRepairCalls++;
+                    return new RustDeskPasswordApplyResult
+                    {
+                        Success = false,
+                        CommandAttempted = true,
+                        MutationMayHaveOccurred = true,
+                        OutcomeCode = "password_command_timeout",
+                        Detail = "password command timed out",
+                    };
+                };
+                var timeoutRepairWorker = new Worker();
+                workerType.GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(timeoutRepairWorker, timeoutRepairState);
+                workerType.GetField("_rust", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(timeoutRepairWorker, intentManager);
+                var timeoutRepairResult = (JobResult)workerType
+                    .GetMethod("RepairRustDeskCredentials",
+                        BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(timeoutRepairWorker, null);
+                var timeoutSetupArguments = new object[] { intentManager, 0L, null };
+                var timeoutRoutineResult = (bool)workerType
+                    .GetMethod("SetupRustDeskCore",
+                        BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(timeoutRepairWorker, timeoutSetupArguments);
+                Assert(!timeoutRepairResult.Success && !timeoutRoutineResult
+                       && timeoutRepairCalls == 1
+                       && timeoutRepairState.RustDeskProvisionStatus
+                           == AgentState.RustDeskProvisionRepairRequiredStatus
+                       && !timeoutRepairState.RustDeskPasswordApplied
+                       && timeoutRepairState.ReportablePassword() == "",
+                    "a timed-out password command remains explicit-repair-only across the next routine validation");
+
+                var preCommandRepairStateRoot = Path.Combine(
+                    intentFailureRoot, "pre-command-repair-state");
+                AgentState.StorageDirectoryOverrideForTests = preCommandRepairStateRoot;
+                var preCommandRepairState = new AgentState
+                {
+                    RustDeskPassword = verifiedPriorCredential,
+                    RustDeskPasswordApplied = true,
+                    RustDeskProvisionStatus = AgentState.RustDeskProvisionOkStatus,
+                    RustDeskProvisionDetail = "prior ready",
+                    RustDeskProvisionAtUtc = "2026-08-20T14:00:00.0000000Z",
+                };
+                var preCommandRepairCalls = 0;
+                intentManager.PasswordApplyForTests = password =>
+                {
+                    preCommandRepairCalls++;
+                    return new RustDeskPasswordApplyResult
+                    {
+                        Success = false,
+                        CommandAttempted = false,
+                        MutationMayHaveOccurred = false,
+                        OutcomeCode = "service_not_ready_before_command",
+                        Detail = "service not ready before command",
+                    };
+                };
+                var preCommandRepairWorker = new Worker();
+                workerType.GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(preCommandRepairWorker, preCommandRepairState);
+                workerType.GetField("_rust", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(preCommandRepairWorker, intentManager);
+                var preCommandRepairResult = (JobResult)workerType
+                    .GetMethod("RepairRustDeskCredentials",
+                        BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(preCommandRepairWorker, null);
+                Assert(!preCommandRepairResult.Success && preCommandRepairCalls == 1
+                       && preCommandRepairState.RustDeskPassword == verifiedPriorCredential
+                       && preCommandRepairState.RustDeskPasswordApplied
+                       && preCommandRepairState.RustDeskProvisionStatus
+                           == AgentState.RustDeskProvisionOkStatus
+                       && preCommandRepairState.RustDeskProvisionDetail == "prior ready"
+                       && preCommandRepairState.RustDeskProvisionAtUtc
+                           == "2026-08-20T14:00:00.0000000Z"
+                       && preCommandRepairState.ReportablePassword()
+                           == verifiedPriorCredential,
+                    "a structured pre-command service failure preserves the prior verified credential proof");
+
+                var receiptBackupRoot = Path.Combine(
+                    intentFailureRoot, "durable-receipt-backup");
+                AgentState.StorageDirectoryOverrideForTests = receiptBackupRoot;
+                var receiptBackupState = new AgentState
+                {
+                    RustDeskPassword = verifiedPriorCredential,
+                    RustDeskPasswordApplied = true,
+                    RustDeskProvisionStatus = AgentState.RustDeskProvisionOkStatus,
+                };
+                var receiptBackupWorker = new Worker();
+                workerType.GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(receiptBackupWorker, receiptBackupState);
+                var persistIntentArguments = new object[] { true, null };
+                var receiptPersisted = (bool)workerType
+                    .GetMethod("TryPersistRustDeskPasswordApplyIntent",
+                        BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(receiptBackupWorker, persistIntentArguments);
+                var receiptPrimary = Path.Combine(receiptBackupRoot, "state.json");
+                var receiptBackup = receiptPrimary + ".bak";
+                File.WriteAllText(receiptPrimary, "{ simulated corrupt primary");
+                var recoveredApplyingReceipt = AgentState.Load();
+                Assert(receiptPersisted && File.Exists(receiptBackup)
+                       && recoveredApplyingReceipt.RustDeskProvisionStatus
+                           == AgentState.RustDeskProvisionRepairRequiredStatus
+                       && !recoveredApplyingReceipt.RustDeskPasswordApplied
+                       && recoveredApplyingReceipt.ReportablePassword() == "",
+                    "the rolling backup also carries the applying receipt, so corrupt-primary recovery cannot resurrect the old verified credential");
+                AgentState.StorageDirectoryOverrideForTests = null;
+                try { if (Directory.Exists(intentFailureRoot)) Directory.Delete(intentFailureRoot, true); } catch { }
+
+                Console.WriteLine("== 1.21.2 RustDesk periodic background readiness revalidation ==");
+                var periodicStateRoot = Path.Combine(Path.GetTempPath(),
+                    "ewa-worker-rustdesk-revalidation-" + Guid.NewGuid().ToString("N"));
+                AgentState.StorageDirectoryOverrideForTests = periodicStateRoot;
+                const string periodicCredential = "PERIODIC_VERIFIED_CREDENTIAL_FIXTURE";
+                var periodicState = new AgentState
+                {
+                    RustDeskPassword = periodicCredential,
+                    RustDeskPasswordApplied = true,
+                    RustDeskProvisionStatus = AgentState.RustDeskProvisionOkStatus,
+                };
+                var periodicWorker = new Worker();
+                var serviceRunning = 1;
+                var currentId = "fresh-periodic-id";
+                var liveRustDeskProbeCalls = 0;
+                var periodicManager = new RustDeskManager("", "")
+                {
+                    InstalledProbeForTests = () =>
+                    {
+                        Interlocked.Increment(ref liveRustDeskProbeCalls);
+                        return true;
+                    },
+                    ServiceProbeForTests = () =>
+                    {
+                        Interlocked.Increment(ref liveRustDeskProbeCalls);
+                        var running = Volatile.Read(ref serviceRunning) == 1;
+                        return new RustDeskServiceStatus
+                        {
+                            Discovered = true,
+                            Running = running,
+                            State = running ? "running" : "stopped",
+                        };
+                    },
+                    DeviceIdProbeForTests = () =>
+                    {
+                        Interlocked.Increment(ref liveRustDeskProbeCalls);
+                        return Volatile.Read(ref currentId);
+                    },
+                    EndpointReachabilityProbeForTests = (host, port, timeout) =>
+                    {
+                        Interlocked.Increment(ref liveRustDeskProbeCalls);
+                        return true;
+                    },
+                };
+                workerType.GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(periodicWorker, periodicState);
+                workerType.GetField("_rust", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(periodicWorker, periodicManager);
+                workerType.GetField("_rustSnapshot", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(periodicWorker, new RustDeskRuntimeSnapshot
+                    {
+                        Installed = true,
+                        DeviceId = "stale-ready-id",
+                        Version = "periodic-version",
+                        ServiceState = "running",
+                        ConfigWarnings = new List<string>(),
+                    });
+                var periodicNow = DateTime.UtcNow;
+                long periodicNowTicks = periodicNow.Ticks;
+                var periodicHeartbeatCalls = 0;
+                var periodicSetupCalls = 0;
+                using (var periodicFinished = new ManualResetEvent(false))
+                using (var revalidationStarted = new ManualResetEvent(false))
+                using (var releaseRevalidation = new ManualResetEvent(false))
+                {
+                    periodicWorker.SetRuntimeTestHooksForTests(new WorkerRuntimeTestHooks
+                    {
+                        UtcNow = () => new DateTime(
+                            Interlocked.Read(ref periodicNowTicks), DateTimeKind.Utc),
+                        Heartbeat = () =>
+                        {
+                            Interlocked.Increment(ref periodicHeartbeatCalls);
+                            return 0;
+                        },
+                        StartRealtime = () => { },
+                        QueueSecurityPreflight = () => { },
+                        RustDeskSetup = () =>
+                        {
+                            var call = Interlocked.Increment(ref periodicSetupCalls);
+                            if (call == 1)
+                                return new KeyValuePair<bool, string>(true,
+                                    "outcome=remote_support_ready relay_verified=true service_running=true credential_ready=true id_present=true");
+                            revalidationStarted.Set();
+                            releaseRevalidation.WaitOne(TimeSpan.FromSeconds(5));
+                            return new KeyValuePair<bool, string>(false,
+                                "outcome=service_not_running relay_verified=true service_running=false credential_ready=true id_present=false");
+                        },
+                        RustDeskProvisioningFinished = () => periodicFinished.Set(),
+                    });
+                    try
+                    {
+                        periodicWorker.RunCoreAndRustDeskCycleForTests();
+                        Assert(periodicFinished.WaitOne(TimeSpan.FromSeconds(5))
+                               && Volatile.Read(ref periodicSetupCalls) == 1
+                               && periodicState.RustDeskProvisionStatus
+                                   == AgentState.RustDeskProvisionOkStatus,
+                            "a successful optional pass completes and records verified readiness");
+                        var scheduledRevalidation = (DateTime)workerType
+                            .GetField("_nextRustDeskRevalidationAtUtc",
+                                BindingFlags.Instance | BindingFlags.NonPublic)
+                            .GetValue(periodicWorker);
+                        Assert(scheduledRevalidation == periodicNow
+                                   .Add(Worker.RustDeskRevalidationInterval)
+                               && Worker.RustDeskRevalidationInterval
+                                   == TimeSpan.FromSeconds(90),
+                            "verified readiness schedules one bounded background revalidation at the 90-second cadence");
+
+                        periodicFinished.Reset();
+                        Interlocked.Exchange(ref liveRustDeskProbeCalls, 0);
+                        periodicWorker.RunCoreAndRustDeskCycleForTests();
+                        Assert(Volatile.Read(ref periodicSetupCalls) == 1
+                               && Volatile.Read(ref liveRustDeskProbeCalls) == 0,
+                            "a heartbeat before the due time neither queues another pass nor performs a live RustDesk probe");
+
+                        Volatile.Write(ref currentId, "");
+                        Volatile.Write(ref serviceRunning, 0);
+                        Interlocked.Exchange(ref periodicNowTicks,
+                            periodicNow.Add(Worker.RustDeskRevalidationInterval)
+                                .AddSeconds(1).Ticks);
+                        periodicWorker.RunCoreAndRustDeskCycleForTests();
+                        Assert(revalidationStarted.WaitOne(TimeSpan.FromSeconds(5))
+                               && Volatile.Read(ref periodicSetupCalls) == 2,
+                            "a prior success does not suppress the next due revalidation forever");
+                        var invalidatedStatus = (Dictionary<string, object>)workerType
+                            .GetMethod("BuildRustDeskStatus",
+                                BindingFlags.Instance | BindingFlags.NonPublic, null,
+                                Type.EmptyTypes, null)
+                            .Invoke(periodicWorker, null);
+                        Assert((string)invalidatedStatus["service"] == "revalidating"
+                               && !(bool)invalidatedStatus["id_present"]
+                               && (string)invalidatedStatus["readiness_contract"]
+                                   == Worker.RustDeskReadinessContract
+                               && Volatile.Read(ref liveRustDeskProbeCalls) == 0,
+                            "a slow background pass invalidates cached ready ID/service evidence before making any live probe");
+
+                        var heartbeatCountBeforeSlowCycle = Volatile.Read(
+                            ref periodicHeartbeatCalls);
+                        periodicWorker.RunCoreAndRustDeskCycleForTests();
+                        Assert(Volatile.Read(ref periodicHeartbeatCalls)
+                                   == heartbeatCountBeforeSlowCycle + 1
+                               && Volatile.Read(ref periodicSetupCalls) == 2
+                               && Volatile.Read(ref liveRustDeskProbeCalls) == 0,
+                            "the core heartbeat remains cache-only and responsive while the single optional pass is slow");
+
+                        releaseRevalidation.Set();
+                        Assert(periodicFinished.WaitOne(TimeSpan.FromSeconds(5))
+                               && periodicState.RustDeskProvisionStatus
+                                   == AgentState.RustDeskProvisionDegradedStatus
+                               && periodicState.RustDeskProvisionFailureCount == 1
+                               && !(bool)workerType.GetField("_rustConfigured",
+                                   BindingFlags.Instance | BindingFlags.NonPublic)
+                                   .GetValue(periodicWorker),
+                            "service/ID loss clears configured readiness and enters the existing bounded degraded retry path");
+                        var degradedStatus = (Dictionary<string, object>)workerType
+                            .GetMethod("BuildRustDeskStatus",
+                                BindingFlags.Instance | BindingFlags.NonPublic, null,
+                                Type.EmptyTypes, null)
+                            .Invoke(periodicWorker, null);
+                        Assert((string)degradedStatus["service"] == "stopped"
+                               && !(bool)degradedStatus["id_present"]
+                               && periodicState.RustDeskPassword == periodicCredential
+                               && periodicState.HasVerifiedRustDeskCredential(),
+                            "post-success readiness loss refreshes the live degraded snapshot without rotating the verified credential");
+                    }
+                    finally
+                    {
+                        releaseRevalidation.Set();
+                        periodicWorker.ResetRuntimeTestHooksForTests();
+                        AgentState.StorageDirectoryOverrideForTests = null;
+                        try { if (Directory.Exists(periodicStateRoot)) Directory.Delete(periodicStateRoot, true); } catch { }
+                    }
+                }
+
+                bool finalizerAfterCallbackFailure = false;
+                var stillContained = BackgroundWork.RunContained("CallbackFailureTest",
+                    () => throw new InvalidOperationException("primary " + diagnosticSecret),
+                    ex => throw new InvalidOperationException("callback " + diagnosticSecret),
+                    () => finalizerAfterCallbackFailure = true);
+                Assert(!stillContained && finalizerAfterCallbackFailure,
+                    "even a failing failure callback cannot escape or suppress final cleanup");
+            }
+            finally
+            {
+                AgentState.StorageDirectoryOverrideForTests = null;
+                RuntimeDiagnostics.DiagnosticSinkForTests = null;
+                Log.SinkForTests = null;
+            }
+
+            Console.WriteLine("== 1.21.1 state persistence: crash-atomic replace + backup recovery ==");
+            var stateRoot = Path.Combine(Path.GetTempPath(),
+                "ewa-state-atomic-" + Guid.NewGuid().ToString("N"));
+            var stateDiagnostics = new List<string>();
+            var priorDiagnosticSink = RuntimeDiagnostics.DiagnosticSinkForTests;
+            AgentState.StorageDirectoryOverrideForTests = stateRoot;
+            RuntimeDiagnostics.DiagnosticSinkForTests = stateDiagnostics.Add;
+            try
+            {
+                new AgentState { RustDeskProvisionStatus = "first-committed" }.Save();
+                var statePrimary = Path.Combine(stateRoot, "state.json");
+                new AgentState { RustDeskProvisionStatus = "second-committed" }.Save();
+                Assert(File.Exists(statePrimary) && File.Exists(statePrimary + ".bak"),
+                    "a replacement keeps one last-known-good state backup");
+                Assert(AgentState.Load().RustDeskProvisionStatus == "second-committed",
+                    "the current atomically-published state loads normally");
+                Assert(!Directory.GetFiles(stateRoot, "state.json.tmp.*").Any(),
+                    "a successful atomic save leaves no executable-run temp artifact behind");
+
+                File.WriteAllText(statePrimary, "{ truncated crash write");
+                var recoveredState = AgentState.Load();
+                Assert(recoveredState.RustDeskProvisionStatus == "first-committed",
+                    "a corrupt primary recovers the prior committed state instead of inventing a new identity");
+                Assert(stateDiagnostics.Any(line => line.Contains("phase=state_primary_invalid"))
+                       && stateDiagnostics.Any(line => line.Contains("phase=state_recovered_from_backup")),
+                    "backup recovery leaves deterministic, secret-free phase evidence");
+
+                recoveredState.Save();
+                File.WriteAllText(Path.Combine(stateRoot, "state.json.tmp.stale"), "stale");
+                Assert(AgentState.Load().RustDeskProvisionStatus == "first-committed",
+                    "an abandoned crash temp file can never supersede the committed state");
+            }
+            finally
+            {
+                AgentState.StorageDirectoryOverrideForTests = null;
+                RuntimeDiagnostics.DiagnosticSinkForTests = priorDiagnosticSink;
+                try { if (Directory.Exists(stateRoot)) Directory.Delete(stateRoot, true); } catch { }
+            }
+
+            Console.WriteLine("== 1.21.1 installer retry policy + protected launch boundary ==");
+            Assert(RustDeskManager.ShouldDownloadFallback(false, false, false),
+                "an absent bundled installer permits the pinned download source");
+            Assert(RustDeskManager.ShouldDownloadFallback(true, false, false),
+                "an invalid bundled installer permits a separately validated pinned download");
+            Assert(!RustDeskManager.ShouldDownloadFallback(true, true, true),
+                "a bundled execution attempt consumes the pass even when launch/postconditions fail");
+
+            var exactInheritance = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+            var systemAclRule = new StagingAclRule
+            {
+                Sid = ProtectedRuntimeStaging.LocalSystemSid,
+                Rights = FileSystemRights.FullControl,
+                AccessType = AccessControlType.Allow,
+                Inheritance = exactInheritance,
+                Propagation = PropagationFlags.None,
+            };
+            var administratorsAclRule = new StagingAclRule
+            {
+                Sid = ProtectedRuntimeStaging.AdministratorsSid,
+                Rights = FileSystemRights.FullControl,
+                AccessType = AccessControlType.Allow,
+                Inheritance = exactInheritance,
+                Propagation = PropagationFlags.None,
+            };
+            var usersWriteAclRule = new StagingAclRule
+            {
+                Sid = "S-1-5-32-545",
+                Rights = FileSystemRights.ReadAndExecute | FileSystemRights.Write,
+                AccessType = AccessControlType.Allow,
+                Inheritance = exactInheritance,
+                Propagation = PropagationFlags.None,
+            };
+            var creatorOwnerInheritOnlyRule = new StagingAclRule
+            {
+                Sid = ProtectedRuntimeStaging.CreatorOwnerSid,
+                Rights = unchecked((FileSystemRights)0x10000000),
+                AccessType = AccessControlType.Allow,
+                Inheritance = exactInheritance,
+                Propagation = PropagationFlags.InheritOnly,
+            };
+            Assert(ProtectedRuntimeStaging.IsTrustedMachineOwner(
+                       ProtectedRuntimeStaging.LocalSystemSid)
+                   && ProtectedRuntimeStaging.IsTrustedMachineOwner(
+                       ProtectedRuntimeStaging.AdministratorsSid)
+                   && ProtectedRuntimeStaging.IsTrustedMachineOwner(
+                       ProtectedRuntimeStaging.TrustedInstallerSid)
+                   && !ProtectedRuntimeStaging.IsTrustedMachineOwner("S-1-5-32-545"),
+                "machine executable paths accept only SYSTEM, Administrators, or TrustedInstaller ownership");
+            Assert(ProtectedRuntimeStaging.IsAdoptableDirectoryPolicy(
+                    true, false, ProtectedRuntimeStaging.LocalSystemSid,
+                    new[] { systemAclRule, administratorsAclRule, usersWriteAclRule,
+                        creatorOwnerInheritOnlyRule }),
+                "ProgramData may retain ordinary untrusted create/read/write and inherit-only child permissions");
+            Assert(!ProtectedRuntimeStaging.HasDangerousUntrustedAccessOnNewDirectoryChild(
+                       new[] { creatorOwnerInheritOnlyRule },
+                       ProtectedRuntimeStaging.LocalSystemSid)
+                   && ProtectedRuntimeStaging.HasDangerousUntrustedAccessOnNewDirectoryChild(
+                       new[] { creatorOwnerInheritOnlyRule }, "S-1-5-32-545"),
+                "standard CREATOR OWNER inheritance resolves safely only for the trusted LocalSystem child creator");
+            var dangerousInheritOnlyChildRule = new StagingAclRule
+            {
+                Sid = "S-1-5-32-545",
+                Rights = FileSystemRights.DeleteSubdirectoriesAndFiles,
+                AccessType = AccessControlType.Allow,
+                Inheritance = InheritanceFlags.ContainerInherit,
+                Propagation = PropagationFlags.InheritOnly,
+            };
+            Assert(ProtectedRuntimeStaging.IsAdoptableDirectoryPolicy(
+                       true, false, ProtectedRuntimeStaging.LocalSystemSid,
+                       new[] { dangerousInheritOnlyChildRule })
+                   && !ProtectedRuntimeStaging.IsSafeUnmanagedBaseForManagedChild(
+                       true, false, ProtectedRuntimeStaging.LocalSystemSid,
+                       new[] { dangerousInheritOnlyChildRule },
+                       ProtectedRuntimeStaging.LocalSystemSid),
+                "an inherit-only dangerous ACE is harmless on ProgramData but refused before it can affect the new vendor child");
+            var objectOnlyDangerousRule = new StagingAclRule
+            {
+                Sid = "S-1-5-32-545",
+                Rights = FileSystemRights.Delete,
+                AccessType = AccessControlType.Allow,
+                Inheritance = InheritanceFlags.ObjectInherit,
+                Propagation = PropagationFlags.InheritOnly,
+            };
+            Assert(!ProtectedRuntimeStaging.HasDangerousUntrustedAccessOnNewDirectoryChild(
+                       new[] { usersWriteAclRule, objectOnlyDangerousRule,
+                           creatorOwnerInheritOnlyRule },
+                       ProtectedRuntimeStaging.LocalSystemSid)
+                   && ProtectedRuntimeStaging.IsSafeUnmanagedBaseForManagedChild(
+                       true, false, ProtectedRuntimeStaging.LocalSystemSid,
+                       new[] { usersWriteAclRule, objectOnlyDangerousRule,
+                           creatorOwnerInheritOnlyRule },
+                       ProtectedRuntimeStaging.LocalSystemSid),
+                "normal container create/write remains allowed and object-only inheritance does not affect the direct directory child");
+            var untrustedGenericAllChildRule = new StagingAclRule
+            {
+                Sid = "S-1-5-32-545",
+                Rights = unchecked((FileSystemRights)0x10000000),
+                AccessType = AccessControlType.Allow,
+                Inheritance = InheritanceFlags.ContainerInherit,
+                Propagation = PropagationFlags.InheritOnly,
+            };
+            var untrustedGenericWriteFileRule = new StagingAclRule
+            {
+                Sid = "S-1-5-32-545",
+                Rights = unchecked((FileSystemRights)0x40000000),
+                AccessType = AccessControlType.Allow,
+            };
+            Assert(ProtectedRuntimeStaging.HasDangerousUntrustedAccessOnNewDirectoryChild(
+                       new[] { untrustedGenericAllChildRule },
+                       ProtectedRuntimeStaging.LocalSystemSid)
+                   && ProtectedRuntimeStaging.HasUnsafeUntrustedFileAccess(
+                       new[] { untrustedGenericWriteFileRule }),
+                "native GENERIC_ALL and GENERIC_WRITE ACE encodings cannot bypass child or file policy masks");
+            var dangerousDirectoryRights = new[]
+            {
+                FileSystemRights.DeleteSubdirectoriesAndFiles,
+                FileSystemRights.Delete,
+                FileSystemRights.ChangePermissions,
+                FileSystemRights.TakeOwnership,
+            };
+            Assert(dangerousDirectoryRights.All(right =>
+                    ProtectedRuntimeStaging.HasDangerousUntrustedAccess(new[]
+                    {
+                        new StagingAclRule
+                        {
+                            Sid = "S-1-5-32-545", Rights = right,
+                            AccessType = AccessControlType.Allow,
+                        },
+                    }))
+                   && ProtectedRuntimeStaging.HasDangerousUntrustedAccess(
+                       new StagingAclRule[] { null })
+                   && !ProtectedRuntimeStaging.IsAdoptableDirectoryPolicy(
+                       true, false, ProtectedRuntimeStaging.LocalSystemSid,
+                       new[]
+                       {
+                           new StagingAclRule
+                           {
+                               Sid = "S-1-5-32-545",
+                               Rights = FileSystemRights.Delete,
+                               AccessType = AccessControlType.Allow,
+                           },
+                       }),
+                "each applicable untrusted delete-child/delete/WRITE_DAC/WRITE_OWNER directory right fails closed");
+            Assert(!ProtectedRuntimeStaging.HasDangerousUntrustedAccess(new[]
+                    {
+                        usersWriteAclRule,
+                        creatorOwnerInheritOnlyRule,
+                        new StagingAclRule
+                        {
+                            Sid = "S-1-5-32-545", Rights = FileSystemRights.FullControl,
+                            AccessType = AccessControlType.Deny,
+                        },
+                        systemAclRule,
+                    }),
+                "ordinary ProgramData writes, inherit-only ACEs, denies, and trusted machine grants are not false positives");
+            Assert(!ProtectedRuntimeStaging.IsAdoptableDirectoryPolicy(
+                       false, false, ProtectedRuntimeStaging.LocalSystemSid,
+                       new[] { systemAclRule })
+                   && !ProtectedRuntimeStaging.IsAdoptableDirectoryPolicy(
+                       true, true, ProtectedRuntimeStaging.LocalSystemSid,
+                       new[] { systemAclRule })
+                   && !ProtectedRuntimeStaging.IsAdoptableDirectoryPolicy(
+                       true, false, "S-1-5-32-545", new[] { systemAclRule }),
+                "non-directory, reparse-point, and user-owned preplants are rejected before adoption");
+            var unsafeFileRights = new[]
+            {
+                FileSystemRights.WriteData,
+                FileSystemRights.AppendData,
+                FileSystemRights.WriteExtendedAttributes,
+                FileSystemRights.WriteAttributes,
+                FileSystemRights.Delete,
+                FileSystemRights.ChangePermissions,
+                FileSystemRights.TakeOwnership,
+            };
+            Assert(unsafeFileRights.All(right =>
+                    ProtectedRuntimeStaging.HasUnsafeUntrustedFileAccess(new[]
+                    {
+                        new StagingAclRule
+                        {
+                            Sid = "S-1-5-32-545", Rights = right,
+                            AccessType = AccessControlType.Allow,
+                        },
+                    }))
+                   && ProtectedRuntimeStaging.HasUnsafeUntrustedFileAccess(
+                       new StagingAclRule[] { null })
+                   && !ProtectedRuntimeStaging.HasUnsafeUntrustedFileAccess(new[]
+                   {
+                       new StagingAclRule
+                       {
+                           Sid = "S-1-5-32-545", Rights = FileSystemRights.ReadAndExecute,
+                           AccessType = AccessControlType.Allow,
+                       },
+                   }),
+                "launch files reject every untrusted mutation right while retaining ordinary read/execute access");
+            Assert(ProtectedRuntimeStaging.IsExactManagedDirectoryPolicy(
+                    true, ProtectedRuntimeStaging.LocalSystemSid,
+                    new[] { systemAclRule, administratorsAclRule }),
+                "managed vendor, Agent, and staging directories require the exact protected SYSTEM/Admin ACL");
+            Assert(!ProtectedRuntimeStaging.IsExactManagedDirectoryPolicy(
+                       false, ProtectedRuntimeStaging.LocalSystemSid,
+                       new[] { systemAclRule, administratorsAclRule })
+                   && !ProtectedRuntimeStaging.IsExactManagedDirectoryPolicy(
+                       true, ProtectedRuntimeStaging.AdministratorsSid,
+                       new[] { systemAclRule, administratorsAclRule })
+                   && !ProtectedRuntimeStaging.IsExactManagedDirectoryPolicy(
+                       true, ProtectedRuntimeStaging.LocalSystemSid,
+                       new[] { systemAclRule, administratorsAclRule, usersWriteAclRule })
+                   && !ProtectedRuntimeStaging.IsExactManagedDirectoryPolicy(
+                       true, ProtectedRuntimeStaging.LocalSystemSid,
+                       new[]
+                       {
+                           new StagingAclRule
+                           {
+                               Sid = ProtectedRuntimeStaging.LocalSystemSid,
+                               Rights = FileSystemRights.FullControl,
+                               AccessType = AccessControlType.Allow,
+                               Inheritance = exactInheritance,
+                               IsInherited = true,
+                           },
+                           administratorsAclRule,
+                       }),
+                "managed-directory ACL validation rejects inheritance, extra principals, wrong owner, or unprotected policy");
+            var managedOrder = ProtectedRuntimeStaging.ManagedDirectoryOrder(@"C:\ProgramData");
+            Assert(managedOrder.SequenceEqual(new[]
+                    {
+                        @"C:\ProgramData\8WestIT",
+                        @"C:\ProgramData\8WestIT\Agent",
+                        @"C:\ProgramData\8WestIT\Agent\staging",
+                    }),
+                "managed directories are secured parent-first as vendor, Agent, then staging");
+            Assert(ProtectedRuntimeStaging.IsPathContained(
+                       @"C:\ProgramData\8WestIT\Agent\staging",
+                       @"C:\ProgramData\8WestIT\Agent\staging\rd.exe", false)
+                   && !ProtectedRuntimeStaging.IsPathContained(
+                       @"C:\ProgramData\8WestIT\Agent\staging",
+                       @"C:\ProgramData\8WestIT\Agent\staging-escape\rd.exe", false)
+                   && !ProtectedRuntimeStaging.IsPathContained(
+                       @"C:\ProgramData\8WestIT\Agent\staging",
+                       @"C:\ProgramData\8WestIT\Agent\staging", false),
+                "staging containment uses a directory boundary and never treats the root itself as an executable child");
+
+            var stagingRoot = Path.Combine(Path.GetTempPath(),
+                "ewa-protected-staging-" + Guid.NewGuid().ToString("N"));
+            string outsideLaunchFile = null;
+            ProtectedRuntimeStaging.RootDirectoryOverrideForTests = stagingRoot;
+            try
+            {
+                var stagedOne = ProtectedRuntimeStaging.CreateFilePath("rustdesk-setup", ".exe");
+                var stagedTwo = ProtectedRuntimeStaging.CreateFilePath("rustdesk-setup", ".exe");
+                var stagingPrefix = Path.GetFullPath(stagingRoot)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                    + Path.DirectorySeparatorChar;
+                Assert(stagedOne.StartsWith(stagingPrefix, StringComparison.OrdinalIgnoreCase)
+                       && stagedTwo.StartsWith(stagingPrefix, StringComparison.OrdinalIgnoreCase),
+                    "executable staging remains inside the dedicated protected root");
+                Assert(stagedOne != stagedTwo && Path.GetExtension(stagedOne) == ".exe",
+                    "staged executable names are unpredictable and keep only the required extension");
+                var unsafeStagingRejected = false;
+                try { ProtectedRuntimeStaging.CreateFilePath("..\\escape", ".exe"); }
+                catch (ArgumentException) { unsafeStagingRejected = true; }
+                Assert(unsafeStagingRejected,
+                    "staging rejects traversal or separator-bearing filename components");
+
+                var launchFile = ProtectedRuntimeStaging.CreateFilePath("launch-boundary", ".exe");
+                File.WriteAllText(launchFile, "launch boundary validation payload");
+                outsideLaunchFile = Path.Combine(Path.GetDirectoryName(stagingRoot),
+                    Path.GetFileName(stagingRoot) + "-outside.exe");
+                File.WriteAllText(outsideLaunchFile, "launch boundary validation payload");
+                var nestedLaunchDirectory = Path.Combine(stagingRoot, "nested");
+                Directory.CreateDirectory(nestedLaunchDirectory);
+                var nestedLaunchFile = Path.Combine(nestedLaunchDirectory, "nested.exe");
+                File.WriteAllText(nestedLaunchFile, "launch boundary validation payload");
+                string launchPathReason;
+                Assert(ProtectedRuntimeStaging.TryValidateLaunchPathForExecution(
+                           launchFile, out launchPathReason)
+                       && !ProtectedRuntimeStaging.TryValidateLaunchPathForExecution(
+                           outsideLaunchFile, out launchPathReason)
+                       && !ProtectedRuntimeStaging.TryValidateLaunchPathForExecution(
+                           nestedLaunchFile, out launchPathReason),
+                    "the test override accepts only a regular direct child and cannot bypass containment");
+                var launchHash = ComputeSha(launchFile);
+                var launchTrustCalls = 0;
+                var launchCalls = 0;
+                var launchManager = new RustDeskManager("", "",
+                    "https://updates.test/rustdesk.exe", launchHash);
+                launchManager.SessionProbe = () => false;
+                launchManager.InstallerTrustEvaluator = path =>
+                {
+                    launchTrustCalls++;
+                    return RustDeskInstallerTrust.EvaluatePolicy(
+                        true, "Contoso", "CN=Contoso, O=Contoso");
+                };
+                launchManager.InstallerProcessRunner = (path, args, timeout) =>
+                {
+                    launchCalls++;
+                    return new RustDeskProcessLaunchResult
+                    {
+                        LaunchAttempted = true, StartSucceeded = true,
+                        Returned = true, ExitCode = 0,
+                    };
+                };
+                var runInstaller = typeof(RustDeskManager).GetMethod(
+                    "RunInstaller", BindingFlags.Instance | BindingFlags.NonPublic,
+                    null, new[] { typeof(string), typeof(bool) }, null);
+                var launchAccepted = (bool)runInstaller.Invoke(
+                    launchManager, new object[] { launchFile, false });
+                Assert(!launchAccepted && launchTrustCalls == 1 && launchCalls == 0,
+                    "RunInstaller revalidates vendor trust at its own launch boundary before Process.Start");
+                Assert(launchManager.LastInstallResult.OutcomeCode == "signer_not_allowed",
+                    "launch-boundary trust failure is structured and fail-closed");
+
+                launchManager.InstallerTrustEvaluator = path =>
+                {
+                    launchTrustCalls++;
+                    return RustDeskInstallerTrust.EvaluatePolicy(
+                        true, "PURSLANE", purslaneSubject);
+                };
+                var unsafePathAccepted = (bool)runInstaller.Invoke(
+                    launchManager, new object[] { outsideLaunchFile, false });
+                Assert(!unsafePathAccepted && launchTrustCalls == 2 && launchCalls == 0,
+                    "a valid pinned hash and vendor signature cannot bypass immediate launch-path validation");
+                Assert(launchManager.LastInstallResult.ValidationSucceeded
+                       && launchManager.LastInstallResult.OutcomeCode == "launch_path_untrusted"
+                       && !launchManager.LastInstallResult.Process.LaunchAttempted,
+                    "launch-path refusal is structured and proves Process.Start was never attempted");
+
+                var priorLaunchDiagnosticSink = RuntimeDiagnostics.DiagnosticSinkForTests;
+                var launchBoundaryOrder = new List<string>();
+                var expectedLaunchPhasePrefix = "rustdesk_installer";
+                try
+                {
+                    RuntimeDiagnostics.DiagnosticSinkForTests = line =>
+                    {
+                        if (line.Contains("phase=" + expectedLaunchPhasePrefix + "_launch_attempted"))
+                            launchBoundaryOrder.Add("attempted");
+                        else if (line.Contains("phase=" + expectedLaunchPhasePrefix + "_launch_returned"))
+                            launchBoundaryOrder.Add("returned");
+                    };
+                    launchManager.InstallerProcessRunner = (path, args, timeout) =>
+                    {
+                        launchCalls++;
+                        launchBoundaryOrder.Add("runner");
+                        return new RustDeskProcessLaunchResult
+                        {
+                            LaunchAttempted = true,
+                            StartSucceeded = false,
+                            Returned = true,
+                            Win32ErrorCode = 5,
+                            FailureType = "test_application_control",
+                        };
+                    };
+
+                    var orderedInitialLaunchAccepted = (bool)runInstaller.Invoke(
+                        launchManager, new object[] { launchFile, false });
+                    Assert(!orderedInitialLaunchAccepted && launchTrustCalls == 3
+                           && launchCalls == 1
+                           && launchBoundaryOrder.SequenceEqual(
+                               new[] { "attempted", "runner", "returned" }),
+                        "initial provisioning writes launch-attempted before the runner and launch-returned only afterward");
+
+                    launchBoundaryOrder.Clear();
+                    expectedLaunchPhasePrefix = "rustdesk_update_installer";
+                    var launchInstallerProcess = typeof(RustDeskManager).GetMethod(
+                        "LaunchInstallerProcessWithDiagnostics",
+                        BindingFlags.Instance | BindingFlags.NonPublic);
+                    var updateLaunchResult = (RustDeskProcessLaunchResult)launchInstallerProcess.Invoke(
+                        launchManager, new object[] { launchFile, true });
+                    Assert(updateLaunchResult.Win32ErrorCode == 5 && launchCalls == 2
+                           && launchBoundaryOrder.SequenceEqual(
+                               new[] { "attempted", "runner", "returned" }),
+                        "controlled update writes its update-specific attempted checkpoint before the runner and returned afterward");
+                }
+                finally
+                {
+                    RuntimeDiagnostics.DiagnosticSinkForTests = priorLaunchDiagnosticSink;
+                }
+            }
+            finally
+            {
+                ProtectedRuntimeStaging.RootDirectoryOverrideForTests = null;
+                try { if (!string.IsNullOrEmpty(outsideLaunchFile)) File.Delete(outsideLaunchFile); } catch { }
+                try { if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true); } catch { }
+            }
+
+            Console.WriteLine("== 1.21.1 optional-work gate: bounded + service-stop aware ==");
+            using (var availableGate = new SemaphoreSlim(1, 1))
+            using (var noStop = new ManualResetEvent(false))
+            {
+                var acquired = BackgroundWork.TryAcquire(
+                    availableGate, noStop, TimeSpan.FromSeconds(1));
+                Assert(acquired && availableGate.CurrentCount == 0,
+                    "available optional-work gate is acquired exactly once");
+                if (acquired) availableGate.Release();
+            }
+            using (var heldGate = new SemaphoreSlim(0, 1))
+            using (var noStop = new ManualResetEvent(false))
+            {
+                var beforeGateWait = DateTime.UtcNow;
+                var acquired = BackgroundWork.TryAcquire(
+                    heldGate, noStop, TimeSpan.FromMilliseconds(120));
+                Assert(!acquired && (DateTime.UtcNow - beforeGateWait) < TimeSpan.FromSeconds(2),
+                    "busy optional-work gate returns within its configured bound");
+            }
+            using (var heldGate = new SemaphoreSlim(0, 1))
+            using (var stopNow = new ManualResetEvent(true))
+            {
+                var acquired = BackgroundWork.TryAcquire(
+                    heldGate, stopNow, TimeSpan.FromSeconds(5));
+                Assert(!acquired,
+                    "service-stop signal cancels a queued optional provisioning gate wait");
+            }
+
+            Console.WriteLine("== 1.21.1 RustDesk manager generation fencing ==");
+            Assert(Worker.CanCommitRustDeskManagerGeneration(7, 7, true),
+                "current manager instance and generation may publish configured/snapshot state");
+            Assert(!Worker.CanCommitRustDeskManagerGeneration(8, 7, true),
+                "superseded manager generation cannot publish stale configured/snapshot state");
+            Assert(!Worker.CanCommitRustDeskManagerGeneration(7, 7, false),
+                "a different manager instance cannot publish even with a matching generation");
+
+            Console.WriteLine("== 1.21.1 update validation: final session gate before service stop ==");
+            var validationSessionRoot = Path.Combine(Path.GetTempPath(),
+                "ewa-update-session-" + Guid.NewGuid().ToString("N"));
+            ProtectedRuntimeStaging.RootDirectoryOverrideForTests = validationSessionRoot;
+            try
+            {
+                var payload = Encoding.UTF8.GetBytes("trusted update seam payload");
+                string payloadHash;
+                using (var sha = SHA256.Create())
+                    payloadHash = BitConverter.ToString(sha.ComputeHash(payload)).Replace("-", "");
+                var probes = 0;
+                var trustChecks = 0;
+                string stagedUpdate = null;
+                var sessionManager = new RustDeskManager("", "");
+                sessionManager.SessionProbe = () => ++probes == 3;
+                sessionManager.DownloadFunc = (url, hash, path) =>
+                {
+                    stagedUpdate = path;
+                    File.WriteAllBytes(path, payload);
+                    return true;
+                };
+                sessionManager.InstallerTrustEvaluator = path =>
+                {
+                    trustChecks++;
+                    return RustDeskInstallerTrust.EvaluatePolicy(
+                        true, "PURSLANE", purslaneSubject);
+                };
+                string updateDetail;
+                bool updatePostponed;
+                var updateSucceeded = sessionManager.TryUpdate(
+                    "https://updates.test/rd.exe", payloadHash, "9.9.9",
+                    out updateDetail, out updatePostponed);
+                Assert(!updateSucceeded && updatePostponed
+                       && updateDetail.Contains("during installer validation"),
+                    "a session appearing during trust validation postpones before destructive work");
+                Assert(probes == 3 && trustChecks == 1,
+                    "the final active-session check runs after pinned-hash/vendor validation");
+                Assert(stagedUpdate != null && !File.Exists(stagedUpdate),
+                    "post-validation postponement cleans the protected staged installer");
+            }
+            finally
+            {
+                ProtectedRuntimeStaging.RootDirectoryOverrideForTests = null;
+                try { if (Directory.Exists(validationSessionRoot)) Directory.Delete(validationSessionRoot, true); } catch { }
+            }
+
+            Console.WriteLine("== 1.21.1 installer timeout: termination is requested and verified ==");
+            var powershell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+            var runNoCapture = typeof(RustDeskManager).GetMethod(
+                "RunNoCapture", BindingFlags.Static | BindingFlags.NonPublic);
+            var timeoutResult = (RustDeskProcessLaunchResult)runNoCapture.Invoke(null,
+                new object[]
+                {
+                    powershell,
+                    "-NoLogo -NoProfile -NonInteractive -Command \"Start-Sleep -Seconds 10\"",
+                    200,
+                });
+            Assert(timeoutResult.StartSucceeded && timeoutResult.TimedOut,
+                "inert installer-process seam reaches the hard timeout");
+            Assert(timeoutResult.KillRequestedAfterTimeout && timeoutResult.ExitedAfterTimeout
+                   && timeoutResult.KilledAfterTimeout,
+                "timeout cleanup verifies the child exited after termination was requested");
+            Assert(timeoutResult.SafeSummary().Contains("kill_requested=true")
+                   && timeoutResult.SafeSummary().Contains("timeout_exit=true"),
+                "structured timeout diagnostics distinguish kill request from confirmed exit");
+
             Console.WriteLine();
             Console.WriteLine(_failed == 0
                 ? "ALL " + _passed + " ASSERTIONS PASSED"
                 : _failed + " FAILED / " + _passed + " passed");
             return _failed == 0 ? 0 : 1;
+        }
+
+        private sealed class TrackingDisposable : IDisposable
+        {
+            public int DisposeCalls { get; private set; }
+
+            public void Dispose()
+            {
+                if (DisposeCalls == 0) DisposeCalls = 1;
+            }
+        }
+
+        private sealed class TrackingDuplexStream : MemoryStream
+        {
+            public int DisposeCalls { get; private set; }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing && DisposeCalls == 0) DisposeCalls = 1;
+                base.Dispose(disposing);
+            }
+        }
+
+        private sealed class TrackingWebSocket : WebSocket
+        {
+            private WebSocketState _state = WebSocketState.Open;
+
+            public int DisposeCalls { get; private set; }
+            public override WebSocketCloseStatus? CloseStatus { get; }
+            public override string CloseStatusDescription { get; }
+            public override string SubProtocol { get; }
+            public override WebSocketState State => _state;
+
+            public TrackingWebSocket(string subProtocol)
+            {
+                SubProtocol = subProtocol;
+            }
+
+            public override void Abort()
+            {
+                _state = WebSocketState.Aborted;
+            }
+
+            public override Task CloseAsync(WebSocketCloseStatus closeStatus,
+                string statusDescription, CancellationToken cancellationToken)
+            {
+                _state = WebSocketState.Closed;
+                return Task.CompletedTask;
+            }
+
+            public override Task CloseOutputAsync(WebSocketCloseStatus closeStatus,
+                string statusDescription, CancellationToken cancellationToken)
+            {
+                _state = WebSocketState.CloseSent;
+                return Task.CompletedTask;
+            }
+
+            public override void Dispose()
+            {
+                if (DisposeCalls == 0) DisposeCalls = 1;
+                _state = WebSocketState.Closed;
+            }
+
+            public override Task<WebSocketReceiveResult> ReceiveAsync(
+                ArraySegment<byte> buffer, CancellationToken cancellationToken)
+                => throw new NotSupportedException("No receive is expected in handshake-only tests.");
+
+            public override Task SendAsync(ArraySegment<byte> buffer,
+                WebSocketMessageType messageType, bool endOfMessage,
+                CancellationToken cancellationToken)
+                => Task.CompletedTask;
         }
 
         private static string ComputeSha(string path)

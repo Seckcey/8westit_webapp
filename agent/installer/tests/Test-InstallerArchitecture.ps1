@@ -1,0 +1,282 @@
+<#
+  Builds and inspects real WiX v5 MSI artifacts.
+
+  This is intentionally not a source-text assertion: the production Product.wxs
+  is compiled as x64 and accepted by Test-MilepostMsi.ps1, then the reconstructed
+  1.21.0 fixture is compiled as x86 and must be rejected by that same fail-closed
+  artifact validator. A CI-only derivative is also inspected to prove its forced
+  Type-19 failure is sequenced after early old-product removal.
+#>
+[CmdletBinding()]
+param()
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+function Get-MsiSummaryTemplate {
+    param([Parameter(Mandatory)][string]$Path)
+    $installer = $null
+    $database = $null
+    $summary = $null
+    try {
+        $installer = New-Object -ComObject WindowsInstaller.Installer
+        $database = $installer.OpenDatabase((Resolve-Path -LiteralPath $Path).Path, 0)
+        $summary = $database.SummaryInformation(0)
+        return [string]$summary.Property(7)
+    }
+    finally {
+        foreach ($comObject in @($summary, $database, $installer)) {
+            if ($null -ne $comObject -and [Runtime.InteropServices.Marshal]::IsComObject($comObject)) {
+                [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($comObject)
+            }
+        }
+    }
+}
+
+function Get-MsiInstallFolderComponentAttributes {
+    param([Parameter(Mandatory)][string]$Path)
+    $installer = $null
+    $database = $null
+    $view = $null
+    $record = $null
+    $attributes = New-Object 'System.Collections.Generic.List[int]'
+    try {
+        $installer = New-Object -ComObject WindowsInstaller.Installer
+        $database = $installer.OpenDatabase((Resolve-Path -LiteralPath $Path).Path, 0)
+        $view = $database.OpenView(
+            "SELECT ``Attributes`` FROM ``Component`` WHERE ``Directory_``='INSTALLFOLDER'")
+        $null = $view.Execute()
+        while ($null -ne ($record = $view.Fetch())) {
+            $attributes.Add([int]$record.IntegerData(1))
+            [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($record)
+            $record = $null
+        }
+        return $attributes.ToArray()
+    }
+    finally {
+        if ($null -ne $view) { try { $null = $view.Close() } catch { } }
+        foreach ($comObject in @($record, $view, $database, $installer)) {
+            if ($null -ne $comObject -and [Runtime.InteropServices.Marshal]::IsComObject($comObject)) {
+                [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($comObject)
+            }
+        }
+    }
+}
+
+function Get-MsiScalar {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Query
+    )
+    $installer = $null
+    $database = $null
+    $view = $null
+    $record = $null
+    try {
+        $installer = New-Object -ComObject WindowsInstaller.Installer
+        $database = $installer.OpenDatabase((Resolve-Path -LiteralPath $Path).Path, 0)
+        $view = $database.OpenView($Query)
+        $null = $view.Execute()
+        $record = $view.Fetch()
+        if ($null -eq $record) { throw "MSI query returned no rows: $Query" }
+        return [string]$record.StringData(1)
+    }
+    finally {
+        if ($null -ne $view) { try { $null = $view.Close() } catch { } }
+        foreach ($comObject in @($record, $view, $database, $installer)) {
+            if ($null -ne $comObject -and [Runtime.InteropServices.Marshal]::IsComObject($comObject)) {
+                [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($comObject)
+            }
+        }
+    }
+}
+
+function Remove-OwnedTestTree {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$AllowedParent
+    )
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $fullPath = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $fullParent = [IO.Path]::GetFullPath($AllowedParent).TrimEnd('\')
+    if (-not $fullPath.StartsWith($fullParent + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to remove test path outside the owned temporary parent."
+    }
+    Remove-Item -LiteralPath $fullPath -Recurse -Force
+}
+
+$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\..')).Path
+$productWxs = Join-Path $repoRoot 'agent\installer\Product.wxs'
+$legacyWxs = Join-Path $PSScriptRoot 'Legacy1210X86.wxs'
+$rollbackSeam = Join-Path $PSScriptRoot 'New-ForcedRollbackProduct.ps1'
+$validator = Join-Path $repoRoot 'agent\Test-MilepostMsi.ps1'
+$agentProject = Join-Path $repoRoot 'agent\EightWestAgent\EightWestAgent.csproj'
+$agentBin = Join-Path $repoRoot 'agent\EightWestAgent\bin\Release\net48'
+
+$versionNode = Select-Xml -LiteralPath $agentProject -XPath '/Project/PropertyGroup/Version' |
+    Select-Object -First 1
+if ($null -eq $versionNode -or [string]::IsNullOrWhiteSpace($versionNode.Node.InnerText)) {
+    throw 'Could not determine the agent version from EightWestAgent.csproj.'
+}
+$msiVersion = $versionNode.Node.InnerText.Trim()
+if (($msiVersion -split '\.').Count -eq 3) { $msiVersion += '.0' }
+
+$wix = Get-Command wix -ErrorAction Stop
+$wixVersion = (& $wix.Source --version | Out-String).Trim()
+if ($LASTEXITCODE -ne 0 -or $wixVersion -notmatch '^5\.0\.2(?:\+|$)') {
+    throw "WiX 5.0.2 is required; received '$wixVersion'."
+}
+
+$tempParent = if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) {
+    [IO.Path]::GetTempPath()
+} else {
+    $env:RUNNER_TEMP
+}
+$testRoot = Join-Path $tempParent ('milepost-msi-architecture-' + [guid]::NewGuid().ToString('N'))
+$bindDir = Join-Path $testRoot 'bind'
+$x64Msi = Join-Path $testRoot 'milepost-actual-x64.msi'
+$guardedX86Msi = Join-Path $testRoot 'milepost-product-x86-must-not-exist.msi'
+$x86Msi = Join-Path $testRoot 'milepost-deliberate-x86.msi'
+$rollbackMsi = Join-Path $testRoot 'milepost-forced-rollback-x64.msi'
+$rollbackWxs = Join-Path $testRoot 'Product.ForcedRollback.wxs'
+
+try {
+    New-Item -ItemType Directory -Path $bindDir -Force | Out-Null
+
+    & dotnet build $agentProject -c Release --nologo
+    if ($LASTEXITCODE -ne 0) { throw "Agent build failed with exit code $LASTEXITCODE." }
+
+    foreach ($name in @('EightWestAgent.exe', 'SharpSnmpLib.dll')) {
+        $source = Join-Path $agentBin $name
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+            throw "Agent build output is missing $name."
+        }
+        Copy-Item -LiteralPath $source -Destination (Join-Path $bindDir $name)
+    }
+    # WiX only packages this inert copy; no installer is launched by this test.
+    Copy-Item -LiteralPath (Join-Path $agentBin 'EightWestAgent.exe') `
+        -Destination (Join-Path $bindDir 'rustdesk-setup.exe')
+
+    & $wix.Source build -arch x64 $productWxs -ext WixToolset.Util.wixext `
+        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" -b $bindDir -o $x64Msi
+    if ($LASTEXITCODE -ne 0) { throw "Production x64 MSI build failed with exit code $LASTEXITCODE." }
+
+    & $validator -MsiPath $x64Msi -ExpectedVersion $msiVersion
+    if ($LASTEXITCODE -ne 0) { throw "The actual x64 MSI validator exited $LASTEXITCODE." }
+
+    # Inspect the compiled tables, not just Product.wxs: destructive legacy cleanup
+    # is authorized only by an elevated commit custom action. The MSI-owned pending
+    # value is invalid as a version and is therefore fail-closed before commit.
+    $commitType = [int](Get-MsiScalar -Path $x64Msi -Query `
+        "SELECT ``Type`` FROM ``CustomAction`` WHERE ``Action``='MarkInstallCommitted'")
+    $commitSource = Get-MsiScalar -Path $x64Msi -Query `
+        "SELECT ``Source`` FROM ``CustomAction`` WHERE ``Action``='MarkInstallCommitted'"
+    $commitTarget = Get-MsiScalar -Path $x64Msi -Query `
+        "SELECT ``Target`` FROM ``CustomAction`` WHERE ``Action``='MarkInstallCommitted'"
+    $commitSequence = [int](Get-MsiScalar -Path $x64Msi -Query `
+        "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action``='MarkInstallCommitted'")
+    $commitCondition = Get-MsiScalar -Path $x64Msi -Query `
+        "SELECT ``Condition`` FROM ``InstallExecuteSequence`` WHERE ``Action``='MarkInstallCommitted'"
+    $finalizeSequence = [int](Get-MsiScalar -Path $x64Msi -Query `
+        "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action``='InstallFinalize'")
+    $pendingMarker = Get-MsiScalar -Path $x64Msi -Query `
+        "SELECT ``Value`` FROM ``Registry`` WHERE ``Name``='InstallCommitVersion'"
+    $portalDefaultProperty = Get-MsiScalar -Path $x64Msi -Query `
+        "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='PORTALDEFAULTEDFORLEGACYFILE'"
+    $portalDefaultRegistry = Get-MsiScalar -Path $x64Msi -Query `
+        "SELECT ``Value`` FROM ``Registry`` WHERE ``Name``='PortalDefaultedForLegacyFile'"
+    $portalDefaultCondition = Get-MsiScalar -Path $x64Msi -Query `
+        "SELECT ``Condition`` FROM ``InstallExecuteSequence`` WHERE ``Action``='MarkPortalDefaultedForLegacyFile'"
+    if (($commitType -band 512) -eq 0 -or ($commitType -band 1024) -eq 0 -or
+        ($commitType -band 2048) -eq 0 -or ($commitType -band 64) -eq 0 -or
+        ($commitType -band 128) -ne 0 -or $commitSource -cne 'EightWestAgentExe' -or
+        $commitTarget -cne '--mark-install-committed' -or
+        $commitSequence -ge $finalizeSequence -or
+        $commitCondition -cne 'NOT (REMOVE~="ALL")' -or $pendingMarker -cne 'pending') {
+        throw 'The MSI commit marker is not fail-closed, elevated, and transaction-bound.'
+    }
+    if ($portalDefaultProperty -cne '0' -or
+        $portalDefaultRegistry -cne '[PORTALDEFAULTEDFORLEGACYFILE]' -or
+        $portalDefaultCondition -cne
+            'NOT EXISTINGPORTAL32 AND NOT EXISTINGPORTAL64 AND PORTAL = "https://support.8westit.com"') {
+        throw 'The compiled MSI cannot distinguish a newly defaulted portal from prior canonical state.'
+    }
+
+    # Product.wxs itself must refuse an x86 build before an artifact exists. The
+    # post-build validator below remains a separate negative control over a real
+    # Intel MSI reconstructed from the field package.
+    $guardOutput = (& $wix.Source build -arch x86 $productWxs -ext WixToolset.Util.wixext `
+        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" -b $bindDir -o $guardedX86Msi 2>&1 |
+        Out-String)
+    $guardExit = $LASTEXITCODE
+    if ($guardExit -eq 0 -or (Test-Path -LiteralPath $guardedX86Msi)) {
+        throw 'Product.wxs emitted an x86 MSI instead of failing at preprocessing.'
+    }
+    if ($guardOutput -notmatch 'must be built with WiX -arch x64') {
+        throw 'Product.wxs rejected x86 without the expected fail-closed architecture diagnostic.'
+    }
+
+    & $wix.Source build -arch x86 $legacyWxs -b $bindDir -o $x86Msi
+    if ($LASTEXITCODE -ne 0) { throw "Deliberate x86 MSI build failed with exit code $LASTEXITCODE." }
+    $x86Template = Get-MsiSummaryTemplate -Path $x86Msi
+    if ($x86Template -notmatch '^Intel(?:;|$)') {
+        throw "The deliberate negative-control MSI was not actually x86 (Template='$x86Template')."
+    }
+    $legacyAttributes = @(Get-MsiInstallFolderComponentAttributes -Path $x86Msi)
+    if ($legacyAttributes.Count -ne 4 -or
+        @($legacyAttributes | Where-Object { ($_ -band 256) -eq 0 }).Count -ne 0) {
+        throw 'The x86 negative control no longer reconstructs the four always64 field components.'
+    }
+
+    $wasRejected = $false
+    try {
+        & $validator -MsiPath $x86Msi -ExpectedVersion '1.21.0.0'
+    }
+    catch {
+        if ($_.Exception.Message -notmatch 'not an x64 MSI') { throw }
+        $wasRejected = $true
+    }
+    if (-not $wasRejected) {
+        throw 'The fail-closed MSI validator accepted a genuine x86 artifact.'
+    }
+
+    $productSourceHash = (Get-FileHash -LiteralPath $productWxs -Algorithm SHA256).Hash
+    & $rollbackSeam -InputWxs $productWxs -OutputWxs $rollbackWxs
+    if ((Get-FileHash -LiteralPath $productWxs -Algorithm SHA256).Hash -cne $productSourceHash) {
+        throw 'The CI rollback seam modified production Product.wxs.'
+    }
+    & $wix.Source build -arch x64 $rollbackWxs `
+        -ext WixToolset.Util.wixext -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" `
+        -b $bindDir -o $rollbackMsi
+    if ($LASTEXITCODE -ne 0) { throw "Rollback-probe MSI build failed with exit code $LASTEXITCODE." }
+    & $validator -MsiPath $rollbackMsi -ExpectedVersion $msiVersion
+
+    $removeSequence = [int](Get-MsiScalar -Path $rollbackMsi -Query `
+        "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action``='RemoveExistingProducts'")
+    $failureSequence = [int](Get-MsiScalar -Path $rollbackMsi -Query `
+        "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action``='ForceRollbackAfterRemove'")
+    $failureType = [int](Get-MsiScalar -Path $rollbackMsi -Query `
+        "SELECT ``Type`` FROM ``CustomAction`` WHERE ``Action``='ForceRollbackAfterRemove'")
+    $failureCondition = Get-MsiScalar -Path $rollbackMsi -Query `
+        "SELECT ``Condition`` FROM ``InstallExecuteSequence`` WHERE ``Action``='ForceRollbackAfterRemove'"
+    if ($failureSequence -le $removeSequence -or $failureType -ne 19 -or
+        $failureCondition -cne 'WIX_UPGRADE_DETECTED' -or
+        (Get-FileHash -LiteralPath $x64Msi -Algorithm SHA256).Hash -ceq
+            (Get-FileHash -LiteralPath $rollbackMsi -Algorithm SHA256).Hash) {
+        throw 'The rollback probe is not a conditioned Type-19 failure after RemoveExistingProducts.'
+    }
+
+    Write-Host "PASS: actual production MSI is x64, canonical, and version $msiVersion."
+    Write-Host 'PASS: compiled MSI cleanup marker is pending until an elevated commit custom action succeeds.'
+    Write-Host 'PASS: Product.wxs refused x86 during WiX preprocessing and emitted no package.'
+    Write-Host "PASS: actual x86 negative control (Template='$x86Template', always64 components) was rejected."
+    Write-Host "PASS: x64 rollback probe is a Type-19 failure after RemoveExistingProducts."
+}
+finally {
+    # Test-MilepostMsi.ps1 opens the MSI through Windows Installer COM. Force
+    # finalization before deleting the ephemeral files in this same pwsh process.
+    [GC]::Collect()
+    [GC]::WaitForPendingFinalizers()
+    [GC]::Collect()
+    Remove-OwnedTestTree -Path $testRoot -AllowedParent $tempParent
+}

@@ -90,7 +90,9 @@ namespace EightWest.Agent
                 if (!_enabled || _busy) return;
                 _busy = true; _cancel = false;
             }
-            new Thread(RunCycle) { IsBackground = true, Name = "SnmpCollector" }.Start();
+            // RunCycle already has its own lease-release finally; BackgroundWork adds the
+            // process-wide outer boundary in case even that supervisor path regresses.
+            BackgroundWork.Start("SnmpCollector", RunCycle);
         }
 
         public static void Stop()
@@ -135,15 +137,14 @@ namespace EightWest.Agent
 
                     var renewDone = new ManualResetEvent(false);
                     var leaseAlive = true;
-                    var renewer = new Thread(() =>
+                    var renewer = BackgroundWork.Start("SnmpLeaseRenew", () =>
                     {
                         while (!renewDone.WaitOne(TimeSpan.FromSeconds(60)) && !_cancel)
                         {
                             var status = Renew(leaseToken, generation);
                             if (!string.Equals(status, "renewed", StringComparison.Ordinal)) { leaseAlive = false; _cancel = true; break; }
                         }
-                    }) { IsBackground = true, Name = "SnmpLeaseRenew" };
-                    renewer.Start();
+                    }, ex => { leaseAlive = false; _cancel = true; });
 
                     Dictionary<string, object> reportBody = null;
                     Func<bool> reportAllowed = null;

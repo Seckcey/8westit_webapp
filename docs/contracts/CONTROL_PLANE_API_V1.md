@@ -68,6 +68,13 @@ new endpoint file that is not added here — or that matches no known auth class
 | `policies.php` | session-page-admin | Policy & device-group authoring (Phase 1F.2). |
 | `policy_preview.php` | session-page-admin | Read-only effective-policy preview (Phase 1F.1). |
 | `script_catalog.php` | session-page-admin | Built-in script catalog review + import into the library (Script Library v1.1; import creates inert `scripts` rows only — activates nothing). |
+| `script_library.php` | session-page-admin | GET-only Script Library hub: body-free Community/Mine summaries, escaped frozen detail, and a read-only Built-in view. A literal-true, default-off gate may issue one session-bound import intent only from a complete visible Community detail; an older-copy link may open the separate confirmed-upgrade review. The page itself performs no mutation. |
+| `script_library_import.php` | session-page-admin | POST-only, CSRF-protected, default-off Community import action. Accepts only action + opaque review token authority, durably burns the intent before import storage, and may create only a private tenant copy. Import itself cannot publish, withdraw, upgrade, approve scheduled/automatic use, schedule, dispatch, or execute a script; the existing confirmed per-device manual admin run remains available afterward. |
+| `script_library_publish.php` | session-page-admin | POST-only, CSRF-protected, default-off Community publish action. Accepts only action + opaque review token authority, durably burns the intent before storage, and may freeze only the exact approved tenant-owned source version bound by the server-side review. It cannot approve, schedule, automate, dispatch, or execute a script. |
+| `script_library_publish_review.php` | session-page-admin | GET-only exact-source share review. Displays the complete escaped tenant-owned script body, declared risk, derived signals, and current version-bound approval; only the literal-true, default-off publish gate may issue a single-use server-bound publish intent. The page itself performs no mutation. |
+| `script_library_upgrade_review.php` | session-page-admin | GET-only confirmed-upgrade review. Resolves the tenant's unchanged private copy from one visible target publication, displays both complete escaped bodies plus risk/provenance differences, and may issue one single-use server-bound intent only behind its independent literal-true, default-off upgrade gate. The page itself performs no mutation. |
+| `script_library_upgrade.php` | session-page-admin | POST-only, CSRF-protected, default-off confirmed-upgrade action. Requires an explicit finite replacement confirmation plus a single-use reviewed intent, durably burns that intent before storage, and may replace only the exact unchanged private copy with a newer active publication from the same publisher/source lineage. It increments the local version so old approvals become stale and cannot approve, schedule, automate, dispatch, or execute the replacement. |
+| `script_library_withdraw.php` | session-page-admin | POST-only, CSRF-protected owner-withdrawal action. It deliberately has no sharing release gate, accepts only a finite reason code plus opaque review token, durably burns the intent before storage, and may append only the authenticated publishing tenant's exact terminal withdrawal. It never changes an existing private tenant copy. |
 | `tenants.php` | session-page-admin | House-admin tenant lifecycle (Phase 7 T-6): rename, atomic suspend/close with endpoint reclaim to the reserved `8 West Reclaimed Devices` client, pending-work cancellation, pending alert-delivery skip, and undelivered service-outbox dead-lettering; status-only reactivate with manual device/key restoration cannot revive stale outbound work. Includes per-tenant alert recipients. Never creates or deletes tenants; the house tenant is protected; not billing or automatic provisioning/onboarding. |
 | `users.php` | session-page-admin | User management. |
 
@@ -120,6 +127,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | Endpoint | Class | Purpose |
 |---|---|---|
 | `api/svc/job_requeue.php` | service | RT→poll demotion after failed WS delivery (`agent_id`-bound). |
+| `api/svc/logbook_export.php` | export-service | Default-off, **read-only** Logbook export (A03-F08): clients, agents, and detected LAN nodes. Its own credential, never `service_secret`, so a leak of one channel does not surrender the other. Tenant comes from `logbook_export.tenant_id`; a `tenant_id` in the request body is refused rather than ignored. The projection is an allowlist, so no credential, remote-control identity, or logged-in user can travel. Writes only its replay nonce and one audit row. |
 | `api/svc/job_result.php` | service | Job result persistence from the RT channel. |
 | `api/svc/metrics_snapshot.php` | service | Throttled, batched live-metrics persistence — the RT backend's only write path. |
 | `api/svc/tenant_provision.php` | provisioning-service | Default-off 8 West ID MSP registry admission. Exact `{correlation_id,slug,name}` contract; 201 create, 200 exact active retry, fixed 400/401/409/503 refusals. Reserved slugs refuse; retries never reactivate suspended/closed tenants. |
@@ -143,6 +151,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `installer_patched.php` | public-special | LAN push-deploy (PR 2): per-client patched MSI via short-lived install ticket; template verified against the release pin. Behind DEFAULT-OFF `lan_deploy.enabled` (404 while off). |
 | `installer_artifact.php` | public-special | Immutable-delivery verbatim artifact stream via install ticket (Phase 1D). |
 | `mac-install.php` | public-special | macOS installer one-liner (Slice 7.1b): share-token → bash script; binary/key only via short-lived install ticket. Behind DEFAULT-OFF `mac_agent.enabled` (404 while off). |
+| `linux-install.php` | public-special | Linux L1 package/key delivery: signed share token opens a short-lived install ticket; package and enrollment key are fetched separately, never in URLs or process arguments. Behind literal-true, DEFAULT-OFF `linux_agent.enabled` (404 while off), with architecture-specific SHA-256 and Debian metadata verification. |
 | `api/enroll.php` | public-special | Agent enrollment: enrollment key → per-device credential. |
 
 ## Cross-cutting invariants (guarded)
@@ -150,7 +159,13 @@ new endpoint file that is not added here — or that matches no known auth class
 - Every endpoint calls `enforce_https()` (exception: `logout.php`, which only destroys the session).
 - `require_service()` appears **only** under `api/svc/`; `require_agent()` appears **only** under
   `api/` (non-svc). The dedicated provisioning authenticator appears only in
-  `api/svc/tenant_provision.php`. None ever appears in a session surface.
+  `api/svc/tenant_provision.php`, and the dedicated Logbook export authenticator only in
+  `api/svc/logbook_export.php`. None ever appears in a session surface.
+- **Each consumer of the service channel has its own credential.** The real-time backend has
+  `service_secret`; 8 West ID has `tenant_provisioning.secret`; Logbook has
+  `logbook_export.secret`. They are not interchangeable, and the guard enforces that by refusing an
+  endpoint that mixes two mechanisms. One stolen secret compromises one channel, and the audit log
+  can say which system called.
 - The real-time backend has no database: its writes exist only as `service` endpoints above.
 - `jobs.id` stays the canonical idempotency key; jobs rows are minted only via `mp_job_insert()`
   (see `docs/PHASE_1_6_2_JOB_MINT_HELPER.md`) plus the two frozen engine sites.

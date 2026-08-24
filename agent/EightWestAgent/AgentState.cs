@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Web.Script.Serialization;
 
 namespace EightWest.Agent
@@ -34,6 +35,12 @@ namespace EightWest.Agent
     /// </summary>
     public class AgentState
     {
+        public const string RustDeskProvisionOkStatus = "ok";
+        public const string RustDeskProvisionDegradedStatus = "degraded";
+        public const string RustDeskProvisionLegacyStatus = "legacy";
+        public const string RustDeskProvisionRepairApplyingStatus = "repair_applying";
+        public const string RustDeskProvisionRepairRequiredStatus = "repair_required";
+
         public string AgentUid { get; set; } = "";
         public string AuthToken { get; set; } = "";
         public string RustDeskPassword { get; set; } = "";
@@ -48,16 +55,28 @@ namespace EightWest.Agent
 
         /// <summary>
         /// RustDesk credential provisioning state (reliability fix). A password is reported
-        /// to the portal ONLY when <see cref="RustDeskPasswordApplied"/> is true — i.e. the
-        /// `--password` command verifiably succeeded on this endpoint. Status values:
-        /// "" (never attempted), "ok", "failed", "legacy" (password predates verification —
-        /// grandfathered on upgrade so an agent update never rotates or re-applies it).
+        /// to the portal ONLY when <see cref="HasVerifiedRustDeskCredential"/> is true — i.e.
+        /// the `--password` command verifiably succeeded on this endpoint. Canonical values:
+        /// "" (never attempted), "applying", "ok", "degraded" (retryable optional failure),
+        /// "legacy" (password predates verification), and "repair_required" (an explicit
+        /// credential mutation may have occurred but could not be verified, so routine work
+        /// may neither report nor rotate it). "repair_applying" is the durable crash marker
+        /// for explicit Repair. Older "failed"/"interrupted" values
+        /// normalize to "degraded" so the portal and runtime use one retryable-failure term.
         /// Detail strings are sanitized (never contain the password).
         /// </summary>
         public bool RustDeskPasswordApplied { get; set; } = false;
         public string RustDeskProvisionStatus { get; set; } = "";
         public string RustDeskProvisionDetail { get; set; } = "";
         public string RustDeskProvisionAtUtc { get; set; } = "";
+
+        /// <summary>
+        /// Persistent optional-provisioning retry ledger. A blocked/quarantined installer must
+        /// not be relaunched immediately after every Milepost service restart. The Worker applies
+        /// a bounded 10m/30m/1h/2h/6h schedule and clears it after verified success.
+        /// </summary>
+        public int RustDeskProvisionFailureCount { get; set; } = 0;
+        public string RustDeskProvisionNextAttemptAtUtc { get; set; } = "";
 
         /// <summary>Last controlled RustDesk update outcome ("" | "ok" | "failed") + sanitized detail.</summary>
         public string RustDeskUpdateStatus { get; set; } = "";
@@ -159,25 +178,52 @@ namespace EightWest.Agent
         // JavaScriptSerializer skips it (never leaks into state.json; no [ScriptIgnore]).
         private readonly object _updateLock = new object();
 
-        private static string Dir =>
+        // Assertion-harness seam. Null in production; tests point it at an isolated temp folder.
+        public static string StorageDirectoryOverrideForTests;
+
+        private static string Dir => StorageDirectoryOverrideForTests ??
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
                          "8WestIT", "Agent");
 
         private static string FilePath => Path.Combine(Dir, "state.json");
+        private static string BackupFilePath => Path.Combine(Dir, "state.json.bak");
+
+        // Static: an old background worker and a newly loaded AgentState must still serialize
+        // access to the one machine file. An instance lock cannot protect that handoff.
+        private static readonly object FileGate = new object();
 
         public static AgentState Load()
         {
+            lock (FileGate)
+            {
+                AgentState loaded;
+                if (TryLoadFile(FilePath, out loaded)) return loaded;
+
+                if (File.Exists(FilePath))
+                    RuntimeDiagnostics.Phase("state_primary_invalid");
+
+                if (TryLoadFile(BackupFilePath, out loaded))
+                {
+                    RuntimeDiagnostics.Phase("state_recovered_from_backup");
+                    return loaded;
+                }
+
+                return new AgentState();
+            }
+        }
+
+        private static bool TryLoadFile(string path, out AgentState state)
+        {
+            state = null;
             try
             {
-                if (File.Exists(FilePath))
-                {
-                    var s = new JavaScriptSerializer().Deserialize<AgentState>(File.ReadAllText(FilePath))
-                            ?? new AgentState();
-                    return NormalizeLoaded(s);
-                }
+                if (!File.Exists(path)) return false;
+                var parsed = new JavaScriptSerializer().Deserialize<AgentState>(File.ReadAllText(path));
+                if (parsed == null) return false;
+                state = NormalizeLoaded(parsed);
+                return true;
             }
-            catch { /* fall through to new */ }
-            return new AgentState();
+            catch { return false; }
         }
 
         /// <summary>
@@ -196,6 +242,8 @@ namespace EightWest.Agent
             if (s.RustDeskProvisionStatus == null) s.RustDeskProvisionStatus = "";
             if (s.RustDeskProvisionDetail == null) s.RustDeskProvisionDetail = "";
             if (s.RustDeskProvisionAtUtc == null) s.RustDeskProvisionAtUtc = "";
+            if (s.RustDeskProvisionFailureCount < 0) s.RustDeskProvisionFailureCount = 0;
+            if (s.RustDeskProvisionNextAttemptAtUtc == null) s.RustDeskProvisionNextAttemptAtUtc = "";
             if (s.RustDeskRelayHost == null) s.RustDeskRelayHost = "";
             if (s.RustDeskRelayKey == null) s.RustDeskRelayKey = "";
             if (s.RustDeskUpdateStatus == null) s.RustDeskUpdateStatus = "";
@@ -223,9 +271,34 @@ namespace EightWest.Agent
                 && s.RustDeskProvisionStatus.Length == 0)
             {
                 s.RustDeskPasswordApplied = true;
-                s.RustDeskProvisionStatus = "legacy";
+                s.RustDeskProvisionStatus = RustDeskProvisionLegacyStatus;
                 s.RustDeskProvisionDetail = "password predates apply-verification (set by agent <= 1.5.x)";
             }
+            // 1.21.1 used the same failed/applying tokens for first-time provisioning and
+            // explicit credential Repair. A repair failure restored the old Applied=true flag
+            // even after the daemon might have accepted a new password, so blindly converting
+            // every old failure to retryable degraded can resurrect/report the wrong password.
+            // Only the unmistakably unprovisioned shape (no applied proof, no stored password,
+            // no repair/daemon-ack detail) may auto-retry. Every ambiguous credential-bearing
+            // legacy shape requires another explicit Repair and is never reportable.
+            var legacyFailure = s.RustDeskProvisionStatus == "failed"
+                || s.RustDeskProvisionStatus == "interrupted"
+                || s.RustDeskProvisionStatus == "applying";
+            var detail = s.RustDeskProvisionDetail ?? "";
+            var legacyMayBeRepair = s.RustDeskPasswordApplied
+                || !string.IsNullOrEmpty(s.RustDeskPassword)
+                || detail.IndexOf("repair", StringComparison.OrdinalIgnoreCase) >= 0
+                || detail.IndexOf("daemon ack", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (legacyFailure && legacyMayBeRepair)
+            {
+                s.RustDeskPasswordApplied = false;
+                s.RustDeskProvisionStatus = RustDeskProvisionRepairRequiredStatus;
+                s.RustDeskProvisionDetail =
+                    "legacy credential mutation was interrupted or unverified; explicit Repair is required";
+            }
+            else if (s.RustDeskProvisionStatus == "failed"
+                || s.RustDeskProvisionStatus == "interrupted")
+                s.RustDeskProvisionStatus = RustDeskProvisionDegradedStatus;
             // CRASH RECOVERY: "applying" is written just before a --password attempt. Seeing
             // it at load means the process died mid-apply — the endpoint's real password is
             // now UNKNOWN (the daemon may or may not have taken the new one). Treat the
@@ -234,9 +307,17 @@ namespace EightWest.Agent
             if (s.RustDeskProvisionStatus == "applying")
             {
                 s.RustDeskPasswordApplied = false;
-                s.RustDeskProvisionStatus = "interrupted";
+                s.RustDeskProvisionStatus = RustDeskProvisionDegradedStatus;
                 s.RustDeskProvisionDetail = "a password apply was interrupted (service restart/power loss) — re-provisioning";
             }
+            if (s.RustDeskProvisionStatus == RustDeskProvisionRepairApplyingStatus)
+            {
+                s.RustDeskPasswordApplied = false;
+                s.RustDeskProvisionStatus = RustDeskProvisionRepairRequiredStatus;
+                s.RustDeskProvisionDetail = "credential repair was interrupted; explicit Repair is required";
+            }
+            if (s.RustDeskProvisionStatus == RustDeskProvisionRepairRequiredStatus)
+                s.RustDeskPasswordApplied = false;
             return s;
         }
 
@@ -246,8 +327,53 @@ namespace EightWest.Agent
         /// portal treats as "keep what you have". Centralized so no caller can bypass the
         /// applied-check. Exercised directly by tests.
         /// </summary>
+        public bool HasVerifiedRustDeskCredential()
+            => RustDeskPasswordApplied
+               && !string.IsNullOrEmpty(RustDeskPassword)
+               && RustDeskProvisionStatus != RustDeskProvisionLegacyStatus
+               && RustDeskProvisionStatus != RustDeskProvisionRepairRequiredStatus
+               && RustDeskProvisionStatus != RustDeskProvisionRepairApplyingStatus;
+
+        public bool RustDeskCredentialNeedsExplicitRepair()
+            => RustDeskProvisionStatus == RustDeskProvisionLegacyStatus
+               || RustDeskProvisionStatus == RustDeskProvisionRepairRequiredStatus
+               || RustDeskProvisionStatus == RustDeskProvisionRepairApplyingStatus;
+
         public string ReportablePassword()
-            => RustDeskPasswordApplied ? (RustDeskPassword ?? "") : "";
+            => HasVerifiedRustDeskCredential() ? (RustDeskPassword ?? "") : "";
+
+        /// <summary>Pure retry schedule: first failure 10m, then 30m, 1h, 2h, capped at 6h.</summary>
+        public static TimeSpan RustDeskProvisionRetryDelay(int consecutiveFailures)
+        {
+            if (consecutiveFailures <= 1) return TimeSpan.FromMinutes(10);
+            if (consecutiveFailures == 2) return TimeSpan.FromMinutes(30);
+            if (consecutiveFailures == 3) return TimeSpan.FromHours(1);
+            if (consecutiveFailures == 4) return TimeSpan.FromHours(2);
+            return TimeSpan.FromHours(6);
+        }
+
+        /// <summary>Pure/mutating seam; caller persists with Save/SaveStateQuiet.</summary>
+        public TimeSpan ApplyRustDeskProvisionFailure(DateTime nowUtc)
+        {
+            if (RustDeskProvisionFailureCount < int.MaxValue) RustDeskProvisionFailureCount++;
+            var delay = RustDeskProvisionRetryDelay(RustDeskProvisionFailureCount);
+            RustDeskProvisionNextAttemptAtUtc = nowUtc.ToUniversalTime().Add(delay).ToString("o");
+            return delay;
+        }
+
+        public bool ShouldAttemptRustDeskProvision(DateTime nowUtc)
+        {
+            if (!DateTime.TryParse(RustDeskProvisionNextAttemptAtUtc, null,
+                    System.Globalization.DateTimeStyles.RoundtripKind, out var next)) return true;
+            return nowUtc.ToUniversalTime() >= next.ToUniversalTime();
+        }
+
+        /// <summary>Pure/mutating seam; caller persists with Save/SaveStateQuiet.</summary>
+        public void ResetRustDeskProvisionBackoff()
+        {
+            RustDeskProvisionFailureCount = 0;
+            RustDeskProvisionNextAttemptAtUtc = "";
+        }
 
         /// <summary>
         /// Apply a portal RustDesk directive to durable state. Pure/no I/O so callers can save
@@ -266,19 +392,40 @@ namespace EightWest.Agent
             return true;
         }
 
-        // Serializes Save() end-to-end: multiple threads persist state (main loop, RT,
-        // patch/winget/RustDesk background ops). Also taken around the list locks so the
-        // serializer can never walk SeenJobIds/ResultOutbox mid-mutation.
-        private readonly object _saveLock = new object();
-
         public void Save()
         {
-            lock (_saveLock)
-            lock (SeenJobIds)
-            lock (ResultOutbox)
+            lock (FileGate)
             {
+                string json;
+                lock (SeenJobIds)
+                lock (ResultOutbox)
+                    json = new JavaScriptSerializer().Serialize(this);
+
                 Directory.CreateDirectory(Dir);
-                File.WriteAllText(FilePath, new JavaScriptSerializer().Serialize(this));
+                var tempPath = Path.Combine(Dir, "state.json.tmp."
+                    + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    // Same-volume, write-through staging: the live state file is never opened
+                    // with truncate semantics. Flush(true) pushes data before the atomic rename.
+                    using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write,
+                               FileShare.None, 4096, FileOptions.WriteThrough))
+                    using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+                    {
+                        writer.Write(json);
+                        writer.Flush();
+                        stream.Flush(true);
+                    }
+
+                    if (File.Exists(FilePath))
+                        File.Replace(tempPath, FilePath, BackupFilePath, ignoreMetadataErrors: true);
+                    else
+                        File.Move(tempPath, FilePath);
+                }
+                finally
+                {
+                    try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                }
             }
         }
 

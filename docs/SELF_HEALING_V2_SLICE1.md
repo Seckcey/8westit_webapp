@@ -1,0 +1,163 @@
+# Self-Healing v2 — Slice 1 safety and outcome contract
+
+**Status (updated 2026-08-24): Slice 1 is deployed, canary-proven, and live for both active tenants.** The application
+was dark-deployed first, and the source chain plus all four ordered database foundations remain live at portal
+release `17b8fadf7eb1f468b7e9760aa32a488c36686b3e`. The passive verifier and event runner execute every minute.
+The named Spooler canary first produced `healed / alert_resolved` on `8WV-FRANKIE` with no foreign-device or
+foreign-tenant job. Frankie then authorized direct pre-launch activation: each active tenant now has all 47
+Built-in scripts and one global production-signal policy. Production feedback showed that stopped
+Manual/Trigger Start services are not valid outage signals: BITS and Windows Update monitoring and
+automations were contained on 2026-08-24. Each tenant now has four enabled rules covering three guarded
+repairs. See the [`canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md) and
+[`production activation record`](deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
+
+## What Slice 1 adds
+
+Slice 1 turns an automatic-fix job into a measured recovery workflow instead of treating process exit code
+zero as proof that the problem was fixed. It adds:
+
+- an exact, catalog-bound repair policy for approved Windows repairs;
+- exact alert rule, metric, and instance matching (the legacy substring engine remains compatible);
+- recent-online, Windows capability, isolation, maintenance-window, tenant-rate, daily-rate, cooldown, and
+  circuit-breaker checks before a job reservation;
+- a five-minute queued-job claim deadline with a second current safety/kill-switch check before the agent
+  may receive the repair payload;
+- an immutable dispatch snapshot tied to the version-bound automation approval fingerprint;
+- a seven-state outcome lifecycle; and
+- a passive verifier that converges outcomes even when the dispatch master switch is off.
+
+The expanded built-in library contains 47 scripts. Only three synchronous, measurable repairs are candidates
+for v2 event automation: low-disk temp cleanup, Print Spooler start/restart, and Defender signature update.
+BITS and Windows Update repair scripts remain available for manual, diagnosis-led use, but an idle stopped
+state alone is normal for those Manual/Trigger Start services and is not a self-healing signal. The other
+scripts remain manual or scheduled. Being in the catalog does not import, approve, enable, schedule, or run
+a script.
+
+## Outcome lifecycle
+
+```text
+dispatched -> job_done -> verification_pending -> healed
+       |              |                       -> not_healed
+       |              |                       -> no_fresh_evidence
+       +--------------+-----------------------+-> failed
+```
+
+The agent's terminal result may advance a run to `job_done`, or to `failed` for an error/non-zero exit. Only
+the passive verifier may declare `healed`. It requires all of the following evidence after the job terminal
+time:
+
+1. a fresh evaluation of the original agent and exact alert rule, no later than the verification deadline;
+2. the original alert is explicitly resolved after the job finished and no later than that deadline;
+3. the fresh alert state is clear; and
+4. no newer open/acknowledged alert exists for that same agent and rule.
+
+At the deadline, fresh telemetry with the condition still open becomes `not_healed`; no fresh evaluation
+becomes `no_fresh_evidence`. Missing or contradictory references become `failed`. No state contains raw job
+output, script bodies, payloads, credentials, or driver errors.
+
+`done` therefore means only that the script process completed. It never means the alert recovered.
+
+## Dispatch boundary
+
+Every v2 dispatch is still protected by the existing master switch and exact version-bound approvals. Inside
+the same transaction that locks those approvals, the engine must re-read and verify:
+
+- the alert is still open and matches the exact approved rule/metric/instance;
+- the endpoint still belongs to the bound active tenant and is not archived or isolated;
+- it is a recently seen Windows endpoint advertising `powershell_jobs`;
+- no matching maintenance window is active (a storage error refuses dispatch);
+- the automation cooldown and daily cap remain available;
+- the tenant-wide hourly ceiling remains available; and
+- the automation's consecutive-failure circuit is closed.
+
+The run reservation, locked script job, approval fingerprint, trigger snapshot, and initial `dispatched`
+outcome are one atomic unit. A failure rolls the whole unit back. Slice 1 has no automatic retry and never
+auto-disables a rule; the bounded circuit simply refuses more work until a verified recovery resets it or the
+failure window expires.
+
+Reservation is not permission to execute forever. A queued v2 repair is claimable for five minutes only. At
+claim time Milepost must still see the original alert open, the same active tenant and eligible endpoint, no
+isolation or maintenance window, the current exact catalog/approval contract, the automation row On, and the
+master switch On. A failed claim check expires the job without returning its payload and records a failed,
+expired outcome. The passive verifier provides the same expiry backstop when an offline agent never polls.
+A claimed PowerShell/CMD repair that never reports a result is likewise expired after the existing 15-minute
+shell-job cutoff and converges to `failed/job_expired`; long-running installer job classes keep their existing
+90-minute behavior and are not shortened by this v2 sweep.
+
+The claim-time libraries are mandatory dependencies of the polling endpoint. A partial code release that is
+missing the v2 provenance or approval runtime fails closed before any payload is returned. A future rollback
+after activation must first turn the gates Off and prove there are no queued or running v2 repairs; reverting
+to older claim code while managed work remains is not a supported rollback path.
+
+PowerShell/CMD execution remains Windows-only through the existing platform and `powershell_jobs` capability
+gate. Mac and Linux endpoints are ineligible by construction.
+
+## Database and compatibility boundary
+
+The dated Slice 1 migration creates two empty, additive tables:
+
+- one v2 policy row per opted-in automation; and
+- one outcome row per v2 automation run.
+
+There is no backfill. Historical automation runs remain explicitly untracked, and existing automations keep
+their legacy substring semantics and existing approval fingerprints unless an operator deliberately converts
+one to v2. Both new tables inherit tenant ownership through the existing automation/run lineage; every runtime
+query must join through a tenant-predicated automation row.
+
+Outcome history is retained with that lineage. Once a v2 outcome exists, the database refuses deletion of
+its automation run and any parent automation or script whose cascade would erase it. The operator must turn
+the automatic fix Off instead. Automations and legacy runs with no v2 outcome remain deletable. A future
+retention/purge feature would need a separately designed tenant-owned snapshot ledger; Slice 1 does not
+silently discard recovery evidence.
+
+Creating or editing any automation still leaves it **Off**. An imported catalog script is still inert. A v2
+policy must use a byte-current, human-authored catalog script and one of that script's exact approved triggers;
+legacy aliases and modified copies are not eligible.
+
+## Protected migration plumbing
+
+The repository now contains the protected `self_healing_v2` migration path needed before any portal release
+that includes this runtime. It pins the exact migration bytes, verifies the complete two-table schema (including
+the actual named CHECK clauses), checks both parent tables for foreign-key compatibility before the first
+auto-committing CREATE, and writes a receipt only after a verified backup and an exact empty post-state.
+
+MySQL can commit the first CREATE even if the second later fails. Recovery therefore never claims transaction
+rollback: it may resume only from the exact empty `automation_v2_policies`-only prefix with the original,
+identity-bound pre-DDL intent and byte-verified backup. Outcomes-first, populated-before-receipt, malformed,
+or receipted-but-drifted states are refused for manual review. A mandatory first-release gate also refuses
+`migration=none` (or a different migration) when the target introduces Self-Healing v2 and the accepted live
+commit does not yet contain its migration marker.
+
+The database portion of this deployment plumbing is now live. Production-side tools were synchronized from
+exact source target `2470415280e8eda2638d62c5a9ad17ca2d7fe36a` and hash-verified, then protected database-only
+run [`32554087421`](https://github.com/Seckcey/8westit_webapp/actions/runs/32554087421) made a verified backup,
+applied the migration, verified both exact tables empty, and wrote receipt
+`milepost-migration-receipt-20260822T052054Z-2470415280e8eda2638d62c5a9ad17ca2d7fe36a.json`. The dark portal
+code later deployed at `17b8fadf7eb1f468b7e9760aa32a488c36686b3e` through run `32556446765`, with
+zero-delta post-audit `32556536097`. On
+2026-08-22 the passive verifier was installed every minute, the event runner was corrected from every 24
+minutes to every minute, and the bounded Frankie success canary produced one retained `healed` outcome.
+Foundation evidence is in the
+[`database-foundation production record`](deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md);
+runtime evidence is in the
+[`Frankie canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md).
+
+## Separate gates after Slice 1
+
+1. Review and merge the implementation and follow-on source chain. **Complete in GitHub through PR #384 at
+   `2470415280e8eda2638d62c5a9ad17ca2d7fe36a`; this is merge evidence, not portal-deployment evidence.**
+2. Synchronize and hash-check the exact protected migration/deployment tools as one reviewed unit.
+   **Complete for the four-migration chain.** Archive SHA-256
+   `f4a1abb2fcbf1f99c79a0ff8b3bbed133e1c86bf121d098dcb3ee9bb09f3e793`; the prior tools remain in a
+   server-side rollback directory.
+3. Reconcile the current production host, checkout, exact SHA, database state, cron inventory, automation
+   switches, enabled rows, and approval inventory. **Complete for the dark release: the live portal is
+   `17b8fadf7eb1f468b7e9760aa32a488c36686b3e`; exact-tree and zero-delta post-audit evidence passed.**
+4. Deploy dark. **Complete.** The pinned v2 migration and all three dependent script-library migrations are
+   verified and the portal source is deployed.
+5. Separately authorize one named Windows house device and exact repair. **Complete:** the Frankie Spooler
+   canary proved fresh recovery, outcome verification, tenant/device isolation, and zero jobs to foreign or
+   ineligible endpoints; its temporary controls are back Off.
+6. Expand only after explicit approval. **Complete for the two active pre-launch tenants on 2026-08-22, then
+   narrowed from production feedback on 2026-08-24.** The BITS and Windows Update rules are Off; the remaining
+   four rules per tenant cover three repairs. Future real alerts remain the feedback loop.

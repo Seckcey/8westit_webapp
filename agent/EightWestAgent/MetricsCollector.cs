@@ -56,6 +56,26 @@ namespace EightWest.Agent
         public void SetWatchedServices(List<string> names)
             => _watchedServices = names ?? new List<string>();
 
+        // Smarter Alerts v1: process presence is policy-driven; Event Log error-burst sensing is
+        // enabled by default and can be explicitly disabled per effective policy.
+        private volatile List<string> _watchedProcesses = new List<string>();
+        private volatile EventLogWatch.Directive _eventLogDirective = new EventLogWatch.Directive();
+        private volatile Dictionary<string, double> _eventLogCache = new Dictionary<string, double>();
+        private DateTime _eventLogNextAt = DateTime.MinValue;
+
+        public void SetWatchedProcesses(List<string> names)
+            => _watchedProcesses = names ?? new List<string>();
+
+        public void SetEventLogWatch(EventLogWatch.Directive directive)
+        {
+            _eventLogDirective = directive ?? new EventLogWatch.Directive();
+            if (!_eventLogDirective.Enabled)
+            {
+                _eventLogCache = new Dictionary<string, double>();
+                _eventLogNextAt = DateTime.MinValue;
+            }
+        }
+
         // Phase 6.1a: AV/EDR posture sensor (SENSING ONLY). The heartbeat "sensor_av_posture"
         // directive toggles it; WMI is queried at most once per directive interval and the result
         // replays into every frame (the _healthCache pattern). Disabled => cache cleared and zero
@@ -151,6 +171,8 @@ namespace EightWest.Agent
             AddDiskSeries(series);
             AddHealthSeries(series);
             AddServiceSeries(series);
+            AddProcessSeries(series);
+            AddEventLogSeries(series);
             AddAvPostureSeries(series);
             AddRwCanarySeries(series);
             AddUsbStorageSeries(series);
@@ -391,6 +413,30 @@ namespace EightWest.Agent
                 catch { /* missing/inaccessible service => 0 (not running) */ }
                 Add(series, "svc_running", name, running);
             }
+        }
+
+        private void AddProcessSeries(List<Dictionary<string, object>> series)
+        {
+            var watch = _watchedProcesses;
+            if (watch == null || watch.Count == 0) return;
+            foreach (var name in watch)
+                Add(series, "proc_running", name, ProcessWatch.IsRunning(name) ? 1.0 : 0.0);
+        }
+
+        private void AddEventLogSeries(List<Dictionary<string, object>> series)
+        {
+            var directive = _eventLogDirective;
+            if (directive == null || !directive.Enabled) return;
+            var now = DateTime.UtcNow;
+            if (now >= _eventLogNextAt)
+            {
+                _eventLogCache = EventLogWatch.SampleErrorCounts(
+                    directive.Logs,
+                    now.AddMinutes(-directive.IntervalMinutes));
+                _eventLogNextAt = now.AddMinutes(directive.IntervalMinutes);
+            }
+            foreach (var row in _eventLogCache)
+                Add(series, "eventlog_error_count", row.Key, row.Value);
         }
 
         // Phase 6.1a: AV/EDR posture (SENSING ONLY). Replays the cached AvPosture samples into

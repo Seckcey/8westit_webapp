@@ -1,0 +1,309 @@
+'use strict';
+
+/**
+ * Milepost 1.21.1 Windows hotfix guard.
+ *
+ * These source/CI contract checks complement (and do not replace) the Windows
+ * artifact tests that compile and inspect real MSI databases and exercise a
+ * faithful reconstruction of the guarded x86-to-x64 major upgrade on an
+ * ephemeral runner.
+ */
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { REPO_ROOT } = require('./_helpers');
+
+const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+const exists = (rel) => fs.existsSync(path.join(REPO_ROOT, rel));
+
+const BUILD_AGENT = read('agent/build-agent.ps1');
+const BUILD_TEMPLATES = read('agent/build-templates.ps1');
+const READINESS = read('agent/signing/Test-AuthenticodeReadiness.ps1');
+const PRODUCT = read('agent/installer/Product.wxs');
+const MSI_VALIDATOR = read('agent/Test-MilepostMsi.ps1');
+const WORKER = read('agent/EightWestAgent/Worker.cs');
+const AGENT_STATE = read('agent/EightWestAgent/AgentState.cs');
+const RUSTDESK = read('agent/EightWestAgent/RustDeskManager.cs');
+const TRUST = read('agent/EightWestAgent/RustDeskInstallerTrust.cs');
+const HTTPS_DOWNLOADER = read('agent/Invoke-MilepostHttpsDownload.ps1');
+const BOOTSTRAP = read('portal/resources/immutable_installer_bootstrap.ps1');
+const INSTALLER_DELIVERY = read('portal/lib/installer_delivery.php');
+const CI = read('.github/workflows/ci.yml');
+
+test('every Milepost MSI build path explicitly selects WiX v5 x64 and validates its artifact', () => {
+  assert.match(BUILD_AGENT, /wix build -arch x64/);
+  assert.match(BUILD_TEMPLATES, /wix build -arch x64[\s\S]*wix build -arch x64/,
+    'both full and lite template branches must select x64');
+  assert.match(READINESS, /wix build -arch x64/);
+  for (const source of [BUILD_AGENT, BUILD_TEMPLATES, READINESS]) {
+    assert.match(source, /Test-MilepostMsi\.ps1/,
+      'each build path must invoke the MSI database validator');
+  }
+});
+
+test('the product is a true x64 major upgrade with protected enrollment logging', () => {
+  assert.match(PRODUCT, /\$\(sys\.BUILDARCH\) != "x64"/);
+  assert.match(PRODUCT, /<\?error[^?]+-arch x64/);
+  assert.match(PRODUCT, /StandardDirectory Id="ProgramFiles64Folder"/);
+  assert.doesNotMatch(PRODUCT, /StandardDirectory Id="ProgramFilesFolder"/);
+  assert.match(PRODUCT, /MajorUpgrade Schedule="afterInstallInitialize"/);
+  assert.match(PRODUCT, /<Launch Condition="VersionNT64"/);
+  assert.match(PRODUCT, /Property Id="ENROLLKEY" Secure="yes" Hidden="yes"/);
+  assert.match(PRODUCT, /RegistrySearch[^>]+Bitness="always64"/);
+  assert.match(PRODUCT, /RegistrySearch[^>]+Bitness="always32"/);
+  assert.match(PRODUCT, /<Version>1\.22\.0<\/Version>|AgentVersion = "1\.22\.0\.0"/);
+});
+
+test('artifact proof inspects MSI metadata, component flags, install root, and WiX helper architecture', () => {
+  assert.match(MSI_VALIDATOR, /SummaryInformation/);
+  assert.match(MSI_VALIDATOR, /\^x64/);
+  assert.match(MSI_VALIDATOR, /Attributes/);
+  assert.match(MSI_VALIDATOR, /-band 256/);
+  assert.match(MSI_VALIDATOR, /ProgramFiles64Folder/);
+  assert.match(MSI_VALIDATOR, /Wix4ExecServiceConfig_X64/);
+  assert.match(MSI_VALIDATOR, /_X86/);
+  assert.ok(exists('agent/installer/tests/Test-InstallerArchitecture.ps1'));
+  assert.match(CI, /Prove produced MSI architecture \(real WiX artifacts\)/);
+});
+
+test('CI contains executable cross-architecture upgrade and repair proof', () => {
+  const integration = read('agent/installer/tests/Invoke-CrossArchitectureUpgradeTest.ps1');
+  const legacy = read('agent/installer/tests/Legacy1210X86.wxs');
+  assert.match(legacy, /Version="1\.21\.0\.0"/);
+  assert.match(legacy, /Bitness="always64"/,
+    'the Intel fixture must retain the field package\'s always-64 components');
+  for (const evidence of [
+    'exactly one expected ARP entry',
+    'Automatic + Running',
+    'Wait-LegacyInstallTreeRemoved -Path $oldInstallDir',
+    'Registry64 value',
+    'ProgramData identity/enrollment state',
+    'Invoke-MsiProductAction -Action Repair',
+  ]) assert.ok(integration.includes(evidence), `missing upgrade proof: ${evidence}`);
+  assert.match(integration,
+    /\$occupiedPaths = @\([\s\S]*?Where-Object \{ Test-Path -LiteralPath \$_ \}[\s\S]*?\)\s*if \(\$existingProducts\.Count/,
+    'the strict-mode preflight must preserve zero/one/many occupied paths as an array');
+  assert.match(integration, /\/l!ie /,
+    'rollback evidence needs only flushed status and error logging');
+  assert.doesNotMatch(integration, /\$arguments\s*=\s*[^\n]*\/l\*v/i,
+    'the upgrade proof must not request a verbose MSI log that can expose legacy enrollment data');
+  assert.ok(integration.includes("'(?im)^Action start [^\\r\\n]*: RemoveExistingProducts\\.\\s*$'"),
+    'the parser must require the exact RemoveExistingProducts start record');
+  assert.ok(integration.includes("'(?im)^Action start [^\\r\\n]*: ForceRollbackAfterRemove\\.\\s*$'"),
+    'the parser must require the exact rollback-action start record');
+
+  const removeStart = /^Action start [^\r\n]*: RemoveExistingProducts\.\s*$/im;
+  const failureStart = /^Action start [^\r\n]*: ForceRollbackAfterRemove\.\s*$/im;
+  const valid = 'Action start 3:10:01: RemoveExistingProducts.\r\n' +
+    'Action ended 3:10:01: RemoveExistingProducts. Return value 1.\r\n' +
+    'Action start 3:10:02: ForceRollbackAfterRemove.\r\n';
+  const hasOrderedStarts = (log) => {
+    const remove = removeStart.exec(log);
+    const failure = failureStart.exec(log);
+    return Boolean(remove && failure && failure.index > remove.index);
+  };
+  assert.ok(hasOrderedStarts(valid),
+    'documented status records must prove the action order');
+  assert.equal(hasOrderedStarts(
+    'Action start 3:10:01: ForceRollbackAfterRemove.\n' +
+    'Action start 3:10:02: RemoveExistingProducts.\n'), false,
+    'reversed action records must not prove transactional sequencing');
+  const endedOnly = 'Action ended 3:10:01: RemoveExistingProducts. Return value 1.\n' +
+    'Action ended 3:10:02: ForceRollbackAfterRemove. Return value 3.\n';
+  assert.doesNotMatch(endedOnly, removeStart);
+  assert.doesNotMatch(endedOnly, failureStart);
+  assert.doesNotMatch('CI rollback proof: failure after RemoveExistingProducts.', removeStart);
+  assert.match(CI, /Invoke-CrossArchitectureUpgradeTest\.ps1/);
+});
+
+test('core startup health precedes optional RustDesk and uses cached remote-support state', () => {
+  const healthy = WORKER.indexOf('RuntimeDiagnostics.Phase("first_heartbeat_succeeded")');
+  const mainLoop = WORKER.slice(WORKER.indexOf('private void MainLoop()'),
+    WORKER.indexOf('private int RunCoreHeartbeatPhase()'));
+  const core = mainLoop.indexOf('var pending = RunCoreHeartbeatPhase();');
+  const queue = mainLoop.indexOf('QueueRustDeskProvisioningIfDue();', core);
+  assert.ok(healthy >= 0 && core >= 0 && queue > core,
+    'RustDesk provisioning must follow first core heartbeat success');
+  assert.match(WORKER, /private void QueueRustDeskProvisioningIfDue\(\)[\s\S]*if \(!_coreHealthy\) return;/,
+    'optional provisioning helper must fail closed until core health is established');
+  assert.match(WORKER, /CachedRustDeskId\(\)/);
+  assert.match(WORKER, /CachedRustDeskVersion\(\)/);
+  assert.match(WORKER, /BackgroundWork\.Start\("RustDeskSetup"/);
+  assert.match(AGENT_STATE, /RustDeskProvisionRetryDelay/);
+});
+
+test('RustDesk execution remains HTTPS, hash, Authenticode, and vendor gated', () => {
+  assert.match(RUSTDESK, /URL must be absolute HTTPS with no userinfo/);
+  assert.match(RUSTDESK, /VerifyFileSha256/);
+  assert.match(RUSTDESK, /ValidateInstallerForExecution/);
+  assert.match(TRUST, /WinVerifyTrust/);
+  assert.match(TRUST, /PURSLANE/);
+  assert.match(TRUST, /RUSTDESK/);
+  assert.match(RUSTDESK, /installer_timeout/);
+  assert.match(RUSTDESK, /installer_bad_exit/);
+  assert.match(RUSTDESK, /service_not_running/);
+});
+
+test('build-time RustDesk downloads manually validate every bounded HTTPS redirect hop', () => {
+  for (const source of [BUILD_AGENT, BUILD_TEMPLATES]) {
+    assert.match(source, /Invoke-MilepostHttpsDownload\.ps1/);
+    assert.match(source, /Invoke-MilepostHttpsDownload -Url/);
+    assert.doesNotMatch(source, /Invoke-WebRequest/);
+  }
+  assert.match(HTTPS_DOWNLOADER, /AllowAutoRedirect = \$false/);
+  assert.match(HTTPS_DOWNLOADER, /MaximumRedirects/);
+  assert.match(HTTPS_DOWNLOADER, /Scheme -cne 'https'/);
+  assert.match(HTTPS_DOWNLOADER, /UserInfo/);
+  assert.match(HTTPS_DOWNLOADER, /Resolve-MilepostHttpsRedirectUri/);
+  assert.match(CI, /Invoke-MilepostHttpsDownload\.Tests\.ps1/);
+});
+
+test('required clean Windows CI downloads and validates the exact pinned RustDesk artifact', () => {
+  const jobMatch = CI.match(/^  authenticode-readiness:\s*$([\s\S]*?)(?=^  [a-z-]+:\s*$|(?![\s\S]))/m);
+  assert.ok(jobMatch, 'authenticode-readiness job must remain present');
+  const job = jobMatch[1];
+  const stepMatch = job.match(/^      - name: Prove pinned RustDesk 1\.4\.8 artifact trust \(clean download\)\s*$([\s\S]*?)(?=^      - name:|(?![\s\S]))/m);
+  assert.ok(stepMatch, 'the required clean-download RustDesk trust step is missing');
+  const step = stepMatch[1];
+  assert.match(step, /Invoke-MilepostHttpsDownload\.ps1/);
+  assert.match(step, /Invoke-MilepostHttpsDownload -Url \$rustDeskUrl/);
+  assert.match(step, /Test-RustDeskInstaller\.ps1/);
+  assert.match(step, /rustdesk\/rustdesk\/releases\/download\/1\.4\.8\/rustdesk-1\.4\.8-x86_64\.exe/);
+  assert.match(step, /F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2/);
+  assert.match(step, /\$env:RUNNER_TEMP/);
+  assert.match(step, /try \{[\s\S]*finally \{[\s\S]*Remove-Item -LiteralPath \$downloadPath/);
+  assert.doesNotMatch(step, /^        (?:if|continue-on-error):/m,
+    'the live artifact gate cannot be conditional or allowed to fail');
+  assert.doesNotMatch(step, /agent[\\/]installer[\\/]rustdesk-setup\.exe/,
+    'a clean-checkout gate must not rely on the ignored local packaging cache');
+  const needs = CI.match(/ci-gate:[\s\S]*?needs:\s*\[([^\]]+)\]/);
+  assert.ok(needs && needs[1].split(',').map((item) => item.trim()).includes('authenticode-readiness'),
+    'ci-gate must require the job containing the live RustDesk trust proof');
+});
+
+test('startup and provisioning phases leave fail-soft, secret-safe evidence', () => {
+  const diagnostics = read('agent/EightWestAgent/RuntimeDiagnostics.cs');
+  const program = read('agent/EightWestAgent/Program.cs');
+  assert.match(program, /InstallProcessHandlers\(\)[\s\S]*phase_started|InstallProcessHandlers\(\)[\s\S]*"process_started"/);
+  assert.match(diagnostics, /UnhandledException/);
+  assert.match(diagnostics, /UnobservedTaskException/);
+  assert.match(diagnostics, /Deliberately excludes Exception\.Message/);
+  for (const phase of [
+    'config_loaded', 'state_loaded', 'api_initialized', 'first_heartbeat_attempted',
+    'first_heartbeat_succeeded', 'rustdesk_provisioning_queued',
+    'rustdesk_provisioning_failed',
+  ]) assert.ok(WORKER.includes(phase) || RUSTDESK.includes(phase), `missing phase ${phase}`);
+  assert.match(RUSTDESK,
+    /var phasePrefix = isUpdate \? "rustdesk_update_installer" : "rustdesk_installer"/,
+    'both initial provisioning and controlled update must use the installer launch checkpoints');
+  assert.match(RUSTDESK,
+    /RuntimeDiagnostics\.Phase\(phasePrefix \+ "_launch_attempted"[\s\S]*InstallerProcessRunner[\s\S]*RuntimeDiagnostics\.Phase\(phasePrefix \+ "_launch_returned"/,
+    'the attempted checkpoint must precede Process.Start and returned must follow it');
+});
+
+test('immutable bootstrap installs from a protected stable repair source', () => {
+  assert.match(BOOTSTRAP, /8WestIT[\s\S]*InstallerCache/);
+  assert.match(BOOTSTRAP, /milepost-agent-' \+ \$Sha256 \+ '-' \+ \$suffix \+ '\.msi'/);
+  assert.match(BOOTSTRAP, /SetAccessRuleProtection\(\$true, \$false\)/);
+  assert.match(BOOTSTRAP, /FileAttributes\]::ReparsePoint/);
+  assert.match(BOOTSTRAP, /Assert-MpRegularPath -Path \$paths\.Vendor/);
+  assert.match(BOOTSTRAP, /Assert-MpRegularPath -Path \$final -ExpectedType File/);
+  assert.match(BOOTSTRAP, /Get-Acl -LiteralPath \$Path/);
+  assert.match(BOOTSTRAP, /does not contain exactly two explicit rules/);
+  assert.match(BOOTSTRAP, /S-1-5-18/);
+  assert.match(BOOTSTRAP, /S-1-5-32-544/);
+  assert.match(BOOTSTRAP, /Publish-MpVerifiedInstaller/);
+  assert.match(BOOTSTRAP, /Set-MpInstallerCacheAcl -Path \$paths\.Vendor/);
+  assert.match(BOOTSTRAP, /Set-MpInstallerCacheAcl -Path \$paths\.Cache/);
+  assert.match(BOOTSTRAP, /Assert-MpTrustedInstallerOwner/);
+  assert.match(BOOTSTRAP, /Assert-MpSafeProgramDataParentAcl/);
+  assert.match(BOOTSTRAP, /CREATOR_OWNER_SID/);
+  assert.match(BOOTSTRAP, /Assert-MpSafeExistingVendorAcl/);
+  assert.match(BOOTSTRAP, /Assert-MpSafeExistingInstallerCacheAcl/);
+  assert.match(BOOTSTRAP, /DeleteSubdirectoriesAndFiles/);
+  assert.match(BOOTSTRAP, /ChangePermissions/);
+  assert.match(BOOTSTRAP, /TakeOwnership/);
+  assert.match(BOOTSTRAP, /WriteData/);
+  assert.match(BOOTSTRAP, /AppendData/);
+  assert.match(BOOTSTRAP, /WriteExtendedAttributes/);
+  assert.match(BOOTSTRAP, /WriteAttributes/);
+  assert.match(BOOTSTRAP, /0x40000000/);
+  assert.match(BOOTSTRAP, /Get-MpRandomInstallerCacheSuffix[\s\S]*RandomNumberGenerator[\s\S]*GetBytes/);
+  assert.match(BOOTSTRAP, /Set-MpInstallerFileAcl -Path \$fullStaging[\s\S]*Assert-MpProtectedAcl -Path \$fullStaging[\s\S]*Move-MpFileNoReplace[\s\S]*Assert-MpProtectedAcl -Path \$final/);
+  assert.match(BOOTSTRAP, /GetDirectoryName[\s\S]*expectedNamePattern[\s\S]*\[a-f0-9\]\{32\}/);
+  assert.doesNotMatch(BOOTSTRAP, /if \(Test-Path -LiteralPath \$final\)/,
+    'a pre-existing final path must never be probed, adopted, or reused');
+  assert.match(BOOTSTRAP, /\[IO\.File\]::Move\(\$Source, \$Destination\)/);
+  assert.doesNotMatch(BOOTSTRAP, /Move-Item[^\r\n]*(?:-Force|\$final)/);
+  assert.match(BOOTSTRAP, /Assert-MpCachedInstallerReady[\s\S]*Invoke-MpInstaller/);
+  assert.match(BOOTSTRAP, /Invoke-MpInstaller -MsiPath \$cachedMsi/);
+  assert.doesNotMatch(BOOTSTRAP, /Remove-MpPath -Path \$cachedMsi/);
+});
+
+test('immutable bootstrap pins its inert payload before UAC and keeps install secrets off process command lines and logs', () => {
+  assert.match(INSTALLER_DELIVERY, /\$payloadSha256 = hash\('sha256', \$payload\)[\s\S]*str_replace\('__MP_RENDERED_PAYLOAD_SHA__'/,
+    'PHP must pin the exact generated payload into the already-parsed executable line');
+  assert.match(INSTALLER_DELIVERY, /\$firstLine = '@setlocal EnableExtensions DisableDelayedExpansion'[\s\S]*set "MP_SELF=%~f0"[\s\S]*set "__APPDIR__="[\s\S]*call "%%__APPDIR__%%WindowsPowerShell\\v1\.0\\powershell\.exe"/,
+    'the first and only executable line must derive PowerShell beside the already-running inbox cmd.exe');
+  const outerStart = INSTALLER_DELIVERY.indexOf("MP_OUTER_POWERSHELL'");
+  const outerEnd = INSTALLER_DELIVERY.indexOf('MP_OUTER_POWERSHELL;', outerStart);
+  const outer = INSTALLER_DELIVERY.slice(outerStart, outerEnd);
+  assert.ok(outer.indexOf('Equals($payloadActual,$payloadExpect') > 0
+    && outer.indexOf('Equals($payloadActual,$payloadExpect') < outer.indexOf('Start-Process -FilePath $trustedPs'),
+  'the renderer-owned payload digest must be checked before any UAC child is started');
+  assert.match(outer, /\[IO\.FileShare\]::Read[\s\S]*ComputeHash\(\$bytes,\$payloadOffset,\$payloadLength\)/,
+    'outer PowerShell must hash one write/delete-locked payload snapshot');
+  assert.match(outer, /Start-Process -FilePath \$trustedPs[\s\S]*-NoNewWindow[\s\S]*Start-Process -FilePath \$trustedPs[\s\S]*-Verb RunAs/,
+    'both already-admin and UAC paths must execute a separate trusted PowerShell child');
+  assert.match(INSTALLER_DELIVERY, /NativeErrorCode -eq 1223[\s\S]*Read-Host 'Press Enter to close'/);
+  assert.match(INSTALLER_DELIVERY, /MilepostInstallerResult\.log[\s\S]*Read-Host 'Press Enter to close'/);
+  assert.match(INSTALLER_DELIVERY, /::MP_HANDOFF_B64:[\s\S]*::MP_PORTAL_B64:[\s\S]*::MP_TICKET_B64:[\s\S]*::MP_SCRIPT_B64:/,
+    'all helper, portal, ticket, and bootstrap bytes must remain inert digest-bound records');
+  assert.match(INSTALLER_DELIVERY, /\$expectFile='__MP_EXPECT_FILE_SHA__'[\s\S]*\$expectPayload='__MP_EXPECT_PAYLOAD_SHA__'[\s\S]*\$payloadText=\[Text\.Encoding\]::UTF8\.GetString\(\$bytes,\$payloadOffset,\$payloadLength\)/,
+    'elevated PowerShell must revalidate complete-file coherence and the renderer-pinned payload before parsing');
+  assert.doesNotMatch(INSTALLER_DELIVERY, /goto mp_elevated|:mp_elevated|--mp-elevated|set "MP_TICKET=|Start-Process -FilePath \$env:MP_CMD/,
+    'the old line-by-line elevated CMD and secret-bearing environment handoff must stay removed');
+  assert.doesNotMatch(INSTALLER_DELIVERY, /\$lines\[\] = 'powershell\b/i,
+    'the generated installer must never resolve PowerShell through current-directory/PATH search');
+  assert.doesNotMatch(INSTALLER_DELIVERY, /-ExecutionPolicy\b/i,
+    'in-memory commands need no policy override, and endpoint security can reject that flag');
+  assert.match(INSTALLER_DELIVERY, /\$block=\[ScriptBlock\]::Create\(\$scriptText\)[\s\S]*& \$block -PortalBaseUrl \$portal -Ticket \$ticket/,
+    'the elevated bootstrap must be reconstructed and executed in memory from verified bytes');
+  assert.doesNotMatch(INSTALLER_DELIVERY, /MP_B64F|MP_PS1|%TEMP%\\\\mp-ib|mkdir "%MP_DIR%"/,
+    'no executable bootstrap may be staged in the unelevated user temp tree');
+
+  assert.match(BOOTSTRAP, /Assert-MpAdministrator[\s\S]*Initialize-MpInstallerCache[\s\S]*Invoke-MpManifestRequest/,
+    'PowerShell must independently reject non-admin execution before ProgramData/network work');
+  assert.match(BOOTSTRAP, /MsiInstallProduct[\s\S]*Invoke-MpNativeInstaller/);
+  assert.doesNotMatch(BOOTSTRAP, /Start-Process -FilePath 'msiexec\.exe'/,
+    'the enrollment key must not be exposed in an msiexec process command line');
+  assert.doesNotMatch(BOOTSTRAP, /\/l\*v/i, 'verbose MSI logging is forbidden for enrollment installs');
+  assert.match(BOOTSTRAP, /Write-MpInstallerResult[\s\S]*ValidateSet[\s\S]*stage=[\s\S]*status=[\s\S]*exit_code=/,
+    'durable results must use closed stage/status fields rather than raw exception or request data');
+});
+
+test('fresh-bootstrap residue recovery is exact, non-recursive, and refuses legitimate state', () => {
+  assert.match(BOOTSTRAP, /Repair-MpPoisonedFreshBootstrapResidue/);
+  assert.match(BOOTSTRAP, /Test-MpAgentServiceExists[\s\S]*Test-MpAgentProductRegistered[\s\S]*Test-MpAgentRegistryStateExists[\s\S]*Test-MpAgentInstallDirectoryExists/);
+  assert.match(BOOTSTRAP, /vendorChildren\.Count -ne 1[\s\S]*CACHE_NAME/);
+  assert.match(BOOTSTRAP, /cacheChildren\.Count -ne 0/);
+  assert.match(BOOTSTRAP, /\[IO\.Directory\]::Delete\(\$Path, \$false\)/,
+    'recovery may delete only a rechecked empty directory and must never recurse');
+  assert.match(BOOTSTRAP, /CreateDirectory\(\$Path, \$acl\)/,
+    'replacement protected directories must receive their ACL at creation');
+});
+
+test('Avast compatibility support is narrow, local, read-only, and documented', () => {
+  assert.ok(exists('docs/AVAST_CLOUDCARE_COMPATIBILITY.md'));
+  assert.ok(exists('agent/support/Get-MilepostEndpointDiagnostics.ps1'));
+  const docs = read('docs/AVAST_CLOUDCARE_COMPATIBILITY.md');
+  const support = read('agent/support/Get-MilepostEndpointDiagnostics.ps1');
+  assert.match(docs, /Behavior Shield/);
+  assert.match(docs, /C:\\Program Files\\8 West IT\\Agent\\EightWestAgent\.exe/);
+  assert.doesNotMatch(docs, /exclude all of `C:\\Windows\\Temp`/i);
+  assert.match(support, /SecurityCenter2/);
+  assert.match(support, /Service Control Manager/);
+  assert.doesNotMatch(support, /Win32_Product/);
+  assert.doesNotMatch(support, /Set-Mp|Set-Service|Stop-Service|Add-MpPreference/);
+});

@@ -1,0 +1,358 @@
+package main
+
+import (
+	"crypto/tls"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+func sourceRoot(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("caller path unavailable")
+	}
+	return filepath.Dir(file)
+}
+
+func readContractFile(t *testing.T, relative string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(sourceRoot(t), filepath.FromSlash(relative)))
+	if err != nil {
+		t.Fatalf("read %s: %v", relative, err)
+	}
+	return string(b)
+}
+
+func TestSystemdUnitPinsUnprivilegedHardening(t *testing.T) {
+	unit := readContractFile(t, "systemd/milepost-agent.service")
+	required := []string{
+		"User=milepost-agent", "Group=milepost-agent",
+		"ExecStart=/usr/lib/milepost-agent/milepost-agent",
+		"StateDirectory=milepost-agent", "StateDirectoryMode=0700",
+		"RuntimeDirectory=milepost-agent", "RuntimeDirectoryMode=0700",
+		"NoNewPrivileges=yes", "CapabilityBoundingSet=\n", "AmbientCapabilities=\n",
+		"ProtectSystem=strict", "ProtectHome=yes", "ProtectClock=yes", "ProtectHostname=yes",
+		"ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes",
+		"ProtectControlGroups=yes", "PrivateTmp=yes", "PrivateDevices=yes", "PrivateMounts=yes",
+		"RestrictSUIDSGID=yes", "RestrictNamespaces=yes", "RestrictRealtime=yes",
+		"RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK", "MemoryDenyWriteExecute=yes",
+	}
+	for _, needle := range required {
+		if !strings.Contains(unit, needle) {
+			t.Errorf("systemd hardening missing %q", needle)
+		}
+	}
+	for _, forbidden := range []string{"User=root", "Group=root", "ExecStart=/usr/local", "PrivateNetwork=yes"} {
+		if strings.Contains(unit, forbidden) {
+			t.Errorf("unsafe or unusable unit setting present: %q", forbidden)
+		}
+	}
+}
+
+func TestInstallAndRemovalContracts(t *testing.T) {
+	install := readContractFile(t, "scripts/install.sh")
+	requiredInstall := []string{
+		"set +x", "BINARY_DEST=/usr/lib/milepost-agent/milepost-agent",
+		"--enrollment-key-file", "--replace-config", "existing configuration is preserved by default",
+		"chown root:\"$SERVICE_GROUP\" \"$CONFIG_TMP_FILE\"", "chmod 0640 \"$CONFIG_TMP_FILE\"",
+		"install -d -o \"$SERVICE\" -g \"$SERVICE_GROUP\" -m 0700 \"$STATE_DIR\"",
+		"SYS_UID_MAX", "/nonexistent", "nologin",
+		"service account must not have supplementary groups",
+		"service group must not list supplementary members",
+		"service account numeric UID must be unique", "service group numeric GID must be unique",
+		"PASSWD_NAME_COUNT", "GROUP_NAME_COUNT",
+		"service group name must resolve to exactly one NSS row",
+		"service group GID must resolve uniquely to the service group name",
+		"service account name must resolve to exactly one NSS row",
+		"service account UID must resolve uniquely to the service account name",
+		"service account password must remain locked",
+		"--sha256 must be exactly 64 hexadecimal characters",
+		`[ "$(id -u "$SERVICE")" = "$FINAL_UID" ]`, `[ "$(id -g "$SERVICE")" = "$FINAL_GID" ]`,
+		"the milepost-agent Debian package owns this installation",
+		".milepost-state-*", ".config.*", "state path became unsafe while stopping",
+		"systemctl stop", "systemctl daemon-reload", "SHOULD_START=0", "SHOULD_ENABLE=0",
+		`[ "$REPLACE_CONFIG" -eq 1 ]`, `systemctl is-failed --quiet "$SERVICE.service"`,
+		`systemctl reset-failed "$SERVICE.service"`,
+	}
+	for _, needle := range requiredInstall {
+		if !strings.Contains(install, needle) {
+			t.Errorf("installer contract missing %q", needle)
+		}
+	}
+	if regexp.MustCompile(`(^|[[:space:]])--key([=[:space:]]|$)`).MatchString(install) {
+		t.Fatal("installer exposes enrollment secret as --key argument")
+	}
+	for _, forbidden := range []string{"/usr/local", "curl ", "wget ", "ssh ", "echo \"$ENROLLMENT_KEY"} {
+		if strings.Contains(install, forbidden) {
+			t.Errorf("installer contains forbidden surface %q", forbidden)
+		}
+	}
+	for _, line := range strings.Split(install, "\n") {
+		if strings.Contains(line, "$ENROLLMENT_KEY") && !strings.Contains(line, "printf '{") &&
+			!strings.Contains(line, "case \"$ENROLLMENT_KEY\"") && !strings.Contains(line, "IFS= read") {
+			t.Fatalf("enrollment key reached an external-command-shaped line: %s", line)
+		}
+	}
+	stopIndex := strings.Index(install, `systemctl stop "$SERVICE.service"`)
+	configReadableIndex := strings.Index(install, `chown root:"$SERVICE_GROUP" "$CONFIG_TMP_FILE"`)
+	if stopIndex < 0 || configReadableIndex < stopIndex {
+		t.Fatal("replacement enrollment key becomes service-readable before the old service stops")
+	}
+	if strings.Contains(install, `[ "$REPLACE_CONFIG" -eq 1 ] && [ "$STATE_EXISTS" -eq 1 ]`) {
+		t.Fatal("replace-config still relies on a pre-stop state snapshot")
+	}
+	if strings.Contains(install, `"$BINARY_SOURCE" --version`) {
+		t.Fatal("manual installer executes the caller-selected binary path as root")
+	}
+	stageDirectoryIndex := strings.Index(install, `install -d -o root -g root -m 0755 /usr/lib/milepost-agent`)
+	stageNameIndex := strings.Index(install, `BINARY_TMP_FILE=$(mktemp /usr/lib/milepost-agent/.binary.XXXXXX)`)
+	stageIndex := strings.Index(install, `runuser -u "$SERVICE" -- /usr/bin/timeout --signal=KILL 30s`)
+	stageBoundIndex := strings.Index(install, `/usr/bin/head -c 134217729 -- "$BINARY_SOURCE" > "$BINARY_TMP_FILE"`)
+	stageValidationIndex := strings.Index(install, `"0 0 600 1"`)
+	stageHashIndex := strings.Index(install, `sha256sum -- "$BINARY_TMP_FILE"`)
+	stageExecutableIndex := strings.Index(install, `chmod 0755 "$BINARY_TMP_FILE"`)
+	if stageDirectoryIndex < 0 || stageNameIndex < stageDirectoryIndex || stageIndex < stageNameIndex ||
+		stageBoundIndex < stageIndex || stageValidationIndex < stageBoundIndex || stageHashIndex < stageValidationIndex ||
+		stageExecutableIndex < stageHashIndex {
+		t.Fatal("manual binary is not bounded, privately staged, digest-verified, and then made executable in the required order")
+	}
+	if strings.Contains(install, `"$BINARY_TMP_FILE" --version`) ||
+		strings.Contains(install, `install -o root -g root -m 0755 "$BINARY_SOURCE"`) {
+		t.Fatal("manual installer still reads or executes caller-controlled binary bytes as root")
+	}
+	if !strings.Contains(install, `[ "$STAGED_SHA256" = "$BINARY_SHA256" ]`) {
+		t.Fatal("manual installer does not bind the staged bytes to the operator-supplied SHA-256")
+	}
+	if packageRefusal := strings.Index(install, "the milepost-agent Debian package owns this installation"); packageRefusal < 0 || packageRefusal > stageIndex {
+		t.Fatal("manual installer does not refuse dpkg ownership before filesystem mutation or binary execution")
+	}
+	failedCheck := strings.Index(install, `systemctl is-failed --quiet "$SERVICE.service"`)
+	failedReset := strings.Index(install, `systemctl reset-failed "$SERVICE.service"`)
+	serviceStart := strings.LastIndex(install, `systemctl start "$SERVICE.service"`)
+	if failedCheck < 0 || failedReset < failedCheck || serviceStart < failedReset {
+		t.Fatal("manual installer does not clear systemd's failed state before an authorized start")
+	}
+	if !strings.Contains(install, `elif [ "$START_NEW" -eq 1 ] && { [ "$HAD_INSTALL" -eq 0 ] || [ "$REPLACE_CONFIG" -eq 1 ]; }; then`) {
+		t.Fatal("explicit replacement does not restart an existing inactive installation by default")
+	}
+	if !strings.Contains(install, `if [ "$WAS_ACTIVE" -eq 1 ] && { [ "$REPLACE_CONFIG" -eq 0 ] || [ "$START_NEW" -eq 1 ]; }; then`) {
+		t.Fatal("replace-config --no-start does not override the prior active-service state")
+	}
+	enableDecision := strings.Index(install, `SHOULD_ENABLE=1`)
+	enableGuard := strings.Index(install, `if [ "$SHOULD_ENABLE" -eq 1 ]; then`)
+	enableCall := strings.Index(install, `systemctl enable "$SERVICE.service"`)
+	activeDecision := strings.Index(install, `if [ "$WAS_ACTIVE" -eq 1 ]`)
+	inactiveDecision := strings.Index(install, `elif [ "$START_NEW" -eq 1 ]`)
+	if activeDecision < 0 || inactiveDecision < activeDecision || enableDecision < inactiveDecision ||
+		enableGuard < enableDecision || enableCall < enableGuard {
+		t.Fatal("service enablement is not limited to fresh installs and inactive explicit replacement")
+	}
+
+	uninstall := readContractFile(t, "scripts/uninstall.sh")
+	if !strings.Contains(uninstall, "--purge-data") || !strings.Contains(uninstall, "protected config and endpoint identity were preserved") {
+		t.Fatal("removal/purge preservation policy missing")
+	}
+	if strings.Contains(uninstall, "rm -rf") {
+		t.Fatal("uninstaller must remove only exact files/directories")
+	}
+	for _, needle := range []string{".milepost-state-*", ".config.*", "%u %g %a %h"} {
+		if !strings.Contains(uninstall, needle) {
+			t.Errorf("uninstaller crash-secret cleanup missing %q", needle)
+		}
+	}
+	if !strings.Contains(uninstall, "the milepost-agent Debian package owns this installation") {
+		t.Fatal("manual uninstaller does not refuse a dpkg-owned installation")
+	}
+	if packageRefusal, stop := strings.Index(uninstall, "the milepost-agent Debian package owns this installation"), strings.Index(uninstall, `systemctl disable --now`); packageRefusal < 0 || stop < 0 || packageRefusal > stop {
+		t.Fatal("manual uninstaller does not refuse dpkg ownership before stopping or removing package files")
+	}
+}
+
+func TestProductionStorePinsLinuxOwnershipValidators(t *testing.T) {
+	configSource := readContractFile(t, "config.go")
+	for _, needle := range []string{"validateConfig:     validateProtectedConfig", "validateState:      validateProtectedState", "validateOpenConfig: validateOpenedProtectedConfig", "validateOpenState:  validateOpenedProtectedState"} {
+		if !strings.Contains(configSource, needle) {
+			t.Fatalf("production protected-file validator is not pinned: %q", needle)
+		}
+	}
+}
+
+func TestBuildAndDebPackagingContracts(t *testing.T) {
+	if agentVersion != "0.1.0" {
+		t.Fatalf("agent/capability version drifted: %s", agentVersion)
+	}
+	build := readContractFile(t, "scripts/build.sh")
+	for _, needle := range []string{"CGO_ENABLED=0", "GOOS=linux", "amd64 arm64", "go test -timeout 2m ./...", "go vet ./..."} {
+		if !strings.Contains(build, needle) {
+			t.Errorf("build contract missing %q", needle)
+		}
+	}
+	packageScript := readContractFile(t, "scripts/package-deb.sh")
+	for _, needle := range []string{
+		"VERSION=${2:-0.1.0-1}", "Depends: ca-certificates, systemd, passwd",
+		"dpkg-deb --build --root-owner-group", "usr/lib/milepost-agent", "amd64|arm64",
+		"install -d -m 0755", `chmod 0644 "$PKG/DEBIAN/control"`,
+		`require_mode 755 "$PKG/usr/lib/milepost-agent/milepost-agent"`,
+		`require_mode 644 "$PKG/lib/systemd/system/milepost-agent.service"`,
+		`require_mode 755 "$PKG/DEBIAN/$SCRIPT"`,
+		`DATA_ARCHIVE_LIST=$(dpkg-deb --contents "$OUTPUT")`,
+		`CONTROL_ARCHIVE_LIST=$(dpkg-deb --ctrl-tarfile "$OUTPUT" | tar -tvf -)`,
+		`"drwxr-xr-x root/root"`, `"-rwxr-xr-x root/root"`, `"-rw-r--r-- root/root"`,
+		`require_archive_entry "$CONTROL_ARCHIVE_LIST" "drwxr-xr-x root/root" ./`,
+		`dpkg-deb --field "$OUTPUT" Version`, `dpkg-deb --field "$OUTPUT" Architecture`,
+	} {
+		if !strings.Contains(packageScript, needle) {
+			t.Errorf("deb packaging contract missing %q", needle)
+		}
+	}
+	readme := readContractFile(t, "README.md")
+	if strings.Count(readme, "scripts/package-deb.sh amd64 0.1.0-1") != 1 ||
+		strings.Count(readme, "scripts/package-deb.sh arm64 0.1.0-1") != 1 {
+		t.Fatal("Debian package examples must pin release 0.1.0-1")
+	}
+	for _, script := range []string{"preinst", "postinst", "prerm", "postrm"} {
+		body := readContractFile(t, "packaging/"+script)
+		if !strings.HasPrefix(body, "#!/bin/sh\nset -eu\n") {
+			t.Errorf("maintainer script %s is not fail-closed", script)
+		}
+	}
+	if body := readContractFile(t, "packaging/postrm"); !strings.Contains(body, "if [ \"${1:-}\" = purge ]") {
+		t.Fatal("Debian purge does not remove protected local identity")
+	}
+	preinst := readContractFile(t, "packaging/preinst")
+	for _, needle := range []string{
+		"numeric UID must be unique", "numeric GID must be unique",
+		"PASSWD_NAME_COUNT", "GROUP_NAME_COUNT",
+		"group name must resolve to exactly one NSS row",
+		"GID must resolve uniquely to the service group name",
+		"account name must resolve to exactly one NSS row",
+		"UID must resolve uniquely to the service account name",
+		"password must remain locked", `id -u "$SERVICE"`, `id -g "$SERVICE"`,
+		"manual Milepost unit detected", "pre-existing Milepost binary detected on fresh package install",
+	} {
+		if !strings.Contains(preinst, needle) {
+			t.Errorf("Debian account alias guard missing %q", needle)
+		}
+	}
+	conflictCheck := strings.Index(preinst, "manual Milepost unit detected")
+	accountMutation := strings.Index(preinst, `groupadd --system "$SERVICE_GROUP"`)
+	if conflictCheck < 0 || accountMutation < 0 || conflictCheck > accountMutation {
+		t.Fatal("Debian preinst checks manual ownership only after mutating the service identity")
+	}
+	if readme := readContractFile(t, "README.md"); !strings.Contains(readme, "mutually exclusive owners") ||
+		!strings.Contains(readme, "manual uninstaller without") || !strings.Contains(readme, "use only apt/dpkg") {
+		t.Fatal("manual/package ownership and migration policy is not documented")
+	}
+	prerm := readContractFile(t, "packaging/prerm")
+	postinst := readContractFile(t, "packaging/postinst")
+	for _, body := range []string{prerm, postinst} {
+		if !strings.Contains(body, "/var/lib/dpkg/milepost-agent.restart-after-upgrade") {
+			t.Fatal("upgrade restart receipt is not kept under a root-owned package-state directory")
+		}
+		if strings.Contains(body, "/var/lib/milepost-agent/.restart-after-upgrade") {
+			t.Fatal("upgrade restart receipt leaked into the service-writable state directory")
+		}
+	}
+	if start, remove := strings.Index(postinst, "systemctl start milepost-agent.service"), strings.LastIndex(postinst, `rm -f -- "$MARKER"`); start < 0 || remove < start {
+		t.Fatal("Debian postinst consumes restart intent before a successful service start")
+	}
+	postrm := readContractFile(t, "packaging/postrm")
+	for _, needle := range []string{".milepost-state-*", ".config.*", "%u %g %a %h"} {
+		if !strings.Contains(postrm, needle) {
+			t.Errorf("Debian purge crash-secret cleanup missing %q", needle)
+		}
+	}
+}
+
+func TestSecretsHaveNoRuntimeArgumentOrLogSurface(t *testing.T) {
+	mainSource := readContractFile(t, "main.go")
+	if strings.Contains(mainSource, "flag.String(") || strings.Contains(mainSource, "flag.Func(") || strings.Contains(mainSource, "os.Args[") {
+		t.Fatal("runtime added a string-valued CLI surface that could accept secrets")
+	}
+	for _, line := range strings.Split(mainSource, "\n") {
+		if !strings.Contains(line, "log.Printf") {
+			continue
+		}
+		lower := strings.ToLower(line)
+		if strings.Contains(lower, "token") || strings.Contains(lower, "enrollment_key") || strings.Contains(line, "EnrollmentKey") || strings.Contains(line, ".Token") {
+			t.Fatalf("secret-shaped value reached a runtime log line: %s", line)
+		}
+	}
+	hostSource := readContractFile(t, "host_source.go")
+	if strings.Contains(hostSource, "os.Environ") || strings.Contains(hostSource, "EnrollmentKey") || strings.Contains(hostSource, ".Token") {
+		t.Fatal("inventory child-process seam can inherit a configured secret")
+	}
+}
+
+func TestSourceHasNoExecutionRemoteOrInboundSurface(t *testing.T) {
+	root := sourceRoot(t)
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	combined := strings.Builder{}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		combined.WriteString(readContractFile(t, entry.Name()))
+	}
+	source := combined.String()
+	for _, forbidden := range []string{
+		`/api/jobs.php`, `/api/agent_update.php`, `net.Listen(`, `http.ListenAndServe`, `websocket`,
+		`rustdesk`, `golang.org/x/crypto/ssh`, `exec.Command("sh"`, `exec.Command("bash"`,
+	} {
+		if strings.Contains(strings.ToLower(source), strings.ToLower(forbidden)) {
+			t.Errorf("forbidden runtime surface found: %q", forbidden)
+		}
+	}
+	portal := readContractFile(t, "portal.go")
+	for _, endpoint := range []string{`/api/enroll.php`, `/api/heartbeat.php`, `/api/inventory.php`} {
+		if strings.Count(portal, endpoint) != 1 {
+			t.Errorf("endpoint %s count drifted", endpoint)
+		}
+	}
+	if strings.Count(source, `"os/exec"`) != 1 || !strings.Contains(readContractFile(t, "host_source.go"), `"os/exec"`) {
+		t.Fatal("fixed inventory command seam moved or multiplied")
+	}
+}
+
+func TestPortalClientHardBounds(t *testing.T) {
+	client, err := newPortalClient("https://example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.http.Timeout != 15*time.Second {
+		t.Fatalf("HTTP timeout drifted: %v", client.http.Timeout)
+	}
+	transport, ok := client.http.Transport.(*http.Transport)
+	if !ok || transport.TLSClientConfig == nil || transport.TLSClientConfig.MinVersion != tls.VersionTLS12 {
+		t.Fatal("TLS minimum is not pinned")
+	}
+	request, _ := http.NewRequest(http.MethodGet, "https://elsewhere.test", nil)
+	if err := client.http.CheckRedirect(request, nil); err != http.ErrUseLastResponse {
+		t.Fatalf("redirect policy drifted: %v", err)
+	}
+	if maxRequestBytes >= 1_500_000 || maxResponseBytes > 64*1024 {
+		t.Fatal("HTTP body bounds exceed portal/runtime contract")
+	}
+}
+
+func TestProcessLockIsExclusiveInHermeticRuntime(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run", "agent.lock")
+	first, err := acquireProcessLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if _, err := acquireProcessLock(path); err == nil {
+		t.Fatal("second process lock unexpectedly acquired")
+	}
+}

@@ -226,6 +226,7 @@ const CI_GATE_RESULTS = Object.freeze([
   ['realtime-backend', 'R_REALTIME'],
   ['php-lint', 'R_PHP_LINT'],
   ['portal-db-tenancy', 'R_PORTAL_DB'],
+  ['agent-linux', 'R_AGENT_LINUX'],
   ['agent-windows', 'R_AGENT'],
   ['authenticode-readiness', 'R_AUTHENTICODE'],
   ['onboarding-browser', 'R_ONBOARDING_BROWSER'],
@@ -261,6 +262,14 @@ const SHELLCHECK_SHA256 = '8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b
 const SHELLCHECK_URL =
   'https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz';
 const SHELLCHECK_SCRIPTS = Object.freeze([
+  'agent-linux/packaging/postinst',
+  'agent-linux/packaging/postrm',
+  'agent-linux/packaging/preinst',
+  'agent-linux/packaging/prerm',
+  'agent-linux/scripts/build.sh',
+  'agent-linux/scripts/install.sh',
+  'agent-linux/scripts/package-deb.sh',
+  'agent-linux/scripts/uninstall.sh',
   'agent-mac/build.sh',
   'agent-mac/install.sh',
   'agent-mac/uninstall.sh',
@@ -371,7 +380,7 @@ function shellcheckGateViolations(block) {
 
   const scripts = extractShellcheckScripts(block);
   if (!scripts || JSON.stringify(scripts) !== JSON.stringify(SHELLCHECK_SCRIPTS)) add('script-list');
-  if (!/git ls-files -z 'agent-mac\/\*\.sh' 'tools\/deploy\/\*\.sh' 'tools\/deploy\/tests\/\*\.sh'/.test(block) ||
+  if (!/git ls-files -z 'agent-linux\/packaging\/\*' 'agent-linux\/scripts\/\*\.sh' \\\s*'agent-mac\/\*\.sh' 'tools\/deploy\/\*\.sh' 'tools\/deploy\/tests\/\*\.sh'/.test(block) ||
       !/LC_ALL=C sort -z/.test(block) ||
       !/if \[ "\$\{#tracked_scripts\[@\]\}" -ne "\$\{#expected_scripts\[@\]\}" \]; then/.test(block) ||
       !/"\$\{tracked_scripts\[\$index\]\}" != "\$\{expected_scripts\[\$index\]\}"/.test(block)) {
@@ -392,7 +401,19 @@ function shellcheckGateViolations(block) {
     '--format=gcc ' + continuation,
     '"${expected_scripts[@]}"',
   ].join('\n');
-  if (!normalizedBlock.endsWith(requiredInvocation)) add('unmasked-invocation');
+  if (!normalizedBlock.includes(requiredInvocation)) add('unmasked-invocation');
+  const renderedInvocation = [
+    'env -u SHELLCHECK_OPTS "$shellcheck_binary" ' + continuation,
+    '--norc ' + continuation,
+    '--shell=bash ' + continuation,
+    '--format=gcc ' + continuation,
+    '"$rendered_linux_installer"',
+  ].join('\n');
+  if (!/mp_linux_installer_script\([\s\S]*?> "\$rendered_linux_installer"/.test(block)
+      || !/\/bin\/bash -n "\$rendered_linux_installer"/.test(block)
+      || !normalizedBlock.endsWith(renderedInvocation)) {
+    add('rendered-bootstrap');
+  }
   if (/continue-on-error|\|\|\s*(?:true|exit\s+0)|set\s+\+e|--severity(?:=|\s)|--exclude(?:=|\s)|--enable(?:=|\s)|--include(?:=|\s)/i.test(block)) {
     add('lint-masking');
   }
@@ -690,10 +711,55 @@ test('shells run in strict mode', () => {
 
 /* ── 15-18. Jobs, gate, and the commands they must actually run ─────────────────────────────────── */
 
-test('the nine substantive jobs exist', () => {
-  for (const job of ['repo-guards', 'agent-macos-native', 'shellcheck', 'realtime-backend', 'php-lint', 'portal-db-tenancy', 'agent-windows', 'authenticode-readiness', 'onboarding-browser']) {
+test('the ten substantive jobs exist', () => {
+  for (const job of ['repo-guards', 'agent-macos-native', 'shellcheck', 'realtime-backend', 'php-lint', 'portal-db-tenancy', 'agent-linux', 'agent-windows', 'authenticode-readiness', 'onboarding-browser']) {
     assert.ok(new RegExp(`^\\s{2}${job}:\\s*$`, 'm').test(CODE), `job "${job}" must exist`);
   }
+});
+
+test('required clean Windows CI proves the exact RustDesk release hash and vendor signature', () => {
+  const readiness = jobBlock(CODE, 'authenticode-readiness');
+  assert.ok(readiness.length > 0, 'authenticode-readiness job must be readable');
+  const match = readiness.match(/^ {6}- name: Prove pinned RustDesk 1\.4\.8 artifact trust \(clean download\)\s*$([\s\S]*?)(?=^ {6}- name:|(?![\s\S]))/m);
+  assert.ok(match, 'required clean RustDesk artifact trust step is missing');
+  const step = stripComments(match[1]);
+  assert.match(step, /Invoke-MilepostHttpsDownload -Url \$rustDeskUrl/,
+    'the gate must use the bounded manual HTTPS redirect helper');
+  assert.match(step, /Test-RustDeskInstaller\.ps1[\s\S]*-ExpectedSha256 \$rustDeskSha256/,
+    'the gate must enforce the shared exact hash plus PURSLANE Authenticode validator');
+  assert.match(step, /rustdesk\/rustdesk\/releases\/download\/1\.4\.8\/rustdesk-1\.4\.8-x86_64\.exe/);
+  assert.match(step, /F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2/);
+  assert.match(step, /\$env:RUNNER_TEMP/,
+    'the live artifact must stay in the ephemeral runner temp directory');
+  assert.match(step, /try \{[\s\S]*finally \{[\s\S]*Remove-Item -LiteralPath \$downloadPath/,
+    'the disposable artifact must be removed even when validation fails');
+  assert.doesNotMatch(step, /^ {8}(?:if|continue-on-error):/m,
+    'the required trust step cannot be conditional or failure-tolerant');
+  assert.doesNotMatch(step, /agent[\\/]installer[\\/]rustdesk-setup\.exe/,
+    'the clean gate cannot depend on an ignored developer-machine cache');
+  assert.ok(CI_GATE_RESULTS.some(([job]) => job === 'authenticode-readiness'),
+    'ci-gate must require the job that owns the RustDesk trust proof');
+});
+
+test('the Linux agent job pins Go and proves native/race/cross-package contracts', () => {
+  const block = jobBlock(CODE, 'agent-linux');
+  assert.ok(block.length > 0, 'agent-linux job must be readable');
+  assert.match(block, /uses:\s*actions\/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16/,
+    'setup-go must stay on the reviewed full v6.5.0 commit SHA');
+  assert.match(block, /go-version:\s*'1\.26\.5'/,
+    'the toolchain must be exact rather than inheriting mutable runner Go');
+  assert.match(block, /cache:\s*false/,
+    'Go cache restore/save is unnecessary cross-run state for this standard-library-only module');
+  assert.match(block, /\[ "\$installed_go" != 'go1\.26\.5' \]/,
+    'the job must verify the resolved toolchain before testing');
+  assert.match(block, /expected_agent_executables=\([\s\S]*?git ls-files --stage -- "\$script"[\s\S]*?"\$mode" != '100755'/,
+    'the job must reject package or installer sources missing their executable Git mode');
+  assert.match(block, /working-directory:\s*agent-linux[\s\S]*?go vet \.\/\.\.\.[\s\S]*?go test -count=1 -timeout=2m \.\/\.\.\.[\s\S]*?go test -race -count=1 -timeout=3m \.\/\.\.\./,
+    'linux-only source must run natively with bounded ordinary and race suites');
+  assert.match(block, /scripts\/build\.sh all[\s\S]*?package-deb\.sh amd64 0\.1\.0-1[\s\S]*?package-deb\.sh arm64 0\.1\.0-1/,
+    'both static architectures and exact Debian release packages must be built');
+  assert.doesNotMatch(block, /upload-artifact|release|publish|deploy/i,
+    'the Linux job is verification only and must not publish or deploy a package');
 });
 
 test('the macOS agent has a fixed native Darwin/CGO race gate', () => {
@@ -724,8 +790,8 @@ test('ci-gate exists, depends on every substantive job, and cannot be bypassed b
   assert.ok(needs, 'ci-gate must declare `needs:`');
   const list = needs[1].split(',').map((s) => s.trim()).sort();
   assert.deepEqual(
-    list, ['agent-macos-native', 'agent-windows', 'authenticode-readiness', 'onboarding-browser', 'php-lint', 'portal-db-tenancy', 'realtime-backend', 'repo-guards', 'shellcheck'],
-    'ci-gate must depend on ALL nine substantive jobs. Found: ' + list.join(', ')
+    list, ['agent-linux', 'agent-macos-native', 'agent-windows', 'authenticode-readiness', 'onboarding-browser', 'php-lint', 'portal-db-tenancy', 'realtime-backend', 'repo-guards', 'shellcheck'],
+    'ci-gate must depend on ALL ten substantive jobs. Found: ' + list.join(', ')
   );
 
   // always() is what stops a skipped/cancelled dependency from silently presenting as green.
@@ -775,11 +841,32 @@ test('the required test commands are actually present', () => {
     ['PHP syntax lint', /php -l/],
     ['tracked-file enumeration via git', /git ls-files/],
     ['official ShellCheck execution', /env -u SHELLCHECK_OPTS "\$shellcheck_binary"/],
+    ['Linux native race test', /go test -race -count=1 -timeout=3m \.\/\.\.\./],
+    ['Linux amd64 package build', /scripts\/package-deb\.sh amd64 0\.1\.0-1/],
+    ['Linux arm64 package build', /scripts\/package-deb\.sh arm64 0\.1\.0-1/],
     ['targeted agent-update safety tests', /php portal\/tests\/agent_update_pin_test\.php/],
     ['authenticated client-dashboard contract tests', /php portal\/tests\/client_dashboard_test\.php/],
     ['tenant cron fault-isolation tests', /php portal\/tests\/tenant_cron_fanout_test\.php/],
     ['svc dispatch terminal-receipt contract tests', /php portal\/tests\/svc_dispatch_driver_test\.php/],
     ['recurring-patching migration DB test', /php tools\/deploy\/tests\/phase3_recurring_patching_migration_db_test\.php/],
+    ['script-catalog provenance migration DB test', /php tools\/deploy\/tests\/script_catalog_provenance_migration_db_test\.php/],
+    ['script-catalog provenance protected pure verifier', /php tools\/deploy\/tests\/script_catalog_provenance_verifier_test\.php/],
+    ['script-community foundation migration DB test', /php tools\/deploy\/tests\/script_community_foundation_migration_db_test\.php/],
+    ['script-community foundation protected migration DB test', /php tools\/deploy\/tests\/script_community_foundation_protected_migration_db_test\.php/],
+    ['script-community foundation protected pure verifier', /php tools\/deploy\/tests\/script_community_foundation_verifier_test\.php/],
+    ['script-community Mine-index migration DB test', /php tools\/deploy\/tests\/script_community_mine_index_migration_db_test\.php/],
+    ['script-community Mine-index protected pure verifier', /php tools\/deploy\/tests\/script_community_mine_index_verifier_test\.php/],
+    ['explicit-PDO audit seam tests', /php portal\/tests\/audit_write_test\.php/],
+    ['script-community pure contract tests', /php portal\/tests\/script_community_test\.php/],
+    ['script-community import controller tests', /php portal\/tests\/script_library_import_controller_test\.php/],
+    ['script-community persistent-session replay tests', /php portal\/tests\/script_community_import_session_test\.php/],
+    ['script-community runtime concurrency DB test', /php portal\/tests\/script_community_runtime_db_test\.php/],
+    ['self-healing catalog contract tests', /php portal\/tests\/script_catalog_test\.php/],
+    ['self-healing lifecycle tests', /php portal\/tests\/self_healing_test\.php/],
+    ['self-healing catalog integration tests', /php portal\/tests\/self_healing_integration_test\.php/],
+    ['self-healing protected pure verifier', /php tools\/deploy\/tests\/self_healing_v2_verifier_test\.php/],
+    ['self-healing protected migration DB test', /php tools\/deploy\/tests\/self_healing_v2_migration_db_test\.php/],
+    ['self-healing runtime concurrency DB test', /php tools\/deploy\/tests\/self_healing_v2_runtime_db_test\.php/],
     ['SNMP collector pure contract test', /php portal\/tests\/snmp_collector_contract_test\.php/],
     ['SNMP polling pure protocol test', /php portal\/tests\/snmp_polling_test\.php/],
     ['SNMP health pilot pure safety test', /php portal\/tests\/snmp_health_pilot_test\.php/],
@@ -804,7 +891,7 @@ test('the required test commands are actually present', () => {
     ['SNMP network-alert two-tenant DB test', /php portal\/tests\/snmp_network_alerts_db_test\.php/],
     ['agent Release build', /dotnet build agent\/EightWestAgent\/EightWestAgent\.csproj -c Release/],
     ['assertion harness', /EightWestAgent\.Tests\.exe/],
-    ['all 597 assertions', /ALL 597 ASSERTIONS PASSED/],
+    ['all 818 assertions', /ALL 818 ASSERTIONS PASSED/],
     ['pinned Playwright install', /playwright@1\.62\.0/],
     ['required Playwright browser test', /node portal\/tests\/onboarding_tour_browser_test\.mjs/],
     ['required shared Westy layout browser test', /node portal\/tests\/westy_layout_contract_test\.mjs/],
@@ -825,6 +912,105 @@ test('the required test commands are actually present', () => {
   assert.ok(
     phpLintBlock.indexOf(dashboardCommand) > phpLintBlock.indexOf('php portal/tests/immutable_delivery_test.php'),
     'the client-dashboard contract command must run after immutable delivery inside php-lint'
+  );
+
+  for (const command of [
+    'php portal/tests/audit_write_test.php',
+    'php portal/tests/script_catalog_test.php',
+    'php portal/tests/script_community_test.php',
+    'php portal/tests/script_library_surface_test.php',
+    'php portal/tests/script_library_controller_test.php',
+    'php portal/tests/script_library_upgrade_review_controller_test.php',
+    'php portal/tests/script_library_import_controller_test.php',
+    'php portal/tests/script_community_import_session_test.php',
+    'php portal/tests/self_healing_test.php',
+    'php portal/tests/self_healing_integration_test.php',
+    'php tools/deploy/tests/self_healing_v2_verifier_test.php',
+    'php tools/deploy/tests/script_catalog_provenance_verifier_test.php',
+    'php tools/deploy/tests/script_community_foundation_verifier_test.php',
+    'php tools/deploy/tests/script_community_mine_index_verifier_test.php',
+  ]) {
+    assert.equal(
+      phpLintBlock.split(/\r?\n/).filter((line) => line.trim() === command).length,
+      1,
+      `${command} must appear exactly once inside the php-lint job`
+    );
+  }
+  const selfHealingVerifier = 'php tools/deploy/tests/self_healing_v2_verifier_test.php';
+  const catalogProvenanceVerifier = 'php tools/deploy/tests/script_catalog_provenance_verifier_test.php';
+  const communityFoundationVerifier = 'php tools/deploy/tests/script_community_foundation_verifier_test.php';
+  const communityMineIndexVerifier = 'php tools/deploy/tests/script_community_mine_index_verifier_test.php';
+  assert.ok(
+    phpLintBlock.indexOf(selfHealingVerifier) < phpLintBlock.indexOf(catalogProvenanceVerifier)
+      && phpLintBlock.indexOf(catalogProvenanceVerifier) < phpLintBlock.indexOf(communityFoundationVerifier)
+      && phpLintBlock.indexOf(communityFoundationVerifier) < phpLintBlock.indexOf(communityMineIndexVerifier),
+    'protected pure verifiers must run in Self-Healing v2, catalog-provenance, community-foundation, Mine-index order'
+  );
+
+  const dbJob = jobBlock(CODE, 'portal-db-tenancy');
+  const catalogProvenanceDbCommand = 'php tools/deploy/tests/script_catalog_provenance_migration_db_test.php';
+  const communityFoundationDbCommand = 'php tools/deploy/tests/script_community_foundation_migration_db_test.php';
+  const communityFoundationProtectedDbCommand = 'php tools/deploy/tests/script_community_foundation_protected_migration_db_test.php';
+  const communityMineIndexDbCommand = 'php tools/deploy/tests/script_community_mine_index_migration_db_test.php';
+  const communityRuntimeDbCommand = 'php portal/tests/script_community_runtime_db_test.php';
+  const selfHealingDbCommand = 'php tools/deploy/tests/self_healing_v2_migration_db_test.php';
+  const selfHealingRuntimeDbCommand = 'php tools/deploy/tests/self_healing_v2_runtime_db_test.php';
+  assert.equal(
+    dbJob.split(/\r?\n/).filter((line) => line.trim() === catalogProvenanceDbCommand).length,
+    1,
+    'the script-catalog provenance migration DB test must appear exactly once inside portal-db-tenancy'
+  );
+  assert.ok(
+    dbJob.indexOf(selfHealingRuntimeDbCommand) < dbJob.indexOf(catalogProvenanceDbCommand)
+      && dbJob.indexOf(catalogProvenanceDbCommand) < dbJob.indexOf('php portal/tests/linux_inventory_db_test.php'),
+    'the script-catalog provenance proof must follow Self-Healing v2 and precede the intentionally-last Linux suite'
+  );
+  assert.equal(
+    dbJob.split(/\r?\n/).filter((line) => line.trim() === communityFoundationDbCommand).length,
+    1,
+    'the script-community foundation migration DB test must appear exactly once inside portal-db-tenancy'
+  );
+  assert.equal(
+    dbJob.split(/\r?\n/).filter((line) => line.trim() === communityFoundationProtectedDbCommand).length,
+    1,
+    'the script-community protected migration DB test must appear exactly once inside portal-db-tenancy'
+  );
+  assert.equal(
+    dbJob.split(/\r?\n/).filter((line) => line.trim() === communityRuntimeDbCommand).length,
+    1,
+    'the script-community runtime concurrency DB test must appear exactly once inside portal-db-tenancy'
+  );
+  assert.equal(
+    dbJob.split(/\r?\n/).filter((line) => line.trim() === communityMineIndexDbCommand).length,
+    1,
+    'the script-community Mine-index migration DB test must appear exactly once inside portal-db-tenancy'
+  );
+  assert.ok(
+    dbJob.indexOf(catalogProvenanceDbCommand) < dbJob.indexOf(communityFoundationDbCommand)
+      && dbJob.indexOf(communityFoundationDbCommand) < dbJob.indexOf(communityFoundationProtectedDbCommand)
+      && dbJob.indexOf(communityFoundationProtectedDbCommand) < dbJob.indexOf(communityMineIndexDbCommand)
+      && dbJob.indexOf(communityMineIndexDbCommand) < dbJob.indexOf(communityRuntimeDbCommand)
+      && dbJob.indexOf(communityRuntimeDbCommand) < dbJob.indexOf('php portal/tests/linux_inventory_db_test.php'),
+    'the community schema, protected runner, Mine-index, and runtime proofs must follow provenance in strict order before the Linux suite'
+  );
+  assert.equal(
+    dbJob.split(/\r?\n/).filter((line) => line.trim() === selfHealingDbCommand).length,
+    1,
+    'the self-healing migration DB test must appear exactly once inside portal-db-tenancy'
+  );
+  assert.ok(
+    dbJob.indexOf(selfHealingDbCommand) < dbJob.indexOf('php portal/tests/linux_inventory_db_test.php'),
+    'the self-healing migration DB test must run before the intentionally-last Linux write-fence suite'
+  );
+  assert.equal(
+    dbJob.split(/\r?\n/).filter((line) => line.trim() === selfHealingRuntimeDbCommand).length,
+    1,
+    'the self-healing runtime concurrency DB test must appear exactly once inside portal-db-tenancy'
+  );
+  assert.ok(
+    dbJob.indexOf(selfHealingDbCommand) < dbJob.indexOf(selfHealingRuntimeDbCommand)
+      && dbJob.indexOf(selfHealingRuntimeDbCommand) < dbJob.indexOf('php portal/tests/linux_inventory_db_test.php'),
+    'the self-healing runtime DB proof must follow its migration proof and precede the last Linux suite'
   );
 
   const removed = RAW.replace(/^\s*php portal\/tests\/client_dashboard_test\.php\s*$/m, '');

@@ -72,6 +72,11 @@ function alert_default_thresholds(): array
         // watching one is the operator's statement that it must be up, so a sensible default rule
         // ships: critical when not running for 3 consecutive minutes (a policy can override).
         'svc_running'  => ['op' => 'lt', 'critical' => 1, 'for_min' => 3],
+        // Smarter Alerts v1. Process samples exist only for explicitly named executables.
+        'proc_running' => ['op' => 'lt', 'critical' => 1, 'for_min' => 3],
+        // Enabled-by-default System/Application Event Log sensor. A single Windows error is often
+        // harmless; five or more recent errors in one bounded window is treated as a burst.
+        'eventlog_error_count' => ['op' => 'gte', 'critical' => 5, 'for_min' => 0],
         // Phase 6.1a AV/EDR posture (samples exist ONLY while a sensor_av_posture policy enables
         // the sensor): a sample REPORTING real-time protection off for 5+ minutes is critical —
         // missing data never alerts (the platform's missing-data doctrine).
@@ -511,10 +516,15 @@ function webhook_target_string(array $w): string
 
 function alert_metric_label(string $mk, string $inst): string
 {
+    if (preg_match('/^custom_([a-z0-9][a-z0-9_]{0,32})$/', $mk, $m)) {
+        $base = 'Custom: ' . ucfirst(str_replace('_', ' ', (string)$m[1]));
+        return $inst !== '' ? ($base . ' ' . $inst) : $base;
+    }
     $base = [
         'cpu' => 'CPU', 'mem' => 'Memory', 'disk_pct' => 'Disk', 'disk_free_gb' => 'Disk free',
         'disk_health' => 'Disk health', 'net_up_kbps' => 'Upload', 'net_down_kbps' => 'Download',
         'temp_c' => 'Temperature', 'offline' => 'Offline', 'svc_running' => 'Service',
+        'proc_running' => 'Process', 'eventlog_error_count' => 'Event Log errors',
         'av_rtp_enabled' => 'AV real-time protection', 'av_tamper_protected' => 'AV tamper protection',
         'av_signature_age_days' => 'AV signature age',
         'rw_canary_tripped' => 'Ransomware canary', 'rw_write_velocity' => 'File-write velocity',
@@ -740,32 +750,41 @@ function alert_rule_save(array $in, int $uid): array
     // Stamped (R2): alert_rule_save is reached only from session-authed admin paths, so the
     // acting operator's tenant is the tenant these rows belong to — and scope every read/write.
     $tenantId = tenant_require();
-    if ($policyId > 0) {
-        // Read-modify-write: set ONLY the thresholds key, preserving any operational keys the policy
-        // already carries (this policy row is shared with agent-facing policy resolution).
-        $sel = tenant_prepare($pdo, 'SELECT doc_json FROM policies WHERE id=? AND tenant_id=?');
-        $sel->execute([$policyId, $tenantId]);
-        $cur     = $sel->fetchColumn();
-        $decoded = ($cur !== false) ? json_decode((string)$cur, true) : [];
-        if (!is_array($decoded)) $decoded = [];
-        $decoded['thresholds'] = $clean;
-        $doc = json_encode($decoded, JSON_UNESCAPED_SLASHES);
-        tenant_query($pdo, 'UPDATE policies SET name=?, doc_json=? WHERE id=? AND tenant_id=?',
-            [$name, $doc, $policyId, $tenantId]);
-        tenant_query($pdo, 'UPDATE policy_assignments SET scope_type=?, scope_id=?, is_enabled=? WHERE policy_id=? AND tenant_id=?',
-            [$scopeType, $scopeId, $isEnabled, $policyId, $tenantId]);
-    } else {
-        $doc = json_encode(['thresholds' => $clean], JSON_UNESCAPED_SLASHES);
-        tenant_query($pdo, 'INSERT INTO policies (tenant_id, name, description, doc_json, created_by) VALUES (?,?,?,?,?)',
-            [$tenantId, $name, 'Alert thresholds', $doc, $uid], $tenantId);
-        $policyId = (int)$pdo->lastInsertId();
-        try {
-            tenant_query($pdo, 'INSERT INTO policy_assignments (tenant_id, policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,?,?)',
-                [$tenantId, $policyId, $scopeType, $scopeId, 100, $isEnabled], $tenantId);
-        } catch (PDOException $e) { /* uq_assign collision — assignment already exists */ }
-    }
-    return ['ok' => true, 'policy_id' => $policyId, 'error' => null, 'code' => 200,
-            'scope_type' => $scopeType, 'scope_id' => $scopeId];
+    return mp_active_tenant_write($pdo, $tenantId, static function (PDO $transactionPdo) use (
+        $policyId, $tenantId, $clean, $name, $scopeType, $scopeId, $isEnabled, $uid
+    ): array {
+        if ($policyId > 0) {
+            // Read-modify-write under the same tenant lock used by autonomous dispatch. Set ONLY
+            // thresholds, preserving the operational and patch dimensions of this shared policy.
+            $sel = tenant_prepare($transactionPdo, 'SELECT doc_json FROM policies WHERE id=? AND tenant_id=? FOR UPDATE');
+            $sel->execute([$policyId, $tenantId]);
+            $cur = $sel->fetchColumn();
+            if ($cur === false) {
+                return ['ok' => false, 'policy_id' => null, 'error' => 'That alert rule no longer exists.',
+                        'code' => 404, 'scope_type' => null, 'scope_id' => null];
+            }
+            $decoded = json_decode((string)$cur, true);
+            if (!is_array($decoded)) $decoded = [];
+            $decoded['thresholds'] = $clean;
+            $doc = json_encode($decoded, JSON_UNESCAPED_SLASHES);
+            tenant_query($transactionPdo, 'UPDATE policies SET name=?, doc_json=? WHERE id=? AND tenant_id=?',
+                [$name, $doc, $policyId, $tenantId]);
+            tenant_query($transactionPdo, 'UPDATE policy_assignments SET scope_type=?, scope_id=?, is_enabled=? WHERE policy_id=? AND tenant_id=?',
+                [$scopeType, $scopeId, $isEnabled, $policyId, $tenantId]);
+            $savedId = $policyId;
+        } else {
+            $doc = json_encode(['thresholds' => $clean], JSON_UNESCAPED_SLASHES);
+            tenant_query($transactionPdo, 'INSERT INTO policies (tenant_id, name, description, doc_json, created_by) VALUES (?,?,?,?,?)',
+                [$tenantId, $name, 'Alert thresholds', $doc, $uid], $tenantId);
+            $savedId = (int)$transactionPdo->lastInsertId();
+            try {
+                tenant_query($transactionPdo, 'INSERT INTO policy_assignments (tenant_id, policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,?,?)',
+                    [$tenantId, $savedId, $scopeType, $scopeId, 100, $isEnabled], $tenantId);
+            } catch (PDOException $e) { /* uq_assign collision — assignment already exists */ }
+        }
+        return ['ok' => true, 'policy_id' => $savedId, 'error' => null, 'code' => 200,
+                'scope_type' => $scopeType, 'scope_id' => $scopeId];
+    });
 }
 
 /* ── Read + action helpers (Alerts UI) ──────────────────────────────────────────────────────── */
@@ -832,7 +851,9 @@ function alert_ack(int $alertId, int $userId): bool
 
 /**
  * Manually resolve an active alert and reset its state so a still-breaching condition starts a
- * fresh for_min timer (a new episode) rather than immediately re-opening.
+ * fresh for_min timer (a new episode) rather than immediately re-opening. The reset also clears
+ * last_eval_at: a human-forced `none` state is not telemetry and must never be reused as proof that an
+ * automated repair healed the condition; only a later real evaluation can establish fresh evidence.
  * Human-resolve-only metrics (Phase 6.1b b4, F3) skip the state reset ON PURPOSE: the agent keeps
  * asserting the latched value until its next heartbeat sees trip_open=false, and the un-reset
  * state is what lets alerts_apply() recognize those in-flight samples as the same episode instead
@@ -856,7 +877,7 @@ function alert_manual_resolve(int $alertId, ?PDO $pdo = null): bool
     if ($mk !== false && alert_human_resolve_only((string)$mk)) return true;
     // Correlated-subquery form of the old UPDATE..JOIN (same rows; portable to the suite's SQLite).
     $pdo->prepare(
-        "UPDATE alert_state SET breach_level='none', breach_since=NULL, clear_since=NULL
+        "UPDATE alert_state SET breach_level='none', breach_since=NULL, clear_since=NULL, last_eval_at=NULL
           WHERE EXISTS (SELECT 1 FROM alerts a WHERE a.id=? AND a.agent_id=alert_state.agent_id
                         AND a.rule_key=alert_state.rule_key)"
     )->execute([$alertId]);

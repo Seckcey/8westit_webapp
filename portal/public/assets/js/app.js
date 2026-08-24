@@ -49,9 +49,14 @@
     else if (mqNav.addListener) mqNav.addListener(syncToViewport); // Safari < 14
   }
 
-  // Appearance: light / dark / system (persisted in localStorage as 'mp-theme').
+  // Appearance: authenticated pages are governed by 8 West ID. Public setup/login
+  // pages may use the last central value cached for pre-paint fallback.
   var root = document.documentElement;
-  function curTheme() { try { return localStorage.getItem('mp-theme') || 'system'; } catch (e) { return 'system'; } }
+  var centralPreferences = root.getAttribute('data-preferences-source') === '8west-id';
+  function curTheme() {
+    if (centralPreferences) return root.getAttribute('data-theme') || 'system';
+    try { return localStorage.getItem('mp-theme') || 'system'; } catch (e) { return 'system'; }
+  }
   function applyTheme(t) {
     root.setAttribute('data-theme', t);
     var btns = document.querySelectorAll('[data-theme-set]');
@@ -63,6 +68,10 @@
   document.addEventListener('click', function (ev) {
     var b = ev.target.closest('[data-theme-set]');
     if (!b) return;
+    if (centralPreferences) {
+      window.location.href = 'https://id.8westit.com/settings.php';
+      return;
+    }
     var t = b.getAttribute('data-theme-set');
     try { localStorage.setItem('mp-theme', t); } catch (e) {}
     applyTheme(t);

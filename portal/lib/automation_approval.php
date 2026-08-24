@@ -28,6 +28,24 @@
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
 
+// Optional only for the isolated historical fixtures that copy this file without the Slice 1 module.
+// In the complete portal, v2 policy material is attached before an automation fingerprint is computed.
+$mpSelfHealingLib = __DIR__ . '/self_healing.php';
+if (is_file($mpSelfHealingLib)) require_once $mpSelfHealingLib;
+$mpScriptCatalogLib = __DIR__ . '/script_catalog.php';
+if (is_file($mpScriptCatalogLib)) require_once $mpScriptCatalogLib;
+
+/** A legacy row has no extra contract. A declared v2 row must still equal its exact catalogue profile. */
+function automation_approval_v2_contract_valid(string $kind, array $subject, array $script): bool
+{
+    if ($kind !== 'automation' || !array_key_exists('v2_policy', $subject) || $subject['v2_policy'] === null) {
+        return true;
+    }
+    if (!function_exists('mp_catalog_self_heal_contract')) return false;
+    $contract = mp_catalog_self_heal_contract($subject, $script);
+    return !empty($contract['ok']) && (string)($contract['mode'] ?? '') === 'v2';
+}
+
 /* ── Fixed, safe approval-state model. Only APPROVED satisfies the production-approval prerequisite. ─── */
 const MP_APPROVAL_APPROVED          = 'approved';
 const MP_APPROVAL_REJECTED          = 'rejected';
@@ -87,7 +105,7 @@ function automation_approval_script_fingerprint(array $s): string
 {
     if ((int)($s['id'] ?? 0) <= 0)   return '';
     if (!array_key_exists('body', $s)) return '';
-    return mp_approval_canon([
+    $pairs = [
         ['t', 'script'],
         ['id', (int)$s['id']],
         ['version', (int)($s['version'] ?? 0)],
@@ -98,7 +116,65 @@ function automation_approval_script_fingerprint(array $s): string
         ['review_required', !empty($s['review_required']) ? 1 : 0],
         ['ai_review_status', (string)($s['ai_review_status'] ?? 'none')],
         ['body_sha256', mp_approval_body_hash((string)$s['body'])],
-    ]);
+    ];
+
+    // Preserve every historical fingerprint byte-for-byte while provenance is absent. Once an explicit
+    // catalog import/adoption stamps provenance, bind the stable source identity and revision. A partial,
+    // malformed, or global provenance claim fails closed; the operational import timestamp is validated but
+    // deliberately not fingerprinted. Community copies use a separate contract and bind both sides of the
+    // publication relationship so neither a different importer nor a different publisher/publication can
+    // inherit an approval.
+    $catalogKey = $s['catalog_key'] ?? null;
+    $catalogRevision = $s['catalog_revision'] ?? null;
+    $catalogImportedAt = $s['catalog_imported_at'] ?? null;
+    $communityPublicationId = $s['community_publication_id'] ?? null;
+    $communityPublisherTenantId = $s['community_publisher_tenant_id'] ?? null;
+    $hasAny = $catalogKey !== null || $catalogRevision !== null || $catalogImportedAt !== null;
+    $hasAnyCommunity = $communityPublicationId !== null || $communityPublisherTenantId !== null;
+
+    if ($hasAnyCommunity) {
+        $positiveDecimal = static function ($value, string $maximum): ?string {
+            if (!is_int($value) && !is_string($value)) return null;
+            if (is_int($value) && $value <= 0) return null;
+            $raw = is_int($value) ? (string)$value : $value;
+            if (preg_match('/^[1-9][0-9]*$/D', $raw) !== 1) return null;
+            if (strlen($raw) > strlen($maximum)
+                || (strlen($raw) === strlen($maximum) && strcmp($raw, $maximum) > 0)) return null;
+            return $raw;
+        };
+        $tenantId = $positiveDecimal($s['tenant_id'] ?? null, '4294967295');
+        $publisherTenantId = $positiveDecimal($communityPublisherTenantId, '4294967295');
+        $publicationId = $positiveDecimal($communityPublicationId, '18446744073709551615');
+        if ($tenantId === null || $publisherTenantId === null || $publicationId === null
+            || $tenantId === $publisherTenantId
+            || !is_string($catalogKey)
+            || preg_match('/^community_[0-9a-f]{32}$/D', $catalogKey) !== 1
+            || !is_string($catalogRevision) || preg_match('/^[0-9a-f]{64}$/D', $catalogRevision) !== 1
+            || !function_exists('mp_catalog_imported_at_valid')
+            || !mp_catalog_imported_at_valid($catalogImportedAt)) return '';
+        $pairs[] = ['community_contract', 'v1'];
+        $pairs[] = ['tenant_id', $tenantId];
+        $pairs[] = ['community_publisher_tenant_id', $publisherTenantId];
+        $pairs[] = ['community_publication_id', $publicationId];
+        $pairs[] = ['catalog_key', $catalogKey];
+        $pairs[] = ['catalog_revision', $catalogRevision];
+        return mp_approval_canon($pairs);
+    }
+
+    // The community_ namespace can only be claimed by the complete community contract above.
+    if (is_string($catalogKey) && strncmp($catalogKey, 'community_', 10) === 0) return '';
+    if ($hasAny) {
+        if (!is_string($catalogKey) || preg_match('/^[a-z0-9_]{3,64}$/D', $catalogKey) !== 1
+            || !is_string($catalogRevision) || preg_match('/^[0-9a-f]{64}$/D', $catalogRevision) !== 1
+            || !function_exists('mp_catalog_imported_at_valid')
+            || !mp_catalog_imported_at_valid($catalogImportedAt)
+            || (int)($s['tenant_id'] ?? 0) <= 0) return '';
+        $pairs[] = ['catalog_contract', 'v1'];
+        $pairs[] = ['tenant_id', (int)$s['tenant_id']];
+        $pairs[] = ['catalog_key', $catalogKey];
+        $pairs[] = ['catalog_revision', $catalogRevision];
+    }
+    return mp_approval_canon($pairs);
 }
 
 /** Schedule fingerprint — binds the schedule's material fields AND the exact current script fingerprint. */
@@ -126,7 +202,7 @@ function automation_approval_automation_fingerprint(array $au, string $scriptFp)
 {
     if ((int)($au['id'] ?? 0) <= 0) return '';
     if ($scriptFp === '')           return '';
-    return mp_approval_canon([
+    $pairs = [
         ['t', 'automation'],
         ['id', (int)$au['id']],
         ['script_id', (int)($au['script_id'] ?? 0)],
@@ -138,7 +214,28 @@ function automation_approval_automation_fingerprint(array $au, string $scriptFp)
         ['scope_id', (!isset($au['scope_id']) || $au['scope_id'] === null) ? '' : (string)(int)$au['scope_id']],
         ['cooldown_min', (string)(int)($au['cooldown_min'] ?? 0)],
         ['max_per_day', (string)(int)($au['max_per_day'] ?? 0)],
-    ]);
+    ];
+
+    // Preserve every historical legacy fingerprint byte-for-byte. Only a row that actually carries a
+    // v2 policy gains this explicitly ordered material, so changing a trigger, verifier deadline, circuit,
+    // endpoint freshness budget, or tenant ceiling invalidates its approval.
+    $policy = $au['v2_policy'] ?? null;
+    if ($policy !== null) {
+        if (!is_array($policy) || !function_exists('self_healing_v2_policy_validate')) return '';
+        $valid = self_healing_v2_policy_validate($policy, (int)$au['id']);
+        if (empty($valid['ok']) || !is_array($valid['policy'] ?? null)) return '';
+        $p = $valid['policy'];
+        $pairs[] = ['mode', 'self_healing_v2'];
+        $pairs[] = ['v2_match_rule_key', (string)$p['match_rule_key']];
+        $pairs[] = ['v2_match_metric_key', (string)$p['match_metric_key']];
+        $pairs[] = ['v2_match_instance', (string)$p['match_instance']];
+        $pairs[] = ['v2_verification_timeout_min', (int)$p['verification_timeout_min']];
+        $pairs[] = ['v2_circuit_failure_limit', (int)$p['circuit_failure_limit']];
+        $pairs[] = ['v2_circuit_window_min', (int)$p['circuit_window_min']];
+        $pairs[] = ['v2_tenant_hourly_cap', (int)$p['tenant_hourly_cap']];
+        $pairs[] = ['v2_eligible_seen_within_min', (int)$p['eligible_seen_within_min']];
+    }
+    return mp_approval_canon($pairs);
 }
 
 /* ── Decision resolution + state (PURE, injected). ────────────────────────────────────────────────── */
@@ -206,6 +303,7 @@ function automation_approval_subject_state(string $kind, ?array $subject, ?array
 {
     if ($subject === null) return MP_APPROVAL_MISSING_REFERENCE;
     if ($script === null)  return MP_APPROVAL_MISSING_REFERENCE;
+    if (!automation_approval_v2_contract_valid($kind, $subject, $script)) return MP_APPROVAL_MALFORMED;
     $scriptFp = automation_approval_script_fingerprint($script);
     if ($scriptFp === '') return MP_APPROVAL_MALFORMED;
     $subjFp = $kind === 'schedule'
@@ -386,20 +484,25 @@ function automation_approval_fetch_subject(string $kind, int $id): ?array
 {
     if ($id <= 0) return null;
     try {
+        $pdo = db();
         // Three literal statements, not "FROM $table": an interpolated table name is invisible to
         // BOTH tenancy scanners (the runtime verifier and the repo guard read the literal text
         // `$table`, which matches no scoped name) — this was a scoped read that slipped every
         // guard. Scripts read with the catalogue form: a built-in (NULL-tenant) script must stay
         // approvable by the tenant whose schedule runs it.
         $st = match ($kind) {
-            'script'     => tenant_prepare(db(), 'SELECT * FROM scripts WHERE id=? AND (tenant_id IS NULL OR tenant_id=?)'),
-            'schedule'   => tenant_prepare(db(), 'SELECT * FROM script_schedules WHERE id=? AND tenant_id=?'),
-            'automation' => tenant_prepare(db(), 'SELECT * FROM automations WHERE id=? AND tenant_id=?'),
+            'script'     => tenant_prepare($pdo, 'SELECT * FROM scripts WHERE id=? AND (tenant_id IS NULL OR tenant_id=?)'),
+            'schedule'   => tenant_prepare($pdo, 'SELECT * FROM script_schedules WHERE id=? AND tenant_id=?'),
+            'automation' => tenant_prepare($pdo, 'SELECT * FROM automations WHERE id=? AND tenant_id=?'),
             default      => null,
         };
         if ($st === null) return null;
         $st->execute([$id, tenant_require()]);
-        return $st->fetch() ?: null;
+        $row = $st->fetch() ?: null;
+        if ($kind === 'automation' && is_array($row) && function_exists('self_healing_v2_policy_attach')) {
+            $row = self_healing_v2_policy_attach($pdo, $row);
+        }
+        return $row;
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         throw $e;   // a seam refusal is a mis-scoped caller, never "subject not found"
     } catch (Throwable $e) {
@@ -427,7 +530,7 @@ function automation_approval_state(string $kind, int $id): array
     $scrDec   = $script === null ? null : automation_approval_decisions_for('script', $scriptId);
 
     $fp = '';
-    if ($subject !== null && $script !== null) {
+    if ($subject !== null && $script !== null && automation_approval_v2_contract_valid($kind, $subject, $script)) {
         $sfp = automation_approval_script_fingerprint($script);
         $fp  = $kind === 'schedule'
             ? automation_approval_schedule_fingerprint($subject, $sfp)
@@ -513,7 +616,7 @@ function automation_approval_review_context(string $kind, int $id): array
     $scrState  = automation_approval_script_state($script, $scrDec);
     $eff       = automation_approval_effective_state($subjState, $scrState);
     $fp = '';
-    if ($script !== null) {
+    if ($script !== null && automation_approval_v2_contract_valid($kind, $subject, $script)) {
         $sfp = automation_approval_script_fingerprint($script);
         if ($sfp !== '') {
             $fp = $kind === 'schedule'
@@ -566,7 +669,7 @@ function mp_named_enable_refusal(string $kind, array $subject, array $script, st
         . $kindLabel . ' "' . $sName . '".';
 }
 
-function automation_approval_guarded(string $kind, int $id, callable $protected): array
+function automation_approval_guarded(string $kind, int $id, callable $protected, bool $lockTenantFirst = false): array
 {
     if (!in_array($kind, ['schedule', 'automation'], true) || $id <= 0) {
         return ['ok' => false, 'reason' => 'missing_reference', 'error' => automation_approval_refusal('missing_reference')];
@@ -586,6 +689,16 @@ function automation_approval_guarded(string $kind, int $id, callable $protected)
         return ['ok' => false, 'reason' => 'storage_unavailable', 'error' => automation_approval_refusal('storage_unavailable')];
     }
     try {
+        if ($lockTenantFirst) {
+            if (!function_exists('tenant_require')) throw new RuntimeException('tenant scope unavailable');
+            $tenant = $pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE');
+            if (!$tenant instanceof PDOStatement || $tenant->execute([tenant_require()]) !== true
+                || $tenant->fetchColumn() !== 'active') {
+                $pdo->rollBack();
+                return ['ok' => false, 'reason' => 'safety_blocked',
+                        'error' => 'The tenant is not active, so this operation was refused.'];
+            }
+        }
         $subject = mp_lock_row($pdo, $subjTable, $id);
         if ($subject === null) { $pdo->rollBack(); return ['ok' => false, 'reason' => 'missing_reference', 'error' => automation_approval_refusal('missing_reference')]; }
         $scriptId = (int)($subject['script_id'] ?? 0);
@@ -631,7 +744,13 @@ function mp_lock_row(PDO $pdo, string $table, int $id): ?array
     };
     if ($st === null) return null;
     $st->execute([$id, tenant_require()]);
-    return $st->fetch() ?: null;
+    $row = $st->fetch() ?: null;
+    if ($table === 'automations' && is_array($row) && function_exists('self_healing_v2_policy_attach')) {
+        // All application policy mutations lock this parent row first, so the attached policy cannot change
+        // between approval verification and the protected enable/dispatch callback.
+        $row = self_healing_v2_policy_attach($pdo, $row);
+    }
+    return $row;
 }
 
 /**
@@ -652,11 +771,45 @@ function mp_locked_fingerprint(string $kind, array $subject, ?array $script): st
 {
     if ($kind === 'script') return automation_approval_script_fingerprint($subject);
     if ($script === null)   return '';
+    if (!automation_approval_v2_contract_valid($kind, $subject, $script)) return '';
     $sfp = automation_approval_script_fingerprint($script);
     if ($sfp === '') return '';
     return $kind === 'schedule'
         ? automation_approval_schedule_fingerprint($subject, $sfp)
         : automation_approval_automation_fingerprint($subject, $sfp);
+}
+
+/**
+ * Re-prove the exact v2 automation/script revision and both operator approvals while the caller owns
+ * the tenant transaction. The returned booleans are deliberately presentation-safe: fingerprints and
+ * script bodies never leave this lock-scoped helper.
+ *
+ * @return array{contract_current:bool,approval_current:bool}
+ */
+function automation_approval_claim_gates_locked(
+    PDO $pdo,
+    int $automationId,
+    string $expectedFingerprint
+): array {
+    if (!$pdo->inTransaction()) throw new LogicException('claim approval gates require an existing transaction');
+    $closed = ['contract_current' => false, 'approval_current' => false];
+    if ($automationId <= 0 || !preg_match('/^[0-9a-f]{64}$/D', $expectedFingerprint)) return $closed;
+
+    $automation = mp_lock_row($pdo, 'automations', $automationId);
+    if (!is_array($automation) || !is_array($automation['v2_policy'] ?? null)) return $closed;
+    $scriptId = (int)($automation['script_id'] ?? 0);
+    $script = $scriptId > 0 ? mp_lock_row($pdo, 'scripts', $scriptId) : null;
+    if (!is_array($script)) return $closed;
+
+    $automationDecisions = mp_lock_decisions($pdo, 'automation', $automationId);
+    $scriptDecisions = mp_lock_decisions($pdo, 'script', $scriptId);
+    $currentFingerprint = mp_locked_fingerprint('automation', $automation, $script);
+    $contractCurrent = preg_match('/^[0-9a-f]{64}$/D', $currentFingerprint) === 1
+        && hash_equals($expectedFingerprint, $currentFingerprint);
+    $approvalCurrent = $contractCurrent
+        && automation_approval_subject_state('automation', $automation, $script, $automationDecisions) === MP_APPROVAL_APPROVED
+        && automation_approval_script_state($script, $scriptDecisions) === MP_APPROVAL_APPROVED;
+    return ['contract_current' => $contractCurrent, 'approval_current' => $approvalCurrent];
 }
 
 /**

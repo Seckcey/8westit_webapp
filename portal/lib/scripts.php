@@ -191,13 +191,20 @@ function mp_enqueue_locked_script(PDO $pdo, array $script, int $agentId): array
 function scripts_list(): array
 {
     try {
-        return tenant_query(db(), 'SELECT id, name, description, language, platform, risk_level, generated_by_ai, review_required, ai_review_status, version, run_count, updated_at FROM scripts WHERE tenant_id IS NULL OR tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
+        return tenant_query(db(), 'SELECT id, tenant_id, name, description, language, platform, risk_level, generated_by_ai, review_required, ai_review_status, catalog_key, catalog_revision, catalog_imported_at, version, run_count, updated_at FROM scripts WHERE tenant_id IS NULL OR tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no scripts"
     catch (Throwable $e) {
-        // Tolerate a pre-AI-migration DB (the platform/risk columns may not exist yet).
-        try { return tenant_query(db(), 'SELECT id, name, description, language, version, run_count, updated_at FROM scripts WHERE tenant_id IS NULL OR tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll(); }
-        catch (TenantScopeMissing|TenantNotScoped $e2) { throw $e2; }
-        catch (Throwable $e2) { return []; }
+        // Migration-first release compatibility: retain the complete pre-provenance metadata projection
+        // until the additive catalog-provenance ALTER is applied. A still older pre-AI schema gets the
+        // historical minimal projection. Neither fallback invents provenance.
+        try {
+            return tenant_query(db(), 'SELECT id, tenant_id, name, description, language, platform, risk_level, generated_by_ai, review_required, ai_review_status, version, run_count, updated_at FROM scripts WHERE tenant_id IS NULL OR tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
+        } catch (TenantScopeMissing|TenantNotScoped $e2) { throw $e2; }
+        catch (Throwable $e2) {
+            try { return tenant_query(db(), 'SELECT id, tenant_id, name, description, language, version, run_count, updated_at FROM scripts WHERE tenant_id IS NULL OR tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll(); }
+            catch (TenantScopeMissing|TenantNotScoped $e3) { throw $e3; }
+            catch (Throwable $e3) { return []; }
+        }
     }
 }
 
@@ -210,8 +217,8 @@ function script_get(int $id): ?array
 
 /**
  * Create (id<=0) or update a script. Returns ['ok'=>bool, 'id'|'error'=>…].
- * $meta (optional, AI-assistant only) sets the AI/provenance/review columns; when empty the row is a
- * plain hand-authored script (platform = language, not AI-generated, no review required). `language` is
+ * $meta optionally sets AI/provenance/review columns or an explicit human-declared risk level. When
+ * empty the row is a plain hand-authored script (platform = language, not AI-generated). `language` is
  * the runnable execution type (powershell/cmd); `platform` is the true type (may be a non-runnable one
  * like terraform — those are library artifacts, never dispatched: see script_run_on_agent).
  */
@@ -226,10 +233,16 @@ function script_save(int $id, string $name, string $desc, string $language, stri
     // Metadata (defaults = a hand-authored, non-AI script). The AI assistant passes these in.
     $hasPlatform = isset($meta['platform']) && $meta['platform'] !== '';
     $platform  = $hasPlatform ? mb_substr((string)$meta['platform'], 0, 40) : $language;
-    $risk      = in_array($meta['risk_level'] ?? null, ['low', 'medium', 'high'], true) ? (string)$meta['risk_level'] : null;
+    $riskSupplied = array_key_exists('risk_level', $meta);
+    if ($riskSupplied && !in_array($meta['risk_level'], ['low', 'medium', 'high'], true)) {
+        return ['ok' => false, 'error' => 'Choose a valid script risk level.'];
+    }
+    $risk      = $riskSupplied ? (string)$meta['risk_level'] : null;
     $byAi      = !empty($meta['generated_by_ai']) ? 1 : 0;
     $review    = in_array($meta['ai_review_status'] ?? 'none', ['none', 'pending', 'approved', 'rejected'], true) ? (string)($meta['ai_review_status'] ?? 'none') : 'none';
-    $reviewReq = !empty($meta['review_required']) ? 1 : 0;
+    $reviewReq = array_key_exists('review_required', $meta)
+        ? (!empty($meta['review_required']) ? 1 : 0)
+        : (in_array($risk, ['medium', 'high'], true) ? 1 : 0);
 
     try {
         if ($id > 0) {
@@ -240,9 +253,15 @@ function script_save(int $id, string $name, string $desc, string $language, stri
             // STRICT tenant predicate on edits: a tenant edits only its OWN scripts. (Built-in
             // NULL-tenant rows are deliberately not editable through this path — T-0 §4: only
             // 8 West changes built-ins, and that flow is the community-library slice.)
-            if ($hasPlatform) {
+            if ($hasPlatform && $riskSupplied) {
+                tenant_query(db(), 'UPDATE scripts SET name=?, description=?, language=?, platform=?, body=?, risk_level=?, review_required=CASE WHEN generated_by_ai=1 THEN 1 ELSE ? END, version=version+1 WHERE id=? AND tenant_id=?',
+                    [$name, $desc, $language, $platform, $body, $risk, $reviewReq, $id, tenant_require()]);
+            } elseif ($hasPlatform) {
                 tenant_query(db(), 'UPDATE scripts SET name=?, description=?, language=?, platform=?, body=?, version=version+1 WHERE id=? AND tenant_id=?',
                     [$name, $desc, $language, $platform, $body, $id, tenant_require()]);
+            } elseif ($riskSupplied) {
+                tenant_query(db(), 'UPDATE scripts SET name=?, description=?, language=?, body=?, risk_level=?, review_required=CASE WHEN generated_by_ai=1 THEN 1 ELSE ? END, version=version+1 WHERE id=? AND tenant_id=?',
+                    [$name, $desc, $language, $body, $risk, $reviewReq, $id, tenant_require()]);
             } else {
                 tenant_query(db(), 'UPDATE scripts SET name=?, description=?, language=?, body=?, version=version+1 WHERE id=? AND tenant_id=?',
                     [$name, $desc, $language, $body, $id, tenant_require()]);
@@ -264,6 +283,28 @@ function script_delete(int $id): void
     try { tenant_query(db(), 'DELETE FROM scripts WHERE id=? AND tenant_id=?', [$id, tenant_require()]); }
     catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as a silent no-op
     catch (Throwable $e) {}
+}
+
+/** Truthful delete route: the Slice-1 outcome FK retains any script with self-healing evidence. */
+function script_delete_routed(int $id): array
+{
+    if ($id <= 0) return ['ok' => false, 'changed' => false, 'error' => 'Script not found.'];
+    try {
+        $st = tenant_query(db(), 'DELETE FROM scripts WHERE id=? AND tenant_id=?', [$id, tenant_require()]);
+        $changed = $st->rowCount() === 1;
+        return ['ok' => true, 'changed' => $changed,
+                'error' => $changed ? null : 'Script not found.'];
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;
+    } catch (PDOException $e) {
+        if ((string)$e->getCode() === '23000') {
+            return ['ok' => false, 'changed' => false,
+                    'error' => 'This script cannot be deleted because self-healing run history must be retained. Turn its automatic fixes off instead.'];
+        }
+        return ['ok' => false, 'changed' => false, 'error' => 'Delete failed.'];
+    } catch (Throwable $e) {
+        return ['ok' => false, 'changed' => false, 'error' => 'Delete failed.'];
+    }
 }
 
 /**

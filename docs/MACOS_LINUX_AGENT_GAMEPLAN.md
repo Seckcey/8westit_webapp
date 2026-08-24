@@ -1,10 +1,11 @@
 # macOS and Linux agent game plan
 
-**Status (2026-08-16): merged safety foundation plus a local current-main M1 replay.** This document
-supersedes the forward-looking parts of `PHASE_7_MAC_COVERAGE_PLAN.md`. M1 remains isolated and unpublished;
-it does not authorize an agent rollout, a database migration, a production deployment, or activation of a
-new capability in production. Each later slice still needs its own branch, tests, dogfood evidence, and
-approval gate.
+**Status (2026-08-16): the safety foundation and Mac M1 code are merged; Linux L1 remains a default-off
+implementation candidate, and neither platform is released.** This document supersedes the forward-looking
+parts of `PHASE_7_MAC_COVERAGE_PLAN.md`. It does not authorize an agent rollout, a database migration, a
+production deployment, or activation of a new capability. Each rollout still needs signed artifacts,
+dogfood evidence, and an approval gate. Linux L1's exact implementation/release contract is in
+[`LINUX_AGENT_L1.md`](LINUX_AGENT_L1.md).
 
 The current managed-Mac and remote-transport decision is recorded in
 [`MACOS_JAMF_REMOTE_ACCESS_DECISION.md`](MACOS_JAMF_REMOTE_ACCESS_DECISION.md). It selects Jamf Pro for a
@@ -34,16 +35,18 @@ The recommended order is:
 
 ## What exists today
 
-- The branch-local Mac 0.3.0 agent enrolls, heartbeats, uploads inventory, provisions a pinned RustDesk
+- The merged Mac 0.3.0 agent enrolls, heartbeats, uploads inventory, provisions a pinned RustDesk
   build, and advertises `heartbeat_presence`, `inventory`, and the separately gated
   `macos_rustdesk_remote_in` readiness surface. It still executes no portal jobs.
-- Branch-local Mac Remote In is no longer authorized by a reported ID/password alone. Normal GET pages are
+- Mac Remote In is no longer authorized by a reported ID/password alone. Normal GET pages are
   secret-free; launch and credential disclosure require current local facts plus a matching controlled-test
-  receipt for the server-bound endpoint generation. This is not merged, deployed, or acceptance-proven.
+  receipt for the server-bound endpoint generation. The code is merged, but it is not deployed or
+  acceptance-proven.
 - The controlled test still must prove that the technician client has the correct 8 West relay/public key
   and that a real screen-and-input session works. The older dogfood failure remains evidence to retest, not
   a claim that the new path is working.
-- The Mac agent has no job runner, patching, metrics stream, or self-update. No Linux agent exists.
+- The Mac agent has no job runner, patching, metrics stream, or self-update. A Linux L1 implementation
+  candidate exists in PR #353, but no Linux artifact or public delivery route is released.
 - The database has `os_name`, not a protected canonical platform field. This first safety slice therefore
   derives a closed `windows | macos | linux | unknown` value conservatively and quarantines `unknown`.
 
@@ -174,13 +177,16 @@ LTS releases, while Debian 13 is current stable and Debian 12 is oldstable. See 
 - Reuse the existing enrollment/heartbeat/inventory API and advertise only implemented capabilities.
 - Report `/etc/os-release`, kernel, architecture, uptime, logged-in sessions, CPU, memory, mounts, disks,
   network interfaces, package inventory, service state, and reboot-required/update counts.
-- Produce versioned `.deb` packages, signed apt-repository metadata, a hardened systemd unit, root-only
-  state, log rotation/journald guidance, and uninstall/purge semantics.
+- Produce versioned `.deb` packages, signed apt-repository metadata, a hardened non-root systemd unit,
+  service-owned `0600` bearer state, root-owned/group-readable configuration, journald guidance, and
+  explicit identity-preserving uninstall versus operator-authorized purge semantics.
 - Add CPU/memory/disk time series only after the portal registry deliberately permits a Linux telemetry
   capability; do not inherit today's Windows-only `metrics_stream` advertisement by renaming the OS.
 
 Acceptance: clean install, upgrade, reboot, network loss, token reset/re-enrollment, and uninstall pass on
-every primary OS/architecture; inventory renders without Windows labels; zero jobs are claimable.
+every primary OS/architecture; inventory renders without Windows labels; zero jobs are claimable. Code and
+portal tests are only the integration gate; signed package evidence and real `amd64`/`arm64` canaries remain
+separate release gates.
 
 #### L2 — Governed operations
 
@@ -217,15 +223,15 @@ Every new agent release must prove:
 
 ## Branch and worktree discipline
 
-The foundation merged through PR #338 at `7e3c5b6`. M1 was checkpointed as `802f73b` in its original
-worktree, then only that M1 delta was replayed onto `codex/macos-remote-readiness-m1` from the merged
-foundation. The replay preserves the later SNMP health/interface/LLDP paths and Graph mail configuration;
-the original stacked worktree must remain frozen. Subsequent slices should each start from the then-current
+The foundation merged through PR #338 at `7e3c5b6`. M1 was checkpointed as `802f73b`, replayed onto
+`codex/macos-remote-readiness-m1`, reconciled with the later SNMP work, and merged through PR #349. Linux L1
+remains isolated in `codex/linux-agent-l1` and must be reconciled with that merged Mac contract before its
+own merge. Subsequent slices should each start from the then-current
 `origin/main` in their own branch and worktree—for example `codex/macos-signed-package` and
 `codex/linux-agent-l1`. A developer must not reuse another developer's working directory, branch, index, or
 uncommitted changes. Any later SNMP branch remains independent and merges through its own PR.
 
-## Decision gates before pilot rollout
+## Remaining decision and release gates
 
 1. Pick the supported macOS versions and obtain/confirm the 8 West Apple Developer ID signing identity.
 2. Use M1's license-free lab workflow to prove the remote transport first. Run the Jamf Pro/MSP comparison
@@ -234,5 +240,5 @@ uncommitted changes. Any later SNMP branch remains independent and merges throug
    gates pass.
 3. Inventory the first Linux pilot systems to confirm distro, version, architecture, desktop/headless use,
    and whether remote desktop is actually required.
-4. Review M1 and L1 as separate implementation PRs. Keep Mac jobs and Linux jobs out until their telemetry
-   and lifecycle foundations are acceptance-proven.
+4. Keep Mac jobs and Linux jobs out until their telemetry and lifecycle foundations are acceptance-proven
+   on real endpoints. Mac M1's merge is a code milestone, not rollout approval; review Linux L1 separately.

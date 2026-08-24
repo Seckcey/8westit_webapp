@@ -54,7 +54,7 @@ try {
         throw new RuntimeException('job requeue tenant is no longer active');
     }
     $lock = $pdo->prepare(
-        "SELECT a.os_name, a.capabilities_json, j.job_type
+        "SELECT a.os_name, a.capabilities_json, a.agent_version, j.job_type
            FROM agents a JOIN jobs j ON j.agent_id = a.id
           WHERE a.id=? AND a.tenant_id=? AND a.is_archived=0
             AND j.id=? AND j.status='running' FOR UPDATE"

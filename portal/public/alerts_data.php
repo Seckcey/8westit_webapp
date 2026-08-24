@@ -9,6 +9,7 @@ require_once __DIR__ . '/../lib/alerts.php';
 require_once __DIR__ . '/../lib/snmp_network_alerts.php';
 require_once __DIR__ . '/../lib/snmp_network_rules.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
+require_once __DIR__ . '/../lib/alert_workflow.php';
 enforce_https();
 if (!current_user()) json_err('Unauthorized', 401);
 
@@ -113,6 +114,9 @@ usort($alerts, static function (array $a, array $b): int {
     return strcmp((string)$b['opened_at'], (string)$a['opened_at']);
 });
 $alerts = array_slice($alerts, 0, 300);
+$workflowReady = alert_workflow_schema_available(db());
+$alerts = alert_workflow_attach($alerts, db(), $now);
+$workflowUsers = $workflowReady ? alert_workflow_users(db()) : [];
 
 // ── Scope options (tenant-bounded; small lists) ────────────────────────────────────────────────
 // T-7: each read is inline, seam-routed where it touches a scoped table, and tenant-bounded —
@@ -202,7 +206,41 @@ foreach (maintenance_windows_list() as $w) {
 // ── Metric catalog + built-in defaults (for the rule editor) ───────────────────────────────────
 $def     = alert_default_thresholds();
 $metrics = [];
-foreach (['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'net_up_kbps', 'net_down_kbps', 'temp_c'] as $mk) {
+$metricKeys = ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'net_up_kbps', 'net_down_kbps', 'temp_c', 'proc_running', 'eventlog_error_count'];
+$customMetricKeys = [];
+// Keep an already-authored custom rule editable even if its raw sample has aged out of retention.
+// These rows came from the tenant-scoped policy read above.
+foreach ($rules as $rule) {
+    foreach (array_keys((array)($rule['thresholds'] ?? [])) as $mk) {
+        $mk = (string)$mk;
+        if (preg_match('/^custom_[a-z0-9][a-z0-9_]{0,32}$/', $mk)) $customMetricKeys[$mk] = true;
+    }
+}
+try {
+    // Custom keys become authorable only after THIS tenant has observed them. agent_metric_samples
+    // inherits ownership through agents, so the explicit parent join/predicate is the boundary.
+    $metricTenantId = tenant_require();
+    $cm = db()->prepare(
+        "SELECT DISTINCT s.metric_key
+           FROM agents a JOIN agent_metric_samples s ON s.agent_id = a.id
+          WHERE a.tenant_id = ? AND a.is_archived = 0
+            AND LEFT(s.metric_key, 7) = 'custom_'
+          ORDER BY s.metric_key
+          LIMIT 100"
+    );
+    $cm->execute([$metricTenantId]);
+    foreach ($cm->fetchAll(PDO::FETCH_COLUMN) as $mk) {
+        $mk = (string)$mk;
+        if (preg_match('/^custom_[a-z0-9][a-z0-9_]{0,32}$/', $mk)) $customMetricKeys[$mk] = true;
+    }
+} catch (TenantScopeMissing|TenantNotScoped $e) {
+    throw $e;
+} catch (Throwable $e) { /* history table unavailable: built-in catalog remains usable */ }
+
+ksort($customMetricKeys);
+$metricKeys = array_merge($metricKeys, array_keys($customMetricKeys));
+
+foreach ($metricKeys as $mk) {
     $metrics[] = [
         'key'     => $mk,
         'label'   => alert_metric_label($mk, ''),
@@ -217,6 +255,8 @@ json_out([
     'open_count' => alerts_open_count(),
     'network_alerts_ready' => $networkAlertsReady,
     'network_rules_ready' => $networkRulesReady,
+    'workflow_ready' => $workflowReady,
+    'workflow_users' => $workflowUsers,
     'alerts'     => $alerts,
     'rules'      => $rules,
     'windows'    => $windows,

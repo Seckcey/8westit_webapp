@@ -48,7 +48,7 @@ return [
     // 'legacy' remains available as a rollback during migration.
     'installer_delivery' => [
         'mode'                       => 'legacy',        // 'legacy' | 'immutable'
-        'install_ticket_ttl_seconds' => 1800,            // install-ticket lifetime; HARD max 3600 (60 min)
+        'install_ticket_ttl_seconds' => 14400,           // install-ticket lifetime; HARD max 14400 (4 hours)
         'require_authenticode'       => false,           // when true, the bootstrap fails closed unless the
                                                          //   MSI is Authenticode-valid with an allowed signer
         'expected_publisher'         => '8 West Ventures, LLC', // required signer subject substring (when required; matches the issued Trusted Signing subject CN/O)
@@ -68,6 +68,18 @@ return [
         // Generate with: shasum -a 256 milepost-agent-arm64 (and milepost-agent-amd64).
         'sha256_arm64'   => '',
         'sha256_amd64'   => '',
+    ],
+
+    // HARD KILL-SWITCH — DEFAULT OFF. Linux L1 provides heartbeat, bounded inventory, and read-only
+    // host health only: no remote session, shell, package changes, service actions, or reboot jobs.
+    // Enabling delivery also requires both reviewed Debian packages to be placed out-of-band at
+    // APP_ROOT/installers/linux/milepost-agent-{amd64,arm64}.deb and both exact SHA-256 pins below.
+    // Merging agent code is not authorization to enable this public release surface.
+    'linux_agent' => [
+        'enabled'       => false,
+        'package_version' => '0.1.0-1',
+        'sha256_amd64'  => '',
+        'sha256_arm64'  => '',
     ],
 
     // --- RustDesk self-hosted relay (your $5 VPS) ---
@@ -108,6 +120,21 @@ return [
         'replay_window' => 300,
     ],
 
+    // --- Milepost -> Logbook read-only export (A03-F08) ---
+    // Its own credential, NOT service_secret: Logbook is a second consumer with a different blast
+    // radius, and a leak of one must not surrender the other channel. DEFAULT OFF; while 'enabled'
+    // is anything but exactly true, /api/svc/logbook_export.php answers 503 before parsing anything.
+    // Generate the secret ON THE SERVER and share it only with Logbook:  openssl rand -hex 32
+    // 'tenant_id' is the ONE MSP tenant this credential may read, and it is the only source of
+    // scope — a tenant_id in a request body is refused, not honoured. The endpoint is read-only: it
+    // writes its replay nonce and one audit row, and nothing else.
+    'logbook_export' => [
+        'enabled'       => false,
+        'secret'        => 'CHANGE_ME_64_HEX',
+        'replay_window' => 300,
+        'tenant_id'     => 1,
+    ],
+
     // --- 8 West ID suite SSO (Phase 1: signed suite cookie from id.8westit.com) ---
     // HARD KILL-SWITCH — DEFAULT OFF. While 'enabled' is false the portal ignores the
     // suite cookie entirely (lib/auth.php suite_sso_attempt() returns immediately).
@@ -120,6 +147,11 @@ return [
         'issuer'      => 'https://id.8westit.com',
         'sso_secret'  => 'CHANGE_ME_96_HEX',
         'cookie_name' => 'ewid_token',
+        // Deploy with both algorithms, flip ID, then leave RS256 only and
+        // remove sso_secret after the eight-hour legacy-token drain.
+        'token_algorithms' => ['HS256'],
+        'jwks_url' => 'https://id.8westit.com/.well-known/jwks.json',
+        'jwks_cache_path' => '/tmp/milepost-ewid-jwks.json',
         // off | report | enforce. Keep report until the suite-wide rollout gate.
         'mfa_policy_mode' => 'report',
         'mfa_max_age' => 2592000,
@@ -404,9 +436,25 @@ return [
     // a row can never be turned on while its master gate is off (portal/lib/scripts.php). Crons (1-min):
     //   * * * * * …/cron/automation_run.php      (needs 'enabled')
     //   * * * * * …/cron/script_dispatch.php     (needs 'scheduled_enabled')
+    //   * * * * * …/cron/automation_verify.php   (passive outcome convergence; NEVER dispatches and keeps
+    //                                              verifying in-flight work while 'enabled' is false)
     'automation' => [
         'enabled'           => false,  // master gate for event-driven automations / self-healing
         'scheduled_enabled' => false,  // master gate for scheduled-script dispatch (Phase 4A.2)
+    ],
+
+    // --- Community Script Library — tenant-to-tenant sharing and private-copy import ---
+    // RELEASE SWITCHES — DEFAULT OFF AND LITERAL-TRUE ONLY (missing, malformed, 1, and "true" remain off).
+    // Publishing accepts only an exact approved, tenant-owned, human-authored version after a separate review.
+    // Import accepts only a consciously reviewed immutable publication and creates a tenant-private copy.
+    // Upgrade separately replaces only an unchanged private copy after a full old/new review and explicit
+    // confirmation. None approves, schedules, automates, dispatches, or runs a script. Publisher withdrawal is a
+    // containment action and deliberately has no release switch: an owner can withdraw an active publication
+    // even when new publishing and imports are off.
+    'script_community' => [
+        'publish_enabled' => false,
+        'import_enabled' => false,
+        'upgrade_enabled' => false,
     ],
 
     // --- Automation Assistant — AI-Assisted Scripting (Phase 4) ---

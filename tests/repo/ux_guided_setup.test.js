@@ -71,8 +71,9 @@ test('every setup path starts the walk', () => {
   // The Script catalog import path (field-found gap: "I didn't see any wizard at all"):
   assert.match(CATALOG, /require_once __DIR__ \. '\/\.\.\/lib\/guide\.php';/,
     'the catalog must load the guide');
-  assert.match(CATALOG, /mp_guide_set\('script', \(int\)\$after\[\(string\)\$ce0\['name'\]\]\['id'\]\)/,
-    'a catalog import starts the walk on the imported script');
+  assert.match(CATALOG,
+    /\$afterResolution\['status'\]\s*===\s*'up_to_date'[\s\S]*mp_guide_set\('script', \(int\)\$afterRow\['id'\]\)/,
+    'a catalog import starts the walk only on a post-import row whose provenance is confirmed current');
   assert.match(CATALOG, /Next: approve it on the Approvals page — the Setting-up bar will walk you from there\./,
     'the import flash must say what happens next');
 });

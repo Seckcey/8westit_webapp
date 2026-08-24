@@ -74,7 +74,12 @@ mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK")" "$(mp_canon "
 # apply_snmp_foundation_migration.php / apply_snmp_client_secrets_migration.php /
 # apply_snmp_health_monitoring_migration.php / apply_snmp_network_alerts_migration.php /
 # apply_snmp_interfaces_migration.php / apply_snmp_lldp_topology_migration.php /
-# apply_snmp_interface_history_migration.php / apply_snmp_network_rules_migration.php); all live beside
+# apply_snmp_interface_history_migration.php / apply_snmp_network_rules_migration.php /
+# apply_self_healing_v2_migration.php + self_healing_v2_migration_contract.php, and
+# apply_script_catalog_provenance_migration.php + script_catalog_provenance_migration_contract.php, and
+# apply_script_community_foundation_migration.php + script_community_foundation_migration_contract.php, and
+# apply_script_community_mine_index_migration.php + script_community_mine_index_migration_contract.php); all
+# live beside
 # this script. NOTE for the first
 # run after a catalog addition: the new applier must be installed beside this script on the server
 # BEFORE any migration runs, or this existence gate hard-fails every id, including the existing ones.
@@ -92,7 +97,16 @@ mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK")" "$(mp_canon "
    && -f "$HERE/apply_snmp_interfaces_migration.php" \
    && -f "$HERE/apply_snmp_lldp_topology_migration.php" \
    && -f "$HERE/apply_snmp_interface_history_migration.php" \
-   && -f "$HERE/apply_snmp_network_rules_migration.php" ]] \
+   && -f "$HERE/apply_snmp_network_rules_migration.php" \
+   && -f "$HERE/apply_self_healing_v2_migration.php" \
+   && -f "$HERE/self_healing_v2_migration_contract.php" \
+   && -f "$HERE/apply_script_catalog_provenance_migration.php" \
+   && -f "$HERE/script_catalog_provenance_migration_contract.php" \
+   && -f "$HERE/apply_script_community_foundation_migration.php" \
+   && -f "$HERE/script_community_foundation_migration_contract.php" \
+   && -f "$HERE/apply_script_community_mine_index_migration.php" \
+   && -f "$HERE/script_community_mine_index_migration_contract.php" \
+   && -f "$HERE/apply_smarter_alerts_v1_migration.php" ]] \
   || mp_die "a migration applier is missing"
 
 # ── Private staging + cleanup + lock ownership (never force-remove another owner's lock). ────────────────
@@ -104,11 +118,17 @@ PILOT_LOCK_HELD=0
 PILOT_LOCK_TOKEN=""
 DEFAULTS_FILE=""
 INTENT_TMP=""
+BACKUP_TMP=""
+EVIDENCE_RESERVATION=""
 # shellcheck disable=SC2329  # invoked indirectly via the EXIT/INT/TERM trap below
 cleanup() {
   local rc=$?
   if [[ -n "$DEFAULTS_FILE" && -f "$DEFAULTS_FILE" ]]; then rm -f "$DEFAULTS_FILE" 2>/dev/null || true; fi
   if [[ -n "$INTENT_TMP" && -f "$INTENT_TMP" ]]; then rm -f "$INTENT_TMP" 2>/dev/null || true; fi
+  if [[ -n "$BACKUP_TMP" && -f "$BACKUP_TMP" ]]; then rm -f "$BACKUP_TMP" 2>/dev/null || true; fi
+  if [[ -n "$EVIDENCE_RESERVATION" && -d "$EVIDENCE_RESERVATION" ]]; then
+    rmdir "$EVIDENCE_RESERVATION" 2>/dev/null || true
+  fi
   rm -rf "$STAGING" 2>/dev/null || true
   if [[ "$PILOT_LOCK_HELD" == "1" ]]; then
     mp_lock_release "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" "$PILOT_LOCK_TOKEN"
@@ -157,6 +177,11 @@ case "$MIG_ID" in
   "$MPM_ID_PHASE7_3_SNMP_LLDP") APPLIER="$HERE/apply_snmp_lldp_topology_migration.php" ;;
   "$MPM_ID_PHASE7_3_SNMP_IFH") APPLIER="$HERE/apply_snmp_interface_history_migration.php" ;;
   "$MPM_ID_PHASE7_3_SNMP_NRULES") APPLIER="$HERE/apply_snmp_network_rules_migration.php" ;;
+  "$MPM_ID_SELF_HEALING_V2") APPLIER="$HERE/apply_self_healing_v2_migration.php" ;;
+  "$MPM_ID_SCRIPT_CATALOG_PROVENANCE") APPLIER="$HERE/apply_script_catalog_provenance_migration.php" ;;
+  "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION") APPLIER="$HERE/apply_script_community_foundation_migration.php" ;;
+  "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX") APPLIER="$HERE/apply_script_community_mine_index_migration.php" ;;
+  "$MPM_ID_SMARTER_ALERTS") APPLIER="$HERE/apply_smarter_alerts_v1_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
 
@@ -235,6 +260,20 @@ if [[ "$MODE" == "audit" ]]; then
   elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_NRULES" ]]; then
     mp_log "  action       : would create four additive directly tenant-owned tables for exact-interface typed policies, state, incidents, and idempotent delivery evidence (requires SNMP foundation + interface schema; inserts no rows; both persisted policy switches remain off; every activation gate remains off) after a verified backup"
     mp_log "  scope        : all four tables, every ordered column/default/collation/extra, generated active-incident key, CHECK expression, full index part, and full owner foreign-key contract are verified by the checksum-pinned applier; $TABLE is the pinned anchor only"
+  elif [[ "$MIG_ID" == "$MPM_ID_SELF_HEALING_V2" ]]; then
+    mp_log "  action       : would create the additive automation_v2_policies and automation_run_outcomes tables (schema prerequisites: automations and automation_runs; the later runtime also relies on alerts and jobs; inserts no rows; creates no policies or outcomes; enables no approval, automation, dispatch, or repair) after a verified backup"
+    mp_log "  scope        : both tables, every ordered column/default/collation/extra, state checks, indexes, and automation/run ownership foreign keys are verified by the checksum-pinned applier; $TABLE is the pinned anchor only"
+  elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" ]]; then
+    mp_log "  action       : would atomically ALTER the existing $TABLE table to add inert built-in catalog provenance columns, the tenant/catalog-key unique, and the exact all-null/all-present CHECK (inserts and backfills no rows; creates no script, approval, schedule, automation, job, dispatch, or activation) after a verified backup"
+    mp_log "  scope        : the prerequisite scripts shape and every added column, collation, unique part, and normalized CHECK expression are verified by the checksum-pinned applier"
+  elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" ]]; then
+    mp_log "  action       : would create the immutable $TABLE and script_community_withdrawals evidence tables, then atomically ALTER scripts with copy-on-import community provenance (inserts and backfills no rows; creates no executable script, approval, schedule, automation, job, dispatch, or activation) after a verified backup"
+    mp_log "  scope        : exact empty S1/S2 ordered prefixes are the only resumable partial states; every table, index, foreign key, CHECK, and scripts provenance object is verified by the checksum-pinned applier"
+  elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" ]]; then
+    mp_log "  action       : would SET SESSION lock_wait_timeout=5, then atomically ALTER the exact $TABLE foundation to add the nonunique (publisher_tenant_id,id) Mine history index with ALGORITHM=INPLACE and LOCK=NONE (preserves every publication and withdrawal; creates no script, approval, schedule, automation, job, dispatch, or activation) after a verified backup"
+    mp_log "  scope        : the checksum-pinned applier admits only I0 (exact foundation, index absent) and I1 (exact foundation plus exact index); populated I1 receipt gaps recover evidence only and never rerun the ALTER"
+  elif [[ "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" ]]; then
+    mp_log "  action       : would CREATE the additive tenant-owned $TABLE workflow table (requires tenants + users; inserts no rows; never resolves or hides alerts) after a verified backup"
   elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" ]]; then
     mp_log "  action       : would CREATE the additive $TABLE idempotency ledger (requires tenants; inserts no rows; runtime receiver remains DEFAULT-OFF) after a verified backup"
   elif [[ "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" ]]; then
@@ -266,9 +305,14 @@ PRE_ROWS="$(pre_field row_count)"
 PRE_COLUMN="$(pre_field column_exists)"
 PRE_COLUMN_OK="$(pre_field column_ok)"
 PRE_PARTIAL_CREATE_OK="$(pre_field partial_create_ok)"
-# Phase 7 T-2 only: the applier separates "not applied yet" from "present in a shape that is not the pin".
-# The other four appliers do not emit this key; pre_field then yields "" and the guard below never fires.
+# Appliers with resumable or multi-object states separate "not applied yet" from drift. Legacy appliers that
+# do not emit this key yield "" here, so only their existing migration-specific guards consume it below.
 PRE_DRIFT="$(pre_field drift)"
+PRE_RECOVERY_STATE="$(pre_field recovery_state)"
+PRE_FOUNDATION_SCHEMA_OK="$(pre_field foundation_schema_ok)"
+PRE_ROWS_ARE_PUBLICATION_ROWS="$(pre_field row_count_is_publication_row_count)"
+PRE_INDEX_EXISTS="$(pre_field index_exists)"
+PRE_INDEX_OK="$(pre_field index_ok)"
 
 # Find a prior receipt for THIS migration + pinned checksum whose verification passed. Values are passed as
 # arguments to PHP (never interpolated into the code string).
@@ -288,9 +332,52 @@ find_matching_receipt() {
   return 1
 }
 
-# Stronger receipt verifier for the new tutorial-state entry: exact kind/id/table/checksum/target,
-# closed key set, identity-bound filename, and the preserved logical backup re-hashed byte-for-byte.
-# This intentionally does not retroactively change the frozen retry rules of older catalog entries.
+# Strong historical receipt verifier. A receipt is authority only when its JSON shape is closed, every
+# migration identity field is pinned by migration_lib.sh, its own historical target/filename identities
+# agree, and its referenced logical backup is still a regular non-symlinked non-empty SHA-exact file.
+# The receipt target intentionally need not equal TARGET_SHA: immutable migrations remain satisfied when
+# the protected runner is invoked later from a newer release commit.
+find_strong_migration_receipt() { # <pinned-migration-id>
+  local requested_id="${1:?migration id required}" f fields id table sha
+  id="$requested_id"
+  table="$(mpm_field "$id" table)"
+  sha="$(mpm_field "$id" exec_sha256)"
+  for f in "$MP_BACKUP_ROOT"/milepost-migration-receipt-*.json; do
+    [[ -f "$f" && ! -L "$f" ]] || continue
+    # shellcheck disable=SC2016
+    if fields="$("$MP_PHP" -r '
+        $receipt=$argv[1]; $size=filesize($receipt);
+        if (!is_int($size) || $size<2 || $size>4096) exit(1);
+        $raw=file_get_contents($receipt); if (!is_string($raw) || strlen($raw)!==$size) exit(1);
+        $j=json_decode($raw,true);
+        $keys=["kind","migrationId","table","checksum","targetSha","appliedAtUtc","backupFile","backupSha256","verification"];
+        if (!is_array($j)) exit(1); $got=array_keys($j); sort($got); sort($keys); if ($got!==$keys) exit(1);
+        if ($j["kind"]!=="milepost-migration-receipt" || $j["migrationId"]!==$argv[2]
+            || $j["table"]!==$argv[3] || $j["checksum"]!==$argv[4]
+            || $j["verification"]!=="ok") exit(1);
+        $target=$j["targetSha"]; $ts=$j["appliedAtUtc"];
+        $base=$j["backupFile"]; $backupSha=$j["backupSha256"];
+        if (!is_string($ts) || preg_match("/^[0-9]{8}T[0-9]{6}Z$/D",$ts)!==1
+            || !is_string($target) || preg_match("/^[0-9a-f]{40}$/D",$target)!==1
+            || basename($receipt)!=="milepost-migration-receipt-".$ts."-".$target.".json"
+            || !is_string($base)
+            || preg_match("/^milepost-dbbackup-[0-9]{8}T[0-9]{6}Z-".preg_quote($target,"/")."\\.sql$/D",$base)!==1
+            || !is_string($backupSha) || preg_match("/^[0-9a-f]{64}$/D",$backupSha)!==1) exit(1);
+        $backup=rtrim($argv[5],"/\\").DIRECTORY_SEPARATOR.$base;
+        if (!is_file($backup) || is_link($backup) || filesize($backup)<=0) exit(1);
+        $actual=hash_file("sha256",$backup);
+        if (!is_string($actual) || !hash_equals($backupSha,$actual)) exit(1);
+        echo $receipt;
+      ' "$f" "$id" "$table" "$sha" "$MP_BACKUP_ROOT" 2>/dev/null)"; then
+      printf '%s\n' "$fields"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Established target-bound receipt verifier for tutorial/SNMP entries. Keep this frozen: historical-target
+# acceptance is deliberately limited to the four ordered feature migrations and their prerequisites.
 find_matching_onboarding_receipt() {
   local f fields id sha
   id="$MIG_ID"; sha="$(mpm_field "$MIG_ID" exec_sha256)"
@@ -325,34 +412,149 @@ find_matching_onboarding_receipt() {
   return 1
 }
 
+# Ordered feature prerequisites are checked server-side on every apply/idempotent/recovery invocation.
+# A valid historical receipt is necessary but not sufficient: the prerequisite's own pinned applier must
+# also report the exact live post-state and explicitly report no drift. This is read-only and happens
+# before any selected-migration backup, intent, or DDL.
+verify_receipted_prerequisite() { # <pinned-id> <label>
+  local prerequisite_id="${1:?prerequisite migration id required}"
+  local prerequisite_label="${2:?prerequisite label required}"
+  local receipt
+  receipt="$(find_strong_migration_receipt "$prerequisite_id")" \
+    || mp_die "REFUSED: $prerequisite_label prerequisite lacks an exact verified migration receipt and preserved backup"
+  printf '%s\n' "$receipt"
+}
+
+verify_exact_receipted_prerequisite() { # <pinned-id> <pinned-applier> <label>
+  local prerequisite_id="${1:?prerequisite migration id required}"
+  local prerequisite_applier="${2:?prerequisite applier required}"
+  local prerequisite_label="${3:?prerequisite label required}"
+  local receipt live_json
+
+  receipt="$(verify_receipted_prerequisite "$prerequisite_id" "$prerequisite_label")"
+  live_json="$("$MP_PHP" "$prerequisite_applier" introspect --portal-root "$CONFIG_PORTAL")" \
+    || mp_die "REFUSED: $prerequisite_label prerequisite live-schema introspection failed"
+  # shellcheck disable=SC2016
+  printf '%s' "$live_json" | "$MP_PHP" -r '
+      $j=json_decode(stream_get_contents(STDIN),true);
+      exit(is_array($j) && ($j["schema_ok"]??null)===true
+        && array_key_exists("drift",$j) && $j["drift"]===false ? 0 : 1);
+    ' || mp_die "REFUSED: $prerequisite_label prerequisite live schema is absent or drifted from its pinned post-state"
+  mp_log "verified migration prerequisite: $prerequisite_label (exact live schema; receipt $(basename "$receipt"))"
+}
+
+# Reserve a collision-free evidence timestamp while retaining the closed timestamp+target filename grammar.
+# The global migration lock serializes normal runners; the atomic reservation directory coordinates any
+# cooperating recovery/finalization path, and every final file is still published no-clobber below so an
+# unexpected external writer can only make this run fail closed, never overwrite predecessor evidence.
+reserve_evidence_slot() { # <preferred-utc> <target-sha> <all|receipt>
+  local preferred="${1:?preferred evidence timestamp required}"
+  local target="${2:?evidence target required}"
+  local scope="${3:?evidence scope required}"
+  local candidate reservation offset collision evidence_path
+  [[ "$preferred" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || return 1
+  [[ "$target" =~ ^[0-9a-f]{40}$ ]] || return 1
+  [[ "$scope" == "all" || "$scope" == "receipt" ]] || return 1
+
+  for (( offset=0; offset<3600; offset++ )); do
+    # shellcheck disable=SC2016
+    candidate="$("$MP_PHP" -r '
+        if (preg_match("/^([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})([0-9]{2})Z$/D",$argv[1],$m)!==1) exit(1);
+        $epoch=gmmktime((int)$m[4],(int)$m[5],(int)$m[6],(int)$m[2],(int)$m[3],(int)$m[1]);
+        if (gmdate("Ymd\\THis\\Z",$epoch)!==$argv[1]) exit(1);
+        echo gmdate("Ymd\\THis\\Z",$epoch+(int)$argv[2]);
+      ' "$preferred" "$offset")" || return 1
+    [[ "$candidate" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || return 1
+
+    collision=0
+    if [[ "$scope" == "all" ]]; then
+      for evidence_path in \
+        "$MP_BACKUP_ROOT/milepost-dbbackup-$candidate-$target.sql" \
+        "$MP_BACKUP_ROOT/milepost-migration-intent-$candidate-$target.json" \
+        "$MP_BACKUP_ROOT/milepost-migration-receipt-$candidate-$target.json"; do
+        if [[ -e "$evidence_path" || -L "$evidence_path" ]]; then collision=1; break; fi
+      done
+    else
+      evidence_path="$MP_BACKUP_ROOT/milepost-migration-receipt-$candidate-$target.json"
+      [[ -e "$evidence_path" || -L "$evidence_path" ]] && collision=1
+    fi
+    (( collision == 0 )) || continue
+
+    reservation="$MP_BACKUP_ROOT/.mp-migration-evidence-$scope-$candidate-$target.reserve"
+    if ! (umask 077; mkdir "$reservation" 2>/dev/null); then continue; fi
+    chmod 0700 "$reservation" 2>/dev/null || { rmdir "$reservation" 2>/dev/null || true; return 1; }
+
+    # Close the check/reserve race against a non-cooperating writer. Final hard links remain the authority.
+    collision=0
+    if [[ "$scope" == "all" ]]; then
+      for evidence_path in \
+        "$MP_BACKUP_ROOT/milepost-dbbackup-$candidate-$target.sql" \
+        "$MP_BACKUP_ROOT/milepost-migration-intent-$candidate-$target.json" \
+        "$MP_BACKUP_ROOT/milepost-migration-receipt-$candidate-$target.json"; do
+        if [[ -e "$evidence_path" || -L "$evidence_path" ]]; then collision=1; break; fi
+      done
+    else
+      evidence_path="$MP_BACKUP_ROOT/milepost-migration-receipt-$candidate-$target.json"
+      [[ -e "$evidence_path" || -L "$evidence_path" ]] && collision=1
+    fi
+    if (( collision != 0 )); then
+      rmdir "$reservation" 2>/dev/null || true
+      continue
+    fi
+    printf '%s\t%s\n' "$candidate" "$reservation"
+    return 0
+  done
+  return 1
+}
+
 # Write the bounded success receipt atomically. The same function closes both the normal apply path and
 # the tenant-provisioning DDL/receipt recovery path, so their evidence cannot drift.
-write_migration_receipt() { # <timestamp> <backup-basename> <backup-sha256>
+write_migration_receipt() { # <timestamp> <backup-basename> <backup-sha256> [receipt-target-sha]
   local receipt_ts="${1:?receipt timestamp required}" backup_base="${2:?backup basename required}"
-  local backup_sha="${3:?backup sha required}" receipt_file receipt_tmp
+  local backup_sha="${3:?backup sha required}" receipt_target="${4:-$TARGET_SHA}"
+  local receipt_file receipt_tmp receipt_slot receipt_reservation
   [[ "$receipt_ts" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || mp_die "receipt timestamp is invalid: refused"
-  [[ "$backup_base" =~ ^milepost-dbbackup-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{40}\.sql$ ]] \
+  [[ "$receipt_target" =~ ^[0-9a-f]{40}$ ]] || mp_die "receipt target identity is invalid: refused"
+  [[ "$backup_base" =~ ^milepost-dbbackup-[0-9]{8}T[0-9]{6}Z-${receipt_target}\.sql$ ]] \
     || mp_die "receipt backup identity is invalid: refused"
   [[ "$backup_sha" =~ ^[0-9a-f]{64}$ ]] || mp_die "receipt backup checksum is invalid: refused"
 
-  receipt_file="$MP_BACKUP_ROOT/milepost-migration-receipt-$receipt_ts-$TARGET_SHA.json"
-  receipt_tmp="$receipt_file.tmp.$$"
+  receipt_slot="$(reserve_evidence_slot "$receipt_ts" "$receipt_target" receipt)" \
+    || mp_die "could not reserve a collision-free migration receipt identity"
+  IFS=$'\t' read -r receipt_ts receipt_reservation <<< "$receipt_slot"
+  [[ -n "$receipt_reservation" && -d "$receipt_reservation" ]] \
+    || mp_die "migration receipt reservation is invalid"
+
+  receipt_file="$MP_BACKUP_ROOT/milepost-migration-receipt-$receipt_ts-$receipt_target.json"
+  receipt_tmp="$(mktemp "$MP_BACKUP_ROOT/.mp-migration-receipt-$receipt_ts-$receipt_target.tmp.XXXXXX")" \
+    || { rmdir "$receipt_reservation" 2>/dev/null || true; mp_die "could not create the migration receipt temporary file"; }
   umask 077
-  cat > "$receipt_tmp" <<JSON
+  if ! cat > "$receipt_tmp" <<JSON
 {
   "kind": "milepost-migration-receipt",
   "migrationId": "$MIG_ID",
   "table": "$TABLE",
   "checksum": "$(mpm_field "$MIG_ID" exec_sha256)",
-  "targetSha": "$TARGET_SHA",
+  "targetSha": "$receipt_target",
   "appliedAtUtc": "$receipt_ts",
   "backupFile": "$backup_base",
   "backupSha256": "$backup_sha",
   "verification": "ok"
 }
 JSON
-  chmod 0600 "$receipt_tmp" 2>/dev/null || true
-  mv -f -- "$receipt_tmp" "$receipt_file" || mp_die "could not finalize the migration receipt"
+  then
+    rm -f "$receipt_tmp" 2>/dev/null || true
+    rmdir "$receipt_reservation" 2>/dev/null || true
+    mp_die "could not write the migration receipt temporary file"
+  fi
+  if ! chmod 0600 "$receipt_tmp" \
+      || ! ln -T -- "$receipt_tmp" "$receipt_file" 2>/dev/null; then
+    rm -f "$receipt_tmp" 2>/dev/null || true
+    rmdir "$receipt_reservation" 2>/dev/null || true
+    mp_die "could not finalize the migration receipt without clobbering existing evidence"
+  fi
+  rm -f "$receipt_tmp" 2>/dev/null || true
+  rmdir "$receipt_reservation" 2>/dev/null || true
   printf '%s\n' "$receipt_file"
 }
 
@@ -403,8 +605,54 @@ find_verified_tenant_provision_intent() {
   return 1
 }
 
+# The four immutable ordered feature migrations may be resumed after the release tip advances. Their
+# original pre-DDL intent remains valid only when every identity field, filename, size, and backup byte is
+# still exact; return the historical target as a fourth field so any recovered receipt remains bound to
+# that same backup target. Older migration families keep the current-target verifier above unchanged.
+find_verified_historical_feature_intent() {
+  local f fields id sha i
+  local intents=("$MP_BACKUP_ROOT"/milepost-migration-intent-*.json)
+  id="$MIG_ID"; sha="$(mpm_field "$MIG_ID" exec_sha256)"
+  for (( i=${#intents[@]}-1; i>=0; i-- )); do
+    f="${intents[$i]}"
+    [[ -f "$f" && ! -L "$f" ]] || continue
+    # shellcheck disable=SC2016
+    if fields="$("$MP_PHP" -r '
+        $intent=$argv[1]; $intentSize=filesize($intent);
+        if (!is_int($intentSize) || $intentSize<2 || $intentSize>4096) exit(1);
+        $raw=file_get_contents($intent); if (!is_string($raw) || strlen($raw)!==$intentSize) exit(1);
+        $j=json_decode($raw,true);
+        $keys=["kind","schemaVersion","migrationId","table","checksum","targetSha","preparedAtUtc","backupFile","backupSha256","backupSizeBytes","verification"];
+        if (!is_array($j)) exit(1); $got=array_keys($j); sort($got); sort($keys); if ($got!==$keys) exit(1);
+        if ($j["kind"]!=="milepost-migration-intent" || $j["schemaVersion"]!=="1.0.0"
+            || $j["migrationId"]!==$argv[2] || $j["table"]!==$argv[3]
+            || $j["checksum"]!==$argv[4] || $j["verification"]!=="backup_verified") exit(1);
+        $target=$j["targetSha"]; $ts=$j["preparedAtUtc"]; $base=$j["backupFile"];
+        $sha=$j["backupSha256"]; $size=$j["backupSizeBytes"];
+        if (!is_string($target) || preg_match("/^[0-9a-f]{40}$/D",$target)!==1
+            || !is_string($ts) || preg_match("/^[0-9]{8}T[0-9]{6}Z$/D",$ts)!==1
+            || !is_string($base) || $base!=="milepost-dbbackup-".$ts."-".$target.".sql"
+            || !is_string($sha) || preg_match("/^[0-9a-f]{64}$/D",$sha)!==1
+            || !is_int($size) || $size<=0
+            || basename($intent)!=="milepost-migration-intent-".$ts."-".$target.".json") exit(1);
+        $path=rtrim($argv[5],"/\\").DIRECTORY_SEPARATOR.$base;
+        if (!is_file($path) || is_link($path) || filesize($path)!==$size) exit(1);
+        $actual=hash_file("sha256",$path); if (!is_string($actual) || !hash_equals($sha,$actual)) exit(1);
+        echo $base,"\t",$sha,"\t",$ts,"\t",$target;
+      ' "$f" "$id" "$TABLE" "$sha" "$MP_BACKUP_ROOT" 2>/dev/null)"; then
+      printf '%s\n' "$fields"
+      return 0
+    fi
+  done
+  return 1
+}
+
 # Separate name keeps the onboarding branch explicit while reusing the same closed evidence verifier.
 find_verified_onboarding_tutorial_intent() {
+  find_verified_tenant_provision_intent
+}
+
+find_verified_smarter_alerts_intent() {
   find_verified_tenant_provision_intent
 }
 
@@ -439,6 +687,60 @@ find_verified_snmp_interface_history_intent() {
 find_verified_snmp_network_rules_intent() {
   find_verified_tenant_provision_intent
 }
+
+find_verified_self_healing_v2_intent() {
+  find_verified_historical_feature_intent
+}
+
+find_verified_script_catalog_provenance_intent() {
+  find_verified_historical_feature_intent
+}
+
+find_verified_script_community_foundation_intent() {
+  find_verified_historical_feature_intent
+}
+
+find_verified_script_community_mine_index_intent() {
+  find_verified_historical_feature_intent
+}
+
+# Enforce the only admitted order for the four feature migrations. Audit returned above and therefore
+# remains package-only/DB-free; every apply path below (fresh, idempotent, or recovery) crosses this gate.
+if [[ "$MIG_ID" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" ]]; then
+  verify_exact_receipted_prerequisite "$MPM_ID_SELF_HEALING_V2" \
+    "$HERE/apply_self_healing_v2_migration.php" "Self-Healing v2"
+elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" ]]; then
+  verify_exact_receipted_prerequisite "$MPM_ID_SELF_HEALING_V2" \
+    "$HERE/apply_self_healing_v2_migration.php" "Self-Healing v2"
+  if [[ "$PRE_RECOVERY_STATE" == "S0" || "$PRE_RECOVERY_STATE" == "S1" \
+        || "$PRE_RECOVERY_STATE" == "S2" ]]; then
+    verify_exact_receipted_prerequisite "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" \
+      "$HERE/apply_script_catalog_provenance_migration.php" "script-catalog provenance"
+  else
+    # At exact S3, the community migration's pinned scripts shape is the legitimate successor to the
+    # catalog applier's frozen pre-community shape. Requiring that older live introspector to say exact
+    # would deadlock every later idempotent/recovery run. Keep the strong historical catalog receipt and
+    # let the selected community S3 contract below prove the exact superseding live schema. DRIFT is still
+    # refused by that selected contract before backup/DDL.
+    SCRIPT_CATALOG_PREREQUISITE_RECEIPT="$(verify_receipted_prerequisite \
+      "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" "script-catalog provenance")"
+    mp_log "verified migration prerequisite: script-catalog provenance (strong receipt $(basename "$SCRIPT_CATALOG_PREREQUISITE_RECEIPT"); live schema superseded by selected community S3 contract)"
+  fi
+elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" ]]; then
+  if [[ "$PRE_RECOVERY_STATE" == "I0" ]]; then
+    # I0 is still the exact frozen foundation, so both its strong historical receipt and its own pinned live
+    # verifier must agree before this selected migration may create any evidence or run DDL.
+    verify_exact_receipted_prerequisite "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" \
+      "$HERE/apply_script_community_foundation_migration.php" "script-community foundation"
+  else
+    # At I1 the exact Mine index is a legitimate successor that the frozen foundation verifier sees as an
+    # extra publication index. Keep the strong receipt/backup requirement, then let the selected I1 contract
+    # below prove the exact superseding live schema. DRIFT and malformed contracts still fail before backup.
+    SCRIPT_COMMUNITY_FOUNDATION_PREREQUISITE_RECEIPT="$(verify_receipted_prerequisite \
+      "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" "script-community foundation")"
+    mp_log "verified migration prerequisite: script-community foundation (strong receipt $(basename "$SCRIPT_COMMUNITY_FOUNDATION_PREREQUISITE_RECEIPT"); live schema superseded by selected Mine-index I1 contract)"
+  fi
+fi
 
 if [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
   # 4A.8 widens the EXISTING 4A.4 table's ENUM. The table must exist; rows are legitimate and preserved.
@@ -790,6 +1092,216 @@ elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_NRULES" ]]; then
       mp_die "REFUSED: SNMP network-rule schema exists without an exact empty final/prefix plus matching receipt or verified pre-DDL recovery intent - manual review required"
     fi
   fi
+elif [[ "$MIG_ID" == "$MPM_ID_SELF_HEALING_V2" ]]; then
+  # The two CREATEs auto-commit independently. After a matching receipt, exact schema may contain
+  # legitimate tenant-owned policy and run-outcome rows. Before the first receipt, only the exact empty
+  # final state or the exact empty policies-first prefix can recover, and only with the identity-bound
+  # pre-DDL intent plus its original verified logical backup. Outcomes-first is always drift.
+  if SELF_HEALING_V2_RECEIPT="$(find_strong_migration_receipt "$MIG_ID")"; then
+    if [[ "$PRE_SCHEMA_OK" == "true" ]]; then
+      mp_log "MIGRATION ALREADY APPLIED: both Self-Healing v2 tables have the exact pinned schema and a matching receipt (${PRE_ROWS:-0} non-empty tables preserved)."
+      mp_log "  receipt: $(basename "$SELF_HEALING_V2_RECEIPT")"
+      exit 0
+    fi
+    mp_die "REFUSED: receipted Self-Healing v2 schema no longer matches the pinned post-state - manual review required"
+  fi
+  if [[ "$PRE_DRIFT" == "true" ]]; then
+    mp_die "REFUSED: an existing Self-Healing v2 object does not match the pinned resumable empty policies-first prefix - manual review required"
+  fi
+  SELF_HEALING_V2_PARTIAL_RECOVERY="false"
+  if [[ "$PRE_EXISTS" == "true" ]]; then
+    if [[ "$PRE_ROWS" == "0" && ( "$PRE_SCHEMA_OK" == "true" || "$PRE_PARTIAL_CREATE_OK" == "true" ) ]] \
+        && INTENT_FIELDS="$(find_verified_self_healing_v2_intent)"; then
+      IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT RECOVERY_INTENT_TARGET <<< "$INTENT_FIELDS"
+      if [[ "$PRE_SCHEMA_OK" == "true" ]]; then
+        RECOVERY_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+        RECEIPT_FILE="$(write_migration_receipt "$RECOVERY_TS" "$RECOVERY_BACKUP_BASE" "$RECOVERY_BACKUP_SHA" "$RECOVERY_INTENT_TARGET")" \
+          || mp_die "could not write the recovered migration receipt"
+        mp_log "MIGRATION RECOVERED: both Self-Healing v2 tables are exact and empty; original backup verified byte-for-byte."
+        mp_log "  receipt: $(basename "$RECEIPT_FILE")"
+        exit 0
+      fi
+      SELF_HEALING_V2_PARTIAL_RECOVERY="true"
+      mp_log "NOTE: the exact empty Self-Healing v2 policies-first prefix exists; resuming only the missing pinned outcome-table CREATE."
+    else
+      mp_die "REFUSED: Self-Healing v2 schema exists without an exact empty final/policies-first prefix plus matching receipt or verified pre-DDL recovery intent - manual review required"
+    fi
+  fi
+elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" ]]; then
+  # One atomic ALTER changes the existing scripts table. The applier reports the exact pristine
+  # prerequisite as schema_ok=false/drift=false and the exact final shape as schema_ok=true/drift=false;
+  # every partial or malformed provenance object is drift. row_count counts rows carrying any provenance.
+  [[ "$PRE_EXISTS" == "true" || "$PRE_EXISTS" == "false" ]] \
+    && [[ "$PRE_SCHEMA_OK" == "true" || "$PRE_SCHEMA_OK" == "false" ]] \
+    && [[ "$PRE_PARTIAL_CREATE_OK" == "true" || "$PRE_PARTIAL_CREATE_OK" == "false" ]] \
+    && [[ "$PRE_DRIFT" == "true" || "$PRE_DRIFT" == "false" ]] \
+    && [[ "$PRE_ROWS" =~ ^[0-9]+$ ]] \
+    || mp_die "REFUSED: script-catalog provenance introspection contract is invalid"
+  if [[ "$PRE_EXISTS" != "true" ]]; then
+    mp_die "REFUSED: table $TABLE is absent - the portal tenancy schema must exist first"
+  fi
+  if SCRIPT_CATALOG_PROVENANCE_RECEIPT="$(find_strong_migration_receipt "$MIG_ID")"; then
+    if [[ "$PRE_SCHEMA_OK" == "true" && "$PRE_DRIFT" == "false" && "$PRE_PARTIAL_CREATE_OK" == "false" ]]; then
+      mp_log "MIGRATION ALREADY APPLIED: $TABLE catalog-provenance schema is exact and a matching receipt exists (${PRE_ROWS} provenanced rows preserved)."
+      mp_log "  receipt: $(basename "$SCRIPT_CATALOG_PROVENANCE_RECEIPT")"
+      exit 0
+    fi
+    mp_die "REFUSED: receipted $TABLE catalog-provenance schema no longer matches the pinned post-state - manual review required"
+  fi
+  if [[ "$PRE_DRIFT" == "true" || "$PRE_PARTIAL_CREATE_OK" == "true" ]]; then
+    mp_die "REFUSED: $TABLE catalog-provenance schema is partial or does not match the pinned prerequisite/final state - manual review required"
+  fi
+  if [[ "$PRE_SCHEMA_OK" == "true" ]]; then
+    if [[ "$PRE_ROWS" == "0" ]] \
+        && INTENT_FIELDS="$(find_verified_script_catalog_provenance_intent)"; then
+      IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT RECOVERY_INTENT_TARGET <<< "$INTENT_FIELDS"
+      RECOVERY_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+      RECEIPT_FILE="$(write_migration_receipt "$RECOVERY_TS" "$RECOVERY_BACKUP_BASE" "$RECOVERY_BACKUP_SHA" "$RECOVERY_INTENT_TARGET")" \
+        || mp_die "could not write the recovered migration receipt"
+      mp_log "MIGRATION RECOVERED: $TABLE catalog-provenance schema is exact and has zero provenanced rows; original backup verified byte-for-byte."
+      mp_log "  prepared: $RECOVERY_PREPARED_AT"
+      mp_log "  receipt : $(basename "$RECEIPT_FILE")"
+      exit 0
+    fi
+    if [[ "$PRE_ROWS" != "0" ]]; then
+      mp_die "REFUSED: populated $TABLE catalog-provenance schema exists without a matching receipt - manual review required"
+    fi
+    mp_die "REFUSED: exact empty $TABLE catalog-provenance schema exists without a matching receipt or verified pre-DDL recovery intent - manual review required"
+  fi
+  [[ "$PRE_ROWS" == "0" ]] \
+    || mp_die "REFUSED: pristine $TABLE catalog-provenance prerequisite reported populated rows - manual review required"
+elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" ]]; then
+  # Hybrid CREATE/CREATE/ALTER recovery contract. S0 is the exact pristine prerequisite, including zero
+  # scripts using the reserved community_ namespace. S1/S2 are the only resumable auto-commit prefixes,
+  # and must be exact + empty + backed by the original identity-bound intent. S3 never reruns the ALTER:
+  # a matching receipt permits idempotent success; an exact empty S3 plus intent repairs only the receipt.
+  [[ "$PRE_EXISTS" == "true" || "$PRE_EXISTS" == "false" ]] \
+    && [[ "$PRE_SCHEMA_OK" == "true" || "$PRE_SCHEMA_OK" == "false" ]] \
+    && [[ "$PRE_PARTIAL_CREATE_OK" == "true" || "$PRE_PARTIAL_CREATE_OK" == "false" ]] \
+    && [[ "$PRE_DRIFT" == "true" || "$PRE_DRIFT" == "false" ]] \
+    && [[ "$PRE_ROWS" =~ ^[0-9]+$ ]] \
+    && [[ "$PRE_RECOVERY_STATE" == "S0" || "$PRE_RECOVERY_STATE" == "S1" \
+          || "$PRE_RECOVERY_STATE" == "S2" || "$PRE_RECOVERY_STATE" == "S3" \
+          || "$PRE_RECOVERY_STATE" == "DRIFT" ]] \
+    || mp_die "REFUSED: script-community foundation introspection contract is invalid"
+
+  if SCRIPT_COMMUNITY_FOUNDATION_RECEIPT="$(find_strong_migration_receipt "$MIG_ID")"; then
+    if [[ "$PRE_RECOVERY_STATE" == "S3" && "$PRE_SCHEMA_OK" == "true" \
+          && "$PRE_PARTIAL_CREATE_OK" == "false" && "$PRE_DRIFT" == "false" ]]; then
+      mp_log "MIGRATION ALREADY APPLIED: script-community foundation is exact with a matching receipt (${PRE_ROWS} non-empty community data surfaces preserved)."
+      mp_log "  receipt: $(basename "$SCRIPT_COMMUNITY_FOUNDATION_RECEIPT")"
+      exit 0
+    fi
+    mp_die "REFUSED: receipted script-community foundation no longer matches the pinned S3 post-state - manual review required"
+  fi
+
+  if [[ "$PRE_DRIFT" == "true" || "$PRE_RECOVERY_STATE" == "DRIFT" ]]; then
+    mp_die "REFUSED: script-community foundation is wrong-order, malformed, nonempty-prefix, reserved-prefix-colliding, or partial scripts drift - manual review required"
+  fi
+
+  SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY="false"
+  if [[ "$PRE_RECOVERY_STATE" == "S3" ]]; then
+    if [[ "$PRE_SCHEMA_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" && "$PRE_ROWS" == "0" ]] \
+        && INTENT_FIELDS="$(find_verified_script_community_foundation_intent)"; then
+      IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT RECOVERY_INTENT_TARGET <<< "$INTENT_FIELDS"
+      RECOVERY_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+      RECEIPT_FILE="$(write_migration_receipt "$RECOVERY_TS" "$RECOVERY_BACKUP_BASE" "$RECOVERY_BACKUP_SHA" "$RECOVERY_INTENT_TARGET")" \
+        || mp_die "could not write the recovered migration receipt"
+      mp_log "MIGRATION RECOVERED: exact empty script-community S3 verified; original backup verified byte-for-byte. The scripts ALTER was not rerun."
+      mp_log "  prepared: $RECOVERY_PREPARED_AT"
+      mp_log "  receipt : $(basename "$RECEIPT_FILE")"
+      exit 0
+    fi
+    if [[ "$PRE_ROWS" != "0" ]]; then
+      mp_die "REFUSED: populated script-community S3 exists without a matching receipt - manual review required"
+    fi
+    mp_die "REFUSED: exact empty script-community S3 exists without a matching receipt or verified pre-DDL recovery intent - manual review required"
+  fi
+
+  if [[ "$PRE_RECOVERY_STATE" == "S1" || "$PRE_RECOVERY_STATE" == "S2" ]]; then
+    if [[ "$PRE_EXISTS" == "true" && "$PRE_SCHEMA_OK" == "false" \
+          && "$PRE_PARTIAL_CREATE_OK" == "true" && "$PRE_ROWS" == "0" ]] \
+        && INTENT_FIELDS="$(find_verified_script_community_foundation_intent)"; then
+      IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT RECOVERY_INTENT_TARGET <<< "$INTENT_FIELDS"
+      SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY="true"
+      if [[ "$PRE_RECOVERY_STATE" == "S1" ]]; then
+        mp_log "NOTE: exact empty script-community S1 exists; resuming only withdrawals CREATE and the scripts ALTER with the original verified backup."
+      else
+        mp_log "NOTE: exact empty script-community S2 exists; resuming only the scripts ALTER with the original verified backup."
+      fi
+    else
+      mp_die "REFUSED: script-community ${PRE_RECOVERY_STATE} requires exact empty ordered schema plus matching verified pre-DDL intent and original backup - manual review required"
+    fi
+  elif [[ "$PRE_RECOVERY_STATE" == "S0" ]]; then
+    [[ "$PRE_EXISTS" == "false" && "$PRE_SCHEMA_OK" == "false" \
+       && "$PRE_PARTIAL_CREATE_OK" == "false" && "$PRE_ROWS" == "0" ]] \
+      || mp_die "REFUSED: script-community S0 prerequisite is not exact or has a reserved community_ collision - manual review required"
+  else
+    mp_die "REFUSED: script-community recovery state is not an admitted S0/S1/S2/S3 state - manual review required"
+  fi
+elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" ]]; then
+  # One atomic online ALTER has only two admitted live states. I0 is the exact, possibly populated,
+  # foundation with the index absent. I1 is that same exact foundation plus the one pinned Mine index.
+  # A crash after MySQL commits the ALTER may leave populated I1 without a receipt; the original verified
+  # intent closes that gap without replaying DDL. Every inconsistent field combination is refused.
+  [[ "$PRE_EXISTS" == "true" || "$PRE_EXISTS" == "false" ]] \
+    && [[ "$PRE_SCHEMA_OK" == "true" || "$PRE_SCHEMA_OK" == "false" ]] \
+    && [[ "$PRE_FOUNDATION_SCHEMA_OK" == "true" || "$PRE_FOUNDATION_SCHEMA_OK" == "false" ]] \
+    && [[ "$PRE_ROWS_ARE_PUBLICATION_ROWS" == "true" ]] \
+    && [[ "$PRE_INDEX_EXISTS" == "true" || "$PRE_INDEX_EXISTS" == "false" ]] \
+    && [[ "$PRE_INDEX_OK" == "true" || "$PRE_INDEX_OK" == "false" ]] \
+    && [[ "$PRE_COLUMN" == "true" || "$PRE_COLUMN" == "false" ]] \
+    && [[ "$PRE_COLUMN_OK" == "true" || "$PRE_COLUMN_OK" == "false" ]] \
+    && [[ "$PRE_PARTIAL_CREATE_OK" == "true" || "$PRE_PARTIAL_CREATE_OK" == "false" ]] \
+    && [[ "$PRE_DRIFT" == "true" || "$PRE_DRIFT" == "false" ]] \
+    && [[ "$PRE_ROWS" =~ ^[0-9]+$ ]] \
+    && [[ "$PRE_RECOVERY_STATE" == "I0" || "$PRE_RECOVERY_STATE" == "I1" \
+          || "$PRE_RECOVERY_STATE" == "DRIFT" ]] \
+    || mp_die "REFUSED: script-community Mine-index introspection contract is invalid"
+
+  if SCRIPT_COMMUNITY_MINE_INDEX_RECEIPT="$(find_strong_migration_receipt "$MIG_ID")"; then
+    if [[ "$PRE_RECOVERY_STATE" == "I1" && "$PRE_EXISTS" == "true" \
+          && "$PRE_SCHEMA_OK" == "true" && "$PRE_FOUNDATION_SCHEMA_OK" == "true" \
+          && "$PRE_INDEX_EXISTS" == "true" && "$PRE_INDEX_OK" == "true" \
+          && "$PRE_COLUMN" == "true" && "$PRE_COLUMN_OK" == "true" \
+          && "$PRE_PARTIAL_CREATE_OK" == "false" && "$PRE_DRIFT" == "false" ]]; then
+      mp_log "MIGRATION ALREADY APPLIED: script-community Mine publisher-history index is exact with a matching receipt (${PRE_ROWS} publication rows preserved)."
+      mp_log "  receipt: $(basename "$SCRIPT_COMMUNITY_MINE_INDEX_RECEIPT")"
+      exit 0
+    fi
+    mp_die "REFUSED: receipted script-community Mine-index schema no longer matches the pinned I1 post-state - manual review required"
+  fi
+
+  if [[ "$PRE_DRIFT" == "true" || "$PRE_RECOVERY_STATE" == "DRIFT" ]]; then
+    mp_die "REFUSED: script-community foundation or Mine publisher-history index is drifted from I0/I1 - manual review required"
+  fi
+
+  if [[ "$PRE_RECOVERY_STATE" == "I1" ]]; then
+    [[ "$PRE_EXISTS" == "true" && "$PRE_SCHEMA_OK" == "true" \
+       && "$PRE_FOUNDATION_SCHEMA_OK" == "true" && "$PRE_INDEX_EXISTS" == "true" \
+       && "$PRE_INDEX_OK" == "true" && "$PRE_COLUMN" == "true" \
+       && "$PRE_COLUMN_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+       && "$PRE_DRIFT" == "false" ]] \
+      || mp_die "REFUSED: script-community Mine-index I1 fields are inconsistent - manual review required"
+    if INTENT_FIELDS="$(find_verified_script_community_mine_index_intent)"; then
+      IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT RECOVERY_INTENT_TARGET <<< "$INTENT_FIELDS"
+      RECOVERY_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+      RECEIPT_FILE="$(write_migration_receipt "$RECOVERY_TS" "$RECOVERY_BACKUP_BASE" "$RECOVERY_BACKUP_SHA" "$RECOVERY_INTENT_TARGET")" \
+        || mp_die "could not write the recovered migration receipt"
+      mp_log "MIGRATION RECOVERED: exact script-community Mine-index I1 verified with ${PRE_ROWS} publication rows preserved; original backup verified byte-for-byte. The ALTER was not rerun."
+      mp_log "  prepared: $RECOVERY_PREPARED_AT"
+      mp_log "  receipt : $(basename "$RECEIPT_FILE")"
+      exit 0
+    fi
+    mp_die "REFUSED: populated or empty script-community Mine-index I1 exists without a matching receipt or verified pre-DDL recovery intent - manual review required"
+  fi
+
+  [[ "$PRE_RECOVERY_STATE" == "I0" && "$PRE_EXISTS" == "true" \
+     && "$PRE_SCHEMA_OK" == "false" && "$PRE_FOUNDATION_SCHEMA_OK" == "true" \
+     && "$PRE_INDEX_EXISTS" == "false" && "$PRE_INDEX_OK" == "false" \
+     && "$PRE_COLUMN" == "false" && "$PRE_COLUMN_OK" == "false" \
+     && "$PRE_PARTIAL_CREATE_OK" == "false" && "$PRE_DRIFT" == "false" ]] \
+    || mp_die "REFUSED: script-community Mine-index I0 predecessor is not the exact foundation - manual review required"
 elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" && "$PRE_EXISTS" == "true" ]]; then
   if [[ "$PRE_SCHEMA_OK" == "true" && "$PRE_ROWS" == "0" ]] && RECEIPT="$(find_matching_receipt)"; then
     mp_log "MIGRATION ALREADY APPLIED: $TABLE exists with the exact empty schema and a matching receipt."
@@ -809,6 +1321,31 @@ elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" && "$PRE_EXISTS" == "true" ]]; t
     exit 0
   fi
   mp_die "REFUSED: table $TABLE already exists without an exact empty schema plus matching receipt or verified pre-DDL recovery intent — manual review required"
+elif [[ "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" ]]; then
+  # After its first receipt the workflow table may legitimately contain tenant-owned assignments and
+  # mute state. Before that receipt, only an exact empty table plus its verified pre-DDL intent may close
+  # a CREATE/receipt crash gap; any data or schema drift requires manual review.
+  if SMARTER_ALERTS_RECEIPT="$(find_strong_migration_receipt "$MIG_ID")"; then
+    if [[ "$PRE_SCHEMA_OK" == "true" ]]; then
+      mp_log "MIGRATION ALREADY APPLIED: $TABLE has the exact schema and a matching receipt (${PRE_ROWS:-0} workflow rows preserved)."
+      mp_log "  receipt: $(basename "$SMARTER_ALERTS_RECEIPT")"
+      exit 0
+    fi
+    mp_die "REFUSED: receipted $TABLE schema no longer matches the pinned post-state — manual review required"
+  fi
+  if [[ "$PRE_EXISTS" == "true" ]]; then
+    if [[ "$PRE_SCHEMA_OK" == "true" && "$PRE_ROWS" == "0" ]] \
+        && INTENT_FIELDS="$(find_verified_smarter_alerts_intent)"; then
+      IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT RECOVERY_INTENT_TARGET <<< "$INTENT_FIELDS"
+      RECOVERY_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+      RECEIPT_FILE="$(write_migration_receipt "$RECOVERY_TS" "$RECOVERY_BACKUP_BASE" "$RECOVERY_BACKUP_SHA" "$RECOVERY_INTENT_TARGET")" \
+        || mp_die "could not write the recovered migration receipt"
+      mp_log "MIGRATION RECOVERED: $TABLE is exact and empty; the pre-DDL intent and original logical backup verified byte-for-byte."
+      mp_log "  receipt: $(basename "$RECEIPT_FILE")"
+      exit 0
+    fi
+    mp_die "REFUSED: table $TABLE exists without an exact empty schema plus matching receipt or verified pre-DDL recovery intent — manual review required"
+  fi
 elif [[ "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" ]]; then
   # An exact, receipted table may legitimately contain per-user presentation rows after release. If a
   # matching receipt exists but the live schema is no longer exact, that is post-apply drift — never let
@@ -863,7 +1400,9 @@ if [[ "${ONBOARDING_PARTIAL_RECOVERY:-false}" == "true" || "${SNMP_PARTIAL_RECOV
       || "${SNMP_INTERFACES_PARTIAL_RECOVERY:-false}" == "true" \
       || "${SNMP_LLDP_PARTIAL_RECOVERY:-false}" == "true" \
       || "${SNMP_IFH_PARTIAL_RECOVERY:-false}" == "true" \
-      || "${SNMP_NRULES_PARTIAL_RECOVERY:-false}" == "true" ]]; then
+      || "${SNMP_NRULES_PARTIAL_RECOVERY:-false}" == "true" \
+      || "${SELF_HEALING_V2_PARTIAL_RECOVERY:-false}" == "true" \
+      || "${SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY:-false}" == "true" ]]; then
   # Keep the original pre-DDL rollback point. The intent verifier immediately above already re-hashed
   # this exact backup before authorizing the partial foreign-key resume.
   TS="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -871,40 +1410,56 @@ if [[ "${ONBOARDING_PARTIAL_RECOVERY:-false}" == "true" || "${SNMP_PARTIAL_RECOV
   BACKUP_SHA="$RECOVERY_BACKUP_SHA"
 else
   command -v "$MP_MYSQLDUMP" >/dev/null 2>&1 || mp_die "backup tool ($MP_MYSQLDUMP) is unavailable — refusing to migrate without a backup"
-  TS="$(date -u +%Y%m%dT%H%M%SZ)"
+  EVIDENCE_PREFERRED_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+  EVIDENCE_SLOT="$(reserve_evidence_slot "$EVIDENCE_PREFERRED_TS" "$TARGET_SHA" all)" \
+    || mp_die "could not reserve a collision-free backup/intent/receipt evidence identity"
+  IFS=$'\t' read -r TS EVIDENCE_RESERVATION <<< "$EVIDENCE_SLOT"
+  [[ -n "$EVIDENCE_RESERVATION" && -d "$EVIDENCE_RESERVATION" ]] \
+    || mp_die "migration evidence reservation is invalid"
   DEFAULTS_FILE="$MP_BACKUP_ROOT/.mp-migrate-defaults-$$.cnf"
   DB_NAME="$("$MP_PHP" "$APPLIER" backup-defaults --portal-root "$CONFIG_PORTAL" --out "$DEFAULTS_FILE")" \
     || mp_die "could not prepare the backup credentials file"
   [[ -n "$DB_NAME" ]] || mp_die "database name unavailable for backup"
 
   BACKUP_FILE="$MP_BACKUP_ROOT/milepost-dbbackup-$TS-$TARGET_SHA.sql"
+  BACKUP_TMP="$(mktemp "$MP_BACKUP_ROOT/.mp-dbbackup-$TS-$TARGET_SHA.tmp.XXXXXX")" \
+    || mp_die "could not create the logical-backup temporary file"
   umask 077
   # Credentials come ONLY from the mode-0600 defaults file; the password never appears on the command line.
   if ! "$MP_MYSQLDUMP" --defaults-extra-file="$DEFAULTS_FILE" --single-transaction --routines --triggers \
-        --skip-comments --databases "$DB_NAME" > "$BACKUP_FILE" 2>/dev/null; then
+        --skip-comments --databases "$DB_NAME" > "$BACKUP_TMP" 2>/dev/null; then
     rm -f "$DEFAULTS_FILE" 2>/dev/null || true; DEFAULTS_FILE=""
-    rm -f "$BACKUP_FILE" 2>/dev/null || true
+    rm -f "$BACKUP_TMP" 2>/dev/null || true; BACKUP_TMP=""
     mp_die "database backup failed — refusing to migrate"
   fi
   rm -f "$DEFAULTS_FILE" 2>/dev/null || true; DEFAULTS_FILE=""
-  chmod 0600 "$BACKUP_FILE" 2>/dev/null || true
 
-  BACKUP_SIZE="$(wc -c < "$BACKUP_FILE" | tr -d ' ')"
+  BACKUP_SIZE="$(wc -c < "$BACKUP_TMP" | tr -d ' ')"
   [[ "$BACKUP_SIZE" =~ ^[0-9]+$ ]] || mp_die "database backup size is unreadable — refusing to migrate"
   (( BACKUP_SIZE > 0 )) || mp_die "database backup is empty — refusing to migrate"
-  BACKUP_SHA="$(mp_sha256 "$BACKUP_FILE")"
+  BACKUP_SHA="$(mp_sha256 "$BACKUP_TMP")"
+  if ! chmod 0600 "$BACKUP_TMP" \
+      || ! ln -T -- "$BACKUP_TMP" "$BACKUP_FILE" 2>/dev/null; then
+    rm -f "$BACKUP_TMP" 2>/dev/null || true; BACKUP_TMP=""
+    mp_die "could not finalize the logical backup without clobbering existing evidence"
+  fi
+  rm -f "$BACKUP_TMP" 2>/dev/null || true; BACKUP_TMP=""
   mp_log "verified logical backup: $(basename "$BACKUP_FILE") (${BACKUP_SIZE}B, sha256 ${BACKUP_SHA})"
 fi
 
-# Only these named additive table migrations get proactive recovery markers. Existing catalog entries retain
-# their frozen rules. The marker is evidence, not authority: recovery also requires exact live schema and
-# zero rows. A partial resumable migration reuses its already-verified original marker/backup.
+# Only these named auto-committing migrations get proactive recovery markers. Existing catalog entries
+# retain their frozen rules. The marker is evidence, not authority: recovery also requires the migration's
+# exact safe live state (the Mine-index I1 path may be populated because its ALTER preserves rows). A partial
+# resumable migration reuses its already-verified original marker/backup.
 if [[ ( "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" \
         || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" \
         || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" \
         || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" \
         || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_IFH" \
-        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_NRULES" ) \
+        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "$MIG_ID" == "$MPM_ID_SELF_HEALING_V2" \
+        || "$MIG_ID" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" \
+        || "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" \
+        || "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" || "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" ) \
       && "${ONBOARDING_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_CLIENT_PARTIAL_RECOVERY:-false}" != "true" \
@@ -913,11 +1468,14 @@ if [[ ( "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARD
       && "${SNMP_INTERFACES_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_LLDP_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_IFH_PARTIAL_RECOVERY:-false}" != "true" \
-      && "${SNMP_NRULES_PARTIAL_RECOVERY:-false}" != "true" ]]; then
+      && "${SNMP_NRULES_PARTIAL_RECOVERY:-false}" != "true" \
+      && "${SELF_HEALING_V2_PARTIAL_RECOVERY:-false}" != "true" \
+      && "${SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY:-false}" != "true" ]]; then
   INTENT_FILE="$MP_BACKUP_ROOT/milepost-migration-intent-$TS-$TARGET_SHA.json"
-  INTENT_TMP="$INTENT_FILE.tmp.$$"
+  INTENT_TMP="$(mktemp "$MP_BACKUP_ROOT/.mp-migration-intent-$TS-$TARGET_SHA.tmp.XXXXXX")" \
+    || mp_die "could not create the pre-DDL recovery-intent temporary file"
   umask 077
-  cat > "$INTENT_TMP" <<JSON
+  if ! cat > "$INTENT_TMP" <<JSON
 {
   "kind": "milepost-migration-intent",
   "schemaVersion": "1.0.0",
@@ -932,13 +1490,21 @@ if [[ ( "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARD
   "verification": "backup_verified"
 }
 JSON
-  chmod 0600 "$INTENT_TMP" 2>/dev/null || true
-  mv -f -- "$INTENT_TMP" "$INTENT_FILE" || mp_die "could not finalize the pre-DDL recovery intent"
+  then
+    rm -f "$INTENT_TMP" 2>/dev/null || true; INTENT_TMP=""
+    mp_die "could not write the pre-DDL recovery-intent temporary file"
+  fi
+  if ! chmod 0600 "$INTENT_TMP" \
+      || ! ln -T -- "$INTENT_TMP" "$INTENT_FILE" 2>/dev/null; then
+    rm -f "$INTENT_TMP" 2>/dev/null || true; INTENT_TMP=""
+    mp_die "could not finalize the pre-DDL recovery intent without clobbering existing evidence"
+  fi
+  rm -f "$INTENT_TMP" 2>/dev/null || true
   INTENT_TMP=""
   mp_log "prepared bounded pre-DDL recovery intent: $(basename "$INTENT_FILE")"
 fi
 
-# ── Apply the pinned additive DDL, then verify the resulting schema is exact + empty. ────────────────────
+# ── Apply the pinned additive DDL, then verify its exact migration-specific post-state. ─────────────────
 APPLY_JSON="$("$MP_PHP" "$APPLIER" apply --portal-root "$CONFIG_PORTAL" --migration-file "$PAYLOAD")" \
   || mp_die "migration apply failed — the verified backup is preserved at $(basename "$BACKUP_FILE")"
 # shellcheck disable=SC2016  # single-quoted PHP code (PHP variables, not shell) passed to php -r
@@ -948,19 +1514,44 @@ apply_rows="$(printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '$j=json_decode(stream_ge
 if [[ "$apply_ok" != "true" ]]; then
   mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
+if [[ "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" ]]; then
+  # Do not reduce this populated, row-preserving ALTER to the legacy zero-row check below. Require the full
+  # selected I1 contract and the same publication count observed at I0 before recording success.
+  # shellcheck disable=SC2016
+  apply_field() { printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '$j=json_decode(stream_get_contents(STDIN),true);$k=$argv[1];echo is_bool($j[$k]??null)?($j[$k]?"true":"false"):(string)($j[$k]??"");' "$1"; }
+  APPLY_RECOVERY_STATE="$(apply_field recovery_state)"
+  APPLY_SCHEMA_OK="$(apply_field schema_ok)"
+  APPLY_FOUNDATION_SCHEMA_OK="$(apply_field foundation_schema_ok)"
+  APPLY_ROWS_ARE_PUBLICATION_ROWS="$(apply_field row_count_is_publication_row_count)"
+  APPLY_INDEX_EXISTS="$(apply_field index_exists)"
+  APPLY_INDEX_OK="$(apply_field index_ok)"
+  APPLY_COLUMN="$(apply_field column_exists)"
+  APPLY_COLUMN_OK="$(apply_field column_ok)"
+  APPLY_PARTIAL_CREATE_OK="$(apply_field partial_create_ok)"
+  APPLY_DRIFT="$(apply_field drift)"
+  [[ "$apply_rows" =~ ^[0-9]+$ && "$apply_rows" == "$PRE_ROWS" \
+     && "$APPLY_RECOVERY_STATE" == "I1" && "$APPLY_SCHEMA_OK" == "true" \
+     && "$APPLY_FOUNDATION_SCHEMA_OK" == "true" && "$APPLY_ROWS_ARE_PUBLICATION_ROWS" == "true" \
+     && "$APPLY_INDEX_EXISTS" == "true" && "$APPLY_INDEX_OK" == "true" \
+     && "$APPLY_COLUMN" == "true" && "$APPLY_COLUMN_OK" == "true" \
+     && "$APPLY_PARTIAL_CREATE_OK" == "false" && "$APPLY_DRIFT" == "false" ]] \
+    || mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
+fi
 # 4A.4 additionally requires the new table to be EMPTY; 4A.8 legitimately preserves rows recorded since 4A.4.
 if [[ ( "$MIG_ID" == "$MPM_ID_PHASE4A4" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" \
        || "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" || "$MIG_ID" == "$MPM_ID_PHASE3_PATCHING" \
        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" \
        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" \
        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_LLDP" \
-       || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_NRULES" ) \
+       || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_NRULES" \
+       || "$MIG_ID" == "$MPM_ID_SELF_HEALING_V2" || "$MIG_ID" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" \
+       || "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" || "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" ) \
        && "$apply_rows" != "0" ]]; then
   mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
 
 # ── Bounded receipt OUTSIDE the application root. No credentials, connection string, SQL body, or config. ─
-RECEIPT_FILE="$(write_migration_receipt "$TS" "$(basename "$BACKUP_FILE")" "$BACKUP_SHA")" \
+RECEIPT_FILE="$(write_migration_receipt "$TS" "$(basename "$BACKUP_FILE")" "$BACKUP_SHA" "${RECOVERY_INTENT_TARGET:-$TARGET_SHA}")" \
   || mp_die "could not write the migration receipt"
 
 if [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
@@ -987,11 +1578,21 @@ elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" ]]; then
   mp_log "MIGRATION APPLIED: both directly tenant-owned SNMP interface tables verified exact (zero rows; no target or schedule created; profiles, collectors, polling, discovery, v1, and v2c remain off)."
 elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_LLDP" ]]; then
   mp_log "MIGRATION APPLIED: both directly tenant-owned SNMP LLDP tables verified exact (zero rows; no target or schedule created; profiles, collectors, polling, discovery, LLDP topology, v1, and v2c remain off)."
-  elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_IFH" ]]; then
-    mp_log "MIGRATION APPLIED: both directly tenant-owned SNMP interface-history tables verified exact (zero rows; no target or schedule created; profiles, collectors, polling, discovery, interfaces, v1, and v2c remain off)."
-  elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_NRULES" ]]; then
-    mp_log "MIGRATION APPLIED: all four directly tenant-owned SNMP network-rule tables verified exact (zero rows; policies and notifications remain off; every activation gate remains off; no SNMP work created)."
-  else
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_IFH" ]]; then
+  mp_log "MIGRATION APPLIED: both directly tenant-owned SNMP interface-history tables verified exact (zero rows; no target or schedule created; profiles, collectors, polling, discovery, interfaces, v1, and v2c remain off)."
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_NRULES" ]]; then
+  mp_log "MIGRATION APPLIED: all four directly tenant-owned SNMP network-rule tables verified exact (zero rows; policies and notifications remain off; every activation gate remains off; no SNMP work created)."
+elif [[ "$MIG_ID" == "$MPM_ID_SELF_HEALING_V2" ]]; then
+  mp_log "MIGRATION APPLIED: both Self-Healing v2 policy and outcome tables verified exact and empty (no policies, outcomes, approvals, jobs, automations, or activation created)."
+elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" ]]; then
+  mp_log "MIGRATION APPLIED: $TABLE catalog-provenance columns, tenant/key unique, and CHECK verified exact with zero provenanced rows (no backfill, script, approval, schedule, automation, job, dispatch, or activation created)."
+elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" ]]; then
+  mp_log "MIGRATION APPLIED: immutable script-community publication/withdrawal evidence and copy-on-import scripts provenance verified exact at S3 and empty (no backfill, executable script, approval, schedule, automation, job, dispatch, or activation created)."
+elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" ]]; then
+  mp_log "MIGRATION APPLIED: script-community Mine publisher-history index verified exact at I1 (${apply_rows} publication rows preserved; no publication, withdrawal, import, executable script, approval, schedule, automation, job, dispatch, or activation created)."
+elif [[ "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" ]]; then
+  mp_log "MIGRATION APPLIED: $TABLE created with exact tenant/user ownership and workflow indexes (zero rows; no alert hidden, acknowledged, resolved, assigned, or muted)."
+else
   mp_log "MIGRATION APPLIED: $TABLE created (additive; zero rows), schema verified exact."
 fi
 mp_log "  receipt: $(basename "$RECEIPT_FILE")"

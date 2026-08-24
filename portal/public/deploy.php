@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/installer_delivery.php';
+require_once __DIR__ . '/../lib/linux_installer.php';
 require_once __DIR__ . '/../lib/onboarding.php';
 enforce_https();
 $user = require_login();
@@ -32,6 +33,23 @@ $macSubkey  = $macEnabled ? id_derive_subkey((string)cfg('app_secret', '')) : ''
 $macOneLiner = static function (int $rowId) use ($baseUrl, $macSubkey): string {
     return 'curl -fsSL --proto \'=https\' --proto-redir \'=https\' "'
         . $baseUrl . '/mac-install.php?t=' . id_make_share_token($macSubkey, $rowId) . '" | sudo bash';
+};
+
+// Linux L1 delivery is independently default-off and does not inherit the Windows delivery mode.
+// The UI appears only when the public endpoint has every release precondition: a hardened app secret,
+// a safe HTTPS origin, a package version, and reviewed hashes for both supported architectures.
+$linuxRaw = cfg('linux_agent');
+$linuxEnabled = mp_linux_delivery_enabled($linuxRaw)
+    && id_app_secret_ok(cfg('app_secret', ''))
+    && id_portal_url_is_cmd_safe($baseUrl)
+    && mp_linux_package_version($linuxRaw) !== null
+    && mp_linux_package_sha256($linuxRaw, 'amd64') !== null
+    && mp_linux_package_sha256($linuxRaw, 'arm64') !== null;
+$linuxSubkey = $linuxEnabled ? id_derive_subkey((string)cfg('app_secret', '')) : '';
+$linuxOneLiner = static function (int $rowId) use ($baseUrl, $linuxSubkey): string {
+    $share = id_make_share_token($linuxSubkey, $rowId);
+    return 'curl --proto \'=https\' --tlsv1.2 --fail --show-error --silent "'
+        . $baseUrl . '/linux-install.php?t=' . $share . '" | sudo /bin/bash';
 };
 
 // PRG: read + clear the typed flash and any freshly-created key id stashed by the last POST.
@@ -212,8 +230,10 @@ layout_header('Add Computers', $user);
   <h3>✅ Deployment ready</h3>
   <?php if ($immutableDelivery): ?>
   <p class="muted">Send this link to the client, or scan the QR on the computer you're setting up.
-     Download &amp; run the single <code>.cmd</code> — it downloads the verified installer and enrolls under
-     the client. No extra steps.</p>
+     Download &amp; open the single <code>.cmd</code>, then approve the Windows administrator prompt. It asks
+     before downloading or writing anything, verifies the installer, and enrolls under the client.</p>
+  <p class="muted small">Keep the installer windows open until Milepost reports completion. If it fails,
+     the error stays visible and points to a safe local result log for support.</p>
   <?php else: ?>
   <p class="muted">Send this link to the client, or scan the QR on the computer you're setting up.
      Download &amp; run the single <code>.msi</code> — it installs and auto-enrolls under the client. No extra steps.</p>
@@ -232,6 +252,14 @@ layout_header('Add Computers', $user);
         <button class="btn-sm btn-ghost" data-copy="mac-cmd">Copy</button></div>
       <p class="muted small">On the Mac: open Terminal, paste, press Return, enter the Mac password when
         asked. Presence &amp; inventory only — no remote control.</p></div>
+      <?php endif; ?>
+      <?php if ($linuxEnabled): ?>
+      <div data-mp-tour="deploy-linux"><label style="margin-top:.75rem;">Linux — paste in a terminal (no key needed)</label>
+      <div class="copy-row"><code id="linux-cmd"><?= e($linuxOneLiner($newKeyId)) ?></code>
+        <button class="btn-sm btn-ghost" data-copy="linux-cmd">Copy</button></div>
+      <p class="muted small">Supported L1 hosts: Debian/Ubuntu-style systemd systems on amd64 or arm64.
+        Presence, inventory, and read-only host health only — no remote session, shell, service action,
+        update installation, or reboot control.</p></div>
       <?php endif; ?>
     </div>
   </div>
@@ -291,11 +319,13 @@ layout_header('Add Computers', $user);
      data-client-created="<?= $onboardingState['client_created'] ? '1' : '0' ?>"
      data-deployment-created="<?= $onboardingState['deployment_created'] ? '1' : '0' ?>"
      data-agent-seen="<?= $onboardingState['agent_seen'] ? '1' : '0' ?>"
-     data-new-ready="<?= $newReady ? '1' : '0' ?>" data-mac-enabled="<?= $macEnabled ? '1' : '0' ?>"></div>
+     data-new-ready="<?= $newReady ? '1' : '0' ?>" data-mac-enabled="<?= $macEnabled ? '1' : '0' ?>"
+     data-linux-enabled="<?= $linuxEnabled ? '1' : '0' ?>"></div>
 <?php endif; ?>
 
 <section class="card" data-mp-tour="deploy-existing">
   <h3>Your download links</h3>
+  <p class="muted small">After downloading the Windows installer, transfer and run that downloaded file within four hours. If it expires, download a fresh copy from the same active link.</p>
   <table class="grid">
     <thead><tr><th>Client · Site</th><th>Installer</th><th>Status</th><th>Installs</th><th>Link</th><th></th><th></th></tr></thead>
     <tbody>
@@ -321,6 +351,10 @@ layout_header('Add Computers', $user);
             <?php if ($macEnabled): ?>
             <span id="m<?= (int)$k['id'] ?>" hidden><?= e($macOneLiner((int)$k['id'])) ?></span>
             <button class="btn-sm btn-ghost" data-copy="m<?= (int)$k['id'] ?>" title="macOS Terminal one-liner">Mac</button>
+            <?php endif; ?>
+            <?php if ($linuxEnabled): ?>
+            <span id="l<?= (int)$k['id'] ?>" hidden><?= e($linuxOneLiner((int)$k['id'])) ?></span>
+            <button class="btn-sm btn-ghost" data-copy="l<?= (int)$k['id'] ?>" title="Linux terminal one-liner">Linux</button>
             <?php endif; ?></td>
         <td><button class="btn-sm btn-ghost qr-btn" data-url="<?= e($url) ?>">QR</button></td>
         <td>

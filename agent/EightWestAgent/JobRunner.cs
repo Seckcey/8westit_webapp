@@ -53,12 +53,16 @@ namespace EightWest.Agent
                 CreateNoWindow = true,
             };
             var sb = new StringBuilder();
+            var outputGate = new object();
             try
             {
                 using (var p = new Process { StartInfo = psi })
                 {
-                    p.OutputDataReceived += (s, e) => { if (e.Data != null) sb.AppendLine(e.Data); };
-                    p.ErrorDataReceived  += (s, e) => { if (e.Data != null) sb.AppendLine(e.Data); };
+                    // stdout/stderr callbacks run independently. They used to mutate the same
+                    // StringBuilder concurrently; an exception on that framework callback can
+                    // terminate a .NET Framework service process. Serialize and contain both.
+                    p.OutputDataReceived += (s, e) => SafeAppend(sb, outputGate, e.Data);
+                    p.ErrorDataReceived  += (s, e) => SafeAppend(sb, outputGate, e.Data);
                     p.Start();
                     p.BeginOutputReadLine();
                     p.BeginErrorReadLine();
@@ -71,16 +75,29 @@ namespace EightWest.Agent
                     {
                         try { p.Kill(); } catch { }
                         return new JobResult { Success = false, ExitCode = -2,
-                            Output = sb + "\n[timed out after 5 minutes]" };
+                            Output = Snapshot(sb, outputGate) + "\n[timed out after 5 minutes]" };
                     }
                     p.WaitForExit(); // flush async buffers
-                    return new JobResult { Success = p.ExitCode == 0, ExitCode = p.ExitCode, Output = sb.ToString() };
+                    return new JobResult { Success = p.ExitCode == 0, ExitCode = p.ExitCode,
+                        Output = Snapshot(sb, outputGate) };
                 }
             }
             catch (Exception ex)
             {
-                return new JobResult { Success = false, ExitCode = -3, Output = sb + "\n" + ex.Message };
+                return new JobResult { Success = false, ExitCode = -3,
+                    Output = Snapshot(sb, outputGate) + "\n" + RuntimeDiagnostics.DescribeException(ex) };
             }
+        }
+
+        private static void SafeAppend(StringBuilder sb, object gate, string line)
+        {
+            if (line == null) return;
+            try { lock (gate) sb.AppendLine(line); } catch { }
+        }
+
+        private static string Snapshot(StringBuilder sb, object gate)
+        {
+            try { lock (gate) return sb.ToString(); } catch { return ""; }
         }
 
         private static string payloadOrEmpty(string s) => s ?? "";
@@ -133,7 +150,8 @@ namespace EightWest.Agent
             }
             catch (Exception ex)
             {
-                return new JobResult { Success = false, ExitCode = -1, Output = ex.Message };
+                return new JobResult { Success = false, ExitCode = -1,
+                    Output = RuntimeDiagnostics.DescribeException(ex) };
             }
         }
 

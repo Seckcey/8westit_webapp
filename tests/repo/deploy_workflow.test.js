@@ -16,7 +16,9 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 
 const { REPO_ROOT } = require('./_helpers');
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
@@ -32,6 +34,82 @@ const APPLY = 'tools/deploy/remote_apply.sh';
 const BUILD = 'tools/deploy/build_release.sh';
 const LIB = 'tools/deploy/lib.sh';
 const VERIFY = 'tools/deploy/verify_archive.sh';
+const CONFIRM_MIGRATION = 'tools/deploy/confirm_migration.sh';
+const CONFIRM_DEPLOY = 'tools/deploy/confirm_deploy.sh';
+
+const bashCommand = ['bash', 'C:\\Program Files\\Git\\bin\\bash.exe']
+  .find((candidate) => spawnSync(candidate, ['-c', 'exit 0'], { encoding: 'utf8' }).status === 0);
+const haveBash = Boolean(bashCommand);
+
+function runChecked(command, args, options = {}) {
+  const result = spawnSync(command, args, { encoding: 'utf8', ...options });
+  assert.equal(result.status, 0, `${command} ${args.join(' ')} failed:\n${result.stdout || ''}${result.stderr || ''}`);
+  return (result.stdout || '').trim();
+}
+
+function makeChainFixture(t, { legacyMarkerMissing = false } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'milepost-migration-chain-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const deployDir = path.join(root, 'tools', 'deploy');
+  fs.mkdirSync(deployDir, { recursive: true });
+  fs.copyFileSync(path.join(REPO_ROOT, CONFIRM_MIGRATION), path.join(deployDir, 'confirm_migration.sh'));
+  const legacyMarker = path.join(root, 'portal', 'db', 'migrations', '2026-08-10_tenant_provision_requests.sql');
+  if (!legacyMarkerMissing) {
+    fs.mkdirSync(path.dirname(legacyMarker), { recursive: true });
+    fs.writeFileSync(legacyMarker, '-- already accepted legacy marker\n');
+  }
+
+  runChecked('git', ['init', '-q'], { cwd: root });
+  runChecked('git', ['config', 'user.email', 'workflow-test@example.invalid'], { cwd: root });
+  runChecked('git', ['config', 'user.name', 'Workflow Test'], { cwd: root });
+  runChecked('git', ['add', '.'], { cwd: root });
+  runChecked('git', ['commit', '-q', '-m', 'baseline'], { cwd: root });
+  const baseline = runChecked('git', ['rev-parse', 'HEAD'], { cwd: root });
+
+  for (const marker of [
+    'portal/db/migrations/2026-08-21_self_healing_v2.sql',
+    'portal/db/migrations/2026-08-21_script_catalog_provenance.sql',
+    'portal/db/migrations/2026-08-21_script_community_foundation.sql',
+    'portal/db/migrations/2026-08-21_script_community_mine_index.sql',
+  ]) {
+    const absolute = path.join(root, ...marker.split('/'));
+    fs.mkdirSync(path.dirname(absolute), { recursive: true });
+    fs.writeFileSync(absolute, '-- fixed marker\n');
+  }
+  if (legacyMarkerMissing) {
+    fs.mkdirSync(path.dirname(legacyMarker), { recursive: true });
+    fs.writeFileSync(legacyMarker, '-- newly introduced legacy marker\n');
+  }
+  runChecked('git', ['add', 'portal/db/migrations'], { cwd: root });
+  runChecked('git', ['commit', '-q', '-m', 'target'], { cwd: root });
+  const target = runChecked('git', ['rev-parse', 'HEAD'], { cwd: root });
+  return { root, baseline, target, script: path.join(deployDir, 'confirm_migration.sh') };
+}
+
+const migrationPhrases = {
+  self_healing_v2: ['APPLY MILEPOST SELF HEALING V2 MIGRATION', 'SYNCED MILEPOST SELF HEALING V2 TOOLS FOR '],
+  script_catalog_provenance: ['APPLY MILEPOST SCRIPT CATALOG PROVENANCE MIGRATION', 'SYNCED MILEPOST SCRIPT CATALOG PROVENANCE TOOLS FOR '],
+  script_community_foundation: ['APPLY MILEPOST SCRIPT COMMUNITY FOUNDATION MIGRATION', 'SYNCED MILEPOST SCRIPT COMMUNITY FOUNDATION TOOLS FOR '],
+  script_community_mine_index: ['APPLY MILEPOST SCRIPT COMMUNITY MINE INDEX MIGRATION', 'SYNCED MILEPOST SCRIPT COMMUNITY MINE INDEX TOOLS FOR '],
+};
+
+function runChainConfirmation(fixture, releaseMode, selection) {
+  const phrases = migrationPhrases[selection] || ['', ''];
+  return spawnSync(bashCommand, [fixture.script], {
+    cwd: fixture.root,
+    encoding: 'utf8',
+    env: {
+      PATH: process.env.PATH,
+      MP_RELEASE_MODE: releaseMode,
+      MP_MIGRATION_MODE: releaseMode === 'audit' || releaseMode === 'adopt' ? 'audit' : 'apply',
+      MP_MIGRATION_SELECTION: selection,
+      MP_MIGRATION_CONFIRMATION: phrases[0],
+      MP_MIGRATION_SERVER_TOOLING_CONFIRMATION: `${phrases[1]}${fixture.target}`,
+      MP_MIGRATION_TARGET_SHA: fixture.target,
+      MP_MIGRATION_EXPECTED_CURRENT_SHA: fixture.baseline,
+    },
+  });
+}
 
 /* ── existence ────────────────────────────────────────────────────────────────────────────────── */
 
@@ -56,6 +134,8 @@ test('the deploy workflow triggers ONLY on workflow_dispatch', () => {
     assert.ok(wf.includes(`${inp}:`), `input ${inp} must be declared`);
   }
   assert.ok(/mode:[\s\S]*?type:\s*choice[\s\S]*?default:\s*audit/.test(wf), 'mode must be a choice defaulting to audit');
+  assert.match(wf, /options:\s*\n\s*- audit\s*\n\s*- adopt\s*\n\s*- migrate\s*\n\s*- deploy/,
+    'mode choices must include the explicit database-only migrate path');
   // The optional migration is a FIXED choice (no free-form path/SQL/command/database input) defaulting to none.
   assert.ok(/migration:[\s\S]*?type:\s*choice[\s\S]*?phase4a4_approval_table[\s\S]*?default:\s*none/.test(wf),
     'migration must be a fixed choice (none | phase4a4_approval_table) defaulting to none');
@@ -181,6 +261,14 @@ function jobBlock(wf, id) {
   return next < 0 ? rest : rest.slice(0, next);
 }
 
+function namedStep(block, name) {
+  const start = block.indexOf(`- name: ${name}`);
+  if (start < 0) return '';
+  const rest = block.slice(start + 1);
+  const next = rest.search(/^\s{6}- name:/m);
+  return next < 0 ? block.slice(start) : block.slice(start, start + 1 + next);
+}
+
 test('the validation job holds NO production secrets, the deploy job uses the protected environment', () => {
   const wf = read(WF);
   const validate = jobBlock(wf, 'validate');
@@ -199,6 +287,45 @@ test('the validation job holds NO production secrets, the deploy job uses the pr
   for (const s of wfSecrets) {
     assert.ok(deploy.includes(`secrets.${s}`), `secret ${s} must be used only in the deploy job`);
   }
+});
+
+test('database-only migrate applies one fixed migration and cannot release portal bytes or state', () => {
+  const wf = read(WF);
+  const validate = jobBlock(wf, 'validate');
+  const deploy = jobBlock(wf, 'deploy');
+  const guard = namedStep(validate, 'Gate database-only migrate inputs');
+  assert.match(guard, /if:\s*\$\{\{ inputs\.mode == 'migrate' \}\}/,
+    'the database-only input guard must run only for migrate mode');
+  assert.match(guard, /"\$MP_MIGRATION" != "none"/,
+    'migrate must select exactly one fixed migration rather than none');
+  assert.match(guard, /"\$MP_MIGRATION_RECOVERY" == "none"/,
+    'migrate must refuse every incident recovery path');
+
+  for (const [name, block] of [
+    ['portal release build', namedStep(validate, 'Build the release package (git-tracked deployable files only)')],
+    ['portal release verification', namedStep(deploy, 'Verify the release artifact against its detached checksum')],
+    ['portal release stream', namedStep(deploy, 'Stream the release to the restricted receiver (audit/deploy)')],
+  ]) {
+    assert.match(block, /if:\s*\$\{\{ inputs\.mode != 'migrate' \}\}/,
+      `${name} must be structurally unreachable in migrate mode`);
+  }
+  const packageMigration = namedStep(validate, 'Package the selected protected migration');
+  assert.match(packageMigration, /if:\s*\$\{\{ inputs\.migration != 'none' \}\}/,
+    'only the single fixed migration choice may be packaged');
+  const applyMigration = namedStep(deploy, 'Apply/audit the protected migration (before the portal deploy)');
+  assert.match(applyMigration, /inputs\.mode == 'deploy' \|\| inputs\.mode == 'migrate'/,
+    'migrate must invoke the protected receiver in apply mode exactly once');
+  assert.equal((applyMigration.match(/run_remote\.sh/g) || []).length, 1,
+    'the selected migration must have exactly one normal protected-receiver invocation');
+  assert.match(wf, /MP_RELEASE_MODE:\s*\$\{\{ inputs\.mode \}\}/,
+    'the release mode must be passed to the migration prerequisite gate');
+
+  const globalConfirm = read(CONFIRM_DEPLOY);
+  assert.match(globalConfirm, /migrate\)[\s\S]*MIGRATE MILEPOST DATABASE ONLY/,
+    'migrate must require its exact global database-only confirmation phrase');
+  const revalidate = read(REVALIDATE);
+  assert.match(revalidate, /MODE" == "migrate"[\s\S]*mp_require_green_latest_push_ci/,
+    'migrate must revalidate current-main-tip green CI without release metadata');
 });
 
 /* ── pinned first-party actions ───────────────────────────────────────────────────────────────── */
@@ -370,6 +497,14 @@ test('the workflow migration is a FIXED selection with a DISTINCT phrase, applie
     'the SNMP interface-history migration must be a fixed selection');
   assert.ok(/-\s*phase7_3_snmp_network_rules/.test(wf),
     'the SNMP network-rules migration must be a fixed selection');
+  assert.ok(/-\s*self_healing_v2/.test(wf),
+    'Self-Healing v2 must be a fixed migration selection');
+  assert.ok(/-\s*script_catalog_provenance/.test(wf),
+    'script-catalog provenance must be a fixed migration selection');
+  assert.ok(/-\s*script_community_foundation/.test(wf),
+    'script-community foundation must be a fixed migration selection');
+  assert.ok(/-\s*script_community_mine_index/.test(wf),
+    'script-community Mine index must be a fixed migration selection');
   // Each migration is gated by its OWN phrase in confirm_migration.sh; the workflow must name the
   // new selection's exact phrase and keep it distinct from the portal deploy phrase.
   assert.ok(/APPLY MILEPOST TENANT PROVISIONING MIGRATION/.test(wf),
@@ -411,6 +546,26 @@ test('the workflow migration is a FIXED selection with a DISTINCT phrase, applie
   assert.match(read('tools/deploy/confirm_migration.sh'),
     /SYNCED MILEPOST SNMP NETWORK RULES TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
     'SNMP network rules must require a target-SHA-bound server-tool sync attestation');
+  assert.ok(/APPLY MILEPOST SELF HEALING V2 MIGRATION/.test(wf),
+    'Self-Healing v2 must name its distinct confirmation phrase in the workflow help');
+  assert.match(read('tools/deploy/confirm_migration.sh'),
+    /SYNCED MILEPOST SELF HEALING V2 TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
+    'Self-Healing v2 must require a target-SHA-bound server-tool sync attestation');
+  assert.ok(/APPLY MILEPOST SCRIPT CATALOG PROVENANCE MIGRATION/.test(wf),
+    'script-catalog provenance must name its distinct confirmation phrase in the workflow help');
+  assert.match(read('tools/deploy/confirm_migration.sh'),
+    /SYNCED MILEPOST SCRIPT CATALOG PROVENANCE TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
+    'script-catalog provenance must require a target-SHA-bound server-tool sync attestation');
+  assert.ok(/APPLY MILEPOST SCRIPT COMMUNITY FOUNDATION MIGRATION/.test(wf),
+    'script-community foundation must name its distinct confirmation phrase in the workflow help');
+  assert.match(read('tools/deploy/confirm_migration.sh'),
+    /SYNCED MILEPOST SCRIPT COMMUNITY FOUNDATION TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
+    'script-community foundation must require a target-SHA-bound server-tool sync attestation');
+  assert.ok(/APPLY MILEPOST SCRIPT COMMUNITY MINE INDEX MIGRATION/.test(wf),
+    'script-community Mine index must name its distinct confirmation phrase in the workflow help');
+  assert.match(read('tools/deploy/confirm_migration.sh'),
+    /SYNCED MILEPOST SCRIPT COMMUNITY MINE INDEX TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
+    'script-community Mine index must require a target-SHA-bound server-tool sync attestation');
   assert.ok(/DEPLOY MILEPOST PRODUCTION/.test(wf), 'the deploy phrase remains distinct');
   // Delegated entirely to the dedicated, pinned migration tooling.
   assert.ok(/build_migration\.sh/.test(wf) && /confirm_migration\.sh/.test(wf),
@@ -436,6 +591,43 @@ test('the workflow migration is a FIXED selection with a DISTINCT phrase, applie
     'the gate must inspect the exact accepted baseline commit rather than trusting prose');
   assert.match(confirm, /\[\[ "\$selection" == "tenant_provision_requests" \]\][\s\S]{0,220}must be applied before the first portal release/,
     'a baseline without the marker must refuse none or a different migration');
+  assert.match(confirm, /self_healing_v2_marker="portal\/db\/migrations\/2026-08-21_self_healing_v2\.sql"/,
+    'the Self-Healing v2 prerequisite must use the fixed tracked migration marker');
+  assert.match(confirm,
+    /script_catalog_provenance_marker="portal\/db\/migrations\/2026-08-21_script_catalog_provenance\.sql"/,
+    'the script-catalog provenance prerequisite must use the fixed tracked migration marker');
+  assert.match(confirm,
+    /script_community_foundation_marker="portal\/db\/migrations\/2026-08-21_script_community_foundation\.sql"/,
+    'the script-community prerequisite must use the fixed tracked migration marker');
+  assert.match(confirm,
+    /script_community_mine_index_marker="portal\/db\/migrations\/2026-08-21_script_community_mine_index\.sql"/,
+    'the Mine-index prerequisite must use the fixed tracked migration marker');
+  assert.match(confirm,
+    /"self_healing_v2:\$self_healing_v2_marker"[\s\S]*"script_catalog_provenance:\$script_catalog_provenance_marker"[\s\S]*"script_community_foundation:\$script_community_foundation_marker"[\s\S]*"script_community_mine_index:\$script_community_mine_index_marker"/,
+    'the pending chain must end with the Mine publisher-history index after its foundation');
+  assert.match(confirm,
+    /required_release_selection="\$\{pending_chain\[\$pending_tail_index\]\}"[\s\S]*latest newly introduced Self-Healing\/script-library chain member/,
+    'a release-capable audit/deploy must select the newest introduced chain member');
+  assert.match(confirm,
+    /MP_RELEASE_MODE" == "migrate"[\s\S]*selected_pending[\s\S]*exactly one newly introduced member/,
+    'database-only migrate may stage one selected member of the newly introduced chain');
+  for (const legacy of ['provision_marker', 'onboarding_marker', 'patching_marker']) {
+    assert.match(confirm, new RegExp(`MP_RELEASE_MODE" != "migrate" && -f "\\$REPO_ROOT/\\$${legacy}"`),
+      `${legacy} portal-release prerequisite must not block a database-only staging run`);
+  }
+  const communityDoc = read('docs/SCRIPT_COMMUNITY_FOUNDATION.md');
+  assert.match(communityDoc, /application and database foundation are deployed/i,
+    'the community handoff must record the separately authorized application release');
+  assert.match(communityDoc, /all four schemas have been applied to production/i,
+    'the community handoff must record the verified database-only production foundation');
+  assert.match(communityDoc, /dark portal source deployed/i,
+    'the community handoff must preserve the initial dark-release evidence');
+  assert.match(communityDoc, /community release gates are live/i,
+    'the handoff must record the separately authorized production activation');
+  assert.match(communityDoc, /all three were activated on 2026-08-22/i,
+    'the handoff must identify which gated actions were activated and when');
+  assert.match(communityDoc, /SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY/,
+    'the handoff must name the bounded S1/S2 recovery marker');
   assert.match(confirm, /SYNCED MILEPOST TENANT PROVISIONING TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
     'tenant provisioning audit/apply must require the target-SHA-bound server-tool sync phrase');
   assert.match(confirm, /\$selection" == "tenant_provision_requests"[\s\S]*MP_MIGRATION_MODE" == "apply"/,
@@ -444,6 +636,65 @@ test('the workflow migration is a FIXED selection with a DISTINCT phrase, applie
   const applyIdx = wf.indexOf('Apply/audit the protected migration');
   const deployIdx = wf.indexOf('Stream the release to the restricted receiver');
   assert.ok(applyIdx > 0 && deployIdx > applyIdx, 'the migration must be applied before the portal deploy stream');
+});
+
+test('migrate global confirmation is exact and distinct from every per-migration phrase', (t) => {
+  if (!haveBash) { t.skip('bash not available locally'); return; }
+  const script = path.join(REPO_ROOT, CONFIRM_DEPLOY);
+  const good = spawnSync(bashCommand, [script], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, MODE: 'migrate', CONFIRMATION: 'MIGRATE MILEPOST DATABASE ONLY' },
+  });
+  assert.equal(good.status, 0, `${good.stdout || ''}${good.stderr || ''}`);
+  for (const wrong of ['', 'DEPLOY MILEPOST PRODUCTION', 'APPLY MILEPOST SELF HEALING V2 MIGRATION',
+    'APPLY MILEPOST SCRIPT COMMUNITY MINE INDEX MIGRATION',
+    'MIGRATE MILEPOST DATABASE ONLY ']) {
+    const refused = spawnSync(bashCommand, [script], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, MODE: 'migrate', CONFIRMATION: wrong },
+    });
+    assert.notEqual(refused.status, 0, `migrate unexpectedly accepted ${JSON.stringify(wrong)}`);
+  }
+});
+
+test('ordered chain allows one migration-only stage but final release requires the Mine-index tail', (t) => {
+  if (!haveBash) { t.skip('bash not available locally'); return; }
+  const fixture = makeChainFixture(t);
+
+  for (const selection of ['self_healing_v2', 'script_catalog_provenance', 'script_community_foundation',
+    'script_community_mine_index']) {
+    const staged = runChainConfirmation(fixture, 'migrate', selection);
+    assert.equal(staged.status, 0,
+      `migrate must allow one pending chain member (${selection}):\n${staged.stdout || ''}${staged.stderr || ''}`);
+  }
+  for (const selection of ['none', 'phase4a4_approval_table']) {
+    const refused = runChainConfirmation(fixture, 'migrate', selection);
+    assert.notEqual(refused.status, 0, `migrate must refuse non-pending selection ${selection}`);
+    assert.match(`${refused.stdout || ''}${refused.stderr || ''}`, /exactly one newly introduced member/);
+  }
+
+  const prematureRelease = runChainConfirmation(fixture, 'deploy', 'self_healing_v2');
+  assert.notEqual(prematureRelease.status, 0, 'release must not stop at an earlier staged chain member');
+  assert.match(`${prematureRelease.stdout || ''}${prematureRelease.stderr || ''}`,
+    /release requires migration=script_community_mine_index/,
+    'the final release must name the newly introduced chain tail');
+  const finalRelease = runChainConfirmation(fixture, 'deploy', 'script_community_mine_index');
+  assert.equal(finalRelease.status, 0,
+    `Mine-index-tail release should pass the client-side gate:\n${finalRelease.stdout || ''}${finalRelease.stderr || ''}`);
+});
+
+test('database-only staging bypasses older portal-release markers without weakening their release gate', (t) => {
+  if (!haveBash) { t.skip('bash not available locally'); return; }
+  const fixture = makeChainFixture(t, { legacyMarkerMissing: true });
+  const staged = runChainConfirmation(fixture, 'migrate', 'self_healing_v2');
+  assert.equal(staged.status, 0,
+    `an older newly introduced release marker must not hijack migrate mode:\n${staged.stdout || ''}${staged.stderr || ''}`);
+
+  const release = runChainConfirmation(fixture, 'deploy', 'script_community_mine_index');
+  assert.notEqual(release.status, 0, 'the older portal-release prerequisite must remain enforced for deploy');
+  assert.match(`${release.stdout || ''}${release.stderr || ''}`, /tenant_provision_requests must be applied/);
 });
 
 /* ── C11: bounded archive resource use + materialized listings ─────────────────────────────────── */

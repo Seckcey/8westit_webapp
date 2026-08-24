@@ -77,6 +77,7 @@ const RESOLVER_CALLERS = new Set([
   'portal/public/api/enroll.php',
   'portal/public/download.php',
   'portal/public/mac-install.php',
+  'portal/public/linux-install.php',
 ]);
 
 /** Files allowed to call tenant_registry_lookup() (the tenants-table reader). */

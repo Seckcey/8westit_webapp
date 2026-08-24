@@ -202,6 +202,14 @@ jobs:
             "$rendered_mac_installer"
 
           expected_scripts=(
+            'agent-linux/packaging/postinst'
+            'agent-linux/packaging/postrm'
+            'agent-linux/packaging/preinst'
+            'agent-linux/packaging/prerm'
+            'agent-linux/scripts/build.sh'
+            'agent-linux/scripts/install.sh'
+            'agent-linux/scripts/package-deb.sh'
+            'agent-linux/scripts/uninstall.sh'
             'agent-mac/build.sh'
             'agent-mac/install.sh'
             'agent-mac/uninstall.sh'
@@ -228,7 +236,8 @@ jobs:
 
           tracked_unsorted="$work_dir/tracked-shell-scripts.unsorted"
           tracked_sorted="$work_dir/tracked-shell-scripts.sorted"
-          git ls-files -z 'agent-mac/*.sh' 'tools/deploy/*.sh' 'tools/deploy/tests/*.sh' > "$tracked_unsorted"
+          git ls-files -z 'agent-linux/packaging/*' 'agent-linux/scripts/*.sh' \
+            'agent-mac/*.sh' 'tools/deploy/*.sh' 'tools/deploy/tests/*.sh' > "$tracked_unsorted"
           LC_ALL=C sort -z "$tracked_unsorted" > "$tracked_sorted"
           mapfile -d '' -t tracked_scripts < "$tracked_sorted"
 
@@ -258,6 +267,18 @@ jobs:
             --source-path=. \
             --format=gcc \
             "${expected_scripts[@]}"
+
+          # The public Linux bootstrap is rendered from a pure PHP template, so validate the bytes users
+          # actually pipe to root rather than linting only the PHP source that produced them.
+          rendered_linux_installer="$work_dir/milepost-linux-installer.sh"
+          php -r "require 'portal/lib/linux_installer.php'; echo mp_linux_installer_script('https://support.example.test/milepost','v1.Safe-Test_Ticket.signature','0.1.0-1',str_repeat('a',64),str_repeat('b',64));" \
+            > "$rendered_linux_installer"
+          /bin/bash -n "$rendered_linux_installer"
+          env -u SHELLCHECK_OPTS "$shellcheck_binary" \
+            --norc \
+            --shell=bash \
+            --format=gcc \
+            "$rendered_linux_installer"
 
   realtime-backend:
     name: Real-time backend tests
@@ -353,6 +374,17 @@ jobs:
           set -euo pipefail
           php portal/tests/immutable_delivery_test.php
 
+      # Linux L1 portal boundary: exact capability/platform authorization, strict bounded inventory,
+      # defensive rendering, and the default-off hash-pinned/secret-safe bootstrap. Pure + in-memory
+      # SQLite only: no config.php, package installation, service control, credentials, or network.
+      - name: Run Linux L1 portal tests (PHP, DB-free + SQLite)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/capabilities_test.php
+          php portal/tests/inventory_test.php
+          php portal/tests/linux_installer_test.php
+
       # Targeted self-update: the release hash pin, version-increase-only rule, and exact-version
       # canary authorization. A stale per-device target must never opt an endpoint into a newer release.
       # DB-free (private fixture tree; unreachable config), with no installer publication or network.
@@ -399,6 +431,40 @@ jobs:
           set -euo pipefail
           php portal/tests/suite_auth_policy_test.php
 
+      # Self-Healing v2 execution paths stay dark. Script Community publish/import are source-built behind
+      # separate literal-true, default-off release gates; publisher withdrawal stays available for containment.
+      # These tests cover the expanded
+      # canonical library, exact trigger/profile contract, Windows-only endpoint boundary, outcome state
+      # machine, approval drift, passive deployment verifier, GET-only library review contracts,
+      # strict publish/import/withdraw controllers, real persistent-session replay exclusion, human risk
+      # declarations, database-free single-use review
+      # tokens, and the exact protected publisher-history index contract. No production/external database,
+      # jobs, agents, migration, production mutation, or deployment is touched.
+      - name: Run Self-Healing v2 Slice 1 tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/audit_write_test.php
+          php portal/tests/script_catalog_test.php
+          php portal/tests/script_community_test.php
+          php portal/tests/script_library_surface_test.php
+          php portal/tests/script_library_controller_test.php
+          php portal/tests/script_library_publish_review_controller_test.php
+          php portal/tests/script_library_upgrade_review_controller_test.php
+          php portal/tests/script_library_import_controller_test.php
+          php portal/tests/script_library_management_controller_test.php
+          php portal/tests/script_community_import_session_test.php
+          php portal/tests/script_community_management_session_test.php
+          php portal/tests/script_community_review_token_test.php
+          php portal/tests/script_risk_declaration_test.php
+          php portal/tests/jobs_lib_test.php
+          php portal/tests/self_healing_test.php
+          php portal/tests/self_healing_integration_test.php
+          php tools/deploy/tests/self_healing_v2_verifier_test.php
+          php tools/deploy/tests/script_catalog_provenance_verifier_test.php
+          php tools/deploy/tests/script_community_foundation_verifier_test.php
+          php tools/deploy/tests/script_community_mine_index_verifier_test.php
+
       # Phase 6.0a: script-signal alerts — marker contract, attribution gating, error-run inertness,
       # and the open/refresh/resolve choreography. DB-free (stubs + capture double): no config.php,
       # database, email, or svc_outbox.
@@ -407,6 +473,14 @@ jobs:
         run: |
           set -euo pipefail
           php portal/tests/script_signal_test.php
+
+      # Smarter Alerts custom metrics: strict marker grammar, successful scheduled-job attribution,
+      # bounded storage, and existing-alert-engine reuse. DB-free capture-double suite.
+      - name: Run custom-metric tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/script_metric_test.php
 
       # Phase 6.0c: Westy chat bubble — schema contract, grounding prompt boundaries, and the
       # renderer's fail-closed behavior. DB-free (stubs only): no config.php, database, or provider.
@@ -453,6 +527,13 @@ jobs:
         run: |
           set -euo pipefail
           php portal/tests/alert_state_machine_test.php
+
+      - name: Run Smarter Alerts workflow tests (PHP, SQLite)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/alert_workflow_test.php
+          php tools/deploy/tests/smarter_alerts_v1_migration_fixture_tests.php
 
       # 8 West IT 365 app drawer: the entitlement filter behind the Office-style waffle. The property
       # under test is that the drawer shows ONLY the suite apps the verified token says the viewer is
@@ -574,6 +655,16 @@ jobs:
           set -euo pipefail
           php portal/tests/lan_deploy_test.php
 
+      # A03-F08: the read-only Logbook export channel — default-closed configuration, its OWN
+      # credential (the real-time backend's must not open it), the allowlist projection that keeps
+      # rustdesk_pass/auth_token_hash/last_user off the wire, credential-derived tenant scoping, and
+      # keyset paging. DB-free (in-memory SQLite): no config.php, database, or network.
+      - name: Run Logbook export channel tests (PHP, DB-free + SQLite)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/logbook_export_test.php
+
   # ── Job 3b ────────────────────────────────────────────────────────────────────────────────────────
   # Phase 7 / T-7: the two-tenant executed isolation suite. This is deliberately the ONLY job with a
   # database: a DIGEST-PINNED throwaway MySQL matching production's 8.0.46, created and destroyed
@@ -628,8 +719,17 @@ jobs:
           MILEPOST_TEST_DB_ALLOW_DROP: 'YES'
         run: |
           set -euo pipefail
-          php portal/tests/tenancy_db_test.php
+          # The self-contained macOS fixture deliberately recreates the selected throwaway database.
+          # Run it before the canonical tenancy fixture that later suites consume.
           php portal/tests/remote_readiness_db_test.php
+          php portal/tests/tenancy_db_test.php
+          php tools/deploy/tests/self_healing_v2_migration_db_test.php
+          php tools/deploy/tests/self_healing_v2_runtime_db_test.php
+          php tools/deploy/tests/script_catalog_provenance_migration_db_test.php
+          php tools/deploy/tests/script_community_foundation_migration_db_test.php
+          php tools/deploy/tests/script_community_foundation_protected_migration_db_test.php
+          php tools/deploy/tests/script_community_mine_index_migration_db_test.php
+          php portal/tests/script_community_runtime_db_test.php
           php tools/deploy/tests/onboarding_tutorial_state_migration_db_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
           php tools/deploy/tests/snmp_foundation_migration_db_test.php
@@ -650,8 +750,102 @@ jobs:
           php portal/tests/snmp_network_alerts_db_test.php
           php portal/tests/snmp_interfaces_db_test.php
           php portal/tests/snmp_lldp_topology_db_test.php
+          # Keep the additive Linux write-fence suite last: it depends on the tenancy fixture and its
+          # throwaway-only ALTERs must not influence any pre-existing migration/contract suite.
+          php portal/tests/linux_inventory_db_test.php
 
   # ── Job 4 ─────────────────────────────────────────────────────────────────────────────────────────
+  # Linux L1 is compiled and tested natively so linux-only ownership/no-follow/runtime code cannot hide
+  # behind a cross-compile. Everything is ephemeral: no package upload, signing, release, or deployment.
+  agent-linux:
+    name: Linux agent native tests + packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up pinned Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.26.5'
+          cache: false
+
+      - name: Verify Go, formatting, and executable source modes
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected_agent_executables=(
+            'agent-linux/packaging/postinst'
+            'agent-linux/packaging/postrm'
+            'agent-linux/packaging/preinst'
+            'agent-linux/packaging/prerm'
+            'agent-linux/scripts/build.sh'
+            'agent-linux/scripts/install.sh'
+            'agent-linux/scripts/package-deb.sh'
+            'agent-linux/scripts/uninstall.sh'
+          )
+          for script in "${expected_agent_executables[@]}"; do
+            mode=$(git ls-files --stage -- "$script" | awk '
+              NR == 1 { mode=$1 }
+              END { if (NR != 1) exit 1; print mode }
+            ')
+            if [ "$mode" != '100755' ]; then
+              echo "Linux executable source has mode ${mode:-<missing>}, expected 100755: $script"
+              exit 1
+            fi
+          done
+
+          go version
+          installed_go=$(go env GOVERSION)
+          if [ "$installed_go" != 'go1.26.5' ]; then
+            echo "Go go1.26.5 is required; runner has ${installed_go:-<missing>}"
+            exit 1
+          fi
+          unformatted=$(gofmt -l agent-linux/*.go)
+          if [ -n "$unformatted" ]; then
+            echo 'Unformatted Linux Go source:'
+            printf '%s\n' "$unformatted"
+            exit 1
+          fi
+
+      - name: Run native vet, unit, and race suites
+        shell: bash
+        working-directory: agent-linux
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test -count=1 -timeout=2m ./...
+          go test -race -count=1 -timeout=3m ./...
+
+      - name: Cross-build and inspect both Debian packages
+        shell: bash
+        working-directory: agent-linux
+        run: |
+          set -euo pipefail
+          ./scripts/build.sh all
+          ./scripts/package-deb.sh amd64 0.1.0-1
+          ./scripts/package-deb.sh arm64 0.1.0-1
+
+          for architecture in amd64 arm64; do
+            package="dist/milepost-agent_0.1.0-1_${architecture}.deb"
+            test -s "$package"
+            test "$(dpkg-deb --field "$package" Package)" = 'milepost-agent'
+            test "$(dpkg-deb --field "$package" Version)" = '0.1.0-1'
+            test "$(dpkg-deb --field "$package" Architecture)" = "$architecture"
+            contents=$(dpkg-deb --contents "$package")
+            grep -Eq ' \./usr/lib/milepost-agent/milepost-agent$' <<< "$contents"
+            grep -Eq ' \./lib/systemd/system/milepost-agent.service$' <<< "$contents"
+            if grep -Eq ' \./etc/milepost-agent/config\.json$' <<< "$contents"; then
+              echo 'Package must not own the endpoint identity configuration.'
+              exit 1
+            fi
+          done
+
+  # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────
   agent-windows:
     name: Windows agent build + assertion harness
     runs-on: windows-2022
@@ -684,7 +878,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           dotnet build agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj -c Release --nologo
 
-      - name: Run the assertion harness (all 486 must pass)
+      - name: Run the assertion harness (all 803 must pass)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -744,11 +938,29 @@ jobs:
           # 530 -> 580 with the 1.19.0 bounded interface walk, discontinuity evidence, wire snapshot, credential-lifetime,
           # hard-deadline, cancellation, and bounded-report-transport contracts.
           # 595 -> 597 with the 1.21.0 fixed interface reliability counters and report contract.
-          if (-not ($output -match 'ALL 597 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 597 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          # 597 -> 655 with the 1.21.1 Windows hotfix (58 pins: secret-safe diagnostics, read-only
+          # Avast detection, bounded RustDesk retries and structured installer outcomes, the pinned
+          # hash + vendor-signature execution gate, cross-view registry migration, cached telemetry,
+          # and outer background-failure containment).
+          # 655 -> 688 with the final 1.21.1 runtime hardening (33 pins: crash-atomic state recovery,
+          # protected executable staging, stop-aware execution gates, stale-work fencing, and the
+          # rollback-safe legacy config.json migration/cleanup contract).
+          # 688 -> 693 with the post-commit migration boundary (five pins: MSI-default precedence,
+          # explicit canonical precedence, durable commit marker, and bounded file/registry cleanup retries).
+          # 693 -> 709 with the final CloudCare boundary review (16 pins: Worker-level RustDesk
+          # failure isolation, bounded HTTPS redirect policy, secret-safe URL diagnostics, and
+          # no-redirect authenticated API requests).
+          # 709 -> 719 with protected runtime staging ancestry and launch-boundary ACL pins;
+          # the ignored developer RustDesk artifact is intentionally not part of this pure harness.
+          # 719 -> 724 with propagated child-ACE rejection and a clean-checkout source guard.
+          # 726 -> 735 with the no-redirect realtime handshake and token-isolation coverage.
+          # 794 -> 803 with the private-relay v3 section-aware TOML ownership,
+          # preservation, semantic no-op, auxiliary merge, idempotence, and truthful recovery evidence.
+          if (-not ($output -match 'ALL 818 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 818 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
-  # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────
+  # ── Job 6 ─────────────────────────────────────────────────────────────────────────────────────────
   # Authenticode readiness (Phase 1C). Proves the signing pipeline end-to-end with a DISPOSABLE self-signed
   # certificate — the only signing operation Phase 1C runs in CI. No production certificate, no secrets, no
   # Azure/OIDC login, no artifact upload, no cache. Production signing is NOT invoked. A self-signed test
@@ -756,7 +968,7 @@ jobs:
   authenticode-readiness:
     name: Authenticode readiness
     runs-on: windows-2022
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -779,6 +991,16 @@ jobs:
           wix extension add -g WixToolset.Util.wixext/5.0.2
           wix --version
 
+      # Compile the production Product.wxs into a real x64 MSI and a deliberate x86 negative-control
+      # fixture. The MSI database validator must accept the first and reject the second; source-text
+      # searches are not accepted as architecture proof. It also inspects the CI-only x64 rollback
+      # probe and proves its Type-19 failure is sequenced after RemoveExistingProducts.
+      - name: Prove produced MSI architecture (real WiX artifacts)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./agent/installer/tests/Test-InstallerArchitecture.ps1
+
       # Deterministic signing-policy unit tests: digest-evidence parsing (SHA-256 accepted, SHA-1 and
       # missing rejected), /sm certificate-store selection, and manifest enforcement (RustDesk, versioned
       # copies, unknown and out-of-repo artifacts rejected). No certificate, no signtool, no network.
@@ -788,10 +1010,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           ./agent/signing/MilepostSigningPolicy.Tests.ps1
 
-      # Phase 1D: Pester tests for the immutable installer bootstrap. Every network / hashing / signature
-      # / process-launch / cleanup seam is mocked, so nothing real is downloaded, hashed, or installed.
-      - name: Run immutable installer bootstrap tests (Pester)
-        shell: pwsh
+      # Phase 1D bootstrap tests, the bounded build-time HTTPS downloader tests, and the read-only
+      # endpoint-diagnostics support suite. Network, hashing, signature, process-launch, registry,
+      # service, event-log, and cleanup seams are mocked; no test contacts production.
+      - name: Run Windows bootstrap, downloader, and support-tool tests (Pester)
+        # The downloadable bootstrap is contractually Windows PowerShell 5.1 compatible and uses
+        # Windows-only .NET Framework ACL overloads. Run its real ProgramData integration in that
+        # exact inbox runtime; PowerShell 7 does not expose Directory.CreateDirectory(path, ACL).
+        shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           # Pin Pester to an EXACT version (not a floating minimum) for reproducibility. 5.8.0 is
@@ -803,7 +1029,74 @@ jobs:
           }
           Import-Module Pester -RequiredVersion $pesterVersion -Force
           $result = Invoke-Pester -Path portal/tests/ImmutableInstallerBootstrap.Tests.ps1 -Output Detailed -PassThru
-          if ($result.FailedCount -gt 0) { throw "Pester reported $($result.FailedCount) failure(s)." }
+          if ($result.FailedCount -gt 0) {
+            throw "Bootstrap Pester suite reported $($result.FailedCount) failure(s)."
+          }
+          $downloadResult = Invoke-Pester -Path agent/Invoke-MilepostHttpsDownload.Tests.ps1 -Output Detailed -PassThru
+          if ($downloadResult.FailedCount -gt 0) {
+            throw "HTTPS downloader Pester suite reported $($downloadResult.FailedCount) failure(s)."
+          }
+          $supportResult = Invoke-Pester -Path agent/support/Get-MilepostEndpointDiagnostics.Tests.ps1 -Output Detailed -PassThru
+          if ($supportResult.FailedCount -gt 0) {
+            throw "Endpoint-diagnostics Pester suite reported $($supportResult.FailedCount) failure(s)."
+          }
+
+      # Clean-checkout proof of the exact third-party payload shipped in the Full MSI. This is kept
+      # separate from the pure assertion harness: it performs one public GitHub HTTPS download using
+      # Milepost's bounded/manual redirect helper, then enforces both the pinned 1.4.8 SHA-256 and the
+      # trusted upstream PURSLANE Authenticode signature. The disposable file is never cached/uploaded.
+      - name: Prove pinned RustDesk 1.4.8 artifact trust (clean download)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $rustDeskUrl = 'https://github.com/rustdesk/rustdesk/releases/download/1.4.8/rustdesk-1.4.8-x86_64.exe'
+          $rustDeskSha256 = 'F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2'
+          if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) { throw 'RUNNER_TEMP is unavailable.' }
+          $runnerTemp = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
+          $downloadPath = [IO.Path]::GetFullPath((Join-Path $runnerTemp `
+            ('milepost-rustdesk-1.4.8-' + [guid]::NewGuid().ToString('N') + '.exe')))
+          if (-not [string]::Equals([IO.Path]::GetDirectoryName($downloadPath), $runnerTemp,
+              [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'RustDesk CI download path failed its RUNNER_TEMP scope check.'
+          }
+
+          try {
+            . ./agent/Invoke-MilepostHttpsDownload.ps1
+            $download = Invoke-MilepostHttpsDownload -Url $rustDeskUrl -OutFile $downloadPath `
+              -MaximumRedirects 5 -TimeoutSec 600 -MaximumBytes 67108864
+            $validation = & ./agent/Test-RustDeskInstaller.ps1 -Path $downloadPath `
+              -ExpectedSha256 $rustDeskSha256
+            if ($validation.Sha256 -cne $rustDeskSha256 -or
+                $validation.SignatureStatus -cne 'Valid' -or
+                $validation.Publisher -cne 'PURSLANE') {
+              throw 'RustDesk CI artifact validation returned an unexpected result.'
+            }
+            Write-Host ("RustDesk 1.4.8 trust proof passed: bytes={0} redirects={1}" -f `
+              $download.Bytes, $download.Redirects)
+          }
+          finally {
+            if (Test-Path -LiteralPath $downloadPath) {
+              Remove-Item -LiteralPath $downloadPath -Force -ErrorAction Stop
+            }
+          }
+          if (Test-Path -LiteralPath $downloadPath) {
+            throw 'RustDesk CI artifact cleanup failed.'
+          }
+
+      # windows-2022 hosted runners are ephemeral, elevated administrators. The script additionally
+      # refuses any machine with a pre-existing Milepost product/service/path/config, uses only a fake
+      # generated enrollment identity plus https://127.0.0.1, and applies an exact temporary outbound
+      # block to the fixture executable. Cleanup removes that rule only after the service is absent;
+      # otherwise it deliberately leaves the block for runner teardown and fails the job closed.
+      # It deletes the old MSI source, forces failure after early old-product removal, and proves complete
+      # 1.21.0 rollback (file hashes, both registry views, ProgramData, and legacy config.json). It then
+      # proves file-only identity migration, successful x86 -> x64 cleanup, and retained-source repair.
+      # Exact released-artifact and CloudCare endpoint validation remain explicit manual acceptance gates.
+      - name: Prove rollback, x86-to-x64 upgrade, and retained-source repair
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./agent/installer/tests/Invoke-CrossArchitectureUpgradeTest.ps1
 
       # The readiness test builds the real Release exe, signs + verifies exe and Lite MSI with an ephemeral
       # cert (created in LocalMachine\My so signing exercises /sm), asserts the digest evidence is SHA256,
@@ -879,7 +1172,7 @@ jobs:
     name: ci-gate
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [repo-guards, agent-macos-native, shellcheck, realtime-backend, php-lint, portal-db-tenancy, agent-windows, authenticode-readiness, onboarding-browser]
+    needs: [repo-guards, agent-macos-native, shellcheck, realtime-backend, php-lint, portal-db-tenancy, agent-linux, agent-windows, authenticode-readiness, onboarding-browser]
     if: ${{ always() }}
     permissions: {}
     steps:
@@ -895,6 +1188,7 @@ jobs:
           R_REALTIME: ${{ needs.realtime-backend.result }}
           R_PHP_LINT: ${{ needs.php-lint.result }}
           R_PORTAL_DB: ${{ needs.portal-db-tenancy.result }}
+          R_AGENT_LINUX: ${{ needs.agent-linux.result }}
           R_AGENT: ${{ needs.agent-windows.result }}
           R_AUTHENTICODE: ${{ needs.authenticode-readiness.result }}
           R_ONBOARDING_BROWSER: ${{ needs.onboarding-browser.result }}
@@ -908,6 +1202,7 @@ jobs:
             "realtime-backend:${R_REALTIME:-<did-not-run>}" \
             "php-lint:${R_PHP_LINT:-<did-not-run>}" \
             "portal-db-tenancy:${R_PORTAL_DB:-<did-not-run>}" \
+            "agent-linux:${R_AGENT_LINUX:-<did-not-run>}" \
             "agent-windows:${R_AGENT:-<did-not-run>}" \
             "authenticode-readiness:${R_AUTHENTICODE:-<did-not-run>}" \
             "onboarding-browser:${R_ONBOARDING_BROWSER:-<did-not-run>}"

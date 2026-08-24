@@ -158,17 +158,17 @@ test('foundation helper is pure and enforces closed security vocabulary', () => 
   assert.doesNotMatch(helper, /\b(?:db|tenant_query|tenant_prepare)\s*\(/);
 });
 
-test('combined agent 1.21.0 advertises the registered collector and pins the reviewed dependency', () => {
+test('combined agent 1.21.1 advertises the registered collector and pins the reviewed dependency', () => {
   assert.match(capabilities, /'snmp_collector'\s*=>[^\n]*'min_version'\s*=>\s*'1\.17\.0'/);
   const start = worker.indexOf('AdvertisedCapabilities');
   const advertised = worker.slice(start, worker.indexOf('};', start));
   assert.match(advertised, /snmp_collector/i);
   assert.match(agentProject, /Lextm\.SharpSnmpLib" Version="12\.5\.7"/i);
-  assert.match(agentProject, /<Version>1\.21\.0<\/Version>/);
+  assert.match(agentProject, /<Version>1\.22\.0<\/Version>/);
   assert.match(installer, /<File Id="SharpSnmpLibDll" Source="SharpSnmpLib\.dll" KeyPath="yes" \/>/);
 });
 
-test('agent 1.21.0 retains fixed non-sensitive SNMP diagnostic categories', () => {
+test('agent 1.21.1 retains fixed non-sensitive SNMP diagnostic categories', () => {
   for (const code of ['timeout', 'auth_report_rejected', 'transport_error', 'protocol_error']) {
     assert.match(agentCollector, new RegExp(`Failure[A-Za-z]+\\s*=\\s*"${code}"`));
     assert.match(polling, new RegExp(`['"]${code}['"]`));
@@ -380,7 +380,8 @@ test('design record separates deployed default-off monitoring from bounded accep
   assert.match(design, /broader vendor and[\s\S]*device-family acceptance remains open/i);
   assert.match(design, /checksum-pinned protected migration catalog entry\/applier/i);
   assert.match(design,
-    /Source-ready next slice \(not deployed, migrated, or production-accepted\)[\s\S]*typed exact-interface[\s\S]*rules_enabled[\s\S]*Richer inventory snapshots and trap ingestion[\s\S]*remain/i);
+    /Deployed and accepted default-off:[\s\S]*typed exact-interface network rules[\s\S]*fresh-evidence[\s\S]*every policy and runtime gate is back off/i);
+  assert.match(design, /Still required[\s\S]*representative SNMPv3 vendors[\s\S]*richer inventory and authenticated traps/i);
 });
 
 test('production alert closeout preserves skipped rows and records fresh dispatcher acceptance', () => {

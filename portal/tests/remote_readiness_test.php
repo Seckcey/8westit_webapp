@@ -56,6 +56,40 @@ function rr_mac(int $now, array $remote, bool $credential = true): array
     ];
 }
 
+function rr_windows(
+    int $now,
+    string $deviceId = '55',
+    string $service = 'running',
+    string $provision = 'ok',
+    bool $credential = true,
+    ?int $statusReceivedAt = null,
+    ?string $statusDeviceId = null,
+    string $readinessContract = MP_REMOTE_WINDOWS_READINESS_CONTRACT,
+    bool $currentHeartbeatCredential = true,
+    string $agentVersion = '1.21.3',
+    string $provisionDetail = ''
+): array {
+    $status = mp_remote_status_sanitize([
+        'installed' => true,
+        'service' => $service,
+        'readiness_contract' => $readinessContract,
+        'provision_status' => $provision,
+        'provision_detail' => $provisionDetail,
+    ], $statusDeviceId ?? $deviceId, $statusReceivedAt ?? ($now - 5), $currentHeartbeatCredential);
+    return [
+        'id' => 5,
+        'tenant_id' => 7,
+        'os_name' => 'Microsoft Windows 11 Pro',
+        'agent_version' => $agentVersion,
+        'capabilities_json' => '["rustdesk_remote_in"]',
+        'last_seen_at' => gmdate('Y-m-d H:i:s', $now - 5),
+        'heartbeat_secs' => 60,
+        'rustdesk_id' => $deviceId,
+        'rustdesk_credential_present' => $credential,
+        'rustdesk_status_json' => $status,
+    ];
+}
+
 function rr_receipt(int $createdAt, string $generation, string $outcome = 'success'): array
 {
     return [
@@ -114,6 +148,22 @@ $badNestedRoot = json_decode(mp_remote_status_sanitize(['installed' => true, 're
 rr_check(is_array($badNestedRoot) && ($badNestedRoot['installed'] ?? false) === true
     && !array_key_exists('remote', $badNestedRoot),
     'A7 malformed present nested report preserves legacy inventory but closes readiness');
+$windowsRoot = json_decode(mp_remote_status_sanitize([
+    'installed' => true, 'service' => 'running',
+    'readiness_contract' => MP_REMOTE_WINDOWS_READINESS_CONTRACT, 'provision_status' => 'ok',
+    // An endpoint-supplied copy of the server field must not be able to authorize itself.
+    'credential_present_current_heartbeat' => false,
+], $id, $now - 5, true), true);
+rr_check(($windowsRoot['status_received_at'] ?? '') === '2026-08-14T11:59:55Z'
+    && ($windowsRoot['id_present'] ?? null) === true
+    && ($windowsRoot['device_id_binding'] ?? '') === hash('sha256', $id)
+    && ($windowsRoot['credential_present_current_heartbeat'] ?? null) === true,
+    'A7b Windows status carries server receipt time, ID binding, and credential proof for the same heartbeat');
+$spoofedCredentialReceipt = json_decode(mp_remote_status_sanitize([
+    'credential_present_current_heartbeat' => true,
+], $id, $now - 5, false), true);
+rr_check(($spoofedCredentialReceipt['credential_present_current_heartbeat'] ?? null) === false,
+    'A7c an endpoint-supplied credential-ready flag cannot override the server-owned receipt');
 
 $mac = rr_mac($now, $stored);
 $authorizationGeneration = mp_remote_authorization_generation($stored ?? []);
@@ -285,20 +335,104 @@ rr_check(mp_remote_access_decision($linux, null, true, $now)['reason_codes'] ===
 $unknown = $mac; $unknown['os_name'] = 'FreeBSD';
 rr_check(mp_remote_access_decision($unknown, null, true, $now)['reason_codes'] === ['unknown_platform'],
     'F2 unknown platform is quarantined');
-$windows = [
-    'id' => 5, 'tenant_id' => 7, 'os_name' => 'Microsoft Windows 11 Pro',
-    'capabilities_json' => '[]', 'last_seen_at' => gmdate('Y-m-d H:i:s', $now - 5),
-    'heartbeat_secs' => 60, 'rustdesk_id' => '55', 'rustdesk_credential_present' => false,
-];
+$windows = rr_windows($now);
 $windowsReady = mp_remote_access_decision($windows, null, null, $now);
 rr_check($windowsReady['state'] === 'ready' && $windowsReady['launch_allowed']
-    && !$windowsReady['credential_allowed'], 'F3 Windows keeps online-plus-ID legacy launch semantics');
+    && $windowsReady['credential_allowed'] && $windowsReady['reason_codes'] === [],
+    'F3 Windows requires and accepts current ID, running service, ready provisioning, and credential');
+$windowsNoCredential = rr_windows($now, credential: false);
+rr_check(mp_remote_access_decision($windowsNoCredential, null, null, $now)['reason_codes']
+    === ['portal_credential_missing'],
+    'F3b Windows with no portal credential cannot reach the handoff');
+$windowsHistoricalCredentialOnly = rr_windows($now, currentHeartbeatCredential: false);
+$historicalCredentialDecision = mp_remote_access_decision(
+    $windowsHistoricalCredentialOnly, null, null, $now);
+rr_check($historicalCredentialDecision['state'] === 'blocked'
+    && $historicalCredentialDecision['reason_codes'] === ['remote_credential_not_current'],
+    'F3c a historical stored password cannot replace same-heartbeat verified credential proof');
+$legacyWindows = mp_remote_access_decision(
+    rr_windows($now, readinessContract: 'windows_private_relay_v2', agentVersion: '1.21.2'),
+    null, null, $now);
+rr_check($legacyWindows['state'] === 'blocked'
+    && in_array('remote_readiness_contract_missing', $legacyWindows['reason_codes'], true)
+    && in_array('windows_agent_version_unsupported', $legacyWindows['reason_codes'], true),
+    'F3d superseded 1.21.2/v2 provisioning ok cannot impersonate the 1.21.3/v3 private-relay contract');
+$oldVersionV3 = mp_remote_access_decision(
+    rr_windows($now, agentVersion: '1.21.2'), null, null, $now);
+rr_check($oldVersionV3['state'] === 'blocked'
+    && $oldVersionV3['reason_codes'] === ['windows_agent_version_unsupported']
+    && str_contains(mp_remote_reason_text('windows_agent_version_unsupported'), 'Windows'),
+    'F3e a synthetic 1.21.2 heartbeat cannot impersonate v3 readiness or expose the handoff');
 $windows['last_seen_at'] = gmdate('Y-m-d H:i:s', $now - 1000);
-rr_check(mp_remote_access_decision($windows, null, null, $now)['reason_codes'] === ['agent_offline'],
-    'F4 offline Windows shared action remains hidden');
-$windows['last_seen_at'] = gmdate('Y-m-d H:i:s', $now - 5); $windows['rustdesk_id'] = '';
-rr_check(mp_remote_access_decision($windows, null, null, $now)['reason_codes'] === ['device_id_missing'],
-    'F5 Windows without an ID remains unavailable');
+rr_check(in_array('agent_offline', mp_remote_access_decision($windows, null, null, $now)['reason_codes'], true),
+    'F4 offline Windows is blocked even when its last status was healthy');
+$missingWindowsId = rr_windows($now, '');
+rr_check(in_array('device_id_missing',
+    mp_remote_access_decision($missingWindowsId, null, null, $now)['reason_codes'], true),
+    'F5 Windows without a same-heartbeat ID remains unavailable');
+foreach (['stopped', 'not-installed', ''] as $service) {
+    $serviceDecision = mp_remote_access_decision(rr_windows($now, service: $service), null, null, $now);
+    rr_check($serviceDecision['state'] === 'blocked'
+        && in_array('remote_service_not_running', $serviceDecision['reason_codes'], true),
+        'F6 Windows service state is not launchable: ' . ($service === '' ? 'missing' : $service));
+}
+$degradedWindows = mp_remote_access_decision(rr_windows($now, provision: 'degraded'), null, null, $now);
+rr_check($degradedWindows['state'] === 'blocked'
+    && in_array('remote_provisioning_degraded', $degradedWindows['reason_codes'], true)
+    && str_contains(mp_remote_reason_text('remote_provisioning_degraded'), 'scheduled to retry'),
+    'F7 retryable degraded provisioning is a visible, actionable failure');
+$failedWindows = mp_remote_access_decision(rr_windows($now, provision: 'failed'), null, null, $now);
+rr_check(in_array('remote_provisioning_failed', $failedWindows['reason_codes'], true),
+    'F8 failed Windows provisioning is blocked');
+$repairRequiredWindows = mp_remote_access_decision(
+    rr_windows($now, provision: 'repair_required'), null, null, $now);
+rr_check(in_array('remote_provisioning_repair_required', $repairRequiredWindows['reason_codes'], true)
+    && str_contains(mp_remote_reason_text('remote_provisioning_repair_required'), 'administrator must use Repair remote access'),
+    'F8b repair_required is an explicit blocked state with administrator repair guidance');
+$sessionDeferredWindows = mp_remote_access_decision(rr_windows(
+    $now,
+    provision: 'degraded',
+    provisionDetail: 'outcome=active_session_deferred_before_stopped_mutation arbitrary=DO_NOT_RENDER'
+), null, null, $now);
+$inventedDeferredWindows = mp_remote_access_decision(rr_windows(
+    $now,
+    provision: 'degraded',
+    provisionDetail: 'outcome=invented_session_token arbitrary=DO_NOT_RENDER'
+), null, null, $now);
+rr_check(in_array('remote_session_may_be_active', $sessionDeferredWindows['reason_codes'], true)
+    && !in_array('remote_session_may_be_active', $inventedDeferredWindows['reason_codes'], true)
+    && str_contains(mp_remote_reason_text('remote_session_may_be_active'), 'will not interrupt')
+    && str_contains(mp_remote_reason_text('remote_session_may_be_active'), 'Connection Manager')
+    && !str_contains(mp_remote_reason_text('remote_session_may_be_active'), 'DO_NOT_RENDER'),
+    'F8c only allowlisted session-deferred outcomes surface fixed close-or-reboot Repair guidance');
+$pendingWindows = mp_remote_access_decision(rr_windows($now, provision: 'applying'), null, null, $now);
+rr_check(in_array('remote_provisioning_not_ready', $pendingWindows['reason_codes'], true),
+    'F9 in-progress Windows provisioning is not prematurely ready');
+$staleWindows = mp_remote_access_decision(
+    rr_windows($now, statusReceivedAt: $now - 1000), null, null, $now);
+rr_check(in_array('remote_status_stale', $staleWindows['reason_codes'], true),
+    'F10 an old healthy Windows status cannot ride a fresh generic heartbeat');
+$changedWindowsId = mp_remote_access_decision(
+    rr_windows($now, deviceId: '66', statusDeviceId: '55'), null, null, $now);
+rr_check(in_array('device_id_not_current', $changedWindowsId['reason_codes'], true),
+    'F11 a stale stored Windows ID is blocked unless the same current status confirms it');
+$idAbsentWindows = rr_windows($now);
+$idAbsentStatus = json_decode((string)$idAbsentWindows['rustdesk_status_json'], true);
+$idAbsentStatus['id_present'] = false;
+// Preserve a matching hash to prove the explicit current-heartbeat fact is independently required.
+$idAbsentStatus['device_id_binding'] = hash('sha256', '55');
+$idAbsentWindows['rustdesk_status_json'] = json_encode($idAbsentStatus, JSON_UNESCAPED_SLASHES);
+$idAbsentDecision = mp_remote_access_decision($idAbsentWindows, null, null, $now);
+rr_check($idAbsentDecision['state'] === 'blocked'
+    && in_array('device_id_not_current', $idAbsentDecision['reason_codes'], true)
+    && in_array('remote_service_not_running', $idAbsentDecision['reason_codes'], true) === false
+    && in_array('remote_provisioning_not_ready', $idAbsentDecision['reason_codes'], true) === false,
+    'F11b status id_present=false blocks a stale DB ID even when service=running and provisioning=ok');
+$missingWindowsStatus = rr_windows($now);
+$missingWindowsStatus['rustdesk_status_json'] = null;
+rr_check(in_array('remote_status_missing',
+    mp_remote_access_decision($missingWindowsStatus, null, null, $now)['reason_codes'], true),
+    'F12 an online Windows device with a stored ID but no current status is blocked');
 
 $decisionBlob = json_encode(mp_remote_access_decision($mac, $success, null, $now), JSON_UNESCAPED_SLASHES);
 rr_check(is_string($decisionBlob) && !str_contains($decisionBlob, 'fixture-only')
@@ -312,9 +446,10 @@ $heartbeat = file_get_contents(__DIR__ . '/../public/api/heartbeat.php') ?: '';
 $enroll = file_get_contents(__DIR__ . '/../public/api/enroll.php') ?: '';
 $helper = file_get_contents(__DIR__ . '/../lib/remote_readiness.php') ?: '';
 rr_check(str_contains($heartbeat, "array_key_exists('rustdesk_status', \$in)")
-    && str_contains($heartbeat, "mp_remote_status_sanitize(\$in['rustdesk_status'], \$rdId, time())")
+    && str_contains($heartbeat, "mp_remote_status_sanitize(")
+    && str_contains($heartbeat, "\$rdPass !== ''")
     && str_contains($helper, "unset(\$clean['remote'])"),
-    'G3 heartbeat preserves only absent legacy status and closes malformed or oversized reports');
+    'G3 heartbeat binds current credential proof while preserving only absent legacy status and closing malformed reports');
 rr_check(str_contains($heartbeat, "if (mp_agent_platform(\$agent) === 'macos') \$rdPass = '';")
     && str_contains($heartbeat, 'Windows keeps its legacy path'),
     'G3b untrusted Mac heartbeats cannot overwrite the portal-administered credential');

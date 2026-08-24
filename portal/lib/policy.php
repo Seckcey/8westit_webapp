@@ -329,6 +329,46 @@ function mp_monitor_services_sanitize($value): array
     return $out;
 }
 
+/** Smarter Alerts v1 — tolerant process watch-list serving, canonicalized without .exe. */
+function mp_monitor_processes_sanitize($value): array
+{
+    if (!is_array($value)) return [];
+    $out = [];
+    $seen = [];
+    foreach ($value as $item) {
+        if (count($out) >= 32) break;
+        if (!is_string($item)) continue;
+        $name = preg_replace('/\.exe$/i', '', trim($item));
+        $name = trim(mb_substr(preg_replace('/[^A-Za-z0-9 ._\-]/', '', $name), 0, 64));
+        if ($name === '') continue;
+        $lk = strtolower($name);
+        if (isset($seen[$lk])) continue;
+        $seen[$lk] = true;
+        $out[] = $name;
+    }
+    return $out;
+}
+
+/**
+ * Smarter Alerts v1 — Event Log burst sensing is ON unless an effective policy explicitly turns
+ * it off. The logs and event payload stay fixed/device-local; policy may only set cadence or off.
+ */
+function mp_monitor_event_logs_sanitize($value): array
+{
+    $enabled = true;
+    $interval = 5;
+    if (is_array($value)) {
+        if (array_key_exists('enabled', $value) && is_bool($value['enabled'])) $enabled = $value['enabled'];
+        $raw = $value['interval_minutes'] ?? 5;
+        if (is_int($raw) || is_numeric($raw)) $interval = (int)$raw;
+    }
+    return [
+        'enabled' => $enabled,
+        'interval_minutes' => max(1, min(60, $interval)),
+        'logs' => ['System', 'Application'],
+    ];
+}
+
 /**
  * Phase 6.1a — sanitize a policy doc's `sensor_av_posture` value into the directive the heartbeat
  * advertises to the agent: ['enabled' => true, 'interval_minutes' => N]. TOLERANT (this is the
@@ -404,7 +444,7 @@ function policy_agent_etag(array $effective): string
  * Returns null when the policy tables are not migrated yet (callers fall back to defaults).
  * Shared by effective_policy_for_agent() and the admin effective-policy preview.
  */
-function policy_load_assignments(): ?array
+function policy_load_assignments(bool $forUpdate = false): ?array
 {
     try {
         // ORDER BY pa.id pins equal-priority ties to creation order — without it, a tie's winner
@@ -415,7 +455,7 @@ function policy_load_assignments(): ?array
                FROM policy_assignments pa
                JOIN policies p ON p.id = pa.policy_id AND p.tenant_id = ?
               WHERE pa.is_enabled = 1 AND pa.tenant_id = ?
-              ORDER BY pa.id',
+              ORDER BY pa.id' . ($forUpdate ? ' FOR UPDATE' : ''),
             [$tid, $tid]
         );
         $rows = $stmt->fetchAll();

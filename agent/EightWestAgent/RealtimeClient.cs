@@ -11,8 +11,9 @@ namespace EightWest.Agent
     /// <summary>
     /// Milepost Phase 1 real-time client (PHASE1-SPEC §1 / §5).
     ///
-    /// Owns one persistent <see cref="ClientWebSocket"/> to the VPS backend, authenticated
-    /// with the agent's EXISTING bearer token (no re-enrollment, constraint 4). It:
+    /// Owns one persistent <see cref="WebSocket"/> to the VPS backend through a connector whose
+    /// actual opening request cannot redirect. It authenticates with the agent's EXISTING bearer
+    /// token only after that handshake succeeds (no re-enrollment, constraint 4). It:
     ///   - sends <c>hello</c> and awaits <c>welcome</c> (10 s deadline);
     ///   - replies to backend <c>ping</c> with <c>pong</c>;
     ///   - streams <c>metrics</c> on the backend-dictated cadence (coalesced, lossy);
@@ -26,7 +27,7 @@ namespace EightWest.Agent
     /// (idempotency by job_id end to end). Uses only the BCL — no new NuGet.
     ///
     /// Threading model: a single owner thread runs the connect/receive loop. A serializing
-    /// <see cref="SemaphoreSlim"/> guards all socket sends (ClientWebSocket permits one
+    /// <see cref="SemaphoreSlim"/> guards all socket sends (WebSocket permits one
     /// in-flight send + one receive). Command execution runs on the thread-pool with a
     /// concurrency gate of 1 (SYSTEM shells must not overlap).
     /// </summary>
@@ -52,6 +53,7 @@ namespace EightWest.Agent
         private readonly AgentState _state;
         private readonly Func<string> _rustDeskIdProvider;
         private readonly ApiClient _restFallback;        // existing POST /api/jobs.php path
+        private readonly IRealtimeWebSocketConnector _connector;
 
         private readonly JavaScriptSerializer _json = new JavaScriptSerializer { MaxJsonLength = 16_000_000 };
         private readonly Random _rng = new Random();
@@ -64,7 +66,8 @@ namespace EightWest.Agent
         private volatile bool _tokenRejected;
 
         // Per-connection state (reset on each connect).
-        private ClientWebSocket _ws;
+        private WebSocket _ws;
+        private RealtimeWebSocketConnection _wsConnection;
         private SemaphoreSlim _sendGate;
         private volatile int _metricsIntervalSecs = 60;
         private long _lastInboundTicks;                  // Environment.TickCount of last frame
@@ -78,7 +81,8 @@ namespace EightWest.Agent
             MetricsCollector metrics,
             AgentState state,
             ApiClient restFallback,
-            Func<string> rustDeskIdProvider = null)
+            Func<string> rustDeskIdProvider = null,
+            IRealtimeWebSocketConnector connector = null)
         {
             _url = (url ?? "").Trim();
             _tokenProvider = tokenProvider ?? throw new ArgumentNullException(nameof(tokenProvider));
@@ -87,6 +91,7 @@ namespace EightWest.Agent
             _state = state ?? throw new ArgumentNullException(nameof(state));
             _restFallback = restFallback;
             _rustDeskIdProvider = rustDeskIdProvider;
+            _connector = connector ?? new NoRedirectRealtimeWebSocketConnector();
         }
 
         /// <summary>True while the socket is open AND past the welcome handshake.</summary>
@@ -98,13 +103,9 @@ namespace EightWest.Agent
             if (_started) return;
             _started = true;
             _cts = new CancellationTokenSource();
-            _thread = new Thread(() => RunLoop(_cts.Token))
-            {
-                IsBackground = true,
-                Name = "MilepostRealtime"
-            };
-            _thread.Start();
-            Log.Info("Realtime client started. url=" + _url);
+            var startedCts = _cts;
+            _thread = BackgroundWork.Start("MilepostRealtime", () => RunLoop(startedCts.Token));
+            Log.Info("Realtime client started. endpoint=" + RuntimeDiagnostics.DescribeUrl(_url));
         }
 
         public void Stop()
@@ -168,7 +169,7 @@ namespace EightWest.Agent
                 catch (OperationCanceledException) { break; }
                 catch (Exception ex)
                 {
-                    Log.Warn("Realtime connection error: " + ex.Message);
+                    Log.Warn("Realtime connection error: " + RuntimeDiagnostics.DescribeException(ex));
                 }
 
                 if (ct.IsCancellationRequested) break;
@@ -208,16 +209,8 @@ namespace EightWest.Agent
         // ────────────────────────────────────────────────────────────────────
         private async Task<bool> ConnectAndServe(CancellationToken outerCt)
         {
-            var token = _tokenProvider();
-            if (string.IsNullOrEmpty(token))
-            {
-                Log.Warn("Realtime: no auth token yet; deferring.");
-                return false;
-            }
-
             using (var connCts = CancellationTokenSource.CreateLinkedTokenSource(outerCt))
             {
-                _ws = new ClientWebSocket();
                 _sendGate = new SemaphoreSlim(1, 1);
                 Volatile.Write(ref _welcomed, 0);
                 _metricsIntervalSecs = 60;
@@ -227,21 +220,34 @@ namespace EightWest.Agent
                 // host before we get here; this guards against any future call path.
                 if (!IsSecureWsUrl(_url))
                 {
-                    Log.Error("Realtime: refusing non-wss URL (token must never cross plaintext): " + _url);
+                    Log.Error("Realtime: refusing non-wss URL (token must never cross plaintext): endpoint="
+                        + RuntimeDiagnostics.DescribeUrl(_url));
                     _tokenRejected = true; // park until reconfigured; polling carries the load
                     return false;
                 }
 
                 try
                 {
-                    _ws.Options.AddSubProtocol(SubProtocol);
-                    _ws.Options.KeepAliveInterval = TimeSpan.Zero; // app-level ping instead
-                    await _ws.ConnectAsync(new Uri(_url), connCts.Token).ConfigureAwait(false);
+                    // The connector's *actual* Upgrade request is WSS-only, credential-free,
+                    // and AllowAutoRedirect=false. Fetch the bearer only after its exact 101,
+                    // origin, accept-key, and subprotocol checks succeed, so a 3xx response can
+                    // never receive the hello token (including differential WebSocket redirects).
+                    _wsConnection = await _connector.ConnectAsync(
+                        new Uri(_url), SubProtocol, connCts.Token).ConfigureAwait(false);
+                    _ws = _wsConnection.Socket;
 
                     if (!string.Equals(_ws.SubProtocol, SubProtocol, StringComparison.Ordinal))
                     {
                         Log.Warn("Realtime: server did not negotiate milepost.v1; closing.");
                         await SafeClose(WebSocketCloseStatus.ProtocolError, "subprotocol").ConfigureAwait(false);
+                        return false;
+                    }
+
+                    var token = _tokenProvider();
+                    if (string.IsNullOrEmpty(token))
+                    {
+                        Log.Warn("Realtime: no auth token yet; deferring.");
+                        await SafeClose(WebSocketCloseStatus.NormalClosure, "no auth").ConfigureAwait(false);
                         return false;
                     }
 
@@ -266,15 +272,22 @@ namespace EightWest.Agent
                     return true;
                 }
                 catch (OperationCanceledException) { throw; }
+                catch (RealtimeWebSocketHandshakeException hex)
+                {
+                    Log.Warn("Realtime handshake refused: outcome="
+                        + RuntimeDiagnostics.SafeToken(hex.OutcomeCode, 80));
+                    return false;
+                }
                 catch (WebSocketException wex)
                 {
-                    Log.Warn("Realtime websocket: " + wex.Message);
+                    Log.Warn("Realtime websocket: " + RuntimeDiagnostics.DescribeException(wex));
                     return Volatile.Read(ref _welcomed) == 1;
                 }
                 finally
                 {
-                    try { _ws?.Dispose(); } catch { }
+                    try { _wsConnection?.Dispose(); } catch { }
                     _ws = null;
+                    _wsConnection = null;
                     _sendGate?.Dispose();
                     _sendGate = null;
                 }
@@ -283,7 +296,7 @@ namespace EightWest.Agent
 
         // Receive and "cadence" (metrics + silence watchdog + outbox sweep) run as two
         // INDEPENDENT loops. CRITICAL: never cancel the WebSocket ReceiveAsync to wake up for
-        // cadence — cancelling a ClientWebSocket receive ABORTS the socket (it transitions to
+        // cadence — cancelling a WebSocket receive ABORTS the socket (it transitions to
         // Aborted). The old single-loop design bounded each receive with a 5 s CancelAfter,
         // which aborted the connection ~5 s after every connect (close code 1006) and produced
         // an endless connect/abort/reconnect loop. So the receive now blocks on the connection
@@ -319,7 +332,7 @@ namespace EightWest.Agent
                         res = await _ws.ReceiveAsync(new ArraySegment<byte>(buf), ct).ConfigureAwait(false);
                         if (res.MessageType == WebSocketMessageType.Close)
                         {
-                            Log.Info($"Realtime: server close {(int?)res.CloseStatus} {res.CloseStatusDescription}");
+                            Log.Info($"Realtime: server close status={(int?)res.CloseStatus}");
                             await HandleServerClose(res).ConfigureAwait(false);
                             return;
                         }
@@ -340,7 +353,7 @@ namespace EightWest.Agent
                 catch (OperationCanceledException) { return; }
                 catch (WebSocketException wex)
                 {
-                    Log.Warn("Realtime receive error: " + wex.Message);
+                    Log.Warn("Realtime receive error: " + RuntimeDiagnostics.DescribeException(wex));
                     return;
                 }
 
@@ -414,7 +427,8 @@ namespace EightWest.Agent
                     break;
 
                 case "error":
-                    Log.Warn($"Realtime: backend error code={Str(d, "code")} msg={Str(d, "msg")}");
+                    Log.Warn("Realtime: backend error code="
+                        + RuntimeDiagnostics.SafeToken(Str(d, "code"), 40));
                     break;
 
                 // welcome is consumed by AwaitWelcome; any other / unknown type: ignore.
@@ -500,7 +514,8 @@ namespace EightWest.Agent
                 try { r = _executor(jobType, payload); }
                 catch (Exception ex)
                 {
-                    r = new JobResult { Success = false, ExitCode = -1, Output = "Agent exception: " + ex.Message };
+                    r = new JobResult { Success = false, ExitCode = -1,
+                        Output = "Agent exception: " + RuntimeDiagnostics.DescribeException(ex) };
                 }
 
                 var output = r.Output ?? "";
@@ -679,12 +694,14 @@ namespace EightWest.Agent
                 // (job already done) is effectively success for our purposes.
                 if (aex.StatusCode >= 400 && aex.StatusCode < 500 && aex.StatusCode != 401)
                     return true;
-                Log.Warn($"Realtime: REST fallback for job {r.JobId} failed: {aex.Message}");
+                Log.Warn($"Realtime: REST fallback for job {r.JobId} failed: "
+                    + RuntimeDiagnostics.DescribeException(aex));
                 return false;
             }
             catch (Exception ex)
             {
-                Log.Warn($"Realtime: REST fallback for job {r.JobId} error: {ex.Message}");
+                Log.Warn($"Realtime: REST fallback for job {r.JobId} error: "
+                    + RuntimeDiagnostics.DescribeException(ex));
                 return false;
             }
         }
@@ -735,7 +752,10 @@ namespace EightWest.Agent
             }
             catch (OperationCanceledException) { }
             catch (ObjectDisposedException) { }
-            catch (WebSocketException wex) { Log.Warn("Realtime send failed: " + wex.Message); }
+            catch (WebSocketException wex)
+            {
+                Log.Warn("Realtime send failed: " + RuntimeDiagnostics.DescribeException(wex));
+            }
             finally { if (taken) try { gate.Release(); } catch { } }
         }
 

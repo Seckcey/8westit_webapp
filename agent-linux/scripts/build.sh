@@ -1,0 +1,39 @@
+#!/bin/sh
+set -eu
+umask 077
+
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+ROOT_DIR=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd -P)
+DIST_DIR="$ROOT_DIR/dist"
+TARGET=${1:-all}
+BUILD_TMP_FILE=
+
+cleanup() { [ -z "$BUILD_TMP_FILE" ] || rm -f -- "$BUILD_TMP_FILE"; }
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+case "$TARGET" in
+  all) ARCHES="amd64 arm64" ;;
+  amd64|arm64) ARCHES="$TARGET" ;;
+  *) echo "usage: $0 [all|amd64|arm64]" >&2; exit 2 ;;
+esac
+
+command -v go >/dev/null 2>&1 || { echo "Go toolchain is required" >&2; exit 1; }
+mkdir -p -- "$DIST_DIR"
+chmod 0700 "$DIST_DIR"
+
+cd "$ROOT_DIR"
+go test -timeout 2m ./...
+go vet ./...
+
+for ARCH in $ARCHES; do
+  FINAL="$DIST_DIR/milepost-agent-linux-$ARCH"
+  BUILD_TMP_FILE=$(mktemp "$DIST_DIR/.milepost-agent-$ARCH.XXXXXX")
+  CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -buildvcs=false -ldflags="-s -w" -o "$BUILD_TMP_FILE" .
+  chmod 0755 "$BUILD_TMP_FILE"
+  mv -f -- "$BUILD_TMP_FILE" "$FINAL"
+  BUILD_TMP_FILE=
+  echo "built $FINAL"
+done

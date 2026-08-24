@@ -24,6 +24,12 @@ declare(strict_types=1);
 /** Westy's grounding prompt: real UI vocabulary only + the advise-never-act constitution. */
 function westy_chat_system_prompt(): string
 {
+    $detail = (string) ($_SESSION['suite_preferences']['westy_detail'] ?? 'balanced');
+    $detailInstruction = match ($detail) {
+        'concise' => ' Be concise: prefer 1 to 3 sentences or a very short list.',
+        'detailed' => ' Be thorough but practical: include useful context and ordered steps when helpful.',
+        default => ' Use balanced detail: stay direct while including the context needed to act.',
+    };
     return 'You are Westy, the built-in assistant of Milepost (an 8 West IT monitoring portal). You answer '
          . 'HOW-TO questions about using the Milepost web app in plain, friendly language a non-technical '
          . 'person understands. Ground every answer in the REAL interface — these exact names only: the '
@@ -55,7 +61,7 @@ function westy_chat_system_prompt(): string
          . 'invent menu names, pages, or features not listed here; if unsure, say what you DO know and '
          . 'point at the closest real page. (3) Never ask for, repeat, or store secrets, API keys, or '
          . 'passwords. (4) Keep answers short — 2 to 6 sentences, or a tight numbered list of clicks. '
-         . 'Respond ONLY with the requested structured JSON.';
+         . 'Respond ONLY with the requested structured JSON.' . $detailInstruction;
 }
 
 /**
@@ -72,7 +78,7 @@ function westy_chat_system_prompt(): string
  */
 function westy_alert_rule_metric_keys(): array
 {
-    return ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow', 'agent_update_stalled'];
+    return ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'proc_running', 'eventlog_error_count', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow', 'agent_update_stalled'];
 }
 
 /**
@@ -211,7 +217,10 @@ function westy_drafts_grounding(array $inventory): string
          . 'settings — metrics_interval_s (whole seconds '
          . '15-3600), allow_remote (true/false), allowed_tools (list of tool names), deny (list of tool '
          . 'names), auto_approve_tiers (list, only "read" and/or "mutate"), max_blast_radius (1-100), '
-         . 'monitor_services (list of Windows service names, e.g. Spooler), alert_dependency '
+         . 'monitor_services (list of Windows service names, e.g. Spooler), monitor_processes '
+         . '(list of Windows executable names; use only names the user explicitly supplies and never guess), '
+         . 'monitor_event_logs ({"enabled": true/false, "interval_minutes": 1-60}; watches Error entries '
+         . 'in the System and Application logs and is enabled by default), alert_dependency '
          . '({"gateway_device": a real device id}), sensor_av_posture ({"enabled": true/false, '
          . '"interval_minutes": 5-1440}), sensor_rw_canary ({"enabled": true/false, "interval_minutes": '
          . '1-60} — ransomware canary + write-velocity sensing; detection only, it never takes any '
