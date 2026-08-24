@@ -1,12 +1,14 @@
 # Self-Healing v2 — Slice 1 safety and outcome contract
 
-**Status (2026-08-22): Slice 1 is deployed, canary-proven, and live for both active tenants.** The application
+**Status (updated 2026-08-24): Slice 1 is deployed, canary-proven, and live for both active tenants.** The application
 was dark-deployed first, and the source chain plus all four ordered database foundations remain live at portal
 release `17b8fadf7eb1f468b7e9760aa32a488c36686b3e`. The passive verifier and event runner execute every minute.
 The named Spooler canary first produced `healed / alert_resolved` on `8WV-FRANKIE` with no foreign-device or
 foreign-tenant job. Frankie then authorized direct pre-launch activation: each active tenant now has all 47
-Built-in scripts, one global production-signal policy, and six exact approved/enabled rules covering five
-guarded repairs. See the [`canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md) and
+Built-in scripts and one global production-signal policy. Production feedback showed that stopped
+Manual/Trigger Start services are not valid outage signals: BITS and Windows Update monitoring and
+automations were contained on 2026-08-24. Each tenant now has four enabled rules covering three guarded
+repairs. See the [`canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md) and
 [`production activation record`](deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
 
 ## What Slice 1 adds
@@ -24,10 +26,12 @@ zero as proof that the problem was fixed. It adds:
 - a seven-state outcome lifecycle; and
 - a passive verifier that converges outcomes even when the dispatch master switch is off.
 
-The expanded built-in library contains 47 scripts. Only five synchronous, measurable repairs are candidates
-for v2 event automation: low-disk temp cleanup, Print Spooler start/restart, BITS start, Windows Update service
-start, and Defender signature update. The other scripts remain manual or scheduled. Being in the catalog does
-not import, approve, enable, schedule, or run a script.
+The expanded built-in library contains 47 scripts. Only three synchronous, measurable repairs are candidates
+for v2 event automation: low-disk temp cleanup, Print Spooler start/restart, and Defender signature update.
+BITS and Windows Update repair scripts remain available for manual, diagnosis-led use, but an idle stopped
+state alone is normal for those Manual/Trigger Start services and is not a self-healing signal. The other
+scripts remain manual or scheduled. Being in the catalog does not import, approve, enable, schedule, or run
+a script.
 
 ## Outcome lifecycle
 
@@ -154,5 +158,6 @@ runtime evidence is in the
 5. Separately authorize one named Windows house device and exact repair. **Complete:** the Frankie Spooler
    canary proved fresh recovery, outcome verification, tenant/device isolation, and zero jobs to foreign or
    ineligible endpoints; its temporary controls are back Off.
-6. Expand only after explicit approval. **Complete for the two active pre-launch tenants on 2026-08-22.**
-   Future real alerts are the feedback loop; no manufactured failure drill is required by the activation ruling.
+6. Expand only after explicit approval. **Complete for the two active pre-launch tenants on 2026-08-22, then
+   narrowed from production feedback on 2026-08-24.** The BITS and Windows Update rules are Off; the remaining
+   four rules per tenant cover three repairs. Future real alerts remain the feedback loop.

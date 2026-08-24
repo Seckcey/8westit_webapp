@@ -13,8 +13,9 @@ The application portal was dark-deployed at `17b8fadf7eb1f468b7e9760aa32a488c366
 the house tenant first processed 46 entries while preserving one differing local-name conflict. During the
 later authorized activation that local script was safely renamed and its schedule restored, allowing the
 canonical 47th entry to import. Both active tenants now own all 47 Built-in entries. Catalog import itself
-still runs no script and creates no approval or enablement; the five repair scripts and six rules per tenant
-were separately version-approved and enabled through their normal guarded paths. Community
+still runs no script and creates no approval or enablement. Following the 2026-08-24 production-signal
+correction, four rules per tenant covering three repair scripts remain separately approved and enabled;
+the BITS and Windows Update entries remain manual. Community
 publish/import/upgrade gates are live, while the Community shelf starts at zero real publications. See the
 [`canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md) and
 [`production activation record`](deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
@@ -51,9 +52,10 @@ external downloads. Risk levels are declared honestly per entry (`low`/`medium`/
 
 The seven net-new entries are deliberately bounded:
 
-- Two idempotent low-risk service repairs start only a stopped `BITS` or `wuauserv` service, wait
+- Two idempotent low-risk manual service repairs start only a stopped `BITS` or `wuauserv` service, wait
   synchronously for `Running`, and never restart a running service, change its startup type, clear a
-  transfer/cache queue, or detach work.
+  transfer/cache queue, or detach work. An idle stopped state is normal for these Manual/Trigger Start
+  services, so these scripts require a diagnosed problem and are not eligible for alert-driven automation.
 - One medium-risk maintenance entry removes only direct-child
   `.staging-<32 lowercase hex>` directories older than seven days under
   `%ProgramData%\8WestIT\InstallerCache`. It caps candidates at 20 and contents at 1,000, rejects the
@@ -64,18 +66,19 @@ The seven net-new entries are deliberately bounded:
   subsystem health without document/owner names, and at most 20 targeted Windows Update failure events
   from the last seven days. None performs a repair or detaches work.
 
-Only five canonical entries carry the optional strict `self_heal` profile and are eligible to be
+Only three canonical entries carry the optional strict `self_heal` profile and are eligible to be
 recommended for alert-driven automation: clear temp files (only exact `disk_pct:C:` and
-`disk_free_gb:C:` triggers), restart Spooler, ensure BITS, ensure Windows Update, and update Defender
-signatures. Each profile supplies exact `rule_key`/`metric_key`/`instance` identity plus cooldown,
+`disk_free_gb:C:` triggers), restart Spooler, and update Defender signatures. The BITS and Windows Update
+repairs deliberately carry no `self_heal` profile. Each profile supplies exact
+`rule_key`/`metric_key`/`instance` identity plus cooldown,
 daily cap, verification timeout, circuit-breaker, tenant hourly cap, and evidence-freshness limits.
-Defender uses a 390-minute verification window; service and disk repairs use 15 minutes. The lookup
+Defender uses a 390-minute verification window; Spooler and disk repairs use 15 minutes. The lookup
 fails closed unless the script is owned by the same tenant as the automation and carries a complete
 catalog key/revision/import-time record for the exact current built-in entry. A legacy row, a shared
 `tenant_id = NULL` row, an old catalog revision, or a row whose name, description, language/platform,
 body, risk, review state, or self-heal profile drifted from that entry is not eligible for v2.
 
-Profile metadata is code-defined policy, not an activation mechanism. The other 42 entries, including
+Profile metadata is code-defined policy, not an activation mechanism. The other 44 entries, including
 the staging cleanup and all new diagnostics, remain manual/scheduled-library content only. Importing
 any entry still creates or updates an inert script row and does not create, approve, or enable an
 automation.
@@ -127,7 +130,7 @@ An imported script is inert library content:
 ## Tests
 
 - `portal/tests/script_catalog_test.php` — hermetic: the 47-entry/category counts and exact seven new
-  keys; strict five-profile schema, exact trigger identities, canonical-row fail-closed lookup, and
+  keys; strict three-profile schema, exact trigger identities, canonical-row fail-closed lookup, and
   staging/reparse/InstallerCache protections; plus prefixes, PS5.1/non-interactive bounds,
   fingerprint/status/plan semantics, and the full import path against a throwaway in-memory SQLite
   (create/update/idempotence, NULL-shared copy-on-import, atomic rollback, provenance, AI-conflict
