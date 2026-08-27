@@ -29,6 +29,19 @@ function migration_check(bool $condition, string $name): void
     if ($condition) { $passes++; echo "PASS $name\n"; }
     else { $failures++; echo "FAIL $name\n"; }
 }
+function migration_snapshot_diagnostic(string $label, array $snapshot, bool $condition): void
+{
+    if ($condition) return;
+    $mismatches = array_values(array_filter(
+        $snapshot['mismatches'] ?? [],
+        static fn(mixed $value): bool => is_string($value) && $value !== ''
+    ));
+    echo 'INFO ' . $label . ' state=' . (string)($snapshot['recovery_state'] ?? 'missing')
+        . ' prerequisites=' . (($snapshot['prerequisites_ok'] ?? false) === true ? 'ok' : 'not-ok')
+        . ' clients=' . (string)($snapshot['clients_row_count'] ?? 'missing')
+        . ' managed_objects=' . (string)($snapshot['row_count'] ?? 'missing')
+        . ' mismatches=' . ($mismatches === [] ? 'none' : implode('|', $mismatches)) . "\n";
+}
 function migration_rejects(callable $operation): bool
 {
     try { $operation(); return false; } catch (PDOException $e) { return true; }
@@ -67,9 +80,10 @@ try {
     $pdo->exec("INSERT INTO clients(id,tenant_id,name,notes) VALUES(7,1,'Legacy Customer','before migration')");
 
     $s0 = mco_migration_snapshot($pdo, $schema);
-    migration_check($s0['recovery_state'] === 'S0' && $s0['prerequisites_ok'] === true
-        && $s0['clients_row_count'] === 1 && $s0['row_count'] === 0,
-        'protected verifier recognizes exact pristine S0');
+    $s0Exact = $s0['recovery_state'] === 'S0' && $s0['prerequisites_ok'] === true
+        && $s0['clients_row_count'] === 1 && $s0['row_count'] === 0;
+    migration_snapshot_diagnostic('S0', $s0, $s0Exact);
+    migration_check($s0Exact, 'protected verifier recognizes exact pristine S0');
 
     $migration = file_get_contents(
         __DIR__ . '/../../../portal/db/migrations/2026-08-26_managed_customer_outbox.sql'
@@ -84,14 +98,16 @@ try {
     $pdo->exec($statements[1]);
     $pdo->exec($statements[2]);
     $s1 = mco_migration_snapshot($pdo, $schema);
-    migration_check($s1['recovery_state'] === 'S1' && $s1['partial_create_ok'] === true
-        && $s1['schema_ok'] === false && $s1['clients_row_count'] === 1 && $s1['row_count'] === 0,
-        'protected verifier recognizes the exact empty resumable S1 prefix');
+    $s1Exact = $s1['recovery_state'] === 'S1' && $s1['partial_create_ok'] === true
+        && $s1['schema_ok'] === false && $s1['clients_row_count'] === 1 && $s1['row_count'] === 0;
+    migration_snapshot_diagnostic('S1', $s1, $s1Exact);
+    migration_check($s1Exact, 'protected verifier recognizes the exact empty resumable S1 prefix');
     $pdo->exec($statements[3]);
     $s2 = mco_migration_snapshot($pdo, $schema);
-    migration_check($s2['recovery_state'] === 'S2' && $s2['schema_ok'] === true
-        && $s2['drift'] === false && $s2['clients_row_count'] === 1 && $s2['row_count'] === 0,
-        'protected verifier recognizes the exact empty S2 post-state');
+    $s2Exact = $s2['recovery_state'] === 'S2' && $s2['schema_ok'] === true
+        && $s2['drift'] === false && $s2['clients_row_count'] === 1 && $s2['row_count'] === 0;
+    migration_snapshot_diagnostic('S2', $s2, $s2Exact);
+    migration_check($s2Exact, 'protected verifier recognizes the exact empty S2 post-state');
 
     migration_reset_to_s0($pdo);
     $lockPeer = new PDO($serverDsn . ';dbname=' . $schema, $user, $password, $options);
