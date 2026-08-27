@@ -75,7 +75,9 @@ an operator reviews and deliberately requeues it.
 
 The read-only Logbook export uses the same canonical customer identity. Logbook requests
 `schema_version: 2`; Milepost refuses a missing or older version instead of silently returning the
-old numeric identity contract. Every response includes the credential-owned `tenant_slug`.
+old numeric identity contract. Every response includes the credential-owned permanent
+`suite_tenant_id` plus the current display-only `tenant_slug`. Logbook must match `suite_tenant_id`
+to the signed-in MSP organization; it must never use the mutable slug as an authorization identity.
 
 - A client row contains `customer_id = clients.suite_customer_id` and may also contain numeric `id`
   for cursoring and operator diagnosis.

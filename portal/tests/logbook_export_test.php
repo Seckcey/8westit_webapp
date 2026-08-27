@@ -35,7 +35,13 @@ function t(string $name, bool $ok): void { global $pass, $fail; if ($ok) { $pass
 function throws(string $class, callable $fn): bool { try { $fn(); } catch (Throwable $e) { return $e instanceof $class; } return false; }
 
 $secret = str_repeat('ab', 32);
-$cfg = ['enabled' => true, 'secret' => $secret, 'replay_window' => 300, 'tenant_id' => 7];
+$cfg = [
+    'enabled' => true,
+    'secret' => $secret,
+    'replay_window' => 300,
+    'tenant_id' => 7,
+    'suite_tenant_id' => 7007,
+];
 
 // ---------------------------------------------------------------- configuration
 
@@ -45,13 +51,22 @@ t('channel is closed when enabled is merely truthy',
 t('channel is closed while the placeholder secret is in place',
     mp_logbook_export_config(array_merge($cfg, ['secret' => 'CHANGE_ME_64_HEX'])) === null);
 t('channel is closed without a tenant to read',
-    mp_logbook_export_config(['enabled' => true, 'secret' => $secret, 'replay_window' => 300]) === null);
+    mp_logbook_export_config(array_diff_key($cfg, ['tenant_id' => true])) === null);
 t('channel refuses a non-positive tenant',
     mp_logbook_export_config(array_merge($cfg, ['tenant_id' => 0])) === null);
+t('channel is closed without the permanent suite tenant identity',
+    mp_logbook_export_config(array_diff_key($cfg, ['suite_tenant_id' => true])) === null);
+t('channel refuses a non-positive suite tenant identity',
+    mp_logbook_export_config(array_merge($cfg, ['suite_tenant_id' => 0])) === null);
 t('channel refuses an unbounded replay window',
     mp_logbook_export_config(array_merge($cfg, ['replay_window' => 9999])) === null);
 t('channel opens on exact configuration',
-    mp_logbook_export_config($cfg) === ['secret' => $secret, 'replay_window' => 300, 'tenant_id' => 7]);
+    mp_logbook_export_config($cfg) === [
+        'secret' => $secret,
+        'replay_window' => 300,
+        'tenant_id' => 7,
+        'suite_tenant_id' => 7007,
+    ]);
 
 // ---------------------------------------------------------------- request contract
 
@@ -67,8 +82,11 @@ t('all three kinds are accepted',
     && mp_logbook_export_request('{"schema_version":2,"kind":"lan_nodes"}')['kind'] === 'lan_nodes');
 t('an unknown kind refuses rather than defaulting',
     throws(LogbookExportInvalid::class, fn() => mp_logbook_export_request('{"schema_version":2,"kind":"secrets"}')));
-t('a tenant claim in the body refuses outright',
-    throws(LogbookExportInvalid::class, fn() => mp_logbook_export_request('{"schema_version":2,"kind":"clients","tenant_id":9}')));
+t('local and suite tenant claims in the body both refuse outright',
+    throws(LogbookExportInvalid::class,
+        fn() => mp_logbook_export_request('{"schema_version":2,"kind":"clients","tenant_id":9}'))
+    && throws(LogbookExportInvalid::class,
+        fn() => mp_logbook_export_request('{"schema_version":2,"kind":"clients","suite_tenant_id":7007}')));
 t('limit is capped rather than honoured without bound',
     mp_logbook_export_request('{"schema_version":2,"kind":"clients","limit":100000}')['limit'] === MP_LOGBOOK_EXPORT_MAX_LIMIT);
 t('a limit below one refuses',
@@ -306,6 +324,28 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
         array_column($clients['items'], 'name') === ['Ralls Precision Machine', 'Harbor Dental']);
     t('response tenant comes from the credential-owned registry row',
         $clients['tenant_slug'] === 'tenant-7');
+    $response = mp_logbook_export_response($clients, ['kind' => 'clients'], 7007);
+    t('v2 response binds the permanent suite tenant identity from protected config',
+        array_keys($response) === [
+            'ok', 'schema_version', 'suite_tenant_id', 'tenant_slug', 'kind', 'items', 'next_cursor',
+        ]
+        && $response['ok'] === true
+        && $response['schema_version'] === 2
+        && $response['suite_tenant_id'] === 7007
+        && $response['tenant_slug'] === 'tenant-7');
+    t('v2 response refuses a missing or non-positive permanent suite tenant identity',
+        throws(LogbookExportUnavailable::class,
+            fn() => mp_logbook_export_response($clients, ['kind' => 'clients'], 0)));
+    t('v2 response refuses an object-shaped items collection',
+        throws(LogbookExportUnavailable::class, fn() => mp_logbook_export_response(
+            array_merge($clients, ['items' => ['unexpected' => $clients['items'][0]]]),
+            ['kind' => 'clients'],
+            7007,
+        )));
+    $endpoint = (string) file_get_contents(dirname(__DIR__) . '/public/api/svc/logbook_export.php');
+    t('endpoint emits the suite tenant only from validated protected config',
+        str_contains($endpoint, "mp_logbook_export_response(\$page, \$request, \$safe['suite_tenant_id'])")
+        && !str_contains($endpoint, "\$request['suite_tenant_id']"));
     t('the canonical identity travels and an unadopted legacy client stays null',
         array_column($clients['items'], 'customer_id') === [
             '11111111-1111-4111-8111-111111111111', null,
