@@ -208,6 +208,21 @@ $ddl = [
         attempts INT NOT NULL DEFAULT 0,
         max_attempts INT NOT NULL DEFAULT 5, next_attempt_at DATETIME NULL,
         delivered_at DATETIME NULL, last_error TEXT NULL) ENGINE=InnoDB",
+    "CREATE TABLE westy_provider_health (
+        tenant_id INT NOT NULL DEFAULT 1, provider VARCHAR(32) NOT NULL, model VARCHAR(128) NOT NULL,
+        surface VARCHAR(32) NOT NULL DEFAULT 'westy_chat', health_state VARCHAR(16) NOT NULL DEFAULT 'healthy',
+        consecutive_failures INT NOT NULL DEFAULT 0, first_failure_at DATETIME NULL,
+        last_failure_at DATETIME NULL, last_success_at DATETIME NULL, last_occurred_at DATETIME NULL,
+        last_failure_event_id CHAR(36) NULL, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (tenant_id,provider,model,surface)) ENGINE=InnoDB",
+    "CREATE TABLE westy_failure_outbox (
+        id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
+        event_id CHAR(36) NOT NULL, payload_json TEXT NOT NULL, payload_sha256 CHAR(64) NOT NULL,
+        attempts INT NOT NULL DEFAULT 0, max_attempts INT NOT NULL DEFAULT 10,
+        last_error VARCHAR(64) NOT NULL DEFAULT '', last_http_status SMALLINT NULL,
+        next_attempt_at DATETIME NOT NULL, delivered_at DATETIME NULL, dead_lettered_at DATETIME NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_westy_failure_event (event_id)) ENGINE=InnoDB",
     "CREATE TABLE tool_actions (id VARCHAR(64) PRIMARY KEY, tenant_id INT NULL,
         display_name VARCHAR(128) NOT NULL, is_enabled TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE software_licenses (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
@@ -1118,6 +1133,22 @@ $pdo->exec("INSERT INTO svc_outbox
     (31,3,301,0,3,NULL,NULL,NULL),
     (32,3,302,3,3,NULL,NULL,NULL),
     (33,3,303,0,3,NULL,'2025-01-01 00:00:00',NULL)");
+$pdo->exec("INSERT INTO westy_provider_health
+    (tenant_id,provider,model,surface,health_state,consecutive_failures,first_failure_at,
+     last_failure_at,last_occurred_at,last_failure_event_id) VALUES
+    (3,'openai','gpt-test','westy_chat','failing',1,'2026-08-14 08:00:00',
+     '2026-08-14 08:00:00','2026-08-14 08:00:00','30000000-0000-4000-8000-000000000031')");
+$pdo->exec("INSERT INTO westy_failure_outbox
+    (id,tenant_id,event_id,payload_json,payload_sha256,attempts,max_attempts,last_error,
+     next_attempt_at,delivered_at,dead_lettered_at) VALUES
+    (31,3,'30000000-0000-4000-8000-000000000031','{}',REPEAT('a',64),0,3,'',
+     '2026-08-14 08:00:00',NULL,NULL),
+    (32,3,'30000000-0000-4000-8000-000000000032','{}',REPEAT('b',64),3,3,'old_dead',
+     '2026-08-14 08:00:00',NULL,'2026-08-14 08:05:00'),
+    (33,3,'30000000-0000-4000-8000-000000000033','{}',REPEAT('c',64),0,3,'',
+     '2026-08-14 08:00:00','2026-08-14 08:01:00',NULL),
+    (34,2,'20000000-0000-4000-8000-000000000034','{}',REPEAT('d',64),0,3,'',
+     '2026-08-14 08:00:00',NULL,NULL)");
 $pdo->exec("INSERT INTO jobs (id,agent_id,status,finished_at) VALUES
     (31,301,'queued',NULL),(32,301,'running',NULL),(33,301,'done','2025-01-01 00:00:00'),
     (34,302,'queued',NULL),(35,303,'queued',NULL)");
@@ -1180,6 +1211,8 @@ t('lifecycle collision: refusal rolls back status, ownership, hierarchy, key, wo
     && $pdo->query("SELECT run_status FROM network_lldp_runs WHERE id=32")->fetchColumn() === 'running'
     && (int)$pdo->query("SELECT lease_owner_agent_id FROM network_scan_profiles WHERE id=31")->fetchColumn() === 301
     && (int)$pdo->query("SELECT attempts FROM svc_outbox WHERE id=31")->fetchColumn() === 0
+    && (int)$pdo->query("SELECT attempts FROM westy_failure_outbox WHERE id=31")->fetchColumn() === 0
+    && $pdo->query("SELECT dead_lettered_at FROM westy_failure_outbox WHERE id=31")->fetchColumn() === null
     && (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=3 AND action='tenant_suspend'")->fetchColumn() === 0
     && !$pdo->inTransaction());
 $pdo->exec('DELETE FROM clients WHERE id=900');
@@ -1210,6 +1243,7 @@ t('lifecycle suspend: every changed surface reports an exact nonzero count',
     && $suspendResult['network_lldp_runs_cancelled'] === 1
     && $suspendResult['network_profile_leases_cleared'] === 1
     && $suspendResult['svc_outbox_dead_lettered'] === 1
+    && $suspendResult['westy_failure_outbox_dead_lettered'] === 1
     && $suspendResult['jobs_expired'] === 3
     && $suspendResult['tool_invocations_expired'] === 3
     && $suspendResult['patch_targets_failed'] === 3
@@ -1333,6 +1367,24 @@ t('lifecycle suspend: only retryable undelivered svc rows are dead-lettered',
     && (int)$svc32['attempts'] === 3 && $svc32['next_attempt_at'] === null && $svc32['last_error'] === null
     && $svc33['delivered_at'] === '2025-01-01 00:00:00' && (int)$svc33['attempts'] === 0
     && $svc33['last_error'] === null);
+$westy31 = $pdo->query('SELECT attempts,max_attempts,next_attempt_at,delivered_at,dead_lettered_at,last_error
+    FROM westy_failure_outbox WHERE id=31')->fetch();
+$westy32 = $pdo->query('SELECT attempts,max_attempts,next_attempt_at,delivered_at,dead_lettered_at,last_error
+    FROM westy_failure_outbox WHERE id=32')->fetch();
+$westy33 = $pdo->query('SELECT attempts,max_attempts,next_attempt_at,delivered_at,dead_lettered_at,last_error
+    FROM westy_failure_outbox WHERE id=33')->fetch();
+$westy34 = $pdo->query('SELECT attempts,max_attempts,next_attempt_at,delivered_at,dead_lettered_at,last_error
+    FROM westy_failure_outbox WHERE id=34')->fetch();
+t('lifecycle suspend: only this tenant\'s unsent Westy failures are dead-lettered',
+    (int)$westy31['attempts'] === 3 && (int)$westy31['max_attempts'] === 3
+    && $westy31['next_attempt_at'] !== null && $westy31['delivered_at'] === null
+    && $westy31['dead_lettered_at'] !== null && $westy31['last_error'] === 'tenant_lifecycle'
+    && (int)$westy32['attempts'] === 3 && $westy32['dead_lettered_at'] === '2026-08-14 08:05:00'
+    && $westy32['last_error'] === 'old_dead'
+    && $westy33['delivered_at'] === '2026-08-14 08:01:00' && $westy33['dead_lettered_at'] === null
+    && (int)$westy33['attempts'] === 0 && $westy33['last_error'] === ''
+    && (int)$westy34['attempts'] === 0 && $westy34['dead_lettered_at'] === null
+    && $westy34['last_error'] === '');
 t('lifecycle suspend: status and audit committed with the reclaim',
     $pdo->query("SELECT status FROM tenants WHERE id=3")->fetchColumn() === 'suspended'
     && (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=3 AND action='tenant_suspend'")->fetchColumn() === 1);
@@ -1369,7 +1421,7 @@ $zeroReactivationCounts = true;
 foreach (['agents_reclaimed','enrollment_keys_disabled','alert_deliveries_skipped',
           'network_alert_deliveries_skipped','network_alert_policies_disabled',
           'network_rule_deliveries_skipped','network_rule_alerts_resolved','network_rule_policies_disabled',
-          'svc_outbox_dead_lettered',
+          'svc_outbox_dead_lettered','westy_failure_outbox_dead_lettered',
           'network_poll_runs_cancelled','network_scan_runs_cancelled',
           'network_interface_runs_cancelled','network_lldp_runs_cancelled','network_profile_leases_cleared',
           'jobs_expired','tool_invocations_expired','patch_targets_failed','patch_rollouts_halted','patch_schedules_disabled'] as $countKey) {
@@ -1384,6 +1436,8 @@ t('lifecycle reactivate: only status changes; no device, key, or old work is res
     && $pdo->query("SELECT status FROM alert_deliveries WHERE id=31")->fetchColumn() === 'skipped'
     && $pdo->query("SELECT status FROM network_alert_deliveries WHERE id=31")->fetchColumn() === 'skipped'
     && (int)$pdo->query("SELECT is_enabled FROM network_alert_policies WHERE id=31")->fetchColumn() === 0
+    && (int)$pdo->query("SELECT attempts=max_attempts FROM westy_failure_outbox WHERE id=31")->fetchColumn() === 1
+    && $pdo->query("SELECT last_error FROM westy_failure_outbox WHERE id=31")->fetchColumn() === 'tenant_lifecycle'
     && $pdo->query("SELECT run_status FROM network_poll_runs WHERE id=32")->fetchColumn() === 'cancelled'
     && $pdo->query("SELECT run_status FROM network_scan_runs WHERE id=32")->fetchColumn() === 'cancelled'
     && (int)$pdo->query("SELECT COUNT(*) FROM network_interfaces
@@ -1423,6 +1477,10 @@ $pdo->exec("INSERT INTO network_interface_runs (id,tenant_id,profile_id,device_i
 $pdo->exec("INSERT INTO network_lldp_runs (id,tenant_id,profile_id,device_id,run_status)
     VALUES (41,4,41,4001,'running')");
 $pdo->exec("INSERT INTO svc_outbox (id,tenant_id,alert_id,attempts,max_attempts) VALUES (41,4,401,1,4)");
+$pdo->exec("INSERT INTO westy_failure_outbox
+    (id,tenant_id,event_id,payload_json,payload_sha256,attempts,max_attempts,last_error,next_attempt_at)
+    VALUES (41,4,'40000000-0000-4000-8000-000000000041','{}',REPEAT('e',64),1,4,'',
+            '2026-08-14 10:00:00')");
 $pdo->exec("INSERT INTO jobs (id,agent_id,status) VALUES (41,401,'running')");
 $pdo->exec("INSERT INTO tool_invocations (id,agent_id,status) VALUES (41,401,'approved')");
 $pdo->exec("INSERT INTO patch_rollouts (id,tenant_id,status) VALUES (41,4,'running')");
@@ -1471,7 +1529,10 @@ t('lifecycle rollback: job, tool, patch, alert, and svc cancellation all revert'
     && (int)$pdo->query("SELECT lease_owner_agent_id FROM network_scan_profiles WHERE id=41")->fetchColumn() === 401
     && (int)$pdo->query("SELECT attempts FROM svc_outbox WHERE id=41")->fetchColumn() === 1
     && $pdo->query("SELECT next_attempt_at FROM svc_outbox WHERE id=41")->fetchColumn() === null
-    && $pdo->query("SELECT last_error FROM svc_outbox WHERE id=41")->fetchColumn() === null);
+    && $pdo->query("SELECT last_error FROM svc_outbox WHERE id=41")->fetchColumn() === null
+    && (int)$pdo->query("SELECT attempts FROM westy_failure_outbox WHERE id=41")->fetchColumn() === 1
+    && $pdo->query("SELECT dead_lettered_at FROM westy_failure_outbox WHERE id=41")->fetchColumn() === null
+    && $pdo->query("SELECT last_error FROM westy_failure_outbox WHERE id=41")->fetchColumn() === '');
 
 // Close is the same containment operation with a terminal registry state.
 $pdo->exec("INSERT INTO tenants (id,slug,name,status) VALUES (5,'closeme','Close MSP','active')");
@@ -2049,6 +2110,21 @@ $legacyAbsentNetworkTables = [
 foreach ($legacyAbsentNetworkTables as $networkTable) {
     $pdo->exec("DROP TABLE IF EXISTS `$networkTable`");
 }
+$pdo->exec('DROP TABLE westy_failure_outbox');
+$partialWestyFamilyFailure = '';
+try {
+    mp_tenant_lifecycle_atomic($pdo, $legacyTenantId, 'suspend', static function (): void {});
+} catch (TenantLifecycleInvalid $e) {
+    $partialWestyFamilyFailure = $e->getMessage();
+}
+t('lifecycle mixed deploy: a partially present Westy failure family fails closed and rolls back',
+    $partialWestyFamilyFailure === 'tenant lifecycle schema family is incomplete'
+    && $pdo->query("SELECT status FROM tenants WHERE id=$legacyTenantId")->fetchColumn() === 'active'
+    && (int)$pdo->query("SELECT tenant_id FROM agents WHERE id=1101")->fetchColumn() === $legacyTenantId
+    && (int)$pdo->query("SELECT is_active FROM enrollment_keys WHERE id=111")->fetchColumn() === 1
+    && $pdo->query("SELECT status FROM alert_deliveries WHERE id=1101")->fetchColumn() === 'pending'
+    && !$pdo->inTransaction());
+$pdo->exec('DROP TABLE westy_provider_health');
 $legacyNetworkTablePlaceholders = implode(',', array_fill(0, count($legacyAbsentNetworkTables), '?'));
 $legacyNetworkTablesPresent = $pdo->prepare("SELECT COUNT(*) FROM information_schema.tables
     WHERE table_schema=DATABASE() AND table_name IN ($legacyNetworkTablePlaceholders)");
@@ -2068,6 +2144,7 @@ $legacyOptionalCountsZero = true;
 foreach ([
     'network_alert_deliveries_skipped', 'network_alert_policies_disabled',
     'network_rule_deliveries_skipped', 'network_rule_alerts_resolved', 'network_rule_policies_disabled',
+    'westy_failure_outbox_dead_lettered',
     'network_poll_runs_cancelled', 'network_scan_runs_cancelled',
     'network_interface_runs_cancelled', 'network_lldp_runs_cancelled','network_profile_leases_cleared',
 ] as $countKey) {

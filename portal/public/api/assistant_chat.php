@@ -4,9 +4,10 @@
  *   message  — the user's question (<= 2000 chars)
  *   history  — optional JSON array of recent {q,a} pairs (<= 6, each side <= 500 chars) for context
  *
- * Westy ADVISES, it never ACTS (founder directive 2026-07-29): this endpoint's only effect is one
- * provider call plus one bounded audit row — it cannot click, approve, schedule, run, or change
- * anything. The provider keys live only in the server config and are never sent to the browser.
+ * Westy ADVISES, it never ACTS (founder directive 2026-07-29): this endpoint's only external effect
+ * is one provider call — it cannot click, approve, schedule, run, close a ticket, or change an
+ * endpoint. It may atomically record fixed-message provider health/failure metadata for a later, separate
+ * Safeharbor worker. The provider keys live only in server config and are never sent to the browser.
  *
  * Access + cost discipline mirrors assistant_action.php: internal roles only; ai_enabled required;
  * the Assistant's version-bound approval gate runs BEFORE validation/rate-limit so an unapproved
@@ -19,6 +20,7 @@ require_once __DIR__ . '/../../lib/auth.php';    // current_user()/csrf_check() 
 require_once __DIR__ . '/../../lib/ai.php';
 require_once __DIR__ . '/../../lib/westy.php';
 require_once __DIR__ . '/../../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
+require_once __DIR__ . '/../../lib/westy_failure.php';
 enforce_https();
 
 $user = current_user();
@@ -107,7 +109,12 @@ try {
 } catch (Throwable $e) { $inv = ['sites' => [], 'groups' => [], 'devices' => [], 'scripts' => []]; }
 
 $sys = westy_chat_system_prompt() . westy_drafts_grounding($inv);
-$r = ai_provider_complete($sys, $userTurn, westy_chat_schema());
+$selection = ai_resolve_selection([]);
+$provider = (string)$selection['provider'];
+$model = (string)$selection['model'];
+$reportProviderFailure = (string)(ai_config()['provider'] ?? '') !== 'stub';
+$providerCallWasEligible = $reportProviderFailure && ai_provider_ready($provider);
+$r = ai_provider_complete($sys, $userTurn, westy_chat_schema(), $selection);
 if (empty($r['ok'])) {
     // Record WHY, server-side only. ai_provider_complete() always returns a real sentence here — a
     // missing key, the provider's own error text, a truncation, an unreadable response. This line used
@@ -117,15 +124,48 @@ if (empty($r['ok'])) {
     // length-capped, and it never contains the API key (ai.php builds these strings from status codes
     // and the provider's message field, never from config).
     $why = trim((string)($r['error'] ?? ''));
-    audit($uid, null, 'assistant_chat', 'error: ' . mb_substr($why === '' ? 'provider call failed' : $why, 0, 300));
+    $safeWhy = mp_westy_failure_scrub_detail($why === '' ? 'Provider call failed.' : $why);
+    $reportState = 'not_applicable';
+    if ($providerCallWasEligible && empty($r['refusal'])) {
+        try {
+            mp_westy_failure_record(
+                db(), $gtid, mp_westy_failure_uuidv4(), $provider, $model,
+                'provider_call_failed'
+            );
+            $reportState = 'queued';
+        } catch (Throwable $e) {
+            // Failure reporting must never change the existing browser failure contract. The bounded
+            // audit flag tells an operator the durable reporter itself needs attention.
+            $reportState = 'not_recorded';
+        }
+    }
+    audit($uid, null, 'assistant_chat', 'error: ' . mb_substr($safeWhy, 0, 300)
+        . ' safeharbor_report=' . $reportState);
     // The BROWSER still gets the same generic sentence — provider detail is for the operator log only.
     json_err('Westy is unavailable right now — try again in a minute.', 502);
 }
 $reply = trim((string)($r['data']['reply'] ?? ''));
 if ($reply === '') {
-    audit($uid, null, 'assistant_chat', 'error: empty reply');
+    $reportState = 'not_recorded';
+    if ($reportProviderFailure) {
+        try {
+            mp_westy_failure_record(
+                db(), $gtid, mp_westy_failure_uuidv4(), $provider, $model,
+                'empty_response'
+            );
+            $reportState = 'queued';
+        } catch (Throwable $e) { }
+    }
+    audit($uid, null, 'assistant_chat', 'error: empty reply safeharbor_report=' . $reportState);
     json_err('Westy came back speechless — try rephrasing the question.', 502);
 }
+$healthState = 'not_recorded';
+try {
+    if ($reportProviderFailure) {
+        mp_westy_failure_record_success(db(), $gtid, $provider, $model);
+        $healthState = 'recorded';
+    }
+} catch (Throwable $e) { }
 
 // Phase 6.2b: an optional policy-draft proposal rides the reply. It is validated HERE, server-side,
 // before it is ever shown as approvable — the strict policy validator is the single final gate, and
@@ -197,5 +237,6 @@ if (is_array($rawProp)) {
 
 // Bounded audit: lengths + proposal metadata only, never the message body.
 audit($uid, null, 'assistant_chat', 'msg_len=' . mb_strlen($msg) . ' reply_len=' . mb_strlen($reply)
+    . ' provider_health=' . $healthState
     . ($proposalOut !== null ? ' proposal=' . (string)$proposalOut['kind'] . ' approvable=' . (!empty($proposalOut['approvable']) ? '1' : '0') : ''));
 json_out(['ok' => true, 'reply' => $reply, 'proposal' => $proposalOut]);

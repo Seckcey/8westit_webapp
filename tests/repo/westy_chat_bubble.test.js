@@ -79,7 +79,8 @@ test('no secrets in browser assets; provider only via lib/ai.php', () => {
     assert.doesNotMatch(asset, /sk-[a-zA-Z0-9]/, 'no key material in shipped code');
     assert.doesNotMatch(asset, /api[_-]?key/i, 'no key handling in browser-visible code');
   }
-  assert.match(EP, /ai_provider_complete\(\$sys, \$userTurn, westy_chat_schema\(\)\)/, 'provider reached only through lib/ai.php (grounded 6.2b prompt)');
+  assert.match(EP, /\$selection = ai_resolve_selection\(\[\]\)[\s\S]*ai_provider_complete\(\$sys, \$userTurn, westy_chat_schema\(\), \$selection\)/,
+    'provider reached only through lib/ai.php with one frozen server-side selection');
   assert.match(EP, /westy_chat_system_prompt\(\) \. westy_drafts_grounding\(\$inv\)/, 'the grounded prompt is built from the real inventory');
   assert.doesNotMatch(EP, /curl|file_get_contents\(['"]http/, 'the endpoint never talks to the provider directly');
 });

@@ -172,6 +172,8 @@ function tenant_scoped_tables(): array
         'tenant_settings',
         'tool_actions',
         'users',
+        'westy_failure_outbox',
+        'westy_provider_health',
     ];
 }
 
@@ -1074,6 +1076,20 @@ function mp_network_lldp_lifecycle_tables_present(PDO $pdo): bool
     );
 }
 
+/** Additive-deploy compatibility for the Westy failure-only provider reporting family. */
+function mp_westy_failure_lifecycle_tables_present(PDO $pdo): bool
+{
+    return mp_lifecycle_optional_tables_present(
+        $pdo,
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+          AND name IN('westy_provider_health','westy_failure_outbox')",
+        "SELECT COUNT(*) FROM information_schema.tables
+          WHERE table_schema=DATABASE()
+            AND table_name IN('westy_provider_health','westy_failure_outbox')",
+        2
+    );
+}
+
 /** Strict optional-family probe for typed SNMP network rules. */
 function mp_network_rule_lifecycle_tables_present(PDO $pdo): bool
 {
@@ -1278,6 +1294,7 @@ function mp_tenant_lifecycle_atomic(
             'network_lldp_runs_cancelled' => 0,
             'network_profile_leases_cleared' => 0,
             'svc_outbox_dead_lettered' => 0,
+            'westy_failure_outbox_dead_lettered' => 0,
             'jobs_expired' => 0,
             'tool_invocations_expired' => 0,
             'patch_targets_failed' => 0,
@@ -1518,6 +1535,23 @@ function mp_tenant_lifecycle_atomic(
                 throw new TenantLifecycleInvalid('tenant service-outbox shutdown failed');
             }
             $counts['svc_outbox_dead_lettered'] = $svcOutbox->rowCount();
+
+            // Westy has no success/recovery wire event. Terminalize only unsent failure rows so a
+            // later reactivation cannot release stale provider incidents for a suspended tenant.
+            if (mp_westy_failure_lifecycle_tables_present($pdo)) {
+                $westyOutbox = $pdo->prepare(
+                    "UPDATE westy_failure_outbox
+                        SET attempts=max_attempts, last_error='tenant_lifecycle', next_attempt_at=?,
+                            dead_lettered_at=COALESCE(dead_lettered_at, ?)
+                      WHERE tenant_id=? AND delivered_at IS NULL AND dead_lettered_at IS NULL"
+                );
+                $lifecycleAt = gmdate('Y-m-d H:i:s');
+                if (!$westyOutbox instanceof PDOStatement
+                    || $westyOutbox->execute([$lifecycleAt, $lifecycleAt, $tenantId]) !== true) {
+                    throw new TenantLifecycleInvalid('tenant Westy failure-outbox shutdown failed');
+                }
+                $counts['westy_failure_outbox_dead_lettered'] = $westyOutbox->rowCount();
+            }
 
             $tools = $pdo->prepare(
                 "UPDATE tool_invocations ti

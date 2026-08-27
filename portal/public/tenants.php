@@ -108,6 +108,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                                 . ' network_lldp_runs=' . $counts['network_lldp_runs_cancelled']
                                 . ' network_profile_leases=' . $counts['network_profile_leases_cleared']
                                 . ' svc=' . $counts['svc_outbox_dead_lettered']
+                                . ' westy_failures=' . $counts['westy_failure_outbox_dead_lettered']
                                 . ' jobs=' . $counts['jobs_expired']
                                 . ' tools=' . $counts['tool_invocations_expired']
                                 . ' patch_targets=' . $counts['patch_targets_failed']
