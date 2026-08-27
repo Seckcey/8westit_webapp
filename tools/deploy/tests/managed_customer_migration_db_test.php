@@ -192,16 +192,16 @@ try {
     $clientColumns = $pdo->query("SELECT column_name,column_type,is_nullable,column_default,collation_name
         FROM information_schema.columns WHERE table_schema=" . $pdo->quote($schema)
         . " AND table_name='clients' AND column_name IN('suite_customer_id','suite_customer_version')
-        ORDER BY ordinal_position")->fetchAll();
+        ORDER BY ordinal_position")->fetchAll(PDO::FETCH_NUM);
     migration_check(count($clientColumns) === 2
-        && $clientColumns[0]['column_name'] === 'suite_customer_id'
-        && strtolower((string)$clientColumns[0]['column_type']) === 'char(36)'
-        && $clientColumns[0]['is_nullable'] === 'YES'
-        && $clientColumns[0]['collation_name'] === 'ascii_bin'
-        && $clientColumns[1]['column_name'] === 'suite_customer_version'
-        && strtolower((string)$clientColumns[1]['column_type']) === 'int unsigned'
-        && $clientColumns[1]['is_nullable'] === 'NO'
-        && (string)$clientColumns[1]['column_default'] === '0',
+        && $clientColumns[0][0] === 'suite_customer_id'
+        && strtolower((string)$clientColumns[0][1]) === 'char(36)'
+        && $clientColumns[0][2] === 'YES'
+        && $clientColumns[0][4] === 'ascii_bin'
+        && $clientColumns[1][0] === 'suite_customer_version'
+        && strtolower((string)$clientColumns[1][1]) === 'int unsigned'
+        && $clientColumns[1][2] === 'NO'
+        && (string)$clientColumns[1][3] === '0',
         'client identity columns have exact nullable-legacy and binary UUID shape');
 
     $legacy = $pdo->query('SELECT suite_customer_id,suite_customer_version FROM clients WHERE id=7')->fetch();
@@ -210,9 +210,9 @@ try {
         'existing client remains valid as unadopted NULL/version 0');
 
     $table = $pdo->query("SELECT engine,table_collation FROM information_schema.tables WHERE table_schema="
-        . $pdo->quote($schema) . " AND table_name='managed_customer_outbox'")->fetch();
-    migration_check(is_array($table) && $table['engine'] === 'InnoDB'
-        && $table['table_collation'] === 'utf8mb4_bin', 'outbox uses exact transactional binary table shape');
+        . $pdo->quote($schema) . " AND table_name='managed_customer_outbox'")->fetch(PDO::FETCH_NUM);
+    migration_check(is_array($table) && $table[0] === 'InnoDB'
+        && $table[1] === 'utf8mb4_bin', 'outbox uses exact transactional binary table shape');
 
     $foreignKeys = $pdo->query("SELECT referenced_table_name FROM information_schema.key_column_usage
         WHERE table_schema=" . $pdo->quote($schema)
