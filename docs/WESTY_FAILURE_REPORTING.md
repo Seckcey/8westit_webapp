@@ -1,22 +1,39 @@
 # Westy provider-failure reporting to Safeharbor
 
-## Current status — source only, default off, not deployed
+## Current status — production foundation deployed dark; genuine-failure canary waiting
 
-This slice was prepared on 2026-08-27 from Milepost `origin/main` at
-`ae0f97ab7163fd2d8dfd6d8a2674c206c7df6201`. Git history is authoritative for its later merge status.
+PR #412 merged as `c1473d41a9eb2da38959b140bbadaaaf5f7aa776`, and exact-main CI
+`33090532088` passed. Production audit `33091475788`, migration apply `33091627244`, idempotent replay
+`33091739659`, post-migration audit `33091880231`, protected deploy `33092072837`, and final audit
+`33092166851` all passed. The accepted production SHA is
+`c1473d41a9eb2da38959b140bbadaaaf5f7aa776`.
 
-It is **not a production claim**. At this checkpoint:
+Before the protected migration, the first four-file migration-tool sync hit a Bash numeric-test typo after
+creating its tool-only backup. Its error rollback was verified: both pre-existing tools were byte-identical
+to their starting copies, both new tools remained absent, and no application, database, or configuration
+state changed. The corrected sync then installed all four exact reviewed hashes successfully, with backup
+`/srv/8west/backups/milepost/20260827T160605Z-pre-westy-failure-tools-c1473d4`.
 
-- the database migration has not been applied in production;
-- the Milepost portal code has not been deployed in production;
-- the Safeharbor `milepost-westy` source identity and its dedicated secret have not been installed in
-  production;
-- `westy_failure_reporting.enabled` remains false, both allowlists are empty, and the delivery cron is not
-  scheduled; and
-- no 8 West IT canary has been delivered.
+The first migration produced exact empty S2 after a verified logical backup and bounded pre-DDL recovery
+intent, then wrote the matching migration receipt. The replay reported `MIGRATION ALREADY APPLIED`, reused
+that receipt, preserved zero health and zero failure rows, and created no new backup, intent, or DDL. The
+portal release then replayed the same already-applied migration and deployed the exact accepted source.
 
-Merging the source does not turn this feature on. Database migration, portal deployment, server-only
-configuration, one genuine 8 West IT canary, and worker scheduling are separate controlled steps.
+The production foundation is installed but deliberately asleep:
+
+- Safeharbor has exactly one active `8west` / `milepost-westy` source identity, with `last_seen_at` still
+  null;
+- Safeharbor and Milepost have a matching dedicated secret only in protected server configuration; its
+  value is never printed or recorded here;
+- `westy_failure_reporting.enabled` is false, the tenant and service allowlists are both empty, and there
+  is no recurring Westy failure worker;
+- a manual worker check stopped at the disabled gate and made no network request; and
+- `westy_provider_health` and `westy_failure_outbox` both have zero rows, so no 8 West IT canary has been
+  delivered.
+
+The canary waits for a **genuine** `8west` provider-call failure or empty reply. Do not break a credential,
+invent customer text, or fake an outage to create one. Until that real event exists and the manual canary
+passes, keep the sender off, keep both allowlists empty, and do not schedule the worker.
 
 ## The simple rule
 
@@ -150,7 +167,9 @@ target SHA. Never copy a secret into workflow input or an artifact.
 
 ## Controlled activation order
 
-Keep every switch off while completing these steps in order:
+Steps 1-6 were completed by the production foundation checkpoint above, with every switch still off. Steps
+7-8 remain closed until a genuine `8west` failure exists and the manual canary passes. The full order is
+retained here so future operators do not skip a gate:
 
 1. Deploy and verify Safeharbor's restricted Westy receiver first.
 2. A human operator creates the Safeharbor source identity named exactly `milepost-westy`, binds it to the
@@ -249,5 +268,5 @@ This slice does not:
 - send a successful or recovered event;
 - send customer questions, chat transcripts, replies, emails, endpoint data, telemetry bodies, response
   bodies, or credentials;
-- provision the Safeharbor source identity or secret; or
+- auto-provision the Safeharbor source identity or secret from Milepost; or
 - change the separate customer-directory, Logbook, alert, invoice, remote-control, or report-delivery paths.

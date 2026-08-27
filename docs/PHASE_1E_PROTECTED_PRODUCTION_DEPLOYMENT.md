@@ -150,13 +150,28 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `f19b07a0868a9d4bd62f8a386c9e2bca91c067a1` is the accepted live portal state as of 2026-08-27 PDT.
-> PR #406 separates the protected local SQL tenant id from the stable 8 West ID suite-tenant id in the
-> Logbook export contract. Exact-main CI `33053651714`, pre-deploy audit `33054131219`, protected deploy
-> `33054187476`, and zero-delta final audit `33054261996` passed. `config.php` was untouched, the new
-> suite-tenant field remains unconfigured, and the export therefore remains closed; no dispatcher or
-> schedule was activated. **Next
-> `expected_current_sha=f19b07a0868a9d4bd62f8a386c9e2bca91c067a1`.**
+> `c1473d41a9eb2da38959b140bbadaaaf5f7aa776` is the accepted live portal state as of 2026-08-27 PDT.
+> PR #412 adds the failure-only Westy-to-Safeharbor outbox. Exact-main CI `33090532088`, protected audit
+> `33091475788`, migration apply `33091627244`, idempotent replay `33091739659`, post-migration audit
+> `33091880231`, deploy `33092072837`, and zero-delta final audit `33092166851` passed. The migration is
+> exact empty S2. The dedicated `8west` / `milepost-westy` identity and matching protected secret are
+> installed, but delivery stays dark: the sender is false, both allowlists are empty, no worker is scheduled,
+> and both new tables have zero rows. The first canary waits for a genuine `8west` provider failure; a success
+> emits no recovery or close event, so any ticket remains human-owned. **Next
+> `expected_current_sha=c1473d41a9eb2da38959b140bbadaaaf5f7aa776`.**
+>
+> Earlier accepted production, now historical:
+> `bc0110614605f4f615b44d4061147100f0eccf32` carried PR #410's tenant-wide managed-customer activation.
+> Exact-main CI `33072645994`, pre-deploy audit `33073334073`, deploy `33073409560`, and zero-delta final
+> audit `33073483221` passed. The exact `8west` producer and minute worker delivered the ordered 8 West IT
+> v2/v3 canary to Safeharbor without creating tickets or endpoint actions.
+>
+> Earlier accepted production, now historical:
+> `f19b07a0868a9d4bd62f8a386c9e2bca91c067a1` carried PR #406's separation of the protected local SQL tenant
+> id from the stable 8 West ID suite-tenant id in the Logbook export contract. Exact-main CI `33053651714`,
+> pre-deploy audit `33054131219`, protected deploy `33054187476`, and zero-delta final audit `33054261996`
+> passed. The suite-tenant field remained unconfigured, so the export stayed closed and no dispatcher or
+> schedule was activated.
 >
 > Earlier accepted production, now historical:
 > `8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8` carried PR #404's default-off managed-customer directory and

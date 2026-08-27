@@ -28,10 +28,12 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = 'f19b07a0868a9d4bd62f8a386c9e2bca91c067a1';
+const CURRENT_PRODUCTION_SHA = 'c1473d41a9eb2da38959b140bbadaaaf5f7aa776';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  'bc0110614605f4f615b44d4061147100f0eccf32',  // PR #410 tenant-wide managed-customer activation (superseded by PR #412 Westy failure-reporting dark production foundation, 2026-08-27)
+  'f19b07a0868a9d4bd62f8a386c9e2bca91c067a1',  // PR #406 stable Logbook suite-tenant export contract (superseded by PR #410 tenant-wide managed-customer activation, 2026-08-27)
   '8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8',  // PR #404 default-off managed-customer foundation (superseded by PR #406 stable suite-tenant export contract, 2026-08-27)
   'a598bad9979177c4f7553769c10e314e53c0aab1',  // PR #400 Windows service-monitor containment (superseded by the default-off managed-customer foundation, 2026-08-27)
   'e99f4ea51b735f662af3f6ec719871bd4ad16d53',  // Custom metrics + RS256/JWKS verifier release (superseded by PR #400 Windows service-monitor containment, 2026-08-24)
