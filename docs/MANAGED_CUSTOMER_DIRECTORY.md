@@ -1,24 +1,23 @@
 # Managed customer directory producer contract
 
-**Release state (2026-08-27): the additive database foundation, original Milepost producer, and
-sender-allowlist/lifecycle-operator hardening are merged and production-exact at
-`5971d352c7d3fb569187b0589c09b9b730cfd63b` through PR #408.** The controlled 8 West IT canary is complete:
-customer `4ebaeefa-b101-47f8-ac76-e49ab309d272`, event `dce77b64-e382-466d-b4e3-5cf5bd7ce74b`, delivered
-exactly once with HTTP 200. Milepost records the outbox row delivered with `attempts=0` and no dead-letter
-mark. Safeharbor has exactly one 8 West IT client, one customer binding, and one immutable event receipt.
+**Release state (2026-08-27): live for the exact `8west` tenant through PR #410 / production release
+`bc0110614605f4f615b44d4061147100f0eccf32`.** The original controlled 8 West IT v1 event remains delivered
+exactly once with HTTP 200. The tenant-wide route was then proved without making a fake customer: the supported
+operator froze v2 with the temporary name `8 West IT (sync canary)` and v3 restoring `8 West IT` before any
+network call. Two trapped one-shot worker runs delivered v2 and v3 in order, each HTTP 200 with zero failures;
+a third run found zero due work.
 
-The canary preserved the existing 277 tickets and 541 messages. The new 8 West IT client has zero tickets,
-contacts, time entries, portal edges, or report edges. Milepost's sender is OFF; Safeharbor's signed receiver
-remains ON for the exact `8west` tenant. No scheduler or worker is installed for recurring dispatch. The
-root-only production receipt is
-`/srv/8west/backups/customer-sync/20260827T114420Z-8west-it-canary`. Recurring dispatch and Logbook remain
-separate, unclaimed operations. This channel makes no identity grant, financial entry, ticket, or endpoint
-action.
+Production now has `enabled=true`, `tenant_slugs=['8west']`, `customer_ids=[]`, and
+`tenant_wide_slugs=['8west']`. Exactly one root-owned one-minute worker entry is installed. Its first scheduled
+run was clean with zero due work. Milepost client 8 and Safeharbor client 13 both finish at source version 3
+with the name `8 West IT`; all three immutable receipts remain. The canary preserved the existing 277 tickets,
+541 messages, and four Safeharbor clients, and created no identity, financial, ticket, or endpoint action. The
+scratch-restored backup and root-only evidence are in
+`/srv/8west/backups/milepost/20260827T132729Z-pre-managed-customer-tenant-wide`. Logbook activation remains a
+separate operation.
 
-**In review, not live:** the tenant-wide dispatch slice adds an explicit default-empty
-`tenant_wide_slugs` gate for future customers. It does not change enqueue behavior, the current production
-switch, or the exact UUID canary path. A tenant-wide route is accepted only when the same slug is also in the
-primary tenant allowlist and the worker proves the customer's complete ordered outbox lineage under lock.
+The tenant-wide route is accepted only when the same slug is also in the primary tenant allowlist and the
+worker proves the customer's complete ordered outbox lineage under lock.
 
 ## Ownership
 
@@ -208,11 +207,12 @@ to the signed-in MSP organization; it must never use the mutable slug as an auth
    its frozen v1 event, and allow only the returned UUID. No Logbook activation is claimed.
 7. **Done as one bounded canary:** prove the one approved event, manually run one worker tick, turn the
    Milepost sender back OFF, and verify the exact Safeharbor receipt/customer binding.
-8. **In review, not live:** merge and deploy the default-off tenant-wide routing code with
-   `tenant_wide_slugs=[]`; this is a code-only release and requires no database migration.
-9. **Pending:** prove one real tenant-wide customer lifecycle event, then separately install recurring
-   dispatch. Logbook remains a separate operation;
-   identity grants, financial records, endpoint control, and ticket auto-closure stay outside this channel.
+8. **Done:** PR #410 merged and deployed the default-off tenant-wide routing code at `bc011061`; no database
+   migration was required.
+9. **Done for Milepost -> Safeharbor:** 8 West IT v2/v3 proved tenant-wide ordered delivery, the real name was
+   restored, and one recurring worker was installed after a zero-due third canary. Logbook remains a separate
+   operation; identity grants, financial records, endpoint control, and ticket auto-closure stay outside this
+   channel.
 
 ## Tenant-wide activation and rollback
 
@@ -251,8 +251,8 @@ database object.
 PR #404 merged as `8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8`; exact-main CI and every protected
 audit/migrate/deploy gate passed. Production verified exact S2, seven unchanged legacy clients, zero adopted
 clients, and zero outbox events. That remains the historical pre-canary foundation evidence. PR #408 later
-shipped the hardened producer at the exact production commit named above, and the bounded canary evidence is
-recorded at the top of this document. No recurring dispatch or Logbook activation is claimed.
+shipped the hardened producer, and PR #410 added tenant-wide routing. The current production activation and
+bounded canary evidence are recorded at the top of this document. Logbook activation is not claimed here.
 
 See [`deployment/MANAGED_CUSTOMER_OUTBOX_DB_FOUNDATION_2026_08_26.md`](deployment/MANAGED_CUSTOMER_OUTBOX_DB_FOUNDATION_2026_08_26.md)
 for the protected migration states, evidence requirements, and backup/restore boundary.
