@@ -1,7 +1,36 @@
 # Managed Customer Outbox — Protected Database Foundation
 
-**State:** implementation candidate only. Nothing in this record proves a commit, push, production migration,
-portal deployment, worker schedule, secret installation, or customer delivery.
+**State (2026-08-27): production database foundation and portal deployed at
+`8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8`, DEFAULT OFF.** This record proves the protected migration and
+portal deployment. It does not prove a worker schedule, secret installation, canary, or customer delivery;
+all four remain absent.
+
+## Accepted production evidence
+
+- Source: PR #404, head `940ac872d62a4ba2c069c57d3532ae693f69ef24`, merged to `main` as
+  `8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8`.
+- CI: PR run `33049240341` and exact-main run `33049707578` both completed successfully.
+- Protected sequence: audit `33050236090`, first migration apply `33050313380`, idempotent second apply
+  `33050380643`, pre-deploy audit `33050456636`, deploy `33050533427`, and final audit `33050608591` all
+  completed successfully at the same exact SHA.
+- Database rollback artifact:
+  `/srv/8west/apps/milepost/deploy-state/backups/milepost-dbbackup-20260827T073517Z-8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8.sql`,
+  77,267,905 bytes, SHA-256 `0f0e919cc75f3ce1b0596954cebcc7e079a750cbcd1cdb66db1c95c6b5aacf70`.
+- The bounded migration intent and accepted receipt are beside that backup. The prior server-tool rollback
+  point is `/srv/8west/backups/milepost/20260827T073131Z-pre-managed-customer-outbox-tools`; the portal
+  rollback point is
+  `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260827T073838Z-8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8.isasJ7`.
+- First apply verified exact empty S2, preserved all seven legacy clients, adopted zero clients, and created
+  zero durable events. The second protected apply reported `MIGRATION ALREADY APPLIED` without new DDL or a
+  replacement backup. Final audit verified the live tree byte-for-byte at the accepted SHA.
+- The protected config SHA-256 remained
+  `8572fd9fed2ca3bf2c1ed9ab96c8f2db5f0808352da010f0909788dba63a7dd3`; it contains no
+  `managed_customer_dispatch` block. The CLI worker file is deployed but has zero root/system cron entries.
+  Public `/login.php` returns HTTP 200 and signed-out `/` returns the expected HTTP 302 login redirect.
+
+Therefore the shelves and locked worker are live, while delivery remains dark. No customer was created or
+adopted, no request was sent, and no identity, ticket, endpoint, or financial record was changed by this
+release.
 
 ## What this migration does
 

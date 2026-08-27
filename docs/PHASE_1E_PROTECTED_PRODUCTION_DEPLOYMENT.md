@@ -150,11 +150,18 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `a598bad9979177c4f7553769c10e314e53c0aab1` is the accepted live portal state as of 2026-08-24 PDT.
-> PR #400 merged the durable Windows service-monitor containment. Pre-deploy audit `32757363504` proved
-> the prior `e99f4ea51b735f662af3f6ec719871bd4ad16d53` baseline, protected deploy `32757587912` advanced the
-> portal, and zero-delta post-audit `32757735212` re-read the new marker and returned `AUDIT OK`. **Next
-> `expected_current_sha=a598bad9979177c4f7553769c10e314e53c0aab1`.**
+> `8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8` is the accepted live portal state as of 2026-08-27 PDT.
+> PR #404 added the default-off managed-customer directory and outbox foundation. Exact-main CI
+> `33049707578`, pre-deploy audit `33050456636`, protected deploy `33050533427`, and zero-delta final audit
+> `33050608591` passed. Seven legacy clients stayed unadopted, S2 remained exact and empty, and no dispatcher
+> config or schedule was installed. **Next
+> `expected_current_sha=8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8`.**
+>
+> Earlier accepted production, now historical:
+> `a598bad9979177c4f7553769c10e314e53c0aab1` carried PR #400's durable Windows service-monitor containment.
+> Pre-deploy audit `32757363504` proved the prior `e99f4ea51b735f662af3f6ec719871bd4ad16d53`
+> baseline, protected deploy `32757587912` advanced the portal, and zero-delta post-audit `32757735212`
+> re-read that accepted marker and returned `AUDIT OK`.
 >
 > Earlier accepted production, now historical:
 > `e99f4ea51b735f662af3f6ec719871bd4ad16d53` carried PR #397's migration-free custom metrics and PR #398's
