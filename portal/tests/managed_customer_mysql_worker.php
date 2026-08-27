@@ -161,6 +161,7 @@ try {
     }
     $CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
     $CONFIG['managed_customer_dispatch']['customer_ids'] = [$customerId];
+    $CONFIG['managed_customer_dispatch']['tenant_wide_slugs'] = [];
     $sender = static function (string $rawBody, ?string &$error, ?int &$status) use (
         $deliveryLog,
         $workerId

@@ -254,6 +254,7 @@ try {
             'enabled'=>true,
             'tenant_slugs'=>[],
             'customer_ids'=>[],
+            'tenant_wide_slugs'=>[],
             'endpoint'=>'https://safeharbor.example.invalid/api/svc/customers.php',
             'hmac_secret'=>str_repeat('a', 64),
             'timeout_seconds'=>1,
@@ -555,6 +556,73 @@ try {
             . $pdo->quote((string)$adopted['customer_id']) . ' AND delivered_at IS NOT NULL')->fetchColumn() === 2,
         'MySQL locked-row dispatch enforces active-before-rename ordering');
 
+    $managedMysqlStage = 'tenant_wide_lineage';
+    $pdo->exec("UPDATE managed_customer_outbox SET delivered_at=COALESCE(delivered_at,UTC_TIMESTAMP())
+        WHERE tenant_id=1");
+    $tenantWideClientId = mp_active_tenant_write($pdo, 1,
+        fn(PDO $transactionPdo): int => mp_managed_customer_create_client(
+            $transactionPdo, 1, 'Tenant Wide Customer'
+        ));
+    $tenantWideCustomerId = (string)$pdo->query(
+        "SELECT suite_customer_id FROM clients WHERE id=$tenantWideClientId"
+    )->fetchColumn();
+    mp_active_tenant_write($pdo, 1,
+        fn(PDO $transactionPdo): array => mp_managed_customer_rename_client(
+            $transactionPdo, 1, $tenantWideClientId, 'Tenant Wide Customer', 1, 'Tenant Wide Renamed'
+        ));
+    mp_active_tenant_write($pdo, 1,
+        fn(PDO $transactionPdo): array => mp_managed_customer_delete_client(
+            $transactionPdo, 1, $tenantWideClientId
+        ));
+    $tenantWideInsert = $pdo->prepare('INSERT INTO managed_customer_outbox
+        (tenant_id,suite_customer_id,event_id,source_version,status,payload_json,next_attempt_at)
+        VALUES (?,?,?,?,?,?,UTC_TIMESTAMP())');
+    foreach ([
+        [4, 'active', 'Tenant Wide Reactivated'],
+        [5, 'inactive', 'Tenant Wide Reactivated'],
+    ] as [$version, $status, $displayName]) {
+        $eventId = mp_managed_customer_uuidv4();
+        $tenantWideInsert->execute([
+            1,
+            $tenantWideCustomerId,
+            $eventId,
+            $version,
+            $status,
+            json_encode(mp_managed_customer_payload(
+                '8west', $tenantWideCustomerId, $version, $displayName, $status, $eventId,
+                1787875200 + $version
+            ), JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+        ]);
+    }
+    $tenantWidePayloads = [];
+    $tenantWideSender = static function (string $rawBody, ?string &$error, ?int &$status) use (
+        &$tenantWidePayloads
+    ): bool {
+        $tenantWidePayloads[] = json_decode($rawBody, true, 8, JSON_THROW_ON_ERROR);
+        $status = 200;
+        return true;
+    };
+    $CONFIG['managed_customer_dispatch']['customer_ids'] = [];
+    $CONFIG['managed_customer_dispatch']['tenant_wide_slugs'] = ['8west'];
+    $tenantWideResults = [
+        mp_managed_customer_dispatch_due($pdo, 10, $tenantWideSender),
+        mp_managed_customer_dispatch_due($pdo, 10, $tenantWideSender),
+        mp_managed_customer_dispatch_due($pdo, 10, $tenantWideSender),
+        mp_managed_customer_dispatch_due($pdo, 10, $tenantWideSender),
+        mp_managed_customer_dispatch_due($pdo, 10, $tenantWideSender),
+        mp_managed_customer_dispatch_due($pdo, 10, $tenantWideSender),
+    ];
+    managed_mysql_check(
+        array_slice($tenantWideResults, 0, 5) === array_fill(
+            0, 5, ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0]
+        )
+        && $tenantWideResults[5] === ['due'=>0,'sent'=>0,'failed'=>0,'dead'=>0]
+        && array_column($tenantWidePayloads, 'source_version') === [1, 2, 3, 4, 5]
+        && array_column($tenantWidePayloads, 'status')
+            === ['active', 'active', 'inactive', 'active', 'inactive'],
+        'MySQL tenant-wide route proves ordered rename, inactive, reactivation, and later inactive'
+    );
+
     $activeV1 = $pdo->query('SELECT * FROM managed_customer_outbox WHERE suite_customer_id='
         . $pdo->quote((string)$adopted['customer_id']) . ' AND source_version=1')->fetch();
     $replaySnapshot = serialize($pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll());
@@ -562,6 +630,8 @@ try {
     $suspender->exec("SET SESSION innodb_lock_wait_timeout=1");
     $replayCalls = 0;
     $replayHeldTenantLock = false;
+    $CONFIG['managed_customer_dispatch']['customer_ids'] = [(string)$adopted['customer_id']];
+    $CONFIG['managed_customer_dispatch']['tenant_wide_slugs'] = [];
     $replay = mp_managed_customer_replay_delivered(
         $pdo,
         1,

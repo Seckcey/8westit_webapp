@@ -51,6 +51,7 @@ return [
         'enabled' => true,
         'tenant_slugs' => [],
         'customer_ids' => [],
+        'tenant_wide_slugs' => [],
         'endpoint' => 'https://safeharbor.example.invalid/api/svc/customers.php',
         'hmac_secret' => str_repeat('a', 64),
         'timeout_seconds' => 1,

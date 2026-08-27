@@ -15,6 +15,11 @@ root-only production receipt is
 separate, unclaimed operations. This channel makes no identity grant, financial entry, ticket, or endpoint
 action.
 
+**In review, not live:** the tenant-wide dispatch slice adds an explicit default-empty
+`tenant_wide_slugs` gate for future customers. It does not change enqueue behavior, the current production
+switch, or the exact UUID canary path. A tenant-wide route is accepted only when the same slug is also in the
+primary tenant allowlist and the worker proves the customer's complete ordered outbox lineage under lock.
+
 ## Ownership
 
 Milepost owns the stable suite customer identifier and supplies tenant/asset/telemetry context. Safeharbor
@@ -62,19 +67,33 @@ The JSON object has exactly these eight keys; no wrapper or extra field is part 
 `managed_customer_dispatch.enabled=true`. The endpoint is HTTPS with the exact path
 `/api/svc/customers.php`; TLS peer/host verification is mandatory and redirects are refused.
 
-Delivery also requires both strict sender lists:
+Delivery also requires three strict sender lists:
 
 ```php
 'tenant_slugs' => [],
 'customer_ids' => [],
+'tenant_wide_slugs' => [],
 ```
 
-Both default empty, so `enabled=true` alone still sends nothing. Lists must be sequential, canonical,
+All default empty, so `enabled=true` alone still sends nothing. Lists must be sequential, canonical,
 duplicate-free, and at most 256 entries: lower-case tenant slugs and lower-case UUIDv4 customer ids only.
-Malformed lists fail the tick. The tenant is checked before candidate selection, customer ids constrain the
-SQL selection itself, and both lists are read again after the exact row lock. A row removed from approval
-inside the running process remains untouched and consumes no attempt; a later config-file change takes effect
-on the next short-lived worker process.
+`tenant_wide_slugs` must be an exact subset of `tenant_slugs`; a tenant-wide entry without the primary tenant
+entry invalidates the whole tick. Malformed lists fail rather than being partly accepted.
+
+`customer_ids` remains the narrow exact-UUID canary route. When an exact UUID is present, it takes precedence
+and retains the existing ordered active/rename/inactive behavior. `tenant_wide_slugs` allows any managed
+customer in that one tenant only after a locked proof establishes all of the following:
+
+- source version 1 exists, is a canonical `active` event, and matches every duplicated outbox field;
+- versions are contiguous from 1 through the candidate with no gap or reordered row;
+- every earlier version was successfully delivered and was not dead-lettered;
+- later `active` and `inactive` versions may alternate for explicit reactivation, but never skip a version; and
+- the candidate still matches the exact row selected before the lock.
+
+A skipped version, malformed frozen body, inactive v1, undelivered predecessor, removed route, or changed candidate
+stops without a network call or attempt increment. The primary tenant is checked before candidate selection;
+the three lists are read again after the exact row lock. A config-file change takes effect on the next
+short-lived worker process. Exact replay remains UUID-only and cannot be broadened by tenant-wide mode.
 
 Headers are:
 
@@ -147,7 +166,8 @@ new client id, stable customer UUID, source version, and frozen event id; those 
 only values needed to prepare the sender and Logbook customer allowlists.
 
 Exact replay is intentionally not requeue. It accepts only an already-delivered immutable event and requires
-the current dispatch switch plus both current sender allowlists. Plan validates without sending; apply signs
+the current dispatch switch, primary tenant allowlist, and exact customer UUID allowlist. Tenant-wide routing
+never authorizes replay. Plan validates without sending; apply signs
 and POSTs the original frozen JSON bytes with a fresh authentication timestamp. Validation and send hold the
 same active tenant registry row lock so suspension cannot race delivery. Replay never updates attempts,
 delivery/dead-letter timestamps, error fields, or any other outbox column.
@@ -188,8 +208,45 @@ to the signed-in MSP organization; it must never use the mutable slug as an auth
    its frozen v1 event, and allow only the returned UUID. No Logbook activation is claimed.
 7. **Done as one bounded canary:** prove the one approved event, manually run one worker tick, turn the
    Milepost sender back OFF, and verify the exact Safeharbor receipt/customer binding.
-8. **Pending:** separately approve and install recurring dispatch. Logbook remains a separate operation;
+8. **In review, not live:** merge and deploy the default-off tenant-wide routing code with
+   `tenant_wide_slugs=[]`; this is a code-only release and requires no database migration.
+9. **Pending:** prove one real tenant-wide customer lifecycle event, then separately install recurring
+   dispatch. Logbook remains a separate operation;
    identity grants, financial records, endpoint control, and ticket auto-closure stay outside this channel.
+
+## Tenant-wide activation and rollback
+
+Recurring dispatch can be safely enabled **after**, not before, one tenant-wide production canary succeeds.
+The earlier 8 West IT delivery proves the exact UUID route; it does not by itself prove the broader route.
+Use this exact order:
+
+1. Require a green PR and exact-main CI, then run the protected Milepost audit and code deploy. The release
+   changes no schema. Verify the deployed commit, portal health, unchanged protected config hash, and that the
+   worker still prints `dispatch disabled`.
+2. Back up the root-owned production config and `/etc/cron.d/milepost` with hashes and modes. Confirm the
+   Safeharbor receiver still accepts only `8west`, the dedicated customer-directory secret is present without
+   printing it, and no customer-dispatch cron/process already exists.
+3. Add `tenant_wide_slugs => []` first. Preserve the exact `tenant_slugs => ['8west']` boundary and existing
+   exact UUID canary entry. Lint the config, verify the parsed lists, and keep `enabled=false`.
+4. For the first separately approved real customer created in Milepost, record only its bounded client,
+   customer, and event identifiers. Verify its active v1 was atomically frozen and no unrelated tenant or
+   customer row changed.
+5. Set `tenant_wide_slugs => ['8west']`, turn `enabled=true`, run one worker tick manually with a shell trap
+   that restores `enabled=false`, and verify one exact HTTP 200 receipt, one Milepost delivery mark, and one
+   matching Safeharbor customer/binding/receipt. Verify tickets, endpoints, identity, and financial tables did
+   not change.
+6. After that canary is clean, leave the tenant-wide list exact, turn the transport on, and add one root-owned
+   entry to the existing canonical `/etc/cron.d/milepost`. Run the PHP worker as `www-data`, retain the
+   worker's bounded count-only output, verify one clean scheduled tick, and confirm there is exactly one
+   scheduler entry. Database row locks and the receiver's immutable receipt make overlapping selection
+   idempotent, but the canonical schedule must still avoid duplicate entries.
+
+Rollback is configuration-first and preserves evidence: remove the scheduler entry, set `enabled=false`, set
+`tenant_wide_slugs=[]`, and verify no customer-dispatch process remains. Restore the hashed config/cron backups
+only if their pre-change identities still match. Do not delete outbox rows or automatically delete a customer
+already received by Safeharbor; pending rows remain durable for review, and already delivered rows remain the
+audit record. A code rollback may then use Milepost's protected release rollback because this slice adds no
+database object.
 
 PR #404 merged as `8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8`; exact-main CI and every protected
 audit/migrate/deploy gate passed. Production verified exact S2, seven unchanged legacy clients, zero adopted
