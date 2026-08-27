@@ -165,6 +165,8 @@ $ddl = [
     "CREATE TABLE clients (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
         name VARCHAR(128) NOT NULL, notes TEXT NULL, archived TINYINT NOT NULL DEFAULT 0,
         UNIQUE KEY uq_clients_tenant_name (tenant_id, name)) ENGINE=InnoDB",
+    "CREATE TABLE managed_customer_outbox (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
         username VARCHAR(64) NOT NULL, email VARCHAR(190) NULL, is_active TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE scripts (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NULL,
