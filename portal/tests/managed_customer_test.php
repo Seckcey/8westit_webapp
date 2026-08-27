@@ -1,0 +1,317 @@
+<?php
+/**
+ * Managed-customer identity/outbox contract. Hermetic: private fixture, SQLite, no network/config.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+
+$passes = 0;
+$failures = 0;
+function check(bool $condition, string $name): void
+{
+    global $passes, $failures;
+    if ($condition) { $passes++; echo "PASS $name\n"; }
+    else { $failures++; echo "FAIL $name\n"; }
+}
+function throws(callable $callback, string $class): bool
+{
+    try { $callback(); } catch (Throwable $e) { return $e instanceof $class; }
+    return false;
+}
+
+$repoRoot = dirname(__DIR__, 2);
+$tempParent = realpath(sys_get_temp_dir());
+if ($tempParent === false) { fwrite(STDERR, "No temporary directory.\n"); exit(2); }
+$prefix = 'milepost-managed-customer-test-';
+$fixture = $tempParent . DIRECTORY_SEPARATOR . $prefix . bin2hex(random_bytes(8));
+$removeFixture = static function (string $root) use ($tempParent, $prefix): void {
+    $real = realpath($root);
+    if ($real === false || is_link($root) || !str_starts_with(basename($real), $prefix)) return;
+    $normalized = str_replace('\\', '/', $real);
+    $parent = str_replace('\\', '/', $tempParent);
+    if (!str_starts_with($normalized, $parent . '/')) return;
+    $iterator = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($real, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::CHILD_FIRST
+    );
+    foreach ($iterator as $entry) {
+        $path = $entry->getPathname();
+        if (is_link($path) || $entry->isFile()) @unlink($path);
+        elseif ($entry->isDir()) @rmdir($path);
+    }
+    @rmdir($real);
+};
+register_shutdown_function(static function () use ($removeFixture, $fixture): void { $removeFixture($fixture); });
+
+$libDir = $fixture . DIRECTORY_SEPARATOR . 'portal' . DIRECTORY_SEPARATOR . 'lib';
+$configDir = $fixture . DIRECTORY_SEPARATOR . 'portal' . DIRECTORY_SEPARATOR . 'config';
+if (!mkdir($libDir, 0700, true) || !mkdir($configDir, 0700, true)) {
+    fwrite(STDERR, "Could not create fixture.\n"); exit(2);
+}
+foreach (['bootstrap.php', 'tenancy.php', 'managed_customer.php'] as $file) {
+    if (!copy($repoRoot . DIRECTORY_SEPARATOR . 'portal' . DIRECTORY_SEPARATOR . 'lib'
+        . DIRECTORY_SEPARATOR . $file, $libDir . DIRECTORY_SEPARATOR . $file)) {
+        fwrite(STDERR, "Could not copy fixture library.\n"); exit(2);
+    }
+}
+$fixtureConfig = <<<'PHP'
+<?php
+return [
+    'db' => ['host'=>'127.0.0.1','name'=>'unused','user'=>'unused','pass'=>'unused','charset'=>'utf8mb4'],
+    'managed_customer_dispatch' => [
+        'enabled' => false,
+        'endpoint' => 'https://safeharbor.example.invalid/api/svc/customers.php',
+        'hmac_secret' => str_repeat('a', 64),
+        'timeout_seconds' => 1,
+    ],
+];
+PHP;
+if (file_put_contents($configDir . DIRECTORY_SEPARATOR . 'config.php', $fixtureConfig) !== strlen($fixtureConfig)) {
+    fwrite(STDERR, "Could not write fixture config.\n"); exit(2);
+}
+
+if (!function_exists('mb_internal_encoding')) { function mb_internal_encoding($encoding = null) { return true; } }
+if (!function_exists('mb_strlen')) { function mb_strlen($value, $encoding = null) { return strlen((string)$value); } }
+if (!function_exists('mb_substr')) {
+    function mb_substr($value, $start, $length = null, $encoding = null) {
+        return substr((string)$value, (int)$start, $length === null ? null : (int)$length);
+    }
+}
+
+require_once $libDir . DIRECTORY_SEPARATOR . 'managed_customer.php';
+
+$uuids = [];
+for ($i = 0; $i < 40; $i++) $uuids[] = mp_managed_customer_uuidv4();
+check(count(array_unique($uuids)) === 40, 'UUID generator does not repeat its fixture sample');
+check(count(array_filter($uuids, 'mp_managed_customer_uuidv4_valid')) === 40,
+    'suite customer ids are lower-case RFC4122 UUIDv4 values');
+check(!mp_managed_customer_uuidv4_valid(strtoupper($uuids[0])), 'upper-case UUID is outside the frozen contract');
+
+$customerId = $uuids[0];
+$eventId = $uuids[1];
+$payload = mp_managed_customer_payload('8west', $customerId, 1, '8 West IT', 'active', $eventId, 1787702400);
+check(array_keys($payload) === [
+    'schema_version', 'tenant_slug', 'customer_id', 'source_version',
+    'display_name', 'status', 'event_id', 'occurred_at',
+], 'v1 event has exactly the frozen eight fields in canonical order');
+check($payload['schema_version'] === 1 && $payload['tenant_slug'] === '8west'
+    && $payload['customer_id'] === $customerId && $payload['source_version'] === 1
+    && $payload['display_name'] === '8 West IT' && $payload['status'] === 'active'
+    && $payload['event_id'] === $eventId && $payload['occurred_at'] === '2026-08-26T00:00:00Z',
+    'v1 event retains strict field types and UTC second precision');
+check(mp_managed_customer_event_valid($payload)
+    && !mp_managed_customer_event_valid(array_merge($payload, ['extra' => true]))
+    && !mp_managed_customer_event_valid(array_merge($payload, ['schema_version' => '1']))
+    && !mp_managed_customer_event_valid(array_merge($payload, ['occurred_at' => '2026-02-31T00:00:00Z'])),
+    'pre-send validator accepts only exact fields, strict types, and a real UTC timestamp');
+check(throws(fn() => mp_managed_customer_payload('8west', $customerId, 0, 'Bad', 'active', $eventId), InvalidArgumentException::class)
+    && throws(fn() => mp_managed_customer_payload('8west', $customerId, 1, ' Bad ', 'active', $eventId), InvalidArgumentException::class)
+    && throws(fn() => mp_managed_customer_payload('8west', $customerId, 1, "Bad\u{0085}Name", 'active', $eventId), InvalidArgumentException::class)
+    && throws(fn() => mp_managed_customer_payload('8west', $customerId, 1, 'Bad', 'deleted', $eventId), InvalidArgumentException::class),
+    'payload builder rejects nonpositive version, noncanonical/control name, and unknown status');
+
+$body = (string)json_encode($payload, JSON_UNESCAPED_SLASHES);
+$signature = mp_managed_customer_sign_request($body, 'fixture-secret', 1787702400);
+$expectedSignature = hash_hmac(
+    'sha256',
+    "safeharbor-suite-customer-sync-v1\n1787702400\n" . $body,
+    'fixture-secret'
+);
+check($signature === ['timestamp' => '1787702400', 'signature' => $expectedSignature],
+    'HMAC is domain-separated and covers timestamp plus exact raw bytes');
+check(mp_managed_customer_backoff_seconds(1) === 60
+    && mp_managed_customer_backoff_seconds(2) === 300
+    && mp_managed_customer_backoff_seconds(3) === 900
+    && mp_managed_customer_backoff_seconds(4) === 3600
+    && mp_managed_customer_backoff_seconds(9) === 3600,
+    'retry schedule is 1m, 5m, 15m, then 1h');
+
+$receipt = json_encode([
+    'ok' => true,
+    'event_id' => $eventId,
+    'customer_id' => $customerId,
+    'source_version' => 1,
+    'status' => 'active',
+], JSON_UNESCAPED_SLASHES);
+check(is_string($receipt) && mp_managed_customer_validate_response($receipt, 200, $payload) === null,
+    'exact value-matching HTTP 200 receipt is terminal success');
+$extraReceipt = json_encode(array_merge(json_decode((string)$receipt, true), ['extra' => true]));
+$wrongReceipt = json_encode(array_merge(json_decode((string)$receipt, true), ['event_id' => $uuids[2]]));
+$stringVersionReceipt = json_encode(array_merge(json_decode((string)$receipt, true), ['source_version' => '1']));
+check(mp_managed_customer_validate_response((string)$extraReceipt, 200, $payload) === 'invalid_response'
+    && mp_managed_customer_validate_response((string)$wrongReceipt, 200, $payload) === 'invalid_response'
+    && mp_managed_customer_validate_response((string)$stringVersionReceipt, 200, $payload) === 'invalid_response'
+    && mp_managed_customer_validate_response((string)$receipt, 201, $payload) === 'http_201',
+    'extra, mismatched, coerced, and broad-2xx receipts are retryable failures');
+
+check(mp_managed_customer_dispatch_enabled() === false, 'dispatcher is default-off in the fixture');
+$CONFIG['managed_customer_dispatch']['enabled'] = true;
+check(mp_managed_customer_dispatch_enabled() === true, 'dispatcher requires literal true to enable');
+$CONFIG['managed_customer_dispatch']['enabled'] = 'true';
+check(mp_managed_customer_dispatch_enabled() === false, 'truthy strings cannot enable delivery');
+$CONFIG['managed_customer_dispatch']['enabled'] = true;
+
+$pdo = new PDO('sqlite::memory:', null, null, [
+    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+]);
+$pdo->exec("CREATE TABLE tenants (id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, status TEXT NOT NULL)");
+$pdo->exec("CREATE TABLE clients (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, name TEXT NOT NULL, notes TEXT,
+    suite_customer_id TEXT NULL UNIQUE, suite_customer_version INTEGER NOT NULL DEFAULT 0)");
+$pdo->exec("CREATE TABLE agents (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER)");
+$pdo->exec("CREATE TABLE enrollment_keys (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER)");
+$pdo->exec("CREATE TABLE managed_customer_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, suite_customer_id TEXT NOT NULL,
+    event_id TEXT NOT NULL UNIQUE, source_version INTEGER NOT NULL, status TEXT NOT NULL,
+    payload_json TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 10,
+    last_error TEXT NOT NULL DEFAULT '', last_http_status INTEGER NULL, next_attempt_at TEXT NOT NULL,
+    delivered_at TEXT NULL, dead_lettered_at TEXT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(suite_customer_id, source_version))");
+$pdo->exec("INSERT INTO tenants (id,slug,status) VALUES (1,'8west','active'),(2,'other','active')");
+tenant_bind(1);
+
+$clientId = mp_active_tenant_write($pdo, 1,
+    fn(PDO $transactionPdo): int => mp_managed_customer_create_client($transactionPdo, 1, '8 West IT', 'test company'));
+$client = $pdo->query("SELECT * FROM clients WHERE id = $clientId")->fetch();
+$active = $pdo->query("SELECT * FROM managed_customer_outbox WHERE tenant_id=1 ORDER BY id")->fetch();
+$activePayload = json_decode((string)$active['payload_json'], true);
+check(is_array($client) && mp_managed_customer_uuidv4_valid((string)$client['suite_customer_id'])
+    && (int)$client['suite_customer_version'] === 1, 'ordinary creation stores one stable suite customer id at version 1');
+check(is_array($activePayload) && $activePayload['customer_id'] === $client['suite_customer_id']
+    && $activePayload['display_name'] === '8 West IT' && $activePayload['status'] === 'active'
+    && $activePayload['source_version'] === 1, 'ordinary creation freezes its matching active v1 event atomically');
+
+$beforeReserved = (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox')->fetchColumn();
+check(throws(
+    fn() => mp_active_tenant_write($pdo, 1,
+        fn(PDO $transactionPdo): int => mp_managed_customer_create_client(
+            $transactionPdo, 1, MP_HOUSE_RECLAIM_CLIENT_NAME, MP_HOUSE_RECLAIM_CLIENT_NOTE
+        )),
+    TenantLifecycleInvalid::class
+) && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox')->fetchColumn() === $beforeReserved,
+    'ordinary helper refuses the reserved reclaim name without an event');
+
+$reservedInsert = $pdo->prepare('INSERT INTO clients (tenant_id,name,notes) VALUES (?,?,?)');
+$reservedInsert->execute([1, MP_HOUSE_RECLAIM_CLIENT_NAME, MP_HOUSE_RECLAIM_CLIENT_NOTE]);
+$reservedId = (int)$pdo->lastInsertId();
+$reservedResult = mp_active_tenant_write($pdo, 1,
+    fn(PDO $transactionPdo): array => mp_managed_customer_delete_client($transactionPdo, 1, $reservedId));
+check($reservedResult['ok'] === false
+    && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE id=$reservedId")->fetchColumn() === 1
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox')->fetchColumn() === $beforeReserved,
+    'reserved reclaim client remains byte-for-byte outside managed-customer lifecycle');
+
+$blockedId = mp_active_tenant_write($pdo, 1,
+    fn(PDO $transactionPdo): int => mp_managed_customer_create_client($transactionPdo, 1, 'Blocked Client'));
+$pdo->exec("INSERT INTO agents (client_id) VALUES ($blockedId)");
+$beforeBlockedDelete = (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox')->fetchColumn();
+$blockedResult = mp_active_tenant_write($pdo, 1,
+    fn(PDO $transactionPdo): array => mp_managed_customer_delete_client($transactionPdo, 1, $blockedId));
+check($blockedResult['ok'] === false
+    && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE id=$blockedId")->fetchColumn() === 1
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox')->fetchColumn() === $beforeBlockedDelete,
+    'device/enrollment ownership guard still prevents deletion and emits no inactive event');
+
+$deleteResult = mp_active_tenant_write($pdo, 1,
+    fn(PDO $transactionPdo): array => mp_managed_customer_delete_client($transactionPdo, 1, $clientId));
+$history = $pdo->query("SELECT suite_customer_id,source_version,status,payload_json
+    FROM managed_customer_outbox WHERE suite_customer_id=" . $pdo->quote((string)$client['suite_customer_id'])
+    . ' ORDER BY source_version')->fetchAll();
+check($deleteResult['ok'] === true && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE id=$clientId")->fetchColumn() === 0,
+    'ordinary deletion removes the local client only after its event is frozen');
+check(count($history) === 2 && (int)$history[0]['source_version'] === 1 && $history[0]['status'] === 'active'
+    && (int)$history[1]['source_version'] === 2 && $history[1]['status'] === 'inactive'
+    && $history[0]['suite_customer_id'] === $history[1]['suite_customer_id'],
+    'deleted customer keeps active/inactive version history under one stable id');
+
+$pdo->exec("INSERT INTO clients (tenant_id,name,notes) VALUES (1,'Legacy Client','before migration')");
+$legacyId = (int)$pdo->lastInsertId();
+$legacyResult = mp_active_tenant_write($pdo, 1,
+    fn(PDO $transactionPdo): array => mp_managed_customer_delete_client($transactionPdo, 1, $legacyId));
+$legacyEvents = $pdo->query("SELECT suite_customer_id,source_version,status FROM managed_customer_outbox
+    WHERE payload_json LIKE '%Legacy Client%' ORDER BY id")->fetchAll();
+check($legacyResult['ok'] === true && count($legacyEvents) === 2
+    && mp_managed_customer_uuidv4_valid((string)$legacyEvents[0]['suite_customer_id'])
+    && $legacyEvents[0]['suite_customer_id'] === $legacyEvents[1]['suite_customer_id']
+    && (int)$legacyEvents[0]['source_version'] === 1 && $legacyEvents[0]['status'] === 'active'
+    && (int)$legacyEvents[1]['source_version'] === 2 && $legacyEvents[1]['status'] === 'inactive',
+    'pre-migration client deletion adopts active v1 before emitting inactive v2');
+
+// Isolate delivery ordering: active must complete on one tick before inactive is even eligible.
+$pdo->exec('DELETE FROM agents');
+$pdo->exec('DELETE FROM clients WHERE name <> ' . $pdo->quote(MP_HOUSE_RECLAIM_CLIENT_NAME));
+$pdo->exec('DELETE FROM managed_customer_outbox');
+$orderedId = mp_active_tenant_write($pdo, 1,
+    fn(PDO $transactionPdo): int => mp_managed_customer_create_client($transactionPdo, 1, 'Ordered Customer'));
+mp_active_tenant_write($pdo, 1,
+    fn(PDO $transactionPdo): array => mp_managed_customer_delete_client($transactionPdo, 1, $orderedId));
+$sentPayloads = [];
+$success = static function (string $rawBody, ?string &$error, ?int &$status) use (&$sentPayloads): bool {
+    $sentPayloads[] = json_decode($rawBody, true);
+    $status = 200;
+    return true;
+};
+$firstDrain = mp_managed_customer_dispatch_due($pdo, 10, $success);
+$secondDrain = mp_managed_customer_dispatch_due($pdo, 10, $success);
+check($firstDrain === ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0]
+    && $secondDrain === ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0]
+    && ($sentPayloads[0]['status'] ?? null) === 'active'
+    && ($sentPayloads[1]['status'] ?? null) === 'inactive',
+    'dispatcher never lets inactive overtake the preceding active version');
+
+$pdo->exec('DELETE FROM managed_customer_outbox');
+$retryId = mp_active_tenant_write($pdo, 1,
+    fn(PDO $transactionPdo): int => mp_managed_customer_create_client($transactionPdo, 1, 'Retry Customer'));
+$pdo->exec('UPDATE managed_customer_outbox SET max_attempts=2');
+$failure = static function (string $rawBody, ?string &$error, ?int &$status): bool {
+    $error = 'http_503';
+    $status = 503;
+    return false;
+};
+$retryOne = mp_managed_customer_dispatch_due($pdo, 10, $failure);
+$pdo->exec("UPDATE managed_customer_outbox SET next_attempt_at='2000-01-01 00:00:00'");
+$retryTwo = mp_managed_customer_dispatch_due($pdo, 10, $failure);
+$deadRow = $pdo->query('SELECT attempts,last_error,last_http_status,dead_lettered_at FROM managed_customer_outbox')->fetch();
+check($retryOne['failed'] === 1 && $retryOne['dead'] === 0
+    && $retryTwo['failed'] === 1 && $retryTwo['dead'] === 1
+    && (int)$deadRow['attempts'] === 2 && $deadRow['last_error'] === 'http_503'
+    && (int)$deadRow['last_http_status'] === 503 && $deadRow['dead_lettered_at'] !== null
+    && mp_managed_customer_dispatch_due($pdo, 10, $failure)['due'] === 0,
+    'failed exact receipt backs off, dead-letters at the cap, and is not retried forever');
+
+// Drop the outbox last: failure must roll the client insert back with no local-only customer.
+$beforeAtomic = (int)$pdo->query('SELECT COUNT(*) FROM clients')->fetchColumn();
+$pdo->exec('DROP TABLE managed_customer_outbox');
+check(throws(
+    fn() => mp_active_tenant_write($pdo, 1,
+        fn(PDO $transactionPdo): int => mp_managed_customer_create_client($transactionPdo, 1, 'Must Roll Back')),
+    PDOException::class
+) && (int)$pdo->query('SELECT COUNT(*) FROM clients')->fetchColumn() === $beforeAtomic,
+    'outbox failure rolls back client creation instead of creating a local-only customer');
+
+$clientsSource = (string)file_get_contents($repoRoot . '/portal/public/clients.php');
+$deploySource = (string)file_get_contents($repoRoot . '/portal/public/deploy.php');
+check(substr_count($clientsSource, 'mp_managed_customer_create_client(') === 1
+    && substr_count($deploySource, 'mp_managed_customer_create_client(') === 1
+    && !str_contains($clientsSource, 'INSERT INTO clients')
+    && !str_contains($deploySource, 'INSERT INTO clients'),
+    'both and only ordinary UI creation paths use the managed-customer helper');
+check(substr_count($clientsSource, 'mp_managed_customer_delete_client(') === 1,
+    'ordinary UI deletion uses the inactive-event helper');
+
+$migration = (string)file_get_contents($repoRoot . '/portal/db/migrations/2026-08-26_managed_customer_outbox.sql');
+check(str_contains($migration, 'ADD COLUMN suite_customer_id')
+    && str_contains($migration, 'ADD COLUMN suite_customer_version')
+    && str_contains($migration, 'CREATE TABLE IF NOT EXISTS managed_customer_outbox')
+    && !preg_match('/FOREIGN KEY\s*\([^)]*client/iu', $migration),
+    'migration is additive and outbox history has no client-delete foreign key');
+check(str_contains($migration, 'dead_lettered_at') && str_contains($migration, 'next_attempt_at')
+    && str_contains($migration, 'UNIQUE KEY uq_managed_customer_event')
+    && str_contains($migration, 'UNIQUE KEY uq_managed_customer_version'),
+    'migration pins retry, dead-letter, event idempotency, and version idempotency columns');
+
+tenant_unbind();
+echo "\n$passes passed, $failures failed\n";
+exit($failures === 0 ? 0 : 1);

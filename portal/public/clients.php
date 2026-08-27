@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
+require_once __DIR__ . '/../lib/managed_customer.php';
 require_once __DIR__ . '/../lib/onboarding.php';
 enforce_https();
 $user = require_login();
@@ -22,11 +23,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         } else {
             try {
                 mp_active_tenant_write(db(), tenant_require(), static function (PDO $pdo) use ($name, $notes): void {
-                    tenant_query(
-                        $pdo,
-                        'INSERT INTO clients (tenant_id, name, notes) VALUES (?,?,?)',
-                        [tenant_require(), $name, $notes]
-                    );
+                    mp_managed_customer_create_client($pdo, tenant_require(), $name, $notes);
                 });
                 $_SESSION['mp_flash'] = ['ok', 'Client added.'];
             } catch (PDOException $e) {
@@ -42,33 +39,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 db(),
                 tenant_require(),
                 static function (PDO $pdo) use ($clientId): array {
-                    $owned = tenant_prepare(
-                        $pdo,
-                        'SELECT c.id, c.tenant_id, c.name, c.notes,
-                                (SELECT COUNT(*) FROM agents a WHERE a.client_id = c.id) AS agent_count,
-                                (SELECT COUNT(*) FROM enrollment_keys k WHERE k.client_id = c.id) AS key_count
-                           FROM clients c WHERE c.id = ? AND c.tenant_id = ? FOR UPDATE',
-                        tenant_require()
-                    );
-                    $owned->execute([$clientId, tenant_require()]);
-                    $client = $owned->fetch();
-                    if (!$client) return ['ok' => false, 'error' => 'Unknown client.'];
-                    if (mp_house_reclaim_client_row_reserved($client)) {
-                        return ['ok' => false, 'error' => 'The reserved reclaim client cannot be deleted.'];
-                    }
-                    if ((int)$client['agent_count'] > 0 || (int)$client['key_count'] > 0) {
-                        return ['ok' => false, 'error' => 'Move every device and remove every enrollment key before deleting this client.'];
-                    }
-                    $delete = tenant_prepare(
-                        $pdo,
-                        'DELETE FROM clients WHERE id = ? AND tenant_id = ?',
-                        tenant_require()
-                    );
-                    $delete->execute([$clientId, tenant_require()]);
-                    if ($delete->rowCount() !== 1) {
-                        throw new TenantLifecycleInvalid('client deletion was not committed');
-                    }
-                    return ['ok' => true, 'error' => null];
+                    return mp_managed_customer_delete_client($pdo, tenant_require(), $clientId);
                 }
             );
             $_SESSION['mp_flash'] = !empty($deleted['ok'])

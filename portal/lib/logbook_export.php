@@ -53,6 +53,7 @@ class LogbookExportInvalid extends RuntimeException {}
 class LogbookExportUnavailable extends RuntimeException {}
 
 const MP_LOGBOOK_EXPORT_PATH = '/api/svc/logbook_export.php';
+const MP_LOGBOOK_EXPORT_SCHEMA_VERSION = 2;
 const MP_LOGBOOK_EXPORT_MAX_BODY = 4096;
 const MP_LOGBOOK_EXPORT_MAX_LIMIT = 500;
 const MP_LOGBOOK_EXPORT_KINDS = ['clients', 'agents', 'lan_nodes'];
@@ -116,7 +117,11 @@ function mp_logbook_export_request(string $rawBody): array
     if (!is_array($in) || array_is_list($in)) throw new LogbookExportInvalid('invalid request');
 
     foreach (array_keys($in) as $key) {
-        if (!in_array($key, ['kind', 'cursor', 'limit'], true)) throw new LogbookExportInvalid('invalid request');
+        if (!in_array($key, ['schema_version', 'kind', 'cursor', 'limit'], true)) throw new LogbookExportInvalid('invalid request');
+    }
+
+    if (($in['schema_version'] ?? null) !== MP_LOGBOOK_EXPORT_SCHEMA_VERSION) {
+        throw new LogbookExportInvalid('invalid request');
     }
 
     $kind = $in['kind'] ?? null;
@@ -131,7 +136,12 @@ function mp_logbook_export_request(string $rawBody): array
     if (!is_int($limit) || $limit < 1) throw new LogbookExportInvalid('invalid request');
     if ($limit > MP_LOGBOOK_EXPORT_MAX_LIMIT) $limit = MP_LOGBOOK_EXPORT_MAX_LIMIT;
 
-    return ['kind' => $kind, 'cursor' => $cursor, 'limit' => $limit];
+    return [
+        'schema_version' => MP_LOGBOOK_EXPORT_SCHEMA_VERSION,
+        'kind' => $kind,
+        'cursor' => $cursor,
+        'limit' => $limit,
+    ];
 }
 
 /**
@@ -228,32 +238,48 @@ function mp_logbook_export_fetch(PDO $pdo, int $tenantId, array $request): array
     // takes the tenant explicitly — which is exactly right here, because ours comes from the
     // credential and never from an ambient session.
     //
-    // The agents query does NOT go through the seam, and that is not an omission: `agents`,
-    // `inventory` and `lan_nodes` are not on `tenant_scoped_tables()` (they inherit their owner),
-    // so the seam would refuse the statement for touching nothing it scopes. It still carries
-    // `a.tenant_id = :tenant`, because the column exists and filtering on it is the correct read.
+    // The agents query also reaches `clients` to carry the canonical customer identity, so it goes
+    // through the seam too. Its other tables inherit their owner, and the explicit tenant predicate
+    // keeps that inheritance visible to both reviewers and the database.
+    // The tenant registry itself is the trusted source used to resolve a tenant, so it is not a
+    // tenant-scoped domain table. It is read directly by exact id, just like the other resolvers.
+    $tenantStatement = $pdo->prepare("SELECT slug FROM tenants WHERE id = ? AND status = 'active'");
+    if (!$tenantStatement instanceof PDOStatement || $tenantStatement->execute([$tenantId]) !== true) {
+        throw new LogbookExportUnavailable('tenant lookup failed');
+    }
+    $tenantSlug = $tenantStatement->fetchColumn();
+    if (!is_string($tenantSlug) || strlen($tenantSlug) > 64
+        || preg_match('/^[a-z0-9][a-z0-9-]*$/', $tenantSlug) !== 1) {
+        throw new LogbookExportUnavailable('tenant unavailable');
+    }
+
     $statement = match ($kind) {
         'clients' => tenant_prepare(
             $pdo,
-            'SELECT c.id, c.name, c.created_at,
+            'SELECT c.id, c.suite_customer_id, c.name, c.created_at,
                     (SELECT COUNT(*) FROM agents a WHERE a.client_id = c.id AND a.is_archived = 0) AS agent_count
                FROM clients c
               WHERE c.tenant_id = :tenant AND c.id > :cursor
               ORDER BY c.id LIMIT :limit',
             $tenantId
         ),
-        'agents' => $pdo->prepare(
-            'SELECT a.id, a.agent_uid, a.client_id, a.site, a.hostname, a.display_name,
+        'agents' => tenant_prepare(
+            $pdo,
+            'SELECT a.id, a.agent_uid, a.client_id, c.suite_customer_id AS customer_id,
+                    a.site, a.hostname, a.display_name,
                     a.os_name, a.os_version, a.agent_version, a.local_ip, a.public_ip, a.last_seen_at,
                     a.is_archived, i.data_json, i.updated_at AS inventory_updated_at
                FROM agents a
                LEFT JOIN inventory i ON i.agent_id = a.id
+               LEFT JOIN clients c ON c.id = a.client_id AND c.tenant_id = :tenant
               WHERE a.tenant_id = :tenant AND a.id > :cursor
-              ORDER BY a.id LIMIT :limit'
+              ORDER BY a.id LIMIT :limit',
+            $tenantId
         ),
         'lan_nodes' => tenant_prepare(
             $pdo,
-            'SELECT n.id, n.client_id, n.ip, n.mac, n.hostname, n.os_guess, n.open_ports,
+            'SELECT n.id, n.client_id, c.suite_customer_id AS customer_id,
+                    n.ip, n.mac, n.hostname, n.os_guess, n.open_ports,
                     n.is_online, n.is_gateway, n.matched_agent_id, n.first_seen_at, n.last_seen_at
                FROM lan_nodes n
                JOIN clients c ON c.id = n.client_id AND c.tenant_id = :tenant
@@ -286,9 +312,20 @@ function mp_logbook_export_fetch(PDO $pdo, int $tenantId, array $request): array
     }
 
     return [
+        'tenant_slug' => $tenantSlug,
         'items' => $items,
         'next_cursor' => count($items) === $limit ? $lastId : null,
     ];
+}
+
+/** Canonical suite customer identity, or null for a legacy client not adopted yet. PURE. */
+function mp_logbook_export_customer_id(mixed $value): ?string
+{
+    if (!is_string($value)) return null;
+    $id = strtolower(trim($value));
+    return preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', $id) === 1
+        ? $id
+        : null;
 }
 
 /**
@@ -312,6 +349,7 @@ function mp_logbook_export_client_row(array $row): array
 {
     return [
         'id' => (int) ($row['id'] ?? 0),
+        'customer_id' => mp_logbook_export_customer_id($row['suite_customer_id'] ?? null),
         'name' => (string) ($row['name'] ?? ''),
         'created_at' => isset($row['created_at']) ? (string) $row['created_at'] : null,
         'agent_count' => (int) ($row['agent_count'] ?? 0),
@@ -361,6 +399,7 @@ function mp_logbook_export_agent_row(array $row, ?string $inventoryJson, ?string
     return [
         'agent_uid' => (string) ($row['agent_uid'] ?? ''),
         'client_id' => isset($row['client_id']) && $row['client_id'] !== null ? (int) $row['client_id'] : null,
+        'customer_id' => mp_logbook_export_customer_id($row['customer_id'] ?? null),
         'site' => (string) ($row['site'] ?? ''),
         'hostname' => (string) ($row['hostname'] ?? ''),
         'display_name' => (string) ($row['display_name'] ?? ''),
@@ -390,6 +429,7 @@ function mp_logbook_export_lan_row(array $row): array
 {
     return [
         'client_id' => isset($row['client_id']) && $row['client_id'] !== null ? (int) $row['client_id'] : null,
+        'customer_id' => mp_logbook_export_customer_id($row['customer_id'] ?? null),
         'ip' => (string) ($row['ip'] ?? ''),
         'mac' => mp_logbook_export_mac($row['mac'] ?? null) ?? '',
         'hostname' => (string) ($row['hostname'] ?? ''),

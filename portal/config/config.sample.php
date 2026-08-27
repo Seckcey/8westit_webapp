@@ -335,6 +335,19 @@ return [
         'hmac_secret' => 'EXAMPLE_SVC_HMAC_SECRET',                        // server-only real value
     ],
 
+    // --- Suite customer directory delivery (Milepost -> Safeharbor) ---
+    // HARD KILL-SWITCH — DEFAULT OFF. Ordinary Milepost client creation/deletion still records a
+    // frozen, durable managed_customer_outbox event while this is off; only the HTTPS sender stops.
+    // Use a DEDICATED secret shared only with Safeharbor's /api/svc/customers.php receiver. Neither
+    // the existing alert `svc` secret nor any OIDC, agent, billing, or remote-control credential may
+    // open this channel. The worker accepts only an exact, value-matching HTTP 200 receipt.
+    'managed_customer_dispatch' => [
+        'enabled'         => false,
+        'endpoint'        => 'https://safeharbor.8westit.com/api/svc/customers.php',
+        'hmac_secret'     => 'CHANGE_ME_DEDICATED_CUSTOMER_DIRECTORY_HMAC_SECRET',
+        'timeout_seconds' => 12,
+    ],
+
     // --- Patch management (Phase 3) ---
     // HARD KILL-SWITCH — DEFAULT OFF. While false, supporting agents do NOT scan/report and the
     // portal shows no patch data. The MVP is scan-and-report only (Windows Update, no installs yet).

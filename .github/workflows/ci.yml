@@ -615,6 +615,17 @@ jobs:
           php portal/tests/svc_notify_test.php
           php portal/tests/svc_dispatch_driver_test.php
 
+      # Suite customer identity: both ordinary client-create paths, atomic active/inactive outbox,
+      # reserved reclaim isolation, strict receipt validation, ordered retries/dead-lettering, and
+      # the default-off CLI driver. Private SQLite/fixture trees only; no network or server config.
+      - name: Run managed customer directory tests (PHP, SQLite)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/managed_customer_test.php
+          php portal/tests/managed_customer_dispatch_driver_test.php
+          php tools/deploy/tests/managed_customer_outbox_verifier_test.php
+
       - name: Run LAN discovery + wake resolution tests (PHP, DB-free)
         shell: bash
         run: |
@@ -731,6 +742,7 @@ jobs:
           php tools/deploy/tests/script_community_mine_index_migration_db_test.php
           php portal/tests/script_community_runtime_db_test.php
           php tools/deploy/tests/onboarding_tutorial_state_migration_db_test.php
+          php tools/deploy/tests/managed_customer_migration_db_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
           php tools/deploy/tests/snmp_foundation_migration_db_test.php
           php tools/deploy/tests/snmp_client_secrets_migration_db_test.php

@@ -76,6 +76,8 @@ try {
 
 json_out([
     'ok' => true,
+    'schema_version' => MP_LOGBOOK_EXPORT_SCHEMA_VERSION,
+    'tenant_slug' => $page['tenant_slug'],
     'kind' => $request['kind'],
     'items' => $page['items'],
     'next_cursor' => $page['next_cursor'],

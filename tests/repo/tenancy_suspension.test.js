@@ -281,12 +281,15 @@ test('admin and client surfaces delegate to the protected lifecycle helpers', ()
     'tenant rows and slugs are permanent history');
 
   const clients = readN('portal/public/clients.php');
+  const managedCustomer = readN('portal/lib/managed_customer.php');
   assert.match(clients, /mp_house_reclaim_client_name_reserved\(tenant_require\(\), \$name\)/,
     'manual create must refuse the exact reserved name');
-  assert.match(clients, /mp_house_reclaim_client_row_reserved\(\$client\)/,
-    'manual delete must refuse the exact reserved row');
-  assert.match(clients, /agent_count[\s\S]*key_count[\s\S]*> 0/,
-    'client deletion must refuse while any device or enrollment key references it');
+  assert.match(clients, /mp_managed_customer_delete_client\(/,
+    'manual delete must delegate to the atomic customer lifecycle helper');
+  assert.match(managedCustomer, /mp_house_reclaim_client_row_reserved\(\$client\)/,
+    'the delegated manual delete must refuse the exact reserved row');
+  assert.match(managedCustomer, /agent_count[\s\S]*key_count[\s\S]*> 0/,
+    'the delegated client deletion must refuse while any device or enrollment key references it');
 
   const agent = readN('portal/public/agent.php');
   assert.match(agent, /if \(\$cid === null\)[\s\S]*Every device must belong to a client/,

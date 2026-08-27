@@ -162,6 +162,7 @@ check(tenant_bound() === null, 'scope is clear after internally-contained item f
 $drivers = [
     'alerts_dispatch.php', 'automation_run.php', 'script_dispatch.php',
     'patch_rollout.php', 'svc_dispatch.php', 'isolation_watch.php',
+    'managed_customer_dispatch.php',
 ];
 foreach ($drivers as $driver) {
     $source = file_get_contents($repoRoot . DIRECTORY_SEPARATOR . 'portal' . DIRECTORY_SEPARATOR . 'cron'

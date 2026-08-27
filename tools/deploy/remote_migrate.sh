@@ -78,7 +78,8 @@ mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK")" "$(mp_canon "
 # apply_self_healing_v2_migration.php + self_healing_v2_migration_contract.php, and
 # apply_script_catalog_provenance_migration.php + script_catalog_provenance_migration_contract.php, and
 # apply_script_community_foundation_migration.php + script_community_foundation_migration_contract.php, and
-# apply_script_community_mine_index_migration.php + script_community_mine_index_migration_contract.php); all
+# apply_script_community_mine_index_migration.php + script_community_mine_index_migration_contract.php,
+# and apply_managed_customer_outbox_migration.php + managed_customer_outbox_migration_contract.php); all
 # live beside
 # this script. NOTE for the first
 # run after a catalog addition: the new applier must be installed beside this script on the server
@@ -106,7 +107,9 @@ mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK")" "$(mp_canon "
    && -f "$HERE/script_community_foundation_migration_contract.php" \
    && -f "$HERE/apply_script_community_mine_index_migration.php" \
    && -f "$HERE/script_community_mine_index_migration_contract.php" \
-   && -f "$HERE/apply_smarter_alerts_v1_migration.php" ]] \
+   && -f "$HERE/apply_smarter_alerts_v1_migration.php" \
+   && -f "$HERE/apply_managed_customer_outbox_migration.php" \
+   && -f "$HERE/managed_customer_outbox_migration_contract.php" ]] \
   || mp_die "a migration applier is missing"
 
 # ── Private staging + cleanup + lock ownership (never force-remove another owner's lock). ────────────────
@@ -182,6 +185,7 @@ case "$MIG_ID" in
   "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION") APPLIER="$HERE/apply_script_community_foundation_migration.php" ;;
   "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX") APPLIER="$HERE/apply_script_community_mine_index_migration.php" ;;
   "$MPM_ID_SMARTER_ALERTS") APPLIER="$HERE/apply_smarter_alerts_v1_migration.php" ;;
+  "$MPM_ID_MANAGED_CUSTOMER_OUTBOX") APPLIER="$HERE/apply_managed_customer_outbox_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
 
@@ -274,6 +278,9 @@ if [[ "$MODE" == "audit" ]]; then
     mp_log "  scope        : the checksum-pinned applier admits only I0 (exact foundation, index absent) and I1 (exact foundation plus exact index); populated I1 receipt gaps recover evidence only and never rerun the ALTER"
   elif [[ "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" ]]; then
     mp_log "  action       : would CREATE the additive tenant-owned $TABLE workflow table (requires tenants + users; inserts no rows; never resolves or hides alerts) after a verified backup"
+  elif [[ "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" ]]; then
+    mp_log "  action       : would atomically ALTER clients with nullable stable suite identity/version fields, checkpoint exact empty S1, then CREATE the durable tenant-owned $TABLE (existing clients remain NULL/version 0; inserts no rows; performs no delivery) after a verified backup"
+    mp_log "  scope        : exact clients columns/order/unique/CHECK plus every outbox column/index/tenant FK/CHECK are verified; only pristine S0 and an identity-bound empty S1 are apply states"
   elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" ]]; then
     mp_log "  action       : would CREATE the additive $TABLE idempotency ledger (requires tenants; inserts no rows; runtime receiver remains DEFAULT-OFF) after a verified backup"
   elif [[ "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" ]]; then
@@ -313,6 +320,11 @@ PRE_FOUNDATION_SCHEMA_OK="$(pre_field foundation_schema_ok)"
 PRE_ROWS_ARE_PUBLICATION_ROWS="$(pre_field row_count_is_publication_row_count)"
 PRE_INDEX_EXISTS="$(pre_field index_exists)"
 PRE_INDEX_OK="$(pre_field index_ok)"
+PRE_PREREQUISITES_OK="$(pre_field prerequisites_ok)"
+PRE_CLIENTS_ROWS="$(pre_field clients_row_count)"
+PRE_ADOPTED_CLIENTS="$(pre_field adopted_client_count)"
+PRE_OUTBOX_ROWS="$(pre_field outbox_row_count)"
+PRE_ROWS_ARE_MANAGED_OBJECTS="$(pre_field row_count_is_managed_customer_object_count)"
 
 # Find a prior receipt for THIS migration + pinned checksum whose verification passed. Values are passed as
 # arguments to PHP (never interpolated into the code string).
@@ -605,7 +617,8 @@ find_verified_tenant_provision_intent() {
   return 1
 }
 
-# The four immutable ordered feature migrations may be resumed after the release tip advances. Their
+# Immutable migrations that opt into historical recovery (the four ordered feature migrations plus the
+# independent managed-customer outbox) may be resumed after the release tip advances. Their
 # original pre-DDL intent remains valid only when every identity field, filename, size, and backup byte is
 # still exact; return the historical target as a fourth field so any recovered receipt remains bound to
 # that same backup target. Older migration families keep the current-target verifier above unchanged.
@@ -701,6 +714,10 @@ find_verified_script_community_foundation_intent() {
 }
 
 find_verified_script_community_mine_index_intent() {
+  find_verified_historical_feature_intent
+}
+
+find_verified_managed_customer_outbox_intent() {
   find_verified_historical_feature_intent
 }
 
@@ -1302,6 +1319,82 @@ elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" ]]; then
      && "$PRE_COLUMN" == "false" && "$PRE_COLUMN_OK" == "false" \
      && "$PRE_PARTIAL_CREATE_OK" == "false" && "$PRE_DRIFT" == "false" ]] \
     || mp_die "REFUSED: script-community Mine-index I0 predecessor is not the exact foundation - manual review required"
+elif [[ "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" ]]; then
+  # The clients ALTER and outbox CREATE are separate MySQL auto-commits. S0 is the exact pristine base;
+  # S1 is only the exact empty clients extension; S2 is the exact final schema. Before the first receipt,
+  # S1/S2 recovery requires the original identity-bound intent and byte-exact backup. After a receipt,
+  # S2 may legitimately contain adopted customers and frozen lifecycle events.
+  [[ "$PRE_EXISTS" == "true" || "$PRE_EXISTS" == "false" ]] \
+    && [[ "$PRE_COLUMN" == "true" || "$PRE_COLUMN" == "false" ]] \
+    && [[ "$PRE_COLUMN_OK" == "true" || "$PRE_COLUMN_OK" == "false" ]] \
+    && [[ "$PRE_SCHEMA_OK" == "true" || "$PRE_SCHEMA_OK" == "false" ]] \
+    && [[ "$PRE_PARTIAL_CREATE_OK" == "true" || "$PRE_PARTIAL_CREATE_OK" == "false" ]] \
+    && [[ "$PRE_DRIFT" == "true" || "$PRE_DRIFT" == "false" ]] \
+    && [[ "$PRE_PREREQUISITES_OK" == "true" || "$PRE_PREREQUISITES_OK" == "false" ]] \
+    && [[ "$PRE_ROWS_ARE_MANAGED_OBJECTS" == "true" ]] \
+    && [[ "$PRE_ROWS" =~ ^[0-9]+$ && "$PRE_CLIENTS_ROWS" =~ ^[0-9]+$ \
+          && "$PRE_ADOPTED_CLIENTS" =~ ^[0-9]+$ && "$PRE_OUTBOX_ROWS" =~ ^[0-9]+$ ]] \
+    && (( PRE_ROWS == PRE_ADOPTED_CLIENTS + PRE_OUTBOX_ROWS )) \
+    && [[ "$PRE_RECOVERY_STATE" == "S0" || "$PRE_RECOVERY_STATE" == "S1" \
+          || "$PRE_RECOVERY_STATE" == "S2" || "$PRE_RECOVERY_STATE" == "DRIFT" ]] \
+    || mp_die "REFUSED: managed-customer outbox introspection contract is invalid"
+
+  if MANAGED_CUSTOMER_OUTBOX_RECEIPT="$(find_strong_migration_receipt "$MIG_ID")"; then
+    if [[ "$PRE_RECOVERY_STATE" == "S2" && "$PRE_EXISTS" == "true" \
+          && "$PRE_COLUMN" == "true" && "$PRE_COLUMN_OK" == "true" \
+          && "$PRE_SCHEMA_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+          && "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" ]]; then
+      mp_log "MIGRATION ALREADY APPLIED: managed-customer S2 is exact with a matching receipt (${PRE_ADOPTED_CLIENTS} adopted clients and ${PRE_OUTBOX_ROWS} durable events preserved)."
+      mp_log "  receipt: $(basename "$MANAGED_CUSTOMER_OUTBOX_RECEIPT")"
+      exit 0
+    fi
+    mp_die "REFUSED: receipted managed-customer schema no longer matches the pinned S2 post-state - manual review required"
+  fi
+
+  if [[ "$PRE_DRIFT" == "true" || "$PRE_RECOVERY_STATE" == "DRIFT" \
+        || "$PRE_PREREQUISITES_OK" != "true" ]]; then
+    mp_die "REFUSED: managed-customer prerequisites or objects are malformed, populated at S1, or in a non-resumable order - manual review required"
+  fi
+
+  MANAGED_CUSTOMER_OUTBOX_PARTIAL_RECOVERY="false"
+  if [[ "$PRE_RECOVERY_STATE" == "S2" ]]; then
+    if [[ "$PRE_EXISTS" == "true" && "$PRE_COLUMN" == "true" && "$PRE_COLUMN_OK" == "true" \
+          && "$PRE_SCHEMA_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+          && "$PRE_ROWS" == "0" && "$PRE_ADOPTED_CLIENTS" == "0" && "$PRE_OUTBOX_ROWS" == "0" ]] \
+        && INTENT_FIELDS="$(find_verified_managed_customer_outbox_intent)"; then
+      IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT RECOVERY_INTENT_TARGET <<< "$INTENT_FIELDS"
+      RECOVERY_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+      RECEIPT_FILE="$(write_migration_receipt "$RECOVERY_TS" "$RECOVERY_BACKUP_BASE" "$RECOVERY_BACKUP_SHA" "$RECOVERY_INTENT_TARGET")" \
+        || mp_die "could not write the recovered migration receipt"
+      mp_log "MIGRATION RECOVERED: exact empty managed-customer S2 verified; original backup verified byte-for-byte. No DDL was replayed."
+      mp_log "  prepared: $RECOVERY_PREPARED_AT"
+      mp_log "  receipt : $(basename "$RECEIPT_FILE")"
+      exit 0
+    fi
+    if [[ "$PRE_ROWS" != "0" ]]; then
+      mp_die "REFUSED: populated managed-customer S2 exists without a matching receipt - manual review required"
+    fi
+    mp_die "REFUSED: exact empty managed-customer S2 exists without a matching receipt or verified pre-DDL intent - manual review required"
+  elif [[ "$PRE_RECOVERY_STATE" == "S1" ]]; then
+    if [[ "$PRE_EXISTS" == "false" && "$PRE_COLUMN" == "true" && "$PRE_COLUMN_OK" == "true" \
+          && "$PRE_SCHEMA_OK" == "false" && "$PRE_PARTIAL_CREATE_OK" == "true" \
+          && "$PRE_ROWS" == "0" && "$PRE_ADOPTED_CLIENTS" == "0" && "$PRE_OUTBOX_ROWS" == "0" ]] \
+        && INTENT_FIELDS="$(find_verified_managed_customer_outbox_intent)"; then
+      IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT RECOVERY_INTENT_TARGET <<< "$INTENT_FIELDS"
+      MANAGED_CUSTOMER_OUTBOX_PARTIAL_RECOVERY="true"
+      mp_log "NOTE: exact empty managed-customer S1 exists; resuming only the outbox CREATE with the original verified backup."
+    else
+      mp_die "REFUSED: managed-customer S1 requires the exact empty clients extension plus matching verified pre-DDL intent and original backup - manual review required"
+    fi
+  elif [[ "$PRE_RECOVERY_STATE" == "S0" ]]; then
+    [[ "$PRE_EXISTS" == "false" && "$PRE_COLUMN" == "false" && "$PRE_COLUMN_OK" == "false" \
+       && "$PRE_SCHEMA_OK" == "false" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+       && "$PRE_DRIFT" == "false" && "$PRE_ROWS" == "0" \
+       && "$PRE_ADOPTED_CLIENTS" == "0" && "$PRE_OUTBOX_ROWS" == "0" ]] \
+      || mp_die "REFUSED: managed-customer S0 prerequisite is not exact - manual review required"
+  else
+    mp_die "REFUSED: managed-customer recovery state is not an admitted S0/S1/S2 state - manual review required"
+  fi
 elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" && "$PRE_EXISTS" == "true" ]]; then
   if [[ "$PRE_SCHEMA_OK" == "true" && "$PRE_ROWS" == "0" ]] && RECEIPT="$(find_matching_receipt)"; then
     mp_log "MIGRATION ALREADY APPLIED: $TABLE exists with the exact empty schema and a matching receipt."
@@ -1402,7 +1495,8 @@ if [[ "${ONBOARDING_PARTIAL_RECOVERY:-false}" == "true" || "${SNMP_PARTIAL_RECOV
       || "${SNMP_IFH_PARTIAL_RECOVERY:-false}" == "true" \
       || "${SNMP_NRULES_PARTIAL_RECOVERY:-false}" == "true" \
       || "${SELF_HEALING_V2_PARTIAL_RECOVERY:-false}" == "true" \
-      || "${SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY:-false}" == "true" ]]; then
+      || "${SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY:-false}" == "true" \
+      || "${MANAGED_CUSTOMER_OUTBOX_PARTIAL_RECOVERY:-false}" == "true" ]]; then
   # Keep the original pre-DDL rollback point. The intent verifier immediately above already re-hashed
   # this exact backup before authorizing the partial foreign-key resume.
   TS="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -1459,7 +1553,8 @@ if [[ ( "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARD
         || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "$MIG_ID" == "$MPM_ID_SELF_HEALING_V2" \
         || "$MIG_ID" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" \
         || "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" \
-        || "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" || "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" ) \
+        || "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" || "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" \
+        || "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" ) \
       && "${ONBOARDING_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_CLIENT_PARTIAL_RECOVERY:-false}" != "true" \
@@ -1470,7 +1565,8 @@ if [[ ( "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARD
       && "${SNMP_IFH_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_NRULES_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SELF_HEALING_V2_PARTIAL_RECOVERY:-false}" != "true" \
-      && "${SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY:-false}" != "true" ]]; then
+      && "${SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY:-false}" != "true" \
+      && "${MANAGED_CUSTOMER_OUTBOX_PARTIAL_RECOVERY:-false}" != "true" ]]; then
   INTENT_FILE="$MP_BACKUP_ROOT/milepost-migration-intent-$TS-$TARGET_SHA.json"
   INTENT_TMP="$(mktemp "$MP_BACKUP_ROOT/.mp-migration-intent-$TS-$TARGET_SHA.tmp.XXXXXX")" \
     || mp_die "could not create the pre-DDL recovery-intent temporary file"
@@ -1537,6 +1633,32 @@ if [[ "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" ]]; then
      && "$APPLY_PARTIAL_CREATE_OK" == "false" && "$APPLY_DRIFT" == "false" ]] \
     || mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
+if [[ "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" ]]; then
+  # The protected applier checkpoints S1 internally. Close the runner side by requiring exact empty S2,
+  # unchanged legacy client count, and the full managed-object count contract before writing a receipt.
+  # shellcheck disable=SC2016
+  managed_apply_field() { printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '$j=json_decode(stream_get_contents(STDIN),true);$k=$argv[1];echo is_bool($j[$k]??null)?($j[$k]?"true":"false"):(string)($j[$k]??"");' "$1"; }
+  APPLY_RECOVERY_STATE="$(managed_apply_field recovery_state)"
+  APPLY_EXISTS="$(managed_apply_field table_exists)"
+  APPLY_COLUMN="$(managed_apply_field column_exists)"
+  APPLY_COLUMN_OK="$(managed_apply_field column_ok)"
+  APPLY_SCHEMA_OK="$(managed_apply_field schema_ok)"
+  APPLY_PARTIAL_CREATE_OK="$(managed_apply_field partial_create_ok)"
+  APPLY_DRIFT="$(managed_apply_field drift)"
+  APPLY_PREREQUISITES_OK="$(managed_apply_field prerequisites_ok)"
+  APPLY_CLIENTS_ROWS="$(managed_apply_field clients_row_count)"
+  APPLY_ADOPTED_CLIENTS="$(managed_apply_field adopted_client_count)"
+  APPLY_OUTBOX_ROWS="$(managed_apply_field outbox_row_count)"
+  APPLY_ROWS_ARE_MANAGED_OBJECTS="$(managed_apply_field row_count_is_managed_customer_object_count)"
+  [[ "$apply_rows" == "0" && "$APPLY_RECOVERY_STATE" == "S2" \
+     && "$APPLY_EXISTS" == "true" && "$APPLY_COLUMN" == "true" && "$APPLY_COLUMN_OK" == "true" \
+     && "$APPLY_SCHEMA_OK" == "true" && "$APPLY_PARTIAL_CREATE_OK" == "false" \
+     && "$APPLY_DRIFT" == "false" && "$APPLY_PREREQUISITES_OK" == "true" \
+     && "$APPLY_CLIENTS_ROWS" =~ ^[0-9]+$ && "$APPLY_CLIENTS_ROWS" == "$PRE_CLIENTS_ROWS" \
+     && "$APPLY_ADOPTED_CLIENTS" == "0" && "$APPLY_OUTBOX_ROWS" == "0" \
+     && "$APPLY_ROWS_ARE_MANAGED_OBJECTS" == "true" ]] \
+    || mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
+fi
 # 4A.4 additionally requires the new table to be EMPTY; 4A.8 legitimately preserves rows recorded since 4A.4.
 if [[ ( "$MIG_ID" == "$MPM_ID_PHASE4A4" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" \
        || "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" || "$MIG_ID" == "$MPM_ID_PHASE3_PATCHING" \
@@ -1545,7 +1667,8 @@ if [[ ( "$MIG_ID" == "$MPM_ID_PHASE4A4" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISIO
        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_LLDP" \
        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_NRULES" \
        || "$MIG_ID" == "$MPM_ID_SELF_HEALING_V2" || "$MIG_ID" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" \
-       || "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" || "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" ) \
+       || "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" || "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" \
+       || "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" ) \
        && "$apply_rows" != "0" ]]; then
   mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
@@ -1592,6 +1715,8 @@ elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" ]]; then
   mp_log "MIGRATION APPLIED: script-community Mine publisher-history index verified exact at I1 (${apply_rows} publication rows preserved; no publication, withdrawal, import, executable script, approval, schedule, automation, job, dispatch, or activation created)."
 elif [[ "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" ]]; then
   mp_log "MIGRATION APPLIED: $TABLE created with exact tenant/user ownership and workflow indexes (zero rows; no alert hidden, acknowledged, resolved, assigned, or muted)."
+elif [[ "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" ]]; then
+  mp_log "MIGRATION APPLIED: clients stable suite identity/version and $TABLE verified exact at empty S2 (${PRE_CLIENTS_ROWS} legacy client rows preserved; dispatcher remains default off; no delivery, identity grant, ticket, endpoint action, or financial record created)."
 else
   mp_log "MIGRATION APPLIED: $TABLE created (additive; zero rows), schema verified exact."
 fi
