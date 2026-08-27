@@ -1,9 +1,11 @@
 # Managed customer directory producer contract
 
-**Release state (2026-08-27): source, additive database foundation, and Milepost portal are deployed,
-DEFAULT OFF. No customer delivery has occurred.** The Safeharbor receiver is also deployed dark, but the
-dedicated secret, worker schedule, 8 West IT canary, and enablement remain separate controlled operations.
-This foundation makes no identity grant, financial entry, ticket, or endpoint action.
+**Release state (2026-08-27): the additive database foundation and original Milepost producer are deployed
+DEFAULT OFF. No customer delivery has occurred.** The sender-allowlist/lifecycle-operator hardening described
+below is implemented in source and tested but is not yet committed, merged, or deployed. The Safeharbor
+receiver is deployed dark; dedicated-secret installation, 8 West IT canary authorization, and enablement
+remain separate controlled operations. This channel makes no identity grant, financial entry, ticket, or
+endpoint action.
 
 ## Ownership
 
@@ -22,6 +24,15 @@ Ordinary deletion keeps the existing endpoint/enrollment guards, refuses the res
 freezes the next `inactive` version before removing the client. Outbox rows have no client foreign key and
 survive deletion. A legacy client with no suite identity is atomically adopted as active v1 and then made
 inactive v2 so consumers never receive an unexplained tombstone.
+
+The supported operator can instead adopt a legacy client **active-only**. It locks one exact tenant/client,
+requires the expected display name and legacy version 0, mints the UUID plus active v1 in the same transaction,
+and leaves the client, notes, devices, enrollment keys, and name untouched. An exact retry against the now-
+stable row is a no-op. A rename similarly requires the exact old name and source version, keeps the UUID, and
+atomically freezes the next `active` version. Create-name absence and rename-name conflicts are rechecked after
+the active tenant row lock, so concurrent operators cannot create an ambiguous exact name. An exact same-name
+rename emits nothing. Cross-tenant targets,
+the reserved reclaim row/name, malformed identities, stale expectations, and sequence gaps all refuse.
 
 ## Frozen v1 event
 
@@ -42,6 +53,20 @@ The JSON object has exactly these eight keys; no wrapper or extra field is part 
 `portal/cron/managed_customer_dispatch.php` is CLI-only and runs only when server config contains literal
 `managed_customer_dispatch.enabled=true`. The endpoint is HTTPS with the exact path
 `/api/svc/customers.php`; TLS peer/host verification is mandatory and redirects are refused.
+
+Delivery also requires both strict sender lists:
+
+```php
+'tenant_slugs' => [],
+'customer_ids' => [],
+```
+
+Both default empty, so `enabled=true` alone still sends nothing. Lists must be sequential, canonical,
+duplicate-free, and at most 256 entries: lower-case tenant slugs and lower-case UUIDv4 customer ids only.
+Malformed lists fail the tick. The tenant is checked before candidate selection, customer ids constrain the
+SQL selection itself, and both lists are read again after the exact row lock. A row removed from approval
+inside the running process remains untouched and consumes no attempt; a later config-file change takes effect
+on the next short-lived worker process.
 
 Headers are:
 
@@ -69,7 +94,63 @@ Only HTTP 200 with exactly these five strictly typed, value-matching response ke
 Every other status/body retries on a 1-minute, 5-minute, 15-minute, then 1-hour schedule and dead-letters
 after 10 failed attempts. Response bodies are never stored. The earliest undelivered version is the only
 eligible event for a customer, so inactive cannot overtake active; a dead-letter blocks later versions until
-an operator reviews and deliberately requeues it.
+an operator reviews it. Exact replay below does not requeue or unblock a dead-letter; that remains a separate
+recovery decision rather than an implicit side effect of this canary tool.
+
+## Supported one-shot operator
+
+`portal/cron/managed_customer_operator.php` is CLI-only and never scheduled. It accepts exact `--key=value`
+arguments, no credential arguments, and returns one bounded JSON line. Every mutation has a zero-write
+`mode=plan`; `mode=apply` requires the exact target-bound `confirmation_required` value returned by that
+plan. Run it under the same unprivileged account as the portal only after the owner has approved the exact
+semantic customer identity.
+
+```bash
+# Exact read-only absence/existence check; no unrelated customer list is printed.
+sudo -u www-data php portal/cron/managed_customer_operator.php inspect \
+  --tenant=8west '--name=8 West IT'
+
+# New customer: plan, then separately authorized apply.
+sudo -u www-data php portal/cron/managed_customer_operator.php create \
+  --tenant=8west '--name=8 West IT' --mode=plan
+sudo -u www-data php portal/cron/managed_customer_operator.php create \
+  --tenant=8west '--name=8 West IT' --mode=apply \
+  '--confirm=APPLY MANAGED CUSTOMER CREATE :: 8west :: 8 West IT'
+
+# Active-only legacy adoption. The original version expectation remains zero on an idempotent retry.
+sudo -u www-data php portal/cron/managed_customer_operator.php adopt \
+  --tenant=8west --client-id=7 '--expected-name=8 West IT' --expected-version=0 --mode=plan
+sudo -u www-data php portal/cron/managed_customer_operator.php adopt \
+  --tenant=8west --client-id=7 '--expected-name=8 West IT' --expected-version=0 --mode=apply \
+  '--confirm=APPLY MANAGED CUSTOMER ADOPT :: 8west :: 7 :: 0 :: 8 West IT'
+
+# Atomic rename of an already-stable customer.
+sudo -u www-data php portal/cron/managed_customer_operator.php rename \
+  --tenant=8west --client-id=7 '--expected-name=8 West IT' --expected-version=1 \
+  '--new-name=8 West IT LLC' --mode=plan
+sudo -u www-data php portal/cron/managed_customer_operator.php rename \
+  --tenant=8west --client-id=7 '--expected-name=8 West IT' --expected-version=1 \
+  '--new-name=8 West IT LLC' --mode=apply \
+  '--confirm=APPLY MANAGED CUSTOMER RENAME :: 8west :: 7 :: 1 :: 8 West IT :: 8 West IT LLC'
+```
+
+`inspect` accepts exactly one of `client-id`, `customer-id`, `event-id`, or `name`. New creation returns the
+new client id, stable customer UUID, source version, and frozen event id; those bounded identifiers are the
+only values needed to prepare the sender and Logbook customer allowlists.
+
+Exact replay is intentionally not requeue. It accepts only an already-delivered immutable event and requires
+the current dispatch switch plus both current sender allowlists. Plan validates without sending; apply signs
+and POSTs the original frozen JSON bytes with a fresh authentication timestamp. Validation and send hold the
+same active tenant registry row lock so suspension cannot race delivery. Replay never updates attempts,
+delivery/dead-letter timestamps, error fields, or any other outbox column.
+
+```bash
+sudo -u www-data php portal/cron/managed_customer_operator.php replay \
+  --tenant=8west --event-id=89abcdef-0123-4567-89ab-cdef01234567 \
+  --customer-id=01234567-89ab-4def-8abc-0123456789ab '--expected-name=8 West IT' \
+  --expected-version=1 --expected-status=active --mode=plan
+# Repeat with --mode=apply and the exact target-bound `confirmation_required` value from the plan.
+```
 
 ## Logbook read contract v2
 
@@ -92,11 +173,15 @@ to the signed-in MSP organization; it must never use the mutable slug as an auth
 1. **Done:** review and merge the Milepost producer plus additive migration.
 2. **Done:** apply the fixed migration through Milepost's protected production runner before the portal.
 3. **Done, dark:** deploy and verify the Safeharbor receiver with schema and idempotency/version tests.
-4. **Pending:** install one dedicated secret on both servers without printing it.
-5. **Pending:** schedule the Milepost CLI worker while its switch remains off.
-6. **Pending:** create/use **8 West IT** as the first controlled customer, inspect the frozen v1 event, then
-   enable one canary delivery and prove the exact Safeharbor receipt and customer row.
-7. Keep identity grants, financial records, endpoint control, and ticket auto-closure outside this channel.
+4. **Pending:** review, merge, and deploy the sender-allowlist/lifecycle-operator hardening in this document.
+5. **Pending:** install one dedicated secret on both servers without printing it; configure Safeharbor first.
+6. **Pending:** run the exact-name inspection and create **8 West IT** through the plan/apply operator (or the
+   existing signed-in CSRF form), inspect its frozen v1 event, then add exactly `8west` plus that returned UUID
+   to Milepost. Add only that UUID to Logbook's separate allowlist.
+7. **Pending:** with no cron scheduled, prove global due count and the one approved event, manually run one
+   worker tick, disable the sender during review, and require the exact Safeharbor receipt/customer binding.
+8. Schedule recurring dispatch only after a separate approval; keep identity grants, financial records,
+   endpoint control, and ticket auto-closure outside this channel.
 
 PR #404 merged as `8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8`; exact-main CI and every protected
 audit/migrate/deploy gate passed. Production verified exact S2, seven unchanged legacy clients, zero adopted

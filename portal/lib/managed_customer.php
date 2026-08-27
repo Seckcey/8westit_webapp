@@ -22,12 +22,74 @@ const MP_MANAGED_CUSTOMER_MAX_ATTEMPTS = 10;
 const MP_MANAGED_CUSTOMER_MAX_RESPONSE_BYTES = 8192;
 const MP_MANAGED_CUSTOMER_RECEIVER_PATH = '/api/svc/customers.php';
 const MP_MANAGED_CUSTOMER_BACKOFF_SECONDS = [60, 300, 900, 3600];
+const MP_MANAGED_CUSTOMER_MAX_ALLOWLIST_ENTRIES = 256;
 
 /** DEFAULT-OFF transport gate. Enqueue is intentionally independent of this switch. */
 function mp_managed_customer_dispatch_enabled(): bool
 {
     $raw = cfg('managed_customer_dispatch', []);
     return is_array($raw) && ($raw['enabled'] ?? null) === true;
+}
+
+/**
+ * Strict, non-normalizing sender allowlists. Missing keys are intentional empty lists: enabling the
+ * transport alone can never select a tenant or customer. Malformed, associative, duplicate, or
+ * over-cap lists are invalid rather than partially accepted.
+ *
+ * @return array{tenant_slugs:list<string>,customer_ids:list<string>}|null
+ */
+function mp_managed_customer_dispatch_allowlists(): ?array
+{
+    $raw = cfg('managed_customer_dispatch', []);
+    if (!is_array($raw)) return null;
+    $tenantSlugs = $raw['tenant_slugs'] ?? [];
+    $customerIds = $raw['customer_ids'] ?? [];
+    if (!is_array($tenantSlugs) || !array_is_list($tenantSlugs)
+        || !is_array($customerIds) || !array_is_list($customerIds)
+        || count($tenantSlugs) > MP_MANAGED_CUSTOMER_MAX_ALLOWLIST_ENTRIES
+        || count($customerIds) > MP_MANAGED_CUSTOMER_MAX_ALLOWLIST_ENTRIES) {
+        return null;
+    }
+
+    $seenTenantSlugs = [];
+    foreach ($tenantSlugs as $tenantSlug) {
+        if (!is_string($tenantSlug) || !mp_tenant_slug_valid($tenantSlug)
+            || isset($seenTenantSlugs[$tenantSlug])) {
+            return null;
+        }
+        $seenTenantSlugs[$tenantSlug] = true;
+    }
+
+    $seenCustomerIds = [];
+    foreach ($customerIds as $customerId) {
+        if (!is_string($customerId) || !mp_managed_customer_uuidv4_valid($customerId)
+            || isset($seenCustomerIds[$customerId])) {
+            return null;
+        }
+        $seenCustomerIds[$customerId] = true;
+    }
+
+    return ['tenant_slugs' => $tenantSlugs, 'customer_ids' => $customerIds];
+}
+
+/** @return array{tenant_slugs:list<string>,customer_ids:list<string>} */
+function mp_managed_customer_dispatch_allowlists_required(): array
+{
+    $allowlists = mp_managed_customer_dispatch_allowlists();
+    if ($allowlists === null) {
+        throw new TenantLifecycleInvalid('managed customer dispatch allowlists are invalid');
+    }
+    return $allowlists;
+}
+
+/** @param array{tenant_slugs:list<string>,customer_ids:list<string>} $allowlists */
+function mp_managed_customer_dispatch_route_allowed(
+    array $allowlists,
+    string $tenantSlug,
+    string $customerId
+): bool {
+    return in_array($tenantSlug, $allowlists['tenant_slugs'], true)
+        && in_array($customerId, $allowlists['customer_ids'], true);
 }
 
 /** RFC 4122 UUIDv4, lower-case, with no extension dependency. */
@@ -42,6 +104,14 @@ function mp_managed_customer_uuidv4(): string
 function mp_managed_customer_uuidv4_valid(string $value): bool
 {
     return preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D', $value) === 1;
+}
+
+function mp_managed_customer_display_name_valid(string $displayName): bool
+{
+    return $displayName !== ''
+        && trim($displayName) === $displayName
+        && mb_strlen($displayName, 'UTF-8') <= 128
+        && preg_match('/\p{Cc}/u', $displayName) !== 1;
 }
 
 /** @return array<string,int|string> exact, version-frozen v1 wire object */
@@ -59,10 +129,7 @@ function mp_managed_customer_payload(
         || !mp_managed_customer_uuidv4_valid($eventId)
         || $sourceVersion < 1
         || !in_array($status, ['active', 'inactive'], true)
-        || $displayName === ''
-        || trim($displayName) !== $displayName
-        || mb_strlen($displayName, 'UTF-8') > 128
-        || preg_match('/\p{Cc}/u', $displayName) === 1) {
+        || !mp_managed_customer_display_name_valid($displayName)) {
         throw new InvalidArgumentException('invalid managed customer event');
     }
 
@@ -120,11 +187,11 @@ function mp_managed_customer_event_valid(array $event): bool
         && $date->format('Y-m-d\TH:i:s\Z') === $event['occurred_at'];
 }
 
-/** Require the active-tenant transaction and return its immutable routing slug. */
-function mp_managed_customer_tenant_slug(PDO $pdo, int $tenantId): string
+/** Require the bound active tenant and return its immutable routing slug. */
+function mp_managed_customer_active_tenant_slug(PDO $pdo, int $tenantId): string
 {
-    if (!$pdo->inTransaction() || tenant_require() !== $tenantId) {
-        throw new TenantLifecycleInvalid('managed customer write requires the bound tenant transaction');
+    if (tenant_require() !== $tenantId) {
+        throw new TenantLifecycleInvalid('managed customer tenant scope does not match');
     }
     $statement = $pdo->prepare("SELECT slug FROM tenants WHERE id = ? AND status = 'active'");
     if (!$statement instanceof PDOStatement || $statement->execute([$tenantId]) !== true) {
@@ -137,6 +204,15 @@ function mp_managed_customer_tenant_slug(PDO $pdo, int $tenantId): string
     return $slug;
 }
 
+/** Require the active-tenant transaction and return its immutable routing slug. */
+function mp_managed_customer_tenant_slug(PDO $pdo, int $tenantId): string
+{
+    if (!$pdo->inTransaction()) {
+        throw new TenantLifecycleInvalid('managed customer write requires the bound tenant transaction');
+    }
+    return mp_managed_customer_active_tenant_slug($pdo, $tenantId);
+}
+
 /** Freeze an already-validated event. Caller owns the transaction. */
 function mp_managed_customer_enqueue(
     PDO $pdo,
@@ -146,12 +222,13 @@ function mp_managed_customer_enqueue(
     int $sourceVersion,
     string $displayName,
     string $status,
-    ?int $occurredAt = null
+    ?int $occurredAt = null,
+    ?string $eventId = null
 ): string {
     if (!$pdo->inTransaction() || tenant_require() !== $tenantId) {
         throw new TenantLifecycleInvalid('managed customer enqueue requires the bound tenant transaction');
     }
-    $eventId = mp_managed_customer_uuidv4();
+    $eventId = $eventId ?? mp_managed_customer_uuidv4();
     $payload = mp_managed_customer_payload(
         $tenantSlug,
         $customerId,
@@ -209,27 +286,296 @@ function mp_managed_customer_create_client(PDO $pdo, int $tenantId, string $disp
     $clientId = (int)$pdo->lastInsertId();
     if ($clientId <= 0) throw new TenantLifecycleInvalid('managed customer client id is invalid');
 
-    $payload = mp_managed_customer_payload($tenantSlug, $customerId, 1, $displayName, 'active', $eventId);
-    $raw = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-    tenant_query(
+    mp_managed_customer_enqueue(
         $pdo,
-        'INSERT INTO managed_customer_outbox
-            (tenant_id, suite_customer_id, event_id, source_version, status, payload_json,
-             max_attempts, next_attempt_at)
-         VALUES (?,?,?,?,?,?,?,?)',
-        [
-            $tenantId,
-            $customerId,
-            $eventId,
-            1,
-            'active',
-            $raw,
-            MP_MANAGED_CUSTOMER_MAX_ATTEMPTS,
-            gmdate('Y-m-d H:i:s'),
-        ],
-        $tenantId
+        $tenantId,
+        $tenantSlug,
+        $customerId,
+        1,
+        $displayName,
+        'active',
+        null,
+        $eventId
     );
     return $clientId;
+}
+
+/** Lock one exact tenant-owned client row for a managed-customer lifecycle transition. */
+function mp_managed_customer_lock_client(PDO $pdo, int $tenantId, int $clientId): ?array
+{
+    if (!$pdo->inTransaction() || tenant_require() !== $tenantId || $clientId <= 0) {
+        throw new TenantLifecycleInvalid('managed customer client lock requires the bound tenant transaction');
+    }
+    $sql = 'SELECT c.id, c.tenant_id, c.name, c.notes, c.suite_customer_id,
+                    c.suite_customer_version,
+                    (SELECT COUNT(*) FROM agents a WHERE a.client_id = c.id) AS agent_count,
+                    (SELECT COUNT(*) FROM enrollment_keys k WHERE k.client_id = c.id) AS key_count
+               FROM clients c WHERE c.id = ? AND c.tenant_id = ?';
+    if ((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') $sql .= ' FOR UPDATE';
+    $owned = tenant_prepare($pdo, $sql, $tenantId);
+    $owned->execute([$clientId, $tenantId]);
+    $client = $owned->fetch();
+    return is_array($client) ? $client : null;
+}
+
+/** Existing active clients must have a contiguous v1..current frozen-event history. */
+function mp_managed_customer_assert_active_sequence(
+    PDO $pdo,
+    int $tenantId,
+    string $tenantSlug,
+    string $customerId,
+    int $sourceVersion,
+    string $displayName
+): void {
+    $aggregate = tenant_prepare(
+        $pdo,
+        'SELECT COUNT(*) AS event_count, MIN(source_version) AS first_version,
+                MAX(source_version) AS last_version
+           FROM managed_customer_outbox WHERE suite_customer_id = ? AND tenant_id = ?',
+        $tenantId
+    );
+    $aggregate->execute([$customerId, $tenantId]);
+    $sequence = $aggregate->fetch();
+    if (!is_array($sequence) || (int)$sequence['event_count'] !== $sourceVersion
+        || (int)$sequence['first_version'] !== 1
+        || (int)$sequence['last_version'] !== $sourceVersion) {
+        throw new TenantLifecycleInvalid('managed customer event sequence is inconsistent');
+    }
+    $latest = mp_managed_customer_event_for_sequence(
+        $pdo,
+        $tenantId,
+        $customerId,
+        $sourceVersion
+    );
+    $event = mp_managed_customer_event_from_outbox_row($latest, $tenantId, $tenantSlug);
+    if ($event['status'] !== 'active' || $event['display_name'] !== $displayName) {
+        throw new TenantLifecycleInvalid('managed customer active event does not match the client');
+    }
+}
+
+/** Internal exact-version lookup kept separate from the CLI operator library. */
+function mp_managed_customer_event_for_sequence(
+    PDO $pdo,
+    int $tenantId,
+    string $customerId,
+    int $sourceVersion
+): array {
+    $statement = tenant_prepare(
+        $pdo,
+        'SELECT * FROM managed_customer_outbox
+          WHERE suite_customer_id = ? AND source_version = ? AND tenant_id = ?',
+        $tenantId
+    );
+    $statement->execute([$customerId, $sourceVersion, $tenantId]);
+    $row = $statement->fetch();
+    if (!is_array($row)) throw new TenantLifecycleInvalid('managed customer event sequence is missing');
+    return $row;
+}
+
+/**
+ * Adopt a locked legacy client without changing its name, notes, devices, keys, or local existence.
+ * An exact retry against an already-stable row is a no-op and emits no duplicate event.
+ *
+ * @return array{adopted:bool,client_id:int,customer_id:string,source_version:int,event_id:?string,display_name:string}
+ */
+function mp_managed_customer_adopt_locked(
+    PDO $pdo,
+    int $tenantId,
+    string $tenantSlug,
+    array $client,
+    string $expectedDisplayName
+): array {
+    if (!$pdo->inTransaction() || tenant_require() !== $tenantId
+        || (int)($client['tenant_id'] ?? 0) !== $tenantId
+        || (int)($client['id'] ?? 0) <= 0) {
+        throw new TenantLifecycleInvalid('managed customer adoption requires an owned locked client');
+    }
+    if (mp_house_reclaim_client_row_reserved($client)) {
+        throw new TenantLifecycleInvalid('reserved reclaim client is not a managed customer');
+    }
+    $displayName = (string)($client['name'] ?? '');
+    if ($displayName !== $expectedDisplayName) {
+        throw new TenantLifecycleInvalid('managed customer client name changed');
+    }
+
+    $rawCustomerId = $client['suite_customer_id'] ?? null;
+    $sourceVersion = (int)($client['suite_customer_version'] ?? 0);
+    if (is_string($rawCustomerId) && mp_managed_customer_uuidv4_valid($rawCustomerId)
+        && $sourceVersion >= 1) {
+        mp_managed_customer_assert_active_sequence(
+            $pdo,
+            $tenantId,
+            $tenantSlug,
+            $rawCustomerId,
+            $sourceVersion,
+            $displayName
+        );
+        return [
+            'adopted' => false,
+            'client_id' => (int)$client['id'],
+            'customer_id' => $rawCustomerId,
+            'source_version' => $sourceVersion,
+            'event_id' => null,
+            'display_name' => $displayName,
+        ];
+    }
+    if ($rawCustomerId !== null || $sourceVersion !== 0) {
+        throw new TenantLifecycleInvalid('managed customer identity is inconsistent');
+    }
+
+    $customerId = mp_managed_customer_uuidv4();
+    $eventId = mp_managed_customer_uuidv4();
+    mp_managed_customer_payload($tenantSlug, $customerId, 1, $displayName, 'active', $eventId);
+    $update = tenant_prepare(
+        $pdo,
+        'UPDATE clients SET suite_customer_id = ?, suite_customer_version = 1
+          WHERE id = ? AND tenant_id = ? AND name = ?
+            AND suite_customer_id IS NULL AND suite_customer_version = 0',
+        $tenantId
+    );
+    $update->execute([$customerId, (int)$client['id'], $tenantId, $displayName]);
+    if ($update->rowCount() !== 1) {
+        throw new TenantLifecycleInvalid('managed customer adoption lost its locked precondition');
+    }
+    mp_managed_customer_enqueue(
+        $pdo,
+        $tenantId,
+        $tenantSlug,
+        $customerId,
+        1,
+        $displayName,
+        'active',
+        null,
+        $eventId
+    );
+    return [
+        'adopted' => true,
+        'client_id' => (int)$client['id'],
+        'customer_id' => $customerId,
+        'source_version' => 1,
+        'event_id' => $eventId,
+        'display_name' => $displayName,
+    ];
+}
+
+/**
+ * Active-only adoption for one exact legacy client. Must run inside mp_active_tenant_write().
+ *
+ * @return array{adopted:bool,client_id:int,customer_id:string,source_version:int,event_id:?string,display_name:string}
+ */
+function mp_managed_customer_adopt_client(
+    PDO $pdo,
+    int $tenantId,
+    int $clientId,
+    string $expectedDisplayName
+): array {
+    $tenantSlug = mp_managed_customer_tenant_slug($pdo, $tenantId);
+    $client = mp_managed_customer_lock_client($pdo, $tenantId, $clientId);
+    if ($client === null) throw new TenantLifecycleInvalid('managed customer client is unknown');
+    return mp_managed_customer_adopt_locked($pdo, $tenantId, $tenantSlug, $client, $expectedDisplayName);
+}
+
+/**
+ * Rename one stable active client and freeze the next active version atomically. Exact no-op emits
+ * no event. Must run inside mp_active_tenant_write().
+ *
+ * @return array{renamed:bool,client_id:int,customer_id:string,source_version:int,event_id:?string,display_name:string}
+ */
+function mp_managed_customer_rename_client(
+    PDO $pdo,
+    int $tenantId,
+    int $clientId,
+    string $expectedDisplayName,
+    int $expectedSourceVersion,
+    string $newDisplayName
+): array {
+    if ($expectedSourceVersion < 1) {
+        throw new TenantLifecycleInvalid('managed customer rename version is invalid');
+    }
+    $tenantSlug = mp_managed_customer_tenant_slug($pdo, $tenantId);
+    $client = mp_managed_customer_lock_client($pdo, $tenantId, $clientId);
+    if ($client === null) throw new TenantLifecycleInvalid('managed customer client is unknown');
+    if (mp_house_reclaim_client_row_reserved($client)
+        || mp_house_reclaim_client_name_reserved($tenantId, $newDisplayName)) {
+        throw new TenantLifecycleInvalid('reserved reclaim client is not a managed customer');
+    }
+
+    $displayName = (string)($client['name'] ?? '');
+    $customerId = $client['suite_customer_id'] ?? null;
+    $sourceVersion = (int)($client['suite_customer_version'] ?? 0);
+    if (!is_string($customerId) || !mp_managed_customer_uuidv4_valid($customerId) || $sourceVersion < 1) {
+        throw new TenantLifecycleInvalid('managed customer identity is inconsistent');
+    }
+    if ($displayName !== $expectedDisplayName || $sourceVersion !== $expectedSourceVersion) {
+        throw new TenantLifecycleInvalid('managed customer rename precondition changed');
+    }
+    mp_managed_customer_assert_active_sequence(
+        $pdo,
+        $tenantId,
+        $tenantSlug,
+        $customerId,
+        $sourceVersion,
+        $displayName
+    );
+    if ($newDisplayName === $displayName) {
+        return [
+            'renamed' => false,
+            'client_id' => (int)$client['id'],
+            'customer_id' => $customerId,
+            'source_version' => $sourceVersion,
+            'event_id' => null,
+            'display_name' => $displayName,
+        ];
+    }
+
+    $nextVersion = $sourceVersion + 1;
+    $eventId = mp_managed_customer_uuidv4();
+    mp_managed_customer_payload(
+        $tenantSlug,
+        $customerId,
+        $nextVersion,
+        $newDisplayName,
+        'active',
+        $eventId
+    );
+    $update = tenant_prepare(
+        $pdo,
+        'UPDATE clients SET name = ?, suite_customer_version = ?
+          WHERE id = ? AND tenant_id = ? AND name = ?
+            AND suite_customer_id = ? AND suite_customer_version = ?',
+        $tenantId
+    );
+    $update->execute([
+        $newDisplayName,
+        $nextVersion,
+        $clientId,
+        $tenantId,
+        $displayName,
+        $customerId,
+        $sourceVersion,
+    ]);
+    if ($update->rowCount() !== 1) {
+        throw new TenantLifecycleInvalid('managed customer rename lost its locked precondition');
+    }
+    mp_managed_customer_enqueue(
+        $pdo,
+        $tenantId,
+        $tenantSlug,
+        $customerId,
+        $nextVersion,
+        $newDisplayName,
+        'active',
+        null,
+        $eventId
+    );
+    return [
+        'renamed' => true,
+        'client_id' => $clientId,
+        'customer_id' => $customerId,
+        'source_version' => $nextVersion,
+        'event_id' => $eventId,
+        'display_name' => $newDisplayName,
+    ];
 }
 
 /**
@@ -243,28 +589,8 @@ function mp_managed_customer_delete_client(PDO $pdo, int $tenantId, int $clientI
 {
     if ($clientId <= 0) return ['ok' => false, 'error' => 'Unknown client.'];
     $tenantSlug = mp_managed_customer_tenant_slug($pdo, $tenantId);
-    $owned = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
-        ? tenant_prepare(
-            $pdo,
-            'SELECT c.id, c.tenant_id, c.name, c.notes, c.suite_customer_id,
-                    c.suite_customer_version,
-                    (SELECT COUNT(*) FROM agents a WHERE a.client_id = c.id) AS agent_count,
-                    (SELECT COUNT(*) FROM enrollment_keys k WHERE k.client_id = c.id) AS key_count
-               FROM clients c WHERE c.id = ? AND c.tenant_id = ?',
-            $tenantId
-        )
-        : tenant_prepare(
-            $pdo,
-            'SELECT c.id, c.tenant_id, c.name, c.notes, c.suite_customer_id,
-                    c.suite_customer_version,
-                    (SELECT COUNT(*) FROM agents a WHERE a.client_id = c.id) AS agent_count,
-                    (SELECT COUNT(*) FROM enrollment_keys k WHERE k.client_id = c.id) AS key_count
-               FROM clients c WHERE c.id = ? AND c.tenant_id = ? FOR UPDATE',
-            $tenantId
-        );
-    $owned->execute([$clientId, $tenantId]);
-    $client = $owned->fetch();
-    if (!is_array($client)) return ['ok' => false, 'error' => 'Unknown client.'];
+    $client = mp_managed_customer_lock_client($pdo, $tenantId, $clientId);
+    if ($client === null) return ['ok' => false, 'error' => 'Unknown client.'];
     if (mp_house_reclaim_client_row_reserved($client)) {
         return ['ok' => false, 'error' => 'The reserved reclaim client cannot be deleted.'];
     }
@@ -272,31 +598,16 @@ function mp_managed_customer_delete_client(PDO $pdo, int $tenantId, int $clientI
         return ['ok' => false, 'error' => 'Move every device and remove every enrollment key before deleting this client.'];
     }
 
-    $customerId = (string)($client['suite_customer_id'] ?? '');
-    $version = (int)($client['suite_customer_version'] ?? 0);
     $displayName = (string)$client['name'];
-    if ($customerId === '' && $version === 0) {
-        $customerId = mp_managed_customer_uuidv4();
-        $version = 1;
-        tenant_query(
-            $pdo,
-            'UPDATE clients SET suite_customer_id = ?, suite_customer_version = ?
-              WHERE id = ? AND tenant_id = ? AND suite_customer_id IS NULL AND suite_customer_version = 0',
-            [$customerId, $version, $clientId, $tenantId],
-            $tenantId
-        );
-        mp_managed_customer_enqueue(
-            $pdo,
-            $tenantId,
-            $tenantSlug,
-            $customerId,
-            $version,
-            $displayName,
-            'active'
-        );
-    } elseif (!mp_managed_customer_uuidv4_valid($customerId) || $version < 1) {
-        throw new TenantLifecycleInvalid('managed customer identity is inconsistent');
-    }
+    $adoption = mp_managed_customer_adopt_locked(
+        $pdo,
+        $tenantId,
+        $tenantSlug,
+        $client,
+        $displayName
+    );
+    $customerId = $adoption['customer_id'];
+    $version = $adoption['source_version'];
 
     $inactiveVersion = $version + 1;
     tenant_query(
@@ -376,13 +687,146 @@ function mp_managed_customer_validate_response(string $rawResponse, int $httpSta
     return null;
 }
 
-/** POST one frozen event. Response/error text is bounded and never stores the response body. */
-function mp_managed_customer_post(string $rawBody, ?string &$error = null, ?int &$httpStatus = null): bool
+/** Decode one frozen outbox row and prove every duplicated routing/version field still agrees. */
+function mp_managed_customer_event_from_outbox_row(
+    array $row,
+    int $tenantId,
+    string $tenantSlug
+): array {
+    try {
+        $event = json_decode((string)($row['payload_json'] ?? ''), true, 8, JSON_THROW_ON_ERROR);
+    } catch (Throwable $e) {
+        throw new TenantLifecycleInvalid('managed customer frozen event is invalid');
+    }
+    if (!is_array($event) || !mp_managed_customer_event_valid($event)
+        || (int)($row['tenant_id'] ?? 0) !== $tenantId
+        || !is_string($row['suite_customer_id'] ?? null)
+        || !is_string($row['event_id'] ?? null)
+        || !is_string($row['status'] ?? null)
+        || !hash_equals($tenantSlug, (string)$event['tenant_slug'])
+        || !hash_equals((string)$row['suite_customer_id'], (string)$event['customer_id'])
+        || !hash_equals((string)$row['event_id'], (string)$event['event_id'])
+        || (int)($row['source_version'] ?? 0) !== (int)$event['source_version']
+        || !hash_equals((string)$row['status'], (string)$event['status'])) {
+        throw new TenantLifecycleInvalid('managed customer frozen event is inconsistent');
+    }
+    return $event;
+}
+
+/** Load one exact event inside the bound tenant; no cross-tenant event-id resolver exists. */
+function mp_managed_customer_event_row(PDO $pdo, int $tenantId, string $eventId): ?array
 {
-    $rawConfig = cfg('managed_customer_dispatch', []);
-    $config = is_array($rawConfig) ? $rawConfig : [];
-    $endpoint = (string)($config['endpoint'] ?? '');
-    $secret = (string)($config['hmac_secret'] ?? '');
+    if (tenant_require() !== $tenantId || !mp_managed_customer_uuidv4_valid($eventId)) {
+        throw new TenantLifecycleInvalid('managed customer event lookup is invalid');
+    }
+    $statement = tenant_prepare(
+        $pdo,
+        'SELECT * FROM managed_customer_outbox WHERE event_id = ? AND tenant_id = ?',
+        $tenantId
+    );
+    $statement->execute([$eventId, $tenantId]);
+    $row = $statement->fetch();
+    return is_array($row) ? $row : null;
+}
+
+/**
+ * Re-send one already-delivered immutable event without updating, re-queuing, or locking its outbox
+ * row. The active tenant registry row is held from routing validation through the send, matching the
+ * ordinary dispatcher lifecycle gate. Current transport enablement and both sender allowlists are
+ * mandatory.
+ *
+ * @param null|callable(string,?string&,?int&):bool $sender
+ * @return array{sent:bool,error:?string,http_status:?int,event:array}
+ */
+function mp_managed_customer_replay_delivered(
+    PDO $pdo,
+    int $tenantId,
+    string $eventId,
+    string $expectedCustomerId,
+    int $expectedSourceVersion,
+    string $expectedDisplayName,
+    string $expectedStatus,
+    ?callable $sender = null
+): array {
+    if (!mp_managed_customer_dispatch_enabled()) {
+        throw new TenantLifecycleInvalid('managed customer replay requires enabled dispatch');
+    }
+    if (!mp_managed_customer_uuidv4_valid($expectedCustomerId)
+        || $expectedSourceVersion < 1
+        || !mp_managed_customer_display_name_valid($expectedDisplayName)
+        || !in_array($expectedStatus, ['active', 'inactive'], true)) {
+        throw new TenantLifecycleInvalid('managed customer replay expectation is invalid');
+    }
+    $sender = $sender ?? static function (string $rawBody, ?string &$error, ?int &$httpStatus): bool {
+        return mp_managed_customer_post($rawBody, $error, $httpStatus);
+    };
+    return mp_active_tenant_write(
+        $pdo,
+        $tenantId,
+        static function (PDO $transactionPdo) use (
+            $tenantId,
+            $eventId,
+            $expectedCustomerId,
+            $expectedSourceVersion,
+            $expectedDisplayName,
+            $expectedStatus,
+            $sender
+        ): array {
+            $tenantSlug = mp_managed_customer_tenant_slug($transactionPdo, $tenantId);
+            $allowlists = mp_managed_customer_dispatch_allowlists_required();
+            if (!mp_managed_customer_dispatch_route_allowed(
+                $allowlists,
+                $tenantSlug,
+                $expectedCustomerId
+            )) {
+                throw new TenantLifecycleInvalid('managed customer replay route is not allowlisted');
+            }
+
+            $row = mp_managed_customer_event_row($transactionPdo, $tenantId, $eventId);
+            if ($row === null || ($row['delivered_at'] ?? null) === null
+                || ($row['dead_lettered_at'] ?? null) !== null) {
+                throw new TenantLifecycleInvalid('managed customer replay event is not delivered');
+            }
+            $event = mp_managed_customer_event_from_outbox_row($row, $tenantId, $tenantSlug);
+            if (!hash_equals($expectedCustomerId, (string)$event['customer_id'])
+                || (int)$event['source_version'] !== $expectedSourceVersion
+                || !hash_equals($expectedDisplayName, (string)$event['display_name'])
+                || !hash_equals($expectedStatus, (string)$event['status'])) {
+                throw new TenantLifecycleInvalid('managed customer replay expectation changed');
+            }
+
+            $error = null;
+            $httpStatus = null;
+            $sent = $sender((string)$row['payload_json'], $error, $httpStatus);
+            $safeError = null;
+            if (!$sent) {
+                $candidate = (string)($error ?? 'delivery_failed');
+                $safeError = preg_match('/^[a-z0-9_]{1,64}$/D', $candidate) === 1
+                    ? $candidate
+                    : 'delivery_failed';
+            }
+            return [
+                'sent' => $sent,
+                'error' => $safeError,
+                'http_status' => $httpStatus === null ? null : max(0, min(999, $httpStatus)),
+                'event' => $event,
+            ];
+        }
+    );
+}
+
+/** @return array{endpoint:string,hmac_secret:string,timeout_seconds:int}|null */
+function mp_managed_customer_dispatch_transport(): ?array
+{
+    $raw = cfg('managed_customer_dispatch', []);
+    if (!is_array($raw)) return null;
+    $endpoint = $raw['endpoint'] ?? null;
+    $secret = $raw['hmac_secret'] ?? null;
+    $timeout = $raw['timeout_seconds'] ?? 12;
+    if (!is_string($endpoint) || !is_string($secret) || !is_int($timeout)
+        || $timeout < 1 || $timeout > 30) {
+        return null;
+    }
     $parts = parse_url($endpoint);
     if (!is_array($parts)
         || strtolower((string)($parts['scheme'] ?? '')) !== 'https'
@@ -390,9 +834,25 @@ function mp_managed_customer_post(string $rawBody, ?string &$error = null, ?int 
         || (string)($parts['path'] ?? '') !== MP_MANAGED_CUSTOMER_RECEIVER_PATH
         || isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])
         || strlen($secret) < 32 || str_starts_with($secret, 'CHANGE_ME_')) {
+        return null;
+    }
+    return [
+        'endpoint' => $endpoint,
+        'hmac_secret' => $secret,
+        'timeout_seconds' => $timeout,
+    ];
+}
+
+/** POST one frozen event. Response/error text is bounded and never stores the response body. */
+function mp_managed_customer_post(string $rawBody, ?string &$error = null, ?int &$httpStatus = null): bool
+{
+    $config = mp_managed_customer_dispatch_transport();
+    if ($config === null) {
         $error = 'invalid_configuration';
         return false;
     }
+    $endpoint = $config['endpoint'];
+    $secret = $config['hmac_secret'];
     if (!function_exists('curl_init')) {
         $error = 'transport_unavailable';
         return false;
@@ -409,7 +869,7 @@ function mp_managed_customer_post(string $rawBody, ?string &$error = null, ?int 
     }
 
     $signed = mp_managed_customer_sign_request($rawBody, $secret);
-    $timeout = max(1, min(30, (int)($config['timeout_seconds'] ?? 12)));
+    $timeout = $config['timeout_seconds'];
     $response = '';
     $responseTooLarge = false;
     $ch = curl_init($endpoint);
@@ -462,16 +922,26 @@ function mp_managed_customer_post(string $rawBody, ?string &$error = null, ?int 
  */
 function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $sender = null): array
 {
+    $empty = ['due' => 0, 'sent' => 0, 'failed' => 0, 'dead' => 0];
+    if (!mp_managed_customer_dispatch_enabled()) return $empty;
     $sender = $sender ?? static function (string $rawBody, ?string &$error, ?int &$httpStatus): bool {
         return mp_managed_customer_post($rawBody, $error, $httpStatus);
     };
     $tenantId = tenant_require();
+    $tenantSlug = mp_managed_customer_active_tenant_slug($pdo, $tenantId);
+    $allowlists = mp_managed_customer_dispatch_allowlists_required();
+    if (!in_array($tenantSlug, $allowlists['tenant_slugs'], true)
+        || $allowlists['customer_ids'] === []) {
+        return $empty;
+    }
     $now = gmdate('Y-m-d H:i:s');
+    $customerPlaceholders = implode(',', array_fill(0, count($allowlists['customer_ids']), '?'));
     $statement = tenant_prepare(
         $pdo,
         'SELECT o.* FROM managed_customer_outbox o
           WHERE o.tenant_id = ? AND o.delivered_at IS NULL AND o.dead_lettered_at IS NULL
             AND o.next_attempt_at <= ? AND o.attempts < o.max_attempts
+            AND o.suite_customer_id IN (' . $customerPlaceholders . ')
             AND NOT EXISTS (
                 SELECT 1 FROM managed_customer_outbox prior
                  WHERE prior.tenant_id = ? AND prior.suite_customer_id = o.suite_customer_id
@@ -480,35 +950,79 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
           ORDER BY o.id ASC LIMIT ' . max(1, min(100, $limit)),
         $tenantId
     );
-    $statement->execute([$tenantId, $now, $tenantId]);
+    $statement->execute(array_merge(
+        [$tenantId, $now],
+        $allowlists['customer_ids'],
+        [$tenantId]
+    ));
     $candidates = $statement->fetchAll();
 
-    $result = ['due' => 0, 'sent' => 0, 'failed' => 0, 'dead' => 0];
+    $result = $empty;
     foreach ($candidates as $candidate) {
         $outcome = mp_active_tenant_write(
             $pdo,
             $tenantId,
-            static function (PDO $transactionPdo) use ($candidate, $tenantId, $now, $sender): ?array {
+            static function (PDO $transactionPdo) use (
+                $candidate,
+                $tenantId,
+                $tenantSlug,
+                $now,
+                $sender
+            ): ?array {
                 $lock = (string)$transactionPdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
                     ? tenant_prepare(
                         $transactionPdo,
-                        'SELECT * FROM managed_customer_outbox
-                          WHERE id = ? AND tenant_id = ? AND delivered_at IS NULL
-                            AND dead_lettered_at IS NULL AND next_attempt_at <= ?
-                            AND attempts < max_attempts',
+                        'SELECT o.* FROM managed_customer_outbox o
+                          WHERE o.id = ? AND o.tenant_id = ? AND o.suite_customer_id = ?
+                            AND o.delivered_at IS NULL
+                            AND o.dead_lettered_at IS NULL AND o.next_attempt_at <= ?
+                            AND o.attempts < o.max_attempts
+                            AND NOT EXISTS (
+                                SELECT 1 FROM managed_customer_outbox prior
+                                 WHERE prior.tenant_id = ?
+                                   AND prior.suite_customer_id = o.suite_customer_id
+                                   AND prior.source_version < o.source_version
+                                   AND prior.delivered_at IS NULL
+                            )',
                         $tenantId
                     )
                     : tenant_prepare(
                         $transactionPdo,
-                        'SELECT * FROM managed_customer_outbox
-                          WHERE id = ? AND tenant_id = ? AND delivered_at IS NULL
-                            AND dead_lettered_at IS NULL AND next_attempt_at <= ?
-                            AND attempts < max_attempts FOR UPDATE',
+                        'SELECT o.* FROM managed_customer_outbox o
+                          WHERE o.id = ? AND o.tenant_id = ? AND o.suite_customer_id = ?
+                            AND o.delivered_at IS NULL
+                            AND o.dead_lettered_at IS NULL AND o.next_attempt_at <= ?
+                            AND o.attempts < o.max_attempts
+                            AND NOT EXISTS (
+                                SELECT 1 FROM managed_customer_outbox prior
+                                 WHERE prior.tenant_id = ?
+                                   AND prior.suite_customer_id = o.suite_customer_id
+                                   AND prior.source_version < o.source_version
+                                   AND prior.delivered_at IS NULL
+                            ) FOR UPDATE',
                         $tenantId
                     );
-                $lock->execute([(int)$candidate['id'], $tenantId, $now]);
+                $lock->execute([
+                    (int)$candidate['id'],
+                    $tenantId,
+                    (string)$candidate['suite_customer_id'],
+                    $now,
+                    $tenantId,
+                ]);
                 $row = $lock->fetch();
                 if (!is_array($row)) return null;
+
+                // Re-validate the process's strict routing decision after the row lock. Any
+                // in-process decision drift leaves the row untouched and consumes no attempt.
+                $lockedAllowlists = mp_managed_customer_dispatch_allowlists_required();
+                if (!mp_managed_customer_dispatch_route_allowed(
+                    $lockedAllowlists,
+                    $tenantSlug,
+                    (string)$row['suite_customer_id']
+                )) {
+                    return null;
+                }
+                mp_managed_customer_event_from_outbox_row($row, $tenantId, $tenantSlug);
 
                 $error = null;
                 $httpStatus = null;
