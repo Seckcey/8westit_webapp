@@ -1,4 +1,11 @@
-# Phase 8.2 slice 1 — Per-client executive report (2026-07-19)
+# Phase 8.2 slice 1 — Internal per-client executive report (2026-07-19)
+
+> **Current ownership clarification (2026-08-26):** this remains a Milepost-internal, read-only
+> telemetry-context surface for 8 West staff. Milepost supplies tenant, asset, and telemetry context only.
+> Safeharbor owns customer portal views and scheduled archived delivery-tracked business reports, alongside
+> tickets, service workflows, versioned service-goal/SLA behavior, and technician time. The earlier roadmap
+> implication that customer reporting belonged to Mission Control is superseded. This clarification adds no
+> runtime integration and grants customers no access to Milepost.
 
 **What shipped:** a read-only, print-friendly period report for one client —
 `portal/public/client_report.php?id=<client>&range=7|30|90` — folding rows the page reads from
@@ -32,9 +39,12 @@ existing tables through the pure `mp_client_report()` (`portal/lib/client_report
 - Reached from the NOC client board (`report` link per client row) and printable via a
   print-stylesheet + Print/PDF button (`.no-print` chrome hidden).
 
-**What this is NOT:** not the 8.2 customer-facing branded portal (customers never see Milepost
-pages; Mission Control remains separate and read-only), not scheduled/automated report delivery,
-and not a new data pipeline — every number comes from tables that already existed.
+**What this is NOT:** not a customer-facing portal, not scheduled/automated report delivery, not billing,
+not customer endpoint control, and not a new data pipeline — every number comes from tables that already
+existed. Safeharbor owns those customer-service presentation and delivery surfaces. Coastmark's only planned
+customer-service seam is separately approved Safeharbor time becoming draft invoice lines; nothing here
+approves, posts, sends, pays, or mutates a ledger.
 
-**Still open for 8.2 COMPLETE:** the branded customer portal, automated scheduled generation and
-delivery (QBR packs), and richer trend content (per-metric graphs embedded in the report).
+**Historical scoring note:** the repository-scoped Phase 8.2 `PARTIAL` score is preserved as a dated
+Milepost baseline, not recalculated from Safeharbor delivery. Current portal and report-delivery status is
+tracked by Safeharbor; richer internal Milepost telemetry trends may evolve independently if prioritized.
