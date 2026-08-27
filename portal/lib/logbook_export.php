@@ -238,10 +238,11 @@ function mp_logbook_export_fetch(PDO $pdo, int $tenantId, array $request): array
     // takes the tenant explicitly — which is exactly right here, because ours comes from the
     // credential and never from an ambient session.
     //
-    // The agents query does NOT go through the seam, and that is not an omission: `agents`,
-    // `inventory` and `lan_nodes` are not on `tenant_scoped_tables()` (they inherit their owner),
-    // so the seam would refuse the statement for touching nothing it scopes. It still carries
-    // `a.tenant_id = :tenant`, because the column exists and filtering on it is the correct read.
+    // The agents query also reaches `clients` to carry the canonical customer identity, so it goes
+    // through the seam too. Its other tables inherit their owner, and the explicit tenant predicate
+    // keeps that inheritance visible to both reviewers and the database.
+    // The tenant registry itself is the trusted source used to resolve a tenant, so it is not a
+    // tenant-scoped domain table. It is read directly by exact id, just like the other resolvers.
     $tenantStatement = $pdo->prepare("SELECT slug FROM tenants WHERE id = ? AND status = 'active'");
     if (!$tenantStatement instanceof PDOStatement || $tenantStatement->execute([$tenantId]) !== true) {
         throw new LogbookExportUnavailable('tenant lookup failed');
@@ -262,16 +263,18 @@ function mp_logbook_export_fetch(PDO $pdo, int $tenantId, array $request): array
               ORDER BY c.id LIMIT :limit',
             $tenantId
         ),
-        'agents' => $pdo->prepare(
+        'agents' => tenant_prepare(
+            $pdo,
             'SELECT a.id, a.agent_uid, a.client_id, c.suite_customer_id AS customer_id,
                     a.site, a.hostname, a.display_name,
                     a.os_name, a.os_version, a.agent_version, a.local_ip, a.public_ip, a.last_seen_at,
                     a.is_archived, i.data_json, i.updated_at AS inventory_updated_at
                FROM agents a
                LEFT JOIN inventory i ON i.agent_id = a.id
-               LEFT JOIN clients c ON c.id = a.client_id AND c.tenant_id = a.tenant_id
+               LEFT JOIN clients c ON c.id = a.client_id AND c.tenant_id = :tenant
               WHERE a.tenant_id = :tenant AND a.id > :cursor
-              ORDER BY a.id LIMIT :limit'
+              ORDER BY a.id LIMIT :limit',
+            $tenantId
         ),
         'lan_nodes' => tenant_prepare(
             $pdo,
