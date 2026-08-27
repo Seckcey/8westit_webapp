@@ -96,10 +96,10 @@ old numeric identity contract. Every response includes the credential-owned `ten
 7. Keep identity grants, financial records, endpoint control, and ticket auto-closure outside this channel.
 
 The implementation candidate now includes a fixed protected catalog/runner entry, exact S0/S1/S2 schema
-verification, logical-backup/receipt recovery, first-release gating, and CI coverage. None of it has been
-committed, pushed, migrated, or deployed by this worktree. A merged green target, server-tool synchronization,
-protected database-only apply, deployed Safeharbor receiver, dedicated secret, worker schedule, and controlled
-8 West IT canary remain hard blockers to delivery enablement.
+verification, logical-backup/receipt recovery, first-release gating, and CI coverage. Source review alone is
+not delivery evidence. A green merged target, server-tool synchronization, protected database-only apply,
+deployed Safeharbor receiver, dedicated secret, worker schedule, and controlled 8 West IT canary are all
+required before delivery may be enabled.
 
 See [`deployment/MANAGED_CUSTOMER_OUTBOX_DB_FOUNDATION_2026_08_26.md`](deployment/MANAGED_CUSTOMER_OUTBOX_DB_FOUNDATION_2026_08_26.md)
 for the protected migration states, evidence requirements, and backup/restore boundary.
