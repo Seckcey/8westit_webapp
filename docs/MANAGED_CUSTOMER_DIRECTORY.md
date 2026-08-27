@@ -2,9 +2,17 @@
 
 **Release state (2026-08-27): the additive database foundation, original Milepost producer, and
 sender-allowlist/lifecycle-operator hardening are merged and production-exact at
-`5971d352c7d3fb569187b0589c09b9b730cfd63b` through PR #408.** This record does not claim the separately
-controlled 8 West IT canary activation or recurring dispatch complete; those operational states require
-their own current evidence. This channel makes no identity grant, financial entry, ticket, or endpoint
+`5971d352c7d3fb569187b0589c09b9b730cfd63b` through PR #408.** The controlled 8 West IT canary is complete:
+customer `4ebaeefa-b101-47f8-ac76-e49ab309d272`, event `dce77b64-e382-466d-b4e3-5cf5bd7ce74b`, delivered
+exactly once with HTTP 200. Milepost records the outbox row delivered with `attempts=0` and no dead-letter
+mark. Safeharbor has exactly one 8 West IT client, one customer binding, and one immutable event receipt.
+
+The canary preserved the existing 277 tickets and 541 messages. The new 8 West IT client has zero tickets,
+contacts, time entries, portal edges, or report edges. Milepost's sender is OFF; Safeharbor's signed receiver
+remains ON for the exact `8west` tenant. No scheduler or worker is installed for recurring dispatch. The
+root-only production receipt is
+`/srv/8west/backups/customer-sync/20260827T114420Z-8west-it-canary`. Recurring dispatch and Logbook remain
+separate, unclaimed operations. This channel makes no identity grant, financial entry, ticket, or endpoint
 action.
 
 ## Ownership
@@ -172,23 +180,22 @@ to the signed-in MSP organization; it must never use the mutable slug as an auth
 
 1. **Done:** review and merge the Milepost producer plus additive migration.
 2. **Done:** apply the fixed migration through Milepost's protected production runner before the portal.
-3. **Done, dark:** deploy and verify the Safeharbor receiver with schema and idempotency/version tests.
-4. **Pending:** review, merge, and deploy the sender-allowlist/lifecycle-operator hardening in this document.
-5. **Pending:** install one dedicated secret on both servers without printing it; configure Safeharbor first.
-6. **Pending:** run the exact-name inspection and create **8 West IT** through the plan/apply operator (or the
-   existing signed-in CSRF form), inspect its frozen v1 event, then add exactly `8west` plus that returned UUID
-   to Milepost. Add only that UUID to Logbook's separate allowlist.
-7. **Pending:** with no cron scheduled, prove global due count and the one approved event, manually run one
-   worker tick, disable the sender during review, and require the exact Safeharbor receipt/customer binding.
-8. Schedule recurring dispatch only after a separate approval; keep identity grants, financial records,
-   endpoint control, and ticket auto-closure outside this channel.
+3. **Done, narrowly enabled:** deploy and verify the Safeharbor receiver with schema and
+   idempotency/version tests; its signed boundary is ON only for the exact `8west` tenant.
+4. **Done:** review, merge, and deploy the sender-allowlist/lifecycle-operator hardening in this document.
+5. **Done:** install the dedicated secret on both servers without printing it, configuring Safeharbor first.
+6. **Done for Milepost and Safeharbor:** create **8 West IT** through the exact plan/apply operator, inspect
+   its frozen v1 event, and allow only the returned UUID. No Logbook activation is claimed.
+7. **Done as one bounded canary:** prove the one approved event, manually run one worker tick, turn the
+   Milepost sender back OFF, and verify the exact Safeharbor receipt/customer binding.
+8. **Pending:** separately approve and install recurring dispatch. Logbook remains a separate operation;
+   identity grants, financial records, endpoint control, and ticket auto-closure stay outside this channel.
 
 PR #404 merged as `8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8`; exact-main CI and every protected
 audit/migrate/deploy gate passed. Production verified exact S2, seven unchanged legacy clients, zero adopted
-clients, and zero outbox events. The deployed config has no `managed_customer_dispatch` block and no root or
-system cron entry schedules the worker. This is valid production-foundation evidence, but it is deliberately
-not delivery evidence. The dedicated secret, worker schedule, and controlled 8 West IT canary are still
-required before delivery may be enabled.
+clients, and zero outbox events. That remains the historical pre-canary foundation evidence. PR #408 later
+shipped the hardened producer at the exact production commit named above, and the bounded canary evidence is
+recorded at the top of this document. No recurring dispatch or Logbook activation is claimed.
 
 See [`deployment/MANAGED_CUSTOMER_OUTBOX_DB_FOUNDATION_2026_08_26.md`](deployment/MANAGED_CUSTOMER_OUTBOX_DB_FOUNDATION_2026_08_26.md)
 for the protected migration states, evidence requirements, and backup/restore boundary.
