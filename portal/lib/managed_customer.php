@@ -23,6 +23,7 @@ const MP_MANAGED_CUSTOMER_MAX_RESPONSE_BYTES = 8192;
 const MP_MANAGED_CUSTOMER_RECEIVER_PATH = '/api/svc/customers.php';
 const MP_MANAGED_CUSTOMER_BACKOFF_SECONDS = [60, 300, 900, 3600];
 const MP_MANAGED_CUSTOMER_MAX_ALLOWLIST_ENTRIES = 256;
+const MP_MANAGED_CUSTOMER_MAX_LINEAGE_EVENTS = 1024;
 
 /** DEFAULT-OFF transport gate. Enqueue is intentionally independent of this switch. */
 function mp_managed_customer_dispatch_enabled(): bool
@@ -33,10 +34,12 @@ function mp_managed_customer_dispatch_enabled(): bool
 
 /**
  * Strict, non-normalizing sender allowlists. Missing keys are intentional empty lists: enabling the
- * transport alone can never select a tenant or customer. Malformed, associative, duplicate, or
- * over-cap lists are invalid rather than partially accepted.
+ * transport alone can never select a tenant or customer. `tenant_wide_slugs` is a second, explicit
+ * gate that may authorize a proven managed-customer lifecycle for one already-allowlisted tenant;
+ * it must be a subset of `tenant_slugs`. Malformed, associative, duplicate, or over-cap lists are
+ * invalid rather than partially accepted.
  *
- * @return array{tenant_slugs:list<string>,customer_ids:list<string>}|null
+ * @return array{tenant_slugs:list<string>,customer_ids:list<string>,tenant_wide_slugs:list<string>}|null
  */
 function mp_managed_customer_dispatch_allowlists(): ?array
 {
@@ -44,10 +47,13 @@ function mp_managed_customer_dispatch_allowlists(): ?array
     if (!is_array($raw)) return null;
     $tenantSlugs = $raw['tenant_slugs'] ?? [];
     $customerIds = $raw['customer_ids'] ?? [];
+    $tenantWideSlugs = $raw['tenant_wide_slugs'] ?? [];
     if (!is_array($tenantSlugs) || !array_is_list($tenantSlugs)
         || !is_array($customerIds) || !array_is_list($customerIds)
+        || !is_array($tenantWideSlugs) || !array_is_list($tenantWideSlugs)
         || count($tenantSlugs) > MP_MANAGED_CUSTOMER_MAX_ALLOWLIST_ENTRIES
-        || count($customerIds) > MP_MANAGED_CUSTOMER_MAX_ALLOWLIST_ENTRIES) {
+        || count($customerIds) > MP_MANAGED_CUSTOMER_MAX_ALLOWLIST_ENTRIES
+        || count($tenantWideSlugs) > MP_MANAGED_CUSTOMER_MAX_ALLOWLIST_ENTRIES) {
         return null;
     }
 
@@ -69,10 +75,24 @@ function mp_managed_customer_dispatch_allowlists(): ?array
         $seenCustomerIds[$customerId] = true;
     }
 
-    return ['tenant_slugs' => $tenantSlugs, 'customer_ids' => $customerIds];
+    $seenTenantWideSlugs = [];
+    foreach ($tenantWideSlugs as $tenantSlug) {
+        if (!is_string($tenantSlug) || !mp_tenant_slug_valid($tenantSlug)
+            || isset($seenTenantWideSlugs[$tenantSlug])
+            || !isset($seenTenantSlugs[$tenantSlug])) {
+            return null;
+        }
+        $seenTenantWideSlugs[$tenantSlug] = true;
+    }
+
+    return [
+        'tenant_slugs' => $tenantSlugs,
+        'customer_ids' => $customerIds,
+        'tenant_wide_slugs' => $tenantWideSlugs,
+    ];
 }
 
-/** @return array{tenant_slugs:list<string>,customer_ids:list<string>} */
+/** @return array{tenant_slugs:list<string>,customer_ids:list<string>,tenant_wide_slugs:list<string>} */
 function mp_managed_customer_dispatch_allowlists_required(): array
 {
     $allowlists = mp_managed_customer_dispatch_allowlists();
@@ -82,14 +102,20 @@ function mp_managed_customer_dispatch_allowlists_required(): array
     return $allowlists;
 }
 
-/** @param array{tenant_slugs:list<string>,customer_ids:list<string>} $allowlists */
-function mp_managed_customer_dispatch_route_allowed(
+/**
+ * Return the narrow route that authorized a customer, preferring the exact UUID canary route.
+ *
+ * @param array{tenant_slugs:list<string>,customer_ids:list<string>,tenant_wide_slugs:list<string>} $allowlists
+ * @return 'customer'|'tenant_wide'|null
+ */
+function mp_managed_customer_dispatch_route(
     array $allowlists,
     string $tenantSlug,
     string $customerId
-): bool {
-    return in_array($tenantSlug, $allowlists['tenant_slugs'], true)
-        && in_array($customerId, $allowlists['customer_ids'], true);
+): ?string {
+    if (!in_array($tenantSlug, $allowlists['tenant_slugs'], true)) return null;
+    if (in_array($customerId, $allowlists['customer_ids'], true)) return 'customer';
+    return in_array($tenantSlug, $allowlists['tenant_wide_slugs'], true) ? 'tenant_wide' : null;
 }
 
 /** RFC 4122 UUIDv4, lower-case, with no extension dependency. */
@@ -725,6 +751,72 @@ function mp_managed_customer_event_from_outbox_row(
     return $event;
 }
 
+/**
+ * Prove that a tenant-wide candidate belongs to one complete, ordered customer lifecycle.
+ * Version 1 must be canonical `active` and every earlier version must already be delivered.
+ * Later `active` and `inactive` versions may alternate for an explicit reactivation lifecycle.
+ * The bounded lineage is locked with the candidate, so a malformed, skipped, dead-lettered, or
+ * otherwise unproven history cannot reach the network.
+ */
+function mp_managed_customer_prove_tenant_wide_lineage(
+    PDO $pdo,
+    int $tenantId,
+    string $tenantSlug,
+    array $candidate
+): void {
+    if (!$pdo->inTransaction() || tenant_require() !== $tenantId) {
+        throw new TenantLifecycleInvalid('managed customer lineage proof requires the bound tenant transaction');
+    }
+    $customerId = $candidate['suite_customer_id'] ?? null;
+    $candidateVersion = (int)($candidate['source_version'] ?? 0);
+    if (!is_string($customerId) || !mp_managed_customer_uuidv4_valid($customerId)
+        || $candidateVersion < 1 || $candidateVersion > MP_MANAGED_CUSTOMER_MAX_LINEAGE_EVENTS) {
+        throw new TenantLifecycleInvalid('managed customer tenant-wide lineage is invalid');
+    }
+
+    $statement = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+        ? tenant_prepare(
+            $pdo,
+            'SELECT * FROM managed_customer_outbox
+              WHERE tenant_id = ? AND suite_customer_id = ? AND source_version <= ?
+              ORDER BY source_version ASC LIMIT ' . (MP_MANAGED_CUSTOMER_MAX_LINEAGE_EVENTS + 1),
+            $tenantId
+        )
+        : tenant_prepare(
+            $pdo,
+            'SELECT * FROM managed_customer_outbox
+              WHERE tenant_id = ? AND suite_customer_id = ? AND source_version <= ?
+              ORDER BY source_version ASC LIMIT ' . (MP_MANAGED_CUSTOMER_MAX_LINEAGE_EVENTS + 1)
+                . ' FOR UPDATE',
+            $tenantId
+        );
+    $statement->execute([$tenantId, $customerId, $candidateVersion]);
+    $lineage = $statement->fetchAll();
+    if (count($lineage) !== $candidateVersion) {
+        throw new TenantLifecycleInvalid('managed customer tenant-wide lineage has a version gap');
+    }
+
+    foreach ($lineage as $index => $row) {
+        if (!is_array($row) || (int)($row['source_version'] ?? 0) !== $index + 1) {
+            throw new TenantLifecycleInvalid('managed customer tenant-wide lineage is out of order');
+        }
+        $event = mp_managed_customer_event_from_outbox_row($row, $tenantId, $tenantSlug);
+        if ($index === 0 && $event['status'] !== 'active') {
+            throw new TenantLifecycleInvalid('managed customer tenant-wide lineage lacks active version one');
+        }
+        $isCandidate = $index === $candidateVersion - 1;
+        if (!$isCandidate && (($row['delivered_at'] ?? null) === null
+            || ($row['dead_lettered_at'] ?? null) !== null)) {
+            throw new TenantLifecycleInvalid('managed customer tenant-wide lineage is not delivered in order');
+        }
+        if ($isCandidate
+            && ((int)($row['id'] ?? 0) !== (int)($candidate['id'] ?? 0)
+                || !hash_equals((string)($row['event_id'] ?? ''), (string)($candidate['event_id'] ?? '')))) {
+            throw new TenantLifecycleInvalid('managed customer tenant-wide candidate changed');
+        }
+    }
+}
+
 /** Load one exact event inside the bound tenant; no cross-tenant event-id resolver exists. */
 function mp_managed_customer_event_row(PDO $pdo, int $tenantId, string $eventId): ?array
 {
@@ -786,12 +878,12 @@ function mp_managed_customer_replay_delivered(
         ): array {
             $tenantSlug = mp_managed_customer_tenant_slug($transactionPdo, $tenantId);
             $allowlists = mp_managed_customer_dispatch_allowlists_required();
-            if (!mp_managed_customer_dispatch_route_allowed(
+            if (mp_managed_customer_dispatch_route(
                 $allowlists,
                 $tenantSlug,
                 $expectedCustomerId
-            )) {
-                throw new TenantLifecycleInvalid('managed customer replay route is not allowlisted');
+            ) !== 'customer') {
+                throw new TenantLifecycleInvalid('managed customer replay requires an exact customer allowlist');
             }
 
             $row = mp_managed_customer_event_row($transactionPdo, $tenantId, $eventId);
@@ -942,18 +1034,29 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
     $tenantId = tenant_require();
     $tenantSlug = mp_managed_customer_active_tenant_slug($pdo, $tenantId);
     $allowlists = mp_managed_customer_dispatch_allowlists_required();
-    if (!in_array($tenantSlug, $allowlists['tenant_slugs'], true)
-        || $allowlists['customer_ids'] === []) {
+    $tenantAllowed = in_array($tenantSlug, $allowlists['tenant_slugs'], true);
+    $tenantWideAllowed = in_array($tenantSlug, $allowlists['tenant_wide_slugs'], true);
+    if (!$tenantAllowed || (!$tenantWideAllowed && $allowlists['customer_ids'] === [])) {
         return $empty;
     }
     $now = gmdate('Y-m-d H:i:s');
-    $customerPlaceholders = implode(',', array_fill(0, count($allowlists['customer_ids']), '?'));
+    $routeSql = [];
+    $routeParameters = [];
+    if ($allowlists['customer_ids'] !== []) {
+        $routeSql[] = 'o.suite_customer_id IN ('
+            . implode(',', array_fill(0, count($allowlists['customer_ids']), '?')) . ')';
+        $routeParameters = $allowlists['customer_ids'];
+    }
+    if ($tenantWideAllowed) {
+        $routeSql[] = 'o.tenant_id = ?';
+        $routeParameters[] = $tenantId;
+    }
     $statement = tenant_prepare(
         $pdo,
         'SELECT o.* FROM managed_customer_outbox o
           WHERE o.tenant_id = ? AND o.delivered_at IS NULL AND o.dead_lettered_at IS NULL
             AND o.next_attempt_at <= ? AND o.attempts < o.max_attempts
-            AND o.suite_customer_id IN (' . $customerPlaceholders . ')
+            AND (' . implode(' OR ', $routeSql) . ')
             AND NOT EXISTS (
                 SELECT 1 FROM managed_customer_outbox prior
                  WHERE prior.tenant_id = ? AND prior.suite_customer_id = o.suite_customer_id
@@ -964,7 +1067,7 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
     );
     $statement->execute(array_merge(
         [$tenantId, $now],
-        $allowlists['customer_ids'],
+        $routeParameters,
         [$tenantId]
     ));
     $candidates = $statement->fetchAll();
@@ -1027,14 +1130,23 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
                 // Re-validate the process's strict routing decision after the row lock. Any
                 // in-process decision drift leaves the row untouched and consumes no attempt.
                 $lockedAllowlists = mp_managed_customer_dispatch_allowlists_required();
-                if (!mp_managed_customer_dispatch_route_allowed(
+                $route = mp_managed_customer_dispatch_route(
                     $lockedAllowlists,
                     $tenantSlug,
                     (string)$row['suite_customer_id']
-                )) {
+                );
+                if ($route === null) {
                     return null;
                 }
                 mp_managed_customer_event_from_outbox_row($row, $tenantId, $tenantSlug);
+                if ($route === 'tenant_wide') {
+                    mp_managed_customer_prove_tenant_wide_lineage(
+                        $transactionPdo,
+                        $tenantId,
+                        $tenantSlug,
+                        $row
+                    );
+                }
 
                 $error = null;
                 $httpStatus = null;

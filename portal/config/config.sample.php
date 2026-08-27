@@ -342,14 +342,17 @@ return [
     // frozen, durable managed_customer_outbox event while this is off; only the HTTPS sender stops.
     // Use a DEDICATED secret shared only with Safeharbor's /api/svc/customers.php receiver. Neither
     // the existing alert `svc` secret nor any OIDC, agent, billing, or remote-control credential may
-    // open this channel. BOTH allowlists are strict and DEFAULT EMPTY: enabled=true alone sends
-    // nothing. Add only reviewed lower-case tenant slugs and UUIDv4 customer ids. Malformed,
-    // associative, duplicate, or over-cap lists fail closed. The worker accepts only an exact,
-    // value-matching HTTP 200 receipt.
+    // open this channel. ALL allowlists are strict and DEFAULT EMPTY: enabled=true alone sends
+    // nothing. `customer_ids` keeps the exact UUID canary mode. `tenant_wide_slugs` is a separate
+    // opt-in, must be a subset of `tenant_slugs`, and admits only customers whose canonical active
+    // v1 plus every later rename/inactive/reactivation event form one proven ordered lifecycle. Malformed,
+    // associative, duplicate, skipped, or over-cap data fails closed. The worker accepts only an
+    // exact, value-matching HTTP 200 receipt.
     'managed_customer_dispatch' => [
         'enabled'         => false,
         'tenant_slugs'    => [],
         'customer_ids'    => [],
+        'tenant_wide_slugs' => [],
         'endpoint'        => 'https://safeharbor.8westit.com/api/svc/customers.php',
         'hmac_secret'     => 'CHANGE_ME_DEDICATED_CUSTOMER_DIRECTORY_HMAC_SECRET',
         'timeout_seconds' => 12,

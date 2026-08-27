@@ -63,6 +63,7 @@ return [
         'enabled' => false,
         'tenant_slugs' => [],
         'customer_ids' => [],
+        'tenant_wide_slugs' => [],
         'endpoint' => 'https://safeharbor.example.invalid/api/svc/customers.php',
         'hmac_secret' => str_repeat('a', 64),
         'timeout_seconds' => 1,
@@ -148,7 +149,9 @@ check(mp_managed_customer_validate_response((string)$extraReceipt, 200, $payload
     'extra, mismatched, coerced, and broad-2xx receipts are retryable failures');
 
 check(mp_managed_customer_dispatch_enabled() === false, 'dispatcher is default-off in the fixture');
-check(mp_managed_customer_dispatch_allowlists() === ['tenant_slugs'=>[], 'customer_ids'=>[]],
+check(mp_managed_customer_dispatch_allowlists() === [
+    'tenant_slugs'=>[], 'customer_ids'=>[], 'tenant_wide_slugs'=>[],
+],
     'missing/empty sender allowlists are an exact valid send-nothing state');
 $CONFIG['managed_customer_dispatch']['enabled'] = true;
 check(mp_managed_customer_dispatch_enabled() === true, 'dispatcher requires literal true to enable');
@@ -158,8 +161,15 @@ $CONFIG['managed_customer_dispatch']['enabled'] = true;
 $CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
 $CONFIG['managed_customer_dispatch']['customer_ids'] = [$customerId];
 check(mp_managed_customer_dispatch_allowlists() === [
-    'tenant_slugs'=>['8west'], 'customer_ids'=>[$customerId],
+    'tenant_slugs'=>['8west'], 'customer_ids'=>[$customerId], 'tenant_wide_slugs'=>[],
 ], 'canonical exact tenant and customer sender allowlists are accepted');
+$CONFIG['managed_customer_dispatch']['tenant_wide_slugs'] = ['8west'];
+$wideLists = mp_managed_customer_dispatch_allowlists_required();
+check(mp_managed_customer_dispatch_route($wideLists, '8west', $customerId) === 'customer'
+    && mp_managed_customer_dispatch_route($wideLists, '8west', $uuids[2]) === 'tenant_wide'
+    && mp_managed_customer_dispatch_route($wideLists, 'other', $uuids[2]) === null,
+    'exact UUID takes precedence while tenant-wide scope cannot escape its exact tenant');
+$CONFIG['managed_customer_dispatch']['tenant_wide_slugs'] = [];
 check(mp_managed_customer_dispatch_transport() === [
     'endpoint'=>'https://safeharbor.example.invalid/api/svc/customers.php',
     'hmac_secret'=>str_repeat('a', 64),
@@ -176,8 +186,16 @@ $CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
 $CONFIG['managed_customer_dispatch']['customer_ids'] = [strtoupper($customerId)];
 check(mp_managed_customer_dispatch_allowlists() === null,
     'noncanonical customer ids invalidate rather than normalize the allowlist');
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [];
+$CONFIG['managed_customer_dispatch']['tenant_wide_slugs'] = ['other'];
+check(mp_managed_customer_dispatch_allowlists() === null,
+    'tenant-wide routes must be an exact subset of the primary tenant allowlist');
+$CONFIG['managed_customer_dispatch']['tenant_wide_slugs'] = ['8west', '8west'];
+check(mp_managed_customer_dispatch_allowlists() === null,
+    'duplicate tenant-wide routes invalidate the whole configuration');
 $CONFIG['managed_customer_dispatch']['tenant_slugs'] = [];
 $CONFIG['managed_customer_dispatch']['customer_ids'] = [];
+$CONFIG['managed_customer_dispatch']['tenant_wide_slugs'] = [];
 
 $pdo = new PDO('sqlite::memory:', null, null, [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
@@ -360,12 +378,16 @@ check(throws(
 $pdo->exec("DELETE FROM agents WHERE client_id=$legacyActiveId");
 $pdo->exec("DELETE FROM enrollment_keys WHERE client_id=$legacyActiveId");
 
-// Isolate delivery ordering: active must complete on one tick before inactive is even eligible.
+// Isolate delivery ordering: tenant-wide delivery must prove active v1 before rename/inactive.
 $pdo->exec('DELETE FROM agents');
 $pdo->exec('DELETE FROM clients WHERE name <> ' . $pdo->quote(MP_HOUSE_RECLAIM_CLIENT_NAME));
 $pdo->exec('DELETE FROM managed_customer_outbox');
 $orderedId = mp_active_tenant_write($pdo, 1,
     fn(PDO $transactionPdo): int => mp_managed_customer_create_client($transactionPdo, 1, 'Ordered Customer'));
+mp_active_tenant_write($pdo, 1,
+    fn(PDO $transactionPdo): array => mp_managed_customer_rename_client(
+        $transactionPdo, 1, $orderedId, 'Ordered Customer', 1, 'Ordered Customer Renamed'
+    ));
 mp_active_tenant_write($pdo, 1,
     fn(PDO $transactionPdo): array => mp_managed_customer_delete_client($transactionPdo, 1, $orderedId));
 $orderedCustomerId = (string)$pdo->query(
@@ -378,6 +400,7 @@ $mustNotSend = static function (string $rawBody, ?string &$error, ?int &$status)
 };
 $CONFIG['managed_customer_dispatch']['tenant_slugs'] = [];
 $CONFIG['managed_customer_dispatch']['customer_ids'] = [$orderedCustomerId];
+$CONFIG['managed_customer_dispatch']['tenant_wide_slugs'] = [];
 $tenantDark = mp_managed_customer_dispatch_due($pdo, 10, $mustNotSend);
 $CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
 $CONFIG['managed_customer_dispatch']['customer_ids'] = [$uuids[3]];
@@ -394,7 +417,8 @@ check($tenantDark === ['due'=>0,'sent'=>0,'failed'=>0,'dead'=>0]
     && (int)$pdo->query('SELECT SUM(attempts) FROM managed_customer_outbox')->fetchColumn() === $attemptsBeforeMalformed,
     'default-empty, unapproved, and malformed sender routes leave outbox attempts untouched');
 $CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
-$CONFIG['managed_customer_dispatch']['customer_ids'] = [$orderedCustomerId];
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [];
+$CONFIG['managed_customer_dispatch']['tenant_wide_slugs'] = ['8west'];
 $sentPayloads = [];
 $success = static function (string $rawBody, ?string &$error, ?int &$status) use (&$sentPayloads): bool {
     $sentPayloads[] = json_decode($rawBody, true);
@@ -403,11 +427,16 @@ $success = static function (string $rawBody, ?string &$error, ?int &$status) use
 };
 $firstDrain = mp_managed_customer_dispatch_due($pdo, 10, $success);
 $secondDrain = mp_managed_customer_dispatch_due($pdo, 10, $success);
+$thirdDrain = mp_managed_customer_dispatch_due($pdo, 10, $success);
+$fourthDrain = mp_managed_customer_dispatch_due($pdo, 10, $success);
 check($firstDrain === ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0]
     && $secondDrain === ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0]
-    && ($sentPayloads[0]['status'] ?? null) === 'active'
-    && ($sentPayloads[1]['status'] ?? null) === 'inactive',
-    'dispatcher never lets inactive overtake the preceding active version');
+    && $thirdDrain === ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0]
+    && $fourthDrain === ['due'=>0,'sent'=>0,'failed'=>0,'dead'=>0]
+    && array_column($sentPayloads, 'source_version') === [1, 2, 3]
+    && array_column($sentPayloads, 'status') === ['active', 'active', 'inactive']
+    && ($sentPayloads[1]['display_name'] ?? null) === 'Ordered Customer Renamed',
+    'tenant-wide route proves and delivers active v1, rename v2, then inactive v3 in order');
 $deliveredActive = $pdo->query("SELECT * FROM managed_customer_outbox WHERE status='active' LIMIT 1")->fetch();
 $replayedPayloads = [];
 $replayHeldTenantTransaction = false;
@@ -422,6 +451,20 @@ $replaySender = static function (string $rawBody, ?string &$error, ?int &$status
     return true;
 };
 $replaySnapshot = serialize($pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll());
+$tenantWideReplayRefused = throws(
+    fn() => mp_managed_customer_replay_delivered(
+        $pdo,
+        1,
+        (string)$deliveredActive['event_id'],
+        $orderedCustomerId,
+        1,
+        'Ordered Customer',
+        'active',
+        $replaySender
+    ),
+    TenantLifecycleInvalid::class
+);
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [$orderedCustomerId];
 $replay = mp_managed_customer_replay_delivered(
     $pdo,
     1,
@@ -432,11 +475,13 @@ $replay = mp_managed_customer_replay_delivered(
     'active',
     $replaySender
 );
-check($replay['sent'] === true && $replayHeldTenantTransaction && count($replayedPayloads) === 1
+check($tenantWideReplayRefused && $replay['sent'] === true && $replayHeldTenantTransaction
+    && count($replayedPayloads) === 1
     && $replayedPayloads[0] === $deliveredActive['payload_json']
     && serialize($pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll()) === $replaySnapshot,
-    'exact delivered replay holds the tenant transaction, sends frozen bytes, and alters no outbox column');
+    'tenant-wide mode cannot broaden replay; exact UUID replay holds the lock and changes no outbox column');
 $CONFIG['managed_customer_dispatch']['customer_ids'] = [$uuids[4]];
+$CONFIG['managed_customer_dispatch']['tenant_wide_slugs'] = [];
 check(throws(
     fn() => mp_managed_customer_replay_delivered(
         $pdo,
@@ -452,7 +497,130 @@ check(throws(
 ) && count($replayedPayloads) === 1
     && serialize($pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll()) === $replaySnapshot,
     'replay refuses a route removed from either allowlist without sending or mutating state');
-$CONFIG['managed_customer_dispatch']['customer_ids'] = [$orderedCustomerId];
+
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [];
+$CONFIG['managed_customer_dispatch']['tenant_wide_slugs'] = ['8west'];
+$insertFrozen = $pdo->prepare('INSERT INTO managed_customer_outbox
+    (tenant_id,suite_customer_id,event_id,source_version,status,payload_json,next_attempt_at,delivered_at)
+    VALUES (?,?,?,?,?,?,?,?)');
+$lineageSenderCalls = 0;
+$lineageSentPayloads = [];
+$lineageSender = static function (string $rawBody, ?string &$error, ?int &$status) use (
+    &$lineageSenderCalls,
+    &$lineageSentPayloads
+): bool {
+    $lineageSenderCalls++;
+    $lineageSentPayloads[] = json_decode($rawBody, true, 8, JSON_THROW_ON_ERROR);
+    $status = 200;
+    return true;
+};
+
+$pdo->exec('DELETE FROM managed_customer_outbox');
+$skippedCustomerId = mp_managed_customer_uuidv4();
+$skippedEventId = mp_managed_customer_uuidv4();
+$insertFrozen->execute([
+    1, $skippedCustomerId, $skippedEventId, 2, 'active',
+    json_encode(mp_managed_customer_payload(
+        '8west', $skippedCustomerId, 2, 'Skipped Version', 'active', $skippedEventId, 1787875200
+    ), JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+    '2000-01-01 00:00:00', null,
+]);
+$skippedRefused = throws(
+    fn() => mp_managed_customer_dispatch_due($pdo, 10, $lineageSender),
+    TenantLifecycleInvalid::class
+);
+
+$pdo->exec('DELETE FROM managed_customer_outbox');
+$malformedCustomerId = mp_managed_customer_uuidv4();
+$malformedEventId = mp_managed_customer_uuidv4();
+$malformedPayload = mp_managed_customer_payload(
+    '8west', $malformedCustomerId, 1, 'Malformed Lineage', 'active', $malformedEventId, 1787875200
+);
+$malformedPayload['tenant_slug'] = 'other';
+$insertFrozen->execute([
+    1, $malformedCustomerId, $malformedEventId, 1, 'active',
+    json_encode($malformedPayload, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+    '2000-01-01 00:00:00', null,
+]);
+$malformedLineageRefused = throws(
+    fn() => mp_managed_customer_dispatch_due($pdo, 10, $lineageSender),
+    TenantLifecycleInvalid::class
+);
+
+$pdo->exec('DELETE FROM managed_customer_outbox');
+$inactiveFirstCustomerId = mp_managed_customer_uuidv4();
+$inactiveFirstEventId = mp_managed_customer_uuidv4();
+$insertFrozen->execute([
+    1, $inactiveFirstCustomerId, $inactiveFirstEventId, 1, 'inactive',
+    json_encode(mp_managed_customer_payload(
+        '8west', $inactiveFirstCustomerId, 1, 'Inactive First', 'inactive', $inactiveFirstEventId, 1787875200
+    ), JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+    '2000-01-01 00:00:00', null,
+]);
+$inactiveFirstRefused = throws(
+    fn() => mp_managed_customer_dispatch_due($pdo, 10, $lineageSender),
+    TenantLifecycleInvalid::class
+);
+
+$pdo->exec('DELETE FROM managed_customer_outbox');
+$blockedCustomerId = mp_managed_customer_uuidv4();
+$blockedFirstEventId = mp_managed_customer_uuidv4();
+$insertFrozen->execute([
+    1, $blockedCustomerId, $blockedFirstEventId, 1, 'active',
+    json_encode(mp_managed_customer_payload(
+        '8west', $blockedCustomerId, 1, 'Blocked Lineage', 'active', $blockedFirstEventId, 1787875200
+    ), JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+    '2000-01-01 00:00:00', null,
+]);
+$pdo->exec("UPDATE managed_customer_outbox SET dead_lettered_at='2026-08-27 00:00:01'
+    WHERE suite_customer_id=" . $pdo->quote($blockedCustomerId));
+$blockedSecondEventId = mp_managed_customer_uuidv4();
+$insertFrozen->execute([
+    1, $blockedCustomerId, $blockedSecondEventId, 2, 'active',
+    json_encode(mp_managed_customer_payload(
+        '8west', $blockedCustomerId, 2, 'Blocked Lineage', 'active', $blockedSecondEventId, 1787875201
+    ), JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+    '2000-01-01 00:00:00', null,
+]);
+$undeliveredPredecessorBlocked = mp_managed_customer_dispatch_due($pdo, 10, $lineageSender);
+
+$pdo->exec('DELETE FROM managed_customer_outbox');
+$reactivatedCustomerId = mp_managed_customer_uuidv4();
+$reactivatedRows = [
+    [1, 'active', 'Before Inactive', '2026-08-27 00:00:01'],
+    [2, 'inactive', 'Before Inactive', '2026-08-27 00:00:02'],
+    [3, 'active', 'Reactivated Customer', null],
+    [4, 'active', 'Reactivated Customer Renamed', null],
+    [5, 'inactive', 'Reactivated Customer Renamed', null],
+];
+foreach ($reactivatedRows as [$version, $status, $name, $deliveredAt]) {
+    $reactivatedEventId = mp_managed_customer_uuidv4();
+    $insertFrozen->execute([
+        1, $reactivatedCustomerId, $reactivatedEventId, $version, $status,
+        json_encode(mp_managed_customer_payload(
+            '8west', $reactivatedCustomerId, $version, $name, $status, $reactivatedEventId,
+            1787875200 + $version
+        ), JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+        '2000-01-01 00:00:00', $deliveredAt,
+    ]);
+}
+$reactivationResults = [
+    mp_managed_customer_dispatch_due($pdo, 10, $lineageSender),
+    mp_managed_customer_dispatch_due($pdo, 10, $lineageSender),
+    mp_managed_customer_dispatch_due($pdo, 10, $lineageSender),
+    mp_managed_customer_dispatch_due($pdo, 10, $lineageSender),
+];
+check($skippedRefused && $malformedLineageRefused && $inactiveFirstRefused
+    && $undeliveredPredecessorBlocked === ['due'=>0,'sent'=>0,'failed'=>0,'dead'=>0]
+    && array_slice($reactivationResults, 0, 3) === array_fill(
+        0, 3, ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0]
+    )
+    && $reactivationResults[3] === ['due'=>0,'sent'=>0,'failed'=>0,'dead'=>0]
+    && $lineageSenderCalls === 3
+    && array_column($lineageSentPayloads, 'source_version') === [3, 4, 5]
+    && array_column($lineageSentPayloads, 'status') === ['active', 'active', 'inactive']
+    && (int)$pdo->query('SELECT SUM(attempts) FROM managed_customer_outbox')->fetchColumn() === 0,
+    'tenant-wide dispatch rejects unproven history but permits ordered reactivation and later lifecycle rows');
 
 $pdo->exec('DELETE FROM managed_customer_outbox');
 $retryId = mp_active_tenant_write($pdo, 1,
@@ -462,6 +630,7 @@ $retryCustomerId = (string)$pdo->query(
 )->fetchColumn();
 $CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
 $CONFIG['managed_customer_dispatch']['customer_ids'] = [$retryCustomerId];
+$CONFIG['managed_customer_dispatch']['tenant_wide_slugs'] = [];
 $pdo->exec('UPDATE managed_customer_outbox SET max_attempts=2');
 $failure = static function (string $rawBody, ?string &$error, ?int &$status): bool {
     $error = 'http_503';
@@ -514,12 +683,20 @@ $managedSource = (string)file_get_contents($repoRoot . '/portal/lib/managed_cust
 $operatorSource = (string)file_get_contents($repoRoot . '/portal/lib/managed_customer_operator.php');
 $operatorDriverSource = (string)file_get_contents($repoRoot . '/portal/cron/managed_customer_operator.php');
 $sampleConfig = (string)file_get_contents($repoRoot . '/portal/config/config.sample.php');
-check(substr_count($managedSource, 'mp_managed_customer_dispatch_route_allowed(') >= 3
+$dispatchOffset = strpos($managedSource, 'function mp_managed_customer_dispatch_due');
+$dispatchSource = is_int($dispatchOffset) ? substr($managedSource, $dispatchOffset) : '';
+check($dispatchSource !== ''
+    && preg_match('/\b(?:tickets?|time_entries|jobs|tool_actions|agents|enrollment_keys|users|oidc|'
+        . 'agreements?|invoices?|billing|endpoint_action|remote_control|svc_outbox)\b/i', $dispatchSource) !== 1,
+    'customer dispatcher has no ticket, endpoint, identity, or financial data surface');
+check(substr_count($managedSource, 'mp_managed_customer_dispatch_route(') >= 3
     && str_contains($managedSource, 'o.suite_customer_id IN (')
-    && str_contains($managedSource, '$lockedAllowlists = mp_managed_customer_dispatch_allowlists_required();'),
-    'sender tenant/customer allowlists are pinned before selection and after the exact row lock');
+    && str_contains($managedSource, '$lockedAllowlists = mp_managed_customer_dispatch_allowlists_required();')
+    && str_contains($managedSource, 'mp_managed_customer_prove_tenant_wide_lineage('),
+    'sender routes are pinned after the row lock and tenant-wide delivery proves ordered lineage');
 check(str_contains($sampleConfig, "'tenant_slugs'    => []")
-    && str_contains($sampleConfig, "'customer_ids'    => []"),
+    && str_contains($sampleConfig, "'customer_ids'    => []")
+    && str_contains($sampleConfig, "'tenant_wide_slugs' => []"),
     'sample sender allowlists remain explicit and default empty');
 check(substr_count($operatorSource, 'mp_managed_customer_adopt_client(') === 1
     && substr_count($operatorSource, 'mp_managed_customer_rename_client(') === 1
