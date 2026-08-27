@@ -4,8 +4,8 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-08-27 (Westy failure-reporting source checkpoint; stable Logbook suite-tenant production
-closeout remains the latest deployment record). Documentation ownership reconciliation:
+Last revised: 2026-08-27 (Westy failure-reporting production foundation deployed dark; genuine-failure
+canary still waiting). Documentation ownership reconciliation:
 2026-08-26 —
 **Customer Service Tools ownership is reconciled across the 8 West IT 365 repositories.** Smarter Alerts v1,
 scheduled-script custom metrics, and RS256-only suite-token verification are live. Self-Healing v2 and tenant
@@ -16,8 +16,8 @@ Production feedback showed that idle stopped BITS and Windows Update services ar
 two monitors and their automations are now Off for both tenants, with their scripts retained for manual use.
 Community publish/import/upgrade gates are on; the shelf starts honestly at zero publications until a tenant
 shares its first real approved script. Production portal source is
-`f19b07a0868a9d4bd62f8a386c9e2bca91c067a1`. The next protected release must
-use `expected_current_sha=f19b07a0868a9d4bd62f8a386c9e2bca91c067a1`. PR #400's durable Windows
+`c1473d41a9eb2da38959b140bbadaaaf5f7aa776`. The next protected release must
+use `expected_current_sha=c1473d41a9eb2da38959b140bbadaaaf5f7aa776`. PR #400's durable Windows
 service-monitor containment is merged and deployed. Pre-deploy audit `32757363504`, protected deploy
 `32757587912`, and zero-delta post-audit `32757735212` all passed; the restricted receiver reported the exact
 accepted source `a598bad9979177c4f7553769c10e314e53c0aab1`. PR #387 earlier merged the four-hour Windows transfer
@@ -52,15 +52,22 @@ identity grants, financial records, tickets, or endpoint actions. Safeharbor's o
 are authoritative for the customer-service capabilities; the repository-scoped Phase 8 scores preserved below
 are dated historical measurements, not a current cross-repository recalculation.
 
-### Westy provider-failure reporting source checkpoint (2026-08-27; default off)
+### Westy provider-failure reporting production foundation (2026-08-27; deployed dark)
 
-The bounded Milepost sender source checkpoint was prepared from `origin/main` at
-`ae0f97ab7163fd2d8dfd6d8a2674c206c7df6201`; Git history is authoritative for later merge status. This is **source status, not a
-production claim**: the new additive schema has not been migrated in production, the portal code has not
-been deployed, the `milepost-westy` Safeharbor identity and dedicated server-only secret have not been
-installed, the exact tenant/service allowlists remain empty, the transport remains disabled, the worker is
-not scheduled, and no 8 West IT canary has been delivered. Production remains on the deployment record
-above. A merge alone cannot activate the channel.
+PR #412 merged as `c1473d41a9eb2da38959b140bbadaaaf5f7aa776`, and exact-main CI
+`33090532088` passed. Protected production audit `33091475788`, migration apply `33091627244`, idempotent
+replay `33091739659`, post-migration audit `33091880231`, deploy `33092072837`, and final audit
+`33092166851` all passed. Production now accepts exact SHA
+`c1473d41a9eb2da38959b140bbadaaaf5f7aa776`.
+
+The first migration reached exact empty S2 after a verified logical backup and bounded pre-DDL recovery
+intent, then wrote its matching receipt. The replay reported `MIGRATION ALREADY APPLIED`, created no new
+backup, intent, or DDL, and preserved zero health and zero failure rows. The deploy replayed that same exact
+state before installing the portal source. Safeharbor has one active `8west` / `milepost-westy` identity
+whose `last_seen_at` remains null. Both apps have the same dedicated secret only in protected server
+configuration, without exposing its value. The sender is false, both allowlists are empty, no recurring
+worker exists, and a manual disabled-worker check made no network request. The production foundation is
+therefore installed but unable to deliver anything.
 
 The slice reports only a failed provider call or an empty provider reply. It freezes one fixed-message,
 tenant-owned `event=failure`, `app=milepost`, `surface=westy_chat` payload in the dedicated
@@ -71,11 +78,13 @@ finish unresolved work. Provider-authored error text remains in Milepost's bound
 never becomes an outbox or dispatcher argument. The payload carries no customer question, history, reply, email, endpoint,
 credential, response body, financial instruction, or autonomous action.
 
-The controlled order is Safeharbor receiver and human-provisioned `milepost-westy` identity first, protected
-Milepost migration second, portal deployment still dark third, and the first genuine-failure canary admitted
-only for tenant `8west`. The recurring CLI worker may be scheduled only after that manual canary proves a
-strict receipt and a matching open Safeharbor ticket. Rollback switches transport off, unschedules the worker,
-and leaves the additive schema dark; it does not improvise destructive DDL or delete incident evidence. See
+The Safeharbor receiver and human-provisioned identity, protected Milepost migration, and dark portal deploy
+are complete. The first canary now waits for a **genuine** provider-call failure or empty reply under exact
+tenant `8west`; do not fake an outage or break a credential to force one. Only after that manual canary proves
+a strict receipt and a matching **open** Safeharbor ticket may the sender admit exact allowlists and the
+recurring CLI worker be scheduled. A later Westy success remains local: it emits no recovery or close event,
+and the ticket stays open until a human finishes the work. Rollback switches transport off, unschedules the
+worker, and leaves the additive schema dark; it does not improvise destructive DDL or delete incident evidence. See
 [`WESTY_FAILURE_REPORTING.md`](WESTY_FAILURE_REPORTING.md) for the exact fixed-message wire contract, activation,
 canary, and rollback gates.
 
