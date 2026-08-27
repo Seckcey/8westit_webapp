@@ -30,11 +30,12 @@
  *
  * ## The tenant comes from the credential
  *
- * `logbook_export.tenant_id` decides what is visible, and a `tenant_id` in a request body is a hard
- * refusal rather than an ignored field. `lib/tenancy.php` already makes this argument for the
- * real-time channel: a tenant field in a request is an assertion by trusted infrastructure, not
- * proof. Here there is not even an agents row to derive from, so the credential is the only honest
- * source and a body that tries to name one is a caller doing something it was not built to do.
+ * `logbook_export.tenant_id` decides which local Milepost rows are visible. The separate protected
+ * `logbook_export.suite_tenant_id` is the permanent 8 West ID tenant identity echoed to Logbook so
+ * it can bind the response to the signed-in MSP without trusting a mutable slug. A `tenant_id` in a
+ * request body is a hard refusal rather than an ignored field. `lib/tenancy.php` already makes this
+ * argument for the real-time channel: a tenant field in a request is an assertion by trusted
+ * infrastructure, not proof. Here the credential is the only honest scope source.
  *
  * ## Projection is an allowlist
  *
@@ -72,13 +73,20 @@ function mp_logbook_export_config(mixed $value): ?array
     $secret = $value['secret'] ?? null;
     $window = $value['replay_window'] ?? 300;
     $tenant = $value['tenant_id'] ?? null;
+    $suiteTenant = $value['suite_tenant_id'] ?? null;
 
     if (!is_string($secret) || preg_match('/^[0-9a-fA-F]{64}$/', $secret) !== 1) return null;
     if ($secret === str_repeat('0', 64)) return null;
     if (!is_int($window) || $window < 30 || $window > 900) return null;
     if (!is_int($tenant) || $tenant < 1) return null;
+    if (!is_int($suiteTenant) || $suiteTenant < 1) return null;
 
-    return ['secret' => $secret, 'replay_window' => $window, 'tenant_id' => $tenant];
+    return [
+        'secret' => $secret,
+        'replay_window' => $window,
+        'tenant_id' => $tenant,
+        'suite_tenant_id' => $suiteTenant,
+    ];
 }
 
 /** Read a bounded request body from a stream. */
@@ -315,6 +323,51 @@ function mp_logbook_export_fetch(PDO $pdo, int $tenantId, array $request): array
         'tenant_slug' => $tenantSlug,
         'items' => $items,
         'next_cursor' => count($items) === $limit ? $lastId : null,
+    ];
+}
+
+/**
+ * Build the exact v2 response with the permanent suite tenant identity from protected config. PURE.
+ *
+ * Milepost's local tenant primary key and mutable slug are not cross-application authorization
+ * identities. The caller supplies only the already-validated `logbook_export.suite_tenant_id`, so
+ * the stable value cannot be selected by a request body or inferred from a display name.
+ *
+ * @return array{ok:true,schema_version:2,suite_tenant_id:int,tenant_slug:string,kind:string,items:list<array<string,mixed>>,next_cursor:int|null}
+ */
+function mp_logbook_export_response(array $page, array $request, int $suiteTenantId): array
+{
+    $tenantSlug = $page['tenant_slug'] ?? null;
+    $kind = $request['kind'] ?? null;
+    $items = $page['items'] ?? null;
+    $nextCursor = $page['next_cursor'] ?? null;
+
+    if ($suiteTenantId < 1
+        || !is_string($tenantSlug)
+        || strlen($tenantSlug) > 64
+        || preg_match('/^[a-z0-9][a-z0-9-]*$/', $tenantSlug) !== 1
+        || !is_string($kind)
+        || !in_array($kind, MP_LOGBOOK_EXPORT_KINDS, true)
+        || !is_array($items)
+        || !array_is_list($items)
+        || ($nextCursor !== null && (!is_int($nextCursor) || $nextCursor < 1))) {
+        throw new LogbookExportUnavailable('invalid export response');
+    }
+
+    foreach ($items as $item) {
+        if (!is_array($item) || array_is_list($item)) {
+            throw new LogbookExportUnavailable('invalid export response');
+        }
+    }
+
+    return [
+        'ok' => true,
+        'schema_version' => MP_LOGBOOK_EXPORT_SCHEMA_VERSION,
+        'suite_tenant_id' => $suiteTenantId,
+        'tenant_slug' => $tenantSlug,
+        'kind' => $kind,
+        'items' => $items,
+        'next_cursor' => $nextCursor,
     ];
 }
 

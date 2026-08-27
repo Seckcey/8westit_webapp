@@ -125,14 +125,16 @@ return [
     // radius, and a leak of one must not surrender the other channel. DEFAULT OFF; while 'enabled'
     // is anything but exactly true, /api/svc/logbook_export.php answers 503 before parsing anything.
     // Generate the secret ON THE SERVER and share it only with Logbook:  openssl rand -hex 32
-    // 'tenant_id' is the ONE MSP tenant this credential may read, and it is the only source of
-    // scope — a tenant_id in a request body is refused, not honoured. The endpoint is read-only: it
-    // writes its replay nonce and one audit row, and nothing else.
+    // 'tenant_id' is the ONE local Milepost tenant this credential may read. 'suite_tenant_id' is
+    // that MSP's permanent, unique 8 West ID tenant id; it is returned so Logbook can bind the
+    // response to the signed-in MSP without trusting a mutable slug. Neither may come from the
+    // request body. The endpoint writes its replay nonce and one audit row, and nothing else.
     'logbook_export' => [
-        'enabled'       => false,
-        'secret'        => 'CHANGE_ME_64_HEX',
-        'replay_window' => 300,
-        'tenant_id'     => 1,
+        'enabled'         => false,
+        'secret'          => 'CHANGE_ME_64_HEX',
+        'replay_window'   => 300,
+        'tenant_id'       => 1,
+        'suite_tenant_id' => 1,
     ],
 
     // --- 8 West ID suite SSO (Phase 1: signed suite cookie from id.8westit.com) ---

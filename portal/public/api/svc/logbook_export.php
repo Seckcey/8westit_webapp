@@ -16,7 +16,8 @@
  *   3. It writes nothing except its replay nonce and one audit row. The projection is an allowlist
  *      in the library, so a column added to `agents` next year does not silently start travelling.
  *
- * The tenant is `logbook_export.tenant_id` and nothing else. A `tenant_id` in the request body is
+ * Local query scope is `logbook_export.tenant_id`; the permanent cross-app identity returned to
+ * Logbook is protected `logbook_export.suite_tenant_id`. A tenant field in the request body is
  * refused outright rather than ignored — see the library header for why that is not merely pedantic.
  */
 declare(strict_types=1);
@@ -74,11 +75,8 @@ try {
     // for this request is already consumed, so the caller cannot retry it identically anyway.
 }
 
-json_out([
-    'ok' => true,
-    'schema_version' => MP_LOGBOOK_EXPORT_SCHEMA_VERSION,
-    'tenant_slug' => $page['tenant_slug'],
-    'kind' => $request['kind'],
-    'items' => $page['items'],
-    'next_cursor' => $page['next_cursor'],
-]);
+try {
+    json_out(mp_logbook_export_response($page, $request, $safe['suite_tenant_id']));
+} catch (LogbookExportUnavailable $e) {
+    json_err('unavailable', 503);
+}
