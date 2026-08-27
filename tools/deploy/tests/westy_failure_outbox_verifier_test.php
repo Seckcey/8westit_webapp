@@ -62,6 +62,20 @@ wfo_verify_check(wfo_normalize_check($mysqlHealth)===$expectedHealth
     && wfo_normalize_check($mysqlRegexp)===$expectedRegexp
     && wfo_normalize_check("payload_sha256 REGEXP '^[0-9A-F]{64}$'")!==$expectedRegexp,
     'CHECK canonicalizer accepts MySQL grouping and REGEXP_LIKE but rejects semantic pattern drift');
+$healthChecks=[];
+foreach (array_reverse(wfo_expected_health_checks(),true) as $name=>$clause) {
+    $healthChecks[$name]=['clause'=>$clause,'enforced'=>true];
+}
+$catalogHealth=[
+    'exists'=>true,'meta'=>['engine'=>'innodb','collation'=>'utf8mb4_bin'],
+    'columns'=>wfo_expected_health_columns(),'indexes'=>wfo_expected_health_indexes(),
+    'foreign_keys'=>wfo_expected_foreign_key('fk_westy_provider_health_tenant','synthetic'),
+    'checks'=>$healthChecks,'triggers'=>[],
+];
+wfo_verify_check(wfo_table_mismatches(
+    $catalogHealth,wfo_expected_health_columns(),wfo_expected_health_indexes(),
+    wfo_expected_foreign_key('fk_westy_provider_health_tenant','synthetic'),wfo_expected_health_checks()
+)===[], 'named CHECK comparison is exact but independent of catalog row order');
 
 $manifest=[
     'kind'=>'milepost-migration-package','schemaVersion'=>'1.0.0','migrationId'=>MP_WFO_MIGRATION_ID,

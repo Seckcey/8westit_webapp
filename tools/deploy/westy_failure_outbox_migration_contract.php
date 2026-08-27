@@ -444,6 +444,10 @@ function wfo_table_mismatches(array $actual, array $columns, array $indexes, arr
     $actualChecks=$actual['checks'] ?? null;
     $expectedChecks=[];
     foreach ($checks as $name=>$clause) $expectedChecks[$name]=['clause'=>$clause,'enforced'=>true];
+    // INFORMATION_SCHEMA returns named checks in catalog order, while the source contract groups
+    // them by purpose. Names and semantic clauses are exact; their array insertion order is not.
+    if (is_array($actualChecks)) ksort($actualChecks);
+    ksort($expectedChecks);
     if ($actualChecks !== $expectedChecks) $m[]='checks mismatch';
     if (($actual['triggers'] ?? null) !== []) $m[]='triggers must be absent';
     return $m;
