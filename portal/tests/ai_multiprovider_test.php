@@ -89,6 +89,20 @@ t('invalid effort falls back to config medium when the model supports it',
     ai_resolve_selection(['provider' => 'anthropic', 'model' => 'claude-opus-4-8', 'effort' => 'ultra'])['effort'] === 'medium');
 t('a request can never select an unknown provider', isset($cat[ai_resolve_selection(['provider' => 'evil'])['provider']]));
 t('grok-3-mini accepts low', ai_resolve_selection(['provider' => 'xai', 'model' => 'grok-3-mini', 'effort' => 'low'])['effort'] === 'low');
+t('an empty selection freezes the configured real default',
+    ai_resolve_selection([]) === ['provider' => 'anthropic', 'model' => 'claude-opus-4-8', 'effort' => 'medium']);
+
+// Passing that frozen selection into complete() must not bypass the pre-existing dev/test stub branch.
+$GLOBALS['CONFIG']['ai']['provider'] = 'stub';
+$GLOBALS['CONFIG']['ai']['allow_stub'] = true;
+$stubWithSelection = ai_provider_complete(
+    'sys', 'usr', ['type' => 'object'],
+    ['provider' => 'anthropic', 'model' => 'claude-opus-4-8', 'effort' => 'medium']
+);
+t('an explicit frozen selection preserves the configured stub short-circuit',
+    ($stubWithSelection['ok'] ?? false) === true && ($stubWithSelection['data']['_stub'] ?? false) === true);
+$GLOBALS['CONFIG']['ai']['provider'] = 'anthropic';
+unset($GLOBALS['CONFIG']['ai']['allow_stub']);
 
 /* ── 3. Keys / readiness / enabled ────────────────────────────────────────────────────────────── */
 t('each provider reports its key', ai_provider_key('anthropic') === 'sk-ant-TEST'

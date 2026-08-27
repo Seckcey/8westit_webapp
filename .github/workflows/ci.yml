@@ -490,6 +490,16 @@ jobs:
           set -euo pipefail
           php portal/tests/westy_chat_test.php
 
+      # Westy provider failures have their own durable, tenant-owned outbox to Safeharbor. The sender is
+      # exact-host, exact-service, tenant-allowlisted, default-off, and carries no chat body or credential.
+      - name: Run Westy failure reporting tests (PHP, SQLite)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/westy_failure_test.php
+          php portal/tests/westy_failure_dispatch_driver_test.php
+          php tools/deploy/tests/westy_failure_outbox_verifier_test.php
+
       # Phase 6.2b: Westy Drafts — the proposal schema mirrors the authorable allowlist, grounding
       # names the REAL inventory, and the strict validator is the single final gate. DB-free
       # (private fixture tree; unreachable config).
@@ -747,6 +757,7 @@ jobs:
           php tools/deploy/tests/onboarding_tutorial_state_migration_db_test.php
           php tools/deploy/tests/managed_customer_migration_db_test.php
           php portal/tests/managed_customer_mysql_test.php
+          php portal/tests/westy_failure_mysql_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
           php tools/deploy/tests/snmp_foundation_migration_db_test.php
           php tools/deploy/tests/snmp_client_secrets_migration_db_test.php

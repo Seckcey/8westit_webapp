@@ -145,6 +145,8 @@ test('suspend/close effects are complete and reactivation cannot restore them im
     'pending alert deliveries must be terminalized');
   assert.match(LIFECYCLE, /UPDATE svc_outbox[\s\S]*SET attempts = max_attempts[\s\S]*delivered_at IS NULL AND attempts < max_attempts/,
     'undelivered svc rows must be dead-lettered');
+  assert.match(LIFECYCLE, /UPDATE westy_failure_outbox[\s\S]*last_error='tenant_lifecycle'[\s\S]*delivered_at IS NULL AND dead_lettered_at IS NULL/,
+    'undelivered Westy failure rows must be dead-lettered without creating a recovery event');
   assert.match(LIFECYCLE, /UPDATE tool_invocations ti[\s\S]*ti\.status IN \('pending','approved','dispatched'\)/,
     'active tool invocations must expire');
   assert.match(LIFECYCLE, /UPDATE patch_rollout_targets pt[\s\S]*pt\.state IN \('pending','installing','installed'\)/,
@@ -209,7 +211,7 @@ test('suspend/close effects are complete and reactivation cannot restore them im
     'network_rule_deliveries_skipped', 'network_rule_alerts_resolved', 'network_rule_policies_disabled',
     'network_poll_runs_cancelled', 'network_scan_runs_cancelled',
     'network_interface_runs_cancelled', 'network_lldp_runs_cancelled', 'network_profile_leases_cleared',
-    'svc_outbox_dead_lettered', 'jobs_expired', 'tool_invocations_expired',
+    'svc_outbox_dead_lettered', 'westy_failure_outbox_dead_lettered', 'jobs_expired', 'tool_invocations_expired',
     'patch_targets_failed', 'patch_rollouts_halted', 'patch_schedules_disabled',
   ]) {
     assert.ok(LIFECYCLE.includes(`'${key}'`), `lifecycle result/audit must include ${key}`);

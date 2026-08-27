@@ -79,7 +79,8 @@ mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK")" "$(mp_canon "
 # apply_script_catalog_provenance_migration.php + script_catalog_provenance_migration_contract.php, and
 # apply_script_community_foundation_migration.php + script_community_foundation_migration_contract.php, and
 # apply_script_community_mine_index_migration.php + script_community_mine_index_migration_contract.php,
-# and apply_managed_customer_outbox_migration.php + managed_customer_outbox_migration_contract.php); all
+# apply_managed_customer_outbox_migration.php + managed_customer_outbox_migration_contract.php, and
+# apply_westy_failure_outbox_migration.php + westy_failure_outbox_migration_contract.php); all
 # live beside
 # this script. NOTE for the first
 # run after a catalog addition: the new applier must be installed beside this script on the server
@@ -109,7 +110,9 @@ mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK")" "$(mp_canon "
    && -f "$HERE/script_community_mine_index_migration_contract.php" \
    && -f "$HERE/apply_smarter_alerts_v1_migration.php" \
    && -f "$HERE/apply_managed_customer_outbox_migration.php" \
-   && -f "$HERE/managed_customer_outbox_migration_contract.php" ]] \
+   && -f "$HERE/managed_customer_outbox_migration_contract.php" \
+   && -f "$HERE/apply_westy_failure_outbox_migration.php" \
+   && -f "$HERE/westy_failure_outbox_migration_contract.php" ]] \
   || mp_die "a migration applier is missing"
 
 # ── Private staging + cleanup + lock ownership (never force-remove another owner's lock). ────────────────
@@ -186,6 +189,7 @@ case "$MIG_ID" in
   "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX") APPLIER="$HERE/apply_script_community_mine_index_migration.php" ;;
   "$MPM_ID_SMARTER_ALERTS") APPLIER="$HERE/apply_smarter_alerts_v1_migration.php" ;;
   "$MPM_ID_MANAGED_CUSTOMER_OUTBOX") APPLIER="$HERE/apply_managed_customer_outbox_migration.php" ;;
+  "$MPM_ID_WESTY_FAILURE_OUTBOX") APPLIER="$HERE/apply_westy_failure_outbox_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
 
@@ -281,6 +285,9 @@ if [[ "$MODE" == "audit" ]]; then
   elif [[ "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" ]]; then
     mp_log "  action       : would atomically ALTER clients with nullable stable suite identity/version fields, checkpoint exact empty S1, then CREATE the durable tenant-owned $TABLE (existing clients remain NULL/version 0; inserts no rows; performs no delivery) after a verified backup"
     mp_log "  scope        : exact clients columns/order/unique/CHECK plus every outbox column/index/tenant FK/CHECK are verified; only pristine S0 and an identity-bound empty S1 are apply states"
+  elif [[ "$MIG_ID" == "$MPM_ID_WESTY_FAILURE_OUTBOX" ]]; then
+    mp_log "  action       : would CREATE tenant-owned Westy provider-health state, checkpoint exact empty S1, then CREATE the dedicated failure-only outbox (inserts no rows; sends no request; enables no worker, ticket close, endpoint action, or AI action) after a verified backup"
+    mp_log "  scope        : every column/index/tenant FK/CHECK and both ordered S0/S1/S2 states are checksum-pinned; delivery remains default off"
   elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" ]]; then
     mp_log "  action       : would CREATE the additive $TABLE idempotency ledger (requires tenants; inserts no rows; runtime receiver remains DEFAULT-OFF) after a verified backup"
   elif [[ "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" ]]; then
@@ -325,6 +332,9 @@ PRE_CLIENTS_ROWS="$(pre_field clients_row_count)"
 PRE_ADOPTED_CLIENTS="$(pre_field adopted_client_count)"
 PRE_OUTBOX_ROWS="$(pre_field outbox_row_count)"
 PRE_ROWS_ARE_MANAGED_OBJECTS="$(pre_field row_count_is_managed_customer_object_count)"
+PRE_HEALTH_ROWS="$(pre_field health_row_count)"
+PRE_WESTY_OUTBOX_ROWS="$(pre_field outbox_row_count)"
+PRE_ROWS_ARE_WESTY_OBJECTS="$(pre_field row_count_is_westy_object_count)"
 
 # Find a prior receipt for THIS migration + pinned checksum whose verification passed. Values are passed as
 # arguments to PHP (never interpolated into the code string).
@@ -1395,6 +1405,34 @@ elif [[ "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" ]]; then
   else
     mp_die "REFUSED: managed-customer recovery state is not an admitted S0/S1/S2 state - manual review required"
   fi
+elif [[ "$MIG_ID" == "$MPM_ID_WESTY_FAILURE_OUTBOX" ]]; then
+  # A receipted final schema may legitimately contain health/failure history. Without a receipt,
+  # admit only pristine S0 or the exact empty health-first S1; never replay over populated data.
+  if WESTY_FAILURE_RECEIPT="$(find_strong_migration_receipt "$MIG_ID")"; then
+    if [[ "$PRE_RECOVERY_STATE" == "S2" && "$PRE_SCHEMA_OK" == "true" \
+          && "$PRE_DRIFT" == "false" && "$PRE_ROWS_ARE_WESTY_OBJECTS" == "true" ]]; then
+      mp_log "MIGRATION ALREADY APPLIED: Westy failure-only S2 is exact with a matching receipt (${PRE_HEALTH_ROWS:-0} health and ${PRE_WESTY_OUTBOX_ROWS:-0} failure rows preserved)."
+      mp_log "  receipt: $(basename "$WESTY_FAILURE_RECEIPT")"
+      exit 0
+    fi
+    mp_die "REFUSED: receipted Westy failure-only schema no longer matches pinned S2 - manual review required"
+  fi
+  if [[ "$PRE_RECOVERY_STATE" == "S0" ]]; then
+    [[ "$PRE_EXISTS" == "false" && "$PRE_COLUMN" == "false" && "$PRE_SCHEMA_OK" == "false" \
+       && "$PRE_PARTIAL_CREATE_OK" == "false" && "$PRE_DRIFT" == "false" && "$PRE_ROWS" == "0" \
+       && "$PRE_HEALTH_ROWS" == "0" && "$PRE_WESTY_OUTBOX_ROWS" == "0" \
+       && "$PRE_ROWS_ARE_WESTY_OBJECTS" == "true" ]] \
+      || mp_die "REFUSED: Westy failure S0 prerequisite is not exact - manual review required"
+  elif [[ "$PRE_RECOVERY_STATE" == "S1" ]]; then
+    [[ "$PRE_EXISTS" == "false" && "$PRE_COLUMN" == "true" && "$PRE_COLUMN_OK" == "true" \
+       && "$PRE_SCHEMA_OK" == "false" && "$PRE_PARTIAL_CREATE_OK" == "true" \
+       && "$PRE_DRIFT" == "false" && "$PRE_ROWS" == "0" && "$PRE_HEALTH_ROWS" == "0" \
+       && "$PRE_WESTY_OUTBOX_ROWS" == "0" && "$PRE_ROWS_ARE_WESTY_OBJECTS" == "true" ]] \
+      || mp_die "REFUSED: Westy failure S1 is not the exact empty health-first checkpoint - manual review required"
+    mp_log "NOTE: exact empty Westy failure S1 found; the applier will resume only the pinned outbox CREATE after a fresh verified backup."
+  else
+    mp_die "REFUSED: Westy failure recovery state is not an admitted S0/S1 state without a receipt - manual review required"
+  fi
 elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" && "$PRE_EXISTS" == "true" ]]; then
   if [[ "$PRE_SCHEMA_OK" == "true" && "$PRE_ROWS" == "0" ]] && RECEIPT="$(find_matching_receipt)"; then
     mp_log "MIGRATION ALREADY APPLIED: $TABLE exists with the exact empty schema and a matching receipt."
@@ -1554,7 +1592,8 @@ if [[ ( "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARD
         || "$MIG_ID" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" \
         || "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" \
         || "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" || "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" \
-        || "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" ) \
+        || "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" \
+        || "$MIG_ID" == "$MPM_ID_WESTY_FAILURE_OUTBOX" ) \
       && "${ONBOARDING_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_CLIENT_PARTIAL_RECOVERY:-false}" != "true" \
@@ -1659,6 +1698,29 @@ if [[ "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" ]]; then
      && "$APPLY_ROWS_ARE_MANAGED_OBJECTS" == "true" ]] \
     || mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
+if [[ "$MIG_ID" == "$MPM_ID_WESTY_FAILURE_OUTBOX" ]]; then
+  # Require the exact empty S2 and full two-table count contract before writing the first receipt.
+  # shellcheck disable=SC2016
+  westy_apply_field() { printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '$j=json_decode(stream_get_contents(STDIN),true);$k=$argv[1];echo is_bool($j[$k]??null)?($j[$k]?"true":"false"):(string)($j[$k]??"");' "$1"; }
+  APPLY_RECOVERY_STATE="$(westy_apply_field recovery_state)"
+  APPLY_EXISTS="$(westy_apply_field table_exists)"
+  APPLY_COLUMN="$(westy_apply_field column_exists)"
+  APPLY_COLUMN_OK="$(westy_apply_field column_ok)"
+  APPLY_SCHEMA_OK="$(westy_apply_field schema_ok)"
+  APPLY_PARTIAL_CREATE_OK="$(westy_apply_field partial_create_ok)"
+  APPLY_DRIFT="$(westy_apply_field drift)"
+  APPLY_PREREQUISITES_OK="$(westy_apply_field prerequisites_ok)"
+  APPLY_HEALTH_ROWS="$(westy_apply_field health_row_count)"
+  APPLY_WESTY_OUTBOX_ROWS="$(westy_apply_field outbox_row_count)"
+  APPLY_ROWS_ARE_WESTY_OBJECTS="$(westy_apply_field row_count_is_westy_object_count)"
+  [[ "$apply_rows" == "0" && "$APPLY_RECOVERY_STATE" == "S2" \
+     && "$APPLY_EXISTS" == "true" && "$APPLY_COLUMN" == "true" && "$APPLY_COLUMN_OK" == "true" \
+     && "$APPLY_SCHEMA_OK" == "true" && "$APPLY_PARTIAL_CREATE_OK" == "false" \
+     && "$APPLY_DRIFT" == "false" && "$APPLY_PREREQUISITES_OK" == "true" \
+     && "$APPLY_HEALTH_ROWS" == "0" && "$APPLY_WESTY_OUTBOX_ROWS" == "0" \
+     && "$APPLY_ROWS_ARE_WESTY_OBJECTS" == "true" ]] \
+    || mp_die "migration verification failed after apply - the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
+fi
 # 4A.4 additionally requires the new table to be EMPTY; 4A.8 legitimately preserves rows recorded since 4A.4.
 if [[ ( "$MIG_ID" == "$MPM_ID_PHASE4A4" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" \
        || "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" || "$MIG_ID" == "$MPM_ID_PHASE3_PATCHING" \
@@ -1668,7 +1730,8 @@ if [[ ( "$MIG_ID" == "$MPM_ID_PHASE4A4" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISIO
        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_NRULES" \
        || "$MIG_ID" == "$MPM_ID_SELF_HEALING_V2" || "$MIG_ID" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" \
        || "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" || "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" \
-       || "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" ) \
+       || "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" \
+       || "$MIG_ID" == "$MPM_ID_WESTY_FAILURE_OUTBOX" ) \
        && "$apply_rows" != "0" ]]; then
   mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
@@ -1717,6 +1780,8 @@ elif [[ "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" ]]; then
   mp_log "MIGRATION APPLIED: $TABLE created with exact tenant/user ownership and workflow indexes (zero rows; no alert hidden, acknowledged, resolved, assigned, or muted)."
 elif [[ "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" ]]; then
   mp_log "MIGRATION APPLIED: clients stable suite identity/version and $TABLE verified exact at empty S2 (${PRE_CLIENTS_ROWS} legacy client rows preserved; dispatcher remains default off; no delivery, identity grant, ticket, endpoint action, or financial record created)."
+elif [[ "$MIG_ID" == "$MPM_ID_WESTY_FAILURE_OUTBOX" ]]; then
+  mp_log "MIGRATION APPLIED: Westy provider health and dedicated failure-only outbox verified exact at empty S2 (delivery remains default off; no ticket, close, endpoint action, AI action, credential, or customer content created)."
 else
   mp_log "MIGRATION APPLIED: $TABLE created (additive; zero rows), schema verified exact."
 fi

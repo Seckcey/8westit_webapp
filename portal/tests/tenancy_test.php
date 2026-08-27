@@ -80,7 +80,8 @@ t('scoped list has no duplicates', count($scoped) === count(array_unique($scoped
 t('scoped list is sorted (stable diffs)', $scoped === (function ($a) { sort($a); return $a; })($scoped));
 foreach (['clients','users','policies','policy_assignments','script_schedules','automations',
           'automation_approval_decisions','maintenance_windows','patch_rollouts','patch_rollout_schedules','software_licenses',
-          'alert_deliveries','svc_outbox','managed_customer_outbox','scripts','tool_actions','network_collectors','network_credential_receipts',
+          'alert_deliveries','svc_outbox','managed_customer_outbox','westy_failure_outbox','westy_provider_health',
+          'scripts','tool_actions','network_collectors','network_credential_receipts',
           'network_alert_deliveries','network_alert_policies','network_alerts',
           'network_credential_tests','network_credentials',
           'network_device_addresses','network_device_metric_rollups','network_device_metric_samples',

@@ -358,6 +358,24 @@ return [
         'timeout_seconds' => 12,
     ],
 
+    // --- Westy provider failure reporting (Milepost -> Safeharbor) ---
+    // FAILURE-ONLY and DEFAULT OFF. A failed or empty Westy provider response is frozen into its own
+    // westy_failure_outbox; the browser request never waits for Safeharbor. Successful/recovered calls
+    // update only Milepost's local provider-health row: there is no resolved/closed wire event, so this
+    // channel cannot close a ticket. Enabling the switch alone still sends nothing. Both exact lists
+    // must admit the route, and the sole legal service identity is compiled as `milepost-westy`.
+    // Provision that dedicated identity in Safeharbor first, then install the matching server-only
+    // secret here. Never reuse the alert, customer-directory, OIDC, agent, billing, or remote-control
+    // credential. No question, chat history, reply, email, endpoint, telemetry, or response body is sent.
+    'westy_failure_reporting' => [
+        'enabled'         => false,
+        'tenant_slugs'    => [],                 // e.g. ['8west'] for the first canary
+        'services'        => [],                 // activation requires exactly ['milepost-westy']
+        'endpoint'        => 'https://safeharbor.8westit.com/api/svc/westy.php',
+        'hmac_secret'     => 'CHANGE_ME_DEDICATED_WESTY_FAILURE_HMAC_SECRET',
+        'timeout_seconds' => 12,
+    ],
+
     // --- Patch management (Phase 3) ---
     // HARD KILL-SWITCH — DEFAULT OFF. While false, supporting agents do NOT scan/report and the
     // portal shows no patch data. The MVP is scan-and-report only (Windows Update, no installs yet).

@@ -4,7 +4,8 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-08-27 (stable Logbook suite-tenant contract production closeout). Documentation ownership reconciliation:
+Last revised: 2026-08-27 (Westy failure-reporting source checkpoint; stable Logbook suite-tenant production
+closeout remains the latest deployment record). Documentation ownership reconciliation:
 2026-08-26 —
 **Customer Service Tools ownership is reconciled across the 8 West IT 365 repositories.** Smarter Alerts v1,
 scheduled-script custom metrics, and RS256-only suite-token verification are live. Self-Healing v2 and tenant
@@ -50,6 +51,33 @@ exact `8west` tenant, with one recurring worker after an ordered 8 West IT v1/v2
 identity grants, financial records, tickets, or endpoint actions. Safeharbor's own roadmap and release evidence
 are authoritative for the customer-service capabilities; the repository-scoped Phase 8 scores preserved below
 are dated historical measurements, not a current cross-repository recalculation.
+
+### Westy provider-failure reporting source checkpoint (2026-08-27; default off)
+
+The bounded Milepost sender source checkpoint was prepared from `origin/main` at
+`ae0f97ab7163fd2d8dfd6d8a2674c206c7df6201`; Git history is authoritative for later merge status. This is **source status, not a
+production claim**: the new additive schema has not been migrated in production, the portal code has not
+been deployed, the `milepost-westy` Safeharbor identity and dedicated server-only secret have not been
+installed, the exact tenant/service allowlists remain empty, the transport remains disabled, the worker is
+not scheduled, and no 8 West IT canary has been delivered. Production remains on the deployment record
+above. A merge alone cannot activate the channel.
+
+The slice reports only a failed provider call or an empty provider reply. It freezes one fixed-message,
+tenant-owned `event=failure`, `app=milepost`, `surface=westy_chat` payload in the dedicated
+`westy_failure_outbox`; it does not reuse `svc_outbox` or `managed_customer_outbox`. A successful or
+recovered call updates only Milepost's local `westy_provider_health` row and has no wire representation, so
+AI cannot close or resolve a Safeharbor ticket. Safeharbor remains the ticket/workflow owner and a human must
+finish unresolved work. Provider-authored error text remains in Milepost's bounded local audit only and
+never becomes an outbox or dispatcher argument. The payload carries no customer question, history, reply, email, endpoint,
+credential, response body, financial instruction, or autonomous action.
+
+The controlled order is Safeharbor receiver and human-provisioned `milepost-westy` identity first, protected
+Milepost migration second, portal deployment still dark third, and the first genuine-failure canary admitted
+only for tenant `8west`. The recurring CLI worker may be scheduled only after that manual canary proves a
+strict receipt and a matching open Safeharbor ticket. Rollback switches transport off, unschedules the worker,
+and leaves the additive schema dark; it does not improvise destructive DDL or delete incident evidence. See
+[`WESTY_FAILURE_REPORTING.md`](WESTY_FAILURE_REPORTING.md) for the exact fixed-message wire contract, activation,
+canary, and rollback gates.
 
 Stable Logbook tenant-contract checkpoint 2026-08-27 — **PR #406 is merged and deployed at
 `f19b07a0868a9d4bd62f8a386c9e2bca91c067a1`.** The export now keeps Milepost's protected local SQL

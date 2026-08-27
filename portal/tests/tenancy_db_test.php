@@ -1369,7 +1369,7 @@ $zeroReactivationCounts = true;
 foreach (['agents_reclaimed','enrollment_keys_disabled','alert_deliveries_skipped',
           'network_alert_deliveries_skipped','network_alert_policies_disabled',
           'network_rule_deliveries_skipped','network_rule_alerts_resolved','network_rule_policies_disabled',
-          'svc_outbox_dead_lettered',
+          'svc_outbox_dead_lettered','westy_failure_outbox_dead_lettered',
           'network_poll_runs_cancelled','network_scan_runs_cancelled',
           'network_interface_runs_cancelled','network_lldp_runs_cancelled','network_profile_leases_cleared',
           'jobs_expired','tool_invocations_expired','patch_targets_failed','patch_rollouts_halted','patch_schedules_disabled'] as $countKey) {
