@@ -6,8 +6,8 @@
  * statically pins the slice's safety posture: the report lib is pure with fail-closed cross-client
  * isolation, the page is READ-ONLY (no POST handling, no writes, no execution surface), the rollup
  * reader binds the CANONICAL bucket/metric literals (the bug class the baselines page shipped),
- * and the honest-ambiguity language survives. This is an OPERATOR page — 8.2's customer-facing
- * branded portal remains unbuilt and Mission Control gains nothing here.
+ * and the honest-ambiguity language survives. This is an INTERNAL OPERATOR page: Safeharbor owns
+ * customer portal/report delivery, while Milepost contributes tenant/asset/telemetry context only.
  */
 const test = require('node:test');
 const assert = require('node:assert');

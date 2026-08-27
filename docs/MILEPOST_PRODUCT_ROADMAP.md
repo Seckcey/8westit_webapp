@@ -4,8 +4,10 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-08-24 — **Smarter Alerts v1, scheduled-script custom metrics,
-and RS256-only suite-token verification are live.** Self-Healing v2 and tenant script sharing are live for both active tenants.
+Last revised: 2026-08-24 (production-runtime record). Documentation ownership reconciliation: 2026-08-26 —
+**Customer Service Tools ownership is reconciled across the 8 West IT 365 repositories.** Smarter Alerts v1,
+scheduled-script custom metrics, and RS256-only suite-token verification are live. Self-Healing v2 and tenant
+script sharing are live for both active tenants.
 The passive verifier and event runner execute every minute. Both tenants have all 47 Built-in scripts, a
 global production-signal policy, and four exact approved/enabled v2 rules covering three guarded repairs.
 Production feedback showed that idle stopped BITS and Windows Update services are not outage signals; those
@@ -29,6 +31,21 @@ See the
 canonical [`resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md),
 [`Frankie canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md), and
 [`production activation record`](deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
+
+### Customer Service Tools ownership boundary (2026-08-26)
+
+Milepost supplies **tenant, asset, and telemetry context only**. Safeharbor owns help-desk operations,
+service workflows, versioned service-goal/SLA behavior, technician time and its approval trail, customer
+portal views, and scheduled archived delivery-tracked business reports. 8 West ID owns OIDC identity,
+tenant claims, roles, and preferences. Coastmark owns financial posting; the only planned seam is separately
+approved Safeharbor time becoming Coastmark **draft invoice lines**, never automatic approval, posting,
+sending, payment, or ledger mutation. Customer endpoint control is excluded from Customer Service Tools.
+
+Milepost's existing per-client executive report remains an **internal, read-only telemetry-context surface**
+for 8 West staff. It is not a customer portal, report-delivery engine, billing surface, or endpoint-control
+path. This ownership reconciliation adds no Milepost runtime integration. Safeharbor's own roadmap and
+release evidence are authoritative for the customer-service capabilities; the repository-scoped Phase 8
+scores preserved below are dated historical measurements, not a current cross-repository recalculation.
 
 Smarter Alerts v1 production checkpoint 2026-08-22 — **PR #396 merged and its portal plus exact additive
 `alert_workflows` schema deployed at `52315793178f487f01314b3f6fe276642acec170`.** Main CI `32610354231`,
@@ -275,9 +292,9 @@ is post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
 - **Phase 6 slice (b) — 6.3b COMPLIANCE EVIDENCE PACKS — BUILT, VERIFIED, MERGED AND DEPLOYED
   2026-08-06, DEFAULT OFF.** Design #244, build #246. An **internal, admin-only, read-only**
   per-client evidence pack mapping Milepost telemetry to HIPAA / SOC 2 / PCI / CMMC control areas.
-  Milepost is the operator-facing product (customer-facing reporting belongs to Mission Control), so
-  this is a work list for 8 West staff, not a customer handout — that boundary settled the audience
-  question rather than a preference.
+  Milepost is an internal operator-facing telemetry product; customer-facing service reporting belongs
+  to Safeharbor. This is a work list for 8 West staff, not a customer handout — that boundary settled
+  the audience question rather than a preference.
   **The finding that shaped it: Milepost can evidence very little of what these frameworks ask.**
   Measured against real client data on the deployed code: of **30 control areas, 8 are evidenced,
   6 unavailable, and 16 are "not evidenced by Milepost"** — no disk-encryption signal exists at all
@@ -1096,15 +1113,17 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | 6 | Security and broader endpoint coverage | **COMPLETE against the founder-ratified Phase 6 boundary (2026-08-06), with the accepted gaps recorded above.** Completion does not erase those gaps or complete every original-roadmap security capability. |
 | 7 | Multi-tenancy | **COMPLETE AND LIVE FOR POOL ISOLATION, LIFECYCLE, SIGNED TENANT PROVISIONING, AND FIRST-ENDPOINT ONBOARDING.** T-0 through T-5, T-7, endgame Slices A-C and both remediation rounds are deployed; T-SR is GO. The lifecycle/reclaim behavior first shipped at `55d6575987c6e36871aa7e82bc0709cee709331f` via protected deploy `31460685148`, with post-deploy audit `31460737023`, and remains in current production. It fulfils T-0's reclaim ruling: suspend/close atomically move non-archived endpoints to the exact reserved house client `8 West Reclaimed Devices`, preserve first origin, disable keys, stop pending jobs/tool/patch work, skip pending alert deliveries, dead-letter undelivered service-outbox rows, update status, and audit. Reactivation is status-only: device/key restoration is deliberate/manual and stale queued messages remain retired. Customer tenants are created only through the HMAC-authenticated 8 West ID receiver with an atomic durable receipt; the former browser/config one-slug doorway is retired. Rollback to `single` is forbidden. See [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md). |
 | **7.3** | **SNMP network discovery and monitoring** | **PARTIAL.** Per-client SNMPv3 secrets/tests, bounded discovery, exact-device health/history, tenant-owned availability incidents and traced email delivery, latest interface state/current traffic plus error/discard history/charts, LLDP latest-neighbor/topology, and exact-interface link-down/utilization/error/discard rules are deployed and accepted default-off. Agent 1.21.0 is signed/published only for RPM-DC1; bounded health/interface-history/LLDP/rule evidence exists and every canary gate and policy is back off. Richer inventory, traps, broader-vendor acceptance, and the non-SNMP 7.3 siblings remain open. |
-| 8 | Service operations | **PARTIAL.** Phase 8.1 Safeharbor ticketing is live; the broader original service-operations phase remains predominantly unbuilt. |
+| 8 | Service operations | **HISTORICAL MILEPOST-REPOSITORY ASSESSMENT: PARTIAL.** The July 18 score recorded the then-visible Safeharbor alert-ticketing seam and Milepost's internal executive report; it is retained rather than recalculated from later cross-repository delivery. Current ownership is explicit: Safeharbor owns help desk/workflows/versioned goals and SLA clocks/technician time/customer portal/scheduled archived reports, while Milepost supplies tenant/asset/telemetry context only. |
 | 9 | AI copilot | **Predominantly UNBUILT.** The governed-action scaffolding is useful groundwork, not the original Phase 9 product capability. |
 
 ### Original strategic-roadmap capability re-baseline (2026-07-18)
 
 The original June 29 roadmap contains **36 distinct product-foundation and headline capabilities** across
-Phases 1–9. Using a strict definition — COMPLETE only when the original scope is delivered and accepted,
+Phases 1–9. The counts below preserve the **2026-07-18 Milepost-repository baseline**; they are historical
+and are not recalculated from later work in Safeharbor, 8 West ID, or Coastmark. Using a strict definition —
+COMPLETE only when the original scope is delivered and accepted,
 PARTIAL when useful code/slices exist but scope or acceptance is missing, and UNBUILT when no implementation
-evidence exists — the current baseline is:
+evidence exists — the historical baseline is:
 
 | COMPLETE | PARTIAL | UNBUILT |
 |---:|---:|---:|

@@ -7,6 +7,14 @@
 The source document's "Version 1.0" is its document version. It defines nine broad product phases but does
 not define a product-v1.0 cutoff. This matrix restores that original scope as the planning baseline.
 
+> **Historical-scope correction (2026-08-26):** this matrix is a dated, Milepost-repository-only baseline.
+> Its scores and totals are preserved as historical evidence and are not recalculated from later work in
+> other repositories. Current Customer Service Tools ownership is: Milepost supplies tenant, asset, and
+> telemetry context only; Safeharbor owns help desk/service workflows/versioned service goals and SLA
+> behavior/technician time/customer portal/scheduled archived delivery-tracked reports; 8 West ID owns OIDC
+> identity, tenant claims, roles, and preferences. Coastmark may receive separately approved Safeharbor time
+> as draft invoice lines only and never posts automatically. Customer endpoint control is excluded.
+
 ## Classification rules
 
 - **COMPLETE** — the complete original capability is delivered and accepted with repository or production
@@ -17,7 +25,7 @@ not define a product-v1.0 cutoff. This matrix restores that original scope as th
 - Classification is deliberately conservative. A bounded sprint may be complete while its parent roadmap
   capability remains partial.
 
-## Summary
+## Historical repository-scoped summary
 
 | Phase | Original theme | Complete | Partial | Unbuilt | Phase assessment |
 |---:|---|---:|---:|---:|---|
@@ -66,14 +74,14 @@ not define a product-v1.0 cutoff. This matrix restores that original scope as th
 | 7.1 | macOS and Linux agents on the shared modular framework | **UNBUILT** | The shipping agent is Windows-only. |
 | 7.2 | iOS/Android mobile-device management | **UNBUILT** | No accepted MDM implementation evidence was identified. |
 | 7.3 | SNMP discovery/topology plus server, hypervisor, cloud, website, certificate, and SaaS monitoring | **PARTIAL** | Per-client SNMPv3 secrets/tests, bounded discovery, exact-device health polling, retained health history, availability incidents, and latest interface state/current per-interface rates are deployed default-off at `94669af321fe3bf5f8345034dd7aa280078640fc`; agent 1.19.0 is signed/published for the exact RPM collector, with bounded health and interface evidence. The separate LLDP neighbor/latest-topology implementation and agent 1.20.0 are source-built but unreleased/default-off. Interface history/charts, broader-vendor acceptance, and the server/hypervisor/cloud/website/certificate/SaaS portions remain unbuilt. |
-| 8.1 | Help desk/ticketing, alert-created tickets, time tracking, and SLAs | **UNBUILT** | No Milepost service-operations implementation matching the original scope was identified. Mission Control remains a separate product and is not substituted here. |
-| 8.2 | Branded client portal and automated reports/QBRs from telemetry | **PARTIAL** | Phase 8.2 slice 1 (2026-07-19) built the report half's foundation: the **per-client executive report** (`client_report.php`, pure `mp_client_report()` in `lib/client_report.php`) — a read-only, print-friendly period summary (fleet/online, telemetry coverage honestly labelled as rollup-presence-not-uptime, alert statistics incl. MTTR and top rules, patch compliance, device appendix) over existing tables, with fail-closed cross-client row isolation, a 41-check hermetic suite, and a repo guard. **Operator-facing only:** the branded CUSTOMER portal and scheduled/automated delivery (QBR packs) remain unbuilt — customers still never see Milepost pages, and Mission Control remains separate and read-only. See `docs/PHASE_8_2_CLIENT_REPORT.md`. |
+| 8.1 | Help desk/ticketing, alert-created tickets, time tracking, and SLAs | **UNBUILT** | **Historical Milepost-only classification:** no Milepost service-operations implementation matching the original scope was identified at this baseline. Current cross-repository ownership does not change that dated score: Safeharbor owns tickets, service workflows, versioned service-goal/SLA behavior, and approval-grade technician time. Milepost supplies context only. Separately approved Safeharbor time may become Coastmark draft invoice lines, but Coastmark never posts it automatically. |
+| 8.2 | Branded client portal and automated reports/QBRs from telemetry | **PARTIAL** | **Historical Milepost-only classification:** Phase 8.2 slice 1 (2026-07-19) built the **per-client executive report** (`client_report.php`, pure `mp_client_report()` in `lib/client_report.php`) — a read-only, print-friendly internal telemetry summary over existing tables, with fail-closed cross-client row isolation, a 41-check hermetic suite, and a repo guard. It remains an internal 8 West staff surface, not a customer portal or delivery engine. Safeharbor now owns the customer portal and scheduled archived delivery-tracked reports; those cross-repository capabilities do not recalculate this dated Milepost score. See `docs/PHASE_8_2_CLIENT_REPORT.md`. |
 | 9.1 | Natural-language fleet queries across telemetry | **UNBUILT** | No accepted fleet-query copilot exists. |
 | 9.2 | Agentic remediation chaining governed tools with approval and audit | **PARTIAL** | Governed actions, kill switches, and version-bound approval foundations exist. A copilot that reasons across and chains those tools is not implemented or activated. |
 | 9.3 | Predictive failure and AI-driven anomaly detection | **UNBUILT** | No accepted predictive-failure or anomaly-learning capability exists. |
 | 9.4 | Auto-documentation/runbooks, AI client reports, and Tier-1 autopilot | **UNBUILT** | No accepted implementation evidence was identified. |
 
-## Original KPI evidence
+## Original KPI evidence (historical baseline)
 
 The original roadmap names one primary KPI per phase. None has a founder-approved target report proving phase
 acceptance at the original scope. Command latency and individual feature tests exist, but they are not a
@@ -93,7 +101,7 @@ substitute for the roadmap KPI evidence.
 
 ## Release consequence
 
-The July 18 EC2/deployment/UI work remains a successful production milestone. It does not satisfy the
-original roadmap as a product-v1.0 release. The next planning pass must turn the PARTIAL and UNBUILT rows
-into dependency-ordered, bounded sprints and define a founder-approved product-v1.0 acceptance boundary
-before any future v1.0 declaration.
+The July 18 EC2/deployment/UI work remains a successful production milestone. It did not satisfy the
+original roadmap as a product-v1.0 release at this baseline. Current planning and ownership decisions live
+in `docs/MILEPOST_PRODUCT_ROADMAP.md` and the owning repositories; this historical matrix must not be used
+to pull customer-service runtime ownership back into Milepost or to declare a future v1.0 release.
