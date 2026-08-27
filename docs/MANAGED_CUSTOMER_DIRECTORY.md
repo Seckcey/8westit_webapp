@@ -1,8 +1,9 @@
 # Managed customer directory producer contract
 
-**Release state (2026-08-26): implementation candidate, DEFAULT OFF, not production evidence.**
-The migration, receiver, dedicated secret, cron installation, canary, and enablement are separate
-protected operations. This slice makes no identity grant, financial entry, ticket, or endpoint action.
+**Release state (2026-08-27): source, additive database foundation, and Milepost portal are deployed,
+DEFAULT OFF. No customer delivery has occurred.** The Safeharbor receiver is also deployed dark, but the
+dedicated secret, worker schedule, 8 West IT canary, and enablement remain separate controlled operations.
+This foundation makes no identity grant, financial entry, ticket, or endpoint action.
 
 ## Ownership
 
@@ -86,19 +87,20 @@ old numeric identity contract. Every response includes the credential-owned `ten
 
 ## Protected activation order
 
-1. Review and merge the Milepost producer plus additive migration.
-2. Add the migration to Milepost's protected production migration catalog/runner and apply it before code.
-3. Deploy and verify the Safeharbor receiver with its schema and idempotency/version tests.
-4. Install one dedicated secret on both servers without printing it.
-5. Schedule the Milepost CLI worker while its switch remains off.
-6. Create/use **8 West IT** as the first controlled customer, inspect the frozen v1 event, then enable one
-   canary delivery and prove the exact Safeharbor receipt and customer row.
+1. **Done:** review and merge the Milepost producer plus additive migration.
+2. **Done:** apply the fixed migration through Milepost's protected production runner before the portal.
+3. **Done, dark:** deploy and verify the Safeharbor receiver with schema and idempotency/version tests.
+4. **Pending:** install one dedicated secret on both servers without printing it.
+5. **Pending:** schedule the Milepost CLI worker while its switch remains off.
+6. **Pending:** create/use **8 West IT** as the first controlled customer, inspect the frozen v1 event, then
+   enable one canary delivery and prove the exact Safeharbor receipt and customer row.
 7. Keep identity grants, financial records, endpoint control, and ticket auto-closure outside this channel.
 
-The implementation candidate now includes a fixed protected catalog/runner entry, exact S0/S1/S2 schema
-verification, logical-backup/receipt recovery, first-release gating, and CI coverage. Source review alone is
-not delivery evidence. A green merged target, server-tool synchronization, protected database-only apply,
-deployed Safeharbor receiver, dedicated secret, worker schedule, and controlled 8 West IT canary are all
+PR #404 merged as `8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8`; exact-main CI and every protected
+audit/migrate/deploy gate passed. Production verified exact S2, seven unchanged legacy clients, zero adopted
+clients, and zero outbox events. The deployed config has no `managed_customer_dispatch` block and no root or
+system cron entry schedules the worker. This is valid production-foundation evidence, but it is deliberately
+not delivery evidence. The dedicated secret, worker schedule, and controlled 8 West IT canary are still
 required before delivery may be enabled.
 
 See [`deployment/MANAGED_CUSTOMER_OUTBOX_DB_FOUNDATION_2026_08_26.md`](deployment/MANAGED_CUSTOMER_OUTBOX_DB_FOUNDATION_2026_08_26.md)

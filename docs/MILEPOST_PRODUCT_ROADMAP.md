@@ -4,7 +4,8 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-08-24 (production-runtime record). Documentation ownership reconciliation: 2026-08-26 —
+Last revised: 2026-08-27 (managed-customer production foundation). Documentation ownership reconciliation:
+2026-08-26 —
 **Customer Service Tools ownership is reconciled across the 8 West IT 365 repositories.** Smarter Alerts v1,
 scheduled-script custom metrics, and RS256-only suite-token verification are live. Self-Healing v2 and tenant
 script sharing are live for both active tenants.
@@ -14,8 +15,8 @@ Production feedback showed that idle stopped BITS and Windows Update services ar
 two monitors and their automations are now Off for both tenants, with their scripts retained for manual use.
 Community publish/import/upgrade gates are on; the shelf starts honestly at zero publications until a tenant
 shares its first real approved script. Production portal source is
-`a598bad9979177c4f7553769c10e314e53c0aab1`. The next protected release must
-use `expected_current_sha=a598bad9979177c4f7553769c10e314e53c0aab1`. PR #400's durable Windows
+`8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8`. The next protected release must
+use `expected_current_sha=8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8`. PR #400's durable Windows
 service-monitor containment is merged and deployed. Pre-deploy audit `32757363504`, protected deploy
 `32757587912`, and zero-delta post-audit `32757735212` all passed; the restricted receiver reported the exact
 accepted source `a598bad9979177c4f7553769c10e314e53c0aab1`. PR #387 earlier merged the four-hour Windows transfer
@@ -44,10 +45,22 @@ sending, payment, or ledger mutation. Customer endpoint control is excluded from
 Milepost's existing per-client executive report remains an **internal, read-only telemetry-context surface**
 for 8 West staff. It is not a customer portal, report-delivery engine, billing surface, or endpoint-control
 path. The default-off [managed customer directory producer](MANAGED_CUSTOMER_DIRECTORY.md) is a narrow
-implementation candidate for stable customer identity/context only; it is not merged, migrated, scheduled,
-enabled, or production evidence. Safeharbor's own roadmap and release evidence are authoritative for the
-customer-service capabilities; the repository-scoped Phase 8 scores preserved below are dated historical
-measurements, not a current cross-repository recalculation.
+production foundation for stable customer identity/context only. PR #404 is merged, its additive schema and
+portal are deployed at `8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8`, and exact S2 plus an empty outbox
+were verified. Delivery is still dark: no server config block, dedicated secret, or cron entry exists, all
+seven legacy clients remain unadopted, and no customer event has been sent. Safeharbor's own roadmap and
+release evidence are authoritative for the customer-service capabilities; the repository-scoped Phase 8
+scores preserved below are dated historical measurements, not a current cross-repository recalculation.
+
+Managed-customer production checkpoint 2026-08-27 — **PR #404 merged and the database foundation plus
+portal deployed DEFAULT OFF at `8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8`.** PR CI `33049240341`,
+exact-main CI `33049707578`, pre-migration audit `33050236090`, first apply `33050313380`, idempotent
+second apply `33050380643`, pre-deploy audit `33050456636`, protected deploy `33050533427`, and final
+zero-delta audit `33050608591` all passed. The first apply preserved seven legacy clients and produced exact
+empty S2 with zero adopted clients and zero outbox events; the second apply reported `MIGRATION ALREADY
+APPLIED` without another backup or DDL. Public `/login.php` returns HTTP 200 and the signed-out root returns
+the expected login redirect. This checkpoint does not prove a customer canary or delivery; those remain
+separately controlled.
 
 Smarter Alerts v1 production checkpoint 2026-08-22 — **PR #396 merged and its portal plus exact additive
 `alert_workflows` schema deployed at `52315793178f487f01314b3f6fe276642acec170`.** Main CI `32610354231`,

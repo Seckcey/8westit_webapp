@@ -135,7 +135,7 @@ test('manual workflow, confirmation gate, first-release gate, and CI are wired',
     'MySQL S0/S1/S2 proof must run in CI');
 });
 
-test('rollback record requires preserved evidence and an isolated restore rehearsal', () => {
+test('production record requires preserved evidence, dark delivery, and an isolated restore rehearsal', () => {
   for (const phrase of [
     'The verified logical backup is the database rollback artifact',
     'restore it into an isolated database',
@@ -145,8 +145,12 @@ test('rollback record requires preserved evidence and an isolated restore rehear
     'protected postflight',
     'dispatcher off',
   ]) assert.ok(DOC.includes(phrase), `rollback/runbook boundary missing: ${phrase}`);
-  assert.match(DOC, /State:\*\* implementation candidate only/,
-    'runbook must not claim a migration or deployment occurred');
+  assert.match(DOC,
+    /State \(2026-08-27\): production database foundation and portal deployed at[\s\S]*8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8[\s\S]*DEFAULT OFF/,
+    'runbook must pin the accepted production foundation and its dark state');
+  assert.match(DOC,
+    /does not prove a worker schedule, secret installation, canary, or customer delivery;[\s\S]*all four remain absent/,
+    'production foundation must not be presented as delivery evidence');
 });
 
 test('PHP syntax and pure verifier pass locally when PHP is available', (t) => {
