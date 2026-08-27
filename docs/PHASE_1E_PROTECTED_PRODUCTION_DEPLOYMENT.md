@@ -150,12 +150,19 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8` is the accepted live portal state as of 2026-08-27 PDT.
-> PR #404 added the default-off managed-customer directory and outbox foundation. Exact-main CI
-> `33049707578`, pre-deploy audit `33050456636`, protected deploy `33050533427`, and zero-delta final audit
-> `33050608591` passed. Seven legacy clients stayed unadopted, S2 remained exact and empty, and no dispatcher
-> config or schedule was installed. **Next
-> `expected_current_sha=8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8`.**
+> `f19b07a0868a9d4bd62f8a386c9e2bca91c067a1` is the accepted live portal state as of 2026-08-27 PDT.
+> PR #406 separates the protected local SQL tenant id from the stable 8 West ID suite-tenant id in the
+> Logbook export contract. Exact-main CI `33053651714`, pre-deploy audit `33054131219`, protected deploy
+> `33054187476`, and zero-delta final audit `33054261996` passed. `config.php` was untouched, the new
+> suite-tenant field remains unconfigured, and the export therefore remains closed; no dispatcher or
+> schedule was activated. **Next
+> `expected_current_sha=f19b07a0868a9d4bd62f8a386c9e2bca91c067a1`.**
+>
+> Earlier accepted production, now historical:
+> `8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8` carried PR #404's default-off managed-customer directory and
+> outbox foundation. Exact-main CI `33049707578`, pre-deploy audit `33050456636`, protected deploy
+> `33050533427`, and zero-delta final audit `33050608591` passed. Seven legacy clients stayed unadopted, S2
+> remained exact and empty, and no dispatcher config or schedule was installed.
 >
 > Earlier accepted production, now historical:
 > `a598bad9979177c4f7553769c10e314e53c0aab1` carried PR #400's durable Windows service-monitor containment.
