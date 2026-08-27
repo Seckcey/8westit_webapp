@@ -1,0 +1,625 @@
+<?php
+/** Disposable MySQL 8 runtime proof for managed-customer lifecycle and sender boundaries. */
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+
+require_once __DIR__ . '/../../tools/deploy/managed_customer_outbox_migration_contract.php';
+
+$host = (string)(getenv('MILEPOST_TEST_DB_HOST') ?: '');
+$port = (int)(getenv('MILEPOST_TEST_DB_PORT') ?: 3306);
+$user = (string)(getenv('MILEPOST_TEST_DB_USER') ?: '');
+$password = (string)(getenv('MILEPOST_TEST_DB_PASS') ?: '');
+$base = (string)(getenv('MILEPOST_TEST_DB_NAME') ?: '');
+if ($host === '' || $user === '' || (string)getenv('MILEPOST_TEST_DB_ALLOW_DROP') !== 'YES'
+    || preg_match('/^[A-Za-z0-9_]*test[A-Za-z0-9_]*$/i', $base) !== 1) {
+    fwrite(STDERR, "managed-customer runtime test requires the explicit throwaway test DB environment\n");
+    exit(2);
+}
+$schema = $base . '_managed_customer_runtime';
+if (preg_match('/^[A-Za-z0-9_]+$/D', $schema) !== 1 || strlen($schema) > 64) {
+    fwrite(STDERR, "derived managed-customer runtime schema is unsafe\n"); exit(2);
+}
+$quotedSchema = '`' . $schema . '`';
+$serverDsn = "mysql:host=$host;port=$port;charset=utf8mb4";
+$passes = 0;
+$failures = 0;
+function managed_mysql_check(bool $condition, string $name): void
+{
+    global $passes, $failures;
+    if ($condition) { $passes++; echo "PASS $name\n"; }
+    else { $failures++; echo "FAIL $name\n"; }
+}
+function managed_mysql_throws(callable $operation, string $class): bool
+{
+    try { $operation(); } catch (Throwable $e) { return $e instanceof $class; }
+    return false;
+}
+
+/** @return array{process:resource,pipes:array<int,resource>} */
+function managed_mysql_start_worker(string $workerPath, array $arguments, array $environment): array
+{
+    $descriptors = [
+        0 => ['pipe', 'r'],
+        1 => ['pipe', 'w'],
+        2 => ['pipe', 'w'],
+    ];
+    $process = proc_open(
+        array_merge([PHP_BINARY, $workerPath], $arguments),
+        $descriptors,
+        $pipes,
+        null,
+        $environment
+    );
+    if (!is_resource($process)) throw new RuntimeException('managed-customer worker did not start');
+    fclose($pipes[0]);
+    return ['process'=>$process, 'pipes'=>$pipes];
+}
+
+/** @param array{process:resource,pipes:array<int,resource>} $worker */
+function managed_mysql_finish_worker(array $worker): array
+{
+    $stdout = stream_get_contents($worker['pipes'][1]);
+    $stderr = stream_get_contents($worker['pipes'][2]);
+    fclose($worker['pipes'][1]);
+    fclose($worker['pipes'][2]);
+    $exitCode = proc_close($worker['process']);
+    $payload = json_decode((string)$stdout, true);
+    if ($exitCode !== 0 || !is_array($payload) || ($payload['ok'] ?? null) !== true) {
+        throw new RuntimeException('managed-customer worker failed');
+    }
+    if ($stderr !== '') throw new RuntimeException('managed-customer worker emitted diagnostics');
+    return $payload;
+}
+
+/**
+ * Start two workers behind a database barrier while a third connection holds the tenant registry
+ * row. Both workers must be observed waiting for that same row before it is released.
+ *
+ * @return array{0:array,1:array}
+ */
+function managed_mysql_run_locked_pair(
+    PDO $coordinator,
+    PDO $locker,
+    string $schema,
+    string $scenario,
+    string $workerPath,
+    array $workerOneArguments,
+    array $workerTwoArguments,
+    array $environment
+): array {
+    $coordinator->prepare('DELETE FROM managed_customer_test_barrier_ready WHERE scenario=?')
+        ->execute([$scenario]);
+    $coordinator->prepare('DELETE FROM managed_customer_test_barriers WHERE scenario=?')
+        ->execute([$scenario]);
+    $coordinator->prepare(
+        'INSERT INTO managed_customer_test_barriers (scenario,released) VALUES (?,0)'
+    )->execute([$scenario]);
+
+    if (!$locker->beginTransaction()) throw new RuntimeException('managed-customer lock did not start');
+    $tenantLock = $locker->query("SELECT status FROM tenants WHERE id=1 FOR UPDATE");
+    if (!$tenantLock instanceof PDOStatement || $tenantLock->fetchColumn() !== 'active') {
+        $locker->rollBack();
+        throw new RuntimeException('managed-customer tenant lock failed');
+    }
+
+    $workers = [];
+    try {
+        $workers[] = managed_mysql_start_worker(
+            $workerPath,
+            array_merge([$scenario, '1'], $workerOneArguments),
+            $environment
+        );
+        $workers[] = managed_mysql_start_worker(
+            $workerPath,
+            array_merge([$scenario, '2'], $workerTwoArguments),
+            $environment
+        );
+
+        $ready = $coordinator->prepare(
+            'SELECT COUNT(*) FROM managed_customer_test_barrier_ready WHERE scenario=?'
+        );
+        $deadline = microtime(true) + 15.0;
+        do {
+            $ready->execute([$scenario]);
+            if ((int)$ready->fetchColumn() === 2) break;
+            if (microtime(true) >= $deadline) {
+                throw new RuntimeException('managed-customer workers did not reach the barrier');
+            }
+            usleep(20000);
+        } while (true);
+
+        $coordinator->prepare('UPDATE managed_customer_test_barriers SET released=1 WHERE scenario=?')
+            ->execute([$scenario]);
+        $deadline = microtime(true) + 15.0;
+        $waiters = $coordinator->prepare(
+            'SELECT COUNT(*)
+               FROM performance_schema.data_lock_waits waits
+               JOIN performance_schema.data_locks requested
+                 ON requested.ENGINE_LOCK_ID = waits.REQUESTING_ENGINE_LOCK_ID
+              WHERE requested.OBJECT_SCHEMA = ? AND requested.OBJECT_NAME = ?'
+        );
+        do {
+            $waiters->execute([$schema, 'tenants']);
+            if ((int)$waiters->fetchColumn() >= 2) break;
+            if (microtime(true) >= $deadline) {
+                throw new RuntimeException('managed-customer workers did not contend on the tenant lock');
+            }
+            usleep(20000);
+        } while (true);
+
+        if (!$locker->commit()) throw new RuntimeException('managed-customer tenant lock did not release');
+        return [
+            managed_mysql_finish_worker($workers[0]),
+            managed_mysql_finish_worker($workers[1]),
+        ];
+    } finally {
+        if ($locker->inTransaction()) $locker->rollBack();
+        foreach ($workers as $worker) {
+            if (is_resource($worker['process'])) @proc_terminate($worker['process']);
+            foreach ($worker['pipes'] as $pipe) {
+                if (is_resource($pipe)) @fclose($pipe);
+            }
+        }
+    }
+}
+
+$repoRoot = dirname(__DIR__, 2);
+$tempParent = realpath(sys_get_temp_dir());
+if ($tempParent === false) { fwrite(STDERR, "No temporary directory.\n"); exit(2); }
+$prefix = 'milepost-managed-customer-mysql-test-';
+$fixture = $tempParent . DIRECTORY_SEPARATOR . $prefix . bin2hex(random_bytes(8));
+$removeFixture = static function () use ($fixture, $tempParent, $prefix): void {
+    $real = realpath($fixture);
+    if ($real === false || is_link($fixture) || !str_starts_with(basename($real), $prefix)) return;
+    if (!str_starts_with(str_replace('\\', '/', $real), str_replace('\\', '/', $tempParent) . '/')) return;
+    $iterator = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($real, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::CHILD_FIRST
+    );
+    foreach ($iterator as $entry) {
+        if (is_link($entry->getPathname()) || $entry->isFile()) @unlink($entry->getPathname());
+        elseif ($entry->isDir()) @rmdir($entry->getPathname());
+    }
+    @rmdir($real);
+};
+register_shutdown_function($removeFixture);
+$managedMysqlStage = 'setup';
+
+try {
+    $options = [
+        PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES=>false,
+    ];
+    $admin = new PDO($serverDsn, $user, $password, $options);
+    $admin->exec("DROP DATABASE IF EXISTS $quotedSchema");
+    $admin->exec("CREATE DATABASE $quotedSchema CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
+    $pdo = new PDO($serverDsn . ';dbname=' . $schema, $user, $password, $options);
+    $pdo->exec("SET time_zone = '+00:00'");
+    $pdo->exec("CREATE TABLE tenants (
+        id INT UNSIGNED NOT NULL, slug VARCHAR(64) NOT NULL, name VARCHAR(128) NOT NULL,
+        status VARCHAR(16) NOT NULL, PRIMARY KEY(id), UNIQUE KEY uq_tenants_slug(slug)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+    $pdo->exec("CREATE TABLE clients (
+        id INT UNSIGNED NOT NULL AUTO_INCREMENT, tenant_id INT UNSIGNED NOT NULL,
+        name VARCHAR(128) NOT NULL, notes TEXT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(id), UNIQUE KEY uq_clients_tenant_name(tenant_id,name),
+        CONSTRAINT fk_clients_tenant FOREIGN KEY(tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+    $pdo->exec("CREATE TABLE agents (
+        id INT UNSIGNED NOT NULL AUTO_INCREMENT, client_id INT UNSIGNED NULL, PRIMARY KEY(id),
+        KEY ix_agents_client(client_id),
+        CONSTRAINT fk_agents_client FOREIGN KEY(client_id) REFERENCES clients(id) ON DELETE SET NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+    $pdo->exec("CREATE TABLE enrollment_keys (
+        id INT UNSIGNED NOT NULL AUTO_INCREMENT, client_id INT UNSIGNED NULL, PRIMARY KEY(id),
+        KEY ix_enrollment_keys_client(client_id),
+        CONSTRAINT fk_enrollment_keys_client FOREIGN KEY(client_id) REFERENCES clients(id) ON DELETE SET NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+
+    $migration = file_get_contents($repoRoot . '/portal/db/migrations/2026-08-26_managed_customer_outbox.sql');
+    if (!is_string($migration)) throw new RuntimeException('migration unavailable');
+    $statements = mco_split_statements(mco_exec_section($migration));
+    if (count($statements) !== 4 || !mco_payload_shape_ok($statements)) {
+        throw new RuntimeException('migration payload shape changed');
+    }
+    foreach ($statements as $statement) $pdo->exec($statement);
+    $pdo->exec('CREATE TABLE managed_customer_test_barriers (
+        scenario VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+        released TINYINT(1) NOT NULL DEFAULT 0,
+        PRIMARY KEY(scenario)
+    ) ENGINE=InnoDB');
+    $pdo->exec('CREATE TABLE managed_customer_test_barrier_ready (
+        scenario VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+        worker_id TINYINT UNSIGNED NOT NULL,
+        PRIMARY KEY(scenario,worker_id)
+    ) ENGINE=InnoDB');
+
+    $libDir = $fixture . DIRECTORY_SEPARATOR . 'portal' . DIRECTORY_SEPARATOR . 'lib';
+    $configDir = $fixture . DIRECTORY_SEPARATOR . 'portal' . DIRECTORY_SEPARATOR . 'config';
+    if (!mkdir($libDir, 0700, true) || !mkdir($configDir, 0700, true)) {
+        throw new RuntimeException('fixture directory unavailable');
+    }
+    foreach (['bootstrap.php', 'tenancy.php', 'managed_customer.php', 'managed_customer_operator.php'] as $file) {
+        if (!copy($repoRoot . '/portal/lib/' . $file, $libDir . DIRECTORY_SEPARATOR . $file)) {
+            throw new RuntimeException('fixture library unavailable');
+        }
+    }
+    $config = [
+        'db' => [
+            'host'=>$host, 'port'=>$port, 'name'=>$schema, 'user'=>$user,
+            'pass'=>$password, 'charset'=>'utf8mb4',
+        ],
+        'managed_customer_dispatch' => [
+            'enabled'=>true,
+            'tenant_slugs'=>[],
+            'customer_ids'=>[],
+            'endpoint'=>'https://safeharbor.example.invalid/api/svc/customers.php',
+            'hmac_secret'=>str_repeat('a', 64),
+            'timeout_seconds'=>1,
+        ],
+    ];
+    $configSource = "<?php\nreturn " . var_export($config, true) . ";\n";
+    if (file_put_contents($configDir . DIRECTORY_SEPARATOR . 'config.php', $configSource) !== strlen($configSource)) {
+        throw new RuntimeException('fixture config unavailable');
+    }
+    require_once $libDir . DIRECTORY_SEPARATOR . 'managed_customer.php';
+    $locker = new PDO($serverDsn . ';dbname=' . $schema, $user, $password, $options);
+    $locker->exec("SET time_zone = '+00:00'");
+    $workerPath = $repoRoot . '/portal/tests/managed_customer_mysql_worker.php';
+    $workerEnvironment = array_merge(
+        is_array(getenv()) ? getenv() : [],
+        ['MILEPOST_MANAGED_CUSTOMER_TEST_FIXTURE'=>$fixture]
+    );
+
+    $pdo->exec("INSERT INTO tenants(id,slug,name,status) VALUES
+        (1,'8west','8 West','active'),(2,'other','Other','active')");
+    $insertClient = $pdo->prepare('INSERT INTO clients(tenant_id,name,notes) VALUES(?,?,?)');
+    $insertClient->execute([1, 'Legacy Active', 'preserve me']);
+    $legacyId = (int)$pdo->lastInsertId();
+    $insertClient->execute([1, MP_HOUSE_RECLAIM_CLIENT_NAME, MP_HOUSE_RECLAIM_CLIENT_NOTE]);
+    $reservedId = (int)$pdo->lastInsertId();
+    $insertClient->execute([2, 'Other Tenant Legacy', 'outside scope']);
+    $otherTenantId = (int)$pdo->lastInsertId();
+    $pdo->exec("INSERT INTO agents(client_id) VALUES($legacyId)");
+    $pdo->exec("INSERT INTO enrollment_keys(client_id) VALUES($legacyId)");
+
+    tenant_bind(1);
+    $adopted = mp_active_tenant_write($pdo, 1,
+        fn(PDO $transactionPdo): array => mp_managed_customer_adopt_client(
+            $transactionPdo, 1, $legacyId, 'Legacy Active'
+        ));
+    $adoptRetry = mp_active_tenant_write($pdo, 1,
+        fn(PDO $transactionPdo): array => mp_managed_customer_adopt_client(
+            $transactionPdo, 1, $legacyId, 'Legacy Active'
+        ));
+    managed_mysql_check($adopted['adopted'] === true && $adoptRetry['adopted'] === false
+        && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE id=$legacyId AND name='Legacy Active'")->fetchColumn() === 1
+        && (int)$pdo->query("SELECT COUNT(*) FROM agents WHERE client_id=$legacyId")->fetchColumn() === 1
+        && (int)$pdo->query("SELECT COUNT(*) FROM enrollment_keys WHERE client_id=$legacyId")->fetchColumn() === 1
+        && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE suite_customer_id='
+            . $pdo->quote((string)$adopted['customer_id']))->fetchColumn() === 1,
+        'MySQL active-only adoption is atomic, preserving, and idempotent');
+
+    managed_mysql_check(managed_mysql_throws(
+        fn() => mp_active_tenant_write($pdo, 1,
+            fn(PDO $transactionPdo): array => mp_managed_customer_adopt_client(
+                $transactionPdo, 1, $reservedId, MP_HOUSE_RECLAIM_CLIENT_NAME
+            )),
+        TenantLifecycleInvalid::class
+    ) && managed_mysql_throws(
+        fn() => mp_active_tenant_write($pdo, 1,
+            fn(PDO $transactionPdo): array => mp_managed_customer_adopt_client(
+                $transactionPdo, 1, $otherTenantId, 'Other Tenant Legacy'
+            )),
+        TenantLifecycleInvalid::class
+    ), 'MySQL row locks retain reserved-row and cross-tenant adoption refusals');
+
+    $renamed = mp_active_tenant_write($pdo, 1,
+        fn(PDO $transactionPdo): array => mp_managed_customer_rename_client(
+            $transactionPdo, 1, $legacyId, 'Legacy Active', 1, 'Legacy Renamed'
+        ));
+    managed_mysql_check($renamed['renamed'] === true && $renamed['source_version'] === 2
+        && $renamed['customer_id'] === $adopted['customer_id']
+        && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE suite_customer_id='
+            . $pdo->quote((string)$adopted['customer_id']))->fetchColumn() === 2,
+        'MySQL rename preserves identity and freezes sequential active v2');
+
+    $managedMysqlStage = 'create_race';
+    $createPair = managed_mysql_run_locked_pair(
+        $pdo,
+        $locker,
+        $schema,
+        'create_race',
+        $workerPath,
+        ['create', 'Concurrent Create'],
+        ['create', 'Concurrent Create'],
+        $workerEnvironment
+    );
+    $createdWorkers = array_values(array_filter(
+        $createPair,
+        static fn(array $result): bool => ($result['outcome'] ?? null) === 'created'
+    ));
+    $createRefusals = array_values(array_filter(
+        $createPair,
+        static fn(array $result): bool => ($result['outcome'] ?? null) === 'refused'
+    ));
+    $concurrentCreated = $pdo->query(
+        "SELECT id,suite_customer_id,suite_customer_version FROM clients
+          WHERE tenant_id=1 AND name='Concurrent Create'"
+    )->fetchAll();
+    $concurrentCreatedCustomerId = (string)($concurrentCreated[0]['suite_customer_id'] ?? '');
+    managed_mysql_check(count($createdWorkers) === 1 && count($createRefusals) === 1
+        && count($concurrentCreated) === 1
+        && mp_managed_customer_uuidv4_valid($concurrentCreatedCustomerId)
+        && (int)$concurrentCreated[0]['suite_customer_version'] === 1
+        && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE suite_customer_id='
+            . $pdo->quote($concurrentCreatedCustomerId))->fetchColumn() === 1,
+        'two MySQL operator creates serialize into one v1 customer and one exact-name refusal');
+
+    $insertClient->execute([1, 'Concurrent Adopt', 'concurrency fixture']);
+    $concurrentClientId = (int)$pdo->lastInsertId();
+    $managedMysqlStage = 'adopt_race';
+    $adoptPair = managed_mysql_run_locked_pair(
+        $pdo,
+        $locker,
+        $schema,
+        'adopt_race',
+        $workerPath,
+        ['adopt', (string)$concurrentClientId, 'Concurrent Adopt'],
+        ['adopt', (string)$concurrentClientId, 'Concurrent Adopt'],
+        $workerEnvironment
+    );
+    $adoptedWorkers = array_values(array_filter(
+        $adoptPair,
+        static fn(array $result): bool => ($result['adopted'] ?? null) === true
+    ));
+    $retryWorkers = array_values(array_filter(
+        $adoptPair,
+        static fn(array $result): bool => ($result['adopted'] ?? null) === false
+    ));
+    $concurrentCustomerId = (string)($adoptPair[0]['customer_id'] ?? '');
+    managed_mysql_check(count($adoptedWorkers) === 1 && count($retryWorkers) === 1
+        && mp_managed_customer_uuidv4_valid($concurrentCustomerId)
+        && ($adoptPair[1]['customer_id'] ?? null) === $concurrentCustomerId
+        && (int)$pdo->query("SELECT suite_customer_version FROM clients WHERE id=$concurrentClientId")
+            ->fetchColumn() === 1
+        && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE suite_customer_id='
+            . $pdo->quote($concurrentCustomerId))->fetchColumn() === 1,
+        'two MySQL connections serialize same-row adoption into one v1 and one idempotent retry');
+
+    $managedMysqlStage = 'rename_race';
+    $renamePair = managed_mysql_run_locked_pair(
+        $pdo,
+        $locker,
+        $schema,
+        'rename_race',
+        $workerPath,
+        ['rename', (string)$concurrentClientId, 'Concurrent Adopt', '1', 'Concurrent Renamed'],
+        ['rename', (string)$concurrentClientId, 'Concurrent Adopt', '1', 'Concurrent Renamed'],
+        $workerEnvironment
+    );
+    $renamedWorkers = array_values(array_filter(
+        $renamePair,
+        static fn(array $result): bool => ($result['outcome'] ?? null) === 'renamed'
+    ));
+    $staleWorkers = array_values(array_filter(
+        $renamePair,
+        static fn(array $result): bool => ($result['outcome'] ?? null) === 'stale_refused'
+    ));
+    $concurrentRow = $pdo->query(
+        "SELECT name,suite_customer_version FROM clients WHERE id=$concurrentClientId"
+    )->fetch();
+    managed_mysql_check(count($renamedWorkers) === 1 && count($staleWorkers) === 1
+        && is_array($concurrentRow) && $concurrentRow['name'] === 'Concurrent Renamed'
+        && (int)$concurrentRow['suite_customer_version'] === 2
+        && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE suite_customer_id='
+            . $pdo->quote($concurrentCustomerId))->fetchColumn() === 2,
+        'two MySQL connections serialize same-version rename into one v2 and one stale refusal');
+
+    $renameAlphaId = mp_active_tenant_write(
+        $pdo,
+        1,
+        fn(PDO $transactionPdo): int => mp_managed_customer_create_client(
+            $transactionPdo,
+            1,
+            'Rename Alpha'
+        )
+    );
+    $renameBetaId = mp_active_tenant_write(
+        $pdo,
+        1,
+        fn(PDO $transactionPdo): int => mp_managed_customer_create_client(
+            $transactionPdo,
+            1,
+            'Rename Beta'
+        )
+    );
+    $managedMysqlStage = 'name_collision_race';
+    $renameCollisionPair = managed_mysql_run_locked_pair(
+        $pdo,
+        $locker,
+        $schema,
+        'name_collision_race',
+        $workerPath,
+        ['rename', (string)$renameAlphaId, 'Rename Alpha', '1', 'Shared Rename'],
+        ['rename', (string)$renameBetaId, 'Rename Beta', '1', 'Shared Rename'],
+        $workerEnvironment
+    );
+    $collisionWinners = array_values(array_filter(
+        $renameCollisionPair,
+        static fn(array $result): bool => ($result['outcome'] ?? null) === 'renamed'
+    ));
+    $collisionRefusals = array_values(array_filter(
+        $renameCollisionPair,
+        static fn(array $result): bool => ($result['outcome'] ?? null) === 'stale_refused'
+    ));
+    $collisionCustomerIds = $pdo->query(
+        "SELECT suite_customer_id FROM clients WHERE id IN ($renameAlphaId,$renameBetaId) ORDER BY id"
+    )->fetchAll(PDO::FETCH_COLUMN);
+    $collisionEventCount = 0;
+    foreach ($collisionCustomerIds as $collisionCustomerId) {
+        $collisionEventCount += (int)$pdo->query(
+            'SELECT COUNT(*) FROM managed_customer_outbox WHERE suite_customer_id='
+            . $pdo->quote((string)$collisionCustomerId)
+        )->fetchColumn();
+    }
+    managed_mysql_check(count($collisionWinners) === 1 && count($collisionRefusals) === 1
+        && (int)$pdo->query(
+            "SELECT COUNT(*) FROM clients WHERE tenant_id=1 AND name='Shared Rename'"
+        )->fetchColumn() === 1
+        && (int)$pdo->query(
+            "SELECT COUNT(*) FROM clients WHERE id IN ($renameAlphaId,$renameBetaId)
+              AND suite_customer_version=2"
+        )->fetchColumn() === 1
+        && $collisionEventCount === 3,
+        'two MySQL operator renames to one name serialize into one v2 and no ambiguous duplicate');
+
+    $concurrentDispatchId = mp_active_tenant_write(
+        $pdo,
+        1,
+        fn(PDO $transactionPdo): int => mp_managed_customer_create_client(
+            $transactionPdo,
+            1,
+            'Concurrent Dispatch'
+        )
+    );
+    $concurrentDispatchCustomerId = (string)$pdo->query(
+        "SELECT suite_customer_id FROM clients WHERE id=$concurrentDispatchId"
+    )->fetchColumn();
+    $runtimeDir = $fixture . DIRECTORY_SEPARATOR . 'runtime';
+    if (!mkdir($runtimeDir, 0700, true)) throw new RuntimeException('runtime fixture unavailable');
+    $deliveryLog = $runtimeDir . DIRECTORY_SEPARATOR . 'delivery-' . bin2hex(random_bytes(8)) . '.log';
+    if (file_put_contents($deliveryLog, '') !== 0) {
+        throw new RuntimeException('delivery fixture unavailable');
+    }
+    $managedMysqlStage = 'dispatch_race';
+    $dispatchPair = managed_mysql_run_locked_pair(
+        $pdo,
+        $locker,
+        $schema,
+        'dispatch_race',
+        $workerPath,
+        ['dispatch', $concurrentDispatchCustomerId, $deliveryLog],
+        ['dispatch', $concurrentDispatchCustomerId, $deliveryLog],
+        $workerEnvironment
+    );
+    $sentWorkers = array_values(array_filter(
+        $dispatchPair,
+        static fn(array $result): bool => ($result['result'] ?? null)
+            === ['due'=>1, 'sent'=>1, 'failed'=>0, 'dead'=>0]
+    ));
+    $idleWorkers = array_values(array_filter(
+        $dispatchPair,
+        static fn(array $result): bool => ($result['result'] ?? null)
+            === ['due'=>0, 'sent'=>0, 'failed'=>0, 'dead'=>0]
+    ));
+    $deliveryLines = file($deliveryLog, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    managed_mysql_check(count($sentWorkers) === 1 && count($idleWorkers) === 1
+        && is_array($deliveryLines) && count($deliveryLines) === 1
+        && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE suite_customer_id='
+            . $pdo->quote($concurrentDispatchCustomerId)
+            . ' AND delivered_at IS NOT NULL AND attempts=0')->fetchColumn() === 1,
+        'two MySQL dispatchers select one candidate concurrently but deliver it exactly once');
+
+    $managedMysqlStage = 'allowlist_and_replay';
+    $otherManagedId = mp_active_tenant_write($pdo, 1,
+        fn(PDO $transactionPdo): int => mp_managed_customer_create_client(
+            $transactionPdo, 1, 'Unapproved Managed Customer'
+        ));
+    $otherCustomerId = (string)$pdo->query("SELECT suite_customer_id FROM clients WHERE id=$otherManagedId")
+        ->fetchColumn();
+    $dispatchCalls = 0;
+    $sender = static function (string $rawBody, ?string &$error, ?int &$status) use (&$dispatchCalls): bool {
+        $dispatchCalls++;
+        $status = 200;
+        return true;
+    };
+    $CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
+    $CONFIG['managed_customer_dispatch']['customer_ids'] = [$otherCustomerId];
+    $unapprovedSnapshot = serialize($pdo->query('SELECT * FROM managed_customer_outbox WHERE suite_customer_id='
+        . $pdo->quote((string)$adopted['customer_id']) . ' ORDER BY id')->fetchAll());
+    $wrongRoute = mp_managed_customer_dispatch_due($pdo, 10, $sender);
+    managed_mysql_check($wrongRoute === ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0]
+        && serialize($pdo->query('SELECT * FROM managed_customer_outbox WHERE suite_customer_id='
+            . $pdo->quote((string)$adopted['customer_id']) . ' ORDER BY id')->fetchAll()) === $unapprovedSnapshot,
+        'MySQL candidate selection leaves every non-allowlisted customer row untouched');
+
+    $CONFIG['managed_customer_dispatch']['customer_ids'] = [(string)$adopted['customer_id']];
+    $first = mp_managed_customer_dispatch_due($pdo, 10, $sender);
+    $second = mp_managed_customer_dispatch_due($pdo, 10, $sender);
+    managed_mysql_check($first === ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0]
+        && $second === ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0]
+        && $dispatchCalls === 3
+        && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE suite_customer_id='
+            . $pdo->quote((string)$adopted['customer_id']) . ' AND delivered_at IS NOT NULL')->fetchColumn() === 2,
+        'MySQL locked-row dispatch enforces active-before-rename ordering');
+
+    $activeV1 = $pdo->query('SELECT * FROM managed_customer_outbox WHERE suite_customer_id='
+        . $pdo->quote((string)$adopted['customer_id']) . ' AND source_version=1')->fetch();
+    $replaySnapshot = serialize($pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll());
+    $suspender = new PDO($serverDsn . ';dbname=' . $schema, $user, $password, $options);
+    $suspender->exec("SET SESSION innodb_lock_wait_timeout=1");
+    $replayCalls = 0;
+    $replayHeldTenantLock = false;
+    $replay = mp_managed_customer_replay_delivered(
+        $pdo,
+        1,
+        (string)$activeV1['event_id'],
+        (string)$adopted['customer_id'],
+        1,
+        'Legacy Active',
+        'active',
+        static function (string $rawBody, ?string &$error, ?int &$status) use (
+            &$replayCalls,
+            &$replayHeldTenantLock,
+            $activeV1,
+            $suspender
+        ): bool {
+            if ($rawBody === $activeV1['payload_json']) $replayCalls++;
+            try {
+                $suspender->exec("UPDATE tenants SET status='suspended' WHERE id=1");
+            } catch (PDOException $e) {
+                $replayHeldTenantLock = (int)($e->errorInfo[1] ?? 0) === 1205;
+            }
+            $status = 200;
+            return true;
+        }
+    );
+    $tenantStatusAfterReplay = (string)$pdo->query('SELECT status FROM tenants WHERE id=1')->fetchColumn();
+    if ($tenantStatusAfterReplay !== 'active') {
+        $pdo->exec("UPDATE tenants SET status='active' WHERE id=1");
+    }
+    managed_mysql_check($replay['sent'] === true && $replayCalls === 1
+        && $replayHeldTenantLock && $tenantStatusAfterReplay === 'active'
+        && serialize($pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll()) === $replaySnapshot,
+        'MySQL exact replay holds the active tenant row through send with zero outbox writes');
+
+    $managedMysqlStage = 'rename_rollback';
+    $pdo->exec("CREATE TRIGGER managed_customer_runtime_outbox_fail BEFORE INSERT ON managed_customer_outbox
+        FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture failure'");
+    $beforeFailedRename = $pdo->query("SELECT name,suite_customer_version FROM clients WHERE id=$legacyId")->fetch();
+    $renameRolledBack = managed_mysql_throws(
+        fn() => mp_active_tenant_write($pdo, 1,
+            fn(PDO $transactionPdo): array => mp_managed_customer_rename_client(
+                $transactionPdo, 1, $legacyId, 'Legacy Renamed', 2, 'Rollback Rename'
+            )),
+        PDOException::class
+    );
+    $pdo->exec('DROP TRIGGER managed_customer_runtime_outbox_fail');
+    managed_mysql_check($renameRolledBack
+        && $pdo->query("SELECT name,suite_customer_version FROM clients WHERE id=$legacyId")->fetch() === $beforeFailedRename,
+        'MySQL outbox failure rolls the preceding rename/version update back');
+    tenant_unbind();
+} catch (Throwable $e) {
+    fwrite(STDERR, "managed-customer runtime DB test failed: internal_error stage=$managedMysqlStage\n");
+    $failures++;
+} finally {
+    if (function_exists('tenant_unbind')) tenant_unbind();
+    if (isset($admin) && $admin instanceof PDO) {
+        try { $admin->exec("DROP DATABASE IF EXISTS $quotedSchema"); } catch (Throwable $e) { $failures++; }
+    }
+}
+
+echo "\n$passes passed, $failures failed\n";
+exit($failures === 0 ? 0 : 1);

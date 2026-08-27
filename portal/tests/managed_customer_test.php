@@ -61,6 +61,8 @@ return [
     'db' => ['host'=>'127.0.0.1','name'=>'unused','user'=>'unused','pass'=>'unused','charset'=>'utf8mb4'],
     'managed_customer_dispatch' => [
         'enabled' => false,
+        'tenant_slugs' => [],
+        'customer_ids' => [],
         'endpoint' => 'https://safeharbor.example.invalid/api/svc/customers.php',
         'hmac_secret' => str_repeat('a', 64),
         'timeout_seconds' => 1,
@@ -146,11 +148,36 @@ check(mp_managed_customer_validate_response((string)$extraReceipt, 200, $payload
     'extra, mismatched, coerced, and broad-2xx receipts are retryable failures');
 
 check(mp_managed_customer_dispatch_enabled() === false, 'dispatcher is default-off in the fixture');
+check(mp_managed_customer_dispatch_allowlists() === ['tenant_slugs'=>[], 'customer_ids'=>[]],
+    'missing/empty sender allowlists are an exact valid send-nothing state');
 $CONFIG['managed_customer_dispatch']['enabled'] = true;
 check(mp_managed_customer_dispatch_enabled() === true, 'dispatcher requires literal true to enable');
 $CONFIG['managed_customer_dispatch']['enabled'] = 'true';
 check(mp_managed_customer_dispatch_enabled() === false, 'truthy strings cannot enable delivery');
 $CONFIG['managed_customer_dispatch']['enabled'] = true;
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [$customerId];
+check(mp_managed_customer_dispatch_allowlists() === [
+    'tenant_slugs'=>['8west'], 'customer_ids'=>[$customerId],
+], 'canonical exact tenant and customer sender allowlists are accepted');
+check(mp_managed_customer_dispatch_transport() === [
+    'endpoint'=>'https://safeharbor.example.invalid/api/svc/customers.php',
+    'hmac_secret'=>str_repeat('a', 64),
+    'timeout_seconds'=>1,
+], 'transport config requires the dedicated exact HTTPS receiver shape');
+$CONFIG['managed_customer_dispatch']['timeout_seconds'] = '1';
+check(mp_managed_customer_dispatch_transport() === null,
+    'transport timeout type is strict rather than truthy/coerced');
+$CONFIG['managed_customer_dispatch']['timeout_seconds'] = 1;
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west', '8west'];
+check(mp_managed_customer_dispatch_allowlists() === null,
+    'duplicate sender tenants invalidate the entire configuration');
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [strtoupper($customerId)];
+check(mp_managed_customer_dispatch_allowlists() === null,
+    'noncanonical customer ids invalidate rather than normalize the allowlist');
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = [];
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [];
 
 $pdo = new PDO('sqlite::memory:', null, null, [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
@@ -239,6 +266,100 @@ check($legacyResult['ok'] === true && count($legacyEvents) === 2
     && (int)$legacyEvents[1]['source_version'] === 2 && $legacyEvents[1]['status'] === 'inactive',
     'pre-migration client deletion adopts active v1 before emitting inactive v2');
 
+$pdo->exec("INSERT INTO clients (tenant_id,name,notes) VALUES (1,'Legacy Active','preserve me')");
+$legacyActiveId = (int)$pdo->lastInsertId();
+$pdo->exec("INSERT INTO agents (client_id) VALUES ($legacyActiveId)");
+$pdo->exec("INSERT INTO enrollment_keys (client_id) VALUES ($legacyActiveId)");
+$activeAdoption = mp_active_tenant_write($pdo, 1,
+    fn(PDO $transactionPdo): array => mp_managed_customer_adopt_client(
+        $transactionPdo, 1, $legacyActiveId, 'Legacy Active'
+    ));
+$legacyActive = $pdo->query("SELECT * FROM clients WHERE id=$legacyActiveId")->fetch();
+$legacyActiveEvents = $pdo->query('SELECT * FROM managed_customer_outbox WHERE suite_customer_id='
+    . $pdo->quote((string)$activeAdoption['customer_id']) . ' ORDER BY source_version')->fetchAll();
+check($activeAdoption['adopted'] === true && is_array($legacyActive)
+    && $legacyActive['name'] === 'Legacy Active' && $legacyActive['notes'] === 'preserve me'
+    && (int)$pdo->query("SELECT COUNT(*) FROM agents WHERE client_id=$legacyActiveId")->fetchColumn() === 1
+    && (int)$pdo->query("SELECT COUNT(*) FROM enrollment_keys WHERE client_id=$legacyActiveId")->fetchColumn() === 1
+    && count($legacyActiveEvents) === 1 && $legacyActiveEvents[0]['status'] === 'active',
+    'active-only adoption preserves the client, notes, devices, and keys while freezing active v1');
+$beforeAdoptRetry = (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox')->fetchColumn();
+$adoptRetry = mp_active_tenant_write($pdo, 1,
+    fn(PDO $transactionPdo): array => mp_managed_customer_adopt_client(
+        $transactionPdo, 1, $legacyActiveId, 'Legacy Active'
+    ));
+check($adoptRetry['adopted'] === false && $adoptRetry['event_id'] === null
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox')->fetchColumn() === $beforeAdoptRetry,
+    'exact active-adoption retry is idempotent and emits no duplicate event');
+check(throws(
+    fn() => mp_active_tenant_write($pdo, 1,
+        fn(PDO $transactionPdo): array => mp_managed_customer_adopt_client(
+            $transactionPdo, 1, $reservedId, MP_HOUSE_RECLAIM_CLIENT_NAME
+        )),
+    TenantLifecycleInvalid::class
+), 'active-only adoption refuses the reserved reclaim row');
+$pdo->exec("INSERT INTO clients (tenant_id,name,notes) VALUES (2,'Other Tenant Legacy','outside scope')");
+$otherTenantClientId = (int)$pdo->lastInsertId();
+check(throws(
+    fn() => mp_active_tenant_write($pdo, 1,
+        fn(PDO $transactionPdo): array => mp_managed_customer_adopt_client(
+            $transactionPdo, 1, $otherTenantClientId, 'Other Tenant Legacy'
+        )),
+    TenantLifecycleInvalid::class
+) && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE id=$otherTenantClientId AND suite_customer_id IS NULL")
+        ->fetchColumn() === 1,
+    'active-only adoption cannot resolve a client through another tenant scope');
+
+$renamed = mp_active_tenant_write($pdo, 1,
+    fn(PDO $transactionPdo): array => mp_managed_customer_rename_client(
+        $transactionPdo, 1, $legacyActiveId, 'Legacy Active', 1, 'Legacy Renamed'
+    ));
+$renameHistory = $pdo->query('SELECT source_version,status,payload_json FROM managed_customer_outbox
+    WHERE suite_customer_id=' . $pdo->quote((string)$activeAdoption['customer_id'])
+    . ' ORDER BY source_version')->fetchAll();
+$renamePayload = json_decode((string)$renameHistory[1]['payload_json'], true);
+check($renamed['renamed'] === true && $renamed['source_version'] === 2
+    && $renamed['customer_id'] === $activeAdoption['customer_id']
+    && count($renameHistory) === 2 && $renameHistory[1]['status'] === 'active'
+    && ($renamePayload['display_name'] ?? null) === 'Legacy Renamed'
+    && (int)$pdo->query("SELECT suite_customer_version FROM clients WHERE id=$legacyActiveId")->fetchColumn() === 2,
+    'rename preserves the stable UUID and atomically emits the next active version');
+$beforeRenameNoop = (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox')->fetchColumn();
+$renameNoop = mp_active_tenant_write($pdo, 1,
+    fn(PDO $transactionPdo): array => mp_managed_customer_rename_client(
+        $transactionPdo, 1, $legacyActiveId, 'Legacy Renamed', 2, 'Legacy Renamed'
+    ));
+check($renameNoop['renamed'] === false && $renameNoop['event_id'] === null
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox')->fetchColumn() === $beforeRenameNoop,
+    'exact rename no-op does not advance version or emit an event');
+check(throws(
+    fn() => mp_active_tenant_write($pdo, 1,
+        fn(PDO $transactionPdo): array => mp_managed_customer_rename_client(
+            $transactionPdo, 1, $legacyActiveId, 'Legacy Active', 1, 'Wrong Precondition'
+        )),
+    TenantLifecycleInvalid::class
+) && throws(
+    fn() => mp_active_tenant_write($pdo, 1,
+        fn(PDO $transactionPdo): array => mp_managed_customer_rename_client(
+            $transactionPdo, 1, $legacyActiveId, 'Legacy Renamed', 2, MP_HOUSE_RECLAIM_CLIENT_NAME
+        )),
+    TenantLifecycleInvalid::class
+) && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox')->fetchColumn() === $beforeRenameNoop,
+    'rename refuses stale expectations and the reserved name without an event');
+$inconsistentInsert = $pdo->prepare('INSERT INTO clients
+    (tenant_id,name,notes,suite_customer_id,suite_customer_version) VALUES (?,?,?,?,?)');
+$inconsistentInsert->execute([1, 'Missing History', '', $uuids[5], 1]);
+$missingHistoryId = (int)$pdo->lastInsertId();
+check(throws(
+    fn() => mp_active_tenant_write($pdo, 1,
+        fn(PDO $transactionPdo): array => mp_managed_customer_adopt_client(
+            $transactionPdo, 1, $missingHistoryId, 'Missing History'
+        )),
+    TenantLifecycleInvalid::class
+), 'stable-row retry refuses a missing or noncontiguous frozen-event sequence');
+$pdo->exec("DELETE FROM agents WHERE client_id=$legacyActiveId");
+$pdo->exec("DELETE FROM enrollment_keys WHERE client_id=$legacyActiveId");
+
 // Isolate delivery ordering: active must complete on one tick before inactive is even eligible.
 $pdo->exec('DELETE FROM agents');
 $pdo->exec('DELETE FROM clients WHERE name <> ' . $pdo->quote(MP_HOUSE_RECLAIM_CLIENT_NAME));
@@ -247,6 +368,33 @@ $orderedId = mp_active_tenant_write($pdo, 1,
     fn(PDO $transactionPdo): int => mp_managed_customer_create_client($transactionPdo, 1, 'Ordered Customer'));
 mp_active_tenant_write($pdo, 1,
     fn(PDO $transactionPdo): array => mp_managed_customer_delete_client($transactionPdo, 1, $orderedId));
+$orderedCustomerId = (string)$pdo->query(
+    'SELECT suite_customer_id FROM managed_customer_outbox ORDER BY id ASC LIMIT 1'
+)->fetchColumn();
+$senderCalls = 0;
+$mustNotSend = static function (string $rawBody, ?string &$error, ?int &$status) use (&$senderCalls): bool {
+    $senderCalls++;
+    return true;
+};
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = [];
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [$orderedCustomerId];
+$tenantDark = mp_managed_customer_dispatch_due($pdo, 10, $mustNotSend);
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [$uuids[3]];
+$customerDark = mp_managed_customer_dispatch_due($pdo, 10, $mustNotSend);
+$attemptsBeforeMalformed = (int)$pdo->query('SELECT SUM(attempts) FROM managed_customer_outbox')->fetchColumn();
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [$orderedCustomerId, $orderedCustomerId];
+$malformedRefused = throws(
+    fn() => mp_managed_customer_dispatch_due($pdo, 10, $mustNotSend),
+    TenantLifecycleInvalid::class
+);
+check($tenantDark === ['due'=>0,'sent'=>0,'failed'=>0,'dead'=>0]
+    && $customerDark === ['due'=>0,'sent'=>0,'failed'=>0,'dead'=>0]
+    && $malformedRefused && $senderCalls === 0
+    && (int)$pdo->query('SELECT SUM(attempts) FROM managed_customer_outbox')->fetchColumn() === $attemptsBeforeMalformed,
+    'default-empty, unapproved, and malformed sender routes leave outbox attempts untouched');
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [$orderedCustomerId];
 $sentPayloads = [];
 $success = static function (string $rawBody, ?string &$error, ?int &$status) use (&$sentPayloads): bool {
     $sentPayloads[] = json_decode($rawBody, true);
@@ -260,10 +408,60 @@ check($firstDrain === ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0]
     && ($sentPayloads[0]['status'] ?? null) === 'active'
     && ($sentPayloads[1]['status'] ?? null) === 'inactive',
     'dispatcher never lets inactive overtake the preceding active version');
+$deliveredActive = $pdo->query("SELECT * FROM managed_customer_outbox WHERE status='active' LIMIT 1")->fetch();
+$replayedPayloads = [];
+$replayHeldTenantTransaction = false;
+$replaySender = static function (string $rawBody, ?string &$error, ?int &$status) use (
+    &$replayedPayloads,
+    &$replayHeldTenantTransaction,
+    $pdo
+): bool {
+    $replayedPayloads[] = $rawBody;
+    $replayHeldTenantTransaction = $pdo->inTransaction();
+    $status = 200;
+    return true;
+};
+$replaySnapshot = serialize($pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll());
+$replay = mp_managed_customer_replay_delivered(
+    $pdo,
+    1,
+    (string)$deliveredActive['event_id'],
+    $orderedCustomerId,
+    1,
+    'Ordered Customer',
+    'active',
+    $replaySender
+);
+check($replay['sent'] === true && $replayHeldTenantTransaction && count($replayedPayloads) === 1
+    && $replayedPayloads[0] === $deliveredActive['payload_json']
+    && serialize($pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll()) === $replaySnapshot,
+    'exact delivered replay holds the tenant transaction, sends frozen bytes, and alters no outbox column');
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [$uuids[4]];
+check(throws(
+    fn() => mp_managed_customer_replay_delivered(
+        $pdo,
+        1,
+        (string)$deliveredActive['event_id'],
+        $orderedCustomerId,
+        1,
+        'Ordered Customer',
+        'active',
+        $replaySender
+    ),
+    TenantLifecycleInvalid::class
+) && count($replayedPayloads) === 1
+    && serialize($pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll()) === $replaySnapshot,
+    'replay refuses a route removed from either allowlist without sending or mutating state');
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [$orderedCustomerId];
 
 $pdo->exec('DELETE FROM managed_customer_outbox');
 $retryId = mp_active_tenant_write($pdo, 1,
     fn(PDO $transactionPdo): int => mp_managed_customer_create_client($transactionPdo, 1, 'Retry Customer'));
+$retryCustomerId = (string)$pdo->query(
+    "SELECT suite_customer_id FROM clients WHERE id=$retryId"
+)->fetchColumn();
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [$retryCustomerId];
 $pdo->exec('UPDATE managed_customer_outbox SET max_attempts=2');
 $failure = static function (string $rawBody, ?string &$error, ?int &$status): bool {
     $error = 'http_503';
@@ -283,6 +481,18 @@ check($retryOne['failed'] === 1 && $retryOne['dead'] === 0
 
 // Drop the outbox last: failure must roll the client insert back with no local-only customer.
 $beforeAtomic = (int)$pdo->query('SELECT COUNT(*) FROM clients')->fetchColumn();
+$retryClientBefore = $pdo->query("SELECT name,suite_customer_version FROM clients WHERE id=$retryId")->fetch();
+$pdo->exec("CREATE TRIGGER managed_customer_outbox_fixture_fail
+    BEFORE INSERT ON managed_customer_outbox BEGIN SELECT RAISE(ABORT,'fixture failure'); END");
+check(throws(
+    fn() => mp_active_tenant_write($pdo, 1,
+        fn(PDO $transactionPdo): array => mp_managed_customer_rename_client(
+            $transactionPdo, 1, $retryId, 'Retry Customer', 1, 'Must Roll Back Rename'
+        )),
+    PDOException::class
+) && $pdo->query("SELECT name,suite_customer_version FROM clients WHERE id=$retryId")->fetch() === $retryClientBefore,
+    'outbox failure rolls an atomic rename and version advance back');
+$pdo->exec('DROP TRIGGER managed_customer_outbox_fixture_fail');
 $pdo->exec('DROP TABLE managed_customer_outbox');
 check(throws(
     fn() => mp_active_tenant_write($pdo, 1,
@@ -300,6 +510,22 @@ check(substr_count($clientsSource, 'mp_managed_customer_create_client(') === 1
     'both and only ordinary UI creation paths use the managed-customer helper');
 check(substr_count($clientsSource, 'mp_managed_customer_delete_client(') === 1,
     'ordinary UI deletion uses the inactive-event helper');
+$managedSource = (string)file_get_contents($repoRoot . '/portal/lib/managed_customer.php');
+$operatorSource = (string)file_get_contents($repoRoot . '/portal/lib/managed_customer_operator.php');
+$operatorDriverSource = (string)file_get_contents($repoRoot . '/portal/cron/managed_customer_operator.php');
+$sampleConfig = (string)file_get_contents($repoRoot . '/portal/config/config.sample.php');
+check(substr_count($managedSource, 'mp_managed_customer_dispatch_route_allowed(') >= 3
+    && str_contains($managedSource, 'o.suite_customer_id IN (')
+    && str_contains($managedSource, '$lockedAllowlists = mp_managed_customer_dispatch_allowlists_required();'),
+    'sender tenant/customer allowlists are pinned before selection and after the exact row lock');
+check(str_contains($sampleConfig, "'tenant_slugs'    => []")
+    && str_contains($sampleConfig, "'customer_ids'    => []"),
+    'sample sender allowlists remain explicit and default empty');
+check(substr_count($operatorSource, 'mp_managed_customer_adopt_client(') === 1
+    && substr_count($operatorSource, 'mp_managed_customer_rename_client(') === 1
+    && substr_count($operatorSource, 'mp_managed_customer_replay_delivered(') === 1
+    && str_contains($operatorDriverSource, "PHP_SAPI !== 'cli'"),
+    'supported operator routes call only the lifecycle helpers behind a CLI-only entrypoint');
 
 $migration = (string)file_get_contents($repoRoot . '/portal/db/migrations/2026-08-26_managed_customer_outbox.sql');
 check(str_contains($migration, 'ADD COLUMN suite_customer_id')

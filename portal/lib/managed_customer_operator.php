@@ -1,0 +1,622 @@
+<?php
+/**
+ * Bounded CLI-only operator controller for the managed-customer lifecycle.
+ *
+ * The entrypoint in cron/ owns the CLI SAPI gate. This library accepts only exact long options,
+ * never accepts credentials, returns one bounded JSON object, and injects PDO/sender seams for
+ * hermetic tests. Mutations require an explicit plan/apply mode and a target-bound confirmation.
+ */
+declare(strict_types=1);
+
+require_once __DIR__ . '/managed_customer.php';
+
+const MP_MANAGED_CUSTOMER_OPERATOR_MAX_OUTPUT_BYTES = 4096;
+const MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATIONS = [
+    'create' => 'APPLY MANAGED CUSTOMER CREATE',
+    'adopt' => 'APPLY MANAGED CUSTOMER ADOPT',
+    'rename' => 'APPLY MANAGED CUSTOMER RENAME',
+    'replay' => 'APPLY MANAGED CUSTOMER REPLAY',
+];
+
+/** @return array<string,string> */
+function mp_managed_customer_operator_options(array $argv): array
+{
+    $options = [];
+    foreach (array_slice($argv, 2) as $token) {
+        if (!is_string($token)
+            || preg_match('/^--([a-z][a-z0-9-]*)=(.*)$/Ds', $token, $match) !== 1
+            || array_key_exists($match[1], $options)) {
+            throw new InvalidArgumentException('invalid operator option');
+        }
+        $options[$match[1]] = $match[2];
+    }
+    return $options;
+}
+
+/** @param list<string> $required @param list<string> $optional */
+function mp_managed_customer_operator_option_shape(
+    array $options,
+    array $required,
+    array $optional = []
+): void {
+    $allowed = array_merge($required, $optional);
+    foreach ($required as $key) {
+        if (!array_key_exists($key, $options) || $options[$key] === '') {
+            throw new InvalidArgumentException('missing operator option');
+        }
+    }
+    foreach (array_keys($options) as $key) {
+        if (!in_array($key, $allowed, true)) {
+            throw new InvalidArgumentException('unknown operator option');
+        }
+    }
+}
+
+function mp_managed_customer_operator_positive_int(string $value): int
+{
+    if (preg_match('/^[1-9][0-9]{0,9}$/D', $value) !== 1) {
+        throw new InvalidArgumentException('invalid positive integer');
+    }
+    $parsed = (int)$value;
+    if ($parsed <= 0 || $parsed > 4294967295 || (string)$parsed !== $value) {
+        throw new InvalidArgumentException('invalid positive integer');
+    }
+    return $parsed;
+}
+
+function mp_managed_customer_operator_confirmation(string $operation, string ...$parts): string
+{
+    $base = MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATIONS[$operation] ?? null;
+    if (!is_string($base) || $parts === []) {
+        throw new InvalidArgumentException('invalid operator confirmation shape');
+    }
+    return $base . ' :: ' . implode(' :: ', $parts);
+}
+
+function mp_managed_customer_operator_mode(array $options, string $expectedConfirmation): string
+{
+    $mode = (string)($options['mode'] ?? '');
+    if (!in_array($mode, ['plan', 'apply'], true)) {
+        throw new InvalidArgumentException('invalid operator mode');
+    }
+    if ($mode === 'plan') {
+        if (array_key_exists('confirm', $options)) {
+            throw new InvalidArgumentException('plan cannot be confirmed');
+        }
+        return $mode;
+    }
+    if (($options['confirm'] ?? null) !== $expectedConfirmation) {
+        throw new InvalidArgumentException('operator confirmation mismatch');
+    }
+    return $mode;
+}
+
+/** @return array{id:int,slug:string,status:string} */
+function mp_managed_customer_operator_tenant(PDO $pdo, string $tenantSlug): array
+{
+    if (!mp_tenant_slug_valid($tenantSlug)) {
+        throw new InvalidArgumentException('invalid tenant slug');
+    }
+    foreach (mp_active_tenants($pdo) as $tenantId) {
+        if ($tenantId <= 0) continue;
+        $candidateSlug = tenant_scope(
+            $tenantId,
+            static fn(): string => mp_managed_customer_active_tenant_slug($pdo, $tenantId)
+        );
+        if (hash_equals($tenantSlug, $candidateSlug)) {
+            return ['id' => $tenantId, 'slug' => $tenantSlug, 'status' => 'active'];
+        }
+    }
+    throw new TenantLifecycleInvalid('managed customer operator tenant is unavailable');
+}
+
+function mp_managed_customer_operator_client_by_id(PDO $pdo, int $tenantId, int $clientId): ?array
+{
+    $statement = tenant_prepare(
+        $pdo,
+        'SELECT id, tenant_id, name, suite_customer_id, suite_customer_version
+           FROM clients WHERE id = ? AND tenant_id = ?',
+        $tenantId
+    );
+    $statement->execute([$clientId, $tenantId]);
+    $row = $statement->fetch();
+    return is_array($row) ? $row : null;
+}
+
+function mp_managed_customer_operator_client_by_customer(
+    PDO $pdo,
+    int $tenantId,
+    string $customerId
+): ?array {
+    $statement = tenant_prepare(
+        $pdo,
+        'SELECT id, tenant_id, name, suite_customer_id, suite_customer_version
+           FROM clients WHERE suite_customer_id = ? AND tenant_id = ?',
+        $tenantId
+    );
+    $statement->execute([$customerId, $tenantId]);
+    $row = $statement->fetch();
+    return is_array($row) ? $row : null;
+}
+
+/** @return list<array> */
+function mp_managed_customer_operator_clients_by_name(
+    PDO $pdo,
+    int $tenantId,
+    string $displayName
+): array {
+    $statement = tenant_prepare(
+        $pdo,
+        'SELECT id, tenant_id, name, suite_customer_id, suite_customer_version
+           FROM clients WHERE name = ? AND tenant_id = ? ORDER BY id ASC LIMIT 2',
+        $tenantId
+    );
+    $statement->execute([$displayName, $tenantId]);
+    return $statement->fetchAll();
+}
+
+/** @return array{client_id:int,display_name:string,stable:bool,customer_id:?string,source_version:int} */
+function mp_managed_customer_operator_client_summary(array $client): array
+{
+    $customerId = $client['suite_customer_id'] ?? null;
+    $version = (int)($client['suite_customer_version'] ?? 0);
+    $stable = is_string($customerId) && mp_managed_customer_uuidv4_valid($customerId) && $version >= 1;
+    return [
+        'client_id' => (int)$client['id'],
+        'display_name' => (string)$client['name'],
+        'stable' => $stable,
+        'customer_id' => $stable ? $customerId : null,
+        'source_version' => $version,
+    ];
+}
+
+/** @return array<string,mixed> */
+function mp_managed_customer_operator_inspect(
+    PDO $pdo,
+    int $tenantId,
+    string $tenantSlug,
+    array $options
+): array {
+    mp_managed_customer_operator_option_shape(
+        $options,
+        ['tenant'],
+        ['client-id', 'customer-id', 'event-id', 'name']
+    );
+    $selectors = array_values(array_filter(
+        ['client-id', 'customer-id', 'event-id', 'name'],
+        static fn(string $key): bool => array_key_exists($key, $options)
+    ));
+    if (count($selectors) !== 1) throw new InvalidArgumentException('inspect requires one selector');
+    $selector = $selectors[0];
+
+    if ($selector === 'event-id') {
+        $eventId = (string)$options['event-id'];
+        if (!mp_managed_customer_uuidv4_valid($eventId)) {
+            throw new InvalidArgumentException('invalid event id');
+        }
+        $row = mp_managed_customer_event_row($pdo, $tenantId, $eventId);
+        if ($row === null) return ['found' => false, 'selector' => 'event_id'];
+        $event = mp_managed_customer_event_from_outbox_row($row, $tenantId, $tenantSlug);
+        return [
+            'found' => true,
+            'selector' => 'event_id',
+            'event_id' => $event['event_id'],
+            'customer_id' => $event['customer_id'],
+            'source_version' => $event['source_version'],
+            'display_name' => $event['display_name'],
+            'status' => $event['status'],
+            'attempts' => (int)$row['attempts'],
+            'delivered' => ($row['delivered_at'] ?? null) !== null,
+            'dead_lettered' => ($row['dead_lettered_at'] ?? null) !== null,
+        ];
+    }
+
+    if ($selector === 'client-id') {
+        $client = mp_managed_customer_operator_client_by_id(
+            $pdo,
+            $tenantId,
+            mp_managed_customer_operator_positive_int((string)$options['client-id'])
+        );
+        return $client === null
+            ? ['found' => false, 'selector' => 'client_id']
+            : ['found' => true, 'selector' => 'client_id']
+                + mp_managed_customer_operator_client_summary($client);
+    }
+    if ($selector === 'customer-id') {
+        $customerId = (string)$options['customer-id'];
+        if (!mp_managed_customer_uuidv4_valid($customerId)) {
+            throw new InvalidArgumentException('invalid customer id');
+        }
+        $client = mp_managed_customer_operator_client_by_customer($pdo, $tenantId, $customerId);
+        return $client === null
+            ? ['found' => false, 'selector' => 'customer_id']
+            : ['found' => true, 'selector' => 'customer_id']
+                + mp_managed_customer_operator_client_summary($client);
+    }
+
+    $displayName = (string)$options['name'];
+    if (!mp_managed_customer_display_name_valid($displayName)) {
+        throw new InvalidArgumentException('invalid display name');
+    }
+    $matches = mp_managed_customer_operator_clients_by_name($pdo, $tenantId, $displayName);
+    if ($matches === []) return ['found' => false, 'selector' => 'name', 'match_count' => 0];
+    $exactMatches = array_values(array_filter(
+        $matches,
+        static fn(array $row): bool => (string)($row['name'] ?? '') === $displayName
+    ));
+    if ($exactMatches === []) {
+        return [
+            'found' => false,
+            'selector' => 'name',
+            'match_count' => 0,
+            'name_collision' => true,
+        ];
+    }
+    if (count($exactMatches) !== 1) {
+        throw new TenantLifecycleInvalid('managed customer name is ambiguous');
+    }
+    return ['found' => true, 'selector' => 'name', 'match_count' => 1]
+        + mp_managed_customer_operator_client_summary($exactMatches[0]);
+}
+
+/** @return array<string,mixed> */
+function mp_managed_customer_operator_create(
+    PDO $pdo,
+    int $tenantId,
+    string $tenantSlug,
+    array $options
+): array {
+    mp_managed_customer_operator_option_shape($options, ['tenant', 'name', 'mode'], ['confirm']);
+    $displayName = (string)$options['name'];
+    if (!mp_managed_customer_display_name_valid($displayName)
+        || mp_house_reclaim_client_name_reserved($tenantId, $displayName)) {
+        throw new InvalidArgumentException('invalid display name');
+    }
+    $confirmation = mp_managed_customer_operator_confirmation(
+        'create',
+        (string)$options['tenant'],
+        $displayName
+    );
+    $mode = mp_managed_customer_operator_mode($options, $confirmation);
+    $matches = mp_managed_customer_operator_clients_by_name($pdo, $tenantId, $displayName);
+    if ($mode === 'plan') {
+        return [
+            'mode' => 'plan',
+            'display_name' => $displayName,
+            'eligible' => $matches === [],
+            'state' => $matches === [] ? 'new' : 'name_exists',
+            'confirmation_required' => $confirmation,
+        ];
+    }
+    if ($matches !== []) throw new TenantLifecycleInvalid('managed customer name already exists');
+
+    return mp_active_tenant_write(
+        $pdo,
+        $tenantId,
+        static function (PDO $transactionPdo) use ($tenantId, $tenantSlug, $displayName): array {
+            if (mp_managed_customer_operator_clients_by_name(
+                $transactionPdo,
+                $tenantId,
+                $displayName
+            ) !== []) {
+                throw new TenantLifecycleInvalid('managed customer name already exists');
+            }
+            $clientId = mp_managed_customer_create_client($transactionPdo, $tenantId, $displayName);
+            $client = mp_managed_customer_operator_client_by_id($transactionPdo, $tenantId, $clientId);
+            if ($client === null) throw new TenantLifecycleInvalid('managed customer create result is missing');
+            $summary = mp_managed_customer_operator_client_summary($client);
+            $event = mp_managed_customer_event_from_outbox_row(
+                mp_managed_customer_event_for_sequence(
+                    $transactionPdo,
+                    $tenantId,
+                    (string)$summary['customer_id'],
+                    1
+                ),
+                $tenantId,
+                $tenantSlug
+            );
+            return ['mode' => 'apply', 'created' => true, 'event_id' => $event['event_id']] + $summary;
+        }
+    );
+}
+
+/** @return array<string,mixed> */
+function mp_managed_customer_operator_adopt(
+    PDO $pdo,
+    int $tenantId,
+    array $options
+): array {
+    mp_managed_customer_operator_option_shape(
+        $options,
+        ['tenant', 'client-id', 'expected-name', 'expected-version', 'mode'],
+        ['confirm']
+    );
+    $clientId = mp_managed_customer_operator_positive_int((string)$options['client-id']);
+    $expectedName = (string)$options['expected-name'];
+    if (!mp_managed_customer_display_name_valid($expectedName)
+        || (string)$options['expected-version'] !== '0') {
+        throw new InvalidArgumentException('invalid adoption expectation');
+    }
+    $confirmation = mp_managed_customer_operator_confirmation(
+        'adopt',
+        (string)$options['tenant'],
+        (string)$clientId,
+        '0',
+        $expectedName
+    );
+    $mode = mp_managed_customer_operator_mode($options, $confirmation);
+    $client = mp_managed_customer_operator_client_by_id($pdo, $tenantId, $clientId);
+    if ($client === null || (string)$client['name'] !== $expectedName
+        || mp_house_reclaim_client_row_reserved($client)) {
+        throw new TenantLifecycleInvalid('managed customer adoption target changed');
+    }
+    $summary = mp_managed_customer_operator_client_summary($client);
+    if (!$summary['stable'] && $summary['source_version'] !== 0) {
+        throw new TenantLifecycleInvalid('managed customer identity is inconsistent');
+    }
+    if ($mode === 'plan') {
+        return [
+            'mode' => 'plan',
+            'eligible' => true,
+            'state' => $summary['stable'] ? 'already_adopted' : 'legacy_active',
+            'confirmation_required' => $confirmation,
+        ] + $summary;
+    }
+    $result = mp_active_tenant_write(
+        $pdo,
+        $tenantId,
+        static fn(PDO $transactionPdo): array => mp_managed_customer_adopt_client(
+            $transactionPdo,
+            $tenantId,
+            $clientId,
+            $expectedName
+        )
+    );
+    return ['mode' => 'apply'] + $result;
+}
+
+/** @return array<string,mixed> */
+function mp_managed_customer_operator_rename(
+    PDO $pdo,
+    int $tenantId,
+    array $options
+): array {
+    mp_managed_customer_operator_option_shape(
+        $options,
+        ['tenant', 'client-id', 'expected-name', 'expected-version', 'new-name', 'mode'],
+        ['confirm']
+    );
+    $clientId = mp_managed_customer_operator_positive_int((string)$options['client-id']);
+    $expectedVersion = mp_managed_customer_operator_positive_int((string)$options['expected-version']);
+    $expectedName = (string)$options['expected-name'];
+    $newName = (string)$options['new-name'];
+    if (!mp_managed_customer_display_name_valid($expectedName)
+        || !mp_managed_customer_display_name_valid($newName)
+        || mp_house_reclaim_client_name_reserved($tenantId, $newName)) {
+        throw new InvalidArgumentException('invalid rename name');
+    }
+    $confirmation = mp_managed_customer_operator_confirmation(
+        'rename',
+        (string)$options['tenant'],
+        (string)$clientId,
+        (string)$expectedVersion,
+        $expectedName,
+        $newName
+    );
+    $mode = mp_managed_customer_operator_mode($options, $confirmation);
+    $client = mp_managed_customer_operator_client_by_id($pdo, $tenantId, $clientId);
+    if ($client === null || (string)$client['name'] !== $expectedName
+        || (int)$client['suite_customer_version'] !== $expectedVersion
+        || !is_string($client['suite_customer_id'] ?? null)
+        || !mp_managed_customer_uuidv4_valid((string)$client['suite_customer_id'])
+        || mp_house_reclaim_client_row_reserved($client)) {
+        throw new TenantLifecycleInvalid('managed customer rename target changed');
+    }
+    $conflicts = mp_managed_customer_operator_clients_by_name($pdo, $tenantId, $newName);
+    $conflicts = array_values(array_filter(
+        $conflicts,
+        static fn(array $row): bool => (int)$row['id'] !== $clientId
+    ));
+    if ($mode === 'plan') {
+        return [
+            'mode' => 'plan',
+            'eligible' => $conflicts === [],
+            'state' => $newName === $expectedName ? 'no_change'
+                : ($conflicts === [] ? 'rename' : 'name_exists'),
+            'new_display_name' => $newName,
+            'confirmation_required' => $confirmation,
+        ] + mp_managed_customer_operator_client_summary($client);
+    }
+    if ($conflicts !== []) throw new TenantLifecycleInvalid('managed customer rename name exists');
+    $result = mp_active_tenant_write(
+        $pdo,
+        $tenantId,
+        static function (PDO $transactionPdo) use (
+            $tenantId,
+            $clientId,
+            $expectedName,
+            $expectedVersion,
+            $newName
+        ): array {
+            $lockedConflicts = array_values(array_filter(
+                mp_managed_customer_operator_clients_by_name($transactionPdo, $tenantId, $newName),
+                static fn(array $row): bool => (int)$row['id'] !== $clientId
+            ));
+            if ($lockedConflicts !== []) {
+                throw new TenantLifecycleInvalid('managed customer rename name exists');
+            }
+            return mp_managed_customer_rename_client(
+                $transactionPdo,
+                $tenantId,
+                $clientId,
+                $expectedName,
+                $expectedVersion,
+                $newName
+            );
+        }
+    );
+    return ['mode' => 'apply'] + $result;
+}
+
+/** @return array<string,mixed> */
+function mp_managed_customer_operator_replay(
+    PDO $pdo,
+    int $tenantId,
+    array $options,
+    ?callable $sender
+): array {
+    mp_managed_customer_operator_option_shape(
+        $options,
+        [
+            'tenant', 'event-id', 'customer-id', 'expected-name',
+            'expected-version', 'expected-status', 'mode',
+        ],
+        ['confirm']
+    );
+    $eventId = (string)$options['event-id'];
+    $customerId = (string)$options['customer-id'];
+    $expectedName = (string)$options['expected-name'];
+    $expectedVersion = mp_managed_customer_operator_positive_int((string)$options['expected-version']);
+    $expectedStatus = (string)$options['expected-status'];
+    if (!mp_managed_customer_uuidv4_valid($eventId)
+        || !mp_managed_customer_uuidv4_valid($customerId)
+        || !mp_managed_customer_display_name_valid($expectedName)
+        || !in_array($expectedStatus, ['active', 'inactive'], true)) {
+        throw new InvalidArgumentException('invalid replay expectation');
+    }
+    $confirmation = mp_managed_customer_operator_confirmation(
+        'replay',
+        (string)$options['tenant'],
+        $eventId,
+        $customerId,
+        (string)$expectedVersion,
+        $expectedStatus,
+        $expectedName
+    );
+    $mode = mp_managed_customer_operator_mode($options, $confirmation);
+    if (mp_managed_customer_dispatch_transport() === null) {
+        throw new TenantLifecycleInvalid('managed customer replay transport is unavailable');
+    }
+
+    $actualSender = $mode === 'plan'
+        ? static function (string $rawBody, ?string &$error, ?int &$httpStatus): bool {
+            $httpStatus = 200;
+            return true;
+        }
+        : $sender;
+    $result = mp_managed_customer_replay_delivered(
+        $pdo,
+        $tenantId,
+        $eventId,
+        $customerId,
+        $expectedVersion,
+        $expectedName,
+        $expectedStatus,
+        $actualSender
+    );
+    if ($mode === 'plan') {
+        return [
+            'mode' => 'plan',
+            'eligible' => true,
+            'event_id' => $eventId,
+            'customer_id' => $customerId,
+            'source_version' => $expectedVersion,
+            'display_name' => $expectedName,
+            'status' => $expectedStatus,
+            'confirmation_required' => $confirmation,
+        ];
+    }
+    return [
+        'mode' => 'apply',
+        'replayed' => $result['sent'],
+        'event_id' => $eventId,
+        'customer_id' => $customerId,
+        'source_version' => $expectedVersion,
+        'status' => $expectedStatus,
+        'delivery_error' => $result['error'],
+        'http_status' => $result['http_status'],
+    ];
+}
+
+/** @return array{exit_code:int,payload:array<string,mixed>} */
+function mp_managed_customer_operator_run(
+    array $argv,
+    ?PDO $pdo = null,
+    ?callable $sender = null
+): array {
+    try {
+        $operation = $argv[1] ?? null;
+        if (!is_string($operation)
+            || !in_array($operation, ['inspect', 'create', 'adopt', 'rename', 'replay'], true)) {
+            throw new InvalidArgumentException('invalid operator operation');
+        }
+        $options = mp_managed_customer_operator_options($argv);
+        $tenantSlug = (string)($options['tenant'] ?? '');
+        $database = $pdo ?? db();
+        $tenant = mp_managed_customer_operator_tenant($database, $tenantSlug);
+        $tenantId = $tenant['id'];
+        $result = tenant_scope(
+            $tenantId,
+            static function () use (
+                $operation,
+                $database,
+                $tenantId,
+                $tenantSlug,
+                $options,
+                $sender
+            ): array {
+                return match ($operation) {
+                    'inspect' => mp_managed_customer_operator_inspect(
+                        $database,
+                        $tenantId,
+                        $tenantSlug,
+                        $options
+                    ),
+                    'create' => mp_managed_customer_operator_create(
+                        $database,
+                        $tenantId,
+                        $tenantSlug,
+                        $options
+                    ),
+                    'adopt' => mp_managed_customer_operator_adopt($database, $tenantId, $options),
+                    'rename' => mp_managed_customer_operator_rename($database, $tenantId, $options),
+                    'replay' => mp_managed_customer_operator_replay(
+                        $database,
+                        $tenantId,
+                        $options,
+                        $sender
+                    ),
+                };
+            }
+        );
+        $payload = ['ok' => true, 'operation' => $operation, 'tenant_slug' => $tenantSlug] + $result;
+        if ($operation === 'replay' && ($result['mode'] ?? null) === 'apply'
+            && ($result['replayed'] ?? null) !== true) {
+            $payload['ok'] = false;
+            return ['exit_code' => 1, 'payload' => $payload];
+        }
+        return ['exit_code' => 0, 'payload' => $payload];
+    } catch (InvalidArgumentException $e) {
+        return ['exit_code' => 2, 'payload' => ['ok' => false, 'error' => 'invalid_arguments']];
+    } catch (TenantLifecycleInvalid|PDOException $e) {
+        return ['exit_code' => 1, 'payload' => ['ok' => false, 'error' => 'operation_refused']];
+    } catch (Throwable $e) {
+        return ['exit_code' => 1, 'payload' => ['ok' => false, 'error' => 'internal_error']];
+    }
+}
+
+function mp_managed_customer_operator_output(array $payload): string
+{
+    try {
+        $raw = json_encode(
+            $payload,
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
+        );
+    } catch (Throwable $e) {
+        return '{"ok":false,"error":"output_error"}' . "\n";
+    }
+    if (strlen($raw) > MP_MANAGED_CUSTOMER_OPERATOR_MAX_OUTPUT_BYTES) {
+        return '{"ok":false,"error":"output_too_large"}' . "\n";
+    }
+    return $raw . "\n";
+}
