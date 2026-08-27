@@ -1,11 +1,11 @@
 # Managed customer directory producer contract
 
-**Release state (2026-08-27): the additive database foundation and original Milepost producer are deployed
-DEFAULT OFF. No customer delivery has occurred.** The sender-allowlist/lifecycle-operator hardening described
-below is implemented in source and tested but is not yet committed, merged, or deployed. The Safeharbor
-receiver is deployed dark; dedicated-secret installation, 8 West IT canary authorization, and enablement
-remain separate controlled operations. This channel makes no identity grant, financial entry, ticket, or
-endpoint action.
+**Release state (2026-08-27): the additive database foundation, original Milepost producer, and
+sender-allowlist/lifecycle-operator hardening are merged and production-exact at
+`5971d352c7d3fb569187b0589c09b9b730cfd63b` through PR #408.** This record does not claim the separately
+controlled 8 West IT canary activation or recurring dispatch complete; those operational states require
+their own current evidence. This channel makes no identity grant, financial entry, ticket, or endpoint
+action.
 
 ## Ownership
 
