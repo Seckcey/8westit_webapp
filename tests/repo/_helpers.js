@@ -28,10 +28,11 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = '8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8';
+const CURRENT_PRODUCTION_SHA = 'f19b07a0868a9d4bd62f8a386c9e2bca91c067a1';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  '8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8',  // PR #404 default-off managed-customer foundation (superseded by PR #406 stable suite-tenant export contract, 2026-08-27)
   'a598bad9979177c4f7553769c10e314e53c0aab1',  // PR #400 Windows service-monitor containment (superseded by the default-off managed-customer foundation, 2026-08-27)
   'e99f4ea51b735f662af3f6ec719871bd4ad16d53',  // Custom metrics + RS256/JWKS verifier release (superseded by PR #400 Windows service-monitor containment, 2026-08-24)
   '17b8fadf7eb1f468b7e9760aa32a488c36686b3e',  // PR #387 installer transfer-window/private-relay release (superseded by the custom-metrics + RS256 release, 2026-08-23)
