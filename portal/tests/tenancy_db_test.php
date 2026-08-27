@@ -2085,5 +2085,10 @@ t('lifecycle mixed deploy: a genuinely pre-SNMP schema suspends with zero option
         WHERE tenant_id=$legacyTenantId AND action='tenant_suspend'")->fetchColumn() === 1
     && !$pdo->inTransaction());
 
+// This suite shares its pre-migration fixture with the migration tests that follow in CI. The
+// placeholder proves the expanded tenant-owner vocabulary above, then leaves the exact S0 schema
+// those tests are responsible for advancing.
+$pdo->exec('DROP TABLE managed_customer_outbox');
+
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);
