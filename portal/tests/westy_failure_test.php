@@ -148,6 +148,12 @@ $CONFIG['westy_failure_reporting']['services'] = ['milepost-westy'];
 $CONFIG['westy_failure_reporting']['tenant_slugs'] = ['8west','8west'];
 westy_failure_check(mp_westy_failure_dispatch_allowlists() === null,
     'duplicate tenant routes invalidate the entire configuration');
+$CONFIG['westy_failure_reporting']['tenant_slugs'] = ['other'];
+westy_failure_check(mp_westy_failure_dispatch_allowlists() === null,
+    'a non-dogfood tenant cannot activate this release');
+$CONFIG['westy_failure_reporting']['tenant_slugs'] = ['8west','other'];
+westy_failure_check(mp_westy_failure_dispatch_allowlists() === null,
+    'multi-tenant expansion is refused until the replay contract is upgraded');
 $CONFIG['westy_failure_reporting']['tenant_slugs'] = ['8west'];
 $CONFIG['westy_failure_reporting']['endpoint'] = 'https://example.invalid/api/svc/westy.php';
 westy_failure_check(mp_westy_failure_dispatch_transport() === null,

@@ -79,6 +79,12 @@ and leaves the additive schema dark; it does not improvise destructive DDL or de
 [`WESTY_FAILURE_REPORTING.md`](WESTY_FAILURE_REPORTING.md) for the exact fixed-message wire contract, activation,
 canary, and rollback gates.
 
+This release rejects every active tenant allowlist except exact `['8west']`. Multi-tenant expansion is blocked:
+tenant identity is intentionally absent from the privacy-bounded body, so the receiver's current same-second
+replay identity could collide across tenants, and Milepost's 128-character model boundary exceeds the
+receiver's current 64-character boundary. A future separately reviewed slice must add a privacy-safe opaque
+event discriminator, align those lengths, and prove cross-tenant replay before this allowlist may widen.
+
 Stable Logbook tenant-contract checkpoint 2026-08-27 — **PR #406 is merged and deployed at
 `f19b07a0868a9d4bd62f8a386c9e2bca91c067a1`.** The export now keeps Milepost's protected local SQL
 `tenant_id` separate from the stable 8 West ID `suite_tenant_id` used by Logbook; callers cannot supply

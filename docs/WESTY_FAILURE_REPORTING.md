@@ -182,7 +182,22 @@ Keep every switch off while completing these steps in order:
    ```
 
 The worker is CLI-only. It remains inert while `enabled` is not exactly `true`, and both closed allowlists
-must also admit the route. The only legal service allowlist is exactly `['milepost-westy']`.
+must also admit the route. The only legal active tenant allowlist in this release is exactly `['8west']`,
+and the only legal service allowlist is exactly `['milepost-westy']`. Empty lists remain legal while the
+channel is dark. Any other tenant list is rejected by the application, not merely discouraged by this
+runbook.
+
+### Multi-tenant expansion is deliberately blocked
+
+Do not add a second tenant to this channel. Tenant identity is intentionally absent from the privacy-bounded
+wire body. Safeharbor's current replay identity can therefore collide if two tenants have the same provider,
+model, failure class, and second. Milepost also accepts a model identifier up to 128 characters while the
+current Safeharbor receiver retains only 64.
+
+Expansion requires a separately reviewed contract update that adds a privacy-safe opaque event discriminator
+to both applications, aligns the 64/128-character model boundary, and proves cross-tenant replay behavior in
+both test suites before either allowlist changes. Do not solve this by adding a customer name, tenant slug, or
+other identifying customer content to the failure payload.
 
 ## First canary — 8 West IT only
 

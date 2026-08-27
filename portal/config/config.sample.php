@@ -362,14 +362,15 @@ return [
     // FAILURE-ONLY and DEFAULT OFF. A failed or empty Westy provider response is frozen into its own
     // westy_failure_outbox; the browser request never waits for Safeharbor. Successful/recovered calls
     // update only Milepost's local provider-health row: there is no resolved/closed wire event, so this
-    // channel cannot close a ticket. Enabling the switch alone still sends nothing. Both exact lists
-    // must admit the route, and the sole legal service identity is compiled as `milepost-westy`.
+    // channel cannot close a ticket. Enabling the switch alone still sends nothing. This release accepts
+    // only the exact tenant list ['8west'] and exact service list ['milepost-westy']; a second tenant is
+    // blocked until the cross-app replay identity and model-length contracts are upgraded together.
     // Provision that dedicated identity in Safeharbor first, then install the matching server-only
     // secret here. Never reuse the alert, customer-directory, OIDC, agent, billing, or remote-control
     // credential. No question, chat history, reply, email, endpoint, telemetry, or response body is sent.
     'westy_failure_reporting' => [
         'enabled'         => false,
-        'tenant_slugs'    => [],                 // e.g. ['8west'] for the first canary
+        'tenant_slugs'    => [],                 // activation accepts exactly ['8west'] in this release
         'services'        => [],                 // activation requires exactly ['milepost-westy']
         'endpoint'        => 'https://safeharbor.8westit.com/api/svc/westy.php',
         'hmac_secret'     => 'CHANGE_ME_DEDICATED_WESTY_FAILURE_HMAC_SECRET',

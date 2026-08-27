@@ -15,9 +15,9 @@ require_once __DIR__ . '/tenancy.php';
 const MP_WESTY_FAILURE_SERVICE = 'milepost-westy';
 const MP_WESTY_FAILURE_SURFACE = 'westy_chat';
 const MP_WESTY_FAILURE_ENDPOINT = 'https://safeharbor.8westit.com/api/svc/westy.php';
+const MP_WESTY_FAILURE_ACTIVATION_TENANT = '8west';
 const MP_WESTY_FAILURE_MAX_ATTEMPTS = 10;
 const MP_WESTY_FAILURE_MAX_RESPONSE_BYTES = 8192;
-const MP_WESTY_FAILURE_MAX_ALLOWLIST_ENTRIES = 256;
 const MP_WESTY_FAILURE_BACKOFF_SECONDS = [60, 300, 900, 3600];
 const MP_WESTY_FAILURE_TERMINAL_HTTP = [401, 404, 405, 422];
 
@@ -88,8 +88,8 @@ function mp_westy_failure_dispatch_enabled(): bool
 }
 
 /**
- * Both allowlists are closed and strict. There is only one legal service identity, but requiring it
- * in server config makes network activation a second explicit choice beside the tenant canary.
+ * Both allowlists are closed and strict. This release admits only the 8 West IT dogfood tenant and
+ * one service identity; requiring both in server config makes activation two explicit choices.
  *
  * @return array{tenant_slugs:list<string>,services:list<string>}|null
  */
@@ -101,15 +101,10 @@ function mp_westy_failure_dispatch_allowlists(): ?array
     $services = $raw['services'] ?? [];
     if (!is_array($tenantSlugs) || !array_is_list($tenantSlugs)
         || !is_array($services) || !array_is_list($services)
-        || count($tenantSlugs) > MP_WESTY_FAILURE_MAX_ALLOWLIST_ENTRIES
         || count($services) > 1) {
         return null;
     }
-    $seen = [];
-    foreach ($tenantSlugs as $slug) {
-        if (!is_string($slug) || !mp_tenant_slug_valid($slug) || isset($seen[$slug])) return null;
-        $seen[$slug] = true;
-    }
+    if ($tenantSlugs !== [] && $tenantSlugs !== [MP_WESTY_FAILURE_ACTIVATION_TENANT]) return null;
     if ($services !== [] && $services !== [MP_WESTY_FAILURE_SERVICE]) return null;
     return ['tenant_slugs' => $tenantSlugs, 'services' => $services];
 }
