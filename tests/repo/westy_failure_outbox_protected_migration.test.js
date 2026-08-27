@@ -135,6 +135,10 @@ test('runtime has a separate default-off, failure-only Safeharbor contract', () 
   assert.match(CHAT,
     /\$providerCallWasEligible = \$reportProviderFailure && ai_provider_ready\(\$provider\);[\s\S]*if \(\$providerCallWasEligible && empty\(\$r\['refusal'\]\)\)/,
     'missing-key/setup failures before a real provider call must not enqueue an outage ticket');
+  const providerDispatchAt = CHAT.indexOf('ai_provider_complete($sys, $userTurn, westy_chat_schema(), $selection)');
+  const reporterUuidAt = CHAT.indexOf('mp_westy_failure_uuidv4()');
+  assert.ok(providerDispatchAt >= 0 && reporterUuidAt > providerDispatchAt,
+    'optional reporter UUID generation must not be able to fail before provider dispatch');
   assert.match(CHAT, /\$reply === ''[\s\S]*'empty_response'/,
     'only a genuinely empty successful reply uses the empty-response failure class');
   assert.match(CHAT, /mp_westy_failure_record_success/,

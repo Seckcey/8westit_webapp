@@ -114,7 +114,6 @@ $provider = (string)$selection['provider'];
 $model = (string)$selection['model'];
 $reportProviderFailure = (string)(ai_config()['provider'] ?? '') !== 'stub';
 $providerCallWasEligible = $reportProviderFailure && ai_provider_ready($provider);
-$providerAttemptId = mp_westy_failure_uuidv4();
 $r = ai_provider_complete($sys, $userTurn, westy_chat_schema(), $selection);
 if (empty($r['ok'])) {
     // Record WHY, server-side only. ai_provider_complete() always returns a real sentence here — a
@@ -130,7 +129,7 @@ if (empty($r['ok'])) {
     if ($providerCallWasEligible && empty($r['refusal'])) {
         try {
             mp_westy_failure_record(
-                db(), $gtid, $providerAttemptId, $provider, $model,
+                db(), $gtid, mp_westy_failure_uuidv4(), $provider, $model,
                 'provider_call_failed'
             );
             $reportState = 'queued';
@@ -151,7 +150,7 @@ if ($reply === '') {
     if ($reportProviderFailure) {
         try {
             mp_westy_failure_record(
-                db(), $gtid, $providerAttemptId, $provider, $model,
+                db(), $gtid, mp_westy_failure_uuidv4(), $provider, $model,
                 'empty_response'
             );
             $reportState = 'queued';

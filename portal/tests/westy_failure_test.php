@@ -305,6 +305,8 @@ westy_failure_check($scopeProof['other']['enqueued'] && $scopeProof['wrong_scope
     'writes require the exact bound active tenant and cannot cross scope');
 
 $source = (string)file_get_contents($repoRoot . '/portal/public/api/assistant_chat.php');
+$providerCallAt = strpos($source, 'ai_provider_complete($sys, $userTurn, westy_chat_schema(), $selection)');
+$firstReporterUuidAt = strpos($source, 'mp_westy_failure_uuidv4()');
 westy_failure_check(str_contains($source, '$selection = ai_resolve_selection([]);')
     && str_contains($source, 'ai_provider_complete($sys, $userTurn, westy_chat_schema(), $selection)')
     && str_contains($source, "(ai_config()['provider'] ?? '') !== 'stub'")
@@ -314,6 +316,63 @@ westy_failure_check(str_contains($source, '$selection = ai_resolve_selection([])
     && substr_count($source, 'mp_westy_failure_record(') === 2
     && str_contains($source, 'mp_westy_failure_record_success('),
     'chat endpoint reports failed and empty provider calls, skips setup failures/refusals, and records non-empty success');
+westy_failure_check(is_int($providerCallAt) && is_int($firstReporterUuidAt)
+    && $firstReporterUuidAt > $providerCallAt
+    && substr_count($source, 'mp_westy_failure_uuidv4()') === 2,
+    'optional reporter UUID generation occurs only after provider dispatch inside failure handling');
+$flowStart = strpos($source, '$sys = westy_chat_system_prompt()');
+$flowEnd = strpos($source, '// Phase 6.2b:', is_int($flowStart) ? $flowStart : 0);
+$successfulFlow = is_int($flowStart) && is_int($flowEnd)
+    ? substr($source, $flowStart, $flowEnd - $flowStart) : '';
+$successHarness = <<<'PHP'
+<?php
+declare(strict_types=1);
+$fixture_uuid_calls=0;
+$fixture_health_calls=0;
+$inv=[];$userTurn='question';$gtid=1;$uid=1;
+function westy_chat_system_prompt(): string { return 'system'; }
+function westy_drafts_grounding(array $inventory): string { return ''; }
+function ai_resolve_selection(array $input): array {
+    return ['provider'=>'openai','model'=>'gpt-5.2','effort'=>'medium'];
+}
+function ai_config(): array { return ['provider'=>'openai']; }
+function ai_provider_ready(string $provider): bool { return true; }
+function westy_chat_schema(): array { return ['type'=>'object']; }
+function ai_provider_complete(string $system,string $user,array $schema,array $selection): array {
+    return ['ok'=>true,'data'=>['reply'=>'normal answer','proposal'=>null]];
+}
+function mp_westy_failure_uuidv4(): string {
+    $GLOBALS['fixture_uuid_calls']++;
+    throw new RuntimeException('simulated UUID generator failure');
+}
+function mp_westy_failure_record(mixed ...$args): void { throw new RuntimeException('unexpected failure report'); }
+function db(): stdClass { return new stdClass(); }
+function mp_westy_failure_record_success(mixed ...$args): void { $GLOBALS['fixture_health_calls']++; }
+function audit(mixed ...$args): void { }
+function json_err(string $message,int $status): never { throw new RuntimeException('unexpected outward error'); }
+PHP;
+$successHarness .= "\n" . $successfulFlow
+    . "\necho \$reply . '|' . \$fixture_uuid_calls . '|' . \$fixture_health_calls;\n";
+$successHarnessPath = $fixture . DIRECTORY_SEPARATOR . 'successful-chat-reporter-order.php';
+$successHarnessWritten = $successfulFlow !== ''
+    && file_put_contents($successHarnessPath, $successHarness) === strlen($successHarness);
+$successHarnessResult = ['status'=>-1,'output'=>''];
+if ($successHarnessWritten) {
+    $process = proc_open(
+        [PHP_BINARY, $successHarnessPath],
+        [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],
+        $pipes
+    );
+    if (is_resource($process)) {
+        fclose($pipes[0]);
+        $successHarnessResult['output']=(string)stream_get_contents($pipes[1])
+            . (string)stream_get_contents($pipes[2]);
+        fclose($pipes[1]); fclose($pipes[2]);
+        $successHarnessResult['status']=proc_close($process);
+    }
+}
+westy_failure_check($successHarnessResult === ['status'=>0,'output'=>'normal answer|0|1'],
+    'a throwing reporter UUID generator is never reached and cannot alter a normal successful chat');
 westy_failure_check(!preg_match('/mp_westy_failure_record\([^;]*(?:\$msg|\$hist|\$userTurn|\$reply)/s', $source),
     'chat text and provider reply are never arguments to the failure reporter');
 westy_failure_check(!preg_match('/mp_westy_failure_record\([^;]*(?:\$why|\$safeWhy)/s', $source)
