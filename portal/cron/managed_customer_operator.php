@@ -1,5 +1,9 @@
 <?php
-/** Supported one-shot managed-customer lifecycle operator. CLI only; no scheduled use. */
+/**
+ * Supported one-shot managed-customer lifecycle operator. CLI only; NEVER scheduled.
+ * Operators invoke the current release explicitly when an approved plan is ready:
+ *   php /srv/8west/apps/milepost/current/cron/managed_customer_operator.php <operation> ...
+ */
 declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') {

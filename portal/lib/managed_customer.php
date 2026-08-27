@@ -306,13 +306,25 @@ function mp_managed_customer_lock_client(PDO $pdo, int $tenantId, int $clientId)
     if (!$pdo->inTransaction() || tenant_require() !== $tenantId || $clientId <= 0) {
         throw new TenantLifecycleInvalid('managed customer client lock requires the bound tenant transaction');
     }
-    $sql = 'SELECT c.id, c.tenant_id, c.name, c.notes, c.suite_customer_id,
+    $owned = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+        ? tenant_prepare(
+            $pdo,
+            'SELECT c.id, c.tenant_id, c.name, c.notes, c.suite_customer_id,
                     c.suite_customer_version,
                     (SELECT COUNT(*) FROM agents a WHERE a.client_id = c.id) AS agent_count,
                     (SELECT COUNT(*) FROM enrollment_keys k WHERE k.client_id = c.id) AS key_count
-               FROM clients c WHERE c.id = ? AND c.tenant_id = ?';
-    if ((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') $sql .= ' FOR UPDATE';
-    $owned = tenant_prepare($pdo, $sql, $tenantId);
+               FROM clients c WHERE c.id = ? AND c.tenant_id = ?',
+            $tenantId
+        )
+        : tenant_prepare(
+            $pdo,
+            'SELECT c.id, c.tenant_id, c.name, c.notes, c.suite_customer_id,
+                    c.suite_customer_version,
+                    (SELECT COUNT(*) FROM agents a WHERE a.client_id = c.id) AS agent_count,
+                    (SELECT COUNT(*) FROM enrollment_keys k WHERE k.client_id = c.id) AS key_count
+               FROM clients c WHERE c.id = ? AND c.tenant_id = ? FOR UPDATE',
+            $tenantId
+        );
     $owned->execute([$clientId, $tenantId]);
     $client = $owned->fetch();
     return is_array($client) ? $client : null;

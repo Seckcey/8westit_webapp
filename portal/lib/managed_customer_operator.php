@@ -97,13 +97,17 @@ function mp_managed_customer_operator_tenant(PDO $pdo, string $tenantSlug): arra
     if (!mp_tenant_slug_valid($tenantSlug)) {
         throw new InvalidArgumentException('invalid tenant slug');
     }
-    $tenant = tenant_registry_lookup($tenantSlug, $pdo);
-    if (!is_array($tenant) || ($tenant['status'] ?? null) !== 'active'
-        || (int)($tenant['id'] ?? 0) <= 0
-        || ($tenant['slug'] ?? null) !== $tenantSlug) {
-        throw new TenantLifecycleInvalid('managed customer operator tenant is unavailable');
+    foreach (mp_active_tenants($pdo) as $tenantId) {
+        if ($tenantId <= 0) continue;
+        $candidateSlug = tenant_scope(
+            $tenantId,
+            static fn(): string => mp_managed_customer_active_tenant_slug($pdo, $tenantId)
+        );
+        if (hash_equals($tenantSlug, $candidateSlug)) {
+            return ['id' => $tenantId, 'slug' => $tenantSlug, 'status' => 'active'];
+        }
     }
-    return ['id' => (int)$tenant['id'], 'slug' => $tenantSlug, 'status' => 'active'];
+    throw new TenantLifecycleInvalid('managed customer operator tenant is unavailable');
 }
 
 function mp_managed_customer_operator_client_by_id(PDO $pdo, int $tenantId, int $clientId): ?array
