@@ -264,7 +264,7 @@ function mco_expected_outbox_foreign_keys(string $schema): array
             'referenced_schema' => $schema,
             'referenced_table' => 'tenants',
             'referenced_columns' => ['id'],
-            'update_rule' => 'RESTRICT',
+            'update_rule' => 'NO ACTION',
             'delete_rule' => 'RESTRICT',
         ],
     ];
@@ -307,7 +307,7 @@ function mco_expected_client_foreign_keys(string $schema = 'synthetic'): array
             'referenced_schema' => $schema,
             'referenced_table' => 'tenants',
             'referenced_columns' => ['id'],
-            'update_rule' => 'RESTRICT',
+            'update_rule' => 'NO ACTION',
             'delete_rule' => 'RESTRICT',
         ],
     ];

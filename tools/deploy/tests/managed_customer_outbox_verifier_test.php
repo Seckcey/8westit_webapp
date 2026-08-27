@@ -64,6 +64,11 @@ mco_test(!mco_grants_prove_schema_trigger([
 
 $outbox = mco_expected_outbox_signature('fixture_db');
 mco_test(mco_outbox_signature_mismatches($outbox, 'fixture_db') === [], 'exact full outbox signature passes');
+mco_test(
+    $outbox['foreign_keys']['fk_managed_customer_outbox_tenant']['update_rule'] === 'NO ACTION'
+        && $outbox['foreign_keys']['fk_managed_customer_outbox_tenant']['delete_rule'] === 'RESTRICT',
+    'outbox foreign key pins MySQL default update metadata and restrictive deletion'
+);
 $mutated = $outbox;
 $mutated['columns']['max_attempts']['default'] = '9';
 mco_test(mco_outbox_signature_mismatches($mutated, 'fixture_db') === ['outbox columns mismatch'],
@@ -101,6 +106,11 @@ $client = [
     'triggers' => [],
 ];
 mco_test(mco_client_target_mismatches($client, 'fixture_db') === [], 'exact clients identity fragment passes');
+mco_test(
+    $client['foreign_keys']['fk_clients_tenant']['update_rule'] === 'NO ACTION'
+        && $client['foreign_keys']['fk_clients_tenant']['delete_rule'] === 'RESTRICT',
+    'client tenant foreign key matches the existing MySQL ownership metadata'
+);
 $mutated = $client;
 $mutated['columns']['suite_customer_id']['collation'] = 'ascii_general_ci';
 mco_test(in_array('clients suite_customer_id column mismatch', mco_client_target_mismatches($mutated, 'fixture_db'), true),
