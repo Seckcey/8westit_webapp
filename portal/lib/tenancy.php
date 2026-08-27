@@ -133,6 +133,7 @@ function tenant_scoped_tables(): array
         'automations',
         'clients',
         'maintenance_windows',
+        'managed_customer_outbox',
         'network_alert_deliveries',
         'network_alert_policies',
         'network_alerts',

@@ -56,22 +56,27 @@ t('channel opens on exact configuration',
 // ---------------------------------------------------------------- request contract
 
 t('request defaults to the first page of clients',
-    mp_logbook_export_request('{"kind":"clients"}') === ['kind' => 'clients', 'cursor' => 0, 'limit' => 200]);
+    mp_logbook_export_request('{"schema_version":2,"kind":"clients"}') === [
+        'schema_version' => 2, 'kind' => 'clients', 'cursor' => 0, 'limit' => 200,
+    ]);
+t('an old or missing schema version refuses instead of silently changing identity',
+    throws(LogbookExportInvalid::class, fn() => mp_logbook_export_request('{"kind":"clients"}'))
+    && throws(LogbookExportInvalid::class, fn() => mp_logbook_export_request('{"schema_version":1,"kind":"clients"}')));
 t('all three kinds are accepted',
-    mp_logbook_export_request('{"kind":"agents"}')['kind'] === 'agents'
-    && mp_logbook_export_request('{"kind":"lan_nodes"}')['kind'] === 'lan_nodes');
+    mp_logbook_export_request('{"schema_version":2,"kind":"agents"}')['kind'] === 'agents'
+    && mp_logbook_export_request('{"schema_version":2,"kind":"lan_nodes"}')['kind'] === 'lan_nodes');
 t('an unknown kind refuses rather than defaulting',
-    throws(LogbookExportInvalid::class, fn() => mp_logbook_export_request('{"kind":"secrets"}')));
+    throws(LogbookExportInvalid::class, fn() => mp_logbook_export_request('{"schema_version":2,"kind":"secrets"}')));
 t('a tenant claim in the body refuses outright',
-    throws(LogbookExportInvalid::class, fn() => mp_logbook_export_request('{"kind":"clients","tenant_id":9}')));
+    throws(LogbookExportInvalid::class, fn() => mp_logbook_export_request('{"schema_version":2,"kind":"clients","tenant_id":9}')));
 t('limit is capped rather than honoured without bound',
-    mp_logbook_export_request('{"kind":"clients","limit":100000}')['limit'] === MP_LOGBOOK_EXPORT_MAX_LIMIT);
+    mp_logbook_export_request('{"schema_version":2,"kind":"clients","limit":100000}')['limit'] === MP_LOGBOOK_EXPORT_MAX_LIMIT);
 t('a limit below one refuses',
-    throws(LogbookExportInvalid::class, fn() => mp_logbook_export_request('{"kind":"clients","limit":0}')));
+    throws(LogbookExportInvalid::class, fn() => mp_logbook_export_request('{"schema_version":2,"kind":"clients","limit":0}')));
 t('a cursor must be a non-negative integer',
-    mp_logbook_export_request('{"kind":"agents","cursor":41}')['cursor'] === 41
-    && throws(LogbookExportInvalid::class, fn() => mp_logbook_export_request('{"kind":"agents","cursor":-1}'))
-    && throws(LogbookExportInvalid::class, fn() => mp_logbook_export_request('{"kind":"agents","cursor":"x"}')));
+    mp_logbook_export_request('{"schema_version":2,"kind":"agents","cursor":41}')['cursor'] === 41
+    && throws(LogbookExportInvalid::class, fn() => mp_logbook_export_request('{"schema_version":2,"kind":"agents","cursor":-1}'))
+    && throws(LogbookExportInvalid::class, fn() => mp_logbook_export_request('{"schema_version":2,"kind":"agents","cursor":"x"}')));
 t('malformed and empty bodies refuse',
     throws(LogbookExportInvalid::class, fn() => mp_logbook_export_request(''))
     && throws(LogbookExportInvalid::class, fn() => mp_logbook_export_request('not json')));
@@ -80,12 +85,16 @@ t('an oversized body refuses',
 
 // ---------------------------------------------------------------- client projection
 
-$clientRow = ['id' => 4, 'name' => 'Ralls Precision Machine', 'created_at' => '2026-01-04 09:00:00', 'agent_count' => 12];
+$customerId = '11111111-1111-4111-8111-111111111111';
+$clientRow = ['id' => 4, 'suite_customer_id' => strtoupper($customerId), 'name' => 'Ralls Precision Machine', 'created_at' => '2026-01-04 09:00:00', 'agent_count' => 12];
 t('a client projects its identity, name and fleet size',
     mp_logbook_export_client_row($clientRow) === [
-        'id' => 4, 'name' => 'Ralls Precision Machine',
+        'id' => 4, 'customer_id' => $customerId, 'name' => 'Ralls Precision Machine',
         'created_at' => '2026-01-04 09:00:00', 'agent_count' => 12,
     ]);
+t('a legacy or malformed customer identity is explicit null, never a numeric fallback',
+    mp_logbook_export_client_row(['id' => 9])['customer_id'] === null
+    && mp_logbook_export_client_row(['id' => 9, 'suite_customer_id' => 'not-a-uuid'])['customer_id'] === null);
 t('client notes are not exported',
     !array_key_exists('notes', mp_logbook_export_client_row(array_merge($clientRow, ['notes' => 'internal']))));
 
@@ -95,6 +104,7 @@ $agentRow = [
     'id' => 91,
     'agent_uid' => '7f1c2a44-0d3e-4b8a-9f11-22aa33bb44cc',
     'client_id' => 4,
+    'customer_id' => $customerId,
     'site' => 'Shop floor',
     'hostname' => 'RPM-CNC-02',
     'display_name' => 'CNC Station 2',
@@ -135,6 +145,7 @@ t('an agent projects its durable identity, not its row id',
 t('an agent carries the fields Logbook documents',
     $agent['hostname'] === 'RPM-CNC-02' && $agent['display_name'] === 'CNC Station 2'
     && $agent['os_name'] === 'Windows 11 Pro' && $agent['client_id'] === 4
+    && $agent['customer_id'] === $customerId
     && $agent['site'] === 'Shop floor' && $agent['local_ip'] === '10.20.0.31');
 t('is_archived crosses as a boolean, not a database integer',
     $agent['is_archived'] === false
@@ -177,7 +188,8 @@ t('no credential, remote-control identity or logged-in user reaches the wire', $
 // ---------------------------------------------------------------- lan node projection
 
 $lanRow = [
-    'id' => 12, 'client_id' => 4, 'ip' => '10.20.0.60', 'mac' => '3c:2a:f4:11:22:33',
+    'id' => 12, 'client_id' => 4, 'customer_id' => $customerId,
+    'ip' => '10.20.0.60', 'mac' => '3c:2a:f4:11:22:33',
     'hostname' => 'BROTHER-MFC', 'os_guess' => 'printer', 'open_ports' => '80,443,9100',
     'is_online' => 1, 'is_gateway' => 0, 'matched_agent_id' => null,
     'first_seen_at' => '2026-07-24 08:00:00', 'last_seen_at' => '2026-08-19 22:00:00',
@@ -186,7 +198,8 @@ $lan = mp_logbook_export_lan_row($lanRow);
 t('a detected node exports with its mac normalized like an agent mac',
     $lan['mac'] === '3C2AF41122' . '33' && $lan['ip'] === '10.20.0.60');
 t('a detected node reports what it is and whether it is a gateway',
-    $lan['os_guess'] === 'printer' && $lan['is_gateway'] === false && $lan['is_online'] === true);
+    $lan['customer_id'] === $customerId && $lan['os_guess'] === 'printer'
+    && $lan['is_gateway'] === false && $lan['is_online'] === true);
 t('a node with no usable mac exports an empty string rather than noise',
     mp_logbook_export_lan_row(array_merge($lanRow, ['mac' => '']))['mac'] === '');
 
@@ -199,7 +212,7 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $pdo->exec('CREATE TABLE service_nonces (nonce TEXT PRIMARY KEY, seen_at TEXT DEFAULT CURRENT_TIMESTAMP)');
 
     $now = 1_770_000_000;
-    $body = '{"kind":"clients"}';
+    $body = '{"schema_version":2,"kind":"clients"}';
 
     $sign = static function (string $secret, string $ts, string $nonce, string $body, string $uri = MP_LOGBOOK_EXPORT_PATH): string {
         return hash_hmac('sha256', "POST\n" . $uri . "\n" . $ts . "\n" . $nonce . "\n" . hash('sha256', $body), $secret);
@@ -231,7 +244,7 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
 
     $tampered = $headers($secret, (string) $now, $nonce(4), $body);
     t('a body swapped after signing refuses',
-        mp_logbook_export_authenticate($pdo, $tampered, '{"kind":"agents"}', $now, $cfg) === false);
+        mp_logbook_export_authenticate($pdo, $tampered, '{"schema_version":2,"kind":"agents"}', $now, $cfg) === false);
 
     t('a signature made for another path refuses',
         mp_logbook_export_authenticate($pdo, $headers($secret, (string) $now, $nonce(5), $body, '/api/svc/metrics_snapshot.php'), $body, $now, $cfg) === false);
@@ -258,7 +271,8 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
 
     // ------------------------------------------------------------ fetching, and tenant isolation
 
-    $pdo->exec('CREATE TABLE clients (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, name TEXT NOT NULL, notes TEXT, created_at TEXT)');
+    $pdo->exec('CREATE TABLE tenants (id INTEGER PRIMARY KEY, slug TEXT NOT NULL, status TEXT NOT NULL)');
+    $pdo->exec('CREATE TABLE clients (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, suite_customer_id TEXT, name TEXT NOT NULL, notes TEXT, created_at TEXT)');
     $pdo->exec('CREATE TABLE agents (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, client_id INTEGER,
         site TEXT DEFAULT \'\', agent_uid TEXT NOT NULL, auth_token_hash TEXT DEFAULT \'\', hostname TEXT DEFAULT \'\',
         display_name TEXT DEFAULT \'\', os_name TEXT DEFAULT \'\', os_version TEXT DEFAULT \'\', last_user TEXT DEFAULT \'\',
@@ -270,10 +284,11 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
         open_ports TEXT DEFAULT \'\', is_online INTEGER DEFAULT 1, is_gateway INTEGER DEFAULT 0,
         matched_agent_id INTEGER, first_seen_at TEXT, last_seen_at TEXT)');
 
-    $pdo->exec("INSERT INTO clients (id,tenant_id,name,notes,created_at) VALUES
-        (1,7,'Ralls Precision Machine','private','2026-01-04 09:00:00'),
-        (2,7,'Harbor Dental','','2026-02-01 09:00:00'),
-        (3,8,'Somebody Else Entirely','','2026-03-01 09:00:00')");
+    $pdo->exec("INSERT INTO tenants (id,slug,status) VALUES (7,'tenant-7','active'), (8,'tenant-8','active')");
+    $pdo->exec("INSERT INTO clients (id,tenant_id,suite_customer_id,name,notes,created_at) VALUES
+        (1,7,'11111111-1111-4111-8111-111111111111','Ralls Precision Machine','private','2026-01-04 09:00:00'),
+        (2,7,NULL,'Harbor Dental','','2026-02-01 09:00:00'),
+        (3,8,'33333333-3333-4333-8333-333333333333','Somebody Else Entirely','','2026-03-01 09:00:00')");
     $pdo->exec("INSERT INTO agents (id,tenant_id,client_id,agent_uid,hostname,rustdesk_pass,auth_token_hash,is_archived) VALUES
         (1,7,1,'aaaaaaaa-0000-4000-8000-000000000001','RPM-CNC-01','secretpass','tokenhash',0),
         (2,7,1,'aaaaaaaa-0000-4000-8000-000000000002','RPM-CNC-02','secretpass','tokenhash',0),
@@ -289,6 +304,12 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $clients = mp_logbook_export_fetch($pdo, 7, ['kind' => 'clients', 'cursor' => 0, 'limit' => 200]);
     t('clients returns only the credential\'s tenant',
         array_column($clients['items'], 'name') === ['Ralls Precision Machine', 'Harbor Dental']);
+    t('response tenant comes from the credential-owned registry row',
+        $clients['tenant_slug'] === 'tenant-7');
+    t('the canonical identity travels and an unadopted legacy client stays null',
+        array_column($clients['items'], 'customer_id') === [
+            '11111111-1111-4111-8111-111111111111', null,
+        ]);
     t('another tenant\'s client is absent from the serialized body',
         !str_contains((string) json_encode($clients), 'Somebody Else Entirely'));
     t('agent_count excludes archived machines',
@@ -305,6 +326,12 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $agents = mp_logbook_export_fetch($pdo, 7, ['kind' => 'agents', 'cursor' => 0, 'limit' => 200]);
     t('agents returns only the credential\'s tenant, archived included',
         array_column($agents['items'], 'hostname') === ['RPM-CNC-01', 'RPM-CNC-02', 'RPM-OLD']);
+    t('agents carry their customer canonical identity through the client join',
+        array_column($agents['items'], 'customer_id') === [
+            '11111111-1111-4111-8111-111111111111',
+            '11111111-1111-4111-8111-111111111111',
+            '11111111-1111-4111-8111-111111111111',
+        ]);
     t('an agent\'s inventory facts are joined in',
         $agents['items'][0]['serial'] === 'RPM-SERIAL-1' && $agents['items'][0]['macs'] === ['001122334455']);
     t('an agent without an inventory row still travels',
@@ -316,6 +343,8 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $nodes = mp_logbook_export_fetch($pdo, 7, ['kind' => 'lan_nodes', 'cursor' => 0, 'limit' => 200]);
     t('detected nodes are scoped through the client that owns them',
         array_column($nodes['items'], 'hostname') === ['BROTHER-MFC']);
+    t('detected nodes carry the same canonical customer identity',
+        $nodes['items'][0]['customer_id'] === '11111111-1111-4111-8111-111111111111');
     t('a node belonging to no client is excluded rather than shown to everyone',
         !str_contains((string) json_encode($nodes), 'ORPHAN'));
 
@@ -334,8 +363,9 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
 
     t('an unknown kind cannot reach a query at all',
         throws(LogbookExportInvalid::class, fn() => mp_logbook_export_fetch($pdo, 7, ['kind' => 'users', 'cursor' => 0, 'limit' => 10])));
-    t('a tenant of zero returns nothing rather than everything',
-        mp_logbook_export_fetch($pdo, 0, ['kind' => 'clients', 'cursor' => 0, 'limit' => 200])['items'] === []);
+    t('an absent credential tenant fails closed rather than returning another tenant',
+        throws(LogbookExportUnavailable::class,
+            fn() => mp_logbook_export_fetch($pdo, 0, ['kind' => 'clients', 'cursor' => 0, 'limit' => 200])));
 }
 
 echo "\n$pass passed, $fail failed";

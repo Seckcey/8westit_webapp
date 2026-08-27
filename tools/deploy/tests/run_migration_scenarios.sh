@@ -219,6 +219,31 @@ if [[ "$SCEN" == script_community_mine_index_* ]]; then
   ARCHIVEMINEINDEX="$PKGMINEINDEX/milepost-migration.tar.gz"
 fi
 
+# The managed-customer outbox migration is in-review in this worktree. Package its exact LF-normalized
+# blob from an isolated Git tree so the protected-runner scenarios exercise immutable target bytes without
+# staging or committing the developer's other managed-customer work.
+ARCHIVEMANAGEDCUSTOMER=""
+if [[ "$SCEN" == managed_customer_outbox_* ]]; then
+  MANAGED_CUSTOMER_PACKAGING_ROOT="$WORK/managed-customer-outbox-packaging"
+  mkdir -p "$MANAGED_CUSTOMER_PACKAGING_ROOT/tools/deploy" \
+    "$MANAGED_CUSTOMER_PACKAGING_ROOT/portal/db/migrations"
+  cp "$DEPLOY/build_migration.sh" "$DEPLOY/lib.sh" "$DEPLOY/migration_lib.sh" \
+    "$MANAGED_CUSTOMER_PACKAGING_ROOT/tools/deploy/"
+  cp "$ROOT/portal/db/migrations/2026-08-26_managed_customer_outbox.sql" \
+    "$MANAGED_CUSTOMER_PACKAGING_ROOT/portal/db/migrations/"
+  git -C "$MANAGED_CUSTOMER_PACKAGING_ROOT" init -q
+  git -C "$MANAGED_CUSTOMER_PACKAGING_ROOT" config core.autocrlf input
+  git -C "$MANAGED_CUSTOMER_PACKAGING_ROOT" add tools/deploy portal/db/migrations
+  git -C "$MANAGED_CUSTOMER_PACKAGING_ROOT" -c user.name='Milepost Migration Test' \
+    -c user.email='migration-test@invalid.example' commit -qm 'fixture'
+  MANAGED_CUSTOMER_TARGET="$(git -C "$MANAGED_CUSTOMER_PACKAGING_ROOT" rev-parse HEAD)"
+  PKGMANAGEDCUSTOMER="$WORK/pkgmanagedcustomer"; mkdir -p "$PKGMANAGEDCUSTOMER"
+  ( cd "$MANAGED_CUSTOMER_PACKAGING_ROOT" && bash tools/deploy/build_migration.sh \
+    "$MANAGED_CUSTOMER_TARGET" managed_customer_outbox "$PKGMANAGEDCUSTOMER" ) >/dev/null 2>&1 \
+    || { echo "  [FAIL] could not build the managed-customer outbox migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
+  ARCHIVEMANAGEDCUSTOMER="$PKGMANAGEDCUSTOMER/milepost-migration.tar.gz"
+fi
+
 # ── canned applier responses (introspect/apply). Overridden per scenario. ────────────────────────────────
 INTRO_ABSENT='{"action":"introspect","table_exists":false,"schema_ok":false,"row_count":null,"mismatches":["table absent"]}'
 INTRO_OK='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":0,"mismatches":[]}'
@@ -303,6 +328,16 @@ MINE_INDEX_INTRO_I1_POPULATED='{"action":"introspect","prerequisites_ok":true,"p
 MINE_INDEX_INTRO_I1_INCONSISTENT='{"action":"introspect","prerequisites_ok":true,"prerequisite_mismatches":[],"recovery_state":"I1","table_exists":true,"schema_ok":true,"foundation_schema_ok":true,"row_count":3,"row_count_is_publication_row_count":true,"index_exists":true,"index_ok":false,"column_exists":true,"column_ok":false,"partial_create_ok":false,"present_objects":["index:idx_scriptcommunitypub_publisher_id"],"drift":false,"mismatches":[]}'
 MINE_INDEX_INTRO_DRIFT='{"action":"introspect","prerequisites_ok":false,"prerequisite_mismatches":["Mine publisher index definition mismatch"],"recovery_state":"DRIFT","table_exists":true,"schema_ok":false,"foundation_schema_ok":true,"row_count":3,"row_count_is_publication_row_count":true,"index_exists":true,"index_ok":false,"column_exists":true,"column_ok":false,"partial_create_ok":false,"present_objects":["index:idx_scriptcommunitypub_publisher_id"],"drift":true,"mismatches":["Mine publisher index definition mismatch"]}'
 MINE_INDEX_APPLY_OK='{"action":"apply","ok":true,"resumed_from":"I0","recovery_state":"I1","table_exists":true,"schema_ok":true,"foundation_schema_ok":true,"row_count":3,"row_count_is_publication_row_count":true,"index_exists":true,"index_ok":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_objects":["index:idx_scriptcommunitypub_publisher_id"],"drift":false,"mismatches":[]}'
+
+# Managed-customer recovery spans two MySQL auto-commits. row_count deliberately means adopted clients
+# plus durable outbox rows; clients_row_count separately proves that the legacy client directory is never
+# rewritten by the migration itself.
+MANAGED_CUSTOMER_INTRO_S0='{"action":"introspect","prerequisites_ok":true,"prerequisite_mismatches":[],"clients_row_count":7,"recovery_state":"S0","table_exists":false,"column_exists":false,"column_ok":false,"schema_ok":false,"partial_create_ok":false,"drift":false,"row_count":0,"row_count_is_managed_customer_object_count":true,"adopted_client_count":0,"outbox_row_count":0,"mismatches":[]}'
+MANAGED_CUSTOMER_INTRO_S1='{"action":"introspect","prerequisites_ok":true,"prerequisite_mismatches":[],"clients_row_count":7,"recovery_state":"S1","table_exists":false,"column_exists":true,"column_ok":true,"schema_ok":false,"partial_create_ok":true,"drift":false,"row_count":0,"row_count_is_managed_customer_object_count":true,"adopted_client_count":0,"outbox_row_count":0,"mismatches":[]}'
+MANAGED_CUSTOMER_INTRO_S2_EMPTY='{"action":"introspect","prerequisites_ok":true,"prerequisite_mismatches":[],"clients_row_count":7,"recovery_state":"S2","table_exists":true,"column_exists":true,"column_ok":true,"schema_ok":true,"partial_create_ok":false,"drift":false,"row_count":0,"row_count_is_managed_customer_object_count":true,"adopted_client_count":0,"outbox_row_count":0,"mismatches":[]}'
+MANAGED_CUSTOMER_INTRO_S2_POPULATED='{"action":"introspect","prerequisites_ok":true,"prerequisite_mismatches":[],"clients_row_count":7,"recovery_state":"S2","table_exists":true,"column_exists":true,"column_ok":true,"schema_ok":true,"partial_create_ok":false,"drift":false,"row_count":5,"row_count_is_managed_customer_object_count":true,"adopted_client_count":2,"outbox_row_count":3,"mismatches":[]}'
+MANAGED_CUSTOMER_INTRO_DRIFT='{"action":"introspect","prerequisites_ok":true,"prerequisite_mismatches":[],"clients_row_count":7,"recovery_state":"DRIFT","table_exists":true,"column_exists":false,"column_ok":false,"schema_ok":false,"partial_create_ok":false,"drift":true,"row_count":0,"row_count_is_managed_customer_object_count":true,"adopted_client_count":0,"outbox_row_count":0,"mismatches":["managed_customer_outbox exists before the clients suite identity extension"]}'
+MANAGED_CUSTOMER_APPLY_OK='{"action":"apply","ok":true,"resumed_from":"S0","prerequisites_ok":true,"prerequisite_mismatches":[],"clients_row_count":7,"recovery_state":"S2","table_exists":true,"column_exists":true,"column_ok":true,"schema_ok":true,"partial_create_ok":false,"drift":false,"row_count":0,"row_count_is_managed_customer_object_count":true,"adopted_client_count":0,"outbox_row_count":0,"mismatches":[]}'
 
 STUB_INTROSPECT="$WORK/introspect.json"; printf '%s' "$INTRO_ABSENT" > "$STUB_INTROSPECT"
 STUB_APPLY="$WORK/apply.json";           printf '%s' "$APPLY_OK"    > "$STUB_APPLY"
@@ -455,6 +490,12 @@ run_migrate_script_community_mine_index() { # <mode> — populated row-preservin
   OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
         MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_SELECTED_ID=script_community_mine_index \
         bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVEMINEINDEX" 2>&1)"; RC=$?
+}
+
+run_migrate_managed_customer_outbox() { # <mode> — clients identity ALTER plus durable outbox CREATE
+  OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+        MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_SELECTED_ID=managed_customer_outbox \
+        bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVEMANAGEDCUSTOMER" 2>&1)"; RC=$?
 }
 
 seed_receipt() { # writes a matching receipt so the idempotent-retry path can find one. Args: <id> <exec_sha>
@@ -974,6 +1015,57 @@ seed_script_community_mine_index_receipt() {
   "kind": "milepost-migration-receipt",
   "migrationId": "script_community_mine_index",
   "table": "script_community_publications",
+  "checksum": "$exec_sha",
+  "targetSha": "$target",
+  "appliedAtUtc": "$ts",
+  "backupFile": "$(basename "$backup")",
+  "backupSha256": "$sha",
+  "verification": "ok"
+}
+JSON
+}
+
+seed_managed_customer_outbox_intent() {
+  local target ts backup sha size exec_sha
+  target="${1:-$MANAGED_CUSTOMER_TARGET}"; ts="${2:-20260826T180000Z}"
+  backup="$BK/milepost-dbbackup-$ts-$target.sql"
+  printf '%s\n' '-- pre-DDL verified managed-customer outbox backup' \
+    'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
+  sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
+  size="$(wc -c < "$backup" | tr -d ' ')"
+  exec_sha="$(cd "$MANAGED_CUSTOMER_PACKAGING_ROOT" && bash -c \
+    'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field managed_customer_outbox exec_sha256')"
+  cat > "$BK/milepost-migration-intent-$ts-$target.json" <<JSON
+{
+  "kind": "milepost-migration-intent",
+  "schemaVersion": "1.0.0",
+  "migrationId": "managed_customer_outbox",
+  "table": "managed_customer_outbox",
+  "checksum": "$exec_sha",
+  "targetSha": "$target",
+  "preparedAtUtc": "$ts",
+  "backupFile": "$(basename "$backup")",
+  "backupSha256": "$sha",
+  "backupSizeBytes": $size,
+  "verification": "backup_verified"
+}
+JSON
+}
+
+seed_managed_customer_outbox_receipt() {
+  local target ts backup sha exec_sha
+  target="${1:-$MANAGED_CUSTOMER_TARGET}"; ts="${2:-20260826T190000Z}"
+  backup="$BK/milepost-dbbackup-$ts-$target.sql"
+  printf '%s\n' '-- verified managed-customer outbox receipt backup' \
+    'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
+  sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
+  exec_sha="$(cd "$MANAGED_CUSTOMER_PACKAGING_ROOT" && bash -c \
+    'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field managed_customer_outbox exec_sha256')"
+  cat > "$BK/milepost-migration-receipt-$ts-$target.json" <<JSON
+{
+  "kind": "milepost-migration-receipt",
+  "migrationId": "managed_customer_outbox",
+  "table": "managed_customer_outbox",
   "checksum": "$exec_sha",
   "targetSha": "$target",
   "appliedAtUtc": "$ts",
@@ -2556,6 +2648,134 @@ case "$SCEN" in
     [[ "$before" == "$after" ]] || fail "script-community Mine-index receipted drift created a new backup"
     [[ "$(migration_receipt_count script_community_mine_index)" == "1" ]] \
       || fail "script-community Mine-index receipted drift replaced or duplicated its selected receipt"
+    finish ;;
+
+  managed_customer_outbox_audit)
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          bash "$DEPLOY/remote_migrate.sh" audit "$ARCHIVEMANAGEDCUSTOMER" 2>&1)"; RC=$?
+    (( RC == 0 )) || fail "managed-customer outbox audit exited $RC: $OUT"
+    grep -q "MIGRATION AUDIT" <<<"$OUT" || fail "managed-customer outbox audit did not print the plan"
+    grep -q "no database connection" <<<"$OUT" || fail "managed-customer outbox audit did not stay DB-free"
+    grep -Eqi "clients.*suite identity.*managed_customer_outbox" <<<"$OUT" \
+      || fail "managed-customer outbox audit lost its exact bounded action: $OUT"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] || fail "managed-customer outbox audit wrote evidence"
+    finish ;;
+
+  managed_customer_outbox_apply_success)
+    printf '%s' "$MANAGED_CUSTOMER_INTRO_S0" > "$STUB_INTROSPECT"
+    printf '%s' "$MANAGED_CUSTOMER_APPLY_OK" > "$STUB_APPLY"
+    run_migrate_managed_customer_outbox apply
+    (( RC == 0 )) || fail "managed-customer outbox fresh apply exited $RC: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "managed-customer outbox fresh apply did not report success: $OUT"
+    grep -q "7 legacy client rows preserved" <<<"$OUT" \
+      || fail "managed-customer outbox fresh apply lost its legacy-row preservation evidence: $OUT"
+    grep -qi "dispatcher remains default off" <<<"$OUT" \
+      || fail "managed-customer outbox fresh apply lost its default-off boundary: $OUT"
+    [[ "$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "managed-customer outbox fresh apply did not preserve exactly one backup"
+    [[ "$(find "$BK" -name 'milepost-migration-intent-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "managed-customer outbox fresh apply did not write exactly one intent"
+    [[ "$(migration_receipt_count managed_customer_outbox)" == "1" ]] \
+      || fail "managed-customer outbox fresh apply did not write exactly one receipt"
+    grep -q '"verification": "backup_verified"' "$BK"/milepost-migration-intent-*.json \
+      || fail "managed-customer outbox fresh intent does not bind its verified backup"
+    [[ -z "$(find "$BK" -name '.mp-migrate-defaults-*.cnf' 2>/dev/null)" ]] \
+      || fail "managed-customer outbox fresh apply left the backup credentials file behind"
+    before_backup="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    before_intent="$(find "$BK" -name 'milepost-migration-intent-*.json' | wc -l | tr -d ' ')"
+    before_receipt="$(migration_receipt_count managed_customer_outbox)"
+    printf '%s' "$MANAGED_CUSTOMER_INTRO_S2_EMPTY" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    run_migrate_managed_customer_outbox apply
+    (( RC == 0 )) || fail "managed-customer outbox protected postflight retry exited $RC: $OUT"
+    grep -q "MIGRATION ALREADY APPLIED" <<<"$OUT" \
+      || fail "managed-customer outbox protected postflight did not verify the strong receipt: $OUT"
+    [[ "$before_backup" == "$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')" \
+       && "$before_intent" == "$(find "$BK" -name 'milepost-migration-intent-*.json' | wc -l | tr -d ' ')" \
+       && "$before_receipt" == "$(migration_receipt_count managed_customer_outbox)" ]] \
+      || fail "managed-customer outbox protected postflight created or replaced evidence"
+    finish ;;
+
+  managed_customer_outbox_s1_resume)
+    printf '%s' "$MANAGED_CUSTOMER_INTRO_S1" > "$STUB_INTROSPECT"
+    printf '%s' "$MANAGED_CUSTOMER_APPLY_OK" > "$STUB_APPLY"
+    seed_managed_customer_outbox_intent
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_managed_customer_outbox apply
+    (( RC == 0 )) || fail "managed-customer outbox S1 resume exited $RC: $OUT"
+    grep -q "resuming only the outbox CREATE" <<<"$OUT" \
+      || fail "managed-customer outbox S1 resume did not name the bounded second auto-commit: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "managed-customer outbox S1 resume did not finish: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "managed-customer outbox S1 resume created a new backup"
+    [[ "$(find "$BK" -name 'milepost-migration-intent-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "managed-customer outbox S1 resume replaced or duplicated the original intent"
+    [[ "$(migration_receipt_count managed_customer_outbox)" == "1" ]] \
+      || fail "managed-customer outbox S1 resume lacks exactly one receipt"
+    finish ;;
+
+  managed_customer_outbox_receipt_gap_recovery)
+    printf '%s' "$MANAGED_CUSTOMER_INTRO_S2_EMPTY" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_managed_customer_outbox_intent
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_managed_customer_outbox apply
+    (( RC == 0 )) || fail "managed-customer outbox receipt-gap recovery exited $RC: $OUT"
+    grep -q "MIGRATION RECOVERED" <<<"$OUT" \
+      || fail "managed-customer outbox receipt-gap recovery was not reported: $OUT"
+    grep -q "No DDL was replayed" <<<"$OUT" \
+      || fail "managed-customer outbox receipt-gap recovery did not prove no-DDL behavior: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "managed-customer outbox receipt-gap recovery created a new backup"
+    [[ "$(migration_receipt_count managed_customer_outbox)" == "1" ]] \
+      || fail "managed-customer outbox receipt-gap recovery lacks exactly one receipt"
+    finish ;;
+
+  managed_customer_outbox_populated_without_receipt_refuses)
+    printf '%s' "$MANAGED_CUSTOMER_INTRO_S2_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_managed_customer_outbox apply
+    (( RC != 0 )) || fail "managed-customer outbox should refuse populated S2 without a receipt"
+    grep -qi "populated managed-customer S2 exists without a matching receipt" <<<"$OUT" \
+      || fail "managed-customer outbox unreceipted-populated refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "managed-customer outbox unreceipted-populated refusal created a backup"
+    [[ "$(migration_receipt_count managed_customer_outbox)" == "0" ]] \
+      || fail "managed-customer outbox unreceipted-populated refusal wrote a receipt"
+    finish ;;
+
+  managed_customer_outbox_populated_idempotent_retry)
+    printf '%s' "$MANAGED_CUSTOMER_INTRO_S2_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_managed_customer_outbox_receipt
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_managed_customer_outbox apply
+    (( RC == 0 )) || fail "managed-customer outbox populated retry exited $RC: $OUT"
+    grep -q "MIGRATION ALREADY APPLIED" <<<"$OUT" \
+      || fail "managed-customer outbox populated retry was not reported: $OUT"
+    grep -q "2 adopted clients and 3 durable events preserved" <<<"$OUT" \
+      || fail "managed-customer outbox populated retry lost its row evidence: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "managed-customer outbox populated retry created a new backup"
+    [[ -z "$(find "$BK" -name 'milepost-migration-intent-*.json' 2>/dev/null)" ]] \
+      || fail "managed-customer outbox populated retry created an intent"
+    [[ "$(migration_receipt_count managed_customer_outbox)" == "1" ]] \
+      || fail "managed-customer outbox populated retry replaced or duplicated its receipt"
+    finish ;;
+
+  managed_customer_outbox_drift_refuses)
+    printf '%s' "$MANAGED_CUSTOMER_INTRO_DRIFT" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_managed_customer_outbox apply
+    (( RC != 0 )) || fail "managed-customer outbox should refuse drift"
+    grep -Eqi "managed-customer prerequisites or objects are malformed|manual review" <<<"$OUT" \
+      || fail "managed-customer outbox drift refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "managed-customer outbox drift refusal created a backup"
+    [[ "$(migration_receipt_count managed_customer_outbox)" == "0" ]] \
+      || fail "managed-customer outbox drift refusal wrote a receipt"
     finish ;;
 
   migrate_audit)

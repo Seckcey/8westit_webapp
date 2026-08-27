@@ -43,9 +43,11 @@ sending, payment, or ledger mutation. Customer endpoint control is excluded from
 
 Milepost's existing per-client executive report remains an **internal, read-only telemetry-context surface**
 for 8 West staff. It is not a customer portal, report-delivery engine, billing surface, or endpoint-control
-path. This ownership reconciliation adds no Milepost runtime integration. Safeharbor's own roadmap and
-release evidence are authoritative for the customer-service capabilities; the repository-scoped Phase 8
-scores preserved below are dated historical measurements, not a current cross-repository recalculation.
+path. The default-off [managed customer directory producer](MANAGED_CUSTOMER_DIRECTORY.md) is a narrow
+implementation candidate for stable customer identity/context only; it is not merged, migrated, scheduled,
+enabled, or production evidence. Safeharbor's own roadmap and release evidence are authoritative for the
+customer-service capabilities; the repository-scoped Phase 8 scores preserved below are dated historical
+measurements, not a current cross-repository recalculation.
 
 Smarter Alerts v1 production checkpoint 2026-08-22 — **PR #396 merged and its portal plus exact additive
 `alert_workflows` schema deployed at `52315793178f487f01314b3f6fe276642acec170`.** Main CI `32610354231`,

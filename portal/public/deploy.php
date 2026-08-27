@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
+require_once __DIR__ . '/../lib/managed_customer.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
 require_once __DIR__ . '/../lib/linux_installer.php';
 require_once __DIR__ . '/../lib/onboarding.php';
@@ -63,17 +64,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     if ($action === 'create') {
         // Resolve client (existing or new).
         $clientId = ($_POST['client_id'] ?? '') !== '' ? (int)$_POST['client_id'] : null;
-        $newClient = trim((string)($_POST['new_client'] ?? ''));
+        $newClient = mb_substr(trim((string)($_POST['new_client'] ?? '')), 0, 128);
         $reservedClient = $newClient !== ''
             && mp_house_reclaim_client_name_reserved(tenant_require(), $newClient);
         $tenantWriteRefused = false;
         if ($newClient !== '' && !$reservedClient) {
             try {
-                mp_active_tenant_write(db(), tenant_require(), static function (PDO $pdo) use ($newClient): void {
-                    tenant_prepare($pdo, 'INSERT INTO clients (tenant_id, name) VALUES (?,?)')
-                        ->execute([tenant_require(), $newClient]);
+                $clientId = mp_active_tenant_write(db(), tenant_require(), static function (PDO $pdo) use ($newClient): int {
+                    return mp_managed_customer_create_client($pdo, tenant_require(), $newClient);
                 });
-                $clientId = (int)db()->lastInsertId();
             } catch (PDOException $e) {
                 // Name exists — reuse it (within this tenant only; another MSP's identically-named
                 // client must never be resolved here).
