@@ -44,13 +44,12 @@ sending, payment, or ledger mutation. Customer endpoint control is excluded from
 
 Milepost's existing per-client executive report remains an **internal, read-only telemetry-context surface**
 for 8 West staff. It is not a customer portal, report-delivery engine, billing surface, or endpoint-control
-path. The default-off [managed customer directory producer](MANAGED_CUSTOMER_DIRECTORY.md) is a narrow
-production foundation for stable customer identity/context only. PR #404 is merged, its additive schema and
-portal are deployed at `8ac4f65afbc4a0bfbd38b252484d3a25b908a7a8`, and exact S2 plus an empty outbox
-were verified. Delivery is still dark: no server config block, dedicated secret, or cron entry exists, all
-seven legacy clients remain unadopted, and no customer event has been sent. Safeharbor's own roadmap and
-release evidence are authoritative for the customer-service capabilities; the repository-scoped Phase 8
-scores preserved below are dated historical measurements, not a current cross-repository recalculation.
+path. The [managed customer directory producer](MANAGED_CUSTOMER_DIRECTORY.md) is a narrow production channel
+for stable customer identity/context only. It is live at `bc0110614605f4f615b44d4061147100f0eccf32` for the
+exact `8west` tenant, with one recurring worker after an ordered 8 West IT v1/v2/v3 canary. It does not create
+identity grants, financial records, tickets, or endpoint actions. Safeharbor's own roadmap and release evidence
+are authoritative for the customer-service capabilities; the repository-scoped Phase 8 scores preserved below
+are dated historical measurements, not a current cross-repository recalculation.
 
 Stable Logbook tenant-contract checkpoint 2026-08-27 — **PR #406 is merged and deployed at
 `f19b07a0868a9d4bd62f8a386c9e2bca91c067a1`.** The export now keeps Milepost's protected local SQL
@@ -71,6 +70,16 @@ empty S2 with zero adopted clients and zero outbox events; the second apply repo
 APPLIED` without another backup or DDL. Public `/login.php` returns HTTP 200 and the signed-out root returns
 the expected login redirect. This checkpoint does not prove a customer canary or delivery; those remain
 separately controlled.
+
+Tenant-wide managed-customer activation checkpoint 2026-08-27 — **PR #410 merged and production is exact at
+`bc0110614605f4f615b44d4061147100f0eccf32`.** Exact-main CI `33072645994`, protected pre-deploy audit
+`33073334073`, deploy `33073409560`, and zero-delta post-audit `33073483221` passed. A full protected backup
+was scratch-restored before activation. The existing 8 West IT customer was frozen as v2 with a temporary
+canary name and immediately as v3 with its real name restored. Tenant-wide delivery then sent v2 and v3 in
+order with HTTP 200, zero attempts, and no dead letter; a third tick had zero due work. Safeharbor finishes at
+version 3 with three immutable receipts while its 277 tickets and 541 messages remain unchanged. The exact
+`8west` transport and one root-owned minute worker are live; the first scheduled tick was clean. Logbook is a
+separate activation.
 
 Smarter Alerts v1 production checkpoint 2026-08-22 — **PR #396 merged and its portal plus exact additive
 `alert_workflows` schema deployed at `52315793178f487f01314b3f6fe276642acec170`.** Main CI `32610354231`,
