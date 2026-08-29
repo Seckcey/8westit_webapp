@@ -8,11 +8,15 @@
  */
 declare(strict_types=1);
 
-require_once __DIR__ . '/managed_customer.php';
+require_once __DIR__ . '/managed_customer_identity.php';
+require_once __DIR__ . '/installer_delivery.php';
 
 const MP_MANAGED_CUSTOMER_OPERATOR_MAX_OUTPUT_BYTES = 4096;
+const MP_MANAGED_CUSTOMER_OPERATOR_IDENTITY_CONFIRMATION_CONTEXT =
+    'milepost:managed-customer-identity-create-confirmation:v1';
 const MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATIONS = [
     'create' => 'APPLY MANAGED CUSTOMER CREATE',
+    'create-identity' => 'APPLY MANAGED CUSTOMER IDENTITY CREATE',
     'adopt' => 'APPLY MANAGED CUSTOMER ADOPT',
     'rename' => 'APPLY MANAGED CUSTOMER RENAME',
     'replay' => 'APPLY MANAGED CUSTOMER REPLAY',
@@ -153,6 +157,78 @@ function mp_managed_customer_operator_clients_by_name(
     );
     $statement->execute([$displayName, $tenantId]);
     return $statement->fetchAll();
+}
+
+/**
+ * Return one opaque, target-bound confirmation for the complete normalized identity onboarding plan.
+ *
+ * The canonical plan deliberately includes delivery/invite addresses, but only a domain-separated HMAC is
+ * returned. This prevents both address disclosure/guess oracles and reuse after any plan fact changes.
+ * A test-only signer seam keeps hermetic tests independent from server configuration.
+ */
+function mp_managed_customer_operator_identity_confirmation(
+    int $tenantId,
+    string $tenantSlug,
+    string $displayName,
+    string $identityTenantSlug,
+    string $weeklyReportEmail,
+    ?string $ownerInviteEmail,
+    ?callable $signer = null
+): string {
+    try {
+        $canonical = json_encode(
+            [
+                'confirmation_version' => 1,
+                'operation' => 'create-identity',
+                'tenant_id' => $tenantId,
+                'provider_tenant_slug' => $tenantSlug,
+                'display_name' => $displayName,
+                'identity_tenant_slug' => $identityTenantSlug,
+                'weekly_report_email' => $weeklyReportEmail,
+                'owner_invite_email' => $ownerInviteEmail,
+                'owner_role' => MP_MANAGED_CUSTOMER_IDENTITY_V2_OWNER_ROLE,
+            ],
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
+        );
+        if ($signer === null) {
+            $secret = cfg('app_secret', null);
+            if (!id_app_secret_ok($secret)) {
+                throw new TenantLifecycleInvalid('managed customer identity confirmation is unavailable');
+            }
+            $subkey = hash_hmac(
+                'sha256',
+                MP_MANAGED_CUSTOMER_OPERATOR_IDENTITY_CONFIRMATION_CONTEXT,
+                trim($secret),
+                true
+            );
+            $mac = hash_hmac('sha256', $canonical, $subkey);
+        } else {
+            $mac = $signer(MP_MANAGED_CUSTOMER_OPERATOR_IDENTITY_CONFIRMATION_CONTEXT, $canonical);
+        }
+    } catch (TenantLifecycleInvalid $e) {
+        throw $e;
+    } catch (Throwable $e) {
+        throw new TenantLifecycleInvalid('managed customer identity confirmation is unavailable');
+    }
+    if (!is_string($mac) || preg_match('/^[a-f0-9]{64}$/D', $mac) !== 1) {
+        throw new TenantLifecycleInvalid('managed customer identity confirmation is unavailable');
+    }
+    return MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATIONS['create-identity'] . ' :: plan-hmac-v1=' . $mac;
+}
+
+function mp_managed_customer_operator_identity_slug_exists(
+    PDO $pdo,
+    int $tenantId,
+    string $identityTenantSlug
+): bool {
+    $statement = tenant_prepare(
+        $pdo,
+        'SELECT COUNT(*) FROM managed_customer_identity_bindings
+          WHERE identity_tenant_slug = ? AND tenant_id = ?',
+        $tenantId
+    );
+    $statement->execute([$identityTenantSlug, $tenantId]);
+    return (int)$statement->fetchColumn() > 0;
 }
 
 /** @return array{client_id:int,display_name:string,stable:bool,customer_id:?string,source_version:int} */
@@ -321,6 +397,116 @@ function mp_managed_customer_operator_create(
 }
 
 /** @return array<string,mixed> */
+function mp_managed_customer_operator_create_identity(
+    PDO $pdo,
+    int $tenantId,
+    string $tenantSlug,
+    array $options,
+    ?callable $confirmationSigner = null
+): array {
+    mp_managed_customer_operator_option_shape(
+        $options,
+        ['tenant', 'name', 'identity-tenant-slug', 'weekly-report-email', 'mode'],
+        ['owner-invite-email', 'confirm']
+    );
+    $displayName = (string)$options['name'];
+    $identityTenantSlug = (string)$options['identity-tenant-slug'];
+    $weeklyReportEmail = mp_managed_customer_identity_v2_email(
+        (string)$options['weekly-report-email']
+    );
+    $ownerInviteSupplied = array_key_exists('owner-invite-email', $options);
+    $ownerInviteEmail = $ownerInviteSupplied
+        ? mp_managed_customer_identity_v2_email((string)$options['owner-invite-email'])
+        : null;
+    if (!hash_equals(MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG, $tenantSlug)
+        || !mp_managed_customer_identity_v2_display_name_valid($displayName)
+        || mp_house_reclaim_client_name_reserved($tenantId, $displayName)
+        || !mp_managed_customer_identity_v2_slug_valid($identityTenantSlug)
+        || $weeklyReportEmail === null
+        || ($ownerInviteSupplied && $ownerInviteEmail === null)) {
+        throw new InvalidArgumentException('invalid managed customer identity onboarding facts');
+    }
+    $confirmation = mp_managed_customer_operator_identity_confirmation(
+        $tenantId,
+        $tenantSlug,
+        $displayName,
+        $identityTenantSlug,
+        $weeklyReportEmail,
+        $ownerInviteEmail,
+        $confirmationSigner
+    );
+    $mode = mp_managed_customer_operator_mode($options, $confirmation);
+    $nameExists = mp_managed_customer_operator_clients_by_name(
+        $pdo,
+        $tenantId,
+        $displayName
+    ) !== [];
+    $slugExists = mp_managed_customer_operator_identity_slug_exists(
+        $pdo,
+        $tenantId,
+        $identityTenantSlug
+    );
+    if ($mode === 'plan') {
+        return [
+            'mode' => 'plan',
+            'display_name' => $displayName,
+            'identity_tenant_slug' => $identityTenantSlug,
+            'eligible' => !$nameExists && !$slugExists,
+            'state' => $nameExists ? 'name_exists'
+                : ($slugExists ? 'identity_slug_exists' : 'new'),
+            'owner_invite_requested' => $ownerInviteEmail !== null,
+            'safeharbor_v1_apply_effect' => 'queued_for_existing_dispatch_policy',
+            'identity_v2_apply_effect' => 'stored_locally_without_delivery',
+            'confirmation_required' => $confirmation,
+        ];
+    }
+    if ($nameExists || $slugExists) {
+        throw new TenantLifecycleInvalid('managed customer identity onboarding target exists');
+    }
+    $result = mp_active_tenant_write(
+        $pdo,
+        $tenantId,
+        static function (PDO $transactionPdo) use (
+            $tenantId,
+            $displayName,
+            $identityTenantSlug,
+            $weeklyReportEmail,
+            $ownerInviteEmail
+        ): array {
+            if (mp_managed_customer_operator_clients_by_name(
+                $transactionPdo,
+                $tenantId,
+                $displayName
+            ) !== [] || mp_managed_customer_operator_identity_slug_exists(
+                $transactionPdo,
+                $tenantId,
+                $identityTenantSlug
+            )) {
+                throw new TenantLifecycleInvalid('managed customer identity onboarding target exists');
+            }
+            return mp_managed_customer_identity_create_client(
+                $transactionPdo,
+                $tenantId,
+                $displayName,
+                $identityTenantSlug,
+                $weeklyReportEmail,
+                $ownerInviteEmail
+            );
+        }
+    );
+    return [
+        'mode' => 'apply',
+        'created' => true,
+        'owner_invite_requested' => $ownerInviteEmail !== null,
+        'safeharbor_v1_queued' => true,
+        'safeharbor_v1_delivery' => 'existing_dispatch_policy_applies',
+        'identity_v2_queued' => true,
+        'identity_v2_delivery' => 'not_configured',
+    ]
+        + $result;
+}
+
+/** @return array<string,mixed> */
 function mp_managed_customer_operator_adopt(
     PDO $pdo,
     int $tenantId,
@@ -445,7 +631,7 @@ function mp_managed_customer_operator_rename(
             if ($lockedConflicts !== []) {
                 throw new TenantLifecycleInvalid('managed customer rename name exists');
             }
-            return mp_managed_customer_rename_client(
+            return mp_managed_customer_identity_rename_client(
                 $transactionPdo,
                 $tenantId,
                 $clientId,
@@ -542,12 +728,17 @@ function mp_managed_customer_operator_replay(
 function mp_managed_customer_operator_run(
     array $argv,
     ?PDO $pdo = null,
-    ?callable $sender = null
+    ?callable $sender = null,
+    ?callable $identityConfirmationSigner = null
 ): array {
     try {
         $operation = $argv[1] ?? null;
         if (!is_string($operation)
-            || !in_array($operation, ['inspect', 'create', 'adopt', 'rename', 'replay'], true)) {
+            || !in_array(
+                $operation,
+                ['inspect', 'create', 'create-identity', 'adopt', 'rename', 'replay'],
+                true
+            )) {
             throw new InvalidArgumentException('invalid operator operation');
         }
         $options = mp_managed_customer_operator_options($argv);
@@ -563,7 +754,8 @@ function mp_managed_customer_operator_run(
                 $tenantId,
                 $tenantSlug,
                 $options,
-                $sender
+                $sender,
+                $identityConfirmationSigner
             ): array {
                 return match ($operation) {
                     'inspect' => mp_managed_customer_operator_inspect(
@@ -577,6 +769,13 @@ function mp_managed_customer_operator_run(
                         $tenantId,
                         $tenantSlug,
                         $options
+                    ),
+                    'create-identity' => mp_managed_customer_operator_create_identity(
+                        $database,
+                        $tenantId,
+                        $tenantSlug,
+                        $options,
+                        $identityConfirmationSigner
                     ),
                     'adopt' => mp_managed_customer_operator_adopt($database, $tenantId, $options),
                     'rename' => mp_managed_customer_operator_rename($database, $tenantId, $options),

@@ -27,9 +27,11 @@ SLA clocks, time entries, portal views, and reports. 8 West ID remains the ident
 Coastmark remains the only financial source of truth.
 
 The separate [managed customer identity projection v2](MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md) now includes
-a caller-less storage wrapper and a protected migration for two empty destination-specific tables. It is
-source-only, not migrated, has no sender/configuration/schedule/runtime caller, and does not change this live
-Safeharbor v1 contract. Its permanent slug/report/invite/role facts are independent of Safeharbor delivery.
+a dark CLI-only transactional producer on top of the protected two-table foundation. It is source-only and
+not migrated or deployed. It adds no sender, configuration, schedule, or network call and does not change the
+live Safeharbor v1 wire contract. However, initial identity onboarding freezes a normal v1 event that is
+immediately eligible for the already-live one-minute Safeharbor worker under the current allowlist. Only ID v2
+delivery remains dark. Its permanent slug/report/invite/role facts are independent of Safeharbor delivery.
 
 ## Atomic lifecycle
 
@@ -50,6 +52,14 @@ atomically freezes the next `active` version. Create-name absence and rename-nam
 the active tenant row lock, so concurrent operators cannot create an ambiguous exact name. An exact same-name
 rename emits nothing. Cross-tenant targets,
 the reserved reclaim row/name, malformed identities, stale expectations, and sequence gaps all refuse.
+
+The separate `create-identity` operator action is the only way to create an identity-bound customer. It is
+hard-limited to the active Milepost tenant slug `8west`; the operator supplies only display name, permanent ID
+slug, weekly report address, and an optional separate owner-invite address. Milepost derives the customer UUID,
+version, status, event UUID, and timestamp from the locked local client and exact frozen v1 event. All four
+local records commit or roll back together. Later operator rename and browser delete actions inspect the
+permanent binding: bound customers mirror the same event id/version/time to v2 or refuse, while unbound
+customers follow the original v1 behavior.
 
 ## Frozen v1 event
 
@@ -133,8 +143,10 @@ recovery decision rather than an implicit side effect of this canary tool.
 `portal/cron/managed_customer_operator.php` is CLI-only and never scheduled. It accepts exact `--key=value`
 arguments, no credential arguments, and returns one bounded JSON line. Every mutation has a zero-write
 `mode=plan`; `mode=apply` requires the exact target-bound `confirmation_required` value returned by that
-plan. Run it under the same unprivileged account as the portal only after the owner has approved the exact
-semantic customer identity.
+plan. Identity planning fails closed unless the existing server-only `app_secret` is valid; it derives a
+purpose-separated HMAC over the complete normalized plan and emits only that opaque value, never an address
+or per-address hash. Run it under the same unprivileged account as the portal only after the owner has approved
+the exact semantic customer identity.
 
 ```bash
 # Exact read-only absence/existence check; no unrelated customer list is printed.
@@ -147,6 +159,17 @@ sudo -u www-data php portal/cron/managed_customer_operator.php create \
 sudo -u www-data php portal/cron/managed_customer_operator.php create \
   --tenant=8west '--name=8 West IT' --mode=apply \
   '--confirm=APPLY MANAGED CUSTOMER CREATE :: 8west :: 8 West IT'
+
+# Dark identity-bound customer: plan only. The plan prints neither addresses nor address hashes; its opaque
+# confirmation is bound to the exact normalized addresses as well as the other onboarding facts.
+sudo -u www-data php portal/cron/managed_customer_operator.php create-identity \
+  --tenant=8west '--name=Example Test Customer' \
+  --identity-tenant-slug=example-test-customer \
+  --weekly-report-email=reports@example.com --mode=plan
+# A separately authorized apply repeats the exact inputs with --mode=apply and the exact
+# `confirmation_required` string from the plan. `--owner-invite-email=owner@example.com` is optional;
+# omitting it keeps the invite choice null. Apply reports that Safeharbor v1 is queued under the existing
+# dispatch policy while ID v2 is stored locally with no delivery worker.
 
 # Active-only legacy adoption. The original version expectation remains zero on an idempotent retry.
 sudo -u www-data php portal/cron/managed_customer_operator.php adopt \
@@ -166,8 +189,10 @@ sudo -u www-data php portal/cron/managed_customer_operator.php rename \
 ```
 
 `inspect` accepts exactly one of `client-id`, `customer-id`, `event-id`, or `name`. New creation returns the
-new client id, stable customer UUID, source version, and frozen event id; those bounded identifiers are the
-only values needed to prepare the sender and Logbook customer allowlists.
+new client id, stable customer UUID, source version, and frozen event id. Identity creation additionally
+returns the permanent slug, identity outbox id, invite-choice boolean, and nonsecret Safeharbor-v1/ID-v2
+delivery-boundary markers; neither email is printed or hashed into output. Those bounded identifiers are the
+only values needed for later reviewed delivery canaries.
 
 Exact replay is intentionally not requeue. It accepts only an already-delivered immutable event and requires
 the current dispatch switch, primary tenant allowlist, and exact customer UUID allowlist. Tenant-wide routing
@@ -201,6 +226,14 @@ to the signed-in MSP organization; it must never use the mutable slug as an auth
   keys.
 
 ## Protected activation order
+
+The identity-bound operator does **not** create a fully local-only production canary. Its v1 row can be sent by
+the existing one-minute worker as soon as the transaction commits. Before the first production
+`create-identity --mode=apply`, obtain separate authorization for the Safeharbor customer canary and choose one
+bounded posture: either (a) revalidate the exact receiver, transport, and allowlist and monitor the intended
+Safeharbor delivery, or (b) establish a separately approved sender-off maintenance window and prove the new v1
+row stays pending. Record the pre-apply due queue and Safeharbor customer/receipt state, then verify the one
+intended v1 outcome and no unrelated receipt. ID v2 remains local because this slice has no ID delivery worker.
 
 1. **Done:** review and merge the Milepost producer plus additive migration.
 2. **Done:** apply the fixed migration through Milepost's protected production runner before the portal.

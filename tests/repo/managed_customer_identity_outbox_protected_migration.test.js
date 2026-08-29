@@ -23,6 +23,9 @@ const ATTRIBUTES = read('.gitattributes');
 const STORAGE = read('portal/lib/managed_customer_identity.php');
 const V2 = read('portal/lib/managed_customer_identity_v2.php');
 const TENANCY = read('portal/lib/tenancy.php');
+const OPERATOR = read('portal/lib/managed_customer_operator.php');
+const CLIENTS = read('portal/public/clients.php');
+const MIGRATION_DB_TEST = read('tools/deploy/tests/managed_customer_identity_migration_db_test.php');
 
 const FULL = '4de96d087aa460e240603e37a9bdbafc3f1629586b092eb20420bd1ff089235c';
 const EXEC = '3f750d26729aeed6711da1cc17cb7e74c80877e175adefd751f10b2d6c36726c';
@@ -179,12 +182,14 @@ test('manual workflow, exact confirmations, first-release gate, and CI are wired
     'apply requires its own phrase');
   for (const invocation of [
     'php portal/tests/managed_customer_identity_test.php',
+    'php portal/tests/managed_customer_identity_lifecycle_test.php',
     'php tools/deploy/tests/managed_customer_identity_outbox_verifier_test.php',
     'php tools/deploy/tests/managed_customer_identity_migration_db_test.php',
+    'php portal/tests/managed_customer_identity_lifecycle_mysql_test.php',
   ]) assert.ok(CI.includes(invocation), `CI invocation missing: ${invocation}`);
 });
 
-test('storage wrapper is tenant-scoped, caller-less, and keeps v1 separate', () => {
+test('transactional producer is tenant-scoped, operator-only, and keeps transport absent', () => {
   assert.ok(TENANCY.includes("'managed_customer_identity_bindings'"));
   assert.ok(TENANCY.includes("'managed_customer_identity_outbox'"));
   assert.match(STORAGE, /mp_active_tenant_write\(\$pdo, \$tenantId/,
@@ -201,16 +206,53 @@ test('storage wrapper is tenant-scoped, caller-less, and keeps v1 separate', () 
     'application v2 validator must block the provider master customer UUID');
   assert.match(V2, /owner_invite_email` stays null unless the caller supplies it explicitly/,
     'report delivery and identity invitation must remain separate choices');
-  assert.doesNotMatch(STORAGE, /\b(?:curl_init|mail|stream_socket_client|fsockopen|getenv)\s*\(/i,
-    'dormant storage wrapper must have no sender, secret, config, or schedule');
-  const production = [
+  assert.doesNotMatch(STORAGE, /\b(?:curl_init|mail|stream_socket_client|fsockopen|getenv|cfg)\s*\(/i,
+    'transactional producer must have no sender, secret, config, or schedule');
+  const productionFiles = [
     ...sourceFiles(path.join(REPO_ROOT, 'portal', 'public')),
     ...sourceFiles(path.join(REPO_ROOT, 'portal', 'cron')),
-  ].map((file) => fs.readFileSync(file, 'utf8')).join('\n');
-  assert.doesNotMatch(production, /managed_customer_identity\.php|mp_managed_customer_identity_store\s*\(/,
-    'no portal route or cron may activate the dormant storage wrapper');
-  assert.doesNotMatch(STORAGE, /managed_customer_outbox|MP_MANAGED_CUSTOMER_EVENT_SCHEMA/,
-    'the new v2 destination-specific outbox must not change or call the established Safeharbor v1 path');
+  ];
+  const directIdentityCallers = productionFiles.filter((file) => {
+    const source = fs.readFileSync(file, 'utf8');
+    return /managed_customer_identity\.php|mp_managed_customer_identity_(?:store|create_client|rename_client|delete_client)\s*\(/.test(source);
+  }).map((file) => path.relative(REPO_ROOT, file).replaceAll('\\', '/'));
+  assert.deepEqual(directIdentityCallers, ['portal/public/clients.php'],
+    'only the existing client-delete route may directly load the lifecycle mirror');
+  assert.match(CLIENTS, /mp_managed_customer_identity_delete_client\(\$pdo, tenant_require\(\), \$clientId\)/,
+    'client deletion must mirror a bound identity lifecycle in the same outer transaction');
+  assert.match(OPERATOR, /'create-identity' => 'APPLY MANAGED CUSTOMER IDENTITY CREATE'/,
+    'the first binding must require its own exact operator confirmation');
+  assert.match(OPERATOR, /milepost:managed-customer-identity-create-confirmation:v1/,
+    'the onboarding confirmation must use its own domain');
+  assert.match(OPERATOR, /'weekly_report_email' => \$weeklyReportEmail[\s\S]*hash_hmac\('sha256', \$canonical, \$subkey\)/,
+    'the onboarding confirmation must use a purpose-separated HMAC bound to the normalized private facts');
+  assert.match(OPERATOR, /id_app_secret_ok\(\$secret\)/,
+    'the onboarding confirmation must fail closed unless the existing server-only secret is valid');
+  assert.doesNotMatch(OPERATOR, /hash\('sha256',\s*\$weeklyReportEmail\)|hash\('sha256',\s*\$ownerInviteEmail\)/,
+    'the operator must never emit guessable per-address hashes');
+  for (const marker of [
+    "'safeharbor_v1_queued' => true",
+    "'safeharbor_v1_delivery' => 'existing_dispatch_policy_applies'",
+    "'identity_v2_queued' => true",
+    "'identity_v2_delivery' => 'not_configured'",
+  ]) assert.ok(OPERATOR.includes(marker), `operator result must disclose the delivery boundary: ${marker}`);
+  assert.match(OPERATOR, /mp_managed_customer_identity_create_client\(/,
+    'the CLI-only operator must be the sole onboarding caller');
+  assert.match(OPERATOR, /mp_managed_customer_identity_rename_client\(/,
+    'the operator rename path must preserve bound lifecycle contiguity');
+  assert.doesNotMatch(CLIENTS, /mp_managed_customer_identity_create_client\(/,
+    'ordinary browser customer creation must remain unbound');
+  assert.match(STORAGE, /mp_managed_customer_identity_v1_event[\s\S]*mp_managed_customer_event_for_sequence/,
+    'v2 lifecycle facts must derive from the exact frozen v1 source event');
+  assert.match(STORAGE, /MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG, \$tenantSlug/,
+    'identity-bound production must require the exact provider tenant');
+  assert.match(MIGRATION_DB_TEST,
+    /function mci_db_scoped_store[\s\S]*return tenant_scope\([\s\S]*mp_managed_customer_identity_store/,
+    'raw-store MySQL checks must bind the exact tenant in pool mode');
+  assert.equal((MIGRATION_DB_TEST.match(/mp_managed_customer_identity_store\s*\(/g) || []).length, 1,
+    'the scoped MySQL helper must be the only raw-store call site in the migration test');
+  assert.match(MIGRATION_DB_TEST, /\$wrongProviderScopeCleared = tenant_current\(\) === null/,
+    'the wrong-provider refusal must prove tenant scope restoration');
 });
 
 test('PHP syntax and pure verifier pass locally when PHP is available', (t) => {
@@ -218,12 +260,16 @@ test('PHP syntax and pure verifier pass locally when PHP is available', (t) => {
     for (const file of [
       'portal/lib/managed_customer_identity.php',
       'portal/tests/managed_customer_identity_test.php',
+      'portal/tests/managed_customer_identity_lifecycle_test.php',
+      'portal/tests/managed_customer_identity_lifecycle_mysql_test.php',
       'tools/deploy/managed_customer_identity_outbox_migration_contract.php',
       'tools/deploy/apply_managed_customer_identity_outbox_migration.php',
       'tools/deploy/tests/managed_customer_identity_outbox_verifier_test.php',
       'tools/deploy/tests/managed_customer_identity_migration_db_test.php',
     ]) execFileSync('php', ['-l', file], { cwd: REPO_ROOT, stdio: 'pipe' });
     execFileSync('php', ['portal/tests/managed_customer_identity_test.php'],
+      { cwd: REPO_ROOT, stdio: 'pipe' });
+    execFileSync('php', ['portal/tests/managed_customer_identity_lifecycle_test.php'],
       { cwd: REPO_ROOT, stdio: 'pipe' });
     execFileSync('php', ['tools/deploy/tests/managed_customer_identity_outbox_verifier_test.php'],
       { cwd: REPO_ROOT, stdio: 'pipe' });

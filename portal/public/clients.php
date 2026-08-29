@@ -2,7 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
-require_once __DIR__ . '/../lib/managed_customer.php';
+require_once __DIR__ . '/../lib/managed_customer_identity.php';
 require_once __DIR__ . '/../lib/onboarding.php';
 enforce_https();
 $user = require_login();
@@ -39,7 +39,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 db(),
                 tenant_require(),
                 static function (PDO $pdo) use ($clientId): array {
-                    return mp_managed_customer_delete_client($pdo, tenant_require(), $clientId);
+                    return mp_managed_customer_identity_delete_client($pdo, tenant_require(), $clientId);
                 }
             );
             $_SESSION['mp_flash'] = !empty($deleted['ok'])
