@@ -123,6 +123,23 @@ foreach (array_slice($statements, 2, 3) as $statement) $pdo->exec($statement);
 $s1 = mcio_migration_snapshot($pdo, $name);
 if ($s1['recovery_state'] !== 'S1' || $s1['row_count'] !== 0) {
     $actualBinding = wfo_table_signature($pdo, $name, MP_MCIO_BINDING_TABLE);
+    $rawCheckQuery = $pdo->prepare(
+        'SELECT tc.CONSTRAINT_NAME, cc.CHECK_CLAUSE
+           FROM information_schema.TABLE_CONSTRAINTS tc
+           JOIN information_schema.CHECK_CONSTRAINTS cc
+             ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
+            AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
+          WHERE tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ?
+            AND tc.CONSTRAINT_TYPE = \'CHECK\'
+          ORDER BY tc.CONSTRAINT_NAME'
+    );
+    $rawCheckQuery->execute([$name, MP_MCIO_BINDING_TABLE]);
+    $rawCheckBase64 = [];
+    foreach ($rawCheckQuery->fetchAll(PDO::FETCH_ASSOC) as $check) {
+        $rawCheckBase64[(string)$check['CONSTRAINT_NAME']] = base64_encode(
+            (string)$check['CHECK_CLAUSE'],
+        );
+    }
     $actualTriggers = mcio_trigger_signature($pdo, $name, MP_MCIO_BINDING_TABLE);
     foreach ($actualTriggers as &$trigger) {
         $trigger['action_sha256'] = hash('sha256', (string)$trigger['statement']);
@@ -137,6 +154,7 @@ if ($s1['recovery_state'] !== 'S1' || $s1['row_count'] !== 0) {
             'indexes'=>$actualBinding['indexes'] ?? null,
             'foreign_keys'=>$actualBinding['foreign_keys'] ?? null,
             'checks'=>$actualBinding['checks'] ?? null,
+            'checks_raw_base64'=>$rawCheckBase64,
             'triggers'=>$actualTriggers,
         ],
         'expected'=>[
