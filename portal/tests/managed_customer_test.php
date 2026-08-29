@@ -228,7 +228,10 @@ $frozenOnboardingSection = is_int($frozenOnboardingStart) && is_int($failureBeha
     ? substr($identityContractV2, $frozenOnboardingStart, $failureBehaviorStart - $frozenOnboardingStart)
     : '';
 $frozenOnboardingText = preg_replace('/\s+/', ' ', $frozenOnboardingSection) ?? '';
-check(str_contains($identityContractV2, '**State: source-only dark contract.**')
+check(str_contains(
+        $identityContractV2,
+        '**State (2026-08-29): source-only dark contract plus dormant durable foundation; not migrated or active.**'
+    )
     && str_contains($identityContractV2, 'Milepost cannot send')
     && str_contains($frozenOnboardingText, 'Every event with `source_version` greater than `1`')
     && str_contains($frozenOnboardingText, '`identity_tenant_slug`')
