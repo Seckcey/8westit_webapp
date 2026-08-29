@@ -38,6 +38,15 @@ $valid = [
 ];
 
 policy_check(suite_mfa_policy_evaluate($valid, $now, 2592000)['compliant'], 'valid MFA refused');
+$passkeyOnly = array_replace($valid, [
+    'amr' => ['passkey'],
+    'auth_time' => $now - 20,
+    '8west:mfa_time' => $now - 20,
+]);
+policy_check(
+    suite_mfa_policy_evaluate($passkeyOnly, $now, 2592000)['compliant'],
+    'passkey-only authentication refused',
+);
 policy_check(! suite_mfa_policy_evaluate([], $now, 2592000)['compliant'], 'legacy claims accepted');
 $passwordOnly = array_replace($valid, ['amr' => ['pwd']]);
 policy_check(suite_mfa_policy_evaluate($passwordOnly, $now, 2592000)['reason'] === 'mfa_method_missing', 'password-only method accepted');
