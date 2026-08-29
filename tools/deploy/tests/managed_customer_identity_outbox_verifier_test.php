@@ -1,0 +1,137 @@
+<?php
+/** DB-free checksum, payload, schema-shape, manifest, and applier contract tests. */
+declare(strict_types=1);
+
+require_once __DIR__ . '/../managed_customer_identity_outbox_migration_contract.php';
+
+$passes = 0;
+$failures = 0;
+function mcio_verify(bool $condition, string $name): void
+{
+    global $passes, $failures;
+    if ($condition) { $passes++; echo "PASS $name\n"; }
+    else { $failures++; echo "FAIL $name\n"; }
+}
+
+$root = dirname(__DIR__, 3);
+$path = $root . '/' . MP_MCIO_MIGRATION_REPO_PATH;
+$sql = (string)file_get_contents($path);
+mcio_verify(strlen($sql) === MP_MCIO_MIGRATION_SIZE_BYTES
+    && hash_equals(MP_MCIO_MIGRATION_FULL_SHA256, hash('sha256', $sql))
+    && hash_equals(MP_MCIO_MIGRATION_EXEC_SHA256, hash('sha256', mcio_exec_section($sql)))
+    && mcio_payload_errors($sql, true) === [],
+    'migration size, full hash, executable hash, and closed statement shape are pinned');
+
+$statements = mcio_split_statements(mcio_exec_section($sql));
+mcio_verify(count($statements) === 9 && mcio_payload_shape_ok($statements),
+    'payload has two session pins, two ordered tables, and five trigger guards');
+mcio_verify(str_contains($statements[6], 'DECLARE previous_version INT UNSIGNED;')
+    && str_contains($statements[6], 'END IF;')
+    && str_ends_with($statements[6], 'END'),
+    'trigger-aware splitter preserves the complete guarded insert body as one statement');
+
+$renamed = str_replace('managed_customer_identity_outbox', 'managed_customer_outbox', $sql);
+$backfill = $sql . "\nINSERT INTO managed_customer_identity_bindings SELECT * FROM clients;\n";
+mcio_verify(mcio_payload_errors($renamed, true) !== []
+    && mcio_payload_errors($backfill, true) !== [],
+    'renamed or backfilled payload bytes are refused');
+
+mcio_verify(array_keys(mcio_expected_binding_columns()) === [
+    'tenant_id','suite_customer_id','identity_tenant_slug','weekly_report_email',
+    'owner_invite_email','owner_role','created_at',
+] && array_keys(mcio_expected_outbox_columns()) === [
+    'id','tenant_id','suite_customer_id','event_id','source_version','status','payload_json',
+    'attempts','max_attempts','error_code','http_status','next_attempt_at','delivered_at',
+    'dead_lettered_at','created_at',
+], 'protected contract pins every ordered column in both tables');
+mcio_verify(mcio_expected_binding_indexes() === [
+    'PRIMARY'=>wfo_index(['tenant_id','suite_customer_id'],true),
+    'uq_mci_binding_customer'=>wfo_index(['suite_customer_id'],true),
+    'uq_mci_binding_slug'=>wfo_index(['identity_tenant_slug'],true),
+] && mcio_expected_outbox_indexes() === [
+    'PRIMARY'=>wfo_index(['id'],true),
+    'ix_mci_outbox_due'=>wfo_index(['tenant_id','delivered_at','dead_lettered_at','next_attempt_at','id'],false),
+    'uq_mci_outbox_event'=>wfo_index(['event_id'],true),
+    'uq_mci_outbox_version'=>wfo_index(['tenant_id','suite_customer_id','source_version'],true),
+], 'global identity uniqueness, ordered versions, and tenant due-order indexes are exact');
+
+$bindingChecks = mcio_expected_binding_checks();
+$outboxChecks = mcio_expected_outbox_checks();
+$allChecksParse = true;
+foreach ($bindingChecks + $outboxChecks as $normalized) {
+    if (str_starts_with($normalized, '!invalid-check:')) $allChecksParse = false;
+}
+mcio_verify($allChecksParse
+    && array_keys($bindingChecks) === [
+        'chk_mci_binding_customer_uuid','chk_mci_binding_slug','chk_mci_binding_report_email',
+        'chk_mci_binding_invite_email','chk_mci_binding_owner_role',
+    ] && array_keys($outboxChecks) === [
+        'chk_mci_outbox_customer_uuid','chk_mci_outbox_event_uuid','chk_mci_outbox_version',
+        'chk_mci_outbox_attempts','chk_mci_outbox_http_status',
+        'chk_mci_outbox_delivery_terminal','chk_mci_outbox_error_code','chk_mci_outbox_payload',
+    ], 'master UUID, permanent slug, canonical contacts, role, delivery, and queue checks are exact');
+
+$bindingTriggers = [
+    'trg_mci_binding_no_delete'=>[
+        'timing'=>'BEFORE','event'=>'DELETE',
+        'statement'=>"signal sqlstate '45000' set message_text = 'managed customer identity binding is immutable'",
+    ],
+    'trg_mci_binding_no_update'=>[
+        'timing'=>'BEFORE','event'=>'UPDATE',
+        'statement'=>"signal sqlstate '45000' set message_text = 'managed customer identity binding is immutable'",
+    ],
+];
+$outboxTriggers = [
+    'trg_mci_outbox_business_immutable'=>[
+        'timing'=>'BEFORE','event'=>'UPDATE',
+        'statement'=>'new.tenant_id new.suite_customer_id new.event_id new.source_version new.status '
+            . 'new.payload_json new.created_at business event is immutable',
+    ],
+    'trg_mci_outbox_insert_guard'=>[
+        'timing'=>'BEFORE','event'=>'INSERT',
+        'statement'=>'json_valid(new.payload_json) json_length(new.payload_json) binding_slug '
+            . 'binding_report binding_invite binding_role select max(source_version) '
+            . 'previous_version + 1 source version is not next',
+    ],
+    'trg_mci_outbox_no_delete'=>[
+        'timing'=>'BEFORE','event'=>'DELETE',
+        'statement'=>"signal sqlstate '45000' set message_text = 'managed customer identity event is immutable'",
+    ],
+];
+mcio_verify(mcio_trigger_mismatches($bindingTriggers, MP_MCIO_BINDING_TABLE) === []
+    && mcio_trigger_mismatches($outboxTriggers, MP_MCIO_OUTBOX_TABLE) === []
+    && mcio_trigger_mismatches(array_slice($outboxTriggers, 1, null, true), MP_MCIO_OUTBOX_TABLE) !== [],
+    'trigger verifier closes missing timing, event, and required guard bodies');
+
+$manifest = [
+    'kind'=>'milepost-migration-package',
+    'schemaVersion'=>'1.0.0',
+    'migrationId'=>MP_MCIO_MIGRATION_ID,
+    'targetSha'=>str_repeat('a', 40),
+    'repoPath'=>MP_MCIO_MIGRATION_REPO_PATH,
+    'fileName'=>basename(MP_MCIO_MIGRATION_REPO_PATH),
+    'fullSha256'=>MP_MCIO_MIGRATION_FULL_SHA256,
+    'execSha256'=>MP_MCIO_MIGRATION_EXEC_SHA256,
+    'mode'=>MP_MCIO_MIGRATION_MODE,
+    'sizeBytes'=>MP_MCIO_MIGRATION_SIZE_BYTES,
+];
+mcio_verify(mcio_manifest_errors($manifest) === [], 'exact closed migration manifest is accepted');
+$manifest['migrationId'] = 'managed_customer_outbox';
+mcio_verify(mcio_manifest_errors($manifest) !== [], 'Safeharbor v1 outbox identity cannot reuse this manifest');
+
+$contract = (string)file_get_contents($root . '/tools/deploy/managed_customer_identity_outbox_migration_contract.php');
+$applier = (string)file_get_contents($root . '/tools/deploy/apply_managed_customer_identity_outbox_migration.php');
+mcio_verify(str_contains($contract, "\$state === 'S0'")
+    && str_contains($contract, "\$state === 'S1'")
+    && str_contains($contract, "\$state === 'S2'")
+    && str_contains($contract, 'post-binding S1 checkpoint verification failed')
+    && str_contains($contract, 'post-apply exact empty S2 verification failed')
+    && str_contains($contract, 'GET_LOCK(?,0)'),
+    'contract closes pristine, binding-only, final, drift, checkpoint, and lock states');
+mcio_verify(str_contains($applier, 'mcio_payload_errors($sql, true)')
+    && str_contains($applier, 'mcio_migration_lock($pdo)')
+    && !preg_match('/(?:echo|fwrite)[^\n]*(?:pass|dsn)/i', $applier),
+    'applier requires exact bytes, a dedicated lock, and never prints credentials');
+
+echo "\n$passes passed, $failures failed\n";
+exit($failures === 0 ? 0 : 1);

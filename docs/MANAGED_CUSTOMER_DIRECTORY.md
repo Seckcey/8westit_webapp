@@ -26,9 +26,10 @@ may consume this directory event for its own customer records and remains owner 
 SLA clocks, time entries, portal views, and reports. 8 West ID remains the identity/tenant-claim/role source.
 Coastmark remains the only financial source of truth.
 
-The separate, source-only [managed customer identity projection v2](MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md)
-defines the dark form Milepost may later use for 8 West ID. It has no sender or runtime caller and does not
-change this live Safeharbor v1 contract.
+The separate [managed customer identity projection v2](MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md) now includes
+a caller-less storage wrapper and a protected migration for two empty destination-specific tables. It is
+source-only, not migrated, has no sender/configuration/schedule/runtime caller, and does not change this live
+Safeharbor v1 contract. Its permanent slug/report/invite/role facts are independent of Safeharbor delivery.
 
 ## Atomic lifecycle
 

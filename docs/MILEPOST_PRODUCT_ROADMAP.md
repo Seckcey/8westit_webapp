@@ -4,8 +4,8 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-08-27 (Westy failure-reporting production foundation deployed dark; genuine-failure
-canary still waiting). Documentation ownership reconciliation:
+Last revised: 2026-08-29 (managed-customer identity v2 empty outbox foundation built source-only; not migrated,
+activated, or deployed). Documentation ownership reconciliation:
 2026-08-26 —
 **Customer Service Tools ownership is reconciled across the 8 West IT 365 repositories.** Smarter Alerts v1,
 scheduled-script custom metrics, and RS256-only suite-token verification are live. Self-Healing v2 and tenant
@@ -51,6 +51,22 @@ exact `8west` tenant, with one recurring worker after an ordered 8 West IT v1/v2
 identity grants, financial records, tickets, or endpoint actions. Safeharbor's own roadmap and release evidence
 are authoritative for the customer-service capabilities; the repository-scoped Phase 8 scores preserved below
 are dated historical measurements, not a current cross-repository recalculation.
+
+### Managed-customer identity v2 foundation (2026-08-29; BUILT — NOT MIGRATED / NOT ACTIVE)
+
+Milepost now has a protected, additive plan for an empty permanent 8 West ID customer binding table and an
+empty destination-specific v2 outbox, plus caller-less tenant-scoped storage helpers and MySQL/pure/repository
+test gates. It blocks the 8 West IT master customer UUID, freezes the permanent identity slug, keeps weekly
+report and owner-invite emails separate, fixes the only customer role to `client_owner`, requires active
+version 1 and strictly ordered later lifecycle events, and permits delivery bookkeeping without changing
+business-event bytes. Inactive history is retained and does not change Safeharbor.
+
+This is shelves, locks, and a tested blank form only. It performs no backfill and has no portal caller,
+sender, receiver, configuration, cron, invitation, report delivery, billing mutation, endpoint control, or
+Safeharbor change. The migration has not been applied and the source has not been deployed. The existing live
+Milepost-to-Safeharbor v1 bytes, worker, and behavior stay separate and unchanged. See
+[`MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md`](MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md) and the
+[`protected foundation runbook`](deployment/MANAGED_CUSTOMER_IDENTITY_OUTBOX_DB_FOUNDATION_2026_08_29.md).
 
 ### Westy provider-failure reporting production foundation (2026-08-27; deployed dark)
 
