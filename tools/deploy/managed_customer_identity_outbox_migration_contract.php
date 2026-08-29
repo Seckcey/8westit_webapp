@@ -9,10 +9,10 @@ require_once __DIR__ . '/westy_failure_outbox_migration_contract.php';
 const MP_MCIO_MIGRATION_ID = 'managed_customer_identity_outbox';
 const MP_MCIO_MIGRATION_REPO_PATH = 'portal/db/migrations/2026-08-29_managed_customer_identity_outbox.sql';
 const MP_MCIO_MIGRATION_START_MARKER = 'SET NAMES utf8mb4;';
-const MP_MCIO_MIGRATION_FULL_SHA256 = '9e26b5d1f692bfcf7549ae73415a45f33d143d90ed0b3df40a66e864fae58cc5';
-const MP_MCIO_MIGRATION_EXEC_SHA256 = 'b6932297fafa6ffb6683d506e6825e21b477385b0d9e03f910abd8a8e1bb6142';
+const MP_MCIO_MIGRATION_FULL_SHA256 = '4de96d087aa460e240603e37a9bdbafc3f1629586b092eb20420bd1ff089235c';
+const MP_MCIO_MIGRATION_EXEC_SHA256 = '3f750d26729aeed6711da1cc17cb7e74c80877e175adefd751f10b2d6c36726c';
 const MP_MCIO_MIGRATION_MODE = '100644';
-const MP_MCIO_MIGRATION_SIZE_BYTES = 12361;
+const MP_MCIO_MIGRATION_SIZE_BYTES = 12610;
 const MP_MCIO_MIGRATION_MAX_BYTES = 65536;
 const MP_MCIO_MIGRATION_LOCK = 'milepost:migration:managed_customer_identity_outbox';
 const MP_MCIO_APPLY_CONFIRMATION = 'APPLY MILEPOST MANAGED CUSTOMER IDENTITY OUTBOX MIGRATION';
@@ -224,6 +224,91 @@ function mcio_expected_outbox_checks(): array
     ];
 }
 
+function mcio_normalize_trigger_statement(string $statement): string
+{
+    $normalized = '';
+    $quote = null;
+    $pendingSpace = false;
+    $length = strlen($statement);
+    for ($index = 0; $index < $length; $index++) {
+        $character = $statement[$index];
+        if ($quote === "'") {
+            $normalized .= $character;
+            if ($character === '\\' && $index + 1 < $length) {
+                $normalized .= $statement[++$index];
+            } elseif ($character === "'") {
+                if ($index + 1 < $length && $statement[$index + 1] === "'") {
+                    $normalized .= $statement[++$index];
+                } else {
+                    $quote = null;
+                }
+            }
+            continue;
+        }
+        if ($quote === '"') {
+            $normalized .= $character;
+            if ($character === '\\' && $index + 1 < $length) {
+                $normalized .= $statement[++$index];
+            } elseif ($character === '"') {
+                if ($index + 1 < $length && $statement[$index + 1] === '"') {
+                    $normalized .= $statement[++$index];
+                } else {
+                    $quote = null;
+                }
+            }
+            continue;
+        }
+        if ($quote === '`') {
+            if ($character === '`') {
+                if ($index + 1 < $length && $statement[$index + 1] === '`') {
+                    $normalized .= '`';
+                    $index++;
+                } else {
+                    $quote = null;
+                }
+            } else {
+                $normalized .= $character;
+            }
+            continue;
+        }
+        if (ctype_space($character)) {
+            $pendingSpace = $normalized !== '';
+            continue;
+        }
+        if ($pendingSpace) {
+            $normalized .= ' ';
+            $pendingSpace = false;
+        }
+        if ($character === "'" || $character === '"') {
+            $quote = $character;
+            $normalized .= $character;
+        } elseif ($character === '`') {
+            $quote = '`';
+        } else {
+            $normalized .= $character;
+        }
+    }
+    return trim($normalized);
+}
+
+/** @return null|array{name:string,timing:string,event:string,table:string,statement:string} */
+function mcio_trigger_definition_from_create_statement(string $create): ?array
+{
+    if (preg_match(
+        '/^CREATE\s+TRIGGER\s+([a-z0-9_]+)\s+(BEFORE|AFTER)\s+(INSERT|UPDATE|DELETE)'
+            . '\s+ON\s+([a-z0-9_]+)\s+FOR\s+EACH\s+ROW\s+([\s\S]+)$/i',
+        trim($create),
+        $matches
+    ) !== 1) return null;
+    return [
+        'name'=>strtolower($matches[1]),
+        'timing'=>strtoupper($matches[2]),
+        'event'=>strtoupper($matches[3]),
+        'table'=>strtolower($matches[4]),
+        'statement'=>mcio_normalize_trigger_statement($matches[5]),
+    ];
+}
+
 /** @return array<string,array{timing:string,event:string,statement:string}> */
 function mcio_trigger_signature(PDO $pdo, string $schema, string $table): array
 {
@@ -233,38 +318,68 @@ function mcio_trigger_signature(PDO $pdo, string $schema, string $table): array
     $st->execute([$schema, $table]);
     $out = [];
     foreach ($st->fetchAll() as $row) {
-        $statement = strtolower(str_replace('`', '', (string)$row['ACTION_STATEMENT']));
-        $statement = trim((string)(preg_replace('/\s+/', ' ', $statement) ?? $statement));
         $out[(string)$row['TRIGGER_NAME']] = [
             'timing'=>strtoupper((string)$row['ACTION_TIMING']),
             'event'=>strtoupper((string)$row['EVENT_MANIPULATION']),
-            'statement'=>$statement,
+            'statement'=>mcio_normalize_trigger_statement((string)$row['ACTION_STATEMENT']),
         ];
     }
     return $out;
 }
 
+/** @return array<string,string> */
+function mcio_expected_trigger_owners(): array
+{
+    return [
+        'trg_mci_binding_no_delete'=>MP_MCIO_BINDING_TABLE,
+        'trg_mci_binding_no_update'=>MP_MCIO_BINDING_TABLE,
+        'trg_mci_outbox_business_immutable'=>MP_MCIO_OUTBOX_TABLE,
+        'trg_mci_outbox_insert_guard'=>MP_MCIO_OUTBOX_TABLE,
+        'trg_mci_outbox_no_delete'=>MP_MCIO_OUTBOX_TABLE,
+    ];
+}
+
+/** @return list<string> */
+function mcio_reserved_trigger_owner_mismatches(PDO $pdo, string $schema): array
+{
+    $st = $pdo->prepare('SELECT TRIGGER_NAME,EVENT_OBJECT_TABLE
+        FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=? ORDER BY TRIGGER_NAME');
+    $st->execute([$schema]);
+    $expected = mcio_expected_trigger_owners();
+    $mismatches = [];
+    foreach ($st->fetchAll() as $row) {
+        $name = strtolower((string)$row['TRIGGER_NAME']);
+        if (!array_key_exists($name, $expected)) continue;
+        $owner = strtolower((string)$row['EVENT_OBJECT_TABLE']);
+        if ($owner !== $expected[$name]) {
+            $mismatches[] = "reserved trigger $name belongs to unexpected table";
+        }
+    }
+    return array_values(array_unique($mismatches));
+}
+
+/** @return array<string,array{timing:string,event:string,action_sha256:string}> */
+function mcio_expected_trigger_signatures(string $table): array
+{
+    return $table === MP_MCIO_BINDING_TABLE ? [
+        'trg_mci_binding_no_delete'=>['timing'=>'BEFORE','event'=>'DELETE',
+            'action_sha256'=>'4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd'],
+        'trg_mci_binding_no_update'=>['timing'=>'BEFORE','event'=>'UPDATE',
+            'action_sha256'=>'4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd'],
+    ] : [
+        'trg_mci_outbox_business_immutable'=>['timing'=>'BEFORE','event'=>'UPDATE',
+            'action_sha256'=>'dc938865e2170402f401022bdfd06ca20ea81234188e2a7a61df255a16436a5a'],
+        'trg_mci_outbox_insert_guard'=>['timing'=>'BEFORE','event'=>'INSERT',
+            'action_sha256'=>'99c6f12893994667e429033e55d5a7adca268423fbabc3318def326bee162572'],
+        'trg_mci_outbox_no_delete'=>['timing'=>'BEFORE','event'=>'DELETE',
+            'action_sha256'=>'93f2d394f8e7adc5b4068a8ae5474c77dd6b06f5be25fa15fadad472f36d7337'],
+    ];
+}
+
 /** @return list<string> */
 function mcio_trigger_mismatches(array $actual, string $table): array
 {
-    $expected = $table === MP_MCIO_BINDING_TABLE ? [
-        'trg_mci_binding_no_delete'=>['timing'=>'BEFORE','event'=>'DELETE',
-            'need'=>['signal sqlstate','managed customer identity binding is immutable']],
-        'trg_mci_binding_no_update'=>['timing'=>'BEFORE','event'=>'UPDATE',
-            'need'=>['signal sqlstate','managed customer identity binding is immutable']],
-    ] : [
-        'trg_mci_outbox_business_immutable'=>['timing'=>'BEFORE','event'=>'UPDATE',
-            'need'=>['new.id','new.tenant_id','new.suite_customer_id','new.event_id','new.source_version',
-                'new.status','new.payload_json','new.created_at','business event is immutable']],
-        'trg_mci_outbox_insert_guard'=>['timing'=>'BEFORE','event'=>'INSERT',
-            'need'=>['json_valid(new.payload_json)','json_length(new.payload_json)','json_contains_path',
-                "json_type(json_extract(new.payload_json, '$.display_name'))",'payload_display_name',
-                '[[:cntrl:]]','payload_occurred_datetime','utc_timestamp()','binding_slug',
-                'binding_report','binding_invite','binding_role','select max(source_version)',
-                'previous_version + 1','source version is not next']],
-        'trg_mci_outbox_no_delete'=>['timing'=>'BEFORE','event'=>'DELETE',
-            'need'=>['signal sqlstate','managed customer identity event is immutable']],
-    ];
+    $expected = mcio_expected_trigger_signatures($table);
     if (array_keys($actual) !== array_keys($expected)) return ['trigger names mismatch'];
     $mismatches = [];
     foreach ($expected as $name => $rule) {
@@ -273,10 +388,9 @@ function mcio_trigger_mismatches(array $actual, string $table): array
             $mismatches[] = "$name timing/event mismatch";
             continue;
         }
-        $statement = (string)($actual[$name]['statement'] ?? '');
-        foreach ($rule['need'] as $needle) if (!str_contains($statement, $needle)) {
+        $statement = mcio_normalize_trigger_statement((string)($actual[$name]['statement'] ?? ''));
+        if (!hash_equals($rule['action_sha256'], hash('sha256', $statement))) {
             $mismatches[] = "$name body mismatch";
-            break;
         }
     }
     return $mismatches;
@@ -313,7 +427,10 @@ function mcio_table_mismatches(
 /** @return array<string,mixed> */
 function mcio_migration_snapshot(PDO $pdo, string $schema): array
 {
-    $prerequisites = wfo_tenants_prerequisite_mismatches($pdo, $schema);
+    $prerequisites = array_merge(
+        wfo_tenants_prerequisite_mismatches($pdo, $schema),
+        mcio_reserved_trigger_owner_mismatches($pdo, $schema)
+    );
     $binding = wfo_table_signature($pdo, $schema, MP_MCIO_BINDING_TABLE);
     $outbox = wfo_table_signature($pdo, $schema, MP_MCIO_OUTBOX_TABLE);
     $bindingExists = ($binding['exists'] ?? false) === true;

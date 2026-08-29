@@ -19,12 +19,13 @@ const REMOTE = read('tools/deploy/remote_migrate.sh');
 const CONFIRM = read('tools/deploy/confirm_migration.sh');
 const WORKFLOW = read('.github/workflows/deploy-production.yml');
 const CI = read('.github/workflows/ci.yml');
+const ATTRIBUTES = read('.gitattributes');
 const STORAGE = read('portal/lib/managed_customer_identity.php');
 const V2 = read('portal/lib/managed_customer_identity_v2.php');
 const TENANCY = read('portal/lib/tenancy.php');
 
-const FULL = '9e26b5d1f692bfcf7549ae73415a45f33d143d90ed0b3df40a66e864fae58cc5';
-const EXEC = 'b6932297fafa6ffb6683d506e6825e21b477385b0d9e03f910abd8a8e1bb6142';
+const FULL = '4de96d087aa460e240603e37a9bdbafc3f1629586b092eb20420bd1ff089235c';
+const EXEC = '3f750d26729aeed6711da1cc17cb7e74c80877e175adefd751f10b2d6c36726c';
 const REL = 'portal/db/migrations/2026-08-29_managed_customer_identity_outbox.sql';
 
 function sourceFiles(root) {
@@ -39,7 +40,10 @@ function sourceFiles(root) {
 }
 
 test('identity outbox migration bytes and catalog/applier pins agree', () => {
-  assert.equal(Buffer.byteLength(MIGRATION), 12361, 'migration size drift');
+  assert.match(ATTRIBUTES,
+    /^portal\/db\/migrations\/2026-08-29_managed_customer_identity_outbox\.sql text eol=lf$/m,
+    'the digest-pinned migration must remain LF in fresh Windows checkouts');
+  assert.equal(Buffer.byteLength(MIGRATION), 12610, 'migration size drift');
   assert.equal(sha(MIGRATION), FULL, 'full SHA-256 drift');
   const at = MIGRATION.indexOf('SET NAMES utf8mb4;');
   assert.ok(at >= 0, 'executable marker missing');
@@ -50,7 +54,7 @@ test('identity outbox migration bytes and catalog/applier pins agree', () => {
     `MPM_FULL_SHA256_MANAGED_CUSTOMER_IDENTITY_OUTBOX="${FULL}"`,
     `MPM_EXEC_SHA256_MANAGED_CUSTOMER_IDENTITY_OUTBOX="${EXEC}"`,
     'MPM_MODE_MANAGED_CUSTOMER_IDENTITY_OUTBOX="100644"',
-    'MPM_SIZE_BYTES_MANAGED_CUSTOMER_IDENTITY_OUTBOX="12361"',
+    'MPM_SIZE_BYTES_MANAGED_CUSTOMER_IDENTITY_OUTBOX="12610"',
     'MPM_TABLE_MANAGED_CUSTOMER_IDENTITY_OUTBOX="managed_customer_identity_outbox"',
   ]) assert.ok(CATALOG.includes(pin), `catalog pin missing: ${pin}`);
   for (const pin of [
@@ -58,7 +62,7 @@ test('identity outbox migration bytes and catalog/applier pins agree', () => {
     `const MP_MCIO_MIGRATION_REPO_PATH = '${REL}';`,
     `const MP_MCIO_MIGRATION_FULL_SHA256 = '${FULL}';`,
     `const MP_MCIO_MIGRATION_EXEC_SHA256 = '${EXEC}';`,
-    'const MP_MCIO_MIGRATION_SIZE_BYTES = 12361;',
+    'const MP_MCIO_MIGRATION_SIZE_BYTES = 12610;',
   ]) assert.ok(CONTRACT.includes(pin), `contract pin missing: ${pin}`);
   assert.match(CATALOG, /\$id" == "\$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX"/,
     'catalog field lookup must have a dedicated branch');
@@ -99,6 +103,9 @@ test('migration is additive, empty, binding-first, and guarded at the database b
     'direct SQL must enforce the v2 display-name boundary');
   assert.match(MIGRATION, /payload_occurred_datetime[\s\S]*STR_TO_DATE[\s\S]*UTC_TIMESTAMP\(\) \+ INTERVAL 300 SECOND/,
     'direct SQL must enforce a real whole-second UTC timestamp and future tolerance');
+  assert.match(MIGRATION,
+    /CAST\(SUBSTRING\(payload_occurred_at, 9, 2\) AS UNSIGNED\)[\s\S]*DAY\(LAST_DAY\(/,
+    'direct SQL must reject calendar days beyond the end of their month');
   assert.match(MIGRATION, /previous_version[\s\S]*NEW\.source_version <> previous_version \+ 1/,
     'database guard must require ordered versions');
   assert.match(MIGRATION, /NEW\.source_version <> 1 OR NEW\.status <> 'active'/,
@@ -116,6 +123,10 @@ test('protected contract closes schema, trigger, and ordered S0/S1/S2 recovery',
     'mcio_expected_binding_indexes', 'mcio_expected_outbox_indexes',
     'mcio_expected_binding_foreign_keys', 'mcio_expected_outbox_foreign_keys',
     'mcio_expected_binding_checks', 'mcio_expected_outbox_checks', 'mcio_trigger_mismatches',
+    'mcio_normalize_trigger_statement', 'mcio_trigger_definition_from_create_statement',
+    'mcio_expected_trigger_owners', 'mcio_expected_trigger_signatures',
+    'mcio_reserved_trigger_owner_mismatches',
+    "hash_equals($rule['action_sha256'], hash('sha256', $statement))",
     "'recovery_state'=>$state", "'row_count_is_managed_customer_identity_object_count'=>true",
     'post-binding S1 checkpoint verification failed', 'post-apply exact empty S2 verification failed',
     'GET_LOCK(?,0)',

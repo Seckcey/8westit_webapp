@@ -71,37 +71,76 @@ mcio_verify($allChecksParse
         'chk_mci_outbox_delivery_terminal','chk_mci_outbox_error_code','chk_mci_outbox_payload',
     ], 'master UUID, permanent slug, canonical contacts, role, delivery, and queue checks are exact');
 
-$bindingTriggers = [
-    'trg_mci_binding_no_delete'=>[
-        'timing'=>'BEFORE','event'=>'DELETE',
-        'statement'=>"signal sqlstate '45000' set message_text = 'managed customer identity binding is immutable'",
-    ],
-    'trg_mci_binding_no_update'=>[
-        'timing'=>'BEFORE','event'=>'UPDATE',
-        'statement'=>"signal sqlstate '45000' set message_text = 'managed customer identity binding is immutable'",
-    ],
-];
-$outboxTriggers = [
-    'trg_mci_outbox_business_immutable'=>[
-        'timing'=>'BEFORE','event'=>'UPDATE',
-        'statement'=>'new.tenant_id new.suite_customer_id new.event_id new.source_version new.status '
-            . 'new.payload_json new.created_at business event is immutable',
-    ],
-    'trg_mci_outbox_insert_guard'=>[
-        'timing'=>'BEFORE','event'=>'INSERT',
-        'statement'=>'json_valid(new.payload_json) json_length(new.payload_json) binding_slug '
-            . 'binding_report binding_invite binding_role select max(source_version) '
-            . 'previous_version + 1 source version is not next',
-    ],
-    'trg_mci_outbox_no_delete'=>[
-        'timing'=>'BEFORE','event'=>'DELETE',
-        'statement'=>"signal sqlstate '45000' set message_text = 'managed customer identity event is immutable'",
-    ],
-];
+$bindingTriggers = [];
+$outboxTriggers = [];
+foreach ($statements as $statement) {
+    $definition = mcio_trigger_definition_from_create_statement($statement);
+    if ($definition === null) continue;
+    $signature = [
+        'timing'=>$definition['timing'],
+        'event'=>$definition['event'],
+        'statement'=>$definition['statement'],
+    ];
+    if ($definition['table'] === MP_MCIO_BINDING_TABLE) {
+        $bindingTriggers[$definition['name']] = $signature;
+    } elseif ($definition['table'] === MP_MCIO_OUTBOX_TABLE) {
+        $outboxTriggers[$definition['name']] = $signature;
+    }
+}
+ksort($bindingTriggers);
+ksort($outboxTriggers);
+$invertedLengthGuard = $outboxTriggers;
+$invertedLengthGuard['trg_mci_outbox_insert_guard']['statement'] = str_replace(
+    'CHAR_LENGTH(payload_display_name) > 128',
+    'CHAR_LENGTH(payload_display_name) < 128',
+    $invertedLengthGuard['trg_mci_outbox_insert_guard']['statement']
+);
+$weakenedImmutability = $outboxTriggers;
+$weakenedImmutability['trg_mci_outbox_business_immutable']['statement'] = str_replace(
+    'OLD.id',
+    'NEW.id',
+    $weakenedImmutability['trg_mci_outbox_business_immutable']['statement']
+);
+$changedLiteralCase = $outboxTriggers;
+$changedLiteralCase['trg_mci_outbox_insert_guard']['statement'] = str_replace(
+    "'8west'",
+    "'8WEST'",
+    $changedLiteralCase['trg_mci_outbox_insert_guard']['statement']
+);
+$changedLiteralBacktick = $outboxTriggers;
+$changedLiteralBacktick['trg_mci_outbox_insert_guard']['statement'] = str_replace(
+    "'8west'",
+    "'8`west'",
+    $changedLiteralBacktick['trg_mci_outbox_insert_guard']['statement']
+);
+$changedTableCase = $outboxTriggers;
+$changedTableCase['trg_mci_outbox_insert_guard']['statement'] = str_replace(
+    MP_MCIO_BINDING_TABLE,
+    strtoupper(MP_MCIO_BINDING_TABLE),
+    $changedTableCase['trg_mci_outbox_insert_guard']['statement']
+);
 mcio_verify(mcio_trigger_mismatches($bindingTriggers, MP_MCIO_BINDING_TABLE) === []
     && mcio_trigger_mismatches($outboxTriggers, MP_MCIO_OUTBOX_TABLE) === []
-    && mcio_trigger_mismatches(array_slice($outboxTriggers, 1, null, true), MP_MCIO_OUTBOX_TABLE) !== [],
-    'trigger verifier closes missing timing, event, and required guard bodies');
+    && mcio_trigger_mismatches(array_slice($outboxTriggers, 1, null, true), MP_MCIO_OUTBOX_TABLE) !== []
+    && $invertedLengthGuard !== $outboxTriggers
+    && mcio_trigger_mismatches($invertedLengthGuard, MP_MCIO_OUTBOX_TABLE) !== []
+    && $weakenedImmutability !== $outboxTriggers
+    && mcio_trigger_mismatches($weakenedImmutability, MP_MCIO_OUTBOX_TABLE) !== []
+    && $changedLiteralCase !== $outboxTriggers
+    && mcio_trigger_mismatches($changedLiteralCase, MP_MCIO_OUTBOX_TABLE) !== []
+    && $changedLiteralBacktick !== $outboxTriggers
+    && mcio_trigger_mismatches($changedLiteralBacktick, MP_MCIO_OUTBOX_TABLE) !== []
+    && $changedTableCase !== $outboxTriggers
+    && mcio_trigger_mismatches($changedTableCase, MP_MCIO_OUTBOX_TABLE) !== []
+    && mcio_trigger_definition_from_create_statement('new.id old.id business event is immutable') === null,
+    'trigger verifier requires exact semantic bodies, literal bytes, and real CREATE statements');
+mcio_verify(mcio_expected_trigger_owners() === [
+    'trg_mci_binding_no_delete'=>MP_MCIO_BINDING_TABLE,
+    'trg_mci_binding_no_update'=>MP_MCIO_BINDING_TABLE,
+    'trg_mci_outbox_business_immutable'=>MP_MCIO_OUTBOX_TABLE,
+    'trg_mci_outbox_insert_guard'=>MP_MCIO_OUTBOX_TABLE,
+    'trg_mci_outbox_no_delete'=>MP_MCIO_OUTBOX_TABLE,
+], 'all five schema-wide reserved trigger names have one exact owner');
 
 $manifest = [
     'kind'=>'milepost-migration-package',
