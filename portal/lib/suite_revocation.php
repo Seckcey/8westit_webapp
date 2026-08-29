@@ -17,6 +17,26 @@ const SUITE_REVOCATION_CLOCK_SKEW_SECONDS = 60;
 const SUITE_REVOCATION_MAX_ENTRIES = 100000;
 const SUITE_REVOCATION_MAX_BODY_BYTES = 16777216;
 const SUITE_SESSION_VERSION_COMPONENT_MAX = '18446744073709551615';
+const SUITE_AUTHORIZATION_FEED_SECRET_MIN_BYTES = 32;
+const SUITE_AUTHORIZATION_FEED_SECRET_MAX_BYTES = 4096;
+
+/**
+ * Purpose-specific HMAC key for the signed authorization feed.
+ *
+ * This is deliberately not the legacy identity-token sso_secret. RS256-only
+ * consumers must retain feed verification after removing HS256 identity keys.
+ */
+function suite_authorization_feed_secret(array $sso): ?string
+{
+    $secret = $sso['authorization_feed_secret'] ?? null;
+    if (! is_string($secret)
+        || strlen($secret) < SUITE_AUTHORIZATION_FEED_SECRET_MIN_BYTES
+        || strlen($secret) > SUITE_AUTHORIZATION_FEED_SECRET_MAX_BYTES) {
+        return null;
+    }
+
+    return $secret;
+}
 
 /** The issuer's exact unsigned-BIGINT pair, retained as a string on every PHP build. */
 function suite_session_version_valid(mixed $value): bool
@@ -462,11 +482,11 @@ function suite_revocation_write_cache(
 function suite_revocation_current(array $sso, ?callable $fetcher = null, ?int $now = null): array
 {
     $now ??= time();
-    $secret = (string)($sso['sso_secret'] ?? '');
+    $secret = suite_authorization_feed_secret($sso);
     $url = suite_revocation_same_origin_url($sso);
     $path = suite_revocation_cache_path($sso);
     $sessionVersionMode = suite_revocation_session_version_mode($sso);
-    if ($secret === '' || $url === null || $path === null || $sessionVersionMode === null) {
+    if ($secret === null || $url === null || $path === null || $sessionVersionMode === null) {
         return ['status' => 'unavailable', 'reason' => 'configuration_invalid'];
     }
 
