@@ -38,6 +38,38 @@ accepts `otp`, `recovery`, `mfa_trusted_device`, or `passkey` as MFA evidence.
 mode is deployment state and must be verified rather than inferred from this
 contract.
 
+**Authorization-session extension (coordinated consumer-first release,
+2026-08-29):** 8 West ID adds `8west:session_version` as the exact string
+`<user generation>.<tenant generation>`. Both components are canonical
+unsigned BIGINT values from `1` through `18446744073709551615`: no zero,
+leading zero, sign, whitespace, extra component, or numeric coercion is
+permitted. A suite app pins this exact value only when a complete SSO admission
+creates its local session; a newer same-subject cookie never upgrades that
+session in place because the full product, role, tenant, and MFA admission must
+run again.
+
+The HMAC-signed `https://id.8westit.com/suite-revocations.php` feed is the
+request-time authority. Its legacy shape (`generated_at`, `count`, `revoked`)
+remains accepted while consumers deploy first. Once either
+`authorization_count` or `authorizations` appears, both must be present and
+complete. Every authorization is the exact pair `sub` + `session_version`,
+subjects are unique, and no subject may appear in both `revoked` and
+`authorizations`. A versioned feed requires the local pinned subject and version
+to match exactly on every authenticated request; an old session with no pin is
+retired once this inventory appears. Partial, duplicate, overlapping, stale, or
+otherwise malformed signed versioned inventories fail closed and must never be
+treated as legacy absence. In consumer-first `compat` mode, observing either v2
+field creates a one-way no-downgrade latch in the signed cache: a later signed
+legacy response is refused rather than restoring compatibility. After issuer
+acceptance, operators set `session_version_mode` to `strict`; strict mode
+refuses every legacy feed even after cache deletion, restart, or host rebuild.
+
+Consumers refresh the feed at most once per minute. Network, HTTP, or signature
+failure may use a previously verified signed body only while that body's own
+signed `generated_at` remains within 15 minutes; after that, suite access fails
+closed until a trustworthy current snapshot is available. Local-only Milepost
+break-glass sessions do not become suite sessions and are outside this feed.
+
 **Current Milepost MSP-operator addendum (2026-08-10):** 8 West ID also issues the tenant-scoped
 roles `msp_owner`, `msp_admin`, `msp_tech`, and `msp_viewer`. Milepost maps `msp_owner` and
 `msp_admin` to its local `admin`, maps `msp_tech` to local `tech`, and denies `msp_viewer` because
@@ -115,6 +147,11 @@ land in suite apps as their control panel. For that, v1 proposes:
 6. **Identity mapping, never reuse:** a consumer maps the tenant/user claims to its own records
    (Mission Control: Business ↔ tenant ↔ Milepost client folders, 1:many, via a separate stable
    reference key). A consumer never repurposes another product's rows as login accounts.
+7. **Local-session authorization is version-bound.** A suite-created local session pins the
+   exact `sub` and canonical `8west:session_version` admitted at entry. Every authenticated
+   request compares both against the current signed authorization feed. A version change signs
+   out only the stale local session and requires complete SSO admission again; it does not
+   silently rewrite the pin or permanently disable a restorable local account.
 
 ## 5. Producer rules (8 West ID)
 
@@ -167,3 +204,8 @@ land in suite apps as their control panel. For that, v1 proposes:
   test identity minted for the cross-side walkthrough; §2 FACTs re-verified against the live
   issuer (sub immutability, always-present `8west:tenant`, slug stability — no rename path
   exists anywhere in the app). The 8 West ID side signs §8.*
+- *2026-08-29 authorization-session addendum — records the coordinated consumer-first
+  `8west:session_version` and signed authorization-inventory contract, immutable local-session
+  pin, exact per-request comparison, one-way legacy-feed bridge, durable strict-mode rollout,
+  malformed-v2 refusal, and the bounded 60-second refresh / 15-minute signed-cache availability
+  rule.*

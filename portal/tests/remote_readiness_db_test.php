@@ -92,6 +92,7 @@ $libFiles = [
     'render.php',
     'suite_apps.php',
     'suite_preferences.php',
+    'suite_revocation.php',
     'tenancy.php',
 ];
 foreach ($libFiles as $file) {
