@@ -164,7 +164,6 @@ function wfo_expected_foreign_key(string $name, string $schema): array
 /** @return list<array{0:string,1:string}>|null */
 function wfo_check_tokens(string $sql): ?array
 {
-    $sql=str_replace("\\'","'",$sql);
     $tokens=[];
     $length=strlen($sql);
     for ($offset=0;$offset<$length;) {
