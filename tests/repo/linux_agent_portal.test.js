@@ -132,7 +132,13 @@ test('Linux portal tests and shell artifacts are wired into test-only CI with th
     'php portal/tests/linux_installer_test.php',
     'php portal/tests/linux_inventory_db_test.php',
   ]) assert.ok(CI.includes(command), `CI must execute ${command}`);
-  const databaseRun = CI.slice(CI.indexOf('php portal/tests/remote_readiness_db_test.php'), CI.indexOf('\n\n  # ── Job 4'));
+  const databaseJob = CI.match(
+    /^  portal-db-tenancy:\s*$([\s\S]*?)(?=^  [a-z0-9-]+:\s*$|(?![\s\S]))/m
+  );
+  assert.ok(databaseJob, 'the portal-db-tenancy job must be readable by its YAML job boundary');
+  const databaseRun = databaseJob[1].slice(
+    databaseJob[1].indexOf('php portal/tests/remote_readiness_db_test.php')
+  );
   assert.ok(databaseRun.length > 0, 'the database-suite run block must be readable');
   const remoteIndex = databaseRun.indexOf('php portal/tests/remote_readiness_db_test.php');
   const tenancyIndex = databaseRun.indexOf('php portal/tests/tenancy_db_test.php');
