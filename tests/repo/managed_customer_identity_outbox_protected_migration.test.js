@@ -26,6 +26,7 @@ const TENANCY = read('portal/lib/tenancy.php');
 const OPERATOR = read('portal/lib/managed_customer_operator.php');
 const CLIENTS = read('portal/public/clients.php');
 const MIGRATION_DB_TEST = read('tools/deploy/tests/managed_customer_identity_migration_db_test.php');
+const MYSQL_RUNTIME_TEST = read('portal/tests/managed_customer_mysql_test.php');
 
 const FULL = '4de96d087aa460e240603e37a9bdbafc3f1629586b092eb20420bd1ff089235c';
 const EXEC = '3f750d26729aeed6711da1cc17cb7e74c80877e175adefd751f10b2d6c36726c';
@@ -40,6 +41,23 @@ function sourceFiles(root) {
     else if (/\.(?:php|js|mjs|sh)$/i.test(entry.name)) out.push(full);
   }
   return out;
+}
+
+function localPhpRequireClosure(entry) {
+  const seen = new Set();
+  const pending = [entry];
+  while (pending.length > 0) {
+    const file = pending.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const source = read(`portal/lib/${file}`);
+    for (const match of source.matchAll(
+      /require_once\s+__DIR__\s*\.\s*'\/([A-Za-z0-9_.-]+\.php)'\s*;/g
+    )) {
+      if (!seen.has(match[1])) pending.push(match[1]);
+    }
+  }
+  return [...seen].sort();
 }
 
 test('identity outbox migration bytes and catalog/applier pins agree', () => {
@@ -187,6 +205,19 @@ test('manual workflow, exact confirmations, first-release gate, and CI are wired
     'php tools/deploy/tests/managed_customer_identity_migration_db_test.php',
     'php portal/tests/managed_customer_identity_lifecycle_mysql_test.php',
   ]) assert.ok(CI.includes(invocation), `CI invocation missing: ${invocation}`);
+});
+
+test('managed-customer MySQL worker fixture contains its exact local require closure', () => {
+  const fixture = MYSQL_RUNTIME_TEST.match(
+    /\$libDir\s*=\s*\$fixture[\s\S]*?foreach\s*\(\s*\[([\s\S]*?)\]\s+as\s+\$file\s*\)/
+  );
+  assert.ok(fixture, 'managed-customer MySQL fixture allowlist is missing');
+  const copied = [...fixture[1].matchAll(/'([A-Za-z0-9_.-]+\.php)'/g)]
+    .map((match) => match[1]);
+  assert.equal(new Set(copied).size, copied.length,
+    'managed-customer MySQL fixture must not contain duplicate library entries');
+  assert.deepEqual(copied.sort(), localPhpRequireClosure('managed_customer_operator.php'),
+    'managed-customer MySQL fixture must match the operator worker require closure exactly');
 });
 
 test('transactional producer is tenant-scoped, operator-only, and keeps transport absent', () => {
