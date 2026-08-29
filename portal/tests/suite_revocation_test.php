@@ -34,6 +34,19 @@ function rv_response(array $payload, string $secret, ?string $signatureSecret = 
     ];
 }
 
+/** @return array{status:int,body:string,headers:list<string>} */
+function rv_raw_response(string $body, string $secret): array
+{
+    return [
+        'status' => 200,
+        'body' => $body,
+        'headers' => [
+            'HTTP/1.1 200 OK',
+            'X-Suite-Signature: ' . hash_hmac('sha256', $body, $secret),
+        ],
+    ];
+}
+
 /** @return array<string,mixed> */
 function rv_config(string $cachePath, string $secret): array
 {
@@ -60,6 +73,7 @@ $newCache = static function () use (&$cachePaths): string {
 register_shutdown_function(static function () use (&$cachePaths): void {
     foreach ($cachePaths as $path) {
         @unlink($path);
+        @unlink($path . '.lock');
         foreach (glob($path . '.*.tmp') ?: [] as $temp) @unlink($temp);
     }
 });
@@ -229,6 +243,119 @@ $extraLegacy = [...$legacyPayload, 'unexpected' => true];
 rv_check('unknown legacy top-level fields cannot smuggle an incomplete contract',
     suite_revocation_snapshot_from_payload($extraLegacy, $now) === null);
 
+echo "== Signed JSON container shapes ==\n";
+foreach ([(object)[], (object)['0' => (object)[
+    'sub' => $otherSubject,
+    'since' => '2026-08-29 00:00:00',
+    'reason' => 'account_disabled',
+]]] as $index => $revokedObject) {
+    $body = json_encode((object)[
+        'generated_at' => $generatedAt,
+        'count' => $index,
+        'revoked' => $revokedObject,
+    ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    $verifiedShape = suite_revocation_verify_signed_body(
+        $body,
+        hash_hmac('sha256', $body, $secret),
+        $secret,
+        $now,
+    );
+    rv_check('a signed revoked object cannot masquerade as the feed list: shape ' . $index,
+        $verifiedShape === ['status' => 'signed_invalid', 'reason' => 'payload_invalid_or_stale']);
+}
+
+$authorizationObjectBodies = [];
+foreach ([(object)[], (object)['0' => (object)[
+    'sub' => $subject,
+    'session_version' => '7.11',
+]]] as $index => $authorizationObject) {
+    $body = json_encode((object)[
+        'generated_at' => $generatedAt,
+        'count' => 0,
+        'revoked' => [],
+        'authorization_count' => $index,
+        'authorizations' => $authorizationObject,
+    ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    $authorizationObjectBodies[] = $body;
+    $verifiedShape = suite_revocation_verify_signed_body(
+        $body,
+        hash_hmac('sha256', $body, $secret),
+        $secret,
+        $now,
+    );
+    rv_check('a signed authorization object remains a fail-closed v2 inventory: shape ' . $index,
+        $verifiedShape['status'] === 'ok'
+        && $verifiedShape['snapshot']['mode'] === 'invalid'
+        && suite_revocation_decision($verifiedShape, $subject, '7.11')['action'] === 'reauth');
+}
+
+$shapeLatchCache = $newCache();
+$shapeLatchConfig = rv_config($shapeLatchCache, $secret);
+$authorizationObjectResponse = rv_raw_response($authorizationObjectBodies[1], $secret);
+$shapeInvalidFirst = suite_revocation_current(
+    $shapeLatchConfig,
+    static fn(string $url): array => $authorizationObjectResponse,
+    $now,
+);
+$shapeLegacyRollback = suite_revocation_current(
+    $shapeLatchConfig,
+    static fn(string $url): array => rv_response($legacyPayload, $secret),
+    $now + SUITE_REVOCATION_REFRESH_SECONDS + 1,
+);
+rv_check('a signed malformed v2 container latches the contract and blocks a later legacy downgrade',
+    $shapeInvalidFirst['status'] === 'ok'
+    && $shapeInvalidFirst['snapshot']['mode'] === 'invalid'
+    && suite_revocation_cache_saw_versioned_contract($shapeLatchCache, $secret)
+    && $shapeLegacyRollback === ['status' => 'invalid', 'reason' => 'authorization_contract_downgrade']);
+
+$revokedObjectV2Body = json_encode((object)[
+    'generated_at' => $generatedAt,
+    'count' => 0,
+    'revoked' => (object)[],
+    'authorization_count' => 1,
+    'authorizations' => [(object)[
+        'sub' => $subject,
+        'session_version' => '7.11',
+    ]],
+], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+$revokedObjectLatchCache = $newCache();
+$revokedObjectLatchConfig = rv_config($revokedObjectLatchCache, $secret);
+$revokedObjectInvalid = suite_revocation_current(
+    $revokedObjectLatchConfig,
+    static fn(string $url): array => rv_raw_response($revokedObjectV2Body, $secret),
+    $now,
+);
+$revokedObjectLegacyRollback = suite_revocation_current(
+    $revokedObjectLatchConfig,
+    static fn(string $url): array => rv_response($legacyPayload, $secret),
+    $now + SUITE_REVOCATION_REFRESH_SECONDS + 1,
+);
+rv_check('a signed v2 feed with a malformed revoked container also latches before refusing legacy',
+    $revokedObjectInvalid === ['status' => 'invalid', 'reason' => 'payload_invalid_or_stale']
+    && suite_revocation_cache_saw_versioned_contract($revokedObjectLatchCache, $secret)
+    && $revokedObjectLegacyRollback === ['status' => 'invalid', 'reason' => 'authorization_contract_downgrade']);
+
+$blockedCacheParent = tempnam(sys_get_temp_dir(), 'milepost-revocation-blocked-');
+if ($blockedCacheParent === false) {
+    throw new RuntimeException('Could not create blocked-cache test fixture.');
+}
+$blockedCachePath = $blockedCacheParent . DIRECTORY_SEPARATOR . 'snapshot.json';
+$blockedCacheConfig = rv_config($blockedCachePath, $secret);
+$blockedMalformedV2 = suite_revocation_current(
+    $blockedCacheConfig,
+    static fn(string $url): array => rv_raw_response($revokedObjectV2Body, $secret),
+    $now,
+);
+$blockedLegacyRollback = suite_revocation_current(
+    $blockedCacheConfig,
+    static fn(string $url): array => rv_response($legacyPayload, $secret),
+    $now + SUITE_REVOCATION_REFRESH_SECONDS + 1,
+);
+rv_check('an unwritable cache fails closed for malformed v2 and the later legacy response',
+    $blockedMalformedV2 === ['status' => 'invalid', 'reason' => 'cache_persistence_failed']
+    && $blockedLegacyRollback === ['status' => 'invalid', 'reason' => 'cache_persistence_failed']);
+@unlink($blockedCacheParent);
+
 echo "== Signed cache availability boundary ==\n";
 $cache = $newCache();
 $config = rv_config($cache, $secret);
@@ -335,6 +462,34 @@ rv_check('compat mode latches after v2 and rejects a later correctly signed lega
     $versionedFirst['status'] === 'ok'
     && $versionedFirst['snapshot']['mode'] === 'versioned'
     && $legacyRollback === ['status' => 'invalid', 'reason' => 'authorization_contract_downgrade']);
+
+$racingCache = $newCache();
+$racingConfig = rv_config($racingCache, $secret);
+$innerVersioned = null;
+$outerLegacy = suite_revocation_current(
+    $racingConfig,
+    static function (string $url) use (
+        &$innerVersioned,
+        $racingConfig,
+        $freshVersionedResponse,
+        $freshLegacyResponse,
+        $now,
+    ): array {
+        $innerVersioned = suite_revocation_current(
+            $racingConfig,
+            static fn(string $innerUrl): array => $freshVersionedResponse,
+            $now,
+        );
+        return $freshLegacyResponse;
+    },
+    $now,
+);
+rv_check('an in-flight legacy response cannot overwrite a concurrently committed v2 snapshot',
+    is_array($innerVersioned)
+    && $innerVersioned['status'] === 'ok'
+    && $innerVersioned['snapshot']['mode'] === 'versioned'
+    && $outerLegacy === ['status' => 'invalid', 'reason' => 'authorization_contract_downgrade']
+    && suite_revocation_cache_saw_versioned_contract($racingCache, $secret));
 $afterRollbackFailure = suite_revocation_current($latchConfig, $networkDown, $now + 62);
 rv_check('a refused legacy rollback cannot overwrite the signed v2 cache',
     $afterRollbackFailure['status'] === 'ok'

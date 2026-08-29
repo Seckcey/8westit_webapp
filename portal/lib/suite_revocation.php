@@ -94,10 +94,13 @@ function suite_revocation_since_valid(mixed $value): bool
  *   revoked:array<string,array{since:string,reason:string}>,
  *   authorizations:array<string,string>}|null
  */
-function suite_revocation_snapshot_from_payload(mixed $payload, int $now): ?array
+function suite_revocation_snapshot_from_payload(mixed $payload, int $now, mixed $shape = null): ?array
 {
     if (!is_array($payload)
         || array_is_list($payload)
+        || ($shape !== null && (!$shape instanceof stdClass
+            || !property_exists($shape, 'revoked')
+            || !is_array($shape->revoked)))
         || !is_string($payload['generated_at'] ?? null)
         || !is_int($payload['count'] ?? null)
         || $payload['count'] < 0
@@ -116,8 +119,9 @@ function suite_revocation_snapshot_from_payload(mixed $payload, int $now): ?arra
     }
 
     $revoked = [];
-    foreach ($payload['revoked'] as $entry) {
-        if (!is_array($entry)
+    foreach ($payload['revoked'] as $index => $entry) {
+        if (($shape !== null && !(($shape->revoked[$index] ?? null) instanceof stdClass))
+            || !is_array($entry)
             || array_is_list($entry)
             || !suite_revocation_exact_keys($entry, ['reason', 'since', 'sub'])
             || !suite_revocation_subject_valid($entry['sub'] ?? null)
@@ -155,6 +159,8 @@ function suite_revocation_snapshot_from_payload(mixed $payload, int $now): ?arra
     $authorizations = [];
     if ($hasAuthorizations
         && $hasAuthorizationCount
+        && ($shape === null || (property_exists($shape, 'authorizations')
+            && is_array($shape->authorizations)))
         && suite_revocation_exact_keys(
             $payload,
             ['authorization_count', 'authorizations', 'count', 'generated_at', 'revoked'],
@@ -167,8 +173,9 @@ function suite_revocation_snapshot_from_payload(mixed $payload, int $now): ?arra
         && $payload['authorization_count'] === count($payload['authorizations'])) {
         $candidate = [];
         $valid = true;
-        foreach ($payload['authorizations'] as $entry) {
-            if (!is_array($entry)
+        foreach ($payload['authorizations'] as $index => $entry) {
+            if (($shape !== null && !(($shape->authorizations[$index] ?? null) instanceof stdClass))
+                || !is_array($entry)
                 || array_is_list($entry)
                 || !suite_revocation_exact_keys($entry, ['session_version', 'sub'])
                 || !suite_revocation_subject_valid($entry['sub'] ?? null)
@@ -212,11 +219,12 @@ function suite_revocation_verify_signed_body(
     }
 
     try {
+        $shape = json_decode($body, false, 16, JSON_THROW_ON_ERROR);
         $payload = json_decode($body, true, 16, JSON_THROW_ON_ERROR);
     } catch (JsonException) {
         return ['status' => 'signed_invalid', 'reason' => 'payload_invalid'];
     }
-    $snapshot = suite_revocation_snapshot_from_payload($payload, $now);
+    $snapshot = suite_revocation_snapshot_from_payload($payload, $now, $shape);
     if ($snapshot === null) {
         return ['status' => 'signed_invalid', 'reason' => 'payload_invalid_or_stale'];
     }
@@ -375,19 +383,34 @@ function suite_revocation_read_cache(string $path, string $secret, int $now): ?a
 function suite_revocation_cache_saw_versioned_contract(string $path, string $secret): bool
 {
     $cached = suite_revocation_read_cache_envelope($path);
-    if ($cached === null
-        || $secret === ''
-        || strlen($cached['body']) > SUITE_REVOCATION_MAX_BODY_BYTES
-        || preg_match('/^[a-f0-9]{64}$/D', $cached['signature']) !== 1
-        || !hash_equals(hash_hmac('sha256', $cached['body'], $secret), $cached['signature'])) {
+    return $cached !== null
+        && suite_revocation_signed_body_saw_versioned_contract(
+            $cached['body'],
+            $cached['signature'],
+            $secret,
+        );
+}
+
+/** A signed top-level v2 marker is an irreversible contract observation. */
+function suite_revocation_signed_body_saw_versioned_contract(
+    string $body,
+    string $signature,
+    string $secret,
+): bool {
+    if ($secret === ''
+        || strlen($body) > SUITE_REVOCATION_MAX_BODY_BYTES
+        || preg_match('/^[a-f0-9]{64}$/D', $signature) !== 1
+        || !hash_equals(hash_hmac('sha256', $body, $secret), $signature)) {
         return false;
     }
     try {
-        $payload = json_decode($cached['body'], true, 16, JSON_THROW_ON_ERROR);
+        $shape = json_decode($body, false, 16, JSON_THROW_ON_ERROR);
+        $payload = json_decode($body, true, 16, JSON_THROW_ON_ERROR);
     } catch (JsonException) {
         return false;
     }
-    return is_array($payload)
+    return $shape instanceof stdClass
+        && is_array($payload)
         && !array_is_list($payload)
         && (array_key_exists('authorizations', $payload)
             || array_key_exists('authorization_count', $payload));
@@ -398,8 +421,8 @@ function suite_revocation_write_cache(
     int $fetchedAt,
     string $body,
     string $signature,
-): void {
-    if (is_link($path)) return;
+): bool {
+    if (is_link($path)) return false;
     try {
         $encoded = json_encode([
             'cache_version' => SUITE_REVOCATION_CACHE_VERSION,
@@ -408,14 +431,18 @@ function suite_revocation_write_cache(
             'signature' => $signature,
         ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     } catch (JsonException) {
-        return;
+        return false;
     }
 
     $temp = $path . '.' . bin2hex(random_bytes(8)) . '.tmp';
     try {
-        if (@file_put_contents($temp, $encoded, LOCK_EX) === false) return;
-        @chmod($temp, 0600);
-        @rename($temp, $path);
+        if (@file_put_contents($temp, $encoded, LOCK_EX) === false) return false;
+        if (!@chmod($temp, 0600) || !@rename($temp, $path)) return false;
+        $written = suite_revocation_read_cache_envelope($path);
+        return $written !== null
+            && $written['fetched_at'] === $fetchedAt
+            && hash_equals($written['body'], $body)
+            && hash_equals($written['signature'], $signature);
     } finally {
         @unlink($temp);
     }
@@ -467,20 +494,53 @@ function suite_revocation_current(array $sso, ?callable $fetcher = null, ?int $n
         if ($cachedMayAuthorize) return ['status' => 'ok', 'snapshot' => $cached['verified']['snapshot']];
         return ['status' => 'unavailable', 'reason' => 'signature_missing_or_duplicate'];
     }
+    $signedVersionedContract = suite_revocation_signed_body_saw_versioned_contract(
+        $response['body'],
+        $signature,
+        $secret,
+    );
     $verified = suite_revocation_verify_signed_body($response['body'], $signature, $secret, $now);
     if ($verified['status'] === 'untrusted') {
         if ($cachedMayAuthorize) return ['status' => 'ok', 'snapshot' => $cached['verified']['snapshot']];
         return ['status' => 'unavailable', 'reason' => $verified['reason']];
     }
-    if ($verified['status'] !== 'ok') {
+    if ($verified['status'] !== 'ok' && !$signedVersionedContract) {
         return ['status' => 'invalid', 'reason' => $verified['reason']];
     }
-    if ($versionedContractSeen && $verified['snapshot']['mode'] === 'legacy') {
-        return ['status' => 'invalid', 'reason' => 'authorization_contract_downgrade'];
-    }
 
-    suite_revocation_write_cache($path, $now, $response['body'], $signature);
-    return ['status' => 'ok', 'snapshot' => $verified['snapshot']];
+    // Fetches may overlap. Serialize the final contract recheck and cache
+    // replacement so a slower legacy response can never overwrite a v2
+    // snapshot committed by another request while this one was in flight.
+    $lockPath = $path . '.lock';
+    if (is_link($lockPath) || ($lock = @fopen($lockPath, 'c+b')) === false) {
+        return ['status' => 'invalid', 'reason' => 'cache_persistence_failed'];
+    }
+    try {
+        if (!@flock($lock, LOCK_EX)) {
+            return ['status' => 'invalid', 'reason' => 'cache_persistence_failed'];
+        }
+        @chmod($lockPath, 0600);
+
+        $versionedContractSeenAtCommit = $sessionVersionMode === 'strict'
+            || suite_revocation_cache_saw_versioned_contract($path, $secret);
+        if ($verified['status'] !== 'ok') {
+            if (!suite_revocation_write_cache($path, $now, $response['body'], $signature)) {
+                return ['status' => 'invalid', 'reason' => 'cache_persistence_failed'];
+            }
+            return ['status' => 'invalid', 'reason' => $verified['reason']];
+        }
+        if ($versionedContractSeenAtCommit && $verified['snapshot']['mode'] === 'legacy') {
+            return ['status' => 'invalid', 'reason' => 'authorization_contract_downgrade'];
+        }
+
+        if (!suite_revocation_write_cache($path, $now, $response['body'], $signature)) {
+            return ['status' => 'invalid', 'reason' => 'cache_persistence_failed'];
+        }
+        return ['status' => 'ok', 'snapshot' => $verified['snapshot']];
+    } finally {
+        @flock($lock, LOCK_UN);
+        fclose($lock);
+    }
 }
 
 /**

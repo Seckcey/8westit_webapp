@@ -14,12 +14,43 @@ require_once __DIR__ . '/suite_revocation.php';
 /** Suite-wide MFA event contract shared by every 8 West IT 365 consumer. */
 const SUITE_MFA_POLICY_VERSION = 'suite-mfa-v1';
 const SUITE_MFA_METHODS = ['otp', 'recovery', 'mfa_trusted_device', 'passkey'];
+const SUITE_KNOWN_AMR = ['pwd', ...SUITE_MFA_METHODS];
 const SUITE_MFA_POLICY_MAX_AGE = 2592000;
 
 function suite_mfa_policy_mode(mixed $value): string
 {
     $mode = is_string($value) ? strtolower(trim($value)) : '';
     return in_array($mode, ['off', 'report', 'enforce'], true) ? $mode : 'report';
+}
+
+function suite_amr_valid(mixed $methods): bool
+{
+    if (!is_array($methods) || !array_is_list($methods) || count($methods) > 10) return false;
+    $seen = [];
+    foreach ($methods as $method) {
+        if (!is_string($method)
+            || !in_array($method, SUITE_KNOWN_AMR, true)
+            || in_array($method, $seen, true)) {
+            return false;
+        }
+        $seen[] = $method;
+    }
+    return true;
+}
+
+function suite_products_valid(mixed $products): bool
+{
+    if (!is_array($products) || !array_is_list($products) || count($products) > 64) return false;
+    $seen = [];
+    foreach ($products as $product) {
+        if (!is_string($product)
+            || preg_match('/^[a-z][a-z0-9_]{0,31}$/D', $product) !== 1
+            || in_array($product, $seen, true)) {
+            return false;
+        }
+        $seen[] = $product;
+    }
+    return true;
 }
 
 /** @return array{compliant: bool, reason: string} */
@@ -41,7 +72,10 @@ function suite_mfa_policy_evaluate(array $claims, int $now, int $maxAge, int $cl
     }
 
     $methods = $claims['amr'] ?? null;
-    if (! is_array($methods) || array_intersect($methods, SUITE_MFA_METHODS) === []) {
+    if (!suite_amr_valid($methods)) {
+        return ['compliant' => false, 'reason' => 'amr_invalid'];
+    }
+    if (array_intersect($methods, SUITE_MFA_METHODS) === []) {
         return ['compliant' => false, 'reason' => 'mfa_method_missing'];
     }
 
@@ -63,6 +97,48 @@ function suite_jwt_b64url_decode(string $data): string
     return base64_decode(strtr($data, '-_', '+/') . str_repeat('=', (4 - strlen($data) % 4) % 4));
 }
 
+/** @return array{0: array<string,mixed>|null, 1: string|null} */
+function suite_jwt_decode_header_reason(string $encodedHeader, string $expectedAlgorithm): array
+{
+    $raw = suite_jwt_b64url_decode($encodedHeader);
+    $shape = json_decode($raw, false);
+    $header = json_decode($raw, true);
+    if (!$shape instanceof stdClass
+        || !is_array($header)
+        || ($header['alg'] ?? null) !== $expectedAlgorithm
+        || (property_exists($shape, 'crit')
+            && (!is_array($shape->crit) || ($header['crit'] ?? null) !== []))) {
+        return [null, 'unexpected_algorithm'];
+    }
+    return [$header, null];
+}
+
+/** @return array{0: array<string,mixed>|null, 1: string|null} */
+function suite_jwt_decode_claims_reason(string $encodedBody): array
+{
+    $raw = suite_jwt_b64url_decode($encodedBody);
+    $shape = json_decode($raw, false);
+    $payload = json_decode($raw, true);
+    if (!$shape instanceof stdClass || !is_array($payload) || array_is_list($payload)) {
+        return [null, 'bad_payload'];
+    }
+    if (array_key_exists('aud', $payload)
+        || array_key_exists('nonce', $payload)
+        || array_key_exists('azp', $payload)) {
+        return [null, 'token_type_invalid'];
+    }
+    if ((property_exists($shape, 'amr') && !is_array($shape->amr))
+        || (array_key_exists('amr', $payload) && !suite_amr_valid($payload['amr']))) {
+        return [null, 'amr_invalid'];
+    }
+    if ((property_exists($shape, '8west:products') && !is_array($shape->{'8west:products'}))
+        || (array_key_exists('8west:products', $payload)
+            && !suite_products_valid($payload['8west:products']))) {
+        return [null, 'products_invalid'];
+    }
+    return [$payload, null];
+}
+
 /** Returns the payload array, or null on any failure (bad sig, expired, wrong issuer). */
 function suite_jwt_verify(string $token, string $secret, string $issuer): ?array
 {
@@ -70,14 +146,14 @@ function suite_jwt_verify(string $token, string $secret, string $issuer): ?array
     if (count($parts) !== 3) return null;
     [$header, $body, $sig] = $parts;
 
-    $decodedHeader = json_decode(suite_jwt_b64url_decode($header), true);
-    if (!is_array($decodedHeader) || ($decodedHeader['alg'] ?? '') !== 'HS256') return null;
+    [$decodedHeader] = suite_jwt_decode_header_reason($header, 'HS256');
+    if ($decodedHeader === null) return null;
 
     $expected = rtrim(strtr(base64_encode(hash_hmac('sha256', "$header.$body", $secret, true)), '+/', '-_'), '=');
     if (!hash_equals($expected, $sig)) return null;
 
-    $payload = json_decode(suite_jwt_b64url_decode($body), true);
-    if (!is_array($payload)) return null;
+    [$payload] = suite_jwt_decode_claims_reason($body);
+    if ($payload === null) return null;
     if (($payload['iss'] ?? '') !== $issuer) return null;
     if (($payload['exp'] ?? 0) < time()) return null;
     if (empty($payload['sub']) || empty($payload['email'])) return null;
@@ -103,16 +179,14 @@ function suite_jwt_verify_reason(string $token, string $secret, string $issuer):
     if (count($parts) !== 3) return [null, 'malformed_token'];
     [$header, $body, $sig] = $parts;
 
-    $decodedHeader = json_decode(suite_jwt_b64url_decode($header), true);
-    if (!is_array($decodedHeader) || ($decodedHeader['alg'] ?? '') !== 'HS256') {
-        return [null, 'unexpected_algorithm'];
-    }
+    [$decodedHeader, $headerReason] = suite_jwt_decode_header_reason($header, 'HS256');
+    if ($decodedHeader === null) return [null, $headerReason];
 
     $expected = rtrim(strtr(base64_encode(hash_hmac('sha256', "$header.$body", $secret, true)), '+/', '-_'), '=');
     if (!hash_equals($expected, $sig)) return [null, 'bad_signature'];
 
-    $payload = json_decode(suite_jwt_b64url_decode($body), true);
-    if (!is_array($payload)) return [null, 'bad_payload'];
+    [$payload, $payloadReason] = suite_jwt_decode_claims_reason($body);
+    if ($payload === null) return [null, $payloadReason];
     if (($payload['iss'] ?? '') !== $issuer) return [null, 'wrong_issuer'];
     if (($payload['exp'] ?? 0) < time()) return [null, 'expired_token'];
     if (empty($payload['sub']) || empty($payload['email'])) return [null, 'missing_claims'];
@@ -155,8 +229,8 @@ function suite_jwt_verify_rs256_reason(string $token, array $jwks, string $issue
     $parts = explode('.', $token);
     if (count($parts) !== 3) return [null, 'malformed_token'];
     [$header, $body, $sig] = $parts;
-    $decodedHeader = json_decode(suite_jwt_b64url_decode($header), true);
-    if (!is_array($decodedHeader) || ($decodedHeader['alg'] ?? '') !== 'RS256') return [null, 'unexpected_algorithm'];
+    [$decodedHeader, $headerReason] = suite_jwt_decode_header_reason($header, 'RS256');
+    if ($decodedHeader === null) return [null, $headerReason];
     $kid = (string)($decodedHeader['kid'] ?? '');
     if ($kid === '') return [null, 'missing_kid'];
     $match = null;
@@ -169,8 +243,8 @@ function suite_jwt_verify_rs256_reason(string $token, array $jwks, string $issue
     if (openssl_verify($header . '.' . $body, suite_jwt_b64url_decode($sig), $publicKey, OPENSSL_ALGO_SHA256) !== 1) {
         return [null, 'bad_signature'];
     }
-    $payload = json_decode(suite_jwt_b64url_decode($body), true);
-    if (!is_array($payload)) return [null, 'bad_payload'];
+    [$payload, $payloadReason] = suite_jwt_decode_claims_reason($body);
+    if ($payload === null) return [null, $payloadReason];
     if (($payload['iss'] ?? '') !== $issuer) return [null, 'wrong_issuer'];
     if (($payload['exp'] ?? 0) < time()) return [null, 'expired_token'];
     if (empty($payload['sub']) || empty($payload['email'])) return [null, 'missing_claims'];
@@ -232,7 +306,13 @@ function suite_jwt_verify_configured(string $token, array $sso): array
  */
 function suite_sso_refuse(string $reason, ?string $subject = null): bool
 {
-    audit(null, null, 'sso_deny', 'reason=' . $reason . ($subject !== null ? ' sub=' . $subject : ''));
+    [, $testAuditSink] = auth_hermetic_test_dependencies();
+    $detail = 'reason=' . $reason . ($subject !== null ? ' sub=' . $subject : '');
+    if ($testAuditSink !== null) {
+        $testAuditSink(null, null, 'sso_deny', $detail);
+    } else {
+        audit(null, null, 'sso_deny', $detail);
+    }
     return false;
 }
 
@@ -510,6 +590,9 @@ function current_user(): ?array
 
     [$claims, $claimReason] = suite_sso_current_claims_reason();
     if ($claims === null) return auth_session_refuse($claimReason ?? 'token_rejected', $testAuditSink);
+    if (array_key_exists('amr', $claims) && !suite_amr_valid($claims['amr'])) {
+        return auth_session_refuse('amr_invalid', $testAuditSink);
+    }
 
     $session = suite_sso_session_decision($user, $tenantRow, $claims, $_SESSION);
     if (!$session['ok']) return auth_session_refuse($session['reason'], $testAuditSink);
@@ -676,6 +759,7 @@ function suite_sso_pick_user(?array $byEmail, ?array $byLocalPart): ?array
 
 function suite_sso_attempt(): bool
 {
+    [$testPdo] = auth_hermetic_test_dependencies();
     if (auth_request_session_refused()) return false;
     $sso = cfg('suite_sso', []);
     if (!is_array($sso) || empty($sso['enabled'])) return false; // kill-switch: intentional, not a deny
@@ -692,11 +776,14 @@ function suite_sso_attempt(): bool
     if (!$sessionVersionClaim['valid']) {
         return suite_sso_refuse('session_version_invalid', $subject);
     }
+    if (array_key_exists('amr', $claims) && !suite_amr_valid($claims['amr'])) {
+        return suite_sso_refuse('amr_invalid', $subject);
+    }
 
     // Validate the configured mode against the live registry before this path can provision a user
     // or mutate an authenticated session. Reuse the result below; ordinary mode validation is cached
     // for the rest of this request, but keeping the value explicit makes the admission decision clear.
-    $runtimeMode = tenant_mode();
+    $runtimeMode = tenant_mode($testPdo);
 
     $policyMode = suite_mfa_policy_mode($sso['mfa_policy_mode'] ?? 'report');
     $policy = $policyMode === 'off'

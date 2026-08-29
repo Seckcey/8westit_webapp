@@ -47,6 +47,20 @@ policy_check(
     suite_mfa_policy_evaluate($passkeyOnly, $now, 2592000)['compliant'],
     'passkey-only authentication refused',
 );
+policy_check(suite_amr_valid(['passkey']), 'passkey was not in the closed authentication-method set');
+$unknownWithPasskey = array_replace($valid, ['amr' => ['passkey', 'future_factor']]);
+policy_check(
+    suite_mfa_policy_evaluate($unknownWithPasskey, $now, 2592000)['reason'] === 'amr_invalid',
+    'an unknown method was hidden beside a passkey',
+);
+policy_check(!suite_amr_valid(['passkey', 'passkey']), 'duplicate authentication methods were accepted');
+policy_check(suite_products_valid(['milepost', 'future_product']), 'valid future product key was refused');
+policy_check(!suite_products_valid(['milepost', 123]), 'mixed-type product list was accepted');
+policy_check(!suite_products_valid(['milepost', 'milepost']), 'duplicate product key was accepted');
+policy_check(!suite_products_valid(array_map(
+    static fn(int $index): string => 'product_' . $index,
+    range(1, 65),
+)), 'oversized product list was accepted');
 policy_check(! suite_mfa_policy_evaluate([], $now, 2592000)['compliant'], 'legacy claims accepted');
 $passwordOnly = array_replace($valid, ['amr' => ['pwd']]);
 policy_check(suite_mfa_policy_evaluate($passwordOnly, $now, 2592000)['reason'] === 'mfa_method_missing', 'password-only method accepted');
