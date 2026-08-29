@@ -4,8 +4,8 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-08-29 (managed-customer identity v2 empty outbox foundation built source-only; not migrated,
-activated, or deployed). Documentation ownership reconciliation:
+Last revised: 2026-08-29 (managed-customer identity v2 dark transactional producer built source-only on its
+empty outbox foundation; not merged, migrated, activated, or deployed). Documentation ownership reconciliation:
 2026-08-26 —
 **Customer Service Tools ownership is reconciled across the 8 West IT 365 repositories.** Smarter Alerts v1,
 scheduled-script custom metrics, and RS256-only suite-token verification are live. Self-Healing v2 and tenant
@@ -52,19 +52,22 @@ identity grants, financial records, tickets, or endpoint actions. Safeharbor's o
 are authoritative for the customer-service capabilities; the repository-scoped Phase 8 scores preserved below
 are dated historical measurements, not a current cross-repository recalculation.
 
-### Managed-customer identity v2 foundation (2026-08-29; BUILT — NOT MIGRATED / NOT ACTIVE)
+### Managed-customer identity v2 producer (2026-08-29; BUILT — NOT MERGED / MIGRATED / ACTIVE)
 
 Milepost now has a protected, additive plan for an empty permanent 8 West ID customer binding table and an
-empty destination-specific v2 outbox, plus caller-less tenant-scoped storage helpers and MySQL/pure/repository
-test gates. It blocks the 8 West IT master customer UUID, freezes the permanent identity slug, keeps weekly
-report and owner-invite emails separate, fixes the only customer role to `client_owner`, requires active
-version 1 and strictly ordered later lifecycle events, and permits delivery bookkeeping without changing
-business-event bytes. Inactive history is retained and does not change Safeharbor.
+empty destination-specific v2 outbox, plus a dark CLI-only transactional producer and PHP/Node/MySQL gates.
+The first binding can be created only in the exact provider tenant `8west`; client, Safeharbor v1 event, ID
+binding, and ID v2 event commit together. Bound rename/delete actions advance both histories contiguously or
+roll back, while ordinary browser creation and every unbound customer keep the existing v1 behavior. The
+producer blocks the 8 West IT master customer UUID, freezes the permanent identity slug, keeps weekly report
+and owner-invite emails separate, and fixes the only customer role to `client_owner`.
 
-This is shelves, locks, and a tested blank form only. It performs no backfill and has no portal caller,
-sender, receiver, configuration, cron, invitation, report delivery, billing mutation, endpoint control, or
-Safeharbor change. The migration has not been applied and the source has not been deployed. The existing live
-Milepost-to-Safeharbor v1 bytes, worker, and behavior stay separate and unchanged. See
+This is still unshipped source. It performs no backfill and adds no sender, configuration, scheduled worker,
+invitation, user/role grant, report delivery, billing mutation, endpoint control, or network call. ID v2 has no
+delivery path. The migration has not been applied and the source has not been deployed. Initial onboarding does
+freeze a normal Safeharbor v1 row, which is immediately eligible for the existing live one-minute worker under
+its current allowlist; therefore the first production apply requires a separately authorized and trapped
+Safeharbor canary or sender-off window. The v1 wire bytes and worker stay separate and unchanged. See
 [`MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md`](MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md) and the
 [`protected foundation runbook`](deployment/MANAGED_CUSTOMER_IDENTITY_OUTBOX_DB_FOUNDATION_2026_08_29.md).
 

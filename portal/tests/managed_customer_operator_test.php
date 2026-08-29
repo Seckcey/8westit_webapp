@@ -38,7 +38,10 @@ $configDir = $fixture . DIRECTORY_SEPARATOR . 'portal' . DIRECTORY_SEPARATOR . '
 if (!mkdir($libDir, 0700, true) || !mkdir($configDir, 0700, true)) {
     fwrite(STDERR, "Could not create operator fixture.\n"); exit(2);
 }
-foreach (['bootstrap.php', 'tenancy.php', 'managed_customer.php', 'managed_customer_operator.php'] as $file) {
+foreach ([
+    'bootstrap.php', 'tenancy.php', 'managed_customer.php', 'managed_customer_identity_v2.php',
+    'managed_customer_identity.php', 'installer_delivery.php', 'managed_customer_operator.php',
+] as $file) {
     if (!copy($repoRoot . '/portal/lib/' . $file, $libDir . DIRECTORY_SEPARATOR . $file)) {
         fwrite(STDERR, "Could not copy operator fixture library.\n"); exit(2);
     }
@@ -63,6 +66,7 @@ if (file_put_contents($configDir . DIRECTORY_SEPARATOR . 'config.php', $fixtureC
 }
 if (!function_exists('mb_internal_encoding')) { function mb_internal_encoding($encoding = null) { return true; } }
 if (!function_exists('mb_strlen')) { function mb_strlen($value, $encoding = null) { return strlen((string)$value); } }
+if (!function_exists('mb_strtolower')) { function mb_strtolower($value, $encoding = null) { return strtolower((string)$value); } }
 if (!function_exists('mb_substr')) {
     function mb_substr($value, $start, $length = null, $encoding = null) {
         return substr((string)$value, (int)$start, $length === null ? null : (int)$length);
@@ -88,6 +92,17 @@ $pdo->exec('CREATE TABLE managed_customer_outbox (
     last_error TEXT NOT NULL DEFAULT \'\', last_http_status INTEGER NULL, next_attempt_at TEXT NOT NULL,
     delivered_at TEXT NULL, dead_lettered_at TEXT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(suite_customer_id,source_version))');
+$pdo->exec('CREATE TABLE managed_customer_identity_bindings (
+    tenant_id INTEGER NOT NULL, suite_customer_id TEXT NOT NULL, identity_tenant_slug TEXT NOT NULL UNIQUE,
+    weekly_report_email TEXT NOT NULL, owner_invite_email TEXT NULL, owner_role TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(tenant_id,suite_customer_id))');
+$pdo->exec('CREATE TABLE managed_customer_identity_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, suite_customer_id TEXT NOT NULL,
+    event_id TEXT NOT NULL UNIQUE, source_version INTEGER NOT NULL, status TEXT NOT NULL,
+    payload_json TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 10,
+    error_code TEXT NOT NULL DEFAULT \'\', http_status INTEGER NULL, next_attempt_at TEXT NOT NULL,
+    delivered_at TEXT NULL, dead_lettered_at TEXT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(tenant_id,suite_customer_id,source_version))');
 $pdo->exec("INSERT INTO tenants(id,slug,name,status) VALUES
     (1,'8west','8 West','active'),(2,'other','Other','active')");
 $pdo->exec("INSERT INTO clients(tenant_id,name,notes) VALUES
@@ -165,6 +180,154 @@ $duplicateCreate = mp_managed_customer_operator_run(
 operator_check($duplicateCreate['exit_code'] === 1 && $duplicateCreate['payload']['error'] === 'operation_refused'
     && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE tenant_id=1 AND name='8 West IT'")->fetchColumn() === 1,
     'one-shot create refuses an exact duplicate instead of choosing or duplicating it');
+
+$identityWeekly = 'reports@example.com';
+$identityInvite = 'owner@example.com';
+$identitySignerSecret = str_repeat('fixture-only-plan-signing-key-', 2);
+$identitySigner = static function (string $context, string $canonical) use ($identitySignerSecret): string {
+    return hash_hmac(
+        'sha256',
+        $canonical,
+        hash_hmac('sha256', $context, $identitySignerSecret, true)
+    );
+};
+$identityArgs = [
+    'operator.php', 'create-identity', '--tenant=8west', '--name=8 West Lifestyle',
+    '--identity-tenant-slug=8-west-lifestyle', '--weekly-report-email=' . $identityWeekly,
+    '--owner-invite-email=' . $identityInvite,
+];
+$beforeIdentityPlan = serialize([
+    $pdo->query('SELECT * FROM clients ORDER BY id')->fetchAll(),
+    $pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll(),
+    $pdo->query('SELECT * FROM managed_customer_identity_bindings ORDER BY suite_customer_id')->fetchAll(),
+    $pdo->query('SELECT * FROM managed_customer_identity_outbox ORDER BY id')->fetchAll(),
+]);
+$identityNoSecret = mp_managed_customer_operator_run(
+    array_merge($identityArgs, ['--mode=plan']),
+    $pdo
+);
+operator_check($identityNoSecret['exit_code'] === 1
+    && $identityNoSecret['payload']['error'] === 'operation_refused'
+    && serialize([
+        $pdo->query('SELECT * FROM clients ORDER BY id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_identity_bindings ORDER BY suite_customer_id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_identity_outbox ORDER BY id')->fetchAll(),
+    ]) === $beforeIdentityPlan,
+    'identity planning fails closed without a validated server-only confirmation secret');
+$identityPlan = mp_managed_customer_operator_run(
+    array_merge($identityArgs, ['--mode=plan']),
+    $pdo,
+    null,
+    $identitySigner
+);
+$identityConfirmation = (string)($identityPlan['payload']['confirmation_required'] ?? '');
+$identityPlanOutput = mp_managed_customer_operator_output($identityPlan['payload']);
+operator_check($identityPlan['exit_code'] === 0 && $identityPlan['payload']['eligible'] === true
+    && preg_match('/^APPLY MANAGED CUSTOMER IDENTITY CREATE :: plan-hmac-v1=[a-f0-9]{64}$/D',
+        $identityConfirmation) === 1
+    && $identityPlan['payload']['safeharbor_v1_apply_effect'] === 'queued_for_existing_dispatch_policy'
+    && $identityPlan['payload']['identity_v2_apply_effect'] === 'stored_locally_without_delivery'
+    && !str_contains($identityPlanOutput, $identityWeekly)
+    && !str_contains($identityPlanOutput, $identityInvite)
+    && !str_contains($identityPlanOutput, hash('sha256', $identityWeekly))
+    && !str_contains($identityPlanOutput, hash('sha256', $identityInvite))
+    && serialize([
+        $pdo->query('SELECT * FROM clients ORDER BY id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_identity_bindings ORDER BY suite_customer_id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_identity_outbox ORDER BY id')->fetchAll(),
+    ]) === $beforeIdentityPlan,
+    'identity create plan is zero-write, provider-bound, and prints only an opaque plan HMAC');
+$changedReportArgs = array_map(
+    static fn(string $arg): string => str_starts_with($arg, '--weekly-report-email=')
+        ? '--weekly-report-email=changed@example.com'
+        : $arg,
+    $identityArgs
+);
+$changedReportPlan = mp_managed_customer_operator_run(
+    array_merge($changedReportArgs, ['--mode=plan']),
+    $pdo,
+    null,
+    $identitySigner
+);
+$changedAddress = mp_managed_customer_operator_run(
+    array_merge(
+        $changedReportArgs,
+        ['--mode=apply', '--confirm=' . $identityConfirmation]
+    ),
+    $pdo,
+    null,
+    $identitySigner
+);
+operator_check($changedReportPlan['exit_code'] === 0
+    && $changedReportPlan['payload']['confirmation_required'] !== $identityConfirmation
+    && $changedAddress['exit_code'] === 2
+    && $changedAddress['payload']['error'] === 'invalid_arguments'
+    && serialize([
+        $pdo->query('SELECT * FROM clients ORDER BY id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_identity_bindings ORDER BY suite_customer_id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_identity_outbox ORDER BY id')->fetchAll(),
+    ]) === $beforeIdentityPlan,
+    'identity HMAC changes and apply refuses when the one report recipient option changes');
+$changedInviteArgs = array_map(
+    static fn(string $arg): string => str_starts_with($arg, '--owner-invite-email=')
+        ? '--owner-invite-email=changed-owner@example.com'
+        : $arg,
+    $identityArgs
+);
+$changedInvitePlan = mp_managed_customer_operator_run(
+    array_merge($changedInviteArgs, ['--mode=plan']),
+    $pdo,
+    null,
+    $identitySigner
+);
+$changedInvite = mp_managed_customer_operator_run(
+    array_merge(
+        $changedInviteArgs,
+        ['--mode=apply', '--confirm=' . $identityConfirmation]
+    ),
+    $pdo,
+    null,
+    $identitySigner
+);
+operator_check($changedInvitePlan['exit_code'] === 0
+    && $changedInvitePlan['payload']['confirmation_required'] !== $identityConfirmation
+    && $changedInvite['exit_code'] === 2
+    && $changedInvite['payload']['error'] === 'invalid_arguments'
+    && serialize([
+        $pdo->query('SELECT * FROM clients ORDER BY id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_identity_bindings ORDER BY suite_customer_id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_identity_outbox ORDER BY id')->fetchAll(),
+    ]) === $beforeIdentityPlan,
+    'identity HMAC changes and apply refuses when the one invite recipient option changes');
+$identityCreated = mp_managed_customer_operator_run(
+    array_merge($identityArgs, ['--mode=apply', '--confirm=' . $identityConfirmation]),
+    $pdo,
+    null,
+    $identitySigner
+);
+$identityClientId = (int)($identityCreated['payload']['client_id'] ?? 0);
+$identityCustomerId = (string)($identityCreated['payload']['customer_id'] ?? '');
+$identityEventId = (string)($identityCreated['payload']['event_id'] ?? '');
+$identityOutput = mp_managed_customer_operator_output($identityCreated['payload']);
+operator_check($identityCreated['exit_code'] === 0 && $identityCreated['payload']['created'] === true
+    && $identityCreated['payload']['safeharbor_v1_queued'] === true
+    && $identityCreated['payload']['safeharbor_v1_delivery'] === 'existing_dispatch_policy_applies'
+    && $identityCreated['payload']['identity_v2_queued'] === true
+    && $identityCreated['payload']['identity_v2_delivery'] === 'not_configured'
+    && mp_managed_customer_uuidv4_valid($identityCustomerId)
+    && mp_managed_customer_uuidv4_valid($identityEventId)
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_bindings WHERE suite_customer_id='
+        . $pdo->quote($identityCustomerId))->fetchColumn() === 1
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_outbox WHERE event_id='
+        . $pdo->quote($identityEventId))->fetchColumn() === 1
+    && !str_contains($identityOutput, $identityWeekly) && !str_contains($identityOutput, $identityInvite)
+    && !str_contains($identityOutput, hash('sha256', $identityWeekly))
+    && !str_contains($identityOutput, hash('sha256', $identityInvite)),
+    'confirmed identity create reports live-v1 queue exposure while v2 stays undeliverable and hides addresses');
 
 $adoptPlan = mp_managed_customer_operator_run(
     [
@@ -262,6 +425,31 @@ operator_check($renameNoop['exit_code'] === 0 && $renameNoop['payload']['renamed
     && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE suite_customer_id='
         . $pdo->quote($adoptedCustomerId))->fetchColumn() === 2,
     'operator exact rename no-op emits no third event');
+
+$identityRenamed = mp_managed_customer_operator_run(
+    [
+        'operator.php', 'rename', '--tenant=8west', '--client-id=' . $identityClientId,
+        '--expected-name=8 West Lifestyle', '--expected-version=1',
+        '--new-name=8 West Lifestyle Test', '--mode=apply',
+        '--confirm=APPLY MANAGED CUSTOMER RENAME :: 8west :: ' . $identityClientId
+            . ' :: 1 :: 8 West Lifestyle :: 8 West Lifestyle Test',
+    ],
+    $pdo
+);
+$identityV2Event = $pdo->query(
+    'SELECT event_id,payload_json FROM managed_customer_identity_outbox WHERE suite_customer_id='
+        . $pdo->quote($identityCustomerId) . ' AND source_version=2'
+)->fetch();
+$safeharborV2Event = $pdo->query(
+    'SELECT event_id,payload_json FROM managed_customer_outbox WHERE suite_customer_id='
+        . $pdo->quote($identityCustomerId) . ' AND source_version=2'
+)->fetch();
+operator_check($identityRenamed['exit_code'] === 0 && $identityRenamed['payload']['source_version'] === 2
+    && is_array($identityV2Event) && is_array($safeharborV2Event)
+    && $identityV2Event['event_id'] === $safeharborV2Event['event_id']
+    && (json_decode((string)$identityV2Event['payload_json'], true)['display_name'] ?? null)
+        === '8 West Lifestyle Test',
+    'operator rename mirrors a bound customer with the exact v1 event id and next version');
 
 $pdo->exec("UPDATE managed_customer_outbox SET delivered_at='2026-08-27 00:00:00'
     WHERE event_id=" . $pdo->quote($createdEventId));

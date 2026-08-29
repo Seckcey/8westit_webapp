@@ -1,5 +1,5 @@
 <?php
-/** Managed-customer identity binding/outbox pure contract. No database or network. */
+/** Managed-customer identity binding/outbox pure and source contract. No network. */
 declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
@@ -164,7 +164,7 @@ $librarySource = (string)file_get_contents($repoRoot . '/portal/lib/managed_cust
 mci_check(!preg_match('/\b(?:curl_init|mail|cfg)\s*\(/', $librarySource)
     && !preg_match('/\b(?:INSERT|UPDATE|DELETE)\s+(?:INTO\s+)?(?:tenants|users|invitations|reports|invoices|billing)/i', $librarySource)
     && !str_contains($librarySource, 'safeharbor.8westit.com'),
-    'dormant library has no transport, config, identity, report, billing, or Safeharbor mutation seam');
+    'transactional library has no transport, config, identity, report, billing, or Safeharbor mutation seam');
 
 $runtimeFiles = [];
 foreach ([$repoRoot . '/portal/public', $repoRoot . '/portal/cron'] as $runtimeRoot) {
@@ -175,17 +175,21 @@ foreach ([$repoRoot . '/portal/public', $repoRoot . '/portal/cron'] as $runtimeR
         $runtimeFiles[] = $entry->getPathname();
     }
 }
-$runtimeDormant = true;
+$runtimeIdentityLoaders = [];
 foreach ($runtimeFiles as $runtimeFile) {
     $source = (string)file_get_contents($runtimeFile);
     if (str_contains($source, 'managed_customer_identity.php')
         || str_contains($source, 'mp_managed_customer_identity_store(')) {
-        $runtimeDormant = false;
-        break;
+        $runtimeIdentityLoaders[] = str_replace('\\', '/', substr($runtimeFile, strlen($repoRoot) + 1));
     }
 }
-mci_check($runtimeDormant,
-    'no web page, API, or cron worker loads or calls the identity storage foundation');
+sort($runtimeIdentityLoaders, SORT_STRING);
+mci_check($runtimeIdentityLoaders === ['portal/public/clients.php']
+    && str_contains(
+        (string)file_get_contents($repoRoot . '/portal/public/clients.php'),
+        'mp_managed_customer_identity_delete_client('
+    ),
+    'only the client-delete route loads the lifecycle mirror and no runtime caller uses raw storage');
 
 $v1Source = (string)file_get_contents($repoRoot . '/portal/lib/managed_customer.php');
 mci_check(!str_contains($v1Source, 'managed_customer_identity')

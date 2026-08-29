@@ -230,9 +230,9 @@ $frozenOnboardingSection = is_int($frozenOnboardingStart) && is_int($failureBeha
 $frozenOnboardingText = preg_replace('/\s+/', ' ', $frozenOnboardingSection) ?? '';
 check(str_contains(
         $identityContractV2,
-        '**State (2026-08-29): source-only dark contract plus dormant durable foundation; not migrated or active.**'
+        '**State (2026-08-29): source-only dark transactional producer; not merged, migrated, deployed, or active.**'
     )
-    && str_contains($identityContractV2, 'Milepost cannot send')
+    && str_contains($identityContractV2, 'Milepost still cannot transmit')
     && str_contains($frozenOnboardingText, 'Every event with `source_version` greater than `1`')
     && str_contains($frozenOnboardingText, '`identity_tenant_slug`')
     && str_contains($frozenOnboardingText, '`weekly_report_email`')
@@ -805,8 +805,8 @@ check(substr_count($clientsSource, 'mp_managed_customer_create_client(') === 1
     && !str_contains($clientsSource, 'INSERT INTO clients')
     && !str_contains($deploySource, 'INSERT INTO clients'),
     'both and only ordinary UI creation paths use the managed-customer helper');
-check(substr_count($clientsSource, 'mp_managed_customer_delete_client(') === 1,
-    'ordinary UI deletion uses the inactive-event helper');
+check(substr_count($clientsSource, 'mp_managed_customer_identity_delete_client(') === 1,
+    'ordinary UI deletion mirrors bound identity history while preserving unbound behavior');
 $managedSource = (string)file_get_contents($repoRoot . '/portal/lib/managed_customer.php');
 $operatorSource = (string)file_get_contents($repoRoot . '/portal/lib/managed_customer_operator.php');
 $operatorDriverSource = (string)file_get_contents($repoRoot . '/portal/cron/managed_customer_operator.php');
@@ -827,7 +827,8 @@ check(str_contains($sampleConfig, "'tenant_slugs'    => []")
     && str_contains($sampleConfig, "'tenant_wide_slugs' => []"),
     'sample sender allowlists remain explicit and default empty');
 check(substr_count($operatorSource, 'mp_managed_customer_adopt_client(') === 1
-    && substr_count($operatorSource, 'mp_managed_customer_rename_client(') === 1
+    && substr_count($operatorSource, 'mp_managed_customer_identity_rename_client(') === 1
+    && substr_count($operatorSource, 'mp_managed_customer_identity_create_client(') === 1
     && substr_count($operatorSource, 'mp_managed_customer_replay_delivered(') === 1
     && str_contains($operatorDriverSource, "PHP_SAPI !== 'cli'"),
     'supported operator routes call only the lifecycle helpers behind a CLI-only entrypoint');

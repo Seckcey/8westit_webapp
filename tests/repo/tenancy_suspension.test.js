@@ -284,10 +284,13 @@ test('admin and client surfaces delegate to the protected lifecycle helpers', ()
 
   const clients = readN('portal/public/clients.php');
   const managedCustomer = readN('portal/lib/managed_customer.php');
+  const managedCustomerIdentity = readN('portal/lib/managed_customer_identity.php');
   assert.match(clients, /mp_house_reclaim_client_name_reserved\(tenant_require\(\), \$name\)/,
     'manual create must refuse the exact reserved name');
-  assert.match(clients, /mp_managed_customer_delete_client\(/,
-    'manual delete must delegate to the atomic customer lifecycle helper');
+  assert.match(clients, /mp_managed_customer_identity_delete_client\(/,
+    'manual delete must delegate to the atomic bound-identity lifecycle helper');
+  assert.match(managedCustomerIdentity, /mp_managed_customer_delete_client\(/,
+    'the bound-identity helper must retain the established guarded client deletion');
   assert.match(managedCustomer, /mp_house_reclaim_client_row_reserved\(\$client\)/,
     'the delegated manual delete must refuse the exact reserved row');
   assert.match(managedCustomer, /agent_count[\s\S]*key_count[\s\S]*> 0/,

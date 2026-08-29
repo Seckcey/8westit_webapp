@@ -1,14 +1,18 @@
 # Managed customer identity projection v2
 
-**State (2026-08-29): source-only dark contract plus dormant durable foundation; not migrated or active.**
-This slice defines and tests the pure payload builder, validator, caller-less storage wrapper, and protected
-empty binding/outbox migration. No production entrypoint includes the storage wrapper, the migration has not
-been applied, no sender/configuration/schedule exists, and Milepost cannot send this object anywhere. It does
-not create an 8 West ID tenant, user, invitation, role grant, product entitlement, or session. The existing
-Milepost-to-Safeharbor v1 directory event remains byte-for-byte unchanged.
+**State (2026-08-29): source-only dark transactional producer; not merged, migrated, deployed, or active.**
+The protected empty binding/outbox foundation is now paired with one CLI-only onboarding operation and
+transactional lifecycle mirrors. Identity onboarding is allowed only inside Milepost's exact active `8west`
+tenant. It writes the local client, frozen Safeharbor v1 event, permanent ID binding, and frozen v2 event in
+one transaction. A bound rename/delete must advance both event histories together or roll back. Ordinary
+browser creation remains unbound, and unbound rename/delete behavior is unchanged. No sender,
+configuration, schedule, or network call exists for the **v2 ID object**, so Milepost still cannot transmit it.
+Initial onboarding also writes the established v1 event, which can be picked up by the already-live
+Milepost-to-Safeharbor worker under its current allowlist. This slice does not create an 8 West ID tenant, user,
+invitation, role grant, product entitlement, or session.
 
-In simple terms, this is a blank form, a strict form checker, and locked plans for an empty mailbox. The
-mailbox is not installed, and there is no delivery truck.
+In simple terms, this adds a careful clerk who can put one approved form into two mailboxes at the same time.
+Safeharbor's mailbox already has a delivery truck; the new 8 West ID mailbox does not.
 
 ## Exact object
 
@@ -26,9 +30,10 @@ the exact key set without trusting caller order.
 - `customer_id` is Milepost's stable lower-case UUIDv4. The 8 West IT master customer UUID
   `4ebaeefa-b101-47f8-ac76-e49ab309d272` is always refused, so the master MSP cannot be provisioned as one of
   its own managed customers.
-- `source_version` is an integer starting at `1`. The dormant application and database guards preserve strict
-  per-customer ordering, exact replay, and conflict refusal after the protected migration is applied. There is
-  still no caller, backfill, sender, or delivery.
+- `source_version` is an integer starting at `1`. Application and database guards preserve strict
+  per-customer ordering, exact replay, and conflict refusal after the protected migration is applied. The
+  only initial caller is the explicit CLI operator; there is no browser onboarding, backfill, ID-v2 sender,
+  or ID-v2 delivery.
 - `display_name` is trimmed valid UTF-8, at most 128 characters, with no control characters. `status` is exactly
   `active` or `inactive`.
 - `identity_tenant_slug` is the separately approved, permanent 8 West ID tenant slug. It is 2 to 63 characters,
@@ -53,7 +58,7 @@ may report lifecycle changes such as a new display name or inactive status, but 
 preference update or owner-invitation request. Changing any of these four frozen values is a contract conflict
 and must fail closed.
 
-The dormant durable Milepost wrapper retains the version `1` values and requires later events to repeat them.
+The durable Milepost binding retains the version `1` values and requires later events to repeat them.
 If a person needs to change a report address, invitation choice, or identity role, that change belongs to an
 explicit 8 West ID owner/operator workflow. An `inactive` event follows the same frozen-value rule and does not
 automatically disable a Safeharbor-owned report schedule.
@@ -64,9 +69,10 @@ The builder throws before producing an object when an input is invalid. The vali
 extra or missing key, a wrong type, a noncanonical email, a reserved slug, an elevated role, the master UUID,
 or an impossible timestamp. No failure can fall back to the master tenant or infer an owner.
 
-The dormant Milepost storage boundary fails closed on identity UUID/slug collisions, changed replays, and
-out-of-order versions. An eventual 8 West ID receiver must independently reject duplicate raw JSON keys and
-enforce its own collision/replay rules; this source slice does not pretend that receiver exists.
+The Milepost producer fails closed on the wrong provider tenant, identity UUID/slug collisions, changed
+replays, source gaps, or any mismatch between the locked local client, the frozen v1 event, and the current v2
+event. Its outer transaction also rolls back a client rename/delete when v2 insertion fails. The separately
+reviewed 8 West ID boundary remains receipt-only and default-off; this source slice does not call it.
 
 An `inactive` event must preserve identity and service history. Whether it merely marks the customer for human
 review or also suspends sign-in still needs an explicit product decision; this contract does not perform either
@@ -74,15 +80,19 @@ action.
 
 ## What remains before a canary
 
-Activation still needs approved business inputs and separately reviewed receiver/delivery slices:
+Activation still needs a separately reviewed release and delivery slice:
 
-1. approve the permanent 8 West ID slug for the test customer;
-2. state whether its report mailbox is also an explicit owner-invite mailbox or leave the invite `null`;
-3. merge and apply the protected empty Milepost binding/outbox migration, then prove exact S2 and idempotent
+1. record the permanent ID slug, weekly report address, and separate invite choice for the exact canary;
+2. merge and apply the protected empty Milepost binding/outbox migration, then prove exact S2 and idempotent
    protected replay without creating a binding or event;
-4. ratify dedicated authentication headers/signature and exact success receipt, then add the 8 West ID
-   receiver/storage default-off before adding any Milepost sender;
-5. choose product grants and inactive-customer behavior without granting Coastmark billing access or Milepost
+3. deploy this producer only after that schema proof, then run its zero-write operator plan; the operator must
+   review the canonical email arguments directly. The returned confirmation contains only a domain-separated
+   HMAC of the complete normalized plan, so it binds both addresses without printing them or guessable hashes;
+4. before the first production apply, separately authorize and trap the Safeharbor v1 canary: revalidate the
+   current receiver/transport and exact allowlist, or establish a separately approved sender-off maintenance
+   window. The new v1 row is immediately eligible for the existing worker even though ID v2 stays dark;
+5. review a default-off Milepost delivery worker against the dedicated ID receipt contract before any ID canary;
+6. choose product grants and inactive-customer behavior without granting Coastmark billing access or Milepost
    endpoint control.
 
 Coastmark is not part of this generic provisioning path. Financial setup remains a separate human-approved

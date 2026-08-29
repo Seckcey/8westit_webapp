@@ -486,6 +486,7 @@ jobs:
           php portal/tests/managed_customer_operator_driver_test.php
           php tools/deploy/tests/managed_customer_outbox_verifier_test.php
           php portal/tests/managed_customer_identity_test.php
+          php portal/tests/managed_customer_identity_lifecycle_test.php
           php tools/deploy/tests/managed_customer_identity_outbox_verifier_test.php
 
       - name: Run LAN discovery + wake resolution tests (PHP, DB-free)
@@ -584,6 +585,7 @@ jobs:
           php tools/deploy/tests/managed_customer_migration_db_test.php
           php portal/tests/managed_customer_mysql_test.php
           php tools/deploy/tests/managed_customer_identity_migration_db_test.php
+          php portal/tests/managed_customer_identity_lifecycle_mysql_test.php
           php portal/tests/westy_failure_mysql_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
           php tools/deploy/tests/snmp_foundation_migration_db_test.php

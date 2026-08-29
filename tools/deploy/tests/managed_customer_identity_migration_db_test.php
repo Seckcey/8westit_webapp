@@ -254,6 +254,24 @@ if (file_put_contents($configDir . '/config.php', $config) !== strlen($config)) 
 }
 require_once $libDir . '/managed_customer_identity.php';
 
+/** Every raw-store check runs under the same explicit tenant binding required in pool mode. */
+function mci_db_scoped_store(
+    PDO $pdo,
+    int $tenantId,
+    array $payload,
+    ?string $nextAttemptAt = null
+): array {
+    return tenant_scope(
+        $tenantId,
+        static fn(): array => mp_managed_customer_identity_store(
+            $pdo,
+            $tenantId,
+            $payload,
+            $nextAttemptAt
+        )
+    );
+}
+
 $customer = '01234567-89ab-4def-8abc-0123456789ab';
 $event1 = '89abcdef-0123-4567-89ab-cdef01234567';
 $event2 = '12345678-1234-4234-8234-123456789abc';
@@ -261,18 +279,24 @@ $payload1 = mp_managed_customer_identity_v2_payload(
     $customer, 1, '8 West Lifestyle', 'active', '8-west-lifestyle',
     'frank@go8west.com', null, $event1, 1609459200
 );
-$created = mp_managed_customer_identity_store($pdo, 2, $payload1, '2026-08-29 00:00:00');
-$replayed = mp_managed_customer_identity_store($pdo, 2, array_reverse($payload1, true), '2030-01-01 00:00:00');
+$wrongProviderRefused = mci_db_throws(
+    fn() => mci_db_scoped_store($pdo, 2, $payload1, '2026-08-29 00:00:00'),
+    TenantLifecycleInvalid::class
+);
+$wrongProviderScopeCleared = tenant_current() === null;
+$created = mci_db_scoped_store($pdo, 1, $payload1, '2026-08-29 00:00:00');
+$replayed = mci_db_scoped_store($pdo, 1, array_reverse($payload1, true), '2030-01-01 00:00:00');
 $payload2 = mp_managed_customer_identity_v2_payload(
     $customer, 2, '8 West Lifestyle Renamed', 'inactive', '8-west-lifestyle',
     'frank@go8west.com', null, $event2, 1609459201
 );
-$second = mp_managed_customer_identity_store($pdo, 2, $payload2, '2026-08-29 00:00:01');
-mci_db_check($created['outcome'] === 'created' && $replayed['outcome'] === 'existing'
+$second = mci_db_scoped_store($pdo, 1, $payload2, '2026-08-29 00:00:01');
+mci_db_check($wrongProviderRefused && $wrongProviderScopeCleared && tenant_current() === null
+    && $created['outcome'] === 'created' && $replayed['outcome'] === 'existing'
     && $replayed['id'] === $created['id'] && $second['source_version'] === 2
     && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_bindings')->fetchColumn() === 1
     && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_outbox')->fetchColumn() === 2,
-    'active v1 atomically freezes one binding; exact replay is idempotent; inactive v2 appends history');
+    'only exact 8west may store; active v1 freezes one binding; replay and inactive v2 stay ordered');
 
 $binding = $pdo->query('SELECT * FROM managed_customer_identity_bindings')->fetch();
 $rows = $pdo->query('SELECT * FROM managed_customer_identity_outbox ORDER BY source_version')->fetchAll();
@@ -296,12 +320,13 @@ $gap = mp_managed_customer_identity_v2_payload(
     'frank@go8west.com', null, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 1609459203
 );
 mci_db_check(mci_db_throws(
-        fn() => mp_managed_customer_identity_store($pdo, 2, $changed),
+        fn() => mci_db_scoped_store($pdo, 1, $changed),
         TenantLifecycleInvalid::class
     ) && mci_db_throws(
-        fn() => mp_managed_customer_identity_store($pdo, 2, $gap),
+        fn() => mci_db_scoped_store($pdo, 1, $gap),
         TenantLifecycleInvalid::class
-    ) && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_outbox')->fetchColumn() === 2,
+    ) && tenant_current() === null
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_outbox')->fetchColumn() === 2,
     'changed onboarding facts and skipped versions fail without adding history');
 
 $directInsert = $pdo->prepare('INSERT INTO managed_customer_identity_outbox
@@ -311,7 +336,7 @@ $directChangedBlocked = mci_db_insert_blocked(
     $pdo,
     $directInsert,
     [
-        2,$customer,'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',3,'active',
+        1,$customer,'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',3,'active',
         mp_managed_customer_identity_payload_json($changed),'2026-08-29 00:00:02',
     ]
 );
@@ -319,7 +344,7 @@ $directGapBlocked = mci_db_insert_blocked(
     $pdo,
     $directInsert,
     [
-        2,$customer,'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',4,'active',
+        1,$customer,'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',4,'active',
         mp_managed_customer_identity_payload_json($gap),'2026-08-29 00:00:03',
     ]
 );
@@ -327,7 +352,7 @@ $invalidJsonBlocked = mci_db_insert_blocked(
     $pdo,
     $directInsert,
     [
-        2,$customer,'cccccccc-cccc-4ccc-8ccc-cccccccccccc',3,'active',
+        1,$customer,'cccccccc-cccc-4ccc-8ccc-cccccccccccc',3,'active',
         '{not-json','2026-08-29 00:00:04',
     ]
 );
@@ -345,7 +370,7 @@ $payloadBlocked = static function (array $payload, int $flags = 0) use (
     $customer
 ): bool {
     return mci_db_insert_blocked($pdo, $directInsert, [
-        2,
+        1,
         $customer,
         (string)$payload['event_id'],
         3,
@@ -410,30 +435,30 @@ mci_db_check($masterBlocked && $duplicateSlugBlocked,
 
 $bindingUpdateBlocked = mci_db_throws(
     fn() => $pdo->exec("UPDATE managed_customer_identity_bindings
-        SET weekly_report_email='changed@example.com' WHERE tenant_id=2"),
+        SET weekly_report_email='changed@example.com' WHERE tenant_id=1"),
     PDOException::class
 );
 $bindingDeleteBlocked = mci_db_throws(
-    fn() => $pdo->exec('DELETE FROM managed_customer_identity_bindings WHERE tenant_id=2'),
+    fn() => $pdo->exec('DELETE FROM managed_customer_identity_bindings WHERE tenant_id=1'),
     PDOException::class
 );
 $eventUpdateBlocked = mci_db_throws(
     fn() => $pdo->exec("UPDATE managed_customer_identity_outbox SET status='active'
-        WHERE tenant_id=2 AND source_version=2"),
+        WHERE tenant_id=1 AND source_version=2"),
     PDOException::class
 );
 $eventIdUpdateBlocked = mci_db_throws(
     fn() => $pdo->exec('UPDATE managed_customer_identity_outbox SET id=id+100
-        WHERE tenant_id=2 AND source_version=1'),
+        WHERE tenant_id=1 AND source_version=1'),
     PDOException::class
 );
 $eventDeleteBlocked = mci_db_throws(
-    fn() => $pdo->exec('DELETE FROM managed_customer_identity_outbox WHERE tenant_id=2'),
+    fn() => $pdo->exec('DELETE FROM managed_customer_identity_outbox WHERE tenant_id=1'),
     PDOException::class
 );
 $deliveryUpdated = $pdo->exec("UPDATE managed_customer_identity_outbox
     SET attempts=1,error_code='http_503',http_status=503,next_attempt_at='2026-08-29 00:05:00'
-    WHERE tenant_id=2 AND source_version=1");
+    WHERE tenant_id=1 AND source_version=1");
 mci_db_check($bindingUpdateBlocked && $bindingDeleteBlocked && $eventUpdateBlocked
     && $eventIdUpdateBlocked
     && $eventDeleteBlocked && $deliveryUpdated === 1

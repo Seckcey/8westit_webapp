@@ -1,11 +1,12 @@
 <?php
 /**
- * Dormant durable foundation for the managed-customer identity v2 projection.
+ * Transactional producer for the dark managed-customer identity v2 projection.
  *
- * Nothing in the production portal or cron tree requires this file. It has no transport,
- * configuration, scheduler, backfill, identity mutation, report delivery, billing action, or
- * Safeharbor call. A future reviewed caller may use the storage wrapper only after the matching
- * protected migration is applied.
+ * The explicit CLI operator may create the first binding. Existing bound customers mirror later
+ * rename/delete lifecycle events in the same transaction as the established Safeharbor v1 event.
+ * This module has no transport, configuration, scheduler, backfill, identity mutation, invitation,
+ * report delivery, billing action, or direct Safeharbor network call. Its v1 event is still eligible for the
+ * existing Safeharbor dispatcher after commit; the v2 ID event has no delivery path in this slice.
  */
 declare(strict_types=1);
 
@@ -154,7 +155,7 @@ function mp_managed_customer_identity_event_lock(
 }
 
 /**
- * Atomically freeze one exact v2 event. This function is intentionally caller-less in this slice.
+ * Atomically freeze one exact v2 event for the bounded lifecycle helpers below; routes never call it directly.
  * Exact replays return the existing row; changed replays, gaps, cross-tenant access, and altered
  * onboarding facts fail closed. Version 1 alone creates the permanent binding and must be active.
  *
@@ -183,6 +184,7 @@ function mp_managed_customer_identity_store(
         $eventId,
         $sourceVersion
     ): array {
+        mp_managed_customer_identity_provider_tenant_slug($transactionPdo, $tenantId);
         $binding = mp_managed_customer_identity_binding_lock($transactionPdo, $tenantId, $customerId);
         $existing = mp_managed_customer_identity_event_lock(
             $transactionPdo,
@@ -286,4 +288,333 @@ function mp_managed_customer_identity_store(
             'source_version' => $sourceVersion,
         ];
     });
+}
+
+/** Require the provider's exact active tenant while the caller owns its transaction. */
+function mp_managed_customer_identity_provider_tenant_slug(PDO $pdo, int $tenantId): string
+{
+    $tenantSlug = mp_managed_customer_tenant_slug($pdo, $tenantId);
+    if (!hash_equals(MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG, $tenantSlug)) {
+        throw new TenantLifecycleInvalid('managed customer identity producer requires the provider tenant');
+    }
+    return $tenantSlug;
+}
+
+/**
+ * Load and prove one exact immutable Safeharbor v1 event inside the active tenant transaction.
+ *
+ * @return array<string,int|string>
+ */
+function mp_managed_customer_identity_v1_event(
+    PDO $pdo,
+    int $tenantId,
+    string $tenantSlug,
+    string $customerId,
+    int $sourceVersion,
+    string $displayName,
+    string $status
+): array {
+    if (!$pdo->inTransaction() || tenant_require() !== $tenantId
+        || !hash_equals(MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG, $tenantSlug)
+        || !mp_managed_customer_uuidv4_valid($customerId)
+        || $sourceVersion < 1
+        || !mp_managed_customer_identity_v2_display_name_valid($displayName)
+        || !in_array($status, ['active', 'inactive'], true)) {
+        throw new TenantLifecycleInvalid('managed customer identity v1 event expectation is invalid');
+    }
+    $event = mp_managed_customer_event_from_outbox_row(
+        mp_managed_customer_event_for_sequence($pdo, $tenantId, $customerId, $sourceVersion),
+        $tenantId,
+        $tenantSlug
+    );
+    if (!hash_equals($customerId, (string)$event['customer_id'])
+        || (int)$event['source_version'] !== $sourceVersion
+        || !hash_equals($displayName, (string)$event['display_name'])
+        || !hash_equals($status, (string)$event['status'])) {
+        throw new TenantLifecycleInvalid('managed customer identity v1 event does not match local state');
+    }
+    return $event;
+}
+
+/**
+ * Project lifecycle facts only from one already-frozen v1 event and immutable onboarding choices.
+ *
+ * @return array<string,mixed>
+ */
+function mp_managed_customer_identity_payload_from_v1(
+    array $v1Event,
+    string $identityTenantSlug,
+    string $weeklyReportEmail,
+    ?string $ownerInviteEmail
+): array {
+    if (!mp_managed_customer_event_valid($v1Event)
+        || !hash_equals(
+            MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG,
+            (string)$v1Event['tenant_slug']
+        )) {
+        throw new TenantLifecycleInvalid('managed customer identity source event is invalid');
+    }
+    $occurredAt = DateTimeImmutable::createFromFormat(
+        '!Y-m-d\TH:i:s\Z',
+        (string)$v1Event['occurred_at'],
+        new DateTimeZone('UTC')
+    );
+    $errors = DateTimeImmutable::getLastErrors();
+    if (!$occurredAt instanceof DateTimeImmutable
+        || !($errors === false || ((int)$errors['warning_count'] === 0 && (int)$errors['error_count'] === 0))) {
+        throw new TenantLifecycleInvalid('managed customer identity source timestamp is invalid');
+    }
+    try {
+        $payload = mp_managed_customer_identity_v2_payload(
+            (string)$v1Event['customer_id'],
+            (int)$v1Event['source_version'],
+            (string)$v1Event['display_name'],
+            (string)$v1Event['status'],
+            $identityTenantSlug,
+            $weeklyReportEmail,
+            $ownerInviteEmail,
+            (string)$v1Event['event_id'],
+            $occurredAt->getTimestamp()
+        );
+    } catch (InvalidArgumentException $e) {
+        throw new TenantLifecycleInvalid('managed customer identity projection facts are invalid');
+    }
+    if (!hash_equals((string)$v1Event['occurred_at'], (string)$payload['occurred_at'])) {
+        throw new TenantLifecycleInvalid('managed customer identity source timestamp changed');
+    }
+    return $payload;
+}
+
+/** Prove that a bound customer's current identity event is byte-exact with its v1 source event. */
+function mp_managed_customer_identity_assert_bound_event(
+    PDO $pdo,
+    int $tenantId,
+    array $binding,
+    array $v1Event
+): void {
+    $payload = mp_managed_customer_identity_payload_from_v1(
+        $v1Event,
+        (string)($binding['identity_tenant_slug'] ?? ''),
+        (string)($binding['weekly_report_email'] ?? ''),
+        array_key_exists('owner_invite_email', $binding)
+            && $binding['owner_invite_email'] !== null
+                ? (string)$binding['owner_invite_email']
+                : null
+    );
+    if (!mp_managed_customer_identity_binding_matches($binding, $payload)) {
+        throw new TenantLifecycleInvalid('managed customer identity binding does not match its source');
+    }
+    $stored = mp_managed_customer_identity_event_lock(
+        $pdo,
+        $tenantId,
+        (string)$payload['customer_id'],
+        (string)$payload['event_id'],
+        (int)$payload['source_version']
+    );
+    if ($stored === null
+        || !hash_equals((string)($stored['payload_json'] ?? ''), mp_managed_customer_identity_payload_json($payload))) {
+        throw new TenantLifecycleInvalid('managed customer identity lifecycle is not contiguous');
+    }
+}
+
+/** @return array<string,mixed>|null */
+function mp_managed_customer_identity_binding_for_client(
+    PDO $pdo,
+    int $tenantId,
+    ?array $client
+): ?array {
+    $customerId = is_array($client) ? ($client['suite_customer_id'] ?? null) : null;
+    $sourceVersion = is_array($client) ? (int)($client['suite_customer_version'] ?? 0) : 0;
+    if (!is_string($customerId) || !mp_managed_customer_uuidv4_valid($customerId)
+        || $sourceVersion < 1) {
+        return null;
+    }
+    return mp_managed_customer_identity_binding_lock($pdo, $tenantId, $customerId);
+}
+
+/**
+ * Create the local client, Safeharbor v1 event, permanent ID binding, and v2 event atomically.
+ * Must be called by the explicit operator inside mp_active_tenant_write().
+ *
+ * @return array{client_id:int,customer_id:string,source_version:int,event_id:string,identity_outbox_id:int,identity_tenant_slug:string}
+ */
+function mp_managed_customer_identity_create_client(
+    PDO $pdo,
+    int $tenantId,
+    string $displayName,
+    string $identityTenantSlug,
+    string $weeklyReportEmail,
+    ?string $ownerInviteEmail,
+    string $notes = ''
+): array {
+    $tenantSlug = mp_managed_customer_identity_provider_tenant_slug($pdo, $tenantId);
+    if (!mp_managed_customer_identity_v2_display_name_valid($displayName)
+        || !mp_managed_customer_identity_v2_slug_valid($identityTenantSlug)) {
+        throw new TenantLifecycleInvalid('managed customer identity onboarding facts are invalid');
+    }
+    $weeklyReportEmail = mp_managed_customer_identity_v2_email($weeklyReportEmail) ?? '';
+    $normalizedOwnerInviteEmail = $ownerInviteEmail === null
+        ? null
+        : mp_managed_customer_identity_v2_email($ownerInviteEmail);
+    if ($weeklyReportEmail === '' || ($ownerInviteEmail !== null && $normalizedOwnerInviteEmail === null)) {
+        throw new TenantLifecycleInvalid('managed customer identity onboarding email is invalid');
+    }
+
+    $clientId = mp_managed_customer_create_client($pdo, $tenantId, $displayName, $notes);
+    $client = mp_managed_customer_lock_client($pdo, $tenantId, $clientId);
+    $customerId = is_array($client) ? ($client['suite_customer_id'] ?? null) : null;
+    if (!is_array($client)
+        || (int)($client['tenant_id'] ?? 0) !== $tenantId
+        || !is_string($customerId)
+        || !mp_managed_customer_uuidv4_valid($customerId)
+        || (int)($client['suite_customer_version'] ?? 0) !== 1
+        || !hash_equals($displayName, (string)($client['name'] ?? ''))) {
+        throw new TenantLifecycleInvalid('managed customer identity created client is inconsistent');
+    }
+    $v1Event = mp_managed_customer_identity_v1_event(
+        $pdo,
+        $tenantId,
+        $tenantSlug,
+        $customerId,
+        1,
+        $displayName,
+        'active'
+    );
+    $payload = mp_managed_customer_identity_payload_from_v1(
+        $v1Event,
+        $identityTenantSlug,
+        $weeklyReportEmail,
+        $normalizedOwnerInviteEmail
+    );
+    $stored = mp_managed_customer_identity_store($pdo, $tenantId, $payload);
+    if (($stored['outcome'] ?? null) !== 'created') {
+        throw new TenantLifecycleInvalid('managed customer identity initial event was not created');
+    }
+    return [
+        'client_id' => $clientId,
+        'customer_id' => $customerId,
+        'source_version' => 1,
+        'event_id' => (string)$v1Event['event_id'],
+        'identity_outbox_id' => (int)$stored['id'],
+        'identity_tenant_slug' => $identityTenantSlug,
+    ];
+}
+
+/**
+ * Mirror a rename only for an already-bound customer; unbound v1 behavior remains unchanged.
+ *
+ * @return array{renamed:bool,client_id:int,customer_id:string,source_version:int,event_id:?string,display_name:string}
+ */
+function mp_managed_customer_identity_rename_client(
+    PDO $pdo,
+    int $tenantId,
+    int $clientId,
+    string $expectedDisplayName,
+    int $expectedSourceVersion,
+    string $newDisplayName
+): array {
+    $client = mp_managed_customer_lock_client($pdo, $tenantId, $clientId);
+    $binding = mp_managed_customer_identity_binding_for_client($pdo, $tenantId, $client);
+    if ($binding === null) {
+        return mp_managed_customer_rename_client(
+            $pdo,
+            $tenantId,
+            $clientId,
+            $expectedDisplayName,
+            $expectedSourceVersion,
+            $newDisplayName
+        );
+    }
+    $tenantSlug = mp_managed_customer_identity_provider_tenant_slug($pdo, $tenantId);
+    $customerId = (string)($client['suite_customer_id'] ?? '');
+    $currentV1 = mp_managed_customer_identity_v1_event(
+        $pdo,
+        $tenantId,
+        $tenantSlug,
+        $customerId,
+        (int)($client['suite_customer_version'] ?? 0),
+        (string)($client['name'] ?? ''),
+        'active'
+    );
+    mp_managed_customer_identity_assert_bound_event($pdo, $tenantId, $binding, $currentV1);
+
+    $result = mp_managed_customer_rename_client(
+        $pdo,
+        $tenantId,
+        $clientId,
+        $expectedDisplayName,
+        $expectedSourceVersion,
+        $newDisplayName
+    );
+    if (!$result['renamed']) return $result;
+    $nextV1 = mp_managed_customer_identity_v1_event(
+        $pdo,
+        $tenantId,
+        $tenantSlug,
+        (string)$result['customer_id'],
+        (int)$result['source_version'],
+        (string)$result['display_name'],
+        'active'
+    );
+    $payload = mp_managed_customer_identity_payload_from_v1(
+        $nextV1,
+        (string)$binding['identity_tenant_slug'],
+        (string)$binding['weekly_report_email'],
+        $binding['owner_invite_email'] === null ? null : (string)$binding['owner_invite_email']
+    );
+    $stored = mp_managed_customer_identity_store($pdo, $tenantId, $payload);
+    if (($stored['outcome'] ?? null) !== 'created') {
+        throw new TenantLifecycleInvalid('managed customer identity rename event was not created');
+    }
+    return $result;
+}
+
+/**
+ * Mirror deletion only for an already-bound customer; unbound/legacy v1 behavior stays unchanged.
+ *
+ * @return array{ok:bool,error:?string}
+ */
+function mp_managed_customer_identity_delete_client(PDO $pdo, int $tenantId, int $clientId): array
+{
+    $client = $clientId > 0 ? mp_managed_customer_lock_client($pdo, $tenantId, $clientId) : null;
+    $binding = mp_managed_customer_identity_binding_for_client($pdo, $tenantId, $client);
+    if ($binding === null) return mp_managed_customer_delete_client($pdo, $tenantId, $clientId);
+
+    $tenantSlug = mp_managed_customer_identity_provider_tenant_slug($pdo, $tenantId);
+    $customerId = (string)($client['suite_customer_id'] ?? '');
+    $sourceVersion = (int)($client['suite_customer_version'] ?? 0);
+    $displayName = (string)($client['name'] ?? '');
+    $currentV1 = mp_managed_customer_identity_v1_event(
+        $pdo,
+        $tenantId,
+        $tenantSlug,
+        $customerId,
+        $sourceVersion,
+        $displayName,
+        'active'
+    );
+    mp_managed_customer_identity_assert_bound_event($pdo, $tenantId, $binding, $currentV1);
+
+    $result = mp_managed_customer_delete_client($pdo, $tenantId, $clientId);
+    if (!$result['ok']) return $result;
+    $inactiveV1 = mp_managed_customer_identity_v1_event(
+        $pdo,
+        $tenantId,
+        $tenantSlug,
+        $customerId,
+        $sourceVersion + 1,
+        $displayName,
+        'inactive'
+    );
+    $payload = mp_managed_customer_identity_payload_from_v1(
+        $inactiveV1,
+        (string)$binding['identity_tenant_slug'],
+        (string)$binding['weekly_report_email'],
+        $binding['owner_invite_email'] === null ? null : (string)$binding['owner_invite_email']
+    );
+    $stored = mp_managed_customer_identity_store($pdo, $tenantId, $payload);
+    if (($stored['outcome'] ?? null) !== 'created') {
+        throw new TenantLifecycleInvalid('managed customer identity delete event was not created');
+    }
+    return $result;
 }
