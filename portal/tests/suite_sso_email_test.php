@@ -102,10 +102,23 @@ $makeToken = static function (array $payload, string $key) use ($b64): string {
     $sig    = $b64(hash_hmac('sha256', "$header.$body", $key, true));
     return "$header.$body.$sig";
 };
+$makeRawToken = static function (string $payload, string $key) use ($b64): string {
+    $header = $b64(json_encode(['alg' => 'HS256', 'typ' => 'JWT']));
+    $body   = $b64($payload);
+    $sig    = $b64(hash_hmac('sha256', "$header.$body", $key, true));
+    return "$header.$body.$sig";
+};
+$makeRawTokenWithHeader = static function (string $headerJson, string $payload, string $key) use ($b64): string {
+    $header = $b64($headerJson);
+    $body   = $b64($payload);
+    $sig    = $b64(hash_hmac('sha256', "$header.$body", $key, true));
+    return "$header.$body.$sig";
+};
 $goodClaims = [
     'iss' => $iss, 'sub' => '1', 'email' => 'frankie@8westit.com', 'name' => 'Frankie',
     'exp' => time() + 900, '8west:products' => ['milepost'], '8west:role' => 'owner',
     '8west:session_version' => '7.11',
+    'amr' => ['passkey'],
 ];
 
 $ok = suite_jwt_verify($makeToken($goodClaims, $secret), $secret, $iss);
@@ -150,6 +163,59 @@ if ($rsa !== false) {
     t('B10: RS256 token verifies by kid', suite_jwt_verify_rs256_reason($rsToken, $jwks, $iss)[0] !== null);
     t('B11: unknown RS256 kid refuses', suite_jwt_verify_rs256_reason($rsToken, ['keys' => []], $iss)[1] === 'unknown_kid');
     t('B12: RS256 tamper refuses', suite_jwt_verify_rs256_reason($rsToken . 'x', $jwks, $iss)[1] === 'bad_signature');
+    $rsObjectClaims = json_decode(json_encode($goodClaims), false);
+    $rsObjectClaims->amr = (object)['0' => 'passkey'];
+    $rsObjectBody = $b64(json_encode($rsObjectClaims, JSON_THROW_ON_ERROR));
+    openssl_sign($rsHeader . '.' . $rsObjectBody, $rsObjectSignature, $privatePem, OPENSSL_ALGO_SHA256);
+    $rsObjectToken = $rsHeader . '.' . $rsObjectBody . '.' . $encodeBytes($rsObjectSignature);
+    t('B13: signed RS256 numeric-key AMR object is refused',
+        suite_jwt_verify_rs256_reason($rsObjectToken, $jwks, $iss)[1] === 'amr_invalid');
+    $makeRawRsToken = static function (array $headerValue, string $payloadJson) use ($b64, $encodeBytes, $privatePem): string {
+        $headerValueEncoded = $b64(json_encode($headerValue, JSON_THROW_ON_ERROR));
+        $payloadEncoded = $b64($payloadJson);
+        openssl_sign(
+            $headerValueEncoded . '.' . $payloadEncoded,
+            $signatureBytes,
+            $privatePem,
+            OPENSSL_ALGO_SHA256,
+        );
+        return $headerValueEncoded . '.' . $payloadEncoded . '.' . $encodeBytes($signatureBytes);
+    };
+    $rsProductObjectClaims = json_decode(json_encode($goodClaims), false);
+    $rsProductObjectClaims->{'8west:products'} = (object)['0' => 'milepost'];
+    t('B13a: signed RS256 numeric-key product object is refused',
+        suite_jwt_verify_rs256_reason(
+            $makeRawRsToken(
+                ['alg' => 'RS256', 'typ' => 'JWT', 'kid' => $kid],
+                json_encode($rsProductObjectClaims, JSON_THROW_ON_ERROR),
+            ),
+            $jwks,
+            $iss,
+        )[1] === 'products_invalid');
+    $oidcLikeClaims = array_replace($goodClaims, [
+        'aud' => 'different-oidc-client',
+        'nonce' => 'transaction-specific-nonce',
+    ]);
+    t('B13b: an RS256 OIDC token cannot be replayed as the suite cookie',
+        suite_jwt_verify_rs256_reason(
+            $makeRawRsToken(
+                ['alg' => 'RS256', 'typ' => 'JWT', 'kid' => $kid],
+                json_encode($oidcLikeClaims, JSON_THROW_ON_ERROR),
+            ),
+            $jwks,
+            $iss,
+        )[1] === 'token_type_invalid');
+    foreach ([(object)[], ['future_extension']] as $index => $critical) {
+        t('B13c.' . ($index + 1) . ': unsupported or object-shaped RS256 critical header is refused',
+            suite_jwt_verify_rs256_reason(
+                $makeRawRsToken(
+                    ['alg' => 'RS256', 'typ' => 'JWT', 'kid' => $kid, 'crit' => $critical],
+                    json_encode($goodClaims, JSON_THROW_ON_ERROR),
+                ),
+                $jwks,
+                $iss,
+            )[1] === 'unexpected_algorithm');
+    }
 }
 
 $wrongAlgHeader = $b64(json_encode(['alg' => 'RS256', 'typ' => 'JWT']));
@@ -157,21 +223,84 @@ $wrongAlgBody = $b64(json_encode($goodClaims));
 $wrongAlgToken = $wrongAlgHeader . '.' . $wrongAlgBody . '.' . $encodeBytes(
     hash_hmac('sha256', $wrongAlgHeader . '.' . $wrongAlgBody, $secret, true)
 );
-t('B13: HS256 verifier pins the header algorithm', suite_jwt_verify_reason($wrongAlgToken, $secret, $iss)[1] === 'unexpected_algorithm');
-t('B14: an optional canonical authorization version is recognized without integer coercion',
+t('B14: HS256 verifier pins the header algorithm', suite_jwt_verify_reason($wrongAlgToken, $secret, $iss)[1] === 'unexpected_algorithm');
+$objectAmrClaims = json_decode(json_encode($goodClaims), false);
+$objectAmrClaims->amr = (object)['0' => 'passkey'];
+$objectAmrJson = json_encode($objectAmrClaims, JSON_THROW_ON_ERROR);
+$objectAmrToken = $makeRawToken($objectAmrJson, $secret);
+t('B15: numeric-key AMR object is refused by the reasonless verifier',
+    suite_jwt_verify($objectAmrToken, $secret, $iss) === null);
+t('B16: numeric-key AMR object has a fixed fail-closed reason',
+    suite_jwt_verify_reason($objectAmrToken, $secret, $iss)[1] === 'amr_invalid');
+$objectAmrClaims->amr = (object)[];
+$emptyObjectAmrToken = $makeRawToken(json_encode($objectAmrClaims, JSON_THROW_ON_ERROR), $secret);
+t('B17: empty AMR object is not accepted as an empty list',
+    suite_jwt_verify_reason($emptyObjectAmrToken, $secret, $iss)[1] === 'amr_invalid');
+$objectProductClaims = json_decode(json_encode($goodClaims), false);
+$objectProductClaims->{'8west:products'} = (object)['0' => 'milepost'];
+t('B17a: numeric-key product object cannot masquerade as the entitlement list',
+    suite_jwt_verify_reason(
+        $makeRawToken(json_encode($objectProductClaims, JSON_THROW_ON_ERROR), $secret),
+        $secret,
+        $iss,
+    )[1] === 'products_invalid');
+$objectProductClaims->{'8west:products'} = (object)[];
+t('B17b: empty product object is not accepted as an empty list',
+    suite_jwt_verify_reason(
+        $makeRawToken(json_encode($objectProductClaims, JSON_THROW_ON_ERROR), $secret),
+        $secret,
+        $iss,
+    )[1] === 'products_invalid');
+foreach ([
+    ['aud' => 'different-oidc-client'],
+    ['aud' => ['different-oidc-client']],
+    ['aud' => (object)['0' => 'different-oidc-client']],
+    ['nonce' => 'transaction-specific-nonce'],
+    ['azp' => 'different-oidc-client'],
+] as $index => $oidcOnlyClaims) {
+    t('B17c.' . ($index + 1) . ': OIDC-only claims are refused by the suite-cookie verifier',
+        suite_jwt_verify_reason(
+            $makeToken(array_replace($goodClaims, $oidcOnlyClaims), $secret),
+            $secret,
+            $iss,
+        )[1] === 'token_type_invalid');
+}
+foreach ([(object)[], ['future_extension']] as $index => $critical) {
+    t('B17d.' . ($index + 1) . ': unsupported or object-shaped HS256 critical header is refused',
+        suite_jwt_verify_reason(
+            $makeRawTokenWithHeader(
+                json_encode(['alg' => 'HS256', 'typ' => 'JWT', 'crit' => $critical], JSON_THROW_ON_ERROR),
+                json_encode($goodClaims, JSON_THROW_ON_ERROR),
+                $secret,
+            ),
+            $secret,
+            $iss,
+        )[1] === 'unexpected_algorithm');
+}
+t('B17e: an explicit empty critical-header list remains compatible',
+    suite_jwt_verify_reason(
+        $makeRawTokenWithHeader(
+            json_encode(['alg' => 'HS256', 'typ' => 'JWT', 'crit' => []], JSON_THROW_ON_ERROR),
+            json_encode($goodClaims, JSON_THROW_ON_ERROR),
+            $secret,
+        ),
+        $secret,
+        $iss,
+    )[1] === null);
+t('B18: an optional canonical authorization version is recognized without integer coercion',
     suite_sso_session_version_claim($goodClaims)
         === ['present' => true, 'valid' => true, 'version' => '7.11']);
-t('B15: a present malformed authorization version is fail-closed',
+t('B19: a present malformed authorization version is fail-closed',
     suite_sso_session_version_claim(array_replace($goodClaims, ['8west:session_version' => '07.11']))
         === ['present' => true, 'valid' => false, 'version' => '07.11']);
-t('B16: an absent version remains distinguishable for the consumer-first legacy bridge',
+t('B20: an absent version remains distinguishable for the consumer-first legacy bridge',
     suite_sso_session_version_claim(array_diff_key($goodClaims, ['8west:session_version' => true]))
         === ['present' => false, 'valid' => true, 'version' => null]);
 $_SESSION = [];
 suite_sso_pin_session_version($goodClaims);
 $exactVersionPinned = ($_SESSION['suite_session_version'] ?? null) === '7.11';
 suite_sso_pin_session_version(array_diff_key($goodClaims, ['8west:session_version' => true]));
-t('B17: full admission pins the exact string and legacy admission leaves no synthetic version',
+t('B21: full admission pins the exact string and legacy admission leaves no synthetic version',
     $exactVersionPinned && !isset($_SESSION['suite_session_version']));
 
 // A verified suite token reaches the same mode/schema assertion before any resolver, provision, or
@@ -188,9 +317,89 @@ $_COOKIE['ewid_test'] = $makeToken($goodClaims, $secret);
 $_SESSION = ['sentinel' => 'unchanged'];
 $ssoModeRefused = false;
 try { suite_sso_attempt(); } catch (TenantModeInvalid $e) { $ssoModeRefused = true; }
-t('B18: malformed mode refuses valid-claim SSO before authenticated session mutation',
+t('B22: malformed mode refuses valid-claim SSO before authenticated session mutation',
     $ssoModeRefused && $_SESSION === ['sentinel' => 'unchanged'] && !isset($_SESSION['uid']));
+$CONFIG['tenancy'] = ['mode' => 'single'];
+$earlyAdmissionAudit = [];
+$GLOBALS['__MP_AUTH_TEST_AUDIT'] = static function (
+    $userId,
+    $agentId,
+    string $action,
+    string $detail,
+) use (&$earlyAdmissionAudit): void {
+    $earlyAdmissionAudit[] = [$userId, $agentId, $action, $detail];
+};
+$earlyAdmissionPdo = new PDO('sqlite::memory:');
+$earlyAdmissionPdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+$earlyAdmissionPdo->exec('CREATE TABLE tenants (id INTEGER PRIMARY KEY, slug TEXT NOT NULL, status TEXT NOT NULL)');
+$earlyAdmissionPdo->exec("INSERT INTO tenants (id, slug, status) VALUES (1, '8west', 'active')");
+$GLOBALS['__MP_AUTH_TEST_PDO'] = $earlyAdmissionPdo;
+$_COOKIE['ewid_test'] = $objectAmrToken;
+$_SESSION = ['sentinel' => 'unchanged'];
+$objectAmrResult = suite_sso_attempt();
+t('B23: numeric-key AMR object is refused before mode, database, or session work',
+    !$objectAmrResult
+    && $_SESSION === ['sentinel' => 'unchanged'] && !isset($_SESSION['uid'])
+    && end($earlyAdmissionAudit)[3] === 'reason=amr_invalid');
+$_COOKIE['ewid_test'] = $emptyObjectAmrToken;
+$_SESSION = ['sentinel' => 'unchanged'];
+$emptyObjectAmrResult = suite_sso_attempt();
+t('B24: empty AMR object is refused before mode, database, or session work',
+    !$emptyObjectAmrResult
+    && $_SESSION === ['sentinel' => 'unchanged'] && !isset($_SESSION['uid'])
+    && end($earlyAdmissionAudit)[3] === 'reason=amr_invalid');
+$CONFIG['suite_sso']['mfa_policy_mode'] = 'off';
+$_COOKIE['ewid_test'] = $makeToken(array_replace($goodClaims, [
+    'amr' => ['passkey', 'future_factor'],
+]), $secret);
+$_SESSION = ['sentinel' => 'unchanged'];
+t('B25: unknown AMR is refused in off mode by the actual admission path',
+    !suite_sso_attempt()
+    && $_SESSION === ['sentinel' => 'unchanged'] && !isset($_SESSION['uid'])
+    && end($earlyAdmissionAudit)[3] === 'reason=amr_invalid');
+$CONFIG['suite_sso']['mfa_policy_mode'] = 'report';
+$_COOKIE['ewid_test'] = $makeToken(array_replace($goodClaims, [
+    'amr' => ['passkey', 'passkey'],
+]), $secret);
+$_SESSION = ['sentinel' => 'unchanged'];
+t('B26: duplicate AMR is refused in report mode by the actual admission path',
+    !suite_sso_attempt()
+    && $_SESSION === ['sentinel' => 'unchanged'] && !isset($_SESSION['uid'])
+    && end($earlyAdmissionAudit)[3] === 'reason=amr_invalid');
+$CONFIG['suite_sso']['mfa_policy_mode'] = 'enforce';
+$CONFIG['suite_sso']['mfa_max_age'] = SUITE_MFA_POLICY_MAX_AGE;
+$missingAmrClaims = array_replace($goodClaims, [
+    '8west:auth_policy' => SUITE_MFA_POLICY_VERSION,
+    '8west:mfa_authenticated' => true,
+    '8west:mfa_time' => time(),
+    'auth_time' => time(),
+]);
+unset($missingAmrClaims['amr']);
+$_COOKIE['ewid_test'] = $makeToken($missingAmrClaims, $secret);
+$_SESSION = ['sentinel' => 'unchanged'];
+t('B27: missing AMR is refused in enforce mode before database or session work',
+    !suite_sso_attempt()
+    && $_SESSION === ['sentinel' => 'unchanged'] && !isset($_SESSION['uid'])
+    && end($earlyAdmissionAudit)[3] === 'reason=mfa_policy_amr_invalid sub=1');
+$CONFIG['suite_sso']['mfa_policy_mode'] = 'off';
+$objectProductClaims->{'8west:products'} = (object)['0' => 'milepost'];
+$_COOKIE['ewid_test'] = $makeRawToken(json_encode($objectProductClaims, JSON_THROW_ON_ERROR), $secret);
+$_SESSION = ['sentinel' => 'unchanged'];
+t('B28: product object is refused by the actual admission path before database or session work',
+    !suite_sso_attempt()
+    && $_SESSION === ['sentinel' => 'unchanged'] && !isset($_SESSION['uid'])
+    && end($earlyAdmissionAudit)[3] === 'reason=products_invalid');
+$_COOKIE['ewid_test'] = $makeToken(array_replace($goodClaims, [
+    'aud' => 'different-oidc-client',
+    'nonce' => 'transaction-specific-nonce',
+]), $secret);
+$_SESSION = ['sentinel' => 'unchanged'];
+t('B29: OIDC token is refused by the actual admission path before database or session work',
+    !suite_sso_attempt()
+    && $_SESSION === ['sentinel' => 'unchanged'] && !isset($_SESSION['uid'])
+    && end($earlyAdmissionAudit)[3] === 'reason=token_type_invalid');
 unset($CONFIG['tenancy'], $CONFIG['suite_sso'], $_COOKIE['ewid_test']);
+unset($GLOBALS['__MP_AUTH_TEST_AUDIT'], $GLOBALS['__MP_AUTH_TEST_PDO']);
 
 /* Active-tenant and local-password containment. */
 $tenantDb = new PDO('sqlite::memory:');
@@ -447,6 +656,18 @@ $forgedRetry = suite_sso_attempt();
 t('D21: a forged current issuer cookie destroys the SSO session and suppresses same-request re-entry',
     $forgedCleared && $forgedRetry === false);
 
+$_COOKIE['ewid_test'] = $makeToken(array_replace($boundClaims, [
+    'amr' => ['passkey', 'future_factor'],
+]), $secret);
+reset_auth_test_session($boundSession);
+$unknownAmrResult = current_user();
+$unknownAmrCleared = $unknownAmrResult === null
+    && !isset($_SESSION['uid'])
+    && auth_request_session_refused()
+    && end($authAudit)[3] === 'reason=amr_invalid sub=t2u9';
+t('D21a: current session revalidation refuses unknown AMR and clears the session',
+    $unknownAmrCleared);
+
 $tenantDb->exec("UPDATE tenants SET status = 'suspended' WHERE id = 2");
 $_COOKIE['ewid_test'] = $makeToken($boundClaims, $secret);
 reset_auth_test_session($boundSession);
@@ -553,7 +774,7 @@ t('D30: the active house password path remains a working local break-glass login
     && is_string($houseLastLogin) && $houseLastLogin !== '');
 
 t('D31: executed refusal audits are fixed and contain no cookie or feed payload',
-    count(array_filter($authAudit, static fn(array $row): bool => $row[2] === 'sso_deny')) === 7
+    count(array_filter($authAudit, static fn(array $row): bool => $row[2] === 'sso_deny')) === 8
     && !str_contains(json_encode($authAudit), 'wrong-secret'));
 $clearRevocationCache();
 unset($CONFIG['tenancy'], $CONFIG['suite_sso'], $_COOKIE['ewid_test']);
