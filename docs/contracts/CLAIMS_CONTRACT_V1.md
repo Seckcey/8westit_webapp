@@ -33,7 +33,10 @@ proposes to add — and the producer/consumer rules that keep every app fail-clo
 `8west:mfa_time`. The older `8west:mfa` value remains an enrollment flag and
 must not be treated as proof of MFA for the current sign-in. Milepost evaluates
 the event through `suite_sso.mfa_policy_mode` (`off | report | enforce`) and
-deploys in `report` mode until the suite rollout gate is approved.
+accepts `otp`, `recovery`, `mfa_trusted_device`, or `passkey` as MFA evidence.
+`passkey` may be the sole method for a passwordless sign-in. The live policy
+mode is deployment state and must be verified rather than inferred from this
+contract.
 
 **Current Milepost MSP-operator addendum (2026-08-10):** 8 West ID also issues the tenant-scoped
 roles `msp_owner`, `msp_admin`, `msp_tech`, and `msp_viewer`. Milepost maps `msp_owner` and
