@@ -1,0 +1,366 @@
+<?php
+/** Signed suite authorization-feed policy and cache tests. CLI only and DB-free. */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+
+require_once __DIR__ . '/../lib/suite_revocation.php';
+
+$PASS = 0;
+$FAIL = 0;
+function rv_check(string $name, bool $condition): void
+{
+    global $PASS, $FAIL;
+    if ($condition) {
+        $PASS++;
+        echo "  ok  $name\n";
+        return;
+    }
+    $FAIL++;
+    echo "FAIL  $name\n";
+}
+
+/** @return array{status:int,body:string,headers:list<string>} */
+function rv_response(array $payload, string $secret, ?string $signatureSecret = null): array
+{
+    $body = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    return [
+        'status' => 200,
+        'body' => $body,
+        'headers' => [
+            'HTTP/1.1 200 OK',
+            'X-Suite-Signature: ' . hash_hmac('sha256', $body, $signatureSecret ?? $secret),
+        ],
+    ];
+}
+
+/** @return array<string,mixed> */
+function rv_config(string $cachePath, string $secret): array
+{
+    return [
+        'issuer' => 'https://id.8westit.com',
+        'sso_secret' => $secret,
+        'revocation_url' => 'https://id.8westit.com/suite-revocations.php',
+        'revocation_cache_path' => $cachePath,
+    ];
+}
+
+$now = 2000000000;
+$generatedAt = gmdate('c', $now);
+$secret = bin2hex(random_bytes(24));
+$subject = 't2u9';
+$otherSubject = 't2u10';
+$cachePaths = [];
+$newCache = static function () use (&$cachePaths): string {
+    $path = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'milepost-suite-revocation-test-'
+        . getmypid() . '-' . bin2hex(random_bytes(5)) . '.json';
+    $cachePaths[] = $path;
+    return $path;
+};
+register_shutdown_function(static function () use (&$cachePaths): void {
+    foreach ($cachePaths as $path) {
+        @unlink($path);
+        foreach (glob($path . '.*.tmp') ?: [] as $temp) @unlink($temp);
+    }
+});
+
+echo "== Canonical session version ==\n";
+foreach (['1.1', '7.11', '18446744073709551615.18446744073709551615'] as $version) {
+    rv_check("canonical version accepted: $version", suite_session_version_valid($version));
+}
+foreach (['', '1', '0.1', '1.0', '01.1', '1.01', '1.2.3',
+    '18446744073709551616.1', '1.18446744073709551616', 1.1, null] as $version) {
+    rv_check('non-canonical version refused: ' . var_export($version, true),
+        !suite_session_version_valid($version));
+}
+
+echo "== Endpoint and cache boundaries ==\n";
+rv_check('the configured feed must remain on the HTTPS issuer origin',
+    suite_revocation_same_origin_url([
+        'issuer' => 'https://id.8westit.com',
+        'revocation_url' => 'https://other.example/suite-revocations.php',
+    ]) === null);
+rv_check('an HTTP feed endpoint is refused',
+    suite_revocation_same_origin_url([
+        'issuer' => 'https://id.8westit.com',
+        'revocation_url' => 'http://id.8westit.com/suite-revocations.php',
+    ]) === null);
+rv_check('a feed endpoint with a query string is refused',
+    suite_revocation_same_origin_url([
+        'issuer' => 'https://id.8westit.com',
+        'revocation_url' => 'https://id.8westit.com/suite-revocations.php?next=https://other.example',
+    ]) === null);
+rv_check('a relative cache path is refused',
+    suite_revocation_cache_path(['revocation_cache_path' => 'runtime/feed.json']) === null);
+$invalidModeConfig = rv_config($newCache(), $secret);
+$invalidModeConfig['session_version_mode'] = 'automatic';
+$invalidModeFetched = false;
+rv_check('an unknown session-version mode fails closed before any fetch',
+    suite_revocation_current(
+        $invalidModeConfig,
+        static function (string $url) use (&$invalidModeFetched): ?array {
+            $invalidModeFetched = true;
+            return null;
+        },
+        $now,
+    ) === ['status' => 'unavailable', 'reason' => 'configuration_invalid']
+    && !$invalidModeFetched);
+
+$legacyPayload = [
+    'generated_at' => $generatedAt,
+    'count' => 0,
+    'revoked' => [],
+];
+$legacy = suite_revocation_snapshot_from_payload($legacyPayload, $now);
+rv_check('legacy signed feed is distinguished from a versioned inventory',
+    is_array($legacy) && $legacy['mode'] === 'legacy');
+rv_check('legacy feed permits a pre-cutover session with no version pin',
+    suite_revocation_decision(['status' => 'ok', 'snapshot' => $legacy], $subject, null)
+        === ['action' => 'allow', 'reason' => 'legacy_feed']);
+
+$revokedPayload = [
+    'generated_at' => $generatedAt,
+    'count' => 1,
+    'revoked' => [[
+        'sub' => $subject,
+        'since' => '2026-08-29 00:00:00',
+        'reason' => 'account_disabled',
+    ]],
+];
+$revoked = suite_revocation_snapshot_from_payload($revokedPayload, $now);
+rv_check('an actual revoked entry ends the matching suite session',
+    is_array($revoked)
+    && suite_revocation_decision(['status' => 'ok', 'snapshot' => $revoked], $subject, null)
+        === ['action' => 'revoked', 'reason' => 'subject_revoked']);
+rv_check('a revoked entry for somebody else does not revoke this subject',
+    is_array($revoked)
+    && suite_revocation_decision(['status' => 'ok', 'snapshot' => $revoked], $otherSubject, null)['action'] === 'allow');
+foreach (['business_suspended', 'subscription_lapsed'] as $reason) {
+    $knownReasonPayload = $revokedPayload;
+    $knownReasonPayload['revoked'][0]['reason'] = $reason;
+    rv_check("public issuer reason is accepted exactly: $reason",
+        suite_revocation_snapshot_from_payload($knownReasonPayload, $now) !== null);
+}
+$unknownReasonPayload = $revokedPayload;
+$unknownReasonPayload['revoked'][0]['reason'] = 'tenant_disabled';
+rv_check('an unknown revoked reason invalidates the signed envelope',
+    suite_revocation_snapshot_from_payload($unknownReasonPayload, $now) === null);
+$wrongSinceShape = $revokedPayload;
+$wrongSinceShape['revoked'][0]['since'] = '2026-08-29T00:00:00+00:00';
+rv_check('a revoked timestamp outside the exact issuer shape is refused',
+    suite_revocation_snapshot_from_payload($wrongSinceShape, $now) === null);
+$impossibleSince = $revokedPayload;
+$impossibleSince['revoked'][0]['since'] = '2026-02-31 00:00:00';
+rv_check('an impossible revoked timestamp is refused instead of normalized',
+    suite_revocation_snapshot_from_payload($impossibleSince, $now) === null);
+
+$versionedPayload = [
+    ...$legacyPayload,
+    'authorization_count' => 2,
+    'authorizations' => [
+        ['sub' => $subject, 'session_version' => '7.11'],
+        ['sub' => $otherSubject, 'session_version' => '3.4'],
+    ],
+];
+$versioned = suite_revocation_snapshot_from_payload($versionedPayload, $now);
+rv_check('complete v2 inventory is accepted', is_array($versioned) && $versioned['mode'] === 'versioned');
+rv_check('exact subject and exact pinned version remain authorized',
+    suite_revocation_decision(['status' => 'ok', 'snapshot' => $versioned], $subject, '7.11')
+        === ['action' => 'allow', 'reason' => 'authorized']);
+rv_check('a changed authorization version retires the existing local session',
+    suite_revocation_decision(['status' => 'ok', 'snapshot' => $versioned], $subject, '7.10')
+        === ['action' => 'reauth', 'reason' => 'session_version_mismatch']);
+rv_check('v2 retires a pre-cutover session that has no version pin',
+    suite_revocation_decision(['status' => 'ok', 'snapshot' => $versioned], $subject, null)
+        === ['action' => 'reauth', 'reason' => 'session_version_missing_or_invalid']);
+rv_check('v2 refuses a subject omitted from the authoritative inventory',
+    suite_revocation_decision(['status' => 'ok', 'snapshot' => $versioned], 't2u99', '7.11')
+        === ['action' => 'reauth', 'reason' => 'subject_not_authorized']);
+
+echo "== Malformed v2 cannot downgrade to legacy ==\n";
+$partialAuthorizations = [
+    ...$legacyPayload,
+    'authorizations' => [['sub' => $subject, 'session_version' => '7.11']],
+];
+$partialCount = [
+    ...$legacyPayload,
+    'authorization_count' => 1,
+];
+$duplicate = [
+    ...$legacyPayload,
+    'authorization_count' => 2,
+    'authorizations' => [
+        ['sub' => $subject, 'session_version' => '7.11'],
+        ['sub' => $subject, 'session_version' => '7.11'],
+    ],
+];
+$overlap = [
+    ...$revokedPayload,
+    'authorization_count' => 1,
+    'authorizations' => [['sub' => $subject, 'session_version' => '7.11']],
+];
+$countMismatch = [
+    ...$legacyPayload,
+    'authorization_count' => 2,
+    'authorizations' => [['sub' => $subject, 'session_version' => '7.11']],
+];
+foreach ([
+    'authorizations without count' => $partialAuthorizations,
+    'count without authorizations' => $partialCount,
+    'duplicate authorization subject' => $duplicate,
+    'revoked and authorized overlap' => $overlap,
+    'authorization count mismatch' => $countMismatch,
+] as $name => $payload) {
+    $snapshot = suite_revocation_snapshot_from_payload($payload, $now);
+    rv_check("$name is a signed-invalid v2 inventory, not legacy",
+        is_array($snapshot) && $snapshot['mode'] === 'invalid');
+    rv_check("$name fails closed",
+        is_array($snapshot)
+        && suite_revocation_decision(['status' => 'ok', 'snapshot' => $snapshot], $subject, '7.11')
+            === ['action' => 'reauth', 'reason' => 'authorization_inventory_invalid']);
+}
+
+$duplicateRevoked = $revokedPayload;
+$duplicateRevoked['count'] = 2;
+$duplicateRevoked['revoked'][] = $duplicateRevoked['revoked'][0];
+rv_check('duplicate revoked subjects invalidate the whole signed payload',
+    suite_revocation_snapshot_from_payload($duplicateRevoked, $now) === null);
+$extraLegacy = [...$legacyPayload, 'unexpected' => true];
+rv_check('unknown legacy top-level fields cannot smuggle an incomplete contract',
+    suite_revocation_snapshot_from_payload($extraLegacy, $now) === null);
+
+echo "== Signed cache availability boundary ==\n";
+$cache = $newCache();
+$config = rv_config($cache, $secret);
+$freshLegacyResponse = rv_response($legacyPayload, $secret);
+$fresh = suite_revocation_current($config, static fn(string $url): array => $freshLegacyResponse, $now);
+rv_check('a fresh correctly signed response is accepted and cached',
+    $fresh['status'] === 'ok' && $fresh['snapshot']['mode'] === 'legacy' && is_file($cache));
+$cacheBytes = (string)file_get_contents($cache);
+rv_check('the cache retains signed bytes but never the HMAC secret',
+    str_contains($cacheBytes, 'X-Suite-Signature') === false
+    && !str_contains($cacheBytes, $secret));
+
+$networkDown = static fn(string $url): ?array => null;
+$cachedNetworkFallback = suite_revocation_current($config, $networkDown, $now + 61);
+rv_check('network failure may use the previously verified snapshot inside its signed 15-minute age',
+    $cachedNetworkFallback['status'] === 'ok'
+    && $cachedNetworkFallback['snapshot']['mode'] === 'legacy');
+
+$badSignatureResponse = rv_response($legacyPayload, $secret, 'wrong-key');
+$cachedSignatureFallback = suite_revocation_current(
+    $config,
+    static fn(string $url): array => $badSignatureResponse,
+    $now + 120,
+);
+rv_check('signature failure may use the previously verified snapshot only while it is still current',
+    $cachedSignatureFallback['status'] === 'ok'
+    && $cachedSignatureFallback['snapshot']['mode'] === 'legacy');
+
+$expiredFallback = suite_revocation_current(
+    $config,
+    static fn(string $url): array => $badSignatureResponse,
+    $now + SUITE_REVOCATION_MAX_AGE_SECONDS + 1,
+);
+rv_check('network/signature failure fails closed once signed generated_at is older than 15 minutes',
+    $expiredFallback === ['status' => 'unavailable', 'reason' => 'signature_invalid']);
+
+$duplicateHeaders = $freshLegacyResponse;
+$duplicateHeaders['headers'][] = $duplicateHeaders['headers'][1];
+$noCacheConfig = rv_config($newCache(), $secret);
+rv_check('duplicate signature headers are untrusted and fail closed without a current cache',
+    suite_revocation_current($noCacheConfig, static fn(string $url): array => $duplicateHeaders, $now)
+        === ['status' => 'unavailable', 'reason' => 'signature_missing_or_duplicate']);
+
+echo "== A signed v2 failure never falls back to legacy ==\n";
+$legacyCache = $newCache();
+$legacyCacheConfig = rv_config($legacyCache, $secret);
+suite_revocation_current(
+    $legacyCacheConfig,
+    static fn(string $url): array => $freshLegacyResponse,
+    $now,
+);
+$partialResponse = rv_response($partialAuthorizations, $secret);
+$partialResult = suite_revocation_current(
+    $legacyCacheConfig,
+    static fn(string $url): array => $partialResponse,
+    $now + 61,
+);
+rv_check('signed partial v2 replaces compatibility mode with a fail-closed invalid inventory',
+    $partialResult['status'] === 'ok'
+    && $partialResult['snapshot']['mode'] === 'invalid'
+    && suite_revocation_decision($partialResult, $subject, '7.11')['action'] === 'reauth');
+
+$stalePayload = [...$legacyPayload, 'generated_at' => gmdate('c', $now - 901)];
+$staleResponse = rv_response($stalePayload, $secret);
+$staleCacheConfig = rv_config($newCache(), $secret);
+suite_revocation_current(
+    $staleCacheConfig,
+    static fn(string $url): array => $freshLegacyResponse,
+    $now,
+);
+$staleResult = suite_revocation_current(
+    $staleCacheConfig,
+    static fn(string $url): array => $staleResponse,
+    $now + 61,
+);
+rv_check('a signed stale response is invalid and cannot revive the prior compatibility cache',
+    $staleResult === ['status' => 'invalid', 'reason' => 'payload_invalid_or_stale']);
+
+$tamperCache = $newCache();
+$tamperConfig = rv_config($tamperCache, $secret);
+suite_revocation_current($tamperConfig, static fn(string $url): array => $freshLegacyResponse, $now);
+$tampered = json_decode((string)file_get_contents($tamperCache), true, 8, JSON_THROW_ON_ERROR);
+$tampered['body'] = str_replace('"revoked":[]', '"revoked":[{}]', $tampered['body']);
+file_put_contents($tamperCache, json_encode($tampered, JSON_THROW_ON_ERROR));
+rv_check('a tampered cache is never accepted as a signed snapshot',
+    suite_revocation_current($tamperConfig, $networkDown, $now + 61)
+        === ['status' => 'unavailable', 'reason' => 'network_or_http_failure']);
+
+echo "== One-way versioned cutover ==\n";
+$latchCache = $newCache();
+$latchConfig = rv_config($latchCache, $secret);
+$freshVersionedResponse = rv_response($versionedPayload, $secret);
+$versionedFirst = suite_revocation_current(
+    $latchConfig,
+    static fn(string $url): array => $freshVersionedResponse,
+    $now,
+);
+$legacyRollback = suite_revocation_current(
+    $latchConfig,
+    static fn(string $url): array => $freshLegacyResponse,
+    $now + SUITE_REVOCATION_REFRESH_SECONDS + 1,
+);
+rv_check('compat mode latches after v2 and rejects a later correctly signed legacy rollback',
+    $versionedFirst['status'] === 'ok'
+    && $versionedFirst['snapshot']['mode'] === 'versioned'
+    && $legacyRollback === ['status' => 'invalid', 'reason' => 'authorization_contract_downgrade']);
+$afterRollbackFailure = suite_revocation_current($latchConfig, $networkDown, $now + 62);
+rv_check('a refused legacy rollback cannot overwrite the signed v2 cache',
+    $afterRollbackFailure['status'] === 'ok'
+    && $afterRollbackFailure['snapshot']['mode'] === 'versioned');
+
+$strictCache = $newCache();
+$strictConfig = rv_config($strictCache, $secret);
+suite_revocation_current(
+    $strictConfig,
+    static fn(string $url): array => $freshVersionedResponse,
+    $now,
+);
+@unlink($strictCache); // Simulate an ephemeral cache loss or replacement host.
+$strictConfig['session_version_mode'] = 'strict';
+$strictAfterCacheLoss = suite_revocation_current(
+    $strictConfig,
+    static fn(string $url): array => $freshLegacyResponse,
+    $now + 61,
+);
+rv_check('strict mode refuses legacy after cache loss or reboot',
+    $strictAfterCacheLoss === ['status' => 'invalid', 'reason' => 'authorization_contract_downgrade']
+    && !is_file($strictCache));
+
+echo "\n";
+if ($FAIL > 0) {
+    echo "SUITE REVOCATION TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " checks failed.\n";
+    exit(1);
+}
+echo "SUITE REVOCATION TESTS PASSED: all $PASS checks passed.\n";

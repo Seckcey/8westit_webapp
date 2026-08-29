@@ -149,11 +149,24 @@ return [
         'issuer'      => 'https://id.8westit.com',
         'sso_secret'  => 'CHANGE_ME_96_HEX',
         'cookie_name' => 'ewid_token',
-        // Deploy with both algorithms, flip ID, then leave RS256 only and
-        // remove sso_secret after the eight-hour legacy-token drain.
+        // Deploy with both algorithms, flip ID, then leave RS256 only after
+        // the eight-hour legacy-token drain. KEEP sso_secret: token signing no
+        // longer needs it under RS256, but the separate authorization feed is
+        // still HMAC-signed with this server-only value.
         'token_algorithms' => ['HS256'],
         'jwks_url' => 'https://id.8westit.com/.well-known/jwks.json',
         'jwks_cache_path' => '/tmp/milepost-ewid-jwks.json',
+        // Checked at suite admission and on every SSO-authenticated request.
+        // A signed legacy feed remains compatible until the issuer publishes
+        // its authoritative authorizations inventory. Network/signature
+        // failures may reuse only a still-valid signed snapshot (15m max).
+        'revocation_url' => 'https://id.8westit.com/suite-revocations.php',
+        'revocation_cache_path' => '/tmp/milepost-suite-revocations-v2.json',
+        // compat | strict. Deploy consumers on compat first: observing either
+        // v2 inventory field creates a no-downgrade cache latch. After the
+        // issuer rollout is accepted, set strict so legacy is refused even if
+        // that cache is later deleted or the host is rebuilt.
+        'session_version_mode' => 'compat',
         // off | report | enforce. Keep report until the suite-wide rollout gate.
         'mfa_policy_mode' => 'report',
         'mfa_max_age' => 2592000,

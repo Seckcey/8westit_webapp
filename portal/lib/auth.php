@@ -9,6 +9,7 @@ require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/tenancy.php';   // the seam + the T-3 resolvers (tenant_resolve_by)
 require_once __DIR__ . '/client_dashboard.php';
 require_once __DIR__ . '/suite_preferences.php';
+require_once __DIR__ . '/suite_revocation.php';
 
 /** Suite-wide MFA event contract shared by every 8 West IT 365 consumer. */
 const SUITE_MFA_POLICY_VERSION = 'suite-mfa-v1';
@@ -322,6 +323,34 @@ function suite_sso_local_role(mixed $suiteRole): ?string
     return null;
 }
 
+/** @return array{present:bool,valid:bool,version:?string} */
+function suite_sso_session_version_claim(array $claims): array
+{
+    if (!array_key_exists('8west:session_version', $claims)) {
+        return ['present' => false, 'valid' => true, 'version' => null];
+    }
+    $version = $claims['8west:session_version'];
+    return [
+        'present' => true,
+        'valid' => suite_session_version_valid($version),
+        'version' => is_string($version) ? $version : null,
+    ];
+}
+
+/** Pin only at full suite admission; ordinary claim refresh must never upgrade this value. */
+function suite_sso_pin_session_version(array $claims): void
+{
+    $claim = suite_sso_session_version_claim($claims);
+    if ($claim['present'] && $claim['valid']) {
+        $_SESSION['suite_session_version'] = $claim['version'];
+        return;
+    }
+
+    // Consumer-first compatibility: an old cookie may establish a session
+    // while the signed feed is still legacy. The first v2 feed retires it.
+    unset($_SESSION['suite_session_version']);
+}
+
 /**
  * Re-authorize an existing SSO-origin session against the current signed claim.
  *
@@ -353,6 +382,23 @@ function suite_sso_session_decision(array $user, ?array $tenantRow, array $claim
         || !hash_equals($pinnedSubject, trim($subject))
         || !hash_equals($userSubject, trim($subject))) {
         return ['ok' => false, 'reason' => 'subject_mismatch'];
+    }
+
+    $versionClaim = suite_sso_session_version_claim($claims);
+    if (!$versionClaim['valid']) {
+        return ['ok' => false, 'reason' => 'session_version_invalid'];
+    }
+    $hasPinnedVersion = array_key_exists('suite_session_version', $session);
+    $pinnedVersion = $session['suite_session_version'] ?? null;
+    if ($hasPinnedVersion && !suite_session_version_valid($pinnedVersion)) {
+        return ['ok' => false, 'reason' => 'session_version_binding_invalid'];
+    }
+    if ($hasPinnedVersion
+        && (!$versionClaim['present']
+            || !hash_equals((string)$pinnedVersion, (string)$versionClaim['version']))) {
+        // A replacement same-subject cookie is not allowed to upgrade an
+        // already-established local session. It must re-run full SSO admission.
+        return ['ok' => false, 'reason' => 'session_version_cookie_mismatch'];
     }
 
     $slug = $claims['8west:tenant'] ?? null;
@@ -469,6 +515,20 @@ function current_user(): ?array
     if (!$session['ok']) return auth_session_refuse($session['reason'], $testAuditSink);
 
     $sso = cfg('suite_sso', []);
+    try {
+        $authorization = suite_revocation_decision(
+            suite_revocation_current(is_array($sso) ? $sso : []),
+            (string)$_SESSION['suite_subject'],
+            $_SESSION['suite_session_version'] ?? null,
+        );
+    } catch (Throwable) {
+        return auth_session_refuse('suite_authorization_feed_error', $testAuditSink);
+    }
+    if ($authorization['action'] !== 'allow') {
+        // Explicit revocation and version mismatch both end only this local
+        // session. 8 West ID remains authoritative and may later restore it.
+        return auth_session_refuse('suite_' . $authorization['reason'], $testAuditSink);
+    }
     $policyMode = suite_mfa_policy_mode(is_array($sso) ? ($sso['mfa_policy_mode'] ?? 'report') : 'report');
     if ($policyMode === 'enforce') {
         $policy = suite_mfa_policy_evaluate(
@@ -628,6 +688,10 @@ function suite_sso_attempt(): bool
         return suite_sso_refuse('missing_claims');
     }
     $subject = trim($subjectClaim);
+    $sessionVersionClaim = suite_sso_session_version_claim($claims);
+    if (!$sessionVersionClaim['valid']) {
+        return suite_sso_refuse('session_version_invalid', $subject);
+    }
 
     // Validate the configured mode against the live registry before this path can provision a user
     // or mutate an authenticated session. Reuse the result below; ordinary mode validation is cached
@@ -645,10 +709,6 @@ function suite_sso_attempt(): bool
     if ($policyMode === 'enforce' && ! $policy['compliant']) {
         return suite_sso_refuse('mfa_policy_' . $policy['reason'], $subject);
     }
-    if ($policyMode === 'report' && ! $policy['compliant']) {
-        audit(null, null, 'sso_mfa_report', 'reason=' . $policy['reason'] . ' sub=' . $subject);
-    }
-
     $products = $claims['8west:products'] ?? null;
     if (!is_array($products) || !in_array('milepost', $products, true)) {
         return suite_sso_refuse('product_not_entitled', $subject);
@@ -701,6 +761,25 @@ function suite_sso_attempt(): bool
             return suite_sso_refuse('tenant_not_active', $subject);
         }
         $tenantId = (int)$tenantRow['id'];
+    }
+
+    // The signed feed is checked before subject mapping, provisioning, role
+    // sync, email sync, last-login writes, or authenticated session mutation.
+    // A legacy feed permits a legacy cookie; v2 requires the exact version.
+    try {
+        $authorization = suite_revocation_decision(
+            suite_revocation_current($sso),
+            $subject,
+            $sessionVersionClaim['version'],
+        );
+    } catch (Throwable) {
+        return suite_sso_refuse('suite_authorization_feed_error', $subject);
+    }
+    if ($authorization['action'] !== 'allow') {
+        return suite_sso_refuse('suite_' . $authorization['reason'], $subject);
+    }
+    if ($policyMode === 'report' && ! $policy['compliant']) {
+        audit(null, null, 'sso_mfa_report', 'reason=' . $policy['reason'] . ' sub=' . $subject);
     }
 
     // Map by the immutable subject first: it never changes, so an email
@@ -828,6 +907,7 @@ function suite_sso_attempt(): bool
     $_SESSION['suite_tenant_slug'] = (string)$slugClaim;
     $_SESSION['suite_role'] = $suiteRole;
     $_SESSION['suite_mfa_policy'] = $policy['compliant'] ? 'compliant' : $policy['reason'];
+    suite_sso_pin_session_version($claims);
     unset($_SESSION['suite_claims_etag']);
     tenant_query(db(), 'UPDATE users SET last_login_at = NOW() WHERE id = ? AND tenant_id = ?',
         [(int)$user['id'], $tenantId], $tenantId);
@@ -925,6 +1005,7 @@ function login_attempt(string $username, string $password): ?array
             $_SESSION['suite_products'],
             $_SESSION['suite_claims_etag'],
             $_SESSION['suite_mfa_policy'],
+            $_SESSION['suite_session_version'],
             $_SESSION['suite_theme'],
             $_SESSION['suite_avatar'],
             $_SESSION['suite_avatar_username'],

@@ -105,6 +105,7 @@ $makeToken = static function (array $payload, string $key) use ($b64): string {
 $goodClaims = [
     'iss' => $iss, 'sub' => '1', 'email' => 'frankie@8westit.com', 'name' => 'Frankie',
     'exp' => time() + 900, '8west:products' => ['milepost'], '8west:role' => 'owner',
+    '8west:session_version' => '7.11',
 ];
 
 $ok = suite_jwt_verify($makeToken($goodClaims, $secret), $secret, $iss);
@@ -157,6 +158,21 @@ $wrongAlgToken = $wrongAlgHeader . '.' . $wrongAlgBody . '.' . $encodeBytes(
     hash_hmac('sha256', $wrongAlgHeader . '.' . $wrongAlgBody, $secret, true)
 );
 t('B13: HS256 verifier pins the header algorithm', suite_jwt_verify_reason($wrongAlgToken, $secret, $iss)[1] === 'unexpected_algorithm');
+t('B14: an optional canonical authorization version is recognized without integer coercion',
+    suite_sso_session_version_claim($goodClaims)
+        === ['present' => true, 'valid' => true, 'version' => '7.11']);
+t('B15: a present malformed authorization version is fail-closed',
+    suite_sso_session_version_claim(array_replace($goodClaims, ['8west:session_version' => '07.11']))
+        === ['present' => true, 'valid' => false, 'version' => '07.11']);
+t('B16: an absent version remains distinguishable for the consumer-first legacy bridge',
+    suite_sso_session_version_claim(array_diff_key($goodClaims, ['8west:session_version' => true]))
+        === ['present' => false, 'valid' => true, 'version' => null]);
+$_SESSION = [];
+suite_sso_pin_session_version($goodClaims);
+$exactVersionPinned = ($_SESSION['suite_session_version'] ?? null) === '7.11';
+suite_sso_pin_session_version(array_diff_key($goodClaims, ['8west:session_version' => true]));
+t('B17: full admission pins the exact string and legacy admission leaves no synthetic version',
+    $exactVersionPinned && !isset($_SESSION['suite_session_version']));
 
 // A verified suite token reaches the same mode/schema assertion before any resolver, provision, or
 // session mutation. Keep a sentinel in the session to make the no-mutation assertion discriminating.
@@ -172,7 +188,7 @@ $_COOKIE['ewid_test'] = $makeToken($goodClaims, $secret);
 $_SESSION = ['sentinel' => 'unchanged'];
 $ssoModeRefused = false;
 try { suite_sso_attempt(); } catch (TenantModeInvalid $e) { $ssoModeRefused = true; }
-t('B14: malformed mode refuses valid-claim SSO before authenticated session mutation',
+t('B18: malformed mode refuses valid-claim SSO before authenticated session mutation',
     $ssoModeRefused && $_SESSION === ['sentinel' => 'unchanged'] && !isset($_SESSION['uid']));
 unset($CONFIG['tenancy'], $CONFIG['suite_sso'], $_COOKIE['ewid_test']);
 
@@ -211,12 +227,14 @@ $sessionClaims = [
     '8west:tenant' => 'drill',
     '8west:products' => ['milepost'],
     '8west:role' => 'owner',
+    '8west:session_version' => '7.11',
 ];
 $sessionPins = [
     'auth_origin' => 'sso',
     'suite_subject' => 't2u9',
     'suite_tenant_slug' => 'drill',
     'suite_role' => 'owner',
+    'suite_session_version' => '7.11',
 ];
 
 t('D1: exact subject, tenant, entitlement, role, local mapping and active status remain admitted',
@@ -256,13 +274,34 @@ unset($missingPins['suite_role']);
 t('D10: a legacy session without the complete immutable binding must reauthenticate',
     suite_sso_session_decision($sessionUser, $externalTenant, $sessionClaims, $missingPins)['reason']
         === 'session_binding_missing');
-t('D11: explicit local and SSO origins survive, legacy suite sessions fail toward SSO',
+t('D11: a newer same-subject cookie cannot silently upgrade an established local session',
+    suite_sso_session_decision(
+        $sessionUser,
+        $externalTenant,
+        array_replace($sessionClaims, ['8west:session_version' => '8.11']),
+        $sessionPins,
+    )['reason'] === 'session_version_cookie_mismatch');
+t('D12: removing the cookie version from a version-pinned session forces full admission again',
+    suite_sso_session_decision(
+        $sessionUser,
+        $externalTenant,
+        array_diff_key($sessionClaims, ['8west:session_version' => true]),
+        $sessionPins,
+    )['reason'] === 'session_version_cookie_mismatch');
+t('D13: a malformed current cookie version is never compared loosely',
+    suite_sso_session_decision(
+        $sessionUser,
+        $externalTenant,
+        array_replace($sessionClaims, ['8west:session_version' => '07.11']),
+        $sessionPins,
+    )['reason'] === 'session_version_invalid');
+t('D14: explicit local and SSO origins survive, legacy suite sessions fail toward SSO',
     auth_session_origin(['auth_origin' => 'local']) === 'local'
     && auth_session_origin(['auth_origin' => 'sso']) === 'sso'
     && auth_session_origin(['suite_subject' => 't2u9']) === 'sso');
-t('D12: a malformed explicit session origin is not guessed',
+t('D15: a malformed explicit session origin is not guessed',
     auth_session_origin(['auth_origin' => 'external']) === null);
-t('D13: issuer roles map only to Milepost roles that exist',
+t('D16: issuer roles map only to Milepost roles that exist',
     suite_sso_local_role('owner') === 'admin'
     && suite_sso_local_role('admin') === 'admin'
     && suite_sso_local_role('tech') === 'tech'
@@ -287,7 +326,7 @@ $_COOKIE['ewid_test'] = $makeToken($goodClaims, 'wrong-secret');
 [, $badCookieReason] = suite_sso_current_claims_reason();
 $_COOKIE['ewid_test'] = $makeToken($goodClaims, $secret);
 [$currentClaims, $currentReason] = suite_sso_current_claims_reason();
-t('D14: current-cookie verification distinguishes absence, forgery and a valid issuer claim',
+t('D17: current-cookie verification distinguishes absence, forgery and a valid issuer claim',
     $missingCookieReason === 'no_cookie'
     && $badCookieReason === 'bad_signature'
     && is_array($currentClaims)
@@ -295,11 +334,20 @@ t('D14: current-cookie verification distinguishes absence, forgery and a valid i
 unset($CONFIG['suite_sso'], $_COOKIE['ewid_test']);
 
 $authSource = file_get_contents(__DIR__ . '/../lib/auth.php');
-t('D15: session rehydrate and password login are wired to the containment decisions',
+t('D18: session rehydrate, suite admission and password login are wired to the containment decisions',
     is_string($authSource)
     && str_contains($authSource, 'suite_sso_session_decision($user, $tenantRow, $claims, $_SESSION)')
+    && substr_count($authSource, 'suite_revocation_current(') >= 2
+    && str_contains($authSource, 'suite_sso_pin_session_version($claims)')
     && str_contains($authSource, 'local_password_tenant_decision($tid, auth_tenant_row($tid, $testPdo))')
     && str_contains($authSource, 'if (auth_request_session_refused()) return false;'));
+$refreshStart = strpos($authSource, 'function suite_sso_refresh_claims(');
+$refreshEnd = strpos($authSource, 'function require_login(', $refreshStart === false ? 0 : $refreshStart);
+$refreshSource = $refreshStart !== false && $refreshEnd !== false
+    ? substr($authSource, $refreshStart, $refreshEnd - $refreshStart)
+    : '';
+t('D19: ordinary same-subject claim refresh cannot mutate the pinned authorization version',
+    $refreshSource !== '' && !str_contains($refreshSource, 'suite_session_version'));
 
 /* Execute the production session and password seams against a hermetic two-tenant registry. */
 $tenantDb->sqliteCreateFunction('NOW', static fn(): string => gmdate('Y-m-d H:i:s'));
@@ -335,6 +383,8 @@ $CONFIG['suite_sso'] = [
     'sso_secret' => $secret,
     'issuer' => $iss,
     'mfa_policy_mode' => 'off',
+    'revocation_cache_path' => sys_get_temp_dir() . DIRECTORY_SEPARATOR
+        . 'milepost-suite-sso-email-' . getmypid() . '-' . bin2hex(random_bytes(4)) . '.json',
 ];
 $authAudit = [];
 $auditSink = static function ($userId, $agentId, string $action, string $detail) use (&$authAudit): void {
@@ -348,6 +398,7 @@ $boundClaims = array_replace($goodClaims, [
     '8west:tenant' => 'drill',
     '8west:products' => ['milepost'],
     '8west:role' => 'owner',
+    '8west:session_version' => '7.11',
 ]);
 $boundSession = [
     'uid' => 9,
@@ -355,14 +406,37 @@ $boundSession = [
     'suite_subject' => 't2u9',
     'suite_tenant_slug' => 'drill',
     'suite_role' => 'owner',
+    'suite_session_version' => '7.11',
 ];
+
+$revocationPayload = [
+    'generated_at' => gmdate('c'),
+    'count' => 0,
+    'revoked' => [],
+    'authorization_count' => 1,
+    'authorizations' => [['sub' => 't2u9', 'session_version' => '7.11']],
+];
+$GLOBALS['__MP_AUTH_TEST_REVOCATION_FETCH'] = static function (string $url) use (&$revocationPayload, $secret): array {
+    $body = json_encode($revocationPayload, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    return [
+        'status' => 200,
+        'body' => $body,
+        'headers' => [
+            'HTTP/1.1 200 OK',
+            'X-Suite-Signature: ' . hash_hmac('sha256', $body, $secret),
+        ],
+    ];
+};
+$clearRevocationCache = static function () use (&$CONFIG): void {
+    @unlink((string)$CONFIG['suite_sso']['revocation_cache_path']);
+};
 
 unset($_COOKIE['ewid_test']);
 reset_auth_test_session($boundSession);
 $missingResult = current_user();
 $missingCleared = $missingResult === null && !isset($_SESSION['uid']) && auth_request_session_refused();
 $missingRetry = suite_sso_attempt();
-t('D16: a missing current issuer cookie destroys the SSO session and suppresses same-request re-entry',
+t('D20: a missing current issuer cookie destroys the SSO session and suppresses same-request re-entry',
     $missingCleared && $missingRetry === false);
 
 $_COOKIE['ewid_test'] = $makeToken($boundClaims, 'wrong-secret');
@@ -370,7 +444,7 @@ reset_auth_test_session($boundSession);
 $forgedResult = current_user();
 $forgedCleared = $forgedResult === null && !isset($_SESSION['uid']) && auth_request_session_refused();
 $forgedRetry = suite_sso_attempt();
-t('D17: a forged current issuer cookie destroys the SSO session and suppresses same-request re-entry',
+t('D21: a forged current issuer cookie destroys the SSO session and suppresses same-request re-entry',
     $forgedCleared && $forgedRetry === false);
 
 $tenantDb->exec("UPDATE tenants SET status = 'suspended' WHERE id = 2");
@@ -379,32 +453,115 @@ reset_auth_test_session($boundSession);
 $suspendedResult = current_user();
 $suspendedCleared = $suspendedResult === null && !isset($_SESSION['uid']) && auth_request_session_refused();
 $suspendedRetry = suite_sso_attempt();
-t('D18: tenant suspension destroys an otherwise valid SSO session before it can be returned',
+t('D22: tenant suspension destroys an otherwise valid SSO session before it can be returned',
     $suspendedCleared && $suspendedRetry === false);
 $tenantDb->exec("UPDATE tenants SET status = 'active' WHERE id = 2");
+
+$clearRevocationCache();
+$_COOKIE['ewid_test'] = $makeToken($boundClaims, $secret);
+reset_auth_test_session($boundSession);
+$matchingVersion = current_user();
+t('D23: every authenticated SSO request accepts an exact subject-and-version feed match',
+    is_array($matchingVersion) && (int)$matchingVersion['id'] === 9
+    && ($_SESSION['suite_session_version'] ?? null) === '7.11');
+
+$revocationPayload['authorizations'][0]['session_version'] = '8.11';
+$clearRevocationCache();
+reset_auth_test_session($boundSession);
+$changedVersion = current_user();
+t('D24: a feed version change ends only the old local session',
+    $changedVersion === null
+    && !isset($_SESSION['uid'])
+    && (int)$tenantDb->query('SELECT is_active FROM users WHERE id = 9')->fetchColumn() === 1);
+
+$legacyClaims = array_diff_key($boundClaims, ['8west:session_version' => true]);
+$legacySession = array_diff_key($boundSession, ['suite_session_version' => true]);
+$revocationPayload = [
+    'generated_at' => gmdate('c'),
+    'count' => 0,
+    'revoked' => [],
+];
+$clearRevocationCache();
+$_COOKIE['ewid_test'] = $makeToken($legacyClaims, $secret);
+reset_auth_test_session($legacySession);
+$legacyResult = current_user();
+t('D25: a pre-cutover session remains valid while the signed feed is still legacy',
+    is_array($legacyResult) && !isset($_SESSION['suite_session_version']));
+
+$revocationPayload = [
+    'generated_at' => gmdate('c'),
+    'count' => 0,
+    'revoked' => [],
+    'authorization_count' => 1,
+    'authorizations' => [['sub' => 't2u9', 'session_version' => '8.11']],
+];
+$clearRevocationCache();
+reset_auth_test_session($legacySession);
+$retiredLegacy = current_user();
+t('D26: the first v2 feed retires a pre-cutover session with no pinned version',
+    $retiredLegacy === null && !isset($_SESSION['uid']));
+
+$revocationPayload = [
+    'generated_at' => gmdate('c'),
+    'count' => 0,
+    'revoked' => [],
+    'authorization_count' => 1,
+    'authorizations' => [['sub' => 't2u9', 'session_version' => '8.11']],
+];
+$clearRevocationCache();
+$_COOKIE['ewid_test'] = $makeToken(array_replace($boundClaims, ['8west:session_version' => '8.11']), $secret);
+reset_auth_test_session($boundSession);
+$replacementCookie = current_user();
+t('D27: a newer same-subject cookie cannot upgrade the pinned app session',
+    $replacementCookie === null && !isset($_SESSION['uid']));
+
+$revocationPayload = [
+    'generated_at' => gmdate('c'),
+    'count' => 1,
+    'revoked' => [[
+        'sub' => 't2u9',
+        'since' => '2026-08-29 00:00:00',
+        'reason' => 'account_disabled',
+    ]],
+    'authorization_count' => 0,
+    'authorizations' => [],
+];
+$clearRevocationCache();
+$_COOKIE['ewid_test'] = $makeToken($boundClaims, $secret);
+reset_auth_test_session($boundSession);
+$revokedResult = current_user();
+t('D28: an explicit issuer revocation ends the local session without permanently disabling the row',
+    $revokedResult === null
+    && !isset($_SESSION['uid'])
+    && (int)$tenantDb->query('SELECT is_active FROM users WHERE id = 9')->fetchColumn() === 1);
 
 unset($_COOKIE['ewid_test']);
 reset_auth_test_session([]);
 $externalBefore = $tenantDb->query('SELECT last_login_at FROM users WHERE id = 9')->fetchColumn();
 $externalLogin = login_attempt('admin@drill.example', 'external-secret');
 $externalAfter = $tenantDb->query('SELECT last_login_at FROM users WHERE id = 9')->fetchColumn();
-t('D19: a valid external password is refused before uid or last-login mutation',
+t('D29: a valid external password is refused before uid or last-login mutation',
     $externalLogin === null && !isset($_SESSION['uid']) && $externalAfter === $externalBefore);
 
 reset_auth_test_session([]);
 $houseLogin = login_attempt('house@8westit.com', 'house-secret');
 $houseLastLogin = $tenantDb->query('SELECT last_login_at FROM users WHERE id = 1')->fetchColumn();
-t('D20: the active house password path remains a working local break-glass login',
+t('D30: the active house password path remains a working local break-glass login',
     is_array($houseLogin) && (int)$houseLogin['id'] === 1
     && ($_SESSION['uid'] ?? null) === 1
     && ($_SESSION['auth_origin'] ?? null) === 'local'
     && is_string($houseLastLogin) && $houseLastLogin !== '');
 
-t('D21: executed refusal audits are fixed and contain no cookie payload',
-    count(array_filter($authAudit, static fn(array $row): bool => $row[2] === 'sso_deny')) === 3
+t('D31: executed refusal audits are fixed and contain no cookie or feed payload',
+    count(array_filter($authAudit, static fn(array $row): bool => $row[2] === 'sso_deny')) === 7
     && !str_contains(json_encode($authAudit), 'wrong-secret'));
+$clearRevocationCache();
 unset($CONFIG['tenancy'], $CONFIG['suite_sso'], $_COOKIE['ewid_test']);
-unset($GLOBALS['__MP_AUTH_TEST_PDO'], $GLOBALS['__MP_AUTH_TEST_AUDIT']);
+unset(
+    $GLOBALS['__MP_AUTH_TEST_PDO'],
+    $GLOBALS['__MP_AUTH_TEST_AUDIT'],
+    $GLOBALS['__MP_AUTH_TEST_REVOCATION_FETCH'],
+);
 
 /* ── C. b64url helper. ──────────────────────────────────────────────────────────────────────── */
 t('E1: b64url decode round-trips URL-safe alphabet', suite_jwt_b64url_decode($b64('hello?/+/world')) === 'hello?/+/world');
