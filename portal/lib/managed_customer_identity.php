@@ -90,12 +90,27 @@ function mp_managed_customer_identity_queue_time(?string $value = null): string
 /** @return array<string,mixed>|null */
 function mp_managed_customer_identity_binding_lock(PDO $pdo, int $tenantId, string $customerId): ?array
 {
-    $sql = 'SELECT tenant_id,suite_customer_id,identity_tenant_slug,weekly_report_email,
-                   owner_invite_email,owner_role,created_at
-              FROM managed_customer_identity_bindings
-             WHERE tenant_id = ? AND suite_customer_id = ?';
-    if ((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') $sql .= ' FOR UPDATE';
-    $row = tenant_query($pdo, $sql, [$tenantId, $customerId], $tenantId)->fetch();
+    if ((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+        $row = tenant_query(
+            $pdo,
+            'SELECT tenant_id,suite_customer_id,identity_tenant_slug,weekly_report_email,
+                    owner_invite_email,owner_role,created_at
+               FROM managed_customer_identity_bindings
+              WHERE tenant_id = ? AND suite_customer_id = ?',
+            [$tenantId, $customerId],
+            $tenantId
+        )->fetch();
+    } else {
+        $row = tenant_query(
+            $pdo,
+            'SELECT tenant_id,suite_customer_id,identity_tenant_slug,weekly_report_email,
+                    owner_invite_email,owner_role,created_at
+               FROM managed_customer_identity_bindings
+              WHERE tenant_id = ? AND suite_customer_id = ? FOR UPDATE',
+            [$tenantId, $customerId],
+            $tenantId
+        )->fetch();
+    }
     return is_array($row) ? $row : null;
 }
 
@@ -107,19 +122,31 @@ function mp_managed_customer_identity_event_lock(
     string $eventId,
     int $sourceVersion
 ): ?array {
-    $sql = 'SELECT id,tenant_id,suite_customer_id,event_id,source_version,status,payload_json,
-                   attempts,max_attempts,error_code,http_status,next_attempt_at,delivered_at,
-                   dead_lettered_at,created_at
-              FROM managed_customer_identity_outbox
-             WHERE tenant_id = ?
-               AND (event_id = ? OR (suite_customer_id = ? AND source_version = ?))';
-    if ((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') $sql .= ' FOR UPDATE';
-    $rows = tenant_query(
-        $pdo,
-        $sql,
-        [$tenantId, $eventId, $customerId, $sourceVersion],
-        $tenantId
-    )->fetchAll();
+    if ((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+        $rows = tenant_query(
+            $pdo,
+            'SELECT id,tenant_id,suite_customer_id,event_id,source_version,status,payload_json,
+                    attempts,max_attempts,error_code,http_status,next_attempt_at,delivered_at,
+                    dead_lettered_at,created_at
+               FROM managed_customer_identity_outbox
+              WHERE tenant_id = ?
+                AND (event_id = ? OR (suite_customer_id = ? AND source_version = ?))',
+            [$tenantId, $eventId, $customerId, $sourceVersion],
+            $tenantId
+        )->fetchAll();
+    } else {
+        $rows = tenant_query(
+            $pdo,
+            'SELECT id,tenant_id,suite_customer_id,event_id,source_version,status,payload_json,
+                    attempts,max_attempts,error_code,http_status,next_attempt_at,delivered_at,
+                    dead_lettered_at,created_at
+               FROM managed_customer_identity_outbox
+              WHERE tenant_id = ?
+                AND (event_id = ? OR (suite_customer_id = ? AND source_version = ?)) FOR UPDATE',
+            [$tenantId, $eventId, $customerId, $sourceVersion],
+            $tenantId
+        )->fetchAll();
+    }
     if (count($rows) > 1) {
         throw new TenantLifecycleInvalid('managed customer identity event keys disagree');
     }
@@ -212,11 +239,10 @@ function mp_managed_customer_identity_store(
         /* The binding row above is the per-customer serialization lock. The aggregate read does
            not add FOR UPDATE: MySQL does not promise useful row locks for MAX(), and pretending
            otherwise would weaken the one-lock ordering contract. */
-        $versionSql = 'SELECT MAX(source_version) FROM managed_customer_identity_outbox
-                        WHERE tenant_id = ? AND suite_customer_id = ?';
         $latest = tenant_query(
             $transactionPdo,
-            $versionSql,
+            'SELECT MAX(source_version) FROM managed_customer_identity_outbox
+              WHERE tenant_id = ? AND suite_customer_id = ?',
             [$tenantId, $customerId],
             $tenantId
         )->fetchColumn();
