@@ -218,6 +218,27 @@ check(MP_MANAGED_CUSTOMER_SCHEMA_VERSION === 1
     ] && mp_managed_customer_event_valid($payload),
     'the established Safeharbor v1 schema and validator remain unchanged');
 
+$identityContractV2 = (string)file_get_contents(
+    $repoRoot . '/docs/MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md'
+);
+$frozenOnboardingStart = strpos($identityContractV2, '## Frozen onboarding facts after version 1');
+$failureBehaviorStart = strpos($identityContractV2, '## Failure behavior');
+$frozenOnboardingSection = is_int($frozenOnboardingStart) && is_int($failureBehaviorStart)
+    && $failureBehaviorStart > $frozenOnboardingStart
+    ? substr($identityContractV2, $frozenOnboardingStart, $failureBehaviorStart - $frozenOnboardingStart)
+    : '';
+$frozenOnboardingText = preg_replace('/\s+/', ' ', $frozenOnboardingSection) ?? '';
+check(str_contains($identityContractV2, '**State: source-only dark contract.**')
+    && str_contains($identityContractV2, 'Milepost cannot send')
+    && str_contains($frozenOnboardingText, 'Every event with `source_version` greater than `1`')
+    && str_contains($frozenOnboardingText, '`identity_tenant_slug`')
+    && str_contains($frozenOnboardingText, '`weekly_report_email`')
+    && str_contains($frozenOnboardingText, '`owner_invite_email`')
+    && str_contains($frozenOnboardingText, '`owner_role`')
+    && str_contains($frozenOnboardingText, 'must fail closed')
+    && str_contains($frozenOnboardingText, 'does not automatically disable a Safeharbor-owned report schedule'),
+    'dark v2 docs freeze the four onboarding facts after v1 without enabling delivery');
+
 $body = (string)json_encode($payload, JSON_UNESCAPED_SLASHES);
 $signature = mp_managed_customer_sign_request($body, 'fixture-secret', 1787702400);
 $expectedSignature = hash_hmac(
