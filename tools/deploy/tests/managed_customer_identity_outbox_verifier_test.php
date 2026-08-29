@@ -72,7 +72,7 @@ mcio_verify($allChecksParse
     ], 'master UUID, permanent slug, canonical contacts, role, delivery, and queue checks are exact');
 
 $mysqlEscapedEmailCheck = <<<'SQL'
-regexp_like(`weekly_report_email`,_utf8mb4'^[a-z0-9.!#$%&\'*+/=?^_{}|~-]+@[a-z0-9.-]+[.][a-z0-9-]+$')
+regexp_like(`weekly_report_email`,_utf8mb4\'^[a-z0-9.!#$%&\\\'*+/=?^_{}|~-]+@[a-z0-9.-]+[.][a-z0-9-]+$\')
 SQL;
 mcio_verify(
     hash_equals(

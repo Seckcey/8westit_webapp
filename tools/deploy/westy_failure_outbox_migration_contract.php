@@ -164,6 +164,12 @@ function wfo_expected_foreign_key(string $name, string $schema): array
 /** @return list<array{0:string,1:string}>|null */
 function wfo_check_tokens(string $sql): ?array
 {
+    // MySQL's CHECK_CONSTRAINTS view renders a quote inside a string as
+    // three backslashes plus a quote, while rendering the string delimiters
+    // as one backslash plus a quote. Preserve the embedded quote as standard
+    // SQL doubling before unescaping the catalog's delimiters.
+    $sql=str_replace(str_repeat('\\',3) . "'","''",$sql);
+    $sql=str_replace("\\'","'",$sql);
     $tokens=[];
     $length=strlen($sql);
     for ($offset=0;$offset<$length;) {
