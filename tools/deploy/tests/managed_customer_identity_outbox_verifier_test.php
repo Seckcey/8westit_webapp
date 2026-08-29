@@ -71,6 +71,21 @@ mcio_verify($allChecksParse
         'chk_mci_outbox_delivery_terminal','chk_mci_outbox_error_code','chk_mci_outbox_payload',
     ], 'master UUID, permanent slug, canonical contacts, role, delivery, and queue checks are exact');
 
+$mysqlEscapedEmailCheck = <<<'SQL'
+regexp_like(`weekly_report_email`,_utf8mb4'^[a-z0-9.!#$%&\'*+/=?^_{}|~-]+@[a-z0-9.-]+[.][a-z0-9-]+$')
+SQL;
+mcio_verify(
+    hash_equals(
+        $bindingChecks['chk_mci_binding_report_email'],
+        wfo_normalize_check($mysqlEscapedEmailCheck),
+    )
+    && !hash_equals(
+        $bindingChecks['chk_mci_binding_report_email'],
+        wfo_normalize_check(str_replace('[a-z0-9-]+$', '[a-z0-9-]{2,}$', $mysqlEscapedEmailCheck)),
+    ),
+    'MySQL backslash-escaped apostrophe parses without weakening the email CHECK',
+);
+
 $bindingTriggers = [];
 $outboxTriggers = [];
 foreach ($statements as $statement) {
