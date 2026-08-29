@@ -11,10 +11,15 @@ $port = getenv('MILEPOST_TEST_DB_PORT') ?: '3306';
 $user = getenv('MILEPOST_TEST_DB_USER') ?: 'root';
 $pass = getenv('MILEPOST_TEST_DB_PASS');
 $pass = $pass === false ? '' : $pass;
-$name = getenv('MILEPOST_TEST_DB_NAME') ?: 'milepost_managed_customer_identity_test';
-if (preg_match('/^milepost_[a-z0-9_]*test[a-z0-9_]*$/', $name) !== 1
+$base = (string)(getenv('MILEPOST_TEST_DB_NAME') ?: '');
+if (preg_match('/^milepost_[a-z0-9_]*test[a-z0-9_]*$/', $base) !== 1
     || getenv('MILEPOST_TEST_DB_ALLOW_DROP') !== 'YES') {
     fwrite(STDERR, "REFUSING: scratch DB name and MILEPOST_TEST_DB_ALLOW_DROP=YES are required.\n");
+    exit(2);
+}
+$name = $base . '_managed_customer_identity';
+if (strlen($name) > 64 || preg_match('/^[a-z0-9_]+$/', $name) !== 1) {
+    fwrite(STDERR, "REFUSING: derived identity scratch DB name is invalid.\n");
     exit(2);
 }
 
