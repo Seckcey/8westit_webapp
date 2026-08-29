@@ -121,6 +121,34 @@ $pdo->exec($statements[0]);
 $pdo->exec($statements[1]);
 foreach (array_slice($statements, 2, 3) as $statement) $pdo->exec($statement);
 $s1 = mcio_migration_snapshot($pdo, $name);
+if ($s1['recovery_state'] !== 'S1' || $s1['row_count'] !== 0) {
+    $actualBinding = wfo_table_signature($pdo, $name, MP_MCIO_BINDING_TABLE);
+    $actualTriggers = mcio_trigger_signature($pdo, $name, MP_MCIO_BINDING_TABLE);
+    foreach ($actualTriggers as &$trigger) {
+        $trigger['action_sha256'] = hash('sha256', (string)$trigger['statement']);
+    }
+    unset($trigger);
+    echo 'S1_DIAGNOSTIC ' . json_encode([
+        'state'=>$s1['recovery_state'],
+        'mismatches'=>$s1['mismatches'],
+        'actual'=>[
+            'meta'=>$actualBinding['meta'] ?? null,
+            'columns'=>$actualBinding['columns'] ?? null,
+            'indexes'=>$actualBinding['indexes'] ?? null,
+            'foreign_keys'=>$actualBinding['foreign_keys'] ?? null,
+            'checks'=>$actualBinding['checks'] ?? null,
+            'triggers'=>$actualTriggers,
+        ],
+        'expected'=>[
+            'meta'=>['engine'=>'innodb','collation'=>'utf8mb4_bin'],
+            'columns'=>mcio_expected_binding_columns(),
+            'indexes'=>mcio_expected_binding_indexes(),
+            'foreign_keys'=>mcio_expected_binding_foreign_keys($name),
+            'checks'=>mcio_expected_binding_checks(),
+            'triggers'=>mcio_expected_trigger_signatures(MP_MCIO_BINDING_TABLE),
+        ],
+    ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+}
 mci_db_check($s1['recovery_state'] === 'S1' && $s1['row_count'] === 0,
     'the exact empty binding-first checkpoint is recognized as resumable S1');
 $pdo->exec('DROP TRIGGER trg_mci_binding_no_update');
