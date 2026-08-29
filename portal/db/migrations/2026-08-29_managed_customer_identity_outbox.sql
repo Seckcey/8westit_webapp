@@ -204,6 +204,10 @@ BEGIN
   IF payload_occurred_at NOT REGEXP '^[1-9][0-9]{3}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$' THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'managed customer identity occurred at is invalid';
   END IF;
+  IF CAST(SUBSTRING(payload_occurred_at, 9, 2) AS UNSIGNED)
+      > DAY(LAST_DAY(CONCAT(SUBSTRING(payload_occurred_at, 1, 7), '-01'))) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'managed customer identity occurred at is invalid';
+  END IF;
   SET payload_occurred_datetime = STR_TO_DATE(payload_occurred_at, '%Y-%m-%dT%H:%i:%sZ');
   IF payload_occurred_datetime IS NULL
     OR DATE_FORMAT(payload_occurred_datetime, '%Y-%m-%dT%H:%i:%sZ') <> payload_occurred_at

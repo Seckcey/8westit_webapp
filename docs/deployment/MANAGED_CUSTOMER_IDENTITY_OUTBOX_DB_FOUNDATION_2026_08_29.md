@@ -19,7 +19,7 @@ The migration is additive and empty:
    fields are immutable; only bounded delivery bookkeeping may change.
 
 The database blocks the 8 West IT master customer UUID. Bindings cannot be updated or deleted. Events cannot
-be deleted, and their tenant/customer/event/version/status/payload/creation fields cannot be updated. An
+be deleted, and their primary id/tenant/customer/event/version/status/payload/creation fields cannot be updated. An
 inactive event preserves history and does not change Safeharbor.
 
 The migration inserts no row and has no backfill, runtime caller, sender, configuration, cron, 8 West ID
@@ -32,9 +32,9 @@ alter the established live Safeharbor v1 managed-customer table, payload, worker
 - apply phrase: `APPLY MILEPOST MANAGED CUSTOMER IDENTITY OUTBOX MIGRATION`
 - server-tool attestation: `SYNCED MILEPOST MANAGED CUSTOMER IDENTITY OUTBOX TOOLS FOR <exact-target-sha>`
 - migration path: `portal/db/migrations/2026-08-29_managed_customer_identity_outbox.sql`
-- migration bytes: 12,361
-- full SHA-256: `9e26b5d1f692bfcf7549ae73415a45f33d143d90ed0b3df40a66e864fae58cc5`
-- executable SHA-256: `b6932297fafa6ffb6683d506e6825e21b477385b0d9e03f910abd8a8e1bb6142`
+- migration bytes: 12,610
+- full SHA-256: `4de96d087aa460e240603e37a9bdbafc3f1629586b092eb20420bd1ff089235c`
+- executable SHA-256: `3f750d26729aeed6711da1cc17cb7e74c80877e175adefd751f10b2d6c36726c`
 
 There is no operator-supplied path, SQL body, database name, command, table, or URL. A normal portal release
 excludes `db/` and cannot apply the migration.
@@ -58,8 +58,9 @@ Never copy or print application configuration or credentials.
 
 ## Exact recovery states
 
-The applier verifies the `tenants` prerequisite, both complete table signatures, all columns, visible indexes,
-foreign keys, checks, and trigger timing/body markers while holding its dedicated advisory lock.
+The applier verifies the `tenants` prerequisite, schema-wide ownership of all five reserved trigger names, both
+complete table signatures, all columns, visible indexes, foreign keys, checks, and exact normalized executable
+trigger bodies while holding its dedicated advisory lock.
 
 | State | Exact live meaning | Protected action |
 | --- | --- | --- |

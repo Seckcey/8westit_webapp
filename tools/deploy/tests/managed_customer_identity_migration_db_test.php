@@ -31,6 +31,23 @@ function mci_db_throws(callable $callback, string $class): bool
     try { $callback(); } catch (Throwable $e) { return $e instanceof $class; }
     return false;
 }
+/** @param list<mixed> $values */
+function mci_db_insert_blocked(PDO $pdo, PDOStatement $statement, array $values): bool
+{
+    $pdo->beginTransaction();
+    try {
+        $statement->execute($values);
+        return false;
+    } catch (PDOException $e) {
+        return true;
+    } finally {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+    }
+}
+function mci_db_payload_json(array $payload, int $flags = 0): string
+{
+    return json_encode($payload, JSON_THROW_ON_ERROR | $flags);
+}
 
 $admin = null;
 $pdo = null;
@@ -84,6 +101,50 @@ $protectedBefore = json_encode([
 $root = dirname(__DIR__, 3);
 $sql = (string)file_get_contents($root . '/' . MP_MCIO_MIGRATION_REPO_PATH);
 $statements = mcio_split_statements(mcio_exec_section($sql));
+$pdo->exec('CREATE TABLE mci_reserved_trigger_decoy (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT, PRIMARY KEY(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
+$pdo->exec("CREATE TRIGGER trg_mci_outbox_insert_guard
+    BEFORE INSERT ON mci_reserved_trigger_decoy
+    FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'decoy guard'");
+$collision = mcio_migration_snapshot($pdo, $name);
+mci_db_check($collision['recovery_state'] === 'DRIFT'
+    && in_array(
+        'reserved trigger trg_mci_outbox_insert_guard belongs to unexpected table',
+        $collision['mismatches'],
+        true
+    ), 'a schema-wide reserved trigger name on a decoy table blocks S0 before DDL');
+$pdo->exec('DROP TRIGGER trg_mci_outbox_insert_guard');
+$pdo->exec('DROP TABLE mci_reserved_trigger_decoy');
+
+$pdo->exec($statements[0]);
+$pdo->exec($statements[1]);
+foreach (array_slice($statements, 2, 3) as $statement) $pdo->exec($statement);
+$s1 = mcio_migration_snapshot($pdo, $name);
+mci_db_check($s1['recovery_state'] === 'S1' && $s1['row_count'] === 0,
+    'the exact empty binding-first checkpoint is recognized as resumable S1');
+$pdo->exec('DROP TRIGGER trg_mci_binding_no_update');
+$pdo->exec("CREATE TRIGGER trg_mci_binding_no_update
+    BEFORE UPDATE ON managed_customer_identity_bindings
+    FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'wrong binding guard'");
+$wrongBindingS1 = mcio_migration_snapshot($pdo, $name);
+mci_db_check($wrongBindingS1['recovery_state'] === 'DRIFT'
+    && in_array('binding trg_mci_binding_no_update body mismatch', $wrongBindingS1['mismatches'], true),
+    'a wrong binding trigger body makes the partial S1 checkpoint drift');
+$pdo->exec('DROP TRIGGER trg_mci_binding_no_update');
+$pdo->exec($statements[3]);
+$resumed = mcio_apply_statements($pdo, $name, $statements);
+mci_db_check($resumed['resumed_from'] === 'S1'
+    && $resumed['post']['recovery_state'] === 'S2'
+    && $resumed['post']['row_count'] === 0,
+    'an exact S1 checkpoint resumes by creating only the outbox half');
+mci_db_check(mci_db_throws(
+        fn() => mcio_apply_statements($pdo, $name, $statements),
+        UnexpectedValueException::class
+    ), 'a raw apply-twice attempt refuses exact S2 instead of replaying trigger DDL');
+
+$pdo->exec('DROP TABLE managed_customer_identity_outbox');
+$pdo->exec('DROP TABLE managed_customer_identity_bindings');
 $result = mcio_apply_statements($pdo, $name, $statements);
 mci_db_check($result['resumed_from'] === 'S0'
     && $result['post']['recovery_state'] === 'S2'
@@ -195,30 +256,95 @@ mci_db_check(mci_db_throws(
 $directInsert = $pdo->prepare('INSERT INTO managed_customer_identity_outbox
     (tenant_id,suite_customer_id,event_id,source_version,status,payload_json,next_attempt_at)
     VALUES (?,?,?,?,?,?,?)');
-$directChangedBlocked = mci_db_throws(
-    fn() => $directInsert->execute([
+$directChangedBlocked = mci_db_insert_blocked(
+    $pdo,
+    $directInsert,
+    [
         2,$customer,'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',3,'active',
         mp_managed_customer_identity_payload_json($changed),'2026-08-29 00:00:02',
-    ]),
-    PDOException::class
+    ]
 );
-$directGapBlocked = mci_db_throws(
-    fn() => $directInsert->execute([
+$directGapBlocked = mci_db_insert_blocked(
+    $pdo,
+    $directInsert,
+    [
         2,$customer,'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',4,'active',
         mp_managed_customer_identity_payload_json($gap),'2026-08-29 00:00:03',
-    ]),
-    PDOException::class
+    ]
 );
-$invalidJsonBlocked = mci_db_throws(
-    fn() => $directInsert->execute([
+$invalidJsonBlocked = mci_db_insert_blocked(
+    $pdo,
+    $directInsert,
+    [
         2,$customer,'cccccccc-cccc-4ccc-8ccc-cccccccccccc',3,'active',
         '{not-json','2026-08-29 00:00:04',
-    ]),
-    PDOException::class
+    ]
 );
 mci_db_check($directChangedBlocked && $directGapBlocked && $invalidJsonBlocked
     && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_outbox')->fetchColumn() === 2,
     'database trigger independently refuses binding drift, version gaps, and malformed payload JSON');
+
+$payload3 = mp_managed_customer_identity_v2_payload(
+    $customer, 3, '8 West Lifestyle', 'active', '8-west-lifestyle',
+    'frank@go8west.com', null, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 1609459202
+);
+$payloadBlocked = static function (array $payload, int $flags = 0) use (
+    $pdo,
+    $directInsert,
+    $customer
+): bool {
+    return mci_db_insert_blocked($pdo, $directInsert, [
+        2,
+        $customer,
+        (string)$payload['event_id'],
+        3,
+        'active',
+        mci_db_payload_json($payload, $flags),
+        '2026-08-29 00:00:04',
+    ]);
+};
+$stringSchemaVersion = $payload3;
+$stringSchemaVersion['schema_version'] = '2';
+$floatVersion = $payload3;
+$floatVersion['source_version'] = 3.0;
+mci_db_check($payloadBlocked($stringSchemaVersion)
+    && $payloadBlocked($floatVersion, JSON_PRESERVE_ZERO_FRACTION),
+    'direct SQL rejects a string schema version and floating-point source version');
+
+$missingKey = $payload3;
+unset($missingKey['display_name']);
+$extraKey = $payload3;
+$extraKey['unexpected'] = true;
+mci_db_check($payloadBlocked($missingKey) && $payloadBlocked($extraKey),
+    'direct SQL rejects missing and extra v2 payload keys');
+
+$paddedName = $payload3;
+$paddedName['display_name'] = ' 8 West Lifestyle';
+$nonStringName = $payload3;
+$nonStringName['display_name'] = 8;
+$blankName = $payload3;
+$blankName['display_name'] = '';
+$controlName = $payload3;
+$controlName['display_name'] = "8 West\nLifestyle";
+$oversizeName = $payload3;
+$oversizeName['display_name'] = str_repeat('x', 129);
+mci_db_check($payloadBlocked($nonStringName)
+    && $payloadBlocked($paddedName)
+    && $payloadBlocked($blankName)
+    && $payloadBlocked($controlName)
+    && $payloadBlocked($oversizeName),
+    'direct SQL rejects non-string, padded, blank, control-character, and oversized display names');
+
+$invalidCalendar = $payload3;
+$invalidCalendar['occurred_at'] = '2021-02-29T00:00:00Z';
+$nonStringOccurredAt = $payload3;
+$nonStringOccurredAt['occurred_at'] = 1609459202;
+$futureOccurredAt = $payload3;
+$futureOccurredAt['occurred_at'] = '9999-12-31T23:59:59Z';
+mci_db_check($payloadBlocked($nonStringOccurredAt)
+    && $payloadBlocked($invalidCalendar)
+    && $payloadBlocked($futureOccurredAt),
+    'direct SQL rejects non-string, impossible-calendar, and too-far-future occurred-at values');
 
 $masterBlocked = mci_db_throws(fn() => $pdo->exec("INSERT INTO managed_customer_identity_bindings
     (tenant_id,suite_customer_id,identity_tenant_slug,weekly_report_email,owner_invite_email,owner_role)
@@ -245,6 +371,11 @@ $eventUpdateBlocked = mci_db_throws(
         WHERE tenant_id=2 AND source_version=2"),
     PDOException::class
 );
+$eventIdUpdateBlocked = mci_db_throws(
+    fn() => $pdo->exec('UPDATE managed_customer_identity_outbox SET id=id+100
+        WHERE tenant_id=2 AND source_version=1'),
+    PDOException::class
+);
 $eventDeleteBlocked = mci_db_throws(
     fn() => $pdo->exec('DELETE FROM managed_customer_identity_outbox WHERE tenant_id=2'),
     PDOException::class
@@ -253,6 +384,7 @@ $deliveryUpdated = $pdo->exec("UPDATE managed_customer_identity_outbox
     SET attempts=1,error_code='http_503',http_status=503,next_attempt_at='2026-08-29 00:05:00'
     WHERE tenant_id=2 AND source_version=1");
 mci_db_check($bindingUpdateBlocked && $bindingDeleteBlocked && $eventUpdateBlocked
+    && $eventIdUpdateBlocked
     && $eventDeleteBlocked && $deliveryUpdated === 1
     && (int)$pdo->query('SELECT attempts FROM managed_customer_identity_outbox WHERE source_version=1')->fetchColumn() === 1,
     'binding and business history are immutable while bounded delivery bookkeeping remains mutable');
@@ -270,9 +402,17 @@ mci_db_check($final['recovery_state'] === 'S2'
     && $final['binding_row_count'] === 1 && $final['outbox_row_count'] === 2,
     'exact populated S2 remains recognizable without pretending it is an empty first apply');
 $pdo->exec('DROP TRIGGER trg_mci_outbox_insert_guard');
-$drift = mcio_migration_snapshot($pdo, $name);
-mci_db_check($drift['recovery_state'] === 'DRIFT'
-    && in_array('outbox trigger names mismatch', $drift['mismatches'], true),
+$pdo->exec("CREATE TRIGGER trg_mci_outbox_insert_guard
+    BEFORE INSERT ON managed_customer_identity_outbox
+    FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'wrong outbox guard'");
+$wrongOutboxS2 = mcio_migration_snapshot($pdo, $name);
+mci_db_check($wrongOutboxS2['recovery_state'] === 'DRIFT'
+    && in_array('outbox trg_mci_outbox_insert_guard body mismatch', $wrongOutboxS2['mismatches'], true),
+    'a wrong outbox trigger body makes exact-looking S2 drift');
+$pdo->exec('DROP TRIGGER trg_mci_outbox_insert_guard');
+$missingGuard = mcio_migration_snapshot($pdo, $name);
+mci_db_check($missingGuard['recovery_state'] === 'DRIFT'
+    && in_array('outbox trigger names mismatch', $missingGuard['mismatches'], true),
     'missing database guard is explicit drift');
 
 echo "\n$passes passed, $failures failed\n";
