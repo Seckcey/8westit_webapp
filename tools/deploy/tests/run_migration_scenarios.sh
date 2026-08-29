@@ -247,6 +247,28 @@ fi
 # Package the Westy failure-only outbox's exact LF-normalized blob from an isolated Git tree so the
 # production packager and runner see immutable target bytes without staging developer work.
 ARCHIVEWESTYFAILURE=""
+ARCHIVEMANAGEDCUSTOMERIDENTITY=""
+if [[ "$SCEN" == managed_customer_identity_outbox_* ]]; then
+  MANAGED_CUSTOMER_IDENTITY_PACKAGING_ROOT="$WORK/managed-customer-identity-outbox-packaging"
+  mkdir -p "$MANAGED_CUSTOMER_IDENTITY_PACKAGING_ROOT/tools/deploy" \
+    "$MANAGED_CUSTOMER_IDENTITY_PACKAGING_ROOT/portal/db/migrations"
+  cp "$DEPLOY/build_migration.sh" "$DEPLOY/lib.sh" "$DEPLOY/migration_lib.sh" \
+    "$MANAGED_CUSTOMER_IDENTITY_PACKAGING_ROOT/tools/deploy/"
+  cp "$ROOT/portal/db/migrations/2026-08-29_managed_customer_identity_outbox.sql" \
+    "$MANAGED_CUSTOMER_IDENTITY_PACKAGING_ROOT/portal/db/migrations/"
+  git -C "$MANAGED_CUSTOMER_IDENTITY_PACKAGING_ROOT" init -q
+  git -C "$MANAGED_CUSTOMER_IDENTITY_PACKAGING_ROOT" config core.autocrlf input
+  git -C "$MANAGED_CUSTOMER_IDENTITY_PACKAGING_ROOT" add tools/deploy portal/db/migrations
+  git -C "$MANAGED_CUSTOMER_IDENTITY_PACKAGING_ROOT" -c user.name='Milepost Migration Test' \
+    -c user.email='migration-test@invalid.example' commit -qm 'fixture'
+  MANAGED_CUSTOMER_IDENTITY_TARGET="$(git -C "$MANAGED_CUSTOMER_IDENTITY_PACKAGING_ROOT" rev-parse HEAD)"
+  PKGMANAGEDCUSTOMERIDENTITY="$WORK/pkgmanagedcustomeridentity"; mkdir -p "$PKGMANAGEDCUSTOMERIDENTITY"
+  ( cd "$MANAGED_CUSTOMER_IDENTITY_PACKAGING_ROOT" && bash tools/deploy/build_migration.sh \
+    "$MANAGED_CUSTOMER_IDENTITY_TARGET" managed_customer_identity_outbox "$PKGMANAGEDCUSTOMERIDENTITY" ) >/dev/null 2>&1 \
+    || { echo "  [FAIL] could not build the managed-customer identity outbox migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
+  ARCHIVEMANAGEDCUSTOMERIDENTITY="$PKGMANAGEDCUSTOMERIDENTITY/milepost-migration.tar.gz"
+fi
+
 if [[ "$SCEN" == westy_failure_outbox_* ]]; then
   WESTY_FAILURE_PACKAGING_ROOT="$WORK/westy-failure-outbox-packaging"
   mkdir -p "$WESTY_FAILURE_PACKAGING_ROOT/tools/deploy" \
@@ -362,6 +384,13 @@ MANAGED_CUSTOMER_INTRO_S2_EMPTY='{"action":"introspect","prerequisites_ok":true,
 MANAGED_CUSTOMER_INTRO_S2_POPULATED='{"action":"introspect","prerequisites_ok":true,"prerequisite_mismatches":[],"clients_row_count":7,"recovery_state":"S2","table_exists":true,"column_exists":true,"column_ok":true,"schema_ok":true,"partial_create_ok":false,"drift":false,"row_count":5,"row_count_is_managed_customer_object_count":true,"adopted_client_count":2,"outbox_row_count":3,"mismatches":[]}'
 MANAGED_CUSTOMER_INTRO_DRIFT='{"action":"introspect","prerequisites_ok":true,"prerequisite_mismatches":[],"clients_row_count":7,"recovery_state":"DRIFT","table_exists":true,"column_exists":false,"column_ok":false,"schema_ok":false,"partial_create_ok":false,"drift":true,"row_count":0,"row_count_is_managed_customer_object_count":true,"adopted_client_count":0,"outbox_row_count":0,"mismatches":["managed_customer_outbox exists before the clients suite identity extension"]}'
 MANAGED_CUSTOMER_APPLY_OK='{"action":"apply","ok":true,"resumed_from":"S0","prerequisites_ok":true,"prerequisite_mismatches":[],"clients_row_count":7,"recovery_state":"S2","table_exists":true,"column_exists":true,"column_ok":true,"schema_ok":true,"partial_create_ok":false,"drift":false,"row_count":0,"row_count_is_managed_customer_object_count":true,"adopted_client_count":0,"outbox_row_count":0,"mismatches":[]}'
+
+# Managed-customer identity recovery spans the empty immutable binding S1 and final outbox S2.
+MANAGED_CUSTOMER_IDENTITY_INTRO_S0='{"action":"introspect","prerequisites_ok":true,"recovery_state":"S0","table_exists":false,"column_exists":false,"column_ok":false,"schema_ok":false,"partial_create_ok":false,"drift":false,"row_count":0,"row_count_is_managed_customer_identity_object_count":true,"binding_row_count":0,"outbox_row_count":0,"mismatches":[]}'
+MANAGED_CUSTOMER_IDENTITY_INTRO_S1='{"action":"introspect","prerequisites_ok":true,"recovery_state":"S1","table_exists":false,"column_exists":true,"column_ok":true,"schema_ok":false,"partial_create_ok":true,"drift":false,"row_count":0,"row_count_is_managed_customer_identity_object_count":true,"binding_row_count":0,"outbox_row_count":0,"mismatches":[]}'
+MANAGED_CUSTOMER_IDENTITY_INTRO_S2_POPULATED='{"action":"introspect","prerequisites_ok":true,"recovery_state":"S2","table_exists":true,"column_exists":true,"column_ok":true,"schema_ok":true,"partial_create_ok":false,"drift":false,"row_count":5,"row_count_is_managed_customer_identity_object_count":true,"binding_row_count":2,"outbox_row_count":3,"mismatches":[]}'
+MANAGED_CUSTOMER_IDENTITY_INTRO_DRIFT='{"action":"introspect","prerequisites_ok":true,"recovery_state":"DRIFT","table_exists":true,"column_exists":true,"column_ok":true,"schema_ok":false,"partial_create_ok":false,"drift":true,"row_count":0,"row_count_is_managed_customer_identity_object_count":true,"binding_row_count":0,"outbox_row_count":0,"mismatches":["outbox trigger names mismatch"]}'
+MANAGED_CUSTOMER_IDENTITY_APPLY_OK='{"action":"apply","ok":true,"resumed_from":"S0","prerequisites_ok":true,"recovery_state":"S2","table_exists":true,"column_exists":true,"column_ok":true,"schema_ok":true,"partial_create_ok":false,"drift":false,"row_count":0,"row_count_is_managed_customer_identity_object_count":true,"binding_row_count":0,"outbox_row_count":0,"mismatches":[]}'
 
 # Westy recovery also spans two MySQL auto-commits. row_count is the exact sum of local provider-health
 # rows plus frozen failure-only outbox rows, and only the exact empty health-first S1 is resumable.
@@ -528,6 +557,12 @@ run_migrate_managed_customer_outbox() { # <mode> — clients identity ALTER plus
   OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
         MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_SELECTED_ID=managed_customer_outbox \
         bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVEMANAGEDCUSTOMER" 2>&1)"; RC=$?
+}
+
+run_migrate_managed_customer_identity_outbox() { # <mode> — immutable binding plus dormant ID v2 outbox
+  OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+        MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_SELECTED_ID=managed_customer_identity_outbox \
+        bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVEMANAGEDCUSTOMERIDENTITY" 2>&1)"; RC=$?
 }
 
 run_migrate_westy_failure_outbox() { # <mode> — local provider health plus dedicated failure-only outbox
@@ -1104,6 +1139,30 @@ seed_managed_customer_outbox_receipt() {
   "kind": "milepost-migration-receipt",
   "migrationId": "managed_customer_outbox",
   "table": "managed_customer_outbox",
+  "checksum": "$exec_sha",
+  "targetSha": "$target",
+  "appliedAtUtc": "$ts",
+  "backupFile": "$(basename "$backup")",
+  "backupSha256": "$sha",
+  "verification": "ok"
+}
+JSON
+}
+
+seed_managed_customer_identity_outbox_receipt() {
+  local target ts backup sha exec_sha
+  target="${1:-$MANAGED_CUSTOMER_IDENTITY_TARGET}"; ts="${2:-20260829T200000Z}"
+  backup="$BK/milepost-dbbackup-$ts-$target.sql"
+  printf '%s\n' '-- verified managed customer identity outbox receipt backup' \
+    'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
+  sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
+  exec_sha="$(cd "$MANAGED_CUSTOMER_IDENTITY_PACKAGING_ROOT" && bash -c \
+    'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field managed_customer_identity_outbox exec_sha256')"
+  cat > "$BK/milepost-migration-receipt-$ts-$target.json" <<JSON
+{
+  "kind": "milepost-migration-receipt",
+  "migrationId": "managed_customer_identity_outbox",
+  "table": "managed_customer_identity_outbox",
   "checksum": "$exec_sha",
   "targetSha": "$target",
   "appliedAtUtc": "$ts",
@@ -2838,6 +2897,90 @@ case "$SCEN" in
     [[ "$before" == "$after" ]] || fail "managed-customer outbox drift refusal created a backup"
     [[ "$(migration_receipt_count managed_customer_outbox)" == "0" ]] \
       || fail "managed-customer outbox drift refusal wrote a receipt"
+    finish ;;
+
+  managed_customer_identity_outbox_audit)
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          bash "$DEPLOY/remote_migrate.sh" audit "$ARCHIVEMANAGEDCUSTOMERIDENTITY" 2>&1)"; RC=$?
+    (( RC == 0 )) || fail "managed-customer identity outbox audit exited $RC: $OUT"
+    grep -q "MIGRATION AUDIT" <<<"$OUT" || fail "managed-customer identity outbox audit did not print the plan"
+    grep -q "no database connection" <<<"$OUT" || fail "managed-customer identity outbox audit did not stay DB-free"
+    grep -Eqi "immutable.*identity binding.*destination-specific v2 outbox" <<<"$OUT" \
+      || fail "managed-customer identity outbox audit lost its bounded action: $OUT"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] || fail "managed-customer identity outbox audit wrote evidence"
+    finish ;;
+
+  managed_customer_identity_outbox_apply_success)
+    printf '%s' "$MANAGED_CUSTOMER_IDENTITY_INTRO_S0" > "$STUB_INTROSPECT"
+    printf '%s' "$MANAGED_CUSTOMER_IDENTITY_APPLY_OK" > "$STUB_APPLY"
+    run_migrate_managed_customer_identity_outbox apply
+    (( RC == 0 )) || fail "managed-customer identity outbox fresh apply exited $RC: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "managed-customer identity outbox fresh apply did not report success: $OUT"
+    grep -qi "no backfill, sender, schedule" <<<"$OUT" \
+      || fail "managed-customer identity outbox fresh apply lost its dormant boundary: $OUT"
+    [[ "$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "managed-customer identity outbox fresh apply did not preserve one backup"
+    [[ "$(find "$BK" -name 'milepost-migration-intent-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "managed-customer identity outbox fresh apply did not write one intent"
+    [[ "$(migration_receipt_count managed_customer_identity_outbox)" == "1" ]] \
+      || fail "managed-customer identity outbox fresh apply did not write one receipt"
+    finish ;;
+
+  managed_customer_identity_outbox_s1_resume)
+    printf '%s' "$MANAGED_CUSTOMER_IDENTITY_INTRO_S1" > "$STUB_INTROSPECT"
+    printf '%s' "$MANAGED_CUSTOMER_IDENTITY_APPLY_OK" > "$STUB_APPLY"
+    run_migrate_managed_customer_identity_outbox apply
+    (( RC == 0 )) || fail "managed-customer identity outbox S1 resume exited $RC: $OUT"
+    grep -Eqi "resume.*pinned outbox|resum.*outbox and guard" <<<"$OUT" \
+      || fail "managed-customer identity S1 resume did not name the bounded second step: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "managed-customer identity S1 resume did not finish: $OUT"
+    [[ "$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "managed-customer identity outbox S1 resume did not preserve one backup"
+    [[ "$(migration_receipt_count managed_customer_identity_outbox)" == "1" ]] \
+      || fail "managed-customer identity S1 resume lacks one receipt"
+    finish ;;
+
+  managed_customer_identity_outbox_populated_without_receipt_refuses)
+    printf '%s' "$MANAGED_CUSTOMER_IDENTITY_INTRO_S2_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    run_migrate_managed_customer_identity_outbox apply
+    (( RC != 0 )) || fail "managed-customer identity outbox should refuse populated S2 without a receipt"
+    grep -Eqi "not an admitted S0/S1 state without a receipt|manual review" <<<"$OUT" \
+      || fail "managed-customer identity unreceipted populated refusal was not explicit: $OUT"
+    [[ -z "$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null)" ]] \
+      || fail "managed-customer identity unreceipted populated refusal created a backup"
+    [[ "$(migration_receipt_count managed_customer_identity_outbox)" == "0" ]] \
+      || fail "managed-customer identity unreceipted populated refusal wrote a receipt"
+    finish ;;
+
+  managed_customer_identity_outbox_populated_idempotent_retry)
+    printf '%s' "$MANAGED_CUSTOMER_IDENTITY_INTRO_S2_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_managed_customer_identity_outbox_receipt
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_managed_customer_identity_outbox apply
+    (( RC == 0 )) || fail "managed-customer identity populated retry exited $RC: $OUT"
+    grep -q "MIGRATION ALREADY APPLIED" <<<"$OUT" \
+      || fail "managed-customer identity populated retry was not reported: $OUT"
+    grep -q "2 bindings and 3 immutable events preserved" <<<"$OUT" \
+      || fail "managed-customer identity populated retry lost its row evidence: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "managed-customer identity populated retry created a new backup"
+    [[ "$(migration_receipt_count managed_customer_identity_outbox)" == "1" ]] \
+      || fail "managed-customer identity populated retry duplicated its receipt"
+    finish ;;
+
+  managed_customer_identity_outbox_drift_refuses)
+    printf '%s' "$MANAGED_CUSTOMER_IDENTITY_INTRO_DRIFT" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    run_migrate_managed_customer_identity_outbox apply
+    (( RC != 0 )) || fail "managed-customer identity outbox should refuse drift"
+    grep -Eqi "objects are drifted|manual review" <<<"$OUT" \
+      || fail "managed-customer identity drift refusal was not explicit: $OUT"
+    [[ -z "$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null)" ]] \
+      || fail "managed-customer identity drift refusal created a backup"
+    [[ "$(migration_receipt_count managed_customer_identity_outbox)" == "0" ]] \
+      || fail "managed-customer identity drift refusal wrote a receipt"
     finish ;;
 
   westy_failure_outbox_audit)

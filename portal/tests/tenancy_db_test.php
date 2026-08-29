@@ -167,6 +167,12 @@ $ddl = [
         UNIQUE KEY uq_clients_tenant_name (tenant_id, name)) ENGINE=InnoDB",
     "CREATE TABLE managed_customer_outbox (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+    "CREATE TABLE managed_customer_identity_bindings (
+        tenant_id INT NOT NULL DEFAULT 1, suite_customer_id CHAR(36) NOT NULL,
+        PRIMARY KEY (tenant_id,suite_customer_id)) ENGINE=InnoDB",
+    "CREATE TABLE managed_customer_identity_outbox (
+        id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
+        suite_customer_id CHAR(36) NOT NULL, source_version INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
         username VARCHAR(64) NOT NULL, email VARCHAR(190) NULL, is_active TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE scripts (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NULL,
@@ -444,6 +450,24 @@ $pdo->exec("INSERT INTO lan_deploy_creds (id, client_id, label, username) VALUES
 $pdo->exec("INSERT INTO sites (id, client_id, name) VALUES (1, 11, 'site-one'), (2, 21, 'site-two')");
 $pdo->exec("INSERT INTO svc_outbox (id, tenant_id, alert_id) VALUES (1, 1, 1), (2, 2, 2)");
 $pdo->exec("INSERT INTO tenant_settings (tenant_id, alert_email_to) VALUES (2, '[\"drill@t2.example\"]')");
+$pdo->exec("INSERT INTO managed_customer_identity_bindings (tenant_id,suite_customer_id) VALUES
+    (1,'11111111-1111-4111-8111-111111111111'),
+    (2,'22222222-2222-4222-8222-222222222222')");
+$pdo->exec("INSERT INTO managed_customer_identity_outbox
+    (tenant_id,suite_customer_id,source_version) VALUES
+    (1,'11111111-1111-4111-8111-111111111111',1),
+    (2,'22222222-2222-4222-8222-222222222222',1)");
+$identityRows = tenant_query(
+    $pdo,
+    'SELECT b.suite_customer_id FROM managed_customer_identity_bindings b
+      JOIN managed_customer_identity_outbox o
+        ON o.suite_customer_id=b.suite_customer_id AND o.tenant_id=?
+     WHERE b.tenant_id=?',
+    [1, 1],
+    1
+)->fetchAll(PDO::FETCH_COLUMN);
+t('identity binding/outbox join is explicitly tenant-bounded on both tables',
+    $identityRows === ['11111111-1111-4111-8111-111111111111']);
 
 /* ── Runtime mode/schema invariant after two tenants exist. ────────────────────────────────────── */
 $singleWithTwoRefused = false;
@@ -2165,6 +2189,8 @@ t('lifecycle mixed deploy: a genuinely pre-SNMP schema suspends with zero option
 // This suite shares its pre-migration fixture with the migration tests that follow in CI. The
 // placeholder proves the expanded tenant-owner vocabulary above, then leaves the exact S0 schema
 // those tests are responsible for advancing.
+$pdo->exec('DROP TABLE managed_customer_identity_outbox');
+$pdo->exec('DROP TABLE managed_customer_identity_bindings');
 $pdo->exec('DROP TABLE managed_customer_outbox');
 
 echo "\n$PASS passed, $FAIL failed\n";
