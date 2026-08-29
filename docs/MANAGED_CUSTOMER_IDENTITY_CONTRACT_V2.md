@@ -41,6 +41,19 @@ the exact key set without trusting caller order.
 - `event_id` is a lower-case UUIDv4. `occurred_at` is a real whole-second UTC timestamp and cannot be more than
   five minutes ahead of the validator's clock. Old event times remain valid after an outage.
 
+## Frozen onboarding facts after version 1
+
+Every event with `source_version` greater than `1` must repeat the version `1` values exactly for
+`identity_tenant_slug`, `weekly_report_email`, `owner_invite_email`, and `owner_role`. A later Milepost event
+may report lifecycle changes such as a new display name or inactive status, but it is not an 8 West ID
+preference update or owner-invitation request. Changing any of these four frozen values is a contract conflict
+and must fail closed.
+
+Future durable Milepost history must retain the version `1` values and reuse them when building later events.
+If a person needs to change a report address, invitation choice, or identity role, that change belongs to an
+explicit 8 West ID owner/operator workflow. An `inactive` event follows the same frozen-value rule and does not
+automatically disable a Safeharbor-owned report schedule.
+
 ## Failure behavior
 
 The builder throws before producing an object when an input is invalid. The validator returns false for an
