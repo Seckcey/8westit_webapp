@@ -208,6 +208,9 @@ test('manual workflow, exact confirmations, first-release gate, and CI are wired
 });
 
 test('managed-customer MySQL worker fixture contains its exact local require closure', () => {
+  assert.match(MYSQL_RUNTIME_TEST,
+    /managed_customer_identity_outbox_migration_contract\.php[\s\S]*mcio_apply_statements\s*\(/,
+    'operator workers must receive the identity tables before their lifecycle wrapper runs');
   const fixture = MYSQL_RUNTIME_TEST.match(
     /\$libDir\s*=\s*\$fixture[\s\S]*?foreach\s*\(\s*\[([\s\S]*?)\]\s+as\s+\$file\s*\)/
   );
