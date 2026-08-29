@@ -69,4 +69,27 @@ policy_check(suite_mfa_policy_evaluate($stale, $now, 2592000)['reason'] === 'mfa
 policy_check(suite_mfa_policy_evaluate($valid, $now, 2592001)['reason'] === 'mfa_max_age_invalid', 'overlong policy age accepted');
 policy_check(suite_mfa_policy_mode('invalid') === 'report', 'invalid mode did not fail to report-only');
 
+policy_check(MILEPOST_SUITE_ROLE_CONTRACT === 'milepost_operator_v1', 'Milepost launch role contract changed');
+policy_check(MILEPOST_SUITE_ROLE_MAP === [
+    'owner' => 'admin',
+    'admin' => 'admin',
+    'tech' => 'tech',
+    'msp_owner' => 'admin',
+    'msp_admin' => 'admin',
+    'msp_tech' => 'tech',
+], 'Milepost issuer-to-local role map changed');
+foreach (['readonly', 'custodian', 'msp_viewer', 'client_owner', 'client_admin', 'client_staff', 'client_viewer'] as $deniedRole) {
+    policy_check(suite_sso_local_role($deniedRole) === null, "unsupported Milepost role admitted: {$deniedRole}");
+}
+
+$feedSecret = str_repeat('a', 64);
+policy_check(
+    suite_authorization_feed_secret(['authorization_feed_secret' => $feedSecret]) === $feedSecret,
+    'purpose-specific authorization-feed key was not ready',
+);
+policy_check(
+    suite_authorization_feed_secret(['sso_secret' => $feedSecret]) === null,
+    'identity-token key was reused as authorization-feed authority',
+);
+
 echo "suite_auth_policy_test: ok\n";
