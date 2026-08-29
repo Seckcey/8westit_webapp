@@ -49,7 +49,7 @@ $configDir = $fixture . DIRECTORY_SEPARATOR . 'portal' . DIRECTORY_SEPARATOR . '
 if (!mkdir($libDir, 0700, true) || !mkdir($configDir, 0700, true)) {
     fwrite(STDERR, "Could not create fixture.\n"); exit(2);
 }
-foreach (['bootstrap.php', 'tenancy.php', 'managed_customer.php'] as $file) {
+foreach (['bootstrap.php', 'tenancy.php', 'managed_customer.php', 'managed_customer_identity_v2.php'] as $file) {
     if (!copy($repoRoot . DIRECTORY_SEPARATOR . 'portal' . DIRECTORY_SEPARATOR . 'lib'
         . DIRECTORY_SEPARATOR . $file, $libDir . DIRECTORY_SEPARATOR . $file)) {
         fwrite(STDERR, "Could not copy fixture library.\n"); exit(2);
@@ -76,6 +76,7 @@ if (file_put_contents($configDir . DIRECTORY_SEPARATOR . 'config.php', $fixtureC
 
 if (!function_exists('mb_internal_encoding')) { function mb_internal_encoding($encoding = null) { return true; } }
 if (!function_exists('mb_strlen')) { function mb_strlen($value, $encoding = null) { return strlen((string)$value); } }
+if (!function_exists('mb_strtolower')) { function mb_strtolower($value, $encoding = null) { return strtolower((string)$value); } }
 if (!function_exists('mb_substr')) {
     function mb_substr($value, $start, $length = null, $encoding = null) {
         return substr((string)$value, (int)$start, $length === null ? null : (int)$length);
@@ -83,6 +84,7 @@ if (!function_exists('mb_substr')) {
 }
 
 require_once $libDir . DIRECTORY_SEPARATOR . 'managed_customer.php';
+require_once $libDir . DIRECTORY_SEPARATOR . 'managed_customer_identity_v2.php';
 
 $uuids = [];
 for ($i = 0; $i < 40; $i++) $uuids[] = mp_managed_customer_uuidv4();
@@ -113,6 +115,108 @@ check(throws(fn() => mp_managed_customer_payload('8west', $customerId, 0, 'Bad',
     && throws(fn() => mp_managed_customer_payload('8west', $customerId, 1, "Bad\u{0085}Name", 'active', $eventId), InvalidArgumentException::class)
     && throws(fn() => mp_managed_customer_payload('8west', $customerId, 1, 'Bad', 'deleted', $eventId), InvalidArgumentException::class),
     'payload builder rejects nonpositive version, noncanonical/control name, and unknown status');
+
+$identityPayload = mp_managed_customer_identity_v2_payload(
+    $customerId,
+    1,
+    'Example Customer',
+    'active',
+    'approved-customer-slug',
+    ' Reports@Example.com ',
+    null,
+    $eventId,
+    1609459200
+);
+check(array_keys($identityPayload) === [
+    'schema_version', 'provider_tenant_slug', 'customer_id', 'source_version',
+    'display_name', 'status', 'identity_tenant_slug', 'weekly_report_email',
+    'owner_invite_email', 'owner_role', 'event_id', 'occurred_at',
+], 'dark ID v2 projection has exactly twelve fields in canonical producer order');
+check($identityPayload['schema_version'] === 2
+    && $identityPayload['provider_tenant_slug'] === '8west'
+    && $identityPayload['weekly_report_email'] === 'reports@example.com'
+    && $identityPayload['owner_invite_email'] === null
+    && $identityPayload['owner_role'] === 'client_owner'
+    && $identityPayload['occurred_at'] === '2021-01-01T00:00:00Z',
+    'builder normalizes the report address while keeping the optional owner invite absent');
+check($identityPayload['owner_invite_email'] !== $identityPayload['weekly_report_email'],
+    'builder never infers an owner invite from the weekly report address');
+check(mp_managed_customer_identity_v2_payload_valid($identityPayload)
+    && mp_managed_customer_identity_v2_payload_valid(array_reverse($identityPayload, true)),
+    'validator accepts the exact strict field set independent of input key order');
+
+$identityWithOwner = mp_managed_customer_identity_v2_payload(
+    $customerId, 1, 'Example Customer', 'active', 'approved-customer-slug',
+    'reports@example.com', ' OWNER@EXAMPLE.COM ', $eventId, 1609459200
+);
+check($identityWithOwner['owner_invite_email'] === 'owner@example.com'
+    && mp_managed_customer_identity_v2_payload_valid($identityWithOwner),
+    'an explicitly supplied owner invite is normalized and remains a client_owner request');
+
+$masterPayload = array_replace($identityPayload, [
+    'customer_id' => MP_MANAGED_CUSTOMER_IDENTITY_V2_MASTER_CUSTOMER_ID,
+]);
+$extraIdentityPayload = $identityPayload + ['unexpected' => true];
+$missingIdentityPayload = $identityPayload;
+unset($missingIdentityPayload['owner_invite_email']);
+check(!mp_managed_customer_identity_v2_payload_valid($masterPayload)
+    && !mp_managed_customer_identity_v2_payload_valid($extraIdentityPayload)
+    && !mp_managed_customer_identity_v2_payload_valid($missingIdentityPayload),
+    'validator blocks the master customer and refuses added or missing fields');
+check(!mp_managed_customer_identity_v2_payload_valid(array_replace($identityPayload, ['schema_version' => '2']))
+    && !mp_managed_customer_identity_v2_payload_valid(array_replace($identityPayload, ['provider_tenant_slug' => 'other']))
+    && !mp_managed_customer_identity_v2_payload_valid(array_replace($identityPayload, ['identity_tenant_slug' => '8west']))
+    && !mp_managed_customer_identity_v2_payload_valid(array_replace($identityPayload, ['owner_role' => 'msp_owner']))
+    && !mp_managed_customer_identity_v2_payload_valid(array_replace($identityPayload, ['weekly_report_email' => 'Reports@example.com']))
+    && !mp_managed_customer_identity_v2_payload_valid(array_replace($identityWithOwner, ['owner_invite_email' => ' Owner@example.com ']))
+    && !mp_managed_customer_identity_v2_payload_valid(array_replace($identityPayload, ['display_name' => "Bad\xC3\x28"]))
+    && !mp_managed_customer_identity_v2_payload_valid(
+        array_replace($identityPayload, ['occurred_at' => '2026-02-31T00:00:00Z'])
+    )
+    && !mp_managed_customer_identity_v2_payload_valid(
+        array_replace($identityPayload, ['occurred_at' => '2021-01-01T00:05:01Z']),
+        1609459200
+    ),
+    'validator refuses coerced/provider fields, provider/customer slug collisions, elevated roles, bad text/email, and unsafe timestamps');
+$allReservedIdentitySlugsBlocked = true;
+foreach (MP_MANAGED_CUSTOMER_IDENTITY_V2_RESERVED_SLUGS as $reservedIdentitySlug) {
+    if (!throws(fn() => mp_managed_customer_identity_v2_payload(
+        $customerId, 1, 'Reserved', 'active', $reservedIdentitySlug,
+        'reports@example.com', null, $eventId
+    ), InvalidArgumentException::class)) {
+        $allReservedIdentitySlugsBlocked = false;
+        break;
+    }
+}
+check(throws(fn() => mp_managed_customer_identity_v2_payload(
+        MP_MANAGED_CUSTOMER_IDENTITY_V2_MASTER_CUSTOMER_ID, 1, 'Master', 'active',
+        'master-customer', 'reports@example.com', null, $eventId
+    ), InvalidArgumentException::class)
+    && $allReservedIdentitySlugsBlocked
+    && throws(fn() => mp_managed_customer_identity_v2_payload(
+        $customerId, 1, 'Bad Shape', 'active', 'a',
+        'reports@example.com', null, $eventId
+    ), InvalidArgumentException::class),
+    'builder hard-blocks the master UUID and every ID-reserved or malformed identity slug');
+check(throws(fn() => mp_managed_customer_identity_v2_payload(
+        $customerId, 1, 'Bad Email', 'active', 'approved-customer-slug',
+        'not-an-email', null, $eventId
+    ), InvalidArgumentException::class)
+    && throws(fn() => mp_managed_customer_identity_v2_payload(
+        $customerId, 1, 'Bad Invite', 'active', 'approved-customer-slug',
+        'reports@example.com', 'not-an-email', $eventId
+    ), InvalidArgumentException::class)
+    && throws(fn() => mp_managed_customer_identity_v2_payload(
+        $customerId, 0, 'Bad Version', 'active', 'approved-customer-slug',
+        'reports@example.com', null, $eventId
+    ), InvalidArgumentException::class),
+    'builder refuses invalid report/invite addresses and nonpositive source versions');
+check(MP_MANAGED_CUSTOMER_SCHEMA_VERSION === 1
+    && array_keys($payload) === [
+        'schema_version', 'tenant_slug', 'customer_id', 'source_version',
+        'display_name', 'status', 'event_id', 'occurred_at',
+    ] && mp_managed_customer_event_valid($payload),
+    'the established Safeharbor v1 schema and validator remain unchanged');
 
 $body = (string)json_encode($payload, JSON_UNESCAPED_SLASHES);
 $signature = mp_managed_customer_sign_request($body, 'fixture-secret', 1787702400);
