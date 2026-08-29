@@ -4,6 +4,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 require_once __DIR__ . '/../../tools/deploy/managed_customer_outbox_migration_contract.php';
+require_once __DIR__ . '/../../tools/deploy/managed_customer_identity_outbox_migration_contract.php';
 
 $host = (string)(getenv('MILEPOST_TEST_DB_HOST') ?: '');
 $port = (int)(getenv('MILEPOST_TEST_DB_PORT') ?: 3306);
@@ -224,6 +225,15 @@ try {
         throw new RuntimeException('migration payload shape changed');
     }
     foreach ($statements as $statement) $pdo->exec($statement);
+    $identityMigration = file_get_contents(
+        $repoRoot . '/portal/db/migrations/2026-08-29_managed_customer_identity_outbox.sql'
+    );
+    if (!is_string($identityMigration)) throw new RuntimeException('identity migration unavailable');
+    mcio_apply_statements(
+        $pdo,
+        $schema,
+        mcio_split_statements(mcio_exec_section($identityMigration))
+    );
     $pdo->exec('CREATE TABLE managed_customer_test_barriers (
         scenario VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
         released TINYINT(1) NOT NULL DEFAULT 0,
