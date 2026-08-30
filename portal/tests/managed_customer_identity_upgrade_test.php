@@ -298,12 +298,14 @@ $pdo->prepare('INSERT INTO managed_customer_identity_outbox
     VALUES (?,?,?,?,?,?,?)')->execute([
         2,$crossTenantCustomer,$atomicEventId,1,'active','{}','2026-08-29 00:00:00',
     ]);
+$pdo->exec("UPDATE tenants SET status='suspended' WHERE id=2");
 $crossTenantEvent = $run($atomicArgs, 'plan');
+$pdo->exec("UPDATE tenants SET status='active' WHERE id=2");
 mciu_check($crossTenantEvent['exit_code'] === 1
     && $crossTenantEvent['payload']['error'] === 'operation_refused'
     && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_bindings WHERE suite_customer_id='
         . $pdo->quote($atomicCustomer))->fetchColumn() === 0,
-    'plan refuses a v1 event UUID already claimed by another tenant without touching the target');
+    'plan refuses a v1 event UUID already claimed by an inactive tenant without touching the target');
 
 $conflictId = $write(1, static fn(PDO $tx): int => mp_managed_customer_create_client(
     $tx, 1, 'Conflicting Upgrade'
