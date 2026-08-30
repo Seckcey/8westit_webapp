@@ -449,8 +449,9 @@ function mp_managed_customer_identity_delivery_transaction(
 /**
  * Lock and prove a complete, contiguous history before any version may reach the network.
  *
- * Earlier rows must already have a receipt. A dead-lettered predecessor therefore blocks every
- * later version, and all frozen onboarding facts and event times remain monotonic.
+ * Earlier rows must already have a receipt. Only an immutable semantic refusal may dead-letter and
+ * block a lineage; repairable transport, receiver-gate, and authentication failures remain pending
+ * on a bounded one-hour retry ceiling until the same exact bytes receive their deterministic receipt.
  */
 function mp_managed_customer_identity_prove_delivery_lineage(
     PDO $pdo,
@@ -695,7 +696,7 @@ function mp_managed_customer_identity_dispatch_due(
              ON b.tenant_id=o.tenant_id AND b.suite_customer_id=o.suite_customer_id
           WHERE o.tenant_id=? AND b.tenant_id=?
             AND o.delivered_at IS NULL AND o.dead_lettered_at IS NULL
-            AND o.next_attempt_at<=? AND o.attempts<o.max_attempts
+            AND o.next_attempt_at<=?
             AND (' . implode(' OR ', $routeSql) . ')
             AND NOT EXISTS (
                 SELECT 1 FROM managed_customer_identity_outbox prior
@@ -736,7 +737,6 @@ function mp_managed_customer_identity_dispatch_due(
                           WHERE o.id=? AND o.tenant_id=?
                             AND o.suite_customer_id=? AND o.delivered_at IS NULL
                             AND o.dead_lettered_at IS NULL AND o.next_attempt_at<=?
-                            AND o.attempts<o.max_attempts
                             AND NOT EXISTS (
                                 SELECT 1 FROM managed_customer_identity_outbox prior
                                  WHERE prior.tenant_id=?
@@ -753,7 +753,6 @@ function mp_managed_customer_identity_dispatch_due(
                           WHERE o.id=? AND o.tenant_id=?
                             AND o.suite_customer_id=? AND o.delivered_at IS NULL
                             AND o.dead_lettered_at IS NULL AND o.next_attempt_at<=?
-                            AND o.attempts<o.max_attempts
                             AND NOT EXISTS (
                                 SELECT 1 FROM managed_customer_identity_outbox prior
                                  WHERE prior.tenant_id=?
@@ -824,9 +823,10 @@ function mp_managed_customer_identity_dispatch_due(
                 }
 
                 $safeError = mp_managed_customer_identity_safe_error($error);
-                $attempts = (int)$row['attempts'] + 1;
-                $dead = mp_managed_customer_identity_failure_terminal($safeError)
-                    || $attempts >= (int)$row['max_attempts'];
+                // The immutable column is a counter/backoff ceiling, not a retry kill switch.
+                // Repairable outages must not strand this customer and every later version forever.
+                $attempts = min((int)$row['max_attempts'], (int)$row['attempts'] + 1);
+                $dead = mp_managed_customer_identity_failure_terminal($safeError);
                 $safeStatus = is_int($httpStatus) && $httpStatus >= 100 && $httpStatus <= 599
                     ? $httpStatus
                     : null;

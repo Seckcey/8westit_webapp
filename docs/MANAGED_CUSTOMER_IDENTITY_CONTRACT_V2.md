@@ -77,10 +77,11 @@ replays, source gaps, or any mismatch between the locked local client, the froze
 event. Its outer transaction also rolls back a client rename/delete when v2 insertion fails. The sender proves
 the immutable binding and complete ordered lineage again under lock, accepts only ID's exact deterministic
 HTTP 200 receipt, and retries an ambiguous outcome using byte-identical JSON. Immutable semantic refusals
-(`400`, `409`, `413`, `422`) dead-letter immediately; repairable receiver-gate, authentication, and route
-states (`401`, `403`, `404`, `405`) retry on the bounded schedule. An unconfirmed or dead-lettered earlier
-version blocks every later version. The
-separately reviewed 8 West ID boundary remains receipt-only and default-off; this source does not call it.
+(`400`, `409`, `413`, `422`) dead-letter immediately; repairable receiver-gate, authentication, route,
+server, and transport states retry on the bounded schedule. Their persisted attempt counter saturates at
+the row's immutable maximum while the delay stays capped at one hour; it never turns a repairable outage
+into a dead letter. An unconfirmed or semantically dead-lettered earlier version blocks every later version.
+The separately reviewed 8 West ID boundary remains receipt-only and default-off; this source does not call it.
 
 An `inactive` event must preserve identity and service history. Whether it merely marks the customer for human
 review or also suspends sign-in still needs an explicit product decision; this contract does not perform either
