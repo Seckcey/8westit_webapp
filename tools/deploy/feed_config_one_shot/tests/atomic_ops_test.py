@@ -614,7 +614,10 @@ class AtomicOpsLinuxTest(unittest.TestCase):
 
     def test_prepare_lock_inode_substitution_blocks_exchange(self) -> None:
         payload = self.fixture.acquire_and_prepare()
-        payload["locks"]["deploy"]["directory_ino"] += 1
+        deploy_lock = payload["locks"]["deploy"]
+        deploy_lock["directory_ino"] = max(
+            deploy_lock["directory_ino"], deploy_lock["owner_ino"]
+        ) + 1
         self.fixture.prepare_file.unlink()
         _write_file(self.fixture.prepare_file, atomic._encode_json(payload), 0o600)
         with atomic.AtomicOps(self.fixture.layout) as ops:

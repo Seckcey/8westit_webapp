@@ -112,12 +112,12 @@ prove_open_lock "$ID_RELEASE_LOCK" 9 "$id_release_metadata" || {
   printf '%s\n' '{"ok":false,"reason":"id_release_busy"}'
   exit 1
 }
-prove_root_ancestry \
-  && [[ "$(/usr/bin/stat -c '%d|%i' -- "$APPS_ROOT" 2>/dev/null)" == "$apps_identity" ]] \
-  && prove_open_lock "$ID_RELEASE_LOCK" 9 "$id_release_metadata" || {
+if ! prove_root_ancestry \
+  || [[ "$(/usr/bin/stat -c '%d|%i' -- "$APPS_ROOT" 2>/dev/null)" != "$apps_identity" ]] \
+  || ! prove_open_lock "$ID_RELEASE_LOCK" 9 "$id_release_metadata"; then
     printf '%s\n' '{"ok":false,"reason":"id_release_lock_reproof_failed"}'
     exit 1
-  }
+fi
 
 # Existing ID deploy/provisioning writers already serialize on this lock. It is
 # second in the global order so they cannot switch the feed-signing source during
@@ -139,13 +139,13 @@ prove_open_lock "$ID_DEPLOY_LOCK" 8 "$id_deploy_metadata" || {
   printf '%s\n' '{"ok":false,"reason":"id_deploy_busy"}'
   exit 1
 }
-prove_root_ancestry \
-  && [[ "$(/usr/bin/stat -c '%d|%i' -- "$APPS_ROOT" 2>/dev/null)" == "$apps_identity" ]] \
-  && prove_open_lock "$ID_RELEASE_LOCK" 9 "$id_release_metadata" \
-  && prove_open_lock "$ID_DEPLOY_LOCK" 8 "$id_deploy_metadata" || {
+if ! prove_root_ancestry \
+  || [[ "$(/usr/bin/stat -c '%d|%i' -- "$APPS_ROOT" 2>/dev/null)" != "$apps_identity" ]] \
+  || ! prove_open_lock "$ID_RELEASE_LOCK" 9 "$id_release_metadata" \
+  || ! prove_open_lock "$ID_DEPLOY_LOCK" 8 "$id_deploy_metadata"; then
     printf '%s\n' '{"ok":false,"reason":"id_lock_reproof_failed"}'
     exit 1
-  }
+fi
 unset apps_identity id_release_metadata id_deploy_metadata
 
 exec /usr/bin/env -i \
