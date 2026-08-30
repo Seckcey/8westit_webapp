@@ -224,11 +224,11 @@ const REQUIRED_ON_PULL_REQUEST = Object.freeze([
   'shellcheck',
   'realtime-backend',
   'php-lint',
+  'portal-db-tenancy',
 ]);
 
 const DEFERRED_ON_PULL_REQUEST = Object.freeze([
   'agent-macos-native',
-  'portal-db-tenancy',
   'agent-linux',
   'agent-windows',
   'authenticode-readiness',
@@ -783,7 +783,7 @@ test('the ten substantive jobs exist', () => {
   }
 });
 
-test('pull requests run the four mandatory lanes and defer exactly the six heavyweight lanes', () => {
+test('pull requests run the five mandatory lanes and defer exactly the five heavyweight lanes', () => {
   for (const job of REQUIRED_ON_PULL_REQUEST) {
     const block = jobBlock(CODE, job);
     assert.ok(block.length > 0, `${job} must be readable`);
@@ -811,7 +811,7 @@ test('pull requests run the four mandatory lanes and defer exactly the six heavy
   assert.deepEqual(
     [...allowlist].sort(),
     [...DEFERRED_ON_PULL_REQUEST].sort(),
-    'ci-gate may accept skipped results only for the six heavyweight pull-request lanes'
+    'ci-gate may accept skipped results only for the five heavyweight pull-request lanes'
   );
 
   assert.deepEqual(
