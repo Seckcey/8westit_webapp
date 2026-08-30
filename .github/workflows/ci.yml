@@ -936,7 +936,7 @@ jobs:
             # post-merge main run. Only these exact jobs may be skipped there.
             if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ "$result" = "skipped" ]; then
               case "$name" in
-                agent-macos-native|portal-db-tenancy|agent-linux|agent-windows|authenticode-readiness|onboarding-browser)
+                agent-macos-native|agent-linux|agent-windows|authenticode-readiness|onboarding-browser)
                   echo "deferred $name -> main"
                   continue
                   ;;
