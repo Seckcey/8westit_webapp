@@ -51,13 +51,16 @@ for _v in MP_LOCK_FILE MP_PHP MP_ACCEPT_PATH MP_MYSQLDUMP MP_RELOAD_CMD \
   fi
 done
 
-# ALLOWLIST: exactly the six Milepost protocol commands, nothing else. SSH_ORIGINAL_COMMAND is attacker-
+# ALLOWLIST: exactly the fixed Milepost protocol commands below, nothing else. SSH_ORIGINAL_COMMAND is attacker-
 # influenceable, so it is matched EXACTLY against the literals and is never expanded, split, or passed to a
 # shell. The three deploy commands (audit/adopt/deploy) run remote_apply.sh; the two migration commands run
 # remote_migrate.sh (the single pinned, checksum-verified Phase 4A.4 migration — never arbitrary SQL). The
-# last is a ONE-SHOT, INCIDENT-BOUND recovery for failed run 29515119556 — it takes no arguments, runs no
-# SQL, and every parameter of the incident is compiled into its script. `milepost-adopt` is the first-EC2
-# bootstrap: it is read-only w.r.t. the deployable tree + config and writes only the external state file.
+# migration recovery is ONE-SHOT and incident-bound to failed run 29515119556. The five feed-config
+# commands are likewise fixed to repair 20260830, take no caller values, and dispatch only the separately
+# installed root-owned controller. They never execute payload bytes from stdin. `milepost-adopt` is the
+# first-EC2 bootstrap: it is read-only w.r.t. the deployable tree + config and writes only the external
+# state file. The incident recovery takes no arguments, runs no SQL, and every incident parameter is
+# compiled into its script.
 cmd="${SSH_ORIGINAL_COMMAND:-}"
 case "$cmd" in
   milepost-audit)         RUNNER=apply;   MODE=audit ;;
@@ -66,8 +69,24 @@ case "$cmd" in
   milepost-migrate-audit) RUNNER=migrate; MODE=audit ;;
   milepost-migrate)       RUNNER=migrate; MODE=apply ;;
   milepost-migrate-recover-29515119556) RUNNER=recover; MODE=recover ;;
-  *) echo "rejected: this key permits only 'milepost-audit', 'milepost-adopt', 'milepost-deploy', 'milepost-migrate-audit', 'milepost-migrate', and 'milepost-migrate-recover-29515119556'" >&2; exit 2 ;;
+  milepost-feed-config-plan-20260830)     RUNNER=feed_config; MODE=plan ;;
+  milepost-feed-config-apply-20260830)    RUNNER=feed_config; MODE=apply ;;
+  milepost-feed-config-finalize-20260830) RUNNER=feed_config; MODE=finalize ;;
+  milepost-feed-config-recover-20260830)  RUNNER=feed_config; MODE=recover ;;
+  milepost-feed-config-rollback-20260830) RUNNER=feed_config; MODE=rollback ;;
+  *) echo "rejected: SSH command is not in the fixed Milepost receiver allowlist" >&2; exit 2 ;;
 esac
+
+# The one-shot config controller is operator-installed outside the deployable portal tree and accepts only
+# the fixed mode selected above. It consumes no archive and no client-controlled argument. The root-owned
+# launcher clears its environment and independently re-proves every production path before any protected
+# read or write. Keep the absolute path literal so the sudoers rules can bind each exact argv.
+if [[ "$RUNNER" == "feed_config" ]]; then
+  readonly FEED_CONFIG_LAUNCHER='/srv/8west/apps/milepost/deploy/feed-config-repair-20260830/launcher.sh'
+  rc=0
+  /usr/bin/sudo -n "$FEED_CONFIG_LAUNCHER" "$MODE" </dev/null || rc=$?
+  exit "$rc"
+fi
 
 # Read the release archive from stdin into a PRIVATE, permission-restricted temp dir (never a client name).
 # The EXIT trap removes ALL of it. We must NOT `exec` away — that would replace the process and skip this

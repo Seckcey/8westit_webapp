@@ -1,0 +1,140 @@
+name: Milepost Identity Feed Config Repair
+
+# Manual-only, incident-bound repair for the single 2026-08-30 authorization-feed setting. This workflow
+# cannot upload a payload or choose a path, key, value, hash, URL, or command. The root-owned server tool is
+# installed separately, contains the fixed contract, and accepts only the five literal receiver commands.
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: 'Exact 40-hex current main-tip commit containing the reviewed one-shot controller.'
+        required: true
+        type: string
+      mode:
+        description: 'Fixed repair stage. Plan is read-only; apply stops pending browser acceptance.'
+        required: true
+        type: choice
+        options:
+          - plan
+          - apply
+          - finalize
+          - recover
+          - rollback
+        default: plan
+      confirmation:
+        description: 'Type the exact mode-specific phrase documented in the repair runbook.'
+        required: true
+        type: string
+      server_tooling_confirmation:
+        description: 'Attest that the root-owned server tool was installed and hash-checked for expected_sha.'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+# Serialize with every normal Milepost production release and migration. Never cancel a repair in flight.
+concurrency:
+  group: milepost-production-deployment
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate fixed repair request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Refuse to run outside refs/heads/main
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/main" ]] \
+            || { echo "REFUSED: this workflow may run only from refs/heads/main"; exit 1; }
+
+      - name: Checkout the exact workflow commit
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Require current main tip with green latest push CI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_CURRENT_SHA: ${{ inputs.expected_sha }}
+          MP_DEPLOY_MODE: audit
+        run: |
+          set -euo pipefail
+          bash tools/deploy/validate_gate.sh
+
+  repair:
+    name: Run fixed repair stage over restricted SSH
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: milepost-production
+    env:
+      MILEPOST_SSH_HOST: ${{ vars.MILEPOST_SSH_HOST }}
+      MILEPOST_SSH_PORT: ${{ vars.MILEPOST_SSH_PORT }}
+      MILEPOST_SSH_USER: ${{ vars.MILEPOST_SSH_USER }}
+    steps:
+      - name: Checkout the exact workflow commit
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Re-run the complete main-tip + latest-green-push-CI gate after the protected environment boundary
+      # and before writing an SSH secret to disk. There is no release artifact or caller payload to trust.
+      - name: Re-validate after protected environment gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_CURRENT_SHA: ${{ inputs.expected_sha }}
+          MP_DEPLOY_MODE: audit
+        run: |
+          set -euo pipefail
+          bash tools/deploy/validate_gate.sh
+
+      - name: Confirm exact repair stage and installed server tool
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          SERVER_TOOLING_CONFIRMATION: ${{ inputs.server_tooling_confirmation }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          case "$MODE" in
+            plan)     required='PLAN MILEPOST ID FEED REPAIR' ;;
+            apply)    required='APPLY MILEPOST ID FEED REPAIR' ;;
+            finalize) required='FINALIZE MILEPOST ID FEED REPAIR AFTER BROWSER ACCEPTANCE' ;;
+            recover)  required='RECOVER MILEPOST ID FEED REPAIR' ;;
+            rollback) required='ROLLBACK MILEPOST ID FEED REPAIR' ;;
+            *) echo 'REFUSED: unknown fixed repair mode' >&2; exit 1 ;;
+          esac
+          [[ "$CONFIRMATION" == "$required" ]] \
+            || { echo 'REFUSED: confirmation phrase does not match the selected repair stage' >&2; exit 1; }
+          [[ "$SERVER_TOOLING_CONFIRMATION" == "MILEPOST FEED REPAIR TOOLS INSTALLED FOR $EXPECTED_SHA" ]] \
+            || { echo 'REFUSED: server-tooling attestation does not match expected_sha' >&2; exit 1; }
+          echo "fixed repair stage confirmed: $MODE"
+
+      - name: Set up restricted SSH
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.MILEPOST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.MILEPOST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          bash tools/deploy/ssh_setup.sh
+
+      - name: Invoke the fixed root-owned controller without a payload
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          bash tools/deploy/run_feed_config_remote.sh
