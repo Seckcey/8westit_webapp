@@ -355,6 +355,12 @@ jobs:
           set -euo pipefail
           php portal/tests/suite_auth_policy_test.php
 
+      - name: Run suite authorization-feed revocation tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/suite_revocation_test.php
+
       - name: Run Self-Healing v2 Slice 1 tests (PHP, DB-free)
         shell: bash
         run: |
