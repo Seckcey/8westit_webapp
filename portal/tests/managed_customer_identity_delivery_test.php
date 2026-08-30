@@ -460,10 +460,22 @@ $retryRow = $pdo->query(
     'SELECT attempts,error_code,dead_lettered_at FROM managed_customer_identity_outbox
       WHERE suite_customer_id=' . $pdo->quote((string)$retryCustomer['customer_id'])
 )->fetch();
-mcid_check($retryOne['dead'] === 0 && $retryTwo['dead'] === 1
+mcid_check($retryOne['dead'] === 0 && $retryTwo['dead'] === 0
     && (int)$retryRow['attempts'] === 2 && $retryRow['error_code'] === 'http_503'
-    && $retryRow['dead_lettered_at'] !== null,
-    'transient failures retry only to the immutable row maximum');
+    && $retryRow['dead_lettered_at'] === null,
+    'repairable failures remain pending when the immutable attempt counter reaches its ceiling');
+$pdo->exec("UPDATE managed_customer_identity_outbox SET next_attempt_at='2000-01-01 00:00:00'
+    WHERE suite_customer_id=" . $pdo->quote((string)$retryCustomer['customer_id']));
+$retryRecovered = $dispatch(1, $successSender);
+$retryRecoveredRow = $pdo->query(
+    'SELECT attempts,delivered_at,dead_lettered_at FROM managed_customer_identity_outbox
+      WHERE suite_customer_id=' . $pdo->quote((string)$retryCustomer['customer_id'])
+)->fetch();
+mcid_check($retryRecovered === ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0]
+    && (int)$retryRecoveredRow['attempts'] === 2
+    && $retryRecoveredRow['delivered_at'] !== null
+    && $retryRecoveredRow['dead_lettered_at'] === null,
+    'a repaired receiver accepts the exact pending event even after the retry counter ceiling');
 
 $driftCustomer = $write(1, static fn(PDO $transactionPdo): array =>
     mp_managed_customer_identity_create_client(

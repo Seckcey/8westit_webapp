@@ -33,13 +33,14 @@ ID-to-Milepost provisioning, Safeharbor customer-sync, billing, or endpoint cred
   a subset of the primary tenant list.
 - Before sending, the worker locks and revalidates the immutable binding, frozen payload, complete version
   sequence, frozen report/invite/role facts, monotonic event time, active provider tenant, and current route.
-- A later version cannot pass an earlier version whose receipt is missing or dead-lettered.
+- A later version cannot pass an earlier version whose receipt is missing or semantically dead-lettered.
 - Only HTTP 200 with the exact nine-field, value-matching, deterministic ID receipt marks delivery.
 - A timeout or malformed/oversized success response is ambiguous. The row remains pending and the worker
   retries the byte-identical raw body. ID's event-id/request-hash receipt makes this replay idempotent.
 - Immutable semantic refusals (`400`, `409`, `413`, `422`) dead-letter immediately. Repairable receiver-gate,
-  authentication, or routing states (`401`, `403`, `404`, `405`) use the same bounded retry path as
-  5xx/transport failures, so a dark receiver or corrected secret cannot permanently block every later version.
+  authentication, routing, server, and transport failures stay pending. Their evidence counter saturates at
+  the immutable row maximum and their delay caps at one hour, but the same exact bytes remain eligible after
+  the receiver or secret is repaired. A dark receiver therefore cannot become a permanent customer block.
 - An enabled worker requires its own protected `db_user`/`db_pass`; it never falls back to the portal-wide
   database principal. The dedicated account can read only the tenant and identity binding plus the identity
   outbox, and can update only the six delivery-state columns on that outbox.
