@@ -824,6 +824,15 @@ check(str_contains($clientsSource, "['plan_identity', 'apply_identity', 'cancel_
     'browser customer onboarding is admin-only, identity-bound, and cannot fall back to name-only creation');
 check(substr_count($clientsSource, 'mp_managed_customer_identity_delete_client(') === 1,
     'ordinary UI deletion mirrors bound identity history while preserving unbound behavior');
+$deleteRoleGate = strpos($clientsSource, "\$action === 'delete' && !\$isAdmin");
+$deleteMutation = strpos($clientsSource, 'mp_managed_customer_identity_delete_client(');
+check($deleteRoleGate !== false
+    && $deleteMutation !== false
+    && $deleteRoleGate < $deleteMutation
+    && str_contains($clientsSource, 'Only an admin can remove a customer.')
+    && str_contains($clientsSource, '<?php elseif ($isAdmin): ?>')
+    && str_contains($clientsSource, '<span class="muted small">Admin only</span>'),
+    'customer removal is refused server-side and hidden from technicians');
 $managedSource = (string)file_get_contents($repoRoot . '/portal/lib/managed_customer.php');
 $operatorSource = (string)file_get_contents($repoRoot . '/portal/lib/managed_customer_operator.php');
 $operatorDriverSource = (string)file_get_contents($repoRoot . '/portal/cron/managed_customer_operator.php');

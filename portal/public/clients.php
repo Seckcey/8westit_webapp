@@ -17,7 +17,10 @@ $flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
     $action = (string)($_POST['action'] ?? '');
-    if (in_array($action, ['plan_identity', 'apply_identity', 'cancel_identity', 'add'], true)
+    if ($action === 'delete' && !$isAdmin) {
+        unset($_SESSION['mp_customer_onboarding_plan']);
+        $_SESSION['mp_flash'] = ['err', 'Only an admin can remove a customer.'];
+    } elseif (in_array($action, ['plan_identity', 'apply_identity', 'cancel_identity', 'add'], true)
         && !$isAdmin) {
         unset($_SESSION['mp_customer_onboarding_plan']);
         $_SESSION['mp_flash'] = ['err', 'Only an admin can add a customer.'];
@@ -173,13 +176,15 @@ layout_header('Clients', $user);
         <td>
           <?php if (mp_house_reclaim_client_row_reserved($c)): ?>
             <span class="muted small">Reserved</span>
-          <?php else: ?>
+          <?php elseif ($isAdmin): ?>
           <form method="post" data-confirm="Remove <?= e($c['name']) ?>? Only an empty client can be removed.">
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="action" value="delete">
             <input type="hidden" name="id" value="<?= (int)$c['id'] ?>">
             <button class="btn-sm btn-ghost">Delete</button>
           </form>
+          <?php else: ?>
+            <span class="muted small">Admin only</span>
           <?php endif; ?>
         </td>
       </tr>
