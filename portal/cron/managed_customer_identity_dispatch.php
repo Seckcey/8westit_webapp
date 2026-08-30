@@ -2,9 +2,10 @@
 /**
  * Milepost -> 8 West ID managed-customer v2 receipt worker. CLI only, DEFAULT OFF.
  *
- * A future reviewed cron may invoke this file after both receipt migrations, secret
- * installation, exact-customer canary approval, and receiver acceptance. Merely deploying
- * this source performs no delivery.
+ * A future reviewed EC2 cron may invoke this file after both receipt migrations, secret
+ * installation, exact-customer canary approval, and receiver acceptance:
+ *   * * * * * /usr/bin/php /srv/8west/apps/milepost/current/cron/managed_customer_identity_dispatch.php >/dev/null 2>&1
+ * Merely deploying this source performs no delivery.
  */
 declare(strict_types=1);
 
