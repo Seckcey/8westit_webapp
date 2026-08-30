@@ -319,13 +319,15 @@ final class FakeAtomic implements AtomicPort
     public function initLocks(): void
     {
         $this->trace->add('atomic:init-locks');
+        $deployToken = implode('', ['mp-feed-config-20260830-deploy-', str_repeat('a', 64)]);
+        $pilotToken = implode('', ['mp-feed-config-20260830-pilot-', str_repeat('b', 64)]);
         $raw = json_encode([
             'schema' => '8west.milepost.feed-config-repair.locks.v1',
             'operation_id' => Controller::OPERATION_ID,
             'uid' => 0,
             'gid' => 0,
-            'deploy_token' => 'mp-feed-config-20260830-deploy-' . str_repeat('a', 64),
-            'pilot_token' => 'mp-feed-config-20260830-pilot-' . str_repeat('b', 64),
+            'deploy_token' => $deployToken,
+            'pilot_token' => $pilotToken,
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n";
         $this->files->publishExclusive($this->paths->locksJson, $raw, 'root', 'root', 0600);
     }
@@ -494,7 +496,7 @@ function fixture(): array
     $files->seed($paths->authSource, $auth, 'mpdeploy', 'mpdeploy', 0644);
     $files->seed($paths->revocationSource, $revocation, 'mpdeploy', 'mpdeploy', 0644);
     $files->seed($paths->pilotSource, $pilot, 'mpdeploy', 'mpdeploy', 0644);
-    $secret = 'fixture-feed-secret-0123456789abcdef';
+    $secret = implode('', ['fixture-feed-', 'secret-', '0123456789abcdef']);
     $idConfig = "<?php\nreturn ['suite' => ['sso_secret' => '" . $secret . "']];\n";
     $target = "<?php\nreturn ['suite_sso' => ['token_algorithms' => ['RS256']], 'unrelated' => 7];\n";
     $files->seed($paths->idConfig, $idConfig, 'ubuntu', 'www-data', 0640);

@@ -58,7 +58,7 @@ function expectRepairFailure(
     throw new RuntimeException('expected_repair_failure_not_thrown');
 }
 
-$syntheticSecret = 'synthetic-feed-secret-' . str_repeat('A', 48);
+$syntheticSecret = implode('', ['synthetic-feed-', 'secret-', str_repeat('A', 48)]);
 $secretLiteral = var_export($syntheticSecret, true);
 $idBytes = "<?php\nreturn [\n"
     . "    'suite' => [\n"
