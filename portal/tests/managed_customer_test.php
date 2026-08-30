@@ -227,12 +227,16 @@ $frozenOnboardingSection = is_int($frozenOnboardingStart) && is_int($failureBeha
     && $failureBehaviorStart > $frozenOnboardingStart
     ? substr($identityContractV2, $frozenOnboardingStart, $failureBehaviorStart - $frozenOnboardingStart)
     : '';
+$identityContractV2Text = preg_replace('/\s+/', ' ', $identityContractV2) ?? '';
 $frozenOnboardingText = preg_replace('/\s+/', ' ', $frozenOnboardingSection) ?? '';
 check(str_contains(
-        $identityContractV2,
-        '**State (2026-08-29): source-only dark transactional producer; not merged, migrated, deployed, or active.**'
+        $identityContractV2Text,
+        '**State (2026-08-29): source-only dark transactional producer and delivery worker; not merged, migrated, deployed, scheduled, configured, or active.**'
     )
-    && str_contains($identityContractV2, 'Milepost still cannot transmit')
+    && str_contains($identityContractV2Text, 'parked with the switch off')
+    && str_contains($identityContractV2Text, 'no customer on its list')
+    && str_contains($identityContractV2Text, 'no key installed')
+    && str_contains($identityContractV2Text, 'no schedule')
     && str_contains($frozenOnboardingText, 'Every event with `source_version` greater than `1`')
     && str_contains($frozenOnboardingText, '`identity_tenant_slug`')
     && str_contains($frozenOnboardingText, '`weekly_report_email`')
@@ -240,7 +244,7 @@ check(str_contains(
     && str_contains($frozenOnboardingText, '`owner_role`')
     && str_contains($frozenOnboardingText, 'must fail closed')
     && str_contains($frozenOnboardingText, 'does not automatically disable a Safeharbor-owned report schedule'),
-    'dark v2 docs freeze the four onboarding facts after v1 without enabling delivery');
+    'dark v2 docs freeze the four onboarding facts after v1 without activating delivery');
 
 $body = (string)json_encode($payload, JSON_UNESCAPED_SLASHES);
 $signature = mp_managed_customer_sign_request($body, 'fixture-secret', 1787702400);

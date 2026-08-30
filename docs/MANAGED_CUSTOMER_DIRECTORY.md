@@ -27,9 +27,10 @@ SLA clocks, time entries, portal views, and reports. 8 West ID remains the ident
 Coastmark remains the only financial source of truth.
 
 The separate [managed customer identity projection v2](MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md) now includes
-a dark CLI-only transactional producer on top of the protected two-table foundation. It is source-only and
-not migrated or deployed. It adds no sender, configuration, schedule, or network call and does not change the
-live Safeharbor v1 wire contract. However, initial identity onboarding freezes a normal v1 event that is
+a dark CLI-only transactional producer and a separately gated delivery worker on top of the protected
+two-table foundation. It is source-only and not migrated or deployed. Its switch is false, its allowlists are
+empty, its dedicated secret is absent, and no schedule exists, so it makes no network call and does not change
+the live Safeharbor v1 wire contract. However, initial identity onboarding freezes a normal v1 event that is
 immediately eligible for the already-live one-minute Safeharbor worker under the current allowlist. Only ID v2
 delivery remains dark. Its permanent slug/report/invite/role facts are independent of Safeharbor delivery.
 
@@ -169,7 +170,7 @@ sudo -u www-data php portal/cron/managed_customer_operator.php create-identity \
 # A separately authorized apply repeats the exact inputs with --mode=apply and the exact
 # `confirmation_required` string from the plan. `--owner-invite-email=owner@example.com` is optional;
 # omitting it keeps the invite choice null. Apply reports that Safeharbor v1 is queued under the existing
-# dispatch policy while ID v2 is stored locally with no delivery worker.
+# dispatch policy while ID v2 is stored locally and its separate delivery worker remains dark.
 
 # Active-only legacy adoption. The original version expectation remains zero on an idempotent retry.
 sudo -u www-data php portal/cron/managed_customer_operator.php adopt \
@@ -233,7 +234,8 @@ the existing one-minute worker as soon as the transaction commits. Before the fi
 bounded posture: either (a) revalidate the exact receiver, transport, and allowlist and monitor the intended
 Safeharbor delivery, or (b) establish a separately approved sender-off maintenance window and prove the new v1
 row stays pending. Record the pre-apply due queue and Safeharbor customer/receipt state, then verify the one
-intended v1 outcome and no unrelated receipt. ID v2 remains local because this slice has no ID delivery worker.
+intended v1 outcome and no unrelated receipt. ID v2 remains local because its separate worker must stay
+disabled, unconfigured, unscheduled, and empty-allowlisted until the independent ID receipt canary release.
 
 1. **Done:** review and merge the Milepost producer plus additive migration.
 2. **Done:** apply the fixed migration through Milepost's protected production runner before the portal.

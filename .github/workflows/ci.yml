@@ -487,6 +487,8 @@ jobs:
           php tools/deploy/tests/managed_customer_outbox_verifier_test.php
           php portal/tests/managed_customer_identity_test.php
           php portal/tests/managed_customer_identity_lifecycle_test.php
+          php portal/tests/managed_customer_identity_delivery_test.php
+          php portal/tests/managed_customer_identity_dispatch_driver_test.php
           php tools/deploy/tests/managed_customer_identity_outbox_verifier_test.php
 
       - name: Run LAN discovery + wake resolution tests (PHP, DB-free)
