@@ -2,10 +2,13 @@
 
 **State (2026-08-29): source-only dark transactional producer and delivery worker; not merged, migrated,
 deployed, scheduled, configured, or active.**
-The protected empty binding/outbox foundation is now paired with one CLI-only onboarding operation and
-transactional lifecycle mirrors. Identity onboarding is allowed only inside Milepost's exact active `8west`
-tenant. It writes the local client, frozen Safeharbor v1 event, permanent ID binding, and frozen v2 event in
-one transaction. A bound rename/delete must advance both event histories together or roll back. Ordinary
+The protected empty binding/outbox foundation is now paired with CLI-only new-customer onboarding, a bounded
+existing-customer identity upgrade, and transactional lifecycle mirrors. Identity operations are allowed only
+inside Milepost's exact active `8west` tenant. New onboarding writes the local client, frozen Safeharbor v1
+event, permanent ID binding, and frozen v2 event in one transaction. The upgrade path leaves an existing client
+and its complete Safeharbor v1 history byte-for-byte unchanged while atomically adding the permanent binding
+and an exact v2 mirror of every existing version. A bound rename/delete must advance both event histories
+together or roll back. Ordinary
 browser creation remains unbound, and unbound rename/delete behavior is unchanged. The separate delivery
 worker is now implemented behind a literal-false switch, empty tenant/customer allowlists, an absent dedicated
 secret, an exact ID host/path restriction, and no schedule. This source therefore makes no network call.
@@ -35,7 +38,9 @@ the exact key set without trusting caller order.
   its own managed customers.
 - `source_version` is an integer starting at `1`. Application and database guards preserve strict
   per-customer ordering, exact replay, and conflict refusal after the protected migration is applied. The
-  only initial caller is the explicit CLI operator; there is no browser onboarding or backfill. The dark ID-v2
+  only initial caller is the explicit CLI operator; there is no browser onboarding or automatic backfill. The
+  same operator may explicitly upgrade one exact active existing customer after binding its client id, stable
+  UUID, current name, and current source version in a private plan confirmation. The dark ID-v2
   sender can select only separately allowlisted frozen rows after a future release decision.
 - `display_name` is trimmed valid UTF-8, at most 128 characters, with no control characters. `status` is exactly
   `active` or `inactive`.
@@ -83,6 +88,14 @@ the row's immutable maximum while the delay stays capped at one hour; it never t
 into a dead letter. An unconfirmed or semantically dead-lettered earlier version blocks every later version.
 The separately reviewed 8 West ID boundary remains receipt-only and default-off; this source does not call it.
 
+The existing-customer upgrade locks the active client and provider tenant first, proves every Safeharbor v1
+version from `1` through the caller's exact current version, and copies each immutable event id, display name,
+status, and timestamp into v2 with the one approved permanent slug/report/invite choice. It never creates a
+second client, changes the stable customer UUID, changes source version, or edits Safeharbor delivery state.
+An exact completed retry is a no-op, including after a legitimate ID delivery receipt. A partial binding,
+missing or extra v2 event, cross-customer/cross-tenant key collision, altered payload, or impossible combination
+of attempts/error/HTTP/delivered/dead-letter fields refuses instead of being adopted as history.
+
 An `inactive` event must preserve identity and service history. Whether it merely marks the customer for human
 review or also suspends sign-in still needs an explicit product decision; this contract does not perform either
 action.
@@ -96,10 +109,14 @@ Activation still needs a separately reviewed release:
    protected replay without creating a binding or event;
 3. deploy this producer only after that schema proof, then run its zero-write operator plan; the operator must
    review the canonical email arguments directly. The returned confirmation contains only a domain-separated
-   HMAC of the complete normalized plan, so it binds both addresses without printing them or guessable hashes;
-4. before the first production apply, separately authorize and trap the Safeharbor v1 canary: revalidate the
+   HMAC of the complete normalized plan, so it binds both addresses without printing them or guessable hashes.
+   For an existing customer, it also binds the exact client id, stable customer UUID, current display name, and
+   current source version;
+4. a new-customer identity apply still needs a separately authorized and trapped Safeharbor v1 canary:
+   revalidate the
    current receiver/transport and exact allowlist, or establish a separately approved sender-off maintenance
-   window. The new v1 row is immediately eligible for the existing worker even though ID v2 stays dark;
+   window. An existing-customer upgrade creates no Safeharbor row and must instead prove the entire v1 table
+   snapshot is unchanged before and after apply;
 5. independently review this default-off delivery worker against ID's exact current receipt implementation,
    merge both prerequisite Milepost PRs plus this stacked slice, run exact-main CI including the real MySQL
    job, and deploy it while the switch remains false, all allowlists remain empty, both worker credentials

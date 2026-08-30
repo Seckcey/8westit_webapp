@@ -23,7 +23,7 @@ $workerId = (string)($argv[2] ?? '');
 $operation = (string)($argv[3] ?? '');
 if (preg_match('/^[a-z][a-z0-9_]{0,31}$/D', $scenario) !== 1
     || preg_match('/^[12]$/D', $workerId) !== 1
-    || !in_array($operation, ['adopt', 'create', 'rename', 'dispatch'], true)) {
+    || !in_array($operation, ['adopt', 'create', 'rename', 'identity-upgrade', 'dispatch'], true)) {
     fwrite(STDERR, "invalid managed-customer worker arguments\n");
     exit(2);
 }
@@ -148,6 +148,54 @@ try {
                 + $result);
         } catch (TenantLifecycleInvalid $e) {
             $finish(['ok'=>true, 'operation'=>'rename', 'outcome'=>'stale_refused', 'worker_id'=>(int)$workerId]);
+        }
+    }
+
+    if ($operation === 'identity-upgrade') {
+        $clientId = filter_var($argv[4] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+        $customerId = (string)($argv[5] ?? '');
+        $expectedName = (string)($argv[6] ?? '');
+        $expectedVersion = filter_var($argv[7] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+        $identitySlug = (string)($argv[8] ?? '');
+        $reportEmail = (string)($argv[9] ?? '');
+        $inviteArgument = (string)($argv[10] ?? '-');
+        $inviteEmail = $inviteArgument === '-' ? null : $inviteArgument;
+        if (!is_int($clientId) || !is_int($expectedVersion)
+            || !mp_managed_customer_uuidv4_valid($customerId)
+            || !mp_managed_customer_identity_v2_display_name_valid($expectedName)
+            || !mp_managed_customer_identity_v2_slug_valid($identitySlug)
+            || mp_managed_customer_identity_v2_email($reportEmail) !== $reportEmail
+            || ($inviteEmail !== null && mp_managed_customer_identity_v2_email($inviteEmail) !== $inviteEmail)) {
+            throw new InvalidArgumentException('invalid identity-upgrade worker target');
+        }
+        try {
+            $result = tenant_scope(
+                $tenantId,
+                static fn(): array => mp_active_tenant_write(
+                    $pdo,
+                    $tenantId,
+                    static fn(PDO $transactionPdo): array => mp_managed_customer_identity_upgrade_client(
+                        $transactionPdo,
+                        $tenantId,
+                        $clientId,
+                        $customerId,
+                        $expectedName,
+                        $expectedVersion,
+                        $identitySlug,
+                        $reportEmail,
+                        $inviteEmail,
+                        true
+                    )
+                )
+            );
+            $finish(['ok'=>true, 'operation'=>'identity-upgrade', 'worker_id'=>(int)$workerId] + $result);
+        } catch (TenantLifecycleInvalid|PDOException $e) {
+            $finish([
+                'ok'=>true,
+                'operation'=>'identity-upgrade',
+                'outcome'=>'refused',
+                'worker_id'=>(int)$workerId,
+            ]);
         }
     }
 
