@@ -55,10 +55,12 @@ are dated historical measurements, not a current cross-repository recalculation.
 ### Managed-customer identity v2 producer + delivery worker (2026-08-29; BUILT — NOT MERGED / MIGRATED / ACTIVE)
 
 Milepost now has a protected, additive plan for an empty permanent 8 West ID customer binding table and an
-empty destination-specific v2 outbox, plus a dark CLI-only transactional producer and PHP/Node/MySQL gates.
+empty destination-specific v2 outbox, plus a dark transactional producer, an admin-only two-step customer
+onboarding page, and PHP/Node/MySQL gates.
 The first binding can be created only in the exact provider tenant `8west`; client, Safeharbor v1 event, ID
 binding, and ID v2 event commit together. Bound rename/delete actions advance both histories contiguously or
-roll back, while ordinary browser creation and every unbound customer keep the existing v1 behavior. The
+roll back. Browser creation now always uses that identity-bound path; Add Computers accepts only an existing
+customer and cannot create an unbound name-only row. The
 producer blocks the 8 West IT master customer UUID, freezes the permanent identity slug, keeps weekly report
 and owner-invite emails separate, and fixes the only customer role to `client_owner`.
 

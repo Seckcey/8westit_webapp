@@ -41,6 +41,7 @@ if (!mkdir($libDir, 0700, true) || !mkdir($configDir, 0700, true)) {
 foreach ([
     'bootstrap.php', 'tenancy.php', 'managed_customer.php', 'managed_customer_identity_v2.php',
     'managed_customer_identity.php', 'installer_delivery.php', 'managed_customer_operator.php',
+    'managed_customer_web_onboarding.php',
 ] as $file) {
     if (!copy($repoRoot . '/portal/lib/' . $file, $libDir . DIRECTORY_SEPARATOR . $file)) {
         fwrite(STDERR, "Could not copy operator fixture library.\n"); exit(2);
@@ -73,6 +74,7 @@ if (!function_exists('mb_substr')) {
     }
 }
 require_once $libDir . DIRECTORY_SEPARATOR . 'managed_customer_operator.php';
+require_once $libDir . DIRECTORY_SEPARATOR . 'managed_customer_web_onboarding.php';
 
 $pdo = new PDO('sqlite::memory:', null, null, [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
@@ -328,6 +330,132 @@ operator_check($identityCreated['exit_code'] === 0 && $identityCreated['payload'
     && !str_contains($identityOutput, hash('sha256', $identityWeekly))
     && !str_contains($identityOutput, hash('sha256', $identityInvite)),
     'confirmed identity create reports live-v1 queue exposure while v2 stays undeliverable and hides addresses');
+
+tenant_bind(1);
+$beforeWebPlan = serialize([
+    $pdo->query('SELECT * FROM clients ORDER BY id')->fetchAll(),
+    $pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll(),
+    $pdo->query('SELECT * FROM managed_customer_identity_bindings ORDER BY suite_customer_id')->fetchAll(),
+    $pdo->query('SELECT * FROM managed_customer_identity_outbox ORDER BY id')->fetchAll(),
+]);
+$webPlan = mp_managed_customer_web_onboarding_plan(
+    $pdo,
+    1,
+    44,
+    [
+        'name' => ' Web Customer ',
+        'identity_tenant_slug' => 'WEB-CUSTOMER',
+        'weekly_report_email' => ' Web.Admin@Example.COM ',
+        'invite_owner' => '1',
+    ],
+    $identitySigner,
+    1_800_000_000
+);
+operator_check($webPlan['display_name'] === 'Web Customer'
+    && $webPlan['identity_tenant_slug'] === 'web-customer'
+    && $webPlan['weekly_report_email'] === 'web.admin@example.com'
+    && $webPlan['owner_invite_email'] === 'web.admin@example.com'
+    && $webPlan['issued_at'] === 1_800_000_000
+    && $webPlan['expires_at'] === 1_800_000_600
+    && mp_managed_customer_web_onboarding_plan_current($webPlan, 1, 44, 1_800_000_600)
+    && !mp_managed_customer_web_onboarding_plan_current($webPlan, 1, 45, 1_800_000_100)
+    && serialize([
+        $pdo->query('SELECT * FROM clients ORDER BY id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_identity_bindings ORDER BY suite_customer_id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_identity_outbox ORDER BY id')->fetchAll(),
+    ]) === $beforeWebPlan,
+    'browser onboarding normalizes and binds a ten-minute actor session plan without writing');
+
+$tamperedWebPlan = $webPlan;
+$tamperedWebPlan['weekly_report_email'] = 'changed@example.com';
+$tamperedWebPlan['owner_invite_email'] = 'changed@example.com';
+$tamperedRefused = false;
+try {
+    mp_managed_customer_web_onboarding_apply(
+        $pdo,
+        1,
+        44,
+        $tamperedWebPlan,
+        $identitySigner,
+        1_800_000_100
+    );
+} catch (InvalidArgumentException | TenantLifecycleInvalid $e) {
+    $tamperedRefused = true;
+}
+$expiredRefused = false;
+try {
+    mp_managed_customer_web_onboarding_apply(
+        $pdo,
+        1,
+        44,
+        $webPlan,
+        $identitySigner,
+        1_800_000_601
+    );
+} catch (InvalidArgumentException | TenantLifecycleInvalid $e) {
+    $expiredRefused = true;
+}
+operator_check($tamperedRefused && $expiredRefused
+    && serialize([
+        $pdo->query('SELECT * FROM clients ORDER BY id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_identity_bindings ORDER BY suite_customer_id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_identity_outbox ORDER BY id')->fetchAll(),
+    ]) === $beforeWebPlan,
+    'browser apply refuses changed facts and an expired plan before any write');
+
+$webCreated = mp_managed_customer_web_onboarding_apply(
+    $pdo,
+    1,
+    44,
+    $webPlan,
+    $identitySigner,
+    1_800_000_100
+);
+$webCustomerId = (string)($webCreated['customer_id'] ?? '');
+operator_check(($webCreated['created'] ?? null) === true
+    && mp_managed_customer_uuidv4_valid($webCustomerId)
+    && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE tenant_id=1 AND name='Web Customer'")->fetchColumn() === 1
+    && (string)$pdo->query('SELECT weekly_report_email FROM managed_customer_identity_bindings WHERE suite_customer_id='
+        . $pdo->quote($webCustomerId))->fetchColumn() === 'web.admin@example.com'
+    && (string)$pdo->query('SELECT owner_invite_email FROM managed_customer_identity_bindings WHERE suite_customer_id='
+        . $pdo->quote($webCustomerId))->fetchColumn() === 'web.admin@example.com'
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE suite_customer_id='
+        . $pdo->quote($webCustomerId))->fetchColumn() === 1
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_outbox WHERE suite_customer_id='
+        . $pdo->quote($webCustomerId))->fetchColumn() === 1,
+    'browser apply atomically creates the customer plus Safeharbor and ID events from the reviewed plan');
+
+$noInvitePlan = mp_managed_customer_web_onboarding_plan(
+    $pdo,
+    1,
+    44,
+    [
+        'name' => 'No Invite Customer',
+        'identity_tenant_slug' => 'no-invite-customer',
+        'weekly_report_email' => 'reports@example.com',
+    ],
+    $identitySigner,
+    1_800_000_000
+);
+$wrongActorRefused = false;
+try {
+    mp_managed_customer_web_onboarding_apply(
+        $pdo,
+        1,
+        45,
+        $noInvitePlan,
+        $identitySigner,
+        1_800_000_100
+    );
+} catch (TenantLifecycleInvalid $e) {
+    $wrongActorRefused = true;
+}
+operator_check($noInvitePlan['owner_invite_email'] === null && $wrongActorRefused
+    && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE name='No Invite Customer'")->fetchColumn() === 0,
+    'browser plan keeps invitation opt-in explicit and cannot move between signed-in admins');
+tenant_unbind();
 
 $adoptPlan = mp_managed_customer_operator_run(
     [
