@@ -32,7 +32,12 @@ function managed_mysql_check(bool $condition, string $name): void
 }
 function managed_mysql_throws(callable $operation, string $class): bool
 {
-    try { $operation(); } catch (Throwable $e) { return $e instanceof $class; }
+    try { $operation(); } catch (Throwable $e) {
+        if ($e instanceof $class) return true;
+        fwrite(STDERR, 'unexpected managed-customer exception class: ' . get_class($e) . "\n");
+        return false;
+    }
+    fwrite(STDERR, "expected managed-customer exception was not raised\n");
     return false;
 }
 
