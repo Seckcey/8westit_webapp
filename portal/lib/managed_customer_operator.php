@@ -14,9 +14,12 @@ require_once __DIR__ . '/installer_delivery.php';
 const MP_MANAGED_CUSTOMER_OPERATOR_MAX_OUTPUT_BYTES = 4096;
 const MP_MANAGED_CUSTOMER_OPERATOR_IDENTITY_CONFIRMATION_CONTEXT =
     'milepost:managed-customer-identity-create-confirmation:v1';
+const MP_MANAGED_CUSTOMER_OPERATOR_IDENTITY_UPGRADE_CONFIRMATION_CONTEXT =
+    'milepost:managed-customer-identity-upgrade-confirmation:v1';
 const MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATIONS = [
     'create' => 'APPLY MANAGED CUSTOMER CREATE',
     'create-identity' => 'APPLY MANAGED CUSTOMER IDENTITY CREATE',
+    'upgrade-identity' => 'APPLY MANAGED CUSTOMER IDENTITY UPGRADE',
     'adopt' => 'APPLY MANAGED CUSTOMER ADOPT',
     'rename' => 'APPLY MANAGED CUSTOMER RENAME',
     'replay' => 'APPLY MANAGED CUSTOMER REPLAY',
@@ -214,6 +217,64 @@ function mp_managed_customer_operator_identity_confirmation(
         throw new TenantLifecycleInvalid('managed customer identity confirmation is unavailable');
     }
     return MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATIONS['create-identity'] . ' :: plan-hmac-v1=' . $mac;
+}
+
+/** Opaque confirmation bound to the exact existing customer and every permanent ID choice. */
+function mp_managed_customer_operator_identity_upgrade_confirmation(
+    int $tenantId,
+    string $tenantSlug,
+    int $clientId,
+    string $customerId,
+    string $displayName,
+    int $sourceVersion,
+    string $identityTenantSlug,
+    string $weeklyReportEmail,
+    ?string $ownerInviteEmail,
+    ?callable $signer = null
+): string {
+    try {
+        $canonical = json_encode(
+            [
+                'confirmation_version' => 1,
+                'operation' => 'upgrade-identity',
+                'tenant_id' => $tenantId,
+                'provider_tenant_slug' => $tenantSlug,
+                'client_id' => $clientId,
+                'customer_id' => $customerId,
+                'display_name' => $displayName,
+                'source_version' => $sourceVersion,
+                'identity_tenant_slug' => $identityTenantSlug,
+                'weekly_report_email' => $weeklyReportEmail,
+                'owner_invite_email' => $ownerInviteEmail,
+                'owner_role' => MP_MANAGED_CUSTOMER_IDENTITY_V2_OWNER_ROLE,
+            ],
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
+        );
+        if ($signer === null) {
+            $secret = cfg('app_secret', null);
+            if (!id_app_secret_ok($secret)) {
+                throw new TenantLifecycleInvalid('managed customer identity confirmation is unavailable');
+            }
+            $subkey = hash_hmac(
+                'sha256',
+                MP_MANAGED_CUSTOMER_OPERATOR_IDENTITY_UPGRADE_CONFIRMATION_CONTEXT,
+                trim($secret),
+                true
+            );
+            $mac = hash_hmac('sha256', $canonical, $subkey);
+        } else {
+            $mac = $signer(MP_MANAGED_CUSTOMER_OPERATOR_IDENTITY_UPGRADE_CONFIRMATION_CONTEXT, $canonical);
+        }
+    } catch (TenantLifecycleInvalid $e) {
+        throw $e;
+    } catch (Throwable $e) {
+        throw new TenantLifecycleInvalid('managed customer identity confirmation is unavailable');
+    }
+    if (!is_string($mac) || preg_match('/^[a-f0-9]{64}$/D', $mac) !== 1) {
+        throw new TenantLifecycleInvalid('managed customer identity confirmation is unavailable');
+    }
+    return MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATIONS['upgrade-identity']
+        . ' :: plan-hmac-v1=' . $mac;
 }
 
 function mp_managed_customer_operator_identity_slug_exists(
@@ -507,6 +568,104 @@ function mp_managed_customer_operator_create_identity(
 }
 
 /** @return array<string,mixed> */
+function mp_managed_customer_operator_upgrade_identity(
+    PDO $pdo,
+    int $tenantId,
+    string $tenantSlug,
+    array $options,
+    ?callable $confirmationSigner = null
+): array {
+    mp_managed_customer_operator_option_shape(
+        $options,
+        [
+            'tenant', 'client-id', 'customer-id', 'expected-name', 'expected-version',
+            'identity-tenant-slug', 'weekly-report-email', 'mode',
+        ],
+        ['owner-invite-email', 'confirm']
+    );
+    $clientId = mp_managed_customer_operator_positive_int((string)$options['client-id']);
+    $customerId = (string)$options['customer-id'];
+    $displayName = (string)$options['expected-name'];
+    $sourceVersion = mp_managed_customer_operator_positive_int((string)$options['expected-version']);
+    $identityTenantSlug = (string)$options['identity-tenant-slug'];
+    $weeklyReportEmail = mp_managed_customer_identity_v2_email(
+        (string)$options['weekly-report-email']
+    );
+    $ownerInviteSupplied = array_key_exists('owner-invite-email', $options);
+    $ownerInviteEmail = $ownerInviteSupplied
+        ? mp_managed_customer_identity_v2_email((string)$options['owner-invite-email'])
+        : null;
+    if (!hash_equals(MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG, $tenantSlug)
+        || !mp_managed_customer_uuidv4_valid($customerId)
+        || hash_equals(MP_MANAGED_CUSTOMER_IDENTITY_V2_MASTER_CUSTOMER_ID, $customerId)
+        || !mp_managed_customer_identity_v2_display_name_valid($displayName)
+        || mp_house_reclaim_client_name_reserved($tenantId, $displayName)
+        || !mp_managed_customer_identity_v2_slug_valid($identityTenantSlug)
+        || $weeklyReportEmail === null
+        || ($ownerInviteSupplied && $ownerInviteEmail === null)) {
+        throw new InvalidArgumentException('invalid managed customer identity upgrade facts');
+    }
+    $confirmation = mp_managed_customer_operator_identity_upgrade_confirmation(
+        $tenantId,
+        $tenantSlug,
+        $clientId,
+        $customerId,
+        $displayName,
+        $sourceVersion,
+        $identityTenantSlug,
+        $weeklyReportEmail,
+        $ownerInviteEmail,
+        $confirmationSigner
+    );
+    $mode = mp_managed_customer_operator_mode($options, $confirmation);
+    $result = mp_active_tenant_write(
+        $pdo,
+        $tenantId,
+        static fn(PDO $transactionPdo): array => mp_managed_customer_identity_upgrade_client(
+            $transactionPdo,
+            $tenantId,
+            $clientId,
+            $customerId,
+            $displayName,
+            $sourceVersion,
+            $identityTenantSlug,
+            $weeklyReportEmail,
+            $ownerInviteEmail,
+            $mode === 'apply'
+        )
+    );
+    if ($mode === 'plan') {
+        return [
+            'mode' => 'plan',
+            'eligible' => true,
+            'state' => ($result['outcome'] ?? null) === 'existing'
+                ? 'already_upgraded'
+                : 'existing_active_customer',
+            'client_id' => $clientId,
+            'customer_id' => $customerId,
+            'source_version' => $sourceVersion,
+            'display_name' => $displayName,
+            'identity_tenant_slug' => $identityTenantSlug,
+            'identity_event_count' => (int)$result['identity_event_count'],
+            'owner_invite_requested' => $ownerInviteEmail !== null,
+            'safeharbor_v1_apply_effect' => 'unchanged',
+            'identity_v2_apply_effect' => ($result['outcome'] ?? null) === 'existing'
+                ? 'no_change'
+                : 'binding_and_matching_history_created_atomically',
+            'confirmation_required' => $confirmation,
+        ];
+    }
+    return [
+        'mode' => 'apply',
+        'upgraded' => ($result['outcome'] ?? null) === 'created',
+        'safeharbor_v1_changed' => false,
+        'identity_v2_queued' => true,
+        'identity_v2_delivery' => 'existing_dispatch_policy_applies',
+        'owner_invite_requested' => $ownerInviteEmail !== null,
+    ] + $result;
+}
+
+/** @return array<string,mixed> */
 function mp_managed_customer_operator_adopt(
     PDO $pdo,
     int $tenantId,
@@ -736,7 +895,7 @@ function mp_managed_customer_operator_run(
         if (!is_string($operation)
             || !in_array(
                 $operation,
-                ['inspect', 'create', 'create-identity', 'adopt', 'rename', 'replay'],
+                ['inspect', 'create', 'create-identity', 'upgrade-identity', 'adopt', 'rename', 'replay'],
                 true
             )) {
             throw new InvalidArgumentException('invalid operator operation');
@@ -771,6 +930,13 @@ function mp_managed_customer_operator_run(
                         $options
                     ),
                     'create-identity' => mp_managed_customer_operator_create_identity(
+                        $database,
+                        $tenantId,
+                        $tenantSlug,
+                        $options,
+                        $identityConfirmationSigner
+                    ),
+                    'upgrade-identity' => mp_managed_customer_operator_upgrade_identity(
                         $database,
                         $tenantId,
                         $tenantSlug,

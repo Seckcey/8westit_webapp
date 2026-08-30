@@ -59,6 +59,7 @@ php portal/tests/managed_customer_identity_delivery_test.php
 php portal/tests/managed_customer_identity_dispatch_driver_test.php
 php portal/tests/managed_customer_identity_test.php
 php portal/tests/managed_customer_identity_lifecycle_test.php
+php portal/tests/managed_customer_identity_upgrade_test.php
 php portal/tests/managed_customer_identity_lifecycle_mysql_test.php
 php tools/deploy/tests/managed_customer_identity_outbox_verifier_test.php
 node --test tests/repo/managed_customer_identity_outbox_protected_migration.test.js
@@ -71,6 +72,9 @@ worker account, passes that account through the same runtime connection factory 
 works, and proves client reads plus tenant/binding writes remain denied. That real-MySQL suite now runs on
 pull requests instead of being skipped. The driver test proves disabled-before-database behavior, pre-DB
 configuration refusal, bounded output, cross-tenant failure containment, and conserved totals.
+The upgrade tests additionally prove zero-write plan, exact HMAC binding, complete v1-history mirroring,
+unchanged client/Safeharbor rows, atomic rollback, idempotent replay, delivery-state tamper refusal, and two
+real-MySQL races: same-customer replay and two customers contending for one permanent ID slug.
 
 ## Remaining cross-repository contract
 

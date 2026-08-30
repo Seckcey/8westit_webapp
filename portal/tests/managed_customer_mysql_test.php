@@ -436,6 +436,158 @@ try {
             . $pdo->quote($concurrentCustomerId))->fetchColumn() === 2,
         'two MySQL connections serialize same-version rename into one v2 and one stale refusal');
 
+    $identityUpgradeId = mp_active_tenant_write(
+        $pdo,
+        1,
+        fn(PDO $transactionPdo): int => mp_managed_customer_create_client(
+            $transactionPdo,
+            1,
+            'Identity Upgrade Legacy',
+            'preserve identity-upgrade notes'
+        )
+    );
+    $identityUpgradeCustomer = (string)$pdo->query(
+        "SELECT suite_customer_id FROM clients WHERE id=$identityUpgradeId"
+    )->fetchColumn();
+    mp_active_tenant_write(
+        $pdo,
+        1,
+        fn(PDO $transactionPdo): array => mp_managed_customer_rename_client(
+            $transactionPdo,
+            1,
+            $identityUpgradeId,
+            'Identity Upgrade Legacy',
+            1,
+            'Identity Upgrade Current'
+        )
+    );
+    $identityUpgradeV1Before = serialize($pdo->query(
+        'SELECT * FROM managed_customer_outbox WHERE suite_customer_id='
+        . $pdo->quote($identityUpgradeCustomer) . ' ORDER BY source_version'
+    )->fetchAll());
+    $managedMysqlStage = 'identity_upgrade_race';
+    $identityUpgradePair = managed_mysql_run_locked_pair(
+        $pdo,
+        $locker,
+        $schema,
+        'identity_upgrade_race',
+        $workerPath,
+        [
+            'identity-upgrade',(string)$identityUpgradeId,$identityUpgradeCustomer,
+            'Identity Upgrade Current','2','identity-upgrade-current',
+            'reports@example.com','owner@example.com',
+        ],
+        [
+            'identity-upgrade',(string)$identityUpgradeId,$identityUpgradeCustomer,
+            'Identity Upgrade Current','2','identity-upgrade-current',
+            'reports@example.com','owner@example.com',
+        ],
+        $workerEnvironment
+    );
+    $identityUpgradeCreated = array_values(array_filter(
+        $identityUpgradePair,
+        static fn(array $result): bool => ($result['outcome'] ?? null) === 'created'
+    ));
+    $identityUpgradeExisting = array_values(array_filter(
+        $identityUpgradePair,
+        static fn(array $result): bool => ($result['outcome'] ?? null) === 'existing'
+    ));
+    $identityUpgradeV2 = $pdo->query(
+        'SELECT event_id,source_version,payload_json FROM managed_customer_identity_outbox
+          WHERE suite_customer_id=' . $pdo->quote($identityUpgradeCustomer)
+        . ' ORDER BY source_version'
+    )->fetchAll();
+    $identityUpgradeV1 = $pdo->query(
+        'SELECT event_id,source_version FROM managed_customer_outbox WHERE suite_customer_id='
+        . $pdo->quote($identityUpgradeCustomer) . ' ORDER BY source_version'
+    )->fetchAll();
+    $identityUpgradeClient = $pdo->query(
+        "SELECT name,notes,suite_customer_id,suite_customer_version FROM clients WHERE id=$identityUpgradeId"
+    )->fetch();
+    managed_mysql_check(count($identityUpgradeCreated) === 1 && count($identityUpgradeExisting) === 1
+        && is_array($identityUpgradeClient)
+        && $identityUpgradeClient['name'] === 'Identity Upgrade Current'
+        && $identityUpgradeClient['notes'] === 'preserve identity-upgrade notes'
+        && $identityUpgradeClient['suite_customer_id'] === $identityUpgradeCustomer
+        && (int)$identityUpgradeClient['suite_customer_version'] === 2
+        && serialize($pdo->query(
+            'SELECT * FROM managed_customer_outbox WHERE suite_customer_id='
+            . $pdo->quote($identityUpgradeCustomer) . ' ORDER BY source_version'
+        )->fetchAll()) === $identityUpgradeV1Before
+        && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_bindings WHERE suite_customer_id='
+            . $pdo->quote($identityUpgradeCustomer))->fetchColumn() === 1
+        && count($identityUpgradeV2) === 2
+        && array_column($identityUpgradeV2, 'event_id') === array_column($identityUpgradeV1, 'event_id')
+        && array_map('intval', array_column($identityUpgradeV2, 'source_version')) === [1,2],
+        'two MySQL upgrades serialize into one atomic v2 backfill and one exact no-op replay');
+
+    $slugRaceAlphaId = mp_active_tenant_write(
+        $pdo, 1, fn(PDO $transactionPdo): int => mp_managed_customer_create_client(
+            $transactionPdo, 1, 'Identity Slug Alpha'
+        )
+    );
+    $slugRaceBetaId = mp_active_tenant_write(
+        $pdo, 1, fn(PDO $transactionPdo): int => mp_managed_customer_create_client(
+            $transactionPdo, 1, 'Identity Slug Beta'
+        )
+    );
+    $slugRaceAlphaCustomer = (string)$pdo->query(
+        "SELECT suite_customer_id FROM clients WHERE id=$slugRaceAlphaId"
+    )->fetchColumn();
+    $slugRaceBetaCustomer = (string)$pdo->query(
+        "SELECT suite_customer_id FROM clients WHERE id=$slugRaceBetaId"
+    )->fetchColumn();
+    $managedMysqlStage = 'identity_slug_race';
+    $identitySlugPair = managed_mysql_run_locked_pair(
+        $pdo,
+        $locker,
+        $schema,
+        'identity_slug_race',
+        $workerPath,
+        [
+            'identity-upgrade',(string)$slugRaceAlphaId,$slugRaceAlphaCustomer,
+            'Identity Slug Alpha','1','one-permanent-identity-slug','alpha@example.com','-',
+        ],
+        [
+            'identity-upgrade',(string)$slugRaceBetaId,$slugRaceBetaCustomer,
+            'Identity Slug Beta','1','one-permanent-identity-slug','beta@example.com','-',
+        ],
+        $workerEnvironment
+    );
+    $identitySlugWinners = array_values(array_filter(
+        $identitySlugPair,
+        static fn(array $result): bool => ($result['outcome'] ?? null) === 'created'
+    ));
+    $identitySlugRefusals = array_values(array_filter(
+        $identitySlugPair,
+        static fn(array $result): bool => ($result['outcome'] ?? null) === 'refused'
+    ));
+    managed_mysql_check(count($identitySlugWinners) === 1 && count($identitySlugRefusals) === 1
+        && (int)$pdo->query("SELECT COUNT(*) FROM managed_customer_identity_bindings
+            WHERE identity_tenant_slug='one-permanent-identity-slug'")->fetchColumn() === 1
+        && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_outbox
+            WHERE suite_customer_id IN (' . $pdo->quote($slugRaceAlphaCustomer) . ','
+            . $pdo->quote($slugRaceBetaCustomer) . ')')->fetchColumn() === 1,
+        'two MySQL customers racing for one permanent slug produce one binding and one refusal');
+
+    $pdo->exec("UPDATE managed_customer_identity_outbox
+        SET delivered_at='2026-08-29 02:00:00',error_code='transport_error',http_status=500
+        WHERE suite_customer_id=" . $pdo->quote($identityUpgradeCustomer) . ' AND source_version=1');
+    $tamperedIdentityReplay = managed_mysql_throws(
+        fn() => mp_active_tenant_write(
+            $pdo,
+            1,
+            fn(PDO $transactionPdo): array => mp_managed_customer_identity_upgrade_client(
+                $transactionPdo,1,$identityUpgradeId,$identityUpgradeCustomer,
+                'Identity Upgrade Current',2,'identity-upgrade-current',
+                'reports@example.com','owner@example.com',true
+            )
+        ),
+        TenantLifecycleInvalid::class
+    );
+    managed_mysql_check($tamperedIdentityReplay,
+        'MySQL replay refuses impossible identity delivery-state tampering');
+
     $renameAlphaId = mp_active_tenant_write(
         $pdo,
         1,
