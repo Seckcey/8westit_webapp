@@ -16,6 +16,23 @@ require$tmp.'/portal/cron/snmp_health_pilot.php';
 $pass=0;$fail=0;
 function snmp_controller_t(string$name,bool$ok):void{global$pass,$fail;if($ok){$pass++;echo"ok $name\n";}else{$fail++;echo"FAIL $name\n";}}
 function snmp_controller_throws(callable$fn):bool{try{$fn();}catch(Throwable$ignored){return true;}return false;}
+function snmp_controller_error(callable$fn):string{try{$fn();}catch(Throwable$error){return$error->getMessage();}return'';}
+function snmp_controller_has_mutation_call(string$source):bool
+{
+    $names=['rename'=>true,'file_put_contents'=>true,'fopen'=>true,'unlink'=>true,'copy'=>true,
+        'chmod'=>true,'chown'=>true,'chgrp'=>true];$tokens=token_get_all($source);$count=count($tokens);
+    for($i=0;$i<$count;$i++){
+        $token=$tokens[$i];
+        if(!is_array($token)||$token[0]!==T_STRING||!isset($names[strtolower($token[1])]))continue;
+        for($next=$i+1;$next<$count;$next++){
+            $candidate=$tokens[$next];
+            if(is_array($candidate)&&in_array($candidate[0],[T_WHITESPACE,T_COMMENT,T_DOC_COMMENT],true))continue;
+            if($candidate==='(')return true;
+            break;
+        }
+    }
+    return false;
+}
 
 $productionStyleConfig=file_get_contents($tmp.'/portal/config/config.php');
 $productionStyleOn=is_string($productionStyleConfig)?snmp_health_pilot_config_transition($productionStyleConfig,false,true):null;
@@ -33,6 +50,10 @@ snmp_controller_t('marker payload is canonical, owned, and rejects extra or malf
 snmp_controller_t('start needs both operation-lock ownership and proven marker absence',
  snmp_health_pilot_start_gate(true,false)&&!snmp_health_pilot_start_gate(false,false)
  &&!snmp_health_pilot_start_gate(true,true));
+$emptyTokenKnown=false;$emptyTokenOff=false;
+snmp_controller_t('empty-token emergency writers refuse before reading or staging config',
+ snmp_controller_error(static fn()=>snmp_health_pilot_config_write(true,false,'',true))==='config operation lock refused'
+ &&snmp_controller_error(static fn()=>snmp_health_pilot_stop_config_kill($emptyTokenKnown,$emptyTokenOff,''))==='stop config operation lock refused');
 
 $order=[];$fallback=snmp_health_pilot_stop_kill_paths(
  static function()use(&$order):bool{$order[]='config';throw new RuntimeException('fixture');},
@@ -85,6 +106,20 @@ snmp_controller_t('successful receipt follows verified operation-lock release an
  &&$failedFinalizeOrder===['release']&&$failedFinalizeToken===$fixtureOperationToken);
 
 $cron=file_get_contents($portal.'/cron/snmp_health_pilot.php');$stopLib=file_get_contents($portal.'/lib/snmp_health_pilot_stop.php');
+$configMutationFiles=[];
+foreach(['cron','lib','public']as$productionDirectory){
+    $iterator=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($portal.'/'.$productionDirectory,
+        FilesystemIterator::SKIP_DOTS));
+    foreach($iterator as$file){
+        if(!$file->isFile()||strtolower($file->getExtension())!=='php')continue;
+        $source=file_get_contents($file->getPathname());
+        if(is_string($source)&&str_contains($source,'config.php')&&snmp_controller_has_mutation_call($source))
+            $configMutationFiles[]=str_replace('\\','/',substr($file->getPathname(),strlen($portal)+1));
+    }
+}
+sort($configMutationFiles,SORT_STRING);
+snmp_controller_t('production config mutation surface remains closed to the reviewed pilot controller',
+ $configMutationFiles===['cron/snmp_health_pilot.php']);
 $configFn=substr($cron,strpos($cron,'function snmp_health_pilot_config_write'),
  strpos($cron,'function snmp_health_pilot_schema_check')-strpos($cron,'function snmp_health_pilot_config_write'));
 $jsonFn=substr($cron,strpos($cron,'function snmp_health_pilot_fixed_json_write'),
@@ -111,6 +146,17 @@ snmp_controller_t('a no-op retry syncs the config namespace and a sync failure c
  &&strpos($stopConfigFn,'snmp_health_pilot_directory_sync(dirname(MP_SNMP_HEALTH_PILOT_CONFIG))',$verifiedOff)
     <strpos($stopConfigFn,'return true;',$verifiedOff)
  &&strpos($stopConfigFn,"if(\$writeFailed)throw new RuntimeException('stop config publish refused');")!==false);
+snmp_controller_t('every config writer requires a nonempty owned operation lock, including emergency kill',
+ strpos($configFn,"if(\$operationToken===''||!snmp_health_pilot_operation_lock_owned(\$operationToken))")!==false
+ &&strpos($stopConfigFn,"if(\$operationToken===''||!snmp_health_pilot_operation_lock_owned(\$operationToken))")!==false
+ &&substr_count($configFn,'!snmp_health_pilot_operation_lock_owned($operationToken)')===2
+ &&substr_count($stopConfigFn,'!snmp_health_pilot_operation_lock_owned($operationToken)')===2
+ &&strrpos($configFn,'!snmp_health_pilot_operation_lock_owned($operationToken)')
+    <strpos($configFn,'$current=snmp_health_pilot_config_snapshot()')
+ &&strrpos($stopConfigFn,'!snmp_health_pilot_operation_lock_owned($operationToken)')
+    <strrpos($stopConfigFn,"throw new RuntimeException('stop config verification refused')")
+ &&strpos($configFn,"(!\$killOnly||\$operationToken!=='')")===false
+ &&strpos($stopConfigFn,"\$operationToken!==''&&!snmp_health_pilot_operation_lock_owned")===false);
 snmp_controller_t('all unpublished controller staging files are unconditionally removed',
  substr_count($configFn,'if(!$published)@unlink($tmp)')===1
  &&substr_count($jsonFn,'if(!$published)@unlink($tmp)')===1);
@@ -151,11 +197,23 @@ snmp_controller_t('start failure retains the stop marker before every compensati
  &&strpos($catch,'snmp_health_pilot_stop_marker_remove',$startFailureMarker)===false);
 snmp_controller_t('post-release start compensation reacquires lock ownership before DB timer or state cleanup',
  strpos($catch,'snmp_health_pilot_operation_lock_acquire(30000)',$startFailureMarker)!==false
+ &&strpos($catch,"(\$compensationMarkerToken!==''||\$configAttempted)",$startFailureMarker)!==false
  &&strpos($catch,'snmp_health_pilot_operation_lock_acquire(30000)',$startFailureMarker)<strpos($catch,'snmp_health_pilot_db_stop',$startFailureMarker)
  &&strpos($catch,'$compensationOwned&&$timerAttempted',$startFailureMarker)!==false
  &&strpos($catch,'$compensationOwned&&$stateCreationStarted',$startFailureMarker)!==false);
+snmp_controller_t('start compensation never changes config after lock reacquisition fails',
+ strpos($catch,'if($configAttempted)',$startFailureMarker)!==false
+ &&strpos($catch,'snmp_health_pilot_stop_config_kill($ignoredKnown,$ignoredOff,$operationToken)',$startFailureMarker)!==false
+ &&strpos($catch,'snmp_health_pilot_config_write(true,false',$startFailureMarker)===false
+ &&strpos($catch,"\$compensationOwned?\$operationToken:''",$startFailureMarker)===false
+ &&strpos($catch,'snmp_health_pilot_stop_config_kill($ignoredKnown,$ignoredOff)',$startFailureMarker)===false);
 $stopFlowStart=strpos($cron,"if(\$parsed['mode']==='stop'){");
 $stopFlow=substr($cron,$stopFlowStart,strpos($cron,'snmp_health_pilot_emit($receipt',$stopFlowStart)-$stopFlowStart);
+$operationAcquireAt=strpos($stopFlow,'snmp_health_pilot_operation_lock_acquire(30000)');
+$immediateConfigKillAt=strpos($stopFlow,'snmp_health_pilot_stop_config_kill($otherGatesKnown,$otherGatesOff,$operationToken)');
+snmp_controller_t('emergency stop publishes STOP before waiting, then owns the lock before config kill',
+ $operationAcquireAt!==false&&$immediateConfigKillAt!==false&&$operationAcquireAt<$immediateConfigKillAt
+ &&strpos($stopFlow,'snmp_health_pilot_stop_config_kill($otherGatesKnown,$otherGatesOff);')===false);
 $dbStopAt=strpos($stopFlow,'$stopped=snmp_health_pilot_db_stop');
 $tenantListAt=strpos($stopFlow,'snmp_health_pilot_tenant_ids($pdo)',$dbStopAt);
 $cancelTestsAt=strpos($stopFlow,'snmp_credential_tests_emergency_cancel(',$tenantListAt);

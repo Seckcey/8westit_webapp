@@ -241,9 +241,9 @@ function snmp_health_pilot_config_snapshot_matches(array$expected,array$current)
 }
 
 /** Atomically changes only the literal polling boolean after a content+inode CAS. */
-function snmp_health_pilot_config_write(bool$expected,bool$desired,string$operationToken='',bool$killOnly=false):void
+function snmp_health_pilot_config_write(bool$expected,bool$desired,string$operationToken,bool$killOnly=false):void
 {
-    if((!$killOnly||$operationToken!=='')&&!snmp_health_pilot_operation_lock_owned($operationToken))
+    if($operationToken===''||!snmp_health_pilot_operation_lock_owned($operationToken))
         throw new RuntimeException('config operation lock refused');
     $path=MP_SNMP_HEALTH_PILOT_CONFIG;$snapshot=snmp_health_pilot_config_snapshot();$source=$snapshot['source'];
     $updated=$killOnly&&$expected===true&&$desired===false
@@ -269,7 +269,7 @@ function snmp_health_pilot_config_write(bool$expected,bool$desired,string$operat
             ||(int)$staged['dev']!==$stageDev||(int)$staged['ino']!==$stageIno
             ||!hash_equals(hash('sha256',$updated),(string)@hash_file('sha256',$tmp)))
             throw new RuntimeException('config publish staging refused');
-        if((!$killOnly||$operationToken!=='')&&!snmp_health_pilot_operation_lock_owned($operationToken))
+        if(!snmp_health_pilot_operation_lock_owned($operationToken))
             throw new RuntimeException('config operation lock refused');
         $current=snmp_health_pilot_config_snapshot();
         if(!snmp_health_pilot_config_snapshot_matches($snapshot,$current))throw new RuntimeException('config changed concurrently');
@@ -377,9 +377,9 @@ function snmp_health_pilot_stop_kill_paths(callable$configKill,callable$windowRe
     return$result;
 }
 
-function snmp_health_pilot_stop_config_kill(bool&$otherGatesKnown,bool&$otherGatesOff,string$operationToken=''):bool
+function snmp_health_pilot_stop_config_kill(bool&$otherGatesKnown,bool&$otherGatesOff,string$operationToken):bool
 {
-    if($operationToken!==''&&!snmp_health_pilot_operation_lock_owned($operationToken))
+    if($operationToken===''||!snmp_health_pilot_operation_lock_owned($operationToken))
         throw new RuntimeException('stop config operation lock refused');
     $writeFailed=false;$source=@file_get_contents(MP_SNMP_HEALTH_PILOT_CONFIG);
     $literals=is_string($source)?snmp_health_pilot_config_literals($source):null;
@@ -403,7 +403,7 @@ function snmp_health_pilot_stop_config_kill(bool&$otherGatesKnown,bool&$otherGat
             snmp_health_pilot_directory_sync(dirname(MP_SNMP_HEALTH_PILOT_CONFIG));
             $confirmed=snmp_health_pilot_config_snapshot();
             if(!snmp_health_pilot_config_snapshot_matches($afterSnapshot,$confirmed)
-                ||($operationToken!==''&&!snmp_health_pilot_operation_lock_owned($operationToken)))
+                ||!snmp_health_pilot_operation_lock_owned($operationToken))
                 throw new RuntimeException('stop config verification refused');
             return true;
         }
@@ -466,10 +466,12 @@ try{
             try{$stopRequestToken=snmp_health_pilot_stop_marker_create();}
             catch(Throwable$ignored){$failures[]='stop_marker';}
         }
-        try{$immediatePollingOff=snmp_health_pilot_stop_config_kill($otherGatesKnown,$otherGatesOff);}
-        catch(Throwable$ignored){}
         try{$operationToken=snmp_health_pilot_operation_lock_acquire(30000);}
         catch(Throwable$ignored){$failures[]='operation_lock';}
+        if($operationToken!==''){
+            try{$immediatePollingOff=snmp_health_pilot_stop_config_kill($otherGatesKnown,$otherGatesOff,$operationToken);}
+            catch(Throwable$ignored){}
+        }
         $receiptReady=false;
         try{snmp_health_pilot_receipt_dir();$receiptReady=true;}catch(Throwable$ignored){$failures[]='receipt_storage';}
         $stopped=null;$databaseStopped=false;$credentialTestsCancelled=0;$credentialTestTenantsVisited=0;
@@ -640,7 +642,8 @@ catch(Throwable$e){
         if($stateCreationStarted){
             try{$compensationMarkerToken=snmp_health_pilot_stop_marker_create();$receipt['checks']['stop_marker_retained']=true;}
             catch(Throwable$ignored){$receipt['checks']['stop_marker_retained']=false;}
-            if($compensationMarkerToken!==''&&!snmp_health_pilot_operation_lock_owned($operationToken)){
+            if(($compensationMarkerToken!==''||$configAttempted)
+                &&!snmp_health_pilot_operation_lock_owned($operationToken)){
                 try{$operationToken=snmp_health_pilot_operation_lock_acquire(30000);}catch(Throwable$ignored){}
             }
             $compensationOwned=$compensationMarkerToken!==''
@@ -648,12 +651,10 @@ catch(Throwable$e){
                 &&snmp_health_pilot_stop_marker_valid($compensationMarkerToken);
             $receipt['checks']['compensation_operation_lock']=$compensationOwned;
         }
-        try{if($configAttempted){$source=@file_get_contents(MP_SNMP_HEALTH_PILOT_CONFIG);$lit=is_string($source)?snmp_health_pilot_config_literals($source):null;
-            if($lit!==null&&$lit['polling_enabled']['value']===true)
-                snmp_health_pilot_config_write(true,false,$compensationOwned?$operationToken:'',true);}}catch(Throwable$ignored){
-                $ignoredKnown=false;$ignoredOff=false;
-                try{snmp_health_pilot_stop_config_kill($ignoredKnown,$ignoredOff);}catch(Throwable$ignoredAgain){}
-            }
+        if($configAttempted){
+            $ignoredKnown=false;$ignoredOff=false;
+            try{snmp_health_pilot_stop_config_kill($ignoredKnown,$ignoredOff,$operationToken);}catch(Throwable$ignored){}
+        }
         if($compensationOwned&&!$lock&&isset($pdo)){
             try{$lock=snmp_health_pilot_lock($pdo);}catch(Throwable$ignored){$lock=false;}
         }
