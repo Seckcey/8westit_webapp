@@ -25,33 +25,72 @@ This release separates the two purposes:
 
 ## Required release order
 
-This remains a separately approved production configuration change plus source
-deployment. Never place the protected key in Git, a command line, a log, or a
-release receipt.
+This is a source-first release followed later by one separately approved
+production configuration repair. Never place the protected key in Git, a
+command line, a log, or a release receipt.
 
-1. Through the protected operator mechanism, add
-   `suite_sso.authorization_feed_secret` to Milepost's server-only config. Use
-   the issuer's existing authorization-feed HMAC key. Keep
-   `token_algorithms => ['RS256']` and do not restore HS256 identity acceptance.
-2. Preserve the protected pre-change configuration backup and its ownership and
-   mode. Do not expose or copy the key into the checkout.
-3. Deploy the reviewed source only after the config key is present. The old
-   source ignores the new purpose-specific field, so this config-first step does
-   not broaden identity trust.
-4. Verify a fresh ID session enters Milepost without the local password form,
-   including one browser restored by the 30-day remembered-sign-in path.
-5. Verify the safe client and network-integration returns, and confirm there are
-   no new `suite_authorization_feed_unavailable`, signature, role, tenant,
-   product, MFA, or session-version refusals.
+1. Deploy ID PR #80 and verify that exact release.
+2. Deploy Milepost PR #422 source while
+   `suite_sso.authorization_feed_secret` is still absent. Suite admission must
+   remain fail-closed before a feed fetch in this safe intermediate state,
+   while public local password and break-glass login remain available. This
+   step does not change Milepost's configuration.
+3. Bootstrap and prove the canonical shared-release implementation and its
+   readiness receipt. Its closed runtime projection must contain, immediately
+   after `readiness_receipt_sha256`, the exact nonsecret fields
+   `readiness_revision`, `readiness_auth_sha256`, and
+   `readiness_suite_revocation_sha256` in that order. The independently reviewed
+   implementation must be green before the repair controller is installed or
+   run.
+4. Run the controller in plan mode with the exact final merged Milepost
+   revision, the canonical receipt digest through
+   `--expected-readiness-receipt-sha256`, and the two exact approved canonical-LF
+   source identities:
+   - `/srv/8west/apps/milepost/current/lib/auth.php`: 54,160 bytes, SHA-256
+     `c858e12663cc646c8f296e465402574fa8928a98bb446883df84f9e56375ed7f`
+   - `/srv/8west/apps/milepost/current/lib/suite_revocation.php`: 23,573 bytes,
+     SHA-256
+     `ace59516b4b10b670308d0d8f16c0c7f3074728809655b3e4da5d82261e65d69`
+
+   The readiness revision, operator revision, and exact live `current.sha` must
+   be identical. The readiness source hashes, operator digests, compiled tuple,
+   and exact live snapshots must also be identical. The revision is taken from
+   the final merged release; do not hardcode a pre-merge or pre-amendment head.
+   Confirm the plan is read-only and proposes only
+   `suite_sso.authorization_feed_secret`.
+5. Only after a separate production/configuration approval, run the
+   controller's one-field apply through the protected operator path. Keep
+   `token_algorithms => ['RS256']`; never restore HS256 identity acceptance.
+6. Start a fresh normal ID session and verify it enters Milepost without the
+   local password form. Then verify the safe client and network integration and
+   confirm there are no new `suite_authorization_feed_unavailable`, signature,
+   role, tenant, product, MFA, or session-version refusals.
+
+The 30-day remembered-browser check and Windows Hello, fingerprint, Face ID, or
+other passkey one-tap checks belong to the later PR #79 and PR #81 coordinated
+release. They are not acceptance criteria for this immediate PR #80 plus PR
+#422 repair.
+
+Production release proof never normalizes source files. A one-byte change,
+CRLF or mixed line endings, swapped files, wrong length, wrong hash, wrong
+operator digest, wrong live revision, or wrong readiness receipt is a refusal.
+The preserved Windows worktree forms—55,332 bytes / SHA-256
+`dc7ba39bbe7a4806a50f889843a1e66baf3fbdce33a26dd65c8ecd0eeb4856cb`
+for `auth.php` and 24,144 bytes / SHA-256
+`7fd7fc1b9c0376abaf39f05c0955900d8d91620bd40541b7868d183939908d0e`
+for `suite_revocation.php`—are valid local provenance inputs only and must be
+refused as production identities.
 
 ## Rollback boundary
 
+Before the one-field apply, PR #422 source can be rolled back without a config
+rollback because the protected configuration has not changed. After the apply,
 SSO recovery is fix-forward only because the old source cannot read the new
-purpose-specific field. If source rollback is unavoidable, restore the exact
-protected pre-release configuration and source together, while keeping
-`token_algorithms => ['RS256']`. That returns Milepost to the known pre-release
-baseline: public and local password/break-glass login must work, but suite SSO is
-expected to remain unavailable.
+purpose-specific field. If source rollback is unavoidable after that boundary,
+restore the exact protected pre-release configuration and source together,
+while keeping `token_algorithms => ['RS256']`. That returns Milepost to the
+known pre-release baseline: public and local password/break-glass login must
+work, but suite SSO is expected to remain unavailable.
 
 The rollback verifier must prove the exact configuration preimage, protected
 ownership and mode, RS256-only token policy, and public local-login availability.

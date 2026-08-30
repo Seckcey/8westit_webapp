@@ -92,4 +92,88 @@ policy_check(
     'identity-token key was reused as authorization-feed authority',
 );
 
+function policy_approved_consumer_source(
+    string $path,
+    int $canonicalBytes,
+    string $canonicalSha256,
+    int $knownMixedBytes,
+    string $knownMixedSha256,
+): void {
+    $raw = file_get_contents($path);
+    policy_check(is_string($raw), 'approved consumer source was unreadable');
+    $rawBytes = strlen($raw);
+    $rawSha256 = hash('sha256', $raw);
+    if ($rawBytes === $canonicalBytes && hash_equals($canonicalSha256, $rawSha256)) {
+        return;
+    }
+    policy_check(
+        $rawBytes === $knownMixedBytes && hash_equals($knownMixedSha256, $rawSha256),
+        'consumer fixture was neither canonical nor the exact known Windows identity',
+    );
+    $normalized = str_replace("\r\n", "\n", $raw);
+    policy_check(
+        strlen($normalized) === $canonicalBytes
+            && hash_equals($canonicalSha256, hash('sha256', $normalized)),
+        'known Windows consumer fixture did not normalize to the approved canonical identity',
+    );
+}
+
+policy_approved_consumer_source(
+    __DIR__ . '/../lib/auth.php',
+    54_160,
+    'c858e12663cc646c8f296e465402574fa8928a98bb446883df84f9e56375ed7f',
+    55_332,
+    'dc7ba39bbe7a4806a50f889843a1e66baf3fbdce33a26dd65c8ecd0eeb4856cb',
+);
+policy_approved_consumer_source(
+    __DIR__ . '/../lib/suite_revocation.php',
+    23_573,
+    'ace59516b4b10b670308d0d8f16c0c7f3074728809655b3e4da5d82261e65d69',
+    24_144,
+    '7fd7fc1b9c0376abaf39f05c0955900d8d91620bd40541b7868d183939908d0e',
+);
+
+$deploymentDocPath = dirname(__DIR__, 2) . '/docs/deployment/ID_SSO_HANDOFF_READINESS_2026_08_29.md';
+$deploymentDoc = file_get_contents($deploymentDocPath);
+policy_check(is_string($deploymentDoc), 'ID SSO handoff deployment record was unreadable');
+$releaseOrder = [
+    '1. Deploy ID PR #80',
+    '2. Deploy Milepost PR #422 source while',
+    '3. Bootstrap and prove the canonical shared-release implementation',
+    '4. Run the controller in plan mode with the exact final merged Milepost',
+    '5. Only after a separate production/configuration approval',
+    '6. Start a fresh normal ID session',
+];
+$previousOffset = -1;
+foreach ($releaseOrder as $marker) {
+    $markerOffset = strpos($deploymentDoc, $marker);
+    policy_check(
+        $markerOffset !== false && $markerOffset > $previousOffset,
+        "ID SSO handoff release order drifted at: {$marker}",
+    );
+    $previousOffset = $markerOffset;
+}
+policy_check(!str_contains($deploymentDoc, 'config-first'), 'retired config-first release order returned');
+foreach ([
+    '--expected-readiness-receipt-sha256',
+    'readiness_revision',
+    'readiness_auth_sha256',
+    'readiness_suite_revocation_sha256',
+    'c858e12663cc646c8f296e465402574fa8928a98bb446883df84f9e56375ed7f',
+    'ace59516b4b10b670308d0d8f16c0c7f3074728809655b3e4da5d82261e65d69',
+    'dc7ba39bbe7a4806a50f889843a1e66baf3fbdce33a26dd65c8ecd0eeb4856cb',
+    '7fd7fc1b9c0376abaf39f05c0955900d8d91620bd40541b7868d183939908d0e',
+    'Production release proof never normalizes source files',
+    'do not hardcode a pre-merge or pre-amendment head',
+] as $requiredTupleStatement) {
+    policy_check(
+        str_contains($deploymentDoc, $requiredTupleStatement),
+        "ID SSO handoff exact release tuple drifted at: {$requiredTupleStatement}",
+    );
+}
+policy_check(
+    str_contains($deploymentDoc, 'later PR #79 and PR #81 coordinated'),
+    'remembered-browser and passkey acceptance was not deferred to the later release',
+);
+
 echo "suite_auth_policy_test: ok\n";
