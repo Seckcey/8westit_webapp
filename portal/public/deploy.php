@@ -62,28 +62,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $action = $_POST['action'] ?? '';
 
     if ($action === 'create') {
-        // Resolve client (existing or new).
+        // Customer identity is created only on clients.php, where the admin reviews the
+        // permanent ID slug and report contact. Deployment may only use that existing row.
         $clientId = ($_POST['client_id'] ?? '') !== '' ? (int)$_POST['client_id'] : null;
-        $newClient = mb_substr(trim((string)($_POST['new_client'] ?? '')), 0, 128);
-        $reservedClient = $newClient !== ''
-            && mp_house_reclaim_client_name_reserved(tenant_require(), $newClient);
-        $tenantWriteRefused = false;
-        if ($newClient !== '' && !$reservedClient) {
-            try {
-                $clientId = mp_active_tenant_write(db(), tenant_require(), static function (PDO $pdo) use ($newClient): int {
-                    return mp_managed_customer_create_client($pdo, tenant_require(), $newClient);
-                });
-            } catch (PDOException $e) {
-                // Name exists — reuse it (within this tenant only; another MSP's identically-named
-                // client must never be resolved here).
-                $s = tenant_prepare(db(), 'SELECT id FROM clients WHERE name = ? AND tenant_id = ?');
-                $s->execute([$newClient, tenant_require()]);
-                $clientId = (int)$s->fetchColumn();
-            } catch (Throwable $e) {
-                $tenantWriteRefused = true;
-                $clientId = null;
-            }
-        }
         // OWNERSHIP, not existence: client_id can arrive straight from the form. A client belonging
         // to another tenant must read as invalid BEFORE a machine credential is minted against it —
         // every downstream enrollment gate would faithfully execute that poisoned root (pre-flight
@@ -95,12 +76,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $ownedClient = $own->fetch();
             $ownOk = is_array($ownedClient) && !mp_house_reclaim_client_row_reserved($ownedClient);
         }
-        if ($tenantWriteRefused) {
-            $_SESSION['mp_flash'] = ['err', 'Client creation was refused because the tenant is no longer active.'];
-        } elseif ($reservedClient || (isset($ownedClient) && is_array($ownedClient) && mp_house_reclaim_client_row_reserved($ownedClient))) {
+        if (isset($ownedClient) && is_array($ownedClient) && mp_house_reclaim_client_row_reserved($ownedClient)) {
             $_SESSION['mp_flash'] = ['err', 'The reserved reclaim client cannot issue enrollment keys.'];
         } elseif (!$ownOk) {
-            $_SESSION['mp_flash'] = ['err', 'Pick an existing client or enter a new client name.'];
+            $_SESSION['mp_flash'] = ['err', 'Pick an existing customer. Add new customers on the Customers page first.'];
         } else {
             $site   = mb_substr(trim((string)($_POST['site'] ?? '')), 0, 128);
             $prefix = mb_substr(trim((string)($_POST['name_prefix'] ?? '')), 0, 32);
@@ -280,9 +259,7 @@ layout_header('Add Computers', $user);
           <?php endforeach; ?>
         </select>
       </label>
-      <label>…or new client
-        <input name="new_client" placeholder="Tanner Engineering">
-      </label>
+      <p class="muted small">Need a new customer? <a href="clients.php">Add and review the customer first</a>, then return here.</p>
       <label data-mp-tour="deploy-options">Site / location <span class="opt">(optional)</span>
         <input name="site" placeholder="Main Office">
       </label>

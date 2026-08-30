@@ -34,9 +34,11 @@ the exact key set without trusting caller order.
   `4ebaeefa-b101-47f8-ac76-e49ab309d272` is always refused, so the master MSP cannot be provisioned as one of
   its own managed customers.
 - `source_version` is an integer starting at `1`. Application and database guards preserve strict
-  per-customer ordering, exact replay, and conflict refusal after the protected migration is applied. The
-  only initial caller is the explicit CLI operator; there is no browser onboarding or backfill. The dark ID-v2
-  sender can select only separately allowlisted frozen rows after a future release decision.
+  per-customer ordering, exact replay, and conflict refusal after the protected migration is applied. Initial
+  creation is either the explicit CLI operator or the admin-only Customers page. The browser requires a
+  read-only review followed by a separate confirmation from the same actor within ten minutes; the permanent
+  facts are bound by the same server-only HMAC as the CLI. There is no backfill. The dark ID-v2 sender can
+  select only separately allowlisted frozen rows after a future release decision.
 - `display_name` is trimmed valid UTF-8, at most 128 characters, with no control characters. `status` is exactly
   `active` or `inactive`.
 - `identity_tenant_slug` is the separately approved, permanent 8 West ID tenant slug. It is 2 to 63 characters,

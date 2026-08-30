@@ -804,11 +804,24 @@ check(throws(
 
 $clientsSource = (string)file_get_contents($repoRoot . '/portal/public/clients.php');
 $deploySource = (string)file_get_contents($repoRoot . '/portal/public/deploy.php');
-check(substr_count($clientsSource, 'mp_managed_customer_create_client(') === 1
-    && substr_count($deploySource, 'mp_managed_customer_create_client(') === 1
+check(substr_count($clientsSource, 'mp_managed_customer_create_client(') === 0
+    && substr_count($deploySource, 'mp_managed_customer_create_client(') === 0
+    && substr_count($clientsSource, 'mp_managed_customer_web_onboarding_plan(') === 1
+    && substr_count($clientsSource, 'mp_managed_customer_web_onboarding_apply(') === 1
+    && substr_count($clientsSource, 'mp_managed_customer_web_onboarding_plan_current(') === 1
     && !str_contains($clientsSource, 'INSERT INTO clients')
-    && !str_contains($deploySource, 'INSERT INTO clients'),
-    'both and only ordinary UI creation paths use the managed-customer helper');
+    && !str_contains($deploySource, 'INSERT INTO clients')
+    && !str_contains($deploySource, 'name="new_client"')
+    && str_contains($deploySource, 'Add new customers on the Customers page first.'),
+    'all browser customer creation uses reviewed identity onboarding and deployment accepts existing customers only');
+check(str_contains($clientsSource, "['plan_identity', 'apply_identity', 'cancel_identity', 'add']")
+    && str_contains($clientsSource, 'Only an admin can add a customer.')
+    && str_contains($clientsSource, 'The old name-only customer path is closed.')
+    && str_contains($clientsSource, 'name="identity_tenant_slug"')
+    && str_contains($clientsSource, 'name="weekly_report_email"')
+    && str_contains($clientsSource, 'name="invite_owner"')
+    && !str_contains($clientsSource, 'name="notes"'),
+    'browser customer onboarding is admin-only, identity-bound, and cannot fall back to name-only creation');
 check(substr_count($clientsSource, 'mp_managed_customer_identity_delete_client(') === 1,
     'ordinary UI deletion mirrors bound identity history while preserving unbound behavior');
 $managedSource = (string)file_get_contents($repoRoot . '/portal/lib/managed_customer.php');

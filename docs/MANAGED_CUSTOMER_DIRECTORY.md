@@ -27,7 +27,7 @@ SLA clocks, time entries, portal views, and reports. 8 West ID remains the ident
 Coastmark remains the only financial source of truth.
 
 The separate [managed customer identity projection v2](MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md) now includes
-a dark CLI-only transactional producer and a separately gated delivery worker on top of the protected
+a dark transactional producer, a two-step admin browser surface, and a separately gated delivery worker on top of the protected
 two-table foundation. It is source-only and not migrated or deployed. Its switch is false, its allowlists are
 empty, its dedicated secret is absent, and no schedule exists, so it makes no network call and does not change
 the live Safeharbor v1 wire contract. However, initial identity onboarding freezes a normal v1 event that is
@@ -36,9 +36,12 @@ delivery remains dark. Its permanent slug/report/invite/role facts are independe
 
 ## Atomic lifecycle
 
-Both ordinary Milepost client-creation paths call `mp_managed_customer_create_client()`. It generates a
-lower-case UUIDv4 `suite_customer_id`, stores version 1 on the client, and freezes the `active` event in
-`managed_customer_outbox` in the same active-tenant transaction. If either insert fails, neither commits.
+The Customers page is now the only browser customer-creation path. An admin first reviews the business name,
+permanent ID slug, weekly-report email, and explicit owner-invite choice in a short-lived, actor-bound server
+session plan. The plan writes nothing. Confirming it calls the same HMAC-bound identity engine as the CLI
+operator and atomically creates the client, lower-case UUIDv4 `suite_customer_id`, Safeharbor v1 event,
+permanent identity binding, and ID v2 event. If any insert fails, none commits. The Add Computers page accepts
+only an existing customer and can no longer create a name-only client that bypasses identity onboarding.
 
 Ordinary deletion keeps the existing endpoint/enrollment guards, refuses the reserved reclaim client, and
 freezes the next `inactive` version before removing the client. Outbox rows have no client foreign key and
@@ -54,9 +57,11 @@ the active tenant row lock, so concurrent operators cannot create an ambiguous e
 rename emits nothing. Cross-tenant targets,
 the reserved reclaim row/name, malformed identities, stale expectations, and sequence gaps all refuse.
 
-The separate `create-identity` operator action is the only way to create an identity-bound customer. It is
-hard-limited to the active Milepost tenant slug `8west`; the operator supplies only display name, permanent ID
-slug, weekly report address, and an optional separate owner-invite address. Milepost derives the customer UUID,
+The browser surface and separate `create-identity` operator action are the only ways to create an identity-
+bound customer. Both are hard-limited to the active Milepost tenant slug `8west`; the reviewed facts are only
+display name, permanent ID slug, weekly report address, and an optional separate owner-invite address. The
+browser makes using the report address for the future owner an explicit checkbox and never sends an email.
+Milepost derives the customer UUID,
 version, status, event UUID, and timestamp from the locked local client and exact frozen v1 event. All four
 local records commit or roll back together. Later operator rename and browser delete actions inspect the
 permanent binding: bound customers mirror the same event id/version/time to v2 or refuse, while unbound
