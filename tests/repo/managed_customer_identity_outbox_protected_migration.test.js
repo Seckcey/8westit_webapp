@@ -201,6 +201,7 @@ test('manual workflow, exact confirmations, first-release gate, and CI are wired
   for (const invocation of [
     'php portal/tests/managed_customer_identity_test.php',
     'php portal/tests/managed_customer_identity_lifecycle_test.php',
+    'php portal/tests/managed_customer_identity_upgrade_test.php',
     'php tools/deploy/tests/managed_customer_identity_outbox_verifier_test.php',
     'php tools/deploy/tests/managed_customer_identity_migration_db_test.php',
     'php portal/tests/managed_customer_identity_lifecycle_mysql_test.php',
@@ -272,6 +273,20 @@ test('transactional producer is tenant-scoped, operator-only, and keeps transpor
   ]) assert.ok(OPERATOR.includes(marker), `operator result must disclose the delivery boundary: ${marker}`);
   assert.match(OPERATOR, /mp_managed_customer_identity_create_client\(/,
     'the CLI-only operator must be the sole onboarding caller');
+  assert.match(OPERATOR, /'upgrade-identity' => 'APPLY MANAGED CUSTOMER IDENTITY UPGRADE'/,
+    'an existing customer identity upgrade must have a distinct operator confirmation');
+  assert.match(OPERATOR, /milepost:managed-customer-identity-upgrade-confirmation:v1/,
+    'the existing-customer plan must use a separate HMAC domain');
+  assert.match(STORAGE,
+    /mp_managed_customer_identity_upgrade_v1_history[\s\S]*mp_managed_customer_assert_active_sequence/,
+    'identity upgrade must prove the complete active Safeharbor v1 lineage');
+  assert.match(STORAGE,
+    /mp_managed_customer_identity_upgrade_client[\s\S]*MP_MANAGED_CUSTOMER_IDENTITY_V2_MASTER_CUSTOMER_ID/,
+    'identity upgrade must independently refuse the master customer UUID');
+  assert.match(STORAGE, /managed customer identity upgrade is partial or conflicting/,
+    'identity upgrade must not silently repair partial bindings or event histories');
+  assert.match(MYSQL_RUNTIME_TEST, /identity_upgrade_race[\s\S]*identity_slug_race/,
+    'real MySQL must prove exact replay and permanent-slug race serialization');
   assert.match(OPERATOR, /mp_managed_customer_identity_rename_client\(/,
     'the operator rename path must preserve bound lifecycle contiguity');
   assert.doesNotMatch(CLIENTS, /mp_managed_customer_identity_create_client\(/,
@@ -295,6 +310,7 @@ test('PHP syntax and pure verifier pass locally when PHP is available', (t) => {
       'portal/lib/managed_customer_identity.php',
       'portal/tests/managed_customer_identity_test.php',
       'portal/tests/managed_customer_identity_lifecycle_test.php',
+      'portal/tests/managed_customer_identity_upgrade_test.php',
       'portal/tests/managed_customer_identity_lifecycle_mysql_test.php',
       'tools/deploy/managed_customer_identity_outbox_migration_contract.php',
       'tools/deploy/apply_managed_customer_identity_outbox_migration.php',
@@ -304,6 +320,8 @@ test('PHP syntax and pure verifier pass locally when PHP is available', (t) => {
     execFileSync('php', ['portal/tests/managed_customer_identity_test.php'],
       { cwd: REPO_ROOT, stdio: 'pipe' });
     execFileSync('php', ['portal/tests/managed_customer_identity_lifecycle_test.php'],
+      { cwd: REPO_ROOT, stdio: 'pipe' });
+    execFileSync('php', ['portal/tests/managed_customer_identity_upgrade_test.php'],
       { cwd: REPO_ROOT, stdio: 'pipe' });
     execFileSync('php', ['tools/deploy/tests/managed_customer_identity_outbox_verifier_test.php'],
       { cwd: REPO_ROOT, stdio: 'pipe' });

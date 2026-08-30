@@ -500,6 +500,351 @@ function mp_managed_customer_identity_create_client(
     ];
 }
 
+/** @return list<array<string,mixed>> */
+function mp_managed_customer_identity_upgrade_v1_history(
+    PDO $pdo,
+    int $tenantId,
+    string $tenantSlug,
+    string $customerId,
+    int $sourceVersion,
+    string $displayName
+): array {
+    if (!$pdo->inTransaction() || tenant_require() !== $tenantId
+        || $sourceVersion < 1 || $sourceVersion > MP_MANAGED_CUSTOMER_MAX_LINEAGE_EVENTS) {
+        throw new TenantLifecycleInvalid('managed customer identity upgrade history is invalid');
+    }
+    mp_managed_customer_assert_active_sequence(
+        $pdo,
+        $tenantId,
+        $tenantSlug,
+        $customerId,
+        $sourceVersion,
+        $displayName
+    );
+    $sql = 'SELECT * FROM managed_customer_outbox
+             WHERE tenant_id = ? AND suite_customer_id = ? AND source_version <= ?
+             ORDER BY source_version ASC';
+    if ((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') $sql .= ' FOR UPDATE';
+    $statement = tenant_prepare($pdo, $sql, $tenantId);
+    if ($statement->execute([$tenantId, $customerId, $sourceVersion]) !== true) {
+        throw new TenantLifecycleInvalid('managed customer identity upgrade history lookup failed');
+    }
+    $rows = $statement->fetchAll();
+    if (count($rows) !== $sourceVersion) {
+        throw new TenantLifecycleInvalid('managed customer identity upgrade history is incomplete');
+    }
+    $events = [];
+    $lastOccurredAt = null;
+    foreach ($rows as $index => $row) {
+        if (!is_array($row) || (int)($row['source_version'] ?? 0) !== $index + 1) {
+            throw new TenantLifecycleInvalid('managed customer identity upgrade history is out of order');
+        }
+        $event = mp_managed_customer_event_from_outbox_row($row, $tenantId, $tenantSlug);
+        if (!hash_equals($customerId, (string)$event['customer_id'])
+            || (int)$event['source_version'] !== $index + 1
+            || ($index === 0 && $event['status'] !== 'active')
+            || ($lastOccurredAt !== null && strcmp((string)$event['occurred_at'], $lastOccurredAt) < 0)) {
+            throw new TenantLifecycleInvalid('managed customer identity upgrade history conflicts');
+        }
+        $lastOccurredAt = (string)$event['occurred_at'];
+        $events[] = $event;
+    }
+    $current = $events[$sourceVersion - 1] ?? null;
+    if (!is_array($current) || $current['status'] !== 'active'
+        || !hash_equals($displayName, (string)$current['display_name'])) {
+        throw new TenantLifecycleInvalid('managed customer identity upgrade target is not active');
+    }
+    return $events;
+}
+
+/** @return list<array<string,mixed>> */
+function mp_managed_customer_identity_upgrade_existing_rows(
+    PDO $pdo,
+    int $tenantId,
+    string $customerId
+): array {
+    $sql = 'SELECT id,tenant_id,suite_customer_id,event_id,source_version,status,payload_json,
+                   attempts,max_attempts,error_code,http_status,next_attempt_at,delivered_at,
+                   dead_lettered_at,created_at
+              FROM managed_customer_identity_outbox
+             WHERE tenant_id = ? AND suite_customer_id = ? ORDER BY source_version ASC';
+    if ((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') $sql .= ' FOR UPDATE';
+    $statement = tenant_prepare($pdo, $sql, $tenantId);
+    if ($statement->execute([$tenantId, $customerId]) !== true) {
+        throw new TenantLifecycleInvalid('managed customer identity upgrade event lookup failed');
+    }
+    return $statement->fetchAll();
+}
+
+/** @return list<array<string,mixed>> */
+function mp_managed_customer_identity_upgrade_binding_keys(
+    PDO $pdo,
+    string $customerId,
+    string $identityTenantSlug
+): array {
+    $sql = 'SELECT tenant_id,suite_customer_id,identity_tenant_slug,weekly_report_email,
+                   owner_invite_email,owner_role,created_at
+              FROM managed_customer_identity_bindings
+             WHERE suite_customer_id = ? OR identity_tenant_slug = ? ORDER BY tenant_id,suite_customer_id';
+    if ((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') $sql .= ' FOR UPDATE';
+    $statement = $pdo->prepare($sql);
+    if (!$statement instanceof PDOStatement
+        || $statement->execute([$customerId, $identityTenantSlug]) !== true) {
+        throw new TenantLifecycleInvalid('managed customer identity upgrade binding lookup failed');
+    }
+    return $statement->fetchAll();
+}
+
+/**
+ * Global immutable-key probe. Both keys are globally unique in the protected schema, so an operator must
+ * detect a conflicting tenant during plan as well as rely on the final database insert guard during apply.
+ *
+ * @return array<string,mixed>|null
+ */
+function mp_managed_customer_identity_upgrade_event_key(
+    PDO $pdo,
+    string $customerId,
+    string $eventId,
+    int $sourceVersion
+): ?array {
+    $sql = 'SELECT id,tenant_id,suite_customer_id,event_id,source_version,status,payload_json,
+                   attempts,max_attempts,error_code,http_status,next_attempt_at,delivered_at,
+                   dead_lettered_at,created_at
+              FROM managed_customer_identity_outbox
+             WHERE event_id = ? OR (suite_customer_id = ? AND source_version = ?)
+             ORDER BY id ASC';
+    if ((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') $sql .= ' FOR UPDATE';
+    $statement = $pdo->prepare($sql);
+    if (!$statement instanceof PDOStatement
+        || $statement->execute([$eventId, $customerId, $sourceVersion]) !== true) {
+        throw new TenantLifecycleInvalid('managed customer identity upgrade event-key lookup failed');
+    }
+    $rows = $statement->fetchAll();
+    if (count($rows) > 1) {
+        throw new TenantLifecycleInvalid('managed customer identity upgrade event keys disagree');
+    }
+    return isset($rows[0]) && is_array($rows[0]) ? $rows[0] : null;
+}
+
+function mp_managed_customer_identity_upgrade_queue_time_valid(mixed $value, bool $nullable): bool
+{
+    if ($value === null) return $nullable;
+    if (!is_string($value)) return false;
+    try {
+        return mp_managed_customer_identity_queue_time($value) === $value;
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
+/** Delivery columns may advance normally, but impossible or hand-edited combinations fail closed. */
+function mp_managed_customer_identity_upgrade_delivery_state_valid(array $row): bool
+{
+    $attempts = (int)($row['attempts'] ?? -1);
+    $maxAttempts = (int)($row['max_attempts'] ?? -1);
+    $error = $row['error_code'] ?? null;
+    $httpStatus = $row['http_status'] ?? null;
+    $deliveredAt = $row['delivered_at'] ?? null;
+    $deadLetteredAt = $row['dead_lettered_at'] ?? null;
+    if ($attempts < 0 || $maxAttempts !== MP_MANAGED_CUSTOMER_MAX_ATTEMPTS
+        || $attempts > $maxAttempts || !is_string($error)
+        || ($httpStatus !== null && ((int)$httpStatus < 100 || (int)$httpStatus > 599))
+        || !mp_managed_customer_identity_upgrade_queue_time_valid($row['next_attempt_at'] ?? null, false)
+        || !mp_managed_customer_identity_upgrade_queue_time_valid($row['created_at'] ?? null, false)
+        || !mp_managed_customer_identity_upgrade_queue_time_valid($deliveredAt, true)
+        || !mp_managed_customer_identity_upgrade_queue_time_valid($deadLetteredAt, true)
+        || ($deliveredAt !== null && $deadLetteredAt !== null)) {
+        return false;
+    }
+    if ($deliveredAt !== null) {
+        return $error === '' && (int)$httpStatus === 200;
+    }
+    $terminal = ['http_400','http_409','http_413','http_422','invalid_frozen_event'];
+    if ($deadLetteredAt !== null) {
+        if ($attempts < 1 || !in_array($error, $terminal, true)) return false;
+        if (str_starts_with($error, 'http_')) return (int)$httpStatus === (int)substr($error, 5);
+        return $httpStatus === null;
+    }
+    if ($attempts === 0) return $error === '' && $httpStatus === null;
+    if ($error === '' || in_array($error, $terminal, true)) return false;
+    return in_array($error, [
+        'delivery_failed','transport_error','transport_unavailable','response_too_large',
+        'invalid_response','http_100','http_101','http_102','http_103',
+    ], true) || preg_match('/^http_[1-5][0-9]{2}$/D', $error) === 1;
+}
+
+/**
+ * Bind one exact existing active customer to ID v2 without changing its client row or Safeharbor v1 history.
+ * The complete immutable v1 lineage is mirrored so later rename/delete events remain contiguous. Exact
+ * replay is a no-op; partial, cross-tenant, conflicting, or impossible delivery state refuses.
+ *
+ * @return array{outcome:string,client_id:int,customer_id:string,source_version:int,event_id:string,
+ *   identity_outbox_id:int,identity_event_count:int,identity_tenant_slug:string}
+ */
+function mp_managed_customer_identity_upgrade_client(
+    PDO $pdo,
+    int $tenantId,
+    int $clientId,
+    string $expectedCustomerId,
+    string $expectedDisplayName,
+    int $expectedSourceVersion,
+    string $identityTenantSlug,
+    string $weeklyReportEmail,
+    ?string $ownerInviteEmail,
+    bool $apply
+): array {
+    $tenantSlug = mp_managed_customer_identity_provider_tenant_slug($pdo, $tenantId);
+    $weeklyReportEmail = mp_managed_customer_identity_v2_email($weeklyReportEmail) ?? '';
+    $normalizedOwnerInviteEmail = $ownerInviteEmail === null
+        ? null
+        : mp_managed_customer_identity_v2_email($ownerInviteEmail);
+    if (!$pdo->inTransaction() || tenant_require() !== $tenantId || $clientId <= 0
+        || !mp_managed_customer_uuidv4_valid($expectedCustomerId)
+        || hash_equals(MP_MANAGED_CUSTOMER_IDENTITY_V2_MASTER_CUSTOMER_ID, $expectedCustomerId)
+        || !mp_managed_customer_identity_v2_display_name_valid($expectedDisplayName)
+        || $expectedSourceVersion < 1
+        || !mp_managed_customer_identity_v2_slug_valid($identityTenantSlug)
+        || $weeklyReportEmail === ''
+        || ($ownerInviteEmail !== null && $normalizedOwnerInviteEmail === null)) {
+        throw new TenantLifecycleInvalid('managed customer identity upgrade facts are invalid');
+    }
+
+    $client = mp_managed_customer_lock_client($pdo, $tenantId, $clientId);
+    if (!is_array($client) || mp_house_reclaim_client_row_reserved($client)
+        || (int)($client['tenant_id'] ?? 0) !== $tenantId
+        || !is_string($client['suite_customer_id'] ?? null)
+        || !hash_equals($expectedCustomerId, (string)$client['suite_customer_id'])
+        || !hash_equals($expectedDisplayName, (string)($client['name'] ?? ''))
+        || (int)($client['suite_customer_version'] ?? 0) !== $expectedSourceVersion) {
+        throw new TenantLifecycleInvalid('managed customer identity upgrade target changed');
+    }
+    $v1Events = mp_managed_customer_identity_upgrade_v1_history(
+        $pdo,
+        $tenantId,
+        $tenantSlug,
+        $expectedCustomerId,
+        $expectedSourceVersion,
+        $expectedDisplayName
+    );
+    $payloads = array_map(
+        static fn(array $event): array => mp_managed_customer_identity_payload_from_v1(
+            $event,
+            $identityTenantSlug,
+            $weeklyReportEmail,
+            $normalizedOwnerInviteEmail
+        ),
+        $v1Events
+    );
+    $bindingKeys = mp_managed_customer_identity_upgrade_binding_keys(
+        $pdo,
+        $expectedCustomerId,
+        $identityTenantSlug
+    );
+    $binding = null;
+    foreach ($bindingKeys as $candidate) {
+        if (!is_array($candidate)
+            || (int)($candidate['tenant_id'] ?? 0) !== $tenantId
+            || !hash_equals($expectedCustomerId, (string)($candidate['suite_customer_id'] ?? ''))
+            || !hash_equals($identityTenantSlug, (string)($candidate['identity_tenant_slug'] ?? ''))) {
+            throw new TenantLifecycleInvalid('managed customer identity upgrade binding conflicts');
+        }
+        if ($binding !== null) {
+            throw new TenantLifecycleInvalid('managed customer identity upgrade binding is ambiguous');
+        }
+        $binding = $candidate;
+    }
+    $existingRows = mp_managed_customer_identity_upgrade_existing_rows(
+        $pdo,
+        $tenantId,
+        $expectedCustomerId
+    );
+    $eventKeyRows = [];
+    foreach ($payloads as $payload) {
+        $eventKeyRows[] = mp_managed_customer_identity_upgrade_event_key(
+            $pdo,
+            $expectedCustomerId,
+            (string)$payload['event_id'],
+            (int)$payload['source_version']
+        );
+    }
+
+    if ($binding !== null || $existingRows !== [] || array_filter($eventKeyRows) !== []) {
+        if ($binding === null || count($existingRows) !== count($payloads)
+            || !mp_managed_customer_identity_binding_matches($binding, $payloads[0])) {
+            throw new TenantLifecycleInvalid('managed customer identity upgrade is partial or conflicting');
+        }
+        foreach ($payloads as $index => $payload) {
+            $row = $existingRows[$index] ?? null;
+            $keyRow = $eventKeyRows[$index] ?? null;
+            if (!is_array($row) || !is_array($keyRow)
+                || (int)($row['id'] ?? 0) <= 0
+                || (int)$row['id'] !== (int)($keyRow['id'] ?? 0)
+                || (int)($row['tenant_id'] ?? 0) !== $tenantId
+                || !hash_equals($expectedCustomerId, (string)($row['suite_customer_id'] ?? ''))
+                || !hash_equals((string)$payload['event_id'], (string)($row['event_id'] ?? ''))
+                || (int)($row['source_version'] ?? 0) !== (int)$payload['source_version']
+                || !hash_equals((string)$payload['status'], (string)($row['status'] ?? ''))
+                || !hash_equals(mp_managed_customer_identity_payload_json($payload), (string)($row['payload_json'] ?? ''))
+                || !mp_managed_customer_identity_upgrade_delivery_state_valid($row)) {
+                throw new TenantLifecycleInvalid('managed customer identity upgrade replay conflicts');
+            }
+        }
+        $last = $existingRows[count($existingRows) - 1];
+        return [
+            'outcome' => 'existing',
+            'client_id' => $clientId,
+            'customer_id' => $expectedCustomerId,
+            'source_version' => $expectedSourceVersion,
+            'event_id' => (string)$payloads[$expectedSourceVersion - 1]['event_id'],
+            'identity_outbox_id' => (int)$last['id'],
+            'identity_event_count' => count($existingRows),
+            'identity_tenant_slug' => $identityTenantSlug,
+        ];
+    }
+    if (!$apply) {
+        return [
+            'outcome' => 'eligible',
+            'client_id' => $clientId,
+            'customer_id' => $expectedCustomerId,
+            'source_version' => $expectedSourceVersion,
+            'event_id' => (string)$payloads[$expectedSourceVersion - 1]['event_id'],
+            'identity_outbox_id' => 0,
+            'identity_event_count' => count($payloads),
+            'identity_tenant_slug' => $identityTenantSlug,
+        ];
+    }
+
+    $lastStored = null;
+    foreach ($payloads as $payload) {
+        $lastStored = mp_managed_customer_identity_store($pdo, $tenantId, $payload);
+        if (($lastStored['outcome'] ?? null) !== 'created') {
+            throw new TenantLifecycleInvalid('managed customer identity upgrade event was not created');
+        }
+    }
+    $readback = mp_managed_customer_identity_upgrade_existing_rows($pdo, $tenantId, $expectedCustomerId);
+    if (count($readback) !== count($payloads)) {
+        throw new TenantLifecycleInvalid('managed customer identity upgrade readback failed');
+    }
+    foreach ($readback as $index => $row) {
+        if (!hash_equals(
+            mp_managed_customer_identity_payload_json($payloads[$index]),
+            (string)($row['payload_json'] ?? '')
+        ) || !mp_managed_customer_identity_upgrade_delivery_state_valid($row)) {
+            throw new TenantLifecycleInvalid('managed customer identity upgrade readback conflicts');
+        }
+    }
+    return [
+        'outcome' => 'created',
+        'client_id' => $clientId,
+        'customer_id' => $expectedCustomerId,
+        'source_version' => $expectedSourceVersion,
+        'event_id' => (string)$payloads[$expectedSourceVersion - 1]['event_id'],
+        'identity_outbox_id' => (int)($lastStored['id'] ?? 0),
+        'identity_event_count' => count($payloads),
+        'identity_tenant_slug' => $identityTenantSlug,
+    ];
+}
+
 /**
  * Mirror a rename only for an already-bound customer; unbound v1 behavior remains unchanged.
  *

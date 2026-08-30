@@ -149,6 +149,14 @@ purpose-separated HMAC over the complete normalized plan and emits only that opa
 or per-address hash. Run it under the same unprivileged account as the portal only after the owner has approved
 the exact semantic customer identity.
 
+`upgrade-identity` is the separate path for a customer that already has a stable v1 directory identity. It is
+active-only and requires the exact client id, customer UUID, current display name, and current source version,
+plus the permanent ID slug, weekly report address, and optional owner invite. Plan and apply lock and recheck
+the provider tenant and client. Apply creates no client and no Safeharbor event: it atomically adds one binding
+and mirrors the complete existing v1 history into v2 with the same event ids and timestamps. Exact completed
+replay is a no-op; partial/conflicting rows, the master UUID, a stale expectation, a reused permanent slug, or
+an impossible delivery-state combination refuses.
+
 ```bash
 # Exact read-only absence/existence check; no unrelated customer list is printed.
 sudo -u www-data php portal/cron/managed_customer_operator.php inspect \
@@ -172,6 +180,17 @@ sudo -u www-data php portal/cron/managed_customer_operator.php create-identity \
 # omitting it keeps the invite choice null. Apply reports that Safeharbor v1 is queued under the existing
 # dispatch policy while ID v2 is stored locally and its separate delivery worker remains dark.
 
+# Existing active customer: zero-write plan. Copy the exact bounded identifiers from `inspect`; do not guess
+# or create a second customer. The optional invite flag is omitted here, so its permanent value is null.
+sudo -u www-data php portal/cron/managed_customer_operator.php upgrade-identity \
+  --tenant=8west --client-id=7 \
+  --customer-id=01234567-89ab-4def-8abc-0123456789ab \
+  '--expected-name=8 West Lifestyle' --expected-version=1 \
+  --identity-tenant-slug=8-west-lifestyle \
+  --weekly-report-email=reports@8westit.com --mode=plan
+# A separately authorized apply repeats every exact argument with --mode=apply and the opaque
+# `confirmation_required` returned by this plan. The result must say `safeharbor_v1_changed=false`.
+
 # Active-only legacy adoption. The original version expectation remains zero on an idempotent retry.
 sudo -u www-data php portal/cron/managed_customer_operator.php adopt \
   --tenant=8west --client-id=7 '--expected-name=8 West IT' --expected-version=0 --mode=plan
@@ -194,6 +213,9 @@ new client id, stable customer UUID, source version, and frozen event id. Identi
 returns the permanent slug, identity outbox id, invite-choice boolean, and nonsecret Safeharbor-v1/ID-v2
 delivery-boundary markers; neither email is printed or hashed into output. Those bounded identifiers are the
 only values needed for later reviewed delivery canaries.
+
+Identity upgrade returns the same bounded identifiers plus the number of mirrored history events. It never
+prints either email, and `upgraded=false` means the exact binding/history already existed and nothing changed.
 
 Exact replay is intentionally not requeue. It accepts only an already-delivered immutable event and requires
 the current dispatch switch, primary tenant allowlist, and exact customer UUID allowlist. Tenant-wide routing
