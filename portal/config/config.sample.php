@@ -380,6 +380,9 @@ return [
     // `tenant_wide_slugs` is a later, separate opt-in and must be a subset of `tenant_slugs`.
     // Never reuse the Safeharbor customer-sync secret, an OIDC secret, a suite token secret, or an
     // ID->Milepost provisioning secret. The worker accepts only the exact deterministic ID receipt.
+    // `db_user`/`db_pass` are a second, mandatory protected credential for a worker account limited
+    // to tenant/binding SELECT plus the six named outbox delivery-state columns. There is no
+    // fallback to the portal-wide database login.
     'managed_customer_identity_dispatch' => [
         'enabled'           => false,
         'tenant_slugs'      => [],
@@ -387,6 +390,8 @@ return [
         'tenant_wide_slugs' => [],
         'endpoint'          => 'https://id.8westit.com/api/svc/milepost-customer-provision-v2.php',
         'hmac_secret'       => '', // dedicated 64-lowercase-hex value in real gitignored config only
+        'db_user'           => '', // dedicated MySQL worker principal; never the portal DB user
+        'db_pass'           => '', // generated 32+ character secret in real gitignored config only
         'timeout_seconds'   => 12,
     ],
 

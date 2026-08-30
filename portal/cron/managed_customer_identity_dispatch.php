@@ -4,7 +4,8 @@
  *
  * A future reviewed EC2 cron may invoke this file after both receipt migrations, secret
  * installation, exact-customer canary approval, and receiver acceptance:
- *   * * * * * /usr/bin/php /srv/8west/apps/milepost/current/cron/managed_customer_identity_dispatch.php >/dev/null 2>&1
+ *   * * * * * www-data /usr/bin/php /srv/8west/apps/milepost/current/cron/managed_customer_identity_dispatch.php
+ * Keep its bounded count/warning output visible to the canonical cron evidence collector.
  * Merely deploying this source performs no delivery.
  */
 declare(strict_types=1);
@@ -33,7 +34,7 @@ try {
     }
     mp_managed_customer_identity_dispatch_allowlists_required();
 
-    $pdo = db();
+    $pdo = mp_managed_customer_identity_dispatch_database();
     $total = ['sent' => 0, 'failed' => 0, 'dead' => 0, 'due' => 0];
     $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $line, &$total): void {
         $result = mp_managed_customer_identity_dispatch_due($pdo, 10);

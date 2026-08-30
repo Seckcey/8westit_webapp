@@ -37,8 +37,12 @@ ID-to-Milepost provisioning, Safeharbor customer-sync, billing, or endpoint cred
 - Only HTTP 200 with the exact nine-field, value-matching, deterministic ID receipt marks delivery.
 - A timeout or malformed/oversized success response is ambiguous. The row remains pending and the worker
   retries the byte-identical raw body. ID's event-id/request-hash receipt makes this replay idempotent.
-- Permanent request/auth/conflict 4xx responses dead-letter immediately. Transient 5xx/transport failures use
-  bounded 1-minute, 5-minute, 15-minute, then 1-hour retries up to the immutable row limit.
+- Immutable semantic refusals (`400`, `409`, `413`, `422`) dead-letter immediately. Repairable receiver-gate,
+  authentication, or routing states (`401`, `403`, `404`, `405`) use the same bounded retry path as
+  5xx/transport failures, so a dark receiver or corrected secret cannot permanently block every later version.
+- An enabled worker requires its own protected `db_user`/`db_pass`; it never falls back to the portal-wide
+  database principal. The dedicated account can read only the tenant and identity binding plus the identity
+  outbox, and can update only the six delivery-state columns on that outbox.
 - Stored diagnostics are closed error codes and an optional HTTP status only. Response bodies, exception text,
   customer names, addresses, secrets, SQL, and signatures are never logged by the dispatcher.
 - Delivery SQL reads only `tenants`, `managed_customer_identity_bindings`, and
@@ -60,11 +64,12 @@ node --test tests/repo/managed_customer_identity_outbox_protected_migration.test
 ```
 
 The adversarial delivery test covers strict configuration, exact signature/receipt matching, ambiguous retry,
-byte-identical replay, version ordering, tenant isolation, permanent conflict, bounded transient failure,
-binding drift, and the worker's least-privilege SQL shape. The MySQL 8 lifecycle test also creates a temporary
-worker account with only tenant/binding `SELECT` plus delivery-column `UPDATE`, proves dispatch works, and
-proves client reads plus tenant/binding writes remain denied. The driver test proves disabled-before-database
-behavior, pre-DB configuration refusal, bounded output, cross-tenant failure containment, and conserved totals.
+byte-identical replay, version ordering, tenant isolation, permanent conflict, repairable receiver/auth retry,
+binding drift, and the worker's least-privilege SQL shape. The MySQL 8 lifecycle test creates a temporary
+worker account, passes that account through the same runtime connection factory used by cron, proves dispatch
+works, and proves client reads plus tenant/binding writes remain denied. That real-MySQL suite now runs on
+pull requests instead of being skipped. The driver test proves disabled-before-database behavior, pre-DB
+configuration refusal, bounded output, cross-tenant failure containment, and conserved totals.
 
 ## Remaining cross-repository contract
 
@@ -93,13 +98,20 @@ Inactive behavior also remains an explicit product decision; this worker only pr
 2. Apply the protected empty Milepost migration and the protected empty ID receipt migration, including
    idempotent replays and zero-row proofs.
 3. Deploy both applications with both switches false, all allowlists empty, no secrets, and no scheduler.
-4. Re-compare both live contracts, install one dedicated shared secret without printing it, and keep both
-   switches false.
-5. After explicit canary authorization, allowlist one non-master customer UUID only and use a trapped one-shot
+4. In a protected MySQL administrator session, create one dedicated worker account. Grant only `SELECT` on
+   `tenants` and `managed_customer_identity_bindings`, plus `SELECT` and column-limited `UPDATE` on
+   `managed_customer_identity_outbox(attempts,error_code,http_status,next_attempt_at,delivered_at,dead_lettered_at)`.
+   Prove it cannot read `clients` or write either tenant/binding table. Install its generated 32+ character
+   credential only as `db_user`/`db_pass` in gitignored config; never place it on a command line or in logs.
+5. Re-compare both live contracts, install one dedicated shared HMAC secret without printing it, and keep both
+   switches false. A disabled worker must still exit before opening either database connection.
+6. After explicit canary authorization, allowlist one non-master customer UUID only and use a trapped one-shot
    worker run that restores OFF on exit.
-6. Verify the exact matching immutable receipts, unchanged unrelated row counts, and zero identity/projector
-   side effects. Only then consider a recurring schedule or tenant-wide route under separate authorization.
+7. Verify the exact matching immutable receipts, unchanged unrelated row counts, and zero identity/projector
+   side effects. Only then consider one visible-output `www-data` entry in `/etc/cron.d/milepost`; never redirect
+   its bounded counts/warnings to `/dev/null`. Tenant-wide routing remains a separate authorization.
 
 Rollback is configuration-first: remove any later scheduler, set the sender false, empty both routing lists,
-and preserve pending/delivered/dead-lettered rows as evidence. Never delete an outbox row or ID receipt to make
-a retry look clean.
+and preserve pending/delivered/dead-lettered rows as evidence. Keep the dedicated worker account unavailable
+while the sender is off, but retain its grant/creation evidence for review. Never delete an outbox row or ID
+receipt to make a retry look clean.
