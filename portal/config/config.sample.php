@@ -376,6 +376,25 @@ return [
         'timeout_seconds' => 12,
     ],
 
+    // --- Managed-customer identity receipt delivery (Milepost -> 8 West ID) ---
+    // HARD KILL-SWITCH — DEFAULT OFF. This separate v2 channel copies only an already-frozen
+    // identity projection to ID's immutable receipt endpoint. It does not create an ID tenant,
+    // user, invitation, role grant, product grant, report, invoice, ticket, or endpoint action.
+    // `enabled=true` alone still sends nothing: tenant + exact-customer allowlists are empty, and
+    // the dedicated 64-lowercase-hex HMAC secret is absent. Start with one non-master customer UUID;
+    // `tenant_wide_slugs` is a later, separate opt-in and must be a subset of `tenant_slugs`.
+    // Never reuse the Safeharbor customer-sync secret, an OIDC secret, a suite token secret, or an
+    // ID->Milepost provisioning secret. The worker accepts only the exact deterministic ID receipt.
+    'managed_customer_identity_dispatch' => [
+        'enabled'           => false,
+        'tenant_slugs'      => [],
+        'customer_ids'      => [],
+        'tenant_wide_slugs' => [],
+        'endpoint'          => 'https://id.8westit.com/api/svc/milepost-customer-provision-v2.php',
+        'hmac_secret'       => '', // dedicated 64-lowercase-hex value in real gitignored config only
+        'timeout_seconds'   => 12,
+    ],
+
     // --- Westy provider failure reporting (Milepost -> Safeharbor) ---
     // FAILURE-ONLY and DEFAULT OFF. A failed or empty Westy provider response is frozen into its own
     // westy_failure_outbox; the browser request never waits for Safeharbor. Successful/recovered calls

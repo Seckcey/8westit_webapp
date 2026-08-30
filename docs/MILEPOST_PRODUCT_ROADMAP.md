@@ -52,7 +52,7 @@ identity grants, financial records, tickets, or endpoint actions. Safeharbor's o
 are authoritative for the customer-service capabilities; the repository-scoped Phase 8 scores preserved below
 are dated historical measurements, not a current cross-repository recalculation.
 
-### Managed-customer identity v2 producer (2026-08-29; BUILT — NOT MERGED / MIGRATED / ACTIVE)
+### Managed-customer identity v2 producer + delivery worker (2026-08-29; BUILT — NOT MERGED / MIGRATED / ACTIVE)
 
 Milepost now has a protected, additive plan for an empty permanent 8 West ID customer binding table and an
 empty destination-specific v2 outbox, plus a dark CLI-only transactional producer and PHP/Node/MySQL gates.
@@ -62,9 +62,11 @@ roll back, while ordinary browser creation and every unbound customer keep the e
 producer blocks the 8 West IT master customer UUID, freezes the permanent identity slug, keeps weekly report
 and owner-invite emails separate, and fixes the only customer role to `client_owner`.
 
-This is still unshipped source. It performs no backfill and adds no sender, configuration, scheduled worker,
-invitation, user/role grant, report delivery, billing mutation, endpoint control, or network call. ID v2 has no
-delivery path. The migration has not been applied and the source has not been deployed. Initial onboarding does
+This is still unshipped source. It performs no backfill and adds no invitation, user/role grant, report
+delivery, billing mutation, endpoint control, or active network call. A default-off ID-v2 delivery worker now
+matches the exact receipt endpoint, signing context, and deterministic response, but the sample switch is
+false, the allowlists are empty, the dedicated secret is absent, and no scheduler exists. The migration has
+not been applied and the source has not been deployed. Initial onboarding does
 freeze a normal Safeharbor v1 row, which is immediately eligible for the existing live one-minute worker under
 its current allowlist; therefore the first production apply requires a separately authorized and trapped
 Safeharbor canary or sender-off window. The v1 wire bytes and worker stay separate and unchanged. See
