@@ -8,10 +8,11 @@ inside Milepost's exact active `8west` tenant. New onboarding writes the local c
 event, permanent ID binding, and frozen v2 event in one transaction. The upgrade path leaves an existing client
 and its complete Safeharbor v1 history byte-for-byte unchanged while atomically adding the permanent binding
 and an exact v2 mirror of every existing version. A bound rename/delete must advance both event histories
-together or roll back. Ordinary
-browser creation remains unbound, and unbound rename/delete behavior is unchanged. The separate delivery
-worker is now implemented behind a literal-false switch, empty tenant/customer allowlists, an absent dedicated
-secret, an exact ID host/path restriction, and no schedule. This source therefore makes no network call.
+together or roll back. The Customers browser path is identity-bound and requires a same-actor review and
+confirmation; the old name-only browser creation path is closed. Existing unbound customers retain their
+legacy rename/delete behavior until an explicit identity upgrade. The separate delivery worker is implemented
+behind a literal-false switch, empty tenant/customer allowlists, an absent dedicated secret, an exact ID
+host/path restriction, and no schedule. This source therefore makes no network call.
 Initial onboarding also writes the established v1 event, which can be picked up by the already-live
 Milepost-to-Safeharbor worker under its current allowlist. This slice does not create an 8 West ID tenant, user,
 invitation, role grant, product entitlement, or session.
