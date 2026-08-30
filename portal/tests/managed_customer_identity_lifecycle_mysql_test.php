@@ -302,17 +302,9 @@ $admin->exec("GRANT SELECT ON $quotedSchema.tenants TO $account");
 $admin->exec("GRANT SELECT ON $quotedSchema.managed_customer_identity_bindings TO $account");
 $admin->exec("GRANT SELECT, UPDATE (attempts,error_code,http_status,next_attempt_at,delivered_at,dead_lettered_at)
     ON $quotedSchema.managed_customer_identity_outbox TO $account");
-$restricted = new PDO(
-    "mysql:host=$host;port=$port;dbname=$schema;charset=utf8mb4",
-    $workerUser,
-    $workerPassword,
-    [
-        PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,
-        PDO::ATTR_EMULATE_PREPARES=>false,
-    ]
-);
-$restricted->exec("SET time_zone = '+00:00'");
+$CONFIG['managed_customer_identity_dispatch']['db_user'] = $workerUser;
+$CONFIG['managed_customer_identity_dispatch']['db_pass'] = $workerPassword;
+$restricted = mp_managed_customer_identity_dispatch_database();
 $restrictedResult = $dispatch($restricted, $successSender);
 $clientReadDenied = false;
 $tenantWriteDenied = false;
@@ -329,7 +321,7 @@ $restrictedDelivered = (int)$pdo->query(
 mcil_mysql_check($restrictedResult === ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0]
     && $restrictedDelivered === 1
     && $clientReadDenied && $tenantWriteDenied && $bindingWriteDenied,
-    'MySQL worker succeeds with only tenant/binding reads and delivery-column updates');
+    'runtime MySQL worker connection succeeds only with tenant/binding reads and delivery-column updates');
 $restricted = null;
 
 mcil_mysql_check(tenant_bound() === null, 'MySQL lifecycle test clears tenant scope');

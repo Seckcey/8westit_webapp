@@ -71,7 +71,7 @@ function mp_managed_customer_identity_dispatch_allowlists_required(): array {
     if (mcid_scenario() === 'invalid_allowlist') throw new RuntimeException('customer=private');
     return ['tenant_slugs'=>['8west'],'customer_ids'=>[],'tenant_wide_slugs'=>[]];
 }
-function db(): stdClass {
+function mp_managed_customer_identity_dispatch_database(): stdClass {
     if (mcid_scenario() === 'db_failure') throw new RuntimeException('dsn=private');
     return new stdClass();
 }
@@ -115,6 +115,12 @@ mcid_driver_check($invalidAllowlist['status'] === 1
     && !str_contains($invalidAllowlist['output'], 'customer=private'),
     'invalid allowlist fails before database access and hides customer facts');
 
+$databaseFailure = mcid_run_driver($driver, 'db_failure');
+mcid_driver_check($databaseFailure['status'] === 1
+    && str_contains($databaseFailure['output'], 'internal_error=1')
+    && !str_contains($databaseFailure['output'], 'dsn=private'),
+    'missing dedicated worker database connection fails closed without leaking detail');
+
 $idle = mcid_run_driver($driver, 'idle');
 mcid_driver_check($idle['status'] === 0
     && (bool)preg_match('/managed customer identity dispatch: sent=0 deferred=0 dead=0 of 0\R$/', $idle['output']),
@@ -141,6 +147,33 @@ mcid_driver_check($invalidResult['status'] === 1
 $workflow = (string)file_get_contents($repoRoot . '/.github/workflows/ci.yml');
 mcid_driver_check(str_contains($workflow, 'php portal/tests/managed_customer_identity_dispatch_driver_test.php'),
     'driver contract is wired into CI');
+
+$driverSource = (string)file_get_contents(
+    $repoRoot . '/portal/cron/managed_customer_identity_dispatch.php'
+);
+mcid_driver_check(
+    str_contains(
+        $driverSource,
+        '* * * * * www-data /usr/bin/php /srv/8west/apps/milepost/current/cron/managed_customer_identity_dispatch.php'
+    )
+        && !str_contains($driverSource, '/dev/null')
+        && str_contains($driverSource, 'mp_managed_customer_identity_dispatch_database()')
+        && !preg_match('/\$pdo\s*=\s*db\s*\(/', $driverSource),
+    'canonical cron example keeps output visible and runtime requires the dedicated database connection'
+);
+
+$mysqlJob = '';
+if (preg_match(
+    '/\r?\n  portal-db-tenancy:\r?\n(?<job>.*?)(?=\r?\n  [a-z][a-z0-9_-]*:\r?\n)/s',
+    $workflow,
+    $match
+) === 1) {
+    $mysqlJob = (string)$match['job'];
+}
+mcid_driver_check($mysqlJob !== ''
+    && str_contains($mysqlJob, 'php portal/tests/managed_customer_identity_lifecycle_mysql_test.php')
+    && !str_contains($mysqlJob, "github.event_name != 'pull_request'"),
+    'real MySQL least-privilege proof is a pull-request gate instead of a skipped release-only job');
 
 echo "\n$passes passed, $failures failed\n";
 exit($failures === 0 ? 0 : 1);

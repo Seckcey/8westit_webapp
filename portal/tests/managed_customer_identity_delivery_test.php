@@ -66,6 +66,8 @@ return [
         'tenant_wide_slugs'=>['8west'],
         'endpoint'=>'https://id.8westit.com/api/svc/milepost-customer-provision-v2.php',
         'hmac_secret'=>str_repeat('a', 64),
+        'db_user'=>'milepost_identity_dispatch',
+        'db_pass'=>str_repeat('b', 64),
         'timeout_seconds'=>12,
     ],
 ];
@@ -91,6 +93,8 @@ $validConfig = [
     'tenant_wide_slugs'=>[],
     'endpoint'=>'https://id.8westit.com/api/svc/milepost-customer-provision-v2.php',
     'hmac_secret'=>str_repeat('a', 64),
+    'db_user'=>'milepost_identity_dispatch',
+    'db_pass'=>str_repeat('b', 64),
     'timeout_seconds'=>12,
 ];
 mcid_check(!mp_managed_customer_identity_dispatch_enabled_from([])
@@ -148,6 +152,58 @@ mcid_check(is_array($transport)
     && mp_managed_customer_identity_dispatch_transport_from($badSecret) === null,
     'transport permits only the exact ID HTTPS route and a dedicated canonical secret');
 
+$portalDatabase = [
+    'host'=>'127.0.0.1',
+    'port'=>'3306',
+    'name'=>'milepost',
+    'user'=>'broad_portal_user',
+    'pass'=>str_repeat('c', 64),
+    'charset'=>'utf8mb4',
+];
+$workerDatabase = mp_managed_customer_identity_dispatch_database_config_from(
+    $validConfig,
+    $portalDatabase
+);
+$missingWorkerUser = $validConfig;
+unset($missingWorkerUser['db_user']);
+$shortWorkerPassword = $validConfig;
+$shortWorkerPassword['db_pass'] = 'too-short';
+$reusedPortalPrincipal = $validConfig;
+$reusedPortalPrincipal['db_user'] = 'broad_portal_user';
+$reusedPortalCredential = $validConfig;
+$reusedPortalCredential['db_pass'] = str_repeat('c', 64);
+$injectedDatabase = $portalDatabase;
+$injectedDatabase['host'] = '127.0.0.1;dbname=other';
+mcid_check($workerDatabase === [
+        'host'=>'127.0.0.1',
+        'port'=>3306,
+        'name'=>'milepost',
+        'charset'=>'utf8mb4',
+        'user'=>'milepost_identity_dispatch',
+        'pass'=>str_repeat('b', 64),
+    ]
+    && mp_managed_customer_identity_dispatch_database_config_from(
+        $missingWorkerUser,
+        $portalDatabase
+    ) === null
+    && mp_managed_customer_identity_dispatch_database_config_from(
+        $shortWorkerPassword,
+        $portalDatabase
+    ) === null
+    && mp_managed_customer_identity_dispatch_database_config_from(
+        $reusedPortalPrincipal,
+        $portalDatabase
+    ) === null
+    && mp_managed_customer_identity_dispatch_database_config_from(
+        $reusedPortalCredential,
+        $portalDatabase
+    ) === null
+    && mp_managed_customer_identity_dispatch_database_config_from(
+        $validConfig,
+        $injectedDatabase
+    ) === null,
+    'worker database config requires separate credentials and reuses only safe portal location facts');
+
 $signed = mp_managed_customer_identity_sign_request('{"test":true}', str_repeat('a', 64), 1788000000);
 mcid_check($signed === [
     'timestamp'=>'1788000000',
@@ -195,11 +251,15 @@ mcid_check(mp_managed_customer_identity_validate_response($rawReceipt, 200, $raw
     && mp_managed_customer_identity_validate_response($rawReceipt, 202, $rawEvent, $event) === 'http_202',
     'only HTTP 200 with the exact deterministic receipt acknowledges delivery');
 mcid_check(mp_managed_customer_identity_failure_terminal('http_409')
-    && mp_managed_customer_identity_failure_terminal('http_401')
+    && mp_managed_customer_identity_failure_terminal('http_400')
+    && !mp_managed_customer_identity_failure_terminal('http_401')
+    && !mp_managed_customer_identity_failure_terminal('http_403')
+    && !mp_managed_customer_identity_failure_terminal('http_404')
+    && !mp_managed_customer_identity_failure_terminal('http_405')
     && !mp_managed_customer_identity_failure_terminal('http_503')
     && !mp_managed_customer_identity_failure_terminal('transport_error')
     && mp_managed_customer_identity_safe_error('secret customer detail') === 'delivery_failed',
-    'permanent receiver refusals dead-letter while ambiguous outcomes retry without storing detail');
+    'semantic refusals dead-letter while repairable receiver and auth failures retry safely');
 mcid_check([
     mp_managed_customer_identity_backoff_seconds(1),
     mp_managed_customer_identity_backoff_seconds(2),

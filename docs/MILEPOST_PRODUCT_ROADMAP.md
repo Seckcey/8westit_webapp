@@ -66,7 +66,10 @@ This is still unshipped source. It performs no backfill and adds no invitation, 
 delivery, billing mutation, endpoint control, or active network call. A default-off ID-v2 delivery worker now
 matches the exact receipt endpoint, signing context, and deterministic response, but the sample switch is
 false, the allowlists are empty, the dedicated secret is absent, and no scheduler exists. The migration has
-not been applied and the source has not been deployed. Initial onboarding does
+not been applied and the source has not been deployed. The worker also refuses to use the portal-wide database
+principal: activation requires a separate protected `db_user`/`db_pass` whose grants are limited to the three
+identity-delivery tables and six outbox state columns, with the real MySQL proof required on pull requests.
+Initial onboarding does
 freeze a normal Safeharbor v1 row, which is immediately eligible for the existing live one-minute worker under
 its current allowlist; therefore the first production apply requires a separately authorized and trapped
 Safeharbor canary or sender-off window. The v1 wire bytes and worker stay separate and unchanged. See

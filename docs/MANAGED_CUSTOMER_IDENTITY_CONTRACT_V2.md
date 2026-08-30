@@ -76,8 +76,10 @@ The Milepost producer fails closed on the wrong provider tenant, identity UUID/s
 replays, source gaps, or any mismatch between the locked local client, the frozen v1 event, and the current v2
 event. Its outer transaction also rolls back a client rename/delete when v2 insertion fails. The sender proves
 the immutable binding and complete ordered lineage again under lock, accepts only ID's exact deterministic
-HTTP 200 receipt, and retries an ambiguous outcome using byte-identical JSON. A permanent 4xx refusal
-dead-letters the row; an unconfirmed or dead-lettered earlier version blocks every later version. The
+HTTP 200 receipt, and retries an ambiguous outcome using byte-identical JSON. Immutable semantic refusals
+(`400`, `409`, `413`, `422`) dead-letter immediately; repairable receiver-gate, authentication, and route
+states (`401`, `403`, `404`, `405`) retry on the bounded schedule. An unconfirmed or dead-lettered earlier
+version blocks every later version. The
 separately reviewed 8 West ID boundary remains receipt-only and default-off; this source does not call it.
 
 An `inactive` event must preserve identity and service history. Whether it merely marks the customer for human
@@ -98,9 +100,12 @@ Activation still needs a separately reviewed release:
    current receiver/transport and exact allowlist, or establish a separately approved sender-off maintenance
    window. The new v1 row is immediately eligible for the existing worker even though ID v2 stays dark;
 5. independently review this default-off delivery worker against ID's exact current receipt implementation,
-   merge both prerequisite Milepost PRs plus this stacked slice, run exact-main CI, and deploy it while the
-   switch remains false, all allowlists remain empty, the secret remains absent, and no scheduler exists;
-6. separately install one dedicated secret on both applications without printing it, enable only the exact
+   merge both prerequisite Milepost PRs plus this stacked slice, run exact-main CI including the real MySQL
+   job, and deploy it while the switch remains false, all allowlists remain empty, both worker credentials
+   remain absent, and no scheduler exists;
+6. create and verify the dedicated column-limited MySQL worker account, then install its `db_user`/`db_pass`
+   only in protected config. Separately install one dedicated HMAC secret on both applications without
+   printing either credential. Enable only the exact
    non-master customer UUID canary, run one trapped manual tick, and verify the same immutable receipt on both
    sides before considering a recurring schedule or tenant-wide route;
 7. choose product grants and inactive-customer behavior without granting Coastmark billing access or Milepost

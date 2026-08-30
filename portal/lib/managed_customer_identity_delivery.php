@@ -160,6 +160,88 @@ function mp_managed_customer_identity_dispatch_transport(): ?array
     );
 }
 
+/**
+ * Build the dedicated worker connection without accepting a second host/schema authority.
+ *
+ * The worker reuses only the portal's protected host, port, schema, and charset facts. Its
+ * username and password are separate, mandatory secrets inside the dispatch block, so an
+ * enabled worker can never silently fall back to the portal-wide database principal.
+ *
+ * @return array{host:string,port:?int,name:string,charset:string,user:string,pass:string}|null
+ */
+function mp_managed_customer_identity_dispatch_database_config_from(
+    mixed $dispatch,
+    mixed $database
+): ?array {
+    if (!is_array($dispatch) || !is_array($database)) return null;
+
+    $host = $database['host'] ?? null;
+    $name = $database['name'] ?? null;
+    $charset = $database['charset'] ?? null;
+    $portRaw = $database['port'] ?? null;
+    $portalUser = $database['user'] ?? null;
+    $portalPass = $database['pass'] ?? null;
+    $user = $dispatch['db_user'] ?? null;
+    $pass = $dispatch['db_pass'] ?? null;
+
+    if (!is_string($host) || preg_match('/^[A-Za-z0-9_.:-]{1,255}$/D', $host) !== 1
+        || !is_string($name) || preg_match('/^[A-Za-z0-9_]{1,64}$/D', $name) !== 1
+        || $charset !== 'utf8mb4'
+        || !is_string($portalUser) || !is_string($portalPass)
+        || !is_string($user) || preg_match('/^[A-Za-z0-9_.-]{1,64}$/D', $user) !== 1
+        || !is_string($pass) || strlen($pass) < 32 || strlen($pass) > 512
+        || preg_match('/[\x00-\x1F\x7F]/D', $pass) === 1
+        || hash_equals($portalUser, $user) || hash_equals($portalPass, $pass)) {
+        return null;
+    }
+
+    $port = null;
+    if ($portRaw !== null && $portRaw !== '') {
+        if (is_int($portRaw)) {
+            $port = $portRaw;
+        } elseif (is_string($portRaw) && preg_match('/^[0-9]{1,5}$/D', $portRaw) === 1) {
+            $port = (int)$portRaw;
+        } else {
+            return null;
+        }
+        if ($port < 1 || $port > 65535) return null;
+    }
+
+    return [
+        'host' => $host,
+        'port' => $port,
+        'name' => $name,
+        'charset' => $charset,
+        'user' => $user,
+        'pass' => $pass,
+    ];
+}
+
+/** Open only the dedicated, least-privilege identity-delivery connection. */
+function mp_managed_customer_identity_dispatch_database(): PDO
+{
+    $database = mp_managed_customer_identity_dispatch_database_config_from(
+        cfg('managed_customer_identity_dispatch', []),
+        cfg('db', [])
+    );
+    if ($database === null) {
+        throw new TenantLifecycleInvalid(
+            'managed customer identity dispatch database configuration is invalid'
+        );
+    }
+
+    $port = $database['port'] === null ? '' : ';port=' . $database['port'];
+    $dsn = 'mysql:host=' . $database['host'] . $port
+        . ';dbname=' . $database['name'] . ';charset=' . $database['charset'];
+    $pdo = new PDO($dsn, $database['user'], $database['pass'], [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES => false,
+    ]);
+    $pdo->exec("SET time_zone = '+00:00'");
+    return $pdo;
+}
+
 /** Domain-separated HMAC that exactly matches the 8 West ID v2 receiver. */
 function mp_managed_customer_identity_sign_request(
     string $rawBody,
@@ -540,8 +622,7 @@ function mp_managed_customer_identity_post(
 function mp_managed_customer_identity_failure_terminal(string $error): bool
 {
     return in_array($error, [
-        'http_400', 'http_401', 'http_403', 'http_404', 'http_405',
-        'http_409', 'http_413', 'http_415', 'http_422',
+        'http_400', 'http_409', 'http_413', 'http_422',
         'invalid_frozen_event',
     ], true);
 }
