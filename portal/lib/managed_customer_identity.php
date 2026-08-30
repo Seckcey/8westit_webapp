@@ -521,11 +521,21 @@ function mp_managed_customer_identity_upgrade_v1_history(
         $sourceVersion,
         $displayName
     );
-    $sql = 'SELECT * FROM managed_customer_outbox
-             WHERE tenant_id = ? AND suite_customer_id = ? AND source_version <= ?
-             ORDER BY source_version ASC';
-    if ((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') $sql .= ' FOR UPDATE';
-    $statement = tenant_prepare($pdo, $sql, $tenantId);
+    $statement = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+        ? tenant_prepare(
+            $pdo,
+            'SELECT * FROM managed_customer_outbox
+              WHERE tenant_id = ? AND suite_customer_id = ? AND source_version <= ?
+              ORDER BY source_version ASC',
+            $tenantId
+        )
+        : tenant_prepare(
+            $pdo,
+            'SELECT * FROM managed_customer_outbox
+              WHERE tenant_id = ? AND suite_customer_id = ? AND source_version <= ?
+              ORDER BY source_version ASC FOR UPDATE',
+            $tenantId
+        );
     if ($statement->execute([$tenantId, $customerId, $sourceVersion]) !== true) {
         throw new TenantLifecycleInvalid('managed customer identity upgrade history lookup failed');
     }
@@ -563,13 +573,25 @@ function mp_managed_customer_identity_upgrade_existing_rows(
     int $tenantId,
     string $customerId
 ): array {
-    $sql = 'SELECT id,tenant_id,suite_customer_id,event_id,source_version,status,payload_json,
-                   attempts,max_attempts,error_code,http_status,next_attempt_at,delivered_at,
-                   dead_lettered_at,created_at
-              FROM managed_customer_identity_outbox
-             WHERE tenant_id = ? AND suite_customer_id = ? ORDER BY source_version ASC';
-    if ((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') $sql .= ' FOR UPDATE';
-    $statement = tenant_prepare($pdo, $sql, $tenantId);
+    $statement = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+        ? tenant_prepare(
+            $pdo,
+            'SELECT id,tenant_id,suite_customer_id,event_id,source_version,status,payload_json,
+                    attempts,max_attempts,error_code,http_status,next_attempt_at,delivered_at,
+                    dead_lettered_at,created_at
+               FROM managed_customer_identity_outbox
+              WHERE tenant_id = ? AND suite_customer_id = ? ORDER BY source_version ASC',
+            $tenantId
+        )
+        : tenant_prepare(
+            $pdo,
+            'SELECT id,tenant_id,suite_customer_id,event_id,source_version,status,payload_json,
+                    attempts,max_attempts,error_code,http_status,next_attempt_at,delivered_at,
+                    dead_lettered_at,created_at
+               FROM managed_customer_identity_outbox
+              WHERE tenant_id = ? AND suite_customer_id = ? ORDER BY source_version ASC FOR UPDATE',
+            $tenantId
+        );
     if ($statement->execute([$tenantId, $customerId]) !== true) {
         throw new TenantLifecycleInvalid('managed customer identity upgrade event lookup failed');
     }
@@ -582,12 +604,20 @@ function mp_managed_customer_identity_upgrade_binding_keys(
     string $customerId,
     string $identityTenantSlug
 ): array {
-    $sql = 'SELECT tenant_id,suite_customer_id,identity_tenant_slug,weekly_report_email,
-                   owner_invite_email,owner_role,created_at
-              FROM managed_customer_identity_bindings
-             WHERE suite_customer_id = ? OR identity_tenant_slug = ? ORDER BY tenant_id,suite_customer_id';
-    if ((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') $sql .= ' FOR UPDATE';
-    $statement = $pdo->prepare($sql);
+    $statement = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+        ? $pdo->prepare(
+            'SELECT tenant_id,suite_customer_id,identity_tenant_slug,weekly_report_email,
+                    owner_invite_email,owner_role,created_at
+               FROM managed_customer_identity_bindings
+              WHERE suite_customer_id = ? OR identity_tenant_slug = ? ORDER BY tenant_id,suite_customer_id'
+        )
+        : $pdo->prepare(
+            'SELECT tenant_id,suite_customer_id,identity_tenant_slug,weekly_report_email,
+                    owner_invite_email,owner_role,created_at
+               FROM managed_customer_identity_bindings
+              WHERE suite_customer_id = ? OR identity_tenant_slug = ? ORDER BY tenant_id,suite_customer_id
+              FOR UPDATE'
+        );
     if (!$statement instanceof PDOStatement
         || $statement->execute([$customerId, $identityTenantSlug]) !== true) {
         throw new TenantLifecycleInvalid('managed customer identity upgrade binding lookup failed');
@@ -607,14 +637,23 @@ function mp_managed_customer_identity_upgrade_event_key(
     string $eventId,
     int $sourceVersion
 ): ?array {
-    $sql = 'SELECT id,tenant_id,suite_customer_id,event_id,source_version,status,payload_json,
-                   attempts,max_attempts,error_code,http_status,next_attempt_at,delivered_at,
-                   dead_lettered_at,created_at
-              FROM managed_customer_identity_outbox
-             WHERE event_id = ? OR (suite_customer_id = ? AND source_version = ?)
-             ORDER BY id ASC';
-    if ((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') $sql .= ' FOR UPDATE';
-    $statement = $pdo->prepare($sql);
+    $statement = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+        ? $pdo->prepare(
+            'SELECT id,tenant_id,suite_customer_id,event_id,source_version,status,payload_json,
+                    attempts,max_attempts,error_code,http_status,next_attempt_at,delivered_at,
+                    dead_lettered_at,created_at
+               FROM managed_customer_identity_outbox
+              WHERE event_id = ? OR (suite_customer_id = ? AND source_version = ?)
+              ORDER BY id ASC'
+        )
+        : $pdo->prepare(
+            'SELECT id,tenant_id,suite_customer_id,event_id,source_version,status,payload_json,
+                    attempts,max_attempts,error_code,http_status,next_attempt_at,delivered_at,
+                    dead_lettered_at,created_at
+               FROM managed_customer_identity_outbox
+              WHERE event_id = ? OR (suite_customer_id = ? AND source_version = ?)
+              ORDER BY id ASC FOR UPDATE'
+        );
     if (!$statement instanceof PDOStatement
         || $statement->execute([$eventId, $customerId, $sourceVersion]) !== true) {
         throw new TenantLifecycleInvalid('managed customer identity upgrade event-key lookup failed');
