@@ -598,67 +598,115 @@ function mp_managed_customer_identity_upgrade_existing_rows(
     return $statement->fetchAll();
 }
 
-/** @return list<array<string,mixed>> */
+/** @return list<int> */
+function mp_managed_customer_identity_upgrade_tenant_ids(PDO $pdo, int $requiredTenantId): array
+{
+    $statement = $pdo->query('SELECT id FROM tenants ORDER BY id ASC');
+    if (!$statement instanceof PDOStatement) {
+        throw new TenantLifecycleInvalid('managed customer identity upgrade tenant registry lookup failed');
+    }
+    $tenantIds = [];
+    foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $value) {
+        $tenantId = (int)$value;
+        if ($tenantId <= 0 || in_array($tenantId, $tenantIds, true)) {
+            throw new TenantLifecycleInvalid('managed customer identity upgrade tenant registry conflicts');
+        }
+        $tenantIds[] = $tenantId;
+    }
+    if (!in_array($requiredTenantId, $tenantIds, true)) {
+        throw new TenantLifecycleInvalid('managed customer identity upgrade tenant registry changed');
+    }
+    return $tenantIds;
+}
+
+/** @param list<int> $tenantIds @return list<array<string,mixed>> */
 function mp_managed_customer_identity_upgrade_binding_keys(
     PDO $pdo,
+    array $tenantIds,
     string $customerId,
     string $identityTenantSlug
 ): array {
-    $statement = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
-        ? $pdo->prepare(
-            'SELECT tenant_id,suite_customer_id,identity_tenant_slug,weekly_report_email,
-                    owner_invite_email,owner_role,created_at
-               FROM managed_customer_identity_bindings
-              WHERE suite_customer_id = ? OR identity_tenant_slug = ? ORDER BY tenant_id,suite_customer_id'
-        )
-        : $pdo->prepare(
-            'SELECT tenant_id,suite_customer_id,identity_tenant_slug,weekly_report_email,
-                    owner_invite_email,owner_role,created_at
-               FROM managed_customer_identity_bindings
-              WHERE suite_customer_id = ? OR identity_tenant_slug = ? ORDER BY tenant_id,suite_customer_id
-              FOR UPDATE'
-        );
-    if (!$statement instanceof PDOStatement
-        || $statement->execute([$customerId, $identityTenantSlug]) !== true) {
-        throw new TenantLifecycleInvalid('managed customer identity upgrade binding lookup failed');
+    $rows = [];
+    foreach ($tenantIds as $tenantId) {
+        if (!is_int($tenantId) || $tenantId <= 0) {
+            throw new TenantLifecycleInvalid('managed customer identity upgrade tenant key is invalid');
+        }
+        $statement = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+            ? tenant_prepare(
+                $pdo,
+                'SELECT tenant_id,suite_customer_id,identity_tenant_slug,weekly_report_email,
+                        owner_invite_email,owner_role,created_at
+                   FROM managed_customer_identity_bindings
+                  WHERE tenant_id = ?
+                    AND (suite_customer_id = ? OR identity_tenant_slug = ?)
+                  ORDER BY suite_customer_id',
+                $tenantId
+            )
+            : tenant_prepare(
+                $pdo,
+                'SELECT tenant_id,suite_customer_id,identity_tenant_slug,weekly_report_email,
+                        owner_invite_email,owner_role,created_at
+                   FROM managed_customer_identity_bindings
+                  WHERE tenant_id = ?
+                    AND (suite_customer_id = ? OR identity_tenant_slug = ?)
+                  ORDER BY suite_customer_id FOR UPDATE',
+                $tenantId
+            );
+        if ($statement->execute([$tenantId, $customerId, $identityTenantSlug]) !== true) {
+            throw new TenantLifecycleInvalid('managed customer identity upgrade binding lookup failed');
+        }
+        foreach ($statement->fetchAll() as $row) $rows[] = $row;
     }
-    return $statement->fetchAll();
+    return $rows;
 }
 
 /**
  * Global immutable-key probe. Both keys are globally unique in the protected schema, so an operator must
  * detect a conflicting tenant during plan as well as rely on the final database insert guard during apply.
  *
+ * @param list<int> $tenantIds
  * @return array<string,mixed>|null
  */
 function mp_managed_customer_identity_upgrade_event_key(
     PDO $pdo,
+    array $tenantIds,
     string $customerId,
     string $eventId,
     int $sourceVersion
 ): ?array {
-    $statement = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
-        ? $pdo->prepare(
-            'SELECT id,tenant_id,suite_customer_id,event_id,source_version,status,payload_json,
-                    attempts,max_attempts,error_code,http_status,next_attempt_at,delivered_at,
-                    dead_lettered_at,created_at
-               FROM managed_customer_identity_outbox
-              WHERE event_id = ? OR (suite_customer_id = ? AND source_version = ?)
-              ORDER BY id ASC'
-        )
-        : $pdo->prepare(
-            'SELECT id,tenant_id,suite_customer_id,event_id,source_version,status,payload_json,
-                    attempts,max_attempts,error_code,http_status,next_attempt_at,delivered_at,
-                    dead_lettered_at,created_at
-               FROM managed_customer_identity_outbox
-              WHERE event_id = ? OR (suite_customer_id = ? AND source_version = ?)
-              ORDER BY id ASC FOR UPDATE'
-        );
-    if (!$statement instanceof PDOStatement
-        || $statement->execute([$eventId, $customerId, $sourceVersion]) !== true) {
-        throw new TenantLifecycleInvalid('managed customer identity upgrade event-key lookup failed');
+    $rows = [];
+    foreach ($tenantIds as $tenantId) {
+        if (!is_int($tenantId) || $tenantId <= 0) {
+            throw new TenantLifecycleInvalid('managed customer identity upgrade tenant key is invalid');
+        }
+        $statement = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+            ? tenant_prepare(
+                $pdo,
+                'SELECT id,tenant_id,suite_customer_id,event_id,source_version,status,payload_json,
+                        attempts,max_attempts,error_code,http_status,next_attempt_at,delivered_at,
+                        dead_lettered_at,created_at
+                   FROM managed_customer_identity_outbox
+                  WHERE tenant_id = ?
+                    AND (event_id = ? OR (suite_customer_id = ? AND source_version = ?))
+                  ORDER BY id ASC',
+                $tenantId
+            )
+            : tenant_prepare(
+                $pdo,
+                'SELECT id,tenant_id,suite_customer_id,event_id,source_version,status,payload_json,
+                        attempts,max_attempts,error_code,http_status,next_attempt_at,delivered_at,
+                        dead_lettered_at,created_at
+                   FROM managed_customer_identity_outbox
+                  WHERE tenant_id = ?
+                    AND (event_id = ? OR (suite_customer_id = ? AND source_version = ?))
+                  ORDER BY id ASC FOR UPDATE',
+                $tenantId
+            );
+        if ($statement->execute([$tenantId, $eventId, $customerId, $sourceVersion]) !== true) {
+            throw new TenantLifecycleInvalid('managed customer identity upgrade event-key lookup failed');
+        }
+        foreach ($statement->fetchAll() as $row) $rows[] = $row;
     }
-    $rows = $statement->fetchAll();
     if (count($rows) > 1) {
         throw new TenantLifecycleInvalid('managed customer identity upgrade event keys disagree');
     }
@@ -774,8 +822,10 @@ function mp_managed_customer_identity_upgrade_client(
         ),
         $v1Events
     );
+    $tenantIds = mp_managed_customer_identity_upgrade_tenant_ids($pdo, $tenantId);
     $bindingKeys = mp_managed_customer_identity_upgrade_binding_keys(
         $pdo,
+        $tenantIds,
         $expectedCustomerId,
         $identityTenantSlug
     );
@@ -801,6 +851,7 @@ function mp_managed_customer_identity_upgrade_client(
     foreach ($payloads as $payload) {
         $eventKeyRows[] = mp_managed_customer_identity_upgrade_event_key(
             $pdo,
+            $tenantIds,
             $expectedCustomerId,
             (string)$payload['event_id'],
             (int)$payload['source_version']
