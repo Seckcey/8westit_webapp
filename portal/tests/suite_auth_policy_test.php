@@ -130,9 +130,9 @@ $deploymentDocPath = dirname(__DIR__, 2) . '/docs/deployment/ID_SSO_HANDOFF_READ
 $deploymentDoc = file_get_contents($deploymentDocPath);
 policy_check(is_string($deploymentDoc), 'ID SSO handoff deployment record was unreadable');
 $releaseOrder = [
-    '1. Deploy ID PR #80',
-    '2. Deploy Milepost PR #422 source while',
-    '3. Bootstrap and prove the canonical shared-release implementation',
+    '1. After a separate ID deployment approval',
+    '2. After a separate Milepost deployment approval',
+    '3. Separately review and approve the protected one-field configuration repair',
     '4. Run the controller in plan mode with the exact final merged Milepost',
     '5. Only after a separate production/configuration approval',
     '6. Start a fresh normal ID session',
@@ -165,8 +165,15 @@ foreach ([
     );
 }
 policy_check(
-    str_contains($deploymentDoc, 'later PR #79 and PR #81 coordinated'),
+    str_contains($deploymentDoc, 'The 30-day remembered-browser check belongs to PR #79')
+        && str_contains($deploymentDoc, 'passkey one-tap option follows in PR #81'),
     'remembered-browser and passkey acceptance was not deferred to the later release',
+);
+policy_check(
+    str_contains($deploymentDoc, 'PR #422')
+        && str_contains($deploymentDoc, 'must not be used as')
+        && !str_contains($deploymentDoc, 'Deploy Milepost PR #422'),
+    'unrelated PR #422 was not explicitly excluded from this repair',
 );
 
 echo "suite_auth_policy_test: ok\n";
