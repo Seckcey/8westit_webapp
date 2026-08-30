@@ -96,8 +96,6 @@ function policy_approved_consumer_source(
     string $path,
     int $canonicalBytes,
     string $canonicalSha256,
-    int $knownMixedBytes,
-    string $knownMixedSha256,
 ): void {
     $raw = file_get_contents($path);
     policy_check(is_string($raw), 'approved consumer source was unreadable');
@@ -106,10 +104,9 @@ function policy_approved_consumer_source(
     if ($rawBytes === $canonicalBytes && hash_equals($canonicalSha256, $rawSha256)) {
         return;
     }
-    policy_check(
-        $rawBytes === $knownMixedBytes && hash_equals($knownMixedSha256, $rawSha256),
-        'consumer fixture was neither canonical nor the exact known Windows identity',
-    );
+    // Git may materialize any subset of LF line endings as CRLF on Windows.
+    // Accept that transport-only difference only when normalization reproduces
+    // the exact reviewed canonical bytes and digest.
     $normalized = str_replace("\r\n", "\n", $raw);
     policy_check(
         strlen($normalized) === $canonicalBytes
@@ -122,15 +119,11 @@ policy_approved_consumer_source(
     __DIR__ . '/../lib/auth.php',
     54_160,
     'c858e12663cc646c8f296e465402574fa8928a98bb446883df84f9e56375ed7f',
-    55_332,
-    'dc7ba39bbe7a4806a50f889843a1e66baf3fbdce33a26dd65c8ecd0eeb4856cb',
 );
 policy_approved_consumer_source(
     __DIR__ . '/../lib/suite_revocation.php',
     23_573,
     'ace59516b4b10b670308d0d8f16c0c7f3074728809655b3e4da5d82261e65d69',
-    24_144,
-    '7fd7fc1b9c0376abaf39f05c0955900d8d91620bd40541b7868d183939908d0e',
 );
 
 $deploymentDocPath = dirname(__DIR__, 2) . '/docs/deployment/ID_SSO_HANDOFF_READINESS_2026_08_29.md';
