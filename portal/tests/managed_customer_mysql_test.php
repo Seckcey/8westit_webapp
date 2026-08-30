@@ -288,6 +288,7 @@ try {
         throw new RuntimeException('fixture config unavailable');
     }
     require_once $libDir . DIRECTORY_SEPARATOR . 'managed_customer.php';
+    require_once $libDir . DIRECTORY_SEPARATOR . 'managed_customer_identity.php';
     $locker = new PDO($serverDsn . ';dbname=' . $schema, $user, $password, $options);
     $locker->exec("SET time_zone = '+00:00'");
     $workerPath = $repoRoot . '/portal/tests/managed_customer_mysql_worker.php';
