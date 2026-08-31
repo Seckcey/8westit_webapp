@@ -140,19 +140,24 @@ return [
     // --- 8 West ID suite SSO (Phase 1: signed suite cookie from id.8westit.com) ---
     // HARD KILL-SWITCH — DEFAULT OFF. While 'enabled' is false the portal ignores the
     // suite cookie entirely (lib/auth.php suite_sso_attempt() returns immediately).
-    // 'sso_secret' must be byte-identical to the 8 West ID issuer secret; it lives only
-    // in server config. User mapping: username == email local-part; unknown users are
-    // auto-provisioned (8 West ID is the master user list). House owner/admin and MSP owner/admin
-    // map to admin; house tech and msp_tech map to tech. msp_viewer and every client_* role are denied.
+    // User mapping: username == email local-part; unknown users are auto-provisioned
+    // (8 West ID is the master user list). House owner/admin and MSP owner/admin map
+    // to admin; house tech and msp_tech map to tech. msp_viewer and every client_* role are denied.
     'suite_sso' => [
         'enabled'     => false,
         'issuer'      => 'https://id.8westit.com',
+        // Legacy identity-token key. Required only while HS256 remains in
+        // token_algorithms; remove this field after the accepted RS256-only drain.
         'sso_secret'  => 'CHANGE_ME_96_HEX',
+        // Always required, including in RS256-only mode. This purpose-specific
+        // field verifies the issuer's HMAC-signed authorization feed and is never
+        // used to verify or mint an identity token. During the legacy overlap its
+        // value is byte-identical to the issuer's authorization-feed HMAC key.
+        'authorization_feed_secret' => 'CHANGE_ME_96_HEX',
         'cookie_name' => 'ewid_token',
         // Deploy with both algorithms, flip ID, then leave RS256 only after
-        // the eight-hour legacy-token drain. KEEP sso_secret: token signing no
-        // longer needs it under RS256, but the separate authorization feed is
-        // still HMAC-signed with this server-only value.
+        // the eight-hour legacy-token drain. After contraction, remove sso_secret
+        // but KEEP authorization_feed_secret so request-time access stays verifiable.
         'token_algorithms' => ['HS256'],
         'jwks_url' => 'https://id.8westit.com/.well-known/jwks.json',
         'jwks_cache_path' => '/tmp/milepost-ewid-jwks.json',

@@ -90,7 +90,7 @@ t('A6: malformed mode destroys an existing authenticated uid before session rehy
     $rehydrateModeRefused && $rehydrateUidCleared);
 
 /* ── B. suite_jwt_verify: HS256 round-trip + every rejection path. ──────────────────────────── */
-$secret = 'EXAMPLE_SSO_SIGNING_KEY';
+$secret = str_repeat('a1', 32);
 $iss    = 'https://id.8westit.com';
 
 $b64 = static function (string $raw): string {
@@ -310,6 +310,7 @@ $CONFIG['suite_sso'] = [
     'enabled' => true,
     'cookie_name' => 'ewid_test',
     'sso_secret' => $secret,
+    'authorization_feed_secret' => $secret,
     'issuer' => $iss,
     'mfa_policy_mode' => 'off',
 ];
@@ -590,6 +591,7 @@ $CONFIG['suite_sso'] = [
     'enabled' => true,
     'cookie_name' => 'ewid_test',
     'sso_secret' => $secret,
+    'authorization_feed_secret' => $secret,
     'issuer' => $iss,
     'mfa_policy_mode' => 'off',
     'revocation_cache_path' => sys_get_temp_dir() . DIRECTORY_SEPARATOR

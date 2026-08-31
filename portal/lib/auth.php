@@ -16,6 +16,15 @@ const SUITE_MFA_POLICY_VERSION = 'suite-mfa-v1';
 const SUITE_MFA_METHODS = ['otp', 'recovery', 'mfa_trusted_device', 'passkey'];
 const SUITE_KNOWN_AMR = ['pwd', ...SUITE_MFA_METHODS];
 const SUITE_MFA_POLICY_MAX_AGE = 2592000;
+const MILEPOST_SUITE_ROLE_CONTRACT = 'milepost_operator_v1';
+const MILEPOST_SUITE_ROLE_MAP = [
+    'owner' => 'admin',
+    'admin' => 'admin',
+    'tech' => 'tech',
+    'msp_owner' => 'admin',
+    'msp_admin' => 'admin',
+    'msp_tech' => 'tech',
+];
 
 function suite_mfa_policy_mode(mixed $value): string
 {
@@ -397,10 +406,9 @@ function local_password_tenant_decision(int $tenantId, ?array $tenantRow): array
 function suite_sso_local_role(mixed $suiteRole): ?string
 {
     if (!is_string($suiteRole)) return null;
-    if (in_array($suiteRole, ['owner', 'admin', 'msp_owner', 'msp_admin'], true)) return 'admin';
-    if ($suiteRole === 'tech' || $suiteRole === 'msp_tech') return 'tech';
-    // Milepost has no read-only local role. msp_viewer and every client_* role fail closed.
-    return null;
+    // Milepost has no read-only local role. msp_viewer, readonly, custodian,
+    // every client_* role, and every unknown value fail closed.
+    return MILEPOST_SUITE_ROLE_MAP[$suiteRole] ?? null;
 }
 
 /** @return array{present:bool,valid:bool,version:?string} */
@@ -1118,13 +1126,13 @@ function logout(): void
 }
 
 /**
- * Central 8 West ID sign-out endpoint for browser logout handoff.
+ * Validated 8 West ID base for browser launch and logout handoffs.
  *
  * The issuer is server configuration, never request input. Still, refuse
- * malformed or non-HTTPS values so a bad config cannot turn logout into an
- * open redirect. The production default matches the token issuer.
+ * malformed or non-HTTPS values so a bad config cannot create an open
+ * redirect. The production default matches the token issuer.
  */
-function suite_logout_url(): string
+function suite_issuer_base_url(): string
 {
     $default = 'https://id.8westit.com';
     $sso = cfg('suite_sso', []);
@@ -1142,7 +1150,25 @@ function suite_logout_url(): string
         $issuer = $default;
     }
 
-    return rtrim($issuer, '/') . '/logout.php';
+    return rtrim($issuer, '/');
+}
+
+/** Return through ID to this exact app, retaining only Milepost's local allow-list. */
+function suite_login_handoff_url(mixed $returnTo = null): string
+{
+    $query = ['product' => 'milepost'];
+    $safeReturn = safe_login_return_path($returnTo);
+    if ($safeReturn !== null) {
+        $query['return'] = $safeReturn;
+    }
+
+    return suite_issuer_base_url() . '/launch.php?'
+        . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+}
+
+function suite_logout_url(): string
+{
+    return suite_issuer_base_url() . '/logout.php';
 }
 
 /** CSRF token for forms. */
