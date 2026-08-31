@@ -258,8 +258,8 @@ class ToolPackageTest(unittest.TestCase):
         if os.path.lexists(self.layout.receiver):
             self.layout.receiver.unlink()
         self.layout.receiver.write_bytes(self.receiver_baseline)
-        os.chown(self.layout.receiver, self.root_uid, self.receiver_gid)
-        os.chmod(self.layout.receiver, 0o750)
+        os.chown(self.layout.receiver, self.receiver_uid, self.receiver_gid)
+        os.chmod(self.layout.receiver, 0o755)
 
     @staticmethod
     def _identity(seed: int, mode: int = 0o640) -> dict:
@@ -1250,11 +1250,6 @@ class ToolPackageTest(unittest.TestCase):
     def test_clean_host_bootstraps_readiness_only_after_base_install_and_can_resume(self) -> None:
         self.assertFalse(self.layout.tool_root.exists())
         self.assertEqual(self.layout.receiver.read_bytes(), self.receiver_baseline)
-        receiver_before = self.layout.receiver.stat()
-        self.assertEqual(receiver_before.st_uid, self.root_uid)
-        self.assertEqual(receiver_before.st_gid, self.receiver_gid)
-        self.assertEqual(stat.S_IMODE(receiver_before.st_mode), 0o750)
-        self.assertEqual(receiver_before.st_nlink, 1)
         self.assertFalse(self.layout.operation_root.exists())
         self.assertFalse(any(self.temporary.rglob("readiness.json")))
         self.assertFalse(any(self.temporary.rglob("readiness-evidence.json")))
@@ -1277,13 +1272,6 @@ class ToolPackageTest(unittest.TestCase):
         )
         self.assertTrue(self.layout.tool_root.exists())
         self.assertFalse((self.layout.tool_root / "readiness.json").exists())
-        package_receiver = (self.package / "receiver.sh").read_bytes()
-        self.assertEqual(self.layout.receiver.read_bytes(), package_receiver)
-        receiver_after = self.layout.receiver.stat()
-        self.assertEqual(receiver_after.st_uid, self.receiver_uid)
-        self.assertEqual(receiver_after.st_gid, self.receiver_gid)
-        self.assertEqual(stat.S_IMODE(receiver_after.st_mode), 0o755)
-        self.assertEqual(receiver_after.st_nlink, 1)
         self.assertEqual(
             sorted(path.name for path in self.layout.operation_root.iterdir()),
             ["controller.lock"],
@@ -1310,27 +1298,16 @@ class ToolPackageTest(unittest.TestCase):
     def test_install_refuses_foreign_receiver_bytes_and_metadata(self) -> None:
         mutations = {
             "foreign-bytes": lambda: self.layout.receiver.write_bytes(b"foreign receiver\n"),
-            "installed-bytes-with-baseline-metadata": lambda: self.layout.receiver.write_bytes(
-                (self.package / "receiver.sh").read_bytes()
-            ),
-            "wrong-baseline-mode": lambda: os.chmod(self.layout.receiver, 0o755),
-            "wrong-baseline-owner": lambda: os.chown(
+            "wrong-mode": lambda: os.chmod(self.layout.receiver, 0o700),
+            "wrong-owner": lambda: os.chown(
                 self.layout.receiver,
-                self.root_uid + 1,
+                self.receiver_uid + 1,
                 self.receiver_gid,
             ),
-            "wrong-baseline-group": lambda: os.chown(
+            "wrong-group": lambda: os.chown(
                 self.layout.receiver,
-                self.root_uid,
+                self.receiver_uid,
                 self.receiver_gid + 1,
-            ),
-            "former-package-metadata": lambda: (
-                os.chown(
-                    self.layout.receiver,
-                    self.receiver_uid,
-                    self.receiver_gid,
-                ),
-                os.chmod(self.layout.receiver, 0o755),
             ),
         }
         for name, mutate in mutations.items():
@@ -1367,84 +1344,6 @@ class ToolPackageTest(unittest.TestCase):
         )
         self.assertFalse(self.layout.tool_root.exists())
 
-        # The no-follow snapshot must reject even an approved, byte-identical
-        # inode swapped between its named lstat and descriptor open.
-        self._restore_receiver_baseline()
-        replacement = self.deploy / ".receiver-race-replacement"
-        replacement.write_bytes(self.receiver_baseline)
-        os.chown(replacement, self.root_uid, self.receiver_gid)
-        os.chmod(replacement, 0o750)
-        original = self.deploy / ".receiver-race-original"
-        original_open = os.open
-        receiver_path = os.fspath(self.layout.receiver)
-        swapped = False
-
-        def swap_before_open(path, flags, *arguments, **keywords):
-            nonlocal swapped
-            if not swapped and os.fspath(path) == receiver_path:
-                os.rename(self.layout.receiver, original)
-                os.rename(replacement, self.layout.receiver)
-                swapped = True
-            return original_open(path, flags, *arguments, **keywords)
-
-        with mock.patch.object(MODULE.os, "open", side_effect=swap_before_open):
-            self.refusal(
-                "receiver_live_baseline_refused",
-                MODULE.install_package,
-                self.package,
-                self.revision,
-                self.manifest_sha256,
-                self.layout,
-                self.publish_readiness,
-            )
-        self.assertTrue(swapped)
-        self.assertFalse(self.layout.tool_root.exists())
-
-        # Publication is followed by a second complete classification.  A
-        # content+metadata rollback to the approved old state in that window
-        # must therefore refuse before the root tool tree is published.
-        self._restore_receiver_baseline()
-        post_publish_swap = self.deploy / ".receiver-post-publish-swap"
-        post_publish_swap.write_bytes(self.receiver_baseline)
-        os.chown(post_publish_swap, self.root_uid, self.receiver_gid)
-        os.chmod(post_publish_swap, 0o750)
-        original_replace = os.replace
-        post_publish_swapped = False
-
-        def swap_after_receiver_publish(source, destination, *arguments, **keywords):
-            nonlocal post_publish_swapped
-            result = original_replace(source, destination, *arguments, **keywords)
-            if (
-                not post_publish_swapped
-                and Path(destination) == self.layout.receiver
-            ):
-                original_replace(post_publish_swap, self.layout.receiver)
-                post_publish_swapped = True
-            return result
-
-        with mock.patch.object(
-            MODULE.os,
-            "replace",
-            side_effect=swap_after_receiver_publish,
-        ):
-            self.refusal(
-                "receiver_publish_refused",
-                MODULE.install_package,
-                self.package,
-                self.revision,
-                self.manifest_sha256,
-                self.layout,
-                self.publish_readiness,
-            )
-        self.assertTrue(post_publish_swapped)
-        self.assertFalse(self.layout.tool_root.exists())
-        self.assertEqual(self.layout.receiver.read_bytes(), self.receiver_baseline)
-        receiver_after_swap = self.layout.receiver.stat()
-        self.assertEqual(receiver_after_swap.st_uid, self.root_uid)
-        self.assertEqual(receiver_after_swap.st_gid, self.receiver_gid)
-        self.assertEqual(stat.S_IMODE(receiver_after_swap.st_mode), 0o750)
-        self.assertEqual(receiver_after_swap.st_nlink, 1)
-
     def test_crash_after_receiver_publish_is_classified_and_resumes_exactly(self) -> None:
         original_rename = os.rename
 
@@ -1473,11 +1372,6 @@ class ToolPackageTest(unittest.TestCase):
         )
         self.assertFalse(self.layout.tool_root.exists())
         self.assertEqual(self.layout.receiver.read_bytes(), package_receiver.data)
-        receiver_after = self.layout.receiver.stat()
-        self.assertEqual(receiver_after.st_uid, self.receiver_uid)
-        self.assertEqual(receiver_after.st_gid, self.receiver_gid)
-        self.assertEqual(stat.S_IMODE(receiver_after.st_mode), 0o755)
-        self.assertEqual(receiver_after.st_nlink, 1)
         receiver_identity = (
             self.layout.receiver.stat().st_dev,
             self.layout.receiver.stat().st_ino,

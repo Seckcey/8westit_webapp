@@ -343,12 +343,7 @@ also proves it independently before any replacement. The only accepted initial
 state is the reviewed `dafa08808d17b84a366f9e18e940f790bcb35bb4` receiver
 (6,712 bytes, SHA-256
 `3231526ca3c404b7fe2b2e39e744d11a91e936085172e3345fe56608789da3df`) as a
-physical, single-link `root:mpdeploy` file with mode `0750`. The installer
-accepts that legacy ownership tuple only after independently proving the full
-pinned size and digest; it never pre-chowns or pre-chmods the live file. The only
-other accepted state is the byte-exact receiver in the verified package as a
-physical, single-link `mpdeploy:mpdeploy` file with mode `0755`, which is the
+physical, single-link `mpdeploy:mpdeploy` file with mode `0755`. The only other
+accepted state is the byte-exact receiver in the verified package, which is the
 explicit resume state after a crash between receiver publication and tool-root
-publication. Atomic publication normalizes the reviewed legacy receiver to that
-package ownership and mode. Crossed tuples, unknown bytes, or metadata drift are
-never overwritten.
+publication. Unknown bytes or metadata drift are never overwritten.

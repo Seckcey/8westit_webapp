@@ -1597,30 +1597,23 @@ def _classify_receiver_state(layout: Layout, package_receiver: Snapshot) -> str:
         "receiver_live_baseline_refused",
         max(layout.receiver_baseline_size, package_receiver.size),
     )
+    _need(
+        receiver.uid == layout.receiver_uid
+        and receiver.gid == layout.receiver_gid
+        and receiver.mode == 0o755
+        and receiver.nlink == 1,
+        "receiver_live_metadata_refused",
+    )
     if (
         receiver.size == layout.receiver_baseline_size
         and receiver.sha256 == layout.receiver_baseline_sha256
     ):
-        _need(
-            receiver.uid == layout.root_uid
-            and receiver.gid == layout.receiver_gid
-            and receiver.mode == 0o750
-            and receiver.nlink == 1,
-            "receiver_live_metadata_refused",
-        )
         return "baseline"
     if (
         receiver.size == package_receiver.size
         and receiver.sha256 == package_receiver.sha256
         and receiver.data == package_receiver.data
     ):
-        _need(
-            receiver.uid == layout.receiver_uid
-            and receiver.gid == layout.receiver_gid
-            and receiver.mode == 0o755
-            and receiver.nlink == 1,
-            "receiver_live_metadata_refused",
-        )
         return "installed"
     raise InstallRefusal("receiver_live_baseline_refused")
 
