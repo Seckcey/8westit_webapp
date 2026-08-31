@@ -343,7 +343,6 @@ const SHELLCHECK_SCRIPTS = Object.freeze([
   'tools/deploy/build_release.sh',
   'tools/deploy/confirm_deploy.sh',
   'tools/deploy/confirm_migration.sh',
-  'tools/deploy/feed_config_one_shot/launcher.sh',
   'tools/deploy/lib.sh',
   'tools/deploy/migration_lib.sh',
   'tools/deploy/receiver.sh',
@@ -351,7 +350,6 @@ const SHELLCHECK_SCRIPTS = Object.freeze([
   'tools/deploy/remote_apply.sh',
   'tools/deploy/remote_migrate.sh',
   'tools/deploy/revalidate_after_approval.sh',
-  'tools/deploy/run_feed_config_remote.sh',
   'tools/deploy/run_remote.sh',
   'tools/deploy/ssh_setup.sh',
   'tools/deploy/tests/onboarding_tutorial_migration_scenarios.sh',
@@ -448,7 +446,7 @@ function shellcheckGateViolations(block) {
 
   const scripts = extractShellcheckScripts(block);
   if (!scripts || JSON.stringify(scripts) !== JSON.stringify(SHELLCHECK_SCRIPTS)) add('script-list');
-  if (!/git ls-files -z 'agent-linux\/packaging\/\*' 'agent-linux\/scripts\/\*\.sh' \\\s*'agent-mac\/\*\.sh' 'tools\/deploy\/\*\.sh' 'tools\/deploy\/feed_config_one_shot\/\*\.sh' \\\s*'tools\/deploy\/tests\/\*\.sh'/.test(block) ||
+  if (!/git ls-files -z 'agent-linux\/packaging\/\*' 'agent-linux\/scripts\/\*\.sh' \\\s*'agent-mac\/\*\.sh' 'tools\/deploy\/\*\.sh' 'tools\/deploy\/tests\/\*\.sh'/.test(block) ||
       !/LC_ALL=C sort -z/.test(block) ||
       !/if \[ "\$\{#tracked_scripts\[@\]\}" -ne "\$\{#expected_scripts\[@\]\}" \]; then/.test(block) ||
       !/"\$\{tracked_scripts\[\$index\]\}" != "\$\{expected_scripts\[\$index\]\}"/.test(block)) {
