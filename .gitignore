@@ -26,8 +26,6 @@ portal/installers/mac/
 
 # Logs / scratch
 *.log
-__pycache__/
-*.py[cod]
 .DS_Store
 Thumbs.db
 

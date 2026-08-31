@@ -136,8 +136,8 @@ test('the receipt is published privately, no-clobber, atomically, and re-verifie
   assert.match(RECOVERY, /a matching successful migration receipt already exists/, 'must refuse a duplicate receipt');
 });
 
-/* ── 4. The receiver matches every reviewed literal EXACTLY and nothing else. ───────────────────────── */
-test('the receiver allow-lists exactly the reviewed literal commands and passes no arguments', () => {
+/* ── 4. The receiver matches the new literal EXACTLY and nothing else. ───────────────────────────────── */
+test('the receiver allow-lists exactly six literal commands and passes no arguments', () => {
   const m = RECOVERY_RECEIVER_CASES();
   assert.deepEqual(m, [
     'milepost-audit',
@@ -146,12 +146,7 @@ test('the receiver allow-lists exactly the reviewed literal commands and passes 
     'milepost-migrate-audit',
     'milepost-migrate',
     'milepost-migrate-recover-29515119556',
-    'milepost-feed-config-plan-20260830',
-    'milepost-feed-config-apply-20260830',
-    'milepost-feed-config-finalize-20260830',
-    'milepost-feed-config-recover-20260830',
-    'milepost-feed-config-rollback-20260830',
-  ], 'the receiver allow-list must be exactly these reviewed literals, in this order');
+  ], 'the receiver allow-list must be exactly these six literals, in this order');
 
   // SSH_ORIGINAL_COMMAND is matched, never split/expanded/evaluated.
   assert.ok(!/\$\(.*SSH_ORIGINAL_COMMAND/.test(RECEIVER), 'must never command-substitute SSH_ORIGINAL_COMMAND');
