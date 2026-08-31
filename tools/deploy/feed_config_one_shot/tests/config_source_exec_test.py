@@ -224,14 +224,23 @@ class ConfigSourceExecTest(unittest.TestCase):
         })
         return paths, environment
 
-    def run_supervisor_case(self, scenario: str, should_pass: bool = False) -> None:
+    def run_supervisor_case(
+        self,
+        scenario: str,
+        expected_reason: str | None = None,
+    ) -> None:
         if MODULE.fcntl is None or not hasattr(os, "fork"):
             self.skipTest("native Linux descriptor semantics required")
         paths, environment = self.supervisor_paths()
+        diagnostic = self.temporary / f"supervisor-{scenario}.refusal"
         pid = os.fork()
         if pid == 0:
             try:
-                for fd in range(3, 128):
+                # Production reaches this proof through a sterile exec with only
+                # fd 7/8/30/31. A forked test child can inherit arbitrary high
+                # runner descriptors, so reproduce the real boundary exactly
+                # instead of assuming every ambient fd is below 128.
+                for fd in MODULE._open_nonstandard_fds():
                     try:
                         os.close(fd)
                     except OSError:
@@ -324,14 +333,25 @@ class ConfigSourceExecTest(unittest.TestCase):
                         root_uid=self.uid,
                         root_gid=self.gid,
                     )
-                except MODULE.ConfigSourceRefusal:
-                    os._exit(81 if should_pass else 0)
-                os._exit(0 if should_pass else 82)
+                except MODULE.ConfigSourceRefusal as refusal:
+                    diagnostic.write_text(
+                        f"expected={expected_reason or 'success'} actual={refusal.code}\n",
+                        encoding="ascii",
+                    )
+                    if expected_reason is None:
+                        os._exit(81)
+                    os._exit(0 if refusal.code == expected_reason else 84)
+                os._exit(0 if expected_reason is None else 82)
             except BaseException:
                 os._exit(83)
         _, status = os.waitpid(pid, 0)
         self.assertTrue(os.WIFEXITED(status))
-        self.assertEqual(os.WEXITSTATUS(status), 0, scenario)
+        detail = (
+            diagnostic.read_text(encoding="ascii").strip()
+            if diagnostic.exists()
+            else "no refusal code"
+        )
+        self.assertEqual(os.WEXITSTATUS(status), 0, f"{scenario}: {detail}")
 
     def sudo_rule_fixture(self) -> dict[str, object]:
         root = Path(tempfile.mkdtemp(prefix="sudo-rule-proof-", dir=self.temporary))
@@ -520,46 +540,68 @@ class ConfigSourceExecTest(unittest.TestCase):
         self.assertEqual(os.WEXITSTATUS(status), 0)
 
     def test_accepts_exact_supervisor_flocks_and_marker_descriptors(self) -> None:
-        self.run_supervisor_case("success", should_pass=True)
+        ambient = os.open("/dev/null", os.O_RDONLY | os.O_CLOEXEC)
+        high_ambient = MODULE.fcntl.fcntl(
+            ambient,
+            MODULE.fcntl.F_DUPFD_CLOEXEC,
+            256,
+        )
+        os.close(ambient)
+        try:
+            self.run_supervisor_case("success")
+        finally:
+            os.close(high_ambient)
 
     def test_rejects_a_closed_supervisor_marker_descriptor(self) -> None:
-        self.run_supervisor_case("closed")
+        self.run_supervisor_case("closed", "supervisor_fd_inventory_refused")
 
     def test_rejects_a_substituted_supervisor_marker_descriptor(self) -> None:
-        self.run_supervisor_case("substituted")
+        self.run_supervisor_case("substituted", "supervisor_milepost_descriptor_refused")
 
     def test_rejects_a_same_inode_reopened_marker_without_inherited_flock(self) -> None:
-        self.run_supervisor_case("same-inode-reopened")
+        self.run_supervisor_case(
+            "same-inode-reopened",
+            "supervisor_milepost_flock_not_held",
+        )
 
     def test_rejects_a_supervisor_fd_environment_mismatch(self) -> None:
-        self.run_supervisor_case("fd-environment")
+        self.run_supervisor_case("fd-environment", "supervisor_fd_environment_refused")
 
     def test_rejects_an_extra_supervisor_environment_descriptor(self) -> None:
-        self.run_supervisor_case("extra-environment")
+        self.run_supervisor_case("extra-environment", "supervisor_environment_refused")
 
     def test_rejects_a_supervisor_common_flag_mismatch(self) -> None:
-        self.run_supervisor_case("common-flag")
+        self.run_supervisor_case("common-flag", "supervisor_common_flag_refused")
 
     def test_rejects_a_missing_supervisor_common_key(self) -> None:
-        self.run_supervisor_case("missing-common-key")
+        self.run_supervisor_case("missing-common-key", "supervisor_run_id_refused")
 
     def test_rejects_a_noncanonical_supervisor_run_id(self) -> None:
-        self.run_supervisor_case("run-id")
+        self.run_supervisor_case("run-id", "supervisor_run_id_refused")
 
     def test_rejects_a_supervisor_common_identity_mismatch(self) -> None:
-        self.run_supervisor_case("common-identity")
+        self.run_supervisor_case("common-identity", "supervisor_app_root_refused")
 
     def test_rejects_swapped_supervisor_parent_identities(self) -> None:
-        self.run_supervisor_case("swapped-parent-identities")
+        self.run_supervisor_case(
+            "swapped-parent-identities",
+            "supervisor_app_root_refused",
+        )
 
     def test_rejects_forced_equal_supervisor_parent_identities(self) -> None:
-        self.run_supervisor_case("forced-equal-parent-identities")
+        self.run_supervisor_case(
+            "forced-equal-parent-identities",
+            "supervisor_app_root_refused",
+        )
 
     def test_rejects_a_supervisor_marker_token_mismatch(self) -> None:
-        self.run_supervisor_case("token")
+        self.run_supervisor_case("token", "supervisor_milepost_owner_changed")
 
     def test_rejects_a_supervisor_marker_identity_mismatch(self) -> None:
-        self.run_supervisor_case("identity")
+        self.run_supervisor_case(
+            "identity",
+            "supervisor_milepost_owner_metadata_refused",
+        )
 
     def test_rejects_forged_fdinfo_for_a_different_inode(self) -> None:
         opened_fd = os.open(self.config, os.O_RDONLY | os.O_NOFOLLOW)
