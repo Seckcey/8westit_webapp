@@ -2,10 +2,13 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
-require_once __DIR__ . '/../lib/managed_customer.php';
+require_once __DIR__ . '/../lib/managed_customer_identity.php';
+require_once __DIR__ . '/../lib/managed_customer_web_onboarding.php';
 require_once __DIR__ . '/../lib/onboarding.php';
 enforce_https();
 $user = require_login();
+$isAdmin = ($user['role'] ?? '') === 'admin';
+$actorUserId = (int)($user['id'] ?? 0);
 $fromOnboarding = (string)($_POST['onboarding'] ?? $_GET['onboarding'] ?? '') === '1';
 
 // PRG: read + clear the typed flash stashed by the last POST. ['ok'|'err', msg] or null
@@ -13,33 +16,65 @@ $flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
-    if (($_POST['action'] ?? '') === 'add') {
-        $name = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 128);
-        $notes = trim((string)($_POST['notes'] ?? ''));
-        if ($name === '') {
-            $_SESSION['mp_flash'] = ['err', 'Client name is required.'];
-        } elseif (mp_house_reclaim_client_name_reserved(tenant_require(), $name)) {
-            $_SESSION['mp_flash'] = ['err', 'That client name is reserved for tenant lifecycle recovery.'];
-        } else {
-            try {
-                mp_active_tenant_write(db(), tenant_require(), static function (PDO $pdo) use ($name, $notes): void {
-                    mp_managed_customer_create_client($pdo, tenant_require(), $name, $notes);
-                });
-                $_SESSION['mp_flash'] = ['ok', 'Client added.'];
-            } catch (PDOException $e) {
-                $_SESSION['mp_flash'] = ['err', 'A client with that name already exists.'];
-            } catch (Throwable $e) {
-                $_SESSION['mp_flash'] = ['err', 'Client creation was refused because the tenant is no longer active.'];
-            }
+    $action = (string)($_POST['action'] ?? '');
+    if ($action === 'delete' && !$isAdmin) {
+        unset($_SESSION['mp_customer_onboarding_plan']);
+        $_SESSION['mp_flash'] = ['err', 'Only an admin can remove a customer.'];
+    } elseif (in_array($action, ['plan_identity', 'apply_identity', 'cancel_identity', 'add'], true)
+        && !$isAdmin) {
+        unset($_SESSION['mp_customer_onboarding_plan']);
+        $_SESSION['mp_flash'] = ['err', 'Only an admin can add a customer.'];
+    } elseif ($action === 'plan_identity') {
+        unset($_SESSION['mp_customer_onboarding_plan']);
+        try {
+            $_SESSION['mp_customer_onboarding_plan'] = mp_managed_customer_web_onboarding_plan(
+                db(),
+                tenant_require(),
+                $actorUserId,
+                $_POST
+            );
+            $_SESSION['mp_flash'] = ['ok', 'Nothing has been created yet. Check the customer details below.'];
+        } catch (InvalidArgumentException | TenantLifecycleInvalid $e) {
+            $_SESSION['mp_flash'] = ['err', $e->getMessage()];
+        } catch (Throwable $e) {
+            $_SESSION['mp_flash'] = ['err', 'Customer planning is temporarily unavailable. Nothing was created.'];
         }
-    } elseif (($_POST['action'] ?? '') === 'delete') {
+    } elseif ($action === 'apply_identity') {
+        $plan = $_SESSION['mp_customer_onboarding_plan'] ?? null;
+        unset($_SESSION['mp_customer_onboarding_plan']);
+        try {
+            if (!is_array($plan)) {
+                throw new TenantLifecycleInvalid('The customer review expired. Please review it again.');
+            }
+            mp_managed_customer_web_onboarding_apply(
+                db(),
+                tenant_require(),
+                $actorUserId,
+                $plan
+            );
+            $_SESSION['mp_flash'] = [
+                'ok',
+                'Customer created. Safeharbor and 8 West ID delivery will use the reviewed rollout gates.',
+            ];
+        } catch (InvalidArgumentException | TenantLifecycleInvalid $e) {
+            $_SESSION['mp_flash'] = ['err', $e->getMessage() . ' Nothing was created; please review again.'];
+        } catch (Throwable $e) {
+            $_SESSION['mp_flash'] = ['err', 'Customer creation was refused. Nothing was created; please review again.'];
+        }
+    } elseif ($action === 'cancel_identity') {
+        unset($_SESSION['mp_customer_onboarding_plan']);
+        $_SESSION['mp_flash'] = ['ok', 'Customer setup cancelled. Nothing was created.'];
+    } elseif ($action === 'add') {
+        unset($_SESSION['mp_customer_onboarding_plan']);
+        $_SESSION['mp_flash'] = ['err', 'The old name-only customer path is closed. Use Review customer below.'];
+    } elseif ($action === 'delete') {
         $clientId = (int)($_POST['id'] ?? 0);
         try {
             $deleted = mp_active_tenant_write(
                 db(),
                 tenant_require(),
                 static function (PDO $pdo) use ($clientId): array {
-                    return mp_managed_customer_delete_client($pdo, tenant_require(), $clientId);
+                    return mp_managed_customer_identity_delete_client($pdo, tenant_require(), $clientId);
                 }
             );
             $_SESSION['mp_flash'] = !empty($deleted['ok'])
@@ -52,6 +87,18 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     // Post/Redirect/Get — a refresh/Back after this can't re-run the action.
     header('Location: clients.php' . ($fromOnboarding ? '?onboarding=1' : ''));
     exit;
+}
+
+$customerOnboardingPlan = $_SESSION['mp_customer_onboarding_plan'] ?? null;
+if (!$isAdmin
+    || !is_array($customerOnboardingPlan)
+    || !mp_managed_customer_web_onboarding_plan_current(
+        $customerOnboardingPlan,
+        tenant_require(),
+        $actorUserId
+    )) {
+    unset($_SESSION['mp_customer_onboarding_plan']);
+    $customerOnboardingPlan = null;
 }
 
 $clients = tenant_query(db(),
@@ -129,13 +176,15 @@ layout_header('Clients', $user);
         <td>
           <?php if (mp_house_reclaim_client_row_reserved($c)): ?>
             <span class="muted small">Reserved</span>
-          <?php else: ?>
+          <?php elseif ($isAdmin): ?>
           <form method="post" data-confirm="Remove <?= e($c['name']) ?>? Only an empty client can be removed.">
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="action" value="delete">
             <input type="hidden" name="id" value="<?= (int)$c['id'] ?>">
             <button class="btn-sm btn-ghost">Delete</button>
           </form>
+          <?php else: ?>
+            <span class="muted small">Admin only</span>
           <?php endif; ?>
         </td>
       </tr>
@@ -154,18 +203,55 @@ layout_header('Clients', $user);
   </table>
 </section>
 
+<?php if ($customerOnboardingPlan !== null): ?>
 <section class="card" data-mp-tour="clients-card">
-  <h3>Add a client</h3>
-  <p class="muted small">Create the business first; you can assign its computers when you deploy an agent.</p>
-  <form method="post" class="inline-form">
+  <h3>Review this customer</h3>
+  <p>Nothing has been created yet. Check these permanent starting details:</p>
+  <dl class="kv">
+    <dt>Business</dt><dd><?= e($customerOnboardingPlan['display_name']) ?></dd>
+    <dt>8 West ID name</dt><dd><?= e($customerOnboardingPlan['identity_tenant_slug']) ?></dd>
+    <dt>Weekly reports</dt><dd><?= e($customerOnboardingPlan['weekly_report_email']) ?></dd>
+    <dt>Customer portal owner</dt><dd><?= $customerOnboardingPlan['owner_invite_email'] === null
+        ? 'No invitation requested'
+        : e($customerOnboardingPlan['owner_invite_email']) . ' (request recorded; no email sent yet)' ?></dd>
+  </dl>
+  <p class="muted small">Create customer makes the Milepost record and durable Safeharbor/8 West ID delivery jobs together. It does not send an email, create billing, post an invoice, or control a computer.</p>
+  <div class="inline-form">
+    <form method="post" data-confirm="Create this customer with these permanent starting details?">
+      <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+      <input type="hidden" name="action" value="apply_identity">
+      <?php if ($fromOnboarding): ?><input type="hidden" name="onboarding" value="1"><?php endif; ?>
+      <button class="btn-primary" data-mp-tour="clients-submit">Create customer</button>
+    </form>
+    <form method="post">
+      <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+      <input type="hidden" name="action" value="cancel_identity">
+      <?php if ($fromOnboarding): ?><input type="hidden" name="onboarding" value="1"><?php endif; ?>
+      <button class="btn-sm btn-ghost">Cancel</button>
+    </form>
+  </div>
+</section>
+<?php elseif ($isAdmin): ?>
+<section class="card" data-mp-tour="clients-card">
+  <h3>Add a customer</h3>
+  <p class="muted small">This becomes the shared customer identity used by Milepost, Safeharbor, 8 West ID, and the customer workspace. You will review everything before it is created.</p>
+  <form method="post" class="inline-form" id="customer-onboarding-form">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
-    <input type="hidden" name="action" value="add">
+    <input type="hidden" name="action" value="plan_identity">
     <?php if ($fromOnboarding): ?><input type="hidden" name="onboarding" value="1"><?php endif; ?>
-    <label data-mp-tour="clients-name">Business name<input name="name" required placeholder="Acme Dental"></label>
-    <label>Notes (optional)<input name="notes" placeholder="Anything worth remembering"></label>
-    <button class="btn-primary" data-mp-tour="clients-submit">Add client</button>
+    <label data-mp-tour="clients-name">Business name<input id="customer-name" name="name" required maxlength="128" autocomplete="organization" placeholder="Acme Dental"></label>
+    <label>Permanent 8 West ID name<input id="customer-id-slug" name="identity_tenant_slug" required maxlength="63" pattern="[a-z0-9][a-z0-9-]{1,62}" autocomplete="off" placeholder="acme-dental"><span class="muted small">Lowercase letters, numbers, and dashes. This cannot be renamed later.</span></label>
+    <label>Admin / weekly report email<input name="weekly_report_email" type="email" required maxlength="190" autocomplete="email" placeholder="admin@acme.example"></label>
+    <label class="checkbox"><input name="invite_owner" type="checkbox" value="1" checked> Record this admin as the future customer-portal owner <span class="muted small">No invitation email is sent by this step.</span></label>
+    <button class="btn-primary" data-mp-tour="clients-submit">Review customer</button>
   </form>
 </section>
+<?php else: ?>
+<section class="card" data-mp-tour="clients-card">
+  <h3>Add a customer</h3>
+  <p class="muted">Only an admin can add a customer because this creates the permanent customer identity used across the suite.</p>
+</section>
+<?php endif; ?>
 <?php if ($onboardingEligible): ?>
 <p data-mp-tour="clients-navigate"><a class="btn-sm btn-primary" href="deploy.php?onboarding=1">Continue to Add Computers</a></p>
 <div id="mp-westy-onboarding"
@@ -184,5 +270,23 @@ document.addEventListener('submit', function (ev) {
     if (!window.confirm(f.getAttribute('data-confirm'))) ev.preventDefault();
   }
 });
+
+// Suggest a readable permanent slug until the admin edits it. The server still validates
+// and binds the exact reviewed value; this helper performs no request and creates nothing.
+(function () {
+  var name = document.getElementById('customer-name');
+  var slug = document.getElementById('customer-id-slug');
+  if (!name || !slug) return;
+  var manuallyEdited = false;
+  slug.addEventListener('input', function () { manuallyEdited = slug.value !== ''; });
+  name.addEventListener('input', function () {
+    if (manuallyEdited) return;
+    slug.value = name.value.toLowerCase().normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 63);
+  });
+})();
 </script>
 <?php layout_footer();

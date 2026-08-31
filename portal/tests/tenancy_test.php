@@ -80,7 +80,8 @@ t('scoped list has no duplicates', count($scoped) === count(array_unique($scoped
 t('scoped list is sorted (stable diffs)', $scoped === (function ($a) { sort($a); return $a; })($scoped));
 foreach (['clients','users','policies','policy_assignments','script_schedules','automations',
           'automation_approval_decisions','maintenance_windows','patch_rollouts','patch_rollout_schedules','software_licenses',
-          'alert_deliveries','svc_outbox','managed_customer_outbox','westy_failure_outbox','westy_provider_health',
+          'alert_deliveries','svc_outbox','managed_customer_identity_bindings',
+          'managed_customer_identity_outbox','managed_customer_outbox','westy_failure_outbox','westy_provider_health',
           'scripts','tool_actions','network_collectors','network_credential_receipts',
           'network_alert_deliveries','network_alert_policies','network_alerts',
           'network_credential_tests','network_credentials',
@@ -110,6 +111,10 @@ t('LEFT JOIN is detected', tenant_sql_scoped_tables('SELECT * FROM agents LEFT J
 t('INSERT INTO is detected', tenant_sql_scoped_tables('INSERT INTO scripts (name) VALUES (?)') === ['scripts']);
 t('UPDATE is detected', tenant_sql_scoped_tables('UPDATE policies SET name=? WHERE id=?') === ['policies']);
 t('DELETE FROM is detected', tenant_sql_scoped_tables('DELETE FROM svc_outbox WHERE id=?') === ['svc_outbox']);
+t('identity binding and outbox are both detected',
+    tenant_sql_scoped_tables('SELECT * FROM managed_customer_identity_bindings b '
+        . 'JOIN managed_customer_identity_outbox o ON o.suite_customer_id=b.suite_customer_id')
+        === ['managed_customer_identity_bindings','managed_customer_identity_outbox']);
 t('several tables are all reported', tenant_sql_scoped_tables('SELECT * FROM scripts s JOIN users u ON u.id=s.created_by') === ['scripts','users']);
 t('duplicates collapse', tenant_sql_scoped_tables('SELECT * FROM clients UNION SELECT * FROM clients') === ['clients']);
 t('unscoped tables are ignored', tenant_sql_scoped_tables('SELECT * FROM agents JOIN jobs ON 1=1') === []);

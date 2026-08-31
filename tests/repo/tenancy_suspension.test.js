@@ -284,10 +284,22 @@ test('admin and client surfaces delegate to the protected lifecycle helpers', ()
 
   const clients = readN('portal/public/clients.php');
   const managedCustomer = readN('portal/lib/managed_customer.php');
-  assert.match(clients, /mp_house_reclaim_client_name_reserved\(tenant_require\(\), \$name\)/,
-    'manual create must refuse the exact reserved name');
-  assert.match(clients, /mp_managed_customer_delete_client\(/,
-    'manual delete must delegate to the atomic customer lifecycle helper');
+  const managedCustomerIdentity = readN('portal/lib/managed_customer_identity.php');
+  const managedCustomerWebOnboarding = readN('portal/lib/managed_customer_web_onboarding.php');
+  const managedCustomerOperator = readN('portal/lib/managed_customer_operator.php');
+  assert.match(clients, /mp_managed_customer_web_onboarding_plan\(/,
+    'manual create must delegate to the reviewed browser onboarding plan');
+  assert.match(clients, /mp_managed_customer_web_onboarding_apply\(/,
+    'manual create must delegate to the reviewed browser onboarding apply');
+  assert.match(managedCustomerWebOnboarding, /mp_managed_customer_operator_create_identity\(/,
+    'browser onboarding must retain the protected identity-aware operator boundary');
+  assert.match(managedCustomerOperator,
+    /mp_house_reclaim_client_name_reserved\(\$tenantId, \$displayName\)/,
+    'the delegated identity-aware create must refuse the exact reserved name');
+  assert.match(clients, /mp_managed_customer_identity_delete_client\(/,
+    'manual delete must delegate to the atomic bound-identity lifecycle helper');
+  assert.match(managedCustomerIdentity, /mp_managed_customer_delete_client\(/,
+    'the bound-identity helper must retain the established guarded client deletion');
   assert.match(managedCustomer, /mp_house_reclaim_client_row_reserved\(\$client\)/,
     'the delegated manual delete must refuse the exact reserved row');
   assert.match(managedCustomer, /agent_count[\s\S]*key_count[\s\S]*> 0/,

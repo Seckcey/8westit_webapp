@@ -224,11 +224,11 @@ const REQUIRED_ON_PULL_REQUEST = Object.freeze([
   'shellcheck',
   'realtime-backend',
   'php-lint',
+  'portal-db-tenancy',
 ]);
 
 const DEFERRED_ON_PULL_REQUEST = Object.freeze([
   'agent-macos-native',
-  'portal-db-tenancy',
   'agent-linux',
   'agent-windows',
   'authenticode-readiness',
@@ -783,7 +783,7 @@ test('the ten substantive jobs exist', () => {
   }
 });
 
-test('pull requests run the four mandatory lanes and defer exactly the six heavyweight lanes', () => {
+test('pull requests run the five mandatory lanes and defer exactly the five heavyweight lanes', () => {
   for (const job of REQUIRED_ON_PULL_REQUEST) {
     const block = jobBlock(CODE, job);
     assert.ok(block.length > 0, `${job} must be readable`);
@@ -811,7 +811,7 @@ test('pull requests run the four mandatory lanes and defer exactly the six heavy
   assert.deepEqual(
     [...allowlist].sort(),
     [...DEFERRED_ON_PULL_REQUEST].sort(),
-    'ci-gate may accept skipped results only for the six heavyweight pull-request lanes'
+    'ci-gate may accept skipped results only for the five heavyweight pull-request lanes'
   );
 
   assert.deepEqual(
@@ -998,6 +998,9 @@ test('the required test commands are actually present', () => {
     ['managed customer protected migration verifier', /php tools\/deploy\/tests\/managed_customer_outbox_verifier_test\.php/],
     ['managed customer migration DB test', /php tools\/deploy\/tests\/managed_customer_migration_db_test\.php/],
     ['managed customer runtime DB test', /php portal\/tests\/managed_customer_mysql_test\.php/],
+    ['managed customer identity pure contract test', /php portal\/tests\/managed_customer_identity_test\.php/],
+    ['managed customer identity protected migration verifier', /php tools\/deploy\/tests\/managed_customer_identity_outbox_verifier_test\.php/],
+    ['managed customer identity migration DB test', /php tools\/deploy\/tests\/managed_customer_identity_migration_db_test\.php/],
     ['recurring-patching migration DB test', /php tools\/deploy\/tests\/phase3_recurring_patching_migration_db_test\.php/],
     ['script-catalog provenance migration DB test', /php tools\/deploy\/tests\/script_catalog_provenance_migration_db_test\.php/],
     ['script-catalog provenance protected pure verifier', /php tools\/deploy\/tests\/script_catalog_provenance_verifier_test\.php/],
@@ -1079,6 +1082,8 @@ test('the required test commands are actually present', () => {
     'php tools/deploy/tests/script_catalog_provenance_verifier_test.php',
     'php tools/deploy/tests/script_community_foundation_verifier_test.php',
     'php tools/deploy/tests/script_community_mine_index_verifier_test.php',
+    'php portal/tests/managed_customer_identity_test.php',
+    'php tools/deploy/tests/managed_customer_identity_outbox_verifier_test.php',
   ]) {
     assert.equal(
       phpLintBlock.split(/\r?\n/).filter((line) => line.trim() === command).length,
@@ -1105,6 +1110,12 @@ test('the required test commands are actually present', () => {
   const communityRuntimeDbCommand = 'php portal/tests/script_community_runtime_db_test.php';
   const selfHealingDbCommand = 'php tools/deploy/tests/self_healing_v2_migration_db_test.php';
   const selfHealingRuntimeDbCommand = 'php tools/deploy/tests/self_healing_v2_runtime_db_test.php';
+  const managedCustomerIdentityDbCommand = 'php tools/deploy/tests/managed_customer_identity_migration_db_test.php';
+  assert.equal(
+    dbJob.split(/\r?\n/).filter((line) => line.trim() === managedCustomerIdentityDbCommand).length,
+    1,
+    'the managed-customer identity migration DB test must appear exactly once inside portal-db-tenancy'
+  );
   assert.equal(
     dbJob.split(/\r?\n/).filter((line) => line.trim() === catalogProvenanceDbCommand).length,
     1,

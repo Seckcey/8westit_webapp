@@ -491,6 +491,12 @@ jobs:
           php portal/tests/managed_customer_operator_test.php
           php portal/tests/managed_customer_operator_driver_test.php
           php tools/deploy/tests/managed_customer_outbox_verifier_test.php
+          php portal/tests/managed_customer_identity_test.php
+          php portal/tests/managed_customer_identity_lifecycle_test.php
+          php portal/tests/managed_customer_identity_upgrade_test.php
+          php portal/tests/managed_customer_identity_delivery_test.php
+          php portal/tests/managed_customer_identity_dispatch_driver_test.php
+          php tools/deploy/tests/managed_customer_identity_outbox_verifier_test.php
 
       - name: Run LAN discovery + wake resolution tests (PHP, DB-free)
         shell: bash
@@ -535,7 +541,6 @@ jobs:
 
   portal-db-tenancy:
     name: Two-tenant DB isolation suite
-    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
@@ -587,6 +592,8 @@ jobs:
           php tools/deploy/tests/onboarding_tutorial_state_migration_db_test.php
           php tools/deploy/tests/managed_customer_migration_db_test.php
           php portal/tests/managed_customer_mysql_test.php
+          php tools/deploy/tests/managed_customer_identity_migration_db_test.php
+          php portal/tests/managed_customer_identity_lifecycle_mysql_test.php
           php portal/tests/westy_failure_mysql_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
           php tools/deploy/tests/snmp_foundation_migration_db_test.php
@@ -936,7 +943,7 @@ jobs:
             # post-merge main run. Only these exact jobs may be skipped there.
             if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ "$result" = "skipped" ]; then
               case "$name" in
-                agent-macos-native|portal-db-tenancy|agent-linux|agent-windows|authenticode-readiness|onboarding-browser)
+                agent-macos-native|agent-linux|agent-windows|authenticode-readiness|onboarding-browser)
                   echo "deferred $name -> main"
                   continue
                   ;;
