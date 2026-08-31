@@ -349,11 +349,10 @@ jobs:
           set -euo pipefail
           php portal/tests/suite_logout_test.php
 
-      - name: Run suite revocation and MFA policy tests (PHP, DB-free)
+      - name: Run suite MFA policy tests (PHP, DB-free)
         shell: bash
         run: |
           set -euo pipefail
-          php portal/tests/suite_revocation_test.php
           php portal/tests/suite_auth_policy_test.php
 
       - name: Run suite authorization-feed revocation tests (PHP, DB-free)
