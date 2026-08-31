@@ -29,10 +29,10 @@ from typing import Any, Final, Mapping, Sequence
 
 
 OPERATION_ID: Final = "milepost-id-feed-config-repair-20260830"
-LOCKS_SCHEMA: Final = "8west.milepost.feed-config-repair.locks.v1"
-PREPARE_SCHEMA: Final = "8west.milepost.feed-config-repair.prepare.v1"
-TERMINAL_SCHEMA: Final = "8west.milepost.feed-config-repair.terminal.v1"
-PENDING_SCHEMA: Final = "8west.milepost.feed-config-repair.apply-pending.v1"
+LOCKS_SCHEMA: Final = "8west.milepost.feed-config-repair.locks.v2"
+PREPARE_SCHEMA: Final = "8west.milepost.feed-config-repair.prepare.v2"
+TERMINAL_SCHEMA: Final = "8west.milepost.feed-config-repair.terminal.v2"
+PENDING_SCHEMA: Final = "8west.milepost.feed-config-repair.apply-pending.v2"
 MAX_DOCUMENT_BYTES: Final = 64 * 1024
 MAX_CONFIG_BYTES: Final = 8 * 1024 * 1024
 RENAME_NOREPLACE: Final = 1
@@ -208,6 +208,8 @@ class Layout:
     config_parent: DirectorySpec
     deploy_lock: LockSpec
     pilot_lock: LockSpec
+    tool_revision: str
+    readiness_sha256: str
     controller_name: str = "controller.lock"
     locks_name: str = "locks.json"
     locks_stage_name: str = "locks.json.stage"
@@ -246,6 +248,10 @@ class Layout:
             self.lock_uid, self.lock_gid, self.config_uid, self.config_gid,
         ):
             _need(type(value) is int and value >= 0, "layout_identity_refused")
+        _need(re.fullmatch(r"[0-9a-f]{40}", self.tool_revision) is not None,
+              "layout_tool_revision_refused")
+        _need(HEX64.fullmatch(self.readiness_sha256) is not None,
+              "layout_readiness_digest_refused")
 
 
 @dataclass(frozen=True)
@@ -336,6 +342,8 @@ class PreparedLockIdentity:
 @dataclass(frozen=True)
 class LockPlan:
     document_sha256: str
+    tool_revision: str
+    readiness_sha256: str
     deploy_token: str
     pilot_token: str
     uid: int
@@ -349,6 +357,8 @@ class LockPlan:
 @dataclass(frozen=True)
 class Prepare:
     document_sha256: str
+    tool_revision: str
+    readiness_sha256: str
     locks_json_sha256: str
     before: FileIdentity
     after: FileIdentity
@@ -359,6 +369,8 @@ class Prepare:
 @dataclass(frozen=True)
 class Terminal:
     outcome: str
+    tool_revision: str
+    readiness_sha256: str
     locks_json_sha256: str
     prepare_sha256: str | None
     config_sha256: str | None
@@ -401,6 +413,8 @@ def _is_torn_lock_plan_prefix(raw: bytes, layout: Layout) -> bool:
     template = _encode_json({
         "schema": LOCKS_SCHEMA,
         "operation_id": OPERATION_ID,
+        "tool_revision": layout.tool_revision,
+        "readiness_sha256": layout.readiness_sha256,
         "uid": layout.lock_uid,
         "gid": layout.lock_gid,
         "deploy_token": "mp-feed-config-20260830-deploy-" + "0" * 64,
@@ -437,26 +451,46 @@ def _is_torn_lock_plan_prefix(raw: bytes, layout: Layout) -> bool:
 
 def _parse_lock_plan(raw: bytes, layout: Layout) -> LockPlan:
     value = _decode_json(raw, "locks_size_refused")
-    keys = ["schema", "operation_id", "uid", "gid", "deploy_token", "pilot_token"]
+    keys = [
+        "schema", "operation_id", "tool_revision", "readiness_sha256",
+        "uid", "gid", "deploy_token", "pilot_token",
+    ]
     _need(list(value.keys()) == keys, "locks_fields_refused")
     _need(value["schema"] == LOCKS_SCHEMA, "locks_schema_refused")
     _need(value["operation_id"] == OPERATION_ID, "locks_operation_refused")
+    _need(value["tool_revision"] == layout.tool_revision, "locks_tool_revision_refused")
+    _need(value["readiness_sha256"] == layout.readiness_sha256,
+          "locks_readiness_digest_refused")
     _need(type(value["uid"]) is int and type(value["gid"]) is int, "locks_identity_refused")
     _need((value["uid"], value["gid"]) == (layout.lock_uid, layout.lock_gid), "locks_identity_refused")
     _need(isinstance(value["deploy_token"], str) and DEPLOY_TOKEN.fullmatch(value["deploy_token"]),
           "deploy_token_refused")
     _need(isinstance(value["pilot_token"], str) and PILOT_TOKEN.fullmatch(value["pilot_token"]),
           "pilot_token_refused")
-    return LockPlan(hashlib.sha256(raw).hexdigest(), value["deploy_token"], value["pilot_token"],
-                    value["uid"], value["gid"])
+    return LockPlan(
+        hashlib.sha256(raw).hexdigest(), value["tool_revision"], value["readiness_sha256"],
+        value["deploy_token"], value["pilot_token"], value["uid"], value["gid"],
+    )
 
 
 def _parse_prepare(raw: bytes, layout: Layout, locks: LockPlan) -> Prepare:
     value = _decode_json(raw, "prepare_size_refused")
-    _need(list(value.keys()) == ["schema", "operation_id", "locks_json_sha256", "before", "after", "locks"],
+    _need(list(value.keys()) == [
+        "schema", "operation_id", "tool_revision", "readiness_sha256",
+        "locks_json_sha256", "before", "after", "locks",
+    ],
           "prepare_fields_refused")
     _need(value["schema"] == PREPARE_SCHEMA, "prepare_schema_refused")
     _need(value["operation_id"] == OPERATION_ID, "prepare_operation_refused")
+    _need(isinstance(value["tool_revision"], str)
+          and re.fullmatch(r"[0-9a-f]{40}", value["tool_revision"]) is not None,
+          "prepare_tool_revision_refused")
+    _need(isinstance(value["readiness_sha256"], str)
+          and HEX64.fullmatch(value["readiness_sha256"]) is not None,
+          "prepare_readiness_digest_refused")
+    _need(value["tool_revision"] == locks.tool_revision
+          and value["readiness_sha256"] == locks.readiness_sha256,
+          "prepare_readiness_binding_refused")
     _need(value["locks_json_sha256"] == locks.document_sha256, "prepare_locks_digest_refused")
     _need(isinstance(value["locks"], dict) and list(value["locks"].keys()) == ["deploy", "pilot"],
           "prepare_locks_refused")
@@ -469,16 +503,27 @@ def _parse_prepare(raw: bytes, layout: Layout, locks: LockPlan) -> Prepare:
     _need((before.uid, before.gid, before.mode, before.nlink)
           == (layout.config_uid, layout.config_gid, CONFIG_MODE, 1)
           == (after.uid, after.gid, after.mode, after.nlink), "prepare_config_metadata_refused")
-    return Prepare(hashlib.sha256(raw).hexdigest(), value["locks_json_sha256"], before, after, deploy, pilot)
+    return Prepare(
+        hashlib.sha256(raw).hexdigest(), value["tool_revision"], value["readiness_sha256"],
+        value["locks_json_sha256"], before, after, deploy, pilot,
+    )
 
 
 def _parse_terminal(raw: bytes) -> Terminal:
     value = _decode_json(raw, "terminal_size_refused")
-    _need(list(value.keys()) == ["schema", "operation_id", "outcome", "locks_json_sha256",
-                                 "prepare_sha256", "config_sha256", "config_dev", "config_ino"],
+    _need(list(value.keys()) == [
+        "schema", "operation_id", "tool_revision", "readiness_sha256", "outcome",
+        "locks_json_sha256", "prepare_sha256", "config_sha256", "config_dev", "config_ino",
+    ],
           "terminal_fields_refused")
     _need(value["schema"] == TERMINAL_SCHEMA, "terminal_schema_refused")
     _need(value["operation_id"] == OPERATION_ID, "terminal_operation_refused")
+    _need(isinstance(value["tool_revision"], str)
+          and re.fullmatch(r"[0-9a-f]{40}", value["tool_revision"]) is not None,
+          "terminal_tool_revision_refused")
+    _need(isinstance(value["readiness_sha256"], str)
+          and HEX64.fullmatch(value["readiness_sha256"]) is not None,
+          "terminal_readiness_digest_refused")
     _need(value["outcome"] in ("finalize", "rollback", "abort"), "terminal_outcome_refused")
     _need(isinstance(value["locks_json_sha256"], str) and HEX64.fullmatch(value["locks_json_sha256"]),
           "terminal_locks_digest_refused")
@@ -492,8 +537,11 @@ def _parse_terminal(raw: bytes) -> Terminal:
               and type(value["config_dev"]) is int and value["config_dev"] > 0
               and type(value["config_ino"]) is int and value["config_ino"] > 0,
               "terminal_config_fields_refused")
-    return Terminal(value["outcome"], value["locks_json_sha256"], value["prepare_sha256"],
-                    value["config_sha256"], value["config_dev"], value["config_ino"])
+    return Terminal(
+        value["outcome"], value["tool_revision"], value["readiness_sha256"],
+        value["locks_json_sha256"], value["prepare_sha256"], value["config_sha256"],
+        value["config_dev"], value["config_ino"],
+    )
 
 
 class PinnedDirectory:
@@ -958,6 +1006,8 @@ class AtomicOps:
         return _encode_json({
             "schema": LOCKS_SCHEMA,
             "operation_id": OPERATION_ID,
+            "tool_revision": self.layout.tool_revision,
+            "readiness_sha256": self.layout.readiness_sha256,
             "uid": self.layout.lock_uid,
             "gid": self.layout.lock_gid,
             "deploy_token": "mp-feed-config-20260830-deploy-" + secrets.token_hex(32),
@@ -1203,7 +1253,8 @@ class AtomicOps:
     def _validate_pending_document(self, raw: bytes) -> None:
         value = _decode_json(raw, "pending_size_refused")
         keys = [
-            "schema", "operation_id", "revision", "prepare_sha256", "before_sha256",
+            "schema", "operation_id", "tool_revision", "readiness_sha256",
+            "revision", "prepare_sha256", "before_sha256",
             "after_sha256", "auth_source", "revocation_source", "pilot_source",
             "id_config", "patch_kind", "machine_checks", "feed_shape",
             "human_browser_acceptance",
@@ -1211,6 +1262,10 @@ class AtomicOps:
         _need(list(value.keys()) == keys, "pending_fields_refused")
         _need(value["schema"] == PENDING_SCHEMA and value["operation_id"] == OPERATION_ID,
               "pending_contract_refused")
+        prepare = self._load_prepare()
+        _need(value["tool_revision"] == prepare.tool_revision
+              and value["readiness_sha256"] == prepare.readiness_sha256,
+              "pending_readiness_binding_refused")
         _need(value["machine_checks"] == "passed"
               and value["human_browser_acceptance"] == "pending",
               "pending_contract_refused")
@@ -1408,7 +1463,10 @@ class AtomicOps:
             )
             self._require_abort_lock_sources()
             return _encode_json({
-                "schema": TERMINAL_SCHEMA, "operation_id": OPERATION_ID, "outcome": "abort",
+                "schema": TERMINAL_SCHEMA, "operation_id": OPERATION_ID,
+                "tool_revision": locks.tool_revision,
+                "readiness_sha256": locks.readiness_sha256,
+                "outcome": "abort",
                 "locks_json_sha256": locks.document_sha256, "prepare_sha256": None,
                 "config_sha256": None, "config_dev": None, "config_ino": None,
             })
@@ -1418,7 +1476,10 @@ class AtomicOps:
         _need(self.classify_config(prepare) == expected_state, "terminal_config_state_refused")
         expected = prepare.after if outcome == "finalize" else prepare.before
         return _encode_json({
-            "schema": TERMINAL_SCHEMA, "operation_id": OPERATION_ID, "outcome": outcome,
+            "schema": TERMINAL_SCHEMA, "operation_id": OPERATION_ID,
+            "tool_revision": locks.tool_revision,
+            "readiness_sha256": locks.readiness_sha256,
+            "outcome": outcome,
             "locks_json_sha256": locks.document_sha256, "prepare_sha256": prepare.document_sha256,
             "config_sha256": expected.sha256, "config_dev": expected.dev, "config_ino": expected.ino,
         })
@@ -1434,6 +1495,9 @@ class AtomicOps:
     def _validate_terminal(self, expected_outcome: str | None = None) -> Terminal:
         terminal = self._load_terminal()
         locks = self._plan()
+        _need(terminal.tool_revision == locks.tool_revision
+              and terminal.readiness_sha256 == locks.readiness_sha256,
+              "terminal_readiness_binding_refused")
         _need(terminal.locks_json_sha256 == locks.document_sha256, "terminal_locks_mismatch")
         if expected_outcome is not None:
             _need(terminal.outcome == expected_outcome, "terminal_outcome_conflict")
@@ -1534,6 +1598,12 @@ def production_layout() -> Layout:
     """Return the only production layout accepted by the command line."""
     _linux_required()
     _need(os.geteuid() == 0, "root_required")
+    tool_revision = os.environ.get("MILEPOST_FEED_TOOL_REVISION", "")
+    readiness_sha256 = os.environ.get("MILEPOST_FEED_READINESS_SHA256", "")
+    _need(re.fullmatch(r"[0-9a-f]{40}", tool_revision) is not None,
+          "tool_revision_environment_refused")
+    _need(HEX64.fullmatch(readiness_sha256) is not None,
+          "readiness_digest_environment_refused")
     try:
         import grp
         import pwd
@@ -1559,6 +1629,7 @@ def production_layout() -> Layout:
                             ".snmp-health-pilot-operation.lock.feed-config-20260830.stage",
                             ".snmp-health-pilot-operation.lock",
                             ".snmp-health-pilot-operation.lock.feed-config-20260830.closed"),
+        tool_revision=tool_revision, readiness_sha256=readiness_sha256,
         document_uid=0, document_gid=0, controller_uid=0, controller_gid=0,
         lock_uid=0, lock_gid=0, config_uid=mpdeploy_uid, config_gid=www_data_gid,
     )

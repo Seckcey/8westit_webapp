@@ -19,7 +19,12 @@ final class OperationPaths
         public readonly string $launcher,
         public readonly string $staticConfig,
         public readonly string $atomicOps,
+        public readonly string $configSourceExec,
+        public readonly string $toolInstaller,
+        public readonly string $installManifest,
+        public readonly string $readinessReceipt,
         public readonly string $controllerLock,
+        public readonly string $receiverScript,
         public readonly string $receiverConfig,
         public readonly string $idReleaseLock,
         public readonly string $idDeployLock,
@@ -58,7 +63,12 @@ final class OperationPaths
             $tool . '/launcher.sh',
             $tool . '/StaticConfig.php',
             $tool . '/atomic_ops.py',
+            $tool . '/config_source_exec.py',
+            $tool . '/install_tool_package.py',
+            $tool . '/install-manifest.json',
+            $tool . '/readiness.json',
             $operation . '/controller.lock',
+            '/srv/8west/apps/milepost/deploy/receiver.sh',
             '/srv/8west/apps/milepost/deploy/receiver.conf',
             '/srv/8west/apps/.ewid-shared-host-operation.lock',
             '/srv/8west/apps/ewid/.deploy.lock',
@@ -69,7 +79,7 @@ final class OperationPaths
             $backup . '/.mp-deploy.lock',
             '/srv/8west/apps/milepost/deploy-state/.snmp-health-pilot-operation.lock',
             $portal . '/config/config.php',
-            '/srv/8west/apps/ewid/current/config/config.php',
+            '/srv/8west/apps/ewid/shared/config.php',
             $portal . '/lib/auth.php',
             $portal . '/lib/suite_revocation.php',
             $portal . '/cron/snmp_health_pilot.php',
@@ -99,7 +109,12 @@ final class OperationPaths
             $tool . '/launcher.sh',
             $tool . '/StaticConfig.php',
             $tool . '/atomic_ops.py',
+            $tool . '/config_source_exec.py',
+            $tool . '/install_tool_package.py',
+            $tool . '/install-manifest.json',
+            $tool . '/readiness.json',
             $operation . '/controller.lock',
+            $root . '/deploy/receiver.sh',
             $root . '/deploy/receiver.conf',
             $root . '/.ewid-shared-host-operation.lock',
             $root . '/ewid/.deploy.lock',
@@ -110,7 +125,7 @@ final class OperationPaths
             $backup . '/.mp-deploy.lock',
             $root . '/deploy-state/.snmp-health-pilot-operation.lock',
             $portal . '/config/config.php',
-            $root . '/ewid/current/config/config.php',
+            $root . '/ewid/shared/config.php',
             $portal . '/lib/auth.php',
             $portal . '/lib/suite_revocation.php',
             $portal . '/cron/snmp_health_pilot.php',
@@ -129,6 +144,7 @@ final class OperationPaths
 final class ReleasePolicy
 {
     public function __construct(
+        public readonly string $revision,
         public readonly string $authSha256,
         public readonly int $authSize,
         public readonly string $revocationSha256,
@@ -141,12 +157,13 @@ final class ReleasePolicy
     public static function production(): self
     {
         return new self(
+            'dafa08808d17b84a366f9e18e940f790bcb35bb4',
             'c858e12663cc646c8f296e465402574fa8928a98bb446883df84f9e56375ed7f',
             54_160,
             'ace59516b4b10b670308d0d8f16c0c7f3074728809655b3e4da5d82261e65d69',
             23_573,
-            'ae36b7b2b778f4455fb486e10b473407b8000e676a81aeed1cdbcd093f3509bd',
-            44_421,
+            '61ec80e250f5fa7c56d5401e5cbbf9fad387c6cf1a9070ded2558e0f507c25c4',
+            44_728,
         );
     }
 }
@@ -185,6 +202,14 @@ interface FilePort
         int $maxBytes,
         ?int $exactSize = null,
     ): Snapshot;
+    public function snapshotCanonicalIdConfig(
+        string $path,
+        string $owner,
+        string $group,
+        int $mode,
+        int $maxBytes,
+    ): Snapshot;
+    public function canonicalIdConfigChainSha256(): string;
     /** @return array{token:string,directory_dev:int,directory_ino:int,owner_dev:int,owner_ino:int,uid:int,gid:int} */
     public function lockIdentity(string $path, string $token): array;
     public function publishExclusive(
@@ -228,6 +253,286 @@ interface MachinePort
     public function signedFeed(string $url, string $secret): string;
 }
 
+final class InheritedIdConfigSource
+{
+    /** @var resource */
+    private mixed $handle;
+
+    /** @param array<int,array{path:string,owner:string,group:string,mode:int|list<int>|null,forbid_write:int}> $parents */
+    private function __construct(
+        private readonly string $canonicalPath,
+        private readonly string $targetPath,
+        private readonly string $releaseTarget,
+        mixed $handle,
+        private readonly array $parents,
+    ) {
+        $this->handle = $handle;
+    }
+
+    public static function fromProcess(string $canonicalPath): self
+    {
+        $target = $_SERVER['MILEPOST_FEED_ID_CONFIG_TARGET'] ?? '';
+        $releaseTarget = $_SERVER['MILEPOST_FEED_ID_RELEASE_TARGET'] ?? '';
+        $targetMatch = [];
+        if (!is_string($target)
+            || preg_match(
+                '#^/srv/8west/apps/ewid/shared/legacy-state-[0-9]{8}T[0-9]{6}Z/config/config[.]php$#D',
+                $target,
+                $targetMatch,
+            ) !== 1
+            || !is_string($releaseTarget)
+            || $canonicalPath !== '/srv/8west/apps/ewid/shared/config.php') {
+            throw new RepairFailure('id_config_inherited_contract_invalid');
+        }
+        if (preg_match(
+            '#^/srv/8west/apps/ewid/shared/legacy-state-([0-9]{8}T[0-9]{6}Z)/config/config[.]php$#D',
+            $target,
+            $targetMatch,
+        ) !== 1
+            || $releaseTarget !== '/srv/8west/apps/ewid/releases/legacy-' . $targetMatch[1]) {
+            throw new RepairFailure('id_config_incident_release_mismatch');
+        }
+        $legacy = dirname(dirname($target));
+        $parents = [
+            10 => ['path' => '/', 'owner' => 'root', 'group' => 'root', 'mode' => null, 'forbid_write' => 0022],
+            11 => ['path' => '/srv', 'owner' => 'root', 'group' => 'root', 'mode' => null, 'forbid_write' => 0022],
+            12 => ['path' => '/srv/8west', 'owner' => 'root', 'group' => 'root', 'mode' => null, 'forbid_write' => 0022],
+            13 => ['path' => '/srv/8west/apps', 'owner' => 'root', 'group' => 'root', 'mode' => null, 'forbid_write' => 0022],
+            14 => ['path' => '/srv/8west/apps/ewid', 'owner' => 'root', 'group' => 'www-data', 'mode' => 0755, 'forbid_write' => 0],
+            15 => ['path' => '/srv/8west/apps/ewid/shared', 'owner' => 'root', 'group' => 'www-data', 'mode' => 0750, 'forbid_write' => 0],
+            16 => ['path' => $legacy, 'owner' => 'ubuntu', 'group' => 'www-data', 'mode' => [0755, 02750], 'forbid_write' => 0],
+            17 => ['path' => dirname($target), 'owner' => 'ubuntu', 'group' => 'www-data', 'mode' => [0755, 02750], 'forbid_write' => 0],
+            18 => ['path' => '/srv/8west/apps/ewid/releases', 'owner' => 'root', 'group' => 'www-data', 'mode' => 0750, 'forbid_write' => 0],
+            19 => ['path' => $releaseTarget, 'owner' => 'root', 'group' => 'www-data', 'mode' => 02750, 'forbid_write' => 0],
+            20 => ['path' => $releaseTarget . '/config', 'owner' => 'root', 'group' => 'www-data', 'mode' => 02750, 'forbid_write' => 0],
+        ];
+        $handle = @fopen('php://fd/7', 'rb');
+        if (!is_resource($handle)) {
+            throw new RepairFailure('id_config_inherited_fd_missing');
+        }
+        $source = new self($canonicalPath, $target, $releaseTarget, $handle, $parents);
+        try {
+            $source->reprove();
+            return $source;
+        } catch (Throwable $error) {
+            $source->close();
+            throw $error;
+        }
+    }
+
+    public function close(): void
+    {
+        if (is_resource($this->handle)) {
+            fclose($this->handle);
+        }
+    }
+
+    public function chainSha256(): string
+    {
+        $file = $this->reprove();
+        $parents = [];
+        foreach ($this->parents as $rule) {
+            $named = @lstat($rule['path']);
+            if (!is_array($named)) {
+                throw new RepairFailure('id_config_chain_evidence_failed');
+            }
+            $parents[] = [
+                'path' => $rule['path'],
+                'dev' => (int) $named['dev'],
+                'ino' => (int) $named['ino'],
+                'uid' => (int) $named['uid'],
+                'gid' => (int) $named['gid'],
+                'mode' => (int) $named['mode'] & 07777,
+            ];
+        }
+        $document = [
+            'canonical_path' => $this->canonicalPath,
+            'canonical_target' => $this->targetPath,
+            'release_target' => $this->releaseTarget,
+            'parents' => $parents,
+            'file' => [
+                'dev' => (int) $file['dev'],
+                'ino' => (int) $file['ino'],
+                'uid' => (int) $file['uid'],
+                'gid' => (int) $file['gid'],
+                'mode' => (int) $file['mode'] & 07777,
+                'nlink' => (int) $file['nlink'],
+                'size' => (int) $file['size'],
+            ],
+        ];
+        try {
+            return hash('sha256', json_encode($document, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+        } catch (JsonException) {
+            throw new RepairFailure('id_config_chain_evidence_failed');
+        }
+    }
+
+    public function snapshot(
+        string $path,
+        string $owner,
+        string $group,
+        int $mode,
+        int $maxBytes,
+    ): Snapshot {
+        if ($path !== $this->canonicalPath
+            || $owner !== 'ubuntu'
+            || $group !== 'www-data'
+            || $mode !== 0640
+            || $maxBytes !== 8_388_608) {
+            throw new RepairFailure('id_config_snapshot_contract_invalid');
+        }
+        $before = $this->reprove();
+        if (@fseek($this->handle, 0, SEEK_SET) !== 0) {
+            throw new RepairFailure('id_config_inherited_seek_failed');
+        }
+        $bytes = stream_get_contents($this->handle, $maxBytes + 1);
+        $after = fstat($this->handle);
+        if (!is_string($bytes)
+            || !is_array($after)
+            || strlen($bytes) !== (int) $before['size']
+            || !$this->sameStat($before, $after)) {
+            throw new RepairFailure('id_config_changed_while_reading');
+        }
+        $this->reprove();
+        return new Snapshot($path, $bytes, hash('sha256', $bytes), [
+            'dev' => (int) $after['dev'],
+            'ino' => (int) $after['ino'],
+            'uid' => (int) $after['uid'],
+            'gid' => (int) $after['gid'],
+            'mode' => (int) $after['mode'] & 07777,
+            'nlink' => (int) $after['nlink'],
+            'size' => (int) $after['size'],
+        ]);
+    }
+
+    /** @return array<string,int> */
+    private function reprove(): array
+    {
+        foreach ($this->parents as $fd => $rule) {
+            $fdPath = '/proc/self/fd/' . $fd;
+            $named = @lstat($rule['path']);
+            $opened = @stat($fdPath);
+            $target = @readlink($fdPath);
+            if (!is_array($named)
+                || !is_array($opened)
+                || $target !== $rule['path']
+                || (($named['mode'] & 0170000) !== 0040000)
+                || is_link($rule['path'])
+                || !$this->sameStat($named, $opened)
+                || (int) $named['uid'] !== $this->uid($rule['owner'])
+                || (int) $named['gid'] !== $this->gid($rule['group'])
+                || ($rule['mode'] !== null
+                    && !in_array(
+                        ((int) $named['mode'] & 07777),
+                        is_array($rule['mode']) ? $rule['mode'] : [$rule['mode']],
+                        true,
+                    ))
+                || (((int) $named['mode'] & 07777) & $rule['forbid_write']) !== 0) {
+                throw new RepairFailure('id_config_parent_reproof_failed');
+            }
+        }
+        clearstatcache(true, $this->canonicalPath);
+        $link = @lstat($this->canonicalPath);
+        if (!self::isExactSymlink(
+            $link,
+            @readlink($this->canonicalPath),
+            $this->targetPath,
+            $this->uid('root'),
+            $this->gid('www-data'),
+        )) {
+            throw new RepairFailure('id_config_canonical_link_reproof_failed');
+        }
+        $currentPath = '/srv/8west/apps/ewid/current';
+        $releaseConfigLink = $this->releaseTarget . '/config/config.php';
+        clearstatcache(true, $currentPath);
+        clearstatcache(true, $releaseConfigLink);
+        $current = @lstat($currentPath);
+        $releaseLink = @lstat($releaseConfigLink);
+        if (!self::isExactSymlink(
+            $current,
+            @readlink($currentPath),
+            $this->releaseTarget,
+            $this->uid('root'),
+            $this->gid('www-data'),
+        )) {
+            throw new RepairFailure('id_current_link_reproof_failed');
+        }
+        if (!self::isExactSymlink(
+            $releaseLink,
+            @readlink($releaseConfigLink),
+            $this->canonicalPath,
+            $this->uid('root'),
+            $this->gid('www-data'),
+        )) {
+            throw new RepairFailure('id_release_config_link_reproof_failed');
+        }
+        clearstatcache(true, $this->targetPath);
+        $named = @lstat($this->targetPath);
+        $opened = fstat($this->handle);
+        if (@readlink('/proc/self/fd/7') !== $this->targetPath
+            || !is_array($named)
+            || !is_array($opened)
+            || (($named['mode'] & 0170000) !== 0100000)
+            || is_link($this->targetPath)
+            || !$this->sameStat($named, $opened)
+            || (int) $opened['uid'] !== $this->uid('ubuntu')
+            || (int) $opened['gid'] !== $this->gid('www-data')
+            || ((int) $opened['mode'] & 07777) !== 0640
+            || (int) $opened['nlink'] !== 1
+            || (int) $opened['size'] < 1
+            || (int) $opened['size'] > 8_388_608) {
+            throw new RepairFailure('id_config_inherited_fd_reproof_failed');
+        }
+        /** @var array<string,int> $opened */
+        return $opened;
+    }
+
+    /** @param array<string,mixed>|false $link */
+    private static function isExactSymlink(
+        array|false $link,
+        string|false $literalTarget,
+        string $expectedTarget,
+        int $expectedUid,
+        int $expectedGid,
+    ): bool {
+        return is_array($link)
+            && (((int) $link['mode'] & 0170000) === 0120000)
+            && (int) $link['uid'] === $expectedUid
+            && (int) $link['gid'] === $expectedGid
+            && (int) $link['nlink'] === 1
+            && $literalTarget === $expectedTarget;
+    }
+
+    /** @param array<string,mixed> $left @param array<string,mixed> $right */
+    private function sameStat(array $left, array $right): bool
+    {
+        foreach (['dev', 'ino', 'uid', 'gid', 'mode', 'nlink', 'size', 'mtime', 'ctime'] as $key) {
+            if ((int) $left[$key] !== (int) $right[$key]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private function uid(string $name): int
+    {
+        $record = function_exists('posix_getpwnam') ? posix_getpwnam($name) : false;
+        if (!is_array($record) || !isset($record['uid'])) {
+            throw new RepairFailure('id_config_identity_unavailable');
+        }
+        return (int) $record['uid'];
+    }
+
+    private function gid(string $name): int
+    {
+        $record = function_exists('posix_getgrnam') ? posix_getgrnam($name) : false;
+        if (!is_array($record) || !isset($record['gid'])) {
+            throw new RepairFailure('id_config_identity_unavailable');
+        }
+        return (int) $record['gid'];
+    }
+}
+
 final class PosixFiles implements FilePort
 {
     /** @var array<string,int> */
@@ -235,8 +540,17 @@ final class PosixFiles implements FilePort
     /** @var array<string,int> */
     private array $groups = [];
 
-    public function __construct(private readonly string $atomicScript)
+    public function __construct(
+        private readonly string $atomicScript,
+        private readonly InheritedIdConfigSource $idConfigSource,
+        private readonly string $toolRevision,
+        private readonly string $readinessSha256,
+    )
     {
+        if (preg_match('/^[0-9a-f]{40}$/D', $this->toolRevision) !== 1
+            || preg_match('/^[0-9a-f]{64}$/D', $this->readinessSha256) !== 1) {
+            throw new RepairFailure('atomic_identity_invalid');
+        }
     }
 
     public function acquireControllerLock(string $path): mixed
@@ -353,6 +667,21 @@ final class PosixFiles implements FilePort
         ]);
     }
 
+    public function snapshotCanonicalIdConfig(
+        string $path,
+        string $owner,
+        string $group,
+        int $mode,
+        int $maxBytes,
+    ): Snapshot {
+        return $this->idConfigSource->snapshot($path, $owner, $group, $mode, $maxBytes);
+    }
+
+    public function canonicalIdConfigChainSha256(): string
+    {
+        return $this->idConfigSource->chainSha256();
+    }
+
     public function publishExclusive(
         string $path,
         string $bytes,
@@ -386,6 +715,7 @@ final class PosixFiles implements FilePort
             $raw = Process::run(
                 ['/usr/bin/python3.12', $this->atomicScript, 'init-swap-stage'],
                 'artifact_stage_initialize_failed',
+                $this->atomicEnvironment(),
             );
             if ($raw !== '{"result":"init-swap-stage-ok"}' . "\n") {
                 throw new RepairFailure('artifact_stage_initialize_result_invalid');
@@ -443,7 +773,11 @@ final class PosixFiles implements FilePort
         if (!hash_equals($bytes, $staged->bytes)) {
             throw new RepairFailure('artifact_stage_mismatch');
         }
-        $raw = Process::run(['/usr/bin/python3.12', $this->atomicScript, $verb], 'artifact_publish_failed');
+        $raw = Process::run(
+            ['/usr/bin/python3.12', $this->atomicScript, $verb],
+            'artifact_publish_failed',
+            $this->atomicEnvironment(),
+        );
         if ($raw !== '{"result":"' . $verb . '-ok"}' . "\n") {
             throw new RepairFailure('artifact_publish_result_invalid');
         }
@@ -552,13 +886,35 @@ final class PosixFiles implements FilePort
         }
         return $this->groups[$name];
     }
+
+    /** @return array{MILEPOST_FEED_TOOL_REVISION:string,MILEPOST_FEED_READINESS_SHA256:string} */
+    private function atomicEnvironment(): array
+    {
+        return [
+            'MILEPOST_FEED_TOOL_REVISION' => $this->toolRevision,
+            'MILEPOST_FEED_READINESS_SHA256' => $this->readinessSha256,
+        ];
+    }
 }
 
 final class Process
 {
     /** @param list<string> $command */
-    public static function run(array $command, string $reason): string
+    public static function run(array $command, string $reason, array $extraEnvironment = []): string
     {
+        $environment = ['PATH' => '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG' => 'C', 'LC_ALL' => 'C'];
+        foreach ($extraEnvironment as $key => $value) {
+            $valid = ($key === 'MILEPOST_FEED_TOOL_REVISION'
+                    && is_string($value)
+                    && preg_match('/^[0-9a-f]{40}$/D', $value) === 1)
+                || ($key === 'MILEPOST_FEED_READINESS_SHA256'
+                    && is_string($value)
+                    && preg_match('/^[0-9a-f]{64}$/D', $value) === 1);
+            if (!$valid || array_key_exists($key, $environment)) {
+                throw new RepairFailure($reason);
+            }
+            $environment[$key] = $value;
+        }
         $descriptors = [
             0 => ['file', '/dev/null', 'r'],
             1 => ['pipe', 'w'],
@@ -570,7 +926,7 @@ final class Process
             $descriptors,
             $pipes,
             '/',
-            ['PATH' => '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG' => 'C', 'LC_ALL' => 'C'],
+            $environment,
             ['bypass_shell' => true],
         );
         if (!is_resource($process)) {
@@ -595,8 +951,15 @@ final class Process
 
 final class ProductionAtomic implements AtomicPort
 {
-    public function __construct(private readonly string $script)
-    {
+    public function __construct(
+        private readonly string $script,
+        private readonly string $toolRevision,
+        private readonly string $readinessSha256,
+    ) {
+        if (preg_match('/^[0-9a-f]{40}$/D', $this->toolRevision) !== 1
+            || preg_match('/^[0-9a-f]{64}$/D', $this->readinessSha256) !== 1) {
+            throw new RepairFailure('atomic_identity_invalid');
+        }
     }
 
     public function status(): array
@@ -637,7 +1000,14 @@ final class ProductionAtomic implements AtomicPort
     /** @return array<string,mixed> */
     private function invoke(string $verb): array
     {
-        $raw = Process::run(['/usr/bin/python3.12', $this->script, $verb], 'atomic_command_failed');
+        $raw = Process::run(
+            ['/usr/bin/python3.12', $this->script, $verb],
+            'atomic_command_failed',
+            [
+                'MILEPOST_FEED_TOOL_REVISION' => $this->toolRevision,
+                'MILEPOST_FEED_READINESS_SHA256' => $this->readinessSha256,
+            ],
+        );
         if ($raw === '' || strlen($raw) > 4096 || !str_ends_with($raw, "\n") || substr_count($raw, "\n") !== 1) {
             throw new RepairFailure('atomic_output_invalid');
         }
@@ -898,14 +1268,19 @@ final class RepairedProof
 final class Controller
 {
     public const OPERATION_ID = 'milepost-id-feed-config-repair-20260830';
-    private const LOCKS_SCHEMA = '8west.milepost.feed-config-repair.locks.v1';
-    private const PREPARE_SCHEMA = '8west.milepost.feed-config-repair.prepare.v1';
-    private const PENDING_SCHEMA = '8west.milepost.feed-config-repair.apply-pending.v1';
-    private const TERMINAL_SCHEMA = '8west.milepost.feed-config-repair.terminal.v1';
+    private const LOCKS_SCHEMA = '8west.milepost.feed-config-repair.locks.v2';
+    private const PREPARE_SCHEMA = '8west.milepost.feed-config-repair.prepare.v2';
+    private const PENDING_SCHEMA = '8west.milepost.feed-config-repair.apply-pending.v2';
+    private const TERMINAL_SCHEMA = '8west.milepost.feed-config-repair.terminal.v2';
+    /** @var array<string,mixed> */
+    private array $readiness = [];
+    private string $readinessSha256 = '';
 
     public function __construct(
         private readonly OperationPaths $paths,
         private readonly ReleasePolicy $release,
+        private readonly string $toolRevision,
+        private readonly string $expectedReadinessSha256,
         private readonly FilePort $files,
         private readonly AtomicPort $atomic,
         private readonly MachinePort $machine,
@@ -1359,23 +1734,190 @@ final class Controller
     {
         $this->files->assertDirectory($this->paths->toolRoot, 'root', 'root', 0700);
         $this->files->assertDirectory($this->paths->operationRoot, 'root', 'root', 0700);
-        $this->files->snapshot($this->paths->controller, 'root', 'root', 0600, 1_048_576);
-        $this->files->snapshot($this->paths->launcher, 'root', 'root', 0700, 262_144);
-        $this->files->snapshot($this->paths->staticConfig, 'root', 'root', 0600, 1_048_576);
-        $this->files->snapshot($this->paths->atomicOps, 'root', 'root', 0600, 1_048_576);
+        $this->snapshotFixedPortalRevision();
+        $expectedInventory = [
+            'Controller.php', 'StaticConfig.php', 'atomic_ops.py', 'config_source_exec.py',
+            'install-manifest.json', 'install_tool_package.py', 'launcher.sh', 'readiness.json',
+        ];
+        if ($this->files->listNames($this->paths->toolRoot) !== $expectedInventory) {
+            throw new RepairFailure('tool_tree_inventory_invalid');
+        }
+        $installed = [
+            'Controller.php' => $this->files->snapshot(
+                $this->paths->controller,
+                'root',
+                'root',
+                0600,
+                1_048_576,
+            ),
+            'StaticConfig.php' => $this->files->snapshot(
+                $this->paths->staticConfig,
+                'root',
+                'root',
+                0600,
+                1_048_576,
+            ),
+            'atomic_ops.py' => $this->files->snapshot(
+                $this->paths->atomicOps,
+                'root',
+                'root',
+                0600,
+                1_048_576,
+            ),
+            'config_source_exec.py' => $this->files->snapshot(
+                $this->paths->configSourceExec,
+                'root',
+                'root',
+                0600,
+                1_048_576,
+            ),
+            'install_tool_package.py' => $this->files->snapshot(
+                $this->paths->toolInstaller,
+                'root',
+                'root',
+                0600,
+                1_048_576,
+            ),
+            'launcher.sh' => $this->files->snapshot(
+                $this->paths->launcher,
+                'root',
+                'root',
+                0700,
+                262_144,
+            ),
+            'receiver.sh' => $this->files->snapshot(
+                $this->paths->receiverScript,
+                'mpdeploy',
+                'mpdeploy',
+                0755,
+                1_048_576,
+            ),
+        ];
         $this->files->snapshot($this->paths->idReleaseLock, 'root', 'root', 0600, 1, 0);
         $this->files->snapshot($this->paths->idDeployLock, 'root', 'root', 0600, 1, 0);
         $receiver = $this->files->snapshot($this->paths->receiverConfig, 'mpdeploy', 'mpdeploy', 0600, 262_144);
-        ReceiverBindings::prove(ReceiverBindings::parse($receiver->bytes), $this->paths);
+        $bindings = ReceiverBindings::parse($receiver->bytes);
+        ReceiverBindings::prove($bindings, $this->paths);
+        $manifest = $this->files->snapshot(
+            $this->paths->installManifest,
+            'root',
+            'root',
+            0600,
+            65_536,
+        );
+        $readiness = $this->files->snapshot(
+            $this->paths->readinessReceipt,
+            'root',
+            'root',
+            0600,
+            65_536,
+        );
+        $this->proveInstallManifest($manifest, $installed);
+        $this->proveReadinessReceipt($readiness, $manifest, $installed, $receiver, $bindings);
+    }
+
+    /** @param array<string,Snapshot> $installed */
+    private function proveInstallManifest(Snapshot $manifest, array $installed): void
+    {
+        $value = $this->decodeExactJson($manifest->bytes, 'install_manifest_invalid');
+        if ($this->encodeJson($value) !== $manifest->bytes
+            || array_keys($value) !== ['schema', 'tool_revision', 'portal_revision', 'files', 'receiver_contract']
+            || $value['schema'] !== '8west.milepost.feed-config-repair.install-manifest.v1'
+            || $value['tool_revision'] !== $this->toolRevision
+            || $value['portal_revision'] !== $this->release->revision
+            || !is_array($value['files'] ?? null)
+            || array_keys($value['files']) !== array_keys($installed)
+            || !is_array($value['receiver_contract'] ?? null)) {
+            throw new RepairFailure('install_manifest_invalid');
+        }
+        $expectedPaths = [
+            'Controller.php' => $this->paths->controller,
+            'StaticConfig.php' => $this->paths->staticConfig,
+            'atomic_ops.py' => $this->paths->atomicOps,
+            'config_source_exec.py' => $this->paths->configSourceExec,
+            'install_tool_package.py' => $this->paths->toolInstaller,
+            'launcher.sh' => $this->paths->launcher,
+            'receiver.sh' => $this->paths->receiverScript,
+        ];
+        foreach ($installed as $name => $snapshot) {
+            $entry = $value['files'][$name] ?? null;
+            if (!is_array($entry)
+                || array_keys($entry) !== ['destination', 'owner', 'group', 'mode', 'sha256', 'size']
+                || $entry['destination'] !== $expectedPaths[$name]
+                || $entry['owner'] !== ($name === 'receiver.sh' ? 'mpdeploy' : 'root')
+                || $entry['group'] !== ($name === 'receiver.sh' ? 'mpdeploy' : 'root')
+                || $entry['mode'] !== ($name === 'launcher.sh' ? 0700 : ($name === 'receiver.sh' ? 0755 : 0600))
+                || $entry['sha256'] !== $snapshot->sha256
+                || $entry['size'] !== $snapshot->metadata['size']) {
+                throw new RepairFailure('install_manifest_file_mismatch');
+            }
+        }
+        $contract = $value['receiver_contract'];
+        if (array_keys($contract) !== [
+                'command_prefix', 'launcher', 'modes', 'identity_frame',
+            ]
+            || $contract['command_prefix'] !== 'milepost-feed-config-'
+            || $contract['launcher'] !== $this->paths->launcher
+            || $contract['modes'] !== ['plan', 'apply', 'finalize', 'recover', 'rollback']
+            || $contract['identity_frame']
+                !== 'lowercase-hex40-newline-lowercase-hex64-newline') {
+            throw new RepairFailure('install_manifest_receiver_contract_mismatch');
+        }
+    }
+
+    /**
+     * @param array<string,Snapshot> $installed
+     * @param array<string,string> $bindings
+     */
+    private function proveReadinessReceipt(
+        Snapshot $receipt,
+        Snapshot $manifest,
+        array $installed,
+        Snapshot $receiverConfig,
+        array $bindings,
+    ): void {
+        $value = $this->decodeExactJson($receipt->bytes, 'readiness_receipt_invalid');
+        $fileEvidence = [];
+        foreach ($installed as $name => $snapshot) {
+            $fileEvidence[$name] = $this->readinessIdentity($snapshot);
+        }
+        $contractDigest = hash(
+            'sha256',
+            $this->encodeJson([
+                'MP_PORTAL_ROOT' => $bindings['MP_PORTAL_ROOT'],
+                'MP_DOCROOT' => $bindings['MP_DOCROOT'],
+                'MP_BACKUP_ROOT' => $bindings['MP_BACKUP_ROOT'],
+                'MP_STATE_FILE' => $bindings['MP_STATE_FILE'],
+                'MP_BASE_URL' => $bindings['MP_BASE_URL'],
+                'MP_LOCK_FILE' => $bindings['MP_LOCK_FILE'] ?? ($bindings['MP_BACKUP_ROOT'] . '/.mp-deploy.lock'),
+            ]),
+        );
+        if ($this->encodeJson($value) !== $receipt->bytes
+            || array_keys($value) !== [
+                'schema', 'tool_revision', 'portal_revision', 'manifest', 'files',
+                'receiver_config', 'receiver_contract_sha256', 'id_config',
+                'id_config_chain_sha256',
+            ]
+            || $value['schema'] !== '8west.milepost.feed-config-repair.readiness.v1'
+            || $receipt->sha256 !== $this->expectedReadinessSha256
+            || $value['tool_revision'] !== $this->toolRevision
+            || $value['portal_revision'] !== $this->release->revision
+            || ($value['manifest'] ?? null) !== $this->readinessIdentity($manifest)
+            || ($value['files'] ?? null) !== $fileEvidence
+            || ($value['receiver_config'] ?? null) !== $this->readinessIdentity($receiverConfig)
+            || ($value['receiver_contract_sha256'] ?? null) !== $contractDigest
+            || !$this->validReadinessIdentity($value['id_config'] ?? null)
+            || !is_string($value['id_config_chain_sha256'] ?? null)
+            || preg_match('/^[0-9a-f]{64}$/D', $value['id_config_chain_sha256']) !== 1) {
+            throw new RepairFailure('readiness_receipt_mismatch');
+        }
+        $this->readiness = $value;
+        $this->readinessSha256 = $receipt->sha256;
     }
 
     private function buildPlan(bool $network): RepairPlan
     {
-        $state = $this->files->snapshot($this->paths->stateFile, 'mpdeploy', 'mpdeploy', 0644, 4096);
-        $revision = trim($state->bytes);
-        if (preg_match('/^[0-9a-f]{40}$/D', $revision) !== 1) {
-            throw new RepairFailure('deployed_revision_invalid');
-        }
+        $revision = $this->snapshotFixedPortalRevision();
         $auth = $this->files->snapshot(
             $this->paths->authSource,
             'mpdeploy',
@@ -1406,7 +1948,14 @@ final class Controller
             throw new RepairFailure('approved_source_hash_mismatch');
         }
         $config = $this->files->snapshot($this->paths->milepostConfig, 'mpdeploy', 'www-data', 0640, 8_388_608);
-        $id = $this->files->snapshot($this->paths->idConfig, 'ubuntu', 'www-data', 0640, 8_388_608);
+        $id = $this->files->snapshotCanonicalIdConfig(
+            $this->paths->idConfig,
+            'ubuntu',
+            'www-data',
+            0640,
+            8_388_608,
+        );
+        $this->assertReadinessIdConfig($id);
         $patch = StaticConfig::planAuthorizationFeedSecret($id->bytes, $config->bytes);
         $idArray = PhpArrayConfig::parse($id->bytes)->staticArray();
         $secret = ConfigContract::idFeedSigningSecret($idArray);
@@ -1424,11 +1973,7 @@ final class Controller
 
     private function buildRepairedProof(): RepairedProof
     {
-        $state = $this->files->snapshot($this->paths->stateFile, 'mpdeploy', 'mpdeploy', 0644, 4096);
-        $revision = trim($state->bytes);
-        if (preg_match('/^[0-9a-f]{40}$/D', $revision) !== 1) {
-            throw new RepairFailure('deployed_revision_invalid');
-        }
+        $revision = $this->snapshotFixedPortalRevision();
         $auth = $this->files->snapshot(
             $this->paths->authSource,
             'mpdeploy',
@@ -1459,7 +2004,14 @@ final class Controller
             throw new RepairFailure('approved_source_hash_mismatch');
         }
         $config = $this->files->snapshot($this->paths->milepostConfig, 'mpdeploy', 'www-data', 0640, 8_388_608);
-        $id = $this->files->snapshot($this->paths->idConfig, 'ubuntu', 'www-data', 0640, 8_388_608);
+        $id = $this->files->snapshotCanonicalIdConfig(
+            $this->paths->idConfig,
+            'ubuntu',
+            'www-data',
+            0640,
+            8_388_608,
+        );
+        $this->assertReadinessIdConfig($id);
         $idArray = PhpArrayConfig::parse($id->bytes)->staticArray();
         $secret = ConfigContract::idFeedSigningSecret($idArray);
         unset($idArray);
@@ -1472,13 +2024,50 @@ final class Controller
     private function assertPlanUnchanged(RepairPlan $plan): void
     {
         $current = $this->files->snapshot($this->paths->milepostConfig, 'mpdeploy', 'www-data', 0640, 8_388_608);
-        $id = $this->files->snapshot($this->paths->idConfig, 'ubuntu', 'www-data', 0640, 8_388_608);
-        $state = $this->files->snapshot($this->paths->stateFile, 'mpdeploy', 'mpdeploy', 0644, 4096);
+        $id = $this->files->snapshotCanonicalIdConfig(
+            $this->paths->idConfig,
+            'ubuntu',
+            'www-data',
+            0640,
+            8_388_608,
+        );
+        $this->assertReadinessIdConfig($id);
+        $state = $this->files->snapshot($this->paths->stateFile, 'mpdeploy', 'mpdeploy', 0644, 41, 41);
         if (!hash_equals($plan->config->sha256, $current->sha256)
             || !hash_equals($plan->config->bytes, $current->bytes)
             || !hash_equals($plan->idConfig->sha256, $id->sha256)
-            || trim($state->bytes) !== $plan->revision) {
+            || !hash_equals($plan->revision . "\n", $state->bytes)) {
             throw new RepairFailure('live_state_changed_before_exchange');
+        }
+    }
+
+    private function snapshotFixedPortalRevision(): string
+    {
+        $state = $this->files->snapshot(
+            $this->paths->stateFile,
+            'mpdeploy',
+            'mpdeploy',
+            0644,
+            41,
+            41,
+        );
+        if (preg_match('/^[0-9a-f]{40}\n$/D', $state->bytes) !== 1) {
+            throw new RepairFailure('deployed_revision_invalid');
+        }
+        $expected = $this->release->revision . "\n";
+        if (!hash_equals($expected, $state->bytes)) {
+            throw new RepairFailure('approved_source_revision_mismatch');
+        }
+        return $this->release->revision;
+    }
+
+    private function assertReadinessIdConfig(Snapshot $snapshot): void
+    {
+        if ($this->readiness === []
+            || ($this->readiness['id_config'] ?? null) !== $this->readinessIdentity($snapshot)
+            || ($this->readiness['id_config_chain_sha256'] ?? null)
+                !== $this->files->canonicalIdConfigChainSha256()) {
+            throw new RepairFailure('readiness_id_config_mismatch');
         }
     }
 
@@ -1552,9 +2141,14 @@ final class Controller
             throw new RepairFailure('locks_contract_invalid');
         }
         $value = $this->decodeExactJson($snapshot->bytes, 'locks_contract_invalid');
-        if (array_keys($value) !== ['schema', 'operation_id', 'uid', 'gid', 'deploy_token', 'pilot_token']
+        if (array_keys($value) !== [
+                'schema', 'operation_id', 'tool_revision', 'readiness_sha256',
+                'uid', 'gid', 'deploy_token', 'pilot_token',
+            ]
             || $value['schema'] !== self::LOCKS_SCHEMA
             || $value['operation_id'] !== self::OPERATION_ID
+            || $value['tool_revision'] !== $this->toolRevision
+            || $value['readiness_sha256'] !== $this->readinessSha256
             || $value['uid'] !== 0
             || $value['gid'] !== 0
             || !is_string($value['deploy_token'] ?? null)
@@ -1572,9 +2166,14 @@ final class Controller
     {
         $snapshot = $this->files->snapshot($this->paths->prepare, 'root', 'root', 0600, 65_536);
         $value = $this->decodeExactJson($snapshot->bytes, 'prepare_json_invalid');
-        if (array_keys($value) !== ['schema', 'operation_id', 'locks_json_sha256', 'before', 'after', 'locks']
+        if (array_keys($value) !== [
+                'schema', 'operation_id', 'tool_revision', 'readiness_sha256',
+                'locks_json_sha256', 'before', 'after', 'locks',
+            ]
             || $value['schema'] !== self::PREPARE_SCHEMA
             || $value['operation_id'] !== self::OPERATION_ID
+            || $value['tool_revision'] !== $this->toolRevision
+            || $value['readiness_sha256'] !== $this->readinessSha256
             || !is_string($value['locks_json_sha256'] ?? null)
             || preg_match('/^[0-9a-f]{64}$/D', $value['locks_json_sha256']) !== 1
             || !$this->validIdentity($value['before'] ?? null)
@@ -1600,7 +2199,8 @@ final class Controller
         $snapshot = $this->files->snapshot($this->paths->pendingReceipt, 'root', 'root', 0600, 65_536);
         $value = $this->decodeExactJson($snapshot->bytes, 'pending_receipt_invalid');
         $expectedKeys = [
-            'schema', 'operation_id', 'revision', 'prepare_sha256',
+            'schema', 'operation_id', 'tool_revision', 'readiness_sha256',
+            'revision', 'prepare_sha256',
             'before_sha256', 'after_sha256', 'auth_source', 'revocation_source',
             'pilot_source', 'id_config', 'patch_kind',
             'machine_checks', 'feed_shape', 'human_browser_acceptance',
@@ -1608,6 +2208,8 @@ final class Controller
         if (array_keys($value) !== $expectedKeys
             || $value['schema'] !== self::PENDING_SCHEMA
             || $value['operation_id'] !== self::OPERATION_ID
+            || $value['tool_revision'] !== $this->toolRevision
+            || $value['readiness_sha256'] !== $this->readinessSha256
             || $value['machine_checks'] !== 'passed'
             || $value['human_browser_acceptance'] !== 'pending'
             || !in_array($value['feed_shape'], ['legacy', 'versioned'], true)
@@ -1635,11 +2237,14 @@ final class Controller
         $snapshot = $this->files->snapshot($this->paths->terminalReceipt, 'root', 'root', 0600, 65_536);
         $value = $this->decodeExactJson($snapshot->bytes, 'terminal_receipt_invalid');
         if (array_keys($value) !== [
-                'schema', 'operation_id', 'outcome', 'locks_json_sha256',
+                'schema', 'operation_id', 'tool_revision', 'readiness_sha256', 'outcome',
+                'locks_json_sha256',
                 'prepare_sha256', 'config_sha256', 'config_dev', 'config_ino',
             ]
             || $value['schema'] !== self::TERMINAL_SCHEMA
             || $value['operation_id'] !== self::OPERATION_ID
+            || $value['tool_revision'] !== $this->toolRevision
+            || $value['readiness_sha256'] !== $this->readinessSha256
             || !in_array($value['outcome'], ['finalize', 'rollback', 'abort'], true)
             || !is_string($value['locks_json_sha256'] ?? null)
             || preg_match('/^[0-9a-f]{64}$/D', $value['locks_json_sha256']) !== 1) {
@@ -1702,6 +2307,8 @@ final class Controller
     {
         $prepareBytes = $this->files->snapshot($this->paths->prepare, 'root', 'root', 0600, 65_536)->bytes;
         if (!hash_equals((string) $pending['prepare_sha256'], hash('sha256', $prepareBytes))
+            || $pending['tool_revision'] !== $prepare['tool_revision']
+            || $pending['readiness_sha256'] !== $prepare['readiness_sha256']
             || !hash_equals((string) $pending['before_sha256'], (string) $prepare['before']['sha256'])
             || !hash_equals((string) $pending['after_sha256'], (string) $prepare['after']['sha256'])) {
             throw new RepairFailure('pending_prepare_mismatch');
@@ -1878,6 +2485,8 @@ final class Controller
         return $this->encodeJson([
             'schema' => self::PREPARE_SCHEMA,
             'operation_id' => self::OPERATION_ID,
+            'tool_revision' => $this->toolRevision,
+            'readiness_sha256' => $this->readinessSha256,
             'locks_json_sha256' => $locks['sha256'],
             'before' => $plan->config->atomicIdentity(),
             'after' => $stage->atomicIdentity(),
@@ -1891,6 +2500,8 @@ final class Controller
         return $this->encodeJson([
             'schema' => self::PENDING_SCHEMA,
             'operation_id' => self::OPERATION_ID,
+            'tool_revision' => $this->toolRevision,
+            'readiness_sha256' => $this->readinessSha256,
             'revision' => $plan->revision,
             'prepare_sha256' => $prepare->sha256,
             'before_sha256' => $plan->patch['before_sha256'],
@@ -2004,6 +2615,37 @@ final class Controller
         ];
     }
 
+    /** @return array{sha256:string,dev:int,ino:int,uid:int,gid:int,mode:int,nlink:int,size:int} */
+    private function readinessIdentity(Snapshot $snapshot): array
+    {
+        return [
+            'sha256' => $snapshot->sha256,
+            'dev' => $snapshot->metadata['dev'],
+            'ino' => $snapshot->metadata['ino'],
+            'uid' => $snapshot->metadata['uid'],
+            'gid' => $snapshot->metadata['gid'],
+            'mode' => $snapshot->metadata['mode'],
+            'nlink' => $snapshot->metadata['nlink'],
+            'size' => $snapshot->metadata['size'],
+        ];
+    }
+
+    private function validReadinessIdentity(mixed $value): bool
+    {
+        if (!is_array($value)
+            || array_keys($value) !== ['sha256', 'dev', 'ino', 'uid', 'gid', 'mode', 'nlink', 'size']
+            || !is_string($value['sha256'] ?? null)
+            || preg_match('/^[0-9a-f]{64}$/D', $value['sha256']) !== 1) {
+            return false;
+        }
+        foreach (['dev', 'ino', 'uid', 'gid', 'mode', 'nlink', 'size'] as $key) {
+            if (!is_int($value[$key]) || $value[$key] < 0) {
+                return false;
+            }
+        }
+        return $value['dev'] > 0 && $value['ino'] > 0 && $value['nlink'] === 1;
+    }
+
     private function validEvidenceIdentity(mixed $value): bool
     {
         if (!is_array($value)
@@ -2066,7 +2708,10 @@ final class Cli
     /** @param list<string> $argv */
     public static function main(array $argv): int
     {
-        if (count($argv) !== 2 || !in_array($argv[1], ['plan', 'apply', 'finalize', 'recover', 'rollback'], true)) {
+        if (count($argv) !== 4
+            || !in_array($argv[1], ['plan', 'apply', 'finalize', 'recover', 'rollback'], true)
+            || preg_match('/^[0-9a-f]{40}$/D', $argv[2]) !== 1
+            || preg_match('/^[0-9a-f]{64}$/D', $argv[3]) !== 1) {
             self::emit(['ok' => false, 'reason' => 'mode_refused']);
             return 64;
         }
@@ -2077,6 +2722,7 @@ final class Cli
         $paths = OperationPaths::production();
         $idReleaseProof = null;
         $idDeployProof = null;
+        $idConfigSource = null;
         try {
             $script = @realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? ''));
             if ($script !== $paths->controller || __FILE__ !== $paths->controller) {
@@ -2084,11 +2730,14 @@ final class Cli
             }
             $idReleaseProof = self::proveInheritedIdLock($paths->idReleaseLock, 9, 'id_release');
             $idDeployProof = self::proveInheritedIdLock($paths->idDeployLock, 8, 'id_deploy');
+            $idConfigSource = InheritedIdConfigSource::fromProcess($paths->idConfig);
             $controller = new Controller(
                 $paths,
                 ReleasePolicy::production(),
-                new PosixFiles($paths->atomicOps),
-                new ProductionAtomic($paths->atomicOps),
+                $argv[2],
+                $argv[3],
+                new PosixFiles($paths->atomicOps, $idConfigSource, $argv[2], $argv[3]),
+                new ProductionAtomic($paths->atomicOps, $argv[2], $argv[3]),
                 new ProductionMachine(),
             );
             self::emit(['ok' => true] + $controller->run($argv[1]));
@@ -2101,6 +2750,9 @@ final class Cli
             self::emit(['ok' => false, 'reason' => $reason]);
             return 1;
         } finally {
+            if ($idConfigSource instanceof InheritedIdConfigSource) {
+                $idConfigSource->close();
+            }
             if (is_resource($idDeployProof)) {
                 fclose($idDeployProof);
             }

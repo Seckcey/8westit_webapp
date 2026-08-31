@@ -5,6 +5,7 @@ declare(strict_types=1);
 use EightWest\MilepostFeedConfigOneShot\AtomicPort;
 use EightWest\MilepostFeedConfigOneShot\Controller;
 use EightWest\MilepostFeedConfigOneShot\FilePort;
+use EightWest\MilepostFeedConfigOneShot\InheritedIdConfigSource;
 use EightWest\MilepostFeedConfigOneShot\MachinePort;
 use EightWest\MilepostFeedConfigOneShot\OperationPaths;
 use EightWest\MilepostFeedConfigOneShot\ReleasePolicy;
@@ -87,6 +88,7 @@ final class FakeFiles implements FilePort
     private int $nextInode = 100;
     /** @var list<string> */
     public array $writes = [];
+    public string $idConfigChainSha256 = 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
 
     public function __construct(private readonly Trace $trace)
     {
@@ -216,6 +218,21 @@ final class FakeFiles implements FilePort
         ]);
     }
 
+    public function snapshotCanonicalIdConfig(
+        string $path,
+        string $owner,
+        string $group,
+        int $mode,
+        int $maxBytes,
+    ): Snapshot {
+        return $this->snapshot($path, $owner, $group, $mode, $maxBytes);
+    }
+
+    public function canonicalIdConfigChainSha256(): string
+    {
+        return $this->idConfigChainSha256;
+    }
+
     public function publishExclusive(
         string $path,
         string $bytes,
@@ -307,6 +324,8 @@ final class FakeAtomic implements AtomicPort
         private readonly FakeFiles $files,
         private readonly OperationPaths $paths,
         private readonly Trace $trace,
+        private readonly string $toolRevision,
+        private readonly string $readinessSha256,
     ) {
     }
 
@@ -322,8 +341,10 @@ final class FakeAtomic implements AtomicPort
         $deployToken = implode('', ['mp-feed-config-20260830-deploy-', str_repeat('a', 64)]);
         $pilotToken = implode('', ['mp-feed-config-20260830-pilot-', str_repeat('b', 64)]);
         $raw = json_encode([
-            'schema' => '8west.milepost.feed-config-repair.locks.v1',
+            'schema' => '8west.milepost.feed-config-repair.locks.v2',
             'operation_id' => Controller::OPERATION_ID,
+            'tool_revision' => $this->toolRevision,
+            'readiness_sha256' => $this->readinessSha256,
             'uid' => 0,
             'gid' => 0,
             'deploy_token' => $deployToken,
@@ -425,8 +446,10 @@ final class FakeAtomic implements AtomicPort
             $configIno = $config->metadata['ino'];
         }
         $raw = json_encode([
-            'schema' => '8west.milepost.feed-config-repair.terminal.v1',
+            'schema' => '8west.milepost.feed-config-repair.terminal.v2',
             'operation_id' => Controller::OPERATION_ID,
+            'tool_revision' => $this->toolRevision,
+            'readiness_sha256' => $this->readinessSha256,
             'outcome' => $outcome,
             'locks_json_sha256' => hash('sha256', $locksBytes),
             'prepare_sha256' => $prepareSha,
@@ -476,9 +499,12 @@ function fixture(): array
     $files->seed($paths->launcher, '#!/bin/bash', 'root', 'root', 0700);
     $files->seed($paths->staticConfig, '<?php // static', 'root', 'root', 0600);
     $files->seed($paths->atomicOps, '# python', 'root', 'root', 0600);
+    $files->seed($paths->configSourceExec, '# config source python', 'root', 'root', 0600);
+    $files->seed($paths->toolInstaller, '# package installer python', 'root', 'root', 0600);
     $files->seed($paths->controllerLock, '', 'root', 'root', 0600);
     $files->seed($paths->idReleaseLock, '', 'root', 'root', 0600);
     $files->seed($paths->idDeployLock, '', 'root', 'root', 0600);
+    $files->seed($paths->receiverScript, '#!/bin/bash receiver', 'mpdeploy', 'mpdeploy', 0755);
     $files->seed($paths->receiverConfig, implode("\n", [
         'MP_PORTAL_ROOT="' . $paths->portalRoot . '"',
         'MP_DOCROOT="' . $paths->documentRoot . '"',
@@ -501,14 +527,85 @@ function fixture(): array
     $target = "<?php\nreturn ['suite_sso' => ['token_algorithms' => ['RS256']], 'unrelated' => 7];\n";
     $files->seed($paths->idConfig, $idConfig, 'ubuntu', 'www-data', 0640);
     $files->seed($paths->milepostConfig, $target, 'mpdeploy', 'www-data', 0640);
+    $toolRevision = str_repeat('b', 40);
     $release = new ReleasePolicy(
+        $revision,
         hash('sha256', $auth), strlen($auth),
         hash('sha256', $revocation), strlen($revocation),
         hash('sha256', $pilot), strlen($pilot),
     );
-    $atomic = new FakeAtomic($files, $paths, $trace);
+    $installed = [
+        'Controller.php' => [$paths->controller, 'root', 'root', 0600],
+        'StaticConfig.php' => [$paths->staticConfig, 'root', 'root', 0600],
+        'atomic_ops.py' => [$paths->atomicOps, 'root', 'root', 0600],
+        'config_source_exec.py' => [$paths->configSourceExec, 'root', 'root', 0600],
+        'install_tool_package.py' => [$paths->toolInstaller, 'root', 'root', 0600],
+        'launcher.sh' => [$paths->launcher, 'root', 'root', 0700],
+        'receiver.sh' => [$paths->receiverScript, 'mpdeploy', 'mpdeploy', 0755],
+    ];
+    $destinations = [];
+    $evidence = [];
+    foreach ($installed as $name => [$path, $owner, $group, $mode]) {
+        $snapshot = $files->snapshot($path, $owner, $group, $mode, 1_048_576);
+        $destinations[$name] = [
+            'destination' => $path,
+            'owner' => $owner,
+            'group' => $group,
+            'mode' => $mode,
+            'sha256' => $snapshot->sha256,
+            'size' => $snapshot->metadata['size'],
+        ];
+        $evidence[$name] = ['sha256' => $snapshot->sha256] + $snapshot->metadata;
+    }
+    $manifestBytes = json_encode([
+        'schema' => '8west.milepost.feed-config-repair.install-manifest.v1',
+        'tool_revision' => $toolRevision,
+        'portal_revision' => $revision,
+        'files' => $destinations,
+        'receiver_contract' => [
+            'command_prefix' => 'milepost-feed-config-',
+            'launcher' => $paths->launcher,
+            'modes' => ['plan', 'apply', 'finalize', 'recover', 'rollback'],
+            'identity_frame' => 'lowercase-hex40-newline-lowercase-hex64-newline',
+        ],
+    ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n";
+    $files->seed($paths->installManifest, $manifestBytes, 'root', 'root', 0600);
+    $manifest = $files->snapshot($paths->installManifest, 'root', 'root', 0600, 65_536);
+    $receiverConfig = $files->snapshot($paths->receiverConfig, 'mpdeploy', 'mpdeploy', 0600, 262_144);
+    $idSnapshot = $files->snapshotCanonicalIdConfig($paths->idConfig, 'ubuntu', 'www-data', 0640, 8_388_608);
+    $contractBytes = json_encode([
+        'MP_PORTAL_ROOT' => $paths->portalRoot,
+        'MP_DOCROOT' => $paths->documentRoot,
+        'MP_BACKUP_ROOT' => $paths->backupRoot,
+        'MP_STATE_FILE' => $paths->stateFile,
+        'MP_BASE_URL' => 'https://support.8westit.com',
+        'MP_LOCK_FILE' => $paths->deployLock,
+    ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n";
+    $readinessBytes = json_encode([
+        'schema' => '8west.milepost.feed-config-repair.readiness.v1',
+        'tool_revision' => $toolRevision,
+        'portal_revision' => $revision,
+        'manifest' => ['sha256' => $manifest->sha256] + $manifest->metadata,
+        'files' => $evidence,
+        'receiver_config' => ['sha256' => $receiverConfig->sha256] + $receiverConfig->metadata,
+        'receiver_contract_sha256' => hash('sha256', $contractBytes),
+        'id_config' => ['sha256' => $idSnapshot->sha256] + $idSnapshot->metadata,
+        'id_config_chain_sha256' => $files->canonicalIdConfigChainSha256(),
+    ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n";
+    $files->seed($paths->readinessReceipt, $readinessBytes, 'root', 'root', 0600);
+    $readinessSnapshot = $files->snapshot($paths->readinessReceipt, 'root', 'root', 0600, 65_536);
+    $atomic = new FakeAtomic($files, $paths, $trace, $toolRevision, $readinessSnapshot->sha256);
     $machine = new FakeMachine($trace, $secret);
-    $controller = new Controller($paths, $release, $files, $atomic, $machine);
+    $controller = new Controller(
+        $paths,
+        $release,
+        $toolRevision,
+        $readinessSnapshot->sha256,
+        $files,
+        $atomic,
+        $machine,
+    );
+    $trace->events = [];
     return [$controller, $paths, $files, $atomic, $machine, $trace, $secret, $target];
 }
 
@@ -539,15 +636,97 @@ function expectReason(string $reason, callable $callback): void
     throw new TestFailure('expected refusal ' . $reason);
 }
 
+function assertEveryInheritedSymlinkRejectsMetadata(string $field): void
+{
+    $proof = new ReflectionMethod(InheritedIdConfigSource::class, 'isExactSymlink');
+    $proof->setAccessible(true);
+    $targets = [
+        '/srv/8west/apps/ewid/shared/legacy-state-20260830T000000Z/config/config.php',
+        '/srv/8west/apps/ewid/releases/legacy-20260830T000000Z',
+        '/srv/8west/apps/ewid/shared/config.php',
+    ];
+    foreach ($targets as $target) {
+        $valid = ['mode' => 0120777, 'uid' => 0, 'gid' => 33, 'nlink' => 1];
+        check($proof->invoke(null, $valid, $target, $target, 0, 33) === true);
+        $invalid = $valid;
+        $invalid[$field] = $field === 'nlink' ? 2 : $invalid[$field] + 1;
+        check(
+            $proof->invoke(null, $invalid, $target, $target, 0, 33) === false,
+            'wrong ' . $field . ' accepted for ' . $target,
+        );
+    }
+}
+
 $tests = [];
 $tests['fixed production paths include exact canonical locks and isolated roots'] = static function (): void {
     $paths = OperationPaths::production();
+    $release = ReleasePolicy::production();
     check($paths->toolRoot === '/srv/8west/apps/milepost/deploy/feed-config-repair-20260830');
     check($paths->operationRoot === '/srv/8west/apps/milepost/deploy-state/feed-config-repair-20260830');
     check($paths->deployLock === '/srv/8west/apps/milepost/deploy-state/backups/.mp-deploy.lock');
     check($paths->pilotLock === '/srv/8west/apps/milepost/deploy-state/.snmp-health-pilot-operation.lock');
     check($paths->idReleaseLock === '/srv/8west/apps/.ewid-shared-host-operation.lock');
     check($paths->idDeployLock === '/srv/8west/apps/ewid/.deploy.lock');
+    check($release->revision === 'dafa08808d17b84a366f9e18e940f790bcb35bb4');
+    check($release->authSha256 === 'c858e12663cc646c8f296e465402574fa8928a98bb446883df84f9e56375ed7f');
+    check($release->authSize === 54_160);
+    check($release->revocationSha256 === 'ace59516b4b10b670308d0d8f16c0c7f3074728809655b3e4da5d82261e65d69');
+    check($release->revocationSize === 23_573);
+    check($release->pilotSha256 === '61ec80e250f5fa7c56d5401e5cbbf9fad387c6cf1a9070ded2558e0f507c25c4');
+    check($release->pilotSize === 44_728);
+};
+
+$tests['all three inherited config symlinks reject a wrong uid'] = static function (): void {
+    $source = (string) file_get_contents(dirname(__DIR__) . '/Controller.php');
+    check(substr_count($source, 'self::isExactSymlink(') === 3, 'all three reproof call sites required');
+    assertEveryInheritedSymlinkRejectsMetadata('uid');
+};
+
+$tests['all three inherited config symlinks reject a wrong gid'] = static function (): void {
+    assertEveryInheritedSymlinkRejectsMetadata('gid');
+};
+
+$tests['all three inherited config symlinks reject nlink greater than one'] = static function (): void {
+    assertEveryInheritedSymlinkRejectsMetadata('nlink');
+};
+
+$tests['plan refuses a different valid deployed revision without writes'] = static function (): void {
+    [$controller, $paths, $files] = fixture();
+    $files->mutate($paths->stateFile, str_repeat('b', 40) . "\n");
+    expectReason('approved_source_revision_mismatch', static fn () => $controller->run('plan'));
+    check($files->writes === []);
+};
+
+$tests['every mode refuses whitespace framed portal revisions without writes'] = static function (): void {
+    $revision = str_repeat('a', 40);
+    $cases = [
+        " " . substr($revision, 1) . "\n" => 'deployed_revision_invalid',
+        substr($revision, 0, 39) . " \n" => 'deployed_revision_invalid',
+        substr($revision, 0, 39) . "\r\n" => 'deployed_revision_invalid',
+        substr($revision, 0, 39) . "\n\n" => 'deployed_revision_invalid',
+        $revision . "\r\n" => 'file_metadata_invalid',
+        $revision . "\n\n" => 'file_metadata_invalid',
+    ];
+    foreach ($cases as $bytes => $reason) {
+        foreach (['plan', 'apply', 'finalize', 'recover', 'rollback'] as $mode) {
+            [$controller, $paths, $files] = fixture();
+            $files->mutate($paths->stateFile, $bytes);
+            expectReason($reason, static fn () => $controller->run($mode));
+            check($files->writes === []);
+        }
+    }
+};
+
+$tests['rollback and recover refuse portal drift before touching pending evidence'] = static function (): void {
+    foreach (['rollback', 'recover'] as $mode) {
+        [$controller, $paths, $files, $atomic] = fixture();
+        $controller->run('apply');
+        $writes = count($files->writes);
+        $files->mutate($paths->stateFile, str_repeat('b', 40) . "\n");
+        expectReason('approved_source_revision_mismatch', static fn () => $controller->run($mode));
+        check(count($files->writes) === $writes, $mode . ' changed evidence after portal drift');
+        check($atomic->deploy === 'owned' && $atomic->pilot === 'owned', $mode . ' released marker evidence');
+    }
 };
 
 $tests['plan is read only and performs no lock mutation'] = static function (): void {
@@ -567,23 +746,28 @@ $tests['plan is read only and performs no lock mutation'] = static function (): 
 $tests['apply orders locks, exchange, reload, receipt and leaves locks pending'] = static function (): void {
     [$controller, $paths, $files, $atomic, , $trace, $secret] = fixture();
     $result = $controller->run('apply');
-    check($result['result'] === 'pending_human_browser_acceptance');
-    check($atomic->deploy === 'owned' && $atomic->pilot === 'owned');
-    check(str_contains($files->bytes($paths->milepostConfig), $secret));
-    check(!str_contains($files->bytes($paths->pendingReceipt), $secret));
-    check(indexOf($trace->events, 'atomic:init-locks') < indexOf($trace->events, 'atomic:acquire-deploy'));
-    check(indexOf($trace->events, 'atomic:acquire-deploy') < indexOf($trace->events, 'atomic:acquire-pilot'));
-    check(indexOf($trace->events, 'atomic:acquire-pilot') < indexOf($trace->events, 'read:current.sha'));
-    check(indexOf($trace->events, 'read:auth.php') < indexOf($trace->events, 'read:config.php'));
-    check(indexOf($trace->events, 'atomic:acquire-pilot') < indexOf($trace->events, 'atomic:exchange-apply'));
-    check(indexOf($trace->events, 'atomic:exchange-apply') < indexOf($trace->events, 'machine:reload'));
-    check(indexOf($trace->events, 'machine:reload') < indexOf($trace->events, 'publish:apply-pending.json'));
+    check($result['result'] === 'pending_human_browser_acceptance', 'apply result');
+    check($atomic->deploy === 'owned' && $atomic->pilot === 'owned', 'locks owned');
+    check(str_contains($files->bytes($paths->milepostConfig), $secret), 'target patched');
+    check(!str_contains($files->bytes($paths->pendingReceipt), $secret), 'pending redacted');
+    check(indexOf($trace->events, 'atomic:init-locks') < indexOf($trace->events, 'atomic:acquire-deploy'), 'init before deploy');
+    check(indexOf($trace->events, 'atomic:acquire-deploy') < indexOf($trace->events, 'atomic:acquire-pilot'), 'deploy before pilot');
+    $stateReads = array_keys($trace->events, 'read:current.sha', true);
+    check(count($stateReads) >= 2, 'fixed layout and locked source revision must both be checked');
+    check(indexOf($trace->events, 'atomic:acquire-pilot') < max($stateReads), 'pilot before locked source state');
+    check(indexOf($trace->events, 'read:auth.php') < indexOf($trace->events, 'read:config.php'), 'sources before config');
+    check(indexOf($trace->events, 'atomic:acquire-pilot') < indexOf($trace->events, 'atomic:exchange-apply'), 'pilot before exchange');
+    check(indexOf($trace->events, 'atomic:exchange-apply') < indexOf($trace->events, 'machine:reload'), 'exchange before reload');
+    check(indexOf($trace->events, 'machine:reload') < indexOf($trace->events, 'publish:apply-pending.json'), 'reload before pending');
     $prepare = json_decode($files->bytes($paths->prepare), true, 16, JSON_THROW_ON_ERROR);
-    check(array_keys($prepare) === ['schema', 'operation_id', 'locks_json_sha256', 'before', 'after', 'locks']);
-    check(!array_key_exists('source', $prepare) && !array_key_exists('id_config', $prepare));
+    check(array_keys($prepare) === [
+        'schema', 'operation_id', 'tool_revision', 'readiness_sha256',
+        'locks_json_sha256', 'before', 'after', 'locks',
+    ], 'prepare keys');
+    check(!array_key_exists('source', $prepare) && !array_key_exists('id_config', $prepare), 'prepare redacted');
     $pending = json_decode($files->bytes($paths->pendingReceipt), true, 16, JSON_THROW_ON_ERROR);
-    check(array_keys($pending['auth_source']) === ['sha256', 'size', 'dev', 'ino']);
-    check(array_keys($pending['id_config']) === ['sha256', 'size', 'dev', 'ino']);
+    check(array_keys($pending['auth_source']) === ['sha256', 'size', 'dev', 'ino'], 'auth evidence');
+    check(array_keys($pending['id_config']) === ['sha256', 'size', 'dev', 'ino'], 'id evidence');
 };
 
 $tests['pilot acquisition failure seals abort and closes staged locks in order'] = static function (): void {
@@ -777,7 +961,7 @@ $tests['finalize refuses same-byte ID config replacement and keeps locks'] = sta
     [$controller, $paths, $files, $atomic] = fixture();
     $controller->run('apply');
     $files->mutate($paths->idConfig, $files->bytes($paths->idConfig));
-    expectReason('pending_live_state_mismatch', static fn () => $controller->run('finalize'));
+    expectReason('readiness_id_config_mismatch', static fn () => $controller->run('finalize'));
     check($atomic->deploy === 'owned' && $atomic->pilot === 'owned');
     check(!$files->exists($paths->terminalReceipt));
 };
@@ -789,6 +973,33 @@ $tests['finalize refuses same-byte Milepost config inode replacement and keeps l
     expectReason('config_state_identity_mismatch', static fn () => $controller->run('finalize'));
     check($atomic->deploy === 'owned' && $atomic->pilot === 'owned');
     check(!$files->exists($paths->terminalReceipt));
+};
+
+$tests['finalize refuses a substituted lock-plan tool revision'] = static function (): void {
+    [$controller, $paths, $files, $atomic] = fixture();
+    $controller->run('apply');
+    $locks = json_decode($files->bytes($paths->locksJson), true, 8, JSON_THROW_ON_ERROR);
+    $locks['tool_revision'] = str_repeat('e', 40);
+    $files->mutate(
+        $paths->locksJson,
+        json_encode($locks, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n",
+    );
+    expectReason('locks_contract_invalid', static fn () => $controller->run('finalize'));
+    check($atomic->deploy === 'owned' && $atomic->pilot === 'owned');
+};
+
+$tests['recover refuses a substituted terminal readiness digest'] = static function (): void {
+    [$controller, $paths, $files, $atomic] = fixture();
+    $controller->run('apply');
+    $atomic->sealFinalize();
+    $terminal = json_decode($files->bytes($paths->terminalReceipt), true, 8, JSON_THROW_ON_ERROR);
+    $terminal['readiness_sha256'] = str_repeat('e', 64);
+    $files->mutate(
+        $paths->terminalReceipt,
+        json_encode($terminal, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n",
+    );
+    expectReason('terminal_receipt_invalid', static fn () => $controller->run('recover'));
+    check($atomic->deploy === 'owned' && $atomic->pilot === 'owned');
 };
 
 $tests['post exchange validation failure restores original and closes'] = static function (): void {
@@ -853,13 +1064,110 @@ $tests['launcher is fixed root-only sanitized and takes ID lock first'] = static
     $launcher = (string) file_get_contents(dirname(__DIR__) . '/launcher.sh');
     check(str_contains($launcher, '/srv/8west/apps/.ewid-shared-host-operation.lock'));
     check(str_contains($launcher, '/srv/8west/apps/ewid/.deploy.lock'));
+    check(str_contains($launcher, "readonly ID_APP_ROOT='/srv/8west/apps/ewid'"));
     check(str_contains($launcher, 'prove_root_ancestry'));
+    check(str_contains($launcher, 'for path in / /srv /srv/8west "$APPS_ROOT"; do'));
+    check(str_contains($launcher, 'prove_root_directory "$path"'));
+    check(str_contains($launcher, "readonly MILEPOST_ROOT='/srv/8west/apps/milepost'"));
+    check(str_contains($launcher, "readonly DEPLOY_ROOT='/srv/8west/apps/milepost/deploy'"));
+    check(str_contains($launcher, 'prove_tool_boundary()'));
+    check(str_contains($launcher, 'prove_named_empty_lock()'));
+    check(str_contains($launcher, '^regular\ empty\ file\|0\|0\|600\|1\|0\|[0-9]+\|[0-9]+$'));
+    check(str_contains($launcher, '"$kind" == directory && "$uid" == 0 && "$gid" == "$expected_deploy_gid"'));
+    check(str_contains($launcher, '"$kind" == directory && "$uid" == 0 && "$gid" == 0 && "$mode" == 700'));
+    check(str_contains($launcher, '"$kind" == \'regular file\' && "$uid" == 0 && "$gid" == 0'));
+    $toolBoundary = strpos($launcher, 'if ! prove_root_ancestry');
+    $firstConfigExec = strpos($launcher, '/usr/bin/python3 -I "$CONFIG_SOURCE_EXEC" supervisor-preflight');
+    check(is_int($toolBoundary) && is_int($firstConfigExec) && $toolBoundary < $firstConfigExec);
     check(str_contains($launcher, "stat -c '%d|%i' -- \"\$APPS_ROOT\""));
     check(str_contains($launcher, 'prove_open_lock "$ID_RELEASE_LOCK" 9'));
     check(str_contains($launcher, '/usr/bin/flock -n 9'));
     check(str_contains($launcher, '/usr/bin/flock -n 8'));
-    check(indexOf(explode("\n", $launcher), 'exec 9<"$ID_RELEASE_LOCK"')
-        < indexOf(explode("\n", $launcher), 'exec 8<"$ID_DEPLOY_LOCK"'));
+    $releaseOpen = strpos($launcher, 'exec 9<"$ID_RELEASE_LOCK"');
+    $deployOpen = strpos($launcher, 'exec 8<"$ID_DEPLOY_LOCK"');
+    check(is_int($releaseOpen) && is_int($deployOpen) && $releaseOpen < $deployOpen);
+    $supervisedStart = strpos(
+        $launcher,
+        "if [[ \"\$mode\" == 'install-readiness' ]]; then\n  # The reviewed ID supervisor",
+    );
+    $supervisedEnd = is_int($supervisedStart) ? strpos($launcher, "\nelse\n", $supervisedStart) : false;
+    check(is_int($supervisedStart) && is_int($supervisedEnd));
+    $supervised = substr($launcher, $supervisedStart, $supervisedEnd - $supervisedStart);
+    check(str_contains($supervised, 'prove_open_lock "$ID_RELEASE_LOCK" 7'));
+    check(str_contains($supervised, 'prove_open_lock "$ID_DEPLOY_LOCK" 8'));
+    check(str_contains($supervised, 'prove_inherited_lock_held 7'));
+    check(str_contains($supervised, 'prove_inherited_lock_held 8'));
+    check(str_contains($supervised, 'prove_inherited_lock_held 30'));
+    check(str_contains($supervised, 'prove_inherited_lock_held 31'));
+    check(str_contains($supervised, '/proc/self/fd/30'));
+    check(str_contains($supervised, '/proc/self/fd/31'));
+    check(str_contains($supervised, 'supervisor-preflight'));
+    check(str_contains(
+        $supervised,
+        'prove_physical_directory_identity "$ID_APP_ROOT" "$supervisor_app_root_id"',
+    ));
+    check(str_contains(
+        $supervised,
+        'prove_physical_directory_identity "$APPS_ROOT" "$supervisor_outer_parent_id"',
+    ));
+    check(str_contains(
+        $supervised,
+        '[[ "$supervisor_outer_parent_id" == "$supervisor_app_root_id" ]]',
+    ));
+    foreach ([
+        'EWID_MILEPOST_FEED_CONFIG_INSTALL_SUPERVISED',
+        'EWID_SHARED_LOCK_INHERITED',
+        'EWID_SHARED_LOCK_RUN_ID',
+        'EWID_SHARED_LOCK_FDS_READY',
+        'EWID_SHARED_OPERATION_SUPERVISED',
+        'EWID_SHARED_APP_ROOT_ID',
+        'EWID_SHARED_OUTER_PARENT_ID',
+        'EWID_SHARED_OUTER_LOCK_ID',
+        'EWID_SHARED_ID_LOCK_ID',
+        'EWID_SHARED_OUTER_LOCK_FD',
+        'EWID_SHARED_ID_LOCK_FD',
+        'EWID_SHARED_MILEPOST_LOCK_FD',
+        'EWID_SHARED_PILOT_LOCK_FD',
+        'EWID_SHARED_MILEPOST_TOKEN',
+        'EWID_SHARED_MILEPOST_PARENT_ID',
+        'EWID_SHARED_MILEPOST_LOCK_ID',
+        'EWID_SHARED_MILEPOST_OWNER_ID',
+        'EWID_SHARED_PILOT_TOKEN',
+        'EWID_SHARED_PILOT_PARENT_ID',
+        'EWID_SHARED_PILOT_LOCK_ID',
+        'EWID_SHARED_PILOT_OWNER_ID',
+    ] as $name) {
+        check(str_contains($supervised, $name));
+    }
+    check(!str_contains($supervised, 'EWID_SHARED_OPERATION_RECEIPT_FD'));
+    check(!str_contains($supervised, 'exec 9<') && !str_contains($supervised, 'exec 8<'));
+    check(!str_contains($supervised, '/usr/bin/flock'));
+    $heldProof = substr(
+        $launcher,
+        strpos($launcher, 'prove_inherited_lock_held()'),
+        strpos($launcher, "\n}\n\nprove_physical_directory_identity", strpos($launcher, 'prove_inherited_lock_held()'))
+            - strpos($launcher, 'prove_inherited_lock_held()') + 2,
+    );
+    check(str_contains($heldProof, 'os.major(opened.st_dev)'));
+    check(str_contains($heldProof, 'os.minor(opened.st_dev)'));
+    check(str_contains($heldProof, 'opened.st_ino'));
+    $configSource = (string) file_get_contents(dirname(__DIR__) . '/config_source_exec.py');
+    check(str_contains($configSource, 'SUPERVISOR_FDS: Final = frozenset({7, 8, 30, 31})'));
+    check(str_contains($configSource, '_prove_descriptor_flock('));
+    check(str_contains($configSource, '_prove_supervisor_descriptors(os.environ, internal_fds=internal_fds)'));
+    check(!str_contains($configSource, 'EWID_SHARED_OPERATION_RECEIPT_FD'));
+    check(str_contains(
+        $configSource,
+        'SUDO_RULE: Final = SUDOERS_PARENT + "/8west-milepost-feed-config-repair-20260830"',
+    ));
+    check(str_contains(
+        $configSource,
+        '"mpdeploy ALL=(root) NOPASSWD:NOSETENV: sha256:"',
+    ));
+    check(str_contains(
+        $configSource,
+        '_prove_operational_sudo_rule(arguments[2], arguments[3])',
+    ));
     $controllerSource = (string) file_get_contents(dirname(__DIR__) . '/Controller.php');
     check(str_contains($controllerSource, "@fopen('php://fd/' . \$fd"));
     check(!str_contains($controllerSource, '@fopen($fdPath'));

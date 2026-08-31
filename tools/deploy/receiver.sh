@@ -12,6 +12,56 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# Select the forced-command literal before loading the normal deploy library or receiver configuration.
+# The five incident-bound feed-config operations must remain usable for finalize/recover/rollback even if
+# an unrelated later portal deploy changes or removes those normal deployment dependencies.
+cmd="${SSH_ORIGINAL_COMMAND:-}"
+case "$cmd" in
+  milepost-audit)         RUNNER=apply;   MODE=audit ;;
+  milepost-adopt)         RUNNER=apply;   MODE=adopt ;;
+  milepost-deploy)        RUNNER=apply;   MODE=deploy ;;
+  milepost-migrate-audit) RUNNER=migrate; MODE=audit ;;
+  milepost-migrate)       RUNNER=migrate; MODE=apply ;;
+  milepost-migrate-recover-29515119556) RUNNER=recover; MODE=recover ;;
+  milepost-feed-config-plan-20260830)     RUNNER=feed_config; MODE=plan ;;
+  milepost-feed-config-apply-20260830)    RUNNER=feed_config; MODE=apply ;;
+  milepost-feed-config-finalize-20260830) RUNNER=feed_config; MODE=finalize ;;
+  milepost-feed-config-recover-20260830)  RUNNER=feed_config; MODE=recover ;;
+  milepost-feed-config-rollback-20260830) RUNNER=feed_config; MODE=rollback ;;
+  *) echo "rejected: SSH command is not in the fixed Milepost receiver allowlist" >&2; exit 2 ;;
+esac
+readonly RUNNER MODE
+
+# The incident controller is installed outside the deployable portal tree. Its branch deliberately comes
+# before lib.sh and receiver.conf: terminal recovery depends only on this fixed launcher, Python, and sudo.
+# Stdin is exactly the bounded immutable-tool/readiness frame and never contains configuration bytes.
+if [[ "$RUNNER" == "feed_config" ]]; then
+  readonly FEED_CONFIG_LAUNCHER='/srv/8west/apps/milepost/deploy/feed-config-repair-20260830/launcher.sh'
+  expected_tool_sha=''
+  expected_readiness_sha256=''
+  revision_frame=''
+  if ! revision_frame="$(/usr/bin/python3 -I -c '
+import re,sys
+raw=sys.stdin.buffer.read(107)
+match=re.fullmatch(b"([0-9a-f]{40})\\n([0-9a-f]{64})\\n",raw)
+if match is None:
+    raise SystemExit(1)
+sys.stdout.write(match.group(1).decode("ascii")+"|"+match.group(2).decode("ascii"))
+')"; then
+    echo 'rejected: exact tool and readiness revision frame required' >&2
+    exit 2
+  fi
+  IFS='|' read -r expected_tool_sha expected_readiness_sha256 <<<"$revision_frame"
+  [[ "$expected_tool_sha" =~ ^[0-9a-f]{40}$ \
+    && "$expected_readiness_sha256" =~ ^[0-9a-f]{64}$ ]] \
+    || { echo 'rejected: parsed revision frame is invalid' >&2; exit 2; }
+  rc=0
+  printf '%s\n%s\n' "$expected_tool_sha" "$expected_readiness_sha256" \
+    | /usr/bin/sudo -n "$FEED_CONFIG_LAUNCHER" "$MODE" || rc=$?
+  unset expected_tool_sha expected_readiness_sha256 revision_frame
+  exit "$rc"
+fi
+
 # C21: the SCRIPT-LOCAL receiver.conf is the SOLE source for every deployment value (roots + optional
 # caps). Before sourcing it, CLEAR every deployment configuration variable that could have been inherited
 # from the SSH environment (SetEnv/AcceptEnv) or the account profile, so a hostile inherited value can
@@ -50,43 +100,6 @@ for _v in MP_LOCK_FILE MP_PHP MP_ACCEPT_PATH MP_MYSQLDUMP MP_RELOAD_CMD \
     export "${_v:?approved receiver configuration variable name required}"
   fi
 done
-
-# ALLOWLIST: exactly the fixed Milepost protocol commands below, nothing else. SSH_ORIGINAL_COMMAND is attacker-
-# influenceable, so it is matched EXACTLY against the literals and is never expanded, split, or passed to a
-# shell. The three deploy commands (audit/adopt/deploy) run remote_apply.sh; the two migration commands run
-# remote_migrate.sh (the single pinned, checksum-verified Phase 4A.4 migration — never arbitrary SQL). The
-# migration recovery is ONE-SHOT and incident-bound to failed run 29515119556. The five feed-config
-# commands are likewise fixed to repair 20260830, take no caller values, and dispatch only the separately
-# installed root-owned controller. They never execute payload bytes from stdin. `milepost-adopt` is the
-# first-EC2 bootstrap: it is read-only w.r.t. the deployable tree + config and writes only the external
-# state file. The incident recovery takes no arguments, runs no SQL, and every incident parameter is
-# compiled into its script.
-cmd="${SSH_ORIGINAL_COMMAND:-}"
-case "$cmd" in
-  milepost-audit)         RUNNER=apply;   MODE=audit ;;
-  milepost-adopt)         RUNNER=apply;   MODE=adopt ;;
-  milepost-deploy)        RUNNER=apply;   MODE=deploy ;;
-  milepost-migrate-audit) RUNNER=migrate; MODE=audit ;;
-  milepost-migrate)       RUNNER=migrate; MODE=apply ;;
-  milepost-migrate-recover-29515119556) RUNNER=recover; MODE=recover ;;
-  milepost-feed-config-plan-20260830)     RUNNER=feed_config; MODE=plan ;;
-  milepost-feed-config-apply-20260830)    RUNNER=feed_config; MODE=apply ;;
-  milepost-feed-config-finalize-20260830) RUNNER=feed_config; MODE=finalize ;;
-  milepost-feed-config-recover-20260830)  RUNNER=feed_config; MODE=recover ;;
-  milepost-feed-config-rollback-20260830) RUNNER=feed_config; MODE=rollback ;;
-  *) echo "rejected: SSH command is not in the fixed Milepost receiver allowlist" >&2; exit 2 ;;
-esac
-
-# The one-shot config controller is operator-installed outside the deployable portal tree and accepts only
-# the fixed mode selected above. It consumes no archive and no client-controlled argument. The root-owned
-# launcher clears its environment and independently re-proves every production path before any protected
-# read or write. Keep the absolute path literal so the sudoers rules can bind each exact argv.
-if [[ "$RUNNER" == "feed_config" ]]; then
-  readonly FEED_CONFIG_LAUNCHER='/srv/8west/apps/milepost/deploy/feed-config-repair-20260830/launcher.sh'
-  rc=0
-  /usr/bin/sudo -n "$FEED_CONFIG_LAUNCHER" "$MODE" </dev/null || rc=$?
-  exit "$rc"
-fi
 
 # Read the release archive from stdin into a PRIVATE, permission-restricted temp dir (never a client name).
 # The EXIT trap removes ALL of it. We must NOT `exec` away — that would replace the process and skip this

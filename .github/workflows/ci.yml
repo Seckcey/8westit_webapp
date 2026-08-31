@@ -371,8 +371,51 @@ jobs:
           php -l tools/deploy/feed_config_one_shot/StaticConfig.php
           php -l tools/deploy/feed_config_one_shot/Controller.php
           php tools/deploy/feed_config_one_shot/tests/static_config_test.php
-          php tools/deploy/feed_config_one_shot/tests/controller_test.php
-          PYTHONDONTWRITEBYTECODE=1 python3 -B tools/deploy/feed_config_one_shot/tests/atomic_ops_test.py
+          controller_status=0
+          controller_output="$(php tools/deploy/feed_config_one_shot/tests/controller_test.php 2>&1)" \
+            || controller_status=$?
+          printf '%s\n' "$controller_output"
+          (( controller_status == 0 )) || exit "$controller_status"
+          grep -Fxq 'TOTAL 34' <<<"$controller_output"
+          grep -Fxq 'SKIPPED 0' <<<"$controller_output"
+          grep -Fxq 'FAILED 0' <<<"$controller_output"
+          ! grep -Eq '^SKIP ' <<<"$controller_output"
+          atomic_status=0
+          atomic_output="$(PYTHONDONTWRITEBYTECODE=1 python3 -B \
+            tools/deploy/feed_config_one_shot/tests/atomic_ops_test.py 2>&1)" \
+            || atomic_status=$?
+          printf '%s\n' "$atomic_output"
+          (( atomic_status == 0 )) || exit "$atomic_status"
+          grep -Eq '^Ran 39 tests in ' <<<"$atomic_output"
+          grep -Fxq 'OK' <<<"$atomic_output"
+          ! grep -Eq '^OK \(skipped=' <<<"$atomic_output"
+          config_status=0
+          config_output="$(PYTHONDONTWRITEBYTECODE=1 python3 -B \
+            tools/deploy/feed_config_one_shot/tests/config_source_exec_test.py 2>&1)" \
+            || config_status=$?
+          printf '%s\n' "$config_output"
+          (( config_status == 0 )) || exit "$config_status"
+          grep -Eq '^Ran 42 tests in ' <<<"$config_output"
+          grep -Fxq 'OK' <<<"$config_output"
+          ! grep -Eq '^OK \(skipped=' <<<"$config_output"
+          installer_status=0
+          installer_output="$(sudo -n env PYTHONDONTWRITEBYTECODE=1 \
+            python3 -B tools/deploy/feed_config_one_shot/tests/install_tool_package_test.py 2>&1)" \
+            || installer_status=$?
+          printf '%s\n' "$installer_output"
+          (( installer_status == 0 )) || exit "$installer_status"
+          grep -Eq '^Ran 46 tests in ' <<<"$installer_output"
+          grep -Fxq 'OK' <<<"$installer_output"
+          ! grep -Eq '^OK \(skipped=' <<<"$installer_output"
+          provenance_status=0
+          provenance_output="$(PYTHONDONTWRITEBYTECODE=1 python3 -B \
+            tools/deploy/feed_config_one_shot/tests/package_provenance_test.py 2>&1)" \
+            || provenance_status=$?
+          printf '%s\n' "$provenance_output"
+          (( provenance_status == 0 )) || exit "$provenance_status"
+          grep -Eq '^Ran 4 tests in ' <<<"$provenance_output"
+          grep -Fxq 'OK' <<<"$provenance_output"
+          ! grep -Eq '^OK \(skipped=' <<<"$provenance_output"
           bash -n tools/deploy/feed_config_one_shot/launcher.sh
 
       - name: Run Self-Healing v2 Slice 1 tests (PHP, DB-free)

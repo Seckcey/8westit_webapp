@@ -122,6 +122,8 @@ class Fixture:
                 atomic.DirectorySpec(str(self.pilot_parent), self.uid, self.gid, 0o750),
                 ".pilot.stage", ".pilot.lock", ".pilot.closed",
             ),
+            tool_revision="c" * 40,
+            readiness_sha256="d" * 64,
             document_uid=self.uid,
             document_gid=self.gid,
             controller_uid=self.uid,
@@ -172,6 +174,8 @@ class Fixture:
         payload: dict[str, object] = {
             "schema": atomic.PREPARE_SCHEMA,
             "operation_id": atomic.OPERATION_ID,
+            "tool_revision": "c" * 40,
+            "readiness_sha256": "d" * 64,
             "locks_json_sha256": locks.document_sha256,
             "before": _record(self.live),
             "after": _record(self.swap),
@@ -215,10 +219,13 @@ class AtomicOpsLinuxTest(unittest.TestCase):
         raw = self.fixture.locks_file.read_bytes()
         value = json.loads(raw)
         self.assertEqual(list(value), [
-            "schema", "operation_id", "uid", "gid", "deploy_token", "pilot_token",
+            "schema", "operation_id", "tool_revision", "readiness_sha256",
+            "uid", "gid", "deploy_token", "pilot_token",
         ])
         self.assertEqual(value["schema"], atomic.LOCKS_SCHEMA)
         self.assertEqual(value["operation_id"], atomic.OPERATION_ID)
+        self.assertEqual(value["tool_revision"], self.fixture.layout.tool_revision)
+        self.assertEqual(value["readiness_sha256"], self.fixture.layout.readiness_sha256)
         self.assertRegex(value["deploy_token"], atomic.DEPLOY_TOKEN)
         self.assertRegex(value["pilot_token"], atomic.PILOT_TOKEN)
         self.assertEqual(stat.S_IMODE(self.fixture.locks_file.stat().st_mode), 0o600)
@@ -415,6 +422,8 @@ class AtomicOpsLinuxTest(unittest.TestCase):
         prepare_payload = {
             "schema": atomic.PREPARE_SCHEMA,
             "operation_id": atomic.OPERATION_ID,
+            "tool_revision": "c" * 40,
+            "readiness_sha256": "d" * 64,
             "locks_json_sha256": locks.document_sha256,
             "before": _record(self.fixture.live),
             "after": _record(self.fixture.swap),
@@ -428,6 +437,8 @@ class AtomicOpsLinuxTest(unittest.TestCase):
         pending_raw = atomic._encode_json({
             "schema": atomic.PENDING_SCHEMA,
             "operation_id": atomic.OPERATION_ID,
+            "tool_revision": "c" * 40,
+            "readiness_sha256": "d" * 64,
             "revision": "a" * 40,
             "prepare_sha256": hashlib.sha256(prepare_raw).hexdigest(),
             "before_sha256": prepare_payload["before"]["sha256"],
@@ -483,6 +494,7 @@ class AtomicOpsLinuxTest(unittest.TestCase):
             pilot = ops._verify_lock("pilot", self.fixture.layout.pilot_lock.canonical_name)
         prepare_raw = atomic._encode_json({
             "schema": atomic.PREPARE_SCHEMA, "operation_id": atomic.OPERATION_ID,
+            "tool_revision": "c" * 40, "readiness_sha256": "d" * 64,
             "locks_json_sha256": locks.document_sha256,
             "before": _record(self.fixture.live), "after": _record(self.fixture.swap),
             "locks": {"deploy": _lock_record(deploy), "pilot": _lock_record(pilot)},
@@ -494,6 +506,7 @@ class AtomicOpsLinuxTest(unittest.TestCase):
             ops.install_config()
         pending_raw = atomic._encode_json({
             "schema": atomic.PENDING_SCHEMA, "operation_id": atomic.OPERATION_ID,
+            "tool_revision": "c" * 40, "readiness_sha256": "d" * 64,
             "revision": "a" * 40, "prepare_sha256": hashlib.sha256(prepare_raw).hexdigest(),
             "before_sha256": _record(self.fixture.swap)["sha256"],
             "after_sha256": _record(self.fixture.live)["sha256"],
@@ -674,11 +687,26 @@ class AtomicOpsLinuxTest(unittest.TestCase):
         raw = self.fixture.terminal_file.read_bytes()
         value = json.loads(raw)
         self.assertEqual(list(value), [
-            "schema", "operation_id", "outcome", "locks_json_sha256", "prepare_sha256",
-            "config_sha256", "config_dev", "config_ino",
+            "schema", "operation_id", "tool_revision", "readiness_sha256", "outcome",
+            "locks_json_sha256", "prepare_sha256", "config_sha256", "config_dev", "config_ino",
         ])
+        self.assertEqual(value["tool_revision"], self.fixture.layout.tool_revision)
+        self.assertEqual(value["readiness_sha256"], self.fixture.layout.readiness_sha256)
         self.assertEqual(value["outcome"], "finalize")
         self.assertEqual(stat.S_IMODE(self.fixture.terminal_file.stat().st_mode), 0o600)
+
+    def test_terminal_with_substituted_tool_revision_cannot_close_locks(self) -> None:
+        self.fixture.acquire_and_prepare()
+        with atomic.AtomicOps(self.fixture.layout) as ops:
+            ops.install_config()
+            ops.seal("finalize")
+        value = json.loads(self.fixture.terminal_file.read_bytes())
+        value["tool_revision"] = "e" * 40
+        self.fixture.terminal_file.unlink()
+        _write_file(self.fixture.terminal_file, atomic._encode_json(value), atomic.DOCUMENT_MODE)
+        with atomic.AtomicOps(self.fixture.layout) as ops:
+            with self.refusal("terminal_readiness_binding_refused"):
+                ops.close_lock("pilot")
 
     def test_rollback_seal_requires_original_and_finalize_requires_repaired(self) -> None:
         self.fixture.acquire_and_prepare()
@@ -845,6 +873,10 @@ class AtomicOpsLinuxTest(unittest.TestCase):
             return types.SimpleNamespace(gr_gid=1200 if name == "mpdeploy" else 33)
 
         with mock.patch.object(atomic.os, "geteuid", return_value=0), \
+                mock.patch.dict(atomic.os.environ, {
+                    "MILEPOST_FEED_TOOL_REVISION": "c" * 40,
+                    "MILEPOST_FEED_READINESS_SHA256": "d" * 64,
+                }, clear=False), \
                 mock.patch("pwd.getpwnam", return_value=fake_user), \
                 mock.patch("grp.getgrnam", side_effect=group):
             layout = atomic.production_layout()
@@ -911,11 +943,14 @@ class FakeOps:
 class SchemaContractTest(unittest.TestCase):
     def setUp(self) -> None:
         self.layout = types.SimpleNamespace(
-            lock_uid=7, lock_gid=8, config_uid=9, config_gid=10
+            lock_uid=7, lock_gid=8, config_uid=9, config_gid=10,
+            tool_revision="c" * 40, readiness_sha256="d" * 64,
         )
         self.locks_raw = atomic._encode_json({
             "schema": atomic.LOCKS_SCHEMA,
             "operation_id": atomic.OPERATION_ID,
+            "tool_revision": "c" * 40,
+            "readiness_sha256": "d" * 64,
             "uid": 7,
             "gid": 8,
             "deploy_token": "mp-feed-config-20260830-deploy-" + "1" * 64,
@@ -950,6 +985,8 @@ class SchemaContractTest(unittest.TestCase):
         prepare_raw = atomic._encode_json({
             "schema": atomic.PREPARE_SCHEMA,
             "operation_id": atomic.OPERATION_ID,
+            "tool_revision": "c" * 40,
+            "readiness_sha256": "d" * 64,
             "locks_json_sha256": self.locks.document_sha256,
             "before": self.identity("a" * 64, 301),
             "after": self.identity("b" * 64, 302),
@@ -963,6 +1000,8 @@ class SchemaContractTest(unittest.TestCase):
         terminal = atomic._parse_terminal(atomic._encode_json({
             "schema": atomic.TERMINAL_SCHEMA,
             "operation_id": atomic.OPERATION_ID,
+            "tool_revision": "c" * 40,
+            "readiness_sha256": "d" * 64,
             "outcome": "finalize",
             "locks_json_sha256": self.locks.document_sha256,
             "prepare_sha256": prepare.document_sha256,
@@ -981,6 +1020,8 @@ class SchemaContractTest(unittest.TestCase):
         bad_abort = atomic._encode_json({
             "schema": atomic.TERMINAL_SCHEMA,
             "operation_id": atomic.OPERATION_ID,
+            "tool_revision": "c" * 40,
+            "readiness_sha256": "d" * 64,
             "outcome": "abort",
             "locks_json_sha256": self.locks.document_sha256,
             "prepare_sha256": "a" * 64,
@@ -990,6 +1031,28 @@ class SchemaContractTest(unittest.TestCase):
         })
         with self.assertRaisesRegex(atomic.AtomicRefusal, "^terminal_abort_fields_refused$"):
             atomic._parse_terminal(bad_abort)
+
+    def test_lock_and_prepare_documents_reject_revision_substitution(self) -> None:
+        substituted = json.loads(self.locks_raw)
+        substituted["tool_revision"] = "e" * 40
+        with self.assertRaisesRegex(atomic.AtomicRefusal, "^locks_tool_revision_refused$"):
+            atomic._parse_lock_plan(atomic._encode_json(substituted), self.layout)
+
+        prepare = {
+            "schema": atomic.PREPARE_SCHEMA,
+            "operation_id": atomic.OPERATION_ID,
+            "tool_revision": "e" * 40,
+            "readiness_sha256": "d" * 64,
+            "locks_json_sha256": self.locks.document_sha256,
+            "before": self.identity("a" * 64, 301),
+            "after": self.identity("b" * 64, 302),
+            "locks": {
+                "deploy": self.lock_identity(self.locks.deploy_token, 401),
+                "pilot": self.lock_identity(self.locks.pilot_token, 501),
+            },
+        }
+        with self.assertRaisesRegex(atomic.AtomicRefusal, "^prepare_readiness_binding_refused$"):
+            atomic._parse_prepare(atomic._encode_json(prepare), self.layout, self.locks)
 
     def test_only_strict_lock_plan_prefixes_are_discardable_scratch(self) -> None:
         for length in (0, 17, 91, len(self.locks_raw) - 1):
