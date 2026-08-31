@@ -1,0 +1,209 @@
+name: Milepost Identity Feed Config Repair
+
+# Manual-only, incident-bound repair for the single 2026-08-30 authorization-feed setting. This workflow
+# cannot upload application/config bytes or choose a path, key, value, URL, or command. It transports only
+# the exact reviewed tool SHA plus readiness-receipt SHA-256 to one of five literal receiver commands.
+on:
+  workflow_dispatch:
+    inputs:
+      expected_main_sha:
+        description: 'Exact 40-hex current main tip whose latest push CI must be green.'
+        required: true
+        type: string
+      installed_tool_sha:
+        description: 'Immutable 40-hex revision of the installed, readiness-bound one-shot tool package.'
+        required: true
+        type: string
+      expected_readiness_sha256:
+        description: 'Exact SHA-256 printed by the machine-installed root-only readiness receipt.'
+        required: true
+        type: string
+      mode:
+        description: 'Fixed repair stage. Plan is read-only; apply stops pending browser acceptance.'
+        required: true
+        type: choice
+        options:
+          - plan
+          - apply
+          - finalize
+          - recover
+          - rollback
+        default: plan
+      confirmation:
+        description: 'Type the exact mode-specific phrase documented in the repair runbook.'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+# Serialize with every normal Milepost production release and migration. Never cancel a repair in flight.
+concurrency:
+  group: milepost-production-deployment
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate fixed repair request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Refuse to run outside refs/heads/main
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/main" ]] \
+            || { echo "REFUSED: this workflow may run only from refs/heads/main"; exit 1; }
+
+      - name: Checkout the exact workflow commit
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Require current main tip with green latest push CI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_main_sha }}
+          EXPECTED_CURRENT_SHA: ${{ inputs.expected_main_sha }}
+          MP_DEPLOY_MODE: audit
+        run: |
+          set -euo pipefail
+          bash tools/deploy/validate_gate.sh
+
+      - name: Prove the immutable installed tool is contained unchanged
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_MAIN_SHA: ${{ inputs.expected_main_sha }}
+          INSTALLED_TOOL_SHA: ${{ inputs.installed_tool_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_MAIN_SHA" =~ ^[0-9a-f]{40}$ ]] \
+            || { echo 'REFUSED: expected main SHA is malformed' >&2; exit 1; }
+          [[ "$INSTALLED_TOOL_SHA" =~ ^[0-9a-f]{40}$ ]] \
+            || { echo 'REFUSED: installed tool SHA is malformed' >&2; exit 1; }
+          git cat-file -e "${INSTALLED_TOOL_SHA}^{commit}" 2>/dev/null \
+            || { echo 'REFUSED: installed tool SHA is not a fetched commit' >&2; exit 1; }
+          git merge-base --is-ancestor "$INSTALLED_TOOL_SHA" "$EXPECTED_MAIN_SHA" \
+            || { echo 'REFUSED: current main does not contain the installed tool revision' >&2; exit 1; }
+          git diff --quiet "$INSTALLED_TOOL_SHA" "$EXPECTED_MAIN_SHA" -- \
+            tools/deploy/feed_config_one_shot/Controller.php \
+            tools/deploy/feed_config_one_shot/StaticConfig.php \
+            tools/deploy/feed_config_one_shot/atomic_ops.py \
+            tools/deploy/feed_config_one_shot/config_source_exec.py \
+            tools/deploy/feed_config_one_shot/install_tool_package.py \
+            tools/deploy/feed_config_one_shot/launcher.sh \
+            tools/deploy/receiver.sh \
+            || { echo 'REFUSED: installed tool sources changed after installation' >&2; exit 1; }
+          package_run="$(gh api \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/milepost-feed-config-package.yml/runs?head_sha=$INSTALLED_TOOL_SHA&event=push&status=completed&per_page=100" \
+            --jq "([.workflow_runs[] | select(.head_sha==\"$INSTALLED_TOOL_SHA\" and .event==\"push\" and .path==\".github/workflows/milepost-feed-config-package.yml\" and .name==\"Milepost Feed Config Install Package\")] | sort_by(.run_started_at,.id) | last) // {} | [(.conclusion // \"\"), ((.id // 0) | tostring)] | join(\"|\")" \
+            2>/dev/null)" \
+            || { echo 'REFUSED: exact installed-tool package workflow could not be proved' >&2; exit 1; }
+          IFS='|' read -r package_conclusion package_run_id package_extra <<<"$package_run"
+          [[ "$package_conclusion" == success && "$package_run_id" =~ ^[1-9][0-9]*$ && -z "$package_extra" ]] \
+            || { echo 'REFUSED: exact installed-tool package workflow is not successful' >&2; exit 1; }
+
+  repair:
+    name: Run fixed repair stage over restricted SSH
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: milepost-production
+    env:
+      MILEPOST_SSH_HOST: ${{ vars.MILEPOST_SSH_HOST }}
+      MILEPOST_SSH_PORT: ${{ vars.MILEPOST_SSH_PORT }}
+      MILEPOST_SSH_USER: ${{ vars.MILEPOST_SSH_USER }}
+    steps:
+      - name: Checkout the exact workflow commit
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Re-run the complete main-tip + latest-green-push-CI gate after the protected environment boundary
+      # and before writing an SSH secret to disk. There is no release/config payload to trust.
+      - name: Re-validate after protected environment gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_main_sha }}
+          EXPECTED_CURRENT_SHA: ${{ inputs.expected_main_sha }}
+          MP_DEPLOY_MODE: audit
+        run: |
+          set -euo pipefail
+          bash tools/deploy/validate_gate.sh
+
+      - name: Re-prove immutable tool containment after approval
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_MAIN_SHA: ${{ inputs.expected_main_sha }}
+          INSTALLED_TOOL_SHA: ${{ inputs.installed_tool_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_MAIN_SHA" =~ ^[0-9a-f]{40}$ && "$INSTALLED_TOOL_SHA" =~ ^[0-9a-f]{40}$ ]] \
+            || { echo 'REFUSED: revision identity is malformed' >&2; exit 1; }
+          git cat-file -e "${INSTALLED_TOOL_SHA}^{commit}" 2>/dev/null \
+            && git merge-base --is-ancestor "$INSTALLED_TOOL_SHA" "$EXPECTED_MAIN_SHA" \
+            && git diff --quiet "$INSTALLED_TOOL_SHA" "$EXPECTED_MAIN_SHA" -- \
+              tools/deploy/feed_config_one_shot/Controller.php \
+              tools/deploy/feed_config_one_shot/StaticConfig.php \
+              tools/deploy/feed_config_one_shot/atomic_ops.py \
+              tools/deploy/feed_config_one_shot/config_source_exec.py \
+              tools/deploy/feed_config_one_shot/install_tool_package.py \
+              tools/deploy/feed_config_one_shot/launcher.sh \
+              tools/deploy/receiver.sh \
+            || { echo 'REFUSED: immutable installed tool containment changed' >&2; exit 1; }
+          package_run="$(gh api \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/milepost-feed-config-package.yml/runs?head_sha=$INSTALLED_TOOL_SHA&event=push&status=completed&per_page=100" \
+            --jq "([.workflow_runs[] | select(.head_sha==\"$INSTALLED_TOOL_SHA\" and .event==\"push\" and .path==\".github/workflows/milepost-feed-config-package.yml\" and .name==\"Milepost Feed Config Install Package\")] | sort_by(.run_started_at,.id) | last) // {} | [(.conclusion // \"\"), ((.id // 0) | tostring)] | join(\"|\")" \
+            2>/dev/null)" \
+            || { echo 'REFUSED: exact installed-tool package workflow could not be re-proved' >&2; exit 1; }
+          IFS='|' read -r package_conclusion package_run_id package_extra <<<"$package_run"
+          [[ "$package_conclusion" == success && "$package_run_id" =~ ^[1-9][0-9]*$ && -z "$package_extra" ]] \
+            || { echo 'REFUSED: exact installed-tool package workflow is not successful' >&2; exit 1; }
+
+      - name: Confirm exact repair stage
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          EXPECTED_READINESS_SHA256: ${{ inputs.expected_readiness_sha256 }}
+        run: |
+          set -euo pipefail
+          case "$MODE" in
+            plan)     required='PLAN MILEPOST ID FEED REPAIR' ;;
+            apply)    required='APPLY MILEPOST ID FEED REPAIR' ;;
+            finalize) required='FINALIZE MILEPOST ID FEED REPAIR AFTER BROWSER ACCEPTANCE' ;;
+            recover)  required='RECOVER MILEPOST ID FEED REPAIR' ;;
+            rollback) required='ROLLBACK MILEPOST ID FEED REPAIR' ;;
+            *) echo 'REFUSED: unknown fixed repair mode' >&2; exit 1 ;;
+          esac
+          [[ "$CONFIRMATION" == "$required" ]] \
+            || { echo 'REFUSED: confirmation phrase does not match the selected repair stage' >&2; exit 1; }
+          [[ "$EXPECTED_READINESS_SHA256" =~ ^[0-9a-f]{64}$ ]] \
+            || { echo 'REFUSED: readiness receipt SHA-256 is malformed' >&2; exit 1; }
+          echo "fixed repair stage confirmed: $MODE"
+
+      - name: Set up restricted SSH
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.MILEPOST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.MILEPOST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          bash tools/deploy/ssh_setup.sh
+
+      - name: Invoke the fixed controller with the bounded revision frame
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          INSTALLED_TOOL_SHA: ${{ inputs.installed_tool_sha }}
+          EXPECTED_READINESS_SHA256: ${{ inputs.expected_readiness_sha256 }}
+        run: |
+          set -euo pipefail
+          bash tools/deploy/run_feed_config_remote.sh

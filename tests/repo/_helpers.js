@@ -175,6 +175,9 @@ const ACTIVE_DOC_ROOTS = [
   // Locally vendored onboarding assets: provenance, versions, checksums, and license pointers.
   'portal/public/assets/img/westy/README.md',
   'portal/public/assets/vendor/driver/README.md',
+  // Manual one-shot production repair contract. It is current release documentation and must stay
+  // inside the same stale-path and tracked-markdown coverage as every other active operational guide.
+  'tools/deploy/feed_config_one_shot/README.md',
 ];
 const EXCLUDED_DIRS = new Set(['archive', 'node_modules', '.git']);
 
