@@ -37,8 +37,9 @@ zero-device baseline. This proves the canary connection, not endpoint enrollment
   through the public tenant route. The provider key never entered Milepost.
 - The original ignored production config is retained at
   `/srv/8west/apps/milepost/config-backups/20260901T174757Z-bitdefender-security-gateway-config.php`.
-- Public unauthenticated access still redirects to login. Signed-in visual acceptance remains an
-  operator check because the available browser session was signed out during activation.
+- Public unauthenticated access still redirects to login. Signed-in admin visual acceptance passed
+  on 2026-09-01: the live page showed the zero-device baseline, Current endpoint and license-usage
+  components, Unavailable MDR incidents, no mutation controls, and zero browser-console errors.
 
 ## Ownership
 
@@ -80,11 +81,10 @@ Milepost links a provider endpoint to a device only when the Security Gateway su
 The gateway deployment, protected credentials, dedicated database, exact-company validation, first
 sync, reader configuration, and one-tenant activation gates are closed. The remaining gates are:
 
-1. Sign in as an 8 West Milepost admin or technician and visually accept the live Security page.
-2. Enroll the first endpoint, then reconcile GravityZone and Milepost endpoint counts and BEST state.
-3. Verify EDR/ATS policy and EDR Sensor deployment before describing any endpoint as EDR-monitored.
-4. Complete MDR Portal contacts, preapproved actions, notifications, and per-endpoint monitoring proof
+1. Enroll the first endpoint, then reconcile GravityZone and Milepost endpoint counts and BEST state.
+2. Verify EDR/ATS policy and EDR Sensor deployment before describing any endpoint as EDR-monitored.
+3. Complete MDR Portal contacts, preapproved actions, notifications, and per-endpoint monitoring proof
    before describing the tenant as monitored by MDR.
-5. Add recurring entitlement revalidation and operational alerting.
-6. Obtain separate authorization before adding another tenant, billing by device, incident ingestion,
+4. Add recurring entitlement revalidation and operational alerting.
+5. Obtain separate authorization before adding another tenant, billing by device, incident ingestion,
    Event Push, or any endpoint response action.
