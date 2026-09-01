@@ -6,9 +6,10 @@ Milepost contains a default-off, internal, read-only view over normalized endpoi
 from the separate 8 West Security Gateway. No Bitdefender credential, raw GravityZone response, or
 provider mutation enters Milepost.
 
-The reader source shipped to production on 2026-08-31, but the integration remains disabled and
-tenant-dark. This release is not a live provider connection, proof of endpoint monitoring, or
-authorization to activate the feature.
+The reader source shipped to production on 2026-08-31. On 2026-09-01 the production config was
+activated for exactly the `8west` tenant and connected to the live Security Gateway customer
+**8 West IT**. The gateway and Milepost reader both completed a live read-only sync with a
+zero-device baseline. This proves the canary connection, not endpoint enrollment or MDR monitoring.
 
 ## Production source release
 
@@ -22,7 +23,22 @@ authorization to activate the feature.
   post-deploy audit [33462203389](https://github.com/Seckcey/8westit_webapp/actions/runs/33462203389)
   all passed.
 - No database migration or provider call ran. The protected workflow preserved `config.php`, so the
-  new strict default-off gate remains closed and the Security navigation is not shown.
+  new strict default-off gate remained closed at source-release time.
+
+## Production canary activation
+
+- Activated: 2026-09-01, tenant allowlist exactly `['8west']`.
+- Gateway source/image: `12f1685b02464da4191523b9e90279339ccff252` from the separate
+  `8_west_it_security` repository.
+- Reader identity: `milepost-reader-v1`, with gateway scope `read` only.
+- Provider evidence: `source_mode=live`, Customer **8 West IT**, active monthly Endpoint Security,
+  endpoint and usage components complete, incidents unavailable, zero endpoints.
+- The production Milepost reader successfully fetched and normalized both `summary` and `endpoints`
+  through the public tenant route. The provider key never entered Milepost.
+- The original ignored production config is retained at
+  `/srv/8west/apps/milepost/config-backups/20260901T174757Z-bitdefender-security-gateway-config.php`.
+- Public unauthenticated access still redirects to login. Signed-in visual acceptance remains an
+  operator check because the available browser session was signed out during activation.
 
 ## Ownership
 
@@ -59,23 +75,16 @@ component remains unavailable until the Security Gateway has a sandbox-verified 
 Milepost links a provider endpoint to a device only when the Security Gateway supplies an explicit
 `milepost_agent_id`. This slice does not guess by hostname or FQDN.
 
-## Activation gates
+## Remaining rollout gates
 
-All remain open after the default-off production source release:
+The gateway deployment, protected credentials, dedicated database, exact-company validation, first
+sync, reader configuration, and one-tenant activation gates are closed. The remaining gates are:
 
-1. Confirm current Security Gateway code and contract against the approved GravityZone tenant without
-   placing credentials in source, chat, logs, tickets or databases.
-2. Provision a dedicated Security Gateway database and least-privilege runtime identities.
-3. Install one Security Gateway HMAC credential for Milepost with only the `read` scope.
-4. Deploy one non-production gateway replica and run its additive migrations under a dedicated
-   migration identity.
-5. Provision the exact GravityZone company disabled, validate it, activate it and run one bounded sync.
-6. Reconcile company, license, endpoint and usage results with GravityZone Control Center.
-7. Configure Milepost's ignored server `config.php` with the gateway origin, key ID, protected secret
-   and exactly one canary tenant slug.
-8. Enable the Milepost switch for that canary only and verify signed-in technician presentation,
-   unavailable/stale behavior, mock labeling and tenant isolation.
-9. Obtain separate authorization for production activation and wider tenant allowlisting.
-
-The production source release did not configure a credential, call the provider, deploy the separate
-gateway, migrate a database, allowlist a tenant, or activate the page.
+1. Sign in as an 8 West Milepost admin or technician and visually accept the live Security page.
+2. Enroll the first endpoint, then reconcile GravityZone and Milepost endpoint counts and BEST state.
+3. Verify EDR/ATS policy and EDR Sensor deployment before describing any endpoint as EDR-monitored.
+4. Complete MDR Portal contacts, preapproved actions, notifications, and per-endpoint monitoring proof
+   before describing the tenant as monitored by MDR.
+5. Add recurring entitlement revalidation and operational alerting.
+6. Obtain separate authorization before adding another tenant, billing by device, incident ingestion,
+   Event Push, or any endpoint response action.

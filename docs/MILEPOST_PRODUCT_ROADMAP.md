@@ -606,15 +606,20 @@ is post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
   automatic fixes + alert rules, born OFF (#193, #196/#197). UX sweep #163–#181.
 - **6.1a AV/EDR posture sensor SHIPPED, DEFAULT-OFF** (#185 spec, #186 implementation) — sensing
   only; the 2.1 chain walked end-to-end a second time.
-- **6.1d Bitdefender Security Gateway reader SHIPPED, DEFAULT-OFF** — Milepost now has an internal,
+- **6.1d Bitdefender Security Gateway reader LIVE CANARY (`8west`)** — Milepost has an internal,
   read-only, tenant-allowlisted view for normalized GravityZone endpoint, MDR-incident component,
   and usage freshness evidence. Bitdefender credentials and provider parsing remain in the separate
   8 West Security Gateway; Milepost receives a dedicated HMAC identity with `read` scope only. This
   source shipped in PR #434 as `794ad3cc438382cc3772f69e86cc9735f3317a04` after green PR and
   main CI (`33461152877`, `33461561679`); protected audit `33462062488`, deployment `33462135355`,
   and zero-delta post-deploy audit `33462203389` passed with no migration and `config.php` untouched.
-  The release does not deploy the gateway, configure credentials, call GravityZone, synchronize a
-  tenant, map endpoints, or enable the UI. See
+  Production activation followed on 2026-09-01: the separate gateway image pinned to
+  `12f1685b02464da4191523b9e90279339ccff252` validated and activated the exact GravityZone Customer
+  **8 West IT**, completed its first live read-only sync, and enabled the Milepost reader for exactly
+  tenant `8west`. Endpoint and usage components are current with zero enrolled endpoints; incidents
+  remain unavailable, and the customer license response does not assert EDR or MDR. The backend
+  reader contract is verified live; signed-in visual acceptance and first-device reconciliation are
+  still open. See
   [`PHASE_6_1D_BITDEFENDER_SECURITY_GATEWAY_READER.md`](PHASE_6_1D_BITDEFENDER_SECURITY_GATEWAY_READER.md).
 - **6.1b ransomware-canary DESIGN complete** (#187 — design + threat model only). **Implementation
   APPROVED (Frankie, 2026-08-02): "approve 6.1b, D1–D5 as recommended"** — all five §9 review asks
