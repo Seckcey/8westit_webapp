@@ -48,6 +48,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `onboarding.php` | session-page | Fact-derived setup checklist for automatically provisioned external admins. |
 | `patches.php` | session-page | Patch & app-update management. |
 | `remote.php` | session-page | Remote access (RustDesk) page. |
+| `security.php` | session-page | Default-off, read-only Security Gateway posture page for internal admin and technician roles; tenant data is fetched through the dedicated signed gateway contract and provider identifiers are not presented. |
 | `script_audit.php` | session-page | Read-only Phase 4A.5 script-library safety audit. |
 | `software.php` | session-page | Software inventory + script library. |
 | `work_queue.php` | session-page | Technician work queue. |
