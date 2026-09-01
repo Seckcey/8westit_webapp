@@ -9,7 +9,11 @@ in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md), which
 Keeping a second status ledger is how the recorded production SHA fell two deploys behind the
 running server on 2026-08-08 — so this file deliberately does not repeat status.
 
-**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-22.
+**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-31.
+The immediate release queue has two clearly separated items: default-branch
+commit `2657eff` is merged but not deployed, and draft PR #429 is independent
+SNMP configuration work. The completed sign-in and Customer Service Tools work
+must not be rebuilt or replayed.
 The RPM-DC1 RustDesk relay repair and agent 1.16.1 restart acceptance are closed in
 [`docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md`](docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md).
 Phase 7's code, schema, routing, explicit predicates, T-SR remediation, and atomic lifecycle/reclaim

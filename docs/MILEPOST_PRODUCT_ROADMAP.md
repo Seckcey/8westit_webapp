@@ -4,9 +4,29 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-08-29 (managed-customer identity v2 dark transactional producer built source-only on its
-empty outbox foundation; not merged, migrated, activated, or deployed). Documentation ownership reconciliation:
-2026-08-26 —
+Last revised: 2026-08-31.
+
+### Current stopping point — 2026-08-31
+
+- Production is running `794ad3cc438382cc3772f69e86cc9735f3317a04`.
+  That release includes the corrected 8 West ID handoff, so an already signed-in
+  suite user is not asked to authenticate to Milepost a second time.
+- Customer Service Tools PR #427 merged as
+  `949210df5bf0e15249de84e6ab0b4423443ef05b`, was installed, and passed the
+  controlled 8 West Lifestyle onboarding test. The temporary identity worker
+  was turned back off after the test.
+- Default-branch commit `2657eff4dc7010164571c02ce3718fb441579d4d`
+  is newer than production. Its user-facing difference is the network
+  push-install enrollment follow-through; it is merged but not yet live.
+- Draft PR #429 is the only open Milepost PR. It is separate SNMP configuration
+  work and is not part of the sign-in or Customer Service Tools release.
+
+The older dated records below remain useful evidence. Where their release
+status conflicts with this stopping point, this section wins.
+
+### Earlier production context
+
+Documentation ownership reconciliation: 2026-08-26 —
 **Customer Service Tools ownership is reconciled across the 8 West IT 365 repositories.** Smarter Alerts v1,
 scheduled-script custom metrics, and RS256-only suite-token verification are live. Self-Healing v2 and tenant
 script sharing are live for both active tenants.
@@ -15,9 +35,8 @@ global production-signal policy, and four exact approved/enabled v2 rules coveri
 Production feedback showed that idle stopped BITS and Windows Update services are not outage signals; those
 two monitors and their automations are now Off for both tenants, with their scripts retained for manual use.
 Community publish/import/upgrade gates are on; the shelf starts honestly at zero publications until a tenant
-shares its first real approved script. Production portal source is
-`c1473d41a9eb2da38959b140bbadaaaf5f7aa776`. The next protected release must
-use `expected_current_sha=c1473d41a9eb2da38959b140bbadaaaf5f7aa776`. PR #400's durable Windows
+shares its first real approved script. At that earlier checkpoint, production portal source was
+`c1473d41a9eb2da38959b140bbadaaaf5f7aa776`. PR #400's durable Windows
 service-monitor containment is merged and deployed. Pre-deploy audit `32757363504`, protected deploy
 `32757587912`, and zero-delta post-audit `32757735212` all passed; the restricted receiver reported the exact
 accepted source `a598bad9979177c4f7553769c10e314e53c0aab1`. PR #387 earlier merged the four-hour Windows transfer
@@ -52,11 +71,11 @@ identity grants, financial records, tickets, or endpoint actions. Safeharbor's o
 are authoritative for the customer-service capabilities; the repository-scoped Phase 8 scores preserved below
 are dated historical measurements, not a current cross-repository recalculation.
 
-### Managed-customer identity v2 producer + delivery worker (2026-08-29; BUILT — NOT MERGED / MIGRATED / ACTIVE)
+### Managed-customer identity v2 producer + delivery worker (LIVE; worker returned OFF after canary)
 
-Milepost now has a protected, additive plan for an empty permanent 8 West ID customer binding table and an
-empty destination-specific v2 outbox, plus a dark transactional producer, an admin-only two-step customer
-onboarding page, and PHP/Node/MySQL gates.
+Milepost has a permanent 8 West ID customer binding table, a destination-specific
+v2 outbox, a transactional producer, and an admin-only two-step customer
+onboarding page. The release is merged, migrated, and installed.
 The first binding can be created only in the exact provider tenant `8west`; client, Safeharbor v1 event, ID
 binding, and ID v2 event commit together. Bound rename/delete actions advance both histories contiguously or
 roll back. Browser creation now always uses that identity-bound path; Add Computers accepts only an existing
@@ -64,17 +83,11 @@ customer and cannot create an unbound name-only row. The
 producer blocks the 8 West IT master customer UUID, freezes the permanent identity slug, keeps weekly report
 and owner-invite emails separate, and fixes the only customer role to `client_owner`.
 
-This is still unshipped source. It performs no backfill and adds no invitation, user/role grant, report
-delivery, billing mutation, endpoint control, or active network call. A default-off ID-v2 delivery worker now
-matches the exact receipt endpoint, signing context, and deterministic response, but the sample switch is
-false, the allowlists are empty, the dedicated secret is absent, and no scheduler exists. The migration has
-not been applied and the source has not been deployed. The worker also refuses to use the portal-wide database
-principal: activation requires a separate protected `db_user`/`db_pass` whose grants are limited to the three
-identity-delivery tables and six outbox state columns, with the real MySQL proof required on pull requests.
-Initial onboarding does
-freeze a normal Safeharbor v1 row, which is immediately eligible for the existing live one-minute worker under
-its current allowlist; therefore the first production apply requires a separately authorized and trapped
-Safeharbor canary or sender-off window. The v1 wire bytes and worker stay separate and unchanged. See
+The controlled Lifestyle path completed without creating a duplicate customer.
+It crossed Milepost to 8 West ID and Safeharbor, then returned the temporary
+sender and allowlists to off/empty. It did not create a billing transaction or
+grant endpoint control. The worker still refuses to use the portal-wide
+database principal and keeps its narrow database boundary. See
 [`MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md`](MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md) and the
 [`protected foundation runbook`](deployment/MANAGED_CUSTOMER_IDENTITY_OUTBOX_DB_FOUNDATION_2026_08_29.md).
 
