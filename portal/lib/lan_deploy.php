@@ -172,6 +172,117 @@ function ld_build_payload(array $targets, string $msiUrl, string $msiTicket, str
     return json_encode($p, JSON_UNESCAPED_SLASHES);
 }
 
+/**
+ * Parse the per-target lines of a lan_deploy job output (agent LanDeployer.BuildOutput):
+ * one "lan_deploy: …" summary line, then "ip: detail" per target. PURE.
+ *
+ * Returns [ip => ['kind' => …, 'detail' => …]]. Kind is derived from the exact detail
+ * prefixes the agent emits (LanDeployer.cs): 'installed', 'auth-failed', 'smb-unreachable',
+ * 'failed', 'skipped', 'invalid'; anything unparseable is 'unknown' — never guessed.
+ */
+function ld_parse_target_outcomes(string $output): array
+{
+    $out = [];
+    foreach (preg_split('/\r?\n/', trim($output)) as $line) {
+        $line = trim($line);
+        if ($line === '' || stripos($line, 'lan_deploy:') === 0) continue;
+        if (!preg_match('/^(\d{1,3}(?:\.\d{1,3}){3}):\s*(.*)$/', $line, $m)) continue;
+        if (filter_var($m[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) continue;
+        $d = $m[2];
+        if (stripos($d, 'installed') === 0)               $kind = 'installed';
+        elseif (stripos($d, 'auth failed') === 0)         $kind = 'auth-failed';
+        elseif (stripos($d, 'smb unreachable') === 0)     $kind = 'smb-unreachable';
+        elseif (stripos($d, 'skipped') === 0)             $kind = 'skipped';
+        elseif (stripos($d, 'invalid target') === 0)      $kind = 'invalid';
+        elseif (preg_match('/^(msiexec exit|wmi exec failed|copy\/exec failed|completion marker unreadable)/i', $d)) $kind = 'failed';
+        else                                              $kind = 'unknown';
+        $out[$m[1]] = ['kind' => $kind, 'detail' => $d];
+    }
+    return $out;
+}
+
+/**
+ * Did a pushed install actually produce a managed agent? PURE — same philosophy as
+ * lan_wake_verdict() (lib/lan.php): the agent's "installed (exit 0)" proves only that
+ * msiexec succeeded; enrollment is the outcome the operator actually wanted, and a machine
+ * that installed but never enrolled must NOT look like a success.
+ *
+ * States: 'none' (no deploy job ever targeted this IP), 'queued'/'running' (job unfinished),
+ * 'not_installed' (job finished, this target's outcome was not installed — detail carried),
+ * 'installed_waiting' (installed, inside the grace window, no enrollment yet),
+ * 'enrolled' (an agent enrolled at/after the install and now matches the node),
+ * 'never_enrolled' (installed, grace expired, still no enrollment).
+ *
+ * A match from BEFORE the install proves nothing (it is the stale link that was already
+ * there), so only an enrollment timestamp at or after the job's finished_at counts.
+ *
+ * @param ?array $job  latest lan_deploy job touching this IP:
+ *                     ['status' => …, 'finished_at' => ?string(UTC), 'output' => ?string]
+ * @param ?int   $enrolledTs unix ts of the matching agent's enrollment (agents.created_at), if matched
+ */
+function ld_deploy_verdict(?array $job, string $targetIp, ?int $enrolledTs, int $nowTs,
+                           int $graceSec = 3600): array
+{
+    if ($job === null) return ['state' => 'none'];
+
+    $status = (string)($job['status'] ?? '');
+    if ($status === 'queued' || $status === 'running') return ['state' => $status];
+
+    $outcomes = ld_parse_target_outcomes((string)($job['output'] ?? ''));
+    $outcome = $outcomes[$targetIp] ?? null;
+    if ($outcome === null) {
+        return ['state' => 'not_installed', 'detail' => 'no per-target result in job output'];
+    }
+    if ($outcome['kind'] !== 'installed') {
+        return ['state' => 'not_installed', 'kind' => $outcome['kind'], 'detail' => $outcome['detail']];
+    }
+
+    $finishedTs = null;
+    if (!empty($job['finished_at'])) {
+        $parsed = strtotime((string)$job['finished_at'] . ' UTC');
+        if ($parsed !== false) $finishedTs = $parsed;
+    }
+    if ($finishedTs === null) {
+        // An install claim without a finish time cannot be assessed — say so honestly.
+        return ['state' => 'not_installed', 'kind' => $outcome['kind'], 'detail' => 'job has no recorded finish time'];
+    }
+
+    if ($enrolledTs !== null && $enrolledTs >= $finishedTs) {
+        return ['state' => 'enrolled', 'seconds' => $enrolledTs - $finishedTs];
+    }
+    if (($nowTs - $finishedTs) <= $graceSec) {
+        return ['state' => 'installed_waiting', 'seconds' => $nowTs - $finishedTs, 'detail' => $outcome['detail']];
+    }
+    return ['state' => 'never_enrolled', 'seconds' => $nowTs - $finishedTs, 'detail' => $outcome['detail']];
+}
+
+/** Operator-facing sentence for a deploy verdict — names the real suspects instead of shrugging. */
+function ld_deploy_verdict_text(array $verdict): string
+{
+    switch ($verdict['state'] ?? '') {
+        case 'queued':
+            return 'Deploy queued — waiting for an online agent on this network to pick it up.';
+        case 'running':
+            return 'Deploy is running on the sending agent.';
+        case 'not_installed':
+            return 'The agent was NOT installed on this machine'
+                 . (!empty($verdict['detail']) ? ' — ' . $verdict['detail'] : '') . '.';
+        case 'installed_waiting':
+            return 'Installed ' . (int)round(((int)($verdict['seconds'] ?? 0)) / 60)
+                 . ' min ago — waiting for the machine to enroll (it checks in within a few minutes of install).';
+        case 'enrolled':
+            return 'Enrolled — this machine checked in ' . (int)($verdict['seconds'] ?? 0)
+                 . 's after the install finished.';
+        case 'never_enrolled':
+            return 'Installer reported success ' . (int)round(((int)($verdict['seconds'] ?? 0)) / 60)
+                 . ' min ago, but the machine never enrolled. The usual suspects: the 8WestIT Agent '
+                 . 'service failed to start on the target, the enrollment key expired or hit its use '
+                 . 'limit between queue and install, the machine went offline right after install, or '
+                 . 'its firewall blocks HTTPS to the portal. Check the service and the Dashboard.';
+    }
+    return '';
+}
+
 /** Display-safe view of a lan_deploy payload for job lists (drops ticket + cred_ref values). */
 function ld_redact_payload(string $payload): string
 {
