@@ -1,5 +1,17 @@
 # Managed customer directory producer contract
 
+## Current closeout — 2026-08-31
+
+The identity-bound customer path is merged, migrated, installed, and proven
+with the permanent 8 West Lifestyle test customer. Milepost delivered the
+controlled identity event through 8 West ID and Safeharbor without creating a
+duplicate customer. The temporary v2 dispatch switch and narrow allowlists
+were returned to off/empty after the canary. This channel still does not create
+financial records or grant customer endpoint control.
+
+The older v1 tenant-wide production record below remains valid history. Its
+source-only statements about identity v2 are superseded by this closeout.
+
 **Release state (2026-08-27): live for the exact `8west` tenant through PR #410 / production release
 `bc0110614605f4f615b44d4061147100f0eccf32`.** The original controlled 8 West IT v1 event remains delivered
 exactly once with HTTP 200. The tenant-wide route was then proved without making a fake customer: the supported
@@ -26,13 +38,12 @@ may consume this directory event for its own customer records and remains owner 
 SLA clocks, time entries, portal views, and reports. 8 West ID remains the identity/tenant-claim/role source.
 Coastmark remains the only financial source of truth.
 
-The separate [managed customer identity projection v2](MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md) now includes
-a dark transactional producer, a two-step admin browser surface, and a separately gated delivery worker on top of the protected
-two-table foundation. It is source-only and not migrated or deployed. Its switch is false, its allowlists are
-empty, its dedicated secret is absent, and no schedule exists, so it makes no network call and does not change
-the live Safeharbor v1 wire contract. However, initial identity onboarding freezes a normal v1 event that is
-immediately eligible for the already-live one-minute Safeharbor worker under the current allowlist. Only ID v2
-delivery remains dark. Its permanent slug/report/invite/role facts are independent of Safeharbor delivery.
+The separate [managed customer identity projection v2](MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md)
+includes the transactional producer, two-step admin browser surface, and
+separately gated delivery worker on the protected two-table foundation. It is
+now installed and proved through the Lifestyle canary. Its normal resting state
+remains off with empty allowlists, while the permanent slug/report/invite/role
+facts stay independent of Safeharbor delivery.
 
 ## Atomic lifecycle
 
