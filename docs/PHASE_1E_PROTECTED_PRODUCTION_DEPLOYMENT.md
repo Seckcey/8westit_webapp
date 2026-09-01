@@ -150,17 +150,17 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `c1473d41a9eb2da38959b140bbadaaaf5f7aa776` is the accepted live portal state as of 2026-08-27 PDT.
-> PR #412 adds the failure-only Westy-to-Safeharbor outbox. Exact-main CI `33090532088`, protected audit
-> `33091475788`, migration apply `33091627244`, idempotent replay `33091739659`, post-migration audit
-> `33091880231`, deploy `33092072837`, and zero-delta final audit `33092166851` passed. The migration is
-> exact empty S2. The dedicated `8west` / `milepost-westy` identity and matching protected secret are
-> installed, but delivery stays dark: the sender is false, both allowlists are empty, no worker is scheduled,
-> and both new tables have zero rows. The first canary waits for a genuine `8west` provider failure; a success
-> emits no recovery or close event, so any ticket remains human-owned. **Next
-> `expected_current_sha=c1473d41a9eb2da38959b140bbadaaaf5f7aa776`.**
+> `794ad3cc438382cc3772f69e86cc9735f3317a04` is the accepted live portal state as of 2026-08-31 PDT.
+> PR #434 added the default-off, read-only Bitdefender provider surface. Exact PR CI `33461152877`,
+> exact-main CI `33461561679`, protected audit `33462062488`, deployment `33462135355`, and zero-delta
+> post-deploy audit `33462203389` passed. No migration ran and `config.php` was untouched. The release does
+> not deploy the separate provider gateway, configure credentials, call GravityZone, synchronize a customer,
+> or enable any new behavior. **Next
+> `expected_current_sha=794ad3cc438382cc3772f69e86cc9735f3317a04`.**
 >
 > Earlier accepted production, now historical:
+> `c1473d41a9eb2da38959b140bbadaaaf5f7aa776` carried PR #412's failure-only
+> Westy-to-Safeharbor outbox and remains preserved as historical release evidence.
 > `bc0110614605f4f615b44d4061147100f0eccf32` carried PR #410's tenant-wide managed-customer activation.
 > Exact-main CI `33072645994`, pre-deploy audit `33073334073`, deploy `33073409560`, and zero-delta final
 > audit `33073483221` passed. The exact `8west` producer and minute worker delivered the ordered 8 West IT

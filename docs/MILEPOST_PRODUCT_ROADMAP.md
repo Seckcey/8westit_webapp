@@ -9,6 +9,8 @@ Last revised: 2026-08-31.
 ### Current stopping point — 2026-08-31
 
 - Production is running `794ad3cc438382cc3772f69e86cc9735f3317a04`.
+  The next protected release must use
+  `expected_current_sha=794ad3cc438382cc3772f69e86cc9735f3317a04`.
   That release includes the corrected 8 West ID handoff, so an already signed-in
   suite user is not asked to authenticate to Milepost a second time.
 - Customer Service Tools PR #427 merged as
