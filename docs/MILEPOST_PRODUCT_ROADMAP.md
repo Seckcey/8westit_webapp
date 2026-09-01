@@ -606,6 +606,13 @@ is post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
   automatic fixes + alert rules, born OFF (#193, #196/#197). UX sweep #163–#181.
 - **6.1a AV/EDR posture sensor SHIPPED, DEFAULT-OFF** (#185 spec, #186 implementation) — sensing
   only; the 2.1 chain walked end-to-end a second time.
+- **6.1d Bitdefender Security Gateway reader BUILT, DEFAULT-OFF** — Milepost now has an internal,
+  read-only, tenant-allowlisted view for normalized GravityZone endpoint, MDR-incident component,
+  and usage freshness evidence. Bitdefender credentials and provider parsing remain in the separate
+  8 West Security Gateway; Milepost receives a dedicated HMAC identity with `read` scope only. This
+  code does not deploy the gateway, configure credentials, call GravityZone, synchronize a tenant,
+  map endpoints, enable the UI, or change production. See
+  [`PHASE_6_1D_BITDEFENDER_SECURITY_GATEWAY_READER.md`](PHASE_6_1D_BITDEFENDER_SECURITY_GATEWAY_READER.md).
 - **6.1b ransomware-canary DESIGN complete** (#187 — design + threat model only). **Implementation
   APPROVED (Frankie, 2026-08-02): "approve 6.1b, D1–D5 as recommended"** — all five §9 review asks
   adopt the recorded recommendations (ruling recorded in the design doc §9). Sprint shape

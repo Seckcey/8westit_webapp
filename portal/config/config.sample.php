@@ -636,6 +636,24 @@ return [
         'enabled' => false,
     ],
 
+    // --- Bitdefender / MDR provider evidence through 8 West Security Gateway (Phase 6.1d) ---
+    // HARD KILL-SWITCH — DEFAULT OFF. This is an internal, READ-ONLY Milepost view over the separate
+    // Security Gateway's normalized summary and endpoint routes. It never calls GravityZone directly
+    // and cannot provision, validate, synchronize, install, scan, quarantine, isolate, change policy,
+    // approve MDR actions, or change licensing. `enabled=true` alone sends nothing: the HTTPS origin,
+    // dedicated Milepost reader identity, dedicated 32+ byte secret, and exact tenant allowlist must
+    // all be valid. Generate/store the secret through the protected server workflow and install the
+    // same value as a Security Gateway HMAC identity with ONLY the `read` scope. Never reuse any
+    // existing Milepost, 8 West ID, Safeharbor, agent, OIDC, database, or provider credential.
+    'security_gateway' => [
+        'enabled'         => false,
+        'base_url'        => '', // absolute HTTPS origin only; no path, credentials, query, or fragment
+        'key_id'          => '', // nonsecret identity, for example milepost-reader-v1
+        'hmac_secret'     => '', // protected config.php only; 32-256 bytes
+        'tenant_slugs'    => [], // exact lowercase Milepost tenant slugs; empty means no requests
+        'timeout_seconds' => 5,  // bounded 1..15
+    ],
+
     // ── Multi-tenancy model (Phase 7). READ BY lib/tenancy.php tenant_mode(). ──────────────────
     // The schema, tenant-aware auth/enrollment/service/RT paths, explicit SQL predicates and the
     // two-tenant leak drill are implemented; production now runs 'pool'. This sample deliberately

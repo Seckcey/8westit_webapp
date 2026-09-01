@@ -153,6 +153,7 @@ function mp_nav_icon(string $name): string
         'assistant' => '<path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7z"/><path d="M18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
         'users'     => '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c.6-3.4 2.8-5 5.5-5s4.9 1.6 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.8 15.2c2.3.2 4.1 1.6 4.7 4.3"/>',
         'policies'  => '<path d="M12 3l7.5 3v5.2c0 4.6-3 8.1-7.5 9.8-4.5-1.7-7.5-5.2-7.5-9.8V6z"/><path d="M8.8 12l2.2 2.2 4.2-4.4"/>',
+        'security'  => '<path d="M12 3l7.5 3v5.2c0 4.6-3 8.1-7.5 9.8-4.5-1.7-7.5-5.2-7.5-9.8V6z"/><path d="M9 12h6M12 9v6"/>',
         'noc'       => '<path d="M3 12h4l2.5-6 4 12 2.5-6h5"/>',
         'baseline'  => '<path d="M3 17c3-6 6-6 9 0s6 6 9 0"/><path d="M3 8h18" stroke-dasharray="2.5 2.5"/>',
         'audit'     => '<path d="M7 3.5h8.5a2 2 0 0 1 2 2V20.5H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z"/><path d="M8.5 8h6M8.5 11.5h6M8.5 15h3.5"/>',
@@ -330,6 +331,11 @@ function layout_header(
     <?php mp_nav_link('patches.php', 'updates', 'Updates', $mpActive); ?>
     <?php mp_nav_link('software.php', 'software', 'Software', $mpActive); ?>
     <?php mp_nav_link('network.php', 'network', 'Network', $mpActive); ?>
+    <?php $mpSecurity = cfg('security_gateway', []); ?>
+    <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)
+        && is_array($mpSecurity) && ($mpSecurity['enabled'] ?? null) === true): ?>
+      <?php mp_nav_link('security.php', 'security', 'Security', $mpActive); ?>
+    <?php endif; ?>
     <span class="nav-sec">Manage</span>
     <?php mp_nav_link('clients.php', 'clients', 'Clients', $mpActive); ?>
     <?php mp_nav_link('deploy.php', 'deploy', 'Add&nbsp;Computers', $mpActive); ?>
