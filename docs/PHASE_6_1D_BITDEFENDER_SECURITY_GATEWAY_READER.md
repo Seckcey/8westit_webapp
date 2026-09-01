@@ -6,8 +6,23 @@ Milepost contains a default-off, internal, read-only view over normalized endpoi
 from the separate 8 West Security Gateway. No Bitdefender credential, raw GravityZone response, or
 provider mutation enters Milepost.
 
-This is source completion only. It is not a deployment, a live provider connection, proof of endpoint
-monitoring, or authorization to activate the feature.
+The reader source shipped to production on 2026-08-31, but the integration remains disabled and
+tenant-dark. This release is not a live provider connection, proof of endpoint monitoring, or
+authorization to activate the feature.
+
+## Production source release
+
+- Source: [PR #434](https://github.com/Seckcey/8westit_webapp/pull/434), merged as
+  `794ad3cc438382cc3772f69e86cc9735f3317a04`.
+- PR CI: [33461152877](https://github.com/Seckcey/8westit_webapp/actions/runs/33461152877);
+  main push CI: [33461561679](https://github.com/Seckcey/8westit_webapp/actions/runs/33461561679).
+- Protected release: read-only audit
+  [33462062488](https://github.com/Seckcey/8westit_webapp/actions/runs/33462062488), deployment
+  [33462135355](https://github.com/Seckcey/8westit_webapp/actions/runs/33462135355), and zero-delta
+  post-deploy audit [33462203389](https://github.com/Seckcey/8westit_webapp/actions/runs/33462203389)
+  all passed.
+- No database migration or provider call ran. The protected workflow preserved `config.php`, so the
+  new strict default-off gate remains closed and the Security navigation is not shown.
 
 ## Ownership
 
@@ -46,7 +61,7 @@ Milepost links a provider endpoint to a device only when the Security Gateway su
 
 ## Activation gates
 
-All remain open after this source slice:
+All remain open after the default-off production source release:
 
 1. Confirm current Security Gateway code and contract against the approved GravityZone tenant without
    placing credentials in source, chat, logs, tickets or databases.
@@ -62,4 +77,5 @@ All remain open after this source slice:
    unavailable/stale behavior, mock labeling and tenant isolation.
 9. Obtain separate authorization for production activation and wider tenant allowlisting.
 
-No merge, push, credential configuration, provider call, migration or deployment is part of this slice.
+The production source release did not configure a credential, call the provider, deploy the separate
+gateway, migrate a database, allowlist a tenant, or activate the page.
