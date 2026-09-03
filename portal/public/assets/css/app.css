@@ -888,3 +888,25 @@ html[data-contrast="high"]{--line:#65758a;--muted:#34455b;--slate:#34455b}
 html[data-theme="dark"][data-contrast="high"]{--line:#b8c6d8;--muted:#e5edf7;--slate:#e5edf7}
 html[data-motion="reduce"] *,html[data-motion="reduce"] *::before,html[data-motion="reduce"] *::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 @media (prefers-reduced-motion:reduce){html[data-motion="system"] *,html[data-motion="system"] *::before,html[data-motion="system"] *::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+
+/* Phase 6.3 — Westy Remote Diagnostics session UI (spec docs/PHASE_6_3_WESTY_DIAGNOSTICS.md §4).
+ * The yolo label is red BY SPEC (§3): it must never be softened into a neutral style. */
+.westy-perm-yolo{color:var(--red);font-weight:700}
+.westy-perm-choice{display:block;margin:10px 0;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-sm)}
+.westy-perm-choice input{margin-right:8px}
+.westy-perm-choice .muted{display:block;margin:2px 0 0 24px}
+.westy-yolo-banner{background:var(--alert-bg);border:1px solid var(--alert-border);color:var(--alert-text);
+  padding:.8rem 1.1rem;border-radius:var(--r-sm);margin:14px 0;font-weight:600}
+.wd-session-tools{display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap}
+.wd-perm-form{display:flex;align-items:flex-end;gap:8px;margin:0}
+.wd-perm-form label{font-size:.72rem;text-transform:uppercase;letter-spacing:.04rem;color:var(--slate);font-weight:600}
+.wd-feed{display:flex;flex-direction:column;gap:12px;margin-top:14px}
+.wd-turn{border:1px solid var(--line);border-radius:var(--r-md);padding:12px 14px;background:var(--surface)}
+.wd-hypothesis{font-weight:600}
+.wd-script{margin-top:8px}
+.wd-script summary{cursor:pointer;color:var(--slate);font-size:.84rem}
+.wd-script pre{margin-top:6px}
+.wd-tags{display:flex;gap:8px;margin-top:8px}
+.wd-result{max-height:240px;overflow-y:auto}
+.wd-approval-card pre{max-height:320px;overflow-y:auto}
+.wd-report-body{white-space:pre-wrap;word-break:break-word;line-height:1.55}

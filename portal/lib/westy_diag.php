@@ -1,0 +1,523 @@
+<?php
+/**
+ * Milepost — Phase 6.3: Westy Remote Diagnostics, SESSION + PROBE seam (spec
+ * docs/PHASE_6_3_WESTY_DIAGNOSTICS.md §4/§5). This is the loop's state layer; the loop DRIVER
+ * (gates, provider turns, dispatch) is portal/public/api/assistant_diag.php.
+ *
+ * WHY THIS FILE IS SHAPED THIS WAY
+ *
+ * - ONE PROMPT CONSTANT. WESTY_DIAG_SYSTEM_PROMPT is the diagnostics persona + probe contract,
+ *   the only place that text lives (spec §6: prompt text perturbs the assistant approval
+ *   fingerprint — the intended fail-closed staleness on the Approvals page — so the text must
+ *   have exactly one home and never be edited casually). Device context is deliberately NOT in
+ *   the constant: it is per-session data and rides the user turn.
+ * - PURE POLICY, INJECTED PDO. The permission matrix, schema, turn normalization, excerpt cap and
+ *   transcript folding are pure functions (hermetically testable). Every DB function takes its
+ *   PDO; nothing here calls db()/cfg().
+ * - TENANCY. westy_diag_sessions carries tenant_id and IS registered in tenant_scoped_tables():
+ *   every read/write goes through tenant_prepare() with the EXPLICIT tenant the endpoint resolved
+ *   (no ambient session fallback inside a lib). westy_diag_probes has NO tenant_id column
+ *   (spec §5) — it inherits tenancy through its session row, exactly the T-0 §3.1 doctrine that
+ *   keeps jobs/alerts out of the seam registry, so probe SQL uses the raw handle and is only ever
+ *   reached after a tenant-scoped session fetch. The endpoint is the only caller and always
+ *   fetches the session first.
+ * - PARALLEL-SLICE SEAMS. The probe classifier (spec §2, lib/westy_probe_policy.php) and the
+ *   permission store (spec §3, lib/westy_perm.php) are built in parallel. They load defensively
+ *   below; the endpoint refuses closed via westy_diag_dependencies_ready() when either is absent.
+ *   The permission getter is westy_permission_level(PDO, int): a FRESH read every call, 'ask' on
+ *   anything unrecognized, and — deliberately — a LOUD failure while the §5 migration is unapplied
+ *   (westy_perm.php header); this wrapper never swallows that into a guessed level.
+ * - FRESH LEVEL, NEVER THE SNAPSHOT. sessions.permission_snapshot records the level at start for
+ *   display/audit only. The gate input is ALWAYS westy_diag_fresh_level() — a user flipping
+ *   yolo→ask mid-session gets ask semantics on the very next probe (spec §3).
+ * - AUDIT VOCABULARY. 'assistant_diag' rows mark PROVIDER TURNS only and are the rate-budget
+ *   evidence (counted like chat turns, spec §7). 'assistant_diag_start' (level recorded — every
+ *   level, yolo required by §3), 'assistant_diag_exec' (level+class+job+hash) and
+ *   'assistant_diag_abort' are NOT rate-counted: an approval, an execution, or the kill switch
+ *   must never be blocked by budget. Details are bounded metadata — never message bodies.
+ * - CAP COUNTS PROPOSALS. westy_diag_probe_count() counts every probe row, denied and pending
+ *   included: a deny→repropose loop cannot burn unbounded provider calls (spec §4 hard cap 8).
+ *
+ * MIGRATION NOTES (portal/db/migrations/2026-09-02_westy_diagnostics.sql, a parallel slice):
+ * the §5 column list had no home for two things this driver must persist, so the migration
+ * carries them beyond the verbatim list — westy_diag_sessions.report MEDIUMTEXT NULL (§4 step 3
+ * "store report") and westy_diag_probes.explanation VARCHAR(2000) (the §4 step-2 schema field the
+ * session-UI contract renders per probe and on the approval card). The migration's
+ * UNIQUE(session_id, seq) key is load-bearing for the resume path: seq is re-derived as
+ * count+1, and the key turns a poll/advance race into a loud refusal instead of a doubled probe.
+ */
+declare(strict_types=1);
+require_once __DIR__ . '/capabilities.php';   // mp_agent_job_decision — pure registry, zero deps
+
+// Parallel-slice seams (spec §2/§3). function_exists-first keeps this lib loadable while those
+// slices land, and lets the hermetic test pin the contract with stubs; the endpoint hard-refuses
+// when they are absent at runtime.
+if (!function_exists('westy_probe_classify') && is_file(__DIR__ . '/westy_probe_policy.php')) {
+    require_once __DIR__ . '/westy_probe_policy.php';
+}
+if (!function_exists('westy_permission_level') && is_file(__DIR__ . '/westy_perm.php')) {
+    require_once __DIR__ . '/westy_perm.php';
+}
+
+/** Spec §4: the loop's hard probe cap per session. */
+const WESTY_DIAG_MAX_PROBES = 8;
+
+/** Spec §7: the portal-enforced transcript excerpt budget per probe result (8 KB; the 1 MB job output cap stays the outer bound). */
+const WESTY_DIAG_EXCERPT_BYTES = 8192;
+
+/**
+ * THE diagnostics system prompt — one constant, edited never-casually (spec §6 fingerprint
+ * consequence; see the file header). Probe contract: one probe per turn, PowerShell 5.1, under
+ * 60 seconds, compact self-capped output, read-only by default, evidence-bound hypotheses, a
+ * plain-English final report, and JSON-only responses.
+ */
+const WESTY_DIAG_SYSTEM_PROMPT =
+    'You are Westy, the diagnostics engine of Milepost (an RMM for Windows fleets), investigating '
+  . 'ONE managed Windows device through its agent job channel. A technician described the problem. '
+  . 'You run the loop: form a hypothesis, run ONE PowerShell probe, read its result, repeat — at '
+  . 'most 8 probes — then finish with a plain-English report. Rules: (1) probe_script is ONE '
+  . 'self-contained Windows PowerShell 5.1 script that finishes in under 60 seconds and prints '
+  . 'only compact evidence (a few KB at most). Strongly prefer read-only cmdlets (Get-*, Test-*, '
+  . 'Measure-*). Never download anything, never use encoded or obfuscated payloads, and never '
+  . 'change device state unless the change is essential to the diagnosis — a mutating script is '
+  . 'shown to the technician for explicit approval first, and a denied script must never be '
+  . 'proposed again. (2) hypothesis says what you expect the probe to show and why, based ONLY on '
+  . 'the problem statement and the evidence gathered so far — never invent command output, device '
+  . 'facts, or results. explanation is one plain sentence for the technician. (3) When the evidence '
+  . 'identifies the root cause, or the probe budget is nearly spent, set done=true, leave '
+  . 'probe_script null, and write report: what you found, the most likely root cause, and the '
+  . 'recommended fix in plain English a junior technician can act on. You DIAGNOSE and RECOMMEND '
+  . 'only — the human performs any fix through the portal\'s normal gated flows. (4) Respond ONLY '
+  . 'with the requested structured JSON.';
+
+/** The prompt, wrapped to match the ai_system_prompt() idiom; the constant above is the single source. */
+function westy_diag_system_prompt(): string
+{
+    return WESTY_DIAG_SYSTEM_PROMPT;
+}
+
+/**
+ * The provider response schema (spec §4 step 2). Kept TINY on purpose: the provider compiles
+ * schemas into decoding grammars and refuses oversized ones outright (the 2026-08-07 production
+ * lesson documented at westy_chat_schema()). Union-nullable fields carry NO enum (provider-compat,
+ * field-found 2026-07-31); the vocabulary is enforced server-side by westy_diag_turn_normalize().
+ */
+function westy_diag_schema(): array
+{
+    return [
+        'type' => 'object', 'additionalProperties' => false,
+        'properties' => [
+            'hypothesis'   => ['type' => 'string'],
+            'probe_script' => ['type' => ['string', 'null']],
+            'explanation'  => ['type' => 'string'],
+            'done'         => ['type' => 'boolean'],
+            'report'       => ['type' => ['string', 'null']],
+        ],
+        'required' => ['hypothesis', 'probe_script', 'explanation', 'done', 'report'],
+    ];
+}
+
+/**
+ * Normalize + validate one provider turn. Fail-closed: anything malformed is a refusal, never a
+ * guess. Column bounds are enforced here so the DB layer never truncates silently. PROSE
+ * (hypothesis/explanation/report) truncates at its bound; CODE refuses instead — a truncated
+ * script is a DIFFERENT script than the one its sha256 binds, and approving a hash whose body was
+ * rewritten by truncation is exactly the mutation spec §4 step 4 exists to prevent.
+ *
+ * @param mixed $data decoded provider payload
+ * @return array{ok:bool, error:?string, turn:?array{hypothesis:string, probe_script:?string,
+ *         explanation:string, done:bool, report:?string}}
+ */
+function westy_diag_turn_normalize($data): array
+{
+    if (!is_array($data)) return ['ok' => false, 'error' => 'the response was not an object', 'turn' => null];
+
+    $hyp  = mb_substr(trim((string)($data['hypothesis'] ?? '')), 0, 500);
+    $expl = mb_substr(trim((string)($data['explanation'] ?? '')), 0, 2000);
+    $done = $data['done'] ?? null;
+    if (!is_bool($done)) return ['ok' => false, 'error' => 'done was missing or not a boolean', 'turn' => null];
+
+    $script = $data['probe_script'] ?? null;
+    if ($script !== null && !is_string($script)) return ['ok' => false, 'error' => 'probe_script was not a string or null', 'turn' => null];
+    $report = $data['report'] ?? null;
+    if ($report !== null && !is_string($report)) return ['ok' => false, 'error' => 'report was not a string or null', 'turn' => null];
+
+    if ($done) {
+        $report = mb_substr(trim((string)$report), 0, 8192);
+        if ($report === '') return ['ok' => false, 'error' => 'done=true without a report', 'turn' => null];
+        return ['ok' => true, 'error' => null, 'turn' => [
+            'hypothesis' => $hyp, 'probe_script' => null, 'explanation' => $expl, 'done' => true, 'report' => $report,
+        ]];
+    }
+
+    $script = $script === null ? '' : trim($script);
+    if ($script === '') return ['ok' => false, 'error' => 'done=false without a probe_script', 'turn' => null];
+    if (mb_strlen($script) > 8192) return ['ok' => false, 'error' => 'probe_script exceeded 8192 characters', 'turn' => null];
+    if ($hyp === '') return ['ok' => false, 'error' => 'a probe without a stated hypothesis is never run (spec §1 audit trail)', 'turn' => null];
+    return ['ok' => true, 'error' => null, 'turn' => [
+        'hypothesis' => $hyp, 'probe_script' => $script, 'explanation' => $expl, 'done' => false, 'report' => null,
+    ]];
+}
+
+/**
+ * THE §3 permission matrix, PURE and fail-closed: ask prompts for EVERY probe (read-only
+ * included); auto runs read-only and prompts for the rest; yolo runs everything. `unknown`
+ * classifies exactly like `mutating` (spec §2), and any level/class outside the closed vocabulary
+ * PROMPTS — absence of a rule is never permission to run. The $level argument is always the FRESH
+ * DB read (westy_diag_fresh_level), never the session's snapshot.
+ *
+ * @return 'run'|'prompt'
+ */
+function westy_diag_probe_gate(string $level, string $class): string
+{
+    if ($class === 'read_only' && in_array($level, ['auto', 'yolo'], true)) return 'run';
+    if (in_array($class, ['mutating', 'unknown'], true) && $level === 'yolo') return 'run';
+    return 'prompt';
+}
+
+/** The §4 hard cap, phrased as a predicate so the driver reads like the spec. */
+function westy_diag_cap_reached(int $probeCount): bool
+{
+    return $probeCount >= WESTY_DIAG_MAX_PROBES;
+}
+
+/** jobs.status vocabulary (portal/db/schema.sql): terminal means the row can never change again. */
+function westy_diag_terminal_status(string $status): bool
+{
+    return in_array($status, ['done', 'error', 'expired'], true);
+}
+
+/**
+ * The 8 KB transcript excerpt (spec §7). Byte-bounded WITH the marker inside the budget, cut on a
+ * UTF-8 boundary (mb_strcut), so the stored excerpt is always valid and always ≤ 8 KB.
+ */
+function westy_diag_excerpt(string $output): string
+{
+    if (strlen($output) <= WESTY_DIAG_EXCERPT_BYTES) return $output;
+    $marker = "\n...[truncated]";
+    return mb_strcut($output, 0, WESTY_DIAG_EXCERPT_BYTES - strlen($marker), 'UTF-8') . $marker;
+}
+
+/**
+ * The per-session device grounding, PURE and bounded (≤ 10 alerts, 200 chars each). The DATA
+ * fetches live in the endpoint (tenant-validated agent row; alerts inherit tenancy through it,
+ * T-0 §3.1); this only formats what it is handed. Failure-to-ground is the caller's empty array —
+ * the model then works the problem statement alone rather than inventing device facts.
+ */
+function westy_diag_device_context(array $agentRow, array $alertRows): string
+{
+    $name = trim((string)($agentRow['display_name'] ?? ''));
+    if ($name === '') $name = trim((string)($agentRow['hostname'] ?? ''));
+    $os = trim((string)($agentRow['os_name'] ?? '') . ' ' . (string)($agentRow['os_version'] ?? ''));
+    $line = 'DEVICE: ' . ($name !== '' ? $name : '(unknown)') . ' (id ' . (int)($agentRow['id'] ?? 0) . ')'
+          . ($os !== '' ? ' — ' . $os : '')
+          . ', agent ' . ((string)($agentRow['agent_version'] ?? '') !== '' ? (string)$agentRow['agent_version'] : 'unknown');
+    $user = trim((string)($agentRow['last_user'] ?? ''));
+    if ($user !== '') $line .= ', last signed-in user ' . $user;
+
+    $lines = [$line, 'RECENT ALERTS ON THIS DEVICE (newest first):'];
+    if (!$alertRows) {
+        $lines[] = '(none)';
+    } else {
+        foreach (array_slice($alertRows, 0, 10) as $a) {
+            $lines[] = '- [' . (string)($a['severity'] ?? '?') . '/' . (string)($a['status'] ?? '?') . '] '
+                     . mb_substr(trim((string)($a['message'] ?? '')), 0, 200)
+                     . ' (opened ' . (string)($a['opened_at'] ?? '?') . ')';
+        }
+    }
+    return implode("\n", $lines);
+}
+
+/**
+ * Fold the session into the ONE user turn (the provider call is stateless — the same fold
+ * discipline as assistant_chat history). The transcript is the probes table itself: hypotheses,
+ * honest dispositions (denied/pending narrated, never silently dropped), and the stored 8 KB
+ * result excerpts. $note carries the driver's one-line steer (denial, budget exhaustion, resume).
+ */
+function westy_diag_user_turn(array $session, array $probes, string $deviceContext, ?string $note): string
+{
+    $t = "PROBLEM FROM THE TECHNICIAN:\n" . trim((string)($session['problem'] ?? '')) . "\n\n"
+       . $deviceContext . "\n\n";
+    if ($probes) {
+        $t .= "INVESTIGATION SO FAR (chronological):\n";
+        foreach ($probes as $p) {
+            $n = (int)($p['seq'] ?? 0);
+            $t .= 'Probe ' . $n . ' hypothesis: ' . trim((string)($p['hypothesis'] ?? '')) . "\n";
+            $decision = (string)($p['decision'] ?? '');
+            if ($decision === 'denied') {
+                $t .= 'Probe ' . $n . " was DENIED by the technician and never ran.\n";
+                continue;
+            }
+            if ($decision === 'pending') {
+                $t .= 'Probe ' . $n . " is awaiting the technician's approval; it has not run.\n";
+                continue;
+            }
+            $excerpt = (string)($p['result_excerpt'] ?? '');
+            $t .= 'Probe ' . $n . " ran. Result excerpt:\n" . ($excerpt !== '' ? $excerpt : '(no output)') . "\n";
+        }
+        $t .= "\n";
+    }
+    if ($note !== null && trim($note) !== '') $t .= 'NOTE: ' . trim($note) . "\n\n";
+    $t .= 'Take the next step: a new hypothesis with one probe_script (read-only PowerShell '
+        . 'preferred), or done=true with the final plain-English report.';
+    return $t;
+}
+
+/** The probes[] row of the session-UI API contract (portal/public/westy_diag.php header). PURE. */
+function westy_diag_probe_public(array $row): array
+{
+    return [
+        'id'             => (int)($row['id'] ?? 0),
+        'seq'            => (int)($row['seq'] ?? 0),
+        'hypothesis'     => (string)($row['hypothesis'] ?? ''),
+        'explanation'    => (string)($row['explanation'] ?? ''),
+        'script'         => (string)($row['script'] ?? ''),
+        'script_sha256'  => (string)($row['script_sha256'] ?? ''),
+        'class'          => (string)($row['class'] ?? 'unknown'),
+        'decision'       => (string)($row['decision'] ?? ''),
+        'job_id'         => ($row['job_id'] ?? null) !== null ? (int)$row['job_id'] : null,
+        'result_excerpt' => ($row['result_excerpt'] ?? null) !== null ? (string)$row['result_excerpt'] : null,
+    ];
+}
+
+/** The pending-approval card of the same contract: the EXACT script + its sha256 the UI renders and posts back. PURE. */
+function westy_diag_pending_card(array $row): array
+{
+    return [
+        'probe_id'      => (int)($row['id'] ?? 0),
+        'seq'           => (int)($row['seq'] ?? 0),
+        'hypothesis'    => (string)($row['hypothesis'] ?? ''),
+        'explanation'   => (string)($row['explanation'] ?? ''),
+        'script'        => (string)($row['script'] ?? ''),
+        'script_sha256' => (string)($row['script_sha256'] ?? ''),
+        'class'         => (string)($row['class'] ?? 'unknown'),
+    ];
+}
+
+/** True only when BOTH parallel-slice seams are loaded. The endpoint refuses closed otherwise. */
+function westy_diag_dependencies_ready(): bool
+{
+    return function_exists('westy_probe_classify') && function_exists('westy_permission_level');
+}
+
+/**
+ * The user's CURRENT permission level. The landed permission slice (lib/westy_perm.php) already
+ * implements the §3 rules — fresh DB read on EVERY call, 'ask' on anything unrecognized, and a
+ * deliberately LOUD failure while the migration's users.westy_permission column is absent. That
+ * throw is propagated, never swallowed: a diagnostics surface without its schema must not guess a
+ * level. The absent-function branch exists only so the hermetic suite can load this file alone;
+ * the endpoint's westy_diag_dependencies_ready() gate makes it unreachable on the web.
+ */
+function westy_diag_fresh_level(PDO $pdo, int $uid): string
+{
+    if (!function_exists('westy_permission_level')) return 'ask';
+    $level = westy_permission_level($pdo, $uid);
+    return in_array($level, ['ask', 'auto', 'yolo'], true) ? $level : 'ask';
+}
+
+/* ── Session persistence (tenant-scoped through the seam; the tenant is an explicit argument —
+      this lib never resolves ambient scope itself) ─────────────────────────────────────────── */
+
+/**
+ * Mint the session row (status 'active') and return its id. $permSnapshot is display/audit
+ * evidence of the level at start — it is NEVER a gate input (see the file header).
+ */
+function westy_diag_session_create(PDO $pdo, int $tenantId, int $uid, int $agentId, string $problem, string $permSnapshot): int
+{
+    if (!in_array($permSnapshot, ['ask', 'auto', 'yolo'], true)) $permSnapshot = 'ask';
+    $st = tenant_prepare($pdo,
+        "INSERT INTO westy_diag_sessions (tenant_id, user_id, agent_id, problem, status, permission_snapshot)
+         VALUES (?,?,?,?,'active',?)", $tenantId);
+    $st->execute([$tenantId, $uid, $agentId, mb_substr($problem, 0, 2000), $permSnapshot]);
+    $id = (int)$pdo->lastInsertId();
+    if ($id <= 0) throw new RuntimeException('westy_diag_session_create: no session id');
+    return $id;
+}
+
+/** The tenant-scoped session row, or null. This fetch is the tenancy gate for every probe query. */
+function westy_diag_session_get(PDO $pdo, int $tenantId, int $sessionId): ?array
+{
+    $st = tenant_prepare($pdo,
+        'SELECT id, tenant_id, user_id, agent_id, problem, status, permission_snapshot, report, created_at, closed_at
+           FROM westy_diag_sessions WHERE id = ? AND tenant_id = ?', $tenantId);
+    $st->execute([$sessionId, $tenantId]);
+    $row = $st->fetch();
+    return is_array($row) ? $row : null;
+}
+
+/**
+ * Move an OPEN session between 'active' and 'awaiting_approval'. The WHERE re-asserts the open
+ * vocabulary, so a session closed by a concurrent action can never be silently reopened.
+ */
+function westy_diag_session_set_open(PDO $pdo, int $tenantId, int $sessionId, string $status): bool
+{
+    if (!in_array($status, ['active', 'awaiting_approval'], true)) {
+        throw new InvalidArgumentException('westy_diag_session_set_open: not an open status');
+    }
+    $st = tenant_prepare($pdo,
+        "UPDATE westy_diag_sessions SET status = ?
+          WHERE id = ? AND tenant_id = ? AND status IN ('active','awaiting_approval')", $tenantId);
+    $st->execute([$status, $sessionId, $tenantId]);
+    return $st->rowCount() === 1;
+}
+
+/**
+ * Close an OPEN session (done|aborted|error), stamping closed_at and — for done — the final
+ * report. Guarded: only an open session closes, once; a second close is a no-op false, never a
+ * rewrite of the terminal record.
+ */
+function westy_diag_session_close(PDO $pdo, int $tenantId, int $sessionId, string $status, ?string $report): bool
+{
+    if (!in_array($status, ['done', 'aborted', 'error'], true)) {
+        throw new InvalidArgumentException('westy_diag_session_close: not a terminal status');
+    }
+    $st = tenant_prepare($pdo,
+        "UPDATE westy_diag_sessions SET status = ?, report = ?, closed_at = NOW()
+          WHERE id = ? AND tenant_id = ? AND status IN ('active','awaiting_approval')", $tenantId);
+    $st->execute([$status, $status === 'done' ? $report : null, $sessionId, $tenantId]);
+    return $st->rowCount() === 1;
+}
+
+/* ── Probe persistence (tenancy inherited through the session row — see the file header; the
+      seam would refuse these statements as laundering because westy_diag_probes is deliberately
+      NOT a scoped table, exactly like jobs/alerts) ─────────────────────────────────────────── */
+
+/**
+ * Append the proposed probe row. Probes are BORN 'auto' (about to run) or 'pending' (awaiting an
+ * approval card) — 'approved'/'denied' only ever arrive through the guarded westy_diag_probe_decide().
+ * The sha256 is computed HERE from the exact stored body, so the hash a card displays and the
+ * hash an approval binds can never drift apart.
+ *
+ * @return array{id:int, script_sha256:string}
+ */
+function westy_diag_probe_add(PDO $pdo, int $sessionId, int $seq, string $hypothesis, string $explanation, string $script, string $class, string $decision): array
+{
+    if (!in_array($class, ['read_only', 'mutating', 'unknown'], true)) {
+        throw new InvalidArgumentException('westy_diag_probe_add: unknown class');
+    }
+    if (!in_array($decision, ['auto', 'pending'], true)) {
+        throw new InvalidArgumentException('westy_diag_probe_add: a probe is born auto or pending only');
+    }
+    if ($script === '') {
+        throw new InvalidArgumentException('westy_diag_probe_add: empty script');
+    }
+    $sha = hash('sha256', $script);
+    $st = $pdo->prepare(
+        'INSERT INTO westy_diag_probes (session_id, seq, hypothesis, explanation, script, script_sha256, class, decision)
+         VALUES (?,?,?,?,?,?,?,?)'
+    );
+    $st->execute([$sessionId, $seq, mb_substr($hypothesis, 0, 500), mb_substr($explanation, 0, 2000), $script, $sha, $class, $decision]);
+    $id = (int)$pdo->lastInsertId();
+    if ($id <= 0) throw new RuntimeException('westy_diag_probe_add: no probe id');
+    return ['id' => $id, 'script_sha256' => $sha];
+}
+
+/** Every probe ever proposed in the session, chronological — the §1 audit trail and the transcript. */
+function westy_diag_probes_for(PDO $pdo, int $sessionId): array
+{
+    $st = $pdo->prepare(
+        'SELECT id, seq, hypothesis, explanation, script, script_sha256, class, decision, job_id, result_excerpt, created_at, decided_at
+           FROM westy_diag_probes WHERE session_id = ? ORDER BY seq ASC, id ASC'
+    );
+    $st->execute([$sessionId]);
+    return $st->fetchAll();
+}
+
+/** Proposals so far — the §4 cap input. Denied and pending rows COUNT (see the file header). */
+function westy_diag_probe_count(PDO $pdo, int $sessionId): int
+{
+    $st = $pdo->prepare('SELECT COUNT(*) FROM westy_diag_probes WHERE session_id = ?');
+    $st->execute([$sessionId]);
+    return (int)$st->fetchColumn();
+}
+
+/** The one probe awaiting a human decision, if any (at most one can exist by driver construction). */
+function westy_diag_probe_pending(PDO $pdo, int $sessionId): ?array
+{
+    $st = $pdo->prepare(
+        "SELECT id, seq, hypothesis, explanation, script, script_sha256, class, decision, job_id, result_excerpt
+           FROM westy_diag_probes WHERE session_id = ? AND decision = 'pending' ORDER BY id DESC LIMIT 1"
+    );
+    $st->execute([$sessionId]);
+    $row = $st->fetch();
+    return is_array($row) ? $row : null;
+}
+
+/** The probe whose job is still executing (decided to run, job attached, no result ingested yet). */
+function westy_diag_probe_executing(PDO $pdo, int $sessionId): ?array
+{
+    $st = $pdo->prepare(
+        "SELECT id, seq, hypothesis, explanation, script, script_sha256, class, decision, job_id, result_excerpt
+           FROM westy_diag_probes
+          WHERE session_id = ? AND decision IN ('auto','approved') AND job_id IS NOT NULL AND result_excerpt IS NULL
+          ORDER BY id DESC LIMIT 1"
+    );
+    $st->execute([$sessionId]);
+    $row = $st->fetch();
+    return is_array($row) ? $row : null;
+}
+
+/**
+ * THE §4 step-4 approval binding. One guarded UPDATE resolves a pending probe, and the WHERE
+ * clause IS the security property: the row must still be pending AND its stored sha256 must equal
+ * the hash the caller re-validated. A script mutated after the card was shown hashes differently,
+ * matches zero rows, and CANNOT be approved or denied — a stale card decides nothing. A malformed
+ * hash returns false before the driver is touched.
+ */
+function westy_diag_probe_decide(PDO $pdo, int $probeId, int $sessionId, string $decision, string $expectedSha): bool
+{
+    if (!in_array($decision, ['approved', 'denied'], true)) {
+        throw new InvalidArgumentException('westy_diag_probe_decide: not a human decision');
+    }
+    if (preg_match('/^[0-9a-f]{64}$/D', $expectedSha) !== 1) return false;
+    $st = $pdo->prepare(
+        "UPDATE westy_diag_probes SET decision = ?, decided_at = NOW()
+          WHERE id = ? AND session_id = ? AND decision = 'pending' AND script_sha256 = ?"
+    );
+    $st->execute([$decision, $probeId, $sessionId, $expectedSha]);
+    return $st->rowCount() === 1;
+}
+
+/** Attach the minted jobs row. Guarded IS NULL: a probe's job link is written once, never moved. */
+function westy_diag_probe_attach_job(PDO $pdo, int $probeId, int $jobId): bool
+{
+    $st = $pdo->prepare('UPDATE westy_diag_probes SET job_id = ? WHERE id = ? AND job_id IS NULL');
+    $st->execute([$jobId, $probeId]);
+    return $st->rowCount() === 1;
+}
+
+/** Store the terminal 8 KB result excerpt. Guarded IS NULL: the ingest is append-once (spec §5). */
+function westy_diag_probe_store_result(PDO $pdo, int $probeId, string $excerpt): bool
+{
+    $st = $pdo->prepare('UPDATE westy_diag_probes SET result_excerpt = ? WHERE id = ? AND result_excerpt IS NULL');
+    $st->execute([$excerpt, $probeId]);
+    return $st->rowCount() === 1;
+}
+
+/**
+ * Abort path (spec §7): pending probes are cancelled (recorded 'denied' — the decision ENUM has
+ * no cancelled state, and the audit row narrates the abort). Running jobs are untouched here:
+ * they finish and are ignored, which the abort response says honestly.
+ */
+function westy_diag_probe_cancel_pending(PDO $pdo, int $sessionId): int
+{
+    $st = $pdo->prepare(
+        "UPDATE westy_diag_probes SET decision = 'denied', decided_at = NOW()
+          WHERE session_id = ? AND decision = 'pending'"
+    );
+    $st->execute([$sessionId]);
+    return $st->rowCount();
+}
+
+/**
+ * The probe's jobs row, agent-pinned. jobs inherits tenancy through agents (T-0 §3.1 — it is
+ * deliberately outside the seam registry); the agent id reaching this query was tenant-validated
+ * when the session was fetched/created.
+ */
+function westy_diag_job_for_probe(PDO $pdo, int $jobId, int $agentId): ?array
+{
+    $st = $pdo->prepare('SELECT id, status, exit_code, output, finished_at FROM jobs WHERE id = ? AND agent_id = ?');
+    $st->execute([$jobId, $agentId]);
+    $row = $st->fetch();
+    return is_array($row) ? $row : null;
+}

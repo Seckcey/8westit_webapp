@@ -1,0 +1,115 @@
+'use strict';
+
+/**
+ * PHASE 6.3 — WESTY REMOTE DIAGNOSTICS UI GUARD (test-only).
+ *
+ * Pins the slice-D session UI contract from docs/PHASE_6_3_WESTY_DIAGNOSTICS.md §3/§4 without a
+ * server, provider, database, or browser:
+ *
+ *   1. the session page is session-authed, internal-roles-only, CSRF-checked on POST, and reads
+ *      the device list ONLY through the tenant seam, offering only PowerShell-capable (Windows)
+ *      devices with offline ones disabled;
+ *   2. the driver JS calls ONLY api/assistant_diag.php with the closed action vocabulary
+ *      (start/poll/approve/deny/abort); approve posts the displayed script's sha256 (a mutated
+ *      script must be unapprovable, spec §4 step 4) and passes through a browser confirm
+ *      (spec §0); script bodies render via textContent — never innerHTML; nothing persists in
+ *      browser storage (a stored approval card could approve a stale script);
+ *   3. yolo honesty: the red label and the mandatory pre-session banner exist in both the page
+ *      and the stylesheet, and the red is the brand --red, not a softened neutral;
+ *   4. the settings control on My Account validates the closed level vocabulary, persists ONLY
+ *      through westy_permission_set() (actor == self), and adds no second audit row — the setter's
+ *      own tenant-stamped row is the record;
+ *   5. both surfaces fail closed: unknown/absent level displays as 'ask', and the page degrades
+ *      (never fatals) if the permission slice's lib is absent.
+ */
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ROOT = path.join(__dirname, '..', '..');
+const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+
+const PAGE = read('portal/public/westy_diag.php');
+const JS = read('portal/public/assets/js/westy_diag.js');
+const ACCOUNT = read('portal/public/account.php');
+const CSS = read('portal/public/assets/css/app.css');
+
+test('page discipline: auth, internal roles, CSRF, tenant seam, capability-filtered picker', () => {
+  assert.match(PAGE, /require_login\(\)/, 'session auth required');
+  assert.match(PAGE, /in_array\(\$role, \['admin', 'tech'\], true\)/, 'internal roles only');
+  assert.match(PAGE, /csrf_check\(\)/, 'POST is CSRF-checked');
+  assert.match(PAGE, /tenant_prepare\(\$pdo,/, 'device list goes through the tenancy seam');
+  assert.match(PAGE, /a\.tenant_id = \?[\s\S]*c\.tenant_id = \?|c\.tenant_id = \?[\s\S]*a\.tenant_id = \?/,
+    'both agents and clients carry an explicit tenant predicate');
+  assert.match(PAGE, /mp_agent_supports_capability\(\$a, 'powershell_jobs'\)/,
+    'only PowerShell-capable (Windows) devices are offered');
+  assert.match(PAGE, /\$a\['_online'\] \? '' : ' disabled'/, 'offline devices are disabled in the picker');
+  assert.match(PAGE, /agent_is_online\(/, 'online state is shown via the shared heartbeat rule');
+});
+
+test('the driver JS speaks only to the diag endpoint, with the closed action vocabulary', () => {
+  const fetches = [...JS.matchAll(/fetch\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(fetches)], ['api/assistant_diag.php'],
+    'the session JS calls only the diagnostics endpoint');
+  const actions = [...JS.matchAll(/post\('([a-z]+)'/g)].map((m) => m[1]).sort();
+  assert.deepEqual(actions, ['abort', 'approve', 'deny', 'poll', 'start'],
+    'actions stay inside start/poll/approve/deny/abort');
+});
+
+test('approval integrity: sha256 rides the approve click, behind a browser confirm', () => {
+  assert.match(JS, /script_sha256: pend\.script_sha256/, 'approve posts the displayed script hash');
+  assert.match(JS, /window\.confirm\('Run this exact script on the device\?/, 'approve uses the browser-confirm pattern');
+  assert.match(JS, /window\.confirm\('Abort this diagnostic session\?/, 'abort confirms too');
+  assert.match(JS, /probe_id: pend\.probe_id/, 'the decision is bound to the exact probe row');
+});
+
+test('script bodies never become markup, and nothing persists in the browser', () => {
+  const assignments = [...JS.matchAll(/\.innerHTML\s*=\s*([^;]+);/g)].map((m) => m[1].trim());
+  for (const a of assignments) {
+    assert.equal(a, "''", `innerHTML may only ever be cleared, never assigned payload: ${a}`);
+  }
+  assert.doesNotMatch(JS, /sessionStorage|localStorage/, 'no browser-side transcript or card storage');
+  assert.match(JS, /history\.replaceState/, 'refresh-resume uses the URL (?session=NNN), not storage');
+  assert.match(PAGE, /data-session/, 'the page exposes the resume id to the JS');
+});
+
+test('yolo honesty: red label + mandatory pre-session banner, in page and stylesheet', () => {
+  assert.match(PAGE, /westy-yolo-banner/, 'the pre-session yolo banner renders');
+  assert.match(PAGE, /Mandatory pre-session banner \(spec §3\)/, 'the banner documents WHY');
+  assert.match(PAGE, /westy-perm-yolo/, 'the yolo option carries the red label class');
+  assert.match(PAGE, /YOLO — Westy runs mutating fixes without asking/, 'the label says what yolo means');
+  const rule = CSS.match(/\.westy-perm-yolo\{([^}]+)\}/);
+  assert.ok(rule, 'the red label rule exists in app.css');
+  assert.match(rule[1], /color:var\(--red\)/, 'the red is the brand red, not a softened neutral');
+  assert.match(CSS, /\.westy-yolo-banner\{[^}]*var\(--alert-bg\)/, 'the banner uses the alert treatment');
+});
+
+test('settings control: closed vocabulary, persists only via westy_permission_set, self-scoped', () => {
+  assert.match(ACCOUNT, /section'\] \?\? ''\) === 'westy_permission'/, 'the form is discriminated from the password form');
+  assert.match(ACCOUNT, /in_array\(\$level, \['ask', 'auto', 'yolo'\], true\)/, 'the level vocabulary is closed');
+  assert.match(ACCOUNT, /westy_permission_set\(db\(\), \(int\)\$user\['id'\], \$level, \(int\)\$user\['id'\]\)/,
+    'persists through the permission slice, actor == self (admin edits of others stay a users.php concern)');
+  assert.doesNotMatch(ACCOUNT, /'westy_permission_change'/,
+    'no page-side audit row — the setter writes its own tenant-stamped row atomically with the change');
+  assert.match(ACCOUNT, /catch \(Throwable \$e\)/, 'the void+throwing setter is wrapped');
+  assert.match(ACCOUNT, /csrf_check\(\)/, 'the settings POST is CSRF-checked');
+  assert.match(ACCOUNT, /westy-perm-yolo/, 'the settings page shows the red yolo label too');
+});
+
+test('fail-closed level handling on both surfaces', () => {
+  for (const [name, src] of [['westy_diag.php', PAGE], ['account.php', ACCOUNT]]) {
+    assert.match(src, /in_array\([^\n]*\['ask', 'auto', 'yolo'\], true\) \? [^\n]* : 'ask'|if \(!in_array\(\$westyLevel[^\n]*\) \$westyLevel = 'ask';/,
+      `${name}: an unknown/absent level fails closed to 'ask'`);
+    assert.match(src, /is_file\(\$__wp\)/, `${name}: the permission lib loads defensively (parallel-slice deploy order)`);
+  }
+});
+
+test('abort + honest runaway reporting are visible in the session UI', () => {
+  assert.match(PAGE, /id="wd-abort"/, 'the abort button exists');
+  assert.match(JS, /Probes already running on the device finished and were ignored/,
+    'the aborted state honestly reports in-flight probes (spec §7)');
+  assert.match(PAGE, /wd-report/, 'the final report card slot exists');
+  assert.match(JS, /Any fix stays in your hands/, 'the report card points at human-gated fix flows');
+});

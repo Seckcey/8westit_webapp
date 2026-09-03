@@ -418,6 +418,12 @@ jobs:
           set -euo pipefail
           php portal/tests/westy_drafts_test.php
 
+      - name: Run Westy diagnostics tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/westy_diag_test.php
+
       - name: Run AV posture sensor tests (PHP, DB-free)
         shell: bash
         run: |

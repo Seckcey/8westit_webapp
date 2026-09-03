@@ -61,6 +61,7 @@ if ($rawH !== '') {
 }
 
 // Rate limit: chat exchanges share the generate/analyze per-user budget (audit_log sliding window).
+// Phase 6.3 §7: diagnostics turns ('assistant_diag') count toward the same budget too.
 $c      = ai_config();
 $limit  = (int)($c['rate_limit'] ?? 20);
 $window = max(1, (int)($c['rate_window_min'] ?? 60));
@@ -68,7 +69,7 @@ if ($limit > 0) {
     $cutoff = gmdate('Y-m-d H:i:s', time() - $window * 60);
     $st = db()->prepare(
         "SELECT COUNT(*) FROM audit_log
-          WHERE user_id = ? AND action IN ('ai_generate','ai_analyze','assistant_chat') AND created_at >= ?"
+          WHERE user_id = ? AND action IN ('ai_generate','ai_analyze','assistant_chat','assistant_diag') AND created_at >= ?"
     );
     $st->execute([$uid, $cutoff]);
     if ((int)$st->fetchColumn() >= $limit) {
