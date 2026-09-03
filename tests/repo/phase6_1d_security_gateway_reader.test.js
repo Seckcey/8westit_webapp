@@ -1,5 +1,5 @@
 'use strict';
-/** Phase 6.1d — default-off, read-only Security Gateway consumer guard. */
+/** Phase 6.1d/2A — default-off Security Gateway evidence + one controlled action guard. */
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -36,33 +36,78 @@ test('the release gate is literal-true, default-off, allowlisted, and separately
   assert.match(CONFIG, /'security_gateway'\s*=>\s*\[\s*\n\s*'enabled'\s*=>\s*false,/);
   assert.match(CONFIG, /'tenant_slugs'\s*=>\s*\[\]/);
   assert.match(CONFIG, /'hmac_secret'\s*=>\s*''/);
+  assert.match(CONFIG, /'actions_enabled'\s*=>\s*false/);
+  assert.match(CONFIG, /'action_key_id'\s*=>\s*''/);
+  assert.match(CONFIG, /'action_hmac_secret'\s*=>\s*''/);
   assert.match(LIB, /\(\$raw\['enabled'\]\s*\?\?\s*null\)\s*===\s*true/);
   assert.match(LIB, /in_array\(\$tenant,\s*\$config\['tenant_slugs'\]\s*\?\?\s*\[\],\s*true\)/);
   assert.match(RENDER, /in_array\(\(string\)\(\$u\['role'\]\s*\?\?\s*''\),\s*\['admin', 'tech'\],\s*true\)/);
   assert.match(RENDER, /\(\$mpSecurity\['enabled'\]\s*\?\?\s*null\)\s*===\s*true/);
 });
 
-test('Milepost uses only the closed signed read routes and never calls GravityZone', () => {
-  assert.match(LIB, /\['summary', 'endpoints', 'incidents'\]/);
+test('Milepost uses only closed signed gateway routes and never calls GravityZone', () => {
+  for (const route of ['summary', 'endpoints', 'sync-runs', 'endpoint_detail', 'endpoint_action', 'actions', 'action_detail']) {
+    assert.match(LIB, new RegExp(route.replace('-', '[-_]')));
+  }
   assert.match(LIB, /X-8West-Key-Id:/);
   assert.match(LIB, /X-8West-Timestamp:/);
   assert.match(LIB, /X-8West-Nonce:/);
   assert.match(LIB, /X-8West-Signature:/);
-  assert.doesNotMatch(LIB + PAGE, /cloud\.gravityzone|BITDEFENDER_API_KEY|getEndpointsList|getLicenseInfo|api_key/i);
+  // The recursive response-key guard deliberately names `api_key`; forbid actual direct-provider
+  // integrations and credential constants rather than the defensive vocabulary itself.
+  assert.doesNotMatch(LIB + PAGE, /cloud\.gravityzone|BITDEFENDER_API_KEY|getEndpointsList|getLicenseInfo/i);
   assert.doesNotMatch(LIB + PAGE, /\/provider-account|\/sync\b|\/events\b/);
 });
 
-test('the browser surface is read-only and contains no endpoint or provider action', () => {
-  const forbidden = [
-    /REQUEST_METHOD[^\n]*POST/, /csrf_check\(/, /<form/i,
-    /INSERT\s+INTO/i, /UPDATE\s+[a-z_]+\s+SET/i, /DELETE\s+FROM/i, /REPLACE\s+INTO/i,
-    /mp_job_insert\(/, /script_run_on_agent\(/, /rt_dispatch/, /audit\(/,
-    /quarantine[^\n]*(button|action)/i, /isolate[^\n]*(button|action)/i,
-  ];
-  for (const pattern of forbidden) assert.doesNotMatch(PAGE, pattern, `security.php matched ${pattern}`);
+test('the browser surface exposes only tenant-scoped, CSRF-checked, audited Quick Scan', () => {
+  const csrfAt = PAGE.indexOf('csrf_check();');
+  const actionAt = PAGE.indexOf("$action = (string)($_POST['action']");
+  const firstGatewayReadAt = PAGE.indexOf('mp_security_gateway_read_summary(');
+  const requestAuditAt = PAGE.indexOf("'security_action_request'");
+  const quickScanAt = PAGE.indexOf('mp_security_gateway_quick_scan(');
+  assert.ok(csrfAt >= 0 && actionAt > csrfAt, 'CSRF must run before reading the requested action');
+  assert.ok(firstGatewayReadAt > csrfAt, 'CSRF must run before any gateway transport on POST');
+  assert.ok(requestAuditAt >= 0 && quickScanAt > requestAuditAt,
+    'the durable tenant audit must precede the provider action transport');
+  assert.match(PAGE, /tenant_require\(\)/);
+  assert.match(PAGE, /SELECT slug FROM tenants WHERE id = \? AND status = \?/);
+  assert.match(PAGE, /\$action !== 'quick_scan'/);
+  assert.match(PAGE, /hash_equals\('QUICK SCAN', \$confirmation\)/);
+  assert.match(PAGE, /isset\(\$endpointIndex\[\$endpointRef\]\)/);
+  assert.match(PAGE, /mp_audit_write\([\s\S]*\$required\)/);
+  assert.match(PAGE, /security_action_request/);
+  assert.match(PAGE, /security_action_accepted/);
+  assert.match(PAGE, /security_action_denied/);
+  assert.match(PAGE, /if \(!\$acceptedAuditRecorded\)[\s\S]*Security Gateway accepted this Quick Scan request[\s\S]*Do not submit another scan/,
+    'a failed local post-acceptance audit must warn without denying or inviting a duplicate');
+  assert.match(PAGE, /\$flash\[0\] === 'warn' \? 'alert-warning'/);
+  assert.match(PAGE, /mp_security_gateway_endpoint_actionable\(/);
+  assert.match(PAGE, /mp_security_gateway_read_actions\([^;]+\);/);
+  assert.match(PAGE, /action_history_unavailable/);
   assert.match(PAGE, /mp_security_gateway_read_summary\(/);
   assert.match(PAGE, /mp_security_gateway_read_endpoints\(/);
-  assert.doesNotMatch(PAGE, /external_company_id|external_id/);
+  assert.doesNotMatch(PAGE, /mp_job_insert\(|script_run_on_agent\(|rt_dispatch|external_company_id|external_id/);
+  assert.doesNotMatch(PAGE, /name="tenant|\$_POST\['tenant/i);
+});
+
+test('Quick Scan has a separate default-off credential and exact signed body contract', () => {
+  assert.match(LIB, /function mp_security_gateway_action_reader_config/);
+  assert.match(LIB, /function mp_security_gateway_action_config/);
+  assert.match(LIB, /\$keyId === \$read\['key_id'\]/);
+  assert.match(LIB, /hash_equals\(\$read\['hmac_secret'\], \$secret\)/);
+  assert.match(LIB, /'can_mutate'\s*=>\s*false/);
+  assert.match(LIB, /\$config\['can_mutate'\][^\n]*!== true/);
+  for (const field of ["'action' => 'quick_scan'", "'idempotency_key'", "'correlation_id'", "'actor'", "'confirmation' => 'QUICK SCAN'"]) {
+    assert.ok(LIB.includes(field), `missing exact action body field ${field}`);
+  }
+  assert.match(LIB, /\/endpoints\/.*\/actions/);
+  assert.match(PAGE, /\$actionsResult\s*=\s*\$actionHistoryConfigured/,
+    'non-mutating history must remain readable independently of the mutation kill switch');
+  assert.match(PAGE, /if \(!\$actionHistoryConfigured\):[\s\S]*Action history is unavailable/);
+  assert.match(LIB, /hash_equals\(\$actionRef,\s*\(string\)\$action\['action_ref'\]\)/,
+    'action detail must bind its normalized response to the opaque route reference');
+  assert.match(LIB, /\$status === 202 && \$duplicate === false/);
+  assert.match(LIB, /\$status === 200 && \$duplicate === true/);
 });
 
 test('strict transport and truthful state distinctions remain pinned', () => {
@@ -75,12 +120,41 @@ test('strict transport and truthful state distinctions remain pinned', () => {
     assert.match(LIB, new RegExp(`'${state}'`));
   }
   assert.match(PAGE, /Test data only/);
-  assert.match(PAGE, /does not claim every protection module is enabled/);
+  assert.match(PAGE, /Protection modules/);
+  assert.match(LIB, /\['enabled', 'disabled', 'unknown'\]/);
+  assert.match(PAGE, /A recent detection is not labeled as an active infection/);
   assert.match(DOC, /does not prove every endpoint is monitored/);
 });
 
 test('provider identifiers are removed before presentation and mappings are never guessed', () => {
-  assert.match(LIB, /Deliberately omit provider external IDs and company IDs/);
+  assert.match(LIB, /Raw provider IDs are rejected/);
+  assert.match(LIB, /mp_security_gateway_contains_forbidden_data/);
   assert.doesNotMatch(PAGE, /external_company_id|external_id/);
   assert.match(DOC, /does not guess by hostname or FQDN/);
+});
+
+test('uncertain responses keep one intent and history blocks session-loss duplicates', () => {
+  assert.match(LIB, /function mp_security_gateway_pending_intent/);
+  assert.match(LIB, /function mp_security_gateway_pending_intent_mark_submitted/);
+  assert.match(LIB, /function mp_security_gateway_unresolved_action/);
+  assert.match(PAGE, /outcome_unknown/);
+  assert.match(PAGE, /reuse the exact same request identity/i);
+  assert.match(PAGE, /lost browser session|independent of session correlation/i);
+  assert.match(LIB, /\['requested', 'running', 'unknown'\]/);
+  assert.match(PAGE, /\['succeeded', 'failed'\]/);
+});
+
+test('license, MDR, stale, and unknown evidence remain truthful', () => {
+  assert.match(LIB, /mdr_company_enrollment_state/);
+  assert.doesNotMatch(LIB + PAGE, /mdr_enrollment_state/);
+  assert.match(PAGE, /Company MDR enrollment/);
+  assert.match(PAGE, /does not establish endpoint MDR telemetry or MDR dashboard monitoring/);
+  assert.match(PAGE, /zero license-slot evidence/);
+  assert.match(PAGE, /\$selected\['license_state'\]\s*!==\s*'active'/);
+  assert.match(PAGE, /does not confirm current endpoint coverage/);
+  assert.match(PAGE, /Stale, unavailable, offline, expired, none, or unknown evidence fails closed/);
+  assert.match(PAGE, /did not assume failure or success/);
+  assert.match(PAGE, /Current approved API boundary/);
+  assert.match(PAGE, /Policy catalog, installation packages,[\s\S]*quarantine, incidents\/MDR findings, and Event Push are unavailable/);
+  assert.match(PAGE, /does not present those unavailable read families as empty/);
 });

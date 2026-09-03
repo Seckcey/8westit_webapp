@@ -638,6 +638,17 @@ is post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
   recurring synchronization is not deployed, incidents remain unavailable, endpoint-specific MDR
   enrollment is unset, and provider license counters conflict with the visible endpoint. See
   [`PHASE_6_1D_BITDEFENDER_SECURITY_GATEWAY_READER.md`](PHASE_6_1D_BITDEFENDER_SECURITY_GATEWAY_READER.md).
+- **6.1e Bitdefender Phase 2A Core IMPLEMENTED IN SOURCE, DEFAULT-OFF — NOT MERGED OR DEPLOYED** —
+  the isolated Milepost and Security Gateway branches add tenant-allowlisted recurring-sync
+  health/history, normalized endpoint detail and applied-policy/BEST/engine/module evidence,
+  licensing/EDR/MDR evidence, provider-task/action history, and one separately keyed/gated
+  `quick_scan`. The gateway remains the provider credential/ID/task boundary. The current key
+  supports Companies, Licensing, and Network; Policy catalog, Packages, Quarantine,
+  Incidents/MDR findings, and Event Push returned `403` and remain unavailable, never empty.
+  Production remains the unchanged `8west`/`8WV-FRANKIE` read-only canary: no Phase 2A migration,
+  config, credential, scheduler, or live Quick Scan has occurred. Merge, migration, deployment,
+  two automatic cycles, first canary scan, and signed-in negative acceptance remain separate
+  gates. See [`PHASE_6_1E_BITDEFENDER_PHASE_2A_CORE.md`](PHASE_6_1E_BITDEFENDER_PHASE_2A_CORE.md).
 - **6.1b ransomware-canary DESIGN complete** (#187 — design + threat model only). **Implementation
   APPROVED (Frankie, 2026-08-02): "approve 6.1b, D1–D5 as recommended"** — all five §9 review asks
   adopt the recorded recommendations (ruling recorded in the design doc §9). Sprint shape
