@@ -616,10 +616,12 @@ is post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
   Production activation followed on 2026-09-01: the separate gateway image pinned to
   `12f1685b02464da4191523b9e90279339ccff252` validated and activated the exact GravityZone Customer
   **8 West IT**, completed its first live read-only sync, and enabled the Milepost reader for exactly
-  tenant `8west`. Endpoint and usage components are current with zero enrolled endpoints; incidents
-  remain unavailable, and the customer license response does not assert EDR or MDR. The backend
-  reader contract and signed-in admin presentation are verified live with zero browser-console
-  errors; first-device reconciliation is still open. See
+  tenant `8west`. The first zero-device baseline and signed-in admin presentation passed with zero
+  browser-console errors. A later manual sync recorded canary `8WV-FRANKIE`; direct read-only provider
+  detail now confirms it is online, has policy **8 West IT - MDR recommended (workstation)** applied,
+  and has EDR Sensor enabled. The endpoint is still not explicitly linked to its Milepost agent,
+  recurring synchronization is not deployed, incidents remain unavailable, endpoint-specific MDR
+  enrollment is unset, and provider license counters conflict with the visible endpoint. See
   [`PHASE_6_1D_BITDEFENDER_SECURITY_GATEWAY_READER.md`](PHASE_6_1D_BITDEFENDER_SECURITY_GATEWAY_READER.md).
 - **6.1b ransomware-canary DESIGN complete** (#187 — design + threat model only). **Implementation
   APPROVED (Frankie, 2026-08-02): "approve 6.1b, D1–D5 as recommended"** — all five §9 review asks
