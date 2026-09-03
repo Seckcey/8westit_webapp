@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -30,8 +31,7 @@ namespace EightWest.Agent
         {
             switch ((type ?? "").ToLowerInvariant())
             {
-                case "powershell": return RunShell("powershell.exe",
-                    "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command -", payload);
+                case "powershell": return RunPowerShell(payload);
                 case "cmd":        return RunShell("cmd.exe", "/Q /C \"" + EscapeForCmd(payload) + "\"", null);
                 case "restart":    return Restart(payload);
                 case "message":    return ShowMessage(payload);
@@ -39,6 +39,39 @@ namespace EightWest.Agent
                 // lan_scan is NOT here — it needs the API/state, so it lives in Worker.DrainJobs.
                 case "wol_send":   return Wol.Send(payload);
                 default:           return new JobResult { Success = false, ExitCode = -1, Output = "Unknown job type: " + type };
+            }
+        }
+
+        /// <summary>
+        /// Run a PowerShell job payload through the FULL script parser. The old
+        /// "-Command -" stdin mode executes statements as they stream in and silently drops
+        /// everything after certain multi-line constructs (observed in production 2026-09-01:
+        /// output after a try/catch block never arrived, exit code stayed 0). -EncodedCommand
+        /// parses the entire script up front, so try/catch, here-strings, and functions behave
+        /// exactly as they do in -File. Scripts too large for a command line (~32k process
+        /// limit) spill to a temp .ps1 under the job scratch dir and run with -File instead.
+        /// </summary>
+        private static JobResult RunPowerShell(string payload)
+        {
+            const string baseArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass ";
+            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(payload ?? ""));
+            // EncodedCommand doubles+ the byte count; keep well under the 32k CreateProcess limit.
+            if (encoded.Length <= 24000)
+                return RunShell("powershell.exe", baseArgs + "-EncodedCommand " + encoded, null);
+
+            var dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "8WestIT", "Agent", "jobs");
+            var file = Path.Combine(dir, "job-" + Guid.NewGuid().ToString("N") + ".ps1");
+            try
+            {
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(file, payload ?? "", new UTF8Encoding(true));
+                return RunShell("powershell.exe", baseArgs + "-File \"" + file + "\"", null);
+            }
+            finally
+            {
+                try { if (File.Exists(file)) File.Delete(file); } catch { /* next run's overwrite is harmless */ }
             }
         }
 
