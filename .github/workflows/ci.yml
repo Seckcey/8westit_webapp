@@ -418,6 +418,13 @@ jobs:
           set -euo pipefail
           php portal/tests/westy_drafts_test.php
 
+      - name: Run Westy diagnostics tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/westy_diag_test.php
+          php tools/deploy/tests/westy_diagnostics_verifier_test.php
+
       - name: Run AV posture sensor tests (PHP, DB-free)
         shell: bash
         run: |
@@ -595,6 +602,7 @@ jobs:
           php tools/deploy/tests/managed_customer_identity_migration_db_test.php
           php portal/tests/managed_customer_identity_lifecycle_mysql_test.php
           php portal/tests/westy_failure_mysql_test.php
+          php portal/tests/westy_diagnostics_mysql_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
           php tools/deploy/tests/snmp_foundation_migration_db_test.php
           php tools/deploy/tests/snmp_client_secrets_migration_db_test.php
@@ -742,8 +750,8 @@ jobs:
           $code = $LASTEXITCODE
           $output | ForEach-Object { Write-Host $_ }
           if ($code -ne 0) { throw "Assertion harness exited $code (expected 0)" }
-          if (-not ($output -match 'ALL 818 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 818 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          if (-not ($output -match 'ALL 868 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 868 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   authenticode-readiness:

@@ -9,10 +9,13 @@ in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md), which
 Keeping a second status ledger is how the recorded production SHA fell two deploys behind the
 running server on 2026-08-08 — so this file deliberately does not repeat status.
 
-**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-31.
-The immediate release queue has two clearly separated items: default-branch
-commit `2657eff` is merged but not deployed, and draft PR #429 is independent
-SNMP configuration work. The completed sign-in and Customer Service Tools work
+**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-09-04.
+The Westy troubleshooter slices (EncodedCommand job runner, Phase 6.3 diagnostics, Phase 6.4
+real-time terminal) shipped in PRs #439/#440 and deployed to production on 2026-09-04 at
+`83d10601`, with the same-day diagnostics picker fix (PR #445) deployed at `fad0212`; the
+activation tails recorded in the roadmap are closed. Draft
+PR #429 remains independent SNMP configuration work.
+The completed sign-in and Customer Service Tools work
 must not be rebuilt or replayed.
 The RPM-DC1 RustDesk relay repair and agent 1.16.1 restart acceptance are closed in
 [`docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md`](docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md).
@@ -29,6 +32,18 @@ readiness/acceptance/rollback contract is
 [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).
 
 > **Note (2026-08-08):** scheduled automation **is** running in production — 6 approved schedules dispatching ~90 jobs/day across the fleet since 2026-07-30, all properly approved. The roadmap said otherwise until today. See the automation record-correction section in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md).
+
+---
+
+## Founder-gated — Westy troubleshooter activation tails (shipped 2026-09-04)
+
+**RESOLVED 2026-09-04 — all three tails are done.** The migration was registered (PR #443)
+and applied (protected migrate `33857860687`; tables live, accounts at the fail-closed `'ask'`
+default); the RT container was redeployed (terminal route live, M15 networks verified); agent
+1.24.0 was signed (`33848504197`) and is canarying on FRANKIE_DESKTOP with the `terminal`
+capability. What remains is the founder's per-client rollout call for the wider fleet
+(`fleet_wide=false` until then), recorded in
+[`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md).
 
 ---
 

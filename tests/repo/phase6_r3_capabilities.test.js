@@ -50,14 +50,17 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 24 rows, one planned zero-support row, exactly 14 recorded minimums', () => {
+test('the registry is the closed universe: 25 rows, one planned zero-support row, exactly 15 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
   // 6.1b b1: count moved 14 -> 15 (sensor_rw_canary); b2 moved its min null -> 1.12.0.
   // 6.2b: count moved 15 -> 16 (sensor_usb_storage); min moved 5 -> 6 (1.15.0 recorded).
   // Phase 7.3 adds snmp_collector (19 -> 20), interface polling (20 -> 21), and LLDP topology (21 -> 22).
   // Mac Remote M1 adds its separate Mac-only capability (22 -> 23); Linux L1 adds the read-only
   // linux_host_health row (23 -> 24), with neither capability granting an executable job type.
-  assert.equal(rows.length, 24, `registry must hold exactly 24 capability rows (found ${rows.length})`);
+  // Phase 6.4 adds terminal (24 -> 25), min 14 -> 15 (1.24.0 = the first build shipping
+  // TerminalManager, docs/PHASE_6_4_REALTIME_TERMINAL.md §7) — the portal gates the terminal
+  // button on the advertisement instead of trying and failing.
+  assert.equal(rows.length, 25, `registry must hold exactly 25 capability rows (found ${rows.length})`);
   assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,
     'the planned Phase 6.1 sensor row must ship in the registry (the zero-support honesty proof)');
   assert.match(LIB, /'snmp_collector'\s+=> \['label' => '[^']*\(7\.3\)'[^\n]*'min_version' => '1\.17\.0'/,
@@ -76,7 +79,9 @@ test('the registry is the closed universe: 24 rows, one planned zero-support row
   assert.match(LIB, /'action_host_isolate' => \['label' => '[^']*\(6\.1c\)'/,
     'the 6.1c governed-isolation row must ship in the registry');
   const mins = LIB.match(/'min_version' => '[^']+'/g) || [];
-  assert.equal(mins.length, 14, `exactly the fourteen code-documented minimums may be recorded (found ${mins.length})`);
+  assert.equal(mins.length, 15, `exactly the fifteen code-documented minimums may be recorded (found ${mins.length})`);
+  assert.match(LIB, /'terminal' => \['label' => '[^']*\(6\.4\)', 'platforms' => \['windows'\], 'min_version' => '1\.24\.0'\]/,
+    'the 6.4 terminal row records its 1.24.0 minimum (= the first build shipping TerminalManager), Windows-only');
   assert.match(LIB, /'rustdesk_remote_in'\s+=> \[[^\n]*'min_version' => '1\.6\.0'/,
     'rustdesk_remote_in records 1.6.0 (= rustdesk_agent_min_version())');
   assert.match(LIB, /'macos_rustdesk_remote_in'\s+=> \[[^\n]*'platforms' => \['macos'\][^\n]*'min_version' => '0\.3\.0'/,
@@ -164,14 +169,14 @@ test('the Windows agent advertises a compile-time constant set and the harness p
   for (const key of ['heartbeat_presence', 'inventory', 'powershell_jobs', 'metrics_stream',
     'rustdesk_remote_in', 'service_monitoring', 'patch_scan', 'action_patch_install', 'action_patch_reboot',
     'winget_scan', 'action_winget_install', 'lan_scan', 'snmp_collector', 'snmp_interface_polling', 'snmp_lldp_topology',
-    'self_update_signed', 'realtime_ws', 'sensor_av_posture', 'action_host_isolate']) {
+    'self_update_signed', 'realtime_ws', 'sensor_av_posture', 'action_host_isolate', 'terminal']) {
     assert.match(WORKER, new RegExp(`"${key}"`), `Windows advertised set missing "${key}"`);
   }
   assert.ok(!WORKER.includes('"sensor_script_signals"'),
     'the Windows agent must NOT advertise the planned 6.1 sensor before it exists');
-  assert.match(CSPROJ, /<Version>1\.22\.0<\/Version>/, 'the capability-advertising build is Smarter Alerts v1 agent 1.22.0');
+  assert.match(CSPROJ, /<Version>1\.24\.0<\/Version>/, 'the capability-advertising build is the Phase 6.4 terminal agent 1.24.0');
   assert.match(HARNESS, /Worker\.AdvertisedCapabilities/, 'the harness must exercise the advertised set');
-  assert.match(HARNESS, /caps\.Length == 21/, 'the harness must pin the 21-key set (the prior 20 plus LLDP topology)');
+  assert.match(HARNESS, /caps\.Length == 22/, 'the harness must pin the 22-key set (the prior 21 plus the 6.4 terminal)');
   assert.match(HARNESS, /caps\.Contains\("sensor_av_posture"\)/, 'the harness must pin the shipped 6.1a sensor');
   assert.match(HARNESS, /caps\.Contains\("action_host_isolate"\)/, 'the harness must pin the shipped 6.1c i2 capability');
   assert.match(HARNESS, /!caps\.Contains\("sensor_script_signals"\)/, 'the harness must pin the honesty exclusion');

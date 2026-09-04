@@ -28,10 +28,13 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = '794ad3cc438382cc3772f69e86cc9735f3317a04';
+const CURRENT_PRODUCTION_SHA = 'fad0212961b96a760e10e07e20239cda49151686';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  '83d10601ef83d65606e70db505bed9e9940faa51',  // Westy troubleshooter release (deployed 2026-09-04, audit 33824950980, deploy 33825039292; superseded same-day by the westy diagnostics picker fix release, deploy 33915094171)
+  '2657eff4dc7010164571c02ce3718fb441579d4d',  // lan_deploy verdict release (deployed 2026-09-01, audit 33466331251, deploy 33466422560; superseded by the Westy troubleshooter release 2026-09-04)
+  '794ad3cc438382cc3772f69e86cc9735f3317a04',  // PR #434 Bitdefender security slice 3 (superseded by the lan_deploy verdict release 2026-09-01)
   'c1473d41a9eb2da38959b140bbadaaaf5f7aa776',  // PR #412 Westy failure-reporting dark production foundation (superseded by later accepted releases, 2026-08-31)
   'bc0110614605f4f615b44d4061147100f0eccf32',  // PR #410 tenant-wide managed-customer activation (superseded by PR #412 Westy failure-reporting dark production foundation, 2026-08-27)
   'f19b07a0868a9d4bd62f8a386c9e2bca91c067a1',  // PR #406 stable Logbook suite-tenant export contract (superseded by PR #410 tenant-wide managed-customer activation, 2026-08-27)
@@ -176,6 +179,8 @@ const ACTIVE_DOC_ROOTS = [
   // Locally vendored onboarding assets: provenance, versions, checksums, and license pointers.
   'portal/public/assets/img/westy/README.md',
   'portal/public/assets/vendor/driver/README.md',
+  // Phase 6.4 vendored xterm.js asset provenance — versions + checksums used by the live terminal page.
+  'portal/public/assets/vendor/xterm/README.md',
 ];
 const EXCLUDED_DIRS = new Set(['archive', 'node_modules', '.git']);
 

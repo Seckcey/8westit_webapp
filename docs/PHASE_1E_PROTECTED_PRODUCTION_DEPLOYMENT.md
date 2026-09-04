@@ -150,13 +150,37 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `794ad3cc438382cc3772f69e86cc9735f3317a04` is the accepted live portal state as of 2026-08-31 PDT.
-> PR #434 added the default-off, read-only Bitdefender provider surface. Exact PR CI `33461152877`,
-> exact-main CI `33461561679`, protected audit `33462062488`, deployment `33462135355`, and zero-delta
-> post-deploy audit `33462203389` passed. No migration ran and `config.php` was untouched. The release does
-> not deploy the separate provider gateway, configure credentials, call GravityZone, synchronize a customer,
-> or enable any new behavior. **Next
-> `expected_current_sha=794ad3cc438382cc3772f69e86cc9735f3317a04`.**
+> `fad0212961b96a760e10e07e20239cda49151686` is the accepted live portal state as of 2026-09-04.
+> PR #445 fixed the Westy diagnostics session page's device picker (its SELECT omitted
+> `capabilities_json`; the capability check fails closed on the absent key, so every device was
+> refused). Exact-main push CI `33914307857`, protected audit `33915021540`, and deployment
+> `33915094171` passed; backup receipt
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260904T201318Z-fad0212961b96a760e10e07e20239cda49151686.gpugk5`.
+> No migration ran. **Next `expected_current_sha=fad0212961b96a760e10e07e20239cda49151686`.**
+>
+> Earlier accepted production, now historical:
+> `83d10601ef83d65606e70db505bed9e9940faa51` carried the Westy troubleshooter closeout — PR #439
+> shipped the Westy troubleshooter (EncodedCommand job runner, Phase 6.3 Westy diagnostics loop,
+> Phase 6.4 real-time terminal) and PR #440 pinned the agent assertion harness at 868. Exact-main
+> push CI `33824489469`, protected audit `33824950980`, and deployment `33825039292` passed on
+> 2026-09-04; backup receipt
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260904T011542Z-83d10601ef83d65606e70db505bed9e9940faa51.MWfRXG`.
+> The Phase 6.3 diagnostics migration, the RT backend terminal redeploy, and the signed
+> 1.23.0/1.24.0 agent rollout were completed as founder-gated activation tails under this release;
+> the same-day picker-fix release above superseded it.
+>
+> Earlier accepted production, now historical:
+> `2657eff4dc7010164571c02ce3718fb441579d4d` carried the network push-install enrollment
+> follow-through. Protected audit `33466331251` and deployment `33466422560` passed on 2026-09-01
+> against expected-current `794ad3cc…`.
+>
+> Earlier accepted production, now historical:
+> `794ad3cc438382cc3772f69e86cc9735f3317a04` carried PR #434's default-off, read-only Bitdefender
+> provider surface. Exact PR CI `33461152877`, exact-main CI `33461561679`, protected audit
+> `33462062488`, deployment `33462135355`, and zero-delta post-deploy audit `33462203389` passed.
+> No migration ran and `config.php` was untouched. The release did not deploy the separate provider
+> gateway, configure credentials, call GravityZone, synchronize a customer, or enable any new
+> behavior.
 >
 > Earlier accepted production, now historical:
 > `c1473d41a9eb2da38959b140bbadaaaf5f7aa776` carried PR #412's failure-only

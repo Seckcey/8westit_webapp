@@ -54,6 +54,8 @@ namespace EightWest.Agent
         private readonly Func<string> _rustDeskIdProvider;
         private readonly ApiClient _restFallback;        // existing POST /api/jobs.php path
         private readonly IRealtimeWebSocketConnector _connector;
+        private readonly TerminalManager _terminal;      // Phase 6.4: ConPTY terminal sessions
+        private readonly RealtimeTerminalSink _terminalSink;
 
         private readonly JavaScriptSerializer _json = new JavaScriptSerializer { MaxJsonLength = 16_000_000 };
         private readonly Random _rng = new Random();
@@ -92,6 +94,8 @@ namespace EightWest.Agent
             _restFallback = restFallback;
             _rustDeskIdProvider = rustDeskIdProvider;
             _connector = connector ?? new NoRedirectRealtimeWebSocketConnector();
+            _terminalSink = new RealtimeTerminalSink(this);
+            _terminal = new TerminalManager(tokenProvider, _terminalSink);
         }
 
         /// <summary>True while the socket is open AND past the welcome handshake.</summary>
@@ -113,6 +117,8 @@ namespace EightWest.Agent
             if (!_started) return;
             _started = false;
             try { _cts?.Cancel(); } catch { }
+            // Service stop kills every terminal session too (no orphan SYSTEM shells, spec §2).
+            try { _terminal.Shutdown(); } catch { }
             // Best-effort graceful bye + close.
             try
             {
@@ -285,6 +291,10 @@ namespace EightWest.Agent
                 }
                 finally
                 {
+                    // Socket teardown kills every terminal session (spec §2). The socket is
+                    // already gone, so nothing is sent — the backend synthesizes socket_lost
+                    // for the browser (spec §4/§6).
+                    try { _terminal.CloseAll(TerminalManager.CloseSocketLost); } catch { }
                     try { _wsConnection?.Dispose(); } catch { }
                     _ws = null;
                     _wsConnection = null;
@@ -426,6 +436,25 @@ namespace EightWest.Agent
                     OnResultAck(d);
                     break;
 
+                // Phase 6.4 interactive terminal (docs/PHASE_6_4_REALTIME_TERMINAL.md §1).
+                // All handled inline on the receive thread: opens are short (grant check +
+                // ConPTY spawn), input/resize/close are fire-and-forget.
+                case "term_open":
+                    OnTermOpen(id, d);
+                    break;
+
+                case "term_in":
+                    _terminal.WriteInput(Str(d, "sid"), Str(d, "data"));
+                    break;
+
+                case "term_resize":
+                    _terminal.Resize(Str(d, "sid"), Num(d, "cols", 0), Num(d, "rows", 0));
+                    break;
+
+                case "term_close":
+                    _terminal.Close(Str(d, "sid"), Str(d, "reason"));
+                    break;
+
                 case "error":
                     Log.Warn("Realtime: backend error code="
                         + RuntimeDiagnostics.SafeToken(Str(d, "code"), 40));
@@ -444,6 +473,28 @@ namespace EightWest.Agent
             if (jobId == 0) return;
             _state.RemoveResult(jobId);
             Log.Info($"Realtime: result for job {jobId} acked & persisted.");
+        }
+
+        // term_open: decide (grant → cap → spawn) inside TerminalManager, then ack with
+        // ref = the term_open id (spec §1). reason is present only on refusal.
+        private void OnTermOpen(string id, Dictionary<string, object> d)
+        {
+            var sid = Str(d, "sid");
+            // A malformed term_open (no usable sid) gets no ack: the backend's 10 s open
+            // timeout reports the failure honestly (spec §4).
+            if (string.IsNullOrEmpty(sid) || sid.Length > TerminalManager.MaxSidLength)
+            {
+                Log.Warn("Realtime: term_open with missing/oversized sid ignored.");
+                return;
+            }
+            var r = _terminal.Open(sid, Num(d, "cols", 0), Num(d, "rows", 0), Str(d, "grant"));
+            var ack = new Dictionary<string, object>
+            {
+                ["sid"] = sid,
+                ["accepted"] = r.Accepted,
+            };
+            if (!r.Accepted) ack["reason"] = r.Reason;
+            _terminalSink.Send("term_open_ack", ack, id);
         }
 
         // Execute a pushed command exactly once, then report and outbox the result.
@@ -870,5 +921,24 @@ namespace EightWest.Agent
 
         private static Dictionary<string, object> Dict(Dictionary<string, object> r, string k) =>
             r != null && r.ContainsKey(k) ? r[k] as Dictionary<string, object> : null;
+
+        /// <summary>
+        /// TerminalManager's outbound seam: every terminal frame is fire-and-forget
+        /// (id:null) through the same serializing send gate as metrics/cmd_result, so
+        /// term_out chunks interleave safely with the rest of milepost.v1 (spec §2).
+        /// Sends from the pump/watchdog threads land here; failures are contained inside
+        /// TrySendAsync.
+        /// </summary>
+        private sealed class RealtimeTerminalSink : ITerminalFrameSink
+        {
+            private readonly RealtimeClient _owner;
+            public RealtimeTerminalSink(RealtimeClient owner) { _owner = owner; }
+
+            public void Send(string type, Dictionary<string, object> d, string refId)
+            {
+                try { _ = _owner.TrySendAsync(_owner.BuildEnvelope(type, null, refId, d), CancellationToken.None); }
+                catch { }
+            }
+        }
     }
 }

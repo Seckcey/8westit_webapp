@@ -78,6 +78,11 @@ function mp_capabilities_registry(): array
         // sampler (Worker.AdvertisedCapabilities + UsbStorage.cs) — the minimum is recorded where
         // the codebase documents it, per the R3 doctrine.
         'sensor_usb_storage' => ['label' => 'USB storage presence sensor (6.2b)', 'platforms' => ['windows'], 'min_version' => '1.15.0'],
+        // Phase 6.4 interactive ConPTY terminal over milepost.v1. 1.24.0 = the first agent build
+        // shipping TerminalManager (docs/PHASE_6_4_REALTIME_TERMINAL.md §7) — the minimum is
+        // recorded where the codebase documents it, per the R3 doctrine. The portal gates the
+        // terminal button on this advertisement instead of trying and failing.
+        'terminal' => ['label' => 'Interactive terminal (6.4)', 'platforms' => ['windows'], 'min_version' => '1.24.0'],
     ];
 }
 
