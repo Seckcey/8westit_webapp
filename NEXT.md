@@ -9,10 +9,12 @@ in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md), which
 Keeping a second status ledger is how the recorded production SHA fell two deploys behind the
 running server on 2026-08-08 — so this file deliberately does not repeat status.
 
-**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-31.
-The immediate release queue has two clearly separated items: default-branch
-commit `2657eff` is merged but not deployed, and draft PR #429 is independent
-SNMP configuration work. The completed sign-in and Customer Service Tools work
+**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-09-04.
+The Westy troubleshooter slices (EncodedCommand job runner, Phase 6.3 diagnostics, Phase 6.4
+real-time terminal) shipped in PRs #439/#440 and deployed to production on 2026-09-04 at
+`83d10601`; their three founder-gated activation tails are the first queue section below. Draft
+PR #429 remains independent SNMP configuration work.
+The completed sign-in and Customer Service Tools work
 must not be rebuilt or replayed.
 The RPM-DC1 RustDesk relay repair and agent 1.16.1 restart acceptance are closed in
 [`docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md`](docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md).
@@ -29,6 +31,36 @@ readiness/acceptance/rollback contract is
 [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).
 
 > **Note (2026-08-08):** scheduled automation **is** running in production — 6 approved schedules dispatching ~90 jobs/day across the fleet since 2026-07-30, all properly approved. The roadmap said otherwise until today. See the automation record-correction section in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md).
+
+---
+
+## Founder-gated — Westy troubleshooter activation tails (shipped 2026-09-04)
+
+The code is merged and deployed at `83d10601`, but three tails each need an explicit founder step
+before the features are real in production; every surface fails closed until then. Status and
+evidence live in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md).
+
+1. **Register and apply the Phase 6.3 diagnostics migration**
+   (`portal/db/migrations/2026-09-02_westy_diagnostics.sql`). It is not in the protected catalog —
+   `tools/deploy/migration_lib.sh`, the `deploy-production.yml` choice list, and
+   `tests/repo/deploy_migration.test.js` pin the fixed 25-id selection. Unblocking step:
+   founder-approved catalog registration of the new id (with the server-tooling sync attestation),
+   then a protected `migrate` run. Until then the diagnostics loop fails closed — no
+   `westy_diag_sessions` storage and no `users.westy_permission` column.
+2. **Redeploy the RT backend container** (milepost-rt on Linode 173.255.206.232,
+   `/opt/milepost/realtime`, `docker-compose.app-relay.yml`). It still runs pre-terminal code, so
+   the `/term` browser route does not exist in production. Unblocking step: the documented manual
+   redeploy in
+   [`docs/deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md`](docs/deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md)
+   — the box has no git checkout, so `scp` the entire `realtime/backend/src/*.js` set from current
+   `main` (`cp -a` backup first, never touching `backend/.env` or `backend/data/`), then
+   `docker compose -f docker-compose.app-relay.yml up -d --build milepost-rt`, then the M15
+   proxy-network check. No SSH credential for that host exists on the build machine; this is a
+   founder step.
+3. **Build, sign, and roll out agents 1.23.0/1.24.0** (signing machine; Authenticode stays
+   mandatory and client-by-client approval still applies). Until a device runs 1.24.0+ and
+   advertises the `terminal` capability, the portal terminal page gates itself off honestly
+   ("needs agent 1.24.0").
 
 ---
 
