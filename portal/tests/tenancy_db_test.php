@@ -342,6 +342,11 @@ $ddl = [
         slug VARCHAR(64) COLLATE utf8mb4_bin NOT NULL, name VARCHAR(128) COLLATE utf8mb4_bin NOT NULL,
         UNIQUE KEY uq_tenant_provision_tenant (tenant_id),
         UNIQUE KEY uq_tenant_provision_slug (slug)) ENGINE=InnoDB",
+    /* Phase 6.3: registered in tenant_scoped_tables(), so the owner-table sweep requires it here.
+       westy_diag_probes carries no tenant_id (it inherits tenancy through its session) and is
+       deliberately NOT stubbed. */
+    "CREATE TABLE westy_diag_sessions (id INT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE agents (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
         origin_tenant_id INT UNSIGNED NULL, origin_client_id INT UNSIGNED NULL,
         origin_client_name VARCHAR(128) NOT NULL DEFAULT '', reclaimed_at DATETIME NULL,
