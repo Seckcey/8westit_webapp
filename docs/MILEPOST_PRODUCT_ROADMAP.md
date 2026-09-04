@@ -8,19 +8,27 @@ Last revised: 2026-09-04.
 
 ### Current stopping point — 2026-09-04
 
-- Production is running `83d10601ef83d65606e70db505bed9e9940faa51`.
+- Production is running `fad0212961b96a760e10e07e20239cda49151686`.
   The next protected release must use
-  `expected_current_sha=83d10601ef83d65606e70db505bed9e9940faa51`.
-  That release is the Westy troubleshooter closeout: PR #439 merged as
-  `535ba08c07648d2e3fc99153d3c46daa8a39b1a5` (EncodedCommand job runner,
-  Phase 6.3 Westy diagnostics, Phase 6.4 real-time terminal) plus CI-pin fix
-  PR #440 (agent assertion harness 818 → 868). Exact-main push CI
-  `33824489469`, protected audit `33824950980`, and protected deploy
-  `33825039292` passed on 2026-09-04 (`migration=none`; backup receipt
-  `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260904T011542Z-83d10601ef83d65606e70db505bed9e9940faa51.MWfRXG`).
+  `expected_current_sha=fad0212961b96a760e10e07e20239cda49151686`.
+  That release is the Westy diagnostics picker fix: PR #445 (the session page's
+  device picker selected no `capabilities_json`, and the capability check fails
+  closed on the absent key — every device was refused with "No Windows agents in
+  your tenant can run PowerShell probes yet"). Exact-main push CI `33914307857`,
+  protected audit `33915021540`, and protected deploy `33915094171` passed on
+  2026-09-04 (`migration=none`; backup receipt
+  `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260904T201318Z-fad0212961b96a760e10e07e20239cda49151686.gpugk5`).
+- `83d10601ef83d65606e70db505bed9e9940faa51` (the Westy troubleshooter closeout:
+  PR #439 merged as `535ba08c07648d2e3fc99153d3c46daa8a39b1a5` — EncodedCommand
+  job runner, Phase 6.3 Westy diagnostics, Phase 6.4 real-time terminal — plus
+  CI-pin fix PR #440, agent assertion harness 818 → 868) is now historical: it
+  deployed on 2026-09-04 (exact-main push CI `33824489469`, protected audit
+  `33824950980`, protected deploy `33825039292`, `migration=none`; backup receipt
+  `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260904T011542Z-83d10601ef83d65606e70db505bed9e9940faa51.MWfRXG`)
+  and the picker-fix release above superseded it the same day.
 - `2657eff4dc7010164571c02ce3718fb441579d4d` (network push-install
   enrollment follow-through) is now historical: it deployed on 2026-09-01
-  (audit `33466331251`, deploy `33466422560`) and the 2026-09-04 release above
+  (audit `33466331251`, deploy `33466422560`) and the 2026-09-04 releases above
   superseded it. The 2026-08-31 revision of this section still recorded it as
   merged-but-not-deployed; the 2026-09-01 deploy makes that reading stale.
 - Westy troubleshooter ACTIVATION state as of 2026-09-04 (the release above

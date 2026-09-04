@@ -12,7 +12,8 @@ running server on 2026-08-08 — so this file deliberately does not repeat statu
 **Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-09-04.
 The Westy troubleshooter slices (EncodedCommand job runner, Phase 6.3 diagnostics, Phase 6.4
 real-time terminal) shipped in PRs #439/#440 and deployed to production on 2026-09-04 at
-`83d10601`; their three founder-gated activation tails are the first queue section below. Draft
+`83d10601`, with the same-day diagnostics picker fix (PR #445) deployed at `fad0212`; the
+activation tails recorded in the roadmap are closed. Draft
 PR #429 remains independent SNMP configuration work.
 The completed sign-in and Customer Service Tools work
 must not be rebuilt or replayed.
