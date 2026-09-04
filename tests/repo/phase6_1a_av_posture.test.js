@@ -123,10 +123,10 @@ test('the worker wiring advertises, applies, and re-applies the directive every 
   assert.match(COLLECTOR, /AddAvPostureSeries\(series\);/, 'the collector frames include the AV series');
   assert.match(COLLECTOR, /if \(!_avPostureEnabled\) return;/, 'disabled => zero av_* samples');
   assert.match(COLLECTOR, /_avPostureCache = AvPosture\.Sample\(\);/, 'WMI is queried only on the directive cadence');
-  assert.match(CSPROJ, /<Version>1\.22\.0<\/Version>/, 'the sensor shipped in agent 1.10.0; the current build is Smarter Alerts v1 agent 1.22.0');
+  assert.match(CSPROJ, /<Version>1\.24\.0<\/Version>/, 'the sensor shipped in agent 1.10.0; the current build is the Phase 6.4 terminal agent 1.24.0');
   assert.match(HARNESS, /AvPosture\.ParseDirective/, 'the harness exercises the parse seam');
   assert.match(HARNESS, /AvPosture\.DecideSamples/, 'the harness exercises the honesty rule');
-  assert.match(HARNESS, /caps\.Length == 21/, 'the harness pins the advertised set at 21 after adding SNMP LLDP topology');
+  assert.match(HARNESS, /caps\.Length == 22/, 'the harness pins the advertised set at 22 after adding the 6.4 terminal');
 });
 
 test('the Mac agent remains outside 6.1a while its later M1 remote capability stays explicit', () => {

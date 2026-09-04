@@ -28,6 +28,7 @@ const { LiveStore } = require('./liveStore');
 const { Dispatcher } = require('./dispatch');
 const { ConnectionHub } = require('./hub');
 const { AgentConnection } = require('./connection');
+const { TerminalManager, BrowserTermConnection } = require('./terminal');
 const serviceSign = require('./serviceSign');
 
 /**
@@ -45,11 +46,12 @@ function createServer(overrides = {}) {
   const dispatch = overrides.dispatch || new Dispatcher(portal, store, log);
   const hub = new ConnectionHub(log);
   const nonceStore = new serviceSign.NonceStore(cfg.SERVICE_REPLAY_WINDOW_SECS);
+  const terminal = new TerminalManager({ cfg, log, hub });
 
   const startedAt = Date.now();
   let portalReachable = true;
 
-  const connCtx = { cfg, log, auth, dispatch, store, hub };
+  const connCtx = { cfg, log, auth, dispatch, store, hub, terminal };
 
   // ── HTTP server: hosts both the WS upgrade and the /internal + /healthz API.
   const server = http.createServer((req, res) => handleHttp(req, res));
@@ -66,7 +68,9 @@ function createServer(overrides = {}) {
 
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://localhost');
-    if (url.pathname !== cfg.WS_PATH) {
+    const isAgent = url.pathname === cfg.WS_PATH;
+    const isTerm = url.pathname === TERM_WS_PATH;
+    if (!isAgent && !isTerm) {
       socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
       socket.destroy();
       return;
@@ -79,6 +83,11 @@ function createServer(overrides = {}) {
         } catch (e) {
           /* ignore */
         }
+        return;
+      }
+      if (isTerm) {
+        // Browser-facing terminal route (Phase 6.4); auth happens on term_hello.
+        new BrowserTermConnection(ws, terminal).start();
         return;
       }
       const conn = new AgentConnection(ws, connCtx);
@@ -100,7 +109,7 @@ function createServer(overrides = {}) {
       });
     }
 
-    if (pathOnly.startsWith('/internal/')) {
+    if (pathOnly.startsWith('/internal/') || pathOnly === TERM_OPEN_ROUTE) {
       return readBody(req, (body) => {
         // Raw query exactly as it arrived on the wire: everything after the
         // first '?' of the request target. Deliberately taken from req.url
@@ -132,6 +141,11 @@ function createServer(overrides = {}) {
   }
 
   function routeInternal(req, res, pathOnly, body) {
+    if (pathOnly === TERM_OPEN_ROUTE && req.method === 'POST') {
+      // Async; sends its own response (never throws past its own catch).
+      return routeSvcTermOpen(res, body);
+    }
+
     if (pathOnly === '/internal/dispatch' && req.method === 'POST') {
       let job;
       try {
@@ -213,6 +227,42 @@ function createServer(overrides = {}) {
     return sendJson(res, 404, { ok: false, error: 'unknown internal route' });
   }
 
+  // Phase 6.4: portal-initiated terminal open. Same service-secret guard as
+  // /internal/* (see handleHttp); the grant inside the body is the authorization.
+  // Domain outcomes are ALL HTTP 200 with an {ok, reason} body — the portal's
+  // rt_call maps any non-2xx to a generic error, so the honest reason (in the
+  // portal's close-reason vocabulary) can only ride a 200.
+  async function routeSvcTermOpen(res, body) {
+    let req;
+    try {
+      req = JSON.parse(body || '{}');
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: 'bad json' });
+    }
+    const cols = req.cols === undefined ? 120 : req.cols;
+    const rows = req.rows === undefined ? 30 : req.rows;
+    if (!Number.isInteger(req.agent_id) || req.agent_id <= 0) {
+      return sendJson(res, 400, { ok: false, error: 'bad agent_id' });
+    }
+    if (typeof req.grant !== 'string' || req.grant === '' || req.grant.length > 4096) {
+      return sendJson(res, 400, { ok: false, error: 'bad grant' });
+    }
+    if (!Number.isInteger(cols) || cols < 1 || cols > 1000 ||
+        !Number.isInteger(rows) || rows < 1 || rows > 1000) {
+      return sendJson(res, 400, { ok: false, error: 'bad cols/rows' });
+    }
+    try {
+      const result = await terminal.open(req.agent_id, req.grant, cols, rows);
+      if (result.status === 'opened') {
+        return sendJson(res, 200, { ok: true, opened: true, sid: result.sid });
+      }
+      return sendJson(res, 200, { ok: false, reason: result.reason });
+    } catch (e) {
+      log.error('svc-term-open failed', { err: e.message });
+      return sendJson(res, 500, { ok: false, error: 'internal' });
+    }
+  }
+
   // ── Background timers ────────────────────────────────────────────────────
   let pingTimer = null;
   let snapshotTimer = null;
@@ -274,6 +324,8 @@ function createServer(overrides = {}) {
       log.info('shutting down');
       if (pingTimer) clearInterval(pingTimer);
       if (snapshotTimer) clearInterval(snapshotTimer);
+      // Close terminal sessions honestly before dropping agent sockets.
+      terminal.closeAll('server_shutdown');
       // Tell agents we're going away (1001), they reconnect with backoff.
       for (const conn of hub.all()) {
         conn.close(1001, 'server shutdown');
@@ -293,10 +345,15 @@ function createServer(overrides = {}) {
     });
   }
 
-  return { cfg, log, server, wss, hub, store, dispatch, auth, portal, start, stop, address: () => server.address() };
+  return { cfg, log, server, wss, hub, store, dispatch, auth, portal, terminal, start, stop, address: () => server.address() };
 }
 
 // ── HTTP helpers ────────────────────────────────────────────────────────────
+// Phase 6.4 pinned routes: browser WSS path and the portal's terminal-open call
+// (service-secret guarded exactly like /internal/*).
+const TERM_WS_PATH = '/term';
+const TERM_OPEN_ROUTE = '/svc-term-open';
+
 function sendJson(res, code, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });

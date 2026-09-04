@@ -50,7 +50,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.23.0";
+            return "1.24.0";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -930,6 +930,8 @@ namespace EightWest.Agent
         /// "action_host_isolate" (1.11.0) now that IsolationManager ships — the portal refuses to
         /// dispatch host_isolate/host_isolate_lift to any agent not advertising it; the planned 6.1
         /// script-signal sensor stays deliberately ABSENT until it ships (advertise only what exists).
+        /// 6.4 adds "terminal" (1.24.0) now that TerminalManager ships — the portal gates its
+        /// terminal button on it instead of trying and failing.
         /// </summary>
         public static readonly string[] AdvertisedCapabilities =
         {
@@ -954,6 +956,7 @@ namespace EightWest.Agent
             "action_host_isolate",
             "sensor_rw_canary",
             "sensor_usb_storage",
+            "terminal",
         };
 
         /// <summary>

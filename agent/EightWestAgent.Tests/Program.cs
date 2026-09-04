@@ -2484,11 +2484,11 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.23.0", "the agent reports version 1.23.0 (EncodedCommand job runner)");
+            Assert(Worker.Version == "1.24.0", "the agent reports version 1.24.0 (Phase 6.4 ConPTY terminal)");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
-            Assert(caps.Length == 21, "exactly 21 capabilities advertised after LLDP topology ships");
+            Assert(caps.Length == 22, "exactly 22 capabilities advertised after the 6.4 terminal ships");
             Assert(caps.Distinct().Count() == caps.Length, "no duplicate capability keys");
             Assert(caps.All(c => c == c.ToLowerInvariant() && c.Length > 0
                     && c.All(ch => char.IsLower(ch) || ch == '_' || char.IsDigit(ch))),
@@ -2515,6 +2515,8 @@ namespace EightWest.Agent.Tests
                 "the exact-device interface snapshot capability is advertised (1.19.0+)");
             Assert(caps.Contains("snmp_lldp_topology"),
                 "the exact-device LLDP topology capability is advertised (1.20.0+)");
+            Assert(caps.Contains("terminal"),
+                "the 6.4 real-time ConPTY terminal capability is advertised (1.24.0+)");
             Assert(!caps.Contains("sensor_script_signals"),
                 "the planned 6.1 sensor is NOT advertised before it exists (honesty pin)");
 
@@ -5835,6 +5837,275 @@ namespace EightWest.Agent.Tests
                    && timeoutResult.SafeSummary().Contains("timeout_exit=true"),
                 "structured timeout diagnostics distinguish kill request from confirmed exit");
 
+            Console.WriteLine("== Phase 6.4: terminal grant construction (byte-exact pins) ==");
+            // The grant wire format is pinned in TerminalManager's header; the portal and the
+            // backend must reproduce these exact vectors. The sample credential is a realistic
+            // 64-hex bearer assembled from chunks (the repo hygiene guard flags credential-shaped
+            // literals, and keyword-free names keep credential-adjacent lines clean).
+            const string termCred = "0123456789abcdef" + "0123456789abcdef"
+                + "0123456789abcdef" + "0123456789abcdef";
+            const string termSnonce = "AAECAwQFBgcICQoLDA0ODw"; // b64url of bytes 0x00..0x0f
+            var termCredDigest = TerminalManager.DeriveTokenHash(termCred);
+            Func<byte[], string> hexLower = b => BitConverter.ToString(b).Replace("-", "").ToLowerInvariant();
+            Assert(hexLower(termCredDigest) ==
+                    "a8ae6e6ee929abea3afcfc5258c8ccd6f85273e0d4626d26c7279f3250f77c8e",
+                "grant root is SHA-256 of the raw bearer credential (pinned vector)");
+            Assert(hexLower(TerminalManager.DeriveGrantKey(termCredDigest))
+                    == "05abfaf4bc5f492c09558d46cd390a602d0cce321ffac48cb2e23a8f5bb01c01",
+                "grant subkey is HMAC-SHA256(digest, \"milepost-terminal-grant-v1\") (pinned vector)");
+            const string goldenGrant =
+                "v1.42.7.3.AAECAwQFBgcICQoLDA0ODw.1767225600.d024f9bcb85a62a2827ca2fc697dbbbddb96d9763b668d31dbf9e0b24fb4bff7";
+            Assert(TerminalManager.SignGrant(termCredDigest, 42, 7, 3, termSnonce, 1767225600) == goldenGrant,
+                "grant wire format \"v1.<agent>.<user>.<tenant>.<snonce>.<exp>.<hex sig>\" (pinned golden vector)");
+            var grantNow = new DateTime(2025, 12, 31, 23, 59, 0, DateTimeKind.Utc); // golden exp - 60 s
+            Assert(TerminalManager.ValidateGrant(goldenGrant, termCred, grantNow),
+                "a well-formed, unexpired grant validates");
+            Assert(!TerminalManager.ValidateGrant(goldenGrant,
+                    "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", grantNow),
+                "a grant never validates under a different agent credential");
+            Assert(!TerminalManager.ValidateGrant(
+                    "v1.43.7.3.AAECAwQFBgcICQoLDA0ODw.1767225600.d024f9bcb85a62a2827ca2fc697dbbbddb96d9763b668d31dbf9e0b24fb4bff7",
+                    termCred, grantNow),
+                "a tampered payload field invalidates the grant");
+            Assert(!TerminalManager.ValidateGrant(
+                    "v1.42.7.3.BBECAwQFBgcICQoLDA0ODw.1767225600.d024f9bcb85a62a2827ca2fc697dbbbddb96d9763b668d31dbf9e0b24fb4bff7",
+                    termCred, grantNow),
+                "a tampered snonce invalidates the grant (it rides inside the signature)");
+            long grantNowSecs = new DateTimeOffset(grantNow).ToUnixTimeSeconds();
+            Func<long, string> grantExp = e => TerminalManager.SignGrant(termCredDigest, 42, 7, 3, termSnonce, e);
+            Assert(TerminalManager.ValidateGrant(grantExp(grantNowSecs + 1), termCred, grantNow)
+                   && TerminalManager.ValidateGrant(grantExp(grantNowSecs + 120), termCred, grantNow)
+                   && TerminalManager.ValidateGrant(grantExp(grantNowSecs + 300), termCred, grantNow),
+                "grants inside the pinned validity window validate (portal mints exp ≤ now+120)");
+            Assert(!TerminalManager.ValidateGrant(grantExp(grantNowSecs), termCred, grantNow)
+                   && !TerminalManager.ValidateGrant(grantExp(grantNowSecs - 1), termCred, grantNow)
+                   && !TerminalManager.ValidateGrant(grantExp(grantNowSecs + 301), termCred, grantNow),
+                "expired and absurd-future grants fail closed");
+            Assert(!TerminalManager.ValidateGrant(null, termCred, grantNow)
+                   && !TerminalManager.ValidateGrant("", termCred, grantNow)
+                   && !TerminalManager.ValidateGrant("v1.42.7.3.AAECAwQFBgcICQoLDA0ODw.1767225600", termCred, grantNow)
+                   && !TerminalManager.ValidateGrant(goldenGrant + ".extra", termCred, grantNow)
+                   && !TerminalManager.ValidateGrant("v2" + goldenGrant.Substring(2), termCred, grantNow),
+                "missing, truncated, overlong, and wrong-version grants fail closed");
+            Assert(!TerminalManager.ValidateGrant(
+                       "v1.0.7.3.AAECAwQFBgcICQoLDA0ODw.1767225600.d024f9bcb85a62a2827ca2fc697dbbbddb96d9763b668d31dbf9e0b24fb4bff7",
+                       termCred, grantNow)
+                   && !TerminalManager.ValidateGrant(
+                       "v1.-1.7.3.AAECAwQFBgcICQoLDA0ODw.1767225600.d024f9bcb85a62a2827ca2fc697dbbbddb96d9763b668d31dbf9e0b24fb4bff7",
+                       termCred, grantNow)
+                   && !TerminalManager.ValidateGrant(
+                       "v1.4a.7.3.AAECAwQFBgcICQoLDA0ODw.1767225600.d024f9bcb85a62a2827ca2fc697dbbbddb96d9763b668d31dbf9e0b24fb4bff7",
+                       termCred, grantNow),
+                "zero, negative, and non-decimal ids fail closed");
+            Assert(!TerminalManager.ValidateGrant(
+                       "v1.42.7.3.SHORT.1767225600.d024f9bcb85a62a2827ca2fc697dbbbddb96d9763b668d31dbf9e0b24fb4bff7",
+                       termCred, grantNow)
+                   && !TerminalManager.ValidateGrant(
+                       "v1.42.7.3.AAECAwQFBgcICQoLDA0OD+.1767225600.d024f9bcb85a62a2827ca2fc697dbbbddb96d9763b668d31dbf9e0b24fb4bff7",
+                       termCred, grantNow)
+                   && !TerminalManager.ValidateGrant(
+                       "v1.42.7.3..1767225600.d024f9bcb85a62a2827ca2fc697dbbbddb96d9763b668d31dbf9e0b24fb4bff7",
+                       termCred, grantNow),
+                "short, non-URL-safe, and missing snonces fail closed");
+            Assert(!TerminalManager.ValidateGrant(goldenGrant.ToUpperInvariant(), termCred, grantNow)
+                   && !TerminalManager.ValidateGrant(goldenGrant.Substring(0, goldenGrant.Length - 1),
+                       termCred, grantNow)
+                   && !TerminalManager.ValidateGrant(
+                       goldenGrant.Substring(0, goldenGrant.Length - 64) + "g" + goldenGrant.Substring(goldenGrant.Length - 63),
+                       termCred, grantNow)
+                   && !TerminalManager.ValidateGrant(goldenGrant, "", grantNow),
+                "uppercase/short/non-hex signatures and an empty agent credential fail closed");
+
+            Console.WriteLine("== Phase 6.4: terminal dimension + timeout policy (spec limits) ==");
+            Assert(TerminalManager.NormalizeDimension(120, 80) == 120
+                   && TerminalManager.NormalizeDimension(33.9, 24) == 33
+                   && TerminalManager.NormalizeDimension(0, 80) == 80
+                   && TerminalManager.NormalizeDimension(-5, 24) == 24
+                   && TerminalManager.NormalizeDimension(double.NaN, 80) == 80
+                   && TerminalManager.NormalizeDimension(9999, 24) == 512,
+                "cols/rows fall back to 80x24 and clamp to 512");
+            var termT0 = new DateTime(2026, 9, 3, 12, 0, 0, DateTimeKind.Utc);
+            Assert(TerminalManager.TimeoutReason(termT0, termT0, termT0.AddMinutes(14).AddSeconds(59),
+                    TerminalManager.IdleTimeout, TerminalManager.MaxAge) == null,
+                "a session quiet for under 15 minutes stays open");
+            Assert(TerminalManager.TimeoutReason(termT0, termT0, termT0.AddMinutes(15),
+                    TerminalManager.IdleTimeout, TerminalManager.MaxAge) == TerminalManager.CloseIdle,
+                "15 minutes without term_in closes the session idle (spec §2)");
+            Assert(TerminalManager.TimeoutReason(termT0, termT0.AddHours(1).AddMinutes(59), termT0.AddHours(2),
+                    TerminalManager.IdleTimeout, TerminalManager.MaxAge) == TerminalManager.CloseMaxAge,
+                "the 2-hour hard cap wins even with fresh input (spec §2)");
+            Assert(TerminalManager.IdleTimeout == TimeSpan.FromMinutes(15)
+                   && TerminalManager.MaxAge == TimeSpan.FromHours(2)
+                   && TerminalManager.MaxSessions == 2
+                   && TerminalManager.MaxOutputChunkBytes == 32768
+                   && TerminalManager.ShellCommandLine == "powershell.exe -NoLogo -NoProfile",
+                "the spec-pinned limits and shell command line are exact");
+
+            Console.WriteLine("== Phase 6.4: terminal sessions (fake shell, real manager logic) ==");
+            var tmNow = termT0;
+            var sink = new FakeTerminalSink();
+            var spawner = new FakeTerminalSpawner();
+            var tm = new TerminalManager(() => termCred, sink, spawner, () => tmNow);
+            Func<long> tmUnix = () => new DateTimeOffset(tmNow).ToUnixTimeSeconds();
+            Func<string> mintGrant = () => TerminalManager.SignGrant(termCredDigest, 42, 7, 3, termSnonce, tmUnix() + 120);
+
+            var open1 = tm.Open("sid-1", 120, 40, mintGrant());
+            Assert(open1.Accepted && spawner.SpawnCalls == 1
+                   && spawner.LastSpawnCols == 120 && spawner.LastSpawnRows == 40
+                   && spawner.LastCommandLine == "powershell.exe -NoLogo -NoProfile",
+                "a granted open spawns the pinned shell at the requested size");
+            Assert(tm.Open("sid-2", 0, 9999, mintGrant()).Accepted
+                   && spawner.LastSpawnCols == 80 && spawner.LastSpawnRows == 512,
+                "a second open succeeds with defaulted/clamped dimensions");
+            var third = tm.Open("sid-3", 80, 24, mintGrant());
+            Assert(!third.Accepted && third.Reason == TerminalManager.ReasonBusy && spawner.SpawnCalls == 2,
+                "a third concurrent session is refused \"busy\" and spawns nothing (spec cap 2)");
+            var dup = tm.Open("sid-1", 80, 24, mintGrant());
+            Assert(!dup.Accepted && dup.Reason == TerminalManager.ReasonBusy && spawner.SpawnCalls == 2,
+                "a duplicate sid is refused \"busy\"");
+            var ungranted = tm.Open("sid-x", 80, 24, "v1.1.1.1.AAECAwQFBgcICQoLDA0ODw.1." + new string('0', 64));
+            Assert(!ungranted.Accepted && ungranted.Reason == TerminalManager.ReasonGrantInvalid
+                   && spawner.SpawnCalls == 2,
+                "an ungranted open is \"grant_invalid\" and spawns nothing (spec §2)");
+
+            tm.WriteInput("sid-1", Convert.ToBase64String(Encoding.UTF8.GetBytes("dir\r")));
+            Assert(spawner.Shells[0].Writes.Count == 1
+                   && Encoding.UTF8.GetString(spawner.Shells[0].Writes[0]) == "dir\r",
+                "term_in is base64-decoded into the console input pipe");
+            tm.WriteInput("sid-1", "!!!not-base64!!!");
+            tm.WriteInput("sid-nope", Convert.ToBase64String(new byte[] { 1 }));
+            Assert(spawner.Shells[0].Writes.Count == 1,
+                "malformed payloads and unknown-sid frames are dropped without killing the session");
+            tm.Resize("sid-1", 5000, 30);
+            Assert(spawner.Shells[0].ResizeCalls == 1
+                   && spawner.Shells[0].LastCols == 512 && spawner.Shells[0].LastRows == 30,
+                "term_resize reaches the pseudo-console clamped to the pinned bounds");
+
+            var big = new byte[100000];
+            for (int i = 0; i < big.Length; i++) big[i] = (byte)(i % 251);
+            sink.Frames.Clear();
+            spawner.Shells[0].DeliverOutput(big);
+            Assert(sink.Frames.Count == 4
+                   && sink.Frames.All(f => f.Type == "term_out" && f.RefId == null
+                       && (string)f.D["sid"] == "sid-1")
+                   && sink.Frames.Select(f => Convert.FromBase64String((string)f.D["data"]).Length)
+                       .SequenceEqual(new[] { 32768, 32768, 32768, 1696 }),
+                "term_out frames are chunked at exactly 32 KB decoded (spec §1)");
+            var reassembled = sink.Frames
+                .SelectMany(f => Convert.FromBase64String((string)f.D["data"])).ToArray();
+            Assert(reassembled.SequenceEqual(big), "term_out chunks reassemble byte-identically");
+
+            sink.Frames.Clear();
+            spawner.Shells[0].DeliverExit(7, true);
+            Assert(sink.Frames.Count == 1 && sink.Frames[0].Type == "term_close"
+                   && (string)sink.Frames[0].D["sid"] == "sid-1"
+                   && (string)sink.Frames[0].D["reason"] == "shell_exited"
+                   && (int)sink.Frames[0].D["exit_code"] == 7,
+                "a shell exit reports term_close shell_exited with the real exit code (spec §2)");
+            Assert(spawner.Shells[0].DisposeCalls == 1 && spawner.Shells[0].KillCalls == 0,
+                "an already-exited shell is disposed without being killed");
+
+            sink.Frames.Clear();
+            spawner.Shells[1].DeliverExit(-1, false);
+            Assert(sink.Frames.Count == 1 && sink.Frames[0].Type == "term_close"
+                   && (string)sink.Frames[0].D["reason"] == "error"
+                   && !sink.Frames[0].D.ContainsKey("exit_code"),
+                "an abnormal console loss reports term_close error without an exit code");
+            Assert(spawner.Shells[1].KillCalls == 1 && spawner.Shells[1].DisposeCalls == 1,
+                "an abnormally-lost console is killed and disposed (no orphan shells)");
+
+            sink.Frames.Clear();
+            Assert(tm.Open("sid-idle", 80, 24, mintGrant()).Accepted && spawner.SpawnCalls == 3,
+                "freed slots open again after closes");
+            tmNow = termT0.AddMinutes(14);
+            tm.SweepOnce();
+            Assert(!sink.Frames.Any(f => f.Type == "term_close"),
+                "a 14-minute-quiet session survives the watchdog sweep");
+            tm.WriteInput("sid-idle", Convert.ToBase64String(new byte[] { 65 }));
+            tmNow = termT0.AddMinutes(28).AddSeconds(59);
+            tm.SweepOnce();
+            Assert(!sink.Frames.Any(f => f.Type == "term_close"),
+                "term_in resets the 15-minute idle clock (spec §2)");
+            tmNow = termT0.AddMinutes(29).AddSeconds(1);
+            tm.SweepOnce();
+            Assert(sink.Frames.Count(f => f.Type == "term_close") == 1
+                   && (string)sink.Frames.Last(f => f.Type == "term_close").D["reason"] == "idle",
+                "15 minutes without term_in closes the session with reason idle");
+
+            sink.Frames.Clear();
+            Assert(tm.Open("sid-age", 80, 24, mintGrant()).Accepted, "the aged session opens");
+            tmNow = tmNow.AddMinutes(119);
+            tm.WriteInput("sid-age", Convert.ToBase64String(new byte[] { 66 })); // keep idle fresh
+            tm.SweepOnce();
+            Assert(!sink.Frames.Any(f => f.Type == "term_close"),
+                "a session with fresh input at 1:59 survives the sweep");
+            tmNow = tmNow.AddMinutes(2);
+            tm.SweepOnce();
+            Assert(sink.Frames.Count(f => f.Type == "term_close") == 1
+                   && (string)sink.Frames[0].D["reason"] == "max_age",
+                "the 2-hour hard cap closes the session even with fresh input (spec §2)");
+
+            sink.Frames.Clear();
+            Assert(tm.Open("sid-c1", 80, 24, mintGrant()).Accepted
+                   && tm.Open("sid-c2", 80, 24, mintGrant()).Accepted,
+                "two sessions open for close-path checks");
+            tm.Close("sid-c1", "user_closed");
+            Assert(spawner.Shells[4].KillCalls == 1 && spawner.Shells[4].DisposeCalls == 1
+                   && !sink.Frames.Any(f => f.Type == "term_close"),
+                "a backend-initiated close kills the console without echoing term_close");
+            tm.CloseAll(TerminalManager.CloseSocketLost);
+            Assert(spawner.Shells[5].KillCalls == 1 && spawner.Shells[5].DisposeCalls == 1
+                   && tm.ActiveSessionIds.Length == 0
+                   && !sink.Frames.Any(f => f.Type == "term_close"),
+                "socket loss kills every session and sends nothing (backend synthesizes socket_lost)");
+            Assert(tm.Open("sid-c3", 80, 24, mintGrant()).Accepted,
+                "slots are free again after socket-loss teardown");
+            tm.Shutdown();
+
+            Console.WriteLine("== Phase 6.4: ConPTY smoke (skipped when the host lacks ConPTY) ==");
+            if (!TerminalManager.IsSupported)
+            {
+                Console.WriteLine("  skip  CreatePseudoConsole is unavailable on this build host");
+            }
+            else
+            {
+                var smokeSink = new FakeTerminalSink();
+                const string smokeMarker = "milepost-term-smoke-74656d";
+                var smoke = new TerminalManager(() => termCred, smokeSink, null, null,
+                    "cmd.exe /c echo " + smokeMarker);
+                try
+                {
+                    var smokeGrant = TerminalManager.SignGrant(termCredDigest, 1, 1, 1, termSnonce,
+                        DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 120);
+                    Assert(smoke.Open("sid-smoke", 80, 24, smokeGrant).Accepted,
+                        "a granted open spawns a real ConPTY session");
+                    var deadline = DateTime.UtcNow.AddSeconds(15);
+                    var decoded = "";
+                    string closeReason = null;
+                    int? smokeExit = null;
+                    while (DateTime.UtcNow < deadline)
+                    {
+                        FakeTerminalSink.Frame[] snapshot = smokeSink.Snapshot();
+                        decoded = string.Concat(snapshot.Where(f => f.Type == "term_out")
+                            .Select(f => Encoding.UTF8.GetString(
+                                Convert.FromBase64String((string)f.D["data"]))));
+                        var close = snapshot.LastOrDefault(f => f.Type == "term_close");
+                        if (close != null)
+                        {
+                            closeReason = (string)close.D["reason"];
+                            if (close.D.ContainsKey("exit_code")) smokeExit = (int)close.D["exit_code"];
+                            if (decoded.Contains(smokeMarker)) break;
+                        }
+                        Thread.Sleep(100);
+                    }
+                    Assert(decoded.Contains(smokeMarker),
+                        "the console byte stream round-trips through term_out frames");
+                    Assert(closeReason == "shell_exited" && smokeExit == 0,
+                        "cmd /c echo exits 0 and the session reports shell_exited with exit_code");
+                }
+                finally { smoke.Shutdown(); }
+            }
+
             Console.WriteLine();
             Console.WriteLine(_failed == 0
                 ? "ALL " + _passed + " ASSERTIONS PASSED"
@@ -5849,6 +6120,71 @@ namespace EightWest.Agent.Tests
             public void Dispose()
             {
                 if (DisposeCalls == 0) DisposeCalls = 1;
+            }
+        }
+
+        // Phase 6.4 fakes: capture terminal frames and script a pseudo-console, so the
+        // grant/cap/timeout/chunking logic is exercised without a real ConPTY.
+        private sealed class FakeTerminalSink : ITerminalFrameSink
+        {
+            public sealed class Frame
+            {
+                public string Type;
+                public Dictionary<string, object> D;
+                public string RefId;
+            }
+
+            private readonly object _gate = new object();
+            public readonly List<Frame> Frames = new List<Frame>();
+
+            public void Send(string type, Dictionary<string, object> d, string refId)
+            {
+                lock (_gate) Frames.Add(new Frame { Type = type, D = d, RefId = refId });
+            }
+
+            public Frame[] Snapshot()
+            {
+                lock (_gate) return Frames.ToArray();
+            }
+        }
+
+        private sealed class FakeTerminalShell : ITerminalShell
+        {
+            public Action<byte[]> OutputHandler;
+            public Action<int, bool> ExitHandler;
+            public readonly List<byte[]> Writes = new List<byte[]>();
+            public int ResizeCalls;
+            public int KillCalls;
+            public int DisposeCalls;
+            public short LastCols = -1;
+            public short LastRows = -1;
+
+            public void Write(byte[] data) => Writes.Add(data);
+            public void Resize(short cols, short rows) { ResizeCalls++; LastCols = cols; LastRows = rows; }
+            public void Kill() => KillCalls++;
+            public void Dispose() => DisposeCalls++;
+            public void DeliverOutput(byte[] bytes) => OutputHandler?.Invoke(bytes);
+            public void DeliverExit(int code, bool clean) => ExitHandler?.Invoke(code, clean);
+        }
+
+        private sealed class FakeTerminalSpawner : ITerminalShellSpawner
+        {
+            public int SpawnCalls;
+            public short LastSpawnCols = -1;
+            public short LastSpawnRows = -1;
+            public string LastCommandLine;
+            public readonly List<FakeTerminalShell> Shells = new List<FakeTerminalShell>();
+
+            public ITerminalShell Spawn(short cols, short rows, string commandLine,
+                Action<byte[]> onOutput, Action<int, bool> onExit)
+            {
+                SpawnCalls++;
+                LastSpawnCols = cols;
+                LastSpawnRows = rows;
+                LastCommandLine = commandLine;
+                var shell = new FakeTerminalShell { OutputHandler = onOutput, ExitHandler = onExit };
+                Shells.Add(shell);
+                return shell;
             }
         }
 

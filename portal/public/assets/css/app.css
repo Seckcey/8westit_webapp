@@ -910,3 +910,13 @@ html[data-motion="reduce"] *,html[data-motion="reduce"] *::before,html[data-moti
 .wd-result{max-height:240px;overflow-y:auto}
 .wd-approval-card pre{max-height:320px;overflow-y:auto}
 .wd-report-body{white-space:pre-wrap;word-break:break-word;line-height:1.55}
+
+/* ── Phase 6.4: real-time terminal (terminal.php + assets/js/terminal.js) ────────────────────── */
+.mp-term-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;margin-top:6px}
+.mp-term-device{border:1px solid var(--line);border-radius:var(--r-md);padding:12px 14px;display:flex;
+  flex-direction:column;gap:6px;align-items:flex-start}
+.mp-term-device-name{font-weight:600}
+.mp-term-device-name .dot{margin-right:6px}
+.mp-term-clocks{margin:0 0 8px}
+.mp-term-screen{height:480px;background:#0c0c0c;border:1px solid var(--line);border-radius:var(--r-md);
+  padding:6px;overflow:hidden}

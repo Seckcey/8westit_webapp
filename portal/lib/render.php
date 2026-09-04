@@ -172,6 +172,7 @@ function mp_nav_active(): string
     $page = basename((string)($_SERVER['SCRIPT_NAME'] ?? ''));
     $map = [
         'agent.php' => 'index.php', 'remote.php' => 'index.php',
+        'terminal.php' => 'index.php',
         'client.php' => 'clients.php',
         'enroll-keys.php' => 'deploy.php',
         'automation_review.php' => 'automation.php', 'automation_closeout.php' => 'automation.php',
@@ -260,10 +261,22 @@ function layout_header(
     string $title,
     ?array $user,
     bool $showGlobalAlertCount = true,
-    bool $sensitiveResponse = false
+    bool $sensitiveResponse = false,
+    string $extraConnectSrc = ''
 ): void
 {
     security_headers();   // bootstrap.php — CSP/XFO/nosniff/referrer (+HSTS when on HTTPS)
+    // Opt-in connect-src widening for pages with a legitimate cross-origin connection (Phase 6.4:
+    // terminal.php's WSS to the RT backend). header() REPLACES the baseline CSP, so this re-emits it
+    // verbatim with the extra source appended to connect-src only — every other directive stays
+    // byte-identical. The source is validated to a bare wss origin so a page can never widen script/
+    // style/img through this seam. Ignored for sensitive responses (their stricter CSP wins below).
+    if (!$sensitiveResponse && $extraConnectSrc !== '' && !headers_sent()
+        && preg_match('#^wss://[A-Za-z0-9.-]+(?::[0-9]{1,5})?$#D', $extraConnectSrc) === 1) {
+        header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://westy.8westit.com; "
+            . "style-src 'self' 'unsafe-inline' https://westy.8westit.com; img-src 'self' data:; "
+            . "connect-src 'self' " . $extraConnectSrc . "; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    }
     if ($sensitiveResponse && !headers_sent()) {
         header('Cache-Control: no-store, private, max-age=0');
         header('Pragma: no-cache');

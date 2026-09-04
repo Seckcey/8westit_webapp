@@ -46,6 +46,7 @@ class AgentConnection {
     this.dispatch = ctx.dispatch;
     this.store = ctx.store;
     this.hub = ctx.hub;
+    this.terminal = ctx.terminal || null; // Phase 6.4; absent in unit contexts
 
     this.state = STATE.CONNECTING;
     this.agentId = null;
@@ -149,6 +150,12 @@ class AgentConnection {
         case 'bye':
           this.log.info('agent bye', { agent_id: this.agentId, reason: (env.d || {}).reason });
           return this.close(CLOSE.NORMAL, 'bye');
+        case 'term_open_ack':
+        case 'term_out':
+        case 'term_close':
+          // Phase 6.4 terminal relay (ownership-checked inside the manager).
+          if (this.terminal) this.terminal.onAgentMessage(this, env);
+          break;
         default:
           // Unknown type: ignore (forward-compat, spec §1.1).
           this.log.debug('ignoring unknown message type', { t: env.t });
@@ -309,6 +316,9 @@ class AgentConnection {
         this.dispatch.onDisconnect(this.agentId).catch((e) =>
           this.log.warn('onDisconnect requeue failed', { agent_id: this.agentId, err: e.message })
         );
+        // Phase 6.4: a dead agent socket kills every terminal session on it
+        // (no orphan SYSTEM shells); attached browsers get term_close socket_lost.
+        if (this.terminal) this.terminal.onAgentDisconnect(this.agentId);
       }
       if (wasOnline) {
         this.log.info('agent offline', { agent_id: this.agentId, code });

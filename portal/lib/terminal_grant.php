@@ -1,0 +1,352 @@
+<?php
+/**
+ * Milepost — Phase 6.4: real-time ConPTY terminal grant + ticket minting/verification (PURE).
+ *
+ * Spec: docs/PHASE_6_4_REALTIME_TERMINAL.md §3. Two short-lived, portal-minted HMAC tokens
+ * authorize one interactive terminal session between a browser and a Windows agent:
+ *
+ *   - the GRANT (≤120 s) goes to the RT backend in the portal's POST /svc-term-open body; the
+ *     backend forwards it as term_open.d.grant; the AGENT verifies HMAC+expiry before any ConPTY
+ *     work. It binds {agent_id, user_id, tenant_id} plus the session nonce.
+ *   - the TICKET (≤60 s) is handed to the browser, which presents it as term_hello.d.ticket on the
+ *     /term WSS route; the BACKEND verifies HMAC+expiry locally (it never calls the portal per
+ *     keystroke). It binds {agent_id, tenant_id} plus the SAME session nonce, which is how the
+ *     backend pairs a browser socket with the session the grant opened.
+ *
+ * PINNED CONSTRUCTION (the backend and agent slices must match this byte-for-byte):
+ *
+ * The two tokens use DIFFERENT keys, because each verifier must hold the keying secret:
+ *
+ *   GRANT (agent-verified — the agent never sees service_secret, so the grant is rooted in
+ *   the agent's own bearer credential, whose SHA-256 the portal stores as
+ *   agents.auth_token_hash):
+ *
+ *     digest    = the raw 32 bytes of agents.auth_token_hash (hex-decoded)
+ *     grant_key = HMAC-SHA256(key: digest, message: 'milepost-terminal-grant-v1')
+ *     payload   = 'v1.<agent_id>.<user_id>.<tenant_id>.<snonce>.<exp>'  (decimal integers,
+ *                 exp = unix seconds, minted TTL exactly 120 s)
+ *     sig       = lowercase-hex HMAC-SHA256(key: grant_key, message: ASCII payload)
+ *     grant     = payload + '.' + sig
+ *
+ *   The snonce rides INSIDE the grant signature so a grant is bound to the one browser
+ *   ticket carrying the same nonce. The backend (a service-secret-guarded, portal-only
+ *   caller) parses the grant's shape for routing/pairing but does NOT verify its HMAC —
+ *   the agent is the cryptographic verifier, and fails closed before any ConPTY work.
+ *
+ *   TICKET (backend-verified — the backend already shares service_secret with the portal):
+ *
+ *     key    = HMAC-SHA256(key: the raw service_secret config string bytes — the same string
+ *              the portal⇄backend X-Milepost-* signer uses, NOT hex-decoded,
+ *              message: 'milepost-terminal-v1') — 32 raw bytes.
+ *     ticket = b64url(json) + '.' + b64url(HMAC-SHA256(key: derived key, message: the exact
+ *              json payload bytes)) — the same envelope shape as the immutable install tickets
+ *              (portal/lib/installer_delivery.php). b64url = RFC 4648 URL-safe, NO padding.
+ *     json   = JSON_UNESCAPED_SLASHES, keys in the fixed insertion order:
+ *              {"v":1,"purpose":"term_ticket","agent_id":N,"tenant_id":N,
+ *               "snonce":"…","iat":T,"exp":T+60}
+ *     verify = exact key set (no missing/extra fields), v===1, exact purpose, positive-int
+ *              ids/iat/exp, snonce shape, 0 < exp-iat ≤ TTL cap, now < exp (exclusive),
+ *              iat ≤ now+30 s skew. The HMAC is recomputed over the EXACT received payload
+ *              bytes, so reordered/re-encoded payloads fail.
+ *
+ *   snonce = b64url(16 random bytes) — 22 chars, generated once per session open and embedded
+ *            in BOTH tokens (the spec's "session_nonce"). The backend's registry keys pending
+ *            browser attachment on it; the agent treats it as opaque (shape-checked only).
+ *
+ * No keystroke or output byte ever passes through here: this file mints authorization ONLY, and
+ * its audit-detail helpers BY CONSTRUCTION cannot receive terminal content.
+ *
+ * This file is standalone-loadable (no top-level requires): cfg() is resolved at CALL time, so the
+ * hermetic test can require it (plus a bootstrap copy) in a private fixture — the same discipline
+ * as portal/lib/terminal_panel.php.
+ */
+declare(strict_types=1);
+
+const MP_TERM_VERSION       = 1;
+const MP_TERM_KEY_CONTEXT   = 'milepost-terminal-v1';
+const MP_TERM_GRANT_KEY_CONTEXT = 'milepost-terminal-grant-v1';
+const MP_TERM_TICKET_PURPOSE = 'term_ticket';
+const MP_TERM_GRANT_TTL     = 120;   // spec §3: grant exp ≤ 120 s
+const MP_TERM_TICKET_TTL    = 60;    // spec §3: ticket exp ≤ 60 s
+const MP_TERM_CLOCK_SKEW    = 30;    // seconds of issuer/verifier clock skew tolerated on iat
+const MP_TERM_NONCE_BYTES   = 16;    // 128-bit session nonce → 22 URL-safe chars
+const MP_TERM_GRANT_MAX_FUTURE = 300; // grant exp - now ceiling (mint ≤ 120 s; slack only)
+const MP_TERM_GRANT_MAX_LEN = 512;   // mirrors the agent's MaxGrantLength
+
+/** Spec §1/§2 session limits, surfaced honestly in the UI (the agent enforces them). */
+const MP_TERM_IDLE_SECS     = 900;   // 15 min without term_in → agent closes reason:"idle"
+const MP_TERM_MAX_AGE_SECS  = 7200;  // 2 h hard cap → reason:"max_age"
+const MP_TERM_MAX_SESSIONS  = 2;     // concurrent sessions per device → "busy" beyond
+
+/** The service_secret the portal already shares with the RT backend, or '' when unusable. */
+function mp_term_service_secret(): string
+{
+    $secret = (string) cfg('service_secret', '');
+    // The shipped placeholder can never mint — same fail-closed rule as rt_call() (lib/realtime.php).
+    if ($secret === '' || $secret === 'CHANGE_ME_64_HEX') return '';
+    return $secret;
+}
+
+/**
+ * The raw 32-byte derived HMAC key (see the header for the pinned derivation), or '' for an
+ * unusable secret. Raw binary output is deliberate: callers must never log or display it.
+ */
+function mp_term_derive_key(string $serviceSecret): string
+{
+    if ($serviceSecret === '') return '';
+    return hash_hmac('sha256', MP_TERM_KEY_CONTEXT, $serviceSecret, true);
+}
+
+/* ── URL-safe base64 (no padding) — mirrors installer_delivery.php byte-for-byte. ─────────────── */
+
+function mp_term_b64url_encode(string $bin): string
+{
+    return rtrim(strtr(base64_encode($bin), '+/', '-_'), '=');
+}
+
+/** Strict decode: rejects any character outside the URL-safe alphabet. Returns null on malformed input. */
+function mp_term_b64url_decode(string $s): ?string
+{
+    if ($s === '' || !preg_match('/^[A-Za-z0-9_-]+$/', $s)) return null;
+    $pad = strlen($s) % 4;
+    if ($pad === 1) return null; // never a valid base64 length
+    $b64 = strtr($s, '-_', '+/') . str_repeat('=', $pad ? 4 - $pad : 0);
+    $bin = base64_decode($b64, true);
+    return $bin === false ? null : $bin;
+}
+
+/* ── Generic sign / open (INTERNAL — not purpose-aware) ───────────────────────────────────────── */
+
+/** Sign a payload array. Returns `<b64url(json)>.<b64url(hmac)>`. Key order = insertion order. */
+function mp_term_sign(string $derivedKey, array $payload): string
+{
+    $json = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    $sig  = hash_hmac('sha256', $json, $derivedKey, true);
+    return mp_term_b64url_encode($json) . '.' . mp_term_b64url_encode($sig);
+}
+
+/**
+ * Verify and decode a token's envelope. INTERNAL: it does NOT inspect the purpose, so it cannot be
+ * used as a "decode any token" primitive that enables purpose confusion. The HMAC is recomputed
+ * over the exact received payload bytes; returns the decoded array or null.
+ */
+function mp_term_open(string $derivedKey, string $token): ?array
+{
+    if ($token === '' || substr_count($token, '.') !== 1) return null;
+    [$p, $s] = explode('.', $token, 2);
+    $json = mp_term_b64url_decode($p);
+    $sig  = mp_term_b64url_decode($s);
+    if ($json === null || $sig === null || strlen($sig) !== 32) return null;
+    $expect = hash_hmac('sha256', $json, $derivedKey, true);
+    if (!hash_equals($expect, $sig)) return null;
+    $data = json_decode($json, true);
+    return is_array($data) ? $data : null;
+}
+
+/** True only when $arr's keys are EXACTLY $keys (no missing, no unknown/extra fields). */
+function mp_term_keys_exact(array $arr, array $keys): bool
+{
+    if (count($arr) !== count($keys)) return false;
+    foreach ($keys as $k) { if (!array_key_exists($k, $arr)) return false; }
+    return true;
+}
+
+function mp_term_is_pos_int($v): bool
+{
+    return is_int($v) && $v > 0;
+}
+
+/* ── Mint ─────────────────────────────────────────────────────────────────────────────────────── */
+
+/** A fresh session nonce: b64url of MP_TERM_NONCE_BYTES random bytes (22 chars). */
+function mp_term_new_snonce(): string
+{
+    return mp_term_b64url_encode(random_bytes(MP_TERM_NONCE_BYTES));
+}
+
+/* ── Grant (agent-verified; rooted in the agent's token digest — see the header) ──────────────── */
+
+/**
+ * The raw 32-byte grant key derived from the agent's token digest (hex, exactly as stored in
+ * agents.auth_token_hash), or '' when the digest is not 64 lowercase hex chars. Raw binary
+ * output is deliberate: callers must never log or display it.
+ */
+function mp_term_grant_key(string $tokenDigestHex): string
+{
+    if (preg_match('/^[a-f0-9]{64}$/D', $tokenDigestHex) !== 1) return '';
+    return hash_hmac('sha256', MP_TERM_GRANT_KEY_CONTEXT, hex2bin($tokenDigestHex), true);
+}
+
+/**
+ * Mint the session grant (spec §3) binding {agent_id, user_id, tenant_id, snonce} with
+ * exp = now + 120 s, signed under the agent's grant key. Returns the token string, or ''
+ * when the digest/snonce inputs are unusable.
+ */
+function mp_term_mint_grant(string $tokenDigestHex, int $agentId, int $userId, int $tenantId,
+                            string $snonce, int $now): string
+{
+    $key = mp_term_grant_key($tokenDigestHex);
+    if ($key === '' || $agentId <= 0 || $userId <= 0 || $tenantId <= 0) return '';
+    if (preg_match('/^[A-Za-z0-9_-]{22}$/D', $snonce) !== 1) return '';
+    $payload = 'v1.' . $agentId . '.' . $userId . '.' . $tenantId . '.' . $snonce . '.'
+        . ($now + MP_TERM_GRANT_TTL);
+    return $payload . '.' . hash_hmac('sha256', $payload, $key); // hash_hmac hex is lowercase
+}
+
+/**
+ * Verify a grant exactly as the agent does (used by the harness; production verification is
+ * the agent's). Returns {agent_id,user_id,tenant_id,snonce,exp} or null. Fail-closed: 7 dot
+ * parts, v1, positive-decimal ids/exp, snonce shape, 64-lower-hex sig, now < exp ≤ now+300,
+ * then a constant-time HMAC compare over the exact payload string.
+ */
+function mp_term_verify_grant(string $tokenDigestHex, string $grant, int $now): ?array
+{
+    $key = mp_term_grant_key($tokenDigestHex);
+    if ($key === '' || $grant === '' || strlen($grant) > MP_TERM_GRANT_MAX_LEN) return null;
+    $parts = explode('.', $grant);
+    if (count($parts) !== 7 || $parts[0] !== 'v1') return null;
+    [$v, $agentId, $userId, $tenantId, $snonce, $exp, $sig] = $parts;
+    foreach ([$agentId, $userId, $tenantId, $exp] as $n) {
+        if (preg_match('/^[0-9]{1,18}$/D', $n) !== 1 || (int) $n <= 0) return null;
+    }
+    if (preg_match('/^[A-Za-z0-9_-]{22}$/D', $snonce) !== 1) return null;
+    if (preg_match('/^[a-f0-9]{64}$/D', $sig) !== 1) return null;
+    $expN = (int) $exp;
+    if ($expN <= $now) return null;                          // expired (exclusive boundary)
+    if ($expN - $now > MP_TERM_GRANT_MAX_FUTURE) return null; // absurd future; mint is ≤ 120 s
+    $payload = 'v1.' . $agentId . '.' . $userId . '.' . $tenantId . '.' . $snonce . '.' . $exp;
+    if (!hash_equals(hash_hmac('sha256', $payload, $key), $sig)) return null;
+    return [
+        'agent_id'  => (int) $agentId,
+        'user_id'   => (int) $userId,
+        'tenant_id' => (int) $tenantId,
+        'snonce'    => $snonce,
+        'exp'       => $expN,
+    ];
+}
+
+/**
+ * Mint the browser ticket (spec §3) binding {agent_id, tenant_id, snonce} with exp = now + 60 s.
+ * Deliberately carries no user_id: the browser is already the portal session holder, and the
+ * grant (backend-held) is the user-binding half of the pair. Returns '' on unusable input.
+ */
+function mp_term_mint_ticket(string $serviceSecret, int $agentId, int $tenantId,
+                             string $snonce, int $now): string
+{
+    $key = mp_term_derive_key($serviceSecret);
+    if ($key === '' || $agentId <= 0 || $tenantId <= 0 || $snonce === '') return '';
+    return mp_term_sign($key, [
+        'v'         => MP_TERM_VERSION,
+        'purpose'   => MP_TERM_TICKET_PURPOSE,
+        'agent_id'  => $agentId,
+        'tenant_id' => $tenantId,
+        'snonce'    => $snonce,
+        'iat'       => $now,
+        'exp'       => $now + MP_TERM_TICKET_TTL,
+    ]);
+}
+
+/* ── Verify (ticket) ────────────────────────────────────────────────────────────────────────── */
+
+/**
+ * Structural verification of the b64url-JSON envelope (the ticket; the grant uses the
+ * dot-field format above). Returns the decoded payload or null. Rejects: bad HMAC/encoding/
+ * JSON, wrong key set, wrong version/purpose, non-int or non-positive ids/iat/exp, malformed
+ * snonce, non-positive or over-cap lifetime, expired tokens, and future-issued tokens beyond skew.
+ */
+function mp_term_verify_payload(string $serviceSecret, string $token, int $now,
+                                string $purpose, array $idKeys, int $maxTtl): ?array
+{
+    $key = mp_term_derive_key($serviceSecret);
+    if ($key === '') return null;
+    $d = mp_term_open($key, $token);
+    if ($d === null) return null;
+    if (!mp_term_keys_exact($d, array_merge(['v', 'purpose'], $idKeys, ['snonce', 'iat', 'exp']))) return null;
+    if ($d['v'] !== MP_TERM_VERSION) return null;
+    if ($d['purpose'] !== $purpose) return null;
+    foreach ($idKeys as $k) { if (!mp_term_is_pos_int($d[$k])) return null; }
+    if (!mp_term_is_pos_int($d['iat']) || !mp_term_is_pos_int($d['exp'])) return null;
+    // snonce must be the exact shape the minter emits: 22 URL-safe chars decoding to 16 bytes.
+    if (!is_string($d['snonce']) || !preg_match('/^[A-Za-z0-9_-]{22}$/D', $d['snonce'])) return null;
+    $nb = mp_term_b64url_decode($d['snonce']);
+    if ($nb === null || strlen($nb) !== MP_TERM_NONCE_BYTES) return null;
+    $life = $d['exp'] - $d['iat'];
+    if ($life <= 0 || $life > $maxTtl) return null;             // excessive or non-positive lifetime
+    if ($now >= $d['exp']) return null;                         // expired (exclusive boundary)
+    if ($d['iat'] > $now + MP_TERM_CLOCK_SKEW) return null;     // future-issued beyond skew
+    return $d;
+}
+
+/** Verify a ticket at time $now. Returns the payload ({agent_id,tenant_id,snonce,…}) or null. */
+function mp_term_verify_ticket(string $serviceSecret, string $token, int $now): ?array
+{
+    return mp_term_verify_payload($serviceSecret, $token, $now, MP_TERM_TICKET_PURPOSE,
+        ['agent_id', 'tenant_id'], MP_TERM_TICKET_TTL);
+}
+
+/* ── Audit detail helpers (no-content BY CONSTRUCTION) ────────────────────────────────────────── */
+
+/** Closed close-reason vocabulary for the terminal_close audit (spec §1/§2 reasons + browser-side). */
+function mp_term_close_reasons(): array
+{
+    return [
+        'user_close',      // the operator clicked Close or left the page
+        'shell_exited',    // the ConPTY shell exited (agent, §2)
+        'socket_lost',     // the agent's RT socket dropped (agent, §2)
+        'idle',            // 15 min without input (agent, §2)
+        'max_age',         // 2 h hard cap (agent, §2)
+        'busy',            // 2 sessions already open (§6)
+        'unsupported',     // agent too old for ConPTY (§6)
+        'grant_invalid',   // grant expired/invalid at open (§6)
+        'conpty_failed',   // the console could not be spawned (§4)
+        'agent_offline',   // no live RT socket (§6)
+        'ticket_invalid',  // browser ticket rejected (backend close 4401)
+        'error',           // anything else, honestly unnamed
+    ];
+}
+
+/**
+ * PURE: the open audit detail line. Records ONLY the console geometry — user and agent ride the
+ * audit row's own columns, and terminal content can never appear (the signature cannot receive it).
+ */
+function mp_term_audit_open_detail(int $cols, int $rows): string
+{
+    return 'cols=' . max(1, $cols) . ' rows=' . max(1, $rows);
+}
+
+/**
+ * PURE: the close audit detail line. An unknown reason is normalized to 'error' (never echoed
+ * raw), the duration is clamped to the 2 h hard cap, and content is unrepresentable.
+ */
+function mp_term_audit_close_detail(string $reason, int $durationSecs): string
+{
+    if (!in_array($reason, mp_term_close_reasons(), true)) $reason = 'error';
+    $durationSecs = max(0, min(MP_TERM_MAX_AGE_SECS, $durationSecs));
+    return 'reason=' . $reason . ' duration=' . $durationSecs;
+}
+
+/* ── Browser endpoint configuration ───────────────────────────────────────────────────────────── */
+
+/**
+ * The WSS URL the browser connects to for /term. Config key realtime.term_ws_url; when absent it
+ * derives from realtime.agent_ws_url by swapping the trailing /agent for /term (both are the same
+ * backend origin). '' when real-time is disabled or nothing is configured — the page then shows
+ * the honest "not configured" state instead of a button that can only fail.
+ */
+function mp_term_ws_url(): string
+{
+    $rt = cfg('realtime', []);
+    if (!is_array($rt) || empty($rt['enabled'])) return '';
+    $explicit = trim((string)($rt['term_ws_url'] ?? ''));
+    if ($explicit !== '') return $explicit;
+    $agent = trim((string)($rt['agent_ws_url'] ?? ''));
+    if ($agent !== '' && substr($agent, -6) === '/agent') return substr($agent, 0, -6) . '/term';
+    return '';
+}
+
+/** The wss:// origin (scheme + host[:port]) of a terminal WS URL for CSP connect-src, or ''. */
+function mp_term_ws_origin(string $wsUrl): string
+{
+    if (preg_match('#^(wss://[A-Za-z0-9.-]+(?::[0-9]{1,5})?)(?:/|$)#', $wsUrl, $m) !== 1) return '';
+    return $m[1];
+}

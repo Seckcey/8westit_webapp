@@ -74,14 +74,22 @@ existing §3/§7 rules. Frame size cap stays 256 KB (term_out chunks are far und
 - **Portal page** `portal/public/terminal.php`: admin/tech only, tenant-scoped agent picker,
   agent must be RT-online (`rt_agent_online($id, $tenant)`). Open = POST+CSRF → audit
   (`terminal_open`, user+agent) → mints:
-  - a **grant** (HMAC over `{agent_id, user_id, tenant_id, exp≤120s}`, key derived from
-    `service_secret` — the portal⇄backend secret, same trust class as install tickets) sent to the
-    backend with the open request; the backend puts it in `term_open.d.grant`; the agent verifies
-    HMAC+expiry against the same derived key it already holds for the channel. The agent never
-    opens a shell for an ungranted request.
-  - a **ticket** (same construction, bound to `{session_nonce, exp≤60s}`) given to the browser;
-    the browser's `term_hello` presents it; the backend verifies HMAC locally (it holds the
-    derived key too — it already terminates agent auth) and never calls the portal per keystroke.
+  - a **grant** the AGENT can verify. The agent never sees `service_secret`, so the grant is
+    rooted in the one secret all three parties hold — `SHA-256(raw bearer token)`, which the
+    portal stores as `agents.auth_token_hash` and the agent recomputes from its own token:
+    `grant_key = HMAC-SHA256(key: token digest, msg: 'milepost-terminal-grant-v1')`;
+    `grant = 'v1.<agent_id>.<user_id>.<tenant_id>.<snonce>.<exp≤120s>' + '.' +` lowercase-hex
+    HMAC-SHA256 over the ASCII payload. The portal hands it to the backend with the open
+    request; the backend puts it in `term_open.d.grant` (it only shape-checks — as a
+    service-sign-guarded portal-only caller it needs no key of its own); the agent verifies
+    HMAC+expiry BEFORE any ConPTY work. The agent never opens a shell for an ungranted
+    request. The `snonce` rides inside the grant signature, binding grant↔ticket.
+  - a **ticket** the BACKEND can verify (b64url-JSON envelope, HMAC under a key derived from
+    `service_secret` via `'milepost-terminal-v1'`, bound to `{agent_id, tenant_id, snonce,
+    exp≤60s}`) given to the browser; the browser's `term_hello` presents it; the backend
+    verifies HMAC locally (it already shares `service_secret` with the portal) and pairs the
+    browser socket to the pending session on the shared `snonce`. It never calls the portal
+    per keystroke.
 - Terminal open requires the same role+tenant checks as running a script on the device. No new
   config gate: if the RT channel is configured, terminal is available; the page shows an honest
   "agent offline" otherwise.
@@ -100,7 +108,7 @@ existing §3/§7 rules. Frame size cap stays 256 KB (term_out chunks are far und
   portal⇄backend signing (`serviceSign.js`), body `{agent_id, grant, cols, rows}` → resolves to
   the agent's live socket or 404 → emits `term_open` → resolves when `term_open_ack` arrives
   (10 s timeout → `conpty_failed`/offline honesty).
-- Tests: ticket/grant HMAC verify (match portal's PHP construction byte-for-byte), ownership
+- Tests: ticket HMAC verify + grant shape-parse (match portal's PHP construction byte-for-byte), ownership
   enforcement, idle/max-age timers, relay fan-in/out, close propagation. Existing backend test
   suite stays green.
 
