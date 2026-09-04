@@ -24,6 +24,10 @@ CREATE TABLE IF NOT EXISTS users (
   -- changes, sub does not. NULL until the account first arrives through
   -- 8 West ID.
   suite_subject VARCHAR(64)  NULL DEFAULT NULL,
+  -- Westy diagnostics permission level (Phase 6.3, migration
+  -- 2026-09-02_westy_diagnostics.sql). 'ask' is the fail-closed default: Westy
+  -- asks before every probe until the user deliberately relaxes it.
+  westy_permission ENUM('ask','auto','yolo') NOT NULL DEFAULT 'ask',
   PRIMARY KEY (id),
   UNIQUE KEY uq_users_username (username),
   UNIQUE KEY uq_users_suite_subject (suite_subject)
@@ -207,4 +211,56 @@ CREATE TABLE IF NOT EXISTS audit_log (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_audit_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- --------------------------------------------------------
+-- Westy remote diagnostics (Phase 6.3; migration 2026-09-02_westy_diagnostics.sql).
+-- One session row per diagnostic loop (user × device × problem), and an
+-- append-only probe ledger beneath it (hypothesis, exact script, its SHA-256
+-- approval fingerprint, classifier verdict, decision, dispatched job).
+--
+-- This file predates the Phase 7 tenancy schema, so tenant_id here carries the
+-- single-tenant DEFAULT 1 WITHOUT the FK to tenants(id) — that constraint is
+-- created by the pinned migration, which runs after T-2 has created tenants.
+-- sessions.user_id is nullable SET NULL so account deletion (users.php) keeps
+-- working while the evidence row survives, mirroring jobs.created_by.
+-- --------------------------------------------------------
+CREATE TABLE IF NOT EXISTS westy_diag_sessions (
+  id                  INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  tenant_id           INT UNSIGNED NOT NULL DEFAULT 1,
+  user_id             INT UNSIGNED NULL,
+  agent_id            INT UNSIGNED NOT NULL,
+  problem             TEXT         NOT NULL,
+  status              ENUM('active','awaiting_approval','done','aborted','error') NOT NULL DEFAULT 'active',
+  permission_snapshot CHAR(4)      NOT NULL DEFAULT 'ask',
+  report              MEDIUMTEXT   NULL,          -- §4 step 3: the final plain-English report; set only on close 'done'
+  created_at          DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  closed_at           DATETIME     NULL,
+  PRIMARY KEY (id),
+  KEY idx_westy_sessions_tenant (tenant_id),
+  KEY idx_westy_sessions_user (user_id),
+  KEY idx_westy_sessions_agent (agent_id),
+  CONSTRAINT fk_westy_sessions_user   FOREIGN KEY (user_id)  REFERENCES users(id)  ON DELETE SET NULL,
+  CONSTRAINT fk_westy_sessions_agent  FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS westy_diag_probes (
+  id             INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  session_id     INT UNSIGNED NOT NULL,
+  seq            INT UNSIGNED NOT NULL,
+  hypothesis     VARCHAR(500)  NOT NULL DEFAULT '',
+  explanation    VARCHAR(2000) NOT NULL DEFAULT '',  -- §4 step 2: the one-sentence rationale shown per probe and on the approval card
+  script         MEDIUMTEXT    NOT NULL,
+  script_sha256  CHAR(64)      NOT NULL,
+  class          ENUM('read_only','mutating','unknown') NOT NULL DEFAULT 'unknown',
+  decision       ENUM('auto','approved','denied','pending') NOT NULL DEFAULT 'pending',
+  job_id         INT UNSIGNED NULL,
+  result_excerpt TEXT          NULL,
+  created_at     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  decided_at     DATETIME      NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_westy_probes_session_seq (session_id, seq),
+  KEY idx_westy_probes_job (job_id),
+  CONSTRAINT fk_westy_probes_session FOREIGN KEY (session_id) REFERENCES westy_diag_sessions(id) ON DELETE CASCADE,
+  CONSTRAINT fk_westy_probes_job     FOREIGN KEY (job_id)     REFERENCES jobs(id)               ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

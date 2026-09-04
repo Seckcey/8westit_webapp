@@ -176,6 +176,8 @@ const ACTIVE_DOC_ROOTS = [
   // Locally vendored onboarding assets: provenance, versions, checksums, and license pointers.
   'portal/public/assets/img/westy/README.md',
   'portal/public/assets/vendor/driver/README.md',
+  // Phase 6.4 vendored xterm.js asset provenance — versions + checksums used by the live terminal page.
+  'portal/public/assets/vendor/xterm/README.md',
 ];
 const EXCLUDED_DIRS = new Set(['archive', 'node_modules', '.git']);
 

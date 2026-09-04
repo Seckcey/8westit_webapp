@@ -51,6 +51,8 @@ new endpoint file that is not added here — or that matches no known auth class
 | `security.php` | session-page | Default-off, read-only Security Gateway posture page for internal admin and technician roles; tenant data is fetched through the dedicated signed gateway contract and provider identifiers are not presented. |
 | `script_audit.php` | session-page | Read-only Phase 4A.5 script-library safety audit. |
 | `software.php` | session-page | Software inventory + script library. |
+| `terminal.php` | session-page | Phase 6.4 real-time interactive terminal page (admin/tech, tenant-scoped device picker; RT-presence-honest; vendored xterm.js; states sessions are not recorded). |
+| `westy_diag.php` | session-page | Phase 6.3 Westy remote diagnostics console (admin/tech, tenant-scoped device picker; per-user permission level ask/auto/yolo; read-only probes run by level, mutations always prompt). |
 | `work_queue.php` | session-page | Technician work queue. |
 
 ### Admin-only pages (session, admin)
@@ -104,9 +106,11 @@ new endpoint file that is not added here — or that matches no known auth class
 | `assistant_action.php` | session-json-action | AI assistant actions (gated by `ai.enabled`). |
 | `api/assistant_chat.php` | session-json-action | Westy chat bubble — advise-only Q&A + optional validated policy-draft card (internal roles; Assistant approval-gated; bounded audit, lengths only). |
 | `api/assistant_apply.php` | session-json-action | Westy Drafts apply — the human approval click that persists a twice-validated policy proposal through the shared policy writers (admin-only; CSRF; confirm_global for fleet scope; audits via=westy). |
+| `api/assistant_diag.php` | session-json-action | Phase 6.3 Westy remote diagnostics loop (start/poll/approve/deny/abort; admin/tech; CSRF; every probe classified by the read-only/mutation policy before dispatch — read-only runs per the user's ask/auto/yolo level, mutations always require explicit approval; audits probes, never content). |
 | `onboarding_state.php` | session-json-action | GET is a read-only fact/presentation poll; POST is an admin-only form-encoded CSRF update of the current tenant/user's versioned Westy presentation state. Neither path can create product progress, and completion is refused until fact-derived setup is complete. |
 | `patches_action.php` | session-json-action | Patch rollout + patch-policy mutations (admin-checked in-file). |
 | `terminal_action.php` | session-json-action | Live terminal enqueue/poll (admin + `terminal.enabled`, checked in-file). |
+| `terminal_open.php` | session-json-action | Phase 6.4 real-time terminal session open/close: audits the open/close pair, mints the short-lived grant+ticket, and hands the grant to the RT backend (admin/tech, tenant-seam, capability + RT-online gates in-file). No terminal content is accepted, stored, or logged. |
 | `tools_action.php` | session-json-action | Governed quick-action invocation (tier/role gates in `lib/tools.php`). |
 
 ### Agent endpoints (per-device credential)

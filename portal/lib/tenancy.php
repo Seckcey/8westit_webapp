@@ -174,6 +174,14 @@ function tenant_scoped_tables(): array
         'tenant_settings',
         'tool_actions',
         'users',
+        /* Phase 6.3: the diagnostics session row is tenant-owned and scoped here.
+           westy_diag_probes is deliberately ABSENT: it carries no tenant_id column (the §5 schema,
+           verbatim) and inherits tenancy through its session row — the same T-0 §3.1 doctrine that
+           keeps jobs/alerts inheriting through agents. Registering it would demand a tenant_id
+           predicate the column cannot satisfy, making the table unwritable through the seam and
+           unbuildable raw; probe rows are only ever reached after a tenant-scoped session fetch
+           (portal/lib/westy_diag.php). */
+        'westy_diag_sessions',
         'westy_failure_outbox',
         'westy_provider_health',
     ];

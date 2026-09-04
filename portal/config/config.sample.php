@@ -181,6 +181,9 @@ return [
         'enabled'      => true,
         'backend_url'  => 'https://rt.8westit.com',    // portal -> backend /internal/* base
         'agent_ws_url' => 'wss://rt.8westit.com/agent', // advertised to agents via enroll/heartbeat
+        // Phase 6.4: the BROWSER-facing WSS route for the interactive terminal (spec §4). Used by
+        // terminal.php's JS; when absent it derives from agent_ws_url by swapping /agent for /term.
+        'term_ws_url'  => 'wss://rt.8westit.com/term',
         'dispatch_timeout_ms' => 4000,                 // portal HTTP timeout to the backend
     ],
 

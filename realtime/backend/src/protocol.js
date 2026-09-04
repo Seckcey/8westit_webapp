@@ -28,6 +28,10 @@ const AGENT_MSG = new Set([
   'event',
   'pong',
   'bye',
+  // Phase 6.4 terminal (docs/PHASE_6_4_REALTIME_TERMINAL.md §1).
+  'term_open_ack',
+  'term_out',
+  'term_close',
 ]);
 
 // Backend -> Agent message types.
@@ -38,6 +42,11 @@ const SERVER_MSG = new Set([
   'ping',
   'cmd_result_ack',
   'error',
+  // Phase 6.4 terminal (docs/PHASE_6_4_REALTIME_TERMINAL.md §1).
+  'term_open',
+  'term_in',
+  'term_resize',
+  'term_close',
 ]);
 
 // Defined `event` kinds (spec §1.3). Unknown kinds are ignored, not rejected.
