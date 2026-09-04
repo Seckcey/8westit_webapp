@@ -78,7 +78,7 @@ test('agent 1.24.0 retains the 1.16.0 capability boundary for patch installation
     assert.match(WORKER, new RegExp(`"${key}"`));
   }
   assert.match(CSPROJ, /<Version>1\.24\.0<\/Version>/);
-  assert.match(WIX, /AgentVersion = "1\.22\.0\.0"/);
+  assert.match(WIX, /AgentVersion = "1\.24\.0\.0"/);
   assert.match(WORKER, /return "1\.24\.0";/, 'the assembly-version fallback moves with the release');
 });
 
