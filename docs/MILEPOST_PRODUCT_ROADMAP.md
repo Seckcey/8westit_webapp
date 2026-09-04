@@ -23,12 +23,41 @@ Last revised: 2026-09-04.
   (audit `33466331251`, deploy `33466422560`) and the 2026-09-04 release above
   superseded it. The 2026-08-31 revision of this section still recorded it as
   merged-but-not-deployed; the 2026-09-01 deploy makes that reading stale.
+- Westy troubleshooter ACTIVATION state as of 2026-09-04 (the release above
+  shipped the code; these steps turned the features on):
+  - **Real-time terminal is live end-to-end.** The `milepost-rt` container on
+    the Linode relay host (`173.255.206.232`) was redeployed with the terminal
+    broker code (synced exact committed bytes of `realtime/backend`, hash-verified,
+    `src.bak-20260904T070849Z` backup on the host). Post-redeploy proof: container
+    healthy on BOTH required networks (`realtime_default` + `8westbio-lots_default`,
+    the M15 rule), `/healthz` 200, `/term` answers 101 Switching Protocols on a
+    WebSocket upgrade, fleet agents reconnected within seconds.
+  - **Agent 1.24.0 is signed and canarying.** sign-release run `33848504197`
+    (Azure Trusted Signing, `23e64baecd3714a6013c77668ac459774f075973`):
+    `agent-template-full.msi` sha256 `7650753f…309a3`, lite `c9a7e6f1…3c06`, both
+    signatures Valid with RFC 3161 timestamps. Templates installed at
+    `/srv/8west/apps/milepost/current/installers/` (1.22.0 files backed up
+    in place), `config.php` agent_update pins flipped (`target_version=1.24.0`,
+    `fleet_wide=false`), installer drift check OK. Canary device
+    **FRANKIE_DESKTOP (agent id 2)** self-updated and reports 1.24.0 with the
+    `terminal` capability advertised (RT log `agent online … 1.24.0` at
+    2026-09-04T07:33:14Z). Wider rollout remains gated per-client by the founder.
+  - **Westy diagnostics storage is applied.** The `westy_diagnostics` migration
+    was registered as the 26th protected migration (PR #443, merged `bf0483b`),
+    server tools synced + hash-verified, and applied by protected migrate run
+    `33857860687` on 2026-09-04 (audit plan `33857732546`; verified logical
+    backup `milepost-dbbackup-20260904T092104Z-6fedfd5….sql`; receipt
+    `milepost-migration-receipt-20260904T092104Z-6fedfd5….json`). Verified live:
+    `westy_diag_sessions` and `westy_diag_probes` exist and are empty; all 3 user
+    accounts are at `westy_permission='ask'` (the fail-closed default). The
+    diagnostics surface is now functionally available to admin/tech users.
 - Customer Service Tools PR #427 merged as
   `949210df5bf0e15249de84e6ab0b4423443ef05b`, was installed, and passed the
   controlled 8 West Lifestyle onboarding test. The temporary identity worker
   was turned back off after the test.
-- Draft PR #429 remains the only open Milepost PR. It is separate SNMP
-  configuration work and was not part of the Westy troubleshooter release.
+- Draft PRs #429 (SNMP config lock) and #438 (Bitdefender Phase 2A controls)
+  remain open and are separate work, not part of the Westy troubleshooter
+  release.
 
 The older dated records below remain useful evidence. Where their release
 status conflicts with this stopping point, this section wins.

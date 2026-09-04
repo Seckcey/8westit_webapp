@@ -36,31 +36,13 @@ readiness/acceptance/rollback contract is
 
 ## Founder-gated — Westy troubleshooter activation tails (shipped 2026-09-04)
 
-The code is merged and deployed at `83d10601`, but three tails each need an explicit founder step
-before the features are real in production; every surface fails closed until then. Status and
-evidence live in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md).
-
-1. **Register and apply the Phase 6.3 diagnostics migration**
-   (`portal/db/migrations/2026-09-02_westy_diagnostics.sql`). It is not in the protected catalog —
-   `tools/deploy/migration_lib.sh`, the `deploy-production.yml` choice list, and
-   `tests/repo/deploy_migration.test.js` pin the fixed 25-id selection. Unblocking step:
-   founder-approved catalog registration of the new id (with the server-tooling sync attestation),
-   then a protected `migrate` run. Until then the diagnostics loop fails closed — no
-   `westy_diag_sessions` storage and no `users.westy_permission` column.
-2. **Redeploy the RT backend container** (milepost-rt on Linode 173.255.206.232,
-   `/opt/milepost/realtime`, `docker-compose.app-relay.yml`). It still runs pre-terminal code, so
-   the `/term` browser route does not exist in production. Unblocking step: the documented manual
-   redeploy in
-   [`docs/deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md`](docs/deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md)
-   — the box has no git checkout, so `scp` the entire `realtime/backend/src/*.js` set from current
-   `main` (`cp -a` backup first, never touching `backend/.env` or `backend/data/`), then
-   `docker compose -f docker-compose.app-relay.yml up -d --build milepost-rt`, then the M15
-   proxy-network check. No SSH credential for that host exists on the build machine; this is a
-   founder step.
-3. **Build, sign, and roll out agents 1.23.0/1.24.0** (signing machine; Authenticode stays
-   mandatory and client-by-client approval still applies). Until a device runs 1.24.0+ and
-   advertises the `terminal` capability, the portal terminal page gates itself off honestly
-   ("needs agent 1.24.0").
+**RESOLVED 2026-09-04 — all three tails are done.** The migration was registered (PR #443)
+and applied (protected migrate `33857860687`; tables live, accounts at the fail-closed `'ask'`
+default); the RT container was redeployed (terminal route live, M15 networks verified); agent
+1.24.0 was signed (`33848504197`) and is canarying on FRANKIE_DESKTOP with the `terminal`
+capability. What remains is the founder's per-client rollout call for the wider fleet
+(`fleet_wide=false` until then), recorded in
+[`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md).
 
 ---
 
