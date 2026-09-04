@@ -134,7 +134,7 @@ $levelMeta = westy_diag_level_meta($level);
 // device that cannot run a probe is never offered. Online state is the shared heartbeat rule.
 $devices = [];
 $st = tenant_prepare($pdo,
-    'SELECT a.id, a.hostname, a.display_name, a.os_name, a.last_seen_at, a.heartbeat_secs, c.name AS client_name
+    'SELECT a.id, a.hostname, a.display_name, a.os_name, a.capabilities_json, a.last_seen_at, a.heartbeat_secs, c.name AS client_name
        FROM agents a LEFT JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
       WHERE a.is_archived = 0 AND a.tenant_id = ?
       ORDER BY c.name IS NULL, c.name, a.hostname');
