@@ -6,9 +6,13 @@ Milepost contains a default-off, internal, read-only view over normalized endpoi
 from the separate 8 West Security Gateway. No Bitdefender credential, raw GravityZone response, or
 provider mutation enters Milepost.
 
-The reader source shipped to production on 2026-08-31, but the integration remains disabled and
-tenant-dark. This release is not a live provider connection, proof of endpoint monitoring, or
-authorization to activate the feature.
+The reader source shipped to production on 2026-08-31. On 2026-09-01 the production config was
+activated for exactly the `8west` tenant and connected to the live Security Gateway customer
+**8 West IT**. The gateway and Milepost reader first completed a live read-only sync with a
+zero-device baseline. A later manual sync recorded the first endpoint, `8WV-FRANKIE`; a direct
+read-only provider reconciliation confirmed its online, applied-policy and EDR Sensor evidence.
+This proves the one-device canary connection, not automatic synchronization or complete MDR
+monitoring evidence.
 
 ## Production source release
 
@@ -22,7 +26,37 @@ authorization to activate the feature.
   post-deploy audit [33462203389](https://github.com/Seckcey/8westit_webapp/actions/runs/33462203389)
   all passed.
 - No database migration or provider call ran. The protected workflow preserved `config.php`, so the
-  new strict default-off gate remains closed and the Security navigation is not shown.
+  new strict default-off gate remained closed at source-release time.
+
+## Production canary activation
+
+- Activated: 2026-09-01, tenant allowlist exactly `['8west']`.
+- Gateway source/image: `12f1685b02464da4191523b9e90279339ccff252` from the separate
+  `8_west_it_security` repository.
+- Reader identity: `milepost-reader-v1`, with gateway scope `read` only.
+- Provider evidence: `source_mode=live`, Customer **8 West IT**, active monthly Endpoint Security,
+  endpoint and usage components complete, incidents unavailable, one endpoint.
+- Two successful sync runs are recorded, at `2026-09-01T17:46:01Z` and
+  `2026-09-01T23:50:08Z`. Both were manual; no recurring scheduler is deployed.
+- Direct read-only endpoint detail for `8WV-FRANKIE` reported online state, policy
+  **8 West IT - MDR recommended (workstation)** applied, EDR Sensor enabled, BEST
+  `8.26.9.664`, current product/signatures, and a provider last-seen time. The current gateway
+  snapshot does not yet normalize all of those fields.
+- The license read reports MDR service status and event-correlator capability, but endpoint-specific
+  MDR enrollment is unset. The endpoint `licensed` flag and used-slot count are both zero despite
+  the active service and visible endpoint, so Milepost must present licensing as unresolved rather
+  than infer healthy coverage.
+- The provider endpoint and Milepost agent are not yet explicitly linked; the gateway reports
+  `milepost_linked=false` even though both inventories contain `8WV-FRANKIE`.
+- The production Milepost reader successfully fetched and normalized both `summary` and `endpoints`
+  through the public tenant route. The provider key never entered Milepost.
+- The original ignored production config is retained at
+  `/srv/8west/apps/milepost/config-backups/20260901T174757Z-bitdefender-security-gateway-config.php`.
+- Public unauthenticated access still redirects to login. Signed-in admin visual acceptance passed
+  on 2026-09-01 for the original zero-device baseline: Current endpoint and license-usage
+  components, Unavailable MDR incidents, no mutation controls, and zero browser-console errors.
+  The later one-device state has read-only API evidence but still needs fresh signed-in visual
+  acceptance after the richer Phase 2A reader ships.
 
 ## Ownership
 
@@ -59,23 +93,21 @@ component remains unavailable until the Security Gateway has a sandbox-verified 
 Milepost links a provider endpoint to a device only when the Security Gateway supplies an explicit
 `milepost_agent_id`. This slice does not guess by hostname or FQDN.
 
-## Activation gates
+## Remaining rollout gates
 
-All remain open after the default-off production source release:
+The gateway deployment, protected credentials, dedicated database, exact-company validation, first
+sync, reader configuration, one-tenant activation, first endpoint enrollment, and direct EDR Sensor
+read are closed. The remaining gates are:
 
-1. Confirm current Security Gateway code and contract against the approved GravityZone tenant without
-   placing credentials in source, chat, logs, tickets or databases.
-2. Provision a dedicated Security Gateway database and least-privilege runtime identities.
-3. Install one Security Gateway HMAC credential for Milepost with only the `read` scope.
-4. Deploy one non-production gateway replica and run its additive migrations under a dedicated
-   migration identity.
-5. Provision the exact GravityZone company disabled, validate it, activate it and run one bounded sync.
-6. Reconcile company, license, endpoint and usage results with GravityZone Control Center.
-7. Configure Milepost's ignored server `config.php` with the gateway origin, key ID, protected secret
-   and exactly one canary tenant slug.
-8. Enable the Milepost switch for that canary only and verify signed-in technician presentation,
-   unavailable/stale behavior, mock labeling and tenant isolation.
-9. Obtain separate authorization for production activation and wider tenant allowlisting.
-
-The production source release did not configure a credential, call the provider, deploy the separate
-gateway, migrate a database, allowlist a tenant, or activate the page.
+1. Add recurring synchronization, distributed overlap protection, retry/backoff and visible health;
+   two successful manual runs are not automatic-sync acceptance.
+2. Normalize current endpoint detail and explicitly link the provider endpoint to the unique Milepost
+   device without guessing from hostname alone.
+3. Resolve the contradictory zero endpoint-license/used-slot values before presenting licensing as
+   healthy or billing from them.
+4. Complete MDR Portal contacts, preapproved actions, notifications, and per-endpoint monitoring proof
+   before describing the endpoint as monitored by MDR.
+5. Expand the protected provider key before implementing Policies, Packages, Incidents, Quarantine or
+   Event Push; current read-only probes for those API families return `403`.
+6. Obtain separate authorization before another tenant, live provider action, key change, migration,
+   production configuration change, deployment, merge, or billing integration.
