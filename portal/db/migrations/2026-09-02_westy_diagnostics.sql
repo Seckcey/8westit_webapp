@@ -66,12 +66,14 @@
       creating one named after the constraint.
     - Block comments only, so a pasted copy cannot break on lost newlines.
 
-  AUTHORIZATION: this artifact existing in the repo is NOT authorization to apply it, and it is
-  deliberately NOT yet an entry in the tools/deploy/migration_lib.sh protected catalog (the
-  twenty-five-id selection is pinned by tests/repo/deploy_migration.test.js). Applying it in
-  production requires the separately approved, founder-executed mechanism after catalog
-  registration — precedent: the 2026-07-22 users.email migration. While these tables are absent,
-  the Phase 6.3 diagnostics surface fails closed (no session storage, no permission column read).
+  AUTHORIZATION: this artifact existing in the repo is NOT authorization to apply it. With the
+  founder's 2026-09-04 registration approval it is now the twenty-sixth entry (id
+  westy_diagnostics) in the tools/deploy/migration_lib.sh protected catalog (the twenty-six-id
+  selection is pinned by tests/repo/deploy_migration.test.js) — registration only makes it
+  SELECTABLE. Applying it in production still requires the separately approved, founder-executed
+  protected migrate run under its exact per-id confirmation phrase — precedent: the 2026-07-22
+  users.email migration. Until that run completes and these tables exist, the Phase 6.3
+  diagnostics surface fails closed (no session storage, no permission column read).
 */
 
 SET NAMES utf8mb4;

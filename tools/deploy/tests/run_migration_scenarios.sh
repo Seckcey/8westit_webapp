@@ -290,6 +290,30 @@ if [[ "$SCEN" == westy_failure_outbox_* ]]; then
   ARCHIVEWESTYFAILURE="$PKGWESTYFAILURE/milepost-migration.tar.gz"
 fi
 
+# Package the Westy diagnostics migration's exact LF-normalized blob from an isolated Git tree so the
+# production packager and runner see immutable target bytes without staging developer work.
+ARCHIVEWESTYDIAG=""
+if [[ "$SCEN" == westy_diagnostics_* ]]; then
+  WESTY_DIAG_PACKAGING_ROOT="$WORK/westy-diagnostics-packaging"
+  mkdir -p "$WESTY_DIAG_PACKAGING_ROOT/tools/deploy" \
+    "$WESTY_DIAG_PACKAGING_ROOT/portal/db/migrations"
+  cp "$DEPLOY/build_migration.sh" "$DEPLOY/lib.sh" "$DEPLOY/migration_lib.sh" \
+    "$WESTY_DIAG_PACKAGING_ROOT/tools/deploy/"
+  cp "$ROOT/portal/db/migrations/2026-09-02_westy_diagnostics.sql" \
+    "$WESTY_DIAG_PACKAGING_ROOT/portal/db/migrations/"
+  git -C "$WESTY_DIAG_PACKAGING_ROOT" init -q
+  git -C "$WESTY_DIAG_PACKAGING_ROOT" config core.autocrlf input
+  git -C "$WESTY_DIAG_PACKAGING_ROOT" add tools/deploy portal/db/migrations
+  git -C "$WESTY_DIAG_PACKAGING_ROOT" -c user.name='Milepost Migration Test' \
+    -c user.email='migration-test@invalid.example' commit -qm 'fixture'
+  WESTY_DIAG_TARGET="$(git -C "$WESTY_DIAG_PACKAGING_ROOT" rev-parse HEAD)"
+  PKGWESTYDIAG="$WORK/pkgwestydiag"; mkdir -p "$PKGWESTYDIAG"
+  ( cd "$WESTY_DIAG_PACKAGING_ROOT" && bash tools/deploy/build_migration.sh \
+    "$WESTY_DIAG_TARGET" westy_diagnostics "$PKGWESTYDIAG" ) >/dev/null 2>&1 \
+    || { echo "  [FAIL] could not build the Westy diagnostics migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
+  ARCHIVEWESTYDIAG="$PKGWESTYDIAG/milepost-migration.tar.gz"
+fi
+
 # ── canned applier responses (introspect/apply). Overridden per scenario. ────────────────────────────────
 INTRO_ABSENT='{"action":"introspect","table_exists":false,"schema_ok":false,"row_count":null,"mismatches":["table absent"]}'
 INTRO_OK='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":0,"mismatches":[]}'
@@ -399,6 +423,16 @@ WESTY_FAILURE_INTRO_S1='{"action":"introspect","prerequisites_ok":true,"recovery
 WESTY_FAILURE_INTRO_S2_POPULATED='{"action":"introspect","prerequisites_ok":true,"recovery_state":"S2","table_exists":true,"column_exists":true,"column_ok":true,"schema_ok":true,"partial_create_ok":false,"drift":false,"row_count":5,"row_count_is_westy_object_count":true,"health_row_count":2,"outbox_row_count":3,"mismatches":[]}'
 WESTY_FAILURE_INTRO_DRIFT='{"action":"introspect","prerequisites_ok":true,"recovery_state":"DRIFT","table_exists":true,"column_exists":false,"column_ok":false,"schema_ok":false,"partial_create_ok":false,"drift":true,"row_count":0,"row_count_is_westy_object_count":true,"health_row_count":0,"outbox_row_count":0,"mismatches":["health table absent while outbox exists"]}'
 WESTY_FAILURE_APPLY_OK='{"action":"apply","ok":true,"resumed_from":"S0","prerequisites_ok":true,"recovery_state":"S2","table_exists":true,"column_exists":true,"column_ok":true,"schema_ok":true,"partial_create_ok":false,"drift":false,"row_count":0,"row_count_is_westy_object_count":true,"health_row_count":0,"outbox_row_count":0,"mismatches":[]}'
+
+# Westy diagnostics spans three MySQL auto-commits (users ALTER, sessions CREATE, probe-ledger
+# CREATE). row_count is the exact sum of session plus probe rows, and only the exact empty S1/S2
+# ordered prefixes are resumable.
+WESTY_DIAG_INTRO_S0='{"action":"introspect","prerequisites_ok":true,"recovery_state":"S0","table_exists":false,"column_exists":false,"column_ok":false,"schema_ok":false,"partial_create_ok":false,"drift":false,"row_count":0,"row_count_is_westy_diag_object_count":true,"sessions_row_count":0,"probes_row_count":0,"mismatches":[]}'
+WESTY_DIAG_INTRO_S1='{"action":"introspect","prerequisites_ok":true,"recovery_state":"S1","table_exists":false,"column_exists":true,"column_ok":true,"schema_ok":false,"partial_create_ok":true,"drift":false,"row_count":0,"row_count_is_westy_diag_object_count":true,"sessions_row_count":0,"probes_row_count":0,"mismatches":[]}'
+WESTY_DIAG_INTRO_S2='{"action":"introspect","prerequisites_ok":true,"recovery_state":"S2","table_exists":false,"column_exists":true,"column_ok":true,"schema_ok":false,"partial_create_ok":true,"drift":false,"row_count":0,"row_count_is_westy_diag_object_count":true,"sessions_row_count":0,"probes_row_count":0,"mismatches":[]}'
+WESTY_DIAG_INTRO_S3_POPULATED='{"action":"introspect","prerequisites_ok":true,"recovery_state":"S3","table_exists":true,"column_exists":true,"column_ok":true,"schema_ok":true,"partial_create_ok":false,"drift":false,"row_count":5,"row_count_is_westy_diag_object_count":true,"sessions_row_count":2,"probes_row_count":3,"mismatches":[]}'
+WESTY_DIAG_INTRO_DRIFT='{"action":"introspect","prerequisites_ok":true,"recovery_state":"DRIFT","table_exists":true,"column_exists":false,"column_ok":false,"schema_ok":false,"partial_create_ok":false,"drift":true,"row_count":0,"row_count_is_westy_diag_object_count":true,"sessions_row_count":0,"probes_row_count":0,"mismatches":["diagnostics tables exist without users.westy_permission"]}'
+WESTY_DIAG_APPLY_OK='{"action":"apply","ok":true,"resumed_from":"S0","prerequisites_ok":true,"recovery_state":"S3","table_exists":true,"column_exists":true,"column_ok":true,"schema_ok":true,"partial_create_ok":false,"drift":false,"row_count":0,"row_count_is_westy_diag_object_count":true,"sessions_row_count":0,"probes_row_count":0,"mismatches":[]}'
 
 STUB_INTROSPECT="$WORK/introspect.json"; printf '%s' "$INTRO_ABSENT" > "$STUB_INTROSPECT"
 STUB_APPLY="$WORK/apply.json";           printf '%s' "$APPLY_OK"    > "$STUB_APPLY"
@@ -569,6 +603,12 @@ run_migrate_westy_failure_outbox() { # <mode> — local provider health plus ded
   OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
         MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_SELECTED_ID=westy_failure_outbox \
         bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVEWESTYFAILURE" 2>&1)"; RC=$?
+}
+
+run_migrate_westy_diagnostics() { # <mode> — users permission column plus session/probe ledger
+  OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+        MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_SELECTED_ID=westy_diagnostics \
+        bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVEWESTYDIAG" 2>&1)"; RC=$?
 }
 
 seed_receipt() { # writes a matching receipt so the idempotent-retry path can find one. Args: <id> <exec_sha>
@@ -1187,6 +1227,30 @@ seed_westy_failure_outbox_receipt() {
   "kind": "milepost-migration-receipt",
   "migrationId": "westy_failure_outbox",
   "table": "westy_failure_outbox",
+  "checksum": "$exec_sha",
+  "targetSha": "$target",
+  "appliedAtUtc": "$ts",
+  "backupFile": "$(basename "$backup")",
+  "backupSha256": "$sha",
+  "verification": "ok"
+}
+JSON
+}
+
+seed_westy_diagnostics_receipt() {
+  local target ts backup sha exec_sha
+  target="${1:-$WESTY_DIAG_TARGET}"; ts="${2:-20260902T200000Z}"
+  backup="$BK/milepost-dbbackup-$ts-$target.sql"
+  printf '%s\n' '-- verified Westy diagnostics receipt backup' \
+    'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
+  sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
+  exec_sha="$(cd "$WESTY_DIAG_PACKAGING_ROOT" && bash -c \
+    'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field westy_diagnostics exec_sha256')"
+  cat > "$BK/milepost-migration-receipt-$ts-$target.json" <<JSON
+{
+  "kind": "milepost-migration-receipt",
+  "migrationId": "westy_diagnostics",
+  "table": "westy_diag_probes",
   "checksum": "$exec_sha",
   "targetSha": "$target",
   "appliedAtUtc": "$ts",
@@ -3067,6 +3131,106 @@ case "$SCEN" in
       || fail "Westy failure outbox drift refusal created a backup"
     [[ "$(migration_receipt_count westy_failure_outbox)" == "0" ]] \
       || fail "Westy failure outbox drift refusal wrote a receipt"
+    finish ;;
+
+  westy_diagnostics_audit)
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          bash "$DEPLOY/remote_migrate.sh" audit "$ARCHIVEWESTYDIAG" 2>&1)"; RC=$?
+    (( RC == 0 )) || fail "Westy diagnostics audit exited $RC: $OUT"
+    grep -q "MIGRATION AUDIT" <<<"$OUT" || fail "Westy diagnostics audit did not print the plan"
+    grep -q "no database connection" <<<"$OUT" || fail "Westy diagnostics audit did not stay DB-free"
+    grep -Eqi "westy_permission.*append-only probe ledger" <<<"$OUT" \
+      || fail "Westy diagnostics audit lost its exact bounded action: $OUT"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] || fail "Westy diagnostics audit wrote evidence"
+    finish ;;
+
+  westy_diagnostics_apply_success)
+    printf '%s' "$WESTY_DIAG_INTRO_S0" > "$STUB_INTROSPECT"
+    printf '%s' "$WESTY_DIAG_APPLY_OK" > "$STUB_APPLY"
+    run_migrate_westy_diagnostics apply
+    (( RC == 0 )) || fail "Westy diagnostics fresh apply exited $RC: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "Westy diagnostics fresh apply did not report success: $OUT"
+    grep -qi "no probe generated, approved, dispatched, or executed" <<<"$OUT" \
+      || fail "Westy diagnostics fresh apply lost its no-action boundary: $OUT"
+    [[ "$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "Westy diagnostics fresh apply did not preserve exactly one backup"
+    [[ "$(find "$BK" -name 'milepost-migration-intent-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "Westy diagnostics fresh apply did not write exactly one intent"
+    [[ "$(migration_receipt_count westy_diagnostics)" == "1" ]] \
+      || fail "Westy diagnostics fresh apply did not write exactly one receipt"
+    [[ -z "$(find "$BK" -name '.mp-migrate-defaults-*.cnf' 2>/dev/null)" ]] \
+      || fail "Westy diagnostics fresh apply left the backup credentials file behind"
+    finish ;;
+
+  westy_diagnostics_s1_resume)
+    printf '%s' "$WESTY_DIAG_INTRO_S1" > "$STUB_INTROSPECT"
+    printf '%s' "$WESTY_DIAG_APPLY_OK" > "$STUB_APPLY"
+    run_migrate_westy_diagnostics apply
+    (( RC == 0 )) || fail "Westy diagnostics S1 resume exited $RC: $OUT"
+    grep -q "resume only the pinned session/probe CREATEs" <<<"$OUT" \
+      || fail "Westy diagnostics S1 resume did not name the bounded resume steps: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "Westy diagnostics S1 resume did not finish: $OUT"
+    [[ "$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "Westy diagnostics S1 resume did not create one fresh verified backup"
+    [[ "$(migration_receipt_count westy_diagnostics)" == "1" ]] \
+      || fail "Westy diagnostics S1 resume lacks exactly one receipt"
+    finish ;;
+
+  westy_diagnostics_s2_resume)
+    printf '%s' "$WESTY_DIAG_INTRO_S2" > "$STUB_INTROSPECT"
+    printf '%s' "$WESTY_DIAG_APPLY_OK" > "$STUB_APPLY"
+    run_migrate_westy_diagnostics apply
+    (( RC == 0 )) || fail "Westy diagnostics S2 resume exited $RC: $OUT"
+    grep -q "resume only the pinned probe-ledger CREATE" <<<"$OUT" \
+      || fail "Westy diagnostics S2 resume did not name the bounded third auto-commit: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "Westy diagnostics S2 resume did not finish: $OUT"
+    [[ "$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "Westy diagnostics S2 resume did not create one fresh verified backup"
+    [[ "$(migration_receipt_count westy_diagnostics)" == "1" ]] \
+      || fail "Westy diagnostics S2 resume lacks exactly one receipt"
+    finish ;;
+
+  westy_diagnostics_populated_without_receipt_refuses)
+    printf '%s' "$WESTY_DIAG_INTRO_S3_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    run_migrate_westy_diagnostics apply
+    (( RC != 0 )) || fail "Westy diagnostics should refuse populated S3 without a receipt"
+    grep -Eqi "not an admitted S0/S1/S2 state without a receipt|manual review" <<<"$OUT" \
+      || fail "Westy diagnostics unreceipted-populated refusal was not explicit: $OUT"
+    [[ -z "$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null)" ]] \
+      || fail "Westy diagnostics unreceipted-populated refusal created a backup"
+    [[ "$(migration_receipt_count westy_diagnostics)" == "0" ]] \
+      || fail "Westy diagnostics unreceipted-populated refusal wrote a receipt"
+    finish ;;
+
+  westy_diagnostics_populated_idempotent_retry)
+    printf '%s' "$WESTY_DIAG_INTRO_S3_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_westy_diagnostics_receipt
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_westy_diagnostics apply
+    (( RC == 0 )) || fail "Westy diagnostics populated retry exited $RC: $OUT"
+    grep -q "MIGRATION ALREADY APPLIED" <<<"$OUT" \
+      || fail "Westy diagnostics populated retry was not reported: $OUT"
+    grep -q "2 sessions and 3 probe rows preserved" <<<"$OUT" \
+      || fail "Westy diagnostics populated retry lost its row evidence: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "Westy diagnostics populated retry created a new backup"
+    [[ "$(migration_receipt_count westy_diagnostics)" == "1" ]] \
+      || fail "Westy diagnostics populated retry replaced or duplicated its receipt"
+    finish ;;
+
+  westy_diagnostics_drift_refuses)
+    printf '%s' "$WESTY_DIAG_INTRO_DRIFT" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    run_migrate_westy_diagnostics apply
+    (( RC != 0 )) || fail "Westy diagnostics should refuse drift"
+    grep -Eqi "not an admitted S0/S1/S2 state without a receipt|manual review" <<<"$OUT" \
+      || fail "Westy diagnostics drift refusal was not explicit: $OUT"
+    [[ -z "$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null)" ]] \
+      || fail "Westy diagnostics drift refusal created a backup"
+    [[ "$(migration_receipt_count westy_diagnostics)" == "0" ]] \
+      || fail "Westy diagnostics drift refusal wrote a receipt"
     finish ;;
 
   migrate_audit)
