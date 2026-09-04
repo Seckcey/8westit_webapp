@@ -150,16 +150,24 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `83d10601ef83d65606e70db505bed9e9940faa51` is the accepted live portal state as of 2026-09-04.
-> PR #439 shipped the Westy troubleshooter (EncodedCommand job runner, Phase 6.3 Westy diagnostics
-> loop, Phase 6.4 real-time terminal) and PR #440 pinned the agent assertion harness at 868.
-> Exact-main push CI `33824489469`, protected audit `33824950980`, and deployment `33825039292`
-> passed; backup receipt
+> `fad0212961b96a760e10e07e20239cda49151686` is the accepted live portal state as of 2026-09-04.
+> PR #445 fixed the Westy diagnostics session page's device picker (its SELECT omitted
+> `capabilities_json`; the capability check fails closed on the absent key, so every device was
+> refused). Exact-main push CI `33914307857`, protected audit `33915021540`, and deployment
+> `33915094171` passed; backup receipt
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260904T201318Z-fad0212961b96a760e10e07e20239cda49151686.gpugk5`.
+> No migration ran. **Next `expected_current_sha=fad0212961b96a760e10e07e20239cda49151686`.**
+>
+> Earlier accepted production, now historical:
+> `83d10601ef83d65606e70db505bed9e9940faa51` carried the Westy troubleshooter closeout — PR #439
+> shipped the Westy troubleshooter (EncodedCommand job runner, Phase 6.3 Westy diagnostics loop,
+> Phase 6.4 real-time terminal) and PR #440 pinned the agent assertion harness at 868. Exact-main
+> push CI `33824489469`, protected audit `33824950980`, and deployment `33825039292` passed on
+> 2026-09-04; backup receipt
 > `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260904T011542Z-83d10601ef83d65606e70db505bed9e9940faa51.MWfRXG`.
-> No migration ran: the Phase 6.3 diagnostics migration is not yet registered in the protected
-> catalog, the RT backend container has not yet been redeployed, and agents 1.23.0/1.24.0 are not
-> signed or rolled out — three founder-gated tails recorded in the roadmap. **Next
-> `expected_current_sha=83d10601ef83d65606e70db505bed9e9940faa51`.**
+> The Phase 6.3 diagnostics migration, the RT backend terminal redeploy, and the signed
+> 1.23.0/1.24.0 agent rollout were completed as founder-gated activation tails under this release;
+> the same-day picker-fix release above superseded it.
 >
 > Earlier accepted production, now historical:
 > `2657eff4dc7010164571c02ce3718fb441579d4d` carried the network push-install enrollment
