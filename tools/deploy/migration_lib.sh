@@ -2,7 +2,7 @@
 # Milepost deploy — PROTECTED MIGRATION CATALOG + verifiers (Phase 4A.4).
 #
 # This is the SOLE authority for which migration may ever be applied by the protected mechanism. It is a
-# FIXED, hardcoded allow-list (currently twenty-four entries: the 4A.4 approval table, the 4A.8 ENUM widen that
+# FIXED, hardcoded allow-list (currently twenty-six entries: the 4A.4 approval table, the 4A.8 ENUM widen that
 # adds the 'assistant' subject kind to it, the 6.1c governed-host-isolation column + action seed, the
 # 6.1c jobs.job_type ENUM widen that lets the dispatch table store the two isolation job types, the
 # Phase 7 T-2 tenancy schema — the tenants anchor table plus the additive tenant_id columns, foreign keys
@@ -10,7 +10,10 @@
 # automated MSP provisioning receipt table, the per-user onboarding tutorial state table, and recurring
 # patch schedules plus their rollout/restart-verification linkage, the ordered Self-Healing/script-library
 # foundation chain, its dark Mine publisher-history index tail, Smarter Alerts workflow state, and the
-# managed-customer clients identity plus durable lifecycle outbox).
+# managed-customer clients identity plus durable lifecycle outbox, the dormant destination-specific 8 West
+# ID binding/outbox foundation, Westy's provider-health plus failure-only outbox pair, and the Phase 6.3
+# Westy diagnostics per-user permission column plus tenant-owned session and append-only probe-ledger
+# tables).
 # There is NO arbitrary-path, arbitrary-SQL, arbitrary-command,
 # database-name, or URL input anywhere: a caller may only name a pinned identifier, and every pinned value
 # (repository path, full-file SHA-256, executable-section SHA-256, git file mode, size cap, target table)
@@ -22,7 +25,7 @@
 #
 # shellcheck shell=bash
 
-# ── The fixed catalog. The ONLY selectable identifiers are the twenty-three pinned below. ───────────────
+# ── The fixed catalog. The ONLY selectable identifiers are the twenty-six pinned below. ─────────────────
 # Fields are pinned to the exact migration committed at repository path REPO_PATH. FULL_SHA256 pins the
 # whole file (LF-normalized, as git stores it); EXEC_SHA256 pins the executable section (from the first
 # `SET NAMES utf8mb4;` through EOF) — the same value the runtime guard freezes. TABLE is the migration's
@@ -337,9 +340,22 @@ MPM_SIZE_BYTES_WESTY_FAILURE_OUTBOX="3458"
 MPM_MAX_BYTES_WESTY_FAILURE_OUTBOX="65536"
 MPM_TABLE_WESTY_FAILURE_OUTBOX="westy_failure_outbox"
 
+# Phase 6.3 Westy remote diagnostics: one additive users.westy_permission level column followed by
+# the tenant-owned diagnostics session table and the append-only probe ledger. The migration inserts
+# no rows, changes no existing account's level (every account keeps the fail-closed 'ask' default),
+# and generates, approves, dispatches, or executes no probe by itself.
+MPM_ID_WESTY_DIAGNOSTICS="westy_diagnostics"
+MPM_REPO_PATH_WESTY_DIAGNOSTICS="portal/db/migrations/2026-09-02_westy_diagnostics.sql"
+MPM_FULL_SHA256_WESTY_DIAGNOSTICS="c3e0d3de282e5a45b48ce1bd692a09665185a762dd72bcf7bd35e3ee7c48daa5"
+MPM_EXEC_SHA256_WESTY_DIAGNOSTICS="15205e4db9710c9a4ce8c2355a23505538c7e485bbb3810a2b45768bced5fccf"
+MPM_MODE_WESTY_DIAGNOSTICS="100644"
+MPM_SIZE_BYTES_WESTY_DIAGNOSTICS="9837"
+MPM_MAX_BYTES_WESTY_DIAGNOSTICS="65536"
+MPM_TABLE_WESTY_DIAGNOSTICS="westy_diag_probes"
+
 # mpm_is_known_id <id> — succeed ONLY for an allow-listed identifier. Never expands or evals input.
 mpm_is_known_id() {
-  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "${1:-}" == "$MPM_ID_SELF_HEALING_V2" || "${1:-}" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" || "${1:-}" == "$MPM_ID_SMARTER_ALERTS" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" || "${1:-}" == "$MPM_ID_WESTY_FAILURE_OUTBOX" ]]
+  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "${1:-}" == "$MPM_ID_SELF_HEALING_V2" || "${1:-}" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" || "${1:-}" == "$MPM_ID_SMARTER_ALERTS" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" || "${1:-}" == "$MPM_ID_WESTY_FAILURE_OUTBOX" || "${1:-}" == "$MPM_ID_WESTY_DIAGNOSTICS" ]]
 }
 
 # mpm_field <id> <field> — echo a pinned value for a KNOWN id. field ∈ {path,full_sha256,exec_sha256,mode,
@@ -423,6 +439,9 @@ mpm_field() {
   elif [[ "$id" == "$MPM_ID_WESTY_FAILURE_OUTBOX" ]]; then
     path="$MPM_REPO_PATH_WESTY_FAILURE_OUTBOX"; full="$MPM_FULL_SHA256_WESTY_FAILURE_OUTBOX"; esha="$MPM_EXEC_SHA256_WESTY_FAILURE_OUTBOX"
     mode="$MPM_MODE_WESTY_FAILURE_OUTBOX"; cap="$MPM_MAX_BYTES_WESTY_FAILURE_OUTBOX"; table="$MPM_TABLE_WESTY_FAILURE_OUTBOX"
+  elif [[ "$id" == "$MPM_ID_WESTY_DIAGNOSTICS" ]]; then
+    path="$MPM_REPO_PATH_WESTY_DIAGNOSTICS"; full="$MPM_FULL_SHA256_WESTY_DIAGNOSTICS"; esha="$MPM_EXEC_SHA256_WESTY_DIAGNOSTICS"
+    mode="$MPM_MODE_WESTY_DIAGNOSTICS"; cap="$MPM_MAX_BYTES_WESTY_DIAGNOSTICS"; table="$MPM_TABLE_WESTY_DIAGNOSTICS"
   else
     # Every allow-listed id has an EXPLICIT branch above. A trailing catch-all branch used to resolve to
     # the last entry's pins, so adding an id to mpm_is_known_id while forgetting it here would have
@@ -449,7 +468,7 @@ mpm_field() {
 # absolute/traversal/backslash/unexpected names — a fail-closed drop-in for mp_inspect_and_extract_archive's
 # entry validator.
 mpm_migration_entry_ok() {
-  local n="$1" isdir=0 base4 base8 base61c base61cje base7t2 base7t6 baseprov baseonboard basepatch basesnmp basesnmpclient basesnmphealth basesnmpalerts basesnmpinterfaces basesnmplldp basesnmpifh basesnmpnrules baseselfhealing basecatalogprovenance basecommunity basemineindex basesmarteralerts basemanagedcustomer basewestyfailure
+  local n="$1" isdir=0 base4 base8 base61c base61cje base7t2 base7t6 baseprov baseonboard basepatch basesnmp basesnmpclient basesnmphealth basesnmpalerts basesnmpinterfaces basesnmplldp basesnmpifh basesnmpnrules baseselfhealing basecatalogprovenance basecommunity basemineindex basesmarteralerts basemanagedcustomer basewestyfailure basewestydiag
   base4="$(basename "$MPM_REPO_PATH_PHASE4A4")"
   base8="$(basename "$MPM_REPO_PATH_PHASE4A8")"
   base61c="$(basename "$MPM_REPO_PATH_PHASE6_1C")"
@@ -475,6 +494,7 @@ mpm_migration_entry_ok() {
   basemanagedcustomer="$(basename "$MPM_REPO_PATH_MANAGED_CUSTOMER_OUTBOX")"
   basemanagedcustomeridentity="$(basename "$MPM_REPO_PATH_MANAGED_CUSTOMER_IDENTITY_OUTBOX")"
   basewestyfailure="$(basename "$MPM_REPO_PATH_WESTY_FAILURE_OUTBOX")"
+  basewestydiag="$(basename "$MPM_REPO_PATH_WESTY_DIAGNOSTICS")"
   [[ -n "$n" ]] || return 1
   [[ "$n" != /* ]] || return 1          # no absolute
   [[ "$n" != *\\* ]] || return 1        # no backslash / escaped control char
@@ -486,7 +506,7 @@ mpm_migration_entry_ok() {
   fi
   case "$n" in
     manifests/migration-metadata.json) return 0 ;;
-    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" || "$n" == "migration/$basesnmphealth" || "$n" == "migration/$basesnmpalerts" || "$n" == "migration/$basesnmpinterfaces" || "$n" == "migration/$basesnmplldp" || "$n" == "migration/$basesnmpifh" || "$n" == "migration/$basesnmpnrules" || "$n" == "migration/$baseselfhealing" || "$n" == "migration/$basecatalogprovenance" || "$n" == "migration/$basecommunity" || "$n" == "migration/$basemineindex" || "$n" == "migration/$basesmarteralerts" || "$n" == "migration/$basemanagedcustomer" || "$n" == "migration/$basemanagedcustomeridentity" || "$n" == "migration/$basewestyfailure" ]] && return 0; return 1 ;;
+    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" || "$n" == "migration/$basesnmphealth" || "$n" == "migration/$basesnmpalerts" || "$n" == "migration/$basesnmpinterfaces" || "$n" == "migration/$basesnmplldp" || "$n" == "migration/$basesnmpifh" || "$n" == "migration/$basesnmpnrules" || "$n" == "migration/$baseselfhealing" || "$n" == "migration/$basecatalogprovenance" || "$n" == "migration/$basecommunity" || "$n" == "migration/$basemineindex" || "$n" == "migration/$basesmarteralerts" || "$n" == "migration/$basemanagedcustomer" || "$n" == "migration/$basemanagedcustomeridentity" || "$n" == "migration/$basewestyfailure" || "$n" == "migration/$basewestydiag" ]] && return 0; return 1 ;;
     *) return 1 ;;
   esac
 }
@@ -520,6 +540,7 @@ mpm_id_for_basename() {
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_MANAGED_CUSTOMER_OUTBOX")" ]]; then printf '%s\n' "$MPM_ID_MANAGED_CUSTOMER_OUTBOX"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_MANAGED_CUSTOMER_IDENTITY_OUTBOX")" ]]; then printf '%s\n' "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_WESTY_FAILURE_OUTBOX")" ]]; then printf '%s\n' "$MPM_ID_WESTY_FAILURE_OUTBOX"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_WESTY_DIAGNOSTICS")" ]]; then printf '%s\n' "$MPM_ID_WESTY_DIAGNOSTICS"; return 0; fi
   return 1
 }
 
@@ -567,6 +588,9 @@ mpm_verify_file() {
   fi
   if [[ "$id" == "$MPM_ID_WESTY_FAILURE_OUTBOX" && "$size" != "$MPM_SIZE_BYTES_WESTY_FAILURE_OUTBOX" ]]; then
     mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_WESTY_FAILURE_OUTBOX}-byte blob: refused"
+  fi
+  if [[ "$id" == "$MPM_ID_WESTY_DIAGNOSTICS" && "$size" != "$MPM_SIZE_BYTES_WESTY_DIAGNOSTICS" ]]; then
+    mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_WESTY_DIAGNOSTICS}-byte blob: refused"
   fi
 
   local want_full got_full want_exec got_exec
