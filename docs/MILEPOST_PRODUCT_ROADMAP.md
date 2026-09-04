@@ -4,24 +4,31 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-08-31.
+Last revised: 2026-09-04.
 
-### Current stopping point — 2026-08-31
+### Current stopping point — 2026-09-04
 
-- Production is running `794ad3cc438382cc3772f69e86cc9735f3317a04`.
+- Production is running `83d10601ef83d65606e70db505bed9e9940faa51`.
   The next protected release must use
-  `expected_current_sha=794ad3cc438382cc3772f69e86cc9735f3317a04`.
-  That release includes the corrected 8 West ID handoff, so an already signed-in
-  suite user is not asked to authenticate to Milepost a second time.
+  `expected_current_sha=83d10601ef83d65606e70db505bed9e9940faa51`.
+  That release is the Westy troubleshooter closeout: PR #439 merged as
+  `535ba08c07648d2e3fc99153d3c46daa8a39b1a5` (EncodedCommand job runner,
+  Phase 6.3 Westy diagnostics, Phase 6.4 real-time terminal) plus CI-pin fix
+  PR #440 (agent assertion harness 818 → 868). Exact-main push CI
+  `33824489469`, protected audit `33824950980`, and protected deploy
+  `33825039292` passed on 2026-09-04 (`migration=none`; backup receipt
+  `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260904T011542Z-83d10601ef83d65606e70db505bed9e9940faa51.MWfRXG`).
+- `2657eff4dc7010164571c02ce3718fb441579d4d` (network push-install
+  enrollment follow-through) is now historical: it deployed on 2026-09-01
+  (audit `33466331251`, deploy `33466422560`) and the 2026-09-04 release above
+  superseded it. The 2026-08-31 revision of this section still recorded it as
+  merged-but-not-deployed; the 2026-09-01 deploy makes that reading stale.
 - Customer Service Tools PR #427 merged as
   `949210df5bf0e15249de84e6ab0b4423443ef05b`, was installed, and passed the
   controlled 8 West Lifestyle onboarding test. The temporary identity worker
   was turned back off after the test.
-- Default-branch commit `2657eff4dc7010164571c02ce3718fb441579d4d`
-  is newer than production. Its user-facing difference is the network
-  push-install enrollment follow-through; it is merged but not yet live.
-- Draft PR #429 is the only open Milepost PR. It is separate SNMP configuration
-  work and is not part of the sign-in or Customer Service Tools release.
+- Draft PR #429 remains the only open Milepost PR. It is separate SNMP
+  configuration work and was not part of the Westy troubleshooter release.
 
 The older dated records below remain useful evidence. Where their release
 status conflicts with this stopping point, this section wins.
@@ -54,6 +61,58 @@ See the
 canonical [`resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md),
 [`Frankie canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md), and
 [`production activation record`](deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
+
+### Westy troubleshooter closeout — phases 1, 6.3, and 6.4 shipped (2026-09-04; deployed)
+
+PR #439 merged as `535ba08c07648d2e3fc99153d3c46daa8a39b1a5`; the CI-pin fix PR #440 merged as
+`83d10601ef83d65606e70db505bed9e9940faa51`. Exact-main push CI `33824489469`, protected audit
+`33824950980`, and protected deploy `33825039292` passed; production advanced from
+`2657eff4dc7010164571c02ce3718fb441579d4d` (itself deployed 2026-09-01, now historical) with
+`migration=none` and a verified backup. Test evidence: agent harness 868/868 (the pin moved 818 →
+868 in `ci.yml` and four guard files via PR #440), realtime backend 82/82, portal suites
+terminal_grant 59, capabilities 71, terminal 25, westy_perm 29, westy_diag 83, repo guards green,
+and two-tenant DB isolation green (a fixture stub was added for `westy_diag_sessions`).
+
+- **Phase 1 — PowerShell jobs run with full syntax.** The agent JobRunner executes jobs through
+  `-EncodedCommand` instead of lossy single-line mangling, spilling to a temp file past 24k
+  characters. Agent 1.23.0.
+- **Phase 6.3 — Westy remote diagnostics loop with per-user permission levels (Ask first / Auto /
+  YOLO).** Probe-policy classifier `portal/lib/westy_probe_policy.php`, permission model
+  `portal/lib/westy_perm.php`, the loop `portal/lib/westy_diag.php` behind
+  `portal/public/api/assistant_diag.php` (start/poll/approve/deny/abort), the UI
+  `portal/public/westy_diag.php` plus the `account.php` picker, and migration
+  `portal/db/migrations/2026-09-02_westy_diagnostics.sql` (`users.westy_permission`,
+  `westy_diag_sessions`, `westy_diag_probes`). Spec:
+  [`PHASE_6_3_WESTY_DIAGNOSTICS.md`](PHASE_6_3_WESTY_DIAGNOSTICS.md).
+- **Phase 6.4 — real-time ConPTY terminal over milepost.v1.** Agent `TerminalManager.cs` hosts
+  ConPTY `powershell.exe` sessions (2-session cap, 15-minute idle, 2-hour max age, socket-loss
+  teardown) in agent 1.24.0, which advertises the `terminal` capability; the RT backend adds the
+  `/term` browser route and the `POST /svc-term-open` broker
+  (`realtime/backend/src/terminal.js`); the portal adds `terminal.php` (vendored xterm.js 5.5.0)
+  and `terminal_open.php`. The open grant is rooted in the agent's own token digest
+  (`agents.auth_token_hash`), so the agent verifies the HMAC before any ConPTY work; the ticket is
+  rooted in `service_secret`. Spec:
+  [`PHASE_6_4_REALTIME_TERMINAL.md`](PHASE_6_4_REALTIME_TERMINAL.md).
+
+**Three founder-gated tails are honestly NOT done:**
+
+1. **The 6.3 migration is not registered in the protected catalog and was not applied**
+   (`migration=none`). `tools/deploy/migration_lib.sh`, the `deploy-production.yml` choice list,
+   and `tests/repo/deploy_migration.test.js` pin the fixed 25-id selection; adding one is a
+   founder-approved catalog registration plus a protected `migrate` run. Until then the
+   diagnostics surface fails closed — no session storage and no `westy_permission` column.
+2. **The production RT backend container still runs pre-terminal code** (milepost-rt on Linode
+   173.255.206.232, `/opt/milepost/realtime`, `docker-compose.app-relay.yml`), so the `/term`
+   browser route does not exist in production yet. The documented manual redeploy in
+   [`deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md`](deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md)
+   applies — the box has no git checkout, so the entire `realtime/backend/src/*.js` set is copied
+   from current `main` (`cp -a` backup first), then
+   `docker compose -f docker-compose.app-relay.yml up -d --build milepost-rt`, then the M15
+   proxy-network check. No SSH credential for that host exists on the build machine; this is a
+   founder step.
+3. **Agents 1.23.0/1.24.0 are not built, signed, or rolled out** (signing machine). Until a device
+   runs 1.24.0+ and advertises `terminal`, the portal terminal page gates it off honestly
+   ("needs agent 1.24.0").
 
 ### Customer Service Tools ownership boundary (2026-08-26)
 
