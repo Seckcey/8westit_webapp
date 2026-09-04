@@ -45,6 +45,8 @@ test('page discipline: auth, internal roles, CSRF, tenant seam, capability-filte
     'both agents and clients carry an explicit tenant predicate');
   assert.match(PAGE, /mp_agent_supports_capability\(\$a, 'powershell_jobs'\)/,
     'only PowerShell-capable (Windows) devices are offered');
+  assert.match(PAGE, /SELECT a\.id, a\.hostname, a\.display_name, a\.os_name, a\.capabilities_json/,
+    'the picker selects capabilities_json — mp_agent_has_capability fails closed on an absent key');
   assert.match(PAGE, /\$a\['_online'\] \? '' : ' disabled'/, 'offline devices are disabled in the picker');
   assert.match(PAGE, /agent_is_online\(/, 'online state is shown via the shared heartbeat rule');
 });
