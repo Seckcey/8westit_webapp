@@ -40,7 +40,7 @@ wd_verify_check(array_keys(wd_expected_sessions_columns()) === [
     'id','session_id','seq','hypothesis','explanation','script','script_sha256','class','decision',
     'job_id','result_excerpt','created_at','decided_at',
 ], 'protected schema contract pins every ordered column in both new tables');
-wd_verify_check(wd_expected_permission_column() === wd_column("enum('ask','auto','yolo')",false,'ask','','utf8mb4_bin'),
+wd_verify_check(wd_expected_permission_column() === wd_column("enum('ask','auto','yolo')",false,'ask','','utf8mb4_0900_ai_ci'),
     'the fail-closed ask/auto/yolo permission column is pinned exactly');
 wd_verify_check(wd_expected_sessions_indexes() === [
     'PRIMARY'=>wd_index(['id'],true),
@@ -63,7 +63,7 @@ wd_verify_check(array_keys(wd_expected_sessions_foreign_keys('synthetic')) === [
     && wd_expected_probes_foreign_keys('synthetic')['fk_westy_probes_job']['delete_rule']==='SET NULL',
     'every foreign key and its deliberate ON DELETE rule is pinned');
 $catalogSessions=[
-    'exists'=>true,'meta'=>['engine'=>'innodb','collation'=>'utf8mb4_bin'],
+    'exists'=>true,'meta'=>['engine'=>'innodb','collation'=>'utf8mb4_0900_ai_ci'],
     'columns'=>wd_expected_sessions_columns(),'indexes'=>wd_expected_sessions_indexes(),
     'foreign_keys'=>wd_expected_sessions_foreign_keys('synthetic'),'checks'=>[],'triggers'=>[],
 ];

@@ -105,9 +105,11 @@ function wd_column(string $type, bool $nullable, mixed $default, string $extra =
     ];
 }
 
+/** The migration declares DEFAULT CHARSET=utf8mb4 without COLLATE (the schema.sql convention), so
+ * MySQL 8 assigns the charset's own default collation — utf8mb4_0900_ai_ci — not the schema default. */
 function wd_expected_permission_column(): array
 {
-    return wd_column("enum('ask','auto','yolo')", false, 'ask', '', 'utf8mb4_bin');
+    return wd_column("enum('ask','auto','yolo')", false, 'ask', '', 'utf8mb4_0900_ai_ci');
 }
 
 /** @return array<string,array<string,mixed>> */
@@ -118,10 +120,10 @@ function wd_expected_sessions_columns(): array
         'tenant_id'=>wd_column('int unsigned',false,null),
         'user_id'=>wd_column('int unsigned',true,null),
         'agent_id'=>wd_column('int unsigned',false,null),
-        'problem'=>wd_column('text',false,null,'','utf8mb4_bin'),
-        'status'=>wd_column("enum('active','awaiting_approval','done','aborted','error')",false,'active','','utf8mb4_bin'),
-        'permission_snapshot'=>wd_column('char(4)',false,'ask','','utf8mb4_bin'),
-        'report'=>wd_column('mediumtext',true,null,'','utf8mb4_bin'),
+        'problem'=>wd_column('text',false,null,'','utf8mb4_0900_ai_ci'),
+        'status'=>wd_column("enum('active','awaiting_approval','done','aborted','error')",false,'active','','utf8mb4_0900_ai_ci'),
+        'permission_snapshot'=>wd_column('char(4)',false,'ask','','utf8mb4_0900_ai_ci'),
+        'report'=>wd_column('mediumtext',true,null,'','utf8mb4_0900_ai_ci'),
         'created_at'=>wd_column('datetime',false,'current_timestamp','default_generated'),
         'closed_at'=>wd_column('datetime',true,null),
     ];
@@ -134,14 +136,14 @@ function wd_expected_probes_columns(): array
         'id'=>wd_column('int unsigned',false,null,'auto_increment'),
         'session_id'=>wd_column('int unsigned',false,null),
         'seq'=>wd_column('int unsigned',false,null),
-        'hypothesis'=>wd_column('varchar(500)',false,'','','utf8mb4_bin'),
-        'explanation'=>wd_column('varchar(2000)',false,'','','utf8mb4_bin'),
-        'script'=>wd_column('mediumtext',false,null,'','utf8mb4_bin'),
-        'script_sha256'=>wd_column('char(64)',false,null,'','utf8mb4_bin'),
-        'class'=>wd_column("enum('read_only','mutating','unknown')",false,'unknown','','utf8mb4_bin'),
-        'decision'=>wd_column("enum('auto','approved','denied','pending')",false,'pending','','utf8mb4_bin'),
+        'hypothesis'=>wd_column('varchar(500)',false,'','','utf8mb4_0900_ai_ci'),
+        'explanation'=>wd_column('varchar(2000)',false,'','','utf8mb4_0900_ai_ci'),
+        'script'=>wd_column('mediumtext',false,null,'','utf8mb4_0900_ai_ci'),
+        'script_sha256'=>wd_column('char(64)',false,null,'','utf8mb4_0900_ai_ci'),
+        'class'=>wd_column("enum('read_only','mutating','unknown')",false,'unknown','','utf8mb4_0900_ai_ci'),
+        'decision'=>wd_column("enum('auto','approved','denied','pending')",false,'pending','','utf8mb4_0900_ai_ci'),
         'job_id'=>wd_column('int unsigned',true,null),
-        'result_excerpt'=>wd_column('text',true,null,'','utf8mb4_bin'),
+        'result_excerpt'=>wd_column('text',true,null,'','utf8mb4_0900_ai_ci'),
         'created_at'=>wd_column('datetime',false,'current_timestamp','default_generated'),
         'decided_at'=>wd_column('datetime',true,null),
     ];
@@ -260,7 +262,7 @@ function wd_table_mismatches(array $actual, array $columns, array $indexes, arra
 {
     if (($actual['exists'] ?? false) !== true) return ['table is absent'];
     $m=[];
-    if (($actual['meta'] ?? null) !== ['engine'=>'innodb','collation'=>'utf8mb4_bin']) $m[]='table metadata mismatch';
+    if (($actual['meta'] ?? null) !== ['engine'=>'innodb','collation'=>'utf8mb4_0900_ai_ci']) $m[]='table metadata mismatch';
     if (($actual['columns'] ?? null) !== $columns) $m[]='columns mismatch';
     if (($actual['indexes'] ?? null) !== $indexes) $m[]='indexes mismatch';
     if (($actual['foreign_keys'] ?? null) !== $foreignKeys) $m[]='foreign keys mismatch';
