@@ -137,6 +137,18 @@ return [
         'suite_tenant_id' => 1,
     ],
 
+    // --- Milepost -> Coastmark current device-count evidence for draft billing ---
+    // Dedicated credential; never reuse Logbook, real-time or identity secrets. Pool-only.
+    // tenant_id is local query scope; suite_tenant_id is the permanent 8 West ID organization ID.
+    // Both must be verified before activation. No tenant or historical period comes from the body.
+    'coastmark_billing_export' => [
+        'enabled'         => false,
+        'secret'          => 'CHANGE_ME_64_HEX',
+        'replay_window'   => 300,
+        'tenant_id'       => 0,
+        'suite_tenant_id' => 0,
+    ],
+
     // --- 8 West ID suite SSO (Phase 1: signed suite cookie from id.8westit.com) ---
     // HARD KILL-SWITCH — DEFAULT OFF. While 'enabled' is false the portal ignores the
     // suite cookie entirely (lib/auth.php suite_sso_attempt() returns immediately).

@@ -32,7 +32,7 @@ const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
 
 const CLASSES = new Set([
   'session-page', 'session-page-admin', 'session-json-read', 'session-json-action',
-  'agent', 'service', 'provisioning-service', 'export-service', 'public-special',
+  'agent', 'service', 'provisioning-service', 'export-service', 'billing-export-service', 'public-special',
 ]);
 
 /** Parse the doc's inventory rows: | `endpoint.php` | class | ... */
@@ -127,6 +127,16 @@ test('each documented class matches the auth markers actually present in the cod
           bad.push(`${endpoint}: export-service is read-only and this endpoint writes`);
         }
         break;
+      case 'billing-export-service':
+        if (!has(/mp_coastmark_billing_authenticate\(/)) {
+          bad.push(`${endpoint}: billing export without its dedicated authenticator`);
+        }
+        if (endpoint !== 'api/svc/coastmark_billing_snapshot.php') bad.push(`${endpoint}: billing export outside its closed endpoint`);
+        if (has(/require_service\(|mp_logbook_export_authenticate\(|mp_tenant_provision_authenticate\(/)) {
+          bad.push(`${endpoint}: billing export must not reuse another consumer's authentication`);
+        }
+        if (has(/\b(INSERT|UPDATE|DELETE)\s+(INTO|FROM)?/i)) bad.push(`${endpoint}: billing export endpoint writes`);
+        break;
       case 'public-special':
         break; // membership itself is the assertion; containment below limits the list
     }
@@ -168,11 +178,14 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
     if (/mp_logbook_export_authenticate\(/.test(src) && endpoint !== 'api/svc/logbook_export.php') {
       bad.push(`${endpoint}: Logbook export authenticator outside its one closed endpoint`);
     }
+    if (/mp_coastmark_billing_authenticate\(/.test(src) && endpoint !== 'api/svc/coastmark_billing_snapshot.php') {
+      bad.push(`${endpoint}: Coastmark billing authenticator outside its one closed endpoint`);
+    }
     if (!/enforce_https\(/.test(src) && endpoint !== 'logout.php') {
       bad.push(`${endpoint}: missing enforce_https()`);
     }
     // Fail-closed: no recognized auth marker => must be a documented public-special endpoint.
-    const authed = /require_login\(|require_admin\(|current_user\(|require_agent\(|require_service\(|mp_tenant_provision_authenticate\(|mp_logbook_export_authenticate\(/.test(src);
+    const authed = /require_login\(|require_admin\(|current_user\(|require_agent\(|require_service\(|mp_tenant_provision_authenticate\(|mp_logbook_export_authenticate\(|mp_coastmark_billing_authenticate\(/.test(src);
     if (!authed && map.get(endpoint) !== 'public-special') {
       bad.push(`${endpoint}: no auth marker and not on the closed public-special list`);
     }
