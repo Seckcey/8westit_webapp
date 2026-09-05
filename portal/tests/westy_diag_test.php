@@ -123,6 +123,7 @@ class WdStubPdo extends PDO
     public $count = 0;             // scripted rowCount() return
     public $insertId = '55';       // scripted lastInsertId()
     public $failOnPrepare = false; // true = any prepare() throws (driver-touch detection)
+    public $failOnQuery = false;   // true = any query() throws (the missing-table direction)
     public function __construct() {}
     public function prepare($query, $options = []): PDOStatement|false
     {
@@ -131,6 +132,12 @@ class WdStubPdo extends PDO
         $st = new WdStubStatement($this);
         $this->statements[] = $st;
         return $st;
+    }
+    public function query($query, $fetchMode = null, ...$fetchModeArgs): PDOStatement|false
+    {
+        if ($this->failOnQuery) throw new RuntimeException('no such table');
+        $this->sql = (string)$query;
+        return new WdStubStatement($this);
     }
     public function lastInsertId($name = null): string|false { return $this->insertId; }
     /** Whitespace-normalized last SQL, for shape assertions. */
@@ -367,6 +374,82 @@ t('the pending probe lookup binds the session', westy_diag_probe_pending($pdo, 5
 $pdo = new WdStubPdo(); $pdo->fetchRow = ['id' => 77, 'status' => 'done'];
 t('the job read is pinned to the session\'s agent',
     westy_diag_job_for_probe($pdo, 77, 7) === ['id' => 77, 'status' => 'done'] && $pdo->statements[0]->params === [77, 7]);
+
+/* ── Follow-up Q&A (spec §10): prompt, probe-free schema, normalization, fold, persistence ────── */
+t('follow-up cap is 20 and the bounds match problem/report',
+    WESTY_DIAG_MAX_FOLLOWUPS === 20 && WESTY_DIAG_FOLLOWUP_QUESTION_CHARS === 2000 && WESTY_DIAG_FOLLOWUP_ANSWER_CHARS === 8192);
+
+$fschema = westy_diag_followup_schema();
+t('the follow-up schema is answer-only and strict',
+    $fschema['required'] === ['answer'] && $fschema['additionalProperties'] === false
+    && array_keys($fschema['properties']) === ['answer']);
+t('the follow-up schema has NO probe_script field — a closed session never re-opens the loop',
+    !isset($fschema['properties']['probe_script']));
+
+t('a valid follow-up answer normalizes', westy_diag_followup_normalize(['answer' => 'Fix the disk first.'])['answer'] === 'Fix the disk first.');
+t('non-array follow-up input refuses', empty(westy_diag_followup_normalize('garbage')['ok']));
+t('a missing answer refuses', empty(westy_diag_followup_normalize([])['ok']));
+t('a non-string answer refuses', empty(westy_diag_followup_normalize(['answer' => 42])['ok']));
+t('an empty answer refuses', empty(westy_diag_followup_normalize(['answer' => '  '])['ok']));
+$bigAnswer = westy_diag_followup_normalize(['answer' => str_repeat('a', 9000)]);
+t('an overlong answer truncates as prose at the report bound',
+    !empty($bigAnswer['ok']) && mb_strlen($bigAnswer['answer']) === 8192);
+
+t('the follow-up prompt lives in one constant and forbids new probes',
+    WESTY_DIAG_FOLLOWUP_SYSTEM_PROMPT === westy_diag_followup_system_prompt()
+    && str_contains(WESTY_DIAG_FOLLOWUP_SYSTEM_PROMPT, 'cannot run new probes')
+    && str_contains(WESTY_DIAG_FOLLOWUP_SYSTEM_PROMPT, 'structured JSON'));
+
+$fold = westy_diag_transcript_fold($probes);
+t('the shared fold narrates run/denied/pending honestly',
+    str_contains($fold, 'RESULT-ONE') && str_contains($fold, 'DENIED by the technician') && str_contains($fold, "awaiting the technician's approval"));
+t('an empty transcript folds to nothing', westy_diag_transcript_fold([]) === '');
+t('the loop turn still embeds the byte-identical fold',
+    str_contains(westy_diag_user_turn($session, $probes, $ctx, null), $fold));
+
+$closedSession = ['id' => 5, 'agent_id' => 7, 'problem' => 'SQL feels stuck', 'report' => 'Root cause: mechanical disk.'];
+$followupRows = [['seq' => 1, 'question' => 'Which fix first?', 'answer' => 'The disk.']];
+$fturn = westy_diag_followup_turn($closedSession, $probes, $followupRows, $ctx, 'And how?');
+t('the follow-up turn carries the problem, transcript, report, prior Q&A, and the question',
+    str_contains($fturn, 'SQL feels stuck') && str_contains($fturn, 'RESULT-ONE')
+    && str_contains($fturn, 'Root cause: mechanical disk.') && str_contains($fturn, 'Q1: Which fix first?')
+    && str_contains($fturn, 'A1: The disk.') && str_contains($fturn, "FOLLOW-UP QUESTION:\nAnd how?"));
+t('the follow-up turn closes with the no-new-probes instruction', str_contains($fturn, 'no new probes are possible'));
+$fnorpt = westy_diag_followup_turn(['id' => 5, 'problem' => 'p', 'report' => null], [], [], $ctx, 'q?');
+t('a missing report degrades to the transcript alone', !str_contains($fnorpt, 'FINAL REPORT DELIVERED') && !str_contains($fnorpt, 'INVESTIGATION SO FAR'));
+
+$pdo = new WdStubPdo();
+$fid = westy_diag_followup_add($pdo, 5, 1, 'Which fix first?', 'The disk.');
+t('follow-up mint binds [session, seq, question, answer] and returns the id',
+    $fid === 55 && $pdo->statements[0]->params === [5, 1, 'Which fix first?', 'The disk.']
+    && str_contains($pdo->norm(), 'INSERT INTO westy_diag_followups (session_id, seq, question, answer)'));
+$threw = false;
+try { westy_diag_followup_add(new WdStubPdo(), 5, 1, ' ', 'a'); } catch (InvalidArgumentException $e) { $threw = true; }
+t('an empty question is refused', $threw);
+$threw = false;
+try { westy_diag_followup_add(new WdStubPdo(), 5, 1, 'q', ' '); } catch (InvalidArgumentException $e) { $threw = true; }
+t('an empty answer is refused', $threw);
+$pdo = new WdStubPdo();
+westy_diag_followup_add($pdo, 5, 2, str_repeat('q', 2100), str_repeat('a', 9000));
+t('question/answer bound to their budgets at the persistence layer',
+    mb_strlen($pdo->statements[0]->params[2]) === 2000 && mb_strlen($pdo->statements[0]->params[3]) === 8192);
+
+$pdo = new WdStubPdo(); $pdo->fetchRows = [['id' => 3, 'seq' => 1, 'question' => 'q', 'answer' => 'a', 'created_at' => '2026-09-04 20:00:00']];
+$fs = westy_diag_followups_for($pdo, 5);
+t('the follow-up ledger reads chronological, session-bound',
+    count($fs) === 1 && $pdo->statements[0]->params === [5] && str_contains($pdo->norm(), 'ORDER BY seq ASC'));
+$fpub = westy_diag_followup_public($fs[0]);
+t('followups[] carries the contract keys',
+    $fpub['id'] === 3 && $fpub['seq'] === 1 && $fpub['question'] === 'q' && $fpub['answer'] === 'a' && $fpub['created_at'] === '2026-09-04 20:00:00');
+$pdo = new WdStubPdo(); $pdo->column = '20';
+t('the follow-up count feeds the cap',
+    westy_diag_followup_count($pdo, 5) === 20 && str_contains($pdo->norm(), 'SELECT COUNT(*) FROM westy_diag_followups WHERE session_id = ?'));
+
+$pdo = new WdStubPdo();
+t('the availability probe reads true when the table answers',
+    westy_diag_followups_available($pdo) === true && str_contains($pdo->norm(), 'SELECT 1 FROM westy_diag_followups LIMIT 0'));
+$pdo = new WdStubPdo(); $pdo->failOnQuery = true;
+t('the availability probe reads false when the migration is absent', westy_diag_followups_available($pdo) === false);
 
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

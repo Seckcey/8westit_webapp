@@ -264,3 +264,23 @@ CREATE TABLE IF NOT EXISTS westy_diag_probes (
   CONSTRAINT fk_westy_probes_session FOREIGN KEY (session_id) REFERENCES westy_diag_sessions(id) ON DELETE CASCADE,
   CONSTRAINT fk_westy_probes_job     FOREIGN KEY (job_id)     REFERENCES jobs(id)               ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- --------------------------------------------------------
+-- Westy diagnostics follow-up Q&A (Phase 6.3b; migration
+-- 2026-09-04_westy_diag_followups.sql). Append-only ledger of the technician's
+-- verbatim question and Westy's bounded answer AFTER a session closes 'done'.
+-- Answers are evidence-bound to the session's transcript — the follow-up
+-- provider schema has no probe_script field, so a closed session never
+-- re-opens the probe budget or the permission matrix.
+-- --------------------------------------------------------
+CREATE TABLE IF NOT EXISTS westy_diag_followups (
+  id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  session_id  INT UNSIGNED NOT NULL,
+  seq         INT UNSIGNED NOT NULL,               -- 1..20 within the session (driver-enforced cap)
+  question    TEXT         NOT NULL,
+  answer      MEDIUMTEXT   NOT NULL,
+  created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_westy_followups_session_seq (session_id, seq),
+  CONSTRAINT fk_westy_followups_session FOREIGN KEY (session_id) REFERENCES westy_diag_sessions(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -166,6 +166,12 @@ function diag_snapshot(PDO $pdo, int $tid, int $uid, int $sessionId, ?string $er
     foreach (westy_diag_probes_for($pdo, $sessionId) as $row) $probes[] = westy_diag_probe_public($row);
     $pending = westy_diag_probe_pending($pdo, $sessionId);
     $status  = (string)$session['status'];
+    // The Q&A ledger rides EVERY snapshot so a refresh over ?session=NNN re-renders it; while the
+    // follow-ups migration is absent the list stays empty and the composer stays hidden.
+    $followups = [];
+    if (westy_diag_followups_available($pdo)) {
+        foreach (westy_diag_followups_for($pdo, $sessionId) as $row) $followups[] = westy_diag_followup_public($row);
+    }
     json_out([
         'ok'         => true,
         'session_id' => $sessionId,
@@ -176,6 +182,8 @@ function diag_snapshot(PDO $pdo, int $tid, int $uid, int $sessionId, ?string $er
         'probes'     => $probes,
         'pending'    => ($status === 'awaiting_approval' && $pending) ? westy_diag_pending_card($pending) : null,
         'report'     => $status === 'done' ? (string)($session['report'] ?? '') : null,
+        'followups'      => $followups,
+        'followups_left' => max(0, WESTY_DIAG_MAX_FOLLOWUPS - count($followups)),
         'error'      => $err,
     ]);
 }
@@ -468,6 +476,63 @@ case 'abort':
         'session=' . $sid . ' cancelled_pending=' . $cancelled . ' in_flight=' . ($inFlight ? 1 : 0));
     diag_snapshot($pdo, $tid, $uid, $sid,
         $inFlight ? 'Session aborted. A probe was already running on the device — it finished (or will finish) and its result is ignored.' : null);
+    break;
+
+case 'followup':
+    // Follow-up Q&A on a CLOSED session (spec §10): an answer from the session's own evidence —
+    // problem, probe transcript, report, prior Q&A — never a new probe (the follow-up schema has
+    // no probe_script field). The session is never re-opened and a provider failure never scars
+    // it: the error rides the snapshot and the session stays 'done'.
+    $session = diag_owned_session($pdo, $tid, (int)($_POST['session_id'] ?? 0), $uid, $role);
+    $sid     = (int)$session['id'];
+    $agentId = (int)$session['agent_id'];
+    if ((string)$session['status'] !== 'done') {
+        json_err('Follow-ups open once the session finishes with its report.', 409);
+    }
+    if (!westy_diag_followups_available($pdo)) {
+        json_err('Follow-ups are not enabled on this Milepost installation yet.', 503);
+    }
+    $question = trim((string)($_POST['question'] ?? ''));
+    if ($question === '') json_err('Ask a question first.', 400);
+    if (mb_strlen($question) > WESTY_DIAG_FOLLOWUP_QUESTION_CHARS) {
+        json_err('Keep the question under ' . WESTY_DIAG_FOLLOWUP_QUESTION_CHARS . ' characters.', 400);
+    }
+    $prior = westy_diag_followups_for($pdo, $sid);
+    if (count($prior) >= WESTY_DIAG_MAX_FOLLOWUPS) {
+        json_err('This session has used its follow-up budget — start a new diagnostic session on the device instead.', 422);
+    }
+    // A follow-up is a PROVIDER TURN: it spends the shared per-user assistant budget exactly like
+    // a chat or diag turn, and its rate-counted audit row is written only when the call happens.
+    if (!diag_rate_ok($uid)) {
+        json_err('Westy needs a breather — the assistant rate limit is reached. Try again a little later.', 429);
+    }
+
+    $agent = diag_load_agent($pdo, $tid, $agentId) ?: ['id' => $agentId];
+    $turn  = westy_diag_followup_turn(
+        $session, westy_diag_probes_for($pdo, $sid), $prior,
+        westy_diag_device_context($agent, diag_agent_alerts($pdo, $agentId)), $question);
+    $r = ai_provider_complete(westy_diag_followup_system_prompt(), $turn, westy_diag_followup_schema(), ai_resolve_selection([]));
+    if (empty($r['ok'])) {
+        $why = mp_westy_failure_scrub_detail(trim((string)($r['error'] ?? '')) !== '' ? (string)$r['error'] : 'Provider call failed.');
+        audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' followup error: ' . mb_substr($why, 0, 300));
+        diag_snapshot($pdo, $tid, $uid, $sid, 'Westy is unavailable right now — the session is untouched; ask again in a minute.');
+    }
+    $norm = westy_diag_followup_normalize($r['data'] ?? null);
+    if (empty($norm['ok'])) {
+        audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' followup error: malformed answer (' . mb_substr((string)$norm['error'], 0, 200) . ')');
+        diag_snapshot($pdo, $tid, $uid, $sid, 'Westy returned something unusable — the session is untouched; ask again in a minute.');
+    }
+
+    // The ledger insert is the point of no return. seq = count+1 under the UNIQUE(session_id, seq)
+    // key: a double-submit races into a loud 409 here, never a doubled provider charge.
+    try {
+        $fid = westy_diag_followup_add($pdo, $sid, count($prior) + 1, $question, (string)$norm['answer']);
+    } catch (Throwable $e) {
+        json_err('That follow-up was already recorded by a parallel ask — reload the session.', 409);
+    }
+    audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' followup=' . (count($prior) + 1)
+        . ' id=' . $fid . ' q_len=' . mb_strlen($question) . ' a_len=' . mb_strlen((string)$norm['answer']));
+    diag_snapshot($pdo, $tid, $uid, $sid, null);
     break;
 
 default:

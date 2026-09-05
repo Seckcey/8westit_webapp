@@ -32,11 +32,14 @@
  *   action=approve  {session_id, probe_id, script_sha256}
  *   action=deny     {session_id, probe_id}
  *   action=abort    {session_id}
+ *   action=followup {session_id, question}   (done sessions only; answers from the session's own
+ *                                            evidence — the follow-up schema has no probe_script)
  * Response: {ok, session_id, status: active|awaiting_approval|done|aborted|error, permission,
  *            agent:{id,name}, probes:[{id,seq,hypothesis,explanation,script,script_sha256,
  *            class:read_only|mutating|unknown, decision:auto|approved|denied|pending, job_id,
  *            result_excerpt|null}], pending:null|{probe_id,seq,hypothesis,explanation,script,
- *            script_sha256,class}, report:null|string, error:null|string}
+ *            script_sha256,class}, report:null|string, followups:[{id,seq,question,answer,
+ *            created_at}], followups_left:int, error:null|string}
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
@@ -65,6 +68,17 @@ $__wp = __DIR__ . '/../lib/westy_perm.php';
 if (is_file($__wp)) { require_once $__wp; }
 unset($__wp);
 $permReady = function_exists('westy_permission_set');
+
+// The follow-up Q&A ledger rides its OWN migration (2026-09-04_westy_diag_followups): until it is
+// applied the composer below stays hidden and the endpoint refuses follow-ups with an honest 503,
+// so code and schema can deploy in either order. Same degrade-never-fatal discipline as $permReady.
+$__wd = __DIR__ . '/../lib/westy_diag.php';
+if (is_file($__wd)) { require_once $__wd; }
+unset($__wd);
+$followupsReady = false;
+if (function_exists('westy_diag_followups_available')) {
+    try { $followupsReady = westy_diag_followups_available($pdo); } catch (Throwable $e) { $followupsReady = false; }
+}
 
 /** Display metadata for the three §3 levels. Display only — the DB value is authoritative. */
 function westy_diag_level_meta(string $level): array
@@ -160,7 +174,7 @@ layout_header('Westy Diagnostics', $user);
 <?php if ($flash): ?><div class="alert alert-ok"><?= e($flash) ?></div><?php endif; ?>
 <?php if ($err): ?><div class="alert"><?= e($err) ?></div><?php endif; ?>
 
-<div id="westy-diag" data-csrf="<?= e($csrf) ?>" data-session="<?= $resumeSession > 0 ? $resumeSession : '' ?>">
+<div id="westy-diag" data-csrf="<?= e($csrf) ?>" data-session="<?= $resumeSession > 0 ? $resumeSession : '' ?>" data-followups="<?= $followupsReady ? '1' : '' ?>">
 
   <section class="card" id="wd-start-card"<?= $resumeSession > 0 ? ' hidden' : '' ?>>
     <h3>Start a diagnostic session</h3>
@@ -234,6 +248,25 @@ layout_header('Westy Diagnostics', $user);
     <div class="wd-feed" id="wd-feed" aria-live="polite"></div>
     <div id="wd-approval"></div>
     <div id="wd-report"></div>
+
+    <?php /* Follow-up Q&A (spec §10): answers from the session's OWN evidence once it closes
+             'done'. Rendered always, unhidden by JS only when the migration is live (root
+             data-followups) and the session is done — the server re-checks both at the API. */ ?>
+    <div class="wd-followups" id="wd-followups" hidden>
+      <h3>Follow-up questions</h3>
+      <div class="wd-followup-feed" id="wd-followup-feed"></div>
+      <form id="wd-followup-form">
+        <label for="wd-followup-q">Ask about this diagnosis
+          <textarea id="wd-followup-q" rows="2" maxlength="2000" required
+            placeholder="e.g. Which of these should I fix first, and how?"></textarea>
+        </label>
+        <div id="wd-followup-err"></div>
+        <button class="btn-sm btn-primary" id="wd-followup-send">Ask Westy</button>
+        <p class="muted small" id="wd-followup-left"></p>
+        <p class="muted small">Westy answers from this session's evidence only — it cannot run new
+          checks here. To probe the device again, start a new diagnostic session above.</p>
+      </form>
+    </div>
   </section>
 </div>
 

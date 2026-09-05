@@ -65,6 +65,15 @@ const WESTY_DIAG_MAX_PROBES = 8;
 /** Spec §7: the portal-enforced transcript excerpt budget per probe result (8 KB; the 1 MB job output cap stays the outer bound). */
 const WESTY_DIAG_EXCERPT_BYTES = 8192;
 
+/** Follow-up Q&A cap per closed session — bounded provider spend per session, the same discipline as the 8-probe cap. */
+const WESTY_DIAG_MAX_FOLLOWUPS = 20;
+
+/** The technician's follow-up question bound — the same 2000 characters as the problem statement. */
+const WESTY_DIAG_FOLLOWUP_QUESTION_CHARS = 2000;
+
+/** Westy's follow-up answer bound — the same 8192 characters as the final report. */
+const WESTY_DIAG_FOLLOWUP_ANSWER_CHARS = 8192;
+
 /**
  * THE diagnostics system prompt — one constant, edited never-casually (spec §6 fingerprint
  * consequence; see the file header). Probe contract: one probe per turn, PowerShell 5.1, under
@@ -94,6 +103,32 @@ const WESTY_DIAG_SYSTEM_PROMPT =
 function westy_diag_system_prompt(): string
 {
     return WESTY_DIAG_SYSTEM_PROMPT;
+}
+
+/**
+ * THE follow-up system prompt — one constant, edited never-casually. A follow-up turn happens only
+ * AFTER a session closed 'done': the provider gets the problem, the device grounding, the full
+ * probe transcript, the delivered report, and the prior Q&A, and must answer from that evidence
+ * alone. The schema (westy_diag_followup_schema()) has NO probe_script field — a closed session
+ * never re-opens the probe budget or the permission matrix; more checks mean a new session.
+ */
+const WESTY_DIAG_FOLLOWUP_SYSTEM_PROMPT =
+    'You are Westy, the diagnostics engine of Milepost (an RMM for Windows fleets). A diagnostic '
+  . 'session on ONE managed Windows device is COMPLETE: the technician\'s problem statement, the '
+  . 'device grounding, the full probe transcript (hypotheses and result excerpts, including probes '
+  . 'that were denied or never ran), and your final report are below. The technician now asks a '
+  . 'follow-up question. Rules: (1) Answer from the evidence in this transcript and the report — '
+  . 'never invent command output, device facts, or results. If the evidence cannot answer the '
+  . 'question, say so plainly and suggest what a NEW diagnostic session could check. (2) You cannot '
+  . 'run new probes here — never claim you checked anything beyond the transcript. (3) Plain '
+  . 'English a junior technician can act on. Concrete commands are fine as recommendations, but any '
+  . 'fix is performed by the human through the portal\'s normal gated flows — you DIAGNOSE and '
+  . 'RECOMMEND only. (4) Respond ONLY with the requested structured JSON.';
+
+/** The follow-up prompt, wrapped to match the ai_system_prompt() idiom; the constant above is the single source. */
+function westy_diag_followup_system_prompt(): string
+{
+    return WESTY_DIAG_FOLLOWUP_SYSTEM_PROMPT;
 }
 
 /**
@@ -157,6 +192,39 @@ function westy_diag_turn_normalize($data): array
     return ['ok' => true, 'error' => null, 'turn' => [
         'hypothesis' => $hyp, 'probe_script' => $script, 'explanation' => $expl, 'done' => false, 'report' => null,
     ]];
+}
+
+/**
+ * The follow-up provider response schema. Deliberately TINY (westy_diag_schema() documents why
+ * size matters) and probe-free BY CONSTRUCTION: there is no probe_script field to smuggle work
+ * through — a follow-up is an answer, never a disguised job.
+ */
+function westy_diag_followup_schema(): array
+{
+    return [
+        'type' => 'object', 'additionalProperties' => false,
+        'properties' => [
+            'answer' => ['type' => 'string'],
+        ],
+        'required' => ['answer'],
+    ];
+}
+
+/**
+ * Normalize + validate one follow-up answer. Fail-closed like westy_diag_turn_normalize(); the
+ * answer truncates at the 8192-char report bound (prose, same rule as the report).
+ *
+ * @param mixed $data decoded provider payload
+ * @return array{ok:bool, error:?string, answer:?string}
+ */
+function westy_diag_followup_normalize($data): array
+{
+    if (!is_array($data)) return ['ok' => false, 'error' => 'the response was not an object', 'answer' => null];
+    $answer = $data['answer'] ?? null;
+    if (!is_string($answer)) return ['ok' => false, 'error' => 'answer was missing or not a string', 'answer' => null];
+    $answer = mb_substr(trim($answer), 0, WESTY_DIAG_FOLLOWUP_ANSWER_CHARS);
+    if ($answer === '') return ['ok' => false, 'error' => 'the answer was empty', 'answer' => null];
+    return ['ok' => true, 'error' => null, 'answer' => $answer];
 }
 
 /**
@@ -229,37 +297,72 @@ function westy_diag_device_context(array $agentRow, array $alertRows): string
 }
 
 /**
+ * The chronological probe fold — hypotheses, honest dispositions (denied/pending narrated, never
+ * silently dropped), and the stored 8 KB result excerpts. Shared by the loop turn and the
+ * follow-up turn, so both reason over byte-identical evidence. PURE.
+ */
+function westy_diag_transcript_fold(array $probes): string
+{
+    if (!$probes) return '';
+    $t = "INVESTIGATION SO FAR (chronological):\n";
+    foreach ($probes as $p) {
+        $n = (int)($p['seq'] ?? 0);
+        $t .= 'Probe ' . $n . ' hypothesis: ' . trim((string)($p['hypothesis'] ?? '')) . "\n";
+        $decision = (string)($p['decision'] ?? '');
+        if ($decision === 'denied') {
+            $t .= 'Probe ' . $n . " was DENIED by the technician and never ran.\n";
+            continue;
+        }
+        if ($decision === 'pending') {
+            $t .= 'Probe ' . $n . " is awaiting the technician's approval; it has not run.\n";
+            continue;
+        }
+        $excerpt = (string)($p['result_excerpt'] ?? '');
+        $t .= 'Probe ' . $n . " ran. Result excerpt:\n" . ($excerpt !== '' ? $excerpt : '(no output)') . "\n";
+    }
+    return $t . "\n";
+}
+
+/**
  * Fold the session into the ONE user turn (the provider call is stateless — the same fold
- * discipline as assistant_chat history). The transcript is the probes table itself: hypotheses,
- * honest dispositions (denied/pending narrated, never silently dropped), and the stored 8 KB
- * result excerpts. $note carries the driver's one-line steer (denial, budget exhaustion, resume).
+ * discipline as assistant_chat history). The transcript is the probes table itself via
+ * westy_diag_transcript_fold(). $note carries the driver's one-line steer (denial, budget
+ * exhaustion, resume).
  */
 function westy_diag_user_turn(array $session, array $probes, string $deviceContext, ?string $note): string
 {
     $t = "PROBLEM FROM THE TECHNICIAN:\n" . trim((string)($session['problem'] ?? '')) . "\n\n"
        . $deviceContext . "\n\n";
-    if ($probes) {
-        $t .= "INVESTIGATION SO FAR (chronological):\n";
-        foreach ($probes as $p) {
-            $n = (int)($p['seq'] ?? 0);
-            $t .= 'Probe ' . $n . ' hypothesis: ' . trim((string)($p['hypothesis'] ?? '')) . "\n";
-            $decision = (string)($p['decision'] ?? '');
-            if ($decision === 'denied') {
-                $t .= 'Probe ' . $n . " was DENIED by the technician and never ran.\n";
-                continue;
-            }
-            if ($decision === 'pending') {
-                $t .= 'Probe ' . $n . " is awaiting the technician's approval; it has not run.\n";
-                continue;
-            }
-            $excerpt = (string)($p['result_excerpt'] ?? '');
-            $t .= 'Probe ' . $n . " ran. Result excerpt:\n" . ($excerpt !== '' ? $excerpt : '(no output)') . "\n";
-        }
-        $t .= "\n";
-    }
+    $t .= westy_diag_transcript_fold($probes);
     if ($note !== null && trim($note) !== '') $t .= 'NOTE: ' . trim($note) . "\n\n";
     $t .= 'Take the next step: a new hypothesis with one probe_script (read-only PowerShell '
         . 'preferred), or done=true with the final plain-English report.';
+    return $t;
+}
+
+/**
+ * Fold a CLOSED session plus its follow-up history into the ONE follow-up user turn: problem,
+ * device grounding, the byte-identical probe transcript, the delivered report, the prior Q&A
+ * (so the model never re-litigates a settled answer), then the new question. PURE.
+ */
+function westy_diag_followup_turn(array $session, array $probes, array $followups, string $deviceContext, string $question): string
+{
+    $t = "PROBLEM FROM THE TECHNICIAN:\n" . trim((string)($session['problem'] ?? '')) . "\n\n"
+       . $deviceContext . "\n\n";
+    $t .= westy_diag_transcript_fold($probes);
+    $report = trim((string)($session['report'] ?? ''));
+    if ($report !== '') $t .= "FINAL REPORT DELIVERED:\n" . $report . "\n\n";
+    if ($followups) {
+        $t .= "FOLLOW-UP Q&A SO FAR (chronological):\n";
+        foreach ($followups as $f) {
+            $n = (int)($f['seq'] ?? 0);
+            $t .= 'Q' . $n . ': ' . trim((string)($f['question'] ?? '')) . "\n";
+            $t .= 'A' . $n . ': ' . trim((string)($f['answer'] ?? '')) . "\n";
+        }
+        $t .= "\n";
+    }
+    $t .= "THE TECHNICIAN'S FOLLOW-UP QUESTION:\n" . trim($question) . "\n\n"
+        . 'Answer it from the evidence above — no new probes are possible in a follow-up.';
     return $t;
 }
 
@@ -520,4 +623,78 @@ function westy_diag_job_for_probe(PDO $pdo, int $jobId, int $agentId): ?array
     $st->execute([$jobId, $agentId]);
     $row = $st->fetch();
     return is_array($row) ? $row : null;
+}
+
+/* ── Follow-up persistence (tenancy inherited through the session row — westy_diag_followups is
+      deliberately NOT a scoped table, exactly like westy_diag_probes; the session fetch under the
+      tenant predicate is the tenancy gate for every follow-up query) ──────────────────────────── */
+
+/**
+ * True only when the follow-ups migration (2026-09-04_westy_diag_followups) is applied. The page
+ * hides the composer and the endpoint refuses honestly while it is absent — code and migration can
+ * deploy in either order without a fatal. A probe query, cached nowhere: an install that LOSES the
+ * table mid-request fails loudly on the next real statement, which is the honest direction.
+ */
+function westy_diag_followups_available(PDO $pdo): bool
+{
+    try {
+        $pdo->query('SELECT 1 FROM westy_diag_followups LIMIT 0');
+        return true;
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
+/** Every follow-up in the session, chronological — the Q&A ledger and the follow-up transcript fold. */
+function westy_diag_followups_for(PDO $pdo, int $sessionId): array
+{
+    $st = $pdo->prepare(
+        'SELECT id, seq, question, answer, created_at
+           FROM westy_diag_followups WHERE session_id = ? ORDER BY seq ASC, id ASC'
+    );
+    $st->execute([$sessionId]);
+    return $st->fetchAll();
+}
+
+/** Follow-ups so far — the WESTY_DIAG_MAX_FOLLOWUPS cap input. */
+function westy_diag_followup_count(PDO $pdo, int $sessionId): int
+{
+    $st = $pdo->prepare('SELECT COUNT(*) FROM westy_diag_followups WHERE session_id = ?');
+    $st->execute([$sessionId]);
+    return (int)$st->fetchColumn();
+}
+
+/**
+ * Append one answered follow-up. INSERT-only by application contract (the migration header): no
+ * UPDATE path exists, so an answered question can never be rewritten. seq is the caller's count+1;
+ * the UNIQUE(session_id, seq) key turns a double-submit race into a loud refusal instead of a
+ * doubled provider charge. Bounds are re-enforced here so the DB layer never truncates silently.
+ *
+ * @return int the new follow-up id
+ */
+function westy_diag_followup_add(PDO $pdo, int $sessionId, int $seq, string $question, string $answer): int
+{
+    $question = mb_substr(trim($question), 0, WESTY_DIAG_FOLLOWUP_QUESTION_CHARS);
+    $answer   = mb_substr(trim($answer), 0, WESTY_DIAG_FOLLOWUP_ANSWER_CHARS);
+    if ($question === '') throw new InvalidArgumentException('westy_diag_followup_add: empty question');
+    if ($answer === '') throw new InvalidArgumentException('westy_diag_followup_add: empty answer');
+    $st = $pdo->prepare(
+        'INSERT INTO westy_diag_followups (session_id, seq, question, answer) VALUES (?,?,?,?)'
+    );
+    $st->execute([$sessionId, $seq, $question, $answer]);
+    $id = (int)$pdo->lastInsertId();
+    if ($id <= 0) throw new RuntimeException('westy_diag_followup_add: no follow-up id');
+    return $id;
+}
+
+/** The followups[] row of the session-UI API contract (portal/public/westy_diag.php header). PURE. */
+function westy_diag_followup_public(array $row): array
+{
+    return [
+        'id'         => (int)($row['id'] ?? 0),
+        'seq'        => (int)($row['seq'] ?? 0),
+        'question'   => (string)($row['question'] ?? ''),
+        'answer'     => (string)($row['answer'] ?? ''),
+        'created_at' => (string)($row['created_at'] ?? ''),
+    ];
 }
