@@ -195,6 +195,20 @@ narrow, and it **ends at the first non-8-West endpoint.**
 >   every release. Signing remains **necessary and still not sufficient**.
 > - D8 (signing the PowerShell scripts the agent executes) remains **deferred**, unchanged.
 >
+> ### Amendment (Frankie, 2026-09-05): fleet-wide AUTO-UPDATE to agent 1.24.0 authorized
+>
+> The founder explicitly authorized fleet-wide auto-update for the signed 1.24.0 release:
+> `agent_update.fleet_wide` set to `true` in the live config (backed up in place as
+> `config.php.bak-20260905-fleetwide`; on-disk template SHA-256 verified equal to the pinned
+> hash before the flip, portal lint/health clean after). Every enrolled **Windows** endpoint
+> below 1.24.0 self-updates on its next heartbeat — 8 devices across the already-enrolled
+> clients (8 West Ventures, RPM, Soft Tissue, Thornton Mortgage) were below target at flip
+> time; offline devices update when they next check in. macOS/Linux presence agents ignore
+> the `update` directive entirely (no self-update path exists on those platforms).
+> **Scope limit:** this amendment covers the auto-update of the EXISTING enrolled base to
+> 1.24.0 only. New-client agent installs remain client-by-client under the standing ruling
+> above, and §3's signing requirements are unchanged.
+>
 > ### Why the signing pipeline still says "CLOSED" — deliberate, do not "fix" it
 >
 > `agent/signing/signing-manifest.json` (`signingPolicy.gateStatus`), `.github/workflows/sign-release.yml`
