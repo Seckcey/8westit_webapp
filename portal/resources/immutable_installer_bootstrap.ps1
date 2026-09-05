@@ -839,6 +839,7 @@ function Write-MpInstallerResult {
         [Parameter(Mandatory)][ValidateSet(
             'protected_cache', 'security_preflight', 'manifest_request', 'manifest_validation',
             'artifact_download', 'artifact_verification', 'cache_promotion', 'installer_launch',
+            'artifact_size', 'artifact_hash', 'artifact_signature', 'artifact_publisher', 'artifact_signer_pin',
             'complete')][string]$Stage,
         [Parameter(Mandatory)][ValidateSet('started', 'completed', 'failed', 'restart_required')][string]$Status,
         [Parameter(Mandatory)][int]$ExitCode
@@ -908,27 +909,32 @@ function ConvertTo-MpThumb([string]$Value) {
 }
 
 # --- Authenticode policy check (pure over a signature object) ---------------------------------------
-function Test-MpSignaturePolicy {
+function Get-MpSignaturePolicyFailure {
     param([AllowNull()]$Signature, [Parameter(Mandatory)]$Authenticode)
     # Genuinely fail closed: this is only reached when Authenticode is REQUIRED, so it demands a Valid
     # status, a certificate, a non-blank matching publisher, AND membership in a non-empty allow-list.
-    if ($null -eq $Signature) { return $false }
-    if ([string]$Signature.Status -ne 'Valid') { return $false }
+    if ($null -eq $Signature) { return 'artifact_signature' }
+    if ([string]$Signature.Status -ne 'Valid') { return 'artifact_signature' }
     $cert = $Signature.SignerCertificate
-    if ($null -eq $cert) { return $false }
+    if ($null -eq $cert) { return 'artifact_signature' }
     $pub = [string]$Authenticode.expected_publisher
-    if ([string]::IsNullOrWhiteSpace($pub)) { return $false }                # required policy must name a publisher
+    if ([string]::IsNullOrWhiteSpace($pub)) { return 'artifact_publisher' }
     $subject = [string]$cert.Subject
-    if ($subject.ToLowerInvariant().IndexOf($pub.ToLowerInvariant()) -lt 0) { return $false }
+    if ($subject.ToLowerInvariant().IndexOf($pub.ToLowerInvariant()) -lt 0) { return 'artifact_publisher' }
     $allowed = @()
     foreach ($t in @($Authenticode.allowed_thumbprints)) {
         $n = ConvertTo-MpThumb ([string]$t)
         if ($n -match '^[0-9A-F]{40}$') { $allowed += $n }
     }
-    if ($allowed.Count -lt 1) { return $false }                             # empty / all-malformed allow-list
+    if ($allowed.Count -lt 1) { return 'artifact_signer_pin' }
     $thumb = ConvertTo-MpThumb ([string]$cert.Thumbprint)
-    if ($allowed -notcontains $thumb) { return $false }
-    return $true
+    if ($allowed -notcontains $thumb) { return 'artifact_signer_pin' }
+    return ''
+}
+
+function Test-MpSignaturePolicy {
+    param([AllowNull()]$Signature, [Parameter(Mandatory)]$Authenticode)
+    return [string]::IsNullOrEmpty((Get-MpSignaturePolicyFailure -Signature $Signature -Authenticode $Authenticode))
 }
 
 # --- Main flow --------------------------------------------------------------------------------------
@@ -1014,18 +1020,24 @@ function Invoke-MilepostImmutableInstall {
         $stage = 'artifact_verification'
         $Script:LAST_INSTALL_STAGE = $stage
         Write-MpInstallerResult -Path $resultLog -Stage $stage -Status started -ExitCode 0
+        $stage = 'artifact_size'
         $len = Get-MpFileLength -Path $downloadedMsi
         if ($len -ne [int64]$manifest.bytes) { throw 'Downloaded installer size does not match the manifest.' }
+        $stage = 'artifact_hash'
         $sha = Get-MpFileSha256 -Path $downloadedMsi
         if ($sha -ne ([string]$manifest.sha256).ToLowerInvariant()) { throw 'Downloaded installer SHA-256 does not match the manifest.' }
 
         # 'required' is a validated [bool] (Test-MpManifest rejects a "false" string), so no coercion.
         if ($manifest.authenticode.required) {
+            $stage = 'artifact_signature'
             $sig = Get-MpAuthenticode -Path $downloadedMsi
-            if (-not (Test-MpSignaturePolicy -Signature $sig -Authenticode $manifest.authenticode)) {
+            $signatureFailure = Get-MpSignaturePolicyFailure -Signature $sig -Authenticode $manifest.authenticode
+            if (-not [string]::IsNullOrEmpty($signatureFailure)) {
+                $stage = $signatureFailure
                 throw 'Installer failed the required Authenticode policy check.'
             }
         }
+        $stage = 'artifact_verification'
         Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
 
         $stage = 'cache_promotion'
@@ -1104,6 +1116,11 @@ function Get-MpSafeFailureGuidance {
         'manifest_validation' { return 'The Milepost install instructions did not pass validation.' }
         'artifact_download' { return 'The signed Milepost installer could not be downloaded.' }
         'artifact_verification' { return 'The downloaded installer did not pass integrity or signing checks.' }
+        'artifact_size' { return 'The installer download has the wrong size or could not be read. Download a fresh installer and retry.' }
+        'artifact_hash' { return 'The installer download failed its SHA-256 integrity check or could not be read. Download a fresh installer; contact 8 West IT if this repeats.' }
+        'artifact_signature' { return 'Windows could not validate the installer signature. Contact 8 West IT with this failure stage; keep signature verification enabled.' }
+        'artifact_publisher' { return 'The installer publisher does not match the approved Milepost publisher. Contact 8 West IT to verify the release.' }
+        'artifact_signer_pin' { return 'The installer signing certificate is not in the Milepost approved list. Contact 8 West IT to correct the release signing policy.' }
         'cache_promotion' { return 'The verified installer could not be retained in protected storage.' }
         'installer_launch' { return 'Windows Installer did not complete the Milepost Agent installation.' }
         default { return 'The Milepost Agent installation did not complete.' }

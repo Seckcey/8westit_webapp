@@ -180,6 +180,9 @@ test('the drift monitor accepts only evidence the live manifest would accept', (
     'the drift monitor must reuse the live manifest envelope validator');
   assert.match(body, /id_validate_evidence_record\s*\(/,
     'the drift monitor must reuse the live manifest record validator so type-invalid or signature-less evidence cannot look healthy');
+  const cron = read('portal/cron/installer_drift_check.php');
+  assert.match(cron, /id_signing_policy_findings\(\$evidence, \$cfg\)/,
+    'production drift monitoring must check the actual delivery signing policy as well as artifact hashes');
 });
 
 test('the CMD renderer is NON-cumulative (independent chunks, exit-code propagation)', () => {
