@@ -291,7 +291,12 @@ layout_header('Add a computer', $user, true, $newReady);
           <summary>Technical details</summary>
           <div class="setup-details-content">
             <label>Windows setup link</label><div class="copy-row"><code id="dl-url"><?= e($url) ?></code><button type="button" class="btn-sm btn-ghost" data-copy="dl-url">Copy</button></div>
-            <p class="muted small"><?= $immutableDelivery ? 'Open the downloaded .cmd file and keep the installer windows open until Milepost reports completion. It verifies the installer before installing. If installation fails, the window stays open and gives the location of a local result log.' : 'Open the downloaded .msi file and follow the installer prompts.' ?></p>
+            <?php if ($immutableDelivery): ?>
+            <p class="muted small">Download the <code>.cmd</code> installer and double-click it. It automatically asks for administrator approval; click <strong>Yes</strong> to install. Windows may ask for an administrator's credentials if the client uses a standard account. Milepost then verifies the installer and adds the computer under the selected client.</p>
+            <p class="muted small">Keep the installer windows open until Milepost reports completion. If installation fails, the error stays visible and gives the location of a local result log for support.</p>
+            <?php else: ?>
+            <p class="muted small">Open the downloaded <code>.msi</code> file and follow the installer prompts.</p>
+            <?php endif; ?>
             <p class="muted small">Run a downloaded Windows installer within four hours. If it expires, download a fresh copy from the same active link.</p>
             <?php if ($macEnabled): ?><div data-mp-tour="deploy-mac"><label>macOS install command</label><div class="copy-row"><code id="mac-cmd"><?= e($macOneLiner($newKeyId)) ?></code><button type="button" class="btn-sm btn-ghost" data-copy="mac-cmd">Copy</button></div></div><?php endif; ?>
             <?php if ($linuxEnabled): ?><div data-mp-tour="deploy-linux"><label>Linux install command</label><div class="copy-row"><code id="linux-cmd"><?= e($linuxOneLiner($newKeyId)) ?></code><button type="button" class="btn-sm btn-ghost" data-copy="linux-cmd">Copy</button></div></div><?php endif; ?>

@@ -523,6 +523,40 @@ function id_evidence_matches_actual(array $record, string $actualFilename, int $
     return hash_equals(strtolower((string)($record['sha256'] ?? '')), strtolower($actualSha));
 }
 
+/** Compare release signing evidence with the policy sent to Windows. This does not replace Windows
+ * cryptographic verification: the drift check also binds this evidence to the actual MSI bytes. */
+function id_signing_policy_findings(array $evidence, array $deliveryCfg): array
+{
+    $cfg = id_delivery_config($deliveryCfg);
+    if (!$cfg['require_authenticode']) return [];
+    $publisher = $cfg['expected_publisher'];
+    if (trim($publisher) === '' || $cfg['allowed_thumbprints'] === []) {
+        return [['variant' => '*', 'kind' => 'signing_policy_incomplete',
+            'detail' => 'required installer signing policy lacks a publisher or valid certificate pin']];
+    }
+    $findings = [];
+    foreach (['full', 'lite'] as $variant) {
+        $record = id_evidence_record_for_variant($evidence, $variant);
+        // The artifact/evidence drift check already reports absent, ambiguous or malformed records.
+        if ($record === null) continue;
+        $signature = $record['signature'];
+        if ($signature['status'] !== 'Valid') {
+            $kind = 'signature_not_valid';
+            $detail = 'release evidence does not attest a valid installer signature';
+        } elseif (stripos($signature['signerSubject'], $publisher) === false) {
+            $kind = 'publisher_mismatch';
+            $detail = 'release signer does not match installer_delivery.expected_publisher';
+        } elseif (!in_array(strtoupper(preg_replace('/[^0-9A-Fa-f]/', '', $signature['thumbprint'])), $cfg['allowed_thumbprints'], true)) {
+            $kind = 'signer_pin_mismatch';
+            $detail = 'installer_delivery.allowed_thumbprints rejects this release certificate; fresh Windows installation will fail';
+        } else {
+            continue;
+        }
+        $findings[] = ['variant' => $variant, 'kind' => $kind, 'detail' => $detail];
+    }
+    return $findings;
+}
+
 /* ── Manifest response assembly (pure, fully validated) ───────────────────────────────────────── */
 
 /**

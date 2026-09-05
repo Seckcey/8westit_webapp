@@ -14,13 +14,15 @@ read-only provider reconciliation confirmed its online, applied-policy and EDR S
 This proves the one-device canary connection, not automatic synchronization or complete MDR
 monitoring evidence.
 
-> **Supersession note (2026-09-02):** This remains the historical record for the deployed Phase
-> 6.1d read-only canary. Phase 6.1e adds source-only, default-off sync health, endpoint detail,
-> task/action history, and Quick Scan, but it is not merged, deployed, migrated, configured, or
-> activated. Current permission probes established that Policy catalog, Packages, Quarantine,
-> Incidents, and Event Push are unavailable to the approved provider key (`403`). See
+> **Supersession note (updated 2026-09-05):** This remains the historical record for the deployed
+> Phase 6.1d read-only canary. Phase 6.1e (sync health, endpoint detail, action history, and Quick
+> Scan) is now **live for tenant `8west`**: merged as `5520895`, shipped in release `e58af58`, gateway
+> Phase 2A deployed with migration 003, the scheduler and the Quick Scan gate on for `8west`, and a
+> canary scan that reached `succeeded`. The provider key was rotated to a wider-scoped credential on
+> 2026-09-05; the 2026-09-02 `403` findings for Policy catalog, Packages, Quarantine, Incidents, and
+> Event Push no longer describe the key, only what the code still does not call. See
 > [`PHASE_6_1E_BITDEFENDER_PHASE_2A_CORE.md`](PHASE_6_1E_BITDEFENDER_PHASE_2A_CORE.md) for the
-> current source boundary and separate production gates.
+> current state and the remaining open items.
 
 ## Production source release
 

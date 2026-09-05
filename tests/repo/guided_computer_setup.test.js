@@ -27,6 +27,9 @@ test('guided setup retains reviewed identity and explicit installation boundarie
   assert.match(clients, /It does not create another Milepost tenant/);
   assert.match(deploy, /'Choose client', 2 => 'Choose system', 3 => 'Connect computer'/);
   assert.match(deploy, /Creating a link does not connect a computer/);
+  assert.match(deploy, /automatically asks for administrator approval/);
+  assert.match(deploy, /administrator's credentials if the client uses a standard account/);
+  assert.match(deploy, /error stays visible and gives the location of a local result log/);
   assert.match(deploy, /This count does not show which computer used it/);
   assert.match(deploy, /<details class="setup-details">\s*<summary>Technical details<\/summary>/);
   assert.doesNotMatch(read('portal/public/assets/js/setup.js'), /fetch\(|XMLHttpRequest|innerHTML/);

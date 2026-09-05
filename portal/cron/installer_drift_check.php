@@ -66,10 +66,13 @@ foreach (['full', 'lite'] as $variant) {
     ];
 }
 
-$findings = id_drift_findings($evidence, $pins, $actual);
+$findings = array_merge(
+    id_drift_findings($evidence, $pins, $actual),
+    id_signing_policy_findings($evidence, $cfg)
+);
 
 if ($findings === []) {
-    echo "[$stamp] installer drift: OK — every installer matches its evidence record and release pin.\n";
+    echo "[$stamp] installer drift: OK — every installer matches its evidence record, release hash pin, and required signing policy.\n";
     exit(0);
 }
 
@@ -80,9 +83,10 @@ foreach ($findings as $f) {
 $msg = "installer drift DETECTED (" . count($findings) . "):\n" . implode("\n", $lines);
 
 echo "[$stamp] $msg\n";
-echo "[$stamp] Agent installation is probably refusing with a generic \"unauthorized\" right now.\n";
+echo "[$stamp] Agent installation may fail during manifest retrieval or Windows artifact verification.\n";
 echo "[$stamp] Do NOT regenerate the evidence against whatever is on disk — that blesses an\n";
 echo "[$stamp] unverified artifact. Re-run the signing pipeline so the MSIs and the evidence are\n";
 echo "[$stamp] produced together, or restore the matching .bak-<version> artifacts.\n";
+echo "[$stamp] For signing-policy drift, verify the signed release and update its publisher/certificate pins together with the artifacts.\n";
 error_log('[milepost] ' . str_replace("\n", ' | ', $msg));
 exit(1);

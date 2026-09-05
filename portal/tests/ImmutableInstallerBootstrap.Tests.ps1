@@ -339,6 +339,51 @@ exit 0
         }
     }
 
+    It 'automatically requests RunAs from a normal launch and handles <Outcome>' -ForEach @(
+        @{ Outcome = 'approval'; ExpectedExit = 0 }
+        @{ Outcome = 'cancellation'; ExpectedExit = 1223 }
+    ) {
+        $deliverySource = Get-Content (Resolve-Path "$PSScriptRoot/../lib/installer_delivery.php") -Raw
+        $outerMatch = [regex]::Match($deliverySource,
+            '(?s)\$source = <<<''MP_OUTER_POWERSHELL''\r?\n(?<body>.*?)\r?\nMP_OUTER_POWERSHELL;')
+        $outerMatch.Success | Should -BeTrue
+        $outerSource = (($outerMatch.Groups['body'].Value -split '\r?\n') |
+            ForEach-Object { $_.Trim() }) -join ''
+        $roleCheck = '$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)'
+        $outerSource.Contains($roleCheck) | Should -BeTrue
+        $helper64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('benign test helper'))
+        $payload = '::MP_HANDOFF_B64:' + $helper64 + "`r`n"
+        $hasher = [Security.Cryptography.SHA256]::Create()
+        try {
+            $digest = ([BitConverter]::ToString($hasher.ComputeHash([Text.Encoding]::ASCII.GetBytes($payload)))).Replace('-', '').ToLowerInvariant()
+        } finally { $hasher.Dispose() }
+        $cmdPath = Join-Path $TestDrive ('uac-' + $Outcome + '.cmd')
+        $sentinelPath = $cmdPath + '.verb'
+        [IO.File]::WriteAllText($cmdPath, "@echo off`r`n" + $payload, [Text.Encoding]::ASCII)
+        # Exercise the real outer source in Windows PowerShell 5.1 with an unelevated-role seam and
+        # a process seam: no real UAC prompt, installation, network, or administrator token is used.
+        $instrumented = $outerSource.Replace('__MP_RENDERED_PAYLOAD_SHA__', $digest).
+            Replace($roleCheck, '$false').Replace('Start-Process', 'Test-MpStartProcess').
+            Replace('Read-Host', 'Write-Host')
+        $sentinelLiteral = $sentinelPath.Replace("'", "''")
+        $resultCode = if ($Outcome -eq 'cancellation') {
+            'throw (New-Object ComponentModel.Win32Exception(1223))'
+        } else { '[pscustomobject]@{ ExitCode = 0 }' }
+        $probe = "function Test-MpStartProcess { [CmdletBinding()] param([string]`$FilePath,[string]`$ArgumentList,[switch]`$NoNewWindow,[switch]`$Wait,[switch]`$PassThru,[string]`$Verb) [IO.File]::WriteAllText('$sentinelLiteral',`$Verb); $resultCode }`n" + $instrumented
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probe))
+        $oldSelf = $env:MP_SELF
+        try {
+            $env:MP_SELF = $cmdPath
+            $trustedPs = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+            $output = & $trustedPs -NoProfile -EncodedCommand $encoded 2>&1
+            $LASTEXITCODE | Should -Be $ExpectedExit
+            [IO.File]::ReadAllText($sentinelPath) | Should -Be 'RunAs'
+            if ($Outcome -eq 'cancellation') {
+                ($output | Out-String) | Should -Match 'installation was canceled'
+            }
+        } finally { $env:MP_SELF = $oldSelf }
+    }
+
     It 'refuses a payload rewrite before the outer snapshot without starting an elevated child' {
         $deliverySource = Get-Content (Resolve-Path "$PSScriptRoot/../lib/installer_delivery.php") -Raw
         $outerMatch = [regex]::Match($deliverySource,
@@ -1209,6 +1254,37 @@ Describe 'End-to-end install flow (all seams mocked)' {
         { Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket } | Should -Throw
         Should -Invoke -Exactly -CommandName Invoke-MpInstaller -Times 0
         Should -Invoke -Exactly -CommandName Remove-MpPath -Times 1
+    }
+
+    It 'reports <Stage> safely and refuses installation for <Failure>' -ForEach @(
+        @{ Failure = 'size'; Stage = 'artifact_size' }
+        @{ Failure = 'hash'; Stage = 'artifact_hash' }
+        @{ Failure = 'signature'; Stage = 'artifact_signature' }
+        @{ Failure = 'publisher'; Stage = 'artifact_publisher' }
+        @{ Failure = 'stale certificate pin'; Stage = 'artifact_signer_pin' }
+    ) {
+        Mock Invoke-MpManifestRequest { New-Manifest @{ authenticode = [pscustomobject]@{
+            required = $true; expected_publisher = '8 West IT, LLC'; allowed_thumbprints = @(('C' * 40))
+        } } }
+        switch ($Failure) {
+            'size' { Mock Get-MpFileLength { 2047 } }
+            'hash' { Mock Get-MpFileSha256 { 'a' * 64 } }
+            'signature' { Mock Get-MpAuthenticode { [pscustomobject]@{ Status = 'NotTrusted'; SignerCertificate = $null } } }
+            'publisher' { Mock Get-MpAuthenticode { [pscustomobject]@{ Status = 'Valid'; SignerCertificate = [pscustomobject]@{ Subject = 'CN=Different Publisher'; Thumbprint = ('C' * 40) } } } }
+            'stale certificate pin' { Mock Get-MpAuthenticode { [pscustomobject]@{ Status = 'Valid'; SignerCertificate = [pscustomobject]@{ Subject = 'CN=8 West IT, LLC'; Thumbprint = ('D' * 40) } } } }
+        }
+        { Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket } | Should -Throw
+        $script:LAST_INSTALL_STAGE | Should -Be $Stage
+        $script:expectedFailureStage = $Stage
+        Should -Invoke Write-MpInstallerResult -Exactly -Times 1 -ParameterFilter {
+            $Stage -eq $script:expectedFailureStage -and $Status -eq 'failed' -and $ExitCode -eq 1
+        }
+        Should -Invoke Invoke-MpInstaller -Exactly -Times 0
+        Should -Invoke Remove-MpPath -Exactly -Times 1
+        $guidance = Get-MpSafeFailureGuidance -Stage $Stage
+        $guidance | Should -Not -Be 'The Milepost Agent installation did not complete.'
+        $guidance | Should -Not -Match ([regex]::Escape($script:Key))
+        $guidance | Should -Not -Match ([regex]::Escape($script:Ticket))
     }
 
     It 'fails closed on a manifest that does not validate' {
