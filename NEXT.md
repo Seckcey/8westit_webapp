@@ -91,15 +91,15 @@ caller; the gateway route exists, nothing in Milepost uses it yet.
 
 ## Approved and ready to start
 
-### Guided staff experience — release review
+### Guided staff experience — follow-up boundary
 
-Frankie approved implementation of the new Home and Add computer concepts for
-staff with little IT experience. The implementation and local acceptance are
-recorded in the [authoritative roadmap](docs/MILEPOST_PRODUCT_ROADMAP.md) and
-[design handoff](docs/design/MILEPOST_GUIDED_EXPERIENCE.md). The next step is review
-of the tested PR, followed by the existing same-head merge/deploy approval and
-protected release acceptance. No endpoint enrollment or switch activation is
-part of this presentation release.
+The approved presentation release is closed; its acceptance and production
+evidence are in the [release record](docs/deployment/MILEPOST_GUIDED_EXPERIENCE_RELEASE_2026_09_05.md).
+Future usability work should start with staff using the deployed Home, Clients,
+setup, Needs attention and Reports flows. Preserve the
+[accepted design and action boundaries](docs/design/MILEPOST_GUIDED_EXPERIENCE.md);
+do not rebuild the mockups, replay client creation, or treat a UI follow-up as
+authorization for endpoint enrollment, provider actions or switch activation.
 
 ### T-0 — Multi-tenancy decisions and threat model — **DONE 2026-08-08**
 All four questions are answered and founder-approved. Written up in

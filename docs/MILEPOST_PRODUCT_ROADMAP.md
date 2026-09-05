@@ -8,20 +8,25 @@ Last revised: 2026-09-05.
 
 ### Current stopping point — 2026-09-05
 
-- **Guided staff experience — implementation prepared for review, not deployed.**
-  Frankie approved the Home and Add computer concepts and implementation on
-  September 4. Branch `codex/milepost-guided-experience` adds the simpler shared
-  navigation, real-data Home, client review/return flow, three-step computer setup,
-  current-work/history separation, Reports index, and progressive disclosure on
-  Alerts, Automatic fixes and Endpoint security. It preserves the fleet view,
-  tenancy, identity, immutable delivery, permissions and action gates; no schema,
-  production switches or agent rollout changes. Design, intentional differences
-  and local browser acceptance are recorded in
-  [`design/MILEPOST_GUIDED_EXPERIENCE.md`](design/MILEPOST_GUIDED_EXPERIENCE.md).
-  The production release record below is unchanged by this implementation.
-- Production is running `39b2acadedb0ceecc18f69a57196388edc65e915`.
+- **Guided staff experience — deployed and accepted on 2026-09-05.**
+  PR #453 brings the approved Home and Add computer concepts to production for
+  staff with little IT experience: simpler navigation, real-data Home, prominent
+  Add client entry, reviewed client creation with return to setup, three-step
+  computer setup, current-work/history separation, Reports, and clearer Alerts,
+  Automatic fixes and Security views. Existing fleet controls, tenancy, identity,
+  immutable delivery, permissions and action gates are preserved.
+- Production is running `1b62e3e4bfceeb4fa269274fe3cdc260083de64a`.
   The next protected release must use
-  `expected_current_sha=39b2acadedb0ceecc18f69a57196388edc65e915`.
+  `expected_current_sha=1b62e3e4bfceeb4fa269274fe3cdc260083de64a`.
+  Exact-main CI `33947780254`, protected audit `33948138835`, deploy
+  `33948178744`, and zero-delta post-audit `33948245029` passed. The release
+  changed 30 application files with no deletions, migration, configuration change,
+  installer replacement, switch activation or agent rollout. Authenticated live
+  acceptance covered the everyday flows, existing Trueskil setup and report,
+  Security detail, and 390px layout including open technical setup details.
+  Other agents' worktrees and the installer repair were preserved. Evidence:
+  [`MILEPOST_GUIDED_EXPERIENCE_RELEASE_2026_09_05.md`](deployment/MILEPOST_GUIDED_EXPERIENCE_RELEASE_2026_09_05.md).
+- `39b2acadedb0ceecc18f69a57196388edc65e915` is now historical.
   PR #450 adds installer signing-policy drift detection, specific Windows verification failure
   stages, and double-click/automatic administrator-prompt instructions. Exact-main CI
   `33945137948`, protected audit `33945479563`, and deploy `33945544294` passed

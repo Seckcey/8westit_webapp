@@ -150,14 +150,24 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `39b2acadedb0ceecc18f69a57196388edc65e915` is the accepted live portal state as of 2026-09-05.
+> `1b62e3e4bfceeb4fa269274fe3cdc260083de64a` is the accepted live portal state as of 2026-09-05.
+> PR #453 released the guided staff experience. Exact-main CI `33947780254`, protected audit
+> `33948138835`, deploy `33948178744`, and zero-delta post-audit `33948245029` passed.
+> Thirty application files changed, none were deleted, and `migration=none`. The production
+> configuration and both signed MSI files retained their pre-release hashes. Authenticated
+> desktop and 390px acceptance covered the staff pages, existing client setup and report,
+> and Security detail without creating records or running endpoint/provider actions. Backup:
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260905T054928Z-1b62e3e4bfceeb4fa269274fe3cdc260083de64a.2HauR1`.
+> **Next `expected_current_sha=1b62e3e4bfceeb4fa269274fe3cdc260083de64a`.**
+> Full evidence: [guided experience release](deployment/MILEPOST_GUIDED_EXPERIENCE_RELEASE_2026_09_05.md).
+>
+> Earlier accepted production, now historical: `39b2acadedb0ceecc18f69a57196388edc65e915`.
 > PR #450 added installer signing-policy drift detection, specific verification failure stages,
 > and double-click/automatic administrator-prompt instructions. Exact-main CI `33945137948`,
 > protected audit `33945479563`, and deploy `33945544294` passed. Four production files changed,
 > none were deleted, `migration=none`, and deployment did not change configuration. Backup:
 > `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260905T044852Z-39b2acadedb0ceecc18f69a57196388edc65e915.UfoLiB`.
 > All four deployed files were hash-verified against the merge commit; the live drift check passed.
-> **Next `expected_current_sha=39b2acadedb0ceecc18f69a57196388edc65e915`.**
 > The separately approved one-field certificate correction and successful Trueskil enrollment are
 > recorded in [the incident closeout](deployment/INSTALLER_SIGNING_POLICY_REPAIR_2026_09_05.md).
 >

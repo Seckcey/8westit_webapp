@@ -28,10 +28,11 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = '39b2acadedb0ceecc18f69a57196388edc65e915';
+const CURRENT_PRODUCTION_SHA = '1b62e3e4bfceeb4fa269274fe3cdc260083de64a';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  '39b2acadedb0ceecc18f69a57196388edc65e915',  // Installer signing-policy repair (deploy 33945544294); superseded by guided staff experience, deploy 33948178744
   'e58af585f3bdf201526af894c931635abb910b2b',  // Westy diagnostics follow-ups (deploy 33933151592); superseded by installer signing-policy repair, deploy 33945544294
   'fad0212961b96a760e10e07e20239cda49151686',  // Westy diagnostics picker fix release (deployed 2026-09-04, audit 33915021540, deploy 33915094171; superseded 2026-09-05 by the Westy diagnostics follow-ups release, deploy 33933151592)
   '83d10601ef83d65606e70db505bed9e9940faa51',  // Westy troubleshooter release (deployed 2026-09-04, audit 33824950980, deploy 33825039292; superseded same-day by the westy diagnostics picker fix release, deploy 33915094171)
