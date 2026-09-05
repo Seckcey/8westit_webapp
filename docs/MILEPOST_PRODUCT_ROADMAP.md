@@ -78,9 +78,10 @@ Last revised: 2026-09-05.
   `949210df5bf0e15249de84e6ab0b4423443ef05b`, was installed, and passed the
   controlled 8 West Lifestyle onboarding test. The temporary identity worker
   was turned back off after the test.
-- Draft PRs #429 (SNMP config lock) and #438 (Bitdefender Phase 2A controls)
-  remain open and are separate work, not part of the Westy troubleshooter
-  release.
+- Draft PR #429 (SNMP config lock) remains open and is separate work, not part
+  of the Westy troubleshooter release. PR #438 (Bitdefender Phase 2A controls)
+  merged on 2026-09-04 as `5520895` and shipped inside the `e58af58` release;
+  its activation is recorded under 6.1e below.
 
 The older dated records below remain useful evidence. Where their release
 status conflicts with this stopping point, this section wins.
@@ -749,17 +750,31 @@ is post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
   recurring synchronization is not deployed, incidents remain unavailable, endpoint-specific MDR
   enrollment is unset, and provider license counters conflict with the visible endpoint. See
   [`PHASE_6_1D_BITDEFENDER_SECURITY_GATEWAY_READER.md`](PHASE_6_1D_BITDEFENDER_SECURITY_GATEWAY_READER.md).
-- **6.1e Bitdefender Phase 2A Core IMPLEMENTED IN SOURCE, DEFAULT-OFF — NOT MERGED OR DEPLOYED** —
-  the isolated Milepost and Security Gateway branches add tenant-allowlisted recurring-sync
-  health/history, normalized endpoint detail and applied-policy/BEST/engine/module evidence,
-  licensing/EDR/MDR evidence, provider-task/action history, and one separately keyed/gated
-  `quick_scan`. The gateway remains the provider credential/ID/task boundary. The current key
-  supports Companies, Licensing, and Network; Policy catalog, Packages, Quarantine,
-  Incidents/MDR findings, and Event Push returned `403` and remain unavailable, never empty.
-  Production remains the unchanged `8west`/`8WV-FRANKIE` read-only canary: no Phase 2A migration,
-  config, credential, scheduler, or live Quick Scan has occurred. Merge, migration, deployment,
-  two automatic cycles, first canary scan, and signed-in negative acceptance remain separate
-  gates. See [`PHASE_6_1E_BITDEFENDER_PHASE_2A_CORE.md`](PHASE_6_1E_BITDEFENDER_PHASE_2A_CORE.md).
+- **6.1e Bitdefender Phase 2A Core LIVE CANARY (`8west`, 2026-09-05)** — tenant-allowlisted
+  recurring sync with visible health/history, normalized endpoint detail with applied-policy /
+  BEST / engine / module evidence, licensing / EDR / MDR evidence, action history, and one
+  separately keyed, separately gated `quick_scan`. The gateway remains the provider credential /
+  ID / task boundary. Milepost source: PR #438 merged as
+  `552089587ad1bcadaf93586664bef08e98c7d4e3` (PR CI `33929626605`, main CI `33930137481`) and
+  reached production inside the `e58af58` release (protected deploy `33933151592`); `config.php`
+  then gained `actions_enabled=true` plus the `milepost-action-v1` identity for exactly `8west`
+  (backup `20260905T030012Z-bitdefender-phase2a-actions-config.php`). Gateway: PR #4 (`5c8e019`),
+  live-fix PRs #5 (`fbf7ef7`, the documented `network/computers` service answers 404 on our
+  account; plain `network` works) and #6 (`f6e2590`, a finished subtask reports `errorCode "0"`);
+  migration 003 applied after a checksummed backup; provider key rotated to a wider-scoped
+  credential (`ref:gravityzone-2026-09-04-v2`) through the runbook's provision-disabled →
+  validate → activate cycle; scheduler on for `8west` with automatic cycles at 02:13, 02:39,
+  02:54, and 03:13 UTC. `8WV-FRANKIE` detail is complete: online, policy **8 West IT - MDR
+  recommended (workstation)** applied, BEST `8.26.9.664`, EDR Sensor on, signatures current. Canary
+  Quick Scan `act_c28a9f17…` (Milepost user 7) reached `succeeded` with an accepted provider
+  receipt; the first attempt `act_8a5e0e42…` was a false failure caught and fixed by #6. Nineteen
+  fail-closed API checks and a provider-outage proof passed. **Still open:** founder signed-in
+  visual acceptance of the Phase 2A Security page; the provider-side `licensed=0` / `usedSlots=0`
+  discrepancy (endpoint shows `attention_required` until Bitdefender/Rain explain it); endpoint↔agent
+  mapping stays off; Policies, Packages, Quarantine, Incidents/MDR findings, Event Push,
+  deployment, isolation, and uninstall remain separate approval-gated slices (the rotated key
+  permits them; no code calls them). Gateway evidence: `docs/PRODUCTION_ACTIVATION.md` in the
+  gateway repo. See [`PHASE_6_1E_BITDEFENDER_PHASE_2A_CORE.md`](PHASE_6_1E_BITDEFENDER_PHASE_2A_CORE.md).
 - **6.1b ransomware-canary DESIGN complete** (#187 — design + threat model only). **Implementation
   APPROVED (Frankie, 2026-08-02): "approve 6.1b, D1–D5 as recommended"** — all five §9 review asks
   adopt the recorded recommendations (ruling recorded in the design doc §9). Sprint shape

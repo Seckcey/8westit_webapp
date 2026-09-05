@@ -49,6 +49,46 @@ capability. What remains is the founder's per-client rollout call for the wider 
 
 ---
 
+## Bitdefender GravityZone/MDR — Phase 2A live; next slices (recorded 2026-09-05)
+
+Phase 2A (automatic sync, endpoint detail, licensing/EDR/MDR evidence, one gated Quick Scan) is live
+for tenant `8west` as of 2026-09-05; evidence lives in the roadmap's 6.1e entry and in the Security
+Gateway repo's `docs/PRODUCTION_ACTIVATION.md`. What is left, in order:
+
+1. **Founder signed-in acceptance** (small, needs Frank): open Security, confirm 8WV-FRANKIE shows
+   online / policy applied / EDR on / BEST 8.26.9.664 with the sync-health strip, open the endpoint,
+   run one Quick Scan from the browser, and confirm it reaches `succeeded` in the action history with
+   no console errors. The canary already succeeded through the same client code from the server.
+2. **Licensing discrepancy** (external): GravityZone reports `licensed=0` for the endpoint and
+   `usedSlots=0` for the company while MDR service is active. Ask Bitdefender / Rain Networks. Until
+   then the endpoint truthfully shows `attention_required`.
+3. **Phase 2B — operations UI** (one Phase 6-sized slice, approved in principle by the Phase 2 brief,
+   needs a start call): company/endpoint inventory with filters and search, policies and packages
+   views, licensing usage, provider deep links, a per-device Security section in `agent.php`,
+   stale/unavailable states, customer read-only summary. The rotated key already permits Policies,
+   Packages, Reports; the gateway must grow read routes for them first (extend `readRoutes`, never a
+   second client). MDR monitoring state stays "console only" with a deep link; there is no MDR API.
+4. **Phase 2C — controlled actions**, one at a time, each with allowlist + role + tenant + idempotency
+   + receipt + audit + a canary: reconfigure modules / EDR sensor (`createReconfigureClientTask`
+   returns a boolean, verify by re-reading detail) → assign policy (needs the Policies read) → isolate
+   / restore (Incidents family) → quarantine restore/delete (`quarantine/computers` service) →
+   uninstall via `deleteEndpoint` with a typed confirmation and elevated role. Restart and agent
+   repair have no API and become Milepost agent jobs (own job types in `capabilities.php`, never the
+   generic PowerShell path).
+5. **Phase 2D — deployment**: `packages/getInstallationLinks` through the gateway, a dedicated
+   Milepost job type that downloads and runs the installer on a managed device, tracking through
+   enrollment / policy / EDR (telemetry and MDR stay console-only labels); link handoff for agentless
+   devices. Two packages already exist for 8 West IT.
+6. **Phase 2E — incidents, push, alerts, reports**: Incidents v1.2 pull; Event Push needs a public
+   ingest route (an outward-facing Apache change, its own approval) plus the gateway's raw receiver;
+   feed conditions into `alert_insert()` and the automation chain, never a parallel alert system;
+   scheduled `reports/createReport` (zip of CSV + PDF).
+
+Endpoint↔Milepost-agent mapping (`GATEWAY_MAPPING_ENABLED`) stays off until a slice gives it a
+caller; the gateway route exists, nothing in Milepost uses it yet.
+
+---
+
 ## Approved and ready to start
 
 ### T-0 — Multi-tenancy decisions and threat model — **DONE 2026-08-08**
