@@ -150,7 +150,18 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `e58af585f3bdf201526af894c931635abb910b2b` is the accepted live portal state as of 2026-09-05.
+> `39b2acadedb0ceecc18f69a57196388edc65e915` is the accepted live portal state as of 2026-09-05.
+> PR #450 added installer signing-policy drift detection, specific verification failure stages,
+> and double-click/automatic administrator-prompt instructions. Exact-main CI `33945137948`,
+> protected audit `33945479563`, and deploy `33945544294` passed. Four production files changed,
+> none were deleted, `migration=none`, and deployment did not change configuration. Backup:
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260905T044852Z-39b2acadedb0ceecc18f69a57196388edc65e915.UfoLiB`.
+> All four deployed files were hash-verified against the merge commit; the live drift check passed.
+> **Next `expected_current_sha=39b2acadedb0ceecc18f69a57196388edc65e915`.**
+> The separately approved one-field certificate correction and successful Trueskil enrollment are
+> recorded in [the incident closeout](deployment/INSTALLER_SIGNING_POLICY_REPAIR_2026_09_05.md).
+>
+> Earlier accepted production, now historical: `e58af585f3bdf201526af894c931635abb910b2b`.
 > PR #447 added Westy diagnostics follow-up Q&A on closed sessions (answers-only; the provider
 > schema has no `probe_script`, so a closed session never re-opens probes; append-only
 > `westy_diag_followups` table, 20-per-session cap). Exact-main push CI `33932645634` and the
@@ -158,7 +169,7 @@ below are retained as historical evidence:
 > `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260905T003009Z-e58af585f3bdf201526af894c931635abb910b2b.sqyh0a`.
 > The 27th protected migration `westy_diag_followups` ran in the same run (migration receipt
 > `milepost-migration-receipt-20260905T003003Z-e58af585f3bdf201526af894c931635abb910b2b.json`,
-> verification `ok`). **Next `expected_current_sha=e58af585f3bdf201526af894c931635abb910b2b`.**
+> verification `ok`).
 >
 > Earlier accepted production, now historical:
 > `fad0212961b96a760e10e07e20239cda49151686` fixed the Westy diagnostics session page's device
