@@ -1,16 +1,18 @@
 /* Milepost — Phase 6.3: Westy Remote Diagnostics session driver (spec docs/PHASE_6_3_WESTY_DIAGNOSTICS.md §4).
  *
  * The ONLY network call this file makes is POST api/assistant_diag.php (actions start / poll /
- * approve / deny / abort). Nothing is stored in the browser: the session lives server-side in
- * westy_diag_sessions / westy_diag_probes, so a refresh RESUMES by polling ?session=NNN rather
- * than reconstructing from local state — an approval card that survived in browser storage could
- * be approved against a stale script, which is exactly the failure spec §4 step 4 rules out.
+ * approve / deny / abort / followup). Nothing is stored in the browser: the session lives
+ * server-side in westy_diag_sessions / westy_diag_probes / westy_diag_followups, so a refresh
+ * RESUMES by polling ?session=NNN rather than reconstructing from local state — an approval card
+ * that survived in browser storage could be approved against a stale script, which is exactly the
+ * failure spec §4 step 4 rules out.
  *
  * The per-action approval card shows the EXACT script body (textContent, never innerHTML — a
  * script must render as text, never as markup) and posts the script's sha256 back; the server
  * re-validates the hash, so a script mutated after display cannot be approved. Westy never acts
- * from this file on its own: approve/deny/abort fire only from the human's own click, and the
- * approve click passes through the existing browser-confirm pattern (spec §0). */
+ * from this file on its own: approve/deny/abort/followup fire only from the human's own click, and
+ * the approve click passes through the existing browser-confirm pattern (spec §0). Follow-ups
+ * (spec §10) are answers from the closed session's evidence — they never dispatch work. */
 (function () {
   'use strict';
   var root = document.getElementById('westy-diag');
@@ -32,6 +34,16 @@
   var levelSel = document.getElementById('wd-level');
   var yoloBanner = document.getElementById('wd-yolo-banner');
   var startErr = document.getElementById('wd-start-err');
+  var followupsWrap = document.getElementById('wd-followups');
+  var followupFeed = document.getElementById('wd-followup-feed');
+  var followupForm = document.getElementById('wd-followup-form');
+  var followupQ = document.getElementById('wd-followup-q');
+  var followupSend = document.getElementById('wd-followup-send');
+  var followupLeft = document.getElementById('wd-followup-left');
+  var followupErr = document.getElementById('wd-followup-err');
+  /* The follow-ups migration flag comes from the SERVER-rendered page (root data-followups), never
+   * from a guess: when it is absent the composer stays hidden and the API would refuse anyway. */
+  var followupsEnabled = (root.getAttribute('data-followups') || '') === '1';
 
   var sessionId = parseInt(root.getAttribute('data-session') || '0', 10) || 0;
   var timer = null;
@@ -171,6 +183,15 @@
     reportSlot.appendChild(card);
   }
 
+  /* One follow-up Q&A card (spec §10). Question and answer render via textContent — the answer is
+   * provider text, never markup. */
+  function renderFollowup(f) {
+    var turn = el('div', 'wd-turn wd-followup-turn');
+    turn.appendChild(el('div', 'wd-followup-q-line', 'You asked: ' + (f.question || '')));
+    turn.appendChild(el('div', 'wd-report-body', f.answer || ''));
+    return turn;
+  }
+
   function render(j) {
     if (j.status) {
       statusTag.textContent = STATUS_LABEL[j.status] || j.status;
@@ -189,6 +210,23 @@
     }
     if (j.pending) renderApproval(j.pending); else approvalSlot.innerHTML = '';
     if (j.report) renderReport(j.report); else reportSlot.innerHTML = '';
+    /* Follow-ups (spec §10): the Q&A ledger re-renders from EVERY snapshot, so a refresh over
+     * ?session=NNN restores the conversation. The composer opens only on a done session with the
+     * migration live, and closes itself when the per-session budget is spent. */
+    var fus = Array.isArray(j.followups) ? j.followups : [];
+    followupFeed.innerHTML = '';
+    for (var fi = 0; fi < fus.length; fi++) followupFeed.appendChild(renderFollowup(fus[fi]));
+    var showFollowups = followupsEnabled && j.status === 'done';
+    followupsWrap.hidden = !showFollowups;
+    if (showFollowups) {
+      var left = (typeof j.followups_left === 'number') ? j.followups_left : null;
+      var spent = (left !== null && left <= 0);
+      followupSend.disabled = spent;
+      followupQ.disabled = spent;
+      followupLeft.textContent = left === null ? '' :
+        (left > 0 ? left + ' follow-up' + (left === 1 ? '' : 's') + ' left in this session.'
+                  : 'This session’s follow-up budget is spent — start a new session to keep investigating.');
+    }
     var terminal = (j.status === 'done' || j.status === 'aborted' || j.status === 'error');
     abortBtn.hidden = terminal;
     if (j.status === 'aborted') {
@@ -268,6 +306,23 @@
     }).catch(function () {
       abortBtn.disabled = false;
       showError('Westy could not reach Milepost — check your connection and try again.');
+    });
+  });
+
+  /* Follow-up ask (spec §10): human-initiated only, on done sessions. The answer arrives as a
+   * normal snapshot and renders through the same single path as every other action. */
+  followupForm.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var q = (followupQ.value || '').trim();
+    if (!q || !sessionId) return;
+    followupSend.disabled = true;
+    post('followup', { session_id: sessionId, question: q }).then(function (res) {
+      followupSend.disabled = false;
+      if (res.http === 200 && res.j && res.j.ok) { followupQ.value = ''; render(res.j); }
+      else showError((res.j && res.j.error) ? res.j.error : 'That follow-up did not go through — try again.', followupErr);
+    }).catch(function () {
+      followupSend.disabled = false;
+      showError('Westy could not reach Milepost — check your connection and try again.', followupErr);
     });
   });
 

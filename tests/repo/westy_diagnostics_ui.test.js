@@ -56,8 +56,8 @@ test('the driver JS speaks only to the diag endpoint, with the closed action voc
   assert.deepEqual([...new Set(fetches)], ['api/assistant_diag.php'],
     'the session JS calls only the diagnostics endpoint');
   const actions = [...JS.matchAll(/post\('([a-z]+)'/g)].map((m) => m[1]).sort();
-  assert.deepEqual(actions, ['abort', 'approve', 'deny', 'poll', 'start'],
-    'actions stay inside start/poll/approve/deny/abort');
+  assert.deepEqual(actions, ['abort', 'approve', 'deny', 'followup', 'poll', 'start'],
+    'actions stay inside start/poll/approve/deny/abort/followup');
 });
 
 test('approval integrity: sha256 rides the approve click, behind a browser confirm', () => {
@@ -114,4 +114,23 @@ test('abort + honest runaway reporting are visible in the session UI', () => {
     'the aborted state honestly reports in-flight probes (spec §7)');
   assert.match(PAGE, /wd-report/, 'the final report card slot exists');
   assert.match(JS, /Any fix stays in your hands/, 'the report card points at human-gated fix flows');
+});
+
+test('follow-up Q&A (spec §10): server-flagged composer, evidence-only copy, textContent rendering', () => {
+  assert.match(PAGE, /id="wd-followups" hidden/, 'the composer renders hidden until JS opens it');
+  assert.match(PAGE, /data-followups="<\?= \$followupsReady \? '1' : '' \?>"/,
+    'the migration-availability flag comes from the server, never a browser guess');
+  assert.match(PAGE, /id="wd-followup-form"/, 'the composer form exists');
+  assert.match(PAGE, /maxlength="2000"/, 'the question box carries the 2000-char bound');
+  assert.match(PAGE, /cannot run new\s+checks here/,
+    'the page says plainly that follow-ups never probe the device');
+  assert.match(JS, /data-followups/, 'the JS reads the server flag');
+  assert.match(JS, /post\('followup', \{ session_id: sessionId, question: q \}\)/,
+    'the ask posts session_id + question only');
+  assert.match(JS, /j\.status === 'done'/, 'the composer opens only on a done session');
+  assert.match(JS, /followups_left/, 'the remaining-budget line renders from the snapshot');
+  const qAssignments = [...JS.matchAll(/followupFeed\.innerHTML\s*=\s*([^;]+);/g)].map((m) => m[1].trim());
+  for (const a of qAssignments) {
+    assert.equal(a, "''", `the Q&A feed may only ever be cleared, never assigned payload: ${a}`);
+  }
 });

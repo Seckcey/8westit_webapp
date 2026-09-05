@@ -176,3 +176,35 @@ behavior, not a bug; the deploy runbook notes the re-approval step.
 - No autonomous remediation in this phase, `yolo` included: `yolo` relaxes the per-action prompt
   *within a diagnostic session the user started*; it does not let Westy start sessions or run
   actions unprompted.
+
+## 10. Follow-up Q&A on a closed session (added 2026-09-04)
+
+Numbered §10 so the §1–§9 references above stay stable. Founder requirement, stated the day the
+first live diagnostic session completed on PTSERVER: "we need to be able to ask follow up
+questions after the diagnostics is complete."
+
+- **What it is.** After a session closes `done`, the session page opens a follow-up composer. Each
+  ask is ONE provider turn: the follow-up system prompt + a fold of the session's own evidence
+  (problem statement, device grounding, the byte-identical probe transcript via
+  `westy_diag_transcript_fold()`, the delivered report, and the prior Q&A) plus the question.
+  The provider answers; question and answer are INSERTed into `westy_diag_followups`
+  (migration `2026-09-04_westy_diag_followups.sql`, the 27th protected migration) and ride every
+  session snapshot, so a refresh over `?session=NNN` restores the conversation.
+- **Answers, never probes.** The follow-up response schema carries a single `answer` string —
+  there is NO `probe_script` field, so a follow-up can never dispatch work. A closed session never
+  re-opens the 8-probe budget or the §3 permission matrix; more checks mean a NEW session (with
+  its own budget, approvals, and audit trail). The UI says this plainly next to the composer.
+- **Bounds.** 20 follow-ups per session (`WESTY_DIAG_MAX_FOLLOWUPS`); questions ≤ 2000 chars (the
+  problem-statement bound); answers ≤ 8192 chars (the report bound, truncated as prose at
+  normalize). The `UNIQUE(session_id, seq)` key turns a double-submit race into a loud 409, never
+  a doubled provider charge.
+- **Failure honesty.** A provider/normalize failure on a follow-up NEVER scars the closed
+  session: no status change, no report touch — the error sentence rides the snapshot and the
+  session stays `done`.
+- **Gates.** Session owner or admin (same as poll); status must be `done`; the session's tenant
+  predicate is the tenancy gate (followups inherits tenancy through the session row, exactly like
+  probes). Every follow-up is a rate-counted provider turn under audit action `assistant_diag`,
+  counting against the shared per-user assistant budget exactly like a §4 loop turn.
+- **Deploy order.** Code and migration may land in either order: while the table is absent the
+  composer stays hidden (`westy_diag_followups_available()` probe) and the endpoint refuses
+  follow-ups with an honest 503.

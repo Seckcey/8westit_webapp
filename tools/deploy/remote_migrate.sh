@@ -82,7 +82,8 @@ mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK")" "$(mp_canon "
 # apply_managed_customer_outbox_migration.php + managed_customer_outbox_migration_contract.php, and
 # apply_managed_customer_identity_outbox_migration.php + managed_customer_identity_outbox_migration_contract.php, and
 # apply_westy_failure_outbox_migration.php + westy_failure_outbox_migration_contract.php, and
-# apply_westy_diagnostics_migration.php + westy_diagnostics_migration_contract.php); all
+# apply_westy_diagnostics_migration.php + westy_diagnostics_migration_contract.php, and
+# apply_westy_diag_followups_migration.php + westy_diag_followups_migration_contract.php); all
 # live beside
 # this script. NOTE for the first
 # run after a catalog addition: the new applier must be installed beside this script on the server
@@ -118,7 +119,9 @@ mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK")" "$(mp_canon "
    && -f "$HERE/apply_westy_failure_outbox_migration.php" \
    && -f "$HERE/westy_failure_outbox_migration_contract.php" \
    && -f "$HERE/apply_westy_diagnostics_migration.php" \
-   && -f "$HERE/westy_diagnostics_migration_contract.php" ]] \
+   && -f "$HERE/westy_diagnostics_migration_contract.php" \
+   && -f "$HERE/apply_westy_diag_followups_migration.php" \
+   && -f "$HERE/westy_diag_followups_migration_contract.php" ]] \
   || mp_die "a migration applier is missing"
 
 # ── Private staging + cleanup + lock ownership (never force-remove another owner's lock). ────────────────
@@ -198,6 +201,7 @@ case "$MIG_ID" in
   "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX") APPLIER="$HERE/apply_managed_customer_identity_outbox_migration.php" ;;
   "$MPM_ID_WESTY_FAILURE_OUTBOX") APPLIER="$HERE/apply_westy_failure_outbox_migration.php" ;;
   "$MPM_ID_WESTY_DIAGNOSTICS") APPLIER="$HERE/apply_westy_diagnostics_migration.php" ;;
+  "$MPM_ID_WESTY_DIAG_FOLLOWUPS") APPLIER="$HERE/apply_westy_diag_followups_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
 
@@ -302,6 +306,9 @@ if [[ "$MODE" == "audit" ]]; then
   elif [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAGNOSTICS" ]]; then
     mp_log "  action       : would ALTER users with the additive westy_permission level column (every account keeps the fail-closed 'ask' default), checkpoint exact S1, CREATE the tenant-owned diagnostics session table, checkpoint exact empty S2, then CREATE the append-only probe ledger $TABLE (inserts no rows; generates, approves, dispatches, or executes no probe) after a verified backup"
     mp_log "  scope        : the exact permission column, every session/probe column/index/FK, and the ordered S0/S1/S2/S3 states are checksum-pinned; the live level is re-read from users at every probe"
+  elif [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" ]]; then
+    mp_log "  action       : would CREATE the session-owned append-only follow-up ledger $TABLE (requires westy_diag_sessions; inserts no rows; reopens no closed session; generates, approves, dispatches, or executes no probe) after a verified backup"
+    mp_log "  scope        : every follow-up column/index/session FK and both S0/S1 states are checksum-pinned; UNIQUE(session_id, seq) turns a double-submit race into a loud refusal"
   elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" ]]; then
     mp_log "  action       : would CREATE the additive $TABLE idempotency ledger (requires tenants; inserts no rows; runtime receiver remains DEFAULT-OFF) after a verified backup"
   elif [[ "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" ]]; then
@@ -354,6 +361,8 @@ PRE_ROWS_ARE_WESTY_OBJECTS="$(pre_field row_count_is_westy_object_count)"
 PRE_SESSIONS_ROWS="$(pre_field sessions_row_count)"
 PRE_PROBES_ROWS="$(pre_field probes_row_count)"
 PRE_ROWS_ARE_WESTY_DIAG_OBJECTS="$(pre_field row_count_is_westy_diag_object_count)"
+PRE_FOLLOWUPS_ROWS="$(pre_field followups_row_count)"
+PRE_ROWS_ARE_WESTY_DIAG_FOLLOWUPS_OBJECTS="$(pre_field row_count_is_westy_diag_followups_object_count)"
 
 # Find a prior receipt for THIS migration + pinned checksum whose verification passed. Values are passed as
 # arguments to PHP (never interpolated into the code string).
@@ -1535,6 +1544,28 @@ elif [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAGNOSTICS" ]]; then
   else
     mp_die "REFUSED: Westy diagnostics recovery state is not an admitted S0/S1/S2 state without a receipt - manual review required"
   fi
+elif [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" ]]; then
+  # A receipted final schema may legitimately contain follow-up evidence. Without a receipt, admit only
+  # pristine S0 — the single CREATE is the final state, so there is no empty resumable prefix and the
+  # runner never replays over evidence.
+  if WESTY_DIAG_FOLLOWUPS_RECEIPT="$(find_strong_migration_receipt "$MIG_ID")"; then
+    if [[ "$PRE_RECOVERY_STATE" == "S1" && "$PRE_SCHEMA_OK" == "true" \
+          && "$PRE_DRIFT" == "false" && "$PRE_ROWS_ARE_WESTY_DIAG_FOLLOWUPS_OBJECTS" == "true" ]]; then
+      mp_log "MIGRATION ALREADY APPLIED: Westy diagnostics follow-ups S1 is exact with a matching receipt (${PRE_FOLLOWUPS_ROWS:-0} follow-up rows preserved)."
+      mp_log "  receipt: $(basename "$WESTY_DIAG_FOLLOWUPS_RECEIPT")"
+      exit 0
+    fi
+    mp_die "REFUSED: receipted Westy diagnostics follow-ups schema no longer matches pinned S1 - manual review required"
+  fi
+  if [[ "$PRE_RECOVERY_STATE" == "S0" ]]; then
+    [[ "$PRE_EXISTS" == "false" && "$PRE_SCHEMA_OK" == "false" \
+       && "$PRE_PARTIAL_CREATE_OK" == "false" && "$PRE_DRIFT" == "false" && "$PRE_ROWS" == "0" \
+       && "$PRE_FOLLOWUPS_ROWS" == "0" \
+       && "$PRE_ROWS_ARE_WESTY_DIAG_FOLLOWUPS_OBJECTS" == "true" ]] \
+      || mp_die "REFUSED: Westy diagnostics follow-ups S0 prerequisite is not exact - manual review required"
+  else
+    mp_die "REFUSED: Westy diagnostics follow-ups recovery state is not an admitted S0 state without a receipt - manual review required"
+  fi
 elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" && "$PRE_EXISTS" == "true" ]]; then
   if [[ "$PRE_SCHEMA_OK" == "true" && "$PRE_ROWS" == "0" ]] && RECEIPT="$(find_matching_receipt)"; then
     mp_log "MIGRATION ALREADY APPLIED: $TABLE exists with the exact empty schema and a matching receipt."
@@ -1697,7 +1728,8 @@ if [[ ( "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARD
         || "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" \
         || "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" \
         || "$MIG_ID" == "$MPM_ID_WESTY_FAILURE_OUTBOX" \
-        || "$MIG_ID" == "$MPM_ID_WESTY_DIAGNOSTICS" ) \
+        || "$MIG_ID" == "$MPM_ID_WESTY_DIAGNOSTICS" \
+        || "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" ) \
       && "${ONBOARDING_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_CLIENT_PARTIAL_RECOVERY:-false}" != "true" \
@@ -1872,6 +1904,26 @@ if [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAGNOSTICS" ]]; then
      && "$APPLY_ROWS_ARE_WESTY_DIAG_OBJECTS" == "true" ]] \
     || mp_die "migration verification failed after apply - the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
+if [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" ]]; then
+  # Require the exact empty S1 and the full follow-up count contract before the first receipt.
+  # shellcheck disable=SC2016
+  westy_diag_followups_apply_field() { printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '$j=json_decode(stream_get_contents(STDIN),true);$k=$argv[1];echo is_bool($j[$k]??null)?($j[$k]?"true":"false"):(string)($j[$k]??"");' "$1"; }
+  APPLY_RECOVERY_STATE="$(westy_diag_followups_apply_field recovery_state)"
+  APPLY_EXISTS="$(westy_diag_followups_apply_field table_exists)"
+  APPLY_SCHEMA_OK="$(westy_diag_followups_apply_field schema_ok)"
+  APPLY_PARTIAL_CREATE_OK="$(westy_diag_followups_apply_field partial_create_ok)"
+  APPLY_DRIFT="$(westy_diag_followups_apply_field drift)"
+  APPLY_PREREQUISITES_OK="$(westy_diag_followups_apply_field prerequisites_ok)"
+  APPLY_FOLLOWUPS_ROWS="$(westy_diag_followups_apply_field followups_row_count)"
+  APPLY_ROWS_ARE_WESTY_DIAG_FOLLOWUPS_OBJECTS="$(westy_diag_followups_apply_field row_count_is_westy_diag_followups_object_count)"
+  [[ "$apply_rows" == "0" && "$APPLY_RECOVERY_STATE" == "S1" \
+     && "$APPLY_EXISTS" == "true" \
+     && "$APPLY_SCHEMA_OK" == "true" && "$APPLY_PARTIAL_CREATE_OK" == "false" \
+     && "$APPLY_DRIFT" == "false" && "$APPLY_PREREQUISITES_OK" == "true" \
+     && "$APPLY_FOLLOWUPS_ROWS" == "0" \
+     && "$APPLY_ROWS_ARE_WESTY_DIAG_FOLLOWUPS_OBJECTS" == "true" ]] \
+    || mp_die "migration verification failed after apply - the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
+fi
 # 4A.4 additionally requires the new table to be EMPTY; 4A.8 legitimately preserves rows recorded since 4A.4.
 if [[ ( "$MIG_ID" == "$MPM_ID_PHASE4A4" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" \
        || "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" || "$MIG_ID" == "$MPM_ID_PHASE3_PATCHING" \
@@ -1884,7 +1936,8 @@ if [[ ( "$MIG_ID" == "$MPM_ID_PHASE4A4" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISIO
        || "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" \
        || "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" \
        || "$MIG_ID" == "$MPM_ID_WESTY_FAILURE_OUTBOX" \
-       || "$MIG_ID" == "$MPM_ID_WESTY_DIAGNOSTICS" ) \
+       || "$MIG_ID" == "$MPM_ID_WESTY_DIAGNOSTICS" \
+       || "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" ) \
        && "$apply_rows" != "0" ]]; then
   mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
@@ -1939,6 +1992,8 @@ elif [[ "$MIG_ID" == "$MPM_ID_WESTY_FAILURE_OUTBOX" ]]; then
   mp_log "MIGRATION APPLIED: Westy provider health and dedicated failure-only outbox verified exact at empty S2 (delivery remains default off; no ticket, close, endpoint action, AI action, credential, or customer content created)."
 elif [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAGNOSTICS" ]]; then
   mp_log "MIGRATION APPLIED: users.westy_permission (every account at the fail-closed 'ask' level), diagnostics sessions, and the append-only probe ledger verified exact at empty S3 (no probe generated, approved, dispatched, or executed; no session, report, or permission change created)."
+elif [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" ]]; then
+  mp_log "MIGRATION APPLIED: session-owned append-only follow-up ledger verified exact at empty S1 (no follow-up, probe, session, report, or permission change created)."
 else
   mp_log "MIGRATION APPLIED: $TABLE created (additive; zero rows), schema verified exact."
 fi
