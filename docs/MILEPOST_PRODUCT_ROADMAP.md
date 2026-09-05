@@ -4,9 +4,115 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-08-27 (Westy failure-reporting production foundation deployed dark; genuine-failure
-canary still waiting). Documentation ownership reconciliation:
-2026-08-26 —
+Last revised: 2026-09-05.
+
+### Current stopping point — 2026-09-05
+
+- **Guided staff experience — deployed and accepted on 2026-09-05.**
+  PR #453 brings the approved Home and Add computer concepts to production for
+  staff with little IT experience: simpler navigation, real-data Home, prominent
+  Add client entry, reviewed client creation with return to setup, three-step
+  computer setup, current-work/history separation, Reports, and clearer Alerts,
+  Automatic fixes and Security views. Existing fleet controls, tenancy, identity,
+  immutable delivery, permissions and action gates are preserved.
+- Production is running `1b62e3e4bfceeb4fa269274fe3cdc260083de64a`.
+  The next protected release must use
+  `expected_current_sha=1b62e3e4bfceeb4fa269274fe3cdc260083de64a`.
+  Exact-main CI `33947780254`, protected audit `33948138835`, deploy
+  `33948178744`, and zero-delta post-audit `33948245029` passed. The release
+  changed 30 application files with no deletions, migration, configuration change,
+  installer replacement, switch activation or agent rollout. Authenticated live
+  acceptance covered the everyday flows, existing Trueskil setup and report,
+  Security detail, and 390px layout including open technical setup details.
+  Other agents' worktrees and the installer repair were preserved. Evidence:
+  [`MILEPOST_GUIDED_EXPERIENCE_RELEASE_2026_09_05.md`](deployment/MILEPOST_GUIDED_EXPERIENCE_RELEASE_2026_09_05.md).
+- `39b2acadedb0ceecc18f69a57196388edc65e915` is now historical.
+  PR #450 adds installer signing-policy drift detection, specific Windows verification failure
+  stages, and double-click/automatic administrator-prompt instructions. Exact-main CI
+  `33945137948`, protected audit `33945479563`, and deploy `33945544294` passed
+  (`migration=none`, four production files, no deletions). The separately approved certificate-pin
+  correction restored fresh enrollment; Trueskil enrolled on agent 1.24.0 and the founder confirmed
+  successful installation. Bitdefender production files and configuration were preserved.
+  Record: [`INSTALLER_SIGNING_POLICY_REPAIR_2026_09_05.md`](deployment/INSTALLER_SIGNING_POLICY_REPAIR_2026_09_05.md).
+- `e58af585f3bdf201526af894c931635abb910b2b` is now historical.
+  That was the Westy diagnostics follow-up Q&A release: PR #447
+  (answers-only follow-ups on sessions closed `done` — the provider schema has
+  no `probe_script`, so a closed session never re-opens probes; append-only
+  `westy_diag_followups` table, capped at 20 per session). Exact-main push CI
+  `33932645634` and combined protected deploy+migrate `33933151592` passed on
+  2026-09-05 (`migration=westy_diag_followups`, the 27th protected migration;
+  no separate audit run; backup receipt
+  `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260905T003009Z-e58af585f3bdf201526af894c931635abb910b2b.sqyh0a`,
+  migration receipt `milepost-migration-receipt-20260905T003003Z-e58af585f3bdf201526af894c931635abb910b2b.json`,
+  verification `ok`).
+- `fad0212961b96a760e10e07e20239cda49151686` (the Westy diagnostics picker
+  fix: PR #445 — the session page's device picker selected no
+  `capabilities_json`, and the capability check fails closed on the absent
+  key) is now historical: exact-main push CI `33914307857`, protected audit
+  `33915021540`, and protected deploy `33915094171` passed on 2026-09-04
+  (`migration=none`; backup receipt
+  `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260904T201318Z-fad0212961b96a760e10e07e20239cda49151686.gpugk5`),
+  and the follow-ups release above superseded it on 2026-09-05.
+- `83d10601ef83d65606e70db505bed9e9940faa51` (the Westy troubleshooter closeout:
+  PR #439 merged as `535ba08c07648d2e3fc99153d3c46daa8a39b1a5` — EncodedCommand
+  job runner, Phase 6.3 Westy diagnostics, Phase 6.4 real-time terminal — plus
+  CI-pin fix PR #440, agent assertion harness 818 → 868) is now historical: it
+  deployed on 2026-09-04 (exact-main push CI `33824489469`, protected audit
+  `33824950980`, protected deploy `33825039292`, `migration=none`; backup receipt
+  `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260904T011542Z-83d10601ef83d65606e70db505bed9e9940faa51.MWfRXG`)
+  and the picker-fix release above superseded it the same day.
+- `2657eff4dc7010164571c02ce3718fb441579d4d` (network push-install
+  enrollment follow-through) is now historical: it deployed on 2026-09-01
+  (audit `33466331251`, deploy `33466422560`) and the 2026-09-04 releases above
+  superseded it. The 2026-08-31 revision of this section still recorded it as
+  merged-but-not-deployed; the 2026-09-01 deploy makes that reading stale.
+- Westy troubleshooter ACTIVATION state as of 2026-09-04 (the release above
+  shipped the code; these steps turned the features on):
+  - **Real-time terminal is live end-to-end.** The `milepost-rt` container on
+    the Linode relay host (`173.255.206.232`) was redeployed with the terminal
+    broker code (synced exact committed bytes of `realtime/backend`, hash-verified,
+    `src.bak-20260904T070849Z` backup on the host). Post-redeploy proof: container
+    healthy on BOTH required networks (`realtime_default` + `8westbio-lots_default`,
+    the M15 rule), `/healthz` 200, `/term` answers 101 Switching Protocols on a
+    WebSocket upgrade, fleet agents reconnected within seconds.
+  - **Agent 1.24.0 is signed and canarying.** sign-release run `33848504197`
+    (Azure Trusted Signing, `23e64baecd3714a6013c77668ac459774f075973`):
+    `agent-template-full.msi` sha256 `7650753f…309a3`, lite `c9a7e6f1…3c06`, both
+    signatures Valid with RFC 3161 timestamps. Templates installed at
+    `/srv/8west/apps/milepost/current/installers/` (1.22.0 files backed up
+    in place), `config.php` agent_update pins flipped (`target_version=1.24.0`,
+    `fleet_wide=false`), installer drift check OK. Canary device
+    **FRANKIE_DESKTOP (agent id 2)** self-updated and reports 1.24.0 with the
+    `terminal` capability advertised (RT log `agent online … 1.24.0` at
+    2026-09-04T07:33:14Z); PTSERVER (agent id 12) followed via per-device
+    opt-in. **Fleet-wide rollout to 1.24.0 was then authorized by the founder
+    on 2026-09-05** (gate-doc amendment): `fleet_wide=true`, all enrolled
+    Windows endpoints below target update on their next heartbeat, and
+    new-client installs remain per-client.
+  - **Westy diagnostics storage is applied.** The `westy_diagnostics` migration
+    was registered as the 26th protected migration (PR #443, merged `bf0483b`),
+    server tools synced + hash-verified, and applied by protected migrate run
+    `33857860687` on 2026-09-04 (audit plan `33857732546`; verified logical
+    backup `milepost-dbbackup-20260904T092104Z-6fedfd5….sql`; receipt
+    `milepost-migration-receipt-20260904T092104Z-6fedfd5….json`). Verified live:
+    `westy_diag_sessions` and `westy_diag_probes` exist and are empty; all 3 user
+    accounts are at `westy_permission='ask'` (the fail-closed default). The
+    diagnostics surface is now functionally available to admin/tech users.
+- Customer Service Tools PR #427 merged as
+  `949210df5bf0e15249de84e6ab0b4423443ef05b`, was installed, and passed the
+  controlled 8 West Lifestyle onboarding test. The temporary identity worker
+  was turned back off after the test.
+- Draft PR #429 (SNMP config lock) remains open and is separate work, not part
+  of the Westy troubleshooter release. PR #438 (Bitdefender Phase 2A controls)
+  merged on 2026-09-04 as `5520895` and shipped inside the `e58af58` release;
+  its activation is recorded under 6.1e below.
+
+The older dated records below remain useful evidence. Where their release
+status conflicts with this stopping point, this section wins.
+
+### Earlier production context
+
+Documentation ownership reconciliation: 2026-08-26 —
 **Customer Service Tools ownership is reconciled across the 8 West IT 365 repositories.** Smarter Alerts v1,
 scheduled-script custom metrics, and RS256-only suite-token verification are live. Self-Healing v2 and tenant
 script sharing are live for both active tenants.
@@ -15,9 +121,8 @@ global production-signal policy, and four exact approved/enabled v2 rules coveri
 Production feedback showed that idle stopped BITS and Windows Update services are not outage signals; those
 two monitors and their automations are now Off for both tenants, with their scripts retained for manual use.
 Community publish/import/upgrade gates are on; the shelf starts honestly at zero publications until a tenant
-shares its first real approved script. Production portal source is
-`c1473d41a9eb2da38959b140bbadaaaf5f7aa776`. The next protected release must
-use `expected_current_sha=c1473d41a9eb2da38959b140bbadaaaf5f7aa776`. PR #400's durable Windows
+shares its first real approved script. At that earlier checkpoint, production portal source was
+`c1473d41a9eb2da38959b140bbadaaaf5f7aa776`. PR #400's durable Windows
 service-monitor containment is merged and deployed. Pre-deploy audit `32757363504`, protected deploy
 `32757587912`, and zero-delta post-audit `32757735212` all passed; the restricted receiver reported the exact
 accepted source `a598bad9979177c4f7553769c10e314e53c0aab1`. PR #387 earlier merged the four-hour Windows transfer
@@ -33,6 +138,58 @@ See the
 canonical [`resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md),
 [`Frankie canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md), and
 [`production activation record`](deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
+
+### Westy troubleshooter closeout — phases 1, 6.3, and 6.4 shipped (2026-09-04; deployed)
+
+PR #439 merged as `535ba08c07648d2e3fc99153d3c46daa8a39b1a5`; the CI-pin fix PR #440 merged as
+`83d10601ef83d65606e70db505bed9e9940faa51`. Exact-main push CI `33824489469`, protected audit
+`33824950980`, and protected deploy `33825039292` passed; production advanced from
+`2657eff4dc7010164571c02ce3718fb441579d4d` (itself deployed 2026-09-01, now historical) with
+`migration=none` and a verified backup. Test evidence: agent harness 868/868 (the pin moved 818 →
+868 in `ci.yml` and four guard files via PR #440), realtime backend 82/82, portal suites
+terminal_grant 59, capabilities 71, terminal 25, westy_perm 29, westy_diag 83, repo guards green,
+and two-tenant DB isolation green (a fixture stub was added for `westy_diag_sessions`).
+
+- **Phase 1 — PowerShell jobs run with full syntax.** The agent JobRunner executes jobs through
+  `-EncodedCommand` instead of lossy single-line mangling, spilling to a temp file past 24k
+  characters. Agent 1.23.0.
+- **Phase 6.3 — Westy remote diagnostics loop with per-user permission levels (Ask first / Auto /
+  YOLO).** Probe-policy classifier `portal/lib/westy_probe_policy.php`, permission model
+  `portal/lib/westy_perm.php`, the loop `portal/lib/westy_diag.php` behind
+  `portal/public/api/assistant_diag.php` (start/poll/approve/deny/abort), the UI
+  `portal/public/westy_diag.php` plus the `account.php` picker, and migration
+  `portal/db/migrations/2026-09-02_westy_diagnostics.sql` (`users.westy_permission`,
+  `westy_diag_sessions`, `westy_diag_probes`). Spec:
+  [`PHASE_6_3_WESTY_DIAGNOSTICS.md`](PHASE_6_3_WESTY_DIAGNOSTICS.md).
+- **Phase 6.4 — real-time ConPTY terminal over milepost.v1.** Agent `TerminalManager.cs` hosts
+  ConPTY `powershell.exe` sessions (2-session cap, 15-minute idle, 2-hour max age, socket-loss
+  teardown) in agent 1.24.0, which advertises the `terminal` capability; the RT backend adds the
+  `/term` browser route and the `POST /svc-term-open` broker
+  (`realtime/backend/src/terminal.js`); the portal adds `terminal.php` (vendored xterm.js 5.5.0)
+  and `terminal_open.php`. The open grant is rooted in the agent's own token digest
+  (`agents.auth_token_hash`), so the agent verifies the HMAC before any ConPTY work; the ticket is
+  rooted in `service_secret`. Spec:
+  [`PHASE_6_4_REALTIME_TERMINAL.md`](PHASE_6_4_REALTIME_TERMINAL.md).
+
+**Three founder-gated tails are honestly NOT done:**
+
+1. **The 6.3 migration is not registered in the protected catalog and was not applied**
+   (`migration=none`). `tools/deploy/migration_lib.sh`, the `deploy-production.yml` choice list,
+   and `tests/repo/deploy_migration.test.js` pin the fixed 25-id selection; adding one is a
+   founder-approved catalog registration plus a protected `migrate` run. Until then the
+   diagnostics surface fails closed — no session storage and no `westy_permission` column.
+2. **The production RT backend container still runs pre-terminal code** (milepost-rt on Linode
+   173.255.206.232, `/opt/milepost/realtime`, `docker-compose.app-relay.yml`), so the `/term`
+   browser route does not exist in production yet. The documented manual redeploy in
+   [`deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md`](deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md)
+   applies — the box has no git checkout, so the entire `realtime/backend/src/*.js` set is copied
+   from current `main` (`cp -a` backup first), then
+   `docker compose -f docker-compose.app-relay.yml up -d --build milepost-rt`, then the M15
+   proxy-network check. No SSH credential for that host exists on the build machine; this is a
+   founder step.
+3. **Agents 1.23.0/1.24.0 are not built, signed, or rolled out** (signing machine). Until a device
+   runs 1.24.0+ and advertises `terminal`, the portal terminal page gates it off honestly
+   ("needs agent 1.24.0").
 
 ### Customer Service Tools ownership boundary (2026-08-26)
 
@@ -51,6 +208,26 @@ exact `8west` tenant, with one recurring worker after an ordered 8 West IT v1/v2
 identity grants, financial records, tickets, or endpoint actions. Safeharbor's own roadmap and release evidence
 are authoritative for the customer-service capabilities; the repository-scoped Phase 8 scores preserved below
 are dated historical measurements, not a current cross-repository recalculation.
+
+### Managed-customer identity v2 producer + delivery worker (LIVE; worker returned OFF after canary)
+
+Milepost has a permanent 8 West ID customer binding table, a destination-specific
+v2 outbox, a transactional producer, and an admin-only two-step customer
+onboarding page. The release is merged, migrated, and installed.
+The first binding can be created only in the exact provider tenant `8west`; client, Safeharbor v1 event, ID
+binding, and ID v2 event commit together. Bound rename/delete actions advance both histories contiguously or
+roll back. Browser creation now always uses that identity-bound path; Add Computers accepts only an existing
+customer and cannot create an unbound name-only row. The
+producer blocks the 8 West IT master customer UUID, freezes the permanent identity slug, keeps weekly report
+and owner-invite emails separate, and fixes the only customer role to `client_owner`.
+
+The controlled Lifestyle path completed without creating a duplicate customer.
+It crossed Milepost to 8 West ID and Safeharbor, then returned the temporary
+sender and allowlists to off/empty. It did not create a billing transaction or
+grant endpoint control. The worker still refuses to use the portal-wide
+database principal and keeps its narrow database boundary. See
+[`MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md`](MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md) and the
+[`protected foundation runbook`](deployment/MANAGED_CUSTOMER_IDENTITY_OUTBOX_DB_FOUNDATION_2026_08_29.md).
 
 ### Westy provider-failure reporting production foundation (2026-08-27; deployed dark)
 
@@ -580,6 +757,48 @@ is post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
   automatic fixes + alert rules, born OFF (#193, #196/#197). UX sweep #163–#181.
 - **6.1a AV/EDR posture sensor SHIPPED, DEFAULT-OFF** (#185 spec, #186 implementation) — sensing
   only; the 2.1 chain walked end-to-end a second time.
+- **6.1d Bitdefender Security Gateway reader LIVE CANARY (`8west`)** — Milepost has an internal,
+  read-only, tenant-allowlisted view for normalized GravityZone endpoint, MDR-incident component,
+  and usage freshness evidence. Bitdefender credentials and provider parsing remain in the separate
+  8 West Security Gateway; Milepost receives a dedicated HMAC identity with `read` scope only. This
+  source shipped in PR #434 as `794ad3cc438382cc3772f69e86cc9735f3317a04` after green PR and
+  main CI (`33461152877`, `33461561679`); protected audit `33462062488`, deployment `33462135355`,
+  and zero-delta post-deploy audit `33462203389` passed with no migration and `config.php` untouched.
+  Production activation followed on 2026-09-01: the separate gateway image pinned to
+  `12f1685b02464da4191523b9e90279339ccff252` validated and activated the exact GravityZone Customer
+  **8 West IT**, completed its first live read-only sync, and enabled the Milepost reader for exactly
+  tenant `8west`. The first zero-device baseline and signed-in admin presentation passed with zero
+  browser-console errors. A later manual sync recorded canary `8WV-FRANKIE`; direct read-only provider
+  detail now confirms it is online, has policy **8 West IT - MDR recommended (workstation)** applied,
+  and has EDR Sensor enabled. The endpoint is still not explicitly linked to its Milepost agent,
+  recurring synchronization is not deployed, incidents remain unavailable, endpoint-specific MDR
+  enrollment is unset, and provider license counters conflict with the visible endpoint. See
+  [`PHASE_6_1D_BITDEFENDER_SECURITY_GATEWAY_READER.md`](PHASE_6_1D_BITDEFENDER_SECURITY_GATEWAY_READER.md).
+- **6.1e Bitdefender Phase 2A Core LIVE CANARY (`8west`, 2026-09-05)** — tenant-allowlisted
+  recurring sync with visible health/history, normalized endpoint detail with applied-policy /
+  BEST / engine / module evidence, licensing / EDR / MDR evidence, action history, and one
+  separately keyed, separately gated `quick_scan`. The gateway remains the provider credential /
+  ID / task boundary. Milepost source: PR #438 merged as
+  `552089587ad1bcadaf93586664bef08e98c7d4e3` (PR CI `33929626605`, main CI `33930137481`) and
+  reached production inside the `e58af58` release (protected deploy `33933151592`); `config.php`
+  then gained `actions_enabled=true` plus the `milepost-action-v1` identity for exactly `8west`
+  (backup `20260905T030012Z-bitdefender-phase2a-actions-config.php`). Gateway: PR #4 (`5c8e019`),
+  live-fix PRs #5 (`fbf7ef7`, the documented `network/computers` service answers 404 on our
+  account; plain `network` works) and #6 (`f6e2590`, a finished subtask reports `errorCode "0"`);
+  migration 003 applied after a checksummed backup; provider key rotated to a wider-scoped
+  credential (`ref:gravityzone-2026-09-04-v2`) through the runbook's provision-disabled →
+  validate → activate cycle; scheduler on for `8west` with automatic cycles at 02:13, 02:39,
+  02:54, and 03:13 UTC. `8WV-FRANKIE` detail is complete: online, policy **8 West IT - MDR
+  recommended (workstation)** applied, BEST `8.26.9.664`, EDR Sensor on, signatures current. Canary
+  Quick Scan `act_c28a9f17…` (Milepost user 7) reached `succeeded` with an accepted provider
+  receipt; the first attempt `act_8a5e0e42…` was a false failure caught and fixed by #6. Nineteen
+  fail-closed API checks and a provider-outage proof passed. **Still open:** founder signed-in
+  visual acceptance of the Phase 2A Security page; the provider-side `licensed=0` / `usedSlots=0`
+  discrepancy (endpoint shows `attention_required` until Bitdefender/Rain explain it); endpoint↔agent
+  mapping stays off; Policies, Packages, Quarantine, Incidents/MDR findings, Event Push,
+  deployment, isolation, and uninstall remain separate approval-gated slices (the rotated key
+  permits them; no code calls them). Gateway evidence: `docs/PRODUCTION_ACTIVATION.md` in the
+  gateway repo. See [`PHASE_6_1E_BITDEFENDER_PHASE_2A_CORE.md`](PHASE_6_1E_BITDEFENDER_PHASE_2A_CORE.md).
 - **6.1b ransomware-canary DESIGN complete** (#187 — design + threat model only). **Implementation
   APPROVED (Frankie, 2026-08-02): "approve 6.1b, D1–D5 as recommended"** — all five §9 review asks
   adopt the recorded recommendations (ruling recorded in the design doc §9). Sprint shape
@@ -1183,7 +1402,7 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | **4A.9** | **Computed production readiness** | **released; deployed to production at `8a5a4fab73d7404dd9feb50167b376aaf38877e6` (2026-07-27); read-only; activates nothing.** The readiness panel's `production_ready` is computed from injected 4A.7/4A.8 evidence — true only when every script, schedule, automation and the assistant are approved at their exact current revisions (anything missing, unavailable or ambiguous fails closed); even a true verdict is a coverage snapshot, not a release sign-off. **Historical release-time state:** false with 0 approvals. That count is superseded by the measured 2026-08-08 posture (19 decisions, 6 enabled schedules, 1 enabled automation) in the automation correction above. Phase 4A remains NOT complete. See [`docs/PHASE_4A9_COMPUTED_READINESS.md`](PHASE_4A9_COMPUTED_READINESS.md). |
 | **4B** | **Self-Healing v2 and tenant script sharing** | **LIVE FOR BOTH ACTIVE TENANTS (2026-08-22; SIGNAL SCOPE NARROWED 2026-08-24).** The four ordered migrations, application, one-minute runner, and passive verifier are live. The named `8WV-FRANKIE` canary first proved one real `healed / alert_resolved` outcome with zero foreign-device or foreign-tenant runs. Frankie then authorized direct pre-launch activation: both tenants own all 47 Built-in scripts and each has an enabled global signal policy. Production feedback exposed BITS and Windows Update as invalid continuously-running service signals: both are normally idle Manual/Trigger Start services, so those monitors and automations are Off and their scripts remain manual. Each tenant now has four exact approved/enabled v2 rules covering three guarded repairs. Community publish/import/upgrade gates are literal true and withdrawal remains available. The Community shelf honestly starts with zero publications/imports; no fake share was manufactured. Future real alerts and tenant publications provide the product feedback loop. See the [`canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md) and [`production activation record`](deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md). |
 | **Runtime consolidation** | **Cron split-brain elimination + PHP diagnostics relocation** | **released to production at `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`; activated nothing. Detail below.** |
-| **LAN** | **Network discovery, Wake-on-LAN & push deployment** | **Shipped to production 2026-07-22 (PRs #138–#141, deploys `29925366553`/`29936650352`/`29942402897`/`29944156779`) behind the independent DEFAULT-OFF gates `lan_discovery.enabled` and `lan_deploy.enabled`; both additive migrations applied founder-executed after mysqldump backups.** Agents 1.7.0+ scan their own /24s and report to the new Network page (nodes grouped by client → network, `matched_agent_id` badges); Wake-on-LAN works via an online agent on the segment (device-page + Network-page Wake buttons); push-deploy queues `lan_deploy` jobs (ticket-authed patched MSI, release-pinned hash, identity → stored-credential → console-prompt auth ladder, AES-256-GCM credential store decrypted only into the claiming agent's job). **Production state: `lan_discovery` ENABLED (first live scans recorded same day); `lan_deploy` remains OFF pending the 1.8.0 rollout (canary posture, `fleet_wide=false`) and a founder flip.** The rollout surfaced and fixed the sticky canary-opt-in incident (PR #141 — per-device update opt-ins are now consumed on first reach; stale flags cleared). The PR #137 security-hardening batch (self-update trust anchor, RBAC, headers, svc query-signing) shipped in the same round (deploy `29915320558`). |
+| **LAN** | **Network discovery, Wake-on-LAN & push deployment** | **Shipped to production 2026-07-22 (PRs #138–#141, deploys `29925366553`/`29936650352`/`29942402897`/`29944156779`) behind the independent DEFAULT-OFF gates `lan_discovery.enabled` and `lan_deploy.enabled`; both additive migrations applied founder-executed after mysqldump backups.** Agents 1.7.0+ scan their own /24s and report to the new Network page (nodes grouped by client → network, `matched_agent_id` badges); Wake-on-LAN works via an online agent on the segment (device-page + Network-page Wake buttons); push-deploy queues `lan_deploy` jobs (ticket-authed patched MSI, release-pinned hash, identity → stored-credential → console-prompt auth ladder, AES-256-GCM credential store decrypted only into the claiming agent's job). **Production state: `lan_discovery` ENABLED (first live scans recorded same day); `lan_deploy` remains OFF pending the 1.8.0 rollout (canary posture, `fleet_wide=false`) and a founder flip.** The rollout surfaced and fixed the sticky canary-opt-in incident (PR #141 — per-device update opt-ins are now consumed on first reach; stale flags cleared). The PR #137 security-hardening batch (self-update trust anchor, RBAC, headers, svc query-signing) shipped in the same round (deploy `29915320558`). **Follow-up (2026-09-01, Windows-only scope):** the Network page now verifies push-deploy outcomes — each node touched by a `lan_deploy` job carries a verdict tag (`queued`/`deploying`/`installed…`/`enrolled`/`deploy failed`/`never enrolled`) computed from the job's per-target output and the matched agent's `enrolled_at` (a match predating the install does not count; a 1-hour grace separates "installed…" from "never enrolled", whose tooltip names the real suspects). Portal-only change: no agent, schema, or contract change. |
 | 5.1 | Technician Workspace slice | **COMPLETE as a bounded slice; founder-accepted 2026-07-18.** This does not complete original Phase 5. |
 | 5.2 | Live background terminal slice | **COMPLETE as a bounded slice; founder-accepted and activated 2026-07-18.** This does not complete original Phase 5. |
 | 5 (original phase) | Modern Remote Tools & Technician UX | **PARTIAL.** Workspace and terminal slices exist; the remaining background tools, remote-session hardening/recording/audit, mobile app, and command palette remain. |

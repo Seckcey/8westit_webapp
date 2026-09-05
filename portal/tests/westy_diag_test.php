@@ -1,0 +1,455 @@
+<?php
+/**
+ * Westy Remote Diagnostics (Phase 6.3 slice C): portal unit tests for lib/westy_diag.php.
+ * CLI only. FULLY HERMETIC.
+ *
+ *   php portal/tests/westy_diag_test.php
+ *
+ * DB-free, web-server-free, fully ISOLATED FROM THE CHECKOUT (private temp tree; copies the ACTUAL
+ * bootstrap.php + tenancy.php + capabilities.php + westy_probe_policy.php + westy_diag.php; fixture
+ * config inside that tree). The REAL tenancy seam therefore verifies every westy_diag_sessions
+ * statement this suite runs — a missing tenant predicate is a thrown TenantPredicateMissing here,
+ * not a code review hope. The REAL §2 classifier answers classification, so the gate matrix is
+ * pinned against the shipped policy, not a re-implemented one. The §3 permission getter is STUBBED
+ * (defined below before the lib loads — the lib's function_exists guard then skips westy_perm.php)
+ * so the fresh-level/no-cache property is exercisable without a users table.
+ *
+ * Covered: the §3 level matrix (fail-closed on any unknown level/class), the 8-probe cap, the 8 KB
+ * excerpt (UTF-8 boundary, marker inside the budget), provider-turn normalization (prose truncates,
+ * CODE refuses — a truncated script is a different script than its sha256 binds), the §4 step-4
+ * approval hash binding (malformed hash refused BEFORE the driver; mismatch matches zero rows),
+ * the append-only update guards, the session status machine's guarded transitions, transcript
+ * folding, and the one-constant system prompt. Exit 0 = all pass. NEVER deploy portal/tests/ to
+ * the web host (CLI harness only).
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+
+$tmpParent = realpath(sys_get_temp_dir());
+if ($tmpParent === false || $tmpParent === '') { fwrite(STDERR, "no usable temp dir\n"); exit(2); }
+$FIXTURE_PREFIX = 'mp-westydiag-';
+$root = $tmpParent . DIRECTORY_SEPARATOR . $FIXTURE_PREFIX . bin2hex(random_bytes(9));
+
+$hermetic_rmtree = static function (string $dir) use ($tmpParent, $FIXTURE_PREFIX): void {
+    if ($dir === '') return;
+    if (is_link($dir)) return;
+    $real = realpath($dir);
+    if ($real === false) return;
+    $realN   = str_replace('\\', '/', $real);
+    $parentN = str_replace('\\', '/', $tmpParent);
+    if (strpos($realN, $parentN . '/') !== 0) return;
+    if (strlen($realN) <= strlen($parentN) + 1) return;
+    if (strncmp(basename($realN), $FIXTURE_PREFIX, strlen($FIXTURE_PREFIX)) !== 0) return;
+    $it = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($real, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::CHILD_FIRST
+    );
+    foreach ($it as $p) {
+        $path = $p->getPathname();
+        if (is_link($path) || $p->isFile()) { @unlink($path); }
+        elseif ($p->isDir()) { @rmdir($path); }
+    }
+    @rmdir($real);
+};
+register_shutdown_function(static function () use ($hermetic_rmtree, $root): void { $hermetic_rmtree($root); });
+
+if (!@mkdir($root, 0700, true) || !@mkdir($root . '/portal/lib', 0700, true) || !@mkdir($root . '/portal/config', 0700, true)) {
+    fwrite(STDERR, "could not create the private fixture tree\n"); exit(2);
+}
+echo "MP_TEMP_ROOT=$root\n";
+
+$portalDir = dirname(__DIR__);
+foreach (['bootstrap.php', 'tenancy.php', 'capabilities.php', 'westy_probe_policy.php', 'westy_diag.php'] as $f) {
+    if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
+}
+$fixture = "<?php\nreturn " . var_export([
+    'app_secret' => str_repeat('a5', 32),   // fixture-only, obviously not a real secret
+], true) . ";\n";
+if (file_put_contents($root . '/portal/config/config.php', $fixture) === false) {
+    fwrite(STDERR, "could not write the fixture config\n"); exit(2);
+}
+
+if (!function_exists('mb_internal_encoding')) {
+    function mb_internal_encoding($encoding = null) { return true; }
+    function mb_substr($s, $start, $len = null, $enc = null) { return substr((string)$s, (int)$start, $len === null ? null : (int)$len); }
+    function mb_strlen($s, $enc = null) { return strlen((string)$s); }
+    function mb_strcut($s, $start, $len = null, $enc = null) { return substr((string)$s, (int)$start, $len); }
+    function mb_check_encoding($s, $enc = null) { return preg_match('//u', (string)$s) === 1; }
+}
+
+/* The §3 permission getter, STUBBED so the suite drives levels without a users table. Defined
+   BEFORE the lib loads: westy_diag.php's function_exists guard then never requires westy_perm.php.
+   The stub returns scripted levels in sequence, which is exactly what the fresh-read pin needs. */
+$WESTY_LEVELS = [];
+function westy_permission_level(PDO $pdo, int $userId): string
+{
+    global $WESTY_LEVELS;
+    return $WESTY_LEVELS ? (string)array_shift($WESTY_LEVELS) : 'ask';
+}
+
+require_once $root . '/portal/lib/tenancy.php';      // pulls the fixture bootstrap; the REAL seam
+require_once $root . '/portal/lib/westy_diag.php';   // pulls capabilities + the REAL §2 classifier
+
+$PASS = 0; $FAIL = 0;
+function t(string $name, bool $cond): void
+{
+    global $PASS, $FAIL;
+    if ($cond) { $PASS++; echo "  ok  $name\n"; }
+    else { $FAIL++; echo "FAIL  $name\n"; }
+}
+
+/* Recording stub PDO/statement (the lan_deploy_test pattern, widened for rowCount/fetchColumn/
+   fetchAll). PUBLIC constructor on purpose — see lan_deploy_test.php for why widening is legal
+   and narrowing broke the stub. */
+class WdStubStatement extends PDOStatement
+{
+    public $params = null;
+    private $pdo;
+    public function __construct(WdStubPdo $pdo) { $this->pdo = $pdo; }
+    public function execute($params = null): bool { $this->params = $params; return true; }
+    public function fetch($mode = null, $cursorOrientation = PDO::FETCH_ORI_NEXT, $cursorOffset = 0): mixed { return $this->pdo->fetchRow; }
+    public function fetchAll($mode = null, ...$args): array { return $this->pdo->fetchRows; }
+    public function fetchColumn($column = 0): mixed { return $this->pdo->column; }
+    public function rowCount(): int { return $this->pdo->count; }
+}
+class WdStubPdo extends PDO
+{
+    public $sql = null;            // last prepared SQL
+    public $statements = [];       // every prepared statement (params recorded on execute)
+    public $fetchRow = false;      // scripted fetch() return
+    public $fetchRows = [];        // scripted fetchAll() return
+    public $column = false;        // scripted fetchColumn() return
+    public $count = 0;             // scripted rowCount() return
+    public $insertId = '55';       // scripted lastInsertId()
+    public $failOnPrepare = false; // true = any prepare() throws (driver-touch detection)
+    public $failOnQuery = false;   // true = any query() throws (the missing-table direction)
+    public function __construct() {}
+    public function prepare($query, $options = []): PDOStatement|false
+    {
+        if ($this->failOnPrepare) throw new RuntimeException('driver touched');
+        $this->sql = (string)$query;
+        $st = new WdStubStatement($this);
+        $this->statements[] = $st;
+        return $st;
+    }
+    public function query($query, $fetchMode = null, ...$fetchModeArgs): PDOStatement|false
+    {
+        if ($this->failOnQuery) throw new RuntimeException('no such table');
+        $this->sql = (string)$query;
+        return new WdStubStatement($this);
+    }
+    public function lastInsertId($name = null): string|false { return $this->insertId; }
+    /** Whitespace-normalized last SQL, for shape assertions. */
+    public function norm(): string { return trim((string)preg_replace('/\s+/', ' ', (string)$this->sql)); }
+}
+
+echo "westy diagnostics: permission matrix, prompt/schema, normalization, persistence guards\n";
+
+/* ── §3 permission matrix (PURE; level is always the FRESH read) ───────────────────────────── */
+t('ask asks before a read-only probe',      westy_diag_probe_gate('ask', 'read_only') === 'prompt');
+t('ask asks before a mutating probe',       westy_diag_probe_gate('ask', 'mutating') === 'prompt');
+t('ask asks before an unknown probe',       westy_diag_probe_gate('ask', 'unknown') === 'prompt');
+t('auto runs a read-only probe',            westy_diag_probe_gate('auto', 'read_only') === 'run');
+t('auto still prompts for mutating',        westy_diag_probe_gate('auto', 'mutating') === 'prompt');
+t('auto treats unknown like mutating',      westy_diag_probe_gate('auto', 'unknown') === 'prompt');
+t('yolo runs a read-only probe',            westy_diag_probe_gate('yolo', 'read_only') === 'run');
+t('yolo runs a mutating probe',             westy_diag_probe_gate('yolo', 'mutating') === 'run');
+t('yolo runs an unknown probe',             westy_diag_probe_gate('yolo', 'unknown') === 'run');
+t('an unknown LEVEL fails closed to prompt', westy_diag_probe_gate('everything', 'read_only') === 'prompt');
+t('an unknown CLASS fails closed to prompt', westy_diag_probe_gate('yolo', 'scary') === 'prompt');
+t('both unknown still prompts',             westy_diag_probe_gate('', '') === 'prompt');
+
+/* ── The matrix fed by the REAL §2 classifier (cross-slice contract) ────────────────────────── */
+$roProbe  = "Get-PhysicalDisk | Select-Object FriendlyName, MediaType, HealthStatus | Format-Table -AutoSize";
+$mutProbe = "Set-Service -Name spooler -StartupType Disabled";
+$roClass  = (string)(westy_probe_classify($roProbe)['class'] ?? '');
+$mutClass = (string)(westy_probe_classify($mutProbe)['class'] ?? '');
+t('classifier: a PTSERVER-style probe is read_only', $roClass === 'read_only');
+t('classifier: Set-Service is mutating', $mutClass === 'mutating');
+t('auto + real read_only probe runs',  westy_diag_probe_gate('auto', $roClass) === 'run');
+t('auto + real mutating probe prompts', westy_diag_probe_gate('auto', $mutClass) === 'prompt');
+t('yolo + real mutating probe runs',   westy_diag_probe_gate('yolo', $mutClass) === 'run');
+
+/* ── Fresh level, never cached (the mid-session flip, spec §3) ───────────────────────────────── */
+$WESTY_LEVELS = ['yolo', 'ask'];
+$pdo = new WdStubPdo();
+t('level is re-read at every call (yolo then ask)', westy_diag_fresh_level($pdo, 9) === 'yolo' && westy_diag_fresh_level($pdo, 9) === 'ask');
+t('the gate follows the FRESH level, not a snapshot',
+    westy_diag_probe_gate('ask', 'mutating') === 'prompt' && westy_diag_probe_gate('yolo', 'mutating') === 'run');
+$WESTY_LEVELS = ['nonsense'];
+t('an unrecognized stored level fails closed to ask', westy_diag_fresh_level($pdo, 9) === 'ask');
+
+/* ── The §4 hard cap ─────────────────────────────────────────────────────────────────────────── */
+t('cap constant is 8 (spec §4)', WESTY_DIAG_MAX_PROBES === 8);
+t('7 probes is under the cap', westy_diag_cap_reached(7) === false);
+t('8 probes hits the cap', westy_diag_cap_reached(8) === true);
+t('beyond the cap stays capped', westy_diag_cap_reached(9) === true);
+$pdo = new WdStubPdo(); $pdo->column = '8';
+t('probe count feeds the cap (denied/pending proposals count)',
+    westy_diag_cap_reached(westy_diag_probe_count($pdo, 44)) === true && $pdo->norm() === 'SELECT COUNT(*) FROM westy_diag_probes WHERE session_id = ?');
+
+/* ── The 8 KB excerpt (spec §7) ──────────────────────────────────────────────────────────────── */
+t('short output passes through untouched', westy_diag_excerpt('abc') === 'abc');
+$exact = str_repeat('x', WESTY_DIAG_EXCERPT_BYTES);
+t('exactly 8192 bytes passes through', westy_diag_excerpt($exact) === $exact);
+$long = str_repeat('y', 9000);
+$ex = westy_diag_excerpt($long);
+t('overlong output is cut to the budget, marker inside it',
+    strlen($ex) <= WESTY_DIAG_EXCERPT_BYTES && str_ends_with($ex, '...[truncated]'));
+$mb = str_repeat('é', 5000);   // 10000 bytes, 5000 chars
+$exMb = westy_diag_excerpt($mb);
+t('multibyte cut stays valid UTF-8 within the budget',
+    strlen($exMb) <= WESTY_DIAG_EXCERPT_BYTES && mb_check_encoding($exMb, 'UTF-8'));
+
+/* ── Provider-turn normalization: prose truncates, CODE refuses ──────────────────────────────── */
+$n = westy_diag_turn_normalize(['hypothesis' => 'disk is slow', 'probe_script' => 'Get-Date', 'explanation' => 'check clock', 'done' => false, 'report' => null]);
+t('a valid probe turn normalizes', !empty($n['ok']) && $n['turn']['probe_script'] === 'Get-Date' && $n['turn']['done'] === false && $n['turn']['report'] === null);
+$n = westy_diag_turn_normalize(['hypothesis' => 'conclusion', 'probe_script' => null, 'explanation' => '', 'done' => true, 'report' => 'Root cause: mechanical disk.']);
+t('a done turn carries its report', !empty($n['ok']) && $n['turn']['done'] === true && $n['turn']['report'] !== '' && $n['turn']['probe_script'] === null);
+t('done without a report refuses', empty(westy_diag_turn_normalize(['hypothesis' => '', 'probe_script' => null, 'explanation' => '', 'done' => true, 'report' => null])['ok']));
+t('a probe turn without a script refuses', empty(westy_diag_turn_normalize(['hypothesis' => 'h', 'probe_script' => null, 'explanation' => '', 'done' => false, 'report' => null])['ok']));
+t('a probe without a stated hypothesis refuses (spec §1)', empty(westy_diag_turn_normalize(['hypothesis' => ' ', 'probe_script' => 'Get-Date', 'explanation' => '', 'done' => false, 'report' => null])['ok']));
+t('a non-boolean done refuses', empty(westy_diag_turn_normalize(['hypothesis' => 'h', 'probe_script' => 'Get-Date', 'explanation' => '', 'done' => 'yes', 'report' => null])['ok']));
+t('a non-string script refuses', empty(westy_diag_turn_normalize(['hypothesis' => 'h', 'probe_script' => 42, 'explanation' => '', 'done' => false, 'report' => null])['ok']));
+t('non-array input refuses', empty(westy_diag_turn_normalize('garbage')['ok']));
+$bigScript = ['hypothesis' => 'h', 'probe_script' => str_repeat('g', 8193), 'explanation' => '', 'done' => false, 'report' => null];
+t('an overlong script REFUSES — never truncated into a different hash', empty(westy_diag_turn_normalize($bigScript)['ok']));
+$bigReport = westy_diag_turn_normalize(['hypothesis' => '', 'probe_script' => null, 'explanation' => '', 'done' => true, 'report' => str_repeat('r', 9000)]);
+t('an overlong report truncates as prose', !empty($bigReport['ok']) && mb_strlen($bigReport['turn']['report']) === 8192);
+$longHyp = westy_diag_turn_normalize(['hypothesis' => str_repeat('h', 600), 'probe_script' => 'Get-Date', 'explanation' => str_repeat('e', 3000), 'done' => false, 'report' => null]);
+t('hypothesis/explanation bound to their columns', !empty($longHyp['ok']) && mb_strlen($longHyp['turn']['hypothesis']) === 500 && mb_strlen($longHyp['turn']['explanation']) === 2000);
+
+/* ── jobs terminal vocabulary ────────────────────────────────────────────────────────────────── */
+t('done/error/expired are terminal', westy_diag_terminal_status('done') && westy_diag_terminal_status('error') && westy_diag_terminal_status('expired'));
+t('queued/running are not terminal', !westy_diag_terminal_status('queued') && !westy_diag_terminal_status('running'));
+
+/* ── Device grounding + transcript fold (PURE, bounded) ──────────────────────────────────────── */
+$alerts = [];
+for ($i = 1; $i <= 12; $i++) $alerts[] = ['severity' => 'warning', 'status' => 'open', 'message' => str_repeat('m', 300), 'opened_at' => '2026-09-0' . ($i % 10) . ' 00:00:00'];
+$ctx = westy_diag_device_context(['id' => 7, 'display_name' => '', 'hostname' => 'PTSERVER', 'os_name' => 'Windows Server 2022', 'os_version' => '', 'agent_version' => '1.23.0', 'last_user' => ''], $alerts);
+t('device context names the device and bounds alerts to 10', str_contains($ctx, 'PTSERVER (id 7)') && substr_count($ctx, "\n- [") === 10);
+t('alert messages are capped at 200 chars', !str_contains($ctx, str_repeat('m', 201)));
+t('no alerts grounds as (none)', str_contains(westy_diag_device_context(['id' => 7], []), '(none)'));
+
+$session = ['id' => 5, 'agent_id' => 7, 'problem' => 'SQL feels stuck'];
+$probes = [
+    ['seq' => 1, 'hypothesis' => 'disk bound', 'decision' => 'auto',     'result_excerpt' => 'RESULT-ONE'],
+    ['seq' => 2, 'hypothesis' => 'restart sql', 'decision' => 'denied',  'result_excerpt' => null],
+    ['seq' => 3, 'hypothesis' => 'memory',      'decision' => 'pending', 'result_excerpt' => null],
+];
+$turn = westy_diag_user_turn($session, $probes, $ctx, 'The technician DENIED that probe script.');
+t('the transcript carries the problem verbatim', str_contains($turn, 'SQL feels stuck'));
+t('a run probe narrates its stored excerpt', str_contains($turn, 'RESULT-ONE'));
+t('a denied probe is narrated as denied, never dropped', str_contains($turn, 'DENIED by the technician'));
+t('a pending probe is narrated as not yet run', str_contains($turn, "awaiting the technician's approval"));
+t('the driver note rides the turn', str_contains($turn, 'NOTE: The technician DENIED that probe script.'));
+t('the turn closes with the next-step instruction', str_contains($turn, 'done=true'));
+
+/* ── Response mappers (the session-UI contract) ──────────────────────────────────────────────── */
+$row = ['id' => 9, 'seq' => 2, 'hypothesis' => 'h', 'explanation' => 'e', 'script' => 'Get-Date',
+        'script_sha256' => hash('sha256', 'Get-Date'), 'class' => 'read_only', 'decision' => 'pending',
+        'job_id' => null, 'result_excerpt' => null];
+$pub = westy_diag_probe_public($row);
+t('probes[] carries the contract keys',
+    $pub['id'] === 9 && $pub['seq'] === 2 && $pub['explanation'] === 'e' && $pub['job_id'] === null && $pub['result_excerpt'] === null);
+$card = westy_diag_pending_card($row);
+t('the approval card binds probe_id + the exact script + its sha256',
+    $card['probe_id'] === 9 && $card['script'] === 'Get-Date' && $card['script_sha256'] === hash('sha256', 'Get-Date') && !isset($card['decision']));
+
+/* ── The one-constant prompt + tiny strict schema (spec §6 + the 2026-08-07 grammar lesson) ──── */
+t('the prompt lives in one constant and names the probe contract',
+    WESTY_DIAG_SYSTEM_PROMPT === westy_diag_system_prompt()
+    && str_contains(WESTY_DIAG_SYSTEM_PROMPT, 'probe_script')
+    && str_contains(WESTY_DIAG_SYSTEM_PROMPT, 'PowerShell')
+    && str_contains(WESTY_DIAG_SYSTEM_PROMPT, 'done=true')
+    && str_contains(WESTY_DIAG_SYSTEM_PROMPT, '8 probes'));
+$schema = westy_diag_schema();
+$props = array_keys($schema['properties']);
+sort($props);
+t('schema is the §4 step-2 shape', $props === ['done', 'explanation', 'hypothesis', 'probe_script', 'report']
+    && $schema['required'] === ['hypothesis', 'probe_script', 'explanation', 'done', 'report']
+    && $schema['additionalProperties'] === false);
+$unionEnum = false;
+foreach ($schema['properties'] as $p) { if (is_array($p['type']) && isset($p['enum'])) $unionEnum = true; }
+t('no union-nullable field carries an enum (provider-compat, field-found 2026-07-31)', !$unionEnum);
+
+/* ── Session persistence THROUGH THE REAL SEAM (a predicate regression throws here) ──────────── */
+$pdo = new WdStubPdo();
+$sid = westy_diag_session_create($pdo, 1, 9, 7, 'SQL feels stuck', 'auto');
+t('session mint names tenant_id and returns the id',
+    $sid === 55 && str_contains($pdo->norm(), 'INSERT INTO westy_diag_sessions (tenant_id, user_id, agent_id, problem, status, permission_snapshot)'));
+t('session mint binds [tenant, user, agent, problem, snapshot]',
+    $pdo->statements[0]->params === [1, 9, 7, 'SQL feels stuck', 'auto']);
+$pdo = new WdStubPdo();
+westy_diag_session_create($pdo, 1, 9, 7, 'p', 'bogus');
+t('an unknown snapshot normalizes to ask', $pdo->statements[0]->params === [1, 9, 7, 'p', 'ask']);
+
+$pdo = new WdStubPdo(); $pdo->fetchRow = ['id' => 5, 'status' => 'active'];
+$s = westy_diag_session_get($pdo, 1, 5);
+t('session fetch is tenant-scoped through the seam',
+    is_array($s) && str_contains($pdo->norm(), 'FROM westy_diag_sessions WHERE id = ? AND tenant_id = ?')
+    && $pdo->statements[0]->params === [5, 1]);
+
+$pdo = new WdStubPdo(); $pdo->count = 1;
+t('set_open re-asserts the open vocabulary', westy_diag_session_set_open($pdo, 1, 5, 'awaiting_approval') === true
+    && str_contains($pdo->norm(), "AND status IN ('active','awaiting_approval')") && str_contains($pdo->norm(), 'tenant_id = ?'));
+$pdo = new WdStubPdo(); $pdo->count = 0;
+t('a closed session cannot be reopened (guarded rowCount)', westy_diag_session_set_open($pdo, 1, 5, 'active') === false);
+$threw = false;
+try { westy_diag_session_set_open(new WdStubPdo(), 1, 5, 'done'); } catch (InvalidArgumentException $e) { $threw = true; }
+t('set_open refuses a terminal status', $threw);
+
+$pdo = new WdStubPdo(); $pdo->count = 1;
+t('close stamps closed_at and stores the report on done', westy_diag_session_close($pdo, 1, 5, 'done', 'Root cause: disk.') === true
+    && str_contains($pdo->norm(), 'closed_at = NOW()') && $pdo->statements[0]->params === ['done', 'Root cause: disk.', 5, 1]);
+$pdo = new WdStubPdo(); $pdo->count = 1;
+westy_diag_session_close($pdo, 1, 5, 'aborted', 'should not be stored');
+t('abort/error never store a report', $pdo->statements[0]->params[1] === null);
+$threw = false;
+try { westy_diag_session_close(new WdStubPdo(), 1, 5, 'active', null); } catch (InvalidArgumentException $e) { $threw = true; }
+t('close refuses a non-terminal status', $threw);
+
+// The negative control: the seam must REFUSE a sessions statement that dropped its predicate.
+$threw = false;
+try { tenant_prepare(new WdStubPdo(), 'SELECT id FROM westy_diag_sessions WHERE id = ?', 1); }
+catch (TenantPredicateMissing $e) { $threw = true; }
+t('a sessions statement without its tenant predicate is refused by the real seam', $threw);
+
+/* ── Probe persistence: birth vocabulary, hash binding, append-only guards ───────────────────── */
+$pdo = new WdStubPdo();
+$add = westy_diag_probe_add($pdo, 5, 1, 'disk bound', 'checking disks', $roProbe, 'read_only', 'pending');
+t('probe mint computes the sha256 of the exact stored body',
+    $add['id'] === 55 && $add['script_sha256'] === hash('sha256', $roProbe));
+t('probe mint binds [session, seq, hypothesis, explanation, script, sha, class, decision]',
+    $pdo->statements[0]->params === [5, 1, 'disk bound', 'checking disks', $roProbe, hash('sha256', $roProbe), 'read_only', 'pending']);
+$threw = false;
+try { westy_diag_probe_add(new WdStubPdo(), 5, 1, 'h', 'e', 'x', 'read_only', 'approved'); } catch (InvalidArgumentException $e) { $threw = true; }
+t('a probe is never BORN approved (decisions arrive only through the guarded decide)', $threw);
+$threw = false;
+try { westy_diag_probe_add(new WdStubPdo(), 5, 1, 'h', 'e', '', 'read_only', 'auto'); } catch (InvalidArgumentException $e) { $threw = true; }
+t('an empty script is refused', $threw);
+$threw = false;
+try { westy_diag_probe_add(new WdStubPdo(), 5, 1, 'h', 'e', 'x', 'bogus', 'auto'); } catch (InvalidArgumentException $e) { $threw = true; }
+t('an unknown class is refused', $threw);
+
+// §4 step 4: the approval hash binding.
+$pdo = new WdStubPdo(); $pdo->count = 1;
+$sha = hash('sha256', $roProbe);
+t('approve binds pending + the exact hash in one guarded UPDATE',
+    westy_diag_probe_decide($pdo, 9, 5, 'approved', $sha) === true
+    && str_contains($pdo->norm(), "decision = 'pending'") && str_contains($pdo->norm(), 'script_sha256 = ?')
+    && $pdo->statements[0]->params === ['approved', 9, 5, $sha]);
+$pdo = new WdStubPdo(); $pdo->count = 0;
+t('a mutated script matches zero rows — approving it is impossible',
+    westy_diag_probe_decide($pdo, 9, 5, 'approved', hash('sha256', 'mutated')) === false);
+$pdo = new WdStubPdo(); $pdo->failOnPrepare = true;
+t('a malformed hash is refused BEFORE the driver is touched',
+    westy_diag_probe_decide($pdo, 9, 5, 'approved', 'not-a-hash') === false);
+$threw = false;
+try { westy_diag_probe_decide(new WdStubPdo(), 9, 5, 'auto', $sha); } catch (InvalidArgumentException $e) { $threw = true; }
+t('decide only resolves human decisions (approved/denied)', $threw);
+
+$pdo = new WdStubPdo(); $pdo->count = 1;
+t('the job link is written once (IS NULL guard)',
+    westy_diag_probe_attach_job($pdo, 9, 77) === true && str_contains($pdo->norm(), 'job_id IS NULL')
+    && $pdo->statements[0]->params === [77, 9]);
+$pdo = new WdStubPdo(); $pdo->count = 0;
+t('the job link never moves once attached', westy_diag_probe_attach_job($pdo, 9, 78) === false);
+$pdo = new WdStubPdo(); $pdo->count = 1;
+t('the result excerpt is append-once (IS NULL guard)',
+    westy_diag_probe_store_result($pdo, 9, 'excerpt') === true && str_contains($pdo->norm(), 'result_excerpt IS NULL'));
+$pdo = new WdStubPdo(); $pdo->count = 2;
+t('abort cancels every pending probe of the session', westy_diag_probe_cancel_pending($pdo, 5) === 2
+    && str_contains($pdo->norm(), "decision = 'pending'"));
+
+// The executing/pending lookups are shaped so the driver can never confuse the states.
+$pdo = new WdStubPdo(); $pdo->fetchRow = false;
+t('no executing probe reads as null',
+    westy_diag_probe_executing($pdo, 5) === null
+    && str_contains($pdo->norm(), "decision IN ('auto','approved')") && str_contains($pdo->norm(), 'job_id IS NOT NULL') && str_contains($pdo->norm(), 'result_excerpt IS NULL'));
+$pdo = new WdStubPdo(); $pdo->fetchRow = ['id' => 9];
+t('the pending probe lookup binds the session', westy_diag_probe_pending($pdo, 5) === ['id' => 9]
+    && str_contains($pdo->norm(), "decision = 'pending'") && $pdo->statements[0]->params === [5]);
+$pdo = new WdStubPdo(); $pdo->fetchRow = ['id' => 77, 'status' => 'done'];
+t('the job read is pinned to the session\'s agent',
+    westy_diag_job_for_probe($pdo, 77, 7) === ['id' => 77, 'status' => 'done'] && $pdo->statements[0]->params === [77, 7]);
+
+/* ── Follow-up Q&A (spec §10): prompt, probe-free schema, normalization, fold, persistence ────── */
+t('follow-up cap is 20 and the bounds match problem/report',
+    WESTY_DIAG_MAX_FOLLOWUPS === 20 && WESTY_DIAG_FOLLOWUP_QUESTION_CHARS === 2000 && WESTY_DIAG_FOLLOWUP_ANSWER_CHARS === 8192);
+
+$fschema = westy_diag_followup_schema();
+t('the follow-up schema is answer-only and strict',
+    $fschema['required'] === ['answer'] && $fschema['additionalProperties'] === false
+    && array_keys($fschema['properties']) === ['answer']);
+t('the follow-up schema has NO probe_script field — a closed session never re-opens the loop',
+    !isset($fschema['properties']['probe_script']));
+
+t('a valid follow-up answer normalizes', westy_diag_followup_normalize(['answer' => 'Fix the disk first.'])['answer'] === 'Fix the disk first.');
+t('non-array follow-up input refuses', empty(westy_diag_followup_normalize('garbage')['ok']));
+t('a missing answer refuses', empty(westy_diag_followup_normalize([])['ok']));
+t('a non-string answer refuses', empty(westy_diag_followup_normalize(['answer' => 42])['ok']));
+t('an empty answer refuses', empty(westy_diag_followup_normalize(['answer' => '  '])['ok']));
+$bigAnswer = westy_diag_followup_normalize(['answer' => str_repeat('a', 9000)]);
+t('an overlong answer truncates as prose at the report bound',
+    !empty($bigAnswer['ok']) && mb_strlen($bigAnswer['answer']) === 8192);
+
+t('the follow-up prompt lives in one constant and forbids new probes',
+    WESTY_DIAG_FOLLOWUP_SYSTEM_PROMPT === westy_diag_followup_system_prompt()
+    && str_contains(WESTY_DIAG_FOLLOWUP_SYSTEM_PROMPT, 'cannot run new probes')
+    && str_contains(WESTY_DIAG_FOLLOWUP_SYSTEM_PROMPT, 'structured JSON'));
+
+$fold = westy_diag_transcript_fold($probes);
+t('the shared fold narrates run/denied/pending honestly',
+    str_contains($fold, 'RESULT-ONE') && str_contains($fold, 'DENIED by the technician') && str_contains($fold, "awaiting the technician's approval"));
+t('an empty transcript folds to nothing', westy_diag_transcript_fold([]) === '');
+t('the loop turn still embeds the byte-identical fold',
+    str_contains(westy_diag_user_turn($session, $probes, $ctx, null), $fold));
+
+$closedSession = ['id' => 5, 'agent_id' => 7, 'problem' => 'SQL feels stuck', 'report' => 'Root cause: mechanical disk.'];
+$followupRows = [['seq' => 1, 'question' => 'Which fix first?', 'answer' => 'The disk.']];
+$fturn = westy_diag_followup_turn($closedSession, $probes, $followupRows, $ctx, 'And how?');
+t('the follow-up turn carries the problem, transcript, report, prior Q&A, and the question',
+    str_contains($fturn, 'SQL feels stuck') && str_contains($fturn, 'RESULT-ONE')
+    && str_contains($fturn, 'Root cause: mechanical disk.') && str_contains($fturn, 'Q1: Which fix first?')
+    && str_contains($fturn, 'A1: The disk.') && str_contains($fturn, "FOLLOW-UP QUESTION:\nAnd how?"));
+t('the follow-up turn closes with the no-new-probes instruction', str_contains($fturn, 'no new probes are possible'));
+$fnorpt = westy_diag_followup_turn(['id' => 5, 'problem' => 'p', 'report' => null], [], [], $ctx, 'q?');
+t('a missing report degrades to the transcript alone', !str_contains($fnorpt, 'FINAL REPORT DELIVERED') && !str_contains($fnorpt, 'INVESTIGATION SO FAR'));
+
+$pdo = new WdStubPdo();
+$fid = westy_diag_followup_add($pdo, 5, 1, 'Which fix first?', 'The disk.');
+t('follow-up mint binds [session, seq, question, answer] and returns the id',
+    $fid === 55 && $pdo->statements[0]->params === [5, 1, 'Which fix first?', 'The disk.']
+    && str_contains($pdo->norm(), 'INSERT INTO westy_diag_followups (session_id, seq, question, answer)'));
+$threw = false;
+try { westy_diag_followup_add(new WdStubPdo(), 5, 1, ' ', 'a'); } catch (InvalidArgumentException $e) { $threw = true; }
+t('an empty question is refused', $threw);
+$threw = false;
+try { westy_diag_followup_add(new WdStubPdo(), 5, 1, 'q', ' '); } catch (InvalidArgumentException $e) { $threw = true; }
+t('an empty answer is refused', $threw);
+$pdo = new WdStubPdo();
+westy_diag_followup_add($pdo, 5, 2, str_repeat('q', 2100), str_repeat('a', 9000));
+t('question/answer bound to their budgets at the persistence layer',
+    mb_strlen($pdo->statements[0]->params[2]) === 2000 && mb_strlen($pdo->statements[0]->params[3]) === 8192);
+
+$pdo = new WdStubPdo(); $pdo->fetchRows = [['id' => 3, 'seq' => 1, 'question' => 'q', 'answer' => 'a', 'created_at' => '2026-09-04 20:00:00']];
+$fs = westy_diag_followups_for($pdo, 5);
+t('the follow-up ledger reads chronological, session-bound',
+    count($fs) === 1 && $pdo->statements[0]->params === [5] && str_contains($pdo->norm(), 'ORDER BY seq ASC'));
+$fpub = westy_diag_followup_public($fs[0]);
+t('followups[] carries the contract keys',
+    $fpub['id'] === 3 && $fpub['seq'] === 1 && $fpub['question'] === 'q' && $fpub['answer'] === 'a' && $fpub['created_at'] === '2026-09-04 20:00:00');
+$pdo = new WdStubPdo(); $pdo->column = '20';
+t('the follow-up count feeds the cap',
+    westy_diag_followup_count($pdo, 5) === 20 && str_contains($pdo->norm(), 'SELECT COUNT(*) FROM westy_diag_followups WHERE session_id = ?'));
+
+$pdo = new WdStubPdo();
+t('the availability probe reads true when the table answers',
+    westy_diag_followups_available($pdo) === true && str_contains($pdo->norm(), 'SELECT 1 FROM westy_diag_followups LIMIT 0'));
+$pdo = new WdStubPdo(); $pdo->failOnQuery = true;
+t('the availability probe reads false when the migration is absent', westy_diag_followups_available($pdo) === false);
+
+echo "\n$PASS passed, $FAIL failed\n";
+exit($FAIL === 0 ? 0 : 1);

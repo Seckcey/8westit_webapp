@@ -227,9 +227,16 @@ $frozenOnboardingSection = is_int($frozenOnboardingStart) && is_int($failureBeha
     && $failureBehaviorStart > $frozenOnboardingStart
     ? substr($identityContractV2, $frozenOnboardingStart, $failureBehaviorStart - $frozenOnboardingStart)
     : '';
+$identityContractV2Text = preg_replace('/\s+/', ' ', $identityContractV2) ?? '';
 $frozenOnboardingText = preg_replace('/\s+/', ' ', $frozenOnboardingSection) ?? '';
-check(str_contains($identityContractV2, '**State: source-only dark contract.**')
-    && str_contains($identityContractV2, 'Milepost cannot send')
+check(str_contains(
+        $identityContractV2Text,
+        '**State (2026-08-29): source-only dark transactional producer and delivery worker; not merged, migrated, deployed, scheduled, configured, or active.**'
+    )
+    && str_contains($identityContractV2Text, 'parked with the switch off')
+    && str_contains($identityContractV2Text, 'no customer on its list')
+    && str_contains($identityContractV2Text, 'no key installed')
+    && str_contains($identityContractV2Text, 'no schedule')
     && str_contains($frozenOnboardingText, 'Every event with `source_version` greater than `1`')
     && str_contains($frozenOnboardingText, '`identity_tenant_slug`')
     && str_contains($frozenOnboardingText, '`weekly_report_email`')
@@ -237,7 +244,7 @@ check(str_contains($identityContractV2, '**State: source-only dark contract.**')
     && str_contains($frozenOnboardingText, '`owner_role`')
     && str_contains($frozenOnboardingText, 'must fail closed')
     && str_contains($frozenOnboardingText, 'does not automatically disable a Safeharbor-owned report schedule'),
-    'dark v2 docs freeze the four onboarding facts after v1 without enabling delivery');
+    'dark v2 docs freeze the four onboarding facts after v1 without activating delivery');
 
 $body = (string)json_encode($payload, JSON_UNESCAPED_SLASHES);
 $signature = mp_managed_customer_sign_request($body, 'fixture-secret', 1787702400);
@@ -797,13 +804,34 @@ check(throws(
 
 $clientsSource = (string)file_get_contents($repoRoot . '/portal/public/clients.php');
 $deploySource = (string)file_get_contents($repoRoot . '/portal/public/deploy.php');
-check(substr_count($clientsSource, 'mp_managed_customer_create_client(') === 1
-    && substr_count($deploySource, 'mp_managed_customer_create_client(') === 1
+check(substr_count($clientsSource, 'mp_managed_customer_create_client(') === 0
+    && substr_count($deploySource, 'mp_managed_customer_create_client(') === 0
+    && substr_count($clientsSource, 'mp_managed_customer_web_onboarding_plan(') === 1
+    && substr_count($clientsSource, 'mp_managed_customer_web_onboarding_apply(') === 1
+    && substr_count($clientsSource, 'mp_managed_customer_web_onboarding_plan_current(') === 1
     && !str_contains($clientsSource, 'INSERT INTO clients')
-    && !str_contains($deploySource, 'INSERT INTO clients'),
-    'both and only ordinary UI creation paths use the managed-customer helper');
-check(substr_count($clientsSource, 'mp_managed_customer_delete_client(') === 1,
-    'ordinary UI deletion uses the inactive-event helper');
+    && !str_contains($deploySource, 'INSERT INTO clients')
+    && !str_contains($deploySource, 'name="new_client"')
+    && str_contains($deploySource, 'Choose a client first. Use Add client if the business is not listed.'),
+    'all browser customer creation uses reviewed identity onboarding and deployment accepts existing customers only');
+check(str_contains($clientsSource, "['plan_identity', 'apply_identity', 'cancel_identity', 'add']")
+    && str_contains($clientsSource, 'Only an admin can add a customer.')
+    && str_contains($clientsSource, 'The old name-only customer path is closed.')
+    && str_contains($clientsSource, 'name="identity_tenant_slug"')
+    && str_contains($clientsSource, 'name="weekly_report_email"')
+    && str_contains($clientsSource, 'name="invite_owner"')
+    && !str_contains($clientsSource, 'name="notes"'),
+    'browser customer onboarding is admin-only, identity-bound, and cannot fall back to name-only creation');
+check(substr_count($clientsSource, 'mp_managed_customer_identity_delete_client(') === 1,
+    'ordinary UI deletion mirrors bound identity history while preserving unbound behavior');
+$deleteRoleGate = strpos($clientsSource, "\$action === 'delete' && !\$isAdmin");
+$deleteMutation = strpos($clientsSource, 'mp_managed_customer_identity_delete_client(');
+check($deleteRoleGate !== false
+    && $deleteMutation !== false
+    && $deleteRoleGate < $deleteMutation
+    && str_contains($clientsSource, 'Only an admin can remove a customer.')
+    && preg_match('/if \(\$isAdmin && !mp_house_reclaim_client_row_reserved\(\$c\)\):.*?name="action" value="delete"/s', $clientsSource) === 1,
+    'customer removal is refused server-side and hidden from technicians');
 $managedSource = (string)file_get_contents($repoRoot . '/portal/lib/managed_customer.php');
 $operatorSource = (string)file_get_contents($repoRoot . '/portal/lib/managed_customer_operator.php');
 $operatorDriverSource = (string)file_get_contents($repoRoot . '/portal/cron/managed_customer_operator.php');
@@ -824,7 +852,8 @@ check(str_contains($sampleConfig, "'tenant_slugs'    => []")
     && str_contains($sampleConfig, "'tenant_wide_slugs' => []"),
     'sample sender allowlists remain explicit and default empty');
 check(substr_count($operatorSource, 'mp_managed_customer_adopt_client(') === 1
-    && substr_count($operatorSource, 'mp_managed_customer_rename_client(') === 1
+    && substr_count($operatorSource, 'mp_managed_customer_identity_rename_client(') === 1
+    && substr_count($operatorSource, 'mp_managed_customer_identity_create_client(') === 1
     && substr_count($operatorSource, 'mp_managed_customer_replay_delivered(') === 1
     && str_contains($operatorDriverSource, "PHP_SAPI !== 'cli'"),
     'supported operator routes call only the lifecycle helpers behind a CLI-only entrypoint');

@@ -52,7 +52,7 @@ function rv_config(string $cachePath, string $secret): array
 {
     return [
         'issuer' => 'https://id.8westit.com',
-        'sso_secret' => $secret,
+        'authorization_feed_secret' => $secret,
         'revocation_url' => 'https://id.8westit.com/suite-revocations.php',
         'revocation_cache_path' => $cachePath,
     ];
@@ -89,6 +89,39 @@ foreach (['', '1', '0.1', '1.0', '01.1', '1.01', '1.2.3',
 }
 
 echo "== Endpoint and cache boundaries ==\n";
+rv_check('a purpose-specific authorization-feed secret is accepted',
+    suite_authorization_feed_secret([
+        'authorization_feed_secret' => $secret,
+        'token_algorithms' => ['RS256'],
+    ]) === $secret);
+rv_check('the removed identity-only secret cannot silently stand in for feed authority',
+    suite_authorization_feed_secret(['sso_secret' => $secret]) === null);
+$identityOnlyConfig = rv_config($newCache(), $secret);
+unset($identityOnlyConfig['authorization_feed_secret']);
+$identityOnlyConfig['sso_secret'] = $secret;
+$identityOnlyFetched = false;
+rv_check('missing feed authority fails closed before any network request',
+    suite_revocation_current(
+        $identityOnlyConfig,
+        static function (string $url) use (&$identityOnlyFetched): ?array {
+            $identityOnlyFetched = true;
+            return null;
+        },
+        $now,
+    ) === ['status' => 'unavailable', 'reason' => 'configuration_invalid']
+    && !$identityOnlyFetched);
+$wrongFeedKeyConfig = rv_config($newCache(), str_repeat('b2', 32));
+$correctlySignedResponse = rv_response([
+    'generated_at' => $generatedAt,
+    'count' => 0,
+    'revoked' => [],
+], $secret);
+rv_check('a wrong configured feed key fails closed without a cache',
+    suite_revocation_current(
+        $wrongFeedKeyConfig,
+        static fn(string $url): array => $correctlySignedResponse,
+        $now,
+    ) === ['status' => 'unavailable', 'reason' => 'signature_invalid']);
 rv_check('the configured feed must remain on the HTTPS issuer origin',
     suite_revocation_same_origin_url([
         'issuer' => 'https://id.8westit.com',

@@ -60,7 +60,7 @@ echo "MP_TEMP_ROOT=$root\n";   // the repo guard asserts this path no longer exi
 $portalDir = dirname(__DIR__);
 foreach (['bootstrap.php', 'tenancy.php', 'auth.php', 'client_dashboard.php', 'policy.php', 'alerts.php',
           'capabilities.php', 'remote_readiness.php', 'render.php', 'suite_preferences.php', 'suite_revocation.php', 'activity_events.php',
-          'agent_workspace.php', 'work_queue.php'] as $f) {
+          'agent_workspace.php', 'operator_language.php', 'work_queue.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 
@@ -167,7 +167,7 @@ $snap = work_queue_snapshot(
     [1 => ['pending_count' => 2, 'critical_count' => 0, 'reboot_pending' => 0, 'last_scan_at' => '2026-07-18 08:00:00']],
     $agents,
     [['id' => 9, 'agent_id' => 1, 'job_type' => 'powershell', 'status' => 'error', 'created_at' => '2026-07-18 07:00:00', 'finished_at' => '2026-07-18 07:01:00']],
-    true
+    true, 250, strtotime('2026-07-18 12:00:00 UTC')
 );
 $hrefByKind = [];
 foreach ($snap['items'] as $it) { $hrefByKind[$it['kind']] = $it['href']; }

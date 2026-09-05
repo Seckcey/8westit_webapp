@@ -121,7 +121,7 @@ function lan_deploy_queue(array $post, array $user): array
     audit((int)$user['id'], (int)$sender['id'], 'lan_deploy',
         'targets=' . count($targets) . ' dep=' . (int)$dep['id'] . ($credId > 0 ? ' cred=stored' : '') . ' job#' . $jid);
     return ['ok', 'Deploy queued for ' . count($targets) . ' machine(s) via ' . ($sender['hostname'] ?: ('agent #' . $sender['id']))
-        . ' — new computers appear on the Dashboard as they enroll.'];
+        . ' — watch the deploy status on each node below: "enrolled" means the install actually turned into a managed agent.'];
 }
 
 // PRG: read + clear the typed flash. ['ok'|'err', msg] or null.
@@ -251,6 +251,47 @@ if ($isAdmin && $deployOn) {
         $depsByClient[(int)$d['client_id']][] = $d;
     }
     $credsByClient = ld_creds_all(db());
+}
+
+// PR 2 verification: the latest lan_deploy job per target IP, plus the enrollment timestamp
+// of every matched agent in the tree — so each node row can say whether a pushed install
+// actually enrolled (an install success that never enrolls must NOT look like a success).
+$deployJobByIp = [];    // ip => ['status','output','finished_at'] (latest job wins)
+$agentEnrolledTs = [];  // agent id => unix ts of agents.enrolled_at
+if ($isAdmin && $deployOn && $lanOn && $tree) {
+    $jq = tenant_prepare(db(),
+        'SELECT j.id, j.payload, j.status, j.output, j.finished_at
+           FROM jobs j
+           JOIN agents a ON a.id = j.agent_id
+           JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
+          WHERE j.job_type = \'lan_deploy\'
+          ORDER BY j.id DESC'
+    );
+    $jq->execute([tenant_require()]);
+    foreach ($jq->fetchAll() as $j) {
+        $p = json_decode((string)$j['payload'], true);
+        foreach ((is_array($p) ? ($p['targets'] ?? []) : []) as $ip) {
+            $ip = (string)$ip;
+            if (!isset($deployJobByIp[$ip])) {
+                $deployJobByIp[$ip] = ['status' => (string)$j['status'],
+                    'output' => (string)($j['output'] ?? ''), 'finished_at' => $j['finished_at']];
+            }
+        }
+    }
+    $matchedIds = [];
+    foreach ($tree as $nets) foreach ($nets as $nodes) foreach ($nodes as $n) {
+        if (!empty($n['matched_agent_id'])) $matchedIds[(int)$n['matched_agent_id']] = true;
+    }
+    if ($matchedIds) {
+        $mq = db()->query(
+            'SELECT id, enrolled_at FROM agents WHERE id IN ('
+            . implode(',', array_map('intval', array_keys($matchedIds))) . ')'
+        );
+        foreach ($mq->fetchAll() as $m) {
+            $ts = strtotime((string)$m['enrolled_at'] . ' UTC');
+            if ($ts !== false) $agentEnrolledTs[(int)$m['id']] = $ts;
+        }
+    }
 }
 
 $csrf = csrf_token();
@@ -385,7 +426,24 @@ layout_header('Network', $user);
             <td><?= e($n['hostname'] !== '' ? $n['hostname'] : '—') ?></td>
             <td><?php if ($n['matched_agent_id']): ?>
                   <a class="tag tag-done" href="agent.php?id=<?= (int)$n['matched_agent_id'] ?>" title="Already managed by Milepost">Milepost</a>
-                <?php else: ?><span class="tag"><?= e($n['os_guess'] !== '' ? $n['os_guess'] : 'unknown') ?></span><?php endif; ?></td>
+                <?php else: ?><span class="tag"><?= e($n['os_guess'] !== '' ? $n['os_guess'] : 'unknown') ?></span><?php endif; ?>
+                <?php
+                // PR 2 verification: when a deploy job has touched this node, say whether the
+                // install actually turned into an enrollment (verdict text names the suspects).
+                $nodeIp = (string)$n['ip'];
+                if (isset($deployJobByIp[$nodeIp])):
+                    $dv = ld_deploy_verdict($deployJobByIp[$nodeIp], $nodeIp,
+                        !empty($n['matched_agent_id']) ? ($agentEnrolledTs[(int)$n['matched_agent_id']] ?? null) : null,
+                        time());
+                    $dvClass = ['enrolled' => 'tag-done', 'queued' => 'tag-queued',
+                        'running' => 'tag-running', 'installed_waiting' => 'tag-running',
+                        'not_installed' => 'tag-error', 'never_enrolled' => 'tag-error'][$dv['state']] ?? '';
+                    $dvLabel = ['enrolled' => 'enrolled', 'queued' => 'deploy queued',
+                        'running' => 'deploying', 'installed_waiting' => 'installed…',
+                        'not_installed' => 'deploy failed', 'never_enrolled' => 'never enrolled'][$dv['state']] ?? '';
+                    if ($dvClass !== ''): ?>
+                <span class="tag <?= e($dvClass) ?>" title="<?= e(ld_deploy_verdict_text($dv)) ?>"><?= e($dvLabel) ?></span>
+                <?php endif; endif; ?></td>
             <td class="small muted"><?= e($n['open_ports'] !== '' ? $n['open_ports'] : '—') ?></td>
             <td class="small muted"><?= e(time_ago($n['last_seen_at'])) ?></td>
             <td>

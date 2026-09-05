@@ -69,4 +69,104 @@ policy_check(suite_mfa_policy_evaluate($stale, $now, 2592000)['reason'] === 'mfa
 policy_check(suite_mfa_policy_evaluate($valid, $now, 2592001)['reason'] === 'mfa_max_age_invalid', 'overlong policy age accepted');
 policy_check(suite_mfa_policy_mode('invalid') === 'report', 'invalid mode did not fail to report-only');
 
+policy_check(MILEPOST_SUITE_ROLE_CONTRACT === 'milepost_operator_v1', 'Milepost launch role contract changed');
+policy_check(MILEPOST_SUITE_ROLE_MAP === [
+    'owner' => 'admin',
+    'admin' => 'admin',
+    'tech' => 'tech',
+    'msp_owner' => 'admin',
+    'msp_admin' => 'admin',
+    'msp_tech' => 'tech',
+], 'Milepost issuer-to-local role map changed');
+foreach (['readonly', 'custodian', 'msp_viewer', 'client_owner', 'client_admin', 'client_staff', 'client_viewer'] as $deniedRole) {
+    policy_check(suite_sso_local_role($deniedRole) === null, "unsupported Milepost role admitted: {$deniedRole}");
+}
+
+$feedSecret = str_repeat('a', 64);
+policy_check(
+    suite_authorization_feed_secret(['authorization_feed_secret' => $feedSecret]) === $feedSecret,
+    'purpose-specific authorization-feed key was not ready',
+);
+policy_check(
+    suite_authorization_feed_secret(['sso_secret' => $feedSecret]) === null,
+    'identity-token key was reused as authorization-feed authority',
+);
+
+function policy_approved_consumer_source(
+    string $path,
+    int $canonicalBytes,
+    string $canonicalSha256,
+): void {
+    $raw = file_get_contents($path);
+    policy_check(is_string($raw), 'approved consumer source was unreadable');
+    $rawBytes = strlen($raw);
+    $rawSha256 = hash('sha256', $raw);
+    if ($rawBytes === $canonicalBytes && hash_equals($canonicalSha256, $rawSha256)) {
+        return;
+    }
+    // Git may materialize any subset of LF line endings as CRLF on Windows.
+    // Accept that transport-only difference only when normalization reproduces
+    // the exact reviewed canonical bytes and digest.
+    $normalized = str_replace("\r\n", "\n", $raw);
+    policy_check(
+        strlen($normalized) === $canonicalBytes
+            && hash_equals($canonicalSha256, hash('sha256', $normalized)),
+        'known Windows consumer fixture did not normalize to the approved canonical identity',
+    );
+}
+
+policy_approved_consumer_source(
+    __DIR__ . '/../lib/auth.php',
+    54_160,
+    'c858e12663cc646c8f296e465402574fa8928a98bb446883df84f9e56375ed7f',
+);
+policy_approved_consumer_source(
+    __DIR__ . '/../lib/suite_revocation.php',
+    23_573,
+    'ace59516b4b10b670308d0d8f16c0c7f3074728809655b3e4da5d82261e65d69',
+);
+
+$deploymentDocPath = dirname(__DIR__, 2) . '/docs/deployment/ID_SSO_HANDOFF_READINESS_2026_08_29.md';
+$deploymentDoc = file_get_contents($deploymentDocPath);
+policy_check(is_string($deploymentDoc), 'ID SSO handoff deployment record was unreadable');
+foreach ([
+    'Status: complete. PR #428 merged as',
+    'dafa08808d17b84a366f9e18e940f790bcb35bb4',
+    'Production suite SSO is enabled',
+    'suite_sso.authorization_feed_secret',
+    'setting is populated',
+    'No protected value is recorded here',
+    'PR #432 merged as',
+    'ae6d6749d0245d79d56c34637182cae830a6205a',
+    'PRs #430 and #431',
+    'must not be installed or consumed',
+    'ordinary Milepost production workflow',
+    'RS256-only identity-token verification',
+    'without a second credential prompt',
+] as $completedStatement) {
+    policy_check(
+        str_contains($deploymentDoc, $completedStatement),
+        "ID SSO handoff completed-state record drifted at: {$completedStatement}",
+    );
+}
+policy_check(!str_contains($deploymentDoc, 'config-first'), 'retired config-first release order returned');
+foreach ([
+    '--expected-readiness-receipt-sha256',
+    'Run the controller in plan mode',
+    'readiness_receipt_sha256',
+    'The 30-day remembered-browser check belongs to PR #79',
+    'passkey one-tap option follows in PR #81',
+] as $retiredInstruction) {
+    policy_check(
+        !str_contains($deploymentDoc, $retiredInstruction),
+        "retired ID SSO handoff instruction returned: {$retiredInstruction}",
+    );
+}
+policy_check(
+    str_contains($deploymentDoc, 'PR #422')
+        && str_contains($deploymentDoc, 'was not used as the release')
+        && !str_contains($deploymentDoc, 'Deploy Milepost PR #422'),
+    'unrelated PR #422 was not explicitly excluded from this repair',
+);
+
 echo "suite_auth_policy_test: ok\n";

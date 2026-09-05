@@ -51,7 +51,7 @@ if (!@mkdir($root, 0700, true) || !@mkdir($root . '/portal/lib', 0700, true)) {
 echo "MP_TEMP_ROOT=$root\n";
 
 $portalDir = dirname(__DIR__);
-foreach (['activity_events.php', 'work_queue.php'] as $f) {
+foreach (['activity_events.php', 'operator_language.php', 'work_queue.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 require_once $root . '/portal/lib/activity_events.php';   // R2: the queue delegates to the shared event vocabulary
@@ -93,7 +93,8 @@ $failedJobs = [
      'hostname' => 'WKS-01', 'output' => $SENTINEL],
 ];
 
-$snap = work_queue_snapshot($alerts, $patchFleet, $agents, $failedJobs, true);
+$now = strtotime('2026-07-17 12:00:00 UTC');
+$snap = work_queue_snapshot($alerts, $patchFleet, $agents, $failedJobs, true, 250, $now);
 $blob = json_encode($snap);
 
 /* ── 1. Aggregation + normalization. ──────────────────────────────────────────────────────────────── */
@@ -114,6 +115,7 @@ $first = $snap['items'][0];
 t('highest-priority item is the critical alert', $first['kind'] === 'alert' && $first['severity'] === 'critical');
 t('critical alert rank 100', mp_work_item_rank('alert', 'critical') === 100);
 t('failed job rank (70) beats warning alert (60)', mp_work_item_rank('job', 'error') > mp_work_item_rank('alert', 'warning'));
+t('current critical updates outrank failed commands', mp_work_item_rank('patch', 'critical') > mp_work_item_rank('job', 'error'));
 t('offline rank 50', mp_work_item_rank('offline', 'warning') === 50);
 // Sorted descending by rank.
 $ranks = array_map(static fn ($x) => $x['rank'], $snap['items']);
@@ -163,6 +165,46 @@ $weird = work_queue_snapshot([
 t('unknown severity normalized to warning', $weird['items'][0]['severity'] === 'warning');
 t('unknown alert status normalized to open', $weird['items'][0]['status_label'] === 'open');
 t('raw bad severity never surfaces', strpos(json_encode($weird), 'apocalyptic') === false);
+
+/* ── Freshness: past command outcomes are not unresolved incidents. ─────────────────────────────── */
+$atAge = static fn (int $age): string => gmdate('Y-m-d H:i:s', $now - $age);
+$historyFixture = [
+    ['id' => 601, 'agent_id' => 1, 'job_type' => 'patch_scan', 'status' => 'error', 'finished_at' => $atAge(33 * 86400), 'payload' => $SENTINEL],
+    ['id' => 602, 'agent_id' => 1, 'job_type' => 'patch_scan', 'status' => 'expired', 'finished_at' => $atAge(7 * 86400)],
+    ['id' => 603, 'agent_id' => 1, 'job_type' => 'cmd', 'status' => 'error', 'finished_at' => ''],
+    ['id' => 604, 'agent_id' => 1, 'job_type' => 'cmd', 'status' => 'error', 'finished_at' => $atAge(-3600)],
+    ['id' => 605, 'agent_id' => 1, 'job_type' => 'cmd', 'status' => 'error', 'finished_at' => '2026-02-31 10:00:00'],
+];
+$oldAlert = [['agent_id' => 1, 'severity' => 'critical', 'status' => 'acked', 'rule_key' => 'svc_running:wuauserv',
+    'message' => 'Service wuauserv 0 (≤ 1)', 'opened_at' => $atAge(34 * 86400)]];
+$aged = work_queue_snapshot($oldAlert, $patchFleet, $agents, $historyFixture, true, 250, $now);
+t('33-day command failure is preserved only in older history', count($aged['history_items']) === 1
+    && $aged['history_items'][0]['technical_detail'] === 'Command #601 · error'
+    && $aged['totals']['jobs'] === 4);
+t('exact seven-day boundary remains current', count(array_filter($aged['items'], static fn ($it) => $it['technical_detail'] === 'Command #602 · expired')) === 1);
+t('old unresolved critical alert remains the first current item', $aged['items'][0]['kind'] === 'alert'
+    && $aged['items'][0]['status_label'] === 'acked' && $aged['items'][0]['age_seconds'] === 34 * 86400);
+t('history has explicit age and review link', $aged['history_items'][0]['age_label'] === '33 days ago'
+    && $aged['history_items'][0]['href'] === 'agent.php?id=1&tab=console'
+    && $aged['history_items'][0]['review_label'] === 'Review command');
+t('missing, future and invalid timestamps stay unknown', mp_operator_age('', $now)['seconds'] === null
+    && mp_operator_age($atAge(-3600), $now)['seconds'] === null
+    && mp_operator_age('2026-02-31 10:00:00', $now)['seconds'] === null);
+t('history must not leak a command payload', strpos(json_encode($aged), $SENTINEL) === false);
+$historyOnly = work_queue_snapshot([], [], [['id' => 1, 'hostname' => 'PC', '_online' => true]], [$historyFixture[0]], false, 250, $now);
+t('history-only snapshot has honest empty current work and retained history', $historyOnly['empty'] === true
+    && $historyOnly['totals']['items'] === 0 && $historyOnly['history_totals']['items'] === 1);
+t('service copy is cautious and original evidence preserved', $aged['items'][0]['title'] === 'Windows Update needs a check'
+    && str_contains($aged['items'][0]['detail'], 'Some services pause when idle')
+    && str_contains($aged['items'][0]['technical_detail'], 'Service wuauserv 0 (≤ 1)'));
+$bits = mp_operator_alert_language(['metric_key' => 'svc_running', 'instance' => 'BITS', 'message' => 'Service BITS 0 (≤ 1)']);
+t('BITS uses its recognizable purpose with original reading available', $bits['title'] === 'Windows background download service needs a check'
+    && str_contains($bits['technical_detail'], 'Service BITS'));
+$custom = mp_operator_alert_language(['rule_key' => 'custom_backup_age_hours', 'message' => 'Backup age 30 hours']);
+t('unrecognized/custom alerts retain their original title rather than invented diagnosis', $custom['title'] === 'Backup age 30 hours');
+$storage = mp_operator_alert_language(['metric_key' => 'disk_free_pct', 'rule_key' => 'disk.low', 'instance' => 'C:', 'message' => 'Disk C: 6% free (<10%)']);
+t('storage presentation follows the metric even when the rule uses a custom name', $storage['title'] === 'Storage space needs a check (C:)'
+    && str_contains($storage['technical_detail'], 'Disk C: 6% free (<10%)'));
 
 /* ── 8. R2: the queue's source semantics ARE the shared event vocabulary. ──────────────────────────── */
 t('R2: severity decision IS the shared event whitelist', mp_event_alert_sev('apocalyptic') === $weird['items'][0]['severity']

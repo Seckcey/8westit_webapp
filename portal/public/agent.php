@@ -643,7 +643,7 @@ $render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $
     <?php if ($canWake && $wolVerdict['state'] !== 'none'): ?>
       <span class="muted small" style="display:block;margin-top:.35rem"><?= e(lan_wake_verdict_text($wolVerdict)) ?></span>
     <?php endif; ?>
-    <a class="back-link" href="index.php">&larr; Dashboard</a>
+    <a class="back-link" href="computers.php">&larr; All computers</a>
   </div>
 </div>
 <p class="page-sub">Everything about this computer — live health, updates, apps, and actions.</p>
@@ -743,11 +743,15 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
     <p class="muted">No scan reported yet — waiting for this computer's first update report.</p>
   <?php else: ?>
     <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
-      <span class="pill"><b><?= $pPending === 0 ? 'Up to date' : $pPending . ' pending' ?></b></span>
+      <span class="pill"><b><?= $pPending === 0 ? ($pReboot ? 'Updates installed · restart needed' : 'Up to date') : $pPending . ' updates waiting' ?></b></span>
       <?php if ($pCrit > 0): ?><span class="tag tag-sev-critical"><?= $pCrit ?> critical/security</span><?php endif; ?>
-      <?php if ($pReboot): ?><span class="tag tag-sev-warning">reboot pending</span><?php endif; ?>
+      <?php if ($pReboot): ?><span class="tag tag-sev-warning">Restart needed</span><?php endif; ?>
       <?php if ($pComp !== null): ?><span class="pill">compliance <b><?= e(rtrim(rtrim(number_format($pComp, 1), '0'), '.')) ?>%</b></span><?php endif; ?>
     </div>
+    <?php if ($pReboot): ?>
+      <p class="muted">Save open work and check with the person using this computer before restarting it.
+        <a href="agent.php?id=<?= $id ?>&amp;tab=console">Review restart options</a></p>
+    <?php endif; ?>
     <?php if ($pList): ?>
       <form method="post">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -1051,9 +1055,17 @@ $render_quickactions = function () use ($toolsOn, $isAdmin): void {
 ?>
   <?php if ($toolsOn): ?>
   <section class="card">
-    <h3>Quick actions</h3>
-    <p class="muted small">Curated, governed actions — each runs as <b>SYSTEM</b> on this device.
-      <?php if (!$isAdmin): ?>You see read/standard actions; elevated actions are admin-only.<?php endif; ?></p>
+    <h3>Actions for this computer</h3>
+    <p class="muted small">These actions run with full system rights on this computer. Read the description and check the impact before choosing one.
+      <?php if (!$isAdmin): ?>Your role shows only permitted actions; actions with greater impact require an administrator.<?php endif; ?></p>
+    <?php if ($isAdmin): ?>
+    <details class="mp-adv">
+      <summary>Before using a security isolation action</summary>
+      <p><b>Isolate host</b> restricts this computer’s network access to help contain a suspected security incident. Normal internet access and connections to other computers are interrupted; Milepost’s support connections are intended to remain available.</p>
+      <p><b>Lift isolation</b> restores the previous network access. It does not remove malware or confirm that the computer is safe.</p>
+      <p>If you are unsure, ask an experienced technician to review the incident first. Record the reason so the next person knows why access was changed.</p>
+    </details>
+    <?php endif; ?>
     <div id="qa-actions" class="qa-actions">
       <div class="mp-skel"></div>
       <div class="mp-skel"></div>

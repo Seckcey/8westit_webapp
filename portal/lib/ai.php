@@ -230,6 +230,8 @@ function ai_type($key): ?array
 /**
  * Per-user sliding-window rate check (server-side abuse/cost protection; independent of the frontend).
  * generate + analyze share one budget, counted from the existing audit_log. `rate_limit` <= 0 disables it.
+ * Phase 6.3 §7: 'assistant_diag' provider turns count toward the same budget (the diagnostics loop
+ * driver counts its turns exactly like chat turns; the chat endpoint's own check does likewise).
  */
 function ai_rate_ok(int $uid): bool
 {
@@ -240,7 +242,7 @@ function ai_rate_ok(int $uid): bool
     $cutoff = gmdate('Y-m-d H:i:s', time() - $window * 60);
     $st = db()->prepare(
         "SELECT COUNT(*) FROM audit_log
-          WHERE user_id = ? AND action IN ('ai_generate','ai_analyze') AND created_at >= ?"
+          WHERE user_id = ? AND action IN ('ai_generate','ai_analyze','assistant_diag') AND created_at >= ?"
     );
     $st->execute([$uid, $cutoff]);
     return (int)$st->fetchColumn() < $limit;
@@ -613,10 +615,18 @@ const MP_ASSISTANT_SUBJECT_ID = 1;
 function ai_assistant_material(): array
 {
     $sel = ai_resolve_selection([]);
+    // Phase 6.3: the diagnostics persona prompt is approval-bound material too — a change to it
+    // must stale the assistant approval exactly like the chat prompt (spec §6). The constant lives
+    // in westy_diag.php; load it lazily so ai.php keeps working standalone in hermetic tests.
+    if (!defined('WESTY_DIAG_SYSTEM_PROMPT')) {
+        $wd = __DIR__ . '/westy_diag.php';
+        if (is_file($wd)) require_once $wd;
+    }
     return [
         'provider'      => (string)$sel['provider'],
         'model'         => (string)$sel['model'],
         'system_prompt' => ai_system_prompt(),
+        'diag_prompt'   => defined('WESTY_DIAG_SYSTEM_PROMPT') ? (string)WESTY_DIAG_SYSTEM_PROMPT : '',
         'script_types'  => array_map(static fn ($t) => (string)$t['key'], ai_script_types()),
     ];
 }
@@ -637,6 +647,7 @@ function ai_assistant_fingerprint(array $m): string
         ['provider', (string)($m['provider'] ?? '')],
         ['model', (string)($m['model'] ?? '')],
         ['system_prompt_sha256', hash('sha256', (string)($m['system_prompt'] ?? ''))],
+        ['diag_prompt_sha256', hash('sha256', (string)($m['diag_prompt'] ?? ''))],
         ['script_types', implode(',', array_map('strval', $types))],
     ]);
 }

@@ -520,6 +520,46 @@ t('size disagreement alone is drift', in_array('evidence_mismatch', array_column
     id_drift_findings($EV, $PINS, array_merge($ACTUAL, ['lite' => ['filename' => 'agent-template-lite.msi', 'bytes' => 51, 'sha256' => str_repeat('b', 64)]])),
     'kind'), true));
 
+/* A signed release can match every byte/hash and still be rejected by the old certificate pin. */
+$signingPolicy = id_delivery_config(['require_authenticode' => true,
+    'expected_publisher' => '8 West IT, LLC', 'allowed_thumbprints' => [str_repeat('A', 40)]]);
+t('matching release signing policy is healthy', id_signing_policy_findings($EV, $signingPolicy) === []);
+$stalePolicy = $signingPolicy;
+$stalePolicy['allowed_thumbprints'] = [str_repeat('B', 40)];
+$staleFindings = id_signing_policy_findings($EV, $stalePolicy);
+t('stale certificate policy fails for both otherwise healthy installers',
+    id_drift_findings($EV, $PINS, $ACTUAL) === [] && count($staleFindings) === 2
+    && array_column($staleFindings, 'kind') === ['signer_pin_mismatch', 'signer_pin_mismatch']);
+$rotated = $EV;
+$rotated['artifacts'][1]['signature']['thumbprint'] = str_repeat('B', 40);
+$rotationFindings = id_signing_policy_findings($rotated, $signingPolicy);
+t('different signing leaves are checked independently for full and lite',
+    count($rotationFindings) === 1 && $rotationFindings[0]['variant'] === 'lite');
+$overlapPolicy = $signingPolicy;
+$overlapPolicy['allowed_thumbprints'][] = str_repeat('B', 40);
+t('explicitly approved overlapping release certificates pass', id_signing_policy_findings($rotated, $overlapPolicy) === []);
+$badPublisher = $signingPolicy;
+$badPublisher['expected_publisher'] = 'Another Publisher';
+t('valid certificates from an unexpected publisher fail',
+    array_column(id_signing_policy_findings($EV, $badPublisher), 'kind') === ['publisher_mismatch', 'publisher_mismatch']);
+$invalidSignature = $EV;
+$invalidSignature['artifacts'][0]['signature']['status'] = 'NotTrusted';
+t('matching publisher and pin never bless non-valid signature evidence',
+    (id_signing_policy_findings($invalidSignature, $signingPolicy)[0]['kind'] ?? '') === 'signature_not_valid');
+foreach (['expected_publisher' => '', 'allowed_thumbprints' => [], 'allowed_thumbprints_bad' => ['not-a-thumbprint']] as $field => $value) {
+    $incomplete = $signingPolicy;
+    $incomplete[$field === 'allowed_thumbprints_bad' ? 'allowed_thumbprints' : $field] = $value;
+    t('required signing policy refuses incomplete ' . $field,
+        (id_signing_policy_findings($EV, $incomplete)[0]['kind'] ?? '') === 'signing_policy_incomplete');
+}
+$notRequired = $stalePolicy;
+$notRequired['require_authenticode'] = false;
+t('optional signing policy does not invent a required check', id_signing_policy_findings($EV, $notRequired) === []);
+$normalizedPolicy = $signingPolicy;
+$normalizedPolicy['allowed_thumbprints'] = [strtolower(str_repeat('A', 40))];
+$normalizedPolicy['expected_publisher'] = '8 west it, llc';
+t('certificate and publisher comparison matches Windows case normalization', id_signing_policy_findings($EV, $normalizedPolicy) === []);
+
 /* cleanup */
 @unlink($tmp . '/installers/agent-template-lite.msi');
 @rmdir($tmp . '/installers');

@@ -162,5 +162,61 @@ t('offline => not', lan_node_deployable(['is_online' => 0, 'matched_agent_id' =>
 t('managed => not', lan_node_deployable(['is_online' => 1, 'matched_agent_id' => 4, 'os_guess' => 'windows']) === false);
 t('linux => not', lan_node_deployable(['is_online' => 1, 'matched_agent_id' => null, 'os_guess' => 'linux/ssh']) === false);
 
+/* ── Per-target outcome parsing (agent LanDeployer.BuildOutput format) ─────── */
+$sampleOut = "lan_deploy: 1 installed, 1 auth-failed, 1 smb-unreachable, 2 failed, 1 skipped (budget) of 6 targets\n"
+    . "10.0.0.5: installed (exit 0)\n"
+    . "10.0.0.6: installed (exit 3010, reboot required)\n"
+    . "10.0.0.7: auth failed (identity+creds)\n"
+    . "10.0.0.8: smb unreachable\n"
+    . "10.0.0.9: msiexec exit 1603\n"
+    . "10.0.0.10: skipped (budget)\n"
+    . "10.0.0.11: something the future agent says\n"
+    . "garbage line without ip\n";
+$parsed = ld_parse_target_outcomes($sampleOut);
+t('summary line skipped, 7 targets parsed', count($parsed) === 7);
+t('installed exit 0', ($parsed['10.0.0.5']['kind'] ?? '') === 'installed');
+t('installed 3010 counts as installed', ($parsed['10.0.0.6']['kind'] ?? '') === 'installed');
+t('auth failed', ($parsed['10.0.0.7']['kind'] ?? '') === 'auth-failed');
+t('smb unreachable', ($parsed['10.0.0.8']['kind'] ?? '') === 'smb-unreachable');
+t('msiexec failure', ($parsed['10.0.0.9']['kind'] ?? '') === 'failed');
+t('skipped', ($parsed['10.0.0.10']['kind'] ?? '') === 'skipped');
+t('unknown detail never guessed', ($parsed['10.0.0.11']['kind'] ?? '') === 'unknown');
+t('empty output => empty', ld_parse_target_outcomes('') === []);
+t('detail preserved', ($parsed['10.0.0.9']['detail'] ?? '') === 'msiexec exit 1603');
+
+/* ── Deploy verdict ────────────────────────────────────────────────────────── */
+$NOW = 1700000000;
+$jobDone = static fn(string $output, int $finished): array =>
+    ['status' => 'done', 'output' => $output, 'finished_at' => gmdate('Y-m-d H:i:s', $finished)];
+$out5 = "lan_deploy: 1 installed of 1 targets\n10.0.0.5: installed (exit 0)";
+
+t('no job => none', ld_deploy_verdict(null, '10.0.0.5', null, $NOW)['state'] === 'none');
+t('queued job => queued', ld_deploy_verdict(['status' => 'queued', 'output' => null, 'finished_at' => null], '10.0.0.5', null, $NOW)['state'] === 'queued');
+t('running job => running', ld_deploy_verdict(['status' => 'running', 'output' => null, 'finished_at' => null], '10.0.0.5', null, $NOW)['state'] === 'running');
+$vFail = ld_deploy_verdict($jobDone("lan_deploy: 1 failed of 1 targets\n10.0.0.5: msiexec exit 1603", $NOW - 100), '10.0.0.5', null, $NOW);
+t('target failed => not_installed with detail', $vFail['state'] === 'not_installed' && ($vFail['detail'] ?? '') === 'msiexec exit 1603');
+t('target absent from output => not_installed',
+    ld_deploy_verdict($jobDone($out5, $NOW - 100), '10.0.0.99', null, $NOW)['state'] === 'not_installed');
+t('installed, no finish time => not_installed',
+    ld_deploy_verdict(['status' => 'done', 'output' => $out5, 'finished_at' => null], '10.0.0.5', null, $NOW)['state'] === 'not_installed');
+t('installed, inside grace => installed_waiting',
+    ld_deploy_verdict($jobDone($out5, $NOW - 600), '10.0.0.5', null, $NOW)['state'] === 'installed_waiting');
+t('installed at grace boundary => installed_waiting',
+    ld_deploy_verdict($jobDone($out5, $NOW - 3600), '10.0.0.5', null, $NOW)['state'] === 'installed_waiting');
+t('installed, past grace, no enrollment => never_enrolled',
+    ld_deploy_verdict($jobDone($out5, $NOW - 7200), '10.0.0.5', null, $NOW)['state'] === 'never_enrolled');
+$vEnr = ld_deploy_verdict($jobDone($out5, $NOW - 500), '10.0.0.5', $NOW - 400, $NOW);
+t('enrolled after install => enrolled', $vEnr['state'] === 'enrolled' && ($vEnr['seconds'] ?? null) === 100);
+t('stale enrollment (before install) does not count',
+    ld_deploy_verdict($jobDone($out5, $NOW - 500), '10.0.0.5', $NOW - 600, $NOW)['state'] === 'installed_waiting');
+t('stale enrollment past grace => never_enrolled',
+    ld_deploy_verdict($jobDone($out5, $NOW - 7200), '10.0.0.5', $NOW - 8000, $NOW)['state'] === 'never_enrolled');
+
+/* ── Verdict text: a real sentence for every state ─────────────────────────── */
+foreach (['queued', 'running', 'not_installed', 'installed_waiting', 'enrolled', 'never_enrolled'] as $st) {
+    t("verdict text non-empty for $st", ld_deploy_verdict_text(['state' => $st, 'seconds' => 120]) !== '');
+}
+t('unknown state => empty text', ld_deploy_verdict_text(['state' => 'bogus']) === '');
+
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

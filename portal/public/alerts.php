@@ -14,21 +14,24 @@ $rcfg = mp_reminder_config(is_array($alertsCfg) ? $alertsCfg : []);
 
 layout_header('Alerts', $user);
 ?>
+<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>">
+<div class="alerts-page">
 <div class="page-head">
   <h2>Alerts</h2>
   <?php if ($isAdmin): ?><a class="btn-sm btn-ghost" href="email_test.php" style="margin-left:auto">Email delivery</a><?php endif; ?>
-  <div class="seg" id="section-tabs" role="tablist">
-    <button class="seg-btn is-on" data-section="alerts">Alerts</button>
-    <button class="seg-btn" data-section="rules">Alert rules</button>
-    <button class="seg-btn" data-section="windows">Maintenance windows</button>
+  <div class="seg" id="section-tabs" role="group" aria-label="Alert settings views">
+    <button type="button" class="seg-btn is-on" data-section="alerts" aria-pressed="true">Alerts</button>
+    <button type="button" class="seg-btn" data-section="rules" aria-pressed="false">Alert rules</button>
+    <button type="button" class="seg-btn" data-section="windows" aria-pressed="false">Maintenance windows</button>
   </div>
 </div>
-<p class="page-sub">Problems Milepost noticed, and the rules that decide when to warn you.</p>
-<p class="muted small">
+<p class="page-sub">See what Milepost noticed, who is looking into it, and what to review next.</p>
+<details class="alerts-explainer"><summary>How alerts and reminders work</summary>
+<p>
   <?php if ($rcfg === null): ?>
-    Unacked-alert reminders are <b>off</b> for computer alerts (no <code>alerts.escalation</code> configured) — an open computer alert notifies once and then waits.
+    Follow-up reminders are <b>off</b> for computer alerts. An open computer alert notifies once and then waits.
   <?php else: ?>
-    Unacked-alert reminders are <b>on</b> for computer alerts: first after <?= (int)$rcfg['after_min'] ?> min<?= $rcfg['repeat_min'] > 0 ? ', repeating every ' . (int)$rcfg['repeat_min'] . ' min' : ' (once only)' ?>,
+    Follow-up reminders are <b>on</b> for computer alerts: first after <?= (int)$rcfg['after_min'] ?> min<?= $rcfg['repeat_min'] > 0 ? ', repeating every ' . (int)$rcfg['repeat_min'] . ' min' : ' (once only)' ?>,
     <?= $rcfg['severity'] === 'any' ? 'any severity' : 'critical alerts only' ?><?= count($rcfg['tiers']) > 0 ? ', escalating to ' . count($rcfg['tiers']) . ' additional recipient tier(s) as an alert ages' : '' ?>.
     Acknowledging an alert stops its reminders.
   <?php endif; ?>
@@ -45,23 +48,26 @@ layout_header('Alerts', $user);
   ?>
   <br>An enrolled computer is alerted as offline after <b><?= e($offHuman) ?></b> unseen (<?= e($offSrc) ?>; a policy rule can override per scope).
 </p>
+</details>
 
 <div class="seg-switched" data-section="alerts">
   <section class="card">
     <div class="card-head">
       <h3>Alerts</h3>
-      <div class="seg" id="filter-tabs" role="tablist">
-        <button class="seg-btn is-on" data-status="active">Active</button>
-        <button class="seg-btn" data-status="resolved">Resolved</button>
-        <button class="seg-btn" data-status="all">All</button>
+      <div class="seg" id="filter-tabs" role="group" aria-label="Filter alert status">
+        <button type="button" class="seg-btn is-on" data-status="active" aria-pressed="true">Active</button>
+        <button type="button" class="seg-btn" data-status="resolved" aria-pressed="false">Resolved</button>
+        <button type="button" class="seg-btn" data-status="all" aria-pressed="false">All</button>
       </div>
     </div>
-    <p class="muted small">Problems detected on computers and saved network devices. Acknowledge an alert once you are looking into it. Network availability and interface-rule incidents resolve only from fresh valid evidence.</p>
+    <p class="muted small alert-legend"><b>Acknowledge</b> means someone is looking into an alert; it does not fix the computer. <b>Resolve</b> closes a computer alert after you have checked it. Network incidents resolve only when fresh readings confirm recovery.</p>
+    <p id="alert-freshness" class="alert-freshness" role="status">Loading the latest alerts…</p>
+    <div id="alert-load-error" class="alert-load-error" role="status" hidden>Alerts could not be refreshed. Any rows below are from the last successful check. <button type="button" id="alert-retry" class="btn-sm btn-ghost">Try again</button></div>
     <div class="alert" id="network-alerts-unavailable" hidden>Network availability alerts are not ready yet; computer alerts below are still current.</div>
     <div class="alert" id="network-rules-unavailable" hidden>Interface alert rules are not ready yet; other alert sources below are still current.</div>
     <table class="grid">
       <thead>
-        <tr><th>Severity</th><th>Device</th><th>Problem</th><th>Started</th><th>Status</th><th>Owner</th><th></th></tr>
+        <tr><th scope="col">Priority</th><th scope="col">Computer or device</th><th scope="col">What needs a look</th><th scope="col">Opened</th><th scope="col">Status</th><th scope="col">Owner</th><th scope="col">Next step</th></tr>
       </thead>
       <tbody id="alerts-body">
         <tr><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
@@ -164,6 +170,7 @@ layout_header('Alerts', $user);
   </section>
 </div>
 
+</div>
 <script>
 (function () {
   const CSRF = <?= json_encode($csrf) ?>;
@@ -171,6 +178,8 @@ layout_header('Alerts', $user);
   const OPS = { gt: '>', lt: '<', gte: '≥', lte: '≤', eq: '=' };
   let state = 'active';
   let data = { alerts: [], rules: [], scopes: {}, metrics: [] };
+  let loadSequence = 0;
+  let loadedOnce = false;
   let editThresholds = {};   // the doc of the rule being edited — preserved across save (see collectThresholds)
 
   const $ = (id) => document.getElementById(id);
@@ -182,11 +191,13 @@ layout_header('Alerts', $user);
   };
 
   function humanAge(secs) {
-    if (secs === null || secs === undefined) return '';
-    if (secs < 60) return secs + 's';
-    if (secs < 3600) return Math.floor(secs / 60) + 'm';
-    if (secs < 86400) return Math.floor(secs / 3600) + 'h';
-    return Math.floor(secs / 86400) + 'd';
+    if (secs === null || secs === undefined || !Number.isFinite(Number(secs))) return 'Time unavailable';
+    secs = Math.max(0, Number(secs));
+    if (secs < 60) return 'Less than a minute ago';
+    const size = secs >= 86400 ? 86400 : (secs >= 3600 ? 3600 : 60);
+    const unit = size === 86400 ? 'day' : (size === 3600 ? 'hour' : 'minute');
+    const n = Math.floor(secs / size);
+    return n + ' ' + unit + (n === 1 ? '' : 's') + ' ago';
   }
 
   async function post(params) {
@@ -200,16 +211,30 @@ layout_header('Alerts', $user);
   }
 
   async function load() {
+    const sequence = ++loadSequence;
     try {
       const r = await fetch('alerts_data.php?status=' + encodeURIComponent(state), { headers: { 'Accept': 'application/json' } });
-      if (!r.ok) return;
-      data = await r.json();
+      if (!r.ok) throw new Error('Alerts unavailable');
+      const next = await r.json();
+      if (sequence !== loadSequence) return;
+      if (!next || next.ok !== true || !Array.isArray(next.alerts)) throw new Error('Alerts unavailable');
+      data = next;
+      loadedOnce = true;
+      $('alert-load-error').hidden = true;
+      $('alert-freshness').textContent = 'Last checked ' + new Date().toLocaleTimeString(undefined, {hour:'numeric', minute:'2-digit'}) + ' · refreshes while you are not using a control';
       $('network-alerts-unavailable').hidden = data.network_alerts_ready !== false;
       $('network-rules-unavailable').hidden = data.network_rules_ready !== false;
       renderAlerts();
       renderRules();
       renderWindows();
-    } catch (e) { /* transient; next poll retries */ }
+    } catch (e) {
+      if (sequence !== loadSequence) return;
+      $('alert-load-error').hidden = false;
+      if (!loadedOnce) {
+        $('alert-freshness').textContent = 'The current alert list is unavailable.';
+        $('alerts-body').textContent = '';
+      }
+    }
   }
 
   function emptyBox(icon, text) {
@@ -226,8 +251,8 @@ layout_header('Alerts', $user);
     if (!list.length) {
       const tr = el('tr'); const td0 = el('td');
       td0.colSpan = 7;
-      td0.appendChild(emptyBox('✅', state === 'active'
-        ? 'All clear — no active alerts right now.'
+      td0.appendChild(emptyBox('—', state === 'active'
+        ? 'No active alerts in the available reports.'
         : 'No alerts in this view.'));
       tr.appendChild(td0); body.appendChild(tr);
       return;
@@ -238,12 +263,23 @@ layout_header('Alerts', $user);
       const dev = el('td');
       const link = el('a', null, a.device); link.href = a.resource_url || ('agent.php?id=' + a.agent_id);
       dev.appendChild(link); tr.appendChild(dev);
-      tr.appendChild(el('td', null, a.message));
-      tr.appendChild(el('td', 'muted', humanAge(a.age_secs) + ' ago'));
+      const problem = el('td');
+      problem.appendChild(el('div', 'alert-review-title', a.display_title || a.message || 'A monitoring rule needs review'));
+      if (a.display_summary) problem.appendChild(el('p', 'alert-review-summary', a.display_summary));
+      const technical = el('details', 'attention-technical');
+      technical.appendChild(el('summary', null, 'Technical details'));
+      technical.appendChild(el('p', null, a.technical_detail || a.message || 'No original reading available.'));
+      problem.appendChild(technical);
+      tr.appendChild(problem);
+      const age = el('td', 'muted small alert-age');
+      const ageTime = el('time', null, humanAge(a.age_secs));
+      if (a.opened_at) ageTime.title = a.opened_at + ' UTC';
+      age.appendChild(ageTime); tr.appendChild(age);
       tr.appendChild(td(statusTag(a)));
       const owner = el('td', 'muted small');
       if (data.workflow_ready) {
         const select = el('select');
+        select.setAttribute('aria-label', 'Person reviewing ' + a.device);
         const none = el('option', null, 'Unassigned'); none.value = '0'; select.appendChild(none);
         for (const user of (data.workflow_users || [])) {
           const option = el('option', null, user.name); option.value = String(user.id);
@@ -260,22 +296,27 @@ layout_header('Alerts', $user);
       } else owner.textContent = '—';
       tr.appendChild(owner);
       const act = el('td');
-      if (a.status === 'open') act.appendChild(btn('Acknowledge', 'btn-sm btn-ghost', () => act1(a.ack_action || 'ack', a.id)));
-      if (a.can_resolve && (a.status === 'open' || a.status === 'acked')) act.appendChild(btn('Resolve', 'btn-sm btn-ghost', () => act1('resolve', a.id)));
+      const actions = el('div', 'alert-actions');
+      const review = el('a', 'btn-sm btn-primary', 'Review issue');
+      review.href = a.resource_kind === 'agent' ? ('agent.php?id=' + Number(a.agent_id) + '&tab=timeline') : (a.resource_url || 'network.php');
+      actions.appendChild(review);
+      if (a.status === 'open') actions.appendChild(btn('Acknowledge', 'btn-sm btn-ghost', () => act1(a.ack_action || 'ack', a.id)));
+      if (a.can_resolve && (a.status === 'open' || a.status === 'acked')) actions.appendChild(btn('Resolve', 'btn-sm btn-ghost', () => act1('resolve', a.id)));
       if (data.workflow_ready && (a.status === 'open' || a.status === 'acked')) {
         if (a.is_muted) {
           const unmute = btn('Unmute', 'btn-sm btn-ghost', () => workflowMute(a, 0));
           unmute.title = a.muted_until ? ('Muted until ' + a.muted_until + ' UTC') : 'Muted';
-          act.appendChild(unmute);
+          actions.appendChild(unmute);
         } else {
           const choices = el('select', 'small');
+          choices.setAttribute('aria-label', 'Pause notifications for ' + a.device);
           [['15','15m'],['60','1h'],['240','4h'],['1440','1d']].forEach(([v,l]) => { const o=el('option',null,l);o.value=v;choices.appendChild(o); });
           choices.value = '60';
-          act.appendChild(choices);
-          act.appendChild(btn('Mute', 'btn-sm btn-ghost', () => workflowMute(a, Number(choices.value))));
+          actions.appendChild(choices);
+          actions.appendChild(btn('Mute', 'btn-sm btn-ghost', () => workflowMute(a, Number(choices.value))));
         }
       }
-      tr.appendChild(act);
+      act.appendChild(actions); tr.appendChild(act);
       body.appendChild(tr);
     }
   }
@@ -284,7 +325,7 @@ layout_header('Alerts', $user);
   function titleCase(s) { s = String(s || ''); return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
   function sevTag(sev) { return el('span', 'tag tag-sev-' + sev, titleCase(sev)); }
   function statusTag(a) {
-    const lbl = { open: 'Open', acked: 'Acknowledged', resolved: 'Resolved' }[a.status] || titleCase(a.status);
+    const lbl = { open: 'Open', acked: 'Being reviewed', resolved: 'Resolved' }[a.status] || titleCase(a.status);
     const s = el('span', 'tag tag-st-' + a.status, lbl);
     if (a.status === 'acked' && a.acked_by) s.title = 'by ' + a.acked_by;
     return s;
@@ -584,16 +625,17 @@ layout_header('Alerts', $user);
   }
 
   // Wire up
+  $('alert-retry').addEventListener('click', load);
   $('section-tabs').addEventListener('click', (e) => {
     const b = e.target.closest('.seg-btn'); if (!b) return;
-    for (const x of $('section-tabs').children) x.classList.remove('is-on');
-    b.classList.add('is-on');
+    for (const x of $('section-tabs').children) { x.classList.remove('is-on'); x.setAttribute('aria-pressed', 'false'); }
+    b.classList.add('is-on'); b.setAttribute('aria-pressed', 'true');
     for (const s of document.querySelectorAll('.seg-switched')) s.hidden = (s.dataset.section !== b.dataset.section);
   });
   $('filter-tabs').addEventListener('click', (e) => {
     const b = e.target.closest('.seg-btn'); if (!b) return;
-    for (const x of $('filter-tabs').children) x.classList.remove('is-on');
-    b.classList.add('is-on'); state = b.dataset.status; load();
+    for (const x of $('filter-tabs').children) { x.classList.remove('is-on'); x.setAttribute('aria-pressed', 'false'); }
+    b.classList.add('is-on'); b.setAttribute('aria-pressed', 'true'); state = b.dataset.status; load();
   });
   $('rule-add').addEventListener('click', () => openEditor(null));
   $('rule-cancel').addEventListener('click', () => { $('rule-editor').hidden = true; });
@@ -610,7 +652,12 @@ layout_header('Alerts', $user);
   }
 
   load();
-  setInterval(load, 20000);
+  setInterval(() => {
+    if (document.visibilityState !== 'visible' || document.querySelector('.alerts-page details[open]')) return;
+    if (document.activeElement && document.activeElement.closest('.alerts-page button, .alerts-page a, .alerts-page input, .alerts-page select, .alerts-page textarea')) return;
+    if (!$('rule-editor').hidden || (ADMIN && !$('mw-editor').hidden)) return;
+    load();
+  }, 20000);
 })();
 </script>
 <?php layout_footer();

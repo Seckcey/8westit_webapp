@@ -7,7 +7,7 @@ require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/remote_readiness.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260816a');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260905a');
 
 /**
  * Technician Workspace (Phase 5.1) UI switch — DEFAULT ON since the Phase 5.1 completion sprint.
@@ -141,6 +141,9 @@ function time_ago(?string $utc): string
 function mp_nav_icon(string $name): string
 {
     $paths = [
+        'home'     => '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
+        'reports'  => '<path d="M4 20V12h3v8M10.5 20V4h3v16M17 20V8h3v12"/>',
+        'settings' => '<path d="m9 3-.6 3-2.8 1-2.3-1.1L1.8 8.5l2.2 2v3l-2.2 2 1.5 2.6 2.8-.9L8.5 19l.5 2h6l.5-2 2.4-1.8 2.8.9 1.5-2.6-2.2-2v-3l2.2-2-1.5-2.6L18 7l-2.8-1L15 3z"/><circle cx="12" cy="12" r="3"/>',
         'dashboard' => '<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/>',
         'queue'     => '<path d="M4 6h12M4 12h16M4 18h9"/><path d="M19.5 16.5l1.5 1.5 3-3" transform="translate(-4 0)"/>',
         'alerts'    => '<path d="M12 4a5.5 5.5 0 0 0-5.5 5.5c0 4.2-1.6 5.6-2.3 6.5h15.6c-.7-.9-2.3-2.3-2.3-6.5A5.5 5.5 0 0 0 12 4z"/><path d="M10 19a2 2 0 0 0 4 0"/>',
@@ -153,6 +156,7 @@ function mp_nav_icon(string $name): string
         'assistant' => '<path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7z"/><path d="M18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
         'users'     => '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c.6-3.4 2.8-5 5.5-5s4.9 1.6 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.8 15.2c2.3.2 4.1 1.6 4.7 4.3"/>',
         'policies'  => '<path d="M12 3l7.5 3v5.2c0 4.6-3 8.1-7.5 9.8-4.5-1.7-7.5-5.2-7.5-9.8V6z"/><path d="M8.8 12l2.2 2.2 4.2-4.4"/>',
+        'security'  => '<path d="M12 3l7.5 3v5.2c0 4.6-3 8.1-7.5 9.8-4.5-1.7-7.5-5.2-7.5-9.8V6z"/><path d="M9 12h6M12 9v6"/>',
         'noc'       => '<path d="M3 12h4l2.5-6 4 12 2.5-6h5"/>',
         'baseline'  => '<path d="M3 17c3-6 6-6 9 0s6 6 9 0"/><path d="M3 8h18" stroke-dasharray="2.5 2.5"/>',
         'audit'     => '<path d="M7 3.5h8.5a2 2 0 0 1 2 2V20.5H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z"/><path d="M8.5 8h6M8.5 11.5h6M8.5 15h3.5"/>',
@@ -170,9 +174,11 @@ function mp_nav_active(): string
 {
     $page = basename((string)($_SERVER['SCRIPT_NAME'] ?? ''));
     $map = [
-        'agent.php' => 'index.php', 'remote.php' => 'index.php',
+        'agent.php' => 'clients.php', 'remote.php' => 'clients.php',
+        'terminal.php' => 'clients.php', 'computers.php' => 'clients.php',
         'client.php' => 'clients.php',
-        'enroll-keys.php' => 'deploy.php',
+        'deploy.php' => 'clients.php', 'enroll-keys.php' => 'clients.php',
+        'client_report.php' => 'reports.php',
         'automation_review.php' => 'automation.php', 'automation_closeout.php' => 'automation.php',
         'script_audit.php' => 'automation.php', 'automation_approvals.php' => 'automation.php',
         'script_library.php' => 'automation.php',
@@ -259,10 +265,22 @@ function layout_header(
     string $title,
     ?array $user,
     bool $showGlobalAlertCount = true,
-    bool $sensitiveResponse = false
+    bool $sensitiveResponse = false,
+    string $extraConnectSrc = ''
 ): void
 {
     security_headers();   // bootstrap.php — CSP/XFO/nosniff/referrer (+HSTS when on HTTPS)
+    // Opt-in connect-src widening for pages with a legitimate cross-origin connection (Phase 6.4:
+    // terminal.php's WSS to the RT backend). header() REPLACES the baseline CSP, so this re-emits it
+    // verbatim with the extra source appended to connect-src only — every other directive stays
+    // byte-identical. The source is validated to a bare wss origin so a page can never widen script/
+    // style/img through this seam. Ignored for sensitive responses (their stricter CSP wins below).
+    if (!$sensitiveResponse && $extraConnectSrc !== '' && !headers_sent()
+        && preg_match('#^wss://[A-Za-z0-9.-]+(?::[0-9]{1,5})?$#D', $extraConnectSrc) === 1) {
+        header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://westy.8westit.com; "
+            . "style-src 'self' 'unsafe-inline' https://westy.8westit.com; img-src 'self' data:; "
+            . "connect-src 'self' " . $extraConnectSrc . "; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    }
     if ($sensitiveResponse && !headers_sent()) {
         header('Cache-Control: no-store, private, max-age=0');
         header('Pragma: no-cache');
@@ -302,10 +320,12 @@ function layout_header(
 <script>(function(){try{var t=<?= json_encode($_SESSION['suite_theme']) ?>;localStorage.setItem('mp-theme',t);document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
 <?php endif; ?>
 <link rel="stylesheet" href="assets/css/app.css?v=<?= MP_ASSET_VER ?>">
+<link rel="stylesheet" href="assets/css/experience.css?v=<?= MP_ASSET_VER ?>">
 <link rel="stylesheet" href="assets/vendor/driver/driver.css?v=1.8.0">
 <link rel="stylesheet" href="assets/css/onboarding-tour.css?v=<?= MP_ASSET_VER ?>">
 </head>
-<body>
+<body class="experience-shell">
+<a class="skip-link" href="#main-content">Skip to main content</a>
 <header class="topbar">
   <a class="brand" href="index.php">
     <img src="assets/img/logo-horizontal.png" alt="Milepost" class="brand-logo"
@@ -318,11 +338,18 @@ function layout_header(
   <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="topnav" aria-label="Open menu">
     <span class="nav-toggle-bars" aria-hidden="true"><span></span><span></span><span></span></span>
   </button>
-  <nav class="topnav" id="topnav">
+  <nav class="topnav" id="topnav" aria-label="Main navigation">
     <?php $mpActive = mp_nav_active(); ?>
-    <?php mp_nav_link('index.php', 'dashboard', 'Dashboard', $mpActive); ?>
-    <?php mp_nav_link('work_queue.php', 'queue', 'Work&nbsp;Queue', $mpActive); ?>
-    <span class="nav-sec">Monitor</span>
+    <?php mp_nav_link('index.php', 'home', 'Home', $mpActive); ?>
+    <?php mp_nav_link('work_queue.php', 'alerts', 'Needs attention', $mpActive); ?>
+    <?php mp_nav_link('clients.php', 'deploy', 'Clients &amp; computers', $mpActive); ?>
+    <?php mp_nav_link('reports.php', 'reports', 'Reports', $mpActive); ?>
+    <?php $mpAdvancedPages = ['noc.php', 'baselines.php', 'alerts.php', 'patches.php', 'software.php', 'network.php', 'security.php', 'automation.php', 'automation_assistant.php', 'users.php', 'tenants.php', 'policies.php', 'audit_trail.php']; ?>
+    <details class="nav-advanced"<?= in_array($mpActive, $mpAdvancedPages, true) ? ' open' : '' ?>>
+    <summary><?= mp_nav_icon('fixes') ?><span>Advanced tools</span><span class="nav-chevron" aria-hidden="true">⌄</span></summary>
+    <div class="nav-advanced-links">
+    <span class="nav-sec">Monitor &amp; manage</span>
+    <?php mp_nav_link('computers.php', 'deploy', 'All computers', $mpActive); ?>
     <?php mp_nav_link('noc.php', 'noc', 'NOC', $mpActive); ?>
     <?php mp_nav_link('baselines.php', 'baseline', 'Baselines', $mpActive); ?>
     <?php $openAlerts = ($u && $showGlobalAlertCount) ? alerts_open_count() : 0; ?>
@@ -330,11 +357,14 @@ function layout_header(
     <?php mp_nav_link('patches.php', 'updates', 'Updates', $mpActive); ?>
     <?php mp_nav_link('software.php', 'software', 'Software', $mpActive); ?>
     <?php mp_nav_link('network.php', 'network', 'Network', $mpActive); ?>
-    <span class="nav-sec">Manage</span>
-    <?php mp_nav_link('clients.php', 'clients', 'Clients', $mpActive); ?>
-    <?php mp_nav_link('deploy.php', 'deploy', 'Add&nbsp;Computers', $mpActive); ?>
+    <?php $mpSecurity = cfg('security_gateway', []); ?>
+    <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)
+        && is_array($mpSecurity) && ($mpSecurity['enabled'] ?? null) === true): ?>
+      <?php mp_nav_link('security.php', 'security', 'Security', $mpActive); ?>
+    <?php endif; ?>
+    <span class="nav-sec">Tools</span>
     <?php mp_nav_link('automation.php', 'fixes', 'Automatic&nbsp;Fixes', $mpActive); ?>
-    <?php mp_nav_link('automation_assistant.php', 'assistant', 'Assistant', $mpActive); ?>
+    <?php mp_nav_link('automation_assistant.php', 'assistant', 'Script assistant', $mpActive); ?>
     <?php if ($u && ($u['role'] ?? '') === 'admin'): ?>
       <span class="nav-sec">Admin</span>
       <?php mp_nav_link('users.php', 'users', 'Users', $mpActive); ?>
@@ -342,8 +372,10 @@ function layout_header(
       <?php mp_nav_link('policies.php', 'policies', 'Policies', $mpActive); ?>
       <?php mp_nav_link('audit_trail.php', 'audit', 'Audit&nbsp;Trail', $mpActive); ?>
     <?php endif; ?>
+    </div>
+    </details>
+    <?php mp_nav_link('account.php', 'settings', 'Settings', $mpActive, 'nav-settings'); ?>
     <?php if ($u): ?>
-      <?php mp_app_drawer(); ?>
       <?php /* The avatar shows ONLY when the suite session's immutable subject matches THIS user's
                stored suite_subject — so one person's photo can never appear for another. Both must be
                non-empty; a local login (no subject) or an unmapped user falls back to the letter mark.
@@ -367,7 +399,18 @@ function layout_header(
     <?php endif; ?>
   </nav>
 </header>
-<main class="container">
+<div class="workspace-bar">
+  <a class="workspace-name" href="index.php">Milepost</a>
+  <div class="workspace-actions">
+    <?php if ($u): ?>
+      <?php mp_app_drawer(); ?>
+    <?php endif; ?>
+    <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)): ?>
+      <a class="btn-primary workspace-add" href="deploy.php"><span aria-hidden="true">＋</span> Add computer</a>
+    <?php endif; ?>
+  </div>
+</div>
+<main class="container" id="main-content" tabindex="-1">
 <?php
 }
 

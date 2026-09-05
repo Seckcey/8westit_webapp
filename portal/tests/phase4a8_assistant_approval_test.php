@@ -78,8 +78,10 @@ function t(string $name, bool $cond): void
 
 /* ── 1. The material revision contains ONLY non-secret fields. ─────────────────────────────────────── */
 $mat = ai_assistant_material();
-t('material is exactly provider/model/system_prompt/script_types',
-    array_keys($mat) === ['provider', 'model', 'system_prompt', 'script_types']);
+t('material is exactly provider/model/system_prompt/diag_prompt/script_types',
+    array_keys($mat) === ['provider', 'model', 'system_prompt', 'diag_prompt', 'script_types']);
+t('material binds the phase-6.3 diagnostics prompt (spec §6: edits stale the approval)',
+    array_key_exists('diag_prompt', $mat) && is_string($mat['diag_prompt']));
 t('material defaults resolve to the built-in anthropic default model',
     $mat['provider'] === 'anthropic' && $mat['model'] === 'claude-opus-4-8');
 t('material script_types match the ai_script_types() catalog keys',

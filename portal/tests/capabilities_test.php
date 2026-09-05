@@ -34,7 +34,10 @@ check(($reg['macos_rustdesk_remote_in']['min_version'] ?? null) === '0.3.0'
       'A3b Mac remote-in has its independent 0.3.0 capability contract');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 14, 'A5 min_version is recorded only where code documents it (fourteen, including Mac remote, Linux L1, and the SNMP floors)');
+check(count($mins) === 15, 'A5 min_version is recorded only where code documents it (fifteen, including Mac remote, Linux L1, the SNMP floors, and the 6.4 terminal)');
+check(isset($reg['terminal']) && $reg['terminal']['min_version'] === '1.24.0'
+      && $reg['terminal']['platforms'] === ['windows'],
+      'A5f the Phase 6.4 terminal row records its 1.24.0 minimum, Windows-only');
 check(($reg['linux_host_health']['min_version'] ?? null) === '0.1.0'
       && ($reg['linux_host_health']['platforms'] ?? null) === ['linux'],
       'A5a Linux host health is an explicit Linux-only 0.1.0 capability');

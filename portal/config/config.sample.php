@@ -140,19 +140,24 @@ return [
     // --- 8 West ID suite SSO (Phase 1: signed suite cookie from id.8westit.com) ---
     // HARD KILL-SWITCH — DEFAULT OFF. While 'enabled' is false the portal ignores the
     // suite cookie entirely (lib/auth.php suite_sso_attempt() returns immediately).
-    // 'sso_secret' must be byte-identical to the 8 West ID issuer secret; it lives only
-    // in server config. User mapping: username == email local-part; unknown users are
-    // auto-provisioned (8 West ID is the master user list). House owner/admin and MSP owner/admin
-    // map to admin; house tech and msp_tech map to tech. msp_viewer and every client_* role are denied.
+    // User mapping: username == email local-part; unknown users are auto-provisioned
+    // (8 West ID is the master user list). House owner/admin and MSP owner/admin map
+    // to admin; house tech and msp_tech map to tech. msp_viewer and every client_* role are denied.
     'suite_sso' => [
         'enabled'     => false,
         'issuer'      => 'https://id.8westit.com',
+        // Legacy identity-token key. Required only while HS256 remains in
+        // token_algorithms; remove this field after the accepted RS256-only drain.
         'sso_secret'  => 'CHANGE_ME_96_HEX',
+        // Always required, including in RS256-only mode. This purpose-specific
+        // field verifies the issuer's HMAC-signed authorization feed and is never
+        // used to verify or mint an identity token. During the legacy overlap its
+        // value is byte-identical to the issuer's authorization-feed HMAC key.
+        'authorization_feed_secret' => 'CHANGE_ME_96_HEX',
         'cookie_name' => 'ewid_token',
         // Deploy with both algorithms, flip ID, then leave RS256 only after
-        // the eight-hour legacy-token drain. KEEP sso_secret: token signing no
-        // longer needs it under RS256, but the separate authorization feed is
-        // still HMAC-signed with this server-only value.
+        // the eight-hour legacy-token drain. After contraction, remove sso_secret
+        // but KEEP authorization_feed_secret so request-time access stays verifiable.
         'token_algorithms' => ['HS256'],
         'jwks_url' => 'https://id.8westit.com/.well-known/jwks.json',
         'jwks_cache_path' => '/tmp/milepost-ewid-jwks.json',
@@ -176,6 +181,9 @@ return [
         'enabled'      => true,
         'backend_url'  => 'https://rt.8westit.com',    // portal -> backend /internal/* base
         'agent_ws_url' => 'wss://rt.8westit.com/agent', // advertised to agents via enroll/heartbeat
+        // Phase 6.4: the BROWSER-facing WSS route for the interactive terminal (spec §4). Used by
+        // terminal.php's JS; when absent it derives from agent_ws_url by swapping /agent for /term.
+        'term_ws_url'  => 'wss://rt.8westit.com/term',
         'dispatch_timeout_ms' => 4000,                 // portal HTTP timeout to the backend
     ],
 
@@ -369,6 +377,30 @@ return [
         'endpoint'        => 'https://safeharbor.8westit.com/api/svc/customers.php',
         'hmac_secret'     => 'CHANGE_ME_DEDICATED_CUSTOMER_DIRECTORY_HMAC_SECRET',
         'timeout_seconds' => 12,
+    ],
+
+    // --- Managed-customer identity receipt delivery (Milepost -> 8 West ID) ---
+    // HARD KILL-SWITCH — DEFAULT OFF. This separate v2 channel copies only an already-frozen
+    // identity projection to ID's immutable receipt endpoint. It does not create an ID tenant,
+    // user, invitation, role grant, product grant, report, invoice, ticket, or endpoint action.
+    // `enabled=true` alone still sends nothing: tenant + exact-customer allowlists are empty, and
+    // the dedicated 64-lowercase-hex HMAC secret is absent. Start with one non-master customer UUID;
+    // `tenant_wide_slugs` is a later, separate opt-in and must be a subset of `tenant_slugs`.
+    // Never reuse the Safeharbor customer-sync secret, an OIDC secret, a suite token secret, or an
+    // ID->Milepost provisioning secret. The worker accepts only the exact deterministic ID receipt.
+    // `db_user`/`db_pass` are a second, mandatory protected credential for a worker account limited
+    // to tenant/binding SELECT plus the six named outbox delivery-state columns. There is no
+    // fallback to the portal-wide database login.
+    'managed_customer_identity_dispatch' => [
+        'enabled'           => false,
+        'tenant_slugs'      => [],
+        'customer_ids'      => [],
+        'tenant_wide_slugs' => [],
+        'endpoint'          => 'https://id.8westit.com/api/svc/milepost-customer-provision-v2.php',
+        'hmac_secret'       => '', // dedicated 64-lowercase-hex value in real gitignored config only
+        'db_user'           => '', // dedicated MySQL worker principal; never the portal DB user
+        'db_pass'           => '', // generated 32+ character secret in real gitignored config only
+        'timeout_seconds'   => 12,
     ],
 
     // --- Westy provider failure reporting (Milepost -> Safeharbor) ---
@@ -605,6 +637,32 @@ return [
     // as passing. Flipping this ON in production is a release: get approval first.
     'compliance' => [
         'enabled' => false,
+    ],
+
+    // --- Bitdefender / MDR provider evidence through 8 West Security Gateway (Phase 6.1d) ---
+    // HARD KILL-SWITCH — DEFAULT OFF. This is an internal Milepost view over the separate Security
+    // Gateway's normalized summary and endpoint routes. It never calls GravityZone directly and cannot
+    // provision, validate, synchronize, install, quarantine, isolate, change policy, approve MDR actions,
+    // or change licensing. `enabled=true` alone sends nothing: the HTTPS origin,
+    // dedicated Milepost reader identity, dedicated 32+ byte secret, and exact tenant allowlist must
+    // all be valid. Generate/store the secret through the protected server workflow and install the
+    // same value as a Security Gateway HMAC identity with ONLY the `read` scope. Never reuse any
+    // existing Milepost, 8 West ID, Safeharbor, agent, OIDC, database, or provider credential.
+    'security_gateway' => [
+        'enabled'         => false,
+        'base_url'        => '', // absolute HTTPS origin only; no path, credentials, query, or fragment
+        'key_id'          => '', // nonsecret identity, for example milepost-reader-v1
+        'hmac_secret'     => '', // protected config.php only; 32-256 bytes
+        'tenant_slugs'    => [], // exact lowercase Milepost tenant slugs; empty means no requests
+        'timeout_seconds' => 5,  // bounded 1..15
+
+        // Separate mutation interlock — DEFAULT OFF and inert without its own credential. This channel
+        // permits only the gateway-owned `quick_scan` contract; it cannot submit arbitrary actions or
+        // agent jobs. Never reuse the read key or secret. The matching gateway identity gets only the
+        // `action` scope. Enabling this is a separately approved release and provider action gate.
+        'actions_enabled'    => false,
+        'action_key_id'      => '', // nonsecret identity, for example milepost-action-v1
+        'action_hmac_secret' => '', // protected config.php only; separate 32-256 byte secret
     ],
 
     // ── Multi-tenancy model (Phase 7). READ BY lib/tenancy.php tenant_mode(). ──────────────────

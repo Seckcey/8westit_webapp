@@ -115,6 +115,22 @@ if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$managed_customer_outbox
   fi
 fi
 
+# The managed-customer identity v2 library remains caller-less, but any first release that carries
+# its dormant storage code must stage the two exact empty tables through the protected DB path.
+managed_customer_identity_outbox_marker="portal/db/migrations/2026-08-29_managed_customer_identity_outbox.sql"
+if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$managed_customer_identity_outbox_marker" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: migration prerequisite check requires the exact target SHA"; exit 1; }
+  [[ "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: migration prerequisite check requires the exact accepted production SHA"; exit 1; }
+  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}^{commit}" 2>/dev/null \
+    || { echo "REFUSED: accepted production SHA is not a local commit"; exit 1; }
+  if ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$managed_customer_identity_outbox_marker" 2>/dev/null; then
+    [[ "$selection" == "managed_customer_identity_outbox" ]] \
+      || { echo "REFUSED: managed_customer_identity_outbox must be applied before its first dormant portal release"; exit 1; }
+  fi
+fi
+
 # Westy's provider-failure reporter writes its local health row and durable failure-only outbox in the
 # request transaction. The first completed portal release containing that runtime must therefore install
 # both dedicated tables first. A database-only migrate run may stage them independently.
@@ -129,6 +145,42 @@ if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$westy_failure_outbox_ma
   if ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$westy_failure_outbox_marker" 2>/dev/null; then
     [[ "$selection" == "westy_failure_outbox" ]] \
       || { echo "REFUSED: westy_failure_outbox must be applied before the first portal release that contains Westy failure reporting"; exit 1; }
+  fi
+fi
+
+# Westy's Phase 6.3 diagnostics runtime reads users.westy_permission and writes its session/probe
+# ledger in the request transaction; while the schema is absent the surface fails closed. The first
+# completed portal release carrying that runtime must install the exact three-object schema first.
+# A database-only migrate run may stage it independently.
+westy_diagnostics_marker="portal/db/migrations/2026-09-02_westy_diagnostics.sql"
+if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$westy_diagnostics_marker" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: migration prerequisite check requires the exact target SHA"; exit 1; }
+  [[ "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: migration prerequisite check requires the exact accepted production SHA"; exit 1; }
+  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}^{commit}" 2>/dev/null \
+    || { echo "REFUSED: accepted production SHA is not a local commit"; exit 1; }
+  if ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$westy_diagnostics_marker" 2>/dev/null; then
+    [[ "$selection" == "westy_diagnostics" ]] \
+      || { echo "REFUSED: westy_diagnostics must be applied before the first portal release that contains Westy diagnostics"; exit 1; }
+  fi
+fi
+
+# The Phase 6.3b follow-up runtime reads and appends the session-owned follow-up ledger in the request
+# transaction; while the schema is absent the composer stays hidden and the endpoint fails closed. The
+# first completed portal release carrying that runtime must install the exact single-table schema first.
+# A database-only migrate run may stage it independently.
+westy_diag_followups_marker="portal/db/migrations/2026-09-04_westy_diag_followups.sql"
+if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$westy_diag_followups_marker" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: migration prerequisite check requires the exact target SHA"; exit 1; }
+  [[ "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: migration prerequisite check requires the exact accepted production SHA"; exit 1; }
+  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}^{commit}" 2>/dev/null \
+    || { echo "REFUSED: accepted production SHA is not a local commit"; exit 1; }
+  if ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$westy_diag_followups_marker" 2>/dev/null; then
+    [[ "$selection" == "westy_diag_followups" ]] \
+      || { echo "REFUSED: westy_diag_followups must be applied before the first portal release that contains Westy diagnostics follow-ups"; exit 1; }
   fi
 fi
 
@@ -330,12 +382,36 @@ if [[ "$selection" == "managed_customer_outbox" ]]; then
     || { echo "REFUSED: sync and hash-check the managed-customer outbox server migration tools for the exact target SHA first"; exit 1; }
   echo "server migration tooling sync attestation accepted"
 fi
+if [[ "$selection" == "managed_customer_identity_outbox" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: managed-customer identity outbox migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST MANAGED CUSTOMER IDENTITY OUTBOX TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the managed-customer identity outbox server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
 if [[ "$selection" == "westy_failure_outbox" ]]; then
   [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
     || { echo "REFUSED: Westy failure outbox migration requires the exact target SHA for server-tool verification"; exit 1; }
   expected_tooling_phrase="SYNCED MILEPOST WESTY FAILURE OUTBOX TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
   [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
     || { echo "REFUSED: sync and hash-check the Westy failure outbox server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
+if [[ "$selection" == "westy_diagnostics" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: Westy diagnostics migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST WESTY DIAGNOSTICS TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the Westy diagnostics server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
+if [[ "$selection" == "westy_diag_followups" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: Westy diagnostics follow-ups migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST WESTY DIAG FOLLOWUPS TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the Westy diagnostics follow-ups server migration tools for the exact target SHA first"; exit 1; }
   echo "server migration tooling sync attestation accepted"
 fi
 
@@ -433,9 +509,21 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST MANAGED CUSTOMER OUTBOX MIGRATION" ]] \
         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST MANAGED CUSTOMER OUTBOX MIGRATION'"; exit 1; }
       ;;
+    managed_customer_identity_outbox)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST MANAGED CUSTOMER IDENTITY OUTBOX MIGRATION" ]] \
+        || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST MANAGED CUSTOMER IDENTITY OUTBOX MIGRATION'"; exit 1; }
+      ;;
     westy_failure_outbox)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST WESTY FAILURE OUTBOX MIGRATION" ]] \
         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST WESTY FAILURE OUTBOX MIGRATION'"; exit 1; }
+      ;;
+    westy_diagnostics)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST WESTY DIAGNOSTICS MIGRATION" ]] \
+        || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST WESTY DIAGNOSTICS MIGRATION'"; exit 1; }
+      ;;
+    westy_diag_followups)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST WESTY DIAG FOLLOWUPS MIGRATION" ]] \
+        || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST WESTY DIAG FOLLOWUPS MIGRATION'"; exit 1; }
       ;;
     *)
       echo "REFUSED: unknown migration selection" >&2; exit 1 ;;

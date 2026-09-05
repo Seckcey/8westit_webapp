@@ -44,8 +44,13 @@ function rt_agent_ws_url(): string
  * @param string $path   path beginning with '/internal/...' (no host)
  * @param array  $body   JSON body for POST (ignored for GET)
  * @param string $query  raw query string for GET (without leading '?'), e.g. 'agent_ids=1,2'
+ * @param ?int   $timeoutMsOverride  per-call timeout; defaults to realtime.dispatch_timeout_ms.
+ *                                   Terminal opens need > the backend's 10 s ack cap, so the
+ *                                   portal never reports failure for an open the backend is
+ *                                   still legitimately waiting on.
  */
-function rt_call(string $method, string $path, array $body = [], string $query = ''): ?array
+function rt_call(string $method, string $path, array $body = [], string $query = '',
+                 ?int $timeoutMsOverride = null): ?array
 {
     if (!rt_enabled()) return null;
     $base = rt_backend_base();
@@ -80,7 +85,9 @@ function rt_call(string $method, string $path, array $body = [], string $query =
     if ($method === 'GET' && $query !== '') $url .= '?' . $query;
 
     $rt = cfg('realtime', []);
-    $timeoutMs = (int)($rt['dispatch_timeout_ms'] ?? 4000);
+    $timeoutMs = $timeoutMsOverride !== null && $timeoutMsOverride > 0
+        ? $timeoutMsOverride
+        : (int)($rt['dispatch_timeout_ms'] ?? 4000);
 
     $headers = [
         'Content-Type: application/json',

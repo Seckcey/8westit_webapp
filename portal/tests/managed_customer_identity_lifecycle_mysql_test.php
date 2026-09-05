@@ -1,0 +1,330 @@
+<?php
+/** Disposable MySQL 8 proof for transactional identity create/rename/delete behavior. */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+
+require_once __DIR__ . '/../../tools/deploy/managed_customer_outbox_migration_contract.php';
+require_once __DIR__ . '/../../tools/deploy/managed_customer_identity_outbox_migration_contract.php';
+
+$host = (string)(getenv('MILEPOST_TEST_DB_HOST') ?: '');
+$port = (int)(getenv('MILEPOST_TEST_DB_PORT') ?: 3306);
+$user = (string)(getenv('MILEPOST_TEST_DB_USER') ?: '');
+$password = (string)(getenv('MILEPOST_TEST_DB_PASS') ?: '');
+$base = (string)(getenv('MILEPOST_TEST_DB_NAME') ?: '');
+if ($host === '' || $user === '' || (string)getenv('MILEPOST_TEST_DB_ALLOW_DROP') !== 'YES'
+    || preg_match('/^[A-Za-z0-9_]*test[A-Za-z0-9_]*$/i', $base) !== 1) {
+    fwrite(STDERR, "identity lifecycle MySQL test requires the explicit throwaway test DB environment\n");
+    exit(2);
+}
+$schema = $base . '_identity_lifecycle';
+if (preg_match('/^[A-Za-z0-9_]+$/D', $schema) !== 1 || strlen($schema) > 64) {
+    fwrite(STDERR, "derived identity lifecycle schema is unsafe\n"); exit(2);
+}
+$quotedSchema = '`' . $schema . '`';
+$admin = new PDO("mysql:host=$host;port=$port;charset=utf8mb4", $user, $password, [
+    PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,
+    PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,
+    PDO::ATTR_EMULATE_PREPARES=>false,
+]);
+$admin->exec("DROP DATABASE IF EXISTS $quotedSchema");
+$admin->exec("CREATE DATABASE $quotedSchema CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
+$pdo = new PDO(
+    "mysql:host=$host;port=$port;dbname=$schema;charset=utf8mb4",
+    $user,
+    $password,
+    [
+        PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES=>false,
+    ]
+);
+$pdo->exec("SET time_zone = '+00:00'");
+register_shutdown_function(static function () use (&$pdo, &$admin, $quotedSchema): void {
+    $pdo = null;
+    if ($admin instanceof PDO) {
+        try { $admin->exec("DROP DATABASE IF EXISTS $quotedSchema"); } catch (Throwable $e) { }
+    }
+});
+
+$passes = 0;
+$failures = 0;
+function mcil_mysql_check(bool $condition, string $name): void
+{
+    global $passes, $failures;
+    if ($condition) { $passes++; echo "PASS $name\n"; }
+    else { $failures++; echo "FAIL $name\n"; }
+}
+
+$pdo->exec("CREATE TABLE tenants (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    slug VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    name VARCHAR(128) NOT NULL,
+    status ENUM('active','suspended','closed') NOT NULL DEFAULT 'active',
+    PRIMARY KEY(id), UNIQUE KEY uq_tenants_slug(slug)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+$pdo->exec("CREATE TABLE clients (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    tenant_id INT UNSIGNED NOT NULL,
+    name VARCHAR(128) NOT NULL,
+    notes TEXT NULL,
+    PRIMARY KEY(id), UNIQUE KEY uq_clients_tenant_name(tenant_id,name),
+    CONSTRAINT fk_clients_tenant FOREIGN KEY(tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+$pdo->exec("CREATE TABLE agents (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT, client_id INT UNSIGNED NULL, PRIMARY KEY(id),
+    CONSTRAINT fk_agents_client FOREIGN KEY(client_id) REFERENCES clients(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+$pdo->exec("CREATE TABLE enrollment_keys (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT, client_id INT UNSIGNED NULL, PRIMARY KEY(id),
+    CONSTRAINT fk_keys_client FOREIGN KEY(client_id) REFERENCES clients(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+$pdo->exec("INSERT INTO tenants(id,slug,name,status) VALUES
+    (1,'8west','8 West IT','active'),(2,'other-provider','Other Provider','active')");
+
+$repoRoot = dirname(__DIR__, 2);
+$v1Sql = (string)file_get_contents($repoRoot . '/' . MP_MCO_MIGRATION_REPO_PATH);
+$v2Sql = (string)file_get_contents($repoRoot . '/' . MP_MCIO_MIGRATION_REPO_PATH);
+mco_apply_statements($pdo, $schema, mco_split_statements(mco_exec_section($v1Sql)));
+mcio_apply_statements($pdo, $schema, mcio_split_statements(mcio_exec_section($v2Sql)));
+
+$tempParent = realpath(sys_get_temp_dir());
+if ($tempParent === false) { fwrite(STDERR, "No temporary directory.\n"); exit(2); }
+$prefix = 'milepost-identity-lifecycle-mysql-';
+$fixture = $tempParent . DIRECTORY_SEPARATOR . $prefix . bin2hex(random_bytes(8));
+$removeFixture = static function () use ($fixture, $tempParent, $prefix): void {
+    $real = realpath($fixture);
+    if ($real === false || is_link($fixture) || !str_starts_with(basename($real), $prefix)
+        || !str_starts_with(str_replace('\\', '/', $real), str_replace('\\', '/', $tempParent) . '/')) return;
+    $iterator = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($real, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::CHILD_FIRST
+    );
+    foreach ($iterator as $entry) {
+        if (is_link($entry->getPathname()) || $entry->isFile()) @unlink($entry->getPathname());
+        elseif ($entry->isDir()) @rmdir($entry->getPathname());
+    }
+    @rmdir($real);
+};
+register_shutdown_function($removeFixture);
+$libDir = $fixture . '/portal/lib';
+$configDir = $fixture . '/portal/config';
+if (!mkdir($libDir, 0700, true) || !mkdir($configDir, 0700, true)) {
+    fwrite(STDERR, "Could not create identity lifecycle fixture.\n"); exit(2);
+}
+foreach ([
+    'bootstrap.php','tenancy.php','managed_customer.php',
+    'managed_customer_identity_v2.php','managed_customer_identity.php',
+    'managed_customer_identity_delivery.php',
+] as $file) {
+    if (!copy($repoRoot . '/portal/lib/' . $file, $libDir . '/' . $file)) {
+        fwrite(STDERR, "Could not copy identity lifecycle fixture library.\n"); exit(2);
+    }
+}
+$config = "<?php\nreturn ['db'=>['host'=>" . var_export($host, true)
+    . ",'port'=>" . var_export($port, true) . ",'name'=>" . var_export($schema, true)
+    . ",'user'=>" . var_export($user, true) . ",'pass'=>" . var_export($password, true)
+    . ",'charset'=>'utf8mb4'],'tenancy'=>['mode'=>'pool'],"
+    . "'managed_customer_identity_dispatch'=>['enabled'=>true,'tenant_slugs'=>['8west'],"
+    . "'customer_ids'=>[],'tenant_wide_slugs'=>['8west'],"
+    . "'endpoint'=>'https://id.8westit.com/api/svc/milepost-customer-provision-v2.php',"
+    . "'hmac_secret'=>str_repeat('a',64),'timeout_seconds'=>12]];\n";
+if (file_put_contents($configDir . '/config.php', $config) !== strlen($config)) {
+    fwrite(STDERR, "Could not write identity lifecycle fixture config.\n"); exit(2);
+}
+require_once $libDir . '/managed_customer_identity_delivery.php';
+
+$write = static function (int $tenantId, callable $callback) use ($pdo): mixed {
+    return tenant_scope(
+        $tenantId,
+        static fn(): mixed => mp_active_tenant_write($pdo, $tenantId, $callback)
+    );
+};
+$wrongProviderRefused = false;
+try {
+    $write(2, static fn(PDO $transactionPdo): array => mp_managed_customer_identity_create_client(
+        $transactionPdo, 2, 'Wrong Provider', 'wrong-provider', 'reports@example.com', null
+    ));
+} catch (TenantLifecycleInvalid $e) { $wrongProviderRefused = true; }
+mcil_mysql_check($wrongProviderRefused
+    && (int)$pdo->query('SELECT COUNT(*) FROM clients')->fetchColumn() === 0
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox')->fetchColumn() === 0,
+    'MySQL refuses non-8west identity onboarding before local writes');
+
+$created = $write(1, static fn(PDO $transactionPdo): array => mp_managed_customer_identity_create_client(
+    $transactionPdo, 1, 'MySQL Test Customer', 'mysql-test-customer',
+    'reports@example.com', 'owner@example.com'
+));
+$clientId = $created['client_id'];
+$customerId = $created['customer_id'];
+mcil_mysql_check((int)$pdo->query('SELECT COUNT(*) FROM clients')->fetchColumn() === 1
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox')->fetchColumn() === 1
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_bindings')->fetchColumn() === 1
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_outbox')->fetchColumn() === 1,
+    'MySQL commits the four-record identity onboarding unit');
+
+$pdo->exec("CREATE TRIGGER trg_test_refuse_identity_v2
+    BEFORE INSERT ON managed_customer_identity_outbox FOR EACH ROW
+    FOLLOWS trg_mci_outbox_insert_guard
+    BEGIN IF NEW.source_version=2 THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='test identity refusal';
+    END IF; END");
+$rolledBack = false;
+try {
+    $write(1, static fn(PDO $transactionPdo): array => mp_managed_customer_identity_rename_client(
+        $transactionPdo, 1, $clientId, 'MySQL Test Customer', 1, 'MySQL Test Customer Renamed'
+    ));
+} catch (PDOException $e) { $rolledBack = true; }
+mcil_mysql_check($rolledBack
+    && $pdo->query("SELECT name FROM clients WHERE id=$clientId")->fetchColumn() === 'MySQL Test Customer'
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox')->fetchColumn() === 1
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_outbox')->fetchColumn() === 1,
+    'MySQL rolls the local rename and v1 event back when v2 insertion refuses');
+$pdo->exec('DROP TRIGGER trg_test_refuse_identity_v2');
+
+$renamed = $write(1, static fn(PDO $transactionPdo): array => mp_managed_customer_identity_rename_client(
+    $transactionPdo, 1, $clientId, 'MySQL Test Customer', 1, 'MySQL Test Customer Renamed'
+));
+$deleted = $write(1, static fn(PDO $transactionPdo): array => mp_managed_customer_identity_delete_client(
+    $transactionPdo, 1, $clientId
+));
+$v1Events = $pdo->query('SELECT event_id,source_version,status FROM managed_customer_outbox
+    WHERE suite_customer_id=' . $pdo->quote($customerId) . ' ORDER BY source_version')->fetchAll();
+$v2Events = $pdo->query('SELECT event_id,source_version,status FROM managed_customer_identity_outbox
+    WHERE suite_customer_id=' . $pdo->quote($customerId) . ' ORDER BY source_version')->fetchAll();
+mcil_mysql_check($renamed['source_version'] === 2 && $deleted === ['ok'=>true,'error'=>null]
+    && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE id=$clientId")->fetchColumn() === 0
+    && array_column($v1Events, 'event_id') === array_column($v2Events, 'event_id')
+    && array_map('intval', array_column($v1Events, 'source_version')) === [1,2,3]
+    && array_column($v1Events, 'status') === ['active','active','inactive']
+    && array_column($v2Events, 'status') === ['active','active','inactive'],
+    'MySQL keeps bound create, rename, and delete histories contiguous and identical by event id');
+
+$dispatch = static function (PDO $connection, callable $sender): array {
+    return tenant_scope(
+        1,
+        static fn(): array => mp_managed_customer_identity_dispatch_due($connection, 10, $sender)
+    );
+};
+$successSender = static function (string $rawBody, ?string &$error, ?int &$httpStatus): bool {
+    $event = json_decode($rawBody, true, 8, JSON_THROW_ON_ERROR);
+    $receipt = [
+        'ok'=>true,
+        'schema_version'=>2,
+        'provider_tenant_slug'=>$event['provider_tenant_slug'],
+        'customer_id'=>$event['customer_id'],
+        'source_version'=>$event['source_version'],
+        'event_id'=>$event['event_id'],
+        'status'=>$event['status'],
+        'identity_tenant_slug'=>$event['identity_tenant_slug'],
+        'receipt_id'=>mp_managed_customer_identity_expected_receipt_id($rawBody, $event),
+    ];
+    $httpStatus = 200;
+    $error = mp_managed_customer_identity_validate_response(
+        json_encode($receipt, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+        200,
+        $rawBody,
+        $event
+    );
+    return $error === null;
+};
+$attemptBodies = [];
+$ambiguousSender = static function (
+    string $rawBody,
+    ?string &$error,
+    ?int &$httpStatus
+) use (&$attemptBodies): bool {
+    $attemptBodies[] = $rawBody;
+    $error = 'transport_error';
+    $httpStatus = null;
+    return false;
+};
+$ambiguousResult = $dispatch($pdo, $ambiguousSender);
+$afterAmbiguous = $pdo->query(
+    'SELECT source_version,attempts,delivered_at FROM managed_customer_identity_outbox
+      WHERE suite_customer_id=' . $pdo->quote($customerId) . ' ORDER BY source_version'
+)->fetchAll();
+mcil_mysql_check($ambiguousResult === ['due'=>1,'sent'=>0,'failed'=>1,'dead'=>0]
+    && (int)$afterAmbiguous[0]['attempts'] === 1
+    && $afterAmbiguous[0]['delivered_at'] === null
+    && (int)$afterAmbiguous[1]['attempts'] === 0
+    && (int)$afterAmbiguous[2]['attempts'] === 0,
+    'MySQL leaves an ambiguous first event pending and blocks later versions');
+
+$pdo->exec("UPDATE managed_customer_identity_outbox SET next_attempt_at='2000-01-01 00:00:00'
+    WHERE suite_customer_id=" . $pdo->quote($customerId) . ' AND source_version=1');
+$retrySender = static function (string $rawBody, ?string &$error, ?int &$httpStatus) use (
+    &$attemptBodies,
+    $successSender
+): bool {
+    $attemptBodies[] = $rawBody;
+    return $successSender($rawBody, $error, $httpStatus);
+};
+$retryResult = $dispatch($pdo, $retrySender);
+$orderedVersions = [];
+$orderedSender = static function (string $rawBody, ?string &$error, ?int &$httpStatus) use (
+    &$orderedVersions,
+    $successSender
+): bool {
+    $event = json_decode($rawBody, true, 8, JSON_THROW_ON_ERROR);
+    $orderedVersions[] = (int)$event['source_version'];
+    return $successSender($rawBody, $error, $httpStatus);
+};
+$secondResult = $dispatch($pdo, $orderedSender);
+$thirdResult = $dispatch($pdo, $orderedSender);
+$idleResult = $dispatch($pdo, $orderedSender);
+mcil_mysql_check($retryResult === ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0]
+    && count($attemptBodies) === 2 && hash_equals($attemptBodies[0], $attemptBodies[1])
+    && $secondResult['sent'] === 1 && $thirdResult['sent'] === 1
+    && $idleResult === ['due'=>0,'sent'=>0,'failed'=>0,'dead'=>0]
+    && $orderedVersions === [2,3],
+    'MySQL retries identical bytes and drains contiguous versions in order exactly once');
+
+$leastPrivilegeCustomer = $write(1, static fn(PDO $transactionPdo): array =>
+    mp_managed_customer_identity_create_client(
+        $transactionPdo, 1, 'Least Privilege Customer', 'least-privilege-customer',
+        'least-privilege@example.com', null
+    )
+);
+$workerUser = 'mcid_worker_' . bin2hex(random_bytes(4));
+$workerPassword = bin2hex(random_bytes(24));
+if (preg_match('/^mcid_worker_[0-9a-f]{8}$/D', $workerUser) !== 1) {
+    throw new RuntimeException('unsafe worker fixture account');
+}
+$account = $admin->quote($workerUser) . "@'%'";
+$admin->exec('CREATE USER ' . $account . ' IDENTIFIED BY ' . $admin->quote($workerPassword));
+register_shutdown_function(static function () use (&$admin, $account): void {
+    if ($admin instanceof PDO) {
+        try { $admin->exec('DROP USER IF EXISTS ' . $account); } catch (Throwable $e) { }
+    }
+});
+$admin->exec("GRANT SELECT ON $quotedSchema.tenants TO $account");
+$admin->exec("GRANT SELECT ON $quotedSchema.managed_customer_identity_bindings TO $account");
+$admin->exec("GRANT SELECT, UPDATE (attempts,error_code,http_status,next_attempt_at,delivered_at,dead_lettered_at)
+    ON $quotedSchema.managed_customer_identity_outbox TO $account");
+$CONFIG['managed_customer_identity_dispatch']['db_user'] = $workerUser;
+$CONFIG['managed_customer_identity_dispatch']['db_pass'] = $workerPassword;
+$restricted = mp_managed_customer_identity_dispatch_database();
+$restrictedResult = $dispatch($restricted, $successSender);
+$clientReadDenied = false;
+$tenantWriteDenied = false;
+$bindingWriteDenied = false;
+try { $restricted->query('SELECT id FROM clients LIMIT 1'); } catch (PDOException $e) { $clientReadDenied = true; }
+try { $restricted->exec("UPDATE tenants SET name=name WHERE id=1"); } catch (PDOException $e) { $tenantWriteDenied = true; }
+try {
+    $restricted->exec("UPDATE managed_customer_identity_bindings SET owner_role=owner_role WHERE tenant_id=1");
+} catch (PDOException $e) { $bindingWriteDenied = true; }
+$restrictedDelivered = (int)$pdo->query(
+    'SELECT COUNT(*) FROM managed_customer_identity_outbox WHERE suite_customer_id='
+        . $pdo->quote((string)$leastPrivilegeCustomer['customer_id']) . ' AND delivered_at IS NOT NULL'
+)->fetchColumn();
+mcil_mysql_check($restrictedResult === ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0]
+    && $restrictedDelivered === 1
+    && $clientReadDenied && $tenantWriteDenied && $bindingWriteDenied,
+    'runtime MySQL worker connection succeeds only with tenant/binding reads and delivery-column updates');
+$restricted = null;
+
+mcil_mysql_check(tenant_bound() === null, 'MySQL lifecycle test clears tenant scope');
+
+echo "\n$passes passed, $failures failed\n";
+exit($failures === 0 ? 0 : 1);

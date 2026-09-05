@@ -4,9 +4,36 @@ require_once __DIR__ . '/../lib/render.php';
 enforce_https();
 $user = require_login();
 
+// Phase 6.3 (spec docs/PHASE_6_3_WESTY_DIAGNOSTICS.md §3): the per-user Westy permission level
+// lives in lib/westy_perm.php (permission slice) — load defensively so this page never fatals if
+// slices deploy out of order; the save below refuses cleanly while it is absent.
+$__wp = __DIR__ . '/../lib/westy_perm.php';
+if (is_file($__wp)) { require_once $__wp; }
+unset($__wp);
+
 $flash = ''; $err = '';
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
+    if (($_POST['section'] ?? '') === 'westy_permission') {
+        // Only the user themselves reaches this form, so actor == target (admin edits of OTHER
+        // users are a users.php concern). The setter is void + throwing, validates the actor's
+        // right, and writes its own tenant-stamped 'westy_permission_set' audit row atomically
+        // with the change — this page deliberately adds NO second audit row.
+        $level = (string)($_POST['level'] ?? '');
+        if (!in_array($level, ['ask', 'auto', 'yolo'], true)) {
+            $err = 'Pick a valid Westy permission level.';
+        } elseif (!function_exists('westy_permission_set')) {
+            $err = 'The Westy permission service is not available on this install yet.';
+        } else {
+            try {
+                westy_permission_set(db(), (int)$user['id'], $level, (int)$user['id']);
+                $flash = 'Westy permission level updated.';
+                $user['westy_permission'] = $level;
+            } catch (Throwable $e) {
+                $err = 'Could not save the permission level — try again in a minute.';
+            }
+        }
+    } else {
     $cur  = (string)($_POST['current'] ?? '');
     $new  = (string)($_POST['new'] ?? '');
     $conf = (string)($_POST['confirm'] ?? '');
@@ -23,6 +50,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         set_password((int)$user['id'], $new);
         audit((int)$user['id'], null, 'password_change', 'self');
         $flash = 'Password updated.';
+    }
     }
 }
 $csrf = csrf_token();
@@ -45,6 +73,36 @@ layout_header('My Account', $user);
     <p class="muted small" id="new-password-hint">At least 10 characters.</p>
     <label>Confirm new password<input type="password" name="confirm" required></label>
     <button class="btn-primary">Update password</button>
+  </form>
+</section>
+
+<?php
+// Phase 6.3 §3: Westy permission level. Display reflects the user's CURRENT level — the users row
+// is SELECT *, so westy_permission rides it post-migration; unknown/absent fails closed to 'ask'.
+$westyLevel = (string)($user['westy_permission'] ?? '');
+if (!in_array($westyLevel, ['ask', 'auto', 'yolo'], true)) $westyLevel = 'ask';
+$westyLevels = [
+    'ask'  => ['Ask first', 'Westy asks before EVERY probe, even read-only ones.', false],
+    'auto' => ['Auto', 'Read-only diagnostic probes run right away; anything that changes the device still asks for approval.', false],
+    'yolo' => ['YOLO — Westy runs mutating fixes without asking', 'Mutating scripts run immediately inside a diagnostic session you started. Every session start and every mutating run is audit-logged with this level recorded.', true],
+];
+?>
+<section class="card" style="max-width:520px">
+  <h3>Westy permission level</h3>
+  <p class="muted small">How much Westy may do during a remote diagnostics session you start
+    (<a href="westy_diag.php">Westy Diagnostics</a>). The level is re-read at every probe, so a
+    change applies from the very next one.</p>
+  <form method="post" autocomplete="off">
+    <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+    <input type="hidden" name="section" value="westy_permission">
+    <?php foreach ($westyLevels as $value => [$label, $desc, $red]): ?>
+      <label class="westy-perm-choice">
+        <input type="radio" name="level" value="<?= $value ?>"<?= $westyLevel === $value ? ' checked' : '' ?>>
+        <span class="<?= $red ? 'westy-perm-yolo' : '' ?>" style="font-weight:600"><?= e($label) ?></span>
+        <span class="muted small"><?= e($desc) ?></span>
+      </label>
+    <?php endforeach; ?>
+    <button class="btn-primary">Save Westy permission</button>
   </form>
 </section>
 

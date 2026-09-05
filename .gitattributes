@@ -6,6 +6,9 @@
 # repository (including the test-only ci.yml) is renormalized by this change.
 tools/deploy/**                          text eol=lf
 .github/workflows/deploy-production.yml  text eol=lf
+portal/db/migrations/2026-08-29_managed_customer_identity_outbox.sql text eol=lf
+portal/db/migrations/2026-09-02_westy_diagnostics.sql text eol=lf
+portal/db/migrations/2026-09-04_westy_diag_followups.sql text eol=lf
 
 # macOS agent (Phase 7) MUST be stored with LF: the install/uninstall/build shell scripts break under
 # bash on macOS if checked out with CRLF, and Go sources are conventionally LF.

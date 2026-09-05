@@ -107,6 +107,12 @@ function tenant_require(): int
     return 1;
 }
 
+/** Pure tenancy-policy seam double; Home's SQLite suite executes the actual policy helper. */
+function mp_house_reclaim_client_name_reserved(int $tenantId, string $name): bool
+{
+    return $tenantId === 1 && strcasecmp($name, '8 West Reclaimed Devices') === 0;
+}
+
 function e(string $value): string
 {
     return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
@@ -320,7 +326,7 @@ check(str_contains($renderedHtml, 'Alice &amp; Bob'), 'last user is HTML-escaped
 check(str_contains($renderedHtml, 'Windows &quot;Enterprise&quot;'), 'operating system is attribute-safe escaped text');
 check(substr_count($renderedHtml, '<th>') === 7, 'desktop table exposes the seven approved controlled columns');
 check(str_contains($renderedHtml, 'aria-label="Client computer summary"'), 'summary has an accessible name');
-check(str_contains($renderedHtml, 'Back to full dashboard'), 'valid view includes the accessible return link');
+check(str_contains($renderedHtml, 'href="clients.php">View all clients'), 'valid view includes the accessible client-list return link');
 check(str_contains($renderedHtml, 'href="remote.php?id=11"'), 'existing allowed Remote In action is retained');
 check(!str_contains($renderedHtml, 'Network monitoring'), 'non-admin client view does not expose network monitoring setup');
 
@@ -338,9 +344,16 @@ render_client_dashboard_content(['name' => 'Empty'], [], 0, 0, false);
 $emptyHtml = (string)ob_get_clean();
 check(str_contains($emptyHtml, 'No active computers are assigned to this client.'), 'valid client with no agents has a controlled empty state');
 check(!str_contains($emptyHtml, '<table'), 'zero-device client renders no empty interactive table');
+ob_start();
+render_client_dashboard_content(['id' => 99, 'name' => '8 West Reclaimed Devices'], [], 0, 0, false);
+$reservedHtml = (string)ob_get_clean();
+check(!str_contains($reservedHtml, 'deploy.php?client_id=99') && str_contains($reservedHtml, 'No reclaimed computers'),
+    'reserved reclaim client never offers an enrollment path in its header or empty state');
+check(str_contains($source, 'mp_house_reclaim_client_name_reserved(tenant_require(),'),
+    'client dashboard reuses the tenant-aware reserved-name policy');
 
 $renderSource = file_get_contents(__DIR__ . '/../lib/render.php') ?: '';
-$indexSource = file_get_contents(__DIR__ . '/../public/index.php') ?: '';
+$indexSource = file_get_contents(__DIR__ . '/../public/computers.php') ?: '';
 $clientRouteSource = file_get_contents(__DIR__ . '/../public/client.php') ?: '';
 $cssSource = file_get_contents(__DIR__ . '/../public/assets/css/app.css') ?: '';
 check(

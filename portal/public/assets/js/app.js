@@ -88,10 +88,38 @@
     if (!btn) return;
     var el = document.getElementById(btn.getAttribute('data-copy'));
     if (!el) return;
-    navigator.clipboard.writeText(el.textContent.trim()).then(function () {
+    var copyText = el.textContent.trim();
+    var copy = navigator.clipboard && navigator.clipboard.writeText
+      ? navigator.clipboard.writeText(copyText) : Promise.reject(new Error('Clipboard unavailable'));
+    copy.then(function () {
       var t = btn.textContent; btn.textContent = 'Copied';
       setTimeout(function () { btn.textContent = t; }, 1200);
+    }).catch(function () {
+      // Keep the exact value available when browser clipboard permission is denied.
+      for (var ancestor = el.parentElement; ancestor; ancestor = ancestor.parentElement) {
+        if (ancestor.tagName === 'DETAILS') ancestor.open = true;
+      }
+      el.scrollIntoView({ block: 'center', behavior: 'instant' });
+      var selection = window.getSelection();
+      if (selection) {
+        var range = document.createRange(); range.selectNodeContents(el);
+        selection.removeAllRanges(); selection.addRange(range);
+      }
+      var old = btn.textContent; btn.textContent = 'Select & copy';
+      setTimeout(function () { btn.textContent = old; }, 2500);
     });
+  });
+
+  // Contextual help opens only the existing authorized Westy bubble, with no new permission.
+  document.addEventListener('click', function (ev) {
+    var trigger = ev.target.closest('[data-mp-ask-westy]');
+    if (!trigger) return;
+    var bubble = document.getElementById('westy-bubble');
+    var panel = document.getElementById('westy-panel');
+    if (!bubble || !panel) return;
+    if (panel.hidden) bubble.click();
+    var field = panel.querySelector('textarea, input:not([type="hidden"])');
+    if (field) field.focus();
   });
 
   // Show/hide the command textarea when "Restart" is chosen.

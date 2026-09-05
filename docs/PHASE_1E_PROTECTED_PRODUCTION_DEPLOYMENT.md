@@ -150,17 +150,72 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `c1473d41a9eb2da38959b140bbadaaaf5f7aa776` is the accepted live portal state as of 2026-08-27 PDT.
-> PR #412 adds the failure-only Westy-to-Safeharbor outbox. Exact-main CI `33090532088`, protected audit
-> `33091475788`, migration apply `33091627244`, idempotent replay `33091739659`, post-migration audit
-> `33091880231`, deploy `33092072837`, and zero-delta final audit `33092166851` passed. The migration is
-> exact empty S2. The dedicated `8west` / `milepost-westy` identity and matching protected secret are
-> installed, but delivery stays dark: the sender is false, both allowlists are empty, no worker is scheduled,
-> and both new tables have zero rows. The first canary waits for a genuine `8west` provider failure; a success
-> emits no recovery or close event, so any ticket remains human-owned. **Next
-> `expected_current_sha=c1473d41a9eb2da38959b140bbadaaaf5f7aa776`.**
+> `1b62e3e4bfceeb4fa269274fe3cdc260083de64a` is the accepted live portal state as of 2026-09-05.
+> PR #453 released the guided staff experience. Exact-main CI `33947780254`, protected audit
+> `33948138835`, deploy `33948178744`, and zero-delta post-audit `33948245029` passed.
+> Thirty application files changed, none were deleted, and `migration=none`. The production
+> configuration and both signed MSI files retained their pre-release hashes. Authenticated
+> desktop and 390px acceptance covered the staff pages, existing client setup and report,
+> and Security detail without creating records or running endpoint/provider actions. Backup:
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260905T054928Z-1b62e3e4bfceeb4fa269274fe3cdc260083de64a.2HauR1`.
+> **Next `expected_current_sha=1b62e3e4bfceeb4fa269274fe3cdc260083de64a`.**
+> Full evidence: [guided experience release](deployment/MILEPOST_GUIDED_EXPERIENCE_RELEASE_2026_09_05.md).
+>
+> Earlier accepted production, now historical: `39b2acadedb0ceecc18f69a57196388edc65e915`.
+> PR #450 added installer signing-policy drift detection, specific verification failure stages,
+> and double-click/automatic administrator-prompt instructions. Exact-main CI `33945137948`,
+> protected audit `33945479563`, and deploy `33945544294` passed. Four production files changed,
+> none were deleted, `migration=none`, and deployment did not change configuration. Backup:
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260905T044852Z-39b2acadedb0ceecc18f69a57196388edc65e915.UfoLiB`.
+> All four deployed files were hash-verified against the merge commit; the live drift check passed.
+> The separately approved one-field certificate correction and successful Trueskil enrollment are
+> recorded in [the incident closeout](deployment/INSTALLER_SIGNING_POLICY_REPAIR_2026_09_05.md).
+>
+> Earlier accepted production, now historical: `e58af585f3bdf201526af894c931635abb910b2b`.
+> PR #447 added Westy diagnostics follow-up Q&A on closed sessions (answers-only; the provider
+> schema has no `probe_script`, so a closed session never re-opens probes; append-only
+> `westy_diag_followups` table, 20-per-session cap). Exact-main push CI `33932645634` and the
+> combined protected deploy+migrate run `33933151592` passed; backup receipt
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260905T003009Z-e58af585f3bdf201526af894c931635abb910b2b.sqyh0a`.
+> The 27th protected migration `westy_diag_followups` ran in the same run (migration receipt
+> `milepost-migration-receipt-20260905T003003Z-e58af585f3bdf201526af894c931635abb910b2b.json`,
+> verification `ok`).
 >
 > Earlier accepted production, now historical:
+> `fad0212961b96a760e10e07e20239cda49151686` fixed the Westy diagnostics session page's device
+> picker (PR #445 — its SELECT omitted `capabilities_json`; the capability check fails closed on
+> the absent key, so every device was refused). Exact-main push CI `33914307857`, protected audit
+> `33915021540`, and deployment `33915094171` passed on 2026-09-04; backup receipt
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260904T201318Z-fad0212961b96a760e10e07e20239cda49151686.gpugk5`.
+> No migration ran. The follow-ups release above superseded it on 2026-09-05.
+>
+> Earlier accepted production, now historical:
+> `83d10601ef83d65606e70db505bed9e9940faa51` carried the Westy troubleshooter closeout — PR #439
+> shipped the Westy troubleshooter (EncodedCommand job runner, Phase 6.3 Westy diagnostics loop,
+> Phase 6.4 real-time terminal) and PR #440 pinned the agent assertion harness at 868. Exact-main
+> push CI `33824489469`, protected audit `33824950980`, and deployment `33825039292` passed on
+> 2026-09-04; backup receipt
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260904T011542Z-83d10601ef83d65606e70db505bed9e9940faa51.MWfRXG`.
+> The Phase 6.3 diagnostics migration, the RT backend terminal redeploy, and the signed
+> 1.23.0/1.24.0 agent rollout were completed as founder-gated activation tails under this release;
+> the same-day picker-fix release above superseded it.
+>
+> Earlier accepted production, now historical:
+> `2657eff4dc7010164571c02ce3718fb441579d4d` carried the network push-install enrollment
+> follow-through. Protected audit `33466331251` and deployment `33466422560` passed on 2026-09-01
+> against expected-current `794ad3cc…`.
+>
+> Earlier accepted production, now historical:
+> `794ad3cc438382cc3772f69e86cc9735f3317a04` carried PR #434's default-off, read-only Bitdefender
+> provider surface. Exact PR CI `33461152877`, exact-main CI `33461561679`, protected audit
+> `33462062488`, deployment `33462135355`, and zero-delta post-deploy audit `33462203389` passed.
+> No migration ran and `config.php` was untouched. The release did not deploy the separate provider
+> gateway, configure credentials, call GravityZone, synchronize a customer, or enable any new
+> behavior.
+>
+> Earlier accepted production, now historical:
+> `c1473d41a9eb2da38959b140bbadaaaf5f7aa776` carried PR #412's failure-only
+> Westy-to-Safeharbor outbox and remains preserved as historical release evidence.
 > `bc0110614605f4f615b44d4061147100f0eccf32` carried PR #410's tenant-wide managed-customer activation.
 > Exact-main CI `33072645994`, pre-deploy audit `33073334073`, deploy `33073409560`, and zero-delta final
 > audit `33073483221` passed. The exact `8west` producer and minute worker delivered the ordered 8 West IT

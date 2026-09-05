@@ -40,17 +40,22 @@ new endpoint file that is not added here — or that matches no known auth class
 | `client.php` | session-page | Accepted client-dashboard route (see the Mission Control read contract). |
 | `client_report.php` | session-page | Per-client executive report (read-only period summary; print-friendly; operator-facing). |
 | `clients.php` | session-page | Client management. |
-| `deploy.php` | session-page | Agent deployment page (installer generation / enrollment flow). |
+| `computers.php` | session-page | Read-only tenant fleet directory with current check-ins, measured isolation badges, and links through the existing governed remote/details action renderer. Retains the fleet polling view previously at index.php. |
+| `deploy.php` | session-page | Guided client/system/computer setup. Creating or toggling a setup link remains session-authenticated, tenant-scoped and CSRF-protected; GET resume exposes only an owned active unexpired link, using the sensitive-response policy. |
 | `enroll-keys.php` | session-page | Enrollment-key management (staff; key values are the sensitive output). |
-| `index.php` | session-page | Fleet dashboard. |
+| `index.php` | session-page | Read-only staff Home: tenant-scoped current work, client connection facts and resumable setup links. No commands or enrollment are triggered by viewing Home. |
 | `noc.php` | session-page | NOC dashboard: fleet KPIs, per-client health, fleet performance graph (read-only). |
 | `network.php` | session-page | LAN discovery fleet page: discovered nodes by client/network, on-demand scan + Wake-on-LAN queueing (gated by `lan_discovery.enabled`). |
 | `onboarding.php` | session-page | Fact-derived setup checklist for automatically provisioned external admins. |
 | `patches.php` | session-page | Patch & app-update management. |
 | `remote.php` | session-page | Remote access (RustDesk) page. |
+| `reports.php` | session-page | Read-only tenant client directory linking to existing staff-only client_report.php reports. Viewing or filtering the directory does not generate, deliver or share a report. |
+| `security.php` | session-page | Default-off Security Gateway posture page for internal admin and technician roles. Reads are tenant-scoped through the dedicated signed gateway contract; its only POST is the separately keyed, separately default-off, CSRF-protected and audited Quick Scan request. Provider identifiers are not presented. |
 | `script_audit.php` | session-page | Read-only Phase 4A.5 script-library safety audit. |
 | `software.php` | session-page | Software inventory + script library. |
-| `work_queue.php` | session-page | Technician work queue. |
+| `terminal.php` | session-page | Phase 6.4 real-time interactive terminal page (admin/tech, tenant-scoped device picker; RT-presence-honest; vendored xterm.js; states sessions are not recorded). |
+| `westy_diag.php` | session-page | Phase 6.3 Westy remote diagnostics console (admin/tech, tenant-scoped device picker; per-user permission level ask/auto/yolo; read-only probes run by level, mutations always prompt). |
+| `work_queue.php` | session-page | Read-only Needs attention queue, with current computer work and a separate bounded older-command history. Review links open existing details; no remote launch or automatic action is offered. |
 
 ### Admin-only pages (session, admin)
 
@@ -103,9 +108,11 @@ new endpoint file that is not added here — or that matches no known auth class
 | `assistant_action.php` | session-json-action | AI assistant actions (gated by `ai.enabled`). |
 | `api/assistant_chat.php` | session-json-action | Westy chat bubble — advise-only Q&A + optional validated policy-draft card (internal roles; Assistant approval-gated; bounded audit, lengths only). |
 | `api/assistant_apply.php` | session-json-action | Westy Drafts apply — the human approval click that persists a twice-validated policy proposal through the shared policy writers (admin-only; CSRF; confirm_global for fleet scope; audits via=westy). |
+| `api/assistant_diag.php` | session-json-action | Phase 6.3 Westy remote diagnostics loop (start/poll/approve/deny/abort; admin/tech; CSRF; every probe classified by the read-only/mutation policy before dispatch — read-only runs per the user's ask/auto/yolo level, mutations always require explicit approval; audits probes, never content). |
 | `onboarding_state.php` | session-json-action | GET is a read-only fact/presentation poll; POST is an admin-only form-encoded CSRF update of the current tenant/user's versioned Westy presentation state. Neither path can create product progress, and completion is refused until fact-derived setup is complete. |
 | `patches_action.php` | session-json-action | Patch rollout + patch-policy mutations (admin-checked in-file). |
 | `terminal_action.php` | session-json-action | Live terminal enqueue/poll (admin + `terminal.enabled`, checked in-file). |
+| `terminal_open.php` | session-json-action | Phase 6.4 real-time terminal session open/close: audits the open/close pair, mints the short-lived grant+ticket, and hands the grant to the RT backend (admin/tech, tenant-seam, capability + RT-online gates in-file). No terminal content is accepted, stored, or logged. |
 | `tools_action.php` | session-json-action | Governed quick-action invocation (tier/role gates in `lib/tools.php`). |
 
 ### Agent endpoints (per-device credential)

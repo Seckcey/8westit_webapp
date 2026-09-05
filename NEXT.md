@@ -9,7 +9,16 @@ in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md), which
 Keeping a second status ledger is how the recorded production SHA fell two deploys behind the
 running server on 2026-08-08 — so this file deliberately does not repeat status.
 
-**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-22.
+**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-09-05.
+The Westy troubleshooter slices (EncodedCommand job runner, Phase 6.3 diagnostics, Phase 6.4
+real-time terminal) shipped in PRs #439/#440 and deployed to production on 2026-09-04 at
+`83d10601`, with the same-day diagnostics picker fix (PR #445) deployed at `fad0212` and the
+diagnostics follow-up Q&A slice (PR #447, with the 27th protected migration
+`westy_diag_followups`) deployed on 2026-09-05 at `e58af58`; the
+activation tails recorded in the roadmap are closed. Draft
+PR #429 remains independent SNMP configuration work.
+The completed sign-in and Customer Service Tools work
+must not be rebuilt or replayed.
 The RPM-DC1 RustDesk relay repair and agent 1.16.1 restart acceptance are closed in
 [`docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md`](docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md).
 Phase 7's code, schema, routing, explicit predicates, T-SR remediation, and atomic lifecycle/reclaim
@@ -28,7 +37,69 @@ readiness/acceptance/rollback contract is
 
 ---
 
+## Founder-gated — Westy troubleshooter activation tails (shipped 2026-09-04)
+
+**RESOLVED 2026-09-04 — all three tails are done.** The migration was registered (PR #443)
+and applied (protected migrate `33857860687`; tables live, accounts at the fail-closed `'ask'`
+default); the RT container was redeployed (terminal route live, M15 networks verified); agent
+1.24.0 was signed (`33848504197`) and is canarying on FRANKIE_DESKTOP with the `terminal`
+capability. What remains is the founder's per-client rollout call for the wider fleet
+(`fleet_wide=false` until then), recorded in
+[`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md).
+
+---
+
+## Bitdefender GravityZone/MDR — Phase 2A live; next slices (recorded 2026-09-05)
+
+Phase 2A (automatic sync, endpoint detail, licensing/EDR/MDR evidence, one gated Quick Scan) is live
+for tenant `8west` as of 2026-09-05; evidence lives in the roadmap's 6.1e entry and in the Security
+Gateway repo's `docs/PRODUCTION_ACTIVATION.md`. What is left, in order:
+
+1. **Founder signed-in acceptance** (small, needs Frank): open Security, confirm 8WV-FRANKIE shows
+   online / policy applied / EDR on / BEST 8.26.9.664 with the sync-health strip, open the endpoint,
+   run one Quick Scan from the browser, and confirm it reaches `succeeded` in the action history with
+   no console errors. The canary already succeeded through the same client code from the server.
+2. **Licensing discrepancy** (external): GravityZone reports `licensed=0` for the endpoint and
+   `usedSlots=0` for the company while MDR service is active. Ask Bitdefender / Rain Networks. Until
+   then the endpoint truthfully shows `attention_required`.
+3. **Phase 2B — operations UI** (one Phase 6-sized slice, approved in principle by the Phase 2 brief,
+   needs a start call): company/endpoint inventory with filters and search, policies and packages
+   views, licensing usage, provider deep links, a per-device Security section in `agent.php`,
+   stale/unavailable states, customer read-only summary. The rotated key already permits Policies,
+   Packages, Reports; the gateway must grow read routes for them first (extend `readRoutes`, never a
+   second client). MDR monitoring state stays "console only" with a deep link; there is no MDR API.
+4. **Phase 2C — controlled actions**, one at a time, each with allowlist + role + tenant + idempotency
+   + receipt + audit + a canary: reconfigure modules / EDR sensor (`createReconfigureClientTask`
+   returns a boolean, verify by re-reading detail) → assign policy (needs the Policies read) → isolate
+   / restore (Incidents family) → quarantine restore/delete (`quarantine/computers` service) →
+   uninstall via `deleteEndpoint` with a typed confirmation and elevated role. Restart and agent
+   repair have no API and become Milepost agent jobs (own job types in `capabilities.php`, never the
+   generic PowerShell path).
+5. **Phase 2D — deployment**: `packages/getInstallationLinks` through the gateway, a dedicated
+   Milepost job type that downloads and runs the installer on a managed device, tracking through
+   enrollment / policy / EDR (telemetry and MDR stay console-only labels); link handoff for agentless
+   devices. Two packages already exist for 8 West IT.
+6. **Phase 2E — incidents, push, alerts, reports**: Incidents v1.2 pull; Event Push needs a public
+   ingest route (an outward-facing Apache change, its own approval) plus the gateway's raw receiver;
+   feed conditions into `alert_insert()` and the automation chain, never a parallel alert system;
+   scheduled `reports/createReport` (zip of CSV + PDF).
+
+Endpoint↔Milepost-agent mapping (`GATEWAY_MAPPING_ENABLED`) stays off until a slice gives it a
+caller; the gateway route exists, nothing in Milepost uses it yet.
+
+---
+
 ## Approved and ready to start
+
+### Guided staff experience — follow-up boundary
+
+The approved presentation release is closed; its acceptance and production
+evidence are in the [release record](docs/deployment/MILEPOST_GUIDED_EXPERIENCE_RELEASE_2026_09_05.md).
+Future usability work should start with staff using the deployed Home, Clients,
+setup, Needs attention and Reports flows. Preserve the
+[accepted design and action boundaries](docs/design/MILEPOST_GUIDED_EXPERIENCE.md);
+do not rebuild the mockups, replay client creation, or treat a UI follow-up as
+authorization for endpoint enrollment, provider actions or switch activation.
 
 ### T-0 — Multi-tenancy decisions and threat model — **DONE 2026-08-08**
 All four questions are answered and founder-approved. Written up in
