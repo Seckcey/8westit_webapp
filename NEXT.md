@@ -15,8 +15,9 @@ real-time terminal) shipped in PRs #439/#440 and deployed to production on 2026-
 `83d10601`, with the same-day diagnostics picker fix (PR #445) deployed at `fad0212` and the
 diagnostics follow-up Q&A slice (PR #447, with the 27th protected migration
 `westy_diag_followups`) deployed on 2026-09-05 at `e58af58`; the
-activation tails recorded in the roadmap are closed. Draft
-PR #429 remains independent SNMP configuration work.
+activation tails recorded in the roadmap are closed. PR #429's shared SNMP
+configuration-write lock is also merged and deployed; the
+[authoritative roadmap](docs/MILEPOST_PRODUCT_ROADMAP.md) records its release evidence.
 The completed sign-in and Customer Service Tools work
 must not be rebuilt or replayed.
 The RPM-DC1 RustDesk relay repair and agent 1.16.1 restart acceptance are closed in
