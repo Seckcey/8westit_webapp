@@ -2,6 +2,10 @@
 
 Frankie approved implementation on September 4, 2026 after reviewing the light Home and dark Add computer concepts. The primary audience is 8 West IT staff with little IT experience.
 
+PR #453 was merged and deployed with Frankie's approval on September 5, 2026.
+The [release record](../deployment/MILEPOST_GUIDED_EXPERIENCE_RELEASE_2026_09_05.md)
+contains exact commit, CI, protected deployment and authenticated production acceptance evidence.
+
 ## Accepted design
 
 - A midnight navy rail with Home, Needs attention, Clients & computers, Reports, and a collapsed Advanced tools section. Settings and the signed-in account stay easy to find. Existing authorization controls still decide which links and actions are available.
@@ -34,7 +38,7 @@ Compare real rendered Home and Add computer screens with the accepted concepts a
 
 ## Visual comparison and copy ledger
 
-Browser acceptance used the Codex in-app browser against a disposable local PHP/MySQL installation, not production. The accepted concepts and final browser screenshots were inspected with `view_image` at the concepts' native **1588 × 992** dimensions. Additional inspection covered **1280 × 800** and **390 × 844**. The final desktop references are `home-final.png` and `setup-final.png` in the operator's external Codex visualization directory; these review screenshots and local fixtures are excluded from the deployable tree.
+The implementation's visual comparison used the Codex in-app browser against a disposable local PHP/MySQL installation. The accepted concepts and final browser screenshots were inspected with `view_image` at the concepts' native **1588 × 992** dimensions. Additional inspection covered **1280 × 800** and **390 × 844**. The final desktop references are `home-final.png` and `setup-final.png` in the operator's external Codex visualization directory; these review screenshots and local fixtures are excluded from the deployable tree. The subsequent authenticated production walkthrough is recorded separately in the release record.
 
 | Comparison point | Accepted concept and implemented evidence | Resolution |
 |---|---|---|
@@ -62,11 +66,11 @@ The local browser exercised administrator client create → review → edit → 
 
 Light, dark, comfortable, compact, high-contrast, reduced-motion, and the configured time zone were exercised through an external local test harness. Production configuration and central preferences were not modified. No relevant browser console errors were observed in the checked flows. PHP and repository tests cover roles, reserved clients, foreign-tenant resume denial, immutable delivery and existing action boundaries. Onboarding browser tests exercise the adapted guide.
 
-This is implementation and local acceptance evidence. It does not claim production deployment, a real endpoint installation, a live security-provider call, or native Mac/Linux installation acceptance. Those existing delivery systems and gates were preserved.
+The paragraphs above describe implementation and local acceptance. The subsequent protected release and authenticated production walkthrough are recorded separately. Neither exercise claims a new endpoint installation, a provider action, or native Mac/Linux installation acceptance. Those existing delivery systems and gates were preserved.
 
-Endpoint security additionally passed 13 checks against the actual rendered PHP content with synthetic provider fixtures. The fixture shell was representative, not an authenticated provider session. Browser policy did not permit opening the local HTML fixture, so no provider-enabled browser screenshot is claimed and no alternative serving route was attempted.
+Endpoint security additionally passed 13 checks against the actual rendered PHP content with synthetic provider fixtures. The fixture shell was representative, not an authenticated provider session. Browser policy did not permit opening that local HTML fixture and no alternative serving route was attempted. The later production walkthrough used the founder's actual signed-in session on the deployed Security page; the existing endpoint detail and scan control rendered without triggering a scan or modifying provider state.
 
-The full native Linux repository run passed **1,413 checks**, with **24 skipped** and **zero failed**, on the final functional snapshot at 2026-09-05 05:13:30 UTC. Eight focused PHP suites passed **384 checks** and the adapted onboarding guide passed **29 browser checks**. The later scope-picker encoding correction is covered by a separate focused regression run. New Home and setup PHP suites are explicitly included in CI. Pull-request CI provides the final committed-head check.
+Final integrated local Linux guards passed **1,414 checks**, with **24 skipped** and **zero failed**. Eight focused PHP suites passed **384 checks**, immutable installer delivery passed **172/172**, and the adapted onboarding guide passed **29 browser checks**. The scope-picker encoding regression is included. PR CI `33947079671` passed for the approved head. Exact-main CI `33947780254` passed all required jobs for deployed commit `1b62e3e4bfceeb4fa269274fe3cdc260083de64a`; its repository job reports **1,415 passed**, **23 skipped**, and **zero failed**. New Home and setup PHP suites are explicitly included in CI.
 
 ## Artwork provenance
 
