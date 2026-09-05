@@ -30,9 +30,10 @@ current state and preserve unrelated settings.
 
 Fresh ticket-authenticated HTTPS requests for both variants verified the manifest's byte count,
 SHA-256, required Authenticode policy, and corrected certificate pin against the downloaded bytes.
-No enrollment key or install ticket was printed or saved. Login remained HTTP 200. This proves
-delivery and verification; the client's completed installation and first check-in remain separate
-acceptance evidence.
+No enrollment key or install ticket was printed or saved. Login remained HTTP 200.
+
+Client acceptance is complete: Trueskil's `DESKTOP-FB8I8FE` enrolled at 2026-09-05T04:28:16Z
+on agent 1.24.0 and sent continuing check-ins. Frankie then confirmed: "that worked!"
 
 ## Prevention and client guidance
 
@@ -58,6 +59,27 @@ remain untouched. Provider configuration, credentials, mappings, migrations, sca
 
 Local validation: immutable delivery PHP suite 172/172; Windows PowerShell 5.1 bootstrap suite
 108 passed, 2 existing runner-dependent tests skipped; focused repository guards 20/20.
-The broad repository suite requires the Linux CI environment: this Windows host lacks a working
-WSL Bash runtime and has platform-dependent checks. CI and protected portal deployment evidence
-will be recorded here when accepted. The certificate configuration correction is already live.
+The local broad repository run encountered the host's missing WSL Bash and platform dependencies;
+the full supported CI environment supplied the broad acceptance below.
+
+PR #450 merged as `39b2acadedb0ceecc18f69a57196388edc65e915`. PR CI `33944745976` and
+exact-main push CI `33945137948` passed. Hosted Windows bootstrap tests passed **110/110 with
+no skips**; repository tests passed **1405 with 22 platform/optional skips and zero failures**.
+The Windows agent build, signing readiness, macOS/Linux native tests, PHP, real-time backend,
+browser contracts, ShellCheck, and two-tenant database suites all passed their required jobs.
+
+Protected audit `33945479563` verified the prior deployed baseline with no drift. Protected deploy
+`33945544294` accepted the merge commit at 2026-09-05T04:48:53Z: four files changed, zero deleted,
+`migration=none`. Backup and receipt directory:
+`/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260905T044852Z-39b2acadedb0ceecc18f69a57196388edc65e915.UfoLiB`.
+
+Post-deployment acceptance verified the canonical state marker and each of the four deployed file
+hashes against the merge commit. The live hourly-check entry point reports matching evidence,
+release hashes, and signing policy. Executing the deployed comparison against the real evidence
+with the old pin in memory produces two `signer_pin_mismatch` findings; the corrected policy
+produces none. No production policy was changed for this negative check.
+
+The production Bitdefender reader and security-page hashes were identical before and after
+deployment. The entire live configuration compared equal to the pre-repair backup after allowing
+only the approved certificate-pin change. Login remained HTTP 200. No rollback was needed.
+The documentation closeout does not require another production deployment.

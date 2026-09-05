@@ -8,10 +8,18 @@ Last revised: 2026-09-05.
 
 ### Current stopping point — 2026-09-05
 
-- Production is running `e58af585f3bdf201526af894c931635abb910b2b`.
+- Production is running `39b2acadedb0ceecc18f69a57196388edc65e915`.
   The next protected release must use
-  `expected_current_sha=e58af585f3bdf201526af894c931635abb910b2b`.
-  That release is the Westy diagnostics follow-up Q&A release: PR #447
+  `expected_current_sha=39b2acadedb0ceecc18f69a57196388edc65e915`.
+  PR #450 adds installer signing-policy drift detection, specific Windows verification failure
+  stages, and double-click/automatic administrator-prompt instructions. Exact-main CI
+  `33945137948`, protected audit `33945479563`, and deploy `33945544294` passed
+  (`migration=none`, four production files, no deletions). The separately approved certificate-pin
+  correction restored fresh enrollment; Trueskil enrolled on agent 1.24.0 and the founder confirmed
+  successful installation. Bitdefender production files and configuration were preserved.
+  Record: [`INSTALLER_SIGNING_POLICY_REPAIR_2026_09_05.md`](deployment/INSTALLER_SIGNING_POLICY_REPAIR_2026_09_05.md).
+- `e58af585f3bdf201526af894c931635abb910b2b` is now historical.
+  That was the Westy diagnostics follow-up Q&A release: PR #447
   (answers-only follow-ups on sessions closed `done` — the provider schema has
   no `probe_script`, so a closed session never re-opens probes; append-only
   `westy_diag_followups` table, capped at 20 per session). Exact-main push CI
