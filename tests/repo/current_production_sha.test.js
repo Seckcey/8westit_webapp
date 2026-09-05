@@ -66,7 +66,7 @@ test('every active current-state document names the shared CURRENT_PRODUCTION_SH
     assert.ok(
       text.includes(CURRENT_PRODUCTION_SHA),
       `${rel} must name the current accepted production SHA (${CURRENT_PRODUCTION_SHA}).\n` +
-        'If a deployment was just accepted, update CURRENT_PRODUCTION_SHA in tests/repo/_helpers.js and these\n' +
+        'If a deployment was just accepted, update current in tests/repo/production_evidence.json and these\n' +
         'documents in the SAME commit.'
     );
     assert.match(

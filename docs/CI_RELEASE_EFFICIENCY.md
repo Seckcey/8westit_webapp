@@ -1,0 +1,17 @@
+# Faster release checks
+
+Milepost keeps one successful push CI result on the exact commit required by the production deployment gate. Deployment, signing, migration approvals, checksums, receipts, rollback checks and restricted SSH retain their existing behavior.
+
+CI now selects work from changed components. Repository security/static guards and ShellCheck always run. Portal changes run PHP and MySQL tenancy checks; realtime changes run its backend tests. Native Windows, macOS and Linux builds run on main when their inputs change. Portal installer/bootstrap and shared agent API inputs also select native compatibility checks. Native packaging/signing-readiness and browser proofs retain their existing pull-request deferral to main. Browser checks follow portal changes. Manual CI runs run all checks.
+
+The deployment and migration scenario loops run when deployment tools, SQL, their tests or shared workflow/build inputs change. Their static safety and immutable-pin assertions still run on every revision. A small UI change therefore does not simulate hundreds of unrelated historical migrations or build unchanged agent platforms.
+
+Selection fails toward more testing. Unknown paths, malformed data, unavailable history, an API failure or an unresolvable base select the full suite. Git diffs include deletions and both sides of renames without an API changed-file truncation limit. PRs use their actual merge-ref base. Main compares against a successful ancestor push CI, not merely the immediately preceding commit: changes from failed or cancelled intervening pushes remain in scope. The planner alone receives a read-only automatic GitHub token with contents/actions read permissions for this history lookup. No production secrets or environment are available to CI.
+
+The final `ci-gate` checks every declared job, the exact commit and every selection flag. Failure, cancellation, missing results and unexplained skips fail the gate. A skipped job is accepted only when its component was not selected or its native/browser proof is deferred on a PR.
+
+Go setup caches module downloads and content-addressed compiler outputs using the pinned toolchain and each module's go.mod. Tests execute each time, with result caching disabled by `-count=1`; native race proofs also execute each time. The realtime npm cache stores downloaded packages, followed by `npm ci --ignore-scripts`. Signing-readiness and production signing still use clean artifacts and their existing verification.
+
+Release closeout data lives in `tests/repo/production_evidence.json`, separate from shared test logic. Update its current SHA and historical evidence together with the existing roadmap and deployment record after accepting a release. The existing documentation truth guards remain mandatory. This evidence is descriptive; it is never used as the planner's trusted CI baseline.
+
+Before this change, main run 33949506789 took 8m05s. Repository guards alone took 7m57s: about 71s for macOS Go checks and 388s for repository tests, including 285.57s of migration scenarios and 62.00s of deployment scenarios. Deployment run 33948245029 took 32s, and signing run 33848504197 took 1m31s. The optimization targets unnecessary CI work rather than removing those release safeguards. Changes to this workflow and its selection policy intentionally run the full suite; use a later ordinary component or documentation change to measure the faster path.

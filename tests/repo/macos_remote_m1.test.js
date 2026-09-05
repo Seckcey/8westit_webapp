@@ -250,9 +250,9 @@ test('M1 documentation preserves the no-license pilot, Apple-evidence, and RustD
 test('CI pins Go and cross-builds both supported Darwin architectures', () => {
   assert.match(CI, /actions\/setup-go@[0-9a-f]{40}\s+# v7\.0\.0/);
   assert.match(CI, /go-version:\s*'1\.26\.5'/);
-  assert.match(CI, /cache:\s*false/);
+  assert.match(CI, /cache-dependency-path: agent-mac\/go\.mod/);
   assert.match(CI, /go vet \.\/\.\.\./);
-  assert.match(CI, /go test -count=1 -timeout=120s \.\/\.\.\./);
+  assert.match(read('tests/repo/agent_mac.test.js'), /runGo\(\['test', '-count=1', '-timeout=120s', '\.\/\.\.\.'\]\)/);
   assert.match(CI, /GOOS=darwin GOARCH=arm64 go build/);
   assert.match(CI, /GOOS=darwin GOARCH=amd64 go build/);
   assert.match(CI, /php portal\/tests\/remote_readiness_db_test\.php/,

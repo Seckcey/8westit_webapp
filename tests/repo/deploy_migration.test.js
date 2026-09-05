@@ -24,6 +24,7 @@
  */
 
 const test = require('node:test');
+const { selected } = require('../../tools/ci/plan');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -288,7 +289,7 @@ const SCENARIOS = [
 ];
 
 for (const scen of SCENARIOS) {
-  test(`migration scenario: ${scen}`, (t) => {
+  test(`migration scenario: ${scen}`, { skip: !selected('deploy') && 'migration inputs unchanged' }, (t) => {
     let out;
     try {
       out = execFileSync('bash', ['tools/deploy/tests/run_migration_scenarios.sh', scen],
