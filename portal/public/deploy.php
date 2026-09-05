@@ -208,8 +208,10 @@ layout_header('Add Computers', $user);
   <h3>✅ Deployment ready</h3>
   <?php if ($immutableDelivery): ?>
   <p class="muted">Send this link to the client, or scan the QR on the computer you're setting up.
-     Download &amp; open the single <code>.cmd</code>, then approve the Windows administrator prompt. It asks
-     before downloading or writing anything, verifies the installer, and enrolls under the client.</p>
+     Download the <code>.cmd</code> installer and double-click it. It automatically asks for administrator
+     approval; click <strong>Yes</strong> to install. Windows may ask for an administrator's credentials
+     if the client uses a standard account. Milepost then verifies the installer and adds the computer
+     under the selected client.</p>
   <p class="muted small">Keep the installer windows open until Milepost reports completion. If it fails,
      the error stays visible and points to a safe local result log for support.</p>
   <?php else: ?>
