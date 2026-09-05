@@ -151,6 +151,22 @@ foreach ([null, -1, '1.5', 1.5, true, '00', '999999999999999999999'] as $bad) {
 t('impossible date refuses', refuses(CoastmarkBillingUnavailable::class,
     fn() => mp_coastmark_billing_response(array_merge($snapshot, ['observed_at' => '2026-02-30 00:00:00']), 7007)));
 t('missing stable tenant refuses', refuses(CoastmarkBillingUnavailable::class, fn() => mp_coastmark_billing_response($snapshot, 0)));
+$pdo->exec('CREATE TABLE audit_log (tenant_id INTEGER, user_id INTEGER, agent_id INTEGER, action TEXT, detail TEXT, ip TEXT)');
+mp_coastmark_billing_audit($pdo, 7, $response, '127.0.0.1');
+t('receipt is explicitly tenant attributed', (int)$pdo->query('SELECT tenant_id FROM audit_log')->fetchColumn() === 7);
+$legacyAudit = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$legacyAudit->exec('CREATE TABLE audit_log (user_id INTEGER, agent_id INTEGER, action TEXT, detail TEXT, ip TEXT)');
+t('missing audit tenant column refuses instead of legacy fallback', refuses(RuntimeException::class,
+    fn() => mp_coastmark_billing_audit($legacyAudit, 7, $response, '127.0.0.1')));
+t('unattributed legacy audit row was not written', (int)$legacyAudit->query('SELECT COUNT(*) FROM audit_log')->fetchColumn() === 0);
+$brokenMetadata = new class('sqlite::memory:') extends PDO {
+    public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false {
+        throw new PDOException('fixture metadata unavailable');
+    }
+};
+$brokenMetadata->exec('CREATE TABLE audit_log (tenant_id INTEGER, user_id INTEGER, agent_id INTEGER, action TEXT, detail TEXT, ip TEXT)');
+t('audit metadata outage refuses instead of legacy fallback', refuses(RuntimeException::class,
+    fn() => mp_coastmark_billing_audit($brokenMetadata, 7, $response, '127.0.0.1')));
 $pdo->exec('DROP TABLE agents');
 t('count database failure is never zero', refuses(PDOException::class, fn() => mp_coastmark_billing_fetch($pdo, 7, $customer)));
 $pdo->exec('DROP TABLE service_nonces');

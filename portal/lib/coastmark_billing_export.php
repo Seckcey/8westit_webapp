@@ -165,3 +165,11 @@ function mp_coastmark_billing_response(array $snapshot, int $suiteTenantId): arr
         'observed_at' => $date->format('Y-m-d\TH:i:s\Z'),
         'count_basis' => MP_COASTMARK_BILLING_BASIS, 'device_count' => (int)$count];
 }
+
+/** Pool-only evidence must never fall back to an unattributed legacy audit row. */
+function mp_coastmark_billing_audit(PDO $pdo, int $tenantId, array $response, string $ip): void
+{
+    mp_audit_write($pdo, $tenantId, null, null, 'coastmark_billing_snapshot',
+        'customer=' . $response['customer_id'] . ' devices=' . $response['device_count']
+        . ' observed_at=' . $response['observed_at'], $ip, true);
+}

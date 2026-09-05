@@ -26,11 +26,7 @@ try {
     $request = mp_coastmark_billing_request($body);
     $snapshot = mp_coastmark_billing_fetch(db(), $safe['tenant_id'], $request['customer_id']);
     $response = mp_coastmark_billing_response($snapshot, $safe['suite_tenant_id']);
-    tenant_scope($safe['tenant_id'], static function () use ($response): void {
-        audit(null, null, 'coastmark_billing_snapshot',
-            'customer=' . $response['customer_id'] . ' devices=' . $response['device_count']
-            . ' observed_at=' . $response['observed_at']);
-    });
+    mp_coastmark_billing_audit(db(), $safe['tenant_id'], $response, client_ip());
 } catch (CoastmarkBillingInvalid $e) {
     json_err('invalid_request', 400);
 } catch (CoastmarkBillingNotFound $e) {

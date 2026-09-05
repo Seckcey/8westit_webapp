@@ -21,6 +21,7 @@ test('billing export remains a dedicated default-off read with no endpoint actio
   assert.match(endpoint, /mp_coastmark_billing_authenticate\(/);
   assert.match(endpoint, /tenant_mode\(\) !== 'pool'/);
   assert.match(endpoint, /Cache-Control: no-store/);
+  assert.match(endpoint, /mp_coastmark_billing_audit\(db\(\), \$safe\['tenant_id'\]/);
   assert.doesNotMatch(endpoint, /require_service\(|mp_logbook_export_authenticate\(|mp_tenant_provision_authenticate\(/);
   assert.doesNotMatch(endpoint, /INSERT INTO|UPDATE \w+ SET|DELETE FROM|job_dispatch|createScanTask|curl_/);
 });
