@@ -333,9 +333,10 @@ test('pilot controller is exact-scope, gate-first, compensating and secret-free'
   const stopFlow = healthPilotCli.slice(healthPilotCli.indexOf("if($parsed['mode']==='stop')"),
     healthPilotCli.indexOf("$operationToken=snmp_health_pilot_operation_lock_acquire(0)"));
   assert.ok(stopFlow.indexOf('snmp_health_pilot_stop_marker_create()')
-    < stopFlow.indexOf('snmp_health_pilot_stop_config_kill($otherGatesKnown,$otherGatesOff)'));
-  assert.ok(stopFlow.indexOf('snmp_health_pilot_stop_config_kill($otherGatesKnown,$otherGatesOff)')
     < stopFlow.indexOf('snmp_health_pilot_operation_lock_acquire(30000)'));
+  assert.ok(stopFlow.indexOf('snmp_health_pilot_operation_lock_acquire(30000)')
+    < stopFlow.indexOf('snmp_health_pilot_stop_config_kill($otherGatesKnown,$otherGatesOff,$operationToken)'));
+  assert.doesNotMatch(stopFlow, /snmp_health_pilot_stop_config_kill\(\$otherGatesKnown,\$otherGatesOff\);/);
   assert.match(healthPilotStop, /snmp-health-pilot-stop-requested/);
   assert.match(healthPilotStop, /deploy-state\/\.snmp-health-pilot-operation\.lock/);
   assert.match(healthPilotCli, /if\(\$stateCreationStarted\)[\s\S]*snmp_health_pilot_stop_marker_create\(\)[\s\S]*if\(\$configAttempted\)/);

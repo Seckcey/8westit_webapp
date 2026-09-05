@@ -93,13 +93,13 @@ sudo php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php stop \
   --target=3:4:2:192.168.0.51
 ```
 
-Stop attempts and verifies the polling-off config change first. It then independently removes the
-persistent runtime window before inspecting schema or changing database rows; a config-path failure
-cannot prevent that second hard stop. Specifically, stop first creates the fixed fail-closed marker
-`/srv/8west/apps/milepost/snmp-health-pilot-stop-requested`, immediately kills the config gate,
-waits for the shared operation lock, repeats the config kill under that lock, and then removes the
-runtime window. Only the process that still owns both the marker request and operation lock may
-continue with database and timer cleanup.
+Stop first creates the fixed fail-closed marker
+`/srv/8west/apps/milepost/snmp-health-pilot-stop-requested`. Runtime reads treat that marker as an
+immediate polling-off fence while stop waits for the shared operation lock. Only after it owns that
+lock may stop write the polling-off config bit. It then independently removes the persistent runtime
+window before inspecting schema or changing database rows, so a config-path failure cannot prevent
+that second hard stop. Only the process that still owns both the marker request and operation lock
+may continue with database and timer cleanup.
 
 With exact schema and scope, stop cancels only unfinished health runs for the selected profiles,
 disables the selected rows, clears their leases, and keeps all run, target, sample, device-state,
@@ -109,7 +109,7 @@ leaves it in place, which makes runtime polling fail closed and blocks a new sta
 identical stop command deliberately adopts that marker and retries cleanup. A start failure after
 creating the persistent window also retains the marker before compensation, so a verified stop is
 required before retrying. If discovery or v2c ever drifts on, the emergency polling kill still runs
-first and the receipt reports the separate drift.
+under the shared operation lock and the receipt reports the separate drift.
 
 Marker creation and removal, window publication and removal, and config publication are committed by
 syncing their fixed parent directories. If that durability check fails, the operation fails closed.
