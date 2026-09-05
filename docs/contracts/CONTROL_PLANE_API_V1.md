@@ -21,6 +21,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `agent` | Per-device credential via `require_agent()` | The Windows agent's own endpoints (`api/*.php`). Never session-authed, never service-signed. |
 | `service` | HMAC service signature via `require_service()` | Backend-only (`api/svc/*.php`); the real-time backend's ONLY persistence path. Timestamped, signed with `service_secret`. |
 | `provisioning-service` | Dedicated provisioning HMAC via `mp_tenant_provision_authenticate()` | 8 West ID only; separate secret, timestamp, UUID nonce, signed exact body, durable correlation receipt, DEFAULT-OFF and pool-only. Never accepts the RT service secret. |
+| `billing-export-service` | Dedicated Coastmark HMAC via `mp_coastmark_billing_authenticate()` | Read-only current device-count evidence; own credential-bound local and permanent suite tenant IDs, exact customer UUID, timestamp and replay nonce. DEFAULT-OFF and pool-only; no historical usage, price or invoice mutation. |
 | `public-special` | Documented per-endpoint mechanism | The closed list below. Anything else unauthenticated is a contract violation. |
 
 ## Endpoint inventory
@@ -134,6 +135,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | Endpoint | Class | Purpose |
 |---|---|---|
 | `api/svc/job_requeue.php` | service | RT→poll demotion after failed WS delivery (`agent_id`-bound). |
+| `api/svc/coastmark_billing_snapshot.php` | billing-export-service | Current count of enrolled, non-archived agents for one canonical customer in the active credential-owned tenant. Includes offline computers; excludes archived agents, discovery-only nodes and current reclaimed holdings. Returns stable suite tenant/customer identity, UTC observation time and explicit snapshot basis. No domain writes; only replay nonce and audit receipt. Contract: `COASTMARK_BILLING_SNAPSHOT_V1.md`. |
 | `api/svc/logbook_export.php` | export-service | Default-off, **read-only** Logbook export contract v2 (A03-F08): clients, agents, and detected LAN nodes. Requests must say `schema_version: 2`; older shapes are refused. The response carries the protected permanent `suite_tenant_id`, display-only tenant slug, and canonical `suite_customer_id` UUID on every customer-owned row. Logbook must authorize by the stable suite tenant id, never the mutable slug. Milepost's local `tenants.id` and numeric `clients.id` remain query-scope/cursor diagnostics only. Its own credential is never `service_secret`, and a request-body tenant is refused. The projection cannot carry credentials, remote-control identity, or logged-in users. Writes only its replay nonce and one audit row. |
 | `api/svc/job_result.php` | service | Job result persistence from the RT channel. |
 | `api/svc/metrics_snapshot.php` | service | Throttled, batched live-metrics persistence — the RT backend's only write path. |
