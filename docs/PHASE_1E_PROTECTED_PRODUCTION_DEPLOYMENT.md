@@ -150,7 +150,19 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `1b62e3e4bfceeb4fa269274fe3cdc260083de64a` is the accepted live portal state as of 2026-09-05.
+> `993ffa71899ab520918ce195970bb81c31057d8e` is the accepted live portal state as of 2026-09-05.
+> PR #429's shared SNMP config-write lock and PR #456's signed Coastmark device-count source
+> deployed together. Exact-main CI `33952376469`, pre-audit `33952829350`, deploy `33952906122`
+> and post-audit `33953204491` passed. Three application files changed, none were deleted, and
+> `migration=none`. The separate protected billing-channel activation preserved every other
+> evaluated config setting and every original source byte. Signed HTTPS acceptance returned
+> the genuine Lifestyle count zero, replay 401 and unknown-customer 404. Backup:
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260905T073425Z-993ffa71899ab520918ce195970bb81c31057d8e.FFtKaO`.
+> **Next `expected_current_sha=993ffa71899ab520918ce195970bb81c31057d8e`.**
+> Documentation-only main `43f7c25` was the post-audit target; the accepted runtime baseline stays
+> `993ffa7`. Full evidence: [billing source release](deployment/COASTMARK_BILLING_SOURCE_RELEASE_2026_09_05.md).
+>
+> Earlier accepted production, now historical: `1b62e3e4bfceeb4fa269274fe3cdc260083de64a`.
 > PR #453 released the guided staff experience. Exact-main CI `33947780254`, protected audit
 > `33948138835`, deploy `33948178744`, and zero-delta post-audit `33948245029` passed.
 > Thirty application files changed, none were deleted, and `migration=none`. The production
@@ -158,7 +170,6 @@ below are retained as historical evidence:
 > desktop and 390px acceptance covered the staff pages, existing client setup and report,
 > and Security detail without creating records or running endpoint/provider actions. Backup:
 > `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260905T054928Z-1b62e3e4bfceeb4fa269274fe3cdc260083de64a.2HauR1`.
-> **Next `expected_current_sha=1b62e3e4bfceeb4fa269274fe3cdc260083de64a`.**
 > Full evidence: [guided experience release](deployment/MILEPOST_GUIDED_EXPERIENCE_RELEASE_2026_09_05.md).
 >
 > Earlier accepted production, now historical: `39b2acadedb0ceecc18f69a57196388edc65e915`.

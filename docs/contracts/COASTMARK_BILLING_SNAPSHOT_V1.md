@@ -1,6 +1,9 @@
 # Milepost to Coastmark device-count snapshot v1
 
-Status: implemented for coordinated review on 2026-09-05; not deployed or activated by this change.
+Status: deployed and activated for the verified `8west` local tenant 1 / permanent suite tenant 1
+on 2026-09-05. Signed production acceptance passed for the known Lifestyle customer, nonce replay
+refusal and unknown-customer refusal. See the
+[release and activation evidence](../deployment/COASTMARK_BILLING_SOURCE_RELEASE_2026_09_05.md).
 
 Milepost supplies current enrollment evidence. Coastmark owns approved customer mappings, agreements,
 rates, billing periods, frozen evidence and draft invoices. No shared database, Stripe call, payment,
@@ -84,6 +87,10 @@ Responses carry `Cache-Control: no-store`. Provider payloads, names, hostnames, 
 material and raw database errors are never returned.
 
 ## Verification and coordinated release
+
+The first production activation is accepted. Fresh deployments still default off until explicitly
+configured; the live `8west` credential does not authorize other tenants. Coastmark records its own
+consumer deployment and draft-evidence acceptance in its separate repository.
 
 Run `php portal/tests/coastmark_billing_export_test.php` and
 `node --test tests/repo/coastmark_billing_export.test.js tests/repo/control_plane_contract.test.js tests/repo/tenancy_predicates.test.js tests/repo/tenancy_seam.test.js`.
