@@ -327,11 +327,17 @@ $approvalBadge = static function (string $state, string $kind = '', int $id = 0)
 layout_header('Automatic Fixes', $user);
 ?>
 <div class="page-head"><h2>Automatic Fixes</h2></div>
-<p class="page-sub">Saved scripts, scheduled tasks, and automatic fixes — nothing runs until an administrator turns it on.</p>
+<p class="page-sub">Organize saved fixes and routine tasks. Check each item’s approval and on/off status before making changes.</p>
+<div class="mp-panel is-info" aria-label="Automation activation status">
+  <div class="mp-panel-title">Current master switches</div>
+  <p><span class="tag <?= $eventGateOn ? 'tag-st-resolved' : 'tag-st-acked' ?>">Event-driven fixes: <?= $eventGateOn ? 'On' : 'Off' ?></span> <span class="tag <?= $schedGateOn ? 'tag-st-resolved' : 'tag-st-acked' ?>">Scheduled tasks: <?= $schedGateOn ? 'On' : 'Off' ?></span></p>
+  <div class="mp-panel-sub"><?php if ($eventGateOn || $schedGateOn): ?>A master switch is on. Items in that group can run only when their own switch is on and their current versions have the required approval.<?php else: ?>Both master switches are off, so saved schedules and alert-triggered fixes cannot run automatically.<?php endif; ?></div>
+  <div class="mp-panel-sub"><b>Saving does not turn an item on.</b> New items start off. Editing keeps the existing on/off setting; a changed version needs approval again before it can run.</div>
+</div>
 <div class="seg" style="margin-bottom:12px"><a class="seg-btn" href="automation_review.php">Safety review</a><a class="seg-btn" href="script_audit.php">Script audit</a><a class="seg-btn" href="automation_closeout.php">Playbooks &amp; activity</a><?php if ($isAdmin): ?><a class="seg-btn" href="automation_approvals.php">Approvals</a><a class="seg-btn" href="script_library.php">Script library</a><a class="seg-btn" href="script_catalog.php">Import built-ins</a><?php endif; ?></div>
 <!-- UX sweep (founder directive 2026-07-29): the hub's sections stay collapsed until clicked; this row
      jumps to a section and opens it (see the data-open handler in this page's script block). -->
-<div class="seg mp-sectionnav" style="margin-bottom:12px" role="group" aria-label="Jump to a section on this page"><a class="seg-btn" href="#sec-readiness" data-open="sec-readiness">Readiness</a><a class="seg-btn" href="#sec-scripts" data-open="sec-scripts">Repair scripts</a><a class="seg-btn" href="#sec-sched" data-open="sec-sched">Scheduled tasks</a><a class="seg-btn" href="#sec-auto" data-open="sec-auto">Alert-triggered fixes</a><a class="seg-btn" href="#sec-activity" data-open="sec-activity">Recent activity</a><a class="seg-btn" href="#sec-playbooks" data-open="sec-playbooks">Ready-made fixes</a></div>
+<div class="seg mp-sectionnav" style="margin-bottom:12px" role="group" aria-label="Jump to a section on this page"><a class="seg-btn" href="#sec-scripts" data-open="sec-scripts">Repair scripts</a><a class="seg-btn" href="#sec-sched" data-open="sec-sched">Scheduled tasks</a><a class="seg-btn" href="#sec-auto" data-open="sec-auto">Alert-triggered fixes</a><a class="seg-btn" href="#sec-activity" data-open="sec-activity">Recent activity</a><a class="seg-btn" href="#sec-playbooks" data-open="sec-playbooks">Ready-made fixes</a><a class="seg-btn" href="#sec-readiness" data-open="sec-readiness">Approval details</a></div>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <?php
@@ -348,8 +354,9 @@ if ($mpGuide): ?>
 </section>
 <?php endif; ?>
 
-<details class="mp-panel is-info mp-collapse" id="sec-readiness" aria-label="Phase 4 production-readiness">
-  <summary class="mp-collapse-sum"><span class="mp-panel-title"><?= e(!empty($readiness['production_ready']) ? 'Phase 4A readiness — approval coverage complete; production use remains a separate release decision' : 'Phase 4A readiness — automation is not yet approved for production') ?></span> <span class="muted small mp-tile-sum">— the full safety report. Open it if something looks wrong.</span></summary>
+<details class="mp-panel is-info mp-collapse" id="sec-readiness" aria-label="Administrator approval and readiness details">
+  <summary class="mp-collapse-sum"><span class="mp-panel-title">Administrator details: approvals and readiness</span> <span class="muted small mp-tile-sum">Review the evidence behind the controls.</span></summary>
+  <p class="mp-panel-sub"><?= e(!empty($readiness['production_ready']) ? 'Approval coverage is complete. Production use remains a separate release decision.' : 'The readiness review has outstanding approval or verification requirements. See the evidence below for the affected areas.') ?></p>
   <div class="mp-panel-sub"><?= e($readiness['summary']) ?></div>
   <?php if (!empty($readiness['readiness_reasons'])): ?>
   <ul class="mp-panel-sub muted small" style="margin:4px 0 0 18px">
@@ -357,7 +364,7 @@ if ($mpGuide): ?>
   </ul>
   <?php endif; ?>
   <div class="mp-panel-sub"><?= e('This panel is informational only. It reports the current state and changes nothing: it enables no feature, queues no work, and contacts no AI provider. A switch being on is an operational state — it is not the same as reviewed and approved for production.') ?></div>
-  <div class="mp-panel-sub"><?= e('Version-bound approval enforcement is installed in code (Phase 4A.4): before a schedule or automatic fix can be turned on or run on its own, its exact current revision must be production-approved on the Automation Approvals page, and the background dispatchers re-check that approval before every run. Approval is one prerequisite — not authorization to activate. The master switches remain separate release controls. No automation has been approved or activated by this change, and nothing here is production-ready.') ?></div>
+  <div class="mp-panel-sub"><?= e('Version-bound approval enforcement is installed in code. Before a schedule or automatic fix can be turned on or run on its own, its exact current revision must be production-approved on the Automation Approvals page. Background dispatchers re-check that approval before every run. Approval is one prerequisite, and the master switches remain separate release controls. Reading this report changes no approvals or switch settings.') ?></div>
   <table class="grid mini" style="margin-top:10px">
     <thead><tr><th>Automation surface</th><th>Readiness</th><th>What this means</th></tr></thead>
     <tbody>
@@ -372,7 +379,7 @@ if ($mpGuide): ?>
     <?php endforeach; ?>
     </tbody>
   </table>
-  <div class="mp-panel-sub" style="margin-top:10px"><b><?= e('Approval coverage (version-bound, Phase 4A.4)') ?></b></div>
+  <div class="mp-panel-sub" style="margin-top:10px"><b>Approval coverage for current versions</b></div>
   <?php if (!$coverage['data_available']): ?>
     <div class="mp-panel-sub"><?= e('Approval status unavailable — treated as unverified. Coverage cannot be reported while approval storage is unreachable.') ?></div>
   <?php else: ?>
@@ -396,25 +403,20 @@ if ($mpGuide): ?>
   <?php endif; ?>
 </details>
 
-<div class="mp-panel is-warn" aria-label="Automation activation status">
-  <div class="mp-panel-title"><span class="tag <?= $eventGateOn ? 'tag-st-resolved' : 'tag-st-acked' ?>">Event-driven fixes: <?= $eventGateOn ? 'On' : 'Off' ?></span> <span class="tag <?= $schedGateOn ? 'tag-st-resolved' : 'tag-st-acked' ?>">Scheduled tasks: <?= $schedGateOn ? 'On' : 'Off' ?></span></div>
-  <div class="mp-panel-sub">Nothing runs on its own until an administrator turns these on.</div>
-</div>
-
 <details class="mp-adv">
 <summary>How activation and approval work</summary>
 <div class="muted small" style="margin-top:8px">
 <?php if ($eventGateOn): ?>
-  <p><b>Event-driven automatic fixes: master switch is ON.</b> When an alert matches a rule below, Milepost can run a saved fix on its own. This switch is an operational control only — it is not a Phase 4A production sign-off (see the readiness panel above).</p>
+  <p><b>Event-driven automatic fixes: master switch is ON.</b> When an alert matches a rule below, Milepost can run a saved fix if that rule is on and its current versions have the required approvals. The switch does not approve individual fixes.</p>
 <?php else: ?>
-  <p><b>Event-driven automatic fixes: master switch is OFF.</b> You can set up rules below and they'll be saved, but none run on their own — and while this switch is off, an automatic fix cannot even be turned on. Turning one off always works. Administrator: the switch is <code>automation.enabled</code>; enabling it is a release, not a Phase 4A sign-off.</p>
+  <p><b>Event-driven automatic fixes: master switch is OFF.</b> You can save rules, but they cannot run automatically or be turned on while this switch is off. Turning an item off always works. The administrator control is <code>automation.enabled</code>; enabling it remains a release decision.</p>
 <?php endif; ?>
 <?php if ($schedGateOn): ?>
-  <p><b>Scheduled tasks: master switch is ON.</b> The scheduled-task dispatcher can run saved scripts on the schedules below. This switch is an operational control only — the dispatcher is still Phase 4A-unverified and is not production-approved (see the readiness panel above).</p>
+  <p><b>Scheduled tasks: master switch is ON.</b> Milepost can run a saved script at its scheduled time if the schedule is on and its current versions have the required approvals. The switch does not approve individual schedules.</p>
 <?php else: ?>
-  <p><b>Scheduled tasks: master switch is OFF.</b> No schedule can run — not even one whose status below shows On — and while this switch is off, a schedule cannot be turned on. Turning one off always works. Administrator: the switch is <code>automation.scheduled_enabled</code>; enabling it is a release, not a Phase 4A sign-off.</p>
+  <p><b>Scheduled tasks: master switch is OFF.</b> No schedule can run automatically, including one whose saved setting says On. A schedule cannot be turned on while this switch is off; turning it off always works. The administrator control is <code>automation.scheduled_enabled</code>; enabling it remains a release decision.</p>
 <?php endif; ?>
-  <p><b>Saving never turns anything on.</b> Creating or editing a scheduled task or an automatic fix always leaves it Off, and editing an existing one never changes whether it is on. Turning something on is a separate, deliberate action — and it is refused while the matching master switch above is off.</p>
+  <p><b>Saving never turns anything on.</b> A new scheduled task or automatic fix starts Off. Editing an existing item keeps its on/off setting, and changed versions must be approved again before they can run. Turning something on is a separate action and is refused while its master switch is off.</p>
 </div>
 </details>
 
@@ -773,7 +775,7 @@ if ($mpGuide): ?>
 </details>
 
 <script>
-var SCOPES = <?= json_encode($scopes, JSON_UNESCAPED_SLASHES) ?>;
+var SCOPES = <?= json_encode($scopes, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 var AUTO_PROFILES = <?= json_encode($autoProfiles, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 /* UX sweep (founder directive 2026-07-29): section-nav links open their collapsed section before the
    browser jumps to it. Display-only — no state, no network. */

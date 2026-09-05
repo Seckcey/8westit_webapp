@@ -158,3 +158,31 @@ test('license, MDR, stale, and unknown evidence remain truthful', () => {
   assert.match(PAGE, /Policy catalog, installation packages,[\s\S]*quarantine, incidents\/MDR findings, and Event Push are unavailable/);
   assert.match(PAGE, /does not present those unavailable read families as empty/);
 });
+
+test('guided security review keeps data limits visible while provider detail is collapsed', () => {
+  const inventoryAt = PAGE.indexOf('<h3>Computers and security status</h3>');
+  const syncAt = PAGE.indexOf('id="security-sync-details"');
+  const licenseAt = PAGE.indexOf('id="security-license-details"');
+  const providerAt = PAGE.indexOf('id="security-provider-details"');
+  assert.ok(inventoryAt > 0 && syncAt > inventoryAt && licenseAt > inventoryAt && providerAt > inventoryAt,
+    'provider setup and legal context must no longer bury the computer reports');
+  for (const id of ['security-sync-details', 'security-license-details', 'security-provider-details']) {
+    assert.match(PAGE, new RegExp(`<details class="card mp-adv security-technical" id="${id}">`),
+      `${id} remains keyboard-accessible and closed on first load`);
+  }
+  const initialContext = PAGE.slice(PAGE.indexOf("layout_header('Computer security'"), inventoryAt);
+  assert.doesNotMatch(initialContext, /<details\b/);
+  for (const warning of ['Current software does not confirm a computer is threat-free',
+    'Opening this page does not run a scan or change protection', 'Test data only',
+    'Automatic report updates are off', 'retrying after a failure',
+    'Current coverage cannot be confirmed', 'Ask the security team to review coverage',
+    'provider reports zero license slots']) {
+    assert.ok(initialContext.includes(warning), `important warning is initially visible: ${warning}`);
+  }
+  assert.match(PAGE, /<summary>Technical details: software versions and protection modules<\/summary>/);
+  assert.ok(PAGE.indexOf('Endpoint currently reported infected:') < PAGE.indexOf('<summary>Technical details:'),
+    'infection evidence must remain outside the closed technical fold');
+  assert.match(PAGE, /#security-computer-detail/);
+  assert.match(PAGE, /It cannot install or uninstall BEST, change policy, quarantine files, isolate devices, approve MDR responses, or alter licensing/);
+  assert.match(PAGE, /not reported as successful until the gateway records a terminal provider result/);
+});

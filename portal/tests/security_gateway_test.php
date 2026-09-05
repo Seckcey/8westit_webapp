@@ -527,6 +527,14 @@ sg_t('I3 unknown action state does not claim failure',
     mp_security_gateway_action_label('unknown') === 'Outcome unknown');
 sg_t('I4 yes/no facts remain facts rather than module enablement labels',
     mp_security_gateway_fact_label('yes') === 'Yes' && mp_security_gateway_fact_label('no') === 'No');
+sg_t('I5 current software is not described as threat-free protection',
+    mp_security_gateway_protection_label('agent_current') === 'Security software current');
+sg_t('I6 stale and unknown computer reports remain distinct',
+    mp_security_gateway_protection_label('stale') === 'Report is out of date'
+    && mp_security_gateway_protection_label('unknown') === 'Status unknown');
+sg_t('I7 missing enrollment and attention remain review states',
+    mp_security_gateway_protection_label('not_enrolled') === 'Not enrolled'
+    && mp_security_gateway_protection_label('attention_required') === 'Needs review');
 
 echo "\n";
 if ($FAIL > 0) {

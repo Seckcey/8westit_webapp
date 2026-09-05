@@ -1,0 +1,143 @@
+<?php
+/** Read-only Home presentation. Client/setup facts remain tenant scoped; no progress is stored. */
+declare(strict_types=1);
+
+/** IDs and safe names only. An installer key/token is never selected for the Home screen. */
+function mp_home_clients_read(PDO $pdo, int $tenantId): array
+{
+    return tenant_query($pdo,
+        'SELECT c.id, c.tenant_id, c.name, c.created_at FROM clients c WHERE c.tenant_id = ? ORDER BY c.name, c.id',
+        [$tenantId], $tenantId
+    )->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** An active, unexpired link is preparation, never evidence that a computer connected. */
+function mp_home_setups_read(PDO $pdo, int $tenantId, string $nowUtc): array
+{
+    return tenant_query($pdo,
+        'SELECT k.id, k.client_id, c.tenant_id
+           FROM enrollment_keys k JOIN clients c ON c.id = k.client_id AND c.tenant_id = ?
+          WHERE c.tenant_id = ? AND k.is_active = 1 AND (k.expires_at IS NULL OR k.expires_at > ?)
+          ORDER BY k.id DESC',
+        [$tenantId, $tenantId, $nowUtc], $tenantId
+    )->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** Friendly greeting in the operator's preferred timezone; never derive a name from an email address. */
+function mp_home_greeting(array $user, string $timezone, int $now): string
+{
+    try { $zone = new DateTimeZone($timezone); } catch (Throwable $e) { $zone = new DateTimeZone('UTC'); }
+    $hour = (int)(new DateTimeImmutable('@' . $now))->setTimezone($zone)->format('G');
+    $greeting = $hour < 12 ? 'Good morning' : ($hour < 18 ? 'Good afternoon' : 'Good evening');
+    $name = trim((string)($user['full_name'] ?? ''));
+    $first = $name === '' ? '' : (string)(preg_split('/\s+/u', $name)[0] ?? '');
+    return $greeting . ($first !== '' ? ', ' . $first : '') . '.';
+}
+
+function mp_home_initials(string $name): string
+{
+    $words = preg_split('/\s+/u', trim($name), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    $initials = '';
+    foreach (array_slice($words, 0, 2) as $word) $initials .= mb_substr($word, 0, 1);
+    return mb_strtoupper($initials !== '' ? $initials : '?');
+}
+
+/**
+ * PURE view model from already-scoped readers. The tenant filter is defensive, not an SQL substitute.
+ * A missing source stays unknown; zero work never means all systems are healthy.
+ */
+function mp_home_snapshot(
+    int $tenantId,
+    array $clients,
+    array $agents,
+    array $setups,
+    array $queue,
+    array $sources = [],
+    int $networkAlerts = 0
+): array {
+    if ($tenantId <= 0) throw new InvalidArgumentException('Home requires a tenant.');
+    $availability = array_merge(['clients' => true, 'agents' => true, 'setups' => true, 'alerts' => true], $sources);
+    $clientMap = [];
+    foreach ($clients as $client) {
+        $id = (int)($client['id'] ?? 0);
+        if ($id <= 0 || (int)($client['tenant_id'] ?? 0) !== $tenantId) continue;
+        $name = trim((string)($client['name'] ?? '')) ?: 'Unnamed client';
+        $clientMap[$id] = [
+            'id' => $id, 'name' => $name, 'initials' => mp_home_initials($name),
+            'created_at' => (string)($client['created_at'] ?? ''), 'computers' => 0, 'online' => 0,
+            'checked_in' => 0, 'issues' => 0, 'restart_only' => true, 'enrollment_id' => null,
+            'setup_allowed' => !mp_house_reclaim_client_row_reserved($client),
+            'href' => 'client.php?id=' . $id,
+        ];
+    }
+    $ownedAgents = [];
+    foreach ($agents as $agent) {
+        $id = (int)($agent['id'] ?? 0);
+        if ($id <= 0 || (int)($agent['tenant_id'] ?? 0) !== $tenantId || !empty($agent['is_archived'])) continue;
+        $ownedAgents[$id] = $agent;
+        $clientId = (int)($agent['client_id'] ?? 0);
+        if (!isset($clientMap[$clientId])) continue;
+        $clientMap[$clientId]['computers']++;
+        if (!empty($agent['_online'])) $clientMap[$clientId]['online']++;
+        // A registered record without a check-in is not a completed connection.
+        if (!empty($agent['last_seen_at'])) $clientMap[$clientId]['checked_in']++;
+    }
+    foreach ($setups as $setup) {
+        $clientId = (int)($setup['client_id'] ?? 0);
+        $keyId = (int)($setup['id'] ?? 0);
+        if ($keyId <= 0 || (int)($setup['tenant_id'] ?? 0) !== $tenantId || !isset($clientMap[$clientId])) continue;
+        $clientMap[$clientId]['enrollment_id'] = max((int)$clientMap[$clientId]['enrollment_id'], $keyId);
+    }
+    $items = [];
+    foreach (($queue['items'] ?? []) as $item) {
+        $agentId = (int)($item['agent_id'] ?? 0);
+        if (!isset($ownedAgents[$agentId])) continue;
+        $items[] = $item;
+        $clientId = (int)($ownedAgents[$agentId]['client_id'] ?? 0);
+        if (!isset($clientMap[$clientId])) continue;
+        $clientMap[$clientId]['issues']++;
+        if (($item['kind'] ?? '') !== 'patch' || stripos((string)($item['title'] ?? ''), 'restart') === false) {
+            $clientMap[$clientId]['restart_only'] = false;
+        }
+    }
+    $pending = [];
+    foreach ($clientMap as &$client) {
+        if (!$availability['agents']) {
+            $client['status'] = 'Connection status unavailable'; $client['tone'] = 'neutral';
+        } elseif ($client['checked_in'] === 0 && $client['setup_allowed']) {
+            $client['status'] = 'Finish setup'; $client['tone'] = 'setup';
+            if ($availability['setups']) $pending[] = $client;
+        } elseif ($client['checked_in'] === 0) {
+            $client['status'] = 'No computers assigned'; $client['tone'] = 'neutral';
+        } elseif ($client['issues'] > 0) {
+            $client['status'] = $client['restart_only'] ? 'Restart waiting' : 'Needs attention';
+            $client['tone'] = $client['restart_only'] ? 'warning' : 'attention';
+        } elseif ($client['online'] < $client['computers']) {
+            $client['status'] = ($client['computers'] - $client['online']) . ' offline'; $client['tone'] = 'neutral';
+        } else {
+            // Deliberately a connection fact, not an inferred health score.
+            $client['status'] = 'Computers online'; $client['tone'] = 'online';
+        }
+    }
+    unset($client);
+    usort($pending, static function (array $a, array $b): int {
+        $keyOrder = (int)$b['enrollment_id'] <=> (int)$a['enrollment_id'];
+        return $keyOrder !== 0 ? $keyOrder : ($b['id'] <=> $a['id']);
+    });
+    $setup = $pending[0] ?? null;
+    if ($setup !== null) {
+        $setup['href'] = $setup['enrollment_id'] !== null
+            ? 'deploy.php?resume=' . $setup['enrollment_id']
+            : 'deploy.php?client_id=' . $setup['id'];
+        $setup['description'] = $setup['enrollment_id'] !== null ? 'Waiting for first connection' : 'Ready for its first computer';
+    }
+    $networkAlerts = max(0, $networkAlerts);
+    return [
+        'clients' => array_values($clientMap), 'items' => $items, 'top_items' => array_slice($items, 0, 3),
+        'attention_count' => count($items) + $networkAlerts, 'network_alerts' => $networkAlerts,
+        'attention_limited' => !empty($queue['truncated']) || !empty($sources['alerts_limited']),
+        'setup' => $setup, 'setup_count' => count($pending), 'sources' => $availability,
+        'can_show_empty' => $availability['clients'] && $availability['agents'] && $availability['alerts'],
+        'computer_count' => count($ownedAgents),
+    ];
+}

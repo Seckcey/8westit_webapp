@@ -49,6 +49,26 @@ const SAMPLE = readN('portal/config/config.sample.php');
 const PHP_TEST_REL = 'portal/tests/phase4a2_containment_test.php';
 const CHECKOUT_CFG = path.join(REPO_ROOT, 'portal/config/config.php');
 
+test('automation scope names cannot close the inline script element', (t) => {
+  const encoding = PAGE.match(/var SCOPES = <\?= json_encode\(\$scopes, ([A-Z_| ]+)\) \?>;/);
+  assert.ok(encoding, 'scope data must use an explicit inline-script JSON encoding');
+  for (const flag of ['JSON_HEX_TAG', 'JSON_HEX_AMP', 'JSON_HEX_APOS', 'JSON_HEX_QUOT']) {
+    assert.ok(encoding[1].split('|').map(s => s.trim()).includes(flag), `${flag} must protect saved scope names`);
+  }
+  const scope = { clients: [{ id: 7, name: '</script><script>alert("name")</script>&\' office' }] };
+  let encoded;
+  try {
+    encoded = execFileSync('php', ['-r',
+      `$scopes = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR); echo json_encode($scopes, ${encoding[1]});`],
+    { cwd: REPO_ROOT, encoding: 'utf8', input: JSON.stringify(scope) });
+  } catch (e) {
+    if (e && e.code === 'ENOENT' && !IN_CI) return t.skip('php CLI not available locally');
+    assert.fail(`PHP scope encoding failed: ${e.stderr || e.message}`);
+  }
+  assert.doesNotMatch(encoded, /[<>&]/, 'stored names must not become HTML or close the script');
+  assert.deepEqual(JSON.parse(encoded), scope, 'encoding must preserve the original names for safe textContent use');
+});
+
 function sha256(s) {
   return crypto.createHash('sha256').update(s).digest('hex');
 }
@@ -440,7 +460,7 @@ test('the readiness panel reports the scheduled gate, and both operational banne
   // Both banners: scheduled + event, each stating what OFF means.
   assert.match(PAGE, /Scheduled tasks: master switch is (ON|OFF)/, 'a scheduled-task banner must exist');
   assert.match(PAGE, /Event-driven automatic fixes: master switch is (ON|OFF)/, 'the event banner must remain');
-  assert.match(PAGE, /not even one whose status below shows On|not even one whose own status shows On/i,
+  assert.match(PAGE, /including one whose saved setting says On/i,
     'the OFF banner must say an individually-On schedule still cannot dispatch');
   // The page must keep distinguishing switch-on from production-approved.
   assert.match(PAGE, /not the same as reviewed and approved/i, 'switch-on must not read as production-approved');

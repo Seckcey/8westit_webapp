@@ -14,7 +14,7 @@ const CI = read('.github/workflows/ci.yml');
 const RENDER = read('portal/lib/render.php');
 const AGENT = read('portal/public/agent.php');
 const STATUS = read('portal/public/status.php');
-const INDEX = read('portal/public/index.php');
+const INDEX = read('portal/public/computers.php');
 const CLIENT = read('portal/public/client.php');
 const WORK_QUEUE = read('portal/public/work_queue.php');
 const CLIENT_LIB = read('portal/lib/client_dashboard.php');
@@ -150,11 +150,13 @@ test('verification receipts require the current generation and a recent matching
 });
 
 test('all list/detail surfaces attach tenant-scoped receipts and use the central verdict', () => {
-  for (const [name, source] of [['dashboard', INDEX], ['client', CLIENT], ['work queue', WORK_QUEUE]]) {
+  for (const [name, source] of [['dashboard', INDEX], ['client', CLIENT]]) {
     assert.match(source, /mp_remote_latest_receipts\(db\(\), tenant_require\(\),/,
       `${name} must batch read receipts in the current tenant`);
     assert.match(source, /_remote_receipt/, `${name} must attach each receipt to its exact row`);
   }
+  assert.doesNotMatch(WORK_QUEUE, /render_agent_operator_action|href="remote\.php/,
+    'Needs attention reviews the issue; it must not launch a remote session');
   assert.match(AGENT, /mp_remote_latest_receipt\(db\(\), tenant_require\(\), \$id\)/);
   assert.match(AGENT, /mp_remote_access_decision\(\$agent, \$remoteReceipt, \$online\)/);
   assert.match(AGENT, /empty\(\$remoteDecision\['launch_allowed'\]\)[\s\S]*reported; withheld until current readiness passes/,

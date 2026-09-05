@@ -10,6 +10,7 @@ require_once __DIR__ . '/../lib/snmp_network_alerts.php';
 require_once __DIR__ . '/../lib/snmp_network_rules.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/alert_workflow.php';
+require_once __DIR__ . '/../lib/operator_language.php';
 enforce_https();
 if (!current_user()) json_err('Unauthorized', 401);
 
@@ -116,6 +117,14 @@ usort($alerts, static function (array $a, array $b): int {
 $alerts = array_slice($alerts, 0, 300);
 $workflowReady = alert_workflow_schema_available(db());
 $alerts = alert_workflow_attach($alerts, db(), $now);
+// Presentation fields are additive. Original messages, readings and workflow states remain intact.
+foreach ($alerts as &$alert) {
+    $copy = mp_operator_alert_language($alert);
+    $alert['display_title'] = $copy['title'];
+    $alert['display_summary'] = $copy['summary'];
+    $alert['technical_detail'] = $copy['technical_detail'];
+}
+unset($alert);
 $workflowUsers = $workflowReady ? alert_workflow_users(db()) : [];
 
 // ── Scope options (tenant-bounded; small lists) ────────────────────────────────────────────────

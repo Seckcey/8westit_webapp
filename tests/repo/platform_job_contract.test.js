@@ -24,7 +24,7 @@ const REMOTE = readN('portal/public/remote.php');
 const STATUS = readN('portal/public/status.php');
 const WORK_QUEUE = readN('portal/lib/work_queue.php');
 const WORK_QUEUE_PAGE = readN('portal/public/work_queue.php');
-const INDEX = readN('portal/public/index.php');
+const INDEX = readN('portal/public/computers.php');
 const CLIENT = readN('portal/public/client.php');
 const RT = readN('realtime/backend/src/dispatch.js');
 
@@ -177,8 +177,10 @@ test('macOS Remote In is readiness-gated while Linux keeps only explicit revocat
     'live dashboard repaint must expose only the central launch verdict');
   assert.match(WORK_QUEUE, /a\.hostname, a\.display_name, a\.os_name, a\.rustdesk_id/,
     'work-queue rows must carry the platform field used by the shared action renderer');
-  for (const [name, source] of [['dashboard', INDEX], ['client dashboard', CLIENT], ['work queue', WORK_QUEUE_PAGE]]) {
+  for (const [name, source] of [['dashboard', INDEX], ['client dashboard', CLIENT]]) {
     assert.match(source, /mp_remote_latest_receipts\(/, `${name} must batch-load tenant-scoped verification receipts`);
     assert.match(source, /_remote_receipt/, `${name} must attach the receipt consumed by the shared renderer`);
   }
+  assert.doesNotMatch(WORK_QUEUE_PAGE, /render_agent_operator_action|href="remote\.php/,
+    'Needs attention uses review destinations without offering remote execution');
 });

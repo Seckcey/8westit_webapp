@@ -134,6 +134,23 @@ test('each documented class matches the auth markers actually present in the cod
   assert.deepEqual(bad, [], 'Documented auth class does not match the code:\n  ' + bad.join('\n  '));
 });
 
+test('the guided experience directories remain authenticated tenant-scoped read-only pages', () => {
+  const { map } = docInventory();
+  for (const endpoint of ['computers.php', 'reports.php']) {
+    const src = readN(`portal/public/${endpoint}`);
+    assert.equal(map.get(endpoint), 'session-page', `${endpoint} must retain staff-session classification`);
+    const httpsAt = src.indexOf('enforce_https();');
+    const loginAt = src.indexOf('require_login();');
+    const readAt = src.indexOf('tenant_query(');
+    assert.ok(httpsAt >= 0 && loginAt > httpsAt && readAt > loginAt,
+      `${endpoint} must authenticate before reading tenant-owned data`);
+    assert.match(src, /tenant_id = \?/, `${endpoint} must constrain its SQL to the current tenant`);
+    assert.match(src, /tenant_require\(\)/, `${endpoint} must obtain the existing resolved tenant`);
+    assert.doesNotMatch(src, /\$_POST|<form\b|\b(?:INSERT INTO|DELETE FROM|UPDATE \w+ SET)\b/i,
+      `${endpoint} is a read-only directory, not a new action endpoint`);
+  }
+});
+
 test('auth mechanisms stay contained to their trees, and nothing new is silently public', () => {
   const { map } = docInventory();
   const bad = [];

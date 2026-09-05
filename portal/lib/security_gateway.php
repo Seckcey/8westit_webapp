@@ -1251,11 +1251,11 @@ function mp_security_gateway_component_label(string $state): string
 function mp_security_gateway_protection_label(string $state): string
 {
     return match ($state) {
-        'agent_current' => 'BEST current',
-        'attention_required' => 'Attention required',
+        'agent_current' => 'Security software current',
+        'attention_required' => 'Needs review',
         'not_enrolled' => 'Not enrolled',
-        'stale' => 'Stale',
-        default => 'Unknown',
+        'stale' => 'Report is out of date',
+        default => 'Status unknown',
     };
 }
 

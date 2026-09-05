@@ -325,11 +325,13 @@ jobs:
           set -euo pipefail
           php portal/tests/agent_update_pin_test.php
 
-      - name: Run authenticated client-dashboard contract tests (PHP, DB-free)
+      - name: Run client dashboard and guided experience contracts (PHP, isolated fixtures)
         shell: bash
         run: |
           set -euo pipefail
           php portal/tests/client_dashboard_test.php
+          php portal/tests/home_test.php
+          php portal/tests/computer_setup_test.php
 
       - name: Run macOS Remote In readiness tests (PHP, DB-free)
         shell: bash

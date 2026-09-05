@@ -72,7 +72,7 @@ test('the Alerts page states the escalation state TRUTHFULLY (from the fail-clos
   const page = readN('portal/public/alerts.php');
   assert.match(page, /require_once __DIR__ \. '\/\.\.\/lib\/alert_reminders\.php'/, 'the page must use the same parse the cron uses');
   assert.match(page, /mp_reminder_config\(is_array\(\$alertsCfg\) \? \$alertsCfg : \[\]\)/, 'the status line must come from the parse, never a hardcoded claim');
-  assert.match(page, /if \(\$rcfg === null\): \?>\s*Unacked-alert reminders are <b>off<\/b>/, 'the OFF state must be stated honestly');
+  assert.match(page, /if \(\$rcfg === null\): \?>\s*Follow-up reminders are <b>off<\/b>/, 'the OFF state must be stated honestly in staff-friendly language');
   assert.match(page, /Acknowledging an alert stops its reminders\./, 'the ack semantics must be stated');
 });
 

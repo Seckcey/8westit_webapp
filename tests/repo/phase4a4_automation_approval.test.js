@@ -567,7 +567,8 @@ test('the Automatic Fixes page shows the EFFECTIVE approval state, names the blo
   assert.match(HUB, /the referenced script/, 'the hub must be able to attribute a block to the referenced script');
   assert.match(HUB, /Version-bound approval enforcement is installed in code/, 'the readiness copy must state approval enforcement is installed');
   assert.match(HUB, /Approval is one prerequisite/, 'the copy must state approval is one prerequisite, not authorization');
-  assert.match(HUB, /No automation has been approved or activated/, 'the copy must state nothing was approved or activated');
+  assert.match(HUB, /Reading this report changes no approvals or switch settings/,
+    'the copy must state viewing readiness changes no approval or activation state, without denying existing approved items');
   // The hub must not gain or lose a POST action (the read-only/containment action set is unchanged).
   const actions = [...HUB.matchAll(/name="action"\s+value="([a-z_]+)"/g)].map((m) => m[1]);
   assert.deepEqual([...new Set(actions)].sort(), ['automation_delete', 'automation_save', 'automation_toggle',

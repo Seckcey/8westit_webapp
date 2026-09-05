@@ -26,6 +26,11 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/activity_events.php';
+require_once __DIR__ . '/operator_language.php';
+
+// A presentation window for completed failed commands, not a retention or resolution policy.
+// Open alerts and outstanding computer/update conditions never age out of current work.
+const MP_WORK_RECENT_FAILURE_SECONDS = 7 * 86400;
 
 /** Bounded, fail-closed reader: the most recent failed (error/expired) jobs for non-archived agents. */
 function work_queue_recent_failed_jobs(int $limit = 40): array
@@ -54,7 +59,7 @@ function mp_work_item_rank(string $kind, string $severity): int
 {
     if ($kind === 'alert')   return $severity === 'critical' ? 100 : ($severity === 'warning' ? 60 : 30);
     if ($kind === 'job')     return 70;   // a failed command is high-priority to a technician
-    if ($kind === 'patch')   return $severity === 'critical' ? 65 : 25;
+    if ($kind === 'patch')   return $severity === 'critical' ? 85 : 25;
     if ($kind === 'offline') return 50;
     return 10;
 }
@@ -71,8 +76,10 @@ function mp_work_item_rank(string $kind, string $severity): int
  * @param int   $cap        max rendered items (bounded); the honest total is reported separately.
  * @return array whitelisted safe schema — no body/payload/output/token/ip/secret can leave.
  */
-function work_queue_snapshot(array $alerts, array $patchFleet, array $agents, array $failedJobs, bool $patchOn, int $cap = 250): array
+function work_queue_snapshot(array $alerts, array $patchFleet, array $agents, array $failedJobs, bool $patchOn, int $cap = 250, ?int $now = null): array
 {
+    $now = $now ?? time();
+    $cap = max(1, min(1000, $cap));
     // Device lookup by agent id (safe names + online flag only).
     $dev = [];
     foreach ($agents as $a) {
@@ -83,8 +90,9 @@ function work_queue_snapshot(array $alerts, array $patchFleet, array $agents, ar
     }
 
     $items = [];
-    $mk = static function (string $kind, string $severity, string $title, string $detail, int $agentId, string $at, string $href, string $status) use ($dev): array {
+    $mk = static function (string $kind, string $severity, string $title, string $detail, int $agentId, string $at, string $href, string $status) use ($dev, $now): array {
         $d = $dev[$agentId] ?? ['device' => ($agentId > 0 ? ('#' . $agentId) : ''), 'client' => '', 'online' => false];
+        $age = mp_operator_age($at, $now);
         return [
             'kind'         => $kind,
             'severity'     => $severity,
@@ -97,6 +105,12 @@ function work_queue_snapshot(array $alerts, array $patchFleet, array $agents, ar
             'at'           => $at,
             'href'         => $href,
             'status_label' => $status,
+            'review_label' => ['alert' => 'Review issue', 'offline' => 'Review computer', 'patch' => 'Review updates', 'job' => 'Review command'][$kind] ?? 'Review details',
+            'technical_detail' => '',
+            'age_seconds'  => $age['seconds'],
+            'age_label'    => $age['label'],
+            'age_context'  => ['alert' => 'Opened', 'offline' => 'Last seen', 'patch' => 'Last scan', 'job' => 'Recorded'][$kind] ?? 'Recorded',
+            'is_history'   => $kind === 'job' && $age['seconds'] !== null && $age['seconds'] > MP_WORK_RECENT_FAILURE_SECONDS,
             // lowercased haystack for the client-side text filter — safe fields only.
             'search'       => strtolower(trim($d['device'] . ' ' . $d['client'] . ' ' . $title . ' ' . $detail)),
         ];
@@ -107,12 +121,13 @@ function work_queue_snapshot(array $alerts, array $patchFleet, array $agents, ar
         $status = in_array($al['status'] ?? '', MP_EVENT_ALERT_STATUS, true) ? (string)$al['status'] : 'open';
         if ($status === 'resolved') continue;   // the queue is what still needs attention
         $sev  = mp_event_alert_sev($al['severity'] ?? '');   // the shared event-model whitelist
-        $rule = (string)($al['rule_key'] ?? '');
-        $msg  = (string)($al['message'] ?? '');
-        $title = 'Alert: ' . ($msg !== '' ? $msg : ($rule !== '' ? $rule : 'condition met'));
+        $copy = mp_operator_alert_language($al);
         $aid   = (int)($al['agent_id'] ?? 0);
         // Deep-link to the device Timeline tab, where this device's alert events are shown in context.
-        $items[] = $mk('alert', $sev, $title, $rule, $aid, (string)($al['opened_at'] ?? ''), 'agent.php?id=' . $aid . '&tab=timeline', $status);
+        $item = $mk('alert', $sev, $copy['title'], $copy['summary'], $aid, (string)($al['opened_at'] ?? ''), 'agent.php?id=' . $aid . '&tab=timeline', $status);
+        $item['technical_detail'] = $copy['technical_detail'];
+        $item['search'] .= ' ' . strtolower($copy['technical_detail']);
+        $items[] = $item;
     }
 
     // --- Offline / not-recently-seen devices. ---------------------------------------------------------
@@ -120,7 +135,7 @@ function work_queue_snapshot(array $alerts, array $patchFleet, array $agents, ar
         if (!empty($a['_online'])) continue;
         $aid = (int)($a['id'] ?? 0);
         if ($aid <= 0) continue;
-        $items[] = $mk('offline', 'warning', 'Offline', 'no recent check-in', $aid, (string)($a['last_seen_at'] ?? ''), 'agent.php?id=' . $aid, 'offline');
+        $items[] = $mk('offline', 'warning', 'This computer has not checked in', 'It may be turned off or disconnected. Check with the person using it.', $aid, (string)($a['last_seen_at'] ?? ''), 'agent.php?id=' . $aid, 'offline');
     }
 
     // --- Pending / critical updates (only when the update feature is on). ------------------------------
@@ -136,7 +151,13 @@ function work_queue_snapshot(array $alerts, array $patchFleet, array $agents, ar
             $title = $critical > 0
                 ? ($critical . ' critical update' . ($critical === 1 ? '' : 's') . ' pending')
                 : ($pending > 0 ? ($pending . ' update' . ($pending === 1 ? '' : 's') . ' pending') : 'Restart needed to finish updates');
-            $items[] = $mk('patch', $sev, $title, '', $aid, (string)($p['last_scan_at'] ?? ''), 'agent.php?id=' . $aid . '&tab=software', 'pending');
+            $detail = $reboot === 1 ? 'A restart is waiting. Check with the person using this computer before restarting it.' : 'Review the available updates and choose a suitable time with the client.';
+            $item = $mk('patch', $sev, $title, $detail, $aid, (string)($p['last_scan_at'] ?? ''), 'agent.php?id=' . $aid . '&tab=software', 'pending');
+            if ($reboot === 1 && $critical <= 0 && $pending <= 0) {
+                $item['title'] = 'A restart is waiting';
+                $item['review_label'] = 'Review restart';
+            }
+            $items[] = $item;
         }
     }
 
@@ -144,12 +165,15 @@ function work_queue_snapshot(array $alerts, array $patchFleet, array $agents, ar
     foreach ($failedJobs as $j) {
         $aid   = (int)($j['agent_id'] ?? 0);
         $st    = in_array($j['status'] ?? '', MP_EVENT_JOB_FAILED, true) ? (string)$j['status'] : 'error';
-        $jt    = (string)($j['job_type'] ?? 'command');
-        $title = 'Failed job: ' . $jt . ($st === 'expired' ? ' (expired)' : '');
+        $jt    = (string)($j['job_type'] ?? '');
+        $label = MP_EVENT_JOB_LABEL[$jt] ?? 'Command';
+        $title = $label . ($st === 'expired' ? ' did not finish in time' : ' reported a failure');
         $at    = (string)($j['finished_at'] ?? '') !== '' ? (string)$j['finished_at'] : (string)($j['created_at'] ?? '');
         // The job reader excludes archived agents, so $dev usually has the device; $mk falls back safely if not.
         // Deep-link to the device Console tab (recent commands + output live there).
-        $items[] = $mk('job', 'warning', $title, 'job #' . (int)($j['id'] ?? 0), $aid, $at, 'agent.php?id=' . $aid . '&tab=console', $st);
+        $item = $mk('job', 'warning', $title, 'Review what happened before trying it again.', $aid, $at, 'agent.php?id=' . $aid . '&tab=console', $st);
+        $item['technical_detail'] = 'Command #' . (int)($j['id'] ?? 0) . ' · ' . $st;
+        $items[] = $item;
     }
 
     // Sort by priority (desc), then most-recent first. 'at' is 'YYYY-MM-DD HH:MM:SS' UTC — string compare is chronological.
@@ -158,6 +182,13 @@ function work_queue_snapshot(array $alerts, array $patchFleet, array $agents, ar
         return strcmp((string)$y['at'], (string)$x['at']);
     });
 
+    // Preserve older command failures as explicit history; their occurrence is not a current
+    // unresolved condition. Unknown dates remain visible in current work, conservatively.
+    $history = array_values(array_filter($items, static fn (array $it): bool => $it['is_history']));
+    $items = array_values(array_filter($items, static fn (array $it): bool => !$it['is_history']));
+    $historyBefore = count($history);
+    $historyTruncated = $historyBefore > $cap;
+    if ($historyTruncated) $history = array_slice($history, 0, $cap);
     $totalBefore = count($items);
     $truncated = $totalBefore > $cap;
     if ($truncated) $items = array_slice($items, 0, $cap);
@@ -179,5 +210,10 @@ function work_queue_snapshot(array $alerts, array $patchFleet, array $agents, ar
         'total_before_cap' => $totalBefore,
         'cap'              => $cap,
         'patch_on'         => $patchOn,
+        'history_items'    => $history,
+        'history_totals'   => ['items' => count($history), 'jobs' => count($history)],
+        'history_truncated' => $historyTruncated,
+        'history_total_before_cap' => $historyBefore,
+        'recent_failure_days' => (int)(MP_WORK_RECENT_FAILURE_SECONDS / 86400),
     ];
 }

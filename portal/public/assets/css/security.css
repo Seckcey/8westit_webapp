@@ -1,0 +1,35 @@
+/* Computer security presentation; provider state and action gates remain server-owned. */
+.security-page{max-width:1440px;margin:0 auto;min-width:0}
+.security-page .page-head{align-items:flex-start;gap:18px}
+.security-page .page-head h2{margin:0}
+.security-page .stat-pills{flex-wrap:wrap;gap:8px}
+.security-scope{color:var(--slate);line-height:1.6;max-width:105ch;margin:12px 0 22px}
+.security-scope a{display:inline-block;margin-left:4px}
+.security-report-status{margin:0 0 22px;padding:0 0 0 16px;border-left:3px solid var(--line);font-size:.88rem;line-height:1.6}
+.security-report-status:empty{display:none}
+.security-report-status p{margin:6px 0}
+.security-page .card{min-width:0}
+.security-page .card h3{margin-top:0}
+.security-page .inline-form{display:flex;align-items:flex-end;flex-wrap:wrap;gap:14px}
+.security-page .inline-form label{display:grid;gap:6px;flex:1 1 210px;max-width:420px;min-width:0}
+.security-page .inline-form input,.security-page .inline-form select{width:100%;min-width:0}
+.security-table-wrap{max-width:100%;overflow-x:auto}
+.security-table-wrap table{min-width:740px}
+.security-page .grid td{overflow-wrap:anywhere;vertical-align:top}
+.security-page .kv dd{min-width:0;overflow-wrap:anywhere}
+.security-technical>summary{cursor:pointer;color:var(--ink);font-weight:650;line-height:1.5}
+.security-technical[open]>summary{margin-bottom:20px}
+.security-technical p{max-width:110ch;line-height:1.65}
+.security-technical h3{font-size:1rem}
+.security-technical .grid{margin:16px 0}
+.security-page summary:focus-visible,.security-table-wrap:focus-visible{outline:3px solid var(--blue);outline-offset:4px}
+#security-computer-detail,#security-provider-details,#security-sync-details,#security-license-details{scroll-margin-top:24px}
+@media(max-width:700px){
+  .security-page .page-head{flex-direction:column}
+  .security-page .stat-pills{justify-content:flex-start}
+  .security-page .inline-form label{max-width:none;flex-basis:100%}
+  .security-page .inline-form button{width:100%}
+  .security-page .card{padding:20px 16px}
+  .security-page .kv{grid-template-columns:minmax(0,1fr);gap:6px}
+  .security-page .kv dd{margin-bottom:12px}
+}

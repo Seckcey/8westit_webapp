@@ -82,20 +82,34 @@
     'deploy.client': {
       target: '[data-mp-tour="deploy-client"]',
       title: 'Choose the client',
-      description: 'Pick the business that owns this computer. Milepost uses that choice to keep the endpoint inside the correct tenant and client.',
+      description: 'Pick the business this computer belongs to. Its computers will stay organized under that client.',
+      pose: 'westy-point.png',
+      side: 'bottom'
+    },
+    'deploy.continue': {
+      target: '[data-mp-tour="deploy-continue"]',
+      title: 'Continue to the system choice',
+      description: 'Choose Continue after selecting the client. This step does not create a link or install anything.',
+      pose: 'westy-point.png',
+      side: 'top'
+    },
+    'deploy.system': {
+      target: '[data-mp-tour="deploy-system"]',
+      title: 'Choose the computer’s system',
+      description: 'Choose Windows, macOS, or Linux from the available options. Use the system on the computer you are adding.',
       pose: 'westy-point.png',
       side: 'bottom'
     },
     'deploy.options': {
       target: '[data-mp-tour="deploy-options"]',
-      title: 'Set the deployment options',
-      description: 'A site, name prefix, tags, and expiration can help organize future computers. The defaults are fine for the first test.',
+      title: 'Optional setup details',
+      description: 'You can expand these details to add a location or change the link’s expiration. The defaults are fine for your first computer.',
       pose: 'westy-heal.png',
       side: 'bottom'
     },
     'deploy.submit': {
       target: '[data-mp-tour="deploy-submit"]',
-      title: 'Generate the deployment',
+      title: 'Create the setup link',
       description: 'Choose this button yourself after reviewing the form. Milepost will then show the protected installer choices.',
       pose: 'westy-approve.png',
       side: 'top'
@@ -145,7 +159,7 @@
     'deploy.existing': {
       target: '[data-mp-tour="deploy-existing"]',
       title: 'Your deployment is still here',
-      description: 'Use the active link for the computer you are connecting. Copy the Windows link or Mac command from this list, then run it on that computer.',
+      description: 'Choose Continue setup beside an active link. You can return to the installer instructions without making another link.',
       pose: 'westy-heal.png',
       side: 'top'
     },
@@ -158,8 +172,8 @@
     },
     'onboarding.dashboard': {
       target: '[data-mp-tour="onboarding-dashboard"]',
-      title: 'Open your dashboard',
-      description: 'Choose this button to see the endpoint in Milepost. I\'ll be nearby whenever another guide is available.',
+      title: 'Open your computer list',
+      description: 'Choose this button to see the computer in Milepost. I\'ll be nearby whenever another guide is available.',
       pose: 'westy-point.png',
       side: 'top'
     }
@@ -171,6 +185,8 @@
     clientsCreate: ['clients.name', 'clients.submit'],
     clientsSuccess: ['clients.success', 'clients.navigate'],
     deployCreate: ['deploy.client', 'deploy.options', 'deploy.submit'],
+    deployChooseClient: ['deploy.client', 'deploy.continue'],
+    deployChooseSystem: ['deploy.system', 'deploy.options', 'deploy.submit'],
     deployReady: ['deploy.ready', 'deploy.windows', 'deploy.mac', 'deploy.navigate'],
     deployResume: ['deploy.existing', 'deploy.navigate'],
     onboardingWait: ['onboarding.wait', 'onboarding.poll'],
@@ -213,7 +229,8 @@
       deploymentCreated: isTrue(root.dataset.deploymentCreated || ''),
       agentSeen: isTrue(root.dataset.agentSeen || ''),
       newReady: isTrue(root.dataset.newReady || ''),
-      macEnabled: isTrue(root.dataset.macEnabled || '')
+      macEnabled: isTrue(root.dataset.macEnabled || ''),
+      setupStep: root.dataset.setupStep || ''
     };
   }
 
@@ -222,6 +239,8 @@
       return state.clientCreated ? SEQUENCES.clientsSuccess.slice() : SEQUENCES.clientsCreate.slice();
     }
     if (state.page === 'deploy') {
+      if (!state.newReady && state.setupStep === '1' && !state.deploymentCreated) return SEQUENCES.deployChooseClient.slice();
+      if (!state.newReady && state.setupStep === '2') return SEQUENCES.deployChooseSystem.slice();
       var deployScenes = state.newReady
         ? SEQUENCES.deployReady.slice()
         : (state.deploymentCreated
