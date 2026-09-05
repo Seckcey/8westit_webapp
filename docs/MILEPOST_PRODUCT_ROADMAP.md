@@ -8,6 +8,21 @@ Last revised: 2026-09-05.
 
 ### Current stopping point — 2026-09-05
 
+- **Coastmark device-count source — deployed, activated and accepted on 2026-09-05.**
+  Production is running `993ffa71899ab520918ce195970bb81c31057d8e`.
+  The next protected release must use
+  `expected_current_sha=993ffa71899ab520918ce195970bb81c31057d8e`.
+  PR #429's shared SNMP config-write lock and PR #456's dedicated signed billing snapshot
+  shipped together: exact-main CI `33952376469`, pre-audit `33952829350`, deploy
+  `33952906122`, and post-audit `33953204491` passed. Three application files changed,
+  none were deleted, and no migration ran. A separately approved protected config change
+  enabled only the billing channel for verified local tenant 1 / suite tenant 1 (`8west`).
+  Signed live acceptance returned the genuine Lifestyle count of zero, refused the same nonce
+  with 401, and refused an unknown customer with 404. Counts cover currently enrolled,
+  non-archived agents, including offline computers; Coastmark owns rates, frozen billing
+  evidence and draft invoices. This source does not reconstruct historical monthly usage.
+  Documentation-only main `43f7c25` did not replace the deployed state marker. Evidence:
+  [billing source release](deployment/COASTMARK_BILLING_SOURCE_RELEASE_2026_09_05.md).
 - **Guided staff experience — deployed and accepted on 2026-09-05.**
   PR #453 brings the approved Home and Add computer concepts to production for
   staff with little IT experience: simpler navigation, real-data Home, prominent
@@ -15,9 +30,7 @@ Last revised: 2026-09-05.
   computer setup, current-work/history separation, Reports, and clearer Alerts,
   Automatic fixes and Security views. Existing fleet controls, tenancy, identity,
   immutable delivery, permissions and action gates are preserved.
-- Production is running `1b62e3e4bfceeb4fa269274fe3cdc260083de64a`.
-  The next protected release must use
-  `expected_current_sha=1b62e3e4bfceeb4fa269274fe3cdc260083de64a`.
+- `1b62e3e4bfceeb4fa269274fe3cdc260083de64a` is now historical.
   Exact-main CI `33947780254`, protected audit `33948138835`, deploy
   `33948178744`, and zero-delta post-audit `33948245029` passed. The release
   changed 30 application files with no deletions, migration, configuration change,
@@ -102,8 +115,9 @@ Last revised: 2026-09-05.
   `949210df5bf0e15249de84e6ab0b4423443ef05b`, was installed, and passed the
   controlled 8 West Lifestyle onboarding test. The temporary identity worker
   was turned back off after the test.
-- Draft PR #429 (SNMP config lock) remains open and is separate work, not part
-  of the Westy troubleshooter release. PR #438 (Bitdefender Phase 2A controls)
+- PR #429 (SNMP config lock) merged as `0b91b6e3900e1978f7083f2bd3b26fc4b4cc9c49`
+  and deployed in the billing-source release above; it did not enable SNMP polling or scans.
+  PR #438 (Bitdefender Phase 2A controls)
   merged on 2026-09-04 as `5520895` and shipped inside the `e58af58` release;
   its activation is recorded under 6.1e below.
 
@@ -191,14 +205,17 @@ and two-tenant DB isolation green (a fixture stub was added for `westy_diag_sess
    runs 1.24.0+ and advertises `terminal`, the portal terminal page gates it off honestly
    ("needs agent 1.24.0").
 
-### Customer Service Tools ownership boundary (2026-08-26)
+### Customer Service Tools ownership boundary (updated 2026-09-05)
 
 Milepost supplies **tenant, asset, and telemetry context only**. Safeharbor owns help-desk operations,
 service workflows, versioned service-goal/SLA behavior, technician time and its approval trail, customer
 portal views, and scheduled archived delivery-tracked business reports. 8 West ID owns OIDC identity,
-tenant claims, roles, and preferences. Coastmark owns financial posting; the only planned seam is separately
-approved Safeharbor time becoming Coastmark **draft invoice lines**, never automatic approval, posting,
-sending, payment, or ledger mutation. Customer endpoint control is excluded from Customer Service Tools.
+tenant claims, roles, and preferences. Coastmark owns financial posting and approved billing workflows.
+Separately approved Safeharbor time may become Coastmark **draft invoice lines**. Milepost's dedicated
+[billing snapshot](contracts/COASTMARK_BILLING_SNAPSHOT_V1.md) now supplies current managed-device counts
+under its own signed tenant/customer contract; Coastmark owns the frozen evidence and rates. Neither
+source approves, posts, sends, pays or mutates a ledger automatically. Customer endpoint control is
+excluded from Customer Service Tools.
 
 Milepost's existing per-client executive report remains an **internal, read-only telemetry-context surface**
 for 8 West staff. It is not a customer portal, report-delivery engine, billing surface, or endpoint-control

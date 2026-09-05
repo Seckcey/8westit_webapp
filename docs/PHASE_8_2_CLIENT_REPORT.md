@@ -41,9 +41,11 @@ existing tables through the pure `mp_client_report()` (`portal/lib/client_report
 
 **What this is NOT:** not a customer-facing portal, not scheduled/automated report delivery, not billing,
 not customer endpoint control, and not a new data pipeline — every number comes from tables that already
-existed. Safeharbor owns those customer-service presentation and delivery surfaces. Coastmark's only planned
-customer-service seam is separately approved Safeharbor time becoming draft invoice lines; nothing here
-approves, posts, sends, pays, or mutates a ledger.
+existed. Safeharbor owns those customer-service presentation and delivery surfaces. Separately approved
+Safeharbor time may become Coastmark draft invoice lines. The separate
+[Milepost billing snapshot](contracts/COASTMARK_BILLING_SNAPSHOT_V1.md) supplies current device counts
+to Coastmark under its own signed contract; this report page remains telemetry context only.
+Nothing here approves, posts, sends, pays, or mutates a ledger.
 
 **Historical scoring note:** the repository-scoped Phase 8.2 `PARTIAL` score is preserved as a dated
 Milepost baseline, not recalculated from Safeharbor delivery. Current portal and report-delivery status is

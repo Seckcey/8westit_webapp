@@ -1,6 +1,7 @@
 {
-  "current": "1b62e3e4bfceeb4fa269274fe3cdc260083de64a",
+  "current": "993ffa71899ab520918ce195970bb81c31057d8e",
   "historical": [
+    "1b62e3e4bfceeb4fa269274fe3cdc260083de64a",
     "39b2acadedb0ceecc18f69a57196388edc65e915",
     "e58af585f3bdf201526af894c931635abb910b2b",
     "fad0212961b96a760e10e07e20239cda49151686",
@@ -100,6 +101,7 @@
     "596a2906447de0b465c7e665d7930adce124a591"
   ],
   "historicalNotes": {
+    "1b62e3e4bfceeb4fa269274fe3cdc260083de64a": "Guided staff experience (deploy 33948178744); superseded by shared SNMP config lock and Coastmark billing source, deploy 33952906122",
     "39b2acadedb0ceecc18f69a57196388edc65e915": "Installer signing-policy repair (deploy 33945544294); superseded by guided staff experience, deploy 33948178744",
     "e58af585f3bdf201526af894c931635abb910b2b": "Westy diagnostics follow-ups (deploy 33933151592); superseded by installer signing-policy repair, deploy 33945544294",
     "fad0212961b96a760e10e07e20239cda49151686": "Westy diagnostics picker fix release (deployed 2026-09-04, audit 33915021540, deploy 33915094171; superseded 2026-09-05 by the Westy diagnostics follow-ups release, deploy 33933151592)",
