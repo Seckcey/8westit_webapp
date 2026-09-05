@@ -41,10 +41,20 @@ rollout*. Both are wrong.
 
 ---
 
-## Product boundaries — Milepost vs Mission Control
+## Product boundaries — current suite and historical Mission Control
 
-Milepost and Mission Control are **separate products, repositories, applications, databases, deployments,
-and identity systems.** The identity/tenancy model is settled (Option C) and recorded in
+Current suite ownership is documented in the active product handoffs:
+[8 West ID](https://github.com/Seckcey/8_west_id/blob/master/README.md) owns identity and access;
+[Coastmark](https://github.com/Seckcey/coastmark/blob/main/docs/CURRENT_STATUS.md) owns billing;
+[Cloudline](https://github.com/Seckcey/8_west_cloudline/blob/main/README.md) owns Microsoft 365 management;
+and [Milepost](docs/MILEPOST_PRODUCT_ROADMAP.md) owns devices and endpoint operations.
+
+### Historical Mission Control architecture
+
+The retired Mission Control product's table below and Option C identity/tenancy model describe
+historical ownership, not the current suite split above. That design treated Milepost and Mission
+Control as **separate products, repositories, applications, databases, deployments, and identity systems**,
+as recorded in
 [`docs/MISSION_CONTROL_MILEPOST_IDENTITY_ARCHITECTURE.md`](docs/MISSION_CONTROL_MILEPOST_IDENTITY_ARCHITECTURE.md).
 
 | | **Milepost** | **Mission Control** |
@@ -52,6 +62,10 @@ and identity systems.** The identity/tenancy model is settled (Option C) and rec
 | Audience | Internal / operator-facing (8 West staff; later, scoped technicians) | Customer / business-owner facing |
 | Owns | Devices, agents, RMM telemetry, alerts, patching, scripts/automation, remote actions | Customer identity & accounts, billing, the executive UX |
 | System of record for | **Devices / endpoints** | **Business / customer identity** |
+
+The existing integration preservation contract below remains in force until a replacement is separately
+verified. Historical product labeling does not revoke its connection, grant or no-write restrictions.
+This documentation correction authorizes no API or database change.
 
 ### Mission Control protection rules (hard)
 
