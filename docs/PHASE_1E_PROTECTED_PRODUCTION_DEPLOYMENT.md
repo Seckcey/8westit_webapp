@@ -561,7 +561,7 @@ below are retained as historical evidence:
 > was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a
 > documentation-only PR does **not** change production or `expected_current_sha`.
 >
-> **Keep this in step with `CURRENT_PRODUCTION_SHA` in `tests/repo/_helpers.js`.** That constant is the single
+> **Keep this in step with `current` in `tests/repo/production_evidence.json`.** The helper exports that value as `CURRENT_PRODUCTION_SHA`, the single
 > source of truth for guards asserting what is live; this banner and the roadmap are checked against it. They
 > were allowed to drift apart once — the guards then demanded a SHA that had not been production for two
 > releases — which is exactly why there is now one constant and this note.

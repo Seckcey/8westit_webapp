@@ -17,6 +17,7 @@
  */
 
 const test = require('node:test');
+const { selected } = require('../../tools/ci/plan');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -30,12 +31,12 @@ const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 const readMac = (f) => fs.readFileSync(path.join(MAC, f), 'utf8');
 
 /* ── 1. Go vet + unit tests. ──────────────────────────────────────────────────────────────────────── */
-test('agent-mac go vet + go test pass', (t) => {
+test('agent-mac go vet + go test pass', { skip: !selected('mac') && 'macOS agent inputs unchanged' }, (t) => {
   assert.ok(fs.existsSync(path.join(MAC, 'go.mod')), 'agent-mac/go.mod must exist');
   const runGo = (args) => execFileSync('go', args, { cwd: MAC, encoding: 'utf8', env: { ...process.env } });
   try {
     runGo(['vet', './...']);
-    const out = runGo(['test', './...']);
+    const out = runGo(['test', '-count=1', '-timeout=120s', './...']);
     assert.match(out, /\bok\b|no test files/, out);
   } catch (e) {
     if (e && e.code === 'ENOENT') {

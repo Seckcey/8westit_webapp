@@ -235,57 +235,8 @@ const DEFERRED_ON_PULL_REQUEST = Object.freeze([
   'onboarding-browser',
 ]);
 
-/** Read the gate's exact pull-request-only skipped-job allowlist, or fail closed with null. */
-function pullRequestSkipAllowlist(block) {
-  const match = stripComments(block).match(
-    /if \[ "\$GITHUB_EVENT_NAME" = "pull_request" \] && \[ "\$result" = "skipped" \]; then\s+case "\$name" in\s+([a-z-]+(?:\|[a-z-]+)*)\)\s+echo "deferred \$name -> main"\s+continue\s+;;\s+esac\s+fi/m
-  );
-  return match ? match[1].split('|') : null;
-}
-
-/** Pin the gate's result fold and final nonzero exit around the exact PR-deferred policy. */
-function ciGatePolicyViolations(block) {
-  const code = stripComments(block);
-  const violations = [];
-  const resultConditions = (code.match(/^\s*if \[[^\n]*\$result[^\n]*\]; then\s*$/gm) || [])
-    .map((line) => line.trim());
-  const expectedConditions = [
-    'if [ "$result" = "success" ]; then',
-    'if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ "$result" = "skipped" ]; then',
-  ];
-  if (JSON.stringify(resultConditions) !== JSON.stringify(expectedConditions)) {
-    violations.push('result-conditions');
-  }
-
-  const allowlist = pullRequestSkipAllowlist(code);
-  if (!allowlist || JSON.stringify([...allowlist].sort()) !==
-      JSON.stringify([...DEFERRED_ON_PULL_REQUEST].sort())) {
-    violations.push('skip-allowlist');
-  }
-
-  if ((code.match(/\bcontinue\b/g) || []).length !== 2) violations.push('continue-count');
-
-  const statusAssignments = (code.match(/^\s*status\s*=[^\n]+$/gm) || []).map((line) => line.trim());
-  if (JSON.stringify(statusAssignments) !== JSON.stringify(['status=0', 'status=1'])) {
-    violations.push('status-assignments');
-  }
-
-  const resultAssignments = (code.match(/^\s*result\s*=[^\n]+$/gm) || []).map((line) => line.trim());
-  if (JSON.stringify(resultAssignments) !== JSON.stringify(['result="${entry#*:}"'])) {
-    violations.push('result-assignment');
-  }
-
-  if (!/fi\s+echo "FAILED  \$name -> '\$result'"\s+status=1\s+done/m.test(code)) {
-    violations.push('failure-fallback');
-  }
-  if (!/done\s+if \[ "\$status" -ne 0 \]; then\s+echo ""\s+echo "ci-gate FAILED\. A mandatory job did not succeed\."\s+exit 1\s+fi\s+echo ""\s+echo "ci-gate passed for \$GITHUB_EVENT_NAME\."/m.test(code)) {
-    violations.push('final-status-exit');
-  }
-  if (/\b(?:break|return)\b|\bexit\s+0\b/.test(code)) violations.push('early-success-path');
-  return violations;
-}
-
 const CI_GATE_RESULTS = Object.freeze([
+  ['scope', 'R_SCOPE'],
   ['repo-guards', 'R_REPO_GUARDS'],
   ['agent-macos-native', 'R_AGENT_MACOS'],
   ['shellcheck', 'R_SHELLCHECK'],
@@ -297,31 +248,6 @@ const CI_GATE_RESULTS = Object.freeze([
   ['authenticode-readiness', 'R_AUTHENTICODE'],
   ['onboarding-browser', 'R_ONBOARDING_BROWSER'],
 ]);
-
-/** Require every ci-gate dependency to be bound to, and checked through, its exact job result. */
-function ciGateResultViolations(block) {
-  const code = stripComments(block);
-  const violations = [];
-  const envSection = code.match(/^\s{8}env:\s*$([\s\S]*?)^\s{8}run:\s*\|\s*$/m);
-  const runSection = code.match(/^\s{8}run:\s*\|\s*$([\s\S]*)$/m);
-  const loopSection = runSection && runSection[1].match(/^\s*for entry in\s*\\\s*$([\s\S]*?)^\s*do\s*$/m);
-  const bindings = envSection
-    ? envSection[1].split(/\r?\n/).map((line) =>
-      line.match(/^\s+(R_[A-Z_]+):\s*\$\{\{\s*needs\.([a-z-]+)\.result\s*\}\}\s*$/)).filter(Boolean)
-    : [];
-  const statusChecks = loopSection
-    ? loopSection[1].split(/\r?\n/).map((line) =>
-      line.match(/^\s*"([a-z-]+):\$\{(R_[A-Z_]+):-<did-not-run>\}"\s*\\?\s*$/)).filter(Boolean)
-    : [];
-
-  for (const [jobId, variable] of CI_GATE_RESULTS) {
-    const exactBindings = bindings.filter((match) => match[1] === variable && match[2] === jobId);
-    const exactStatusChecks = statusChecks.filter((match) => match[1] === jobId && match[2] === variable);
-    if (exactBindings.length !== 1) violations.push(`result-binding:${jobId}`);
-    if (exactStatusChecks.length !== 1) violations.push(`status-check:${jobId}`);
-  }
-  return violations;
-}
 
 const SHELLCHECK_VERSION = '0.11.0';
 const SHELLCHECK_SHA256 = '8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198';
@@ -605,14 +531,15 @@ test('the workflow token is read-only and grants no write scope at any level', (
 
 /* ── 5-7. Secrets, environments, runners ────────────────────────────────────────────────────────── */
 
-test('no secret or auto-provided token is deliberately exposed', () => {
-  const hits = SECRET_CONTEXTS.filter((s) => s.re.test(CODE)).map((s) => s.name);
-  assert.deepEqual(
-    hits, [],
-    'The workflow exposes a secret or the auto-provided token: ' + hits.join(', ') + '\n' +
-      'It must reference no repository/environment secret, and must not deliberately pass the read-only\n' +
-      'GITHUB_TOKEN (${{ github.token }}) or dump all secrets via toJSON(secrets) into a command or env var.'
-  );
+test('only the history planner receives the read-only automatic token', () => {
+  const scope = jobBlock(CODE, 'scope');
+  assert.match(scope, /permissions:\s*\n\s*contents: read\s*\n\s*actions: read/);
+  const allowed = '          GH_TOKEN: ${{ github.token }}';
+  assert.equal(scope.split(allowed).length - 1, 1, 'one exact token binding for the planner');
+  assert.match(scope, /env:\s*\n\s*GH_TOKEN: \$\{\{ github.token \}\}\s*\n\s*run: \|\s*\n\s*set -euo pipefail\s*\n\s*node tools\/ci\/plan\.js\s*$/);
+  const sanitized = CODE.replace(scope, scope.replace(allowed, ''));
+  assert.deepEqual(SECRET_CONTEXTS.filter(s => s.re.test(sanitized)).map(s => s.name), [],
+    'repository/environment secrets and token bindings outside the planner remain forbidden');
 });
 
 test('no protected environment is configured', () => {
@@ -783,81 +710,22 @@ test('the ten substantive jobs exist', () => {
   }
 });
 
-test('pull requests run the five mandatory lanes and defer exactly the five heavyweight lanes', () => {
-  for (const job of REQUIRED_ON_PULL_REQUEST) {
+const SCOPED_JOBS = Object.freeze({
+  'realtime-backend': 'realtime', 'php-lint': 'portal', 'portal-db-tenancy': 'portal',
+  'agent-macos-native': 'mac', 'agent-linux': 'linux', 'agent-windows': 'windows',
+  'authenticode-readiness': 'windows', 'onboarding-browser': 'portal',
+});
+
+test('affected jobs use the exact planner flag and retain the native PR deferral', () => {
+  for (const job of ['scope', 'repo-guards', 'shellcheck']) assert.doesNotMatch(jobBlock(CODE, job), /^ {4}if:/m);
+  for (const [job, scope] of Object.entries(SCOPED_JOBS)) {
     const block = jobBlock(CODE, job);
-    assert.ok(block.length > 0, `${job} must be readable`);
-    assert.doesNotMatch(
-      block,
-      /^ {4}if:/m,
-      `${job} is mandatory on pull requests and must not have a job-level skip condition`
-    );
+    const deferred = DEFERRED_ON_PULL_REQUEST.includes(job);
+    const expected = "    if: ${{ " + (deferred ? "github.event_name != 'pull_request' && " : '') + "needs.scope.outputs." + scope + " == 'true' }}";
+    assert.deepEqual(block.match(/^ {4}if:.*$/gm), [expected], job);
+    assert.match(block, /^ {4}needs: scope$/m, job);
   }
-
-  for (const job of DEFERRED_ON_PULL_REQUEST) {
-    const block = jobBlock(CODE, job);
-    assert.ok(block.length > 0, `${job} must be readable`);
-    const conditions = block.match(/^ {4}if:.*$/gm) || [];
-    assert.deepEqual(
-      conditions,
-      ["    if: ${{ github.event_name != 'pull_request' }}"],
-      `${job} must be skipped only on pull_request and remain mandatory on main/workflow_dispatch`
-    );
-  }
-
-  const gate = jobBlock(CODE, 'ci-gate');
-  const allowlist = pullRequestSkipAllowlist(gate);
-  assert.ok(allowlist, 'ci-gate must have a readable pull_request + skipped exception');
-  assert.deepEqual(
-    [...allowlist].sort(),
-    [...DEFERRED_ON_PULL_REQUEST].sort(),
-    'ci-gate may accept skipped results only for the five heavyweight pull-request lanes'
-  );
-
-  assert.deepEqual(
-    ciGatePolicyViolations(gate),
-    [],
-    'ci-gate must have no acceptance path beyond success or the exact PR-deferred allowlist'
-  );
-
-  assert.equal(
-    pullRequestSkipAllowlist(gate.replace('"pull_request"', '"push"')),
-    null,
-    'the guard must reject an exception that applies outside pull requests'
-  );
-  assert.equal(
-    pullRequestSkipAllowlist(gate.replace('"skipped"', '"failure"')),
-    null,
-    'the guard must reject an exception that accepts failures'
-  );
-  assert.ok(
-    ciGatePolicyViolations(
-      gate.replace(
-        '            echo "FAILED  $name',
-        '            if [ "$result" = "cancelled" ]; then continue; fi\n            echo "FAILED  $name'
-      )
-    ).length > 0,
-    'the guard must reject an additional cancelled-result bypass'
-  );
-  assert.ok(
-    ciGatePolicyViolations(gate.replace('[ "$status" -ne 0 ]', '[ "$status" -eq 0 ]'))
-      .includes('final-status-exit'),
-    'the guard must reject an inverted final failure test'
-  );
-  assert.ok(
-    ciGatePolicyViolations(
-      gate.replace(
-        '          if [ "$status" -ne 0 ]; then',
-        '          status=$((status-status))\n          if [ "$status" -ne 0 ]; then'
-      )
-    ).includes('status-assignments'),
-    'the guard must reject a nonliteral status reset after the result fold'
-  );
-  assert.ok(
-    ciGatePolicyViolations(gate.replace('result="${entry#*:}"', 'result="success"'))
-      .includes('result-assignment'),
-    'the guard must reject rewriting a dependency result to success'
-  );
+  assert.match(jobBlock(CODE, 'repo-guards'), /MILEPOST_CI_PLAN: \$\{\{ needs.scope.outputs.plan \}\}/);
 });
 
 test('required clean Windows CI proves the exact RustDesk release hash and vendor signature', () => {
@@ -891,8 +759,7 @@ test('the Linux agent job pins Go and proves native/race/cross-package contracts
     'setup-go must stay on the reviewed full v6.5.0 commit SHA');
   assert.match(block, /go-version:\s*'1\.26\.5'/,
     'the toolchain must be exact rather than inheriting mutable runner Go');
-  assert.match(block, /cache:\s*false/,
-    'Go cache restore/save is unnecessary cross-run state for this standard-library-only module');
+  assert.match(block, /cache:\s*true\s*\n\s*cache-dependency-path: agent-linux\/go\.mod/, 'Go download/build cache is keyed to the module; tests still execute');
   assert.match(block, /\[ "\$installed_go" != 'go1\.26\.5' \]/,
     'the job must verify the resolved toolchain before testing');
   assert.match(block, /expected_agent_executables=\([\s\S]*?git ls-files --stage -- "\$script"[\s\S]*?"\$mode" != '100755'/,
@@ -911,7 +778,7 @@ test('the macOS agent has a fixed native Darwin/CGO race gate', () => {
   assert.match(block, /runs-on:\s*macos-15/, 'the native agent gate must use the fixed macOS 15 runner');
   assert.match(block, /uses:\s*actions\/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e/, 'the native agent gate must use the reviewed setup-go pin');
   assert.match(block, /go-version:\s*'1\.26\.5'/, 'the native agent gate must use the exact reviewed Go patch');
-  assert.match(block, /cache:\s*false/, 'the native agent gate must not use a mutable cross-run Go cache');
+  assert.match(block, /cache:\s*true\s*\n\s*cache-dependency-path: agent-mac\/go\.mod/, 'Go cache keys include the module; race tests still execute');
   assert.match(block, /test "\$\(go env GOOS\)" = "darwin"/, 'the native gate must prove it is running on Darwin');
   assert.match(block, /test "\$\(go env GOARCH\)" = "arm64"/, 'the native gate must prove it is running on Apple Silicon');
   assert.match(block, /test "\$\(go env CGO_ENABLED\)" = "1"/, 'the native gate must prove the race detector has CGO support');
@@ -923,57 +790,44 @@ test('the macOS agent has a fixed native Darwin/CGO race gate', () => {
   assert.match(block, /CGO_ENABLED=0 go build -trimpath -ldflags "-s -w"/, 'the native gate must compile the release-equivalent production binary');
 });
 
-test('ci-gate exists, depends on every substantive job, and enforces the exact PR skip policy', () => {
-  assert.ok(/^\s{2}ci-gate:\s*$/m.test(CODE), 'the ci-gate job must exist');
-
+test('ci-gate depends on every substantive job, always runs and holds no permissions', () => {
   const gate = jobBlock(CODE, 'ci-gate');
-  assert.ok(gate.length > 0, 'the ci-gate job block must be readable');
+  const needs = gate.match(/needs:\s*\[([^\]]+)\]/)[1].split(',').map(s => s.trim()).sort();
+  assert.deepEqual(needs, CI_GATE_RESULTS.map(([job]) => job).sort());
+  assert.match(gate, /if: \$\{\{ always\(\) \}\}/);
+  assert.match(gate, /permissions: \{\}/);
+  assert.doesNotMatch(gate, /actions\/checkout/);
+  assert.match(gate, /CI_NEEDS: \$\{\{ toJSON\(needs\) \}\}/);
+});
 
-  const needs = CODE.match(/ci-gate:[\s\S]*?needs:\s*\[([^\]]+)\]/);
-  assert.ok(needs, 'ci-gate must declare `needs:`');
-  const list = needs[1].split(',').map((s) => s.trim()).sort();
-  assert.deepEqual(
-    list, ['agent-linux', 'agent-macos-native', 'agent-windows', 'authenticode-readiness', 'onboarding-browser', 'php-lint', 'portal-db-tenancy', 'realtime-backend', 'repo-guards', 'shellcheck'],
-    'ci-gate must depend on ALL ten substantive jobs. Found: ' + list.join(', ')
-  );
-
-  // always() is what stops a skipped/cancelled dependency from silently presenting as green.
-  assert.ok(
-    /ci-gate:[\s\S]*?if:\s*\$\{\{\s*always\(\)\s*\}\}/.test(CODE),
-    'ci-gate must use `if: ${{ always() }}` so it still runs — and fails — when a dependency is skipped or cancelled'
-  );
-  assert.ok(
-    /ci-gate:[\s\S]*?permissions:\s*\{\}/.test(CODE),
-    'ci-gate must hold no permissions'
-  );
-  assert.ok(
-    !/ci-gate:[\s\S]*?uses:\s*actions\/checkout/.test(CODE),
-    'ci-gate must not check out the repository'
-  );
-  // It must actually compare against "success" — not merely depend on the jobs.
-  assert.ok(
-    /ci-gate:[\s\S]*?"success"|ci-gate:[\s\S]*?'success'|ci-gate:[\s\S]*?=\s*success/.test(CODE),
-    'ci-gate must explicitly require each dependency to have concluded `success`'
-  );
-
-  assert.deepEqual(
-    ciGateResultViolations(gate),
-    [],
-    'ci-gate result contract violations: ' + ciGateResultViolations(gate).join(', ')
-  );
-
-  for (const [jobId, variable] of CI_GATE_RESULTS) {
-    const binding = `${variable}: ` + '${{ needs.' + jobId + '.result }}';
-    const statusEntry = `"${jobId}:` + '${' + variable + ':-<did-not-run>}"';
-    assert.ok(
-      ciGateResultViolations(gate.replace(binding, `# ${binding}`)).includes(`result-binding:${jobId}`),
-      `ci-gate guard must catch removal of the ${jobId} result binding`
-    );
-    assert.ok(
-      ciGateResultViolations(gate.replace(statusEntry, `# ${statusEntry}`)).includes(`status-check:${jobId}`),
-      `ci-gate guard must catch removal of the ${jobId} status check`
-    );
+test('the actual gate script rejects failed, cancelled, missing and unexplained-skipped checks', () => {
+  const vm = require('node:vm');
+  const gate = jobBlock(RAW, 'ci-gate').replace(/\r\n/g, '\n');
+  const script = gate.match(/node <<'NODE'\n([\s\S]*?)^          NODE/m)[1].replace(/^          /gm, '');
+  const sha = 'a'.repeat(40);
+  const scopes = ['portal', 'windows', 'mac', 'linux', 'realtime', 'deploy'];
+  function run(flags, event, mutate = () => {}) {
+    const plan = { version: 1, sha, ...Object.fromEntries(scopes.map(scope => [scope, flags])) };
+    const needs = Object.fromEntries(CI_GATE_RESULTS.map(([job]) => [job, { result: 'success' }]));
+    needs.scope.outputs = { plan: JSON.stringify(plan) };
+    for (const [job, scope] of Object.entries(SCOPED_JOBS)) {
+      if (!plan[scope] || (event === 'pull_request' && DEFERRED_ON_PULL_REQUEST.includes(job))) needs[job].result = 'skipped';
+    }
+    mutate(needs);
+    return vm.runInNewContext(script, { process: { env: { CI_NEEDS: JSON.stringify(needs), GITHUB_SHA: sha, GITHUB_EVENT_NAME: event } }, console: { log() {} } });
   }
+  for (const event of ['push', 'pull_request', 'workflow_dispatch']) {
+    assert.doesNotThrow(() => run(true, event));
+    assert.doesNotThrow(() => run(false, event));
+    for (const [job] of CI_GATE_RESULTS) for (const result of ['failure', 'cancelled', undefined]) {
+      assert.throws(() => run(true, event, needs => { needs[job].result = result; }), job + ':' + result);
+    }
+  }
+  for (const [job] of CI_GATE_RESULTS) assert.throws(() => run(true, 'push', needs => { needs[job].result = 'skipped'; }), job);
+  assert.throws(() => run(false, 'push', needs => { needs.scope.outputs.plan = '{}'; }));
+  assert.throws(() => run(false, 'push', needs => { needs.scope.outputs.plan = needs.scope.outputs.plan.replace(sha, 'b'.repeat(40)); }));
+  assert.throws(() => run(false, 'push', needs => { delete needs['php-lint']; }));
+  assert.throws(() => run(false, 'push', needs => { needs.extra = { result: 'success' }; }));
 });
 
 test('the required test commands are actually present', () => {

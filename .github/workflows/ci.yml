@@ -1,9 +1,9 @@
 # Milepost CI — Phase 1B baseline.
 #
-# This workflow is TEST-ONLY. Pull requests run the fast security/application lanes below; heavyweight
-# OS-native, database, packaging, signing, and browser proofs run on push to main or workflow_dispatch.
-# The full matrix therefore still validates every merged revision, without paying for it once per PR
-# update and then again immediately after merge.
+# This workflow is TEST-ONLY. Pull requests run the affected security/application lanes below.
+# Native/package proofs run for affected components on main; manual runs validate every component.
+# Main compares against the last successful ancestor CI, including changes from failed/cancelled pushes.
+# Static security guards always run; unrelated deployment/migration scenarios are omitted explicitly.
 #
 # Security constraints remain load-bearing: pull_request_target is banned, permissions are read-only,
 # actions are SHA-pinned, no secrets/environments/self-hosted runners are allowed, and nothing deploys.
@@ -24,8 +24,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scope:
+    name: Select affected checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+      portal: ${{ steps.plan.outputs.portal }}
+      windows: ${{ steps.plan.outputs.windows }}
+      mac: ${{ steps.plan.outputs.mac }}
+      linux: ${{ steps.plan.outputs.linux }}
+      realtime: ${{ steps.plan.outputs.realtime }}
+      deploy: ${{ steps.plan.outputs.deploy }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Select checks from verified history
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node tools/ci/plan.js
+
   repo-guards:
     name: Repository guards
+    needs: scope
+    env:
+      MILEPOST_CI_PLAN: ${{ needs.scope.outputs.plan }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -41,20 +73,22 @@ jobs:
           node-version: '22'
 
       - name: Set up Go for the macOS agent
+        if: ${{ needs.scope.outputs.mac == 'true' }}
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: '1.26.5'
-          cache: false
+          cache: true
+          cache-dependency-path: agent-mac/go.mod
 
       - name: Run macOS agent checks
+        if: ${{ needs.scope.outputs.mac == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
           cd agent-mac
           go version
           test -z "$(gofmt -l .)"
-          go vet ./...
-          go test -count=1 -timeout=120s ./...
+          # Vet and uncached unit tests execute once in agent_mac.test.js below.
           GOOS=darwin GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/milepost-agent-arm64" .
           GOOS=darwin GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/milepost-agent-amd64" .
 
@@ -67,7 +101,8 @@ jobs:
 
   agent-macos-native:
     name: macOS agent native tests
-    if: ${{ github.event_name != 'pull_request' }}
+    needs: scope
+    if: ${{ github.event_name != 'pull_request' && needs.scope.outputs.mac == 'true' }}
     runs-on: macos-15
     timeout-minutes: 10
     steps:
@@ -80,7 +115,8 @@ jobs:
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: '1.26.5'
-          cache: false
+          cache: true
+          cache-dependency-path: agent-mac/go.mod
 
       - name: Run native vet, race, and build checks
         shell: bash
@@ -237,6 +273,8 @@ jobs:
 
   realtime-backend:
     name: Real-time backend tests
+    needs: scope
+    if: ${{ needs.scope.outputs.realtime == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -250,6 +288,8 @@ jobs:
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: realtime/backend/package-lock.json
 
       - name: Install (locked, no lifecycle scripts)
         shell: bash
@@ -267,6 +307,8 @@ jobs:
 
   php-lint:
     name: PHP lint
+    needs: scope
+    if: ${{ needs.scope.outputs.portal == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -551,6 +593,8 @@ jobs:
 
   portal-db-tenancy:
     name: Two-tenant DB isolation suite
+    needs: scope
+    if: ${{ needs.scope.outputs.portal == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
@@ -630,7 +674,8 @@ jobs:
 
   agent-linux:
     name: Linux agent native tests + packages
-    if: ${{ github.event_name != 'pull_request' }}
+    needs: scope
+    if: ${{ github.event_name != 'pull_request' && needs.scope.outputs.linux == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -644,7 +689,8 @@ jobs:
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: '1.26.5'
-          cache: false
+          cache: true
+          cache-dependency-path: agent-linux/go.mod
 
       - name: Verify Go, formatting, and executable source modes
         shell: bash
@@ -717,7 +763,8 @@ jobs:
 
   agent-windows:
     name: Windows agent build + assertion harness
-    if: ${{ github.event_name != 'pull_request' }}
+    needs: scope
+    if: ${{ github.event_name != 'pull_request' && needs.scope.outputs.windows == 'true' }}
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
@@ -760,7 +807,8 @@ jobs:
 
   authenticode-readiness:
     name: Authenticode readiness
-    if: ${{ github.event_name != 'pull_request' }}
+    needs: scope
+    if: ${{ github.event_name != 'pull_request' && needs.scope.outputs.windows == 'true' }}
     runs-on: windows-2022
     timeout-minutes: 40
     steps:
@@ -862,7 +910,8 @@ jobs:
 
   onboarding-browser:
     name: Westy browser contracts
-    if: ${{ github.event_name != 'pull_request' }}
+    needs: scope
+    if: ${{ github.event_name != 'pull_request' && needs.scope.outputs.portal == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -912,65 +961,43 @@ jobs:
     name: ci-gate
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [repo-guards, agent-macos-native, shellcheck, realtime-backend, php-lint, portal-db-tenancy, agent-linux, agent-windows, authenticode-readiness, onboarding-browser]
+    needs: [scope, repo-guards, agent-macos-native, shellcheck, realtime-backend, php-lint, portal-db-tenancy, agent-linux, agent-windows, authenticode-readiness, onboarding-browser]
     if: ${{ always() }}
     permissions: {}
     steps:
-      - name: Require the event's mandatory jobs to have concluded successfully
+      - name: Require every selected check to succeed
         shell: bash
         env:
-          R_REPO_GUARDS: ${{ needs.repo-guards.result }}
-          R_AGENT_MACOS: ${{ needs.agent-macos-native.result }}
-          R_SHELLCHECK: ${{ needs.shellcheck.result }}
-          R_REALTIME: ${{ needs.realtime-backend.result }}
-          R_PHP_LINT: ${{ needs.php-lint.result }}
-          R_PORTAL_DB: ${{ needs.portal-db-tenancy.result }}
-          R_AGENT_LINUX: ${{ needs.agent-linux.result }}
-          R_AGENT: ${{ needs.agent-windows.result }}
-          R_AUTHENTICODE: ${{ needs.authenticode-readiness.result }}
-          R_ONBOARDING_BROWSER: ${{ needs.onboarding-browser.result }}
+          CI_NEEDS: ${{ toJSON(needs) }}
         run: |
           set -euo pipefail
-          status=0
-          for entry in \
-            "repo-guards:${R_REPO_GUARDS:-<did-not-run>}" \
-            "agent-macos-native:${R_AGENT_MACOS:-<did-not-run>}" \
-            "shellcheck:${R_SHELLCHECK:-<did-not-run>}" \
-            "realtime-backend:${R_REALTIME:-<did-not-run>}" \
-            "php-lint:${R_PHP_LINT:-<did-not-run>}" \
-            "portal-db-tenancy:${R_PORTAL_DB:-<did-not-run>}" \
-            "agent-linux:${R_AGENT_LINUX:-<did-not-run>}" \
-            "agent-windows:${R_AGENT:-<did-not-run>}" \
-            "authenticode-readiness:${R_AUTHENTICODE:-<did-not-run>}" \
-            "onboarding-browser:${R_ONBOARDING_BROWSER:-<did-not-run>}"
-          do
-            name="${entry%%:*}"
-            result="${entry#*:}"
-            if [ "$result" = "success" ]; then
-              echo "ok      $name"
-              continue
-            fi
-
-            # PRs deliberately defer the expensive full-matrix jobs to the
-            # post-merge main run. Only these exact jobs may be skipped there.
-            if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ "$result" = "skipped" ]; then
-              case "$name" in
-                agent-macos-native|agent-linux|agent-windows|authenticode-readiness|onboarding-browser)
-                  echo "deferred $name -> main"
-                  continue
-                  ;;
-              esac
-            fi
-
-            echo "FAILED  $name -> '$result'"
-            status=1
-          done
-
-          if [ "$status" -ne 0 ]; then
-            echo ""
-            echo "ci-gate FAILED. A mandatory job did not succeed."
-            exit 1
-          fi
-          echo ""
-          echo "ci-gate passed for $GITHUB_EVENT_NAME."
-          echo "NOTE: green CI does not authorize deployment. Merging is not deployment."
+          node <<'NODE'
+          const needs = JSON.parse(process.env.CI_NEEDS);
+          const plan = JSON.parse(needs.scope?.outputs?.plan || 'null');
+          const scopes = ['portal', 'windows', 'mac', 'linux', 'realtime', 'deploy'];
+          if (needs.scope?.result !== 'success' || plan?.version !== 1 ||
+              !/^[0-9a-f]{40}$/.test(plan.sha || '') || plan.sha !== process.env.GITHUB_SHA ||
+              scopes.some(scope => typeof plan[scope] !== 'boolean')) throw new Error('CI selection is missing or invalid');
+          const deferred = process.env.GITHUB_EVENT_NAME === 'pull_request';
+          const required = {
+            'scope': true,
+            'repo-guards': true,
+            'shellcheck': true,
+            'realtime-backend': plan.realtime,
+            'php-lint': plan.portal,
+            'portal-db-tenancy': plan.portal,
+            'agent-macos-native': !deferred && plan.mac,
+            'agent-linux': !deferred && plan.linux,
+            'agent-windows': !deferred && plan.windows,
+            'authenticode-readiness': !deferred && plan.windows,
+            'onboarding-browser': !deferred && plan.portal,
+          };
+          if (Object.keys(needs).sort().join() !== Object.keys(required).sort().join()) throw new Error('Unexpected CI job set');
+          for (const [job, mustRun] of Object.entries(required)) {
+            const result = needs[job]?.result;
+            if (result !== 'success' && !(result === 'skipped' && mustRun === false)) {
+              throw new Error(job + ' did not succeed: ' + result);
+            }
+            console.log(job + ': ' + result + (mustRun ? ' (required)' : ' (outside selected scope)'));
+          }
+          NODE

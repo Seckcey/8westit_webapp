@@ -31,8 +31,10 @@ Control changes.
 **Deliberately absent:** `pull_request_target`, `workflow_run`, `schedule`, `repository_dispatch`,
 `release`, `deployment`, `deployment_status`.
 
-**No path filters.** A documentation-only or test-only change must still exercise the guards — those are
-exactly the changes that quietly weaken them.
+**No workflow-level path filters.** Every revision still runs the static security guards and final gate.
+The current component selection policy, fallback behavior and dependency caches are documented in
+[CI release efficiency](CI_RELEASE_EFFICIENCY.md). Unrelated native builds and simulated migrations are
+selected at job/scenario level; workflow and shared-test changes still select full validation.
 
 ### Why `pull_request_target` is prohibited
 
@@ -54,8 +56,8 @@ permissions:
   contents: read
 ```
 
-That is the whole grant. Every other scope is withheld by omission — no `actions`, `checks`,
-`pull-requests`, `packages`, `deployments`, or `id-token` write. The `ci-gate` job holds
+The history-selection job additionally requests `actions: read` to find a successful ancestor push CI.
+Every write scope is withheld — no `checks`, `pull-requests`, `packages`, `deployments`, or `id-token` write. The `ci-gate` job holds
 `permissions: {}` — literally nothing.
 
 ### Secrets and the automatic token
@@ -64,13 +66,12 @@ That is the whole grant. Every other scope is withheld by omission — no `actio
 for a fork `pull_request`: exposing a secret to it would be trusting every PR author with it.
 
 Be precise about what still exists: GitHub **always** injects an automatic `GITHUB_TOKEN` / `github.token`
-into a workflow, even when no `secrets.*` is used. Here that token is limited to **`contents: read`**, and
+into a workflow, even when no `secrets.*` is used. That token is limited to read access, and
 `persist-credentials: false` on every checkout keeps it out of the workspace git config where a later step
-could read it. The workflow must not *deliberately* hand that token to a command or a custom env var either
-— the guard rejects `${{ github.token }}`, `${{ toJSON(secrets) }}`, and `secrets.*` in any form. So the
-accurate statement is not "there are no secrets" but: **no repository/environment secret is exposed, and
-the one token that always exists is read-only and is not surfaced into commands.** The guard fails the
-build if any of that changes.
+could read it. The sole deliberate token binding is `GH_TOKEN` in the history-selection step, which makes
+a bounded read-only Actions API query. The guard rejects every other token binding, `${{ toJSON(secrets) }}`
+and `secrets.*`. Repository/environment secrets remain unavailable. Missing history expands testing to
+the full suite; it never produces an assumed-success baseline.
 
 ### Why self-hosted runners are prohibited
 
@@ -101,15 +102,17 @@ Each SHA was resolved from the GitHub API and verified to be a real commit in th
 not typed from memory.
 
 **No third-party action is used.** PHP 8.3 ships preinstalled on `ubuntu-24.04`, so no `setup-php` action is
-needed. Mac M1 deliberately adds GitHub's SHA-pinned `setup-go` action with exact Go 1.26.5 and caching
-disabled, because the Darwin-only no-follow I/O helpers must compile for both supported architectures.
+needed. Mac M1 uses GitHub's SHA-pinned `setup-go` action with exact Go 1.26.5 and module-keyed download/build
+caching. The Darwin-only no-follow I/O helpers compile for both supported architectures whenever selected.
 The PHP job still verifies 8.3.x and fails loudly if the runner image changes.
 
-### Why no caches or artifacts
+### Dependency caches and artifacts
 
-A cache is **cross-run mutable state**, and on `pull_request` it is writable from a fork's branch — a
-classic cache-poisoning vector. An artifact upload is an exfiltration channel. Neither is needed to run
-these tests. Both were left out of the baseline on purpose; add either only with a reason.
+The original baseline omitted caches. CI now permits the setup actions' Go module/compiler caches and
+the realtime npm download cache to avoid rebuilding unchanged dependencies. GitHub scopes PR caches to
+their merge ref; main does not restore a PR-created cache. Source-dependent Go cache keys and uncached
+test execution preserve validation, while `npm ci --ignore-scripts` still verifies the lockfile install.
+Production signing/readiness artifacts are not reused from these caches. CI still uploads no artifacts.
 
 ## 4. Runners and toolchain
 
@@ -136,100 +139,45 @@ and its native build is never needed. I ran `npm ci --ignore-scripts` in an isol
 native build is skipped and **all 53 tests still pass**. Lifecycle scripts are therefore *not* required, and
 skipping them removes arbitrary-code-execution-on-install from the pipeline.
 
-## 5. Jobs
+## 5. Current jobs and selection
 
-### `repo-guards`
+The original July baseline has grown. The current workflow retains these checks:
 
-```bash
-node --test "tests/repo/*.test.js"
-```
-
-Runs the documentation guards, the stale-path guard, the secret/prohibited-artifact guard, the mobile-UX
-guards, and the new CI-workflow safety guard. **No dependencies are installed** — these tests use only Node
-built-ins and read-only `git`, so installing anything would add supply-chain surface for no benefit.
-
-This job checks out with `fetch-depth: 0` so the secret/artifact scan can resolve the **event base** and
-diff it against `HEAD` (see §8). Full history is needed because the base is the PR base commit or the push's
-prior tip, not necessarily an ancestor a shallow clone would include.
-
-### `realtime-backend`
-
-```bash
-cd realtime/backend
-npm ci --ignore-scripts
-npm test          # -> node --test   (53 tests)
-```
-
-The tests bind `127.0.0.1` only and mock the portal client. No production server is started, and **no
-Milepost, Mission Control, database, relay, or production-endpoint connection is made.** (The install step
-does download the locked dependencies from the public npm registry — ordinary package traffic, distinct
-from infrastructure access.)
-
-### `php-lint`
-
-```bash
-php -v                                # asserted to be 8.3.x
-git ls-files 'portal/**/*.php'        # tracked files only
-php -l <each file>                    # syntax check only
-```
-
-Syntax check only. **No page is executed, `portal/config/config.php` is never read, and no database is
-touched.** Files are enumerated with `git`, so untracked or ignored files can never enter the lint set. The
-job **reports the actual tracked-file count** rather than hard-coding the previously observed 71, and fails
-if the count is zero (a vacuous pass is a failure).
-
-### `agent-windows`
-
-```powershell
-dotnet build agent/EightWestAgent/EightWestAgent.csproj       -c Release   # proves the .exe compiles
-dotnet build agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj -c Release
-agent/EightWestAgent.Tests/bin/Release/net48/EightWestAgent.Tests.exe      # 95 assertions, exit 0
-```
-
-net48 reference assemblies come from NuGet (`Microsoft.NETFramework.ReferenceAssemblies`), so no Visual
-Studio or Developer Pack is required.
-
-**No WiX. No MSI. No packaging. No publishing. No signing. No artifact upload.** The harness is pure — no
-service, no network, no `C:\ProgramData` writes. The job asserts the harness prints
-`ALL 95 ASSERTIONS PASSED`: if an assertion is ever silently dropped, the count moves and the build fails,
-forcing a deliberate decision rather than a quiet loss of coverage.
-
-### `ci-gate`
-
-One stable check name for a **future** branch-protection rule. It depends on all four substantive jobs, uses
-`if: ${{ always() }}`, holds `permissions: {}`, and **does not check out the repository**.
-
-`always()` is the point: without it, a *skipped* required job would let the gate be skipped too, and a
-skipped check can present as "not failing". The gate explicitly requires every dependency to have concluded
-`success` — `failure`, `cancelled`, `skipped`, and *did not run* all fail it.
-
-**Branch protection is NOT changed by this sprint.** Wiring `ci-gate` into a required-check rule is a
-separate, deliberate decision for Mary and Frankie.
-
-## 6. Tests included and excluded
-
-**Included:** repository guards · real-time backend tests · PHP syntax lint · Windows agent Release build ·
-the 95-assertion pure agent harness.
-
-**Deliberately EXCLUDED from Phase 1B** — every one of these needs something CI must not have:
-
-| Excluded | Requires | Why it stays out |
+| Job | When it runs | What it proves |
 |---|---|---|
-| `portal/tests/run_page.php` | a live MySQL/MariaDB **and** a real `portal/config/config.php` | Phase 1B runs no database and uses no production configuration. |
-| `portal/tests/rustdesk_reliability_test.php` | database + config | Same. |
-| Any portal page execution | `config.php`, DB | CI lints PHP; it never executes a page. |
-| Agent end-to-end / enrollment | a live portal, a real endpoint | No endpoint may be touched. |
-| RustDesk relay behavior | a running relay | Out of scope; no external service is contacted. |
-| AI / automation assistant | an AI provider key | CI carries **no repository/environment secrets**. |
-| Mission Control anything | Mission Control | Never accessed, in CI or otherwise. |
-| MSI build / signing | WiX, a certificate | Explicitly prohibited. Authenticode remains a separate, unmet gate. |
+| `scope` | Every run | Exact event/commit selection; successful ancestor history on main; full fallback on uncertainty |
+| `repo-guards` | Every run | Static security, documentation and repository contracts; selected macOS Go checks and deployment/migration scenarios |
+| `shellcheck` | Every run | Pinned ShellCheck plus syntax checks for tracked deployment scripts and rendered installers |
+| `php-lint` | Portal inputs | All tracked PHP syntax and the database-free/SQLite application contracts |
+| `portal-db-tenancy` | Portal or migration inputs | Executed MySQL tenant isolation, migration and runtime contracts against a throwaway database |
+| `realtime-backend` | Realtime inputs | Locked dependency install and backend protocol/authentication tests |
+| `agent-macos-native` | Selected macOS inputs on main/manual | Native Darwin vet, race and build proofs |
+| `agent-linux` | Selected Linux inputs on main/manual | Native vet, unit/race tests and both Debian package architectures |
+| `agent-windows` | Selected Windows inputs on main/manual | Release build and the complete assertion harness |
+| `authenticode-readiness` | Selected Windows/installer inputs on main/manual | Real MSI architecture, bootstrap/download/support tests, third-party artifact trust, upgrade/repair and ephemeral signature checks |
+| `onboarding-browser` | Portal inputs on main/manual | Pinned Chromium onboarding and shared Westy layout contracts |
+| `ci-gate` | Always, after all jobs | Every selected job succeeded; only explicitly unselected or PR-deferred jobs may be skipped |
 
-The portal has **no DB-free test target**. That is a real gap (tracked as `T3` in
-`PHASE_1A_GAPS_AND_NEXT_SPRINT.md`), and Phase 1B does not paper over it: PHP is linted, not tested.
+Workflow/test-policy changes, shared build/configuration changes and unknown paths select all components.
+Manual runs select everything. Native and browser jobs retain their PR deferral; the exact merged main
+commit must pass its selected jobs before the existing production gate accepts it. For path dependencies
+and failure behavior, see [CI release efficiency](CI_RELEASE_EFFICIENCY.md).
+
+The gate holds `permissions: {}` and does not check out code. Its inline decision logic is exercised by
+the policy tests with failures, cancellations, missing jobs, mismatched commits and invalid selection data.
+Branch protection is unchanged; the deployment workflow continues to require successful push CI.
+
+## 6. Isolation boundaries
+
+CI may use disposable local MySQL/SQLite fixtures, local mock HTTP services and ephemeral self-signed test
+certificates. It never reads the real `portal/config/config.php`, contacts a production portal or endpoint,
+enrolls a device, performs a live migration or invokes production signing. Network downloads are limited
+to development dependencies, toolchains and the explicitly pinned third-party artifact trust proof.
+Production signing and release delivery remain separate protected workflows.
 
 ## 7. Local equivalents
 
-Run exactly what CI runs:
+Representative local entry points (the workflow contains the complete native, database and browser commands):
 
 ```bash
 node --test "tests/repo/*.test.js"                    # repository guards
@@ -274,11 +222,11 @@ Stated plainly, because it is the assumption that gets people hurt:
 - **CI passing does not authorize deployment.**
 - **Merging is not deployment.** No production system, server, or endpoint receives anything by merging.
 - **The current workflow contains no deployment step** — no SSH, no rsync, no FTP, no cPanel, no publish
-  step, no protected environment, no approved production destination, and no secret. Adding one would take a
+  step, no protected environment, no approved production destination, and no repository/environment secret. Adding one would take a
   new PR, which CI runs; the guard blocks the *known* dangerous forms, but a static scanner is a backstop,
   not a substitute for human review — it cannot recognise every command a future PR might construct.
 - **Authenticode signing remains mandatory before any wider agent rollout.** CI compiles the agent; it does
-  not sign it, package it, or ship it.
+  not production-sign or ship it. Disposable packaging and test-signing proofs remain in readiness CI.
 
 ## 10. Adding a future CI job safely
 
