@@ -51,6 +51,16 @@ capability. What remains is the founder's per-client rollout call for the wider 
 
 ## Approved and ready to start
 
+### Guided staff experience — release review
+
+Frankie approved implementation of the new Home and Add computer concepts for
+staff with little IT experience. The implementation and local acceptance are
+recorded in the [authoritative roadmap](docs/MILEPOST_PRODUCT_ROADMAP.md) and
+[design handoff](docs/design/MILEPOST_GUIDED_EXPERIENCE.md). The next step is review
+of the tested PR, followed by the existing same-head merge/deploy approval and
+protected release acceptance. No endpoint enrollment or switch activation is
+part of this presentation release.
+
 ### T-0 — Multi-tenancy decisions and threat model — **DONE 2026-08-08**
 All four questions are answered and founder-approved. Written up in
 [`docs/PHASE_7_T0_TENANCY_DECISIONS.md`](docs/PHASE_7_T0_TENANCY_DECISIONS.md): what a tenant is,

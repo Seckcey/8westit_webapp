@@ -45,10 +45,14 @@ test('wizard reuses the existing client deployment dashboard and ID team surface
   assert.match(LIB, /\/users\.php/);
   assert.doesNotMatch(PAGE, /INSERT|UPDATE|DELETE/i);
   assert.match(DEPLOY, /\$fromOnboarding/);
-  assert.match(DEPLOY, /Location: deploy\.php' \. \(\$fromOnboarding \? '\?onboarding=1'/);
+  assert.match(DEPLOY, /\$redirectQuery = \$fromOnboarding \? \['onboarding' => '1'\]/);
+  assert.match(DEPLOY, /Location: deploy\.php' \. \(\$redirectQuery \? '\?' \. http_build_query\(\$redirectQuery\)/);
   assert.match(DEPLOY, /href="onboarding\.php">Back to setup checklist/);
-  assert.match(CLIENTS, /Location: clients\.php' \. \(\$fromOnboarding \? '\?onboarding=1'/);
+  assert.match(CLIENTS, /\$redirectQuery = \$fromOnboarding \? \['onboarding' => '1'\]/);
+  assert.match(CLIENTS, /Location: clients\.php' \. \(\$redirectQuery \? '\?' \. http_build_query\(\$redirectQuery\)/);
   assert.match(CLIENTS, /href="onboarding\.php">Back to setup checklist/);
+  assert.match(PAGE, /data-mp-tour="onboarding-dashboard" href="computers\.php">Show me my computer/,
+    'the final computer CTA must open the fleet, because index.php is now Home');
 });
 
 test('Westy spotlights stable production targets and never operates a business control', () => {

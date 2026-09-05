@@ -44,6 +44,7 @@ const fixture = (missing = false, dark = false, scenario = 'clients') => {
   let scene = 'add_client';
   let clientCreated = '0';
   let deploymentCreated = '0';
+  let setupStep = '';
   let content = `<div class="page-head"><div><p class="eyebrow">First endpoint setup</p><h1>Add your first client</h1>
   <p>Clients keep every computer and policy inside the correct workspace.</p></div></div>
   <section class="card" data-mp-tour="clients-card">
@@ -60,6 +61,21 @@ const fixture = (missing = false, dark = false, scenario = 'clients') => {
     content = `<div class="page-head"><div><p class="eyebrow">First endpoint setup</p><h1>Set up Acme in Milepost</h1></div></div>
       <section class="card" data-mp-tour="onboarding-overview"><p>Your client is ready. Create its deployment next.</p></section>
       <a class="btn" href="#deploy" data-mp-tour="onboarding-navigate">Create deployment</a>`;
+  } else if (scenario === 'deploy-client-step') {
+    page = 'deploy';
+    scene = 'create_deployment';
+    clientCreated = '1';
+    setupStep = '1';
+    content = `<section class="card"><div data-mp-tour="deploy-client"><label>Client<select><option>Acme</option></select></label></div>
+      <button class="btn" type="button" data-mp-tour="deploy-continue">Continue</button></section>`;
+  } else if (scenario === 'deploy-system-step') {
+    page = 'deploy';
+    scene = 'create_deployment';
+    clientCreated = '1';
+    setupStep = '2';
+    content = `<section class="card"><fieldset data-mp-tour="deploy-system"><legend>System</legend><label><input type="radio" checked> Windows</label></fieldset>
+      <details data-mp-tour="deploy-options"><summary>Optional setup details</summary><p>Location</p></details>
+      <button class="btn" type="button" data-mp-tour="deploy-submit">Create setup link</button></section>`;
   } else if (scenario === 'deploy-resume') {
     page = 'deploy';
     scene = 'create_deployment';
@@ -93,7 +109,7 @@ const fixture = (missing = false, dark = false, scenario = 'clients') => {
  data-page="${page}" data-autostart="1" data-status="active" data-scene="${scene}"
  data-state-url="/onboarding_state.php" data-csrf="fixture-token"
  data-client-created="${clientCreated}" data-deployment-created="${deploymentCreated}" data-agent-seen="0"
- data-new-ready="0" data-mac-enabled="1"></div>
+ data-new-ready="0" data-mac-enabled="1" data-setup-step="${setupStep}"></div>
 <script src="/assets/vendor/driver/driver.js.iife.js"></script>
 <script src="/assets/js/onboarding-tour.js"></script>
 </body></html>`;
@@ -284,6 +300,30 @@ try {
     (await deploymentDonePopover.locator('.driver-popover-title').textContent())?.includes('still here')
       && await deploymentDone.page.locator('[data-mp-tour="deploy-existing"].driver-active-element').count() === 1);
   await deploymentDone.context.close();
+
+  const chooseClient = await newPage({ width: 1280, height: 800 });
+  await chooseClient.page.goto('http://milepost.test/?scenario=deploy-client-step');
+  const chooseClientPopover = chooseClient.page.locator('.driver-popover.mp-westy-tour-popover');
+  await chooseClientPopover.waitFor({ state: 'visible' });
+  check('guided client step spotlights its visible client selector',
+    await chooseClient.page.locator('[data-mp-tour="deploy-client"].driver-active-element').count() === 1);
+  await chooseClientPopover.locator('.driver-popover-next-btn').click();
+  check('guided client step continues without looking for controls on a later page',
+    await chooseClient.page.locator('[data-mp-tour="deploy-continue"].driver-active-element').count() === 1
+      && (await chooseClientPopover.locator('.driver-popover-title').textContent())?.includes('system choice'));
+  await chooseClient.context.close();
+
+  const chooseSystem = await newPage({ width: 1280, height: 800 });
+  await chooseSystem.page.goto('http://milepost.test/?scenario=deploy-system-step');
+  const chooseSystemPopover = chooseSystem.page.locator('.driver-popover.mp-westy-tour-popover');
+  await chooseSystemPopover.waitFor({ state: 'visible' });
+  check('guided system step begins with its system choices, not the previous page selector',
+    await chooseSystem.page.locator('[data-mp-tour="deploy-system"].driver-active-element').count() === 1);
+  await chooseSystemPopover.locator('.driver-popover-next-btn').click();
+  check('optional setup details remain discoverable without submitting or expanding controls',
+    await chooseSystem.page.locator('[data-mp-tour="deploy-options"].driver-active-element').count() === 1
+      && await chooseSystem.page.locator('[data-mp-tour="deploy-options"][open]').count() === 0);
+  await chooseSystem.context.close();
 
   const dark = await newPage({ width: 1280, height: 800 });
   await dark.page.goto('http://milepost.test/?dark=1');

@@ -1066,6 +1066,10 @@ test('the required test commands are actually present', () => {
     phpLintBlock.indexOf(dashboardCommand) > phpLintBlock.indexOf('php portal/tests/immutable_delivery_test.php'),
     'the client-dashboard contract command must run after immutable delivery inside php-lint'
   );
+  for (const command of ['php portal/tests/home_test.php', 'php portal/tests/computer_setup_test.php']) {
+    assert.equal(phpLintBlock.split(/\r?\n/).filter(line => line.trim() === command).length, 1,
+      `${command} must run exactly once in the PHP job`);
+  }
 
   for (const command of [
     'php portal/tests/audit_write_test.php',

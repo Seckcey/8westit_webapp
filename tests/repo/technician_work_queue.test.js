@@ -39,9 +39,10 @@ const RENDER = readN('portal/lib/render.php');
 const PHP_TEST_REL = 'portal/tests/work_queue_test.php';
 const SPRINT_MARKER = PHP_TEST_REL;
 const R2_MARKER = 'docs/PHASE_1_6_R2_EVENT_CONVERGENCE.md';
+const GUIDED_EXPERIENCE_MARKER = 'docs/design/MILEPOST_GUIDED_EXPERIENCE.md';
 // The Phase 1.6 R2 convergence change set touches this slice's files under its OWN guard
 // (tests/repo/phase1_6_r2_convergence.test.js) — the scoped 5.1 assertions stand down for it.
-function isOwnSlice(changed) { return changed.includes(SPRINT_MARKER) && !changed.includes(R2_MARKER); }
+function isOwnSlice(changed) { return changed.includes(SPRINT_MARKER) && !changed.includes(R2_MARKER) && !changed.includes(GUIDED_EXPERIENCE_MARKER); }
 
 function stripPhpComments(src) {
   return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/[^\n]*/g, '$1');
@@ -177,7 +178,9 @@ test('the page enforces HTTPS + login before gathering, adds no broader role or 
 
 test('the page reuses existing routes/helpers and the nav links to it', () => {
   assert.match(PAGE, /layout_header\s*\(/, 'reuses the shared layout');
-  assert.match(PAGE, /render_agent_operator_action\s*\(/, 'reuses the existing remote/details action helper');
+  assert.doesNotMatch(PAGE, /render_agent_operator_action\s*\(/, 'reviewing a queued issue must not offer a remote launch');
+  assert.match(PAGE, /href="<\?= e\(\$it\['href'\]\) \?>">[\s\S]*?\$it\['review_label'\]/,
+    'the primary row action must use the exact issue-specific link and label from the snapshot');
   assert.match(PAGE, /agent\.php\?id=/, 'links to the existing device route');
   // The nav gained a Work Queue link (added before the admin-gated Users block).
   // Phase 5.3: the nav emits links through mp_nav_link('<href>', …) — accept either form.

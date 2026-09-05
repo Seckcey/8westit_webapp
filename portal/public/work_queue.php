@@ -36,12 +36,8 @@ catch (Throwable $e) { $agents = []; }
 
 $ids  = array_map(static fn ($r) => (int)$r['id'], $agents);
 $live = rt_enabled() ? rt_presence($ids, tenant_effective()) : [];
-$remoteReceipts = mp_remote_latest_receipts(db(), tenant_require(), $ids);
-$agentsById = [];
 foreach ($agents as $i => $r) {
     $agents[$i]['_online'] = agent_is_online_with_presence($r, $live);
-    $agents[$i]['_remote_receipt'] = $remoteReceipts[(int)$r['id']] ?? null;
-    $agentsById[(int)$r['id']] = $agents[$i];
 }
 
 $patchOn     = patch_enabled();
@@ -50,88 +46,102 @@ $alerts      = alerts_list('active', 200);
 $failedJobs  = work_queue_recent_failed_jobs(40);
 
 $snap = work_queue_snapshot($alerts, $patchFleet, $agents, $failedJobs, $patchOn);
-$t = $snap['totals'];
+$historyView = (string)($_GET['view'] ?? '') === 'history';
+$items = $historyView ? $snap['history_items'] : $snap['items'];
+$t = $historyView ? array_merge($snap['totals'], ['items' => count($items), 'alerts' => 0, 'offline' => 0, 'patches' => 0, 'jobs' => count($items), 'critical' => 0, 'warning' => count($items)]) : $snap['totals'];
 
 // Presentation maps (reuse the shared severity/status pill classes).
 $sevClass = ['critical' => 'tag-sev-critical', 'warning' => 'tag-sev-warning', 'info' => 'tag-sev-info'];
-$kindLabel = ['alert' => 'Alert', 'offline' => 'Offline', 'patch' => 'Updates', 'job' => 'Failed job'];
+$kindLabel = ['alert' => 'Alert', 'offline' => 'Computer check-in', 'patch' => 'Updates', 'job' => 'Command'];
 
-layout_header('Work queue', $user);
+layout_header('Needs attention', $user);
 ?>
-<div class="page-head">
-  <h2>Work queue</h2>
-  <div class="stat-pills">
-    <span class="pill" title="Open work items across the fleet"><b><?= (int)$t['items'] ?></b> items</span>
-    <span class="pill pill-off" title="Critical-severity items"><b><?= (int)$t['critical'] ?></b> critical</span>
-    <span class="pill" title="Warning-severity items"><b><?= (int)$t['warning'] ?></b> warning</span>
-  </div>
+<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>">
+<div class="attention-page">
+<div class="page-head attention-head">
+  <div><p class="attention-eyebrow">Your next step</p><h2>Needs attention</h2></div>
+  <a class="btn-sm btn-ghost" href="alerts.php">View all alerts</a>
 </div>
-<p class="page-sub">One ranked list of everything that needs a human — most urgent first.</p>
-<p class="muted small">Open alerts, offline computers, pending updates, and recently failed commands, each with a one-click jump to the right place. This page only reads and links; it changes nothing.
-  <span class="muted small">Updated <?= e(gmdate('H:i')) ?> UTC · refreshes automatically.</span>
-  <button type="button" id="wq-refresh" class="btn-sm btn-ghost">Refresh now</button></p>
+<p class="page-sub">A clear place to start. Review an item to see what happened and decide what comes next.</p>
+<div class="attention-summary">
+  <div class="stat-pills">
+    <span class="pill"><b><?= (int)$snap['totals']['items'] ?></b> current items</span>
+    <?php if ($snap['totals']['critical'] > 0): ?><span class="pill pill-off"><b><?= (int)$snap['totals']['critical'] ?></b> critical</span><?php endif; ?>
+  </div>
+  <p class="muted small attention-updated">Updated <?= e(gmdate('H:i')) ?> UTC <button type="button" id="wq-refresh" class="btn-sm btn-ghost">Refresh</button></p>
+</div>
+<nav class="attention-view-tabs" aria-label="Work queue view">
+  <a href="work_queue.php"<?= !$historyView ? ' aria-current="page"' : '' ?>>Current work <span><?= (int)$snap['totals']['items'] ?></span></a>
+  <a href="work_queue.php?view=history"<?= $historyView ? ' aria-current="page"' : '' ?>>Older command history <span><?= (int)$snap['history_totals']['items'] ?></span></a>
+</nav>
+<p class="muted small attention-scope"><?php if ($historyView): ?>Command failures more than <?= (int)$snap['recent_failure_days'] ?> days old from the latest 40 recorded failures. This is history, not a claim that a computer still has a problem. Each computer’s Timeline keeps its earlier activity.<?php else: ?>Open computer alerts, missing check-ins, outstanding updates, and commands that failed in the last <?= (int)$snap['recent_failure_days'] ?> days. Unresolved alerts stay here regardless of age. <a href="alerts.php">Network incidents are in All alerts.</a><?php endif; ?></p>
 
-<?php if ($snap['empty']): ?>
-  <div class="mp-panel is-info">
-    <div class="mp-panel-title">No open work found — all monitored sources reported healthy.</div>
-    <div class="mp-panel-sub muted"><?= e('An empty list can also mean a data source was temporarily unavailable — an empty result cannot tell the two apart. Confirm on the ') ?><a href="alerts.php">Alerts</a>, <a href="patches.php">Updates</a>, and <a href="index.php">Dashboard</a> pages.</div>
+<?php if ($items === []): ?>
+  <div class="mp-panel is-info attention-empty">
+    <div class="mp-panel-title"><?= $historyView ? 'No older command failures in this view' : 'No current items in the available reports' ?></div>
+    <div class="mp-panel-sub muted"><?= $historyView ? 'Open a computer’s Timeline to review its earlier activity.' : 'A source can be temporarily unavailable. Check the computer and alert pages if you are expecting an issue.' ?></div>
+    <a class="btn-sm btn-primary" href="<?= $historyView ? 'work_queue.php' : 'clients.php' ?>"><?= $historyView ? 'Back to current work' : 'View clients & computers' ?></a>
   </div>
 <?php else: ?>
-  <?php if ($snap['truncated']): ?>
+  <?php if ($historyView ? $snap['history_truncated'] : $snap['truncated']): ?>
     <div class="mp-panel is-warn">
-      <div class="mp-panel-title">Showing the top <?= (int)$snap['cap'] ?> of <?= (int)$snap['total_before_cap'] ?> items</div>
+      <div class="mp-panel-title">Showing the top <?= (int)$snap['cap'] ?> of <?= (int)($historyView ? $snap['history_total_before_cap'] : $snap['total_before_cap']) ?> items</div>
       <div class="mp-panel-sub"><?= e('The most urgent items are shown first. Use the filters below to narrow the list.') ?></div>
     </div>
   <?php endif; ?>
 
-  <?php $top = $snap['items'][0]; ?>
-  <div class="mp-next">
+  <?php if (!$historyView): $top = $items[0]; ?>
+  <div class="mp-next attention-next">
     <div class="mp-next-body">
-      <span class="mp-next-label">Most urgent</span>
+      <span class="mp-next-label">Start here</span>
       <span class="mp-next-text"><?= e(ucfirst($top['severity'])) ?>: <?= e($top['title']) ?><?php if ($top['device'] !== ''): ?> — <?= e($top['device']) ?><?php endif; ?><?php if ($top['client'] !== ''): ?> (<?= e($top['client']) ?>)<?php endif; ?></span>
     </div>
-    <a class="btn-sm btn-primary" href="<?= e($top['href']) ?>">Open</a>
+    <a class="btn-sm btn-primary" href="<?= e($top['href']) ?>"><?= e($top['review_label']) ?></a>
   </div>
+  <?php endif; ?>
 
+  <div class="attention-filter-row">
   <div class="seg" role="group" aria-label="Filter work items by type">
-    <button type="button" class="seg-btn is-on" data-filter="all">All <span class="muted small">(<?= (int)$t['items'] ?>)</span></button>
+    <button type="button" class="seg-btn is-on" data-filter="all" aria-pressed="true">All <span class="muted small">(<?= (int)$t['items'] ?>)</span></button>
+    <?php if (!$historyView): ?>
     <button type="button" class="seg-btn" data-filter="alert">Alerts <span class="muted small">(<?= (int)$t['alerts'] ?>)</span></button>
     <button type="button" class="seg-btn" data-filter="offline">Offline <span class="muted small">(<?= (int)$t['offline'] ?>)</span></button>
     <button type="button" class="seg-btn" data-filter="patch">Updates <span class="muted small">(<?= (int)$t['patches'] ?>)</span></button>
-    <button type="button" class="seg-btn" data-filter="job">Failed jobs <span class="muted small">(<?= (int)$t['jobs'] ?>)</span></button>
+    <button type="button" class="seg-btn" data-filter="job">Commands <span class="muted small">(<?= (int)$t['jobs'] ?>)</span></button>
+    <?php endif; ?>
   </div>
-  <p class="muted small">
+  <div class="attention-search">
     <input type="search" id="wq-search" placeholder="Filter by computer, client, or text…" aria-label="Filter work items by text"
-           style="max-width:340px;width:100%">
-    <span id="wq-count" class="muted small"></span>
-    <?php if (!$patchOn): ?><span class="muted small"> · Update reporting is off (config <code>patch.enabled</code>), so no update items are shown.</span><?php endif; ?>
-  </p>
+           class="attention-search-input">
+    <span id="wq-count" class="muted small" role="status" aria-live="polite"></span>
+  </div>
+  </div>
 
-  <section class="card">
-    <table class="grid mini" id="wq-table">
-      <thead><tr><th>Severity</th><th>Type</th><th>What</th><th>Computer</th><th>Client</th><th>When</th><th>Go to</th></tr></thead>
+  <section class="card attention-list" aria-label="<?= $historyView ? 'Older command history' : 'Current work items' ?>">
+    <table class="grid" id="wq-table">
+      <thead><tr><th scope="col">Priority</th><th scope="col">What needs a look</th><th scope="col">Computer &amp; client</th><th scope="col">When</th><th scope="col">Next step</th></tr></thead>
       <tbody>
-      <?php foreach ($snap['items'] as $it):
+      <?php foreach ($items as $it):
         $sc = $sevClass[$it['severity']] ?? 'tag';
         $kl = $kindLabel[$it['kind']] ?? $it['kind'];
-        $aid = (int)$it['agent_id'];
-        $agent = $agentsById[$aid] ?? null; ?>
+        $aid = (int)$it['agent_id']; ?>
         <tr data-kind="<?= e($it['kind']) ?>" data-search="<?= e($it['search']) ?>">
-          <td><span class="tag <?= e($sc) ?>"><?= e(ucfirst($it['severity'])) ?></span></td>
-          <td class="muted small"><?= e($kl) ?></td>
-          <td><a href="<?= e($it['href']) ?>"><?= e($it['title']) ?></a><?php if ($it['status_label'] !== '' && $it['kind'] === 'alert'): ?> <span class="tag tag-st-<?= e($it['status_label']) ?>"><?= e($it['status_label']) ?></span><?php endif; ?></td>
-          <td class="muted small"><?php if ($aid > 0): ?><a href="agent.php?id=<?= $aid ?>"><?= e($it['device']) ?></a><?php else: ?><?= e($it['device']) ?><?php endif; ?></td>
-          <td class="muted small"><?= e($it['client'] !== '' ? $it['client'] : '—') ?></td>
-          <td class="muted small"><?= $it['at'] !== '' ? e(time_ago($it['at'])) : '—' ?></td>
-          <td><?php if ($agent !== null) { render_agent_operator_action($agent, !empty($agent['_online'])); } else { ?><a class="btn-sm btn-ghost" href="<?= e($it['href']) ?>">Open</a><?php } ?></td>
+          <td data-label="Priority"><span class="tag <?= e($historyView ? 'tag-sev-info' : $sc) ?>"><?= $historyView ? 'History' : e(ucfirst($it['severity'])) ?></span></td>
+          <td class="attention-item-copy" data-label="Issue"><span class="attention-kind muted small"><?= e($kl) ?></span><a class="attention-item-title" href="<?= e($it['href']) ?>"><?= e($it['title']) ?></a><p class="muted small"><?= e($it['detail']) ?></p><?php if ($it['kind'] === 'alert'): ?><span class="tag tag-st-<?= e($it['status_label']) ?>"><?= $it['status_label'] === 'acked' ? 'Being reviewed' : 'Open' ?></span><?php endif; ?><?php if ($it['technical_detail'] !== ''): ?><details class="attention-technical"><summary>Technical details</summary><p><?= nl2br(e($it['technical_detail'])) ?></p></details><?php endif; ?></td>
+          <td data-label="Computer &amp; client"><?php if ($aid > 0): ?><a href="agent.php?id=<?= $aid ?>"><?= e($it['device']) ?></a><?php else: ?><?= e($it['device']) ?><?php endif; ?><span class="attention-client muted small"><?= e($it['client'] !== '' ? $it['client'] : 'No client assigned') ?></span></td>
+          <td class="muted small attention-age" data-label="When"><span><?= e($it['age_context']) ?></span><time title="<?= e($it['at'] !== '' ? $it['at'] . ' UTC' : 'Time unavailable') ?>"><?= e($it['age_label']) ?></time></td>
+          <td class="attention-action"><a class="btn-sm btn-primary" href="<?= e($it['href']) ?>"><?= e($it['review_label']) ?></a></td>
         </tr>
       <?php endforeach; ?>
-      <tr id="wq-nomatch" style="display:none"><td colspan="7" class="muted small"><?= e('No items match this filter.') ?></td></tr>
+      <tr id="wq-nomatch" style="display:none"><td colspan="5" class="muted small"><?= e('No items match. Try another computer, client, or issue.') ?></td></tr>
       </tbody>
     </table>
   </section>
 
 <?php endif; ?>
+<?php if (!$patchOn): ?><p class="muted small attention-scope">Update reporting is off, so this page cannot show outstanding updates.</p><?php endif; ?>
+<p class="muted small attention-scope">This view refreshes every minute while you are not reading details or using a control. Opening an item only shows its details.</p>
+</div>
 <script>
   (function () {
     var search = document.getElementById('wq-search');   // absent when the queue is empty
@@ -152,7 +162,9 @@ layout_header('Work queue', $user);
     var refreshBtn = document.getElementById('wq-refresh');
     if (refreshBtn) refreshBtn.addEventListener('click', function () { window.location.reload(); });
     setInterval(function () {
-      if (document.visibilityState === 'visible' && (search === null || document.activeElement !== search)) {
+      if (document.visibilityState === 'visible' && (search === null || document.activeElement !== search)
+          && !document.querySelector('.attention-page details[open]')
+          && !(document.activeElement && document.activeElement.closest('.attention-page a, .attention-page button, .attention-page input'))) {
         try { sessionStorage.setItem('wq-scroll', String(window.scrollY)); } catch (e) {}
         window.location.reload();
       }
@@ -197,6 +209,7 @@ layout_header('Work queue', $user);
       kind = k || 'all';
       buttons.forEach(function (x) {
         x.classList.toggle('is-on', (x.getAttribute('data-filter') || 'all') === kind);
+        x.setAttribute('aria-pressed', (x.getAttribute('data-filter') || 'all') === kind ? 'true' : 'false');
       });
     }
 

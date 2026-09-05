@@ -170,6 +170,7 @@ function render_client_dashboard_content(
     bool $canManageNetworks = false
 ): void {
     $offline = max(0, $total - $online);
+    $canAddComputers = !mp_house_reclaim_client_name_reserved(tenant_require(), (string)($client['name'] ?? ''));
     ?>
     <div class="page-head client-dashboard-head">
       <div>
@@ -177,8 +178,9 @@ function render_client_dashboard_content(
         <h2><?= e((string)($client['name'] ?? '')) ?></h2>
       </div>
       <div class="client-dashboard-actions">
+        <?php if ($canAddComputers): ?><a class="btn-primary" href="deploy.php?client_id=<?= (int)($client['id'] ?? 0) ?>">Add computer</a><?php endif; ?>
         <?php if ($canManageNetworks): ?><a class="btn-ghost" href="network_integrations.php?id=<?= (int)($client['id'] ?? 0) ?>">Network monitoring</a><?php endif; ?>
-        <a class="btn-ghost client-dashboard-back" href="index.php">Back to full dashboard</a>
+        <a class="btn-ghost client-dashboard-back" href="clients.php">View all clients</a>
       </div>
     </div>
 
@@ -191,7 +193,9 @@ function render_client_dashboard_content(
     <?php if ($total === 0): ?>
       <div class="mp-empty">
         <span class="mp-empty-ico" aria-hidden="true">&#128187;</span>
-        No active computers are assigned to this client.
+        <strong><?= $canAddComputers ? 'Ready for its first computer' : 'No reclaimed computers' ?></strong>
+        <span class="muted">No active computers are assigned to this client.</span>
+        <?php if ($canAddComputers): ?><a class="btn-primary" href="deploy.php?client_id=<?= (int)($client['id'] ?? 0) ?>">Add first computer →</a><?php else: ?><span class="muted">This reserved client receives computers through the organization recovery process.</span><?php endif; ?>
       </div>
     <?php else: ?>
       <?php foreach ($groups as $site => $agents): ?>

@@ -278,7 +278,7 @@ test('terminal.php: escaping, honesty, vendored xterm, and the CSP wss exception
   assert.match(RENDER, /\^wss:\/\/\[A-Za-z0-9\.\-\]\+\(\?::\[0-9\]\{1,5\}\)\?\$/,
     'the layout validates the extra source to a bare wss origin');
   assert.match(RENDER, /connect-src 'self' " \. \$extraConnectSrc/, 'only connect-src is widened');
-  assert.match(RENDER, /'terminal\.php' => 'index\.php'/, 'nav highlighting maps the page');
+  assert.match(RENDER, /'terminal\.php' => 'clients\.php'/, 'nav highlighting maps the computer tools to Clients & computers');
 });
 
 /* ── 5. The browser wire contract. ───────────────────────────────────────────────────────────── */

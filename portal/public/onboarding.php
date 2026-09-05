@@ -83,8 +83,8 @@ layout_header('Get started', $user);
 <?php else: ?>
 <section class="card mp-onboarding-success" data-mp-tour="onboarding-success">
   <div class="mp-panel-title">Your first computer is connected</div>
-  <p class="muted">Milepost received its first check-in. You can now see it on the dashboard.</p>
-  <p><a class="btn-primary" data-mp-tour="onboarding-dashboard" href="index.php">Show me my computer</a></p>
+  <p class="muted">Milepost received its first check-in. You can now see it in your computer list.</p>
+  <p><a class="btn-primary" data-mp-tour="onboarding-dashboard" href="computers.php">Show me my computer</a></p>
 </section>
 <?php endif; ?>
 <p><button type="button" class="btn-sm btn-ghost" data-mp-tour-replay>Show the Westy tutorial</button></p>

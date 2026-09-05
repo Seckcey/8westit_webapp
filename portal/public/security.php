@@ -303,15 +303,17 @@ $actionClass = static fn (string $state): string => match ($state) {
     'failed' => 'tag-error', default => 'tag-sev-warning',
 };
 
-layout_header('Endpoint security', $user, false);
+layout_header('Computer security', $user, false);
 ?>
+<link rel="stylesheet" href="assets/css/security.css?v=<?= e(MP_ASSET_VER) ?>">
+<div class="security-page">
 <div class="page-head">
-  <h2>Managed endpoint security</h2>
+  <h2>Computer security</h2>
   <?php if (is_array($summary)): ?>
     <div class="stat-pills">
       <?php if ($summary['endpoint_status']['state'] === 'complete'): ?>
-        <span class="pill"><b><?= (int)$summary['endpoint_count'] ?></b> endpoints</span>
-        <span class="pill"><b><?= (int)$summary['agent_current_count'] ?></b> BEST current</span>
+        <span class="pill"><b><?= (int)$summary['endpoint_count'] ?></b> computers reported</span>
+        <span class="pill"><b><?= (int)$summary['agent_current_count'] ?></b> security software current</span>
         <span class="pill"><b><?= (int)$summary['attention_count'] ?></b> need attention</span>
       <?php else: ?>
         <span class="pill"><b><?= e(mp_security_gateway_component_label((string)$summary['endpoint_status']['state'])) ?></b> endpoint evidence</span>
@@ -324,28 +326,14 @@ layout_header('Endpoint security', $user, false);
     </div>
   <?php endif; ?>
 </div>
-<p class="page-sub">Normalized operational evidence from the separate 8 West Security Gateway.</p>
+<p class="page-sub">Review security software and the latest reports from Bitdefender. Select a computer to see what needs a closer look.</p>
+<p class="security-scope">Current software does not confirm a computer is threat-free. Opening this page does not run a scan or change protection.
+  <a href="#security-provider-details">What Milepost can show and do</a></p>
 
 <?php if (is_array($flash) && isset($flash[0], $flash[1])): ?>
   <?php $flashClass = $flash[0] === 'ok' ? 'alert-ok' : ($flash[0] === 'warn' ? 'alert-warning' : ''); ?>
   <div class="alert <?= $flashClass ?>"><?= e((string)$flash[1]) ?></div>
 <?php endif; ?>
-
-<div class="mp-panel is-info">
-  <div class="mp-panel-title">GravityZone and MDR remain the security systems of record.</div>
-  <div class="mp-panel-sub">Milepost displays normalized evidence and can request only one separately gated provider action: Quick Scan.
-    It cannot install or uninstall BEST, change policy, quarantine files, isolate devices, approve MDR responses, or alter licensing.
-    A requested scan is not reported as successful until the gateway records a terminal provider result.</div>
-</div>
-
-<div class="mp-panel is-info">
-  <div class="mp-panel-title">Current approved API boundary</div>
-  <div class="mp-panel-sub">Endpoint inventory and detail, applied-policy evidence, licensing/EDR/MDR evidence,
-    synchronization health, and Quick Scan task status are supported. Policy catalog, installation packages,
-    quarantine, incidents/MDR findings, and Event Push are unavailable to the current approved provider key.
-    Milepost does not present those unavailable read families as empty, and an endpoint's applied-policy evidence
-    is not a browsable policy catalog.</div>
-</div>
 
 <?php if ($summary === null): ?>
   <div class="mp-panel is-info">
@@ -354,103 +342,53 @@ layout_header('Endpoint security', $user, false);
       or refusing this reader. Milepost monitoring and jobs remain operational.</div>
   </div>
 <?php else: ?>
+  <?php $health = $summary['sync_health']; $license = $summary['license_evidence']; ?>
   <?php if ($summary['last_source_mode'] === 'mock'): ?>
     <div class="alert">Test data only — this snapshot came from mock mode and is not production evidence.</div>
   <?php endif; ?>
+  <div class="security-report-status" aria-label="Report availability">
+  <p class="muted">Last successful report refresh: <?= e(mp_security_page_utc($health['last_success_at'])) ?>.</p>
   <?php foreach ([
-      'endpoint_status' => 'Endpoint inventory', 'incident_status' => 'Incident', 'usage_status' => 'Usage',
+      'endpoint_status' => 'Computer inventory', 'incident_status' => 'Threat incident', 'usage_status' => 'License usage',
   ] as $componentKey => $componentLabel): ?>
     <?php if ($summary[$componentKey]['state'] !== 'complete'): ?>
-      <div class="alert"><?= e($componentLabel) ?> evidence is
+      <p><?= e($componentLabel) ?> report:
         <?= e(mp_security_gateway_component_label((string)$summary[$componentKey]['state'])) ?><?php if ($summary[$componentKey]['reason'] !== ''): ?>
-          (<?= e(str_replace('_', ' ', (string)$summary[$componentKey]['reason'])) ?>)<?php endif; ?>.
-        A zero count is not treated as proof of no provider activity.</div>
+          <span class="muted">(<?= e(str_replace('_', ' ', (string)$summary[$componentKey]['reason'])) ?>)</span><?php endif; ?>.
+        <span class="muted">A zero count does not confirm there is no provider activity.</span></p>
     <?php endif; ?>
   <?php endforeach; ?>
   <?php if (!$summary['configured'] || !$summary['enabled']): ?>
-    <div class="mp-panel is-info">
-      <div class="mp-panel-title">The provider account is not active in the Security Gateway.</div>
-      <div class="mp-panel-sub muted">Existing normalized evidence remains visible, but no provider action is offered.
-        Gateway onboarding and synchronization are managed separately.</div>
-    </div>
+    <p>The provider account is not active in the Security Gateway. Previous reports remain visible; provider actions are unavailable.</p>
   <?php endif; ?>
+  <?php if (!$health['scheduler_enabled']): ?>
+    <p>Automatic report updates are off. Inventory may reflect only manual updates. <a href="#security-sync-details">View connection details</a></p>
+  <?php elseif ((int)$health['consecutive_failures'] > 0): ?>
+    <p>Report updates are retrying after a failure. The last accepted reports remain visible. <a href="#security-sync-details">View connection details</a></p>
+  <?php endif; ?>
+  <?php if ($license['state'] !== 'current'): ?>
+    <p>Licensing report: <?= $license['state'] === 'stale' ? 'Out of date' : e(ucfirst((string)$license['state'])) ?>.
+      Current coverage cannot be confirmed from this report. <a href="#security-license-details">View licensing details</a></p>
+  <?php endif; ?>
+  <?php if ($license['mdr_company_enrollment_state'] !== 'active'): ?>
+    <p>Managed detection enrollment: <?= e(mp_security_gateway_fact_label((string)$license['mdr_company_enrollment_state'])) ?>. Ask the security team to review coverage.</p>
+  <?php endif; ?>
+  <?php if ((int)$summary['endpoint_count'] > 0 && ($license['used_slots'] === 0 || $license['total_slots'] === 0)): ?>
+    <p>Computers are listed, but the provider reports zero license slots. Coverage needs provider review.</p>
+  <?php endif; ?>
+  </div>
 
-  <section class="card">
-    <h3>Synchronization health</h3>
-    <?php $health = $summary['sync_health']; ?>
-    <dl class="kv">
-      <dt>Automatic synchronization</dt><dd><?= $health['scheduler_enabled'] ? 'Enabled' : 'Disabled' ?></dd>
-      <dt>Current cycle</dt><dd><?= $health['in_progress'] ? 'In progress' : 'Idle' ?></dd>
-      <dt>Last attempt</dt><dd><?= e(mp_security_page_utc($health['last_attempt_at'])) ?></dd>
-      <dt>Last successful cycle</dt><dd><?= e(mp_security_page_utc($health['last_success_at'])) ?></dd>
-      <dt>Next attempt</dt><dd><?= e(mp_security_page_utc($health['next_attempt_at'])) ?></dd>
-      <dt>Consecutive failures</dt><dd><?= (int)$health['consecutive_failures'] ?></dd>
-      <dt>Last safe error code</dt><dd><?= $health['last_error_code'] === null ? 'None reported' : e((string)$health['last_error_code']) ?></dd>
-    </dl>
-    <?php if (!$health['scheduler_enabled']): ?>
-      <div class="alert">Automatic synchronization is off. Inventory may reflect only manual cycles.</div>
-    <?php elseif ((int)$health['consecutive_failures'] > 0): ?>
-      <div class="alert">Automatic synchronization is retrying after a failure. Last accepted evidence remains visible.</div>
-    <?php endif; ?>
-
-    <details class="mp-adv" style="margin-top:14px">
-      <summary>Recent synchronization history</summary>
-      <?php if ($syncRuns === null): ?>
-        <p class="muted small">Synchronization history is unavailable; no cycle outcome is inferred.</p>
-      <?php elseif ($syncRuns === []): ?>
-        <p class="muted small">No synchronization cycles have been recorded.</p>
-      <?php else: ?>
-        <table class="grid mini">
-          <thead><tr><th>Started</th><th>Kind</th><th>Source</th><th>Result</th><th>Completed</th></tr></thead>
-          <tbody><?php foreach (array_slice($syncRuns, 0, 10) as $run): ?>
-            <tr>
-              <td><?= e(mp_security_page_utc($run['started_at'])) ?></td>
-              <td><?= $run['kind'] === 'scheduled' ? 'Automatic' : 'Full/manual' ?></td>
-              <td><?= e(ucfirst((string)$run['source_mode'])) ?></td>
-              <td><span class="tag <?= $run['status'] === 'succeeded' ? 'tag-done' : ($run['status'] === 'running' ? 'tag-running' : 'tag-error') ?>"><?= e(ucfirst((string)$run['status'])) ?></span>
-                <?php if ($run['error_code'] !== null): ?><div class="muted small"><?= e((string)$run['error_code']) ?></div><?php endif; ?></td>
-              <td><?= e(mp_security_page_utc($run['completed_at'])) ?></td>
-            </tr>
-          <?php endforeach; ?></tbody>
-        </table>
-      <?php endif; ?>
-    </details>
-  </section>
-
-  <section class="card">
-    <h3>License, EDR, and MDR evidence</h3>
-    <?php $license = $summary['license_evidence']; ?>
-    <dl class="kv">
-      <dt>Evidence freshness</dt><dd><?= e(ucfirst((string)$license['state'])) ?></dd>
-      <dt>EDR entitlement</dt><dd><?= e(mp_security_gateway_fact_label((string)$license['edr_available'])) ?></dd>
-      <dt>MDR service</dt><dd><?= e(mp_security_gateway_fact_label((string)$license['mdr_service_state'])) ?></dd>
-      <dt>Company MDR enrollment</dt><dd><?= e(mp_security_gateway_fact_label((string)$license['mdr_company_enrollment_state'])) ?></dd>
-      <dt>Used / total slots</dt><dd><?= $license['used_slots'] === null ? 'Not reported' : (int)$license['used_slots'] ?> /
-        <?= $license['total_slots'] === null ? 'Not reported' : (int)$license['total_slots'] ?></dd>
-      <dt>Observed</dt><dd><?= e(mp_security_page_utc($license['observed_at'])) ?></dd>
-    </dl>
-    <p class="muted small">This is company/account licensing evidence only. Even an Active state does not establish endpoint MDR telemetry or MDR dashboard monitoring.</p>
-    <?php if ($license['mdr_company_enrollment_state'] !== 'active'): ?>
-      <div class="alert">Current company MDR enrollment evidence is
-        <?= e(mp_security_gateway_fact_label((string)$license['mdr_company_enrollment_state'])) ?>; transitional, inactive, or unknown evidence needs review.</div>
-    <?php endif; ?>
-    <?php if ((int)$summary['endpoint_count'] > 0
-        && ($license['used_slots'] === 0 || $license['total_slots'] === 0)): ?>
-      <div class="alert">GravityZone reports visible endpoint inventory alongside zero license-slot evidence. Milepost does not infer coverage or billing from this discrepancy; it needs provider review.</div>
-    <?php endif; ?>
-  </section>
-
-  <section class="card">
-    <h3>Endpoint inventory</h3>
+  <section class="card security-computers">
+    <h3>Computers and security status</h3>
     <form method="get" class="inline-form" action="security.php">
       <label>Search
-        <input type="search" name="q" value="<?= e($query) ?>" maxlength="100" placeholder="Name, FQDN, or operating system">
+        <input type="search" name="q" value="<?= e($query) ?>" maxlength="100" placeholder="Computer name or operating system">
       </label>
       <label>Filter
         <select name="filter">
           <?php foreach ([
-              'all' => 'All endpoints', 'current' => 'BEST current', 'attention' => 'Needs attention',
-              'not_enrolled' => 'Not enrolled', 'stale' => 'Stale', 'unknown' => 'Unknown protection',
+              'all' => 'All computers', 'current' => 'Security software current', 'attention' => 'Needs attention',
+              'not_enrolled' => 'Not enrolled', 'stale' => 'Report is out of date', 'unknown' => 'Status unknown',
               'linked' => 'Linked to Milepost', 'unlinked' => 'Not linked', 'outdated' => 'Product outdated',
           ] as $value => $label): ?>
             <option value="<?= e($value) ?>"<?= $filter === $value ? ' selected' : '' ?>><?= e($label) ?></option>
@@ -465,12 +403,13 @@ layout_header('Endpoint security', $user, false);
     <?php elseif ($filteredEndpoints === []): ?>
       <p class="muted small">No endpoints match this view. This does not prove the environment is empty or fully protected.</p>
     <?php else: ?>
+      <div class="security-table-wrap" tabindex="0" role="region" aria-label="Computer security reports">
       <table class="grid mini" style="margin-top:14px">
-        <thead><tr><th>Endpoint</th><th>Operating system</th><th>Protection</th><th>Milepost link</th><th>Observed</th></tr></thead>
+        <thead><tr><th>Computer</th><th>Operating system</th><th>Security report</th><th>Milepost link</th><th>Last report</th></tr></thead>
         <tbody><?php foreach ($filteredEndpoints as $endpoint): ?>
           <?php $detailQuery = http_build_query(['endpoint' => $endpoint['endpoint_ref'], 'q' => $query, 'filter' => $filter], '', '&', PHP_QUERY_RFC3986); ?>
           <tr>
-            <td><a href="security.php?<?= e($detailQuery) ?>"><?= e((string)$endpoint['name']) ?></a>
+            <td><a href="security.php?<?= e($detailQuery) ?>#security-computer-detail"><?= e((string)$endpoint['name']) ?></a>
               <?php if ($endpoint['fqdn'] !== ''): ?><div class="muted small"><?= e((string)$endpoint['fqdn']) ?></div><?php endif; ?></td>
             <td class="muted small"><?= $endpoint['operating_system'] !== '' ? e((string)$endpoint['operating_system']) : 'Not reported' ?></td>
             <td><span class="tag <?= e($protectionClass((string)$endpoint['protection_state'])) ?>"><?= e(mp_security_gateway_protection_label((string)$endpoint['protection_state'])) ?></span>
@@ -480,12 +419,13 @@ layout_header('Endpoint security', $user, false);
           </tr>
         <?php endforeach; ?></tbody>
       </table>
+      </div>
     <?php endif; ?>
   </section>
 
   <?php if ($selectedRef !== ''): ?>
-    <section class="card">
-      <h3>Endpoint detail</h3>
+    <section class="card" id="security-computer-detail">
+      <h3>Computer details</h3>
       <?php if ($selected === null): ?>
         <p class="muted small">This endpoint’s detailed evidence is unavailable. Inventory data above remains visible; no missing value is treated as healthy.</p>
       <?php else: ?>
@@ -503,7 +443,6 @@ layout_header('Endpoint security', $user, false);
           <div class="alert">Endpoint license state is <?= e(mp_security_gateway_fact_label((string)$selected['license_state'])) ?>.
             This does not confirm current endpoint coverage and needs provider review.</div>
         <?php endif; ?>
-        <div class="cols">
           <dl class="kv">
             <dt>Online</dt><dd><?= e(mp_security_gateway_fact_label((string)$selected['online_state'])) ?></dd>
             <dt>Policy</dt><dd><?= $selected['policy']['name'] === null ? 'Not reported' : e((string)$selected['policy']['name']) ?>
@@ -511,13 +450,17 @@ layout_header('Endpoint security', $user, false);
             <dt>Endpoint license</dt><dd><?= e(mp_security_gateway_fact_label((string)$selected['license_state'])) ?></dd>
             <dt>Last seen</dt><dd><?= e(mp_security_page_utc($selected['last_seen_at'])) ?></dd>
           </dl>
+        <p>Malware detected in the last 24 hours: <?= e(mp_security_gateway_fact_label((string)$selected['malware']['detected_last_24h'])) ?>.
+          Endpoint currently reported infected: <?= e(mp_security_gateway_fact_label((string)$selected['malware']['infected'])) ?>.</p>
+        <p class="muted small">A recent detection is not labeled as an active infection unless the provider reports both facts.</p>
+        <details class="mp-adv security-technical">
+          <summary>Technical details: software versions and protection modules</summary>
           <dl class="kv">
             <dt>BEST version</dt><dd><?= $selected['security_agent']['product_version'] === null ? 'Not reported' : e((string)$selected['security_agent']['product_version']) ?></dd>
             <dt>Engine version</dt><dd><?= $selected['security_agent']['engine_version'] === null ? 'Not reported' : e((string)$selected['security_agent']['engine_version']) ?></dd>
             <dt>Last product update</dt><dd><?= e(mp_security_page_utc($selected['security_agent']['last_update_at'])) ?></dd>
             <dt>Signatures outdated</dt><dd><?= e(mp_security_gateway_fact_label((string)$selected['security_agent']['signatures_outdated'])) ?></dd>
           </dl>
-        </div>
         <h4>Protection modules</h4>
         <table class="grid mini">
           <thead><tr><th>Module</th><th>Evidence</th></tr></thead>
@@ -530,16 +473,18 @@ layout_header('Endpoint security', $user, false);
             <tr><td><?= e($label) ?></td><td><?= e(mp_security_gateway_fact_label((string)$selected['modules'][$key])) ?></td></tr>
           <?php endforeach; ?></tbody>
         </table>
-        <p class="muted small">Malware detected in the last 24 hours: <?= e(mp_security_gateway_fact_label((string)$selected['malware']['detected_last_24h'])) ?>.
-          Endpoint currently reported infected: <?= e(mp_security_gateway_fact_label((string)$selected['malware']['infected'])) ?>.
-          A recent detection is not labeled as an active infection unless the provider reports both facts.</p>
+        </details>
       <?php endif; ?>
     </section>
 
     <section class="card">
-      <h3>Controlled Quick Scan</h3>
+      <h3>Request a security scan</h3>
       <?php if (!$actionsOn): ?>
-        <p class="muted small">Provider actions are off. Read-only evidence remains available. Activation requires a separate action identity and explicit runtime gate.</p>
+        <p>Quick Scan is unavailable for your current access and configuration. You can still review the reports above. Ask an administrator if a scan is needed.</p>
+        <details class="mp-adv security-technical">
+          <summary>Administrator details: scan requirements</summary>
+          <p class="muted small">Provider actions require a separate action identity, the explicit runtime gate, and an allowed staff role. Opening this page changes none of these settings.</p>
+        </details>
       <?php elseif ($selected === null || !is_array($pendingIntent)): ?>
         <p class="muted small">A scan cannot be requested while endpoint details or the action intent are unavailable.</p>
       <?php elseif ($actions === null): ?>
@@ -551,7 +496,7 @@ layout_header('Endpoint security', $user, false);
           <div class="mp-panel-sub">Refresh for the gateway-owned provider result. Another scan is not created while this request is open.</div></div>
       <?php elseif (is_array($pendingAction) && $pendingAction['state'] === 'unknown' && !$unknownRetryAllowed): ?>
         <div class="mp-panel is-warn"><div class="mp-panel-title">An earlier Quick Scan has an unknown outcome.</div>
-          <div class="mp-panel-sub">Its original browser request identity is unavailable, so Milepost will not create another scan. A reviewed recovery flow is outside this Phase 2A slice.</div></div>
+          <div class="mp-panel-sub">Milepost cannot safely match the original request, so another scan cannot be submitted here. Ask an administrator to review the existing request with the security provider.</div></div>
       <?php else: ?>
         <?php if ($unknownRetryAllowed): ?>
           <div class="alert">The current request outcome is unknown. Retrying below reuses the exact same idempotency identity; it does not intentionally create another scan.</div>
@@ -595,6 +540,86 @@ layout_header('Endpoint security', $user, false);
       </table>
     <?php endif; ?>
   </section>
+  <details class="card mp-adv security-technical" id="security-sync-details">
+    <summary>Provider connection and report update history</summary>
+    <h3>Synchronization health</h3>
+    <dl class="kv">
+      <dt>Automatic synchronization</dt><dd><?= $health['scheduler_enabled'] ? 'Enabled' : 'Disabled' ?></dd>
+      <dt>Current cycle</dt><dd><?= $health['in_progress'] ? 'In progress' : 'Idle' ?></dd>
+      <dt>Last attempt</dt><dd><?= e(mp_security_page_utc($health['last_attempt_at'])) ?></dd>
+      <dt>Last successful cycle</dt><dd><?= e(mp_security_page_utc($health['last_success_at'])) ?></dd>
+      <dt>Next attempt</dt><dd><?= e(mp_security_page_utc($health['next_attempt_at'])) ?></dd>
+      <dt>Consecutive failures</dt><dd><?= (int)$health['consecutive_failures'] ?></dd>
+      <dt>Last safe error code</dt><dd><?= $health['last_error_code'] === null ? 'None reported' : e((string)$health['last_error_code']) ?></dd>
+    </dl>
+    <?php if (!$health['scheduler_enabled']): ?>
+      <div class="alert">Automatic synchronization is off. Inventory may reflect only manual cycles.</div>
+    <?php elseif ((int)$health['consecutive_failures'] > 0): ?>
+      <div class="alert">Automatic synchronization is retrying after a failure. Last accepted evidence remains visible.</div>
+    <?php endif; ?>
+
+    <details class="mp-adv" style="margin-top:14px">
+      <summary>Recent synchronization history</summary>
+      <?php if ($syncRuns === null): ?>
+        <p class="muted small">Synchronization history is unavailable; no cycle outcome is inferred.</p>
+      <?php elseif ($syncRuns === []): ?>
+        <p class="muted small">No synchronization cycles have been recorded.</p>
+      <?php else: ?>
+        <table class="grid mini">
+          <thead><tr><th>Started</th><th>Kind</th><th>Source</th><th>Result</th><th>Completed</th></tr></thead>
+          <tbody><?php foreach (array_slice($syncRuns, 0, 10) as $run): ?>
+            <tr>
+              <td><?= e(mp_security_page_utc($run['started_at'])) ?></td>
+              <td><?= $run['kind'] === 'scheduled' ? 'Automatic' : 'Full/manual' ?></td>
+              <td><?= e(ucfirst((string)$run['source_mode'])) ?></td>
+              <td><span class="tag <?= $run['status'] === 'succeeded' ? 'tag-done' : ($run['status'] === 'running' ? 'tag-running' : 'tag-error') ?>"><?= e(ucfirst((string)$run['status'])) ?></span>
+                <?php if ($run['error_code'] !== null): ?><div class="muted small"><?= e((string)$run['error_code']) ?></div><?php endif; ?></td>
+              <td><?= e(mp_security_page_utc($run['completed_at'])) ?></td>
+            </tr>
+          <?php endforeach; ?></tbody>
+        </table>
+      <?php endif; ?>
+    </details>
+  </details>
+
+  <details class="card mp-adv security-technical" id="security-license-details">
+    <summary>Licensing and managed detection details</summary>
+    <h3>License, EDR, and MDR evidence</h3>
+    <dl class="kv">
+      <dt>Evidence freshness</dt><dd><?= e(ucfirst((string)$license['state'])) ?></dd>
+      <dt>EDR entitlement</dt><dd><?= e(mp_security_gateway_fact_label((string)$license['edr_available'])) ?></dd>
+      <dt>MDR service</dt><dd><?= e(mp_security_gateway_fact_label((string)$license['mdr_service_state'])) ?></dd>
+      <dt>Company MDR enrollment</dt><dd><?= e(mp_security_gateway_fact_label((string)$license['mdr_company_enrollment_state'])) ?></dd>
+      <dt>Used / total slots</dt><dd><?= $license['used_slots'] === null ? 'Not reported' : (int)$license['used_slots'] ?> /
+        <?= $license['total_slots'] === null ? 'Not reported' : (int)$license['total_slots'] ?></dd>
+      <dt>Observed</dt><dd><?= e(mp_security_page_utc($license['observed_at'])) ?></dd>
+    </dl>
+    <p class="muted small">This is company/account licensing evidence only. Even an Active state does not establish endpoint MDR telemetry or MDR dashboard monitoring.</p>
+    <?php if ($license['mdr_company_enrollment_state'] !== 'active'): ?>
+      <div class="alert">Current company MDR enrollment evidence is
+        <?= e(mp_security_gateway_fact_label((string)$license['mdr_company_enrollment_state'])) ?>; transitional, inactive, or unknown evidence needs review.</div>
+    <?php endif; ?>
+    <?php if ((int)$summary['endpoint_count'] > 0
+        && ($license['used_slots'] === 0 || $license['total_slots'] === 0)): ?>
+      <div class="alert">GravityZone reports visible endpoint inventory alongside zero license-slot evidence. Milepost does not infer coverage or billing from this discrepancy; it needs provider review.</div>
+    <?php endif; ?>
+  </details>
+
 <?php endif; ?>
 
+<details class="card mp-adv security-technical" id="security-provider-details">
+  <summary>What Milepost can show and do</summary>
+  <h3>GravityZone and MDR remain the security systems of record.</h3>
+  <p>Milepost displays normalized evidence and can request only one separately gated provider action: Quick Scan.
+    It cannot install or uninstall BEST, change policy, quarantine files, isolate devices, approve MDR responses, or alter licensing.
+    A requested scan is not reported as successful until the gateway records a terminal provider result.</p>
+  <p>BEST is Bitdefender's endpoint security software. EDR is endpoint detection and response; MDR is the provider's managed detection and response service.</p>
+  <h3>Current approved API boundary</h3>
+  <p>Endpoint inventory and detail, applied-policy evidence, licensing/EDR/MDR evidence,
+    synchronization health, and Quick Scan task status are supported. Policy catalog, installation packages,
+    quarantine, incidents/MDR findings, and Event Push are unavailable to the current approved provider key.
+    Milepost does not present those unavailable read families as empty, and an endpoint's applied-policy evidence
+    is not a browsable policy catalog.</p>
+</details>
+</div>
 <?php layout_footer();

@@ -118,7 +118,7 @@ test('deploy links carry only signed share tokens and artifact hygiene is explic
   assert.match(linuxBlock, /id_make_share_token\(\$linuxSubkey, \$rowId\)/);
   assert.match(linuxBlock, /linux-install\.php\?t=/);
   assert.doesNotMatch(linuxBlock, /key_value|\?k=/);
-  assert.match(DEPLOY, /Presence, inventory, and read-only host health only/);
+  assert.match(DEPLOY, /It reports presence, inventory, and host health; it does not enable remote control or computer actions/);
   assert.match(IGNORE, /agent-linux\/dist\//);
   assert.match(IGNORE, /portal\/installers\/linux\/milepost-agent-\*\.deb/);
   assert.match(README, /Never commit an installer or agent binary/);

@@ -812,7 +812,7 @@ check(substr_count($clientsSource, 'mp_managed_customer_create_client(') === 0
     && !str_contains($clientsSource, 'INSERT INTO clients')
     && !str_contains($deploySource, 'INSERT INTO clients')
     && !str_contains($deploySource, 'name="new_client"')
-    && str_contains($deploySource, 'Add new customers on the Customers page first.'),
+    && str_contains($deploySource, 'Choose a client first. Use Add client if the business is not listed.'),
     'all browser customer creation uses reviewed identity onboarding and deployment accepts existing customers only');
 check(str_contains($clientsSource, "['plan_identity', 'apply_identity', 'cancel_identity', 'add']")
     && str_contains($clientsSource, 'Only an admin can add a customer.')
@@ -830,8 +830,7 @@ check($deleteRoleGate !== false
     && $deleteMutation !== false
     && $deleteRoleGate < $deleteMutation
     && str_contains($clientsSource, 'Only an admin can remove a customer.')
-    && str_contains($clientsSource, '<?php elseif ($isAdmin): ?>')
-    && str_contains($clientsSource, '<span class="muted small">Admin only</span>'),
+    && preg_match('/if \(\$isAdmin && !mp_house_reclaim_client_row_reserved\(\$c\)\):.*?name="action" value="delete"/s', $clientsSource) === 1,
     'customer removal is refused server-side and hidden from technicians');
 $managedSource = (string)file_get_contents($repoRoot . '/portal/lib/managed_customer.php');
 $operatorSource = (string)file_get_contents($repoRoot . '/portal/lib/managed_customer_operator.php');

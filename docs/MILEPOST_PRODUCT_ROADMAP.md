@@ -8,6 +8,17 @@ Last revised: 2026-09-05.
 
 ### Current stopping point — 2026-09-05
 
+- **Guided staff experience — implementation prepared for review, not deployed.**
+  Frankie approved the Home and Add computer concepts and implementation on
+  September 4. Branch `codex/milepost-guided-experience` adds the simpler shared
+  navigation, real-data Home, client review/return flow, three-step computer setup,
+  current-work/history separation, Reports index, and progressive disclosure on
+  Alerts, Automatic fixes and Endpoint security. It preserves the fleet view,
+  tenancy, identity, immutable delivery, permissions and action gates; no schema,
+  production switches or agent rollout changes. Design, intentional differences
+  and local browser acceptance are recorded in
+  [`design/MILEPOST_GUIDED_EXPERIENCE.md`](design/MILEPOST_GUIDED_EXPERIENCE.md).
+  The production release record below is unchanged by this implementation.
 - Production is running `e58af585f3bdf201526af894c931635abb910b2b`.
   The next protected release must use
   `expected_current_sha=e58af585f3bdf201526af894c931635abb910b2b`.
