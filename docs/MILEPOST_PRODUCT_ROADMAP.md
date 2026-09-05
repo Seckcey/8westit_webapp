@@ -4,20 +4,31 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-09-04.
+Last revised: 2026-09-05.
 
-### Current stopping point — 2026-09-04
+### Current stopping point — 2026-09-05
 
-- Production is running `fad0212961b96a760e10e07e20239cda49151686`.
+- Production is running `e58af585f3bdf201526af894c931635abb910b2b`.
   The next protected release must use
-  `expected_current_sha=fad0212961b96a760e10e07e20239cda49151686`.
-  That release is the Westy diagnostics picker fix: PR #445 (the session page's
-  device picker selected no `capabilities_json`, and the capability check fails
-  closed on the absent key — every device was refused with "No Windows agents in
-  your tenant can run PowerShell probes yet"). Exact-main push CI `33914307857`,
-  protected audit `33915021540`, and protected deploy `33915094171` passed on
-  2026-09-04 (`migration=none`; backup receipt
-  `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260904T201318Z-fad0212961b96a760e10e07e20239cda49151686.gpugk5`).
+  `expected_current_sha=e58af585f3bdf201526af894c931635abb910b2b`.
+  That release is the Westy diagnostics follow-up Q&A release: PR #447
+  (answers-only follow-ups on sessions closed `done` — the provider schema has
+  no `probe_script`, so a closed session never re-opens probes; append-only
+  `westy_diag_followups` table, capped at 20 per session). Exact-main push CI
+  `33932645634` and combined protected deploy+migrate `33933151592` passed on
+  2026-09-05 (`migration=westy_diag_followups`, the 27th protected migration;
+  no separate audit run; backup receipt
+  `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260905T003009Z-e58af585f3bdf201526af894c931635abb910b2b.sqyh0a`,
+  migration receipt `milepost-migration-receipt-20260905T003003Z-e58af585f3bdf201526af894c931635abb910b2b.json`,
+  verification `ok`).
+- `fad0212961b96a760e10e07e20239cda49151686` (the Westy diagnostics picker
+  fix: PR #445 — the session page's device picker selected no
+  `capabilities_json`, and the capability check fails closed on the absent
+  key) is now historical: exact-main push CI `33914307857`, protected audit
+  `33915021540`, and protected deploy `33915094171` passed on 2026-09-04
+  (`migration=none`; backup receipt
+  `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260904T201318Z-fad0212961b96a760e10e07e20239cda49151686.gpugk5`),
+  and the follow-ups release above superseded it on 2026-09-05.
 - `83d10601ef83d65606e70db505bed9e9940faa51` (the Westy troubleshooter closeout:
   PR #439 merged as `535ba08c07648d2e3fc99153d3c46daa8a39b1a5` — EncodedCommand
   job runner, Phase 6.3 Westy diagnostics, Phase 6.4 real-time terminal — plus

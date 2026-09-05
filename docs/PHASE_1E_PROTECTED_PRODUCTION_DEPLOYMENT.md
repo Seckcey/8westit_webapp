@@ -150,13 +150,23 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `fad0212961b96a760e10e07e20239cda49151686` is the accepted live portal state as of 2026-09-04.
-> PR #445 fixed the Westy diagnostics session page's device picker (its SELECT omitted
-> `capabilities_json`; the capability check fails closed on the absent key, so every device was
-> refused). Exact-main push CI `33914307857`, protected audit `33915021540`, and deployment
-> `33915094171` passed; backup receipt
+> `e58af585f3bdf201526af894c931635abb910b2b` is the accepted live portal state as of 2026-09-05.
+> PR #447 added Westy diagnostics follow-up Q&A on closed sessions (answers-only; the provider
+> schema has no `probe_script`, so a closed session never re-opens probes; append-only
+> `westy_diag_followups` table, 20-per-session cap). Exact-main push CI `33932645634` and the
+> combined protected deploy+migrate run `33933151592` passed; backup receipt
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260905T003009Z-e58af585f3bdf201526af894c931635abb910b2b.sqyh0a`.
+> The 27th protected migration `westy_diag_followups` ran in the same run (migration receipt
+> `milepost-migration-receipt-20260905T003003Z-e58af585f3bdf201526af894c931635abb910b2b.json`,
+> verification `ok`). **Next `expected_current_sha=e58af585f3bdf201526af894c931635abb910b2b`.**
+>
+> Earlier accepted production, now historical:
+> `fad0212961b96a760e10e07e20239cda49151686` fixed the Westy diagnostics session page's device
+> picker (PR #445 — its SELECT omitted `capabilities_json`; the capability check fails closed on
+> the absent key, so every device was refused). Exact-main push CI `33914307857`, protected audit
+> `33915021540`, and deployment `33915094171` passed on 2026-09-04; backup receipt
 > `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260904T201318Z-fad0212961b96a760e10e07e20239cda49151686.gpugk5`.
-> No migration ran. **Next `expected_current_sha=fad0212961b96a760e10e07e20239cda49151686`.**
+> No migration ran. The follow-ups release above superseded it on 2026-09-05.
 >
 > Earlier accepted production, now historical:
 > `83d10601ef83d65606e70db505bed9e9940faa51` carried the Westy troubleshooter closeout — PR #439
