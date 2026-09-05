@@ -60,7 +60,11 @@ Last revised: 2026-09-05.
     `fleet_wide=false`), installer drift check OK. Canary device
     **FRANKIE_DESKTOP (agent id 2)** self-updated and reports 1.24.0 with the
     `terminal` capability advertised (RT log `agent online … 1.24.0` at
-    2026-09-04T07:33:14Z). Wider rollout remains gated per-client by the founder.
+    2026-09-04T07:33:14Z); PTSERVER (agent id 12) followed via per-device
+    opt-in. **Fleet-wide rollout to 1.24.0 was then authorized by the founder
+    on 2026-09-05** (gate-doc amendment): `fleet_wide=true`, all enrolled
+    Windows endpoints below target update on their next heartbeat, and
+    new-client installs remain per-client.
   - **Westy diagnostics storage is applied.** The `westy_diagnostics` migration
     was registered as the 26th protected migration (PR #443, merged `bf0483b`),
     server tools synced + hash-verified, and applied by protected migrate run
