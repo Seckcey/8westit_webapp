@@ -250,6 +250,15 @@ sudo -u www-data php portal/cron/managed_customer_operator.php replay \
 
 ## Logbook read contract v2
 
+Logbook's [visual diagram editor](https://github.com/Seckcey/8_west_logbook/blob/main/docs/operations/diagram-editor-guide.md)
+is deployed as of September 6 UTC. It can use records already imported into
+Logbook and keep record links beside manual network/workflow drawings. Its
+refresh operation updates the drawing from those records; it is not a new
+Milepost export, discovery, customer-sync activation or endpoint action.
+Drawing a connection creates no Milepost relationship and asserts no live
+topology. The [consumer release evidence](https://github.com/Seckcey/8_west_logbook/blob/main/docs/evidence/diagram-editor-release-2026-09-06.md)
+records acceptance; the wire contract below is unchanged.
+
 The read-only Logbook export uses the same canonical customer identity. Logbook requests
 `schema_version: 2`; Milepost refuses a missing or older version instead of silently returning the
 old numeric identity contract. Every response includes the credential-owned permanent

@@ -4,7 +4,20 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-09-05.
+Last revised: 2026-09-06.
+
+### Logbook diagram consumer update — 2026-09-06 UTC
+
+Logbook's network/workflow editor is deployed at `053c0ab26d4e9dd65c11292094881a4133eeaca8`;
+see its [release evidence](https://github.com/Seckcey/8_west_logbook/blob/main/docs/evidence/diagram-editor-release-2026-09-06.md)
+and [user guide](https://github.com/Seckcey/8_west_logbook/blob/main/docs/operations/diagram-editor-guide.md).
+Users can start from customer records, link shapes to accessible records, save
+versions and export drawings. Refresh reads Logbook's documented records; it
+does not request Milepost discovery, change device state or prove connectivity.
+Milepost's [schema-2 read contract](MANAGED_CUSTOMER_DIRECTORY.md#logbook-read-contract-v2),
+stable tenant/customer identities and existing source scope remain the boundary.
+This is a consumer documentation update; Milepost's application release and
+protected deployment baseline below are unchanged.
 
 ### Current stopping point — 2026-09-05
 
