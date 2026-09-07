@@ -44,6 +44,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam — mandatory on every tenant-bounded read
+require_once __DIR__ . '/../lib/westy_workflow.php';
 enforce_https();
 $user = require_login();
 
@@ -162,23 +163,45 @@ $anyOnline = false;
 foreach ($devices as $a) { if ($a['_online']) { $anyOnline = true; break; } }
 
 $resumeSession = (int)($_GET['session'] ?? 0);
+$workflowKey = (string)($_GET['workflow'] ?? '');
+if ($workflowKey !== '') {
+    if (!westy_workflow_uuid_valid($workflowKey) || !westy_workflow_available($pdo)) {
+        http_response_code(404); exit('Workflow not found.');
+    }
+    $lookup = tenant_prepare($pdo, 'SELECT session_id FROM westy_alert_workflows WHERE id=? AND tenant_id=?');
+    $lookup->execute([$workflowKey, $tenantId]);
+    $resumeSession = (int)$lookup->fetchColumn();
+    if ($resumeSession < 1) { http_response_code(404); exit('Workflow not found.'); }
+}
+$alertId = (int)($_GET['alert_id'] ?? 0);
+$alertContext = $alertId > 0 ? westy_workflow_alert($pdo, $alertId) : null;
+if ($alertId > 0 && !$alertContext) { http_response_code(404); exit('Alert not found.'); }
+$selectedAgent = $alertContext ? (int)$alertContext['agent_id'] : (int)($_GET['agent_id'] ?? 0);
+$workflowMode = $alertId > 0 || ($resumeSession > 0 && westy_workflow_for_session($pdo, $resumeSession) !== null);
+$workflowReady = !$alertContext || (westy_workflow_available($pdo) && westy_workflow_allowed($alertContext));
+$initialProblem = $alertContext ? mb_substr('Troubleshoot this alert: ' . (string)$alertContext['message'], 0, 2000) : '';
 $csrf = csrf_token();
-layout_header('Westy Diagnostics', $user);
+layout_header('Westy Troubleshooting', $user);
 ?>
-<div class="page-head"><h2>Westy Diagnostics</h2></div>
+<div class="page-head"><h2>Westy Troubleshooting</h2><a class="btn-sm btn-ghost" href="work_queue.php">Back to work</a></div>
+<?php if ($workflowMode): ?>
+<p class="page-sub">Westy opens or claims the Safeharbor ticket, checks this computer, and asks you to approve proposed changes. Fresh monitoring must confirm recovery before the ticket closes. Coastmark handles reviewed billing.</p>
+<?php if (!$workflowReady): ?><div class="alert" role="status">The ticket workflow is not enabled for this client yet. Your administrator must connect this client's permanent identity and enable the reviewed integration before Westy can begin. <a href="westy_diag.php?agent_id=<?= $selectedAgent ?>">Open standalone diagnostics</a></div><?php endif; ?>
+<?php else: ?>
 <p class="page-sub">Describe the problem, pick a device, and Westy works the loop with you — form a
   hypothesis, run a probe, read the result, repeat — up to 8 probes, then a plain-English report.
   Read-only checks run under your permission level; anything that would change the device shows its
   exact script here for your approval first<?= $level === 'yolo' ? ' (except under YOLO)' : '' ?>.</p>
+<?php endif; ?>
 
 <?php if ($flash): ?><div class="alert alert-ok"><?= e($flash) ?></div><?php endif; ?>
 <?php if ($err): ?><div class="alert"><?= e($err) ?></div><?php endif; ?>
 
-<div id="westy-diag" data-csrf="<?= e($csrf) ?>" data-session="<?= $resumeSession > 0 ? $resumeSession : '' ?>" data-followups="<?= $followupsReady ? '1' : '' ?>">
+<div id="westy-diag" data-csrf="<?= e($csrf) ?>" data-session="<?= $resumeSession > 0 ? $resumeSession : '' ?>" data-alert="<?= $alertId ?>" data-workflow="<?= $workflowMode ? '1' : '0' ?>" data-followups="<?= $followupsReady ? '1' : '' ?>">
 
   <section class="card" id="wd-start-card"<?= $resumeSession > 0 ? ' hidden' : '' ?>>
     <h3>Start a diagnostic session</h3>
-    <?php if ($level === 'yolo'): ?>
+    <?php if ($level === 'yolo' && !$workflowMode): ?>
       <?php /* Mandatory pre-session banner (spec §3) — yolo relaxes the per-action prompt INSIDE a
                session the user started; it never lets Westy start anything unprompted (§9). */ ?>
       <div class="westy-yolo-banner">
@@ -199,7 +222,7 @@ layout_header('Westy Diagnostics', $user);
               $lastClient = $client;
             endif;
             $name = (string)(($a['display_name'] ?? '') ?: ($a['hostname'] ?? 'Computer')); ?>
-            <option value="<?= (int)$a['id'] ?>"<?= $a['_online'] ? '' : ' disabled' ?>>
+            <option value="<?= (int)$a['id'] ?>"<?= $a['_online'] ? '' : ' disabled' ?><?= (int)$a['id'] === $selectedAgent ? ' selected' : '' ?>>
               <?= e($name) ?><?= $a['_online'] ? '' : ' (offline)' ?>
             </option>
           <?php endforeach;
@@ -214,12 +237,15 @@ layout_header('Westy Diagnostics', $user);
     <?php endif; ?>
       <label>What's wrong?
         <textarea id="wd-problem" rows="3" maxlength="2000" required
-          placeholder="e.g. The server has been slow since the weekend — SQL feels stuck."></textarea>
+          placeholder="e.g. The server has been slow since the weekend — SQL feels stuck."><?= e($initialProblem) ?></textarea>
       </label>
+      <?php if (!$workflowMode): ?>
       <p class="muted small">Your Westy permission: <strong class="<?= $levelMeta['red'] ? 'westy-perm-yolo' : '' ?>"><?= e($levelMeta['label']) ?></strong>
         — <?= e($levelMeta['desc']) ?> Change it in <a href="account.php">My Account</a> or inline once the session starts.</p>
+      <?php endif; ?>
       <div id="wd-start-err"></div>
-      <button class="btn-primary" id="wd-start"<?= $anyOnline ? '' : ' disabled' ?>>Start diagnosing</button>
+      <?php if ($workflowMode): ?><p class="muted small">Westy can run reviewed diagnostic checks automatically. Every other command shows its exact script and needs your approval before it runs.</p><?php endif; ?>
+      <button class="btn-primary" id="wd-start"<?= $anyOnline && $workflowReady ? '' : ' disabled' ?>><?= $workflowMode ? 'Ask Westy to troubleshoot this alert' : 'Start diagnosing' ?></button>
     </form>
   </section>
 
@@ -227,6 +253,9 @@ layout_header('Westy Diagnostics', $user);
     <div class="card-head">
       <h3>Session <span class="tag" id="wd-status">starting…</span></h3>
       <div class="wd-session-tools">
+        <?php if ($workflowMode): ?>
+        <span class="muted small">Changes require your approval</span>
+        <?php else: ?>
         <form method="post" class="wd-perm-form">
           <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
           <input type="hidden" name="resume_session" id="wd-resume" value="<?= $resumeSession > 0 ? $resumeSession : '' ?>">
@@ -238,13 +267,15 @@ layout_header('Westy Diagnostics', $user);
           </select>
           <button class="btn-sm btn-ghost">Save</button>
         </form>
+        <?php endif; ?>
         <button class="btn-sm btn-danger" id="wd-abort" type="button">Abort session</button>
       </div>
     </div>
-    <div class="westy-yolo-banner" id="wd-yolo-banner"<?= $level === 'yolo' ? '' : ' hidden' ?>>
+    <div class="westy-yolo-banner" id="wd-yolo-banner"<?= $level === 'yolo' && !$workflowMode ? '' : ' hidden' ?>>
       YOLO is on for this session: mutating scripts run without a per-action prompt. Every run is audit-logged.
     </div>
     <p class="muted small" id="wd-agent-line"></p>
+    <div id="wd-workflow-status" role="status" aria-live="polite"></div>
     <div class="wd-feed" id="wd-feed" aria-live="polite"></div>
     <div id="wd-approval"></div>
     <div id="wd-report"></div>

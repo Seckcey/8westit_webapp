@@ -688,6 +688,16 @@ return [
     // provisioning endpoint; the retired one-slug operator admission switch is intentionally not
     // part of this configuration. See docs/PHASE_7_POOL_ACTIVATION_READINESS.md for the permanent
     // mode, lifecycle/reclaim, provisioning, and rollback boundaries.
+    // Westy alert -> ticket -> approved repair workflow. Separate, reviewed activation required.
+    // Store a dedicated Safeharbor workflow key only in protected config, never in source.
+    // auto_start entries: enabled, tenant_id, sponsor_user_id, exact rule_keys (max 20).
+    'westy_workflow' => [
+        'enabled' => false,
+        'hmac_secret' => '',
+        'tenant_slugs' => [],
+        'customer_ids' => [],
+        'auto_start' => [],
+    ],
     'tenancy' => [
         'mode' => 'single',
     ],

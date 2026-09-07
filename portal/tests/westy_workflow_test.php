@@ -1,0 +1,102 @@
+<?php
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+require_once __DIR__ . '/../lib/westy_workflow_policy.php';
+$passed = 0;
+function wf_check(bool $ok, string $name): void {
+    global $passed;
+    if (!$ok) { fwrite(STDERR, "FAIL: $name\n"); exit(1); }
+    $passed++;
+}
+$checks = westy_workflow_checks();
+foreach ($checks as $script) {
+    wf_check(westy_workflow_probe_gate('ask', $script) === 'prompt', 'ask requires each check');
+    wf_check(westy_workflow_probe_gate('auto', $script) === 'run', 'reviewed check can run');
+    wf_check(westy_workflow_probe_gate('yolo', $script . '; Remove-Item C:\\data') === 'prompt', 'modified reviewed check cannot bypass approval');
+}
+foreach (['Get-Item .; . .\\hidden.ps1', 'Get-Process; [IO.File]::Delete("x")', 'Restart-Service Spooler', 'Get-Process', '', 'garbage'] as $script) {
+    foreach (['ask','auto','yolo','unknown'] as $level) wf_check(westy_workflow_probe_gate($level, $script) === 'prompt', 'generated command always asks');
+}
+for ($i = 0; $i < 10; $i++) wf_check(westy_workflow_uuid_valid(westy_workflow_uuid()), 'request UUID is v4');
+$now = strtotime('2026-09-07 12:10:00 UTC');
+$e = ['lineage_valid' => true,'job_id' => 7,'job_status' => 'done','exit_code' => 0,
+    'finished_at' => '2026-09-07 12:01:00','resolved_at' => '2026-09-07 12:08:00','last_eval_at' => '2026-09-07 12:09:00',
+    'started_at' => '2026-09-07 12:00:00','alert_status' => 'resolved','breach_level' => 'none','active_same_rule_count' => 0,
+    'metric_key' => 'disk_pct','tenant_id' => 1,'agent_id' => 4,'alert_id' => 6,'script_sha256' => str_repeat('a',64)];
+wf_check(westy_workflow_recovery($e,$now) !== null, 'completed job plus fresh original recovery accepted');
+foreach (['lineage_valid'=>false,'job_status'=>'error','exit_code'=>1,'alert_status'=>'open','breach_level'=>'warning',
+    'active_same_rule_count'=>1,'last_eval_at'=>null,'resolved_at'=>'2026-09-07 12:00:59',
+    'finished_at'=>null,'metric_key'=>'security_incident','started_at'=>'2026-09-07 12:02:00'] as $key=>$value) {
+    wf_check(westy_workflow_recovery(array_replace($e,[$key=>$value]),$now) === null, 'refuse incomplete recovery: '.$key);
+}
+wf_check(westy_workflow_recovery($e,$now+301) === null, 'stale monitoring cannot close');
+wf_check(westy_workflow_recovery(array_replace($e,['last_eval_at'=>'2026-09-07 12:24:00']),strtotime('2026-09-07 12:24:00 UTC')) === null, 'old alert resolution cannot mint a receiver-rejected proof even with fresh monitoring');
+wf_check(westy_workflow_recovery(array_replace($e,['last_eval_at'=>'2026-09-07 12:20:00']),$now) === null, 'future telemetry cannot close');
+
+/* Execute actual storage and tenant seam in an isolated tree, never loading checkout config. */
+$tmp = sys_get_temp_dir() . '/mp-westymsp-' . bin2hex(random_bytes(8));
+mkdir($tmp.'/lib',0700,true); mkdir($tmp.'/config',0700,true);
+foreach (['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_policy.php'] as $f) copy(__DIR__.'/../lib/'.$f,$tmp.'/lib/'.$f);
+$customer = westy_workflow_uuid();
+$config = ['tenancy'=>['mode'=>'pool'], 'westy_workflow'=>['enabled'=>true,'tenant_slugs'=>['fixture'],'customer_ids'=>[$customer]]];
+file_put_contents($tmp.'/config/config.php','<?php return '.var_export($config,true).';');
+register_shutdown_function(static function () use ($tmp): void {
+    $resolved=realpath($tmp); $base=realpath(sys_get_temp_dir());
+    if (!$resolved || !$base || !str_starts_with($resolved,$base.DIRECTORY_SEPARATOR) || !str_starts_with(basename($resolved),'mp-westymsp-')) return;
+    foreach (['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_policy.php'] as $f) @unlink($tmp.'/lib/'.$f);
+    @unlink($tmp.'/config/config.php'); @rmdir($tmp.'/config'); @rmdir($tmp.'/lib'); @rmdir($tmp);
+});
+/* The pure policy was loaded above; copy has identical declarations and is marked included. */
+unlink($tmp.'/lib/westy_workflow_policy.php'); file_put_contents($tmp.'/lib/westy_workflow_policy.php','<?php');
+require $tmp.'/lib/westy_workflow.php';
+$pdo = new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+$pdo->exec("CREATE TABLE tenants (id INTEGER PRIMARY KEY,slug TEXT,status TEXT); INSERT INTO tenants VALUES(1,'fixture','active'),(2,'other','active');
+CREATE TABLE agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER,is_archived INTEGER);
+CREATE TABLE clients(id INTEGER PRIMARY KEY,tenant_id INTEGER,suite_customer_id TEXT);
+CREATE TABLE alerts(id INTEGER PRIMARY KEY,agent_id INTEGER,status TEXT);
+CREATE TABLE westy_diag_sessions(id INTEGER PRIMARY KEY,tenant_id INTEGER,workflow_key TEXT);
+CREATE TABLE westy_alert_workflows(id TEXT PRIMARY KEY,tenant_id INTEGER,alert_id INTEGER,agent_id INTEGER,session_id INTEGER,tenant_slug TEXT,customer_id TEXT,remote_version INTEGER DEFAULT 0,remote_state TEXT DEFAULT 'unclaimed',ticket_id INTEGER,ticket_url TEXT,pending_payload TEXT,attempts INTEGER DEFAULT 0,next_attempt_at TEXT,last_error TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,updated_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(tenant_id,alert_id),UNIQUE(session_id));
+INSERT INTO agents VALUES(4,1,3,0),(5,2,4,0);");
+$pdo->exec('INSERT INTO westy_diag_sessions VALUES(10,1,NULL)');
+$pdo->prepare('INSERT INTO clients VALUES(3,1,?),(4,2,?)')->execute([$customer,westy_workflow_uuid()]);
+$pdo->exec("INSERT INTO alerts VALUES(6,4,'open'),(7,5,'open')");
+tenant_scope(1,static function () use ($pdo,$customer): void {
+    wf_check(westy_workflow_available($pdo), 'schema available');
+    $alert=westy_workflow_alert($pdo,6);
+    wf_check($alert!==null && westy_workflow_allowed($alert), 'permanent scoped customer binding');
+    wf_check(westy_workflow_alert($pdo,7)===null, 'other tenant alert invisible');
+    $w=westy_workflow_attach($pdo,10,$alert);
+    $w=westy_workflow_for_session($pdo,10);
+    wf_check($w['pending_payload']!==null,'claim durably queued');
+    $request=json_decode($w['pending_payload'],true);
+    $receipt=['ok'=>true,'action'=>'claim','event_key'=>$request['event_key'],'receipt_id'=>$request['event_key'],'workflow_key'=>$w['id'],'tenant_slug'=>'fixture','customer_id'=>$customer,'alert_key'=>'alert:6','version'=>1,'state'=>'working','ticket_id'=>30,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=30'];
+    wf_check(westy_workflow_receipt_valid($request,$receipt),'scoped exact receipt accepted');
+    foreach (['tenant_slug'=>'other','customer_id'=>westy_workflow_uuid(),'event_key'=>westy_workflow_uuid(),'alert_key'=>'alert:7','version'=>2,'ticket_url'=>'https://example.com/ticket.php?id=30'] as $key=>$value) {
+        wf_check(!westy_workflow_receipt_valid($request,array_replace($receipt,[$key=>$value])),'wrong receipt rejected: '.$key);
+    }
+    $bodies=[];
+    $fail=static function(string $body) use (&$bodies): array {$bodies[]=$body;return ['ok'=>false];};
+    westy_workflow_deliver($pdo,10,$fail);
+    $pdo->exec('UPDATE westy_alert_workflows SET next_attempt_at=NULL');
+    westy_workflow_deliver($pdo,10,$fail);
+    wf_check(count($bodies)===2 && $bodies[0]===$bodies[1],'lost receipt retry keeps exact UUID/body/version');
+    $pdo->exec('UPDATE westy_alert_workflows SET next_attempt_at=NULL');
+    $w=westy_workflow_deliver($pdo,10,static fn(string $body):array=>$receipt);
+    wf_check($w['pending_payload']===null && $w['remote_state']==='working' && (int)$w['remote_version']===1,'verified receipt completes claim');
+    global $CONFIG;
+    $CONFIG['westy_workflow']['enabled']=false;
+    wf_check(westy_workflow_for_session($pdo,10)!==null,'disabled workflow retains identity');
+    wf_check(!westy_workflow_can_work($pdo,10),'kill switch cannot fall through to YOLO');
+    wf_check(westy_workflow_reconcile($pdo,['id'=>10,'status'=>'aborted'])['remote_state']==='working','disabled integration allows abort snapshot without delivering or degrading identity');
+    $CONFIG['westy_workflow']['enabled']=true;
+});
+tenant_scope(2,static function () use($pdo):void {wf_check(westy_workflow_for_session($pdo,10)===null,'session cannot cross tenant');});
+tenant_scope(1,static function () use($pdo):void {
+    global $CONFIG;
+    $CONFIG['westy_workflow']['enabled']=false;
+    $pdo->exec('DROP TABLE westy_alert_workflows');
+    $refused=false;
+    try {westy_workflow_can_work($pdo,10);} catch(RuntimeException $e) {$refused=true;}
+    wf_check($refused,'missing ledger plus kill switch retains workflow command refusal');
+});
+echo "Westy workflow: $passed passed.\n";

@@ -622,11 +622,17 @@ function ai_assistant_material(): array
         $wd = __DIR__ . '/westy_diag.php';
         if (is_file($wd)) require_once $wd;
     }
+    $workflowPrompt = '';
+    $workflowConfig = cfg('westy_workflow', []);
+    if (is_array($workflowConfig) && ($workflowConfig['enabled'] ?? false) === true) {
+        require_once __DIR__ . '/westy_workflow_policy.php';
+        $workflowPrompt = "\n" . WESTY_WORKFLOW_PROMPT . "\n" . json_encode(westy_workflow_checks(), JSON_THROW_ON_ERROR);
+    }
     return [
         'provider'      => (string)$sel['provider'],
         'model'         => (string)$sel['model'],
         'system_prompt' => ai_system_prompt(),
-        'diag_prompt'   => defined('WESTY_DIAG_SYSTEM_PROMPT') ? (string)WESTY_DIAG_SYSTEM_PROMPT : '',
+        'diag_prompt'   => (defined('WESTY_DIAG_SYSTEM_PROMPT') ? (string)WESTY_DIAG_SYSTEM_PROMPT : '') . $workflowPrompt,
         'script_types'  => array_map(static fn ($t) => (string)$t['key'], ai_script_types()),
     ];
 }

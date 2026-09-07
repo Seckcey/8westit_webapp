@@ -125,6 +125,7 @@ function work_queue_snapshot(array $alerts, array $patchFleet, array $agents, ar
         $aid   = (int)($al['agent_id'] ?? 0);
         // Deep-link to the device Timeline tab, where this device's alert events are shown in context.
         $item = $mk('alert', $sev, $copy['title'], $copy['summary'], $aid, (string)($al['opened_at'] ?? ''), 'agent.php?id=' . $aid . '&tab=timeline', $status);
+        $item['alert_id'] = (int)($al['id'] ?? 0);
         $item['technical_detail'] = $copy['technical_detail'];
         $item['search'] .= ' ' . strtolower($copy['technical_detail']);
         $items[] = $item;

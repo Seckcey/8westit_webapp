@@ -181,6 +181,7 @@ function tenant_scoped_tables(): array
            predicate the column cannot satisfy, making the table unwritable through the seam and
            unbuildable raw; probe rows are only ever reached after a tenant-scoped session fetch
            (portal/lib/westy_diag.php). */
+        'westy_alert_workflows',
         'westy_diag_sessions',
         'westy_failure_outbox',
         'westy_provider_health',

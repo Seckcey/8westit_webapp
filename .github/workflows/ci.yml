@@ -467,7 +467,10 @@ jobs:
         run: |
           set -euo pipefail
           php portal/tests/westy_diag_test.php
+          php portal/tests/westy_workflow_test.php
           php tools/deploy/tests/westy_diagnostics_verifier_test.php
+          php tools/deploy/tests/westy_alert_workflows_verifier_test.php
+          php portal/tests/westy_alert_workflows_migration_mysql_test.php
           php tools/deploy/tests/westy_diag_followups_verifier_test.php
 
       - name: Run AV posture sensor tests (PHP, DB-free)
@@ -956,6 +959,9 @@ jobs:
           NODE_PATH="$playwright_root/node_modules" \
             PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
             node portal/tests/westy_layout_contract_test.mjs
+          NODE_PATH="$playwright_root/node_modules" \
+            PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
+            node portal/tests/westy_workflow_browser_test.mjs
 
   ci-gate:
     name: ci-gate
