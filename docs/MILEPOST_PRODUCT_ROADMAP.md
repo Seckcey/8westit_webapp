@@ -9,12 +9,15 @@ Last revised: 2026-09-07.
 ### Westy MSP workflow implementation — 2026-09-07
 
 The founder authorized an alert-to-ticket-to-repair-to-billing workflow and a suite UX sweep.
-The implementation branch adds exact-command approval, a default-off alert worker, durable signed
+Merged PR #466 (`a4d075338e3e329ce5a36a23102824aba916ae19`) adds exact-command approval, a default-off alert worker, durable signed
 Safeharbor ownership and closure receipts, fresh recovery verification, and reviewed Coastmark billing.
 The assistant is named **Westy throughout**. This source work does not activate a tenant, run a
-customer command, close a live ticket, or send an invoice. The protected production baseline below
-remains authoritative until a release receipt replaces it. See [workflow and pilot guide](WESTY_MSP_WORKFLOW.md)
+customer command, close a live ticket, or send an invoice. Exact-main CI `34109375756` passed. Protected audit `34110102577` refused source-only release because the new workflow migration must precede its first portal release. No production change occurred; the baseline below remains authoritative. The [reviewed migration/source packet](MILEPOST_WESTY_RELEASE_PACKET_2026_09_07.md) records the exact remaining approval. See [workflow and pilot guide](WESTY_MSP_WORKFLOW.md)
 and [suite UX sweep](SUITE_UX_SWEEP_2026_09_07.md) for scope, evidence and remaining activation gates.
+The [first-MSP operator runbook](FIRST_MSP_PILOT_RUNBOOK_2026_09_07.md) records the named
+pilot decisions and required customer evidence. Coastmark PR #79 implements separate optional
+posting and sending authority over existing approved Safeharbor time; no unapproved elapsed
+Westy time or fixed repair fee is added to an invoice.
 
 ### Current stopping point — 2026-09-07 UTC
 
