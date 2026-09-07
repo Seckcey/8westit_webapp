@@ -67,6 +67,42 @@ function westy_workflow_allowed(array $alert): bool
         && in_array($alert['suite_customer_id'], $c['customer_ids'] ?? [], true);
 }
 
+/** Filter customer authority before bounding the automatic-start queue. */
+function westy_workflow_auto_candidates(PDO $pdo, array $rules): array
+{
+    $cfg = westy_workflow_config();
+    $customers = $cfg['customer_ids'] ?? [];
+    $slugs = $cfg['tenant_slugs'] ?? [];
+    if (!westy_workflow_enabled() || !is_array($customers) || !is_array($slugs)
+        || !$customers || count($customers) > 1000 || !$slugs || count($slugs) > 1000
+        || !$rules || count($rules) > 20) return [];
+    foreach ($customers as $id) if (!westy_workflow_uuid_valid($id)) return [];
+    foreach ($slugs as $slug) if (!is_string($slug) || preg_match('/^[a-z0-9][a-z0-9-]{0,63}$/D', $slug) !== 1) return [];
+    foreach ($rules as $rule) if (!is_string($rule) || $rule === '' || strlen($rule) > 190) return [];
+    $marks = static fn(array $values): string => implode(',', array_fill(0, count($values), '?'));
+    $tid = tenant_require();
+    $q = tenant_prepare($pdo, "SELECT al.id,al.agent_id FROM alerts al JOIN agents a ON a.id=al.agent_id
+        JOIN clients c ON c.id=a.client_id AND c.tenant_id=a.tenant_id
+        JOIN tenants t ON t.id=a.tenant_id AND t.status='active'
+        WHERE a.tenant_id=? AND c.tenant_id=? AND a.is_archived=0 AND al.status IN ('open','acked')
+        AND t.slug IN (" . $marks($slugs) . ") AND c.suite_customer_id IN (" . $marks($customers) . ")
+        AND al.rule_key IN (" . $marks($rules) . ")
+        AND NOT EXISTS (SELECT 1 FROM westy_alert_workflows w WHERE w.tenant_id=? AND w.alert_id=al.id)
+        ORDER BY a.last_seen_at DESC,al.id LIMIT 50");
+    $q->execute(array_merge([$tid,$tid],array_values($slugs),array_values($customers),array_values($rules),[$tid]));
+    return $q->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** A broken session must not keep the oldest queue position and starve other client work. */
+function westy_workflow_hold(PDO $pdo, int $sid): void
+{
+    $tid = tenant_require();
+    mp_active_tenant_write($pdo, $tid, static function (PDO $pdo) use ($tid,$sid): void {
+        tenant_query($pdo, 'UPDATE westy_alert_workflows SET attempts=10,last_error=?,updated_at=? WHERE tenant_id=? AND session_id=?',
+            ['workflow_needs_operator',gmdate('Y-m-d H:i:s'),$tid,$sid]);
+    });
+}
+
 /** Explicit Safeharbor staff identity, configured per tenant; never inferred from a model or name. */
 function westy_workflow_escalation_assignee(string $tenantSlug): ?int
 {
@@ -210,7 +246,7 @@ function westy_workflow_can_work(PDO $pdo, int $sid): bool
 {
     $w = westy_workflow_for_session($pdo, $sid);
     if (!$w) return true;
-    if (!westy_workflow_enabled()) return false;
+    if (!westy_workflow_enabled() || (int)$w['attempts'] >= 10) return false;
     if ($w['pending_payload'] !== null) $w = westy_workflow_deliver($pdo, $sid);
     if ($w && $w['pending_payload'] === null && $w['remote_state'] === 'working') {
         westy_workflow_enqueue($pdo, $w, 'status', 'Checking who owns this ticket before continuing.');
@@ -247,7 +283,7 @@ function westy_workflow_reconcile(PDO $pdo, array $session): ?array
 {
     $sid = (int)$session['id'];
     $w = westy_workflow_for_session($pdo, $sid);
-    if (!$w || !westy_workflow_enabled()) return $w;
+    if (!$w || !westy_workflow_enabled() || (int)$w['attempts'] >= 10) return $w;
     if ($w['pending_payload'] !== null) $w = westy_workflow_deliver($pdo, $sid);
     if (!$w || $w['pending_payload'] !== null || $w['remote_state'] !== 'working') return $w;
     // Refresh ownership even while waiting for approval or recovery so takeover is visible promptly.

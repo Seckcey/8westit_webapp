@@ -40,8 +40,9 @@ function ai_provider_complete(string $prompt, string $turn, array $schema, array
     global $fixture;
     $fixture['provider_calls']++;
     $fixture['prompt'] = $prompt;
+    if ($fixture['on_provider_response']) ($fixture['on_provider_response'])();
     return ['ok'=>true,'data'=>['hypothesis'=>'Synthetic investigation','explanation'=>'Synthetic expected impact and reversal',
-        'probe_script'=>$fixture['script'],'done'=>false,'report'=>null]];
+        'probe_script'=>$fixture['script'],'done'=>$fixture['done'],'report'=>$fixture['done'] ? 'Synthetic report' : null]];
 }
 function westy_workflow_for_session(PDO $pdo, int $sid): array { return ['id'=>'synthetic-workflow']; }
 function westy_workflow_can_work(PDO $pdo, int $sid): bool {
@@ -70,7 +71,14 @@ function westy_diag_probe_add(PDO $pdo, int $sid, int $seq, string $hyp, string 
     return ['id'=>51,'script_sha256'=>hash('sha256',$script)];
 }
 function westy_diag_session_set_open(PDO $pdo, int $tid, int $sid, string $state): bool { global $fixture; $fixture['state']=$state; return true; }
-function westy_diag_session_close(PDO $pdo, int $tid, int $sid, string $state, ?string $report): bool { global $fixture; $fixture['state']=$state; return true; }
+function westy_diag_session_get(PDO $pdo, int $tid, int $sid): ?array {
+    global $fixture;
+    return $fixture['session_exists'] ? ['id'=>$sid,'tenant_id'=>$tid,'agent_id'=>$fixture['agent_id'],'status'=>$fixture['state']] : null;
+}
+function westy_diag_session_close(PDO $pdo, int $tid, int $sid, string $state, ?string $report): bool {
+    global $fixture;
+    $fixture['closes'][]=compact('state','report'); $fixture['state']=$state; return true;
+}
 function mp_job_dispatch_rt(PDO $pdo, int $agentId, int $uid, string $type, string $script, array $args): array {
     global $fixture;
     $fixture['dispatches'][]=compact('agentId','uid','type','script');
@@ -89,6 +97,7 @@ function driver_run(array $overrides=[]): array {
     global $fixture;
     $fixture=array_replace(['script'=>array_values(westy_workflow_checks())[0],'level'=>'auto','actor'=>true,
         'enabled'=>true,'approval'=>true,'ownership_before'=>true,'ownership_after'=>true,'after_provider'=>null,
+        'on_provider_response'=>null,'done'=>false,'session_exists'=>true,'agent_id'=>71,'closes'=>[],
         'provider_calls'=>0,'ownership_checks'=>0,'proposals'=>[],'dispatches'=>[],'links'=>[],'state'=>'active'], $overrides);
     $fixture['error']=diag_advance(db(),7,9,['id'=>10,'agent_id'=>71,'problem'=>'Synthetic alert'],['id'=>71],null);
     return $fixture;
@@ -112,4 +121,32 @@ foreach (['actor','enabled','approval'] as $gate) {
 }
 $result=driver_run(['after_provider'=>static function (): void { global $fixture; $fixture['level']='ask'; }]);
 driver_check($result['dispatches']===[] && $result['state']==='awaiting_approval','permission tightened during ownership refresh requires approval for reviewed checks');
+foreach (['aborted','done','error','awaiting_approval'] as $state) {
+    $result=driver_run(['on_provider_response'=>static function () use ($state): void { global $fixture; $fixture['state']=$state; }]);
+    driver_check($result['proposals']===[] && $result['dispatches']===[] && $result['state']===$state,
+        'session changed to '.$state.' during provider work prevents a proposal or dispatch');
+}
+$result=driver_run(['done'=>true,'on_provider_response'=>static function (): void { global $fixture; $fixture['state']='aborted'; }]);
+driver_check($result['closes']===[] && $result['state']==='aborted','late provider report cannot overwrite a stopped session');
+$result=driver_run(['after_provider'=>static function (): void { global $fixture; $fixture['state']='aborted'; }]);
+driver_check($result['proposals']===[] && $result['dispatches']===[] && $result['state']==='aborted',
+    'session stopped during the final ownership refresh cannot dispatch');
+$result=driver_run(['on_provider_response'=>static function (): void { global $fixture; $fixture['agent_id']=72; }]);
+driver_check($result['proposals']===[] && $result['dispatches']===[],'changed session computer discards a provider response');
+$result=driver_run(['session_exists'=>false]);
+driver_check($result['provider_calls']===0 && $result['dispatches']===[],'missing current session cannot start provider work');
+
+$fixture=array_replace($fixture,['session_exists'=>true,'state'=>'awaiting_approval','agent_id'=>71]);
+driver_check(diag_session_matches_state(db(),7,10,71,'awaiting_approval'),
+    'approval accepts the current awaiting session on its original computer');
+$fixture['state']='aborted';
+driver_check(!diag_session_matches_state(db(),7,10,71,'awaiting_approval'),
+    'approval refuses a session stopped during its ownership refresh');
+$fixture['state']='awaiting_approval'; $fixture['agent_id']=72;
+driver_check(!diag_session_matches_state(db(),7,10,71,'awaiting_approval'),
+    'approval refuses a changed session computer after its ownership refresh');
+$fixture['session_exists']=false;
+driver_check(!diag_session_matches_state(db(),7,10,71,'awaiting_approval'),
+    'approval refuses a missing current session');
+
 echo "Westy workflow driver: $passed passed.\n";

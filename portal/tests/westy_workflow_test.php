@@ -51,20 +51,26 @@ unlink($tmp.'/lib/westy_workflow_policy.php'); file_put_contents($tmp.'/lib/west
 require $tmp.'/lib/westy_workflow.php';
 $pdo = new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 $pdo->exec("CREATE TABLE tenants (id INTEGER PRIMARY KEY,slug TEXT,status TEXT); INSERT INTO tenants VALUES(1,'fixture','active'),(2,'other','active');
-CREATE TABLE agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER,is_archived INTEGER);
+CREATE TABLE agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER,is_archived INTEGER,last_seen_at TEXT);
 CREATE TABLE clients(id INTEGER PRIMARY KEY,tenant_id INTEGER,suite_customer_id TEXT);
-CREATE TABLE alerts(id INTEGER PRIMARY KEY,agent_id INTEGER,status TEXT);
+CREATE TABLE alerts(id INTEGER PRIMARY KEY,agent_id INTEGER,status TEXT,rule_key TEXT);
 CREATE TABLE westy_diag_sessions(id INTEGER PRIMARY KEY,tenant_id INTEGER,workflow_key TEXT,agent_id INTEGER);
 CREATE TABLE westy_alert_workflows(id TEXT PRIMARY KEY,tenant_id INTEGER,alert_id INTEGER,agent_id INTEGER,session_id INTEGER,tenant_slug TEXT,customer_id TEXT,remote_version INTEGER DEFAULT 0,remote_state TEXT DEFAULT 'unclaimed',ticket_id INTEGER,ticket_url TEXT,pending_payload TEXT,attempts INTEGER DEFAULT 0,next_attempt_at TEXT,last_error TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,updated_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(tenant_id,alert_id),UNIQUE(session_id));
-INSERT INTO agents VALUES(4,1,3,0),(5,2,4,0);");
+INSERT INTO agents VALUES(4,1,3,0,'2026-09-07 12:00:00'),(5,2,4,0,'2026-09-07 12:00:00');");
 $pdo->exec('INSERT INTO westy_diag_sessions VALUES(10,1,NULL,4)');
 $pdo->prepare('INSERT INTO clients VALUES(3,1,?),(4,2,?)')->execute([$customer,westy_workflow_uuid()]);
-$pdo->exec("INSERT INTO alerts VALUES(6,4,'open'),(7,5,'open')");
+$pdo->exec("INSERT INTO alerts VALUES(6,4,'open','disk'),(7,5,'open','disk')");
 tenant_scope(1,static function () use ($pdo,$customer): void {
     wf_check(westy_workflow_available($pdo), 'schema available');
     $alert=westy_workflow_alert($pdo,6);
     wf_check($alert!==null && westy_workflow_allowed($alert), 'permanent scoped customer binding');
     wf_check(westy_workflow_alert($pdo,7)===null, 'other tenant alert invisible');
+    $pdo->prepare('INSERT INTO clients VALUES(5,1,?)')->execute([westy_workflow_uuid()]);
+    $pdo->exec("INSERT INTO agents VALUES(6,1,5,0,'2026-09-09 12:00:00')");
+    for ($n=100;$n<160;$n++) $pdo->exec("INSERT INTO alerts VALUES($n,6,'open','disk')");
+    $candidates=westy_workflow_auto_candidates($pdo,['disk']);
+    wf_check(count($candidates)===1 && (int)$candidates[0]['id']===6,'customer authority is filtered before candidate limit so other clients cannot starve the pilot');
+    wf_check(westy_workflow_auto_candidates($pdo,['unknown'])===[],'automatic starts respect exact rule scope');
     $w=westy_workflow_attach($pdo,10,$alert);
     $w=westy_workflow_for_session($pdo,10);
     wf_check($w['pending_payload']!==null,'claim durably queued');
@@ -93,6 +99,11 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
     try {westy_workflow_for_session($pdo,10);} catch(RuntimeException $e) {$refused=true;}
     wf_check($refused,'changed session computer cannot reuse a workflow authority');
     $pdo->exec('UPDATE westy_diag_sessions SET agent_id=4 WHERE id=10');
+    westy_workflow_hold($pdo,10);
+    $held=westy_workflow_for_session($pdo,10);
+    wf_check((int)$held['attempts']===10 && $held['last_error']==='workflow_needs_operator','poisoned workflow is held durably outside the worker queue');
+    wf_check(!westy_workflow_can_work($pdo,10) && westy_workflow_reconcile($pdo,['id'=>10,'status'=>'active'])['id']===$held['id'],'held workflow renders safely and cannot dispatch or deliver');
+    $pdo->exec('UPDATE westy_alert_workflows SET attempts=0,last_error=NULL');
     $CONFIG['westy_workflow']['enabled']=false;
     wf_check(westy_workflow_for_session($pdo,10)!==null,'disabled workflow retains identity');
     wf_check(!westy_workflow_can_work($pdo,10),'kill switch cannot fall through to YOLO');

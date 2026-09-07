@@ -207,8 +207,16 @@ case 'start':
             diag_snapshot($pdo, $tid, $uid, $existingSid, null);
         }
     }
-    $sid = mp_active_tenant_write($pdo, $tid, static function (PDO $pdo) use ($tid,$uid,$agentId,$problem,$level,$alert): int {
+    // The worker resumes by session ID, not by the start-agent lock. Acquire its
+    // same lock before COMMIT makes this new session visible to another driver.
+    $newSessionLock = null;
+    register_shutdown_function(static function () use ($pdo, &$newSessionLock): void {
+        diag_unlock($pdo, $newSessionLock);
+    });
+    $sid = mp_active_tenant_write($pdo, $tid, static function (PDO $pdo) use ($tid,$uid,$agentId,$problem,$level,$alert,&$newSessionLock): int {
         $sid = westy_diag_session_create($pdo, $tid, $uid, $agentId, $problem, $level);
+        $newSessionLock = diag_lock($pdo, 'session:' . $sid);
+        if ($newSessionLock === null) throw new RuntimeException('The new diagnostic session is already locked.');
         if ($alert) westy_workflow_attach($pdo, $sid, $alert);
         return $sid;
     });
@@ -237,6 +245,11 @@ case 'approve':
     }
     if (westy_workflow_for_session($pdo, $sid) && !diag_workflow_actor_allowed($pdo, $tid, $uid)) {
         json_err('The staff account or assistant approval changed. No command was sent.', 403);
+    }
+    // Ownership refresh may wait on a remote service. Do not approve using the
+    // session status or computer that was loaded before that wait.
+    if (!diag_session_matches_state($pdo, $tid, $sid, $agentId, 'awaiting_approval')) {
+        json_err('This session stopped or changed while approval was checked. No command was sent.', 409);
     }
     $sha     = strtolower(trim((string)($_POST['script_sha256'] ?? '')));
     if ((string)$session['status'] !== 'awaiting_approval') {

@@ -119,6 +119,19 @@ function diag_workflow_actor_allowed(PDO $pdo, int $tid, int $uid): bool
         && !empty(ai_assistant_gate((string)(ai_assistant_approval_state()['state'] ?? ''))['ok']);
 }
 
+/** Remote work must not reuse a stopped session or a changed computer. */
+function diag_session_matches_state(PDO $pdo, int $tid, int $sid, int $agentId, string $state): bool
+{
+    $current = westy_diag_session_get($pdo, $tid, $sid);
+    return $current !== null && ($current['status'] ?? '') === $state
+        && (int)($current['agent_id'] ?? 0) === $agentId;
+}
+
+function diag_session_still_active(PDO $pdo, int $tid, int $sid, int $agentId): bool
+{
+    return diag_session_matches_state($pdo, $tid, $sid, $agentId, 'active');
+}
+
 function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agentRow, ?string $note): ?string
 {
     $sid     = (int)$session['id'];
@@ -133,6 +146,9 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
     if ($workflow) $turn .= "\nReviewed diagnostic scripts (use exact bytes for automatic checks):\n" . json_encode(westy_workflow_checks(), JSON_UNESCAPED_SLASHES);
 
     for ($attempt = 0; $attempt < 2; $attempt++) {
+        if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
+            return 'This diagnostic session stopped or changed. No new command was sent.';
+        }
         // The budget check rides each attempt (the forced final turn is a real provider call too).
         // A refused check leaves the session OPEN and untouched — a later poll resumes it.
         if (!diag_rate_ok($uid)) {
@@ -140,6 +156,9 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
         }
 
         $r = ai_provider_complete($workflow ? WESTY_WORKFLOW_PROMPT : westy_diag_system_prompt(), $turn, westy_diag_schema(), ai_resolve_selection([]));
+        if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
+            return 'This diagnostic session stopped or changed while Westy was responding. The response was discarded.';
+        }
         if (empty($r['ok'])) {
             // The provider-authored reason is operator evidence only (scrubbed, length-bounded);
             // the browser gets the same generic sentence chat uses.
@@ -185,6 +204,9 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
         // A provider request can take seconds. Recheck current ticket ownership after it returns.
         if ($workflow && !westy_workflow_can_work($pdo, $sid)) {
             return 'Ticket ownership changed or could not be verified. The proposed command was not sent.';
+        }
+        if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
+            return 'This diagnostic session stopped or changed while ticket ownership was checked. No new command was sent.';
         }
         if ($workflow && !diag_workflow_actor_allowed($pdo, $tid, $uid)) {
             return 'The staff account or assistant approval changed. No command was sent.';

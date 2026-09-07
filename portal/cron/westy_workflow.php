@@ -13,7 +13,9 @@ require_once __DIR__ . '/../lib/westy_diag_driver.php';
 if (!westy_workflow_enabled()) { fwrite(STDOUT, "Westy workflow disabled.\n"); exit(0); }
 try {
     $pdo = db();
-    $result = mp_run_active_tenants($pdo, static function () use ($pdo): void {
+    $startFailures = 0;
+    $heldSessions = 0;
+    $result = mp_run_active_tenants($pdo, static function () use ($pdo, &$startFailures, &$heldSessions): void {
         $tid = tenant_require();
         if (!westy_workflow_available($pdo)) throw new RuntimeException('Workflow storage unavailable.');
         $cfg = westy_workflow_config();
@@ -30,13 +32,9 @@ try {
             $u = tenant_prepare($pdo, "SELECT id FROM users WHERE id=? AND tenant_id=? AND is_active=1 AND role IN ('admin','tech')");
             $u->execute([$uid, $tid]);
             if (!$u->fetchColumn()) continue;
-            $q = tenant_prepare($pdo, "SELECT al.id,al.agent_id FROM alerts al JOIN agents a ON a.id=al.agent_id
-                WHERE a.tenant_id=? AND a.is_archived=0 AND al.status IN ('open','acked')
-                AND al.rule_key IN (" . implode(',', array_fill(0, count($rules), '?')) . ")
-                AND NOT EXISTS (SELECT 1 FROM westy_alert_workflows w WHERE w.tenant_id=? AND w.alert_id=al.id)
-                ORDER BY al.id LIMIT 2");
-            $q->execute(array_merge([$tid], array_values($rules), [$tid]));
-            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $candidate) {
+            $started = 0;
+            foreach (westy_workflow_auto_candidates($pdo, $rules) as $candidate) {
+                if ($started >= 2) break;
                 $aid = (int)$candidate['agent_id'];
                 $lock = diag_lock($pdo, 'start-agent:' . $aid);
                 if ($lock === null) continue;
@@ -46,15 +44,20 @@ try {
                     if (!$alert || !westy_workflow_allowed($alert) || !$agent
                         || empty(mp_agent_job_decision($agent, 'powershell')['ok']) || !rt_agent_online($aid, $tid)
                         || !diag_rate_ok($uid)) continue;
-                    mp_active_tenant_write($pdo, $tid, static function (PDO $pdo) use ($tid,$uid,$aid,$alert): void {
+                    $created = mp_active_tenant_write($pdo, $tid, static function (PDO $pdo) use ($tid,$uid,$aid,$alert): bool {
                         $dup = tenant_prepare($pdo, 'SELECT id FROM westy_alert_workflows WHERE tenant_id=? AND alert_id=?');
                         $dup->execute([$tid, (int)$alert['id']]);
-                        if ($dup->fetchColumn()) return;
+                        if ($dup->fetchColumn()) return false;
                         $sid = westy_diag_session_create($pdo, $tid, $uid, $aid,
                             mb_substr('Troubleshoot alert: ' . $alert['message'], 0, 2000), westy_diag_fresh_level($pdo, $uid));
                         westy_workflow_attach($pdo, $sid, $alert);
                         mp_audit_write($pdo, $tid, $uid, $aid, 'westy_workflow_start', 'session=' . $sid . ' source=approved_policy', '', true);
+                        return true;
                     });
+                    if ($created) $started++;
+                } catch (Throwable $error) {
+                    $startFailures++;
+                    fwrite(STDERR, 'Westy could not start alert ' . (int)$candidate['id'] . '; operator review required.' . PHP_EOL);
                 } finally { diag_unlock($pdo, $lock); }
             }
         }
@@ -85,11 +88,19 @@ try {
                 // Rotate waiting sessions through the bounded queue so five approvals cannot starve later work.
                 tenant_query($pdo, 'UPDATE westy_alert_workflows SET updated_at=? WHERE tenant_id=? AND session_id=?',
                     [gmdate('Y-m-d H:i:s'), $tid, $sid]);
+            } catch (Throwable $error) {
+                $heldSessions++;
+                try { westy_workflow_hold($pdo, $sid); }
+                catch (Throwable $holdError) {
+                    fwrite(STDERR, 'Westy could not record the hold for session ' . $sid . '.' . PHP_EOL);
+                }
+                fwrite(STDERR, 'Westy stopped session ' . $sid . '; operator review required.' . PHP_EOL);
             } finally { diag_unlock($pdo, $lock); }
         }
     });
-    fwrite(STDOUT, 'Westy workflow: tenants=' . $result['attempted'] . ' failed=' . $result['failed'] . "\n");
-    exit($result['exit_code']);
+    fwrite(STDOUT, 'Westy workflow: tenants=' . $result['attempted'] . ' failed=' . $result['failed']
+        . ' start_failed=' . $startFailures . ' held=' . $heldSessions . "\n");
+    exit($startFailures > 0 || $heldSessions > 0 ? 1 : $result['exit_code']);
 } catch (Throwable $e) {
     fwrite(STDERR, "Westy workflow stopped: prerequisites or delivery need operator review.\n");
     exit(1);
