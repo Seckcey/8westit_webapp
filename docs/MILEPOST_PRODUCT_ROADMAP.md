@@ -4,7 +4,23 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-09-06.
+Last revised: 2026-09-07.
+
+### Current stopping point — 2026-09-07 UTC
+
+Cursive suite branding is deployed at
+`ce25e36c011d4f404171e1dc3f05122f34c73960`. The next protected release must
+use `expected_current_sha=ce25e36c011d4f404171e1dc3f05122f34c73960`.
+PR #462 introduced the artwork and suite tiles; PR #463 fixed the phone drawer;
+PR #464 advanced the cache version for returning browsers and the CDN.
+Exact-main CI `34091798962` and protected deployment `34091974124` passed.
+Signed-in desktop and 390px phone acceptance verified the header and all five
+drawer logos, with normal caching enabled. No migration or agent change ran.
+See [branding release evidence](branding-refresh-2026-09-07.md).
+
+Historical intermediate releases: artwork `27b4a40434b46eeb55887eee764d5604a2574cad`
+(deploy `34090090533`) and drawer fit `f9add4541376f3340d14fb9d9b766154adb9ce67`
+(deploy `34091191726`). These remain rollback evidence, not the next baseline.
 
 ### Logbook diagram consumer update — 2026-09-06 UTC
 
@@ -19,12 +35,11 @@ stable tenant/customer identities and existing source scope remain the boundary.
 This is a consumer documentation update; Milepost's application release and
 protected deployment baseline below are unchanged.
 
-### Current stopping point — 2026-09-05
+### Previous stopping point — 2026-09-05
 
 - **Coastmark device-count source — deployed, activated and accepted on 2026-09-05.**
-  Production is running `993ffa71899ab520918ce195970bb81c31057d8e`.
-  The next protected release must use
-  `expected_current_sha=993ffa71899ab520918ce195970bb81c31057d8e`.
+  Production then ran `993ffa71899ab520918ce195970bb81c31057d8e`, now historical.
+  The current branding release retains this source and its activation.
   PR #429's shared SNMP config-write lock and PR #456's dedicated signed billing snapshot
   shipped together: exact-main CI `33952376469`, pre-audit `33952829350`, deploy
   `33952906122`, and post-audit `33953204491` passed. Three application files changed,

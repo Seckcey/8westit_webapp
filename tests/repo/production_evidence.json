@@ -1,6 +1,9 @@
 {
-  "current": "993ffa71899ab520918ce195970bb81c31057d8e",
+  "current": "ce25e36c011d4f404171e1dc3f05122f34c73960",
   "historical": [
+    "f9add4541376f3340d14fb9d9b766154adb9ce67",
+    "27b4a40434b46eeb55887eee764d5604a2574cad",
+    "993ffa71899ab520918ce195970bb81c31057d8e",
     "1b62e3e4bfceeb4fa269274fe3cdc260083de64a",
     "39b2acadedb0ceecc18f69a57196388edc65e915",
     "e58af585f3bdf201526af894c931635abb910b2b",
@@ -101,6 +104,9 @@
     "596a2906447de0b465c7e665d7930adce124a591"
   ],
   "historicalNotes": {
+    "f9add4541376f3340d14fb9d9b766154adb9ce67": "Suite drawer phone fit, deploy 34091191726; superseded by cache version release 34091974124",
+    "27b4a40434b46eeb55887eee764d5604a2574cad": "Cursive suite branding, deploy 34090090533; followed by drawer fit and cache version corrections",
+    "993ffa71899ab520918ce195970bb81c31057d8e": "Signed Coastmark device-count source, deploy 33952906122; superseded by cursive suite branding, deploy 34090090533",
     "1b62e3e4bfceeb4fa269274fe3cdc260083de64a": "Guided staff experience (deploy 33948178744); superseded by shared SNMP config lock and Coastmark billing source, deploy 33952906122",
     "39b2acadedb0ceecc18f69a57196388edc65e915": "Installer signing-policy repair (deploy 33945544294); superseded by guided staff experience, deploy 33948178744",
     "e58af585f3bdf201526af894c931635abb910b2b": "Westy diagnostics follow-ups (deploy 33933151592); superseded by installer signing-policy repair, deploy 33945544294",
