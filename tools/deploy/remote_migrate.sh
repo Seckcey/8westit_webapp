@@ -1553,7 +1553,7 @@ elif [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAGNOSTICS" ]]; then
     mp_die "REFUSED: Westy diagnostics recovery state is not an admitted S0/S1/S2 state without a receipt - manual review required"
   fi
 elif [[ "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ]]; then
-  WESTY_WORKFLOW_DIAGNOSTICS_RECEIPT="$(verify_receipted_prerequisite "$MPM_ID_WESTY_DIAGNOSTICS" "Westy diagnostics")"
+  verify_receipted_prerequisite "$MPM_ID_WESTY_DIAGNOSTICS" "Westy diagnostics" >/dev/null
   # The exact successor snapshot below admits only the pinned sessions schema plus our nullable marker.
   # The sessions ALTER and workflow CREATE are separate MySQL auto-commits. S0 is the exact pristine base;
   # S1 is only the exact empty session marker; S2 is the exact final schema. Before the first receipt,

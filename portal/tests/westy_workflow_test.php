@@ -54,10 +54,10 @@ $pdo->exec("CREATE TABLE tenants (id INTEGER PRIMARY KEY,slug TEXT,status TEXT);
 CREATE TABLE agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER,is_archived INTEGER);
 CREATE TABLE clients(id INTEGER PRIMARY KEY,tenant_id INTEGER,suite_customer_id TEXT);
 CREATE TABLE alerts(id INTEGER PRIMARY KEY,agent_id INTEGER,status TEXT);
-CREATE TABLE westy_diag_sessions(id INTEGER PRIMARY KEY,tenant_id INTEGER,workflow_key TEXT);
+CREATE TABLE westy_diag_sessions(id INTEGER PRIMARY KEY,tenant_id INTEGER,workflow_key TEXT,agent_id INTEGER);
 CREATE TABLE westy_alert_workflows(id TEXT PRIMARY KEY,tenant_id INTEGER,alert_id INTEGER,agent_id INTEGER,session_id INTEGER,tenant_slug TEXT,customer_id TEXT,remote_version INTEGER DEFAULT 0,remote_state TEXT DEFAULT 'unclaimed',ticket_id INTEGER,ticket_url TEXT,pending_payload TEXT,attempts INTEGER DEFAULT 0,next_attempt_at TEXT,last_error TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,updated_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(tenant_id,alert_id),UNIQUE(session_id));
 INSERT INTO agents VALUES(4,1,3,0),(5,2,4,0);");
-$pdo->exec('INSERT INTO westy_diag_sessions VALUES(10,1,NULL)');
+$pdo->exec('INSERT INTO westy_diag_sessions VALUES(10,1,NULL,4)');
 $pdo->prepare('INSERT INTO clients VALUES(3,1,?),(4,2,?)')->execute([$customer,westy_workflow_uuid()]);
 $pdo->exec("INSERT INTO alerts VALUES(6,4,'open'),(7,5,'open')");
 tenant_scope(1,static function () use ($pdo,$customer): void {
@@ -84,6 +84,15 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
     $w=westy_workflow_deliver($pdo,10,static fn(string $body):array=>$receipt);
     wf_check($w['pending_payload']===null && $w['remote_state']==='working' && (int)$w['remote_version']===1,'verified receipt completes claim');
     global $CONFIG;
+    $CONFIG['westy_workflow']['escalation_assignees']=['fixture'=>22,'other'=>'9'];
+    wf_check(westy_workflow_payload($w,'escalate','Needs technician')['assignee_id']===22,'escalation uses the configured tenant technician');
+    wf_check(westy_workflow_payload($w,'status','Status')['assignee_id']===null,'staff assignment only rides escalation');
+    wf_check(westy_workflow_escalation_assignee('other')===null && westy_workflow_escalation_assignee('missing')===null,'invalid or absent staff mappings are not inferred');
+    $pdo->exec('UPDATE westy_diag_sessions SET agent_id=5 WHERE id=10');
+    $refused=false;
+    try {westy_workflow_for_session($pdo,10);} catch(RuntimeException $e) {$refused=true;}
+    wf_check($refused,'changed session computer cannot reuse a workflow authority');
+    $pdo->exec('UPDATE westy_diag_sessions SET agent_id=4 WHERE id=10');
     $CONFIG['westy_workflow']['enabled']=false;
     wf_check(westy_workflow_for_session($pdo,10)!==null,'disabled workflow retains identity');
     wf_check(!westy_workflow_can_work($pdo,10),'kill switch cannot fall through to YOLO');

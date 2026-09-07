@@ -35,6 +35,7 @@ $reset=static function() use($admin,$schema,$dsn,$user,$password,$options,$diagn
         $pdo->exec("CREATE TABLE $table (id INT UNSIGNED NOT NULL AUTO_INCREMENT, PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $pdo->exec("INSERT INTO $table(id) VALUES(1)");
     }
+    $pdo->exec('ALTER TABLE users ADD COLUMN suite_subject VARCHAR(255) NULL');
     foreach ($diagnostics as $statement) $pdo->exec($statement);
     $pdo->exec("INSERT INTO westy_diag_sessions(id,tenant_id,user_id,agent_id,problem) VALUES(1,1,1,1,'Existing synthetic session')");
     return $pdo;

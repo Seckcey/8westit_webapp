@@ -235,6 +235,9 @@ case 'approve':
     if (!westy_workflow_can_work($pdo, $sid)) {
         json_err('The ticket handoff is pending or a technician has taken over. No command was sent.', 409);
     }
+    if (westy_workflow_for_session($pdo, $sid) && !diag_workflow_actor_allowed($pdo, $tid, $uid)) {
+        json_err('The staff account or assistant approval changed. No command was sent.', 403);
+    }
     $sha     = strtolower(trim((string)($_POST['script_sha256'] ?? '')));
     if ((string)$session['status'] !== 'awaiting_approval') {
         json_err('Nothing is waiting for approval in this session.', 409);

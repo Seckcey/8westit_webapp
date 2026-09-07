@@ -89,7 +89,8 @@ function probe(classification = 'read_only') {
   const script = classification === 'read_only'
     ? "Get-Service -Name Spooler | Select-Object Name,Status # <img src=x onerror=alert(1)>"
     : "Restart-Service -Name Spooler\n# " + 'Exact approved command text '.repeat(20);
-  return { probe_id: 501, seq: 1, hypothesis: 'Verify the service health before changing anything.',
+  return { probe_id: 501, seq: 1, hypothesis: 'Investigate the stalled print service.',
+    explanation: 'Restarting the print service briefly pauses printing. A technician can restart it again or stop it if recovery fails.',
     script, script_sha256: createHash('sha256').update(script).digest('hex'), class: classification };
 }
 
@@ -212,6 +213,7 @@ try {
   check('start binds the visible alert, computer and CSRF token',started?.alert_id==='42'&&started.agent_id==='71'&&started.csrf==='browser-fixture-csrf');
   check('the report URL resumes the same server session',new URL(start.page.url()).searchParams.get('session')==='101');
   check('the read-only approval label does not call the check a device change',!(await start.page.locator('#wd-approval').innerText()).includes('CHANGES this device'));
+  check('approval shows the proposed impact and recovery explanation', (await start.page.locator('#wd-approval').innerText()).includes(probe().explanation));
   check('the exact probe renders as text and cannot inject markup',await start.page.locator('#wd-approval code').textContent()===probe().script&&await start.page.locator('#wd-approval img').count()===0);
   check('the workflow shows its Safeharbor ticket',await start.page.getByRole('link',{name:'Open Safeharbor ticket'}).getAttribute('href')==='https://safeharbor.8westit.com/ticket.php?id=301');
   check('workflow mode removes the misleading account permission picker', await start.page.locator('#wd-level').count() === 0);

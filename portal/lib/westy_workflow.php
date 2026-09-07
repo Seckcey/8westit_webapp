@@ -35,11 +35,13 @@ function westy_workflow_for_session(PDO $pdo, int $sid): ?array
     $s = tenant_prepare($pdo, 'SELECT * FROM westy_alert_workflows WHERE tenant_id=? AND session_id=?');
     $s->execute([tenant_require(), $sid]);
     $w = $s->fetch(PDO::FETCH_ASSOC) ?: null;
-    if ($w === null) {
-        $session = tenant_prepare($pdo, 'SELECT * FROM westy_diag_sessions WHERE id=? AND tenant_id=?');
-        $session->execute([$sid, tenant_require()]);
-        $row = $session->fetch(PDO::FETCH_ASSOC);
-        if (!empty($row['workflow_key'])) throw new RuntimeException('Workflow link unavailable; commands are stopped.');
+    $session = tenant_prepare($pdo, 'SELECT * FROM westy_diag_sessions WHERE id=? AND tenant_id=?');
+    $session->execute([$sid, tenant_require()]);
+    $row = $session->fetch(PDO::FETCH_ASSOC);
+    if ($w === null && !empty($row['workflow_key'])) throw new RuntimeException('Workflow link unavailable; commands are stopped.');
+    if ($w !== null && (!$row || ($row['workflow_key'] ?? '') !== $w['id']
+        || (int)($row['agent_id'] ?? 0) !== (int)$w['agent_id'])) {
+        throw new RuntimeException('Workflow session or computer binding changed; commands are stopped.');
     }
     return $w;
 }
@@ -65,6 +67,14 @@ function westy_workflow_allowed(array $alert): bool
         && in_array($alert['suite_customer_id'], $c['customer_ids'] ?? [], true);
 }
 
+/** Explicit Safeharbor staff identity, configured per tenant; never inferred from a model or name. */
+function westy_workflow_escalation_assignee(string $tenantSlug): ?int
+{
+    $map = westy_workflow_config()['escalation_assignees'] ?? [];
+    $id = is_array($map) ? ($map[$tenantSlug] ?? null) : null;
+    return is_int($id) && $id > 0 ? $id : null;
+}
+
 /** Freeze a single outstanding operation; a retry sends the same UUID, body and expected version. */
 function westy_workflow_payload(array $w, string $action, string $summary, array $proof = []): array
 {
@@ -80,7 +90,7 @@ function westy_workflow_payload(array $w, string $action, string $summary, array
         'job_id' => $proof['job_id'] ?? null,
         'job_completed_at' => $proof['job_completed_at'] ?? null,
         'alert_resolved_at' => $proof['alert_resolved_at'] ?? null,
-        'assignee_id' => null,
+        'assignee_id' => $action === 'escalate' ? westy_workflow_escalation_assignee((string)$w['tenant_slug']) : null,
     ];
 }
 

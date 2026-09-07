@@ -696,6 +696,7 @@ return [
         'hmac_secret' => '',
         'tenant_slugs' => [],
         'customer_ids' => [],
+        'escalation_assignees' => [], // Exact tenant_slug => active Safeharbor technician ID.
         'auto_start' => [],
     ],
     'tenancy' => [

@@ -468,9 +468,9 @@ jobs:
           set -euo pipefail
           php portal/tests/westy_diag_test.php
           php portal/tests/westy_workflow_test.php
+          php portal/tests/westy_workflow_driver_test.php
           php tools/deploy/tests/westy_diagnostics_verifier_test.php
           php tools/deploy/tests/westy_alert_workflows_verifier_test.php
-          php portal/tests/westy_alert_workflows_migration_mysql_test.php
           php tools/deploy/tests/westy_diag_followups_verifier_test.php
 
       - name: Run AV posture sensor tests (PHP, DB-free)
@@ -653,6 +653,7 @@ jobs:
           php portal/tests/managed_customer_identity_lifecycle_mysql_test.php
           php portal/tests/westy_failure_mysql_test.php
           php portal/tests/westy_diagnostics_mysql_test.php
+          php portal/tests/westy_alert_workflows_migration_mysql_test.php
           php portal/tests/westy_diag_followups_mysql_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
           php tools/deploy/tests/snmp_foundation_migration_db_test.php

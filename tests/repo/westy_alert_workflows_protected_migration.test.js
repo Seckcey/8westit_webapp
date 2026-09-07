@@ -45,7 +45,7 @@ test('workflow PHP lint and pure closed contract checks pass', () => {
 
 // Execute the actual remote state-machine branch with inert evidence and receipt stubs. This tests
 // refusal/recovery decisions without loading deployment configuration or touching a database/host.
-const start = remote.indexOf('elif [[ "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ]]; then\n  WESTY_WORKFLOW_DIAGNOSTICS_RECEIPT');
+const start = remote.indexOf('elif [[ "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ]]; then\n  verify_receipted_prerequisite');
 const end = remote.indexOf('elif [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" ]]; then', start);
 assert.ok(start > 0 && end > start);
 const branch = remote.slice(start, end).replace(/^elif /, 'if ') + '\nfi\nprintf "CONTINUE:%s\\n" "$WESTY_ALERT_WORKFLOWS_PARTIAL_RECOVERY"\n';

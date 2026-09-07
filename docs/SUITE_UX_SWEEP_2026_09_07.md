@@ -14,7 +14,7 @@ administrator setting, provider operation or restricted-user combination was exe
 | Product | Finding and implemented repair | Evidence |
 | --- | --- | --- |
 | 8 West ID | Your apps could bounce back to the preferred app. Use the permanent launcher escape; return keyboard focus on Escape; explain who can fix missing app access. | PR 115; real renderer fixture; signed-in launcher at desktop and 390px |
-| Milepost | Work queue had no alert-bound troubleshooting entry. Add the exact alert/computer context, honest setup blocker, persistent ticket card, exact-command approval, report-versus-recovery states and revised Westy navigation guidance. | 108 existing diagnostics + 79 new workflow checks; 35 real-asset browser checks; signed-in Home → Needs attention baseline |
+| Milepost | Work queue had no alert-bound troubleshooting entry. Add the exact alert/computer context, honest setup blocker, persistent ticket card, exact-command approval, report-versus-recovery states and revised Westy navigation guidance. | 108 existing diagnostics + 83 new workflow checks; 36 real-asset browser checks; signed-in Home → Needs attention baseline |
 | Safeharbor | The existing alert intake did not provide durable Westy ownership, takeover or verified closure. Add the signed workflow contract, current customer mapping, ownership card, human takeover, closure evidence and billing delivery states. Correct internal-note guidance when no contact exists. | PR 112; database ownership/replay tests; real PHP/JS desktop and 390px fixture |
 | Coastmark | Imported time drafts showed edit/delete actions that the backend refuses. Remove those controls, show closed-ticket evidence and precise billing blockers; enforce receipt-backed approval and safe invoice delivery. | PR 77; SQLite and PostgreSQL CI; real synthetic invoice review → approve/post → disabled send; signed-in Overview → invoice review baseline |
 | Logbook | Empty customer state lacked useful next steps and closing navigation could strand keyboard focus. Add role-aware customer/import guidance and restore focus. | PR 95; actual Blade/assets fixture; signed-in Dashboard → Customers at desktop and 390px |
@@ -76,7 +76,7 @@ For the first MSP, use the following acceptance sequence and save one evidence r
 - Control Panel: https://github.com/Seckcey/8_west_control_panel/pull/45
 - Safeharbor: https://github.com/Seckcey/8_west_helpdesk/pull/112
 - Coastmark: https://github.com/Seckcey/coastmark/pull/77
-- Milepost: isolated `codex/westy-msp-workflow-20260907`, release link pending.
+- Milepost: https://github.com/Seckcey/8westit_webapp/pull/466
 
 Exact revisions, CI and production receipts must be recorded at closeout. An app release alone
 does not enable the workflow, apply its protected migrations, install a scheduler or send an invoice.

@@ -110,6 +110,15 @@ function diag_agent_alerts(PDO $pdo, int $agentId): array
     }
 }
 
+/** Re-read staff authority after a remote ownership check or provider response. */
+function diag_workflow_actor_allowed(PDO $pdo, int $tid, int $uid): bool
+{
+    $actor = tenant_prepare($pdo, "SELECT id FROM users WHERE id=? AND tenant_id=? AND is_active=1 AND role IN ('admin','tech')");
+    $actor->execute([$uid, $tid]);
+    return (bool)$actor->fetchColumn() && ai_enabled()
+        && !empty(ai_assistant_gate((string)(ai_assistant_approval_state()['state'] ?? ''))['ok']);
+}
+
 function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agentRow, ?string $note): ?string
 {
     $sid     = (int)$session['id'];
@@ -172,20 +181,15 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
         $cls   = westy_probe_classify((string)$t['probe_script']);
         $class = (string)($cls['class'] ?? 'unknown');
         if (!in_array($class, ['read_only', 'mutating', 'unknown'], true)) $class = 'unknown';   // fail closed
-        $level = westy_diag_fresh_level($pdo, $uid);
         $seq   = $count + 1;
         // A provider request can take seconds. Recheck current ticket ownership after it returns.
         if ($workflow && !westy_workflow_can_work($pdo, $sid)) {
             return 'Ticket ownership changed or could not be verified. The proposed command was not sent.';
         }
-        if ($workflow) {
-            $actor = tenant_prepare($pdo, "SELECT id FROM users WHERE id=? AND tenant_id=? AND is_active=1 AND role IN ('admin','tech')");
-            $actor->execute([$uid, $tid]);
-            if (!$actor->fetchColumn() || !ai_enabled()
-                || empty(ai_assistant_gate((string)(ai_assistant_approval_state()['state'] ?? ''))['ok'])) {
-                return 'The staff account or assistant approval changed. No command was sent.';
-            }
+        if ($workflow && !diag_workflow_actor_allowed($pdo, $tid, $uid)) {
+            return 'The staff account or assistant approval changed. No command was sent.';
         }
+        $level = westy_diag_fresh_level($pdo, $uid);
 
         if (($workflow ? westy_workflow_probe_gate($level, (string)$t['probe_script']) : westy_diag_probe_gate($level, $class)) === 'prompt') {
             $p = westy_diag_probe_add($pdo, $sid, $seq, (string)$t['hypothesis'], (string)$t['explanation'], (string)$t['probe_script'], $class, 'pending');

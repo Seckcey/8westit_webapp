@@ -1,6 +1,6 @@
 # Westy: alert to resolution and billing
 
-Status: implementation and verification in progress on an isolated branch, 2026-09-07. This document does not claim deployment or activate a client, command, scheduler, invoice or email.
+Status: implemented in [Milepost PR 466](https://github.com/Seckcey/8westit_webapp/pull/466); cross-app and CI verification in progress, 2026-09-07. This document does not claim deployment or activate a client, command, scheduler, invoice or email.
 
 ## What the operator sees
 
@@ -8,7 +8,7 @@ From **Needs attention**, choose **Troubleshoot with Westy** on an alert. Milepo
 
 Westy first obtains a Safeharbor ticket receipt. The ticket visibly belongs to Westy, with a human takeover action. In Milepost, each proposed command shows its exact content, purpose and result. Only the reviewed storage, memory, services and processes checks can run automatically under the staff member's current permission. Every other command needs the human's exact SHA-256-bound approval, including when their standalone diagnostic preference is YOLO. Ask first continues to ask for all checks. The reviewed catalog uses exact bytes, rather than a model verdict or a regular expression, to grant automatic execution.
 
-Westy's report is labeled **report ready**. It does not prove recovery. The server requires a successful linked agent job, later original-alert recovery, fresh non-breaching monitoring, no replacement alert for the same rule, and no failed or unaccounted-for dispatched job. Automatic closure covers processor, memory, free space, service and process monitoring only. Security incidents and other unsupported evidence require a technician. Verification expires after 30 minutes; sessions stop after two hours in the worker. Errors, aborts and missing recovery escalate the Safeharbor ticket.
+Westy's report is labeled **report ready**. It does not prove recovery. The server requires a successful linked agent job, later original-alert recovery, fresh non-breaching monitoring, no replacement alert for the same rule, and no failed or unaccounted-for dispatched job. Automatic closure covers processor, memory, free space, service and process monitoring only. Security incidents and other unsupported evidence require a technician. Verification expires after 30 minutes; sessions stop after two hours in the worker. Errors, aborts and missing recovery escalate the Safeharbor ticket. The protected `escalation_assignees` map binds each tenant slug to an exact active Safeharbor technician ID; without that mapping the ticket returns to the human triage queue. Westy never chooses a person from model output or an ambiguous name.
 
 The workflow card links to the actual Safeharbor ticket and separates ticket ownership, pending delivery, recovery and billing. Safeharbor owns the ticket and approved technician time. Coastmark owns customer mapping, agreement pricing, invoice posting and delivery. Westy cannot invent a rate, billable time, email address or approval. Missing approved time is an explicit billing review step. Coastmark can send an already human-posted invoice through a separately enabled, exact organization billing policy and its durable delivery claim; it does not automatically post invoices.
 

@@ -1,4 +1,10 @@
 <?php
+/**
+ * Default-off alert troubleshooting worker. Install only for an explicitly approved pilot,
+ * after schema, signed integrations, tenant/customer/rule/sponsor policy and assistant approval.
+ * Suggested cadence (not installed by an application release):
+ *   * * * * * php /srv/8west/apps/milepost/current/cron/westy_workflow.php
+ */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/../lib/westy_diag_driver.php';
