@@ -46,13 +46,13 @@ function suite_app_registry(): array
             'name' => 'Milepost',
             'url'  => 'https://support.8westit.com',
             'desc' => 'Client operations & remote management',
-            'logo' => 'milepost.svg',
+            'logo' => 'milepost-logo-square-20260907.png',
         ],
         'safeharbor' => [
             'name' => 'Safeharbor',
             'url'  => 'https://safeharbor.8westit.com',
             'desc' => 'Ticketing & helpdesk for MSPs',
-            'logo' => 'safeharbor.svg',
+            'logo' => 'safeharbor-logo-square-20260907.png',
         ],
         'coastmark' => [
             'name' => 'Coastmark',
@@ -60,14 +60,14 @@ function suite_app_registry(): array
             // unauthenticated visitor to the Microsoft sign-in page.
             'url'  => 'https://coastmark.8westit.com/auth/suite',
             'desc' => 'Billing & accounting for MSPs',
-            'logo' => 'coastmark.png',
+            'logo' => 'coastmark-logo-square-20260907.png',
         ],
         'missioncontrol' => [
-            'name' => 'Mission Control',
+            'name' => 'Cloudline',
             // Customer-facing product. Its /auth/suite is the token-reading entry point.
             'url'  => 'https://mc.8westit.com/auth/suite',
-            'desc' => 'Customer portal & subscription management',
-            'logo' => 'missioncontrol.png',
+            'desc' => 'Microsoft cloud management for every customer',
+            'logo' => 'cloudline-logo-square-20260907.png',
         ],
         'coastline_control_panel' => [
             'name' => '8 West IT 365 Control Panel',
@@ -75,7 +75,7 @@ function suite_app_registry(): array
             // instead of relying on the .8westit.com cookie.
             'url'  => 'https://cp.8westit.com/auth/login',
             'desc' => 'Tenant-isolated server monitoring and advisory operations',
-            'logo' => 'coastline_control_panel.svg',
+            'logo' => 'controlpanel-logo-square-20260907.png',
         ],
     ];
 }

@@ -328,7 +328,7 @@ function layout_header(
 <a class="skip-link" href="#main-content">Skip to main content</a>
 <header class="topbar">
   <a class="brand" href="index.php">
-    <img src="assets/img/logo-horizontal.png" alt="Milepost" class="brand-logo"
+    <img src="assets/brand/milepost-logo-horizontal-20260907.png" alt="Milepost — 8 West IT 365" class="brand-logo suite-brand-logo" width="1942" height="809"
          onerror="this.style.display='none';this.nextElementSibling.style.display='flex';">
     <span class="brand-fallback">
       <span class="badge">8</span>
