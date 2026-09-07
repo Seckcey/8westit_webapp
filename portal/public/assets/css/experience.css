@@ -168,3 +168,9 @@ html[data-motion="reduced"] .experience-shell *,html[data-motion="reduce"] .expe
   .experience-shell .topbar,.experience-shell .workspace-bar,.experience-shell .skip-link {display:none!important}
   .experience-shell main.container {max-width:none;padding:0}
 }
+
+/* 2026 suite artwork: crop only the outer navy space, never stretch lettering. */
+.experience-shell .brand .suite-brand-logo { width:100%; max-width:246px; height:76px; object-fit:cover; border-radius:8px; }
+@media(max-width:780px) {
+  .experience-shell .brand .suite-brand-logo { width:200px; height:64px; }
+}

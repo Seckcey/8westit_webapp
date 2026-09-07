@@ -33,7 +33,7 @@ $csrf = csrf_token();
 <body class="login-body">
 <div class="login-card">
   <div class="login-brand">
-    <img src="assets/img/logo-stacked.png" alt="Milepost" class="login-logo">
+    <img src="assets/brand/milepost-logo-square-20260907.png" alt="Milepost — 8 West IT 365" class="login-logo" width="1254" height="1254">
     <span class="badge login-fallback-badge">8</span>
     <h1>Milepost</h1><p>by 8 West IT · Remote Management</p>
   </div>
