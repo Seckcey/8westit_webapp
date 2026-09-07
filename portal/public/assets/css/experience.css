@@ -85,7 +85,11 @@ html[data-theme="dark"] {
 .workspace-add>span {font-size:20px;line-height:16px;vertical-align:-1px}
 .workspace-bar .app-drawer-btn {color:var(--slate);border-radius:8px}
 .workspace-bar .app-drawer-btn:hover,.workspace-bar .app-drawer-btn[aria-expanded="true"] {background:var(--surface-2);color:var(--ink);border-color:var(--line)}
-.workspace-bar .app-drawer-panel {position:absolute;left:auto;right:0;bottom:auto;top:calc(100% + 12px);max-height:75vh;overflow:auto}
+.workspace-bar .app-drawer-panel {position:absolute;left:auto;right:0;bottom:auto;top:calc(100% + 12px);width:360px;max-height:75vh;overflow:auto}
+.workspace-bar img.app-drawer-mark {display:block;width:56px;height:56px;padding:0;object-fit:contain;background:transparent}
+@media (max-width:780px) {
+  .workspace-bar .app-drawer-panel {position:fixed;left:16px;right:16px;top:160px;width:auto;max-height:calc(100dvh - 180px)}
+}
 .workspace-bar .app-drawer-item {display:grid;justify-items:center;align-content:start;gap:7px;min-width:0;padding:11px 6px;border-radius:9px;color:var(--ink);font-size:.78rem;text-align:center;text-decoration:none}
 .workspace-bar .app-drawer-item:hover {background:var(--surface-hover)}
 .nav-advanced {border-top:1px solid rgba(255,255,255,.15);margin-top:auto;padding-top:16px}
