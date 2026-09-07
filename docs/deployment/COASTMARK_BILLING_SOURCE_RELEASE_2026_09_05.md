@@ -1,5 +1,9 @@
 # Coastmark device-count source release — 2026-09-05
 
+This historical source receipt is retained after the September 7 branding
+release. Use the [current roadmap](../MILEPOST_PRODUCT_ROADMAP.md) for the next
+protected deployment baseline; the device-count source remains enabled.
+
 Milepost's signed device-count source is deployed, activated and accepted for the verified `8west`
 tenant. Coastmark can request a customer's actual current enrolled-device count without sharing the
 Milepost database. Offline computers count; archived or unattached agents and discovered LAN/SNMP
@@ -26,9 +30,8 @@ reconstruct historical month-end, peak or prorated counts. Milepost product v1.0
 
 The receiver accepted `993ffa71899ab520918ce195970bb81c31057d8e` at **2026-09-05T07:34:25Z** from
 the previous guided-experience baseline `1b62e3e4bfceeb4fa269274fe3cdc260083de64a`. Three application
-files changed, zero were deleted and no migration ran. The canonical `current.sha` matches `993ffa7`.
-The next protected release must use
-`expected_current_sha=993ffa71899ab520918ce195970bb81c31057d8e`.
+files changed, zero were deleted and no migration ran. The canonical `current.sha` then matched `993ffa7`.
+That baseline is now historical; use the current roadmap for future releases.
 
 Protected backup and deployment receipt directory:
 

@@ -39,4 +39,33 @@ The artwork replaces product branding in the existing application layouts.
 Responsive CSS preserves image proportions and trims only outer navy space
 where a short header requires it. Accessible image/link names identify the app.
 No product permissions, customer records or workflow behavior change.
-Production acceptance is recorded separately after the release.
+Production acceptance follows below.
+
+## Production acceptance — 2026-09-07 UTC
+
+Frankie's suite branding and cursive typography requests authorized this release.
+PRs #462, #463 and #464 shipped the artwork, responsive drawer fit and CDN/browser
+cache version. Final application commit: `ce25e36c011d4f404171e1dc3f05122f34c73960`.
+Exact-main CI `34091798962` and protected deployment `34091974124` passed.
+Read-only post-deploy audit `34092158514` passed against the same exact commit.
+The canonical receiver state marker matches that commit. Every deployment used
+`migration=none`; production configuration, data and agents were not changed.
+
+Protected receiver backup:
+`/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260907T064214Z-ce25e36c011d4f404171e1dc3f05122f34c73960.2CppXb`.
+Earlier successful branding deployments `34090090533` and `34091191726`
+remain historical recovery points.
+
+The ID tile opened signed-in Home. At 1280 x 800 and 390 x 844, the horizontal
+wordmark fit without stretching. Opening the suite drawer displayed all five
+56px square images with readable names and no page overflow. Acceptance found
+an inherited automatic-width phone drawer and CDN-cached CSS; both were fixed.
+Final QA used normal caching and confirmed `experience.css?v=20260907a`.
+The drawer stayed within the phone viewport with 16px side margins. Public PNG
+responses matched the committed files byte for byte. The existing 28 PHP suite
+policy checks and 21 focused drawer/mobile checks passed, followed by full
+applicable CI. Browser extension asynchronous-listener messages were observed;
+there was no associated application error or broken state.
+
+The refresh keeps product entitlements and links intact. It makes no statement
+about the status of unrelated business or remote-agent workflows.
