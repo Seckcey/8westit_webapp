@@ -1,34 +1,56 @@
 # Milepost Westy release and activation packet
 
-Prepared 2026-09-07 for [PR 466](https://github.com/Seckcey/8westit_webapp/pull/466).
-The source defaults are disabled. This packet does not approve a production
-database change, a customer command, a worker schedule or an invoice send.
-Exact merged CI and application deployment receipts will be recorded at closeout.
+Application source from [PR 466](https://github.com/Seckcey/8westit_webapp/pull/466)
+merged as `a4d075338e3e329ce5a36a23102824aba916ae19`. Exact-main
+[CI 34109375756](https://github.com/Seckcey/8westit_webapp/actions/runs/34109375756)
+passed, including 16 real MySQL migration checks, nine actual two-connection
+start-lock checks, 87 workflow, 23 driver, 21 actual worker and 36 browser
+checks, plus the existing tenancy, repository and selected platform suites.
+The actual signed Milepost/Safeharbor exchange passed 90 checks and the fresh
+Coastmark HTTP import/handoff/replay passed 13 assertions on synthetic data.
 
-## Verified starting point and source release
+**Production is unchanged.** The protected source-only
+[audit 34110102577](https://github.com/Seckcey/8westit_webapp/actions/runs/34110102577)
+refused before a remote application action: the first source release containing
+this workflow requires `westy_alert_workflows`. Do not relax that guard or
+attempt a source-only deployment. Migration and application release require
+the separately approved protected path below. Customer activation remains off.
 
-Read-only inventory on 2026-09-07 at approximately 09:37 UTC verified
-`milepost-ec2` as `ip-172-31-31-195`, with application root
-`/srv/8west/apps/milepost/current` and public directory `current/public`.
-The protected `deploy-state/current.sha` was
-`ce25e36c011d4f404171e1dc3f05122f34c73960`. Re-read this marker before
-dispatching the protected workflow; do not assume it remains current.
+## Verified starting point and release gate
 
-The source-only release uses the existing manual **Milepost Production
-Deployment** workflow on the exact green main commit, with `migration=none`.
-Run a protected read-only audit, the approved application deployment, then a
-post-deployment audit. Keep the existing configuration, installer artifacts,
-agent versions and `/etc/cron.d/milepost` unchanged. The new worker is not
-installed merely because its source exists. Retain the release's verified
-backup and exact prior source; do not prune other products' rollback images
-to make space. The shared data volume had about 2.3 GiB free at inventory.
+Read-only inventory on 2026-09-07 at 10:02 UTC verified `milepost-ec2` as
+`ip-172-31-31-195`, application root `/srv/8west/apps/milepost/current`, and
+protected live SHA `ce25e36c011d4f404171e1dc3f05122f34c73960`. The exact
+reviewed introspector returned S0, `prerequisites_ok=true`, `drift=false`,
+no mismatches, one existing diagnostic session and zero workflow/marked rows.
+Configuration and both Milepost cron definitions had identical hashes and
+metadata before/after. No SQL, installed-tool, application or service mutation
+occurred. Re-read the baseline before execution.
 
-Before a schema exists, the default-off source shows a clear alert-workflow
-setup blocker and offers existing standalone diagnostics. It does not attach
-a workflow or issue a command on page load. Existing diagnostic sessions have
-no workflow marker and retain their existing behavior. A previously marked
-workflow can never fall through to standalone permissions if its ledger or
-configuration later becomes unavailable.
+Evidence is retained in
+`D:/projects/_codex_closeout/suite-ux-20260907/westy-workflow-readonly-preflight-fd629200.json`.
+The isolated introspection tooling has the same Git bytes as the merge; it is
+under `/tmp/westy-workflow-preflight-fd629200-OOM3tQgU`, not installed in the
+live deploy tool directory. The Docker/application data volume had
+2,419,556,352 free bytes; root/tmp had 4,000,272,384. Do not prune other
+products' rollback images to make space.
+
+The protected release guard is
+`tools/deploy/confirm_migration.sh`: it requires the fixed workflow migration
+when the accepted production tree does not yet contain the workflow. A
+`mode=migrate` operation alone does not advance that accepted application SHA;
+therefore follow a migration-only step with `mode=deploy` and the same fixed
+migration selection, allowing the verified completed receipt to make the
+second migration invocation a no-op. Alternatively use one reviewed combined
+`mode=deploy` operation selecting the migration. Never select `none` for the
+first application release. The preflight audit uses the same migration
+selection after exact server-tool sync.
+
+The application itself defaults off and the pre-schema UI fallback is tested,
+but that compatibility does not override the protected release order. Preserve
+configuration, installer artifacts, agent versions and `/etc/cron.d/milepost`.
+The worker is not installed by deploying its source. No customer command,
+ticket close, invoice posting or email is part of this schema/source release.
 
 ## Exact protected migration
 
@@ -73,19 +95,32 @@ Then use the fixed workflow fields:
 
 The fixed applier takes/verifies its protected backup, serializes the change,
 checks exact postflight shape and unchanged session count, and writes an
-auditable receipt. An application deployment is a separate operation. Do not
-paste the SQL into a database shell or interpret this packet as approval.
+auditable receipt. For a combined release, use `mode=deploy` and `confirmation=DEPLOY MILEPOST PRODUCTION` with the same migration selection and both migration confirmations. Retain the protected database and application backups and verify the final receipt and deployed SHA. Do not paste the SQL into a database shell or interpret this packet as approval.
+
+The exact `a4d0753` release tooling and protected migration package were also
+built locally without installing anything on production. The package SHA-256
+is `cc5a030d8cc4c11c67ded5cf630c6cc532edbfab04d6cea4f4e5712a2ba12035`.
+The complete package, per-tool hashes, prior server-tool inventory and release
+manifest are retained in
+`D:/projects/_codex_closeout/suite-ux-20260907/milepost-migration-a4d0753/`.
+If a documentation merge advances main, verify identical application,
+migration and deploy-tool trees, rebuild the package for that exact green
+main SHA and retain the refreshed manifest before the protected release.
 
 ## Integration and customer activation
 
 Safeharbor's [reviewed migration and activation packet](https://github.com/Seckcey/8_west_helpdesk/blob/main/docs/westy-workflow-release-packet.md)
 covers migration 025, its narrow runtime health-function grant and signed
 workflow/billing receiver. Its source is deployed at
-`8e8cff9cc3c2d0ef29090b2cf761246b7c7f3891` with those new gates off.
+`70cb283f922ea6ab82c8f6f52fdcb97ac4a9f49e` with those new gates off.
 Coastmark's [reviewed billing release packet](https://github.com/Seckcey/coastmark/blob/main/docs/MSP_WORKFLOW_RELEASE_PACKET_2026_09_07.md)
-covers its two evidence tables, forced organization isolation, runtime image,
-invoice review and separately approved sending policy. Coastmark source
-cannot deploy before its new schema exists.
+covers the handoff/delivery evidence migration and the separate immutable
+posting-receipt migration, forced organization isolation, exact prebuilt
+runtime image, invoice review, and separately approved posting and sending
+policies. Coastmark source cannot deploy before its new schema exists.
+The financial policy extension is merged in
+[PR 79](https://github.com/Seckcey/coastmark/pull/79). Neither this source
+release nor a schema approval grants authority to post or send an invoice.
 
 Milepost's protected `westy_workflow` configuration starts with `enabled=false`,
 an unset dedicated `hmac_secret`, and empty `tenant_slugs`, `customer_ids`,
@@ -95,6 +130,15 @@ active sponsor, allowed alert rules and exact fallback technician identity.
 Do not infer these from names or grant all clients access. Configure the
 matching dedicated service identities and keys through each application's
 protected mechanism, without logging their values.
+
+Confirm the billing basis, actual agreement rates, recipient, posting and
+sending limits, named approving owner, policy revision and expiration before
+financial activation. The implemented billing source is existing approved
+Safeharbor time. A repair without approved billable time pauses for review;
+automatic elapsed-time billing and fixed repair fees are not implemented.
+Retain the full reviewed policy and approval record in the protected operator
+record so its receipt hash can be reconciled later. Do not store private
+policy values or keys in this public release packet.
 
 Approve the current assistant revision after enabling the intended scope;
 the workflow prompt and exact reviewed catalog are included in that revision.
@@ -121,8 +165,11 @@ approved command, fresh monitoring recovery, correct approved time and the
 specifically agreed invoice recipient. Provider acceptance is not a claim
 that the client read or received the message in their inbox.
 
-For containment, disable new automatic-start policies and the worker, and
-disable the workflow integration. Preserve every ticket, command job,
+For containment, disable new automatic-start policies and Milepost's worker,
+Safeharbor's separate billing dispatcher, and Coastmark's separate posting and
+sending workers/schedules. Disable the respective workflow, billing handoff,
+posting and sending gates. Stopping Milepost alone does not stop queued
+financial work. Preserve every ticket, command job,
 pending request and receipt for reconciliation. A command already sent may
 finish; switching off Westy cannot retract it. Never remove a workflow marker,
 reset a delivery claim or retry an ambiguous command/mail outcome to make a
