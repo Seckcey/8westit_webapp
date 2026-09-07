@@ -1,0 +1,249 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/ai.php';
+require_once __DIR__ . '/tenancy.php';
+require_once __DIR__ . '/realtime.php';
+require_once __DIR__ . '/job_dispatch.php';
+require_once __DIR__ . '/westy_failure.php';
+require_once __DIR__ . '/westy_diag.php';
+require_once __DIR__ . '/westy_workflow.php';
+
+/** One driver at a time across browser tabs and workers, without holding a transaction over AI. */
+function diag_lock(PDO $pdo, string $scope): ?string
+{
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') return 'fixture';
+    $name = 'westy:' . tenant_require() . ':' . $scope;
+    $s = $pdo->prepare('SELECT GET_LOCK(?,0)');
+    $s->execute([$name]);
+    if ((int)$s->fetchColumn() !== 1) return null;
+    return $name;
+}
+
+function diag_unlock(PDO $pdo, ?string $name): void
+{
+    if ($name === null || $name === 'fixture') return;
+    $s = $pdo->prepare('SELECT RELEASE_LOCK(?)');
+    $s->execute([$name]);
+}
+
+/** Shared browser/worker continuation. A completed report is not a verified repair. */
+function diag_poll_step(PDO $pdo, int $tid, int $uid, array $session): ?string
+{
+    $sid = (int)$session['id'];
+    $aid = (int)$session['agent_id'];
+    westy_workflow_reconcile($pdo, $session);
+    if (in_array($session['status'], ['done', 'aborted', 'error', 'awaiting_approval'], true)) return null;
+    if (!westy_workflow_can_work($pdo, $sid)) return 'Waiting for the ticket handoff or a technician. No new command was sent.';
+    $exec = westy_diag_probe_executing($pdo, $sid);
+    if ($exec) {
+        $job = westy_diag_job_for_probe($pdo, (int)$exec['job_id'], $aid);
+        if (!$job) {
+            westy_diag_session_close($pdo, $tid, $sid, 'error', null);
+            return 'The command record is unavailable. A technician must review this session.';
+        }
+        if (!westy_diag_terminal_status((string)$job['status'])) return null;
+        $body = (string)($job['output'] ?? '');
+        if ($job['status'] !== 'done' || $job['exit_code'] === null || (int)$job['exit_code'] !== 0) {
+            $body = '[job status: ' . $job['status'] . ', exit code: ' . ($job['exit_code'] ?? 'unknown') . "]\n" . $body;
+        }
+        westy_diag_probe_store_result($pdo, (int)$exec['id'], westy_diag_excerpt($body));
+    } else {
+        $probes = westy_diag_probes_for($pdo, $sid);
+        $last = $probes ? $probes[count($probes) - 1] : null;
+        if ($last && !(in_array($last['decision'], ['auto', 'approved', 'denied'], true)
+            && ($last['decision'] === 'denied' || $last['result_excerpt'] !== null))) {
+            westy_diag_session_close($pdo, $tid, $sid, 'error', null);
+            return 'A command handoff was interrupted. A technician must review the device history before retrying.';
+        }
+    }
+    $agent = diag_load_agent($pdo, $tid, $aid);
+    if (!$agent) {
+        westy_diag_session_close($pdo, $tid, $sid, 'error', null);
+        return 'This computer is no longer available to this session.';
+    }
+    return diag_advance($pdo, $tid, $uid, $session, $agent, null);
+}
+
+function diag_rate_ok(int $uid): bool
+{
+    $c      = ai_config();
+    $limit  = (int)($c['rate_limit'] ?? 20);
+    $window = max(1, (int)($c['rate_window_min'] ?? 60));
+    if ($limit <= 0) return true;
+    $cutoff = gmdate('Y-m-d H:i:s', time() - $window * 60);
+    $st = db()->prepare(
+        "SELECT COUNT(*) FROM audit_log
+          WHERE user_id = ? AND action IN ('ai_generate','ai_analyze','assistant_chat','assistant_diag') AND created_at >= ?"
+    );
+    $st->execute([$uid, $cutoff]);
+    return (int)$st->fetchColumn() < $limit;
+}
+
+/**
+ * Tenant-scoped agent fetch. agents carries its own tenant_id and is deliberately OUTSIDE the
+ * seam registry (it inherits tenancy, T-0 §3.1 — the same raw-with-explicit-predicate pattern as
+ * assistant_chat.php's device inventory).
+ */
+function diag_load_agent(PDO $pdo, int $tid, int $agentId): ?array
+{
+    $st = $pdo->prepare(
+        'SELECT id, hostname, display_name, os_name, os_version, agent_version, last_user, capabilities_json
+           FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0'
+    );
+    $st->execute([$agentId, $tid]);
+    $row = $st->fetch();
+    return is_array($row) ? $row : null;
+}
+
+/** Bounded recent-alert grounding. alerts inherits tenancy through the tenant-validated agent; a failure degrades to none, never to another tenant's rows. */
+function diag_agent_alerts(PDO $pdo, int $agentId): array
+{
+    try {
+        $st = $pdo->prepare(
+            'SELECT severity, status, rule_key, message, opened_at
+               FROM alerts WHERE agent_id = ? ORDER BY opened_at DESC LIMIT 10'
+        );
+        $st->execute([$agentId]);
+        return $st->fetchAll();
+    } catch (Throwable $e) {
+        return [];   // grounding degrades to the problem statement alone — the model never invents device facts
+    }
+}
+
+/** Re-read staff authority after a remote ownership check or provider response. */
+function diag_workflow_actor_allowed(PDO $pdo, int $tid, int $uid): bool
+{
+    $actor = tenant_prepare($pdo, "SELECT id FROM users WHERE id=? AND tenant_id=? AND is_active=1 AND role IN ('admin','tech')");
+    $actor->execute([$uid, $tid]);
+    return (bool)$actor->fetchColumn() && ai_enabled()
+        && !empty(ai_assistant_gate((string)(ai_assistant_approval_state()['state'] ?? ''))['ok']);
+}
+
+/** Remote work must not reuse a stopped session or a changed computer. */
+function diag_session_matches_state(PDO $pdo, int $tid, int $sid, int $agentId, string $state): bool
+{
+    $current = westy_diag_session_get($pdo, $tid, $sid);
+    return $current !== null && ($current['status'] ?? '') === $state
+        && (int)($current['agent_id'] ?? 0) === $agentId;
+}
+
+function diag_session_still_active(PDO $pdo, int $tid, int $sid, int $agentId): bool
+{
+    return diag_session_matches_state($pdo, $tid, $sid, $agentId, 'active');
+}
+
+function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agentRow, ?string $note): ?string
+{
+    $sid     = (int)$session['id'];
+    $agentId = (int)$session['agent_id'];
+    $workflow = westy_workflow_for_session($pdo, $sid);
+    if ($workflow && !westy_workflow_can_work($pdo, $sid)) return 'Ticket handoff is pending or a technician has taken over. No new command was sent.';
+    $turn    = westy_diag_user_turn(
+        $session, westy_diag_probes_for($pdo, $sid),
+        westy_diag_device_context($agentRow, diag_agent_alerts($pdo, $agentId)), $note
+    );
+
+    if ($workflow) $turn .= "\nReviewed diagnostic scripts (use exact bytes for automatic checks):\n" . json_encode(westy_workflow_checks(), JSON_UNESCAPED_SLASHES);
+
+    for ($attempt = 0; $attempt < 2; $attempt++) {
+        if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
+            return 'This diagnostic session stopped or changed. No new command was sent.';
+        }
+        // The budget check rides each attempt (the forced final turn is a real provider call too).
+        // A refused check leaves the session OPEN and untouched — a later poll resumes it.
+        if (!diag_rate_ok($uid)) {
+            return 'Westy reached the assistant rate limit. The session will resume after the budget resets.';
+        }
+
+        $r = ai_provider_complete($workflow ? WESTY_WORKFLOW_PROMPT : westy_diag_system_prompt(), $turn, westy_diag_schema(), ai_resolve_selection([]));
+        if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
+            return 'This diagnostic session stopped or changed while Westy was responding. The response was discarded.';
+        }
+        if (empty($r['ok'])) {
+            // The provider-authored reason is operator evidence only (scrubbed, length-bounded);
+            // the browser gets the same generic sentence chat uses.
+            $why = mp_westy_failure_scrub_detail(trim((string)($r['error'] ?? '')) !== '' ? (string)$r['error'] : 'Provider call failed.');
+            westy_diag_session_close($pdo, $tid, $sid, 'error', null);
+            audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' error: ' . mb_substr($why, 0, 300));
+            return 'Westy is unavailable right now — the session was closed. Start a new one in a minute.';
+        }
+        $norm = westy_diag_turn_normalize($r['data'] ?? null);
+        if (empty($norm['ok'])) {
+            westy_diag_session_close($pdo, $tid, $sid, 'error', null);
+            audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' error: malformed turn (' . mb_substr((string)$norm['error'], 0, 200) . ')');
+            return 'Westy returned something unusable — the session was closed rather than guess. Start a new one.';
+        }
+        $t = $norm['turn'];
+
+        if (!empty($t['done'])) {
+            westy_diag_session_close($pdo, $tid, $sid, 'done', (string)$t['report']);
+            audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' done probes=' . westy_diag_probe_count($pdo, $sid)
+                . ' report_len=' . mb_strlen((string)$t['report']));
+            return null;
+        }
+
+        $count = westy_diag_probe_count($pdo, $sid);
+        if (westy_diag_cap_reached($count)) {
+            if ($attempt === 1) {
+                // The forced final turn ALSO proposed a probe — the loop is over, honestly.
+                westy_diag_session_close($pdo, $tid, $sid, 'error', null);
+                audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' error: probe budget exhausted without a final report');
+                return 'Westy did not settle on a root cause within the 8-probe limit. The transcript stays above; a human can take it from here.';
+            }
+            $turn = westy_diag_user_turn($session, westy_diag_probes_for($pdo, $sid),
+                westy_diag_device_context($agentRow, []),
+                'PROBE BUDGET EXHAUSTED (8 of 8). Do NOT propose another probe — respond done=true with your best final report from the evidence already gathered.');
+            continue;
+        }
+
+        // §4 step 3/4: classify, then gate against the FRESH level (never the session snapshot).
+        $cls   = westy_probe_classify((string)$t['probe_script']);
+        $class = (string)($cls['class'] ?? 'unknown');
+        if (!in_array($class, ['read_only', 'mutating', 'unknown'], true)) $class = 'unknown';   // fail closed
+        $seq   = $count + 1;
+        // A provider request can take seconds. Recheck current ticket ownership after it returns.
+        if ($workflow && !westy_workflow_can_work($pdo, $sid)) {
+            return 'Ticket ownership changed or could not be verified. The proposed command was not sent.';
+        }
+        if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
+            return 'This diagnostic session stopped or changed while ticket ownership was checked. No new command was sent.';
+        }
+        if ($workflow && !diag_workflow_actor_allowed($pdo, $tid, $uid)) {
+            return 'The staff account or assistant approval changed. No command was sent.';
+        }
+        $level = westy_diag_fresh_level($pdo, $uid);
+
+        if (($workflow ? westy_workflow_probe_gate($level, (string)$t['probe_script']) : westy_diag_probe_gate($level, $class)) === 'prompt') {
+            $p = westy_diag_probe_add($pdo, $sid, $seq, (string)$t['hypothesis'], (string)$t['explanation'], (string)$t['probe_script'], $class, 'pending');
+            westy_diag_session_set_open($pdo, $tid, $sid, 'awaiting_approval');
+            audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' probe=' . $seq . ' pending class=' . $class
+                . ' level=' . $level . ' sha256=' . substr($p['script_sha256'], 0, 12));
+            return null;   // the pending card rides the snapshot
+        }
+
+        // Run immediately (read-only under auto/yolo, anything under yolo). The probe row exists
+        // BEFORE dispatch, so a dispatch refusal still leaves the full §1 audit trail.
+        $p = westy_diag_probe_add($pdo, $sid, $seq, (string)$t['hypothesis'], (string)$t['explanation'], (string)$t['probe_script'], $class, 'auto');
+        try {
+            $d = mp_job_dispatch_rt($pdo, $agentId, $uid, 'powershell', (string)$t['probe_script'], ['timeout_secs' => 60]);
+        } catch (Throwable $e) {
+            // The jobs seam re-validates tenant ownership + the platform/capability contract under
+            // lock and throws on refusal — that must never become a silent retry here.
+            westy_diag_session_close($pdo, $tid, $sid, 'error', null);
+            audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' error: probe dispatch failed/refused');
+            return 'The device refused the probe (it may have gone offline or changed hands). The session was closed.';
+        }
+        westy_diag_probe_attach_job($pdo, $p['id'], (int)$d['job_id']);
+        // §3: every execution is audit-logged WITH the level in force at this exact probe; the job
+        // itself also appears in the device's normal job history with created_by = this user (§7).
+        audit($uid, $agentId, 'assistant_diag_exec', 'session=' . $sid . ' probe=' . $seq . ' job=' . (int)$d['job_id']
+            . ' class=' . $class . ' level=' . $level . ' via=' . (string)$d['path']
+            . ' sha256=' . substr($p['script_sha256'], 0, 12));
+        return null;
+    }
+
+    // Unreachable by construction (both attempts return); if the loop is ever edited to fall
+    // through, the session still fails closed instead of hanging 'active' forever.
+    westy_diag_session_close($pdo, $tid, $sid, 'error', null);
+    return 'The session hit an internal error and was closed.';
+}

@@ -347,6 +347,8 @@ $ddl = [
        deliberately NOT stubbed. */
     "CREATE TABLE westy_diag_sessions (id INT AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+    "CREATE TABLE westy_alert_workflows (id CHAR(36) PRIMARY KEY,
+        tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE agents (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
         origin_tenant_id INT UNSIGNED NULL, origin_client_id INT UNSIGNED NULL,
         origin_client_name VARCHAR(128) NOT NULL DEFAULT '', reclaimed_at DATETIME NULL,

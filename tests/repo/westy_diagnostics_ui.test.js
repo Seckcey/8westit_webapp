@@ -110,7 +110,7 @@ test('fail-closed level handling on both surfaces', () => {
 
 test('abort + honest runaway reporting are visible in the session UI', () => {
   assert.match(PAGE, /id="wd-abort"/, 'the abort button exists');
-  assert.match(JS, /Probes already running on the device finished and were ignored/,
+  assert.match(JS, /A command already sent may finish; Westy will send no new commands/,
     'the aborted state honestly reports in-flight probes (spec §7)');
   assert.match(PAGE, /wd-report/, 'the final report card slot exists');
   assert.match(JS, /Any fix stays in your hands/, 'the report card points at human-gated fix flows');

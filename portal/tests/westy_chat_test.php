@@ -47,7 +47,8 @@ t('A: schema is a closed object requiring reply:string + the nullable proposal',
 /* ── 2. Grounding: the prompt names REAL UI surfaces and carries the constitution. ───────────── */
 $p = westy_chat_system_prompt();
 foreach (['Automatic Fixes', 'Scheduled tasks', 'Advanced: schedule settings', 'Approvals',
-          'Assistant', 'MP-ALERT:', 'Safeharbor', 'Audit Trail'] as $name) {
+          'Home', 'Needs attention', 'Clients & computers', 'Reports', 'Settings',
+          'Troubleshoot with Westy', 'MP-ALERT:', 'Safeharbor', 'Coastmark'] as $name) {
     t('B: prompt grounds the real surface "' . $name . '"', str_contains($p, $name));
 }
 foreach (['ADVISE, you never ACT', 'Never ask for, repeat, or store secrets',
@@ -73,8 +74,9 @@ $GLOBALS['stubAiEnabled'] = true;
 $html = render_capture();
 t('G: admin gets the bubble root + panel', str_contains($html, 'id="westy-root"') && str_contains($html, 'id="westy-panel"'));
 t('H: markup carries the CSRF token for the endpoint POST', str_contains($html, 'data-csrf="test-csrf-token"'));
-t('I: markup loads westy.js and names the advise-only stance',
-    str_contains($html, 'assets/js/westy.js') && str_contains($html, 'advises, never acts'));
+t('I: markup loads westy.js and offers deliberate navigation to the command approval surface',
+    str_contains($html, 'assets/js/westy.js') && str_contains($html, 'href="westy_diag.php"')
+    && str_contains($html, 'href="work_queue.php"') && str_contains($html, 'aria-label="Ask Westy"'));
 
 $GLOBALS['stubUser'] = ['id' => 2, 'role' => 'tech', 'username' => 't'];
 t('J: tech (internal, non-admin) also gets the bubble', str_contains(render_capture(), 'id="westy-root"'));

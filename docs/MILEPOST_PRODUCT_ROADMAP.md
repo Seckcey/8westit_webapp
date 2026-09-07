@@ -6,6 +6,16 @@ here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-09-07.
 
+### Westy MSP workflow implementation — 2026-09-07
+
+The founder authorized an alert-to-ticket-to-repair-to-billing workflow and a suite UX sweep.
+The implementation branch adds exact-command approval, a default-off alert worker, durable signed
+Safeharbor ownership and closure receipts, fresh recovery verification, and reviewed Coastmark billing.
+The assistant is named **Westy throughout**. This source work does not activate a tenant, run a
+customer command, close a live ticket, or send an invoice. The protected production baseline below
+remains authoritative until a release receipt replaces it. See [workflow and pilot guide](WESTY_MSP_WORKFLOW.md)
+and [suite UX sweep](SUITE_UX_SWEEP_2026_09_07.md) for scope, evidence and remaining activation gates.
+
 ### Current stopping point — 2026-09-07 UTC
 
 Cursive suite branding is deployed at

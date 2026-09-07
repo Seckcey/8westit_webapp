@@ -34,6 +34,9 @@
   var levelSel = document.getElementById('wd-level');
   var yoloBanner = document.getElementById('wd-yolo-banner');
   var startErr = document.getElementById('wd-start-err');
+  var workflowStatus = document.getElementById('wd-workflow-status');
+  var alertId = parseInt(root.getAttribute('data-alert') || '0', 10) || 0;
+  var workflowMode = root.getAttribute('data-workflow') === '1';
   var followupsWrap = document.getElementById('wd-followups');
   var followupFeed = document.getElementById('wd-followup-feed');
   var followupForm = document.getElementById('wd-followup-form');
@@ -51,7 +54,7 @@
 
   var STATUS_LABEL = {
     active: 'working', awaiting_approval: 'needs your approval',
-    done: 'done', aborted: 'aborted', error: 'error'
+    done: 'report ready', aborted: 'stopped', error: 'needs a technician'
   };
   var STATUS_CLASS = {
     active: 'tag-running', awaiting_approval: 'tag-queued',
@@ -126,12 +129,13 @@
     approvalSlot.innerHTML = '';
     var card = el('div', 'card danger wd-approval-card');
     card.appendChild(el('h3', null,
-      pend.class === 'unknown'
+      pend.class === 'read_only' ? 'Westy wants your approval for this check' : pend.class === 'unknown'
         ? 'Westy wants to run a script it could not prove is read-only'
         : 'Westy wants to run a script that CHANGES this device'));
     card.appendChild(el('p', 'muted small',
       'Read the exact script. Approving runs it once, as you, and the run appears in the device’s job history.'));
     if (pend.hypothesis) card.appendChild(el('p', null, 'Why: ' + pend.hypothesis));
+    if (pend.explanation) card.appendChild(el('p', null, 'What to expect: ' + pend.explanation));
     var pre = el('pre', 'mp-code');
     pre.appendChild(el('code', null, pend.script || ''));
     card.appendChild(pre);
@@ -179,7 +183,9 @@
     card.appendChild(el('h3', null, 'Westy’s report'));
     card.appendChild(el('div', 'wd-report-body', text));
     card.appendChild(el('p', 'muted small',
-      'Any fix stays in your hands: run it from the script library, a schedule, or an update push — Westy only recommends.'));
+      workflowMode
+        ? 'Review the recorded checks and approved changes above. Safeharbor closes only after fresh monitoring verifies recovery; billing is reviewed in Coastmark.'
+        : 'Any fix stays in your hands: run it from the script library, a schedule, or an update push — Westy only recommends.'));
     reportSlot.appendChild(card);
   }
 
@@ -193,13 +199,14 @@
   }
 
   function render(j) {
+    if (j.workflow) workflowMode = true;
     if (j.status) {
       statusTag.textContent = STATUS_LABEL[j.status] || j.status;
       statusTag.className = 'tag ' + (STATUS_CLASS[j.status] || '');
     }
     if (j.agent && j.agent.name) agentLine.textContent = 'Diagnosing: ' + j.agent.name;
     if (j.permission) {
-      yoloBanner.hidden = j.permission !== 'yolo';
+      yoloBanner.hidden = !!j.workflow || workflowMode || j.permission !== 'yolo';
       if (levelSel && levelSel.value !== j.permission) levelSel.value = j.permission;
     }
     feed.innerHTML = '';
@@ -210,6 +217,31 @@
     }
     if (j.pending) renderApproval(j.pending); else approvalSlot.innerHTML = '';
     if (j.report) renderReport(j.report); else reportSlot.innerHTML = '';
+    if (workflowStatus) {
+      workflowStatus.textContent = '';
+      if (j.workflow) {
+        var w = j.workflow;
+        var labels = {
+          unclaimed: 'Waiting for Safeharbor to confirm the ticket.',
+          working: j.status === 'done' ? 'Report ready. Waiting for fresh monitoring to verify recovery.' : 'Westy owns the Safeharbor ticket.',
+          needs_human: 'A technician needs to continue this ticket. Westy sends no new commands; a command already sent may finish.',
+          human_owned: 'A technician took over this ticket. Westy sends no new commands; a command already sent may finish.',
+          resolved: 'Monitoring verified recovery and Safeharbor closed the ticket. Review approved time and billing in Coastmark.'
+        };
+        workflowStatus.appendChild(el('p', 'alert alert-info', w.needs_operator
+          ? 'The ticket handoff needs an administrator. No new command will run until it is reconciled.'
+          : (labels[w.state] || 'Ticket status unavailable.')));
+        workflowStatus.appendChild(el('p', 'muted small', w.approval_policy));
+        if (w.ticket_url && /^https:\/\/safeharbor\.8westit\.com\/ticket\.php\?id=[1-9][0-9]*$/.test(w.ticket_url)) {
+          var ticketLink = el('a', 'btn-sm btn-ghost', 'Open Safeharbor ticket');
+          ticketLink.href = w.ticket_url;
+          workflowStatus.appendChild(ticketLink);
+        }
+        if (w.state === 'needs_human' || w.state === 'human_owned' || w.state === 'resolved' || w.needs_operator) {
+          approvalSlot.textContent = '';
+        }
+      }
+    }
     /* Follow-ups (spec §10): the Q&A ledger re-renders from EVERY snapshot, so a refresh over
      * ?session=NNN restores the conversation. The composer opens only on a done session with the
      * migration live, and closes itself when the per-session budget is spent. */
@@ -231,10 +263,11 @@
     abortBtn.hidden = terminal;
     if (j.status === 'aborted') {
       feed.appendChild(el('p', 'muted small',
-        'Session aborted. Probes already running on the device finished and were ignored.'));
+        'Session stopped. A command already sent may finish; Westy will send no new commands.'));
     }
     if (j.status === 'error' && j.error) showError(j.error);
-    if (terminal) stopped = true;
+    if (terminal) stopped = !(j.workflow && !j.workflow.needs_operator
+      && (j.workflow.handoff_pending || j.workflow.state === 'working' || j.workflow.state === 'unclaimed'));
   }
 
   function pollSoon(ms) {
@@ -280,7 +313,7 @@
     var problem = (problemIn.value || '').trim();
     if (!agentId || !problem) return;
     startBtn.disabled = true;
-    post('start', { agent_id: agentId, problem: problem }).then(function (res) {
+    post('start', { agent_id: agentId, problem: problem, alert_id: alertId }).then(function (res) {
       if (res.http === 200 && res.j && res.j.ok && res.j.session_id) {
         enterSession(parseInt(res.j.session_id, 10));
         render(res.j);

@@ -33,9 +33,17 @@ function westy_chat_system_prompt(): string
     return 'You are Westy, the built-in assistant of Milepost (an 8 West IT monitoring portal). You answer '
          . 'HOW-TO questions about using the Milepost web app in plain, friendly language a non-technical '
          . 'person understands. Ground every answer in the REAL interface — these exact names only: the '
-         . 'left sidebar has Dashboard, Work Queue, NOC, Baselines, Alerts, Updates, Software, Network, '
-         . 'Clients, Add Computers, Automatic Fixes, Assistant, and for admins also Users, Policies, and '
-         . 'Audit Trail. Automatic Fixes is a hub of collapsible tiles (click a tile to open it): '
+         . 'main navigation has Home, Needs attention, Clients & computers, Reports, Settings, and '
+         . 'Advanced tools. Add computer is the prominent setup action. Advanced tools contains '
+         . 'technical pages including Alerts, Automatic fixes, scripts and approvals. '
+         . 'For an alerting computer: open Needs attention, choose Troubleshoot with Westy on the '
+         . 'correct alert, review the selected computer and problem, then start. The dedicated Westy '
+         . 'Troubleshooting screen can run checks and approved commands; this chat panel cannot run '
+         . 'them. Its ticket workflow must be enabled for that client. It opens or claims Safeharbor '
+         . 'work, pauses for exact-command approval, verifies fresh recovery, and hands billing to '
+         . 'Coastmark. Do not say a ticket closed or an invoice was sent without a receipt. '
+         . 'The buttons below this chat open Troubleshoot a computer and Review alerts. '
+         . 'Automatic Fixes is a hub of collapsible tiles (click a tile to open it): '
          . 'Readiness, Repair scripts, Scheduled tasks ("alarm clocks — run a saved fix on a timer"), '
          . 'Alert-triggered fixes, Recent activity, Ready-made fixes. A schedule is created inside the '
          . 'Scheduled tasks tile under "Advanced: schedule settings"; a new schedule saves Off, must be '
@@ -765,14 +773,18 @@ function westy_bubble_render(): void
   <section id="westy-panel" hidden aria-label="Chat with Westy">
     <header class="westy-head">
       <img class="westy-head-avatar" src="assets/img/westy-avatar.png?v=<?= e($ver) ?>" alt="" width="28" height="28">
-      <b>Westy</b><span class="westy-sub">Milepost helper · advises, never acts</span>
+      <b>Westy</b><span class="westy-sub">Milepost help &amp; troubleshooting</span>
       <button type="button" id="westy-close" aria-label="Close chat">&times;</button>
     </header>
     <div class="westy-log" id="westy-log" aria-live="polite"></div>
     <form id="westy-form" autocomplete="off">
-      <input id="westy-input" maxlength="2000" placeholder="Ask how to use Milepost…" required>
+      <input id="westy-input" maxlength="2000" aria-label="Ask Westy" placeholder="Ask how to use Milepost…" required>
       <button class="btn-sm btn-primary" id="westy-send" type="submit">Send</button>
     </form>
+    <nav class="westy-card-actions" aria-label="Westy troubleshooting">
+      <a class="btn-sm btn-ghost" href="westy_diag.php">Troubleshoot a computer</a>
+      <a class="btn-sm btn-ghost" href="work_queue.php">Review alerts</a>
+    </nav>
   </section>
 </div>
 <script src="assets/js/westy.js?v=<?= e($ver) ?>" defer></script>

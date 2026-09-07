@@ -121,7 +121,9 @@ mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK")" "$(mp_canon "
    && -f "$HERE/apply_westy_diagnostics_migration.php" \
    && -f "$HERE/westy_diagnostics_migration_contract.php" \
    && -f "$HERE/apply_westy_diag_followups_migration.php" \
-   && -f "$HERE/westy_diag_followups_migration_contract.php" ]] \
+   && -f "$HERE/westy_diag_followups_migration_contract.php" \
+   && -f "$HERE/apply_westy_alert_workflows_migration.php" \
+   && -f "$HERE/westy_alert_workflows_migration_contract.php" ]] \
   || mp_die "a migration applier is missing"
 
 # ── Private staging + cleanup + lock ownership (never force-remove another owner's lock). ────────────────
@@ -202,6 +204,7 @@ case "$MIG_ID" in
   "$MPM_ID_WESTY_FAILURE_OUTBOX") APPLIER="$HERE/apply_westy_failure_outbox_migration.php" ;;
   "$MPM_ID_WESTY_DIAGNOSTICS") APPLIER="$HERE/apply_westy_diagnostics_migration.php" ;;
   "$MPM_ID_WESTY_DIAG_FOLLOWUPS") APPLIER="$HERE/apply_westy_diag_followups_migration.php" ;;
+  "$MPM_ID_WESTY_ALERT_WORKFLOWS") APPLIER="$HERE/apply_westy_alert_workflows_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
 
@@ -318,6 +321,8 @@ if [[ "$MODE" == "audit" ]]; then
   elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP" ]]; then
     mp_log "  action       : would CREATE six additive tenant-owned SNMP control-plane tables, all empty/default-disabled, including the collector fencing lease (requires tenants, users, clients, sites and agents; installs no endpoint or agent poller) after a verified backup"
     mp_log "  scope        : all six tables, columns, indexes, composite foreign keys and check constraints are verified by the checksum-pinned applier; $TABLE is the pinned anchor only"
+  elif [[ "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ]]; then
+    mp_log "  action       : would add the nullable diagnostic workflow marker and exact workflow ledger after verified backup; no work, approval, ticket, or invoice created"
   else
     mp_log "  action       : would CREATE TABLE IF NOT EXISTS $TABLE (additive; inserts no rows) after a verified backup"
   fi
@@ -363,6 +368,9 @@ PRE_PROBES_ROWS="$(pre_field probes_row_count)"
 PRE_ROWS_ARE_WESTY_DIAG_OBJECTS="$(pre_field row_count_is_westy_diag_object_count)"
 PRE_FOLLOWUPS_ROWS="$(pre_field followups_row_count)"
 PRE_ROWS_ARE_WESTY_DIAG_FOLLOWUPS_OBJECTS="$(pre_field row_count_is_westy_diag_followups_object_count)"
+PRE_MARKED_SESSIONS="$(pre_field marked_sessions)"
+PRE_WORKFLOWS_ROWS="$(pre_field workflows_row_count)"
+PRE_ROWS_ARE_WESTY_WORKFLOW_OBJECTS="$(pre_field row_count_is_westy_workflow_object_count)"
 
 # Find a prior receipt for THIS migration + pinned checksum whose verification passed. Values are passed as
 # arguments to PHP (never interpolated into the code string).
@@ -1544,6 +1552,84 @@ elif [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAGNOSTICS" ]]; then
   else
     mp_die "REFUSED: Westy diagnostics recovery state is not an admitted S0/S1/S2 state without a receipt - manual review required"
   fi
+elif [[ "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ]]; then
+  verify_receipted_prerequisite "$MPM_ID_WESTY_DIAGNOSTICS" "Westy diagnostics" >/dev/null
+  # The exact successor snapshot below admits only the pinned sessions schema plus our nullable marker.
+  # The sessions ALTER and workflow CREATE are separate MySQL auto-commits. S0 is the exact pristine base;
+  # S1 is only the exact empty session marker; S2 is the exact final schema. Before the first receipt,
+  # S1/S2 recovery requires the original identity-bound intent and byte-exact backup. After a receipt,
+  # S2 may legitimately contain marked sessions and durable workflow records.
+  [[ "$PRE_EXISTS" == "true" || "$PRE_EXISTS" == "false" ]] \
+    && [[ "$PRE_COLUMN" == "true" || "$PRE_COLUMN" == "false" ]] \
+    && [[ "$PRE_COLUMN_OK" == "true" || "$PRE_COLUMN_OK" == "false" ]] \
+    && [[ "$PRE_SCHEMA_OK" == "true" || "$PRE_SCHEMA_OK" == "false" ]] \
+    && [[ "$PRE_PARTIAL_CREATE_OK" == "true" || "$PRE_PARTIAL_CREATE_OK" == "false" ]] \
+    && [[ "$PRE_DRIFT" == "true" || "$PRE_DRIFT" == "false" ]] \
+    && [[ "$PRE_PREREQUISITES_OK" == "true" || "$PRE_PREREQUISITES_OK" == "false" ]] \
+    && [[ "$PRE_ROWS_ARE_WESTY_WORKFLOW_OBJECTS" == "true" ]] \
+    && [[ "$PRE_ROWS" =~ ^[0-9]+$ && "$PRE_SESSIONS_ROWS" =~ ^[0-9]+$ \
+          && "$PRE_MARKED_SESSIONS" =~ ^[0-9]+$ && "$PRE_WORKFLOWS_ROWS" =~ ^[0-9]+$ ]] \
+    && (( PRE_ROWS == PRE_MARKED_SESSIONS + PRE_WORKFLOWS_ROWS )) \
+    && [[ "$PRE_RECOVERY_STATE" == "S0" || "$PRE_RECOVERY_STATE" == "S1" \
+          || "$PRE_RECOVERY_STATE" == "S2" || "$PRE_RECOVERY_STATE" == "DRIFT" ]] \
+    || mp_die "REFUSED: Westy alert workflow outbox introspection contract is invalid"
+
+  if WESTY_ALERT_WORKFLOWS_RECEIPT="$(find_strong_migration_receipt "$MIG_ID")"; then
+    if [[ "$PRE_RECOVERY_STATE" == "S2" && "$PRE_EXISTS" == "true" \
+          && "$PRE_COLUMN" == "true" && "$PRE_COLUMN_OK" == "true" \
+          && "$PRE_SCHEMA_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+          && "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" ]]; then
+      mp_log "MIGRATION ALREADY APPLIED: Westy alert workflow S2 is exact with a matching receipt (${PRE_MARKED_SESSIONS} marked sessions and ${PRE_WORKFLOWS_ROWS} workflow records preserved)."
+      mp_log "  receipt: $(basename "$WESTY_ALERT_WORKFLOWS_RECEIPT")"
+      exit 0
+    fi
+    mp_die "REFUSED: receipted Westy alert workflow schema no longer matches the pinned S2 post-state - manual review required"
+  fi
+
+  if [[ "$PRE_DRIFT" == "true" || "$PRE_RECOVERY_STATE" == "DRIFT" \
+        || "$PRE_PREREQUISITES_OK" != "true" ]]; then
+    mp_die "REFUSED: Westy alert workflow prerequisites or objects are malformed, populated at S1, or in a non-resumable order - manual review required"
+  fi
+
+  WESTY_ALERT_WORKFLOWS_PARTIAL_RECOVERY="false"
+  if [[ "$PRE_RECOVERY_STATE" == "S2" ]]; then
+    if [[ "$PRE_EXISTS" == "true" && "$PRE_COLUMN" == "true" && "$PRE_COLUMN_OK" == "true" \
+          && "$PRE_SCHEMA_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+          && "$PRE_ROWS" == "0" && "$PRE_MARKED_SESSIONS" == "0" && "$PRE_WORKFLOWS_ROWS" == "0" ]] \
+        && INTENT_FIELDS="$(find_verified_historical_feature_intent)"; then
+      IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT RECOVERY_INTENT_TARGET <<< "$INTENT_FIELDS"
+      RECOVERY_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+      RECEIPT_FILE="$(write_migration_receipt "$RECOVERY_TS" "$RECOVERY_BACKUP_BASE" "$RECOVERY_BACKUP_SHA" "$RECOVERY_INTENT_TARGET")" \
+        || mp_die "could not write the recovered migration receipt"
+      mp_log "MIGRATION RECOVERED: exact empty Westy alert workflow S2 verified; original backup verified byte-for-byte. No DDL was replayed."
+      mp_log "  prepared: $RECOVERY_PREPARED_AT"
+      mp_log "  receipt : $(basename "$RECEIPT_FILE")"
+      exit 0
+    fi
+    if [[ "$PRE_ROWS" != "0" ]]; then
+      mp_die "REFUSED: populated Westy alert workflow S2 exists without a matching receipt - manual review required"
+    fi
+    mp_die "REFUSED: exact empty Westy alert workflow S2 exists without a matching receipt or verified pre-DDL intent - manual review required"
+  elif [[ "$PRE_RECOVERY_STATE" == "S1" ]]; then
+    if [[ "$PRE_EXISTS" == "false" && "$PRE_COLUMN" == "true" && "$PRE_COLUMN_OK" == "true" \
+          && "$PRE_SCHEMA_OK" == "false" && "$PRE_PARTIAL_CREATE_OK" == "true" \
+          && "$PRE_ROWS" == "0" && "$PRE_MARKED_SESSIONS" == "0" && "$PRE_WORKFLOWS_ROWS" == "0" ]] \
+        && INTENT_FIELDS="$(find_verified_historical_feature_intent)"; then
+      IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT RECOVERY_INTENT_TARGET <<< "$INTENT_FIELDS"
+      WESTY_ALERT_WORKFLOWS_PARTIAL_RECOVERY="true"
+      mp_log "NOTE: exact empty Westy alert workflow S1 exists; resuming only the workflow CREATE with the original verified backup."
+    else
+      mp_die "REFUSED: Westy alert workflow S1 requires the exact empty session marker plus matching verified pre-DDL intent and original backup - manual review required"
+    fi
+  elif [[ "$PRE_RECOVERY_STATE" == "S0" ]]; then
+    [[ "$PRE_EXISTS" == "false" && "$PRE_COLUMN" == "false" && "$PRE_COLUMN_OK" == "false" \
+       && "$PRE_SCHEMA_OK" == "false" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+       && "$PRE_DRIFT" == "false" && "$PRE_ROWS" == "0" \
+       && "$PRE_MARKED_SESSIONS" == "0" && "$PRE_WORKFLOWS_ROWS" == "0" ]] \
+      || mp_die "REFUSED: Westy alert workflow S0 prerequisite is not exact - manual review required"
+  else
+    mp_die "REFUSED: Westy alert workflow recovery state is not an admitted S0/S1/S2 state - manual review required"
+  fi
 elif [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" ]]; then
   # A receipted final schema may legitimately contain follow-up evidence. Without a receipt, admit only
   # pristine S0 — the single CREATE is the final state, so there is no empty resumable prefix and the
@@ -1667,7 +1753,8 @@ if [[ "${ONBOARDING_PARTIAL_RECOVERY:-false}" == "true" || "${SNMP_PARTIAL_RECOV
       || "${SNMP_NRULES_PARTIAL_RECOVERY:-false}" == "true" \
       || "${SELF_HEALING_V2_PARTIAL_RECOVERY:-false}" == "true" \
       || "${SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY:-false}" == "true" \
-      || "${MANAGED_CUSTOMER_OUTBOX_PARTIAL_RECOVERY:-false}" == "true" ]]; then
+      || "${MANAGED_CUSTOMER_OUTBOX_PARTIAL_RECOVERY:-false}" == "true" \
+      || "${WESTY_ALERT_WORKFLOWS_PARTIAL_RECOVERY:-false}" == "true" ]]; then
   # Keep the original pre-DDL rollback point. The intent verifier immediately above already re-hashed
   # this exact backup before authorizing the partial foreign-key resume.
   TS="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -1729,7 +1816,8 @@ if [[ ( "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARD
         || "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" \
         || "$MIG_ID" == "$MPM_ID_WESTY_FAILURE_OUTBOX" \
         || "$MIG_ID" == "$MPM_ID_WESTY_DIAGNOSTICS" \
-        || "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" ) \
+        || "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" \
+        || "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ) \
       && "${ONBOARDING_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_CLIENT_PARTIAL_RECOVERY:-false}" != "true" \
@@ -1741,7 +1829,8 @@ if [[ ( "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARD
       && "${SNMP_NRULES_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SELF_HEALING_V2_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY:-false}" != "true" \
-      && "${MANAGED_CUSTOMER_OUTBOX_PARTIAL_RECOVERY:-false}" != "true" ]]; then
+      && "${MANAGED_CUSTOMER_OUTBOX_PARTIAL_RECOVERY:-false}" != "true" \
+      && "${WESTY_ALERT_WORKFLOWS_PARTIAL_RECOVERY:-false}" != "true" ]]; then
   INTENT_FILE="$MP_BACKUP_ROOT/milepost-migration-intent-$TS-$TARGET_SHA.json"
   INTENT_TMP="$(mktemp "$MP_BACKUP_ROOT/.mp-migration-intent-$TS-$TARGET_SHA.tmp.XXXXXX")" \
     || mp_die "could not create the pre-DDL recovery-intent temporary file"
@@ -1924,6 +2013,30 @@ if [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" ]]; then
      && "$APPLY_ROWS_ARE_WESTY_DIAG_FOLLOWUPS_OBJECTS" == "true" ]] \
     || mp_die "migration verification failed after apply - the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
+if [[ "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ]]; then
+  # Require the exact empty S2 and the full workflow count contract before the first receipt.
+  # shellcheck disable=SC2016
+  westy_alert_workflows_apply_field() { printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '$j=json_decode(stream_get_contents(STDIN),true);$k=$argv[1];echo is_bool($j[$k]??null)?($j[$k]?"true":"false"):(string)($j[$k]??"");' "$1"; }
+  APPLY_RECOVERY_STATE="$(westy_alert_workflows_apply_field recovery_state)"
+  APPLY_EXISTS="$(westy_alert_workflows_apply_field table_exists)"
+  APPLY_COLUMN="$(westy_alert_workflows_apply_field column_exists)"
+  APPLY_COLUMN_OK="$(westy_alert_workflows_apply_field column_ok)"
+  APPLY_SCHEMA_OK="$(westy_alert_workflows_apply_field schema_ok)"
+  APPLY_PARTIAL_CREATE_OK="$(westy_alert_workflows_apply_field partial_create_ok)"
+  APPLY_DRIFT="$(westy_alert_workflows_apply_field drift)"
+  APPLY_PREREQUISITES_OK="$(westy_alert_workflows_apply_field prerequisites_ok)"
+  APPLY_WORKFLOWS_ROWS="$(westy_alert_workflows_apply_field workflows_row_count)"
+  APPLY_ROWS_ARE_WESTY_ALERT_WORKFLOWS_OBJECTS="$(westy_alert_workflows_apply_field row_count_is_westy_workflow_object_count)"
+  APPLY_MARKED_SESSIONS="$(westy_alert_workflows_apply_field marked_sessions)"
+  APPLY_SESSIONS_ROWS="$(westy_alert_workflows_apply_field sessions_row_count)"
+  [[ "$APPLY_MARKED_SESSIONS" == "0" && "$APPLY_SESSIONS_ROWS" == "$PRE_SESSIONS_ROWS" && "$apply_rows" == "0" && "$APPLY_RECOVERY_STATE" == "S2" \
+     && "$APPLY_EXISTS" == "true" && "$APPLY_COLUMN" == "true" && "$APPLY_COLUMN_OK" == "true" \
+     && "$APPLY_SCHEMA_OK" == "true" && "$APPLY_PARTIAL_CREATE_OK" == "false" \
+     && "$APPLY_DRIFT" == "false" && "$APPLY_PREREQUISITES_OK" == "true" \
+     && "$APPLY_WORKFLOWS_ROWS" == "0" \
+     && "$APPLY_ROWS_ARE_WESTY_ALERT_WORKFLOWS_OBJECTS" == "true" ]] \
+    || mp_die "migration verification failed after apply - the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
+fi
 # 4A.4 additionally requires the new table to be EMPTY; 4A.8 legitimately preserves rows recorded since 4A.4.
 if [[ ( "$MIG_ID" == "$MPM_ID_PHASE4A4" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" \
        || "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" || "$MIG_ID" == "$MPM_ID_PHASE3_PATCHING" \
@@ -1937,7 +2050,8 @@ if [[ ( "$MIG_ID" == "$MPM_ID_PHASE4A4" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISIO
        || "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" \
        || "$MIG_ID" == "$MPM_ID_WESTY_FAILURE_OUTBOX" \
        || "$MIG_ID" == "$MPM_ID_WESTY_DIAGNOSTICS" \
-       || "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" ) \
+       || "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" \
+        || "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ) \
        && "$apply_rows" != "0" ]]; then
   mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
@@ -1994,6 +2108,8 @@ elif [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAGNOSTICS" ]]; then
   mp_log "MIGRATION APPLIED: users.westy_permission (every account at the fail-closed 'ask' level), diagnostics sessions, and the append-only probe ledger verified exact at empty S3 (no probe generated, approved, dispatched, or executed; no session, report, or permission change created)."
 elif [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" ]]; then
   mp_log "MIGRATION APPLIED: session-owned append-only follow-up ledger verified exact at empty S1 (no follow-up, probe, session, report, or permission change created)."
+elif [[ "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ]]; then
+  mp_log "MIGRATION APPLIED: nullable session marker and workflow ledger verified exact at empty S2; existing sessions preserved; no workflow, approval, command, ticket, invoice, or message created."
 else
   mp_log "MIGRATION APPLIED: $TABLE created (additive; zero rows), schema verified exact."
 fi
