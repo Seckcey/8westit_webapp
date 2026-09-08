@@ -93,25 +93,26 @@ For the first MSP, use the following acceptance sequence and save one evidence r
 - Coastmark phone invoice review: https://github.com/Seckcey/coastmark/pull/80
 - Milepost: https://github.com/Seckcey/8westit_webapp/pull/466
 
-Current completed application releases are ID `bb01ea7af8b8b17061014a8a839fdd32e237204f`,
-Logbook `68c10e52b4e2c240f1182ffa53fdb69b619b1cbb`, Cloudline
-`4ee28409a6efcf1852c3816136e3daccee51248d`, and Safeharbor
-`70cb283f922ea6ab82c8f6f52fdcb97ac4a9f49e`. Each passed its exact release CI
-and signed-in desktop/390px acceptance. Safeharbor's new workflow gates remain off.
-Their default branches contain separate release documentation with exact receipts.
+All seven reviewed applications now have their approved UX releases live.
+ID `bb01ea7af8b8b17061014a8a839fdd32e237204f`, Logbook
+`68c10e52b4e2c240f1182ffa53fdb69b619b1cbb` and Cloudline
+`4ee28409a6efcf1852c3816136e3daccee51248d` retain the earlier accepted releases.
+The subsequent founder-approved production releases are Milepost
+`6808dc10eecc641d479dd2271e816bb023cf3d3f`, Safeharbor
+`d32d66ea50c9bc6a807d947e51213db7604c8cb2`, Coastmark
+`0e73d195f78ec15f170bc6288a05c5995d5407c2` and Control Panel
+`5222a801b52397c6b3eadef82c8235c2e4ad57e4`.
 
-Control Panel candidate `5222a801b52397c6b3eadef82c8235c2e4ad57e4` is merged
-and its sealed image is published; its repository requires a direct instruction naming
-Milepost EC2 production before deployment. Coastmark workflow application
-`82ccd14e97971a6350e22906c1968d4f4f31c289` is merged with exact-main
-`34112403859` quality and PostgreSQL CI passed (437 tests, 2,834 PostgreSQL
-assertions with no skips); its production release requires both reviewed
-billing migrations before the new source can be installed. Its independently
-verified image is retained as intermediate evidence. The phone repair is
-merged as `0e73d195f78ec15f170bc6288a05c5995d5407c2`; its exact-main CI
-and final image verification are recorded in Coastmark's reviewed release packet.
-The [Milepost release packet](MILEPOST_WESTY_RELEASE_PACKET_2026_09_07.md)
-links the exact remaining migration/activation plans. Milepost application `a4d075338e3e329ce5a36a23102824aba916ae19` is merged and exact-main CI `34109375756` passed. Protected audit `34110102577` refused its first source release without the workflow migration; production remains `ce25e36c011d4f404171e1dc3f05122f34c73960`. Its reviewed migration/source release is held for approval. The proposed schema/source releases
-leave the customer workflow, new schedulers and financial policies off.
-The named live pilot, restricted-user acceptance and end-to-end real delivery remain required
-before claiming the suite's first unattended MSP incident is complete.
+The reviewed workflow/billing migrations are applied, protected records are
+retained, and signed-in read-only acceptance passed. Milepost PR 468 also
+fixed actual phone device-inventory overflow; the released stylesheet was
+verified on the named computer at 390px. See the
+[production release record](WESTY_PRODUCTION_RELEASE_2026_09_08.md), including
+the accurately labeled post-release Control Panel data backup.
+
+The new troubleshooting, billing handoff, automatic posting and sending remain
+disabled. The founder has named the real pilot and confirmed its owner sign-in;
+its private settings review records the remaining billing terms and legacy
+ticket reconciliation. Real incident, restricted-user and invoice acceptance
+remain required. The selected pilot uses manual sending in Coastmark, so
+unattended invoice delivery is not its acceptance goal.

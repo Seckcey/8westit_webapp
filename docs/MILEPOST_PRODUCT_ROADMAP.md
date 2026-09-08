@@ -4,36 +4,38 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-09-07.
+Last revised: 2026-09-08 UTC.
 
-### Westy MSP workflow implementation — 2026-09-07
+### Current production and Westy MSP workflow
 
-The founder authorized an alert-to-ticket-to-repair-to-billing workflow and a suite UX sweep.
-Merged PR #466 (`a4d075338e3e329ce5a36a23102824aba916ae19`) adds exact-command approval, a default-off alert worker, durable signed
-Safeharbor ownership and closure receipts, fresh recovery verification, and reviewed Coastmark billing.
-The assistant is named **Westy throughout**. This source work does not activate a tenant, run a
-customer command, close a live ticket, or send an invoice. Exact-main CI `34109375756` passed. Protected audit `34110102577` refused source-only release because the new workflow migration must precede its first portal release. No production change occurred; the baseline below remains authoritative. The [reviewed migration/source packet](MILEPOST_WESTY_RELEASE_PACKET_2026_09_07.md) records the exact remaining approval. See [workflow and pilot guide](WESTY_MSP_WORKFLOW.md)
-and [suite UX sweep](SUITE_UX_SWEEP_2026_09_07.md) for scope, evidence and remaining activation gates.
-The [first-MSP operator runbook](FIRST_MSP_PILOT_RUNBOOK_2026_09_07.md) records the named
-pilot decisions and required customer evidence. Coastmark PR #79 implements separate optional
-posting and sending authority over existing approved Safeharbor time; no unapproved elapsed
-Westy time or fixed repair fee is added to an invoice.
+Milepost is deployed at `6808dc10eecc641d479dd2271e816bb023cf3d3f`.
+Use that exact accepted source as the next `expected_current_sha`, after fresh
+verification. The founder-approved workflow migration and application release
+passed protected run `34174528232`; the subsequent phone inventory correction
+passed exact-main CI `34175646700` and deployment `34176074284`.
 
-### Current stopping point — 2026-09-07 UTC
+Westy now has the deployed alert-bound troubleshooting, exact-command approval,
+signed Safeharbor ticket ownership/takeover, fresh recovery checks and reviewed
+Coastmark billing integration. Safeharbor, Coastmark and Control Panel approved
+releases are also live. The new workflow and financial automation gates remain
+off pending the named pilot settings review. The source release did not execute
+customer commands, close tickets, post invoices or send email.
 
-Cursive suite branding is deployed at
-`ce25e36c011d4f404171e1dc3f05122f34c73960`. The next protected release must
-use `expected_current_sha=ce25e36c011d4f404171e1dc3f05122f34c73960`.
-PR #462 introduced the artwork and suite tiles; PR #463 fixed the phone drawer;
-PR #464 advanced the cache version for returning browsers and the CDN.
-Exact-main CI `34091798962` and protected deployment `34091974124` passed.
-Signed-in desktop and 390px phone acceptance verified the header and all five
-drawer logos, with normal caching enabled. No migration or agent change ran.
-See [branding release evidence](branding-refresh-2026-09-07.md).
+See [production evidence](WESTY_PRODUCTION_RELEASE_2026_09_08.md),
+[workflow guide](WESTY_MSP_WORKFLOW.md), [suite sweep](SUITE_UX_SWEEP_2026_09_07.md)
+and [pilot runbook](FIRST_MSP_PILOT_RUNBOOK_2026_09_07.md).
+Billing uses actual approved Safeharbor technician time and the customer's
+Coastmark agreement. Westy's elapsed time is not automatically billable.
+The selected pilot requires automatic posting only after settings review and
+manual invoice sending by its owner; automatic sending remains disabled.
 
-Historical intermediate releases: artwork `27b4a40434b46eeb55887eee764d5604a2574cad`
-(deploy `34090090533`) and drawer fit `f9add4541376f3340d14fb9d9b766154adb9ce67`
-(deploy `34091191726`). These remain rollback evidence, not the next baseline.
+### Previous branding release — 2026-09-07
+
+The cursive branding release `ce25e36c011d4f404171e1dc3f05122f34c73960`
+is historical. PRs 462–464 introduced artwork, phone drawer repair and cache
+refresh; exact-main CI `34091798962`, deployment `34091974124` and signed-in
+desktop/390px acceptance passed. These assets are retained in the current release.
+See [branding evidence](branding-refresh-2026-09-07.md).
 
 ### Logbook diagram consumer update — 2026-09-06 UTC
 

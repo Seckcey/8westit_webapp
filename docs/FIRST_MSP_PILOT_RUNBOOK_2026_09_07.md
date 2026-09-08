@@ -19,11 +19,42 @@ move. It does not claim a customer has completed the pilot.
 | Financial authority | Actual approving owner, separate posting/sending policy revisions, exact mapping, amount caps, expiry and saved recipient |
 | Stop and recovery | Operator who can disable new work, existing support fallback, retained audit/backup locations |
 
-The pilot customer/computer and billing basis are awaiting the founder's
-answers. Never fill them from a sample fixture, a similarly named client or
-the current signed-in owner. The implemented billing path consumes existing
+The founder has supplied the pilot customer/computer and billing basis, and
+confirmed that the approval email is an alias for the existing owner sign-in.
+Their verified identifiers and proposed settings are in the private operator
+review. Terms, tax, posting cap and expiration still need decisions. Never
+substitute sample fixtures, similarly named clients or guessed local IDs. The implemented billing path consumes existing
 approved Safeharbor time. Automatically charging Westy's elapsed time and
 fixed repair fees require further specification and implementation.
+
+## Current pilot constraints
+
+The approved production release stage is complete; customer activation is off.
+Support runs 24/7, with no restarts between 07:00 and 19:00 in the intended
+Pacific business timezone. Current workflow code has no enforced time-aware
+restart window: exclude restarts entirely from the first supervised pilot until
+that server-side control is implemented and tested. A prompt instruction alone
+does not enforce this restriction. Generated scripts require exact approval.
+
+Use approved human technician time and the existing agreement. Where no
+agreement exists, the founder supplied remote and onsite fallback rates; prepare
+the real agreement and reviewed import mapping before billing activation. The
+current importer prices its mapped agreement line; it does not automatically
+choose remote versus onsite rates. Keep onsite work outside automatic posting
+until classification/mapping support has been verified.
+
+The existing pilot alerts link to legacy intake-client tickets. Inspect those
+tickets and preserve their notes/time/history; reconcile ownership before a
+workflow claims them. Do not bypass `ticket_customer_conflict`, delete the
+external key or create duplicate tickets to force a demonstration. Older
+service-stop alerts are not proof of a current service failure; obtain fresh
+monitoring evidence before selecting the repair.
+
+Automatic posting is the requested future setting, after the financial policy
+review. **Automatic sending stays off.** The owner reviews the posted invoice
+inside Coastmark and manually initiates delivery. Do not install its automatic
+sender as part of this pilot. Missing approved time holds billing for review;
+an entirely automated repair does not invent billable technician minutes.
 
 ## Show the customer one understandable workflow
 
@@ -46,8 +77,8 @@ flowchart TD
     J --> K[Match approved time to the Coastmark agreement]
     K -->|Missing or changed evidence| R[Billing owner reviews]
     K -->|Complete evidence| L[Prepare invoice draft]
-    L --> M[Human or approved posting policy records invoice]
-    M --> N[Human or separate sending policy sends invoice]
+    L --> M[Reviewed posting policy records invoice]
+    M --> N[Owner reviews and manually sends in Coastmark]
     N --> O[Retain invoice and delivery receipts]
 ```
 
