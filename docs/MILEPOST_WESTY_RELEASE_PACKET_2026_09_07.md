@@ -9,14 +9,19 @@ checks, plus the existing tenancy, repository and selected platform suites.
 The actual signed Milepost/Safeharbor exchange passed 90 checks and the fresh
 Coastmark HTTP import/handoff/replay passed 13 assertions on synthetic data.
 
-**Production is unchanged.** The protected source-only
-[audit 34110102577](https://github.com/Seckcey/8westit_webapp/actions/runs/34110102577)
-refused before a remote application action: the first source release containing
-this workflow requires `westy_alert_workflows`. Do not relax that guard or
-attempt a source-only deployment. Migration and application release require
-the separately approved protected path below. Customer activation remains off.
+**Released with founder approval on 2026-09-08 UTC.** The reviewed combined
+migration/application release passed `34174528232`; the current app is
+`6808dc10eecc641d479dd2271e816bb023cf3d3f` after the phone-only follow-up.
+The final workflow schema is S2 without drift. Customer workflow, automatic
+start, billing handoff, posting and sending remain disabled.
+See [actual release and backup receipts](WESTY_PRODUCTION_RELEASE_2026_09_08.md).
+The earlier refused source-only audit is historical evidence of the required
+first-release ordering; it is no longer an outstanding deployment blocker.
 
-## Verified starting point and release gate
+## Historical starting point and first-release procedure
+
+The following preflight and initial migration procedure describe the now-completed
+release. Do not reuse the old baseline as the current production SHA.
 
 Read-only inventory on 2026-09-07 at 10:02 UTC verified `milepost-ec2` as
 `ip-172-31-31-195`, application root `/srv/8west/apps/milepost/current`, and
@@ -112,12 +117,12 @@ main SHA and retain the refreshed manifest before the protected release.
 Safeharbor's [reviewed migration and activation packet](https://github.com/Seckcey/8_west_helpdesk/blob/main/docs/westy-workflow-release-packet.md)
 covers migration 025, its narrow runtime health-function grant and signed
 workflow/billing receiver. Its source is deployed at
-`70cb283f922ea6ab82c8f6f52fdcb97ac4a9f49e` with those new gates off.
+`d32d66ea50c9bc6a807d947e51213db7604c8cb2` with migration 025 applied and those new gates off.
 Coastmark's [reviewed billing release packet](https://github.com/Seckcey/coastmark/blob/main/docs/MSP_WORKFLOW_RELEASE_PACKET_2026_09_07.md)
 covers the handoff/delivery evidence migration and the separate immutable
 posting-receipt migration, forced organization isolation, exact prebuilt
 runtime image, invoice review, and separately approved posting and sending
-policies. Coastmark source cannot deploy before its new schema exists.
+policies. Both migrations are now applied and source `0e73d195f78ec15f170bc6288a05c5995d5407c2` is live with the new gates off.
 The financial policy extension is merged in
 [PR 79](https://github.com/Seckcey/coastmark/pull/79). Neither this source
 release nor a schema approval grants authority to post or send an invoice.
