@@ -150,12 +150,20 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `ce25e36c011d4f404171e1dc3f05122f34c73960` is the accepted live portal state as of 2026-09-07.
+> `6808dc10eecc641d479dd2271e816bb023cf3d3f` is the accepted live portal state as of 2026-09-08 UTC.
+> Exact-main CI `34175646700`, deployment `34176074284` and post-audit `34176195101`
+> passed. The preceding approved workflow migration/application release
+> `ba4d9c4bc082db8a749a57abb58d9d3da1442f43` passed `34174528232`; its migration
+> is applied, with new automation gates still off. The current phone correction
+> changed two files with no further migration. See [release evidence](WESTY_PRODUCTION_RELEASE_2026_09_08.md).
+> **Next `expected_current_sha=6808dc10eecc641d479dd2271e816bb023cf3d3f`.**
+>
+> **Previous branding release, now historical.**
+> `ce25e36c011d4f404171e1dc3f05122f34c73960` was accepted on 2026-09-07.
 > Exact-main CI `34091798962` and deployment `34091974124` passed with
 > `migration=none`. Signed-in desktop/phone acceptance verified cursive branding,
 > visible suite drawer artwork and refreshed cache versions. Backup:
 > `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260907T064214Z-ce25e36c011d4f404171e1dc3f05122f34c73960.2CppXb`.
-> **Next `expected_current_sha=ce25e36c011d4f404171e1dc3f05122f34c73960`.**
 > See [branding release evidence](branding-refresh-2026-09-07.md).
 >
 > **Prior accepted production, now historical.**

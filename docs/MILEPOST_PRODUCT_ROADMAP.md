@@ -9,7 +9,7 @@ Last revised: 2026-09-08 UTC.
 ### Current production and Westy MSP workflow
 
 Milepost is deployed at `6808dc10eecc641d479dd2271e816bb023cf3d3f`.
-Use that exact accepted source as the next `expected_current_sha`, after fresh
+Use `expected_current_sha=6808dc10eecc641d479dd2271e816bb023cf3d3f`, after fresh
 verification. The founder-approved workflow migration and application release
 passed protected run `34174528232`; the subsequent phone inventory correction
 passed exact-main CI `34175646700` and deployment `34176074284`.
@@ -36,6 +36,13 @@ is historical. PRs 462–464 introduced artwork, phone drawer repair and cache
 refresh; exact-main CI `34091798962`, deployment `34091974124` and signed-in
 desktop/390px acceptance passed. These assets are retained in the current release.
 See [branding evidence](branding-refresh-2026-09-07.md).
+
+Historical intermediate branding releases: artwork
+`27b4a40434b46eeb55887eee764d5604a2574cad` (deploy `34090090533`) and drawer
+fit `f9add4541376f3340d14fb9d9b766154adb9ce67` (deploy `34091191726`).
+The approved workflow application initially deployed as
+`ba4d9c4bc082db8a749a57abb58d9d3da1442f43` in run `34174528232`, before
+the current phone correction. These are retained historical release identities.
 
 ### Logbook diagram consumer update — 2026-09-06 UTC
 

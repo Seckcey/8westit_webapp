@@ -1,6 +1,8 @@
 {
-  "current": "ce25e36c011d4f404171e1dc3f05122f34c73960",
+  "current": "6808dc10eecc641d479dd2271e816bb023cf3d3f",
   "historical": [
+    "ba4d9c4bc082db8a749a57abb58d9d3da1442f43",
+    "ce25e36c011d4f404171e1dc3f05122f34c73960",
     "f9add4541376f3340d14fb9d9b766154adb9ce67",
     "27b4a40434b46eeb55887eee764d5604a2574cad",
     "993ffa71899ab520918ce195970bb81c31057d8e",
@@ -104,6 +106,8 @@
     "596a2906447de0b465c7e665d7930adce124a591"
   ],
   "historicalNotes": {
+    "ba4d9c4bc082db8a749a57abb58d9d3da1442f43": "Approved Westy workflow migration and application release, deploy 34174528232; superseded by phone inventory fix, deploy 34176074284",
+    "ce25e36c011d4f404171e1dc3f05122f34c73960": "Suite branding cache refresh, deploy 34091974124; superseded by approved Westy workflow migration/application release, deploy 34174528232",
     "f9add4541376f3340d14fb9d9b766154adb9ce67": "Suite drawer phone fit, deploy 34091191726; superseded by cache version release 34091974124",
     "27b4a40434b46eeb55887eee764d5604a2574cad": "Cursive suite branding, deploy 34090090533; followed by drawer fit and cache version corrections",
     "993ffa71899ab520918ce195970bb81c31057d8e": "Signed Coastmark device-count source, deploy 33952906122; superseded by cursive suite branding, deploy 34090090533",
