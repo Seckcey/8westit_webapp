@@ -4,7 +4,26 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-09-08 UTC.
+Last revised: 2026-09-09 UTC.
+
+### Recent endpoints — implemented, awaiting release
+
+The founder-requested Home change replaces the right-hand Continue setup tile with
+the signed-in operator's five most recently accessed, distinct, non-archived computers.
+It reads existing `remote_open` audit records within both operator and tenant boundaries;
+these record a remote-access handoff, not proof that the external session succeeded.
+Each entry shows the computer, client, current page-load presence and last-opened time,
+with links to the device and existing protected remote-access flow. Empty history and
+unavailable history have separate messages. Setup remains accessible through the
+summary, Add computer and receipt-bound first-run onboarding.
+
+Local validation: 31 Home tests, 19 focused repository checks, PHP syntax checks and
+Chromium template previews at 1440px and 390px passed, including dark mode, long names,
+empty/error states, escaping and shortcut destinations. Preview navigation used stub
+destinations and did not open an endpoint session. The Windows full guard run encountered
+unavailable Linux shell dependencies and byte-sensitive fixture differences; Linux CI
+is required before release. No migration, configuration or endpoint-agent change is needed.
+Production remains at the separately recorded revision below until protected deployment.
 
 ### Current production and Westy MSP workflow
 

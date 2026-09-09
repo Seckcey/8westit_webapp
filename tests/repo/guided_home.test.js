@@ -10,7 +10,7 @@ const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
 test('Home data truthfulness and two-tenant reader tests execute', t => {
   try {
     const output = execFileSync('php', ['portal/tests/home_test.php'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-    assert.match(output, /HOME TESTS: 22 passed, 0 failed/);
+    assert.match(output, /HOME TESTS: \d+ passed, 0 failed/);
   } catch (error) {
     if (error.code === 'ENOENT' && !process.env.CI) { t.skip('PHP not installed'); return; }
     assert.fail(`${error.stdout || ''}\n${error.stderr || error.message}`);
@@ -53,7 +53,8 @@ test('Home uses the approved day/night illustration and readable responsive task
   assert.match(home, /Start here/);
   assert.match(home, /Continue setup/);
   assert.match(home, /Your clients/);
-  assert.match(home, /aria-label="Setup progress/);
+  assert.match(home, /resources\/views\/home_recent_endpoints\.php/);
+  assert.match(read('portal/resources/views/home_recent_endpoints.php'), /Recent endpoints/);
   assert.match(home, /data-mp-ask-westy/);
   assert.match(css, /@media\(max-width:600px\)/);
   assert.match(css, /overflow-wrap:anywhere/);

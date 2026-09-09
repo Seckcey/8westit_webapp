@@ -1,4 +1,4 @@
-/* Approved Home composition: useful work first, a coastal welcome, and fact-based setup. */
+/* Home composition: useful work first, a coastal welcome, and recent endpoint shortcuts. */
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .mp-home{--home-soft-blue:#edf5ff;--home-warm:#fffaf0;--home-warm-line:#f1d797;--home-attention:#d83a2d;--home-warning:#9a6500;--home-positive:#147c3e;max-width:1440px;margin:-16px auto 0}
 .mp-home h1,.mp-home h2,.mp-home h3,.mp-home p{margin:0}
@@ -45,6 +45,20 @@
 .home-no-work p,.home-setup-message p{color:var(--slate);line-height:1.55;font-size:.95rem;margin-bottom:17px}
 .home-empty-icon{display:inline-grid;place-items:center;width:43px;height:43px;border-radius:12px;color:var(--blue);background:var(--home-soft-blue)}
 .home-empty-icon .nav-ico{width:25px;height:25px}
+.home-recent{display:flex;flex-direction:column}
+.home-recent-list{list-style:none;margin:0;padding:0 24px;flex:1}
+.home-recent-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0}
+.home-recent-row+.home-recent-row{border-top:1px solid var(--line)}
+.home-recent-copy{min-width:0;overflow-wrap:anywhere}
+.home-recent-name{font-size:.96rem;font-weight:650;line-height:1.4}
+.home-recent-copy p{color:var(--slate);font-size:.81rem;line-height:1.5;margin-top:3px}
+.home-recent-copy .home-recent-meta{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:.74rem}
+.home-recent-status{display:inline-flex;align-items:center;gap:5px}
+.home-recent-status:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--slate);flex-shrink:0}
+.home-recent-status.is-online:before{background:var(--home-positive)}
+.home-recent-open{flex-shrink:0;min-height:40px;padding:9px 12px!important;font-size:.78rem!important;white-space:nowrap}
+.home-recent .home-report-note{margin-top:auto;padding-top:9px;padding-bottom:9px}
+@media(max-width:600px){.home-recent-list{padding:0 16px}.home-recent-row{gap:10px;flex-wrap:wrap}.home-recent-open{min-height:44px}.home-recent-copy{flex:1 1 150px}}
 .home-setup{background:var(--home-soft-blue);padding:17px 24px 18px;text-align:center}
 .home-setup>h2{text-align:left}
 .home-setup-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:0;margin:22px 0 18px;list-style:none}

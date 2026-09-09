@@ -98,5 +98,37 @@ home_check('Home reader never returns enrollment credentials', !str_contains(jso
 $thrown = false;
 try { mp_home_clients_read($pdo, 0); } catch (TenantScopeMissing $e) { $thrown = true; }
 home_check('SQL reader refuses a missing tenant', $thrown);
+
+$pdo->exec('CREATE TABLE agents (id INTEGER PRIMARY KEY, tenant_id INTEGER, client_id INTEGER, hostname TEXT, display_name TEXT, last_seen_at TEXT, heartbeat_secs INTEGER, is_archived INTEGER)');
+$pdo->exec('CREATE TABLE audit_log (id INTEGER PRIMARY KEY, tenant_id INTEGER, user_id INTEGER, agent_id INTEGER, action TEXT, created_at TEXT, detail TEXT)');
+for ($i = 1; $i <= 7; $i++) {
+    $pdo->prepare('INSERT INTO agents VALUES (?,1,?, ?,NULL,NULL,60,?)')->execute([110 + $i, $i === 6 ? 21 : 11, 'Computer ' . $i, $i === 7 ? 1 : 0]);
+    $pdo->prepare("INSERT INTO audit_log VALUES (?,1,7,?,'remote_open',?,'private audit detail')")->execute([$i, 110 + $i, '2026-09-0' . $i . ' 00:00:00']);
+}
+$pdo->exec("INSERT INTO agents VALUES (201,2,21,'Other tenant computer',NULL,NULL,60,0)");
+$pdo->exec("INSERT INTO audit_log VALUES
+    (8,1,7,111,'remote_open','2026-09-09 00:00:00','private detail'),
+    (9,1,8,112,'remote_open','2026-09-10 00:00:00','other operator'),
+    (10,2,7,201,'remote_open','2026-09-10 00:00:00','other tenant'),
+    (11,1,7,201,'remote_open','2026-09-11 00:00:00','mismatched agent tenant'),
+    (12,2,7,112,'remote_open','2026-09-11 00:00:00','mismatched audit tenant'),
+    (13,1,7,999,'remote_open','2026-09-11 00:00:00','deleted agent'),
+    (14,1,7,112,'remote_test_launch','2026-09-11 00:00:00','test only')");
+$recent = mp_home_recent_endpoints_read($pdo, 1, 7);
+$recentIds = static fn(array $rows): array => array_map(static fn(array $row): int => (int)$row['id'], $rows);
+home_check('recent endpoints return five unique computers in latest-access order', $recentIds($recent) === [111, 116, 115, 114, 113]);
+home_check('repeated remote openings update the date without duplicating a computer', $recent[0]['last_opened_at'] === '2026-09-09 00:00:00');
+home_check('another operator has only their own history', $recentIds(mp_home_recent_endpoints_read($pdo, 1, 8)) === [112]);
+home_check('both audit and agent ownership are enforced across tenants', $recentIds(mp_home_recent_endpoints_read($pdo, 2, 7)) === [201]);
+home_check('foreign client names and raw audit details never leave the reader', $recent[1]['client_name'] === null && !str_contains(json_encode($recent), 'private') && !array_key_exists('detail', $recent[0]));
+home_check('an operator with no remote history has a true empty state', mp_home_recent_endpoints_read($pdo, 1, 99) === []);
+$pdo->exec("INSERT INTO audit_log VALUES (15,1,7,112,'remote_open','2026-09-09 00:00:00','tie')");
+home_check('equal timestamps have deterministic newest-audit ordering', $recentIds(mp_home_recent_endpoints_read($pdo, 1, 7)) === [112, 111, 116, 115, 114]);
+foreach ([[0, 7], [1, 0]] as [$tenant, $operator]) {
+    $thrown = false;
+    try { mp_home_recent_endpoints_read($pdo, $tenant, $operator); }
+    catch (TenantScopeMissing|InvalidArgumentException $e) { $thrown = true; }
+    home_check('recent reader refuses missing tenant or operator ' . $tenant . '/' . $operator, $thrown);
+}
 echo "HOME TESTS: $passed passed, $failed failed\n";
 exit($failed === 0 ? 0 : 1);
