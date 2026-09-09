@@ -157,13 +157,21 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `6808dc10eecc641d479dd2271e816bb023cf3d3f` is the accepted live portal state as of 2026-09-08 UTC.
+> `63abc90240156bdc5e6684f64eb139d6f7dbdc52` is the accepted live portal state as of 2026-09-09 UTC.
+> Exact-main CI `34409559541`, pre-audit `34410322235`, deployment `34410420730` and
+> post-audit `34410539970` passed. The recent-endpoint tile changed five application files,
+> deleted none and ran no migration. Signed-in desktop/phone acceptance passed; configuration
+> and signed installers were unchanged. See the
+> [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md).
+> **Next `expected_current_sha=63abc90240156bdc5e6684f64eb139d6f7dbdc52`.**
+>
+> **Previous workflow and phone correction release, now historical.**
+> `6808dc10eecc641d479dd2271e816bb023cf3d3f` was the accepted live portal state on 2026-09-08 UTC.
 > Exact-main CI `34175646700`, deployment `34176074284` and post-audit `34176195101`
 > passed. The preceding approved workflow migration/application release
 > `ba4d9c4bc082db8a749a57abb58d9d3da1442f43` passed `34174528232`; its migration
-> is applied, with new automation gates still off. The current phone correction
+> is applied, with new automation gates still off. That phone correction
 > changed two files with no further migration. See [release evidence](WESTY_PRODUCTION_RELEASE_2026_09_08.md).
-> **Next `expected_current_sha=6808dc10eecc641d479dd2271e816bb023cf3d3f`.**
 >
 > **Previous branding release, now historical.**
 > `ce25e36c011d4f404171e1dc3f05122f34c73960` was accepted on 2026-09-07.
