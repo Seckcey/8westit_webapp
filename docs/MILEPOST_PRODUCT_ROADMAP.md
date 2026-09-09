@@ -6,7 +6,7 @@ here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-09-09 UTC.
 
-### Recent endpoints — implemented, awaiting release
+### Recent endpoints — deployed and verified
 
 The founder-requested Home change replaces the right-hand Continue setup tile with
 the signed-in operator's five most recently accessed, distinct, non-archived computers.
@@ -20,16 +20,23 @@ summary, Add computer and receipt-bound first-run onboarding.
 Local validation: 31 Home tests, 19 focused repository checks, PHP syntax checks and
 Chromium template previews at 1440px and 390px passed, including dark mode, long names,
 empty/error states, escaping and shortcut destinations. Preview navigation used stub
-destinations and did not open an endpoint session. The Windows full guard run encountered
-unavailable Linux shell dependencies and byte-sensitive fixture differences; Linux CI
-is required before release. No migration, configuration or endpoint-agent change is needed.
-Production remains at the separately recorded revision below until protected deployment.
+destinations and did not open an endpoint session. Linux PR CI passed 1,438 repository
+checks with zero failures; exact-main CI `34409559541` passed all required lanes. Protected
+pre-audit `34410322235`, deployment `34410420730` and post-audit `34410539970` passed.
+Signed-in desktop and phone checks confirmed five endpoints in the exact live account-history
+order, working device links, no horizontal overflow and no browser warnings/errors. The
+read-only history query took 11.51 ms in the acceptance probe. Configuration and both signed
+installer fingerprints were unchanged. No migration or endpoint session was performed.
+See the [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md).
 
 ### Current production and Westy MSP workflow
 
-Milepost is deployed at `6808dc10eecc641d479dd2271e816bb023cf3d3f`.
-Use `expected_current_sha=6808dc10eecc641d479dd2271e816bb023cf3d3f`, after fresh
-verification. The founder-approved workflow migration and application release
+Milepost is deployed at `63abc90240156bdc5e6684f64eb139d6f7dbdc52`.
+Use `expected_current_sha=63abc90240156bdc5e6684f64eb139d6f7dbdc52`, after fresh
+verification. The Home recent-endpoint release passed protected deployment `34410420730`.
+Previous production `6808dc10eecc641d479dd2271e816bb023cf3d3f` is preserved as historical
+release evidence.
+The preceding founder-approved workflow migration and application release
 passed protected run `34174528232`; the subsequent phone inventory correction
 passed exact-main CI `34175646700` and deployment `34176074284`.
 
