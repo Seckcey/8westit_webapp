@@ -269,7 +269,8 @@ and `agent-template-lite.msi`.
 - Repo-level documentation/secret guard tests: `node --test "tests/repo/*.test.js"` from the repo root.
 - **CI: pull requests must keep [Milepost CI](.github/workflows/ci.yml) green.** CI is **test-only** and must
   stay that way: it must not gain deployment, production access, secrets, or Mission Control access without a
-  separately approved architecture and security sprint. **Green CI is not authorization to deploy.** Design and
+  separately approved architecture and security sprint. **Green CI is required but does not by itself prove
+  a release is safe; use the standing safe-deployment authorization below.** Design and
   rationale: [`docs/PHASE_1B_CI_BASELINE.md`](docs/PHASE_1B_CI_BASELINE.md).
   **Use the glob, and keep the quotes.** `node --test tests/repo/` (and `tests/repo`) does not run the
   guard — it fails `MODULE_NOT_FOUND` and reports `pass 0 / fail 1`, which is easy to misread as a
@@ -308,8 +309,8 @@ adoption recorded the accepted baseline**, and protected deployments now run aga
 [`docs/releases/PRE_V1_0_MILESTONE_2026_07_18.md`](docs/releases/PRE_V1_0_MILESTONE_2026_07_18.md)). Feature development
 is unblocked. **Permanent rules unchanged:** the manual protected workflow (audit-gated, fail-closed,
 auto-rollback) is the ONLY production deploy path; no schema, agent, or installer change and no automation
-activation are approved by this gate; a deploy still needs founder approval (Frankie — post-v1.0
-governance; the two-prompt routine applies).
+activation are approved by this gate. Safe portal releases may be merged and deployed under Frankie's
+standing authorization below, without another approval prompt.
 
 Both incident secrets are **RESOLVED with evidence (2026-07-20, founder-authorized)** — the paragraph that
 previously stood here predated the resolution and was corrected 2026-08-09. `service_secret` was rotated for
@@ -334,7 +335,8 @@ DB-credential change must be coordinated with Mission Control). Scope, history a
 
 ## Workflow and approval gates
 
-- **Single-developer repo.** Branch off `main`; commit; open a PR. **Commit and push only when asked.**
+- **Single-developer repo.** Branch off `main`; commit; open a PR. Once implementation is authorized,
+  commit and push the scoped work, then use the safe-deployment rule below for routine release completion.
   End commit messages with a `Co-Authored-By: Claude …` line.
 - **Kill-switches are the safety model.** Advanced subsystems ship behind DEFAULT-OFF `config.php` switches
   (`alerts.enabled`, `patch.enabled`, `winget.enabled`, `automation.enabled`, `automation.scheduled_enabled`,
@@ -357,21 +359,28 @@ DB-credential change must be coordinated with Mission Control). Scope, history a
   **Post-v1.0 governance (founder decision, Frankie, 2026-07-21): approvals are Frankie-only — Mary is no
   longer a required approver.** Pre-v1.0 records that say "Mary + Frankie approved" are historical fact and
   stay as written; forward-looking gates in active docs now require Frankie's approval alone.
-- **A destructive or outward-facing action needs explicit approval**: production access, migrations,
-  deploys, agent rollout, secret rotation, endpoint enrollment, remote commands.
-- **Roles.** Claude (the assistant) implements Milepost work. **Frankie** reviews it, requests changes,
-  approves merges, and authorizes deployments (post-v1.0 governance; previously Mary + Frankie — preserved
-  in the historical records). **A separate milestone-audit pass remains an optional tool** — used only when
+- **High-risk actions still need explicit approval:** destructive or irreversible changes, database
+  migrations, agent fleet expansion, secret rotation, endpoint enrollment, remote commands, billing or
+  financial changes, and material identity/tenancy or feature-activation changes. Read-only production
+  inspection and safe portal releases within the requested scope have standing authorization.
+- **Roles.** The assistant implements Milepost work and completes safe merges, deployments and acceptance.
+  **Frankie** sets scope, reviews results, requests changes and approves high-risk exceptions. Earlier
+  Mary + Frankie approval records remain historical. **A separate milestone-audit pass remains an optional tool** — used only when
   Frankie explicitly asks for a milestone audit between major updates; it is **not** a per-PR or per-sprint
   merge prerequisite, and Milepost CI or a merge must never be made conditional on one. (Audits already
   performed remain valid history.)
-- **Two-prompt deployment workflow.** Once an approved sprint is pushed to GitHub, routine completion should
-  take at most two Opus prompts: **(1)** implement, push, and get green PR CI; **(2)** merge, deploy, and
-  complete acceptance. Frankie's single approval covers the routine merge and deployment for the
-  **same unchanged head and scope** — no second sign-off exists post-v1.0. **Documentation-, test-, and
+- **Safe-deployment authorization (Frankie, 2026-09-09): the assistant is allowed to deploy if safe,
+  without requesting another approval.** For requested, bounded work, review the final diff, pass focused
+  tests and required PR/main CI, verify the exact production host and current revision, and confirm the
+  release has a working backup/rollback path and no unexplained drift. Then merge, dispatch the existing
+  protected workflow, verify production and signed-in behavior when relevant, and close out the records.
+  This is standing permission to dispatch a safe release, not permission to remove the workflow's
+  exact-SHA, CI, audit, locking, backup or rollback checks, or to add automatic deployment triggers.
+  Preserve the separate read-only inspection and implementation-confirmation gate for new development.
+  **Documentation-, test-, and
   CI-only work is deployed when it is merged to `main` and its push-to-`main` CI is green** (no application
-  server step). **Do not build ceremonial approval loops.** Stop for another approval only on a **material
-  blocker**: changed/unexpected scope, head movement after review, red CI without an isolated diagnosis,
+  server step). **Do not build ceremonial approval loops.** Stop for an explicit decision only on a **material
+  blocker**: changed/unexpected scope, unreviewed head movement, red CI without an isolated diagnosis,
   destructive or irreversible database work, credential exposure or rotation, an uncertain production
   destination, a missing rollback for a risky runtime deployment, Mission Control boundary risk, endpoint
   fleet expansion, or another genuinely high-impact action.

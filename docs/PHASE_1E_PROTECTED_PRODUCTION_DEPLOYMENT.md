@@ -1,5 +1,12 @@
 # Phase 1E — Protected GitHub Production Deployment
 
+> **Standing safe-deployment authorization (Frankie, 2026-09-09).** The assistant may merge and
+> dispatch safe releases within the requested scope without another approval prompt, following
+> the [current workflow rules](../CLAUDE.md#workflow-and-approval-gates). Required tests and exact-main
+> CI, live host/revision verification, the read-only audit, backup/rollback, protected deployment
+> and acceptance remain mandatory. High-risk exceptions still need explicit approval. This changes
+> the conversational approval rule, not the workflow triggers or technical deployment protections.
+
 > **⚠️ EC2 retargeting (Phase 1E.2, 2026-07-17).** Production migrated from HostGator to **AWS EC2** on
 > 2026-07-17. The protected deployment **tooling has been retargeted** to the EC2 layout (application root
 > `/srv/8west/apps/milepost/current`; Apache DocumentRoot `…/current/public`; deploy state/backups under
