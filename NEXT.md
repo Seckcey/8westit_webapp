@@ -9,7 +9,10 @@ in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md), which
 Keeping a second status ledger is how the recorded production SHA fell two deploys behind the
 running server on 2026-08-08 — so this file deliberately does not repeat status.
 
-**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-09-05.
+**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-09-09.
+The founder-requested Home recent-endpoint shortcuts are implemented for review; the
+remaining step is the application release and signed-in acceptance. Release status is
+tracked in the roadmap's Recent endpoints section.
 The Westy troubleshooter slices (EncodedCommand job runner, Phase 6.3 diagnostics, Phase 6.4
 real-time terminal) shipped in PRs #439/#440 and deployed to production on 2026-09-04 at
 `83d10601`, with the same-day diagnostics picker fix (PR #445) deployed at `fad0212` and the

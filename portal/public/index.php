@@ -50,6 +50,13 @@ catch (Throwable $e) { $sources['alerts'] = false; }
 $sources['alerts_limited'] = count($alerts) >= 500;
 $ids = array_map(static fn(array $row): int => (int)$row['id'], $agents);
 $live = rt_enabled() ? rt_presence($ids, tenant_effective()) : [];
+$recentEndpoints = [];
+$recentEndpointsAvailable = true;
+try { $recentEndpoints = mp_home_recent_endpoints_read(db(), $tenantId, (int)$user['id']); }
+catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+catch (Throwable $e) { $recentEndpointsAvailable = false; }
+foreach ($recentEndpoints as &$endpoint) $endpoint['_online'] = agent_is_online_with_presence($endpoint, $live);
+unset($endpoint);
 foreach ($agents as &$agent) $agent['_online'] = agent_is_online_with_presence($agent, $live);
 unset($agent);
 $patchOn = patch_enabled();
@@ -135,25 +142,7 @@ layout_header('Home', $user);
       <div class="home-report-note">Based on the latest available reports. <a href="index.php" aria-label="Refresh Home reports">Refresh</a><?php if (!alerts_enabled()): ?> · New alert checking is off.<?php endif; ?><?php if (!$patchOn): ?> · Update reporting is off.<?php elseif ($patchFleet === [] && $home['computer_count'] > 0): ?> · No update reports available.<?php endif; ?></div>
     </section>
 
-    <section class="home-panel home-setup" aria-labelledby="home-setup-title">
-      <h2 id="home-setup-title"><?= $setup !== null ? 'Continue setup' : 'Your next connection' ?></h2>
-      <?php if (!$home['sources']['setups'] || !$home['sources']['clients'] || !$home['sources']['agents']): ?>
-      <div class="home-setup-message"><h3>Setup progress is unavailable.</h3><p>Your saved setup links are still on Add computer.</p><a class="btn btn-ghost" href="deploy.php">View setup links</a></div>
-      <?php elseif ($setup !== null): ?>
-      <ol class="home-setup-steps" aria-label="Setup progress for <?= e($setup['name']) ?>">
-        <li class="is-complete"><span class="home-step-dot" aria-hidden="true">✓</span><span>Client added<span class="sr-only"> — complete</span></span></li>
-        <li class="<?= $setup['enrollment_id'] !== null ? 'is-complete' : 'is-current' ?>"><span class="home-step-dot" aria-hidden="true"><?= $setup['enrollment_id'] !== null ? '✓' : '2' ?></span><span>Installer ready<span class="sr-only"><?= $setup['enrollment_id'] !== null ? ' — complete' : ' — next step' ?></span></span></li>
-        <li class="<?= $setup['enrollment_id'] !== null ? 'is-current' : '' ?>"><span class="home-step-dot" aria-hidden="true">3</span><span>Computer connected<span class="sr-only"> — waiting</span></span></li>
-      </ol>
-      <p class="home-setup-client"><strong><?= e($setup['name']) ?></strong><span><?= e($setup['description']) ?></span></p>
-      <a class="btn btn-ghost home-continue" href="<?= e($setup['href']) ?>">Continue setup</a>
-      <?php if ($home['setup_count'] > 1): ?><p class="home-setup-more"><a href="clients.php"><?= (int)$home['setup_count'] - 1 ?> more <?= $home['setup_count'] - 1 === 1 ? 'client is' : 'clients are' ?> waiting for a first computer</a></p><?php endif; ?>
-      <?php else: ?>
-      <div class="home-setup-message"><span class="home-empty-icon" aria-hidden="true"><?= mp_nav_icon('deploy') ?></span><h3><?= !$hasSetupClient ? 'Start with a client.' : 'Ready for another computer?' ?></h3>
-        <p><?= !$hasSetupClient ? ($canAddClient ? 'A client is the business whose computers you support.' : 'An administrator can add the business whose computers you support.') : 'Keep every computer connected to the business it belongs to.' ?></p>
-        <a class="btn btn-ghost home-continue" href="<?= !$hasSetupClient ? ($canAddClient ? 'clients.php?add=1' : 'clients.php') : 'deploy.php' ?>"><?= !$hasSetupClient ? ($canAddClient ? 'Add client' : 'View clients') : 'Add computer' ?></a></div>
-      <?php endif; ?>
-    </section>
+    <?php require __DIR__ . '/../resources/views/home_recent_endpoints.php'; ?>
   </div>
 
   <section class="home-clients" aria-labelledby="home-clients-title">

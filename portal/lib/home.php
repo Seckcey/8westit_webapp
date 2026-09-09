@@ -2,6 +2,25 @@
 /** Read-only Home presentation. Client/setup facts remain tenant scoped; no progress is stored. */
 declare(strict_types=1);
 
+/** Last five distinct remote handoffs for this operator, never a claim of session success. */
+function mp_home_recent_endpoints_read(PDO $pdo, int $tenantId, int $userId): array
+{
+    if ($userId <= 0) throw new InvalidArgumentException('Recent endpoints require an operator.');
+    return tenant_query($pdo,
+        "SELECT a.id, a.hostname, a.display_name, a.last_seen_at, a.heartbeat_secs,
+                c.name AS client_name, MAX(l.created_at) AS last_opened_at
+           FROM audit_log l
+           JOIN agents a ON a.id = l.agent_id AND a.tenant_id = ?
+           LEFT JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
+          WHERE l.tenant_id = ? AND l.user_id = ? AND l.action = 'remote_open'
+            AND a.is_archived = 0
+          GROUP BY a.id, a.hostname, a.display_name, a.last_seen_at, a.heartbeat_secs, c.name
+          ORDER BY last_opened_at DESC, MAX(l.id) DESC
+          LIMIT 5",
+        [$tenantId, $tenantId, $tenantId, $userId], $tenantId
+    )->fetchAll(PDO::FETCH_ASSOC);
+}
+
 /** IDs and safe names only. An installer key/token is never selected for the Home screen. */
 function mp_home_clients_read(PDO $pdo, int $tenantId): array
 {
