@@ -7,7 +7,7 @@ require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/remote_readiness.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260909a');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260909b');
 
 /**
  * Technician Workspace (Phase 5.1) UI switch — DEFAULT ON since the Phase 5.1 completion sprint.
@@ -328,7 +328,7 @@ function layout_header(
 <a class="skip-link" href="#main-content">Skip to main content</a>
 <header class="topbar">
   <a class="brand" href="index.php">
-    <img src="assets/brand/milepost-logo-horizontal-20260907.png" alt="Milepost — 8 West IT 365" class="brand-logo suite-brand-logo" width="1942" height="809"
+    <img src="assets/brand/milepost-logo-horizontal-transparent-20260909.png" alt="Milepost — 8 West IT 365" class="brand-logo suite-brand-logo" width="1802" height="487"
          onerror="this.style.display='none';this.nextElementSibling.style.display='flex';">
     <span class="brand-fallback">
       <span class="badge">8</span>
