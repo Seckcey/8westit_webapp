@@ -218,6 +218,65 @@ read-then-write window. Only the SHA-256 of the ticket is stored, never the tick
   non-vacuous**: planting a wrong publisher in the allowlist broke exactly the two gate assertions,
   and reverting restored green.
 
+## Release sequence — the order is the safety
+
+Founder-authorized 2026-09-11: the migration apply, the signed 1.25.0 release, and the first
+canary client (**FRANKIE_DESKTOP**). The steps below are what those authorizations unlock; none of
+them has been run.
+
+Each step is separately reversible, and the order matters for one reason: **the schema must exist
+before the code that reads it, and the code must exist before anything is switched on.** Every gate
+stays off until the last step, so completing steps 1–6 changes nothing a technician can see.
+
+| # | Step | Why here |
+| --- | --- | --- |
+| 1 | Merge the gateway PR and the Milepost PR | Nothing below deploys unmerged code |
+| 2 | Apply migration `bitdefender_deployments` through the protected workflow | The portal release in step 4 reads these tables; a portal deployed first would 500 on the endpoint page |
+| 3 | Build and deploy the gateway image, **recreating** the container | An env-file edit does not change a running container's environment — this bit the 2A rollout |
+| 4 | Deploy the portal through the protected workflow | Code only; every switch still off |
+| 5 | Create the `deploy` HMAC identity, root-only, on the host | The same secret goes in the gateway env and Milepost `config.php`. Never reuse the read or action secret — the code refuses it, but the refusal is the backstop, not the plan |
+| 6 | Sign agent 1.25.0 and install it on FRANKIE_DESKTOP only | Until an agent advertises the capability, the portal cannot mint the job |
+| 7 | Turn on `GATEWAY_DEPLOYMENT_ENABLED` + tenant allowlist, then `deploy_enabled` in Milepost | Two switches, two systems, both explicit |
+| 8 | **First live provider call is a READ** — list packages for `8west` | The Packages API has never been called against the live account. Prove the contract with a read before anything issues a link |
+| 9 | The canary: one deployment to FRANKIE_DESKTOP | |
+
+### Before step 9, know these two things
+
+**FRANKIE_DESKTOP is the machine Frank works on and the machine Claude Code runs on.** A bad
+install disrupts the session doing the installing. Verified 2026-09-11: it has no Bitdefender
+(`HKLM\SOFTWARE\Bitdefender\Endpoint Security` absent, no `EPSecurityService`, only Windows
+Defender), so it is a valid install canary — and the `8WV-FRANKIE` endpoint already carrying BEST
+8.26.9.664 in GravityZone is a **different machine**.
+
+**Windows Defender is present.** If the selected package has `removeCompetitors` set, the vendor
+installer will act on it. The UI surfaces that warning before the confirmation box; read it.
+
+### Rollback, per step
+
+- **Switches (7):** set `deploy_enabled=false` in `config.php` and `GATEWAY_DEPLOYMENT_ENABLED=false`
+  + recreate the container. Both surfaces go inert immediately; queued work stops getting links,
+  because both gates are re-checked at the moment of delivery rather than at request time.
+- **Agent (6):** do not roll 1.25.0 further. An older agent never advertises the capability, so the
+  portal refuses to mint and the path closes itself.
+- **Portal (4) / gateway (3):** the protected workflow's auto-rollback, or start the retained
+  previous gateway image.
+- **Migration (2):** additive. Two new tables and one appended ENUM value. Restoring the pre-apply
+  backup is a separately approved destructive action and is not part of rollback.
+
+**No rollback step removes Bitdefender from an endpoint it reached.** Uninstall is Phase 2C and is
+not built or approved.
+
+### What the canary must show before it counts
+
+A deployment that reaches `succeeded` means GravityZone shows the endpoint under the correct
+company with its expected policy applied, current BEST, active protection modules and the EDR
+Sensor. An installer exit code of 0 is not that, and cannot reach `succeeded` from any agent-side
+state.
+
+Licensing stays separately unresolved: GravityZone reports `licensed=0` / `usedSlots=0` while the
+service is active, so the canary will report **enrolled and protected with license pending**, and
+that is the honest result rather than a defect in this slice.
+
 ## Remaining work and gates
 
 1. **Applying** the migration. The tooling exists and the founder authorized the apply on
