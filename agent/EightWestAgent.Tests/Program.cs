@@ -6174,13 +6174,13 @@ namespace EightWest.Agent.Tests
                 "a missing file can never pass the trust gate");
 
             Console.WriteLine("== Bitdefender 2D: no verdict, summary or log line may carry the link ==");
-            var bdSecret = "https://cloud.gravityzone.bitdefender.com/Packages/BSTWIN/0/setupdownloader_[SECRETTOKEN].exe";
-            Assert(RuntimeDiagnostics.DescribeUrl(bdSecret).IndexOf("SECRETTOKEN", StringComparison.OrdinalIgnoreCase) < 0
-                   && RuntimeDiagnostics.DescribeUrl(bdSecret).IndexOf("setupdownloader", StringComparison.OrdinalIgnoreCase) < 0,
+            var bdPrivateLink = "https://cloud.gravityzone.bitdefender.com/Packages/BSTWIN/0/setupdownloader_[PRIVATETOKEN].exe";
+            Assert(RuntimeDiagnostics.DescribeUrl(bdPrivateLink).IndexOf("PRIVATETOKEN", StringComparison.OrdinalIgnoreCase) < 0
+                   && RuntimeDiagnostics.DescribeUrl(bdPrivateLink).IndexOf("setupdownloader", StringComparison.OrdinalIgnoreCase) < 0,
                 "the URL describer drops the path, which is where the token lives");
             var bdVerdict = BitdefenderInstaller.Describe(
                 BitdefenderInstallerTrust.EvaluatePolicy(true, "Contoso Ltd", "CN=Contoso Ltd"), 1603, false);
-            Assert(bdVerdict.IndexOf("SECRETTOKEN", StringComparison.OrdinalIgnoreCase) < 0
+            Assert(bdVerdict.IndexOf("PRIVATETOKEN", StringComparison.OrdinalIgnoreCase) < 0
                    && bdVerdict.IndexOf("https://", StringComparison.OrdinalIgnoreCase) < 0,
                 "the installer verdict summary can never contain a link");
 
