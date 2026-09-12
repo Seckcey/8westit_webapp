@@ -15,10 +15,10 @@ What does **not** exist yet, and must not be described as if it does:
 | Third `deploy` gateway identity, package/link client | **built**, configured **nowhere** |
 | Deployment state machine, eligibility, matching | **built**, called by nothing yet |
 | Database schema (migration artifact) | **written**, registered with **no applier**, applied **nowhere** |
-| Protected migration tooling | **not written** |
+| Protected migration tooling | **not written** — the migration therefore cannot be applied |
 | Agent-channel API endpoint (`api/bd_install.php`) | **built**, reachable only by an authenticated agent holding the job |
 | Deployment ledger persistence + tenancy registration | **built** |
-| Technician UI | **not written** — nothing can start a deployment yet |
+| Technician UI | **built** — the endpoint page can start a deployment when every gate is on |
 | Windows agent installer code | **built and wired**, capability advertised |
 | Signed agent release 1.25.0 | **not built** — the version is bumped, no release cut |
 | Production configuration, canary, rollout | **not started** |

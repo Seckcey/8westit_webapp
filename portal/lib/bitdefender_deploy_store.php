@@ -323,3 +323,193 @@ function bd_deploy_for_job(PDO $pdo, int $agentId, int $jobId): ?array
     $row = $st->fetch();
     return is_array($row) ? $row : null;
 }
+
+/**
+ * Everything the endpoint page needs to render the Bitdefender section, in one read.
+ *
+ * Returns `null` when the section must not appear at all — the gate is off, the identity is
+ * incomplete, or this tenant is not allowlisted. A page that cannot deploy shows nothing rather
+ * than a disabled control that invites a support question.
+ *
+ * The package catalogue is fetched from the gateway on render. That is deliberate: a package the
+ * technician can see is one the gateway will still resolve a moment later, and a stale browser
+ * cannot offer one that has since been retired.
+ *
+ * @return array{
+ *   packages:list<array<string,mixed>>, eligibility:array{ok:bool,reason:string},
+ *   deployment:?array<string,mixed>, history:list<array<string,mixed>>,
+ *   catalogue_error:?string, may_request:bool
+ * }|null
+ */
+function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $rawConfig = null): ?array
+{
+    if ($rawConfig === null) {
+        $configured = cfg('security_gateway', []);
+        $rawConfig = is_array($configured) ? $configured : [];
+    }
+    $config = mp_security_gateway_deploy_config($rawConfig);
+    if ($config === null) return null;
+
+    $slug = bd_deploy_tenant_slug($pdo, tenant_require());
+    if ($slug === null || !mp_security_gateway_tenant_allowed($slug, $config)) return null;
+
+    $deployment = bd_deploy_latest_for_agent($pdo, (int)$agentRow['id']);
+    $history = $deployment === null ? [] : bd_deploy_history($pdo, (int)$deployment['id'], 25);
+
+    // Provider evidence for THIS device, when the gateway already knows it. A device the provider
+    // has never seen is eligible; one it reports on is never reinstalled over.
+    $providerEndpoint = null;
+    $endpointRef = $deployment['endpoint_ref'] ?? null;
+    if (is_string($endpointRef) && mp_security_gateway_reference_valid($endpointRef, 'endpoint')) {
+        $detail = mp_security_gateway_read_endpoint($slug, $endpointRef, $rawConfig);
+        if (($detail['ok'] ?? false) === true && is_array($detail['data'] ?? null)) {
+            $providerEndpoint = $detail['data'];
+        }
+    }
+
+    $eligibility = bd_deploy_eligibility($agentRow, $providerEndpoint, $deployment);
+
+    $packages = [];
+    $catalogueError = null;
+    if ($eligibility['ok']) {
+        $catalogue = mp_security_gateway_read_packages($slug, $rawConfig);
+        if (($catalogue['ok'] ?? false) === true && is_array($catalogue['data'] ?? null)) {
+            $packages = $catalogue['data'];
+        } else {
+            $catalogueError = mp_security_gateway_safe_code($catalogue['error'] ?? null) ?? 'unavailable';
+        }
+    }
+
+    return [
+        'packages' => $packages,
+        'eligibility' => $eligibility,
+        'deployment' => $deployment,
+        'history' => $history,
+        'catalogue_error' => $catalogueError,
+        // Admin-only, gate on, eligible, and at least one package the gateway still offers.
+        'may_request' => bd_deploy_role_allowed($user, $rawConfig)
+            && $eligibility['ok'] && $packages !== [],
+    ];
+}
+
+/**
+ * Handle one submitted deployment request. Returns a [level, message] flash pair.
+ *
+ * The browser's package reference is never trusted. It must still be present in the catalogue the
+ * gateway returns right now, and the name and competitor-removal fact that get recorded come from
+ * THAT response rather than from the form. A stale or forged reference therefore cannot smuggle a
+ * different package, and cannot record a reassuring warning for a package that does remove things.
+ *
+ * @return array{0:string,1:string}
+ */
+function bd_deploy_handle_request(
+    PDO $pdo,
+    array $agentRow,
+    array $user,
+    array $post,
+    ?array $rawConfig = null
+): array {
+    if ($rawConfig === null) {
+        $configured = cfg('security_gateway', []);
+        $rawConfig = is_array($configured) ? $configured : [];
+    }
+    if (!bd_deploy_role_allowed($user, $rawConfig)) {
+        return ['err', 'Only an administrator can deploy Bitdefender to a computer.'];
+    }
+    if (!hash_equals(bd_deploy_confirmation(), (string)($post['confirm'] ?? ''))) {
+        return ['err', 'Type ' . bd_deploy_confirmation() . ' exactly to confirm this deployment.'];
+    }
+    $packageRef = (string)($post['package_ref'] ?? '');
+    if (!mp_security_gateway_reference_valid($packageRef, 'package')) {
+        return ['err', 'Choose an installation package.'];
+    }
+
+    $context = bd_deploy_page_context($pdo, $agentRow, $user, $rawConfig);
+    if ($context === null) {
+        return ['err', 'Bitdefender deployment is not available for this tenant.'];
+    }
+    if (!$context['eligibility']['ok']) {
+        return ['err', bd_deploy_reason_text($context['eligibility']['reason'])];
+    }
+    $chosen = null;
+    foreach ($context['packages'] as $package) {
+        if (hash_equals((string)$package['package_ref'], $packageRef)) { $chosen = $package; break; }
+    }
+    if ($chosen === null) {
+        return ['err', 'That installation package is no longer offered. Refresh the page and choose again.'];
+    }
+
+    try {
+        $created = bd_deploy_create(
+            $pdo,
+            (int)$agentRow['id'],
+            $chosen,
+            (int)$user['id'],
+            mp_security_gateway_intent_id('bddep'),
+            mp_security_gateway_intent_id('bdcorr')
+        );
+    } catch (MpBitdefenderDeployRefused $e) {
+        return ['err', bd_deploy_reason_text('deployment_in_flight')];
+    } catch (Throwable $e) {
+        return ['err', 'The deployment could not be started. Nothing was sent to the computer.'];
+    }
+
+    audit(
+        (int)$user['id'],
+        (int)$agentRow['id'],
+        'bitdefender_deploy_request',
+        'deployment=' . $created['deployment_id'] . ' job=' . $created['job_id']
+            . ' package=' . $packageRef . ' removes_competitors=' . (string)$chosen['removes_competitors']
+    );
+    return ['ok', 'Bitdefender deployment started. It runs on this computer at the next agent check-in.'];
+}
+
+/** Plain-language text for a refusal reason. Never provider or agent text. */
+function bd_deploy_reason_text(string $reason): string
+{
+    return match ($reason) {
+        'already_protected' => 'Bitdefender is already on this computer. Milepost does not reinstall over a working product.',
+        'provider_evidence_stale' => 'Bitdefender information about this computer is out of date, so Milepost cannot tell whether it is already protected. Wait for the next sync.',
+        'provider_evidence_unknown' => 'Bitdefender has not reported on this computer yet, so Milepost cannot tell whether it is already protected.',
+        'deployment_in_flight' => 'A Bitdefender deployment is already running on this computer. Wait for it to finish.',
+        'capability_missing' => 'This computer Milepost agent cannot install Bitdefender yet. It needs the newer agent.',
+        'agent_version_unsupported' => 'This computer Milepost agent is too old to install Bitdefender. Update the agent first.',
+        'platform_not_allowed', 'unknown_platform' => 'Bitdefender deployment from Milepost is for Windows computers only.',
+        'endpoint_archived' => 'This computer is archived.',
+        default => 'This computer cannot receive a Bitdefender deployment right now.',
+    };
+}
+
+/** Plain-language text for a deployment state. */
+function bd_deploy_state_text(string $state): string
+{
+    return match ($state) {
+        'requested', 'authorized' => 'Waiting for the computer to pick up the job',
+        'link_acquired' => 'Preparing the download',
+        'delivered' => 'The computer collected its download',
+        'downloading' => 'Downloading the installer',
+        'verified' => 'Installer checked and trusted',
+        'installing' => 'Installing',
+        'reboot_required' => 'Installed — this computer needs a restart to finish',
+        'awaiting_enrollment' => 'Installed — waiting for Bitdefender to show this computer',
+        'policy_applied' => 'Bitdefender shows this computer with its policy applied',
+        'edr_active' => 'Protection modules and EDR are active',
+        'succeeded' => 'Done — confirmed by Bitdefender',
+        'failed' => 'Failed',
+        'canceled' => 'Canceled',
+        default => 'Unknown — check Bitdefender before trying again',
+    };
+}
+
+/** Plain-language text for a package warning code. */
+function bd_deploy_warning_text(string $warning): string
+{
+    return match ($warning) {
+        'removes_competing_software' => 'This package REMOVES other security software on the computer.',
+        'competitor_removal_unknown' => 'Bitdefender did not say whether this package removes other security software. Treat it as if it might.',
+        'edr_sensor_not_included' => 'This package does not include the EDR sensor.',
+        'edr_sensor_unknown' => 'Bitdefender did not say whether this package includes the EDR sensor.',
+        'scans_before_install' => 'This package scans the computer before installing, which takes longer.',
+        default => 'This package has a setting Milepost does not recognize.',
+    };
+}

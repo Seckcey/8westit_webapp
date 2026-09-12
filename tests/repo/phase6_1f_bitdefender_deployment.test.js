@@ -230,3 +230,68 @@ test('the agent build that ships the installer is 1.25.0, matching the registry 
   assert.match(CSPROJ, /<Version>1\.25\.0<\/Version>/);
   assert.match(CAPS, /'bitdefender_install' => \['label' => '[^']+', 'platforms' => \['windows'\], 'min_version' => '1\.25\.0'\]/);
 });
+
+/* ── technician UI ──────────────────────────────────────────────────────────────────── */
+const AGENT_PAGE = read('portal/public/agent.php');
+const STORE = read('portal/lib/bitdefender_deploy_store.php');
+
+test('the deployment section is absent, not disabled, when deployment is unavailable', () => {
+  const closure = AGENT_PAGE.slice(AGENT_PAGE.indexOf('$render_bitdefender = function'), AGENT_PAGE.indexOf('$render_runcmd = function'));
+  assert.match(closure, /if \(\$bdContext === null\) return;/,
+    'a page that cannot deploy must render nothing rather than a control nobody can explain');
+});
+
+test('the deployment form is CSRF-protected and requires the typed confirmation', () => {
+  const closure = AGENT_PAGE.slice(AGENT_PAGE.indexOf('$render_bitdefender = function'), AGENT_PAGE.indexOf('$render_runcmd = function'));
+  assert.match(closure, /name="csrf" value="<\?= e\(\$csrf\) \?>"/);
+  assert.match(closure, /name="action" value="bitdefender_deploy"/);
+  assert.match(closure, /name="confirm"[^>]*required/);
+  assert.match(closure, /bd_deploy_confirmation\(\)/, 'the confirmation phrase must come from the one definition');
+});
+
+test('the browser can never choose the package facts that get recorded', () => {
+  // The form submits only a package reference. The name and the competitor-removal fact that
+  // reach the ledger are taken from the catalogue the gateway returns at submit time, so a stale
+  // or forged reference cannot smuggle a different package or a reassuring warning.
+  const handler = STORE.slice(STORE.indexOf('function bd_deploy_handle_request'), STORE.indexOf('function bd_deploy_reason_text'));
+  assert.match(handler, /bd_deploy_page_context\(\$pdo, \$agentRow, \$user, \$rawConfig\)/,
+    'the handler must re-read the live catalogue, not trust the form');
+  assert.match(handler, /hash_equals\(\(string\)\$package\['package_ref'\], \$packageRef\)/);
+  assert.match(handler, /bd_deploy_create\(\s*\n?\s*\$pdo,\s*\n?\s*\(int\)\$agentRow\['id'\],\s*\n?\s*\$chosen,/,
+    'the package passed to create must be the gateway-sourced row, never the posted one');
+  for (const posted of ["$post['name']", "$post['package_name']", "$post['removes"]) {
+    assert.ok(!handler.includes(posted), `the handler must not read ${posted} from the browser`);
+  }
+});
+
+test('the deployment action is admin-only and confirmed before anything is minted', () => {
+  const handler = STORE.slice(STORE.indexOf('function bd_deploy_handle_request'), STORE.indexOf('function bd_deploy_reason_text'));
+  const roleAt = handler.indexOf('bd_deploy_role_allowed');
+  const confirmAt = handler.indexOf('hash_equals(bd_deploy_confirmation()');
+  const createAt = handler.indexOf('bd_deploy_create(');
+  assert.ok(roleAt > 0 && confirmAt > roleAt && createAt > confirmAt,
+    'role, then confirmation, then creation — in that order');
+});
+
+test('no installer link can reach the endpoint page', () => {
+  for (const forbidden of ['installation_link', 'installLinkWindows', 'setupdownloader']) {
+    assert.ok(!AGENT_PAGE.includes(forbidden), `agent.php must never reference ${forbidden}`);
+  }
+});
+
+test('every provider-derived string rendered on the page is escaped', () => {
+  const closure = AGENT_PAGE.slice(AGENT_PAGE.indexOf('$render_bitdefender = function'), AGENT_PAGE.indexOf('$render_runcmd = function'));
+  const echoes = closure.match(/<\?=\s*[^?]*\?>/g) || [];
+  assert.ok(echoes.length > 0, 'the section renders nothing — the guard would pass vacuously');
+  for (const echo of echoes) {
+    assert.match(echo, /<\?=\s*e\(/, `unescaped output in the deployment section: ${echo}`);
+  }
+});
+
+test('the deployment request is audited with its package and removal behaviour', () => {
+  const handler = STORE.slice(STORE.indexOf('function bd_deploy_handle_request'), STORE.indexOf('function bd_deploy_reason_text'));
+  assert.match(handler, /audit\(/);
+  assert.match(handler, /'bitdefender_deploy_request'/);
+  assert.match(handler, /removes_competitors=/,
+    'the audit must record whether the chosen package removes other security software');
+});

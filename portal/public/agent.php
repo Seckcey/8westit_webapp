@@ -13,6 +13,8 @@ require_once __DIR__ . '/../lib/tools.php';
 require_once __DIR__ . '/../lib/isolation.php';   // 6.1c: measured ISOLATED badge (pure fold)
 require_once __DIR__ . '/../lib/rustdesk.php';
 require_once __DIR__ . '/../lib/lan.php';
+require_once __DIR__ . '/../lib/security_gateway.php';       // 2D: package catalogue + link client
+require_once __DIR__ . '/../lib/bitdefender_deploy_store.php'; // 2D: deployment ledger + page context
 enforce_https();
 $user    = require_login();
 $isAdmin = ($user['role'] ?? '') === 'admin';   // raw command + saved scripts are admin-only; quick actions are governed
@@ -105,6 +107,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             }
         }
       }
+    } elseif ($action === 'bitdefender_deploy') {
+        // Admin, typed confirmation, live catalogue re-check and eligibility all live in the lib,
+        // so the page and any future caller cannot drift apart on what is allowed.
+        [$level, $message] = bd_deploy_handle_request(db(), $agent, $user, $_POST);
+        $_SESSION['mp_flash'] = [$level, $message];
     } elseif ($action === 'run_script') {
         // Run a saved library script on this device (DESTRUCTIVE → admin-only; the click is the approval).
         if (($user['role'] ?? '') !== 'admin') {
@@ -495,6 +502,11 @@ $online = agent_is_online($agent);
 $remoteReceipt = mp_remote_latest_receipt(db(), tenant_require(), $id);
 $remoteDecision = mp_remote_access_decision($agent, $remoteReceipt, $online);
 $csrf = csrf_token();
+// Null when Bitdefender deployment is unavailable for this tenant — the section is then absent
+// entirely rather than shown disabled.
+$bdContext = null;
+try { $bdContext = bd_deploy_page_context(db(), $agent, $user); }
+catch (Throwable $e) { $bdContext = null; }
 
 // Wake-on-LAN readiness for the page-head button (offline devices only): address + MAC from the
 // agent's own report where it has one, else from what a neighbouring agent discovered (see
@@ -1076,6 +1088,103 @@ $render_quickactions = function () use ($toolsOn, $isAdmin): void {
 <?php
 };
 
+$render_bitdefender = function () use ($bdContext, $csrf): void {
+    // The whole section is absent when deployment is not available for this tenant. A disabled
+    // control that nobody can explain is worse than no control.
+    if ($bdContext === null) return;
+    $deployment = $bdContext['deployment'];
+?>
+  <section class="card" id="bitdefender-deploy">
+    <h3>Bitdefender protection</h3>
+
+    <?php if (is_array($deployment)): ?>
+      <p>
+        <b><?= e(bd_deploy_state_text((string)$deployment['state'])) ?></b><br>
+        <span class="muted small">
+          Package <?= e((string)$deployment['package_name']) ?> ·
+          started <?= e((string)$deployment['created_at']) ?>
+          <?php if ((string)$deployment['state_reason'] !== ''): ?>
+            · reason <?= e((string)$deployment['state_reason']) ?>
+          <?php endif; ?>
+        </span>
+      </p>
+      <?php if (in_array((string)$deployment['state'], ['succeeded', 'edr_active', 'policy_applied'], true)): ?>
+        <p class="muted small">Bitdefender confirms this computer. Licensing is reported separately and
+          is currently unresolved with Bitdefender, so Milepost does not claim this computer is licensed.</p>
+      <?php elseif ((string)$deployment['state'] === 'failed'): ?>
+        <p class="muted small">Nothing was left running. You can start a new deployment below once the
+          cause is understood — repeating the same failure will not fix it.</p>
+      <?php elseif ((string)$deployment['state'] === 'unknown'): ?>
+        <p class="muted small">Milepost could not tell what happened on the computer. Check Bitdefender
+          before starting another deployment.</p>
+      <?php endif; ?>
+    <?php endif; ?>
+
+    <?php if (!$bdContext['eligibility']['ok']): ?>
+      <p class="muted"><?= e(bd_deploy_reason_text($bdContext['eligibility']['reason'])) ?></p>
+    <?php elseif ($bdContext['catalogue_error'] !== null): ?>
+      <p class="muted">Milepost could not read the installation packages right now. Try again shortly.</p>
+    <?php elseif (!$bdContext['may_request']): ?>
+      <p class="muted">Only an administrator can start a Bitdefender deployment on this computer.</p>
+    <?php else: ?>
+      <form method="post" onsubmit="return confirm('Install Bitdefender on this computer?');">
+        <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+        <input type="hidden" name="action" value="bitdefender_deploy">
+        <label class="lbl" for="bd-package">Installation package</label>
+        <select id="bd-package" name="package_ref" required>
+          <?php foreach ($bdContext['packages'] as $package): ?>
+            <option value="<?= e((string)$package['package_ref']) ?>">
+              <?= e((string)$package['name']) ?>
+            </option>
+          <?php endforeach; ?>
+        </select>
+
+        <?php foreach ($bdContext['packages'] as $package): ?>
+          <?php if (($package['warnings'] ?? []) === []) continue; ?>
+          <div class="muted small" style="margin-top:8px">
+            <b><?= e((string)$package['name']) ?></b>
+            <ul>
+              <?php foreach ($package['warnings'] as $warning): ?>
+                <li><?= e(bd_deploy_warning_text((string)$warning)) ?></li>
+              <?php endforeach; ?>
+            </ul>
+          </div>
+        <?php endforeach; ?>
+
+        <p class="muted small">This downloads Bitdefender from your Bitdefender account and installs it
+          on this computer with full system rights. It can take several minutes and may require a
+          restart. Milepost does not remove other security software; only the package itself can,
+          and any package that does is listed above.</p>
+
+        <label class="lbl" for="bd-confirm">Type <code><?= e(bd_deploy_confirmation()) ?></code> to confirm</label>
+        <input id="bd-confirm" name="confirm" autocomplete="off" required
+               placeholder="<?= e(bd_deploy_confirmation()) ?>">
+        <button class="btn danger" type="submit">Deploy Bitdefender</button>
+      </form>
+    <?php endif; ?>
+
+    <?php if ($bdContext['history'] !== []): ?>
+      <details class="mp-adv" style="margin-top:16px">
+        <summary>Deployment history</summary>
+        <table class="tbl">
+          <thead><tr><th>When</th><th>Change</th><th>Reason</th><th>Reported by</th></tr></thead>
+          <tbody>
+          <?php foreach ($bdContext['history'] as $event): ?>
+            <tr>
+              <td><?= e((string)$event['occurred_at']) ?></td>
+              <td><?= e((string)$event['from_state']) ?> &rarr; <?= e((string)$event['to_state']) ?></td>
+              <td><?= e((string)$event['reason_code']) ?></td>
+              <td><?= e((string)$event['source']) ?></td>
+            </tr>
+          <?php endforeach; ?>
+          </tbody>
+        </table>
+      </details>
+    <?php endif; ?>
+  </section>
+<?php
+};
+
 $render_runcmd = function () use ($isAdmin, $csrf, $agent): void {
 ?>
   <?php if ($isAdmin): ?>
@@ -1411,6 +1520,9 @@ if (workspace_enabled()) {
     $render_system();
     echo "\r\n";
     $render_quickactions();
+    echo "
+";
+    $render_bitdefender();
     echo "\r\n";
     $render_runcmd();
     echo "\r\n";
