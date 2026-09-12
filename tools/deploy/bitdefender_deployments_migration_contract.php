@@ -203,6 +203,12 @@ function bdd_expected_deployment_indexes(): array
 {
     return [
         'PRIMARY' => bdd_index(['id'], true),
+        // InnoDB creates a supporting index for every foreign key whose column is not already the
+        // LEADING column of some index. tenant_id leads idx_bitdefender_deploy_agent, so it gets
+        // none; agent_id, job_id and requested_by are each covered only as trailing columns or not
+        // at all, so each gets an implicit index named after its constraint. Proved by executing
+        // the DDL in CI on 2026-09-12 — the first run of that proof caught agent_id missing here.
+        'fk_bitdefender_deployments_agent_id' => bdd_index(['agent_id'], false),
         'fk_bitdefender_deployments_job_id' => bdd_index(['job_id'], false),
         'fk_bitdefender_deployments_requested_by' => bdd_index(['requested_by'], false),
         'idx_bitdefender_deploy_agent' => bdd_index(['tenant_id', 'agent_id', 'id'], false),
