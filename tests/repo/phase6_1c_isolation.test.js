@@ -179,6 +179,14 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     // the install job must NOT be allowed to ride, i.e. an assertion that isolation and
     // deployment stay separate. It dispatches nothing and cannot fire.
     'tests/repo/phase6_1f_bitdefender_deployment.test.js',
+    // The 2D protected-migration guard pins the ENUM widen WHOLE, which necessarily quotes both
+    // isolation values. Asserting the exact expected ENUM is the point of that guard; it
+    // dispatches nothing and cannot fire.
+    'tests/repo/bitdefender_deployments_protected_migration.test.js',
+    // Same reason on the server side: the 2D migration contract and its pure verifier pin the
+    // expected job_type ENUM whole, so they quote every value including the isolation ones.
+    'tools/deploy/bitdefender_deployments_migration_contract.php',
+    'tools/deploy/tests/bitdefender_deployments_verifier_test.php',
     'tests/repo/phase6_r3_capabilities.test.js',
     // 6.3b compliance evidence packs — VISIBILITY ONLY, exactly like capabilities_test.php above.
     // The only appearance is `in_array('action_host_isolate', $caps, true)`: a capability PRESENCE

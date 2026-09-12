@@ -382,6 +382,15 @@ $ddl = [
         label VARCHAR(64) NOT NULL, username VARCHAR(64) NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE sites (id INT AUTO_INCREMENT PRIMARY KEY, client_id INT NOT NULL,
         name VARCHAR(128) NOT NULL) ENGINE=InnoDB",
+    // Phase 2D deployment ledger. The preflight derives its owner-table list from
+    // tenant_scoped_tables(), so a scoped table missing from this fixture makes the audit
+    // incomplete and every house-safety assertion below a NO-GO. Only tenant_id is load-bearing
+    // here; the real shape is pinned by the protected-migration contract.
+    "CREATE TABLE bitdefender_deployments (id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1, agent_id INT NOT NULL DEFAULT 1,
+        state VARCHAR(32) NOT NULL DEFAULT 'requested') ENGINE=InnoDB",
+    "CREATE TABLE bitdefender_deployment_events (id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1, deployment_id BIGINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
 ];
 foreach ($ddl as $stmt) $pdo->exec($stmt);
 
