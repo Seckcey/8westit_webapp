@@ -156,6 +156,10 @@ const RAW_INSERT_ALLOWLIST = new Set([
   'portal/tests/job_dispatch_test.php',
   'portal/tests/tool_lifecycle_guard_test.php',
   'portal/tests/tenancy_db_test.php',
+  // The executed Bitdefender 2D migration proof inserts two job rows into a SCRATCH CI schema
+  // (no bootstrap, no tenant seam, no mp_job_insert reachable) solely to show the widened
+  // jobs.job_type ENUM stores the new value and still stores the last pre-existing one.
+  'portal/tests/bitdefender_deployments_migration_mysql_test.php',
 ]);
 
 test('no production PHP outside jobs.php contains a raw jobs INSERT', () => {

@@ -187,6 +187,9 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     // expected job_type ENUM whole, so they quote every value including the isolation ones.
     'tools/deploy/bitdefender_deployments_migration_contract.php',
     'tools/deploy/tests/bitdefender_deployments_verifier_test.php',
+    // The EXECUTED MySQL proof of that migration inserts one 'host_isolate_lift' job row to show the
+    // widened ENUM preserved the last pre-existing value. It runs only in a scratch CI schema.
+    'portal/tests/bitdefender_deployments_migration_mysql_test.php',
     'tests/repo/phase6_r3_capabilities.test.js',
     // 6.3b compliance evidence packs — VISIBILITY ONLY, exactly like capabilities_test.php above.
     // The only appearance is `in_array('action_host_isolate', $caps, true)`: a capability PRESENCE

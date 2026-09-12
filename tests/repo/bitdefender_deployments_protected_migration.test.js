@@ -23,15 +23,15 @@ const confirm = read('tools/deploy/confirm_migration.sh');
 const workflow = read('.github/workflows/deploy-production.yml');
 const attributes = read('.gitattributes');
 
-const full = '4d94360c0fc5f2c6af97323450dfbc19b77c8f19e12dbb873b7ccc03b6b2e683';
-const exec = '189477d8478ffdb87c74da300ca39cebbcab5a69f30cdf168f9b1f8996c492b6';
+const full = '6d4242db8daf110f9c6d95c459570591f183862f6bd0f5fcbec7868a3b081ccb';
+const exec = 'c2fc7a415403ae22e92ca418b440e71c0867f0ddb3f8c642c2647161b77adcc0';
 const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
 
 test('migration raw bytes and independent catalog/applier pins agree', () => {
-  assert.equal(Buffer.byteLength(sql), 6188);
+  assert.equal(Buffer.byteLength(sql), 6185);
   assert.equal(sha(sql), full);
   assert.equal(sha(sql.slice(sql.indexOf('SET NAMES utf8mb4;'))), exec);
-  for (const pin of [full, exec, '6188']) {
+  for (const pin of [full, exec, '6185']) {
     assert.ok(catalog.includes(pin), `migration_lib.sh is missing pin ${pin}`);
     assert.ok(contract.includes(pin), `the contract is missing pin ${pin}`);
   }

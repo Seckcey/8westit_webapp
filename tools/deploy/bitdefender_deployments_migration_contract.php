@@ -12,10 +12,10 @@ declare(strict_types=1);
 const MP_BDD_MIGRATION_ID = 'bitdefender_deployments';
 const MP_BDD_MIGRATION_REPO_PATH = 'portal/db/migrations/2026-09-11_bitdefender_deployments.sql';
 const MP_BDD_MIGRATION_START_MARKER = 'SET NAMES utf8mb4;';
-const MP_BDD_MIGRATION_FULL_SHA256 = '4d94360c0fc5f2c6af97323450dfbc19b77c8f19e12dbb873b7ccc03b6b2e683';
-const MP_BDD_MIGRATION_EXEC_SHA256 = '189477d8478ffdb87c74da300ca39cebbcab5a69f30cdf168f9b1f8996c492b6';
+const MP_BDD_MIGRATION_FULL_SHA256 = '6d4242db8daf110f9c6d95c459570591f183862f6bd0f5fcbec7868a3b081ccb';
+const MP_BDD_MIGRATION_EXEC_SHA256 = 'c2fc7a415403ae22e92ca418b440e71c0867f0ddb3f8c642c2647161b77adcc0';
 const MP_BDD_MIGRATION_MODE = '100644';
-const MP_BDD_MIGRATION_SIZE_BYTES = 6188;
+const MP_BDD_MIGRATION_SIZE_BYTES = 6185;
 const MP_BDD_MIGRATION_MAX_BYTES = 65536;
 const MP_BDD_MIGRATION_LOCK = 'milepost:migration:bitdefender_deployments';
 const MP_BDD_APPLY_CONFIRMATION = 'APPLY MILEPOST BITDEFENDER DEPLOYMENTS MIGRATION';
@@ -160,7 +160,7 @@ function bdd_expected_deployment_columns(): array
         'removes_competitors' => bdd_column('varchar(16)', false, 'unknown', '', $ci),
         'state' => bdd_column('varchar(32)', false, 'requested', '', $ci),
         'state_reason' => bdd_column('varchar(80)', false, '', '', $ci),
-        'job_id' => bdd_column('bigint unsigned', true, null),
+        'job_id' => bdd_column('int unsigned', true, null),
         'correlation_id' => bdd_column('varchar(80)', false, null, '', $ci),
         'idempotency_key' => bdd_column('varchar(80)', false, null, '', $ci),
         'requested_by' => bdd_column('int unsigned', false, null),
@@ -203,6 +203,12 @@ function bdd_expected_deployment_indexes(): array
 {
     return [
         'PRIMARY' => bdd_index(['id'], true),
+        // InnoDB creates a supporting index for every foreign key whose column is not already the
+        // LEADING column of some index. tenant_id leads idx_bitdefender_deploy_agent, so it gets
+        // none; agent_id, job_id and requested_by are each covered only as trailing columns or not
+        // at all, so each gets an implicit index named after its constraint. Proved by executing
+        // the DDL in CI on 2026-09-12 — the first run of that proof caught agent_id missing here.
+        'fk_bitdefender_deployments_agent_id' => bdd_index(['agent_id'], false),
         'fk_bitdefender_deployments_job_id' => bdd_index(['job_id'], false),
         'fk_bitdefender_deployments_requested_by' => bdd_index(['requested_by'], false),
         'idx_bitdefender_deploy_agent' => bdd_index(['tenant_id', 'agent_id', 'id'], false),
