@@ -1,0 +1,190 @@
+# Phase 6.1f / Bitdefender 2D — controlled BEST deployment from Milepost
+
+## Status
+
+**SOURCE ONLY — contract slice.** What exists in this repository today is the *contract*: the
+dedicated agent capability and job type, the third gateway identity, the package and
+installation-link client, and the pure deployment library with its state machine, eligibility
+rules and endpoint-matching logic. All of it is inert.
+
+What does **not** exist yet, and must not be described as if it does:
+
+| Piece | State |
+| --- | --- |
+| Agent capability `bitdefender_install` + job type | **built** (portal side), advertised by **no agent** |
+| Third `deploy` gateway identity, package/link client | **built**, configured **nowhere** |
+| Deployment state machine, eligibility, matching | **built**, called by nothing yet |
+| Database schema + protected migration tooling | **not written** |
+| Technician UI and API endpoints | **not written** |
+| Windows agent installer code | **not written** |
+| Signed agent release 1.25.0 | **not built** |
+| Production configuration, canary, rollout | **not started** |
+
+The Security Gateway side is in its own repository and its own PR, also source-only; see that
+repo's `docs/PHASE_2D_ACCEPTANCE.md`.
+
+## Founder rulings (2026-09-11)
+
+Four decisions were put to Frankie in plain language and answered:
+
+1. **Endpoint matching:** Milepost computes a confidence-scored match against the provider's
+   endpoints and auto-links only when it is unambiguous; anything else asks a technician.
+2. **Ledger ownership:** Milepost owns the deployment record. The Security Gateway is the sole
+   authority for the final "is this endpoint really protected" verdict.
+3. **Scope:** managed endpoints only. **A device without the Milepost agent does not get
+   Bitdefender through Milepost.** There is no agentless installation-link handoff in this slice,
+   which also removes the operator link-reveal flow entirely.
+4. **Authorization:** administrators only. Technicians may watch a deployment; they may not start
+   one.
+
+## Ownership boundary
+
+| System | Responsibility |
+| --- | --- |
+| Bitdefender GravityZone / MDR | Packages, policies, licensing, BEST/EDR state, MDR, provider tasks — system of record |
+| 8 West Security Gateway | The GravityZone credential, company ID, package ID and installation link; the normalized catalogue; the provider-side verdict |
+| Milepost portal | The deployment ledger, authorization, confirmation, audit, rate limiting, kill switches, technician UI |
+| Milepost Windows agent | Downloading the authorized installer, verifying it, running it, reporting a bounded outcome |
+
+Milepost never receives a Bitdefender credential, company ID, endpoint ID, package ID, raw
+provider payload or provider error text.
+
+## The job type is dedicated on purpose
+
+`bitdefender_install` is its own job type, with its own capability (`bitdefender_install`) and its
+own agent floor (1.25.0). It is deliberately **not** expressible as PowerShell, cmd, a terminal
+session, an automation template, a WinGet package, a LAN push, or any arbitrary command.
+
+Two consequences, both enforced by tests:
+
+- An agent that advertises `powershell_jobs`, `action_winget_install` and `lan_scan` and nothing
+  else is refused. A generic execution capability can never satisfy this job.
+- Every agent built before the compiled installer ships is refused twice over — it does not
+  advertise the capability, and it is below the version floor.
+
+The existing `mp_job_insert()` / `api/jobs.php` claim path enforces both under the tenant and
+agent row locks, so the refusal holds at mint, at claim, and at real-time delivery.
+
+## The installation link
+
+The link is the sensitive object in this slice. The rule is one sentence: **it exists in exactly
+one response and is never written down.**
+
+- It is not stored in the jobs payload. The payload carries a package reference and a one-shot
+  ticket; the agent exchanges that ticket for the link at claim time. This is the same shape as
+  the reviewed `lan_deploy` credential injection, where the payload carries `cred_ref` and the
+  plaintext is produced only at claim.
+- It is not stored in the deployment row, the session, the audit detail, any log line, any HTML,
+  or any client-side data.
+- It is never rendered to a browser at all. With agentless handoff out of scope there is no
+  operator reveal flow to protect.
+- Agent output is untrusted text that can contain the URL, so an agent never reports free text:
+  it reports a code from a closed vocabulary, and anything else collapses to `unknown_error`.
+
+**Accepted residual risk:** a GravityZone installation link cannot be revoked once issued. The
+controls are who may ask, an audit record of every ask, and the rule above. This is recorded as
+accepted, not mitigated.
+
+## Success is a provider statement, not an exit code
+
+The state machine splits deliberately at `awaiting_enrollment`:
+
+```
+requested → authorized → link_acquired → delivered → downloading → verified → installing
+                                                                        ↓          ↓
+                                                              reboot_required      │
+                                                                        ↓          ↓
+                                                               awaiting_enrollment ←┘
+                                                                        ↓
+                                                              policy_applied → edr_active → succeeded
+```
+
+Everything up to and including `reboot_required` is what the endpoint told us. Everything from
+`awaiting_enrollment` on is what GravityZone told us. `succeeded` is reachable from `edr_active`
+and from nowhere else, so **no agent-reported state can ever drive a deployment to success.**
+
+Final success requires GravityZone to show the endpoint under the correct company, with the
+expected policy applied, current BEST, active protection modules and the EDR Sensor. The company
+check is structural rather than evaluated in Milepost: the gateway only ever returns endpoints for
+the tenant's mapped company.
+
+`failed`, `canceled` and `unknown` are reachable from every live state, always. Containment is
+never blocked by a master switch.
+
+### The licensing discrepancy
+
+GravityZone reports `licensed=0` for the endpoint and `usedSlots=0` for the company while the MDR
+service is active — unexplained since 2026-09-05 and owed to Bitdefender / Rain Networks. A
+deployment that reaches `succeeded` therefore reports **enrolled and protected with license state
+pending**, explicitly not "licensed". Milepost does not infer coverage or billable quantity from a
+successful install.
+
+## Eligibility
+
+A deployment is offered only when all of these hold:
+
+- the agent is Windows, not archived, advertises `bitdefender_install`, and is at least 1.25.0;
+- no other deployment for that endpoint is in a non-terminal state;
+- the provider's evidence for that device says `not_enrolled`.
+
+The last one is the subtle rule. `agent_current` and `attention_required` both mean Bitdefender is
+already installed — neither is reinstalled. `stale` and `unknown` mean nobody currently knows,
+which is **not** permission to install over a working product; both refuse with their own reason.
+
+## Endpoint matching
+
+After installation, the new GravityZone endpoint must be tied to the Milepost agent. Per the
+founder ruling Milepost guesses and asks when unsure:
+
+- **high** — exactly one candidate whose provider display name equals the agent hostname, with no
+  competing candidate. Auto-links.
+- **low** — more than one candidate, or a candidate whose display name and DNS name disagree.
+  A technician confirms.
+- **none** — nothing plausible.
+
+An endpoint already linked to a different agent is never a candidate. An endpoint already linked to
+*this* agent is the answer regardless of name.
+
+## Competing security software
+
+Milepost never decides to remove another vendor's product. The gateway reports the selected
+package's own `removeCompetitors` setting as an explicit warning derived from the provider's
+statement, and a setting the provider did not state stays **unknown** — it is never rendered as
+"will not remove". The technician sees that warning before the confirmation step.
+
+## Gates, all default off
+
+| Gate | Where |
+| --- | --- |
+| `security_gateway.enabled` + tenant allowlist | Milepost `config.php` (existing) |
+| `security_gateway.deploy_enabled` + third identity | Milepost `config.php` (new) |
+| `GATEWAY_DEPLOYMENT_ENABLED` + tenant allowlist | Security Gateway environment (new) |
+| `deploy` HMAC scope, alone on its own identity | Security Gateway (new) |
+| admin role + typed `INSTALL BITDEFENDER` confirmation | Milepost and the gateway, both |
+| agent capability advertisement + 1.25.0 floor | Milepost job contract |
+
+The deploy credential may not reuse the read key or the action key, or either secret. A key that
+can read evidence and a key that can start a scan must not also be able to obtain software that
+can uninstall a customer's security product.
+
+## Verification performed for this slice
+
+- `portal/tests/bitdefender_deploy_test.php` — 84 hermetic checks.
+- `portal/tests/capabilities_test.php` — 82 checks, extended to cover the new capability and job.
+- `portal/tests/security_gateway_test.php` — 109 checks, unchanged and still green.
+- `tests/repo/phase6_1f_bitdefender_deployment.test.js` — 11 contract guards.
+
+## Remaining work and gates
+
+1. Database schema and the 28th protected migration, with its catalogue pins, contract, applier,
+   verifier and guard — plus separate founder authorization to apply it.
+2. The agent-facing one-shot ticket endpoint, the progress endpoint, and the technician UI.
+3. The Windows agent: compiled installer path, Authenticode publisher gate, existing-BEST
+   detection, competing-software preflight, timeouts, temp cleanup.
+4. Agent 1.25.0 through the signed-release workflow, then a canary.
+5. Production configuration on both sides, then a named client under the Authenticode
+   wider-rollout gate — which is open **client-by-client only** and needs Frankie to name the
+   client.
+
+Until every one of those is done this slice is source-only, and describing it otherwise would be
+false.

@@ -1,0 +1,292 @@
+<?php
+/**
+ * Hermetic tests for the Milepost Bitdefender Phase 2D deployment contract.
+ *
+ * Covers the third (deploy) gateway identity, the package/installation-link client boundary,
+ * and the pure deployment library: role, confirmation, state machine, eligibility, endpoint
+ * matching confidence, and the redaction rules that keep a private installer link out of
+ * everything except the one response that carries it.
+ */
+declare(strict_types=1);
+require_once __DIR__ . '/../lib/security_gateway.php';
+require_once __DIR__ . '/../lib/bitdefender_deploy.php';
+
+$PASS = 0;
+$FAIL = 0;
+function bd_t(string $name, bool $ok): void
+{
+    global $PASS, $FAIL;
+    if ($ok) { $PASS++; echo "PASS  $name\n"; }
+    else { $FAIL++; echo "FAIL  $name\n"; }
+}
+
+$readSecret = str_repeat('reader-test-', 3);
+$actionSecret = str_repeat('action-test-', 3);
+$deploySecret = str_repeat('deploy-test-', 3);
+$packageRef = 'pkg_' . str_repeat('a', 32);
+$otherPackageRef = 'pkg_' . str_repeat('b', 32);
+$endpointRef = 'ep_' . str_repeat('c', 32);
+
+$base = [
+    'enabled' => true,
+    'base_url' => 'https://security-gateway.example.test',
+    'key_id' => 'milepost-reader-v1',
+    'hmac_secret' => $readSecret,
+    'tenant_slugs' => ['8west'],
+    'timeout_seconds' => 5,
+    'actions_enabled' => true,
+    'action_key_id' => 'milepost-action-v1',
+    'action_hmac_secret' => $actionSecret,
+];
+$deployConfig = array_replace($base, [
+    'deploy_enabled' => true,
+    'deploy_key_id' => 'milepost-deploy-v1',
+    'deploy_hmac_secret' => $deploySecret,
+]);
+
+/* ── A. the deploy identity is a third, independently gated credential ─────────────── */
+bd_t('A1 deployment is off with no deploy identity', mp_security_gateway_deploy_config($base) === null);
+bd_t('A2 a complete deploy identity enables the channel', mp_security_gateway_deploy_config($deployConfig) !== null);
+bd_t('A3 deploy_enabled must be literal true', mp_security_gateway_deploy_config(
+    array_replace($deployConfig, ['deploy_enabled' => 'true'])
+) === null);
+bd_t('A4 the read key cannot be reused as the deploy key', mp_security_gateway_deploy_config(
+    array_replace($deployConfig, ['deploy_key_id' => 'milepost-reader-v1'])
+) === null);
+bd_t('A5 the action key cannot be reused as the deploy key', mp_security_gateway_deploy_config(
+    array_replace($deployConfig, ['deploy_key_id' => 'milepost-action-v1'])
+) === null);
+bd_t('A6 the read secret cannot be reused as the deploy secret', mp_security_gateway_deploy_config(
+    array_replace($deployConfig, ['deploy_hmac_secret' => $readSecret])
+) === null);
+bd_t('A7 the action secret cannot be reused as the deploy secret', mp_security_gateway_deploy_config(
+    array_replace($deployConfig, ['deploy_hmac_secret' => $actionSecret])
+) === null);
+bd_t('A8 turning the action gate off does not enable deployment', mp_security_gateway_deploy_config(
+    array_replace($deployConfig, ['actions_enabled' => false])
+) !== null);
+bd_t('A9 a disabled reader disables deployment too', mp_security_gateway_deploy_config(
+    array_replace($deployConfig, ['enabled' => false])
+) === null);
+
+/* ── B. references and routes ──────────────────────────────────────────────────────── */
+bd_t('B1 package references are their own reference kind',
+    mp_security_gateway_reference_valid($packageRef, 'package')
+    && !mp_security_gateway_reference_valid($endpointRef, 'package')
+    && !mp_security_gateway_reference_valid($packageRef, 'endpoint'));
+bd_t('B2 package listing route', (mp_security_gateway_route('8west', 'packages') ?? [])['path']
+    === '/v1/tenants/8west/packages');
+$linkRoute = mp_security_gateway_route('8west', 'installation_link', $packageRef);
+bd_t('B3 installation link route is a POST bound to the package reference',
+    is_array($linkRoute) && $linkRoute['method'] === 'POST'
+    && $linkRoute['path'] === '/v1/tenants/8west/packages/' . $packageRef . '/installation-link');
+bd_t('B4 the installation link route refuses a non-package reference',
+    mp_security_gateway_route('8west', 'installation_link', $endpointRef) === null);
+
+/* ── C. package normalization ──────────────────────────────────────────────────────── */
+$wirePackage = [
+    'package_ref' => $packageRef,
+    'name' => '8 West IT-Default-Install',
+    'description' => 'Windows workstation',
+    'platform' => 'windows',
+    'modules' => [
+        'antimalware' => 'enabled', 'advanced_threat_control' => 'enabled',
+        'advanced_anti_exploit' => 'enabled', 'network_attack_defense' => 'enabled',
+        'firewall' => 'disabled', 'content_control' => 'disabled',
+        'device_control' => 'unknown', 'edr_sensor' => 'enabled',
+    ],
+    'removes_competitors' => 'yes',
+    'warnings' => ['removes_competing_software'],
+    'observed_at' => '2026-09-11T12:00:00Z',
+];
+$normalized = mp_security_gateway_normalize_package($wirePackage);
+bd_t('C1 a complete package normalizes', is_array($normalized)
+    && $normalized['package_ref'] === $packageRef
+    && $normalized['removes_competitors'] === 'yes'
+    && $normalized['warnings'] === ['removes_competing_software']);
+bd_t('C2 a non-windows package is refused', mp_security_gateway_normalize_package(
+    array_replace($wirePackage, ['platform' => 'linux'])
+) === null);
+bd_t('C3 an unknown warning code is refused', mp_security_gateway_normalize_package(
+    array_replace($wirePackage, ['warnings' => ['please_ignore_this']])
+) === null);
+bd_t('C4 an unknown tri-state is refused', mp_security_gateway_normalize_package(
+    array_replace($wirePackage, ['removes_competitors' => 'probably'])
+) === null);
+bd_t('C5 an extra field is refused', mp_security_gateway_normalize_package(
+    $wirePackage + ['external_package_id' => 'gz-1']
+) === null);
+bd_t('C6 a provider identifier anywhere is refused', mp_security_gateway_normalize_package(
+    array_replace($wirePackage, ['description' => 'ok', 'modules' => $wirePackage['modules'] + ['provider_task_id' => 'x']])
+) === null);
+bd_t('C7 an installation link smuggled into the catalogue is refused',
+    mp_security_gateway_normalize_package($wirePackage + ['installation_link' => 'https://x.test/a.exe']) === null);
+bd_t('C8 a package missing its module evidence is refused',
+    mp_security_gateway_normalize_package(array_diff_key($wirePackage, ['modules' => 1])) === null);
+
+/* ── D. installation link responses ────────────────────────────────────────────────── */
+bd_t('D1 an https link is accepted', mp_security_gateway_installer_url_valid(
+    'https://cloud.gravityzone.bitdefender.com/Packages/BSTWIN/0/setupdownloader_[t].exe'));
+foreach ([
+    'http link' => 'http://cloud.gravityzone.bitdefender.com/Packages/x.exe',
+    'relative link' => '/Packages/x.exe',
+    'credentials in link' => 'https://user:pass@cloud.gravityzone.bitdefender.com/Packages/x.exe',
+    'bare host' => 'https://cloud.gravityzone.bitdefender.com',
+    'empty' => '',
+    'not a string' => null,
+] as $case => $value) {
+    bd_t("D2 rejects $case", !mp_security_gateway_installer_url_valid($value));
+}
+
+/* ── E. role, confirmation, and the master gates ───────────────────────────────────── */
+bd_t('E1 deployment is refused for a technician',
+    !bd_deploy_role_allowed(['id' => 9, 'role' => 'tech'], $deployConfig));
+bd_t('E2 deployment is allowed for an admin',
+    bd_deploy_role_allowed(['id' => 7, 'role' => 'admin'], $deployConfig));
+bd_t('E3 an admin is still refused while the gate is off',
+    !bd_deploy_role_allowed(['id' => 7, 'role' => 'admin'], $base));
+bd_t('E4 an unknown role is refused',
+    !bd_deploy_role_allowed(['id' => 7, 'role' => 'owner'], $deployConfig));
+bd_t('E5 the confirmation phrase is distinct from quick scan',
+    bd_deploy_confirmation() === 'INSTALL BITDEFENDER' && bd_deploy_confirmation() !== 'QUICK SCAN');
+
+/* ── F. the deployment state machine ───────────────────────────────────────────────── */
+$states = bd_deploy_states();
+foreach ([
+    'requested', 'authorized', 'link_acquired', 'delivered', 'downloading', 'verified',
+    'installing', 'reboot_required', 'awaiting_enrollment', 'policy_applied', 'edr_active',
+    'succeeded', 'failed', 'canceled', 'unknown',
+] as $state) {
+    bd_t("F1 the state vocabulary contains $state", in_array($state, $states, true));
+}
+bd_t('F2 the vocabulary is closed', count($states) === 15);
+bd_t('F3 terminal states are exactly the four end states',
+    bd_deploy_terminal_states() === ['succeeded', 'failed', 'canceled', 'unknown']);
+bd_t('F4 the happy path advances one step at a time',
+    bd_deploy_transition_allowed('requested', 'authorized')
+    && bd_deploy_transition_allowed('authorized', 'link_acquired')
+    && bd_deploy_transition_allowed('link_acquired', 'delivered')
+    && bd_deploy_transition_allowed('delivered', 'downloading')
+    && bd_deploy_transition_allowed('downloading', 'verified')
+    && bd_deploy_transition_allowed('verified', 'installing')
+    && bd_deploy_transition_allowed('installing', 'awaiting_enrollment')
+    && bd_deploy_transition_allowed('awaiting_enrollment', 'policy_applied')
+    && bd_deploy_transition_allowed('policy_applied', 'edr_active')
+    && bd_deploy_transition_allowed('edr_active', 'succeeded'));
+bd_t('F5 installation success alone cannot reach succeeded',
+    !bd_deploy_transition_allowed('installing', 'succeeded')
+    && !bd_deploy_transition_allowed('verified', 'succeeded')
+    && !bd_deploy_transition_allowed('awaiting_enrollment', 'succeeded')
+    && !bd_deploy_transition_allowed('reboot_required', 'succeeded'));
+bd_t('F6 only provider-confirmed EDR evidence reaches succeeded',
+    bd_deploy_transition_allowed('edr_active', 'succeeded')
+    && !bd_deploy_transition_allowed('policy_applied', 'succeeded'));
+bd_t('F7 a reboot requirement is reported and then resumes enrollment',
+    bd_deploy_transition_allowed('installing', 'reboot_required')
+    && bd_deploy_transition_allowed('reboot_required', 'awaiting_enrollment'));
+bd_t('F8 every non-terminal state may fail or be canceled', (function (): bool {
+    foreach (bd_deploy_states() as $state) {
+        if (in_array($state, bd_deploy_terminal_states(), true)) continue;
+        if (!bd_deploy_transition_allowed($state, 'failed')) return false;
+        if (!bd_deploy_transition_allowed($state, 'canceled')) return false;
+    }
+    return true;
+})());
+bd_t('F9 a terminal state never transitions again', (function (): bool {
+    foreach (bd_deploy_terminal_states() as $from) {
+        foreach (bd_deploy_states() as $to) {
+            if (bd_deploy_transition_allowed($from, $to)) return false;
+        }
+    }
+    return true;
+})());
+bd_t('F10 the machine never skips backwards',
+    !bd_deploy_transition_allowed('installing', 'requested')
+    && !bd_deploy_transition_allowed('edr_active', 'installing'));
+bd_t('F11 an unknown state name is never a legal transition',
+    !bd_deploy_transition_allowed('requested', 'finished')
+    && !bd_deploy_transition_allowed('made_up', 'failed'));
+
+/* ── G. eligibility ────────────────────────────────────────────────────────────────── */
+$capableAgent = [
+    'id' => 41, 'os_name' => 'Microsoft Windows 11 Pro', 'agent_version' => '1.25.0',
+    'capabilities_json' => '["bitdefender_install"]', 'is_archived' => 0,
+];
+bd_t('G1 a capable Windows agent with no existing deployment is eligible',
+    bd_deploy_eligibility($capableAgent, null, null)['ok'] === true);
+bd_t('G2 an incapable agent is refused with the contract reason',
+    bd_deploy_eligibility(array_replace($capableAgent, ['capabilities_json' => '[]']), null, null)['reason']
+    === 'capability_missing');
+bd_t('G3 an old agent is refused',
+    bd_deploy_eligibility(array_replace($capableAgent, ['agent_version' => '1.24.0']), null, null)['reason']
+    === 'agent_version_unsupported');
+bd_t('G4 a non-Windows agent is refused',
+    bd_deploy_eligibility(array_replace($capableAgent, ['os_name' => 'Ubuntu 24.04']), null, null)['ok'] === false);
+bd_t('G5 an in-flight deployment blocks a second one',
+    bd_deploy_eligibility($capableAgent, null, ['state' => 'installing'])['reason'] === 'deployment_in_flight');
+bd_t('G6 a finished deployment does not block a retry',
+    bd_deploy_eligibility($capableAgent, null, ['state' => 'failed'])['ok'] === true);
+bd_t('G7 an endpoint that already reports Bitdefender is not reinstalled',
+    bd_deploy_eligibility($capableAgent, ['protection_state' => 'agent_current'], null)['reason']
+    === 'already_protected');
+bd_t('G8 an endpoint needing attention is still not silently reinstalled',
+    bd_deploy_eligibility($capableAgent, ['protection_state' => 'attention_required'], null)['reason']
+    === 'already_protected');
+bd_t('G9 an endpoint the provider has never enrolled is eligible',
+    bd_deploy_eligibility($capableAgent, ['protection_state' => 'not_enrolled'], null)['ok'] === true);
+bd_t('G10 stale provider evidence is not treated as absence of Bitdefender',
+    bd_deploy_eligibility($capableAgent, ['protection_state' => 'stale'], null)['reason'] === 'provider_evidence_stale');
+bd_t('G11 an archived agent is refused',
+    bd_deploy_eligibility(array_replace($capableAgent, ['is_archived' => 1]), null, null)['ok'] === false);
+
+/* ── H. endpoint matching confidence (founder ruling: guess, ask when unsure) ──────── */
+$agentForMatch = ['id' => 41, 'hostname' => 'RPM-DC1', 'os_name' => 'Microsoft Windows 11 Pro'];
+$exact = ['endpoint_ref' => $endpointRef, 'name' => 'RPM-DC1', 'fqdn' => 'rpm-dc1.example.test',
+          'milepost_linked' => false, 'milepost_agent_id' => null];
+bd_t('H1 a single exact hostname match is high confidence',
+    bd_deploy_match_confidence($agentForMatch, [$exact]) === ['confidence' => 'high', 'endpoint_ref' => $endpointRef]);
+bd_t('H2 case differences do not lower confidence',
+    bd_deploy_match_confidence(array_replace($agentForMatch, ['hostname' => 'rpm-dc1']), [$exact])['confidence'] === 'high');
+bd_t('H3 two identically named candidates can never be high confidence',
+    bd_deploy_match_confidence($agentForMatch, [
+        $exact, array_replace($exact, ['endpoint_ref' => 'ep_' . str_repeat('e', 32)]),
+    ])['confidence'] === 'low');
+bd_t('H4 no name match is no match at all',
+    bd_deploy_match_confidence($agentForMatch, [array_replace($exact, ['name' => 'OTHER-PC', 'fqdn' => 'other-pc.example.test'])])
+    === ['confidence' => 'none', 'endpoint_ref' => null]);
+bd_t('H4b a display name that disagrees with its own DNS name is never auto-linked',
+    bd_deploy_match_confidence($agentForMatch, [array_replace($exact, ['name' => 'OTHER-PC'])])
+    === ['confidence' => 'low', 'endpoint_ref' => null]);
+bd_t('H4c an exact name match alongside a competing DNS match is downgraded',
+    bd_deploy_match_confidence($agentForMatch, [
+        $exact,
+        array_replace($exact, ['endpoint_ref' => 'ep_' . str_repeat('f', 32), 'name' => 'SOMETHING-ELSE']),
+    ])['confidence'] === 'low');
+bd_t('H5 an empty candidate list is no match',
+    bd_deploy_match_confidence($agentForMatch, [])['confidence'] === 'none');
+bd_t('H6 an endpoint already linked to another agent is never matched',
+    bd_deploy_match_confidence($agentForMatch, [
+        array_replace($exact, ['milepost_linked' => true, 'milepost_agent_id' => 99]),
+    ])['confidence'] === 'none');
+bd_t('H7 an endpoint already linked to THIS agent is high confidence',
+    bd_deploy_match_confidence($agentForMatch, [
+        array_replace($exact, ['milepost_linked' => true, 'milepost_agent_id' => 41]),
+    ])['confidence'] === 'high');
+bd_t('H8 a blank agent hostname can never produce a match',
+    bd_deploy_match_confidence(array_replace($agentForMatch, ['hostname' => '']), [$exact])['confidence'] === 'none');
+bd_t('H9 only high confidence may link without a technician',
+    bd_deploy_match_autolink(['confidence' => 'high', 'endpoint_ref' => $endpointRef]) === true
+    && bd_deploy_match_autolink(['confidence' => 'low', 'endpoint_ref' => $endpointRef]) === false
+    && bd_deploy_match_autolink(['confidence' => 'none', 'endpoint_ref' => null]) === false);
+
+/* ── I. sanitized failure reporting ────────────────────────────────────────────────── */
+bd_t('I1 known agent outcome codes survive', bd_deploy_outcome_code('installer_exit_nonzero') === 'installer_exit_nonzero');
+bd_t('I2 an unknown outcome code collapses to a safe generic', bd_deploy_outcome_code('boom') === 'unknown_error');
+bd_t('I3 an outcome code can never carry a link',
+    bd_deploy_outcome_code('https://cloud.test/setupdownloader_[t].exe') === 'unknown_error');
+bd_t('I4 agent text is never echoed into the deployment record',
+    bd_deploy_outcome_code("installer_exit_nonzero\nhttps://cloud.test/x.exe") === 'unknown_error');
+
+echo "\n" . ($FAIL === 0 ? 'BITDEFENDER PHASE 2D TESTS PASSED' : 'BITDEFENDER PHASE 2D TESTS FAILED')
+    . " ($PASS pass, $FAIL fail)\n";
+exit($FAIL === 0 ? 0 : 1);

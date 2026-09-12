@@ -36,7 +36,11 @@ test('the closed contract covers every current jobs enum type and never defaults
   assert.doesNotMatch(CAP, /return 'windows';\s*\/\/.*default/i,
     'the classifier must not carry a default-Windows escape hatch');
 
-  const migration = readN('portal/db/migrations/2026-08-01_phase6_1c_jobs_enum.sql');
+  // The CURRENT jobs ENUM lives in the most recent migration that widened it. Phase 6.1c i3
+  // proved why this pin matters: the application knew a job type the dispatch table could not
+  // store, and the first mint died at "Data truncated for column 'job_type'". Point this at the
+  // newest widen whenever a job type is added.
+  const migration = readN('portal/db/migrations/2026-09-11_bitdefender_deployments.sql');
   const match = migration.match(/job_type enum\(([^)]+)\)/i);
   assert.ok(match, 'current jobs enum must be readable');
   const enumTypes = [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);

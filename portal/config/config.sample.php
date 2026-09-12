@@ -675,6 +675,20 @@ return [
         'actions_enabled'    => false,
         'action_key_id'      => '', // nonsecret identity, for example milepost-action-v1
         'action_hmac_secret' => '', // protected config.php only; separate 32-256 byte secret
+
+        // Separate DEPLOYMENT interlock (Phase 2D) — DEFAULT OFF and inert without its own THIRD
+        // credential. This channel reads the tenant's normalized package catalogue and obtains a
+        // private Bitdefender installation link for one confirmed deployment. It is deliberately
+        // not the read key and not the action key: a key that can read evidence, and a key that
+        // can start a scan, must not also be able to obtain software that can uninstall a
+        // customer's existing security product. Never reuse either. The matching gateway identity
+        // gets ONLY the `deploy` scope, with its own tenant allowlist, and the gateway's own
+        // GATEWAY_DEPLOYMENT_ENABLED gate must also be on. Requesting a deployment additionally
+        // requires an admin session and an exact typed confirmation. The installation link this
+        // channel returns is never stored, logged, audited or rendered.
+        'deploy_enabled'     => false,
+        'deploy_key_id'      => '', // nonsecret identity, for example milepost-deploy-v1
+        'deploy_hmac_secret' => '', // protected config.php only; third separate 32-256 byte secret
     ],
 
     // ── Multi-tenancy model (Phase 7). READ BY lib/tenancy.php tenant_mode(). ──────────────────
