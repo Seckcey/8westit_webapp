@@ -34,7 +34,7 @@ check(($reg['macos_rustdesk_remote_in']['min_version'] ?? null) === '0.3.0'
       'A3b Mac remote-in has its independent 0.3.0 capability contract');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 15, 'A5 min_version is recorded only where code documents it (fifteen, including Mac remote, Linux L1, the SNMP floors, and the 6.4 terminal)');
+check(count($mins) === 16, 'A5 min_version is recorded only where code documents it (sixteen, including Mac remote, Linux L1, the SNMP floors, the 6.4 terminal, and the 2D Bitdefender installer)');
 check(isset($reg['terminal']) && $reg['terminal']['min_version'] === '1.24.0'
       && $reg['terminal']['platforms'] === ['windows'],
       'A5f the Phase 6.4 terminal row records its 1.24.0 minimum, Windows-only');
@@ -179,6 +179,7 @@ $expectedJobs = [
     'powershell', 'cmd', 'restart', 'message', 'rustdesk_refresh', 'patch_scan',
     'patch_install', 'patch_rollback', 'winget_scan', 'winget_install', 'rustdesk_update',
     'lan_scan', 'wol_send', 'lan_deploy', 'host_isolate', 'host_isolate_lift',
+    'bitdefender_install',
 ];
 check(array_keys($requirements) === $expectedJobs, 'F1 every current jobs enum type is covered exactly once');
 $contractShapeOk = true;
@@ -194,7 +195,9 @@ check(($requirements['rustdesk_refresh']['min_agent_version'] ?? null) === '1.21
 $allJobCaps = array_values(array_unique(array_column($requirements, 'capability')));
 $windowsAll = [
     'os_name' => 'Microsoft Windows 11 Pro',
-    'agent_version' => '1.21.3',
+    // Must satisfy the HIGHEST job floor in the contract (2D installer, 1.25.0), otherwise this
+    // "has everything" fixture silently stops covering the newest job type.
+    'agent_version' => '1.25.0',
     'capabilities_json' => json_encode($allJobCaps),
 ];
 $allAllowed = true;
@@ -252,6 +255,53 @@ $oldRemoteAgent = [
 check(!in_array('rustdesk_refresh', mp_agent_allowed_job_types($oldRemoteAgent), true)
       && in_array('rustdesk_update', mp_agent_allowed_job_types($oldRemoteAgent), true),
       'F14 the repair floor does not weaken or remove the separate legacy RustDesk update contract');
+
+/* G. Phase 2D Bitdefender deployment contract */
+check(isset($reg['bitdefender_install'])
+      && $reg['bitdefender_install']['min_version'] === '1.25.0'
+      && $reg['bitdefender_install']['platforms'] === ['windows'],
+      'G1 the Bitdefender install capability is Windows-only with its exact 1.25.0 minimum');
+check(($requirements['bitdefender_install']['capability'] ?? null) === 'bitdefender_install'
+      && ($requirements['bitdefender_install']['min_agent_version'] ?? null) === '1.25.0',
+      'G2 the job type names its own dedicated capability and carries the same 1.25.0 floor');
+$genericCaps = ['powershell_jobs', 'winget_scan', 'action_winget_install', 'lan_scan'];
+check(!in_array($requirements['bitdefender_install']['capability'] ?? '', $genericCaps, true),
+      'G3 the install job never rides a generic execution capability');
+$bdCapable = [
+    'os_name' => 'Microsoft Windows 11 Pro',
+    'agent_version' => '1.25.0',
+    'capabilities_json' => '["bitdefender_install"]',
+];
+check(mp_agent_job_decision($bdCapable, 'bitdefender_install')['ok'] === true,
+      'G4 a 1.25.0 Windows agent advertising the capability may receive the job');
+check(mp_agent_allowed_job_types($bdCapable) === ['bitdefender_install'],
+      'G5 the install capability grants that job and nothing else');
+check(mp_agent_job_decision([
+          'os_name' => 'Microsoft Windows 11 Pro',
+          'agent_version' => '1.24.0',
+          'capabilities_json' => '["bitdefender_install"]',
+      ], 'bitdefender_install')['reason'] === 'agent_version_unsupported',
+      'G6 an agent below 1.25.0 is refused even if it claims the capability');
+check(mp_agent_job_decision([
+          'os_name' => 'Microsoft Windows 11 Pro',
+          'agent_version' => '1.25.0',
+          'capabilities_json' => '["powershell_jobs","action_winget_install","lan_scan"]',
+      ], 'bitdefender_install')['reason'] === 'capability_missing',
+      'G7 a fully capable legacy agent without the dedicated advertisement is refused');
+check(mp_agent_job_decision([
+          'os_name' => 'Microsoft Windows 11 Pro',
+          'agent_version' => '1.25.0',
+          'capabilities_json' => '[]',
+      ], 'bitdefender_install')['reason'] === 'capability_missing',
+      'G8 an agent that reports no capabilities at all is refused');
+foreach (['macOS Sonoma', 'Ubuntu 24.04', ''] as $foreignOs) {
+    check(mp_agent_job_decision([
+              'os_name' => $foreignOs,
+              'agent_version' => '1.25.0',
+              'capabilities_json' => '["bitdefender_install"]',
+          ], 'bitdefender_install')['ok'] === false,
+          'G9 the install job is refused on a non-Windows or unknown platform (' . ($foreignOs === '' ? 'blank' : $foreignOs) . ')');
+}
 
 echo "\n" . ($fail === 0 ? 'PHASE 6 R3 CAPABILITY TESTS PASSED' : 'PHASE 6 R3 CAPABILITY TESTS FAILED') . " ($pass pass, $fail fail)\n";
 exit($fail === 0 ? 0 : 1);

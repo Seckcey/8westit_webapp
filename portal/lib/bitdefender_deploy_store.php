@@ -1,0 +1,515 @@
+<?php
+declare(strict_types=1);
+/**
+ * Milepost — Phase 2D deployment ledger persistence.
+ *
+ * PDO-injected plumbing over the pure contract in bitdefender_deploy.php, in the mp_job_insert
+ * style: no cfg(), no session, no provider call. Authorization, CSRF, confirmation and the
+ * kill switches all stay at the call sites; this file guarantees the row shape, the tenant
+ * boundary, and the transitions.
+ *
+ * Two invariants live here rather than in a caller, because a caller can forget:
+ *  - Every statement carries an explicit tenant predicate, so tenant_prepare() cannot refuse it
+ *    and a missing scope can never widen a read.
+ *  - The one-shot link exchange is an atomic UPDATE guarded on link_delivered_at IS NULL. A
+ *    replayed ticket updates zero rows and gets nothing. There is no read-then-write window.
+ */
+require_once __DIR__ . '/tenancy.php';
+require_once __DIR__ . '/jobs.php';
+require_once __DIR__ . '/bitdefender_deploy.php';
+
+/** Typed refusal when a deployment cannot be created for this endpoint right now. */
+final class MpBitdefenderDeployRefused extends RuntimeException {}
+
+/** The columns a caller may read. No ticket, no link, ever. */
+const MP_BD_DEPLOY_COLUMNS =
+    'id, tenant_id, agent_id, package_ref, package_name, removes_competitors, state, state_reason,
+     job_id, correlation_id, requested_by, link_issued_at, link_delivered_at, installer_exit_code,
+     endpoint_ref, match_confidence, created_at, updated_at';
+
+/** SHA-256 of the one-shot ticket. The raw value lives only in the job payload. */
+function bd_deploy_ticket_hash(string $ticket): string
+{
+    return hash('sha256', $ticket);
+}
+
+/** Mint a fresh one-shot ticket. 32 bytes of entropy, URL-safe, matching the agent's parser. */
+function bd_deploy_new_ticket(): string
+{
+    return rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+}
+
+/** The most recent deployment for one endpoint, or null. Tenant-bound. */
+function bd_deploy_latest_for_agent(PDO $pdo, int $agentId): ?array
+{
+    if ($agentId <= 0) return null;
+    $st = tenant_prepare($pdo, 'SELECT ' . MP_BD_DEPLOY_COLUMNS . '
+          FROM bitdefender_deployments
+         WHERE tenant_id = :tenant AND agent_id = :agent
+         ORDER BY id DESC LIMIT 1');
+    $st->execute(['tenant' => tenant_require(), 'agent' => $agentId]);
+    $row = $st->fetch();
+    return is_array($row) ? $row : null;
+}
+
+/** One deployment by id, tenant-bound. */
+function bd_deploy_by_id(PDO $pdo, int $deploymentId): ?array
+{
+    if ($deploymentId <= 0) return null;
+    $st = tenant_prepare($pdo, 'SELECT ' . MP_BD_DEPLOY_COLUMNS . '
+          FROM bitdefender_deployments
+         WHERE tenant_id = :tenant AND id = :id');
+    $st->execute(['tenant' => tenant_require(), 'id' => $deploymentId]);
+    $row = $st->fetch();
+    return is_array($row) ? $row : null;
+}
+
+/** Bounded transition history for the technician's audit view. */
+function bd_deploy_history(PDO $pdo, int $deploymentId, int $limit = 50): array
+{
+    if ($deploymentId <= 0) return [];
+    $limit = max(1, min(200, $limit));
+    $st = tenant_prepare($pdo, 'SELECT from_state, to_state, reason_code, actor_user_id, source, occurred_at
+          FROM bitdefender_deployment_events
+         WHERE tenant_id = :tenant AND deployment_id = :deployment
+         ORDER BY id DESC LIMIT ' . $limit);
+    $st->execute(['tenant' => tenant_require(), 'deployment' => $deploymentId]);
+    $rows = $st->fetchAll();
+    return is_array($rows) ? $rows : [];
+}
+
+/**
+ * Create one deployment and its job, atomically.
+ *
+ * Order matters: the deployment row is inserted first so the job payload can name it, then
+ * mp_job_insert mints the job under the tenant and agent row locks (re-proving platform,
+ * capability and version at that instant), then the job id is written back. One transaction, so
+ * a failure anywhere leaves neither a job without a ledger row nor a ledger row without a job.
+ *
+ * The unique key on the generated active_agent_id column is what actually prevents a second
+ * overlapping deployment: two concurrent requests cannot both win, whatever the application
+ * checked a moment earlier.
+ *
+ * @param array{package_ref:string,name:string,removes_competitors:string} $package
+ * @return array{deployment_id:int,job_id:int,ticket:string}
+ */
+function bd_deploy_create(
+    PDO $pdo,
+    int $agentId,
+    array $package,
+    int $userId,
+    string $idempotencyKey,
+    string $correlationId
+): array {
+    $packageRef = (string)($package['package_ref'] ?? '');
+    $packageName = (string)($package['name'] ?? '');
+    $removes = (string)($package['removes_competitors'] ?? 'unknown');
+    if ($agentId <= 0 || $userId <= 0
+        || !mp_security_gateway_reference_valid($packageRef, 'package')
+        || $packageName === '' || mb_strlen($packageName) > 255
+        || !in_array($removes, ['yes', 'no', 'unknown'], true)
+        || !mp_security_gateway_intent_id_valid($idempotencyKey, 16)
+        || !mp_security_gateway_intent_id_valid($correlationId, 8)) {
+        throw new InvalidArgumentException('bd_deploy_create: invalid deployment request');
+    }
+
+    $ticket = bd_deploy_new_ticket();
+    $tenantId = tenant_require();
+    $ownTransaction = !$pdo->inTransaction();
+    if ($ownTransaction && (!$pdo->beginTransaction() || !$pdo->inTransaction())) {
+        throw new RuntimeException('bd_deploy_create: could not start transaction');
+    }
+    try {
+        $insert = tenant_prepare($pdo, 'INSERT INTO bitdefender_deployments
+            (tenant_id, agent_id, package_ref, package_name, removes_competitors, state, state_reason,
+             correlation_id, idempotency_key, requested_by, ticket_hash, created_at, updated_at)
+            VALUES (:tenant, :agent, :package_ref, :package_name, :removes, \'requested\', \'\',
+                    :correlation, :idempotency, :user, :ticket_hash, NOW(), NOW())');
+        $insert->execute([
+            'tenant' => $tenantId,
+            'agent' => $agentId,
+            'package_ref' => $packageRef,
+            'package_name' => $packageName,
+            'removes' => $removes,
+            'correlation' => $correlationId,
+            'idempotency' => $idempotencyKey,
+            'user' => $userId,
+            'ticket_hash' => bd_deploy_ticket_hash($ticket),
+        ]);
+        $deploymentId = (int)$pdo->lastInsertId();
+        if ($deploymentId <= 0) throw new RuntimeException('bd_deploy_create: no deployment id');
+
+        // The payload carries no URL and no command — only what the agent needs to ask for one.
+        $payload = json_encode([
+            'deployment_id' => $deploymentId,
+            'package_ref' => $packageRef,
+            'ticket' => $ticket,
+        ], JSON_UNESCAPED_SLASHES);
+        if (!is_string($payload)) throw new RuntimeException('bd_deploy_create: payload encode failed');
+
+        $jobId = mp_job_insert($pdo, $agentId, $userId, bd_deploy_job_type(), $payload);
+
+        $link = tenant_prepare($pdo, 'UPDATE bitdefender_deployments
+               SET job_id = :job, state = \'authorized\', updated_at = NOW()
+             WHERE tenant_id = :tenant AND id = :id AND state = \'requested\'');
+        $link->execute(['job' => $jobId, 'tenant' => $tenantId, 'id' => $deploymentId]);
+        if ($link->rowCount() !== 1) {
+            throw new RuntimeException('bd_deploy_create: deployment could not be authorized');
+        }
+        bd_deploy_record_event($pdo, $deploymentId, 'requested', 'authorized', '', $userId, 'portal');
+
+        if ($ownTransaction && !$pdo->commit()) {
+            throw new RuntimeException('bd_deploy_create: commit failed');
+        }
+        return ['deployment_id' => $deploymentId, 'job_id' => $jobId, 'ticket' => $ticket];
+    } catch (Throwable $e) {
+        if ($ownTransaction && $pdo->inTransaction()) $pdo->rollBack();
+        // A duplicate on the active-agent unique key is the containment rule firing, not a bug.
+        if ($e instanceof PDOException && (string)$e->getCode() === '23000') {
+            throw new MpBitdefenderDeployRefused('deployment_in_flight');
+        }
+        throw $e;
+    }
+}
+
+/** Append one transition to the history. Reason codes only; never agent or provider text. */
+function bd_deploy_record_event(
+    PDO $pdo,
+    int $deploymentId,
+    string $from,
+    string $to,
+    string $reason,
+    ?int $userId,
+    string $source
+): void {
+    $st = tenant_prepare($pdo, 'INSERT INTO bitdefender_deployment_events
+        (tenant_id, deployment_id, from_state, to_state, reason_code, actor_user_id, source, occurred_at)
+        VALUES (:tenant, :deployment, :from_state, :to_state, :reason, :user, :source, NOW())');
+    $st->execute([
+        'tenant' => tenant_require(),
+        'deployment' => $deploymentId,
+        'from_state' => $from,
+        'to_state' => $to,
+        'reason' => bd_deploy_outcome_code($reason) === 'unknown_error' && $reason !== 'unknown_error' ? '' : $reason,
+        'user' => $userId,
+        'source' => in_array($source, ['portal', 'agent', 'reconcile'], true) ? $source : 'portal',
+    ]);
+}
+
+/**
+ * Move one deployment to a new state, refusing any transition the pure contract forbids.
+ *
+ * The `state = :from` guard is load-bearing: it makes the transition a compare-and-swap, so two
+ * concurrent reporters cannot both apply a move from the same starting state.
+ */
+function bd_deploy_transition(
+    PDO $pdo,
+    int $deploymentId,
+    string $to,
+    string $reason = '',
+    ?int $userId = null,
+    string $source = 'portal'
+): bool {
+    $row = bd_deploy_by_id($pdo, $deploymentId);
+    if ($row === null) return false;
+    $from = (string)$row['state'];
+    if (!bd_deploy_transition_allowed($from, $to)) return false;
+
+    $st = tenant_prepare($pdo, 'UPDATE bitdefender_deployments
+           SET state = :to, state_reason = :reason, updated_at = NOW()
+         WHERE tenant_id = :tenant AND id = :id AND state = :from');
+    $st->execute([
+        'to' => $to,
+        'reason' => mb_substr($reason, 0, 80),
+        'tenant' => tenant_require(),
+        'id' => $deploymentId,
+        'from' => $from,
+    ]);
+    if ($st->rowCount() !== 1) return false;
+    bd_deploy_record_event($pdo, $deploymentId, $from, $to, $reason, $userId, $source);
+    return true;
+}
+
+/**
+ * Atomically consume the one-shot ticket for one deployment on behalf of one authenticated agent.
+ *
+ * Everything that makes this safe is in the WHERE clause. The ticket must hash to the stored
+ * value, the deployment must belong to this tenant AND this agent, it must still be in the state
+ * that expects a link, and link_delivered_at must still be NULL. A replay updates zero rows.
+ *
+ * The comparison is done in SQL against a hash rather than by reading the stored hash into PHP
+ * and comparing there, so there is no window between the check and the consumption.
+ */
+function bd_deploy_consume_ticket(PDO $pdo, int $deploymentId, int $agentId, string $ticket): bool
+{
+    if ($deploymentId <= 0 || $agentId <= 0 || $ticket === '') return false;
+    $st = tenant_prepare($pdo, 'UPDATE bitdefender_deployments
+           SET link_delivered_at = NOW(), state = \'delivered\', updated_at = NOW()
+         WHERE tenant_id = :tenant AND id = :id AND agent_id = :agent
+           AND ticket_hash = :ticket_hash
+           AND link_delivered_at IS NULL
+           AND state IN (\'authorized\', \'link_acquired\')');
+    $st->execute([
+        'tenant' => tenant_require(),
+        'id' => $deploymentId,
+        'agent' => $agentId,
+        'ticket_hash' => bd_deploy_ticket_hash($ticket),
+    ]);
+    return $st->rowCount() === 1;
+}
+
+/** Mark that the gateway issued a link, without storing it. */
+function bd_deploy_mark_link_issued(PDO $pdo, int $deploymentId): void
+{
+    $st = tenant_prepare($pdo, 'UPDATE bitdefender_deployments
+           SET link_issued_at = NOW(), state = \'link_acquired\', updated_at = NOW()
+         WHERE tenant_id = :tenant AND id = :id AND state = \'authorized\'');
+    $st->execute(['tenant' => tenant_require(), 'id' => $deploymentId]);
+}
+
+/** Record the installer's exit code alongside a terminal or waiting state. */
+function bd_deploy_record_exit_code(PDO $pdo, int $deploymentId, ?int $exitCode): void
+{
+    if ($exitCode !== null && ($exitCode < -2147483648 || $exitCode > 2147483647)) return;
+    $st = tenant_prepare($pdo, 'UPDATE bitdefender_deployments
+           SET installer_exit_code = :code, updated_at = NOW()
+         WHERE tenant_id = :tenant AND id = :id');
+    $st->execute(['code' => $exitCode, 'tenant' => tenant_require(), 'id' => $deploymentId]);
+}
+
+/** Attach the reconciled provider endpoint and how confident the match was. */
+function bd_deploy_record_match(PDO $pdo, int $deploymentId, array $match): void
+{
+    $confidence = (string)($match['confidence'] ?? 'none');
+    $endpointRef = $match['endpoint_ref'] ?? null;
+    if (!in_array($confidence, ['high', 'low', 'none'], true)) return;
+    if ($endpointRef !== null && !mp_security_gateway_reference_valid($endpointRef, 'endpoint')) return;
+    $st = tenant_prepare($pdo, 'UPDATE bitdefender_deployments
+           SET endpoint_ref = :ref, match_confidence = :confidence, updated_at = NOW()
+         WHERE tenant_id = :tenant AND id = :id');
+    $st->execute([
+        'ref' => $endpointRef,
+        'confidence' => $confidence,
+        'tenant' => tenant_require(),
+        'id' => $deploymentId,
+    ]);
+}
+
+/**
+ * The gateway tenant slug for one Milepost tenant id, or null.
+ *
+ * `tenants` is the registry OF tenants, not tenant-owned data, so it is deliberately outside
+ * tenant_scoped_tables() and this read uses a plain prepare. The id is never taken from a
+ * request: callers pass the id from a row they already resolved under the tenant boundary.
+ */
+function bd_deploy_tenant_slug(PDO $pdo, int $tenantId): ?string
+{
+    if ($tenantId <= 0) return null;
+    $st = $pdo->prepare('SELECT slug FROM tenants WHERE id = ? AND status = ?');
+    if (!$st instanceof PDOStatement || $st->execute([$tenantId, 'active']) !== true) return null;
+    $slug = $st->fetchColumn();
+    return is_string($slug) && mp_security_gateway_tenant_valid($slug) ? $slug : null;
+}
+
+/** The deployment attached to one job, for one authenticated agent. Tenant- and agent-bound. */
+function bd_deploy_for_job(PDO $pdo, int $agentId, int $jobId): ?array
+{
+    if ($agentId <= 0 || $jobId <= 0) return null;
+    $st = tenant_prepare($pdo, 'SELECT ' . MP_BD_DEPLOY_COLUMNS . '
+          FROM bitdefender_deployments
+         WHERE tenant_id = :tenant AND agent_id = :agent AND job_id = :job
+         LIMIT 1');
+    $st->execute(['tenant' => tenant_require(), 'agent' => $agentId, 'job' => $jobId]);
+    $row = $st->fetch();
+    return is_array($row) ? $row : null;
+}
+
+/**
+ * Everything the endpoint page needs to render the Bitdefender section, in one read.
+ *
+ * Returns `null` when the section must not appear at all — the gate is off, the identity is
+ * incomplete, or this tenant is not allowlisted. A page that cannot deploy shows nothing rather
+ * than a disabled control that invites a support question.
+ *
+ * The package catalogue is fetched from the gateway on render. That is deliberate: a package the
+ * technician can see is one the gateway will still resolve a moment later, and a stale browser
+ * cannot offer one that has since been retired.
+ *
+ * @return array{
+ *   packages:list<array<string,mixed>>, eligibility:array{ok:bool,reason:string},
+ *   deployment:?array<string,mixed>, history:list<array<string,mixed>>,
+ *   catalogue_error:?string, may_request:bool
+ * }|null
+ */
+function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $rawConfig = null): ?array
+{
+    if ($rawConfig === null) {
+        $configured = cfg('security_gateway', []);
+        $rawConfig = is_array($configured) ? $configured : [];
+    }
+    $config = mp_security_gateway_deploy_config($rawConfig);
+    if ($config === null) return null;
+
+    $slug = bd_deploy_tenant_slug($pdo, tenant_require());
+    if ($slug === null || !mp_security_gateway_tenant_allowed($slug, $config)) return null;
+
+    $deployment = bd_deploy_latest_for_agent($pdo, (int)$agentRow['id']);
+    $history = $deployment === null ? [] : bd_deploy_history($pdo, (int)$deployment['id'], 25);
+
+    // Provider evidence for THIS device, when the gateway already knows it. A device the provider
+    // has never seen is eligible; one it reports on is never reinstalled over.
+    $providerEndpoint = null;
+    $endpointRef = $deployment['endpoint_ref'] ?? null;
+    if (is_string($endpointRef) && mp_security_gateway_reference_valid($endpointRef, 'endpoint')) {
+        $detail = mp_security_gateway_read_endpoint($slug, $endpointRef, $rawConfig);
+        if (($detail['ok'] ?? false) === true && is_array($detail['data'] ?? null)) {
+            $providerEndpoint = $detail['data'];
+        }
+    }
+
+    $eligibility = bd_deploy_eligibility($agentRow, $providerEndpoint, $deployment);
+
+    $packages = [];
+    $catalogueError = null;
+    if ($eligibility['ok']) {
+        $catalogue = mp_security_gateway_read_packages($slug, $rawConfig);
+        if (($catalogue['ok'] ?? false) === true && is_array($catalogue['data'] ?? null)) {
+            $packages = $catalogue['data'];
+        } else {
+            $catalogueError = mp_security_gateway_safe_code($catalogue['error'] ?? null) ?? 'unavailable';
+        }
+    }
+
+    return [
+        'packages' => $packages,
+        'eligibility' => $eligibility,
+        'deployment' => $deployment,
+        'history' => $history,
+        'catalogue_error' => $catalogueError,
+        // Admin-only, gate on, eligible, and at least one package the gateway still offers.
+        'may_request' => bd_deploy_role_allowed($user, $rawConfig)
+            && $eligibility['ok'] && $packages !== [],
+    ];
+}
+
+/**
+ * Handle one submitted deployment request. Returns a [level, message] flash pair.
+ *
+ * The browser's package reference is never trusted. It must still be present in the catalogue the
+ * gateway returns right now, and the name and competitor-removal fact that get recorded come from
+ * THAT response rather than from the form. A stale or forged reference therefore cannot smuggle a
+ * different package, and cannot record a reassuring warning for a package that does remove things.
+ *
+ * @return array{0:string,1:string}
+ */
+function bd_deploy_handle_request(
+    PDO $pdo,
+    array $agentRow,
+    array $user,
+    array $post,
+    ?array $rawConfig = null
+): array {
+    if ($rawConfig === null) {
+        $configured = cfg('security_gateway', []);
+        $rawConfig = is_array($configured) ? $configured : [];
+    }
+    if (!bd_deploy_role_allowed($user, $rawConfig)) {
+        return ['err', 'Only an administrator can deploy Bitdefender to a computer.'];
+    }
+    if (!hash_equals(bd_deploy_confirmation(), (string)($post['confirm'] ?? ''))) {
+        return ['err', 'Type ' . bd_deploy_confirmation() . ' exactly to confirm this deployment.'];
+    }
+    $packageRef = (string)($post['package_ref'] ?? '');
+    if (!mp_security_gateway_reference_valid($packageRef, 'package')) {
+        return ['err', 'Choose an installation package.'];
+    }
+
+    $context = bd_deploy_page_context($pdo, $agentRow, $user, $rawConfig);
+    if ($context === null) {
+        return ['err', 'Bitdefender deployment is not available for this tenant.'];
+    }
+    if (!$context['eligibility']['ok']) {
+        return ['err', bd_deploy_reason_text($context['eligibility']['reason'])];
+    }
+    $chosen = null;
+    foreach ($context['packages'] as $package) {
+        if (hash_equals((string)$package['package_ref'], $packageRef)) { $chosen = $package; break; }
+    }
+    if ($chosen === null) {
+        return ['err', 'That installation package is no longer offered. Refresh the page and choose again.'];
+    }
+
+    try {
+        $created = bd_deploy_create(
+            $pdo,
+            (int)$agentRow['id'],
+            $chosen,
+            (int)$user['id'],
+            mp_security_gateway_intent_id('bddep'),
+            mp_security_gateway_intent_id('bdcorr')
+        );
+    } catch (MpBitdefenderDeployRefused $e) {
+        return ['err', bd_deploy_reason_text('deployment_in_flight')];
+    } catch (Throwable $e) {
+        return ['err', 'The deployment could not be started. Nothing was sent to the computer.'];
+    }
+
+    audit(
+        (int)$user['id'],
+        (int)$agentRow['id'],
+        'bitdefender_deploy_request',
+        'deployment=' . $created['deployment_id'] . ' job=' . $created['job_id']
+            . ' package=' . $packageRef . ' removes_competitors=' . (string)$chosen['removes_competitors']
+    );
+    return ['ok', 'Bitdefender deployment started. It runs on this computer at the next agent check-in.'];
+}
+
+/** Plain-language text for a refusal reason. Never provider or agent text. */
+function bd_deploy_reason_text(string $reason): string
+{
+    return match ($reason) {
+        'already_protected' => 'Bitdefender is already on this computer. Milepost does not reinstall over a working product.',
+        'provider_evidence_stale' => 'Bitdefender information about this computer is out of date, so Milepost cannot tell whether it is already protected. Wait for the next sync.',
+        'provider_evidence_unknown' => 'Bitdefender has not reported on this computer yet, so Milepost cannot tell whether it is already protected.',
+        'deployment_in_flight' => 'A Bitdefender deployment is already running on this computer. Wait for it to finish.',
+        'capability_missing' => 'This computer Milepost agent cannot install Bitdefender yet. It needs the newer agent.',
+        'agent_version_unsupported' => 'This computer Milepost agent is too old to install Bitdefender. Update the agent first.',
+        'platform_not_allowed', 'unknown_platform' => 'Bitdefender deployment from Milepost is for Windows computers only.',
+        'endpoint_archived' => 'This computer is archived.',
+        default => 'This computer cannot receive a Bitdefender deployment right now.',
+    };
+}
+
+/** Plain-language text for a deployment state. */
+function bd_deploy_state_text(string $state): string
+{
+    return match ($state) {
+        'requested', 'authorized' => 'Waiting for the computer to pick up the job',
+        'link_acquired' => 'Preparing the download',
+        'delivered' => 'The computer collected its download',
+        'downloading' => 'Downloading the installer',
+        'verified' => 'Installer checked and trusted',
+        'installing' => 'Installing',
+        'reboot_required' => 'Installed — this computer needs a restart to finish',
+        'awaiting_enrollment' => 'Installed — waiting for Bitdefender to show this computer',
+        'policy_applied' => 'Bitdefender shows this computer with its policy applied',
+        'edr_active' => 'Protection modules and EDR are active',
+        'succeeded' => 'Done — confirmed by Bitdefender',
+        'failed' => 'Failed',
+        'canceled' => 'Canceled',
+        default => 'Unknown — check Bitdefender before trying again',
+    };
+}
+
+/** Plain-language text for a package warning code. */
+function bd_deploy_warning_text(string $warning): string
+{
+    return match ($warning) {
+        'removes_competing_software' => 'This package REMOVES other security software on the computer.',
+        'competitor_removal_unknown' => 'Bitdefender did not say whether this package removes other security software. Treat it as if it might.',
+        'edr_sensor_not_included' => 'This package does not include the EDR sensor.',
+        'edr_sensor_unknown' => 'Bitdefender did not say whether this package includes the EDR sensor.',
+        'scans_before_install' => 'This package scans the computer before installing, which takes longer.',
+        default => 'This package has a setting Milepost does not recognize.',
+    };
+}

@@ -2484,11 +2484,11 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.24.0", "the agent reports version 1.24.0 (Phase 6.4 ConPTY terminal)");
+            Assert(Worker.Version == "1.25.0", "the agent reports version 1.25.0 (Bitdefender 2D installer)");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
-            Assert(caps.Length == 22, "exactly 22 capabilities advertised after the 6.4 terminal ships");
+            Assert(caps.Length == 23, "exactly 23 capabilities advertised after the 2D Bitdefender installer ships");
             Assert(caps.Distinct().Count() == caps.Length, "no duplicate capability keys");
             Assert(caps.All(c => c == c.ToLowerInvariant() && c.Length > 0
                     && c.All(ch => char.IsLower(ch) || ch == '_' || char.IsDigit(ch))),
@@ -6105,6 +6105,113 @@ namespace EightWest.Agent.Tests
                 }
                 finally { smoke.Shutdown(); }
             }
+
+
+            Console.WriteLine("== Bitdefender 2D: the job payload can never become arbitrary execution ==");
+            // The payload carries a deployment id, a package reference and a one-shot ticket.
+            // It carries NO url and NO command. If a payload could carry either, the dedicated
+            // job type would be a general execution surface wearing a different name.
+            var bdPlan = BitdefenderInstaller.ParsePayload(
+                "{\"deployment_id\":41,\"package_ref\":\"pkg_" + new string('a', 32) + "\",\"ticket\":\"" + new string('t', 32) + "\"}");
+            Assert(bdPlan != null && bdPlan.DeploymentId == 41, "a well-formed install payload parses");
+            Assert(bdPlan != null && bdPlan.PackageRef == "pkg_" + new string('a', 32), "the package reference survives");
+            foreach (var hostile in new[]
+            {
+                "{\"deployment_id\":41,\"package_ref\":\"pkg_" + new string('a', 32) + "\",\"ticket\":\"" + new string('t', 32) + "\",\"command\":\"calc.exe\"}",
+                "{\"deployment_id\":41,\"package_ref\":\"pkg_" + new string('a', 32) + "\",\"ticket\":\"" + new string('t', 32) + "\",\"url\":\"https://evil.test/x.exe\"}",
+                "{\"deployment_id\":41,\"package_ref\":\"pkg_" + new string('a', 32) + "\",\"ticket\":\"" + new string('t', 32) + "\",\"args\":\"/c whoami\"}",
+                "{\"deployment_id\":41,\"package_ref\":\"powershell\",\"ticket\":\"" + new string('t', 32) + "\"}",
+                "{\"deployment_id\":0,\"package_ref\":\"pkg_" + new string('a', 32) + "\",\"ticket\":\"" + new string('t', 32) + "\"}",
+                "{\"deployment_id\":41,\"package_ref\":\"pkg_" + new string('a', 32) + "\",\"ticket\":\"short\"}",
+                "not json at all",
+                "",
+            })
+            {
+                Assert(BitdefenderInstaller.ParsePayload(hostile) == null,
+                    "hostile or malformed install payload is refused: " + RuntimeDiagnostics.SafeToken(hostile, 48));
+            }
+
+            Console.WriteLine("== Bitdefender 2D: only an https link with no credentials is fetched ==");
+            Assert(BitdefenderInstaller.IsAllowedInstallerUrl(
+                "https://cloud.gravityzone.bitdefender.com/Packages/BSTWIN/0/setupdownloader_[t].exe"),
+                "an absolute https installer link is allowed");
+            foreach (var bad in new[]
+            {
+                "http://cloud.gravityzone.bitdefender.com/Packages/x.exe",
+                "https://user:pass@cloud.gravityzone.bitdefender.com/Packages/x.exe",
+                "file:///C:/Windows/System32/calc.exe",
+                "ftp://cloud.test/x.exe",
+                "/Packages/x.exe",
+                "https://cloud.test",
+                "",
+                null,
+            })
+            {
+                Assert(!BitdefenderInstaller.IsAllowedInstallerUrl(bad),
+                    "refused installer link: " + RuntimeDiagnostics.SafeToken(bad ?? "<null>", 48));
+            }
+
+            Console.WriteLine("== Bitdefender 2D: only a correctly signed Bitdefender installer may run ==");
+            Assert(BitdefenderInstallerTrust.EvaluatePolicy(true, "Bitdefender SRL", "CN=Bitdefender SRL, O=Bitdefender SRL, C=RO").Success,
+                "a trusted Bitdefender signature is accepted");
+            Assert(BitdefenderInstallerTrust.EvaluatePolicy(true, "BITDEFENDER S.R.L.", "CN=BITDEFENDER S.R.L.").Success,
+                "the vendor's alternate legal spellings are accepted");
+            Assert(!BitdefenderInstallerTrust.EvaluatePolicy(false, "Bitdefender SRL", "CN=Bitdefender SRL").Success,
+                "an untrusted chain is refused even when the signer name is right");
+            Assert(!BitdefenderInstallerTrust.EvaluatePolicy(true, "Contoso Ltd", "CN=Contoso Ltd").Success,
+                "a different trusted publisher cannot satisfy the gate");
+            Assert(!BitdefenderInstallerTrust.EvaluatePolicy(true, "8 West Ventures, LLC", "CN=8 West Ventures, LLC").Success,
+                "our own publisher cannot satisfy the Bitdefender gate either");
+            Assert(!BitdefenderInstallerTrust.EvaluatePolicy(true, "", "").Success,
+                "an unreadable signer identity is refused");
+            Assert(!BitdefenderInstallerTrust.EvaluatePolicy(true, "Not Bitdefender Inc", "CN=Not Bitdefender Inc").Success,
+                "a publisher merely containing the vendor name is refused");
+            Assert(BitdefenderInstallerTrust.EvaluatePolicy(true, "Contoso Ltd", "CN=Contoso Ltd").OutcomeCode == "signer_not_allowed",
+                "a wrong publisher reports signer_not_allowed");
+            Assert(BitdefenderInstallerTrust.EvaluatePolicy(false, "", "", -2146762495).OutcomeCode == "signature_untrusted_or_invalid",
+                "an invalid signature reports signature_untrusted_or_invalid");
+            Assert(BitdefenderInstallerTrust.Verify("Z:\\does\\not\\exist.exe").Success == false,
+                "a missing file can never pass the trust gate");
+
+            Console.WriteLine("== Bitdefender 2D: no verdict, summary or log line may carry the link ==");
+            var bdPrivateLink = "https://cloud.gravityzone.bitdefender.com/Packages/BSTWIN/0/setupdownloader_[PRIVATETOKEN].exe";
+            Assert(RuntimeDiagnostics.DescribeUrl(bdPrivateLink).IndexOf("PRIVATETOKEN", StringComparison.OrdinalIgnoreCase) < 0
+                   && RuntimeDiagnostics.DescribeUrl(bdPrivateLink).IndexOf("setupdownloader", StringComparison.OrdinalIgnoreCase) < 0,
+                "the URL describer drops the path, which is where the token lives");
+            var bdVerdict = BitdefenderInstaller.Describe(
+                BitdefenderInstallerTrust.EvaluatePolicy(true, "Contoso Ltd", "CN=Contoso Ltd"), 1603, false);
+            Assert(bdVerdict.IndexOf("PRIVATETOKEN", StringComparison.OrdinalIgnoreCase) < 0
+                   && bdVerdict.IndexOf("https://", StringComparison.OrdinalIgnoreCase) < 0,
+                "the installer verdict summary can never contain a link");
+
+            Console.WriteLine("== Bitdefender 2D: exit codes and reboot state are reported honestly ==");
+            Assert(BitdefenderInstaller.ClassifyExit(0, false) == "ok", "exit 0 is success");
+            Assert(BitdefenderInstaller.ClassifyExit(3010, false) == "reboot_required",
+                "ERROR_SUCCESS_REBOOT_REQUIRED is reported as reboot required, not plain success");
+            Assert(BitdefenderInstaller.ClassifyExit(0, true) == "reboot_required",
+                "a pending-reboot signal after a clean exit still reports reboot required");
+            Assert(BitdefenderInstaller.ClassifyExit(1603, false) == "installer_exit_nonzero", "a failing exit code is a failure");
+            Assert(BitdefenderInstaller.ClassifyExit(-1, false) == "installer_exit_nonzero", "a negative exit code is a failure");
+            Assert(BitdefenderInstaller.ClassifyExit(BitdefenderInstaller.TimeoutExitCode, false) == "installer_timeout",
+                "the timeout sentinel maps to its own outcome, never to success");
+            // The whole point of the slice: a started process is not a protected endpoint.
+            Assert(BitdefenderInstaller.ClassifyExit(0, false) != "succeeded"
+                   && BitdefenderInstaller.OutcomeIsSuccessClaim("ok") == false,
+                "no agent outcome ever claims the endpoint is protected");
+
+            Console.WriteLine("== Bitdefender 2D: an existing installation is never overwritten ==");
+            Assert(BitdefenderInstaller.EvaluateExistingInstall(true, "8.26.9.664") == "already_installed",
+                "a detected BEST installation reports already_installed");
+            Assert(BitdefenderInstaller.EvaluateExistingInstall(true, "") == "already_installed",
+                "a detected installation with no readable version is still already_installed");
+            Assert(BitdefenderInstaller.EvaluateExistingInstall(false, "") == "", "no installation means proceed");
+
+            Console.WriteLine("== Bitdefender 2D: competing security software is reported, never removed ==");
+            var bdPreflight = BitdefenderInstaller.DescribeCompetingSoftware(new[] { "Avast Business Antivirus", "Norton 360" });
+            Assert(bdPreflight.Contains("avast") || bdPreflight.Contains("Avast"),
+                "detected competing products are named in the preflight summary");
+            Assert(BitdefenderInstaller.DescribeCompetingSoftware(new string[0]).Contains("none"),
+                "no competing product reports none");
 
             Console.WriteLine();
             Console.WriteLine(_failed == 0

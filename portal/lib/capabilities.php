@@ -83,6 +83,13 @@ function mp_capabilities_registry(): array
         // recorded where the codebase documents it, per the R3 doctrine. The portal gates the
         // terminal button on this advertisement instead of trying and failing.
         'terminal' => ['label' => 'Interactive terminal (6.4)', 'platforms' => ['windows'], 'min_version' => '1.24.0'],
+        // Phase 2D Bitdefender Endpoint Security Tools deployment. 1.25.0 = the first agent
+        // build shipping BitdefenderInstaller (docs/PHASE_6_1F_BITDEFENDER_PHASE_2D_DEPLOYMENT.md)
+        // — the minimum is recorded where the codebase documents it, per the R3 doctrine.
+        // This capability exists so the install job can NEVER be satisfied by a generic
+        // execution capability: an agent with powershell_jobs, winget or LAN deploy and
+        // nothing else is refused, and so is every agent built before the compiled installer.
+        'bitdefender_install' => ['label' => 'Bitdefender BEST deployment (2D)', 'platforms' => ['windows'], 'min_version' => '1.25.0'],
     ];
 }
 
@@ -239,6 +246,11 @@ function mp_job_requirements(): array
         'lan_deploy'        => ['platforms' => ['windows'], 'capability' => 'lan_scan'],
         'host_isolate'      => ['platforms' => ['windows'], 'capability' => 'action_host_isolate'],
         'host_isolate_lift' => ['platforms' => ['windows'], 'capability' => 'action_host_isolate'],
+        // Phase 2D: downloads and runs the authorized Bitdefender installer through compiled,
+        // narrowly scoped agent code. It is deliberately its own job type with its own
+        // capability and its own version floor — it must never be expressible as a
+        // powershell/cmd payload, an automation template, a WinGet package or a LAN push.
+        'bitdefender_install' => ['platforms' => ['windows'], 'capability' => 'bitdefender_install', 'min_agent_version' => '1.25.0'],
     ];
 }
 

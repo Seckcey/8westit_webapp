@@ -131,6 +131,8 @@ function tenant_scoped_tables(): array
         'alert_workflows',
         'automation_approval_decisions',
         'automations',
+        'bitdefender_deployment_events',
+        'bitdefender_deployments',
         'clients',
         'maintenance_windows',
         'managed_customer_identity_bindings',

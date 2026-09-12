@@ -50,7 +50,7 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 25 rows, one planned zero-support row, exactly 15 recorded minimums', () => {
+test('the registry is the closed universe: 26 rows, one planned zero-support row, exactly 16 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
   // 6.1b b1: count moved 14 -> 15 (sensor_rw_canary); b2 moved its min null -> 1.12.0.
   // 6.2b: count moved 15 -> 16 (sensor_usb_storage); min moved 5 -> 6 (1.15.0 recorded).
@@ -60,7 +60,10 @@ test('the registry is the closed universe: 25 rows, one planned zero-support row
   // Phase 6.4 adds terminal (24 -> 25), min 14 -> 15 (1.24.0 = the first build shipping
   // TerminalManager, docs/PHASE_6_4_REALTIME_TERMINAL.md §7) — the portal gates the terminal
   // button on the advertisement instead of trying and failing.
-  assert.equal(rows.length, 25, `registry must hold exactly 25 capability rows (found ${rows.length})`);
+  // Bitdefender 2D adds bitdefender_install (25 -> 26), min 15 -> 16 (1.25.0 = the first build
+  // shipping the compiled installer, docs/PHASE_6_1F_BITDEFENDER_PHASE_2D_DEPLOYMENT.md). It is a
+  // dedicated capability precisely so no generic execution capability can satisfy the job.
+  assert.equal(rows.length, 26, `registry must hold exactly 26 capability rows (found ${rows.length})`);
   assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,
     'the planned Phase 6.1 sensor row must ship in the registry (the zero-support honesty proof)');
   assert.match(LIB, /'snmp_collector'\s+=> \['label' => '[^']*\(7\.3\)'[^\n]*'min_version' => '1\.17\.0'/,
@@ -79,7 +82,7 @@ test('the registry is the closed universe: 25 rows, one planned zero-support row
   assert.match(LIB, /'action_host_isolate' => \['label' => '[^']*\(6\.1c\)'/,
     'the 6.1c governed-isolation row must ship in the registry');
   const mins = LIB.match(/'min_version' => '[^']+'/g) || [];
-  assert.equal(mins.length, 15, `exactly the fifteen code-documented minimums may be recorded (found ${mins.length})`);
+  assert.equal(mins.length, 16, `exactly the sixteen code-documented minimums may be recorded (found ${mins.length})`);
   assert.match(LIB, /'terminal' => \['label' => '[^']*\(6\.4\)', 'platforms' => \['windows'\], 'min_version' => '1\.24\.0'\]/,
     'the 6.4 terminal row records its 1.24.0 minimum (= the first build shipping TerminalManager), Windows-only');
   assert.match(LIB, /'rustdesk_remote_in'\s+=> \[[^\n]*'min_version' => '1\.6\.0'/,
@@ -174,9 +177,9 @@ test('the Windows agent advertises a compile-time constant set and the harness p
   }
   assert.ok(!WORKER.includes('"sensor_script_signals"'),
     'the Windows agent must NOT advertise the planned 6.1 sensor before it exists');
-  assert.match(CSPROJ, /<Version>1\.24\.0<\/Version>/, 'the capability-advertising build is the Phase 6.4 terminal agent 1.24.0');
+  assert.match(CSPROJ, /<Version>1\.25\.0<\/Version>/, 'the capability-advertising build is the Bitdefender 2D agent 1.25.0');
   assert.match(HARNESS, /Worker\.AdvertisedCapabilities/, 'the harness must exercise the advertised set');
-  assert.match(HARNESS, /caps\.Length == 22/, 'the harness must pin the 22-key set (the prior 21 plus the 6.4 terminal)');
+  assert.match(HARNESS, /caps\.Length == 23/, 'the harness must pin the 23-key set (the prior 22 plus the 2D Bitdefender installer)');
   assert.match(HARNESS, /caps\.Contains\("sensor_av_posture"\)/, 'the harness must pin the shipped 6.1a sensor');
   assert.match(HARNESS, /caps\.Contains\("action_host_isolate"\)/, 'the harness must pin the shipped 6.1c i2 capability');
   assert.match(HARNESS, /!caps\.Contains\("sensor_script_signals"\)/, 'the harness must pin the honesty exclusion');

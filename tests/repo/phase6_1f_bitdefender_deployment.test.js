@@ -1,0 +1,297 @@
+'use strict';
+/**
+ * Phase 6.1f / Bitdefender 2D — deployment contract guard.
+ *
+ * This guard exists because the deployment surface is the first Milepost path that downloads and
+ * runs third-party software as SYSTEM. Every assertion below is a property that, if it silently
+ * stopped holding, would not fail any other test: a generic execution capability quietly
+ * satisfying the job, an old agent becoming eligible, a private installer link acquiring a
+ * storage location, or a switch drifting on in the sample config.
+ */
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { REPO_ROOT } = require('./_helpers');
+
+const IN_CI = process.env.GITHUB_ACTIONS === 'true';
+const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+const CAPS = read('portal/lib/capabilities.php');
+const DEPLOY = read('portal/lib/bitdefender_deploy.php');
+const GATEWAY = read('portal/lib/security_gateway.php');
+const CONFIG = read('portal/config/config.sample.php');
+
+const runPhp = (t, script, expected) => {
+  let stdout;
+  try {
+    stdout = execFileSync('php', [script], { cwd: REPO_ROOT, encoding: 'utf8' });
+  } catch (e) {
+    if (e && e.code === 'ENOENT') {
+      if (IN_CI) assert.fail(`php is unavailable in CI — ${script} must not skip`);
+      t.skip('php CLI not available locally');
+      return;
+    }
+    assert.fail(`${script} failed:\n${(e.stdout || '') + (e.stderr || '')}`);
+  }
+  assert.match(stdout, expected, stdout);
+};
+
+test('the hermetic Bitdefender deployment suite passes', (t) => {
+  runPhp(t, 'portal/tests/bitdefender_deploy_test.php', /BITDEFENDER PHASE 2D TESTS PASSED/);
+});
+
+test('the capability suite still passes with the new job type in the enum', (t) => {
+  runPhp(t, 'portal/tests/capabilities_test.php', /PHASE 6 R3 CAPABILITY TESTS PASSED/);
+});
+
+test('the install job has its own capability and its own version floor', () => {
+  assert.match(CAPS, /'bitdefender_install' => \['label' => '[^']+', 'platforms' => \['windows'\], 'min_version' => '1\.25\.0'\]/);
+  assert.match(
+    CAPS,
+    /'bitdefender_install' => \['platforms' => \['windows'\], 'capability' => 'bitdefender_install', 'min_agent_version' => '1\.25\.0'\]/,
+  );
+});
+
+test('the install job never rides a generic execution capability', () => {
+  // The job requirement line must name its own capability. If someone ever repoints it at
+  // powershell_jobs, winget or lan_scan, an already-deployed agent would instantly become
+  // eligible without shipping any installer code.
+  const requirement = CAPS.match(/'bitdefender_install' => \['platforms'[^\]]+\]/);
+  assert.ok(requirement, 'the bitdefender_install job requirement is missing');
+  for (const generic of ['powershell_jobs', 'winget_scan', 'action_winget_install', 'lan_scan', 'action_host_isolate']) {
+    assert.ok(!requirement[0].includes(generic), `bitdefender_install must not use ${generic}`);
+  }
+});
+
+test('deployment cannot be expressed as a generic command payload', () => {
+  // Nothing in the deployment library may name a shell, an interpreter or an automation surface.
+  for (const forbidden of ['powershell', 'cmd.exe', 'Invoke-', 'shell_exec', 'proc_open', 'automation_template']) {
+    assert.ok(!DEPLOY.toLowerCase().includes(forbidden.toLowerCase()),
+      `the deployment library must not reference ${forbidden}`);
+  }
+});
+
+test('only provider evidence can close a deployment', () => {
+  // succeeded must be reachable from edr_active and from nothing else. An agent-reported state
+  // reaching succeeded would mean "the installer exited 0" was accepted as "the endpoint is
+  // protected", which is the exact failure this slice is designed to prevent.
+  assert.match(DEPLOY, /'edr_active' => \['succeeded'\]/);
+  const forward = DEPLOY.slice(DEPLOY.indexOf('$forward = ['), DEPLOY.indexOf('];', DEPLOY.indexOf('$forward = [')));
+  const producers = forward.split('\n').filter((line) => line.includes("'succeeded'"));
+  assert.equal(producers.length, 1, `succeeded is reachable from more than one state:\n${producers.join('\n')}`);
+  assert.ok(producers[0].includes("'edr_active'"), producers[0]);
+});
+
+test('the deploy identity is a third, separately keyed, default-off credential', () => {
+  assert.match(CONFIG, /'deploy_enabled'\s*=>\s*false/);
+  assert.match(CONFIG, /'deploy_key_id'\s*=>\s*''/);
+  assert.match(CONFIG, /'deploy_hmac_secret'\s*=>\s*''/);
+  // It must be refused when it collides with either existing identity.
+  assert.match(GATEWAY, /\$keyId === \$read\['key_id'\]/);
+  assert.match(GATEWAY, /\$keyId === \$actionKeyId/);
+  assert.match(GATEWAY, /hash_equals\(\$read\['hmac_secret'\], \$secret\)/);
+  assert.match(GATEWAY, /hash_equals\(\$actionSecret, \$secret\)/);
+});
+
+test('deployment requires an administrator, not a technician', () => {
+  assert.match(DEPLOY, /=== 'admin'/);
+  assert.ok(!/'tech'/.test(DEPLOY.slice(DEPLOY.indexOf('function bd_deploy_role_allowed'), DEPLOY.indexOf('function bd_deploy_states'))),
+    'the role gate must not admit technicians');
+});
+
+test('no installer link may be persisted, rendered or logged by the portal', () => {
+  // The link exists in exactly one function's return value. Nothing may write it anywhere.
+  const linkFn = GATEWAY.slice(GATEWAY.indexOf('function mp_security_gateway_installation_link'));
+  for (const sink of ['audit(', '$_SESSION', 'error_log', 'file_put_contents', 'INSERT', 'UPDATE ']) {
+    assert.ok(!linkFn.includes(sink), `the installation link function must not reach ${sink}`);
+  }
+  // And the deployment library, which is what the page and API share, never handles one at all.
+  assert.ok(!/installation_link/.test(DEPLOY),
+    'the deployment library must never touch an installation link');
+});
+
+test('the package catalogue can never carry an installation link', () => {
+  assert.match(GATEWAY, /function mp_security_gateway_contains_installation_link/);
+  const readPackages = GATEWAY.slice(
+    GATEWAY.indexOf('function mp_security_gateway_read_packages'),
+    GATEWAY.indexOf('function mp_security_gateway_installation_link'),
+  );
+  assert.ok(readPackages.includes('mp_security_gateway_contains_installation_link'),
+    'the catalogue read must assert no link is present');
+});
+
+test('agent-reported outcomes are a closed vocabulary that can never carry free text', () => {
+  assert.match(DEPLOY, /function bd_deploy_outcome_code/);
+  assert.match(DEPLOY, /in_array\(\$value, bd_deploy_outcome_codes\(\), true\)\s*\n?\s*\?\s*\$value\s*\n?\s*:\s*'unknown_error'/);
+});
+
+/* ── agent-side contract ────────────────────────────────────────────────────────────── */
+const INSTALLER = read('agent/EightWestAgent/BitdefenderInstaller.cs');
+const WORKER = read('agent/EightWestAgent/Worker.cs');
+const RUSTDESK_TRUST = read('agent/EightWestAgent/RustDeskInstallerTrust.cs');
+const JOBRUNNER = read('agent/EightWestAgent/JobRunner.cs');
+const CSPROJ = read('agent/EightWestAgent/EightWestAgent.csproj');
+
+test('the installer never reaches a shell or an arbitrary command', () => {
+  // If any of these appear, the dedicated job type has become a general execution surface
+  // wearing a different name — which is the single thing this slice exists to prevent.
+  for (const forbidden of ['powershell', 'cmd.exe', 'EncodedCommand', 'ShellExecute = true', 'wscript', 'rundll32']) {
+    assert.ok(!INSTALLER.toLowerCase().includes(forbidden.toLowerCase()),
+      `BitdefenderInstaller must not reference ${forbidden}`);
+  }
+});
+
+test('the installer never uninstalls, stops or kills anything', () => {
+  // Removing a competing product is the selected GravityZone package's own approved behaviour,
+  // performed inside the vendor installer after the technician was warned. Never our code.
+  for (const forbidden of ['msiexec', 'Uninstall', 'taskkill', 'sc delete', 'ServiceController.Stop', '.Stop()']) {
+    assert.ok(!INSTALLER.includes(forbidden), `BitdefenderInstaller must not perform ${forbidden}`);
+  }
+});
+
+test('the only installer argument is the documented silent switch', () => {
+  const run = INSTALLER.slice(INSTALLER.indexOf('public static int RunSilently'), INSTALLER.indexOf('ScratchDirectory'));
+  assert.match(run, /new ProcessStartInfo\(installerPath, "\/silent"\)/,
+    'the argument string must be a literal, never built from a payload or provider value');
+  assert.ok(!/\+\s*(plan|payload|url|args)/i.test(run), 'no caller-supplied value may reach the command line');
+});
+
+test('the payload carries no url and no command, and is closed-world', () => {
+  const parse = INSTALLER.slice(INSTALLER.indexOf('public static BitdefenderInstallPlan ParsePayload'), INSTALLER.indexOf('private static bool IsPackageRef'));
+  assert.match(parse, /key != "deployment_id" && key != "package_ref" && key != "ticket"\) return null;/,
+    'an unexpected payload key must be a refusal, not an ignored extra');
+  for (const field of ['url', 'command', 'args', 'path', 'exe']) {
+    assert.ok(!new RegExp(`"${field}"`).test(parse), `the payload must not accept a ${field} field`);
+  }
+});
+
+test('the Bitdefender and RustDesk publisher allowlists are separate and cannot drift together', () => {
+  assert.match(INSTALLER, /AllowedIdentities[\s\S]{0,400}?BITDEFENDER/);
+  assert.ok(!INSTALLER.includes('PURSLANE') && !INSTALLER.includes('RUSTDESK'),
+    'the Bitdefender gate must not admit the RustDesk vendor identities');
+  assert.ok(!RUSTDESK_TRUST.includes('BITDEFENDER'),
+    'the RustDesk gate must not admit the Bitdefender vendor identity');
+  // Both must use the same single reviewed WinVerifyTrust call rather than a second P/Invoke.
+  assert.match(INSTALLER, /RustDeskInstallerTrust\.VerifyEmbeddedSignature\(path\)/);
+  assert.equal((INSTALLER.match(/DllImport/g) || []).length, 0,
+    'the Bitdefender trust gate must not carry its own copy of the trust P/Invoke');
+});
+
+test('a trusted signature alone is never sufficient', () => {
+  assert.match(INSTALLER, /public bool Success => SignatureTrusted && SignerAllowed;/,
+    'both the chain and the publisher allowlist must hold');
+});
+
+test('the agent advertises the capability and dispatches the job through its own handler', () => {
+  const advertised = WORKER.slice(WORKER.indexOf('AdvertisedCapabilities'), WORKER.indexOf('Heartbeat body'));
+  assert.ok(advertised.includes('"bitdefender_install"'),
+    'the capability must be advertised now that the handler ships');
+  assert.match(WORKER, /if \(type == "bitdefender_install"\)/);
+  assert.match(WORKER, /BackgroundWork\.Start\("BitdefenderInstall"/,
+    'a vendor install can take many minutes and must not stall the heartbeat loop');
+  assert.match(WORKER, /JobRunner\.ExecGate\.Wait\(\);[\s\S]{0,200}?RunBitdefenderInstall/,
+    'the install must hold the process-wide execution gate like every other SYSTEM operation');
+});
+
+test('the install job never reaches the generic JobRunner shell dispatcher', () => {
+  // JobRunner.Execute is the switch that maps a job type onto a shell. bitdefender_install must
+  // never appear there: the Worker owns it precisely so there is no path from this job type to
+  // powershell.exe or cmd.exe.
+  assert.ok(!JOBRUNNER.includes('bitdefender'),
+    'JobRunner must not know about the Bitdefender job type at all');
+  const execute = JOBRUNNER.slice(JOBRUNNER.indexOf('public static JobResult Execute'), JOBRUNNER.indexOf('private static JobResult RunPowerShell'));
+  assert.ok(!execute.includes('bitdefender'), 'the shell dispatcher must not admit the install job');
+});
+
+test('the agent never logs, stores or returns the installation link', () => {
+  const handler = WORKER.slice(WORKER.indexOf('private JobResult RunBitdefenderInstall'), WORKER.indexOf('private void CompletePolledJob'));
+  assert.match(handler, /link = null;/, 'the only reference to the link is dropped as soon as it is used');
+  for (const sink of ['Log.Info("' , 'Log.Warn("']) {
+    const calls = handler.split(sink).slice(1).map((c) => c.slice(0, 120));
+    for (const call of calls) {
+      assert.ok(!/link/.test(call), `a log call may not reference the link: ${call}`);
+    }
+  }
+  assert.ok(!/_state\.[A-Za-z]*[Ll]ink/.test(handler), 'the link must never be written to agent state');
+});
+
+test('the agent outcome vocabulary is closed and mirrors the portal', () => {
+  assert.match(INSTALLER, /OutcomeCodes\.Contains\(value\) \? value : "unknown_error";/);
+  // Both sides must agree, or an outcome the agent reports would be silently discarded.
+  const agentCodes = (INSTALLER.match(/OutcomeCodes =[\s\S]*?\};/) || [''])[0].match(/"([a-z_]+)"/g) || [];
+  const portalCodes = (DEPLOY.match(/function bd_deploy_outcome_codes\(\)[\s\S]*?\];/) || [''])[0].match(/'([a-z_]+)'/g) || [];
+  const norm = (list, q) => list.map((v) => v.split(q).join('')).sort();
+  assert.deepStrictEqual(norm(agentCodes, '"'), norm(portalCodes, "'"),
+    'the agent and portal outcome vocabularies have diverged');
+});
+
+test('the agent build that ships the installer is 1.25.0, matching the registry minimum', () => {
+  assert.match(CSPROJ, /<Version>1\.25\.0<\/Version>/);
+  assert.match(CAPS, /'bitdefender_install' => \['label' => '[^']+', 'platforms' => \['windows'\], 'min_version' => '1\.25\.0'\]/);
+});
+
+/* ── technician UI ──────────────────────────────────────────────────────────────────── */
+const AGENT_PAGE = read('portal/public/agent.php');
+const STORE = read('portal/lib/bitdefender_deploy_store.php');
+
+test('the deployment section is absent, not disabled, when deployment is unavailable', () => {
+  const closure = AGENT_PAGE.slice(AGENT_PAGE.indexOf('$render_bitdefender = function'), AGENT_PAGE.indexOf('$render_runcmd = function'));
+  assert.match(closure, /if \(\$bdContext === null\) return;/,
+    'a page that cannot deploy must render nothing rather than a control nobody can explain');
+});
+
+test('the deployment form is CSRF-protected and requires the typed confirmation', () => {
+  const closure = AGENT_PAGE.slice(AGENT_PAGE.indexOf('$render_bitdefender = function'), AGENT_PAGE.indexOf('$render_runcmd = function'));
+  assert.match(closure, /name="csrf" value="<\?= e\(\$csrf\) \?>"/);
+  assert.match(closure, /name="action" value="bitdefender_deploy"/);
+  assert.match(closure, /name="confirm"[^>]*required/);
+  assert.match(closure, /bd_deploy_confirmation\(\)/, 'the confirmation phrase must come from the one definition');
+});
+
+test('the browser can never choose the package facts that get recorded', () => {
+  // The form submits only a package reference. The name and the competitor-removal fact that
+  // reach the ledger are taken from the catalogue the gateway returns at submit time, so a stale
+  // or forged reference cannot smuggle a different package or a reassuring warning.
+  const handler = STORE.slice(STORE.indexOf('function bd_deploy_handle_request'), STORE.indexOf('function bd_deploy_reason_text'));
+  assert.match(handler, /bd_deploy_page_context\(\$pdo, \$agentRow, \$user, \$rawConfig\)/,
+    'the handler must re-read the live catalogue, not trust the form');
+  assert.match(handler, /hash_equals\(\(string\)\$package\['package_ref'\], \$packageRef\)/);
+  assert.match(handler, /bd_deploy_create\(\s*\n?\s*\$pdo,\s*\n?\s*\(int\)\$agentRow\['id'\],\s*\n?\s*\$chosen,/,
+    'the package passed to create must be the gateway-sourced row, never the posted one');
+  for (const posted of ["$post['name']", "$post['package_name']", "$post['removes"]) {
+    assert.ok(!handler.includes(posted), `the handler must not read ${posted} from the browser`);
+  }
+});
+
+test('the deployment action is admin-only and confirmed before anything is minted', () => {
+  const handler = STORE.slice(STORE.indexOf('function bd_deploy_handle_request'), STORE.indexOf('function bd_deploy_reason_text'));
+  const roleAt = handler.indexOf('bd_deploy_role_allowed');
+  const confirmAt = handler.indexOf('hash_equals(bd_deploy_confirmation()');
+  const createAt = handler.indexOf('bd_deploy_create(');
+  assert.ok(roleAt > 0 && confirmAt > roleAt && createAt > confirmAt,
+    'role, then confirmation, then creation — in that order');
+});
+
+test('no installer link can reach the endpoint page', () => {
+  for (const forbidden of ['installation_link', 'installLinkWindows', 'setupdownloader']) {
+    assert.ok(!AGENT_PAGE.includes(forbidden), `agent.php must never reference ${forbidden}`);
+  }
+});
+
+test('every provider-derived string rendered on the page is escaped', () => {
+  const closure = AGENT_PAGE.slice(AGENT_PAGE.indexOf('$render_bitdefender = function'), AGENT_PAGE.indexOf('$render_runcmd = function'));
+  const echoes = closure.match(/<\?=\s*[^?]*\?>/g) || [];
+  assert.ok(echoes.length > 0, 'the section renders nothing — the guard would pass vacuously');
+  for (const echo of echoes) {
+    assert.match(echo, /<\?=\s*e\(/, `unescaped output in the deployment section: ${echo}`);
+  }
+});
+
+test('the deployment request is audited with its package and removal behaviour', () => {
+  const handler = STORE.slice(STORE.indexOf('function bd_deploy_handle_request'), STORE.indexOf('function bd_deploy_reason_text'));
+  assert.match(handler, /audit\(/);
+  assert.match(handler, /'bitdefender_deploy_request'/);
+  assert.match(handler, /removes_competitors=/,
+    'the audit must record whether the chosen package removes other security software');
+});

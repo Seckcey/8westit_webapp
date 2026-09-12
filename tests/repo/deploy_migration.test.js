@@ -10,7 +10,7 @@
  *      checksum-mismatch refusal, unexpected-existing-table refusal, tenant-provisioning DDL/receipt
  *      crash recovery with a verified pre-DDL intent, no credential leak);
  *   2. there is NO DRIFT between the migration file, the shell catalog pins, and the PHP applier pins;
- *   3. the mechanism is a FIXED twenty-eight-id selection (phase4a4_approval_table + phase4a8_assistant_enum +
+ *   3. the mechanism is a FIXED twenty-nine-id selection (phase4a4_approval_table + phase4a8_assistant_enum +
  *      phase6_1c_isolation + phase6_1c_jobs_enum + phase7_t2_tenancy + phase7_t6_tenant_settings +
  *      tenant_provision_requests + onboarding_tutorial_state + phase3_recurring_patching +
  *      phase7_3_snmp_foundation + phase7_3_snmp_client_secrets + phase7_3_snmp_health_monitoring +
@@ -2160,8 +2160,8 @@ test('Self-Healing v2 protected recovery is policies-first, empty-before-receipt
     'fresh/resumed apply must explicitly close the two-table empty postcondition');
 });
 
-test('the catalog is a fixed twenty-eight-id selection with no arbitrary path/SQL/command input', () => {
-  // The catalog legitimately pins EXACTLY twenty-eight migrations (4A.4 table + 4A.8 ENUM widen + 6.1c isolation
+test('the catalog is a fixed twenty-nine-id selection with no arbitrary path/SQL/command input', () => {
+  // The catalog legitimately pins EXACTLY twenty-nine migrations (4A.4 table + 4A.8 ENUM widen + 6.1c isolation
   // column/seed + 6.1c jobs.job_type ENUM widen + the Phase 7 T-2 tenancy schema + the Phase 7 T-6
   // tenant_settings table — the fifth was added deliberately under founder ruling R1, which requires
   // tenancy migrations to ship through the PROTECTED mechanism rather than an ad-hoc SSH session, and
@@ -2182,7 +2182,10 @@ test('the catalog is a fixed twenty-eight-id selection with no arbitrary path/SQ
   // binding/outbox foundation, the twenty-fifth is Westy's dedicated provider-health and failure-only
   // outbox pair, the twenty-sixth is the Phase 6.3 Westy diagnostics per-user permission column
   // plus the tenant-owned session and append-only probe-ledger tables, and the twenty-eightth is the
-  // Phase 6.3b session-owned append-only Westy diagnostics follow-up ledger). The guard
+  // Phase 6.3b session-owned append-only Westy diagnostics follow-up ledger, and the
+  // twenty-ninth is the Bitdefender Phase 2D deployment ledger — the FIRST protected
+  // migration that also touches a live production table, widening the jobs.job_type ENUM,
+  // which is why its contract pins that statement's entire text). The guard
   // pins that exact set: still fixed-selection-only, still no arbitrary path/SQL/command input.
   const knownBlock = (LIBM.match(/mpm_is_known_id\(\)\s*\{([\s\S]*?)\n\}/) || [])[1] || '';
   const knownIds = knownBlock.match(/\$MPM_ID_[A-Z0-9_]+/g) || [];
@@ -2196,8 +2199,10 @@ test('the catalog is a fixed twenty-eight-id selection with no arbitrary path/SQ
     '$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION', '$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX', '$MPM_ID_SMARTER_ALERTS',
     '$MPM_ID_MANAGED_CUSTOMER_OUTBOX', '$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX',
     '$MPM_ID_WESTY_FAILURE_OUTBOX', '$MPM_ID_WESTY_DIAGNOSTICS', '$MPM_ID_WESTY_DIAG_FOLLOWUPS', '$MPM_ID_WESTY_ALERT_WORKFLOWS',
-  ], 'mpm_is_known_id must accept exactly the twenty-eight pinned identifiers (and nothing else)');
+    '$MPM_ID_BITDEFENDER_DEPLOYMENTS',
+  ], 'mpm_is_known_id must accept exactly the twenty-nine pinned identifiers (and nothing else)');
   assert.ok(LIBM.includes('MPM_ID_PHASE4A4="phase4a4_approval_table"'), 'the 4A.4 migration id must be pinned');
+  assert.ok(LIBM.includes('MPM_ID_BITDEFENDER_DEPLOYMENTS="bitdefender_deployments"'), 'the Bitdefender 2D migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE4A8="phase4a8_assistant_enum"'), 'the 4A.8 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE6_1C="phase6_1c_isolation"'), 'the 6.1c migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE6_1C_JE="phase6_1c_jobs_enum"'), 'the 6.1c jobs-enum migration id must be pinned');
@@ -2224,16 +2229,16 @@ test('the catalog is a fixed twenty-eight-id selection with no arbitrary path/SQ
   assert.ok(LIBM.includes('MPM_ID_WESTY_FAILURE_OUTBOX="westy_failure_outbox"'), 'the Westy failure outbox migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_WESTY_DIAGNOSTICS="westy_diagnostics"'), 'the Westy diagnostics migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_WESTY_DIAG_FOLLOWUPS="westy_diag_followups"'), 'the Westy diagnostics follow-ups migration id must be pinned');
-  // Exactly twenty-eight catalog ids exist; growth requires this guard to change intentionally.
+  // Exactly twenty-nine catalog ids exist; growth requires this guard to change intentionally.
   const idDefs = LIBM.match(/MPM_ID_[A-Z0-9_]+="/g) || [];
   assert.deepEqual([...new Set(idDefs)].sort(),
-    ['MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX="', 'MPM_ID_MANAGED_CUSTOMER_OUTBOX="', 'MPM_ID_ONBOARDING_TUTORIAL="', 'MPM_ID_PHASE3_PATCHING="', 'MPM_ID_PHASE4A4="', 'MPM_ID_PHASE4A8="', 'MPM_ID_PHASE6_1C="', 'MPM_ID_PHASE6_1C_JE="', 'MPM_ID_PHASE7_3_SNMP="', 'MPM_ID_PHASE7_3_SNMP_ALERTS="', 'MPM_ID_PHASE7_3_SNMP_CLIENT="', 'MPM_ID_PHASE7_3_SNMP_HEALTH="', 'MPM_ID_PHASE7_3_SNMP_IFH="', 'MPM_ID_PHASE7_3_SNMP_INTERFACES="', 'MPM_ID_PHASE7_3_SNMP_LLDP="', 'MPM_ID_PHASE7_3_SNMP_NRULES="', 'MPM_ID_PHASE7_T2="', 'MPM_ID_PHASE7_T6="', 'MPM_ID_SCRIPT_CATALOG_PROVENANCE="', 'MPM_ID_SCRIPT_COMMUNITY_FOUNDATION="', 'MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX="', 'MPM_ID_SELF_HEALING_V2="', 'MPM_ID_SMARTER_ALERTS="', 'MPM_ID_TENANT_PROVISION="', 'MPM_ID_WESTY_ALERT_WORKFLOWS="', 'MPM_ID_WESTY_DIAGNOSTICS="', 'MPM_ID_WESTY_DIAG_FOLLOWUPS="', 'MPM_ID_WESTY_FAILURE_OUTBOX="'],
-    'the catalog must contain EXACTLY the twenty-eight pinned migration ids');
+    ['MPM_ID_BITDEFENDER_DEPLOYMENTS="', 'MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX="', 'MPM_ID_MANAGED_CUSTOMER_OUTBOX="', 'MPM_ID_ONBOARDING_TUTORIAL="', 'MPM_ID_PHASE3_PATCHING="', 'MPM_ID_PHASE4A4="', 'MPM_ID_PHASE4A8="', 'MPM_ID_PHASE6_1C="', 'MPM_ID_PHASE6_1C_JE="', 'MPM_ID_PHASE7_3_SNMP="', 'MPM_ID_PHASE7_3_SNMP_ALERTS="', 'MPM_ID_PHASE7_3_SNMP_CLIENT="', 'MPM_ID_PHASE7_3_SNMP_HEALTH="', 'MPM_ID_PHASE7_3_SNMP_IFH="', 'MPM_ID_PHASE7_3_SNMP_INTERFACES="', 'MPM_ID_PHASE7_3_SNMP_LLDP="', 'MPM_ID_PHASE7_3_SNMP_NRULES="', 'MPM_ID_PHASE7_T2="', 'MPM_ID_PHASE7_T6="', 'MPM_ID_SCRIPT_CATALOG_PROVENANCE="', 'MPM_ID_SCRIPT_COMMUNITY_FOUNDATION="', 'MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX="', 'MPM_ID_SELF_HEALING_V2="', 'MPM_ID_SMARTER_ALERTS="', 'MPM_ID_TENANT_PROVISION="', 'MPM_ID_WESTY_ALERT_WORKFLOWS="', 'MPM_ID_WESTY_DIAGNOSTICS="', 'MPM_ID_WESTY_DIAG_FOLLOWUPS="', 'MPM_ID_WESTY_FAILURE_OUTBOX="'],
+    'the catalog must contain EXACTLY the twenty-nine pinned migration ids');
   // EVERY id resolves through its OWN explicit mpm_field branch. A trailing catch-all branch used to hand
   // back the LAST entry's path + checksums, so an id added to mpm_is_known_id but forgotten in mpm_field
   // would have silently built and verified a DIFFERENT migration under the new label.
   const fieldIds = LIBM.match(/\$id" == "\$MPM_ID_[A-Z0-9_]+"/g) || [];
-  assert.equal([...new Set(fieldIds)].length, 28, 'mpm_field must branch explicitly on all twenty-eight ids');
+  assert.equal([...new Set(fieldIds)].length, 29, 'mpm_field must branch explicitly on all twenty-nine ids');
   assert.match(LIBM, /mp_die "migration id has no pinned fields: refused"/,
     'mpm_field must fail closed instead of falling through to another entry’s pins');
   // build + remote refuse an unknown id up front.
