@@ -350,7 +350,7 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(STATE, /public bool Isolated \{ get; set; \} = false;/, 'the isolated flag persists in AgentState');
   assert.match(STATE, /public string IsolationEvent \{ get; set; \} = "";/, 'the pending event persists (survives a crash before the next heartbeat)');
   assert.match(STATE, /public string IsolationCapturedOutbound \{ get; set; \} = "";/, 'the captured profile actions persist (i5 — restorable after any crash)');
-  assert.match(HARNESS, /caps\.Length == 22/, 'the harness pins the 22-key advertised set after adding the 6.4 terminal');
+  assert.match(HARNESS, /caps\.Length == 23/, 'the harness pins the 23-key advertised set after adding the 2D Bitdefender installer');
   assert.match(HARNESS, /IsolationManager\.BuildRuleSet\(/, 'the harness exercises the rule-set builder');
   assert.match(HARNESS, /IsolationManager\.DeadManDue\(/, 'the harness exercises the dead-man boundary');
   assert.match(HARNESS, /IsolationManager\.AllowlistChanged\(/, 'the harness exercises the re-resolve differ');

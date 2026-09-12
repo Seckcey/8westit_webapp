@@ -28,6 +28,19 @@ function bd_deploy_confirmation(): string
     return 'INSTALL BITDEFENDER';
 }
 
+/**
+ * The stable idempotency key this deployment presents to the gateway.
+ *
+ * Stable per deployment on purpose: if an agent's link request is retried after a transport
+ * failure, the gateway sees the same request identity rather than a fresh one. It is derived
+ * rather than random so it survives without another stored column, and it is not a secret —
+ * the ticket is what authenticates the exchange.
+ */
+function bd_deploy_gateway_idempotency(int $deploymentId): string
+{
+    return sprintf('bd-deploy-%012d', max(0, $deploymentId));
+}
+
 /** The agent capability and job type this slice owns. Never a generic execution surface. */
 function bd_deploy_job_type(): string
 {

@@ -16,8 +16,10 @@ What does **not** exist yet, and must not be described as if it does:
 | Deployment state machine, eligibility, matching | **built**, called by nothing yet |
 | Database schema (migration artifact) | **written**, registered with **no applier**, applied **nowhere** |
 | Protected migration tooling | **not written** |
-| Technician UI and API endpoints | **not written** |
-| Windows agent installer code | **built**, not wired into the job loop, capability **not advertised** |
+| Agent-channel API endpoint (`api/bd_install.php`) | **built**, reachable only by an authenticated agent holding the job |
+| Deployment ledger persistence + tenancy registration | **built** |
+| Technician UI | **not written** — nothing can start a deployment yet |
+| Windows agent installer code | **built and wired**, capability advertised |
 | Signed agent release 1.25.0 | **not built** — the version is bumped, no release cut |
 | Production configuration, canary, rollout | **not started** |
 
@@ -188,9 +190,23 @@ Nothing in the installer uninstalls, stops or kills anything. If a competing pro
 that is the selected package's own approved behaviour, performed inside the vendor's installer,
 after the technician was warned.
 
-**The agent does not yet advertise the capability and does not dispatch the job.** Until the
-portal endpoints and the job handler ship, no agent may advertise it — the portal then refuses to
-mint, so the job cannot exist at all.
+The agent now advertises the capability and dispatches the job through its own Worker handler,
+on a background thread, holding the process-wide execution gate. The job type deliberately never
+reaches `JobRunner.Execute` — that switch is what maps a job onto a shell, and a guard asserts
+`JobRunner` does not know this job type exists.
+
+**Nothing can start a deployment yet**: there is no technician UI, so no `bitdefender_install`
+job can be minted. The endpoint is reachable only by an authenticated agent presenting a job it
+already holds.
+
+### How the link reaches the agent
+
+The job payload carries `deployment_id`, `package_ref` and a one-shot `ticket` — no URL. The agent
+POSTs the ticket to `api/bd_install.php`, which re-checks both kill switches *at the moment of
+delivery* (so turning deployment off stops links for work already queued), asks the gateway for the
+link as the authorizing operator, and consumes the ticket with an atomic UPDATE guarded on
+`link_delivered_at IS NULL`. A replay updates zero rows and gets nothing — there is no
+read-then-write window. Only the SHA-256 of the ticket is stored, never the ticket itself.
 
 ## Verification performed for this slice
 

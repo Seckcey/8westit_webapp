@@ -179,7 +179,7 @@ test('the Windows agent advertises a compile-time constant set and the harness p
     'the Windows agent must NOT advertise the planned 6.1 sensor before it exists');
   assert.match(CSPROJ, /<Version>1\.25\.0<\/Version>/, 'the capability-advertising build is the Bitdefender 2D agent 1.25.0');
   assert.match(HARNESS, /Worker\.AdvertisedCapabilities/, 'the harness must exercise the advertised set');
-  assert.match(HARNESS, /caps\.Length == 22/, 'the harness must pin the 22-key set (the prior 21 plus the 6.4 terminal)');
+  assert.match(HARNESS, /caps\.Length == 23/, 'the harness must pin the 23-key set (the prior 22 plus the 2D Bitdefender installer)');
   assert.match(HARNESS, /caps\.Contains\("sensor_av_posture"\)/, 'the harness must pin the shipped 6.1a sensor');
   assert.match(HARNESS, /caps\.Contains\("action_host_isolate"\)/, 'the harness must pin the shipped 6.1c i2 capability');
   assert.match(HARNESS, /!caps\.Contains\("sensor_script_signals"\)/, 'the harness must pin the honesty exclusion');

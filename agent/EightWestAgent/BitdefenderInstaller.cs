@@ -248,6 +248,24 @@ namespace EightWest.Agent
         /// </summary>
         public static bool OutcomeIsSuccessClaim(string outcome) => false;
 
+        /// <summary>
+        /// The closed outcome vocabulary, mirroring the portal's bd_deploy_outcome_codes(). Anything
+        /// outside it collapses to unknown_error, so no agent or vendor text can ever reach the
+        /// ledger — agent output can contain the installer URL.
+        /// </summary>
+        private static readonly HashSet<string> OutcomeCodes =
+            new HashSet<string>(StringComparer.Ordinal)
+            {
+                "ok", "already_installed", "link_unavailable", "download_failed", "download_too_large",
+                "signature_untrusted_or_invalid", "signer_not_allowed", "installer_exit_nonzero",
+                "installer_timeout", "reboot_required", "prerequisite_missing",
+                "incompatible_security_software", "insufficient_disk_space",
+                "another_install_in_progress", "canceled", "unknown_error",
+            };
+
+        public static string ClassifyOutcomeCode(string value)
+            => value != null && OutcomeCodes.Contains(value) ? value : "unknown_error";
+
         /// <summary>An existing installation is reported and left alone. It is never overwritten.</summary>
         public static string EvaluateExistingInstall(bool installed, string version)
             => installed ? "already_installed" : "";

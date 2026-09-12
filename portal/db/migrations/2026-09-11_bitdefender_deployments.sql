@@ -22,6 +22,11 @@
       unique index, so any number of finished deployments coexist while at most one may be live.
       This is the containment guarantee, enforced below the application rather than in it.
 
+      ticket_hash is the SHA-256 of the agent's one-shot ticket. The RAW ticket exists only in the
+      job payload the agent claims — the same shape as lan_deploy storing a credential reference
+      rather than a password. link_delivered_at is the consumption marker: the exchange is an
+      atomic UPDATE guarded on it being NULL, so a replayed ticket finds nothing left to consume.
+
    2. bitdefender_deployment_events — the append-only transition history behind the technician's
       audit view. reason_code is a bounded code from the application's closed vocabulary; agent
       output is never stored, because agent output can contain the private installer URL.
@@ -52,6 +57,7 @@ CREATE TABLE IF NOT EXISTS bitdefender_deployments (
   correlation_id VARCHAR(80) NOT NULL,
   idempotency_key VARCHAR(80) NOT NULL,
   requested_by INT UNSIGNED NOT NULL,
+  ticket_hash CHAR(64) NOT NULL,
   link_issued_at DATETIME NULL,
   link_delivered_at DATETIME NULL,
   installer_exit_code INT NULL,

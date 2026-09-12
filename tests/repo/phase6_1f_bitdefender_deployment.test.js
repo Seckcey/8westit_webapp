@@ -130,6 +130,7 @@ test('agent-reported outcomes are a closed vocabulary that can never carry free 
 const INSTALLER = read('agent/EightWestAgent/BitdefenderInstaller.cs');
 const WORKER = read('agent/EightWestAgent/Worker.cs');
 const RUSTDESK_TRUST = read('agent/EightWestAgent/RustDeskInstallerTrust.cs');
+const JOBRUNNER = read('agent/EightWestAgent/JobRunner.cs');
 const CSPROJ = read('agent/EightWestAgent/EightWestAgent.csproj');
 
 test('the installer never reaches a shell or an arbitrary command', () => {
@@ -182,15 +183,47 @@ test('a trusted signature alone is never sufficient', () => {
     'both the chain and the publisher allowlist must hold');
 });
 
-test('the agent does not yet advertise the capability or dispatch the job', () => {
-  // This slice ships the compiled installer only. Until the portal endpoints and the job handler
-  // land, no agent may advertise the capability — the portal then refuses to mint, so the job
-  // cannot exist at all. Advertising early would open the surface before it can be served.
+test('the agent advertises the capability and dispatches the job through its own handler', () => {
   const advertised = WORKER.slice(WORKER.indexOf('AdvertisedCapabilities'), WORKER.indexOf('Heartbeat body'));
-  assert.ok(!advertised.includes('bitdefender_install'),
-    'bitdefender_install must not be advertised until the job handler ships');
-  assert.ok(!WORKER.includes('bitdefender_install'),
-    'the worker must not dispatch the job until its handler and portal endpoints ship');
+  assert.ok(advertised.includes('"bitdefender_install"'),
+    'the capability must be advertised now that the handler ships');
+  assert.match(WORKER, /if \(type == "bitdefender_install"\)/);
+  assert.match(WORKER, /BackgroundWork\.Start\("BitdefenderInstall"/,
+    'a vendor install can take many minutes and must not stall the heartbeat loop');
+  assert.match(WORKER, /JobRunner\.ExecGate\.Wait\(\);[\s\S]{0,200}?RunBitdefenderInstall/,
+    'the install must hold the process-wide execution gate like every other SYSTEM operation');
+});
+
+test('the install job never reaches the generic JobRunner shell dispatcher', () => {
+  // JobRunner.Execute is the switch that maps a job type onto a shell. bitdefender_install must
+  // never appear there: the Worker owns it precisely so there is no path from this job type to
+  // powershell.exe or cmd.exe.
+  assert.ok(!JOBRUNNER.includes('bitdefender'),
+    'JobRunner must not know about the Bitdefender job type at all');
+  const execute = JOBRUNNER.slice(JOBRUNNER.indexOf('public static JobResult Execute'), JOBRUNNER.indexOf('private static JobResult RunPowerShell'));
+  assert.ok(!execute.includes('bitdefender'), 'the shell dispatcher must not admit the install job');
+});
+
+test('the agent never logs, stores or returns the installation link', () => {
+  const handler = WORKER.slice(WORKER.indexOf('private JobResult RunBitdefenderInstall'), WORKER.indexOf('private void CompletePolledJob'));
+  assert.match(handler, /link = null;/, 'the only reference to the link is dropped as soon as it is used');
+  for (const sink of ['Log.Info("' , 'Log.Warn("']) {
+    const calls = handler.split(sink).slice(1).map((c) => c.slice(0, 120));
+    for (const call of calls) {
+      assert.ok(!/link/.test(call), `a log call may not reference the link: ${call}`);
+    }
+  }
+  assert.ok(!/_state\.[A-Za-z]*[Ll]ink/.test(handler), 'the link must never be written to agent state');
+});
+
+test('the agent outcome vocabulary is closed and mirrors the portal', () => {
+  assert.match(INSTALLER, /OutcomeCodes\.Contains\(value\) \? value : "unknown_error";/);
+  // Both sides must agree, or an outcome the agent reports would be silently discarded.
+  const agentCodes = (INSTALLER.match(/OutcomeCodes =[\s\S]*?\};/) || [''])[0].match(/"([a-z_]+)"/g) || [];
+  const portalCodes = (DEPLOY.match(/function bd_deploy_outcome_codes\(\)[\s\S]*?\];/) || [''])[0].match(/'([a-z_]+)'/g) || [];
+  const norm = (list, q) => list.map((v) => v.split(q).join('')).sort();
+  assert.deepStrictEqual(norm(agentCodes, '"'), norm(portalCodes, "'"),
+    'the agent and portal outcome vocabularies have diverged');
 });
 
 test('the agent build that ships the installer is 1.25.0, matching the registry minimum', () => {

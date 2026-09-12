@@ -930,6 +930,9 @@ namespace EightWest.Agent
         /// "action_host_isolate" (1.11.0) now that IsolationManager ships — the portal refuses to
         /// dispatch host_isolate/host_isolate_lift to any agent not advertising it; the planned 6.1
         /// script-signal sensor stays deliberately ABSENT until it ships (advertise only what exists).
+        /// 2D adds "bitdefender_install" (1.25.0) now that BitdefenderInstaller ships — the portal
+        /// refuses to mint the job for any agent that does not advertise it, so an older build in
+        /// the fleet can never receive an installer job.
         /// 6.4 adds "terminal" (1.24.0) now that TerminalManager ships — the portal gates its
         /// terminal button on it instead of trying and failing.
         /// </summary>
@@ -957,6 +960,7 @@ namespace EightWest.Agent
             "sensor_rw_canary",
             "sensor_usb_storage",
             "terminal",
+            "bitdefender_install",
         };
 
         /// <summary>
@@ -1235,6 +1239,36 @@ namespace EightWest.Agent
                         finally { JobRunner.ExecGate.Release(); }
                         CompletePolledJob(id, wr, type);
                     }
+                    continue;
+                }
+
+                // Bitdefender deployment (Phase 2D): handled here in the Worker because it needs the
+                // API (to exchange its one-shot ticket for a private installation link), never in
+                // JobRunner — there is deliberately no path from this job type to a shell. Runs on a
+                // BACKGROUND thread on the patch_install model: a download plus a vendor install can
+                // take many minutes and must never stall the heartbeat loop. MarkJobSeen FIRST.
+                if (type == "bitdefender_install")
+                {
+                    if (id != 0) _state.MarkJobSeen(id);
+                    int bdJobId = id; string bdPayload = payload;
+                    BackgroundWork.Start("BitdefenderInstall", () =>
+                    {
+                        JobResult br;
+                        JobRunner.ExecGate.Wait();
+                        try { br = RunBitdefenderInstall(bdJobId, bdPayload); }
+                        catch (Exception ex)
+                        {
+                            br = new JobResult
+                            {
+                                Success = false,
+                                ExitCode = -1,
+                                Output = "outcome=unknown_error " + RuntimeDiagnostics.SafeToken(ex.GetType().Name, 80),
+                            };
+                        }
+                        finally { JobRunner.ExecGate.Release(); }
+                        CompletePolledJob(bdJobId, br, "bitdefender_install");
+                    });
+                    Log.Info($"bitdefender_install job {id} started (background thread).");
                     continue;
                 }
 
@@ -1799,6 +1833,143 @@ namespace EightWest.Agent
                 catch (Exception ex) { Log.Warn("winget scan/report failed: " + ex.Message); }
                 finally { JobRunner.ExecGate.Release(); _wingetScanBusy = false; }
             });
+        }
+
+        /// <summary>
+        /// job_type bitdefender_install: exchange the one-shot ticket for the private installation
+        /// link, prove the downloaded file, run it silently, and report a bounded outcome.
+        ///
+        /// The link is held in one local variable for the length of one download and is never
+        /// logged, never written to state, and never placed in the job result. Every string this
+        /// method reports is a code from the closed vocabulary the portal accepts.
+        ///
+        /// This method cannot succeed a deployment. The portal decides that from GravityZone's own
+        /// evidence; the best outcome reportable here is "the installer ran and exited cleanly".
+        /// </summary>
+        private JobResult RunBitdefenderInstall(int jobId, string payload)
+        {
+            var plan = BitdefenderInstaller.ParsePayload(payload);
+            if (plan == null)
+                return BitdefenderOutcome(jobId, "unknown_error", null, false, "Invalid bitdefender_install payload.");
+
+            // Idempotent by design: an endpoint that already runs Bitdefender is reported, never
+            // reinstalled over. This is checked on the machine itself, not inferred from the portal.
+            string installedVersion;
+            if (BitdefenderInstaller.DetectInstalled(out installedVersion))
+            {
+                return BitdefenderOutcome(jobId, "already_installed", null, false,
+                    "Bitdefender Endpoint Security Tools is already installed; nothing was changed.");
+            }
+
+            var competing = SecurityProductPreflight.Detect();
+            Log.Info("Bitdefender preflight: " + SecurityProductPreflight.Describe(competing));
+
+            ReportBitdefenderStage(jobId, "downloading");
+            var scratch = BitdefenderInstaller.ScratchDirectory(plan.DeploymentId);
+            var installerPath = System.IO.Path.Combine(scratch, "bdinstaller.exe");
+            try
+            {
+                System.IO.Directory.CreateDirectory(scratch);
+
+                string link = FetchBitdefenderLink(jobId, plan.Ticket);
+                if (string.IsNullOrEmpty(link))
+                    return BitdefenderOutcome(jobId, "link_unavailable", null, false,
+                        "The portal did not provide an authorized installation link.");
+
+                string downloadOutcome;
+                bool downloaded = BitdefenderInstaller.Download(link, installerPath, out downloadOutcome);
+                link = null; // the link's job is done; drop the only reference immediately
+                if (!downloaded)
+                    return BitdefenderOutcome(jobId, downloadOutcome, null, false, "The installer could not be downloaded.");
+
+                // Authenticode chain AND Bitdefender publisher. Neither alone is sufficient.
+                var trust = BitdefenderInstallerTrust.Verify(installerPath);
+                if (!trust.Success)
+                {
+                    Log.Warn("Bitdefender installer refused — " + trust.SafeSummary());
+                    return BitdefenderOutcome(jobId, trust.OutcomeCode, null, false,
+                        "The downloaded installer failed verification and was not run. " + trust.SafeSummary());
+                }
+                ReportBitdefenderStage(jobId, "verified");
+
+                ReportBitdefenderStage(jobId, "installing");
+                int exitCode = BitdefenderInstaller.RunSilently(installerPath);
+                bool rebootPending = BitdefenderInstaller.RebootPending();
+                var outcome = BitdefenderInstaller.ClassifyExit(exitCode, rebootPending);
+                return BitdefenderOutcome(jobId, outcome, exitCode, rebootPending,
+                    BitdefenderInstaller.Describe(trust, exitCode, rebootPending));
+            }
+            finally
+            {
+                BitdefenderInstaller.Cleanup(scratch);
+            }
+        }
+
+        /// <summary>Exchange the one-shot ticket for the private link. Returns null on any refusal.</summary>
+        private string FetchBitdefenderLink(int jobId, string ticket)
+        {
+            try
+            {
+                var response = _api.Post("/api/bd_install.php", new Dictionary<string, object>
+                {
+                    ["job_id"] = jobId,
+                    ["action"] = "link",
+                    ["ticket"] = ticket,
+                });
+                if (!IsOk(response)) return null;
+                var link = Str(response, "installation_link");
+                return BitdefenderInstaller.IsAllowedInstallerUrl(link) ? link : null;
+            }
+            catch (Exception ex)
+            {
+                // The exception message can echo the request URI, so only its type is reported.
+                Log.Warn("Bitdefender link exchange failed: " + RuntimeDiagnostics.SafeToken(ex.GetType().Name, 80));
+                return null;
+            }
+        }
+
+        /// <summary>Report an intermediate stage. Best-effort: progress reporting never fails a job.</summary>
+        private void ReportBitdefenderStage(int jobId, string stage)
+        {
+            try
+            {
+                _api.Post("/api/bd_install.php", new Dictionary<string, object>
+                {
+                    ["job_id"] = jobId,
+                    ["action"] = "progress",
+                    ["stage"] = stage,
+                    ["outcome"] = "ok",
+                });
+            }
+            catch { /* the terminal outcome is what the ledger needs; a missed stage is cosmetic */ }
+        }
+
+        /// <summary>Report the terminal outcome to the ledger and build the job result.</summary>
+        private JobResult BitdefenderOutcome(int jobId, string outcome, int? exitCode, bool rebootPending, string message)
+        {
+            var code = BitdefenderInstaller.ClassifyOutcomeCode(outcome);
+            try
+            {
+                var body = new Dictionary<string, object>
+                {
+                    ["job_id"] = jobId,
+                    ["action"] = "progress",
+                    ["outcome"] = code,
+                };
+                if (exitCode.HasValue) body["exit_code"] = exitCode.Value;
+                body["reboot_pending"] = rebootPending;
+                _api.Post("/api/bd_install.php", body);
+            }
+            catch { /* the job result below still carries the outcome; the portal reconciles */ }
+
+            bool clean = code == "ok" || code == "already_installed" || code == "reboot_required";
+            return new JobResult
+            {
+                Success = clean,
+                ExitCode = exitCode ?? (clean ? 0 : 1),
+                // Deliberately NOT a success claim: the portal confirms protection from GravityZone.
+                Output = "outcome=" + code + " — " + message,
+            };
         }
 
         private void CompletePolledJob(int jobId, JobResult result, string operation)
