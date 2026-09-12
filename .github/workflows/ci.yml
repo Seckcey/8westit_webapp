@@ -797,7 +797,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           dotnet build agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj -c Release --nologo
 
-      - name: Run the assertion harness (all 803 must pass)
+      - name: Run the assertion harness (all 911 must pass)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -807,8 +807,8 @@ jobs:
           $code = $LASTEXITCODE
           $output | ForEach-Object { Write-Host $_ }
           if ($code -ne 0) { throw "Assertion harness exited $code (expected 0)" }
-          if (-not ($output -match 'ALL 868 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 868 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          if (-not ($output -match 'ALL 911 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 911 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   authenticode-readiness:
