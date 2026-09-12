@@ -205,6 +205,7 @@ case "$MIG_ID" in
   "$MPM_ID_WESTY_DIAGNOSTICS") APPLIER="$HERE/apply_westy_diagnostics_migration.php" ;;
   "$MPM_ID_WESTY_DIAG_FOLLOWUPS") APPLIER="$HERE/apply_westy_diag_followups_migration.php" ;;
   "$MPM_ID_WESTY_ALERT_WORKFLOWS") APPLIER="$HERE/apply_westy_alert_workflows_migration.php" ;;
+  "$MPM_ID_BITDEFENDER_DEPLOYMENTS") APPLIER="$HERE/apply_bitdefender_deployments_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
 

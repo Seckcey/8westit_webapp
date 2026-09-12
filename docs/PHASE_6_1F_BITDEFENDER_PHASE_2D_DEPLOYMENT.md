@@ -15,7 +15,7 @@ What does **not** exist yet, and must not be described as if it does:
 | Third `deploy` gateway identity, package/link client | **built**, configured **nowhere** |
 | Deployment state machine, eligibility, matching | **built**, called by nothing yet |
 | Database schema (migration artifact) | **written**, registered with **no applier**, applied **nowhere** |
-| Protected migration tooling | **not written** — the migration therefore cannot be applied |
+| Protected migration tooling | **built** — catalogue pins, contract, applier, verifier, workflow choice and operator confirmations |
 | Agent-channel API endpoint (`api/bd_install.php`) | **built**, reachable only by an authenticated agent holding the job |
 | Deployment ledger persistence + tenancy registration | **built** |
 | Technician UI | **built** — the endpoint page can start a deployment when every gate is on |
@@ -220,8 +220,8 @@ read-then-write window. Only the SHA-256 of the ticket is stored, never the tick
 
 ## Remaining work and gates
 
-1. Database schema and the 28th protected migration, with its catalogue pins, contract, applier,
-   verifier and guard — plus separate founder authorization to apply it.
+1. **Applying** the migration. The tooling exists and the founder authorized the apply on
+   2026-09-11; the apply itself has not been run and needs the operator sequence below.
 2. The agent-facing one-shot ticket endpoint, the progress endpoint, and the technician UI.
 3. The Windows agent: compiled installer path, Authenticode publisher gate, existing-BEST
    detection, competing-software preflight, timeouts, temp cleanup.
