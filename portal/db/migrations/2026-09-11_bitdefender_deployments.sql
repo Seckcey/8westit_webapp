@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS bitdefender_deployments (
   removes_competitors VARCHAR(16) NOT NULL DEFAULT 'unknown',
   state VARCHAR(32) NOT NULL DEFAULT 'requested',
   state_reason VARCHAR(80) NOT NULL DEFAULT '',
-  job_id BIGINT UNSIGNED NULL,
+  job_id INT UNSIGNED NULL,
   correlation_id VARCHAR(80) NOT NULL,
   idempotency_key VARCHAR(80) NOT NULL,
   requested_by INT UNSIGNED NOT NULL,
