@@ -14,10 +14,11 @@ What does **not** exist yet, and must not be described as if it does:
 | Agent capability `bitdefender_install` + job type | **built** (portal side), advertised by **no agent** |
 | Third `deploy` gateway identity, package/link client | **built**, configured **nowhere** |
 | Deployment state machine, eligibility, matching | **built**, called by nothing yet |
-| Database schema + protected migration tooling | **not written** |
+| Database schema (migration artifact) | **written**, registered with **no applier**, applied **nowhere** |
+| Protected migration tooling | **not written** |
 | Technician UI and API endpoints | **not written** |
-| Windows agent installer code | **not written** |
-| Signed agent release 1.25.0 | **not built** |
+| Windows agent installer code | **built**, not wired into the job loop, capability **not advertised** |
+| Signed agent release 1.25.0 | **not built** — the version is bumped, no release cut |
 | Production configuration, canary, rollout | **not started** |
 
 The Security Gateway side is in its own repository and its own PR, also source-only; see that
@@ -167,12 +168,39 @@ The deploy credential may not reuse the read key or the action key, or either se
 can read evidence and a key that can start a scan must not also be able to obtain software that
 can uninstall a customer's security product.
 
+## The agent installer
+
+`BitdefenderInstaller.cs` is compiled, narrowly scoped code. It parses a closed-world payload that
+carries a deployment id, an opaque package reference and a one-shot ticket — **never a URL and
+never a command line** — exchanges the ticket for the private link at run time, downloads over
+HTTPS only, proves the file, runs it with the single literal argument `/silent`, enforces a
+30-minute timeout, and deletes its scratch directory.
+
+Two independent facts are required before anything runs, and neither substitutes for the other:
+WinVerifyTrust must prove the Authenticode signature and the Windows trust chain, **and** the
+signer must be on the Bitdefender vendor allowlist. Without the second check any validly signed
+executable in the world would satisfy the gate. The Bitdefender and RustDesk allowlists are
+deliberately separate so a binary signed by one vendor can never run through the other's path,
+while both call the same single reviewed `VerifyEmbeddedSignature` rather than a second copy of
+the P/Invoke.
+
+Nothing in the installer uninstalls, stops or kills anything. If a competing product is removed,
+that is the selected package's own approved behaviour, performed inside the vendor's installer,
+after the technician was warned.
+
+**The agent does not yet advertise the capability and does not dispatch the job.** Until the
+portal endpoints and the job handler ship, no agent may advertise it — the portal then refuses to
+mint, so the job cannot exist at all.
+
 ## Verification performed for this slice
 
 - `portal/tests/bitdefender_deploy_test.php` — 84 hermetic checks.
 - `portal/tests/capabilities_test.php` — 82 checks, extended to cover the new capability and job.
 - `portal/tests/security_gateway_test.php` — 109 checks, unchanged and still green.
-- `tests/repo/phase6_1f_bitdefender_deployment.test.js` — 11 contract guards.
+- `tests/repo/phase6_1f_bitdefender_deployment.test.js` — 19 contract guards.
+- `agent/EightWestAgent.Tests` — 911 assertions (52 new), and the publisher allowlist was **proven
+  non-vacuous**: planting a wrong publisher in the allowlist broke exactly the two gate assertions,
+  and reverting restored green.
 
 ## Remaining work and gates
 

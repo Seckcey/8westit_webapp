@@ -176,7 +176,14 @@ namespace EightWest.Agent
         private static string NormalizeIdentity(string value)
             => Regex.Replace((value ?? "").Trim(), @"\s+", " ").ToUpperInvariant();
 
-        private static int VerifyEmbeddedSignature(string path)
+        /// <summary>
+        /// The single WinVerifyTrust call in the agent. Widened from private to internal in the
+        /// Phase 2D slice so <see cref="BitdefenderInstallerTrust"/> proves signatures with the
+        /// SAME reviewed implementation rather than a second copy of the P/Invoke. The signer
+        /// ALLOWLISTS stay separate on purpose: a RustDesk-signed binary must never be runnable
+        /// through the Bitdefender path, or the reverse.
+        /// </summary>
+        internal static int VerifyEmbeddedSignature(string path)
         {
             var pathPtr = IntPtr.Zero;
             var filePtr = IntPtr.Zero;

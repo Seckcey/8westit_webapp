@@ -125,3 +125,75 @@ test('agent-reported outcomes are a closed vocabulary that can never carry free 
   assert.match(DEPLOY, /function bd_deploy_outcome_code/);
   assert.match(DEPLOY, /in_array\(\$value, bd_deploy_outcome_codes\(\), true\)\s*\n?\s*\?\s*\$value\s*\n?\s*:\s*'unknown_error'/);
 });
+
+/* ── agent-side contract ────────────────────────────────────────────────────────────── */
+const INSTALLER = read('agent/EightWestAgent/BitdefenderInstaller.cs');
+const WORKER = read('agent/EightWestAgent/Worker.cs');
+const RUSTDESK_TRUST = read('agent/EightWestAgent/RustDeskInstallerTrust.cs');
+const CSPROJ = read('agent/EightWestAgent/EightWestAgent.csproj');
+
+test('the installer never reaches a shell or an arbitrary command', () => {
+  // If any of these appear, the dedicated job type has become a general execution surface
+  // wearing a different name — which is the single thing this slice exists to prevent.
+  for (const forbidden of ['powershell', 'cmd.exe', 'EncodedCommand', 'ShellExecute = true', 'wscript', 'rundll32']) {
+    assert.ok(!INSTALLER.toLowerCase().includes(forbidden.toLowerCase()),
+      `BitdefenderInstaller must not reference ${forbidden}`);
+  }
+});
+
+test('the installer never uninstalls, stops or kills anything', () => {
+  // Removing a competing product is the selected GravityZone package's own approved behaviour,
+  // performed inside the vendor installer after the technician was warned. Never our code.
+  for (const forbidden of ['msiexec', 'Uninstall', 'taskkill', 'sc delete', 'ServiceController.Stop', '.Stop()']) {
+    assert.ok(!INSTALLER.includes(forbidden), `BitdefenderInstaller must not perform ${forbidden}`);
+  }
+});
+
+test('the only installer argument is the documented silent switch', () => {
+  const run = INSTALLER.slice(INSTALLER.indexOf('public static int RunSilently'), INSTALLER.indexOf('ScratchDirectory'));
+  assert.match(run, /new ProcessStartInfo\(installerPath, "\/silent"\)/,
+    'the argument string must be a literal, never built from a payload or provider value');
+  assert.ok(!/\+\s*(plan|payload|url|args)/i.test(run), 'no caller-supplied value may reach the command line');
+});
+
+test('the payload carries no url and no command, and is closed-world', () => {
+  const parse = INSTALLER.slice(INSTALLER.indexOf('public static BitdefenderInstallPlan ParsePayload'), INSTALLER.indexOf('private static bool IsPackageRef'));
+  assert.match(parse, /key != "deployment_id" && key != "package_ref" && key != "ticket"\) return null;/,
+    'an unexpected payload key must be a refusal, not an ignored extra');
+  for (const field of ['url', 'command', 'args', 'path', 'exe']) {
+    assert.ok(!new RegExp(`"${field}"`).test(parse), `the payload must not accept a ${field} field`);
+  }
+});
+
+test('the Bitdefender and RustDesk publisher allowlists are separate and cannot drift together', () => {
+  assert.match(INSTALLER, /AllowedIdentities[\s\S]{0,400}?BITDEFENDER/);
+  assert.ok(!INSTALLER.includes('PURSLANE') && !INSTALLER.includes('RUSTDESK'),
+    'the Bitdefender gate must not admit the RustDesk vendor identities');
+  assert.ok(!RUSTDESK_TRUST.includes('BITDEFENDER'),
+    'the RustDesk gate must not admit the Bitdefender vendor identity');
+  // Both must use the same single reviewed WinVerifyTrust call rather than a second P/Invoke.
+  assert.match(INSTALLER, /RustDeskInstallerTrust\.VerifyEmbeddedSignature\(path\)/);
+  assert.equal((INSTALLER.match(/DllImport/g) || []).length, 0,
+    'the Bitdefender trust gate must not carry its own copy of the trust P/Invoke');
+});
+
+test('a trusted signature alone is never sufficient', () => {
+  assert.match(INSTALLER, /public bool Success => SignatureTrusted && SignerAllowed;/,
+    'both the chain and the publisher allowlist must hold');
+});
+
+test('the agent does not yet advertise the capability or dispatch the job', () => {
+  // This slice ships the compiled installer only. Until the portal endpoints and the job handler
+  // land, no agent may advertise the capability — the portal then refuses to mint, so the job
+  // cannot exist at all. Advertising early would open the surface before it can be served.
+  const advertised = WORKER.slice(WORKER.indexOf('AdvertisedCapabilities'), WORKER.indexOf('Heartbeat body'));
+  assert.ok(!advertised.includes('bitdefender_install'),
+    'bitdefender_install must not be advertised until the job handler ships');
+  assert.ok(!WORKER.includes('bitdefender_install'),
+    'the worker must not dispatch the job until its handler and portal endpoints ship');
+});
+
+test('the agent build that ships the installer is 1.25.0, matching the registry minimum', () => {
+  assert.match(CSPROJ, /<Version>1\.25\.0<\/Version>/);
+  assert.match(CAPS, /'bitdefender_install' => \['label' => '[^']+', 'platforms' => \['windows'\], 'min_version' => '1\.25\.0'\]/);
+});

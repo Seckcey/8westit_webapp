@@ -177,7 +177,7 @@ test('the Windows agent advertises a compile-time constant set and the harness p
   }
   assert.ok(!WORKER.includes('"sensor_script_signals"'),
     'the Windows agent must NOT advertise the planned 6.1 sensor before it exists');
-  assert.match(CSPROJ, /<Version>1\.24\.0<\/Version>/, 'the capability-advertising build is the Phase 6.4 terminal agent 1.24.0');
+  assert.match(CSPROJ, /<Version>1\.25\.0<\/Version>/, 'the capability-advertising build is the Bitdefender 2D agent 1.25.0');
   assert.match(HARNESS, /Worker\.AdvertisedCapabilities/, 'the harness must exercise the advertised set');
   assert.match(HARNESS, /caps\.Length == 22/, 'the harness must pin the 22-key set (the prior 21 plus the 6.4 terminal)');
   assert.match(HARNESS, /caps\.Contains\("sensor_av_posture"\)/, 'the harness must pin the shipped 6.1a sensor');

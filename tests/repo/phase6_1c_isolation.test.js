@@ -152,6 +152,10 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     // tool_actions rows so the operator's typed reason reaches the agent log — a data fix on the
     // governed registry rows, never a firing path.
     'portal/db/migrations/2026-08-01_phase6_1c_reason_payload.sql',
+    // Bitdefender 2D: widening jobs.job_type for 'bitdefender_install' requires re-declaring the
+    // WHOLE enum, which necessarily re-lists both isolation values. Same shape as the i3 repair
+    // above — registry/dispatch parity DDL, one ALTER, no seed row, never a firing path.
+    'portal/db/migrations/2026-09-11_bitdefender_deployments.sql',
     'portal/lib/isolation.php',
     'portal/lib/tools.php',
     'portal/lib/capabilities.php',
@@ -171,6 +175,10 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     'tools/deploy/tests/run_migration_scenarios.sh',
     'tests/repo/phase6_1c_isolation.test.js',
     'tests/repo/phase6_1c_jobs_enum.test.js',
+    // Bitdefender 2D guard — VISIBILITY ONLY. Its single appearance is in a list of capabilities
+    // the install job must NOT be allowed to ride, i.e. an assertion that isolation and
+    // deployment stay separate. It dispatches nothing and cannot fire.
+    'tests/repo/phase6_1f_bitdefender_deployment.test.js',
     'tests/repo/phase6_r3_capabilities.test.js',
     // 6.3b compliance evidence packs — VISIBILITY ONLY, exactly like capabilities_test.php above.
     // The only appearance is `in_array('action_host_isolate', $caps, true)`: a capability PRESENCE
@@ -301,7 +309,7 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(WORKER, /"action_host_isolate",/, 'the advertised set carries the i2 capability');
   assert.ok(WORKER.indexOf('"action_host_isolate",') > WORKER.indexOf('"sensor_av_posture",'),
     'the capability appends after the existing set (additive, ordered)');
-  assert.match(CSPROJ, /<Version>1\.24\.0<\/Version>/, 'the build is 1.24.0; the isolation registry minimum stays 1.11.0 because the capability shipped there');
+  assert.match(CSPROJ, /<Version>1\.25\.0<\/Version>/, 'the build is 1.25.0; the isolation registry minimum stays 1.11.0 because the capability shipped there');
   // The ONLY agent-initiated firewall changes are lifts: the dead-man self-lift, the i4
   // report-or-rollback self-lift, the wedged-apply watchdog, and the orphan fail-open sweep.
   assert.match(WORKER, /_state\.IsolationEvent = "self_lift_deadman";/, 'the dead-man self-lift event kind');
