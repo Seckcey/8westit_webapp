@@ -37,6 +37,9 @@ function mp_bd_customer_config(array $raw, bool $mutate = false): ?array
         if (!is_string($tenant) || !mp_security_gateway_tenant_allowed($tenant, $read)) return null;
     }
     $read['tenant_slugs'] = $tenants;
+    // Hierarchy proof reads parent and child details. Give this bounded pilot the reader's
+    // maximum request budget without slowing the normal cached security summary requests.
+    $read['timeout_seconds'] = 15;
     if (!$mutate) return $read;
     if (($raw['customer_mapping_enabled'] ?? null) !== true) return null;
     $key = $raw['customer_mapping_key_id'] ?? null;

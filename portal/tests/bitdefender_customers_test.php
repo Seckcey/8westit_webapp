@@ -41,6 +41,7 @@ $bad = $form; $bad['csrf'] = []; bd_customer_check(!mp_bd_customer_form_valid($b
 $bad = $form; $bad['customer_id'] = $uuid; bd_customer_check(!mp_bd_customer_form_valid($bad, ['csrf' => str_repeat('c',64)]), 'browser cannot supply customer UUID');
 bd_customer_check(mp_bd_customer_read('tenant-a', $config, $readTransport, $now)['ok'], 'read catalogue accepted');
 bd_customer_check($calls[0]['method'] === 'GET' && str_ends_with($calls[0]['url'], '/v1/tenants/tenant-a/customer-companies'), 'exact reader route');
+bd_customer_check($calls[0]['timeout'] === 15 && mp_security_gateway_config($config)['timeout_seconds'] === 5, 'hierarchy proof has a bounded budget without slowing normal reader requests');
 bd_customer_check(!mp_bd_customer_read('tenant-b', $config, $readTransport)['ok'] && count($calls) === 1, 'foreign tenant never reaches transport');
 $normalized = mp_bd_customer_catalogue($catalogue, $now);
 bd_customer_check($normalized !== null && $normalized['companies'][$ref]['available'], 'fresh verified company available');

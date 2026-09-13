@@ -34,7 +34,7 @@ existing behavior. Client product and license tabs do not claim account totals a
 
 ## Validation
 
-Local: 61 executed PHP connection checks cover config, tenant scope, key/secret separation, CSRF,
+Local: 62 executed PHP connection checks cover config, tenant scope, key/secret separation, CSRF,
 strict catalogue/response parsing, private fields, duplicate/orphan bindings, future/stale data,
 admin confirmation, exact PUT routing, acknowledgement identity, output escaping and read-only
 technician/missing-identity/assigned-company states. Existing 42 workspace and 109 reader tests
@@ -48,6 +48,9 @@ viewport checks passed; the form wraps within the page, the wide table scrolls w
 container, document width equals scroll width (375px), and no browser warnings/errors were recorded.
 The temporary viewport was reset and the local preview closed. No production company
 mapping, installation, scan, quote acceptance or payment was submitted during these checks.
+The new hierarchy request uses a bounded 15-second transport budget; ordinary reader requests
+retain their existing timeout. This is a small internal pilot. The gateway verifies each direct
+child, so a large customer directory requires background synchronization before general rollout.
 CI and final source review evidence are recorded after completion.
 
 ## Concrete activation scope for approval
