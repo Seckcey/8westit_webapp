@@ -576,8 +576,11 @@ function bd_deploy_handle_request(
             (int)$agentRow['id'],
             $chosen,
             (int)$user['id'],
-            mp_security_gateway_intent_id('bddep'),
-            mp_security_gateway_intent_id('bdcorr')
+            // The generator accepts exactly two prefixes; the canary's first click (2026-09-13)
+            // found this call asking for others and the whole request collapsing to "could not
+            // be started". The guard now checks every call site against the generator's list.
+            mp_security_gateway_intent_id('idem'),
+            mp_security_gateway_intent_id('corr')
         );
     } catch (MpBitdefenderDeployRefused $e) {
         return ['err', bd_deploy_reason_text('deployment_in_flight')];

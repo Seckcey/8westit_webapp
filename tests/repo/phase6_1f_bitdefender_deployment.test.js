@@ -301,6 +301,27 @@ test('the agent build that ships the installer is 1.25.0, matching the registry 
 const AGENT_PAGE = read('portal/public/agent.php');
 const STORE = read('portal/lib/bitdefender_deploy_store.php');
 
+test('every intent-id prefix the deployment path asks for is one the generator accepts', () => {
+  // mp_security_gateway_intent_id() throws on any prefix outside its list. The first canary
+  // click (2026-09-13) hit exactly that: the request handler asked for prefixes the generator
+  // refused, the exception was caught by the "could not be started" catch-all, and nothing
+  // explained it. A static check across every call site is cheap and would have caught it.
+  const accepted = GATEWAY.match(/function mp_security_gateway_intent_id\(string \$prefix\): string\s*\{\s*if \(!in_array\(\$prefix, \[([^\]]+)\], true\)\)/);
+  assert.ok(accepted, 'the generator must declare its accepted prefixes');
+  const allowed = new Set([...accepted[1].matchAll(/'([a-z]+)'/g)].map((m) => m[1]));
+  assert.ok(allowed.has('idem') && allowed.has('corr'), `unexpected generator list: ${[...allowed].join(',')}`);
+  const callers = ['portal/lib/bitdefender_deploy_store.php', 'portal/public/agent.php', 'portal/public/api/bd_install.php',
+    'portal/lib/bitdefender_deploy.php', 'portal/lib/security_gateway.php'];
+  for (const file of callers) {
+    const text = read(file);
+    for (const m of text.matchAll(/mp_security_gateway_intent_id\('([^']*)'\)/g)) {
+      assert.ok(allowed.has(m[1]), `${file} asks the intent generator for '${m[1]}', which it refuses`);
+    }
+  }
+  assert.match(STORE, /mp_security_gateway_intent_id\('idem'\),\s*mp_security_gateway_intent_id\('corr'\)/,
+    'the request handler must mint idem + corr');
+});
+
 test('the deployment card reaches the workspace layout, which is what production renders', () => {
   // The endpoint page has two layouts. The classic one renders the card inline; the workspace
   // layout (workspace.enabled, DEFAULT-ON) renders only the closures it is handed. The first
