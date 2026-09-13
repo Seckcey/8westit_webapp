@@ -31,14 +31,16 @@ See the [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md)
 
 ### Current production and Westy MSP workflow
 
-Milepost is deployed at `bb6670ffb44fe4ec9d2b9c03b31bb165b617658a`.
-Use `expected_current_sha=bb6670ffb44fe4ec9d2b9c03b31bb165b617658a`, after fresh
-verification. That is the suite placement release (PR #478, w365 0.2.0: the app drawer and the
-account menu at the right end of the page header in the shared package; see
+Milepost is deployed at `f328e20c6a698e619f6b062eec10f71c81b128b9`.
+Use `expected_current_sha=f328e20c6a698e619f6b062eec10f71c81b128b9`, after fresh
+verification. That is the 8 West ID identity release (PR #489: the account menu shows the 8 West ID
+name, email and profile picture; `img-src` widened by exactly `https://id.8westit.com`; see
 [`SHARED_SUITE_UI.md`](SHARED_SUITE_UI.md)), accepted on 2026-09-13 through protected audit
-`34746474107`, deployment `34746530050` and post-deploy audit `34746580090`; `migration=none`, no configuration,
-database or agent change. Previous production `1e688acc09065f498fa3b5de63bd80c438185379`
-(Bitdefender 2D, deployment `34741987861`) is now historical.
+`34762877593`, deployment `34762921089` and post-deploy audit `34762966346`; `migration=none`, no configuration,
+database or agent change. Previous production `bb6670ffb44fe4ec9d2b9c03b31bb165b617658a` (the suite
+placement release PR #478, protected audit `34746474107`, deployment `34746530050`, post-deploy
+audit `34746580090`) and, before it, `1e688acc09065f498fa3b5de63bd80c438185379` (Bitdefender 2D,
+deployment `34741987861`) are historical.
 The Bitdefender 2D release passed five protected deployments on 2026-09-13, each
 superseding the last, all now historical: `34733854194`
 (`bb9f835e496bc6f526173f637486cce4aadd5c4f`), `34738654032`

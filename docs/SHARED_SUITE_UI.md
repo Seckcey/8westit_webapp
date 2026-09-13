@@ -94,6 +94,18 @@ PHP (`mp_app_drawer()` in the shared markup, `mp_account_menu()`) was executed h
 three drawer states before merge. The signed-in check (the cluster at the right end of the bar, the
 five other apps in the drawer, Sign out from the avatar menu, the local-login state) is Frank's.
 
+## Identity release — 2026-09-13 UTC
+
+Frank's signed-in check found the account menu showing the Milepost account name and a letter
+mark while the other apps show the 8 West ID picture. PR #489 (merged as `f328e20c6a698e619f6b062eec10f71c81b128b9`) captures the
+verified token's `name` and `email` beside the avatar, prefers them in the menu, renders the
+picture from `https://id.8westit.com` (the CSP `img-src` now allows exactly that origin, as
+Logbook, Cloudline and Control Panel already do; sensitive responses stay self-only and show
+initials) and adds `portal/tests/suite_chrome_test.php`, a hermetic suite that executes the
+drawer and account-menu functions for every session shape. Protected release: audit `34762877593`,
+deployment `34762921089` (backup `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260913T143211Z-f328e20c6a698e619f6b062eec10f71c81b128b9.sWLRxg`), post-deploy audit `34762966346`; `migration=none`. The rule itself is
+recorded in the package contract (`docs/DESIGN.md`, "Identity") so every app shows the same person.
+
 ## Rollout across the suite
 
 Milepost is the first consumer. The remaining apps, one pull request each: 8 West ID, Safeharbor,
