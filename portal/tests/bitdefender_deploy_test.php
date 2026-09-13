@@ -441,6 +441,47 @@ bd_t('O4 nothing plausible is still none, not low',
 bd_t('O5 an autolink is refused whenever the rule had to ask',
     bd_deploy_match_autolink(bd_deploy_match_confidence($agentForMatch, [$exact], true)) === false);
 
+/* ── P. the deploy identity actually SENDS the installation-link request ───────────── */
+// The first canary (2026-09-13) failed here: the deploy config carried can_mutate=false, the
+// request helper refused every POST for such a config, and the link request never left the
+// portal. The response-handling tests above could not see it. This one drives the real client
+// through a capturing transport.
+$sentRequests = [];
+$linkTransport = static function (string $url, array $headers, int $timeout, int $maxBytes, string $method = 'GET', string $body = '') use (&$sentRequests, $wirePackage): array {
+    $sentRequests[] = ['url' => $url, 'method' => $method, 'body' => $body];
+    return ['status' => 200, 'body' => json_encode([
+        'package' => $wirePackage,
+        'installation_link' => 'https://cloud.gravityzone.bitdefender.com/Packages/BSTWIN/0/setupdownloader_[t].exe',
+    ], JSON_UNESCAPED_SLASHES), 'error' => ''];
+};
+$issued = mp_security_gateway_installation_link('8west', $packageRef, ['id' => 7, 'role' => 'admin'],
+    'bd-deploy-000000000002', 'corr-' . str_repeat('a', 32), 'INSTALL BITDEFENDER', $deployConfig, $linkTransport);
+bd_t('P1 the deploy identity sends the installation-link POST and gets the link back',
+    ($issued['ok'] ?? false) === true
+    && count($sentRequests) === 1
+    && $sentRequests[0]['method'] === 'POST'
+    && str_ends_with($sentRequests[0]['url'], '/packages/' . $packageRef . '/installation-link')
+    && ($issued['data']['installation_link'] ?? '') !== '');
+$sentBody = json_decode($sentRequests[0]['body'] ?? '{}', true);
+bd_t('P2 the request names the human actor, the typed confirmation and both intents',
+    ($sentBody['actor']['role'] ?? '') === 'admin' && ($sentBody['actor']['id'] ?? '') === '7'
+    && ($sentBody['confirmation'] ?? '') === 'INSTALL BITDEFENDER'
+    && ($sentBody['idempotency_key'] ?? '') === 'bd-deploy-000000000002'
+    && str_starts_with((string)($sentBody['correlation_id'] ?? ''), 'corr-'));
+$sentRequests = [];
+$refused = mp_security_gateway_request('8west', 'endpoint_action', mp_security_gateway_deploy_config($deployConfig),
+    $linkTransport, null, null, $endpointRef, ['anything' => true]);
+bd_t('P3 the deploy identity is still refused every other mutation, before any request is sent',
+    ($refused['error'] ?? '') === 'route_not_allowed' && $sentRequests === []);
+$sentRequests = [];
+$readerRefused = mp_security_gateway_request('8west', 'installation_link', mp_security_gateway_config($deployConfig),
+    $linkTransport, null, null, $packageRef, ['anything' => true]);
+bd_t('P4 the read identity can never send the installation-link POST',
+    ($readerRefused['error'] ?? '') === 'route_not_allowed' && $sentRequests === []);
+bd_t('P5 the deploy config still cannot mutate in general',
+    (mp_security_gateway_deploy_config($deployConfig)['can_mutate'] ?? null) === false
+    && (mp_security_gateway_deploy_config($deployConfig)['post_routes'] ?? null) === ['installation_link']);
+
 echo "\n" . ($FAIL === 0 ? 'BITDEFENDER PHASE 2D TESTS PASSED' : 'BITDEFENDER PHASE 2D TESTS FAILED')
     . " ($PASS pass, $FAIL fail)\n";
 exit($FAIL === 0 ? 0 : 1);
