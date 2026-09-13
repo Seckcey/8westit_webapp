@@ -301,6 +301,18 @@ test('the agent build that ships the installer is 1.25.0, matching the registry 
 const AGENT_PAGE = read('portal/public/agent.php');
 const STORE = read('portal/lib/bitdefender_deploy_store.php');
 
+test('the deploy identity may POST exactly the installation-link route and nothing else', () => {
+  // The first canary (2026-09-13) failed at the link exchange: the deploy config carried only
+  // can_mutate=false and the request helper refused every POST for it, so the link request never
+  // left the portal (502 to the agent, no gateway audit row). The allowance is by route name.
+  const deployConfig = GATEWAY.slice(GATEWAY.indexOf('function mp_security_gateway_deploy_config'), GATEWAY.indexOf('function mp_security_gateway_deploy_enabled'));
+  assert.match(deployConfig, /\$read\['can_mutate'\] = false;/, 'the deploy identity must not become a general mutation identity');
+  assert.match(deployConfig, /\$read\['post_routes'\] = \['installation_link'\];/, 'the deploy identity must be allowed exactly the installation-link POST');
+  assert.match(GATEWAY, /\(\$config\['can_mutate'\] \?\? false\) !== true\n\s+&& !in_array\(\$resource, \$config\['post_routes'\] \?\? \[\], true\)\)/,
+    'the request gate must consult post_routes by name');
+  assert.equal((GATEWAY.match(/'post_routes'/g) || []).length, 2, 'post_routes must be declared once and consulted once');
+});
+
 test('every intent-id prefix the deployment path asks for is one the generator accepts', () => {
   // mp_security_gateway_intent_id() throws on any prefix outside its list. The first canary
   // click (2026-09-13) hit exactly that: the request handler asked for prefixes the generator
