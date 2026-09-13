@@ -6,11 +6,12 @@ here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-09-09 UTC.
 
-### Bitdefender workspace — implementation in progress
+### Bitdefender workspace — first release deployed; client integration in progress
 
-The approved Atera-style direction is being implemented as a dedicated primary-navigation workspace.
-The first release adds product/package visibility, client/device access, deployment receipts and
-license/usage evidence, plus a default-off background reconciliation worker. Per-client company
+The approved Atera-style direction now has a dedicated primary-navigation workspace, deployed as
+`c9278787c83aeb584a52b8bef9089a382e2b2ea6` (PR #492) and verified signed in on September 13.
+It provides product/package visibility, client/device access, deployment receipts and
+license/usage evidence, plus a background reconciliation worker that remains off. Per-client company
 mapping, product changes, bulk deployment and security usage invoicing remain incomplete.
 Implementation scope, verification and runtime activation evidence live in
 [`BITDEFENDER_WORKSPACE_IMPLEMENTATION.md`](BITDEFENDER_WORKSPACE_IMPLEMENTATION.md).
