@@ -67,13 +67,27 @@ test('the app drawer and the account menu sit together at the right end of the p
   const add = bar.indexOf('workspace-add');
   const cluster = bar.indexOf('<div class="w365-cluster">');
   const drawer = bar.indexOf('mp_app_drawer();');
-  const account = bar.indexOf('mp_account_menu($u);');
+  const account = bar.indexOf('mp_account_menu($u, !$sensitiveResponse);');
   assert.ok(add > 0 && cluster > add && drawer > cluster && account > drawer,
     "order at the right end of the header: the app's own control, then the squares, then the account menu");
   const sidebar = render.slice(render.indexOf('<nav class="topnav"'), render.indexOf('</nav>', render.indexOf('<nav class="topnav"')));
   assert.doesNotMatch(sidebar, /nav-signout|class="who"|logout\.php/, 'the sidebar no longer carries identity or sign-out; the account menu does');
-  assert.match(render, /function mp_account_menu\(array \$u\)[\s\S]*href="logout\.php">Sign out</, 'the account menu carries Sign out');
+  assert.match(render, /function mp_account_menu\(array \$u[^)]*\)[\s\S]*href="logout\.php">Sign out</, 'the account menu carries Sign out');
   assert.match(render, /Suite settings/, 'the account menu links suite settings when a suite session exists');
+});
+
+test('the account menu shows the 8 West ID identity and may load its picture only from id.8westit.com', () => {
+  const render = readN('portal/lib/render.php');
+  const auth = readN('portal/lib/auth.php');
+  const bootstrap = readN('portal/lib/bootstrap.php');
+  assert.match(auth, /\$_SESSION\['suite_name'\] = trim\(\(string\)\(\$claims\['name'\] \?\? ''\)\);/, 'the ID name claim is captured from the verified token');
+  assert.match(auth, /\$_SESSION\['suite_email'\] = trim\(\(string\)\(\$claims\['email'\] \?\? ''\)\);/, 'the ID email claim is captured from the verified token');
+  assert.match(render, /str_starts_with\(\$avatar, 'https:\/\/id\.8westit\.com\/'\)/, 'a remote picture is accepted only from the 8 West ID origin');
+  const csp = bootstrap.match(/header\("Content-Security-Policy: ([^"]+)"\);/);
+  assert.ok(csp, 'the CSP header stays statically inspectable');
+  const img = csp[1].split(';').map((p) => p.trim()).find((p) => p.startsWith('img-src'));
+  assert.strictEqual(img, "img-src 'self' data: https://id.8westit.com", 'img-src allows exactly self, data: and the 8 West ID origin (for the profile picture)');
+  assert.match(render, /mp_account_menu\(\$u, !\$sensitiveResponse\)/, 'sensitive responses render initials instead of a remote picture');
 });
 
 test('the cluster takes Milepost colours through the hooks; the vendored files are not edited in place', () => {

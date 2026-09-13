@@ -511,6 +511,7 @@ jobs:
         run: |
           set -euo pipefail
           php portal/tests/suite_apps_test.php
+          php portal/tests/suite_chrome_test.php
 
       - name: Run security-posture evidence tests (PHP, DB-free)
         shell: bash
