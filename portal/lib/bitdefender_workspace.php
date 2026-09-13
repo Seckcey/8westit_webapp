@@ -1,0 +1,148 @@
+<?php
+declare(strict_types=1);
+/** Read-only, credential-free presentation rules for the Bitdefender workspace. */
+require_once __DIR__ . '/security_gateway.php';
+
+const MP_BD_WORKSPACE_TABS = [
+    'products' => 'Products & add-ons', 'computers' => 'Clients & computers',
+    'deployments' => 'Deployments', 'billing' => 'Licenses & billing',
+];
+
+function mp_bd_workspace_query(array $query): ?array
+{
+    if (array_diff(array_keys($query), ['client_id', 'tab']) !== []) return null;
+    $tab = $query['tab'] ?? 'products';
+    if (!is_string($tab) || !isset(MP_BD_WORKSPACE_TABS[$tab])) return null;
+    $value = $query['client_id'] ?? '0';
+    if (!is_string($value) || preg_match('/^(?:0|[1-9][0-9]{0,9})$/D', $value) !== 1) return null;
+    return ['tab' => $tab, 'client_id' => (int)$value];
+}
+
+function mp_bd_workspace_url(string $tab = 'products', int $clientId = 0): string
+{
+    if (!isset(MP_BD_WORKSPACE_TABS[$tab]) || $clientId < 0) throw new InvalidArgumentException('Invalid workspace destination');
+    return 'bitdefender.php?' . http_build_query(['tab' => $tab, 'client_id' => $clientId]);
+}
+
+/** Conflicting links stay unlinked. A display link neither changes mappings nor authorizes actions. */
+function mp_bd_workspace_links(array $endpoints, array $links, array $agents, int $tenantId): array
+{
+    $owned = [];
+    foreach ($agents as $agent) {
+        if ((int)($agent['tenant_id'] ?? 0) === $tenantId && $tenantId > 0
+            && (int)($agent['id'] ?? 0) > 0 && (int)($agent['is_archived'] ?? 1) === 0) {
+            $owned[(int)$agent['id']] = $agent;
+        }
+    }
+    $byEndpoint = [];
+    $byAgent = [];
+    $record = static function (string $ref, int $agentId) use (&$byEndpoint, &$byAgent): void {
+        if (!mp_security_gateway_reference_valid($ref, 'endpoint') || $agentId <= 0) return;
+        $byEndpoint[$ref][$agentId] = true;
+        $byAgent[$agentId][$ref] = true;
+    };
+    foreach ($endpoints as $endpoint) {
+        if (($endpoint['milepost_linked'] ?? false) === true) {
+            $record((string)($endpoint['endpoint_ref'] ?? ''), (int)($endpoint['milepost_agent_id'] ?? 0));
+        }
+    }
+    foreach ($links as $link) $record((string)($link['endpoint_ref'] ?? ''), (int)($link['agent_id'] ?? 0));
+    $result = [];
+    foreach ($endpoints as $endpoint) {
+        $ref = (string)($endpoint['endpoint_ref'] ?? '');
+        $candidates = array_keys($byEndpoint[$ref] ?? []);
+        $agentId = count($candidates) === 1 ? $candidates[0] : null;
+        $conflict = count($candidates) > 1 || ($agentId !== null && count($byAgent[$agentId]) !== 1);
+        if ($conflict || !isset($owned[$agentId])) $agentId = null;
+        $endpoint['milepost_linked'] = $agentId !== null;
+        $endpoint['milepost_agent_id'] = $agentId;
+        $endpoint['client_id'] = $agentId !== null ? (int)$owned[$agentId]['client_id'] : null;
+        $endpoint['mapping_state'] = $conflict ? 'needs_review' : ($agentId !== null ? 'linked' : 'unlinked');
+        $result[] = $endpoint;
+    }
+    return $result;
+}
+
+function mp_bd_workspace_client_endpoints(array $endpoints, int $clientId): array
+{
+    return array_values(array_filter($endpoints, static fn(array $endpoint): bool =>
+        $clientId === 0 || ($endpoint['client_id'] ?? null) === $clientId));
+}
+
+/** Never derive this device's license from a finished installer or a company entitlement. */
+function mp_bd_workspace_license(?array $endpoint): string
+{
+    if ($endpoint === null || ($endpoint['detail_state'] ?? '') === 'unavailable') return 'Unavailable';
+    $label = match ($endpoint['license_state'] ?? 'unknown') {
+        'active' => 'Active', 'expired' => 'Expired', 'pending_authentication' => 'Pending activation',
+        'none_or_not_applicable' => 'None or not applicable', default => 'Not reported',
+    };
+    if (($endpoint['detail_state'] ?? '') !== 'complete') return 'Stale — last reported: ' . $label;
+    return $label;
+}
+
+function mp_bd_workspace_module_labels(): array
+{
+    return [
+        'antimalware' => 'Antimalware', 'edr_sensor' => 'EDR sensor',
+        'advanced_threat_control' => 'Advanced threat control', 'advanced_anti_exploit' => 'Anti-exploit protection',
+        'network_attack_defense' => 'Network attack defense', 'firewall' => 'Firewall',
+        'content_control' => 'Content control', 'device_control' => 'Device control',
+    ];
+}
+
+function mp_bd_workspace_connection(?array $summary): string
+{
+    if ($summary === null) return 'Connection unavailable';
+    if (($summary['configured'] ?? false) !== true) return 'Provider setup incomplete';
+    if (($summary['enabled'] ?? false) !== true) return 'Provider connection disabled';
+    if (($summary['last_source_mode'] ?? '') === 'mock') return 'Test connection';
+    return 'Connected account';
+}
+
+function mp_bd_workspace_receipt_reason(string $reason): string
+{
+    return match ($reason) {
+        'provider_confirmed' => 'Protection confirmed by the provider at completion.',
+        'provider_enrolled' => 'The provider has reported this computer.',
+        'provider_policy_applied' => 'The assigned policy is applied.',
+        'provider_edr_active' => 'Antimalware and EDR are active.',
+        'endpoint_matched', 'match_confirmed' => 'The provider computer is linked.',
+        default => '',
+    };
+}
+
+/** A provider count is evidence, not a price or an invoice line. */
+function mp_bd_workspace_usage(?array $summary, ?int $now = null): array
+{
+    if ($summary === null) return ['available' => false, 'rows' => [], 'month' => '', 'source' => 'unavailable'];
+    $status = $summary['usage_status']['state'] ?? 'unavailable';
+    $source = $summary['last_source_mode'] ?? '';
+    $now ??= time();
+    $lastSuccess = strtotime((string)($summary['sync_health']['last_success_at'] ?? ''));
+    $staleAfter = (int)($summary['sync_health']['stale_after_seconds'] ?? 0);
+    $fresh = $lastSuccess !== false && $staleAfter > 0 && $lastSuccess <= $now + 300
+        && $now - $lastSuccess <= $staleAfter;
+    $available = $status === 'complete' && $source === 'live' && $fresh && ($summary['usage_month'] ?? '') !== '';
+    $labels = [
+        'gravityzone_endpoint_total' => 'All protected endpoints (control total)',
+        'gravityzone_a_la_carte' => 'Endpoint protection', 'gravityzone_msp_secure' => 'Secure',
+        'gravityzone_msp_secure_plus' => 'Secure Plus', 'gravityzone_msp_secure_extra' => 'Secure Extra',
+        'gravityzone_edr_addon' => 'EDR add-on', 'gravityzone_mdr_foundations' => 'MDR Foundations',
+        'gravityzone_edr_standalone' => 'Standalone EDR',
+        'gravityzone_edr_standalone_mdr_foundations' => 'Standalone EDR with MDR Foundations',
+    ];
+    $rows = [];
+    foreach (($summary['usage_by_product'] ?? []) as $code => $quantity) {
+        $rows[] = ['code' => $code, 'label' => $labels[$code] ?? 'Unmapped product (' . $code . ')',
+            'quantity' => $quantity, 'current' => $available, 'control_total' => $code === 'gravityzone_endpoint_total'];
+    }
+    return ['available' => $available, 'rows' => $rows, 'month' => $summary['usage_month'] ?? '',
+        'source' => $source === 'mock' ? 'test' : ($available ? 'live' : 'unavailable')];
+}
+
+function mp_bd_workspace_time(?string $value): string
+{
+    $timestamp = $value === null ? false : strtotime($value);
+    return $timestamp === false ? 'Not reported' : gmdate('M j, Y H:i', $timestamp) . ' UTC';
+}

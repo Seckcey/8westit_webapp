@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';
 require_once __DIR__ . '/../lib/security_gateway.php';
+require_once __DIR__ . '/../lib/bitdefender_workspace_store.php';
 
 enforce_https();
 $user = require_login();
@@ -107,6 +108,17 @@ $syncResult = $summaryResult['ok']
     : ['ok' => false, 'error' => 'summary_unavailable'];
 $summary = $summaryResult['ok'] ? $summaryResult['data'] : null;
 $endpoints = $endpointResult['ok'] ? $endpointResult['data'] : null;
+if ($method === 'GET' && is_array($endpoints)) {
+    try {
+        $endpoints = mp_bd_workspace_links($endpoints, bd_deploy_ledger_links(db()),
+            mp_bd_workspace_agents(db()), $tenantId);
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;
+    } catch (Throwable $e) {
+        // Preserve provider evidence when the deployment ledger cannot be read.
+        // A local read failure must not manufacture a link or change an action's authorization.
+    }
+}
 $syncRuns = $syncResult['ok'] ? $syncResult['data'] : null;
 $endpointIndex = [];
 if (is_array($endpoints)) {
@@ -326,7 +338,7 @@ layout_header('Computer security', $user, false);
     </div>
   <?php endif; ?>
 </div>
-<p class="page-sub">Review security software and the latest reports from Bitdefender. Select a computer to see what needs a closer look.</p>
+<p class="page-sub"><a href="bitdefender.php">Bitdefender workspace</a> · Review security software and the latest reports. Select a computer to see what needs a closer look.</p>
 <p class="security-scope">Current software does not confirm a computer is threat-free. Opening this page does not run a scan or change protection.
   <a href="#security-provider-details">What Milepost can show and do</a></p>
 
@@ -610,14 +622,15 @@ layout_header('Computer security', $user, false);
 <details class="card mp-adv security-technical" id="security-provider-details">
   <summary>What Milepost can show and do</summary>
   <h3>GravityZone and MDR remain the security systems of record.</h3>
-  <p>Milepost displays normalized evidence and can request only one separately gated provider action: Quick Scan.
-    It cannot install or uninstall BEST, change policy, quarantine files, isolate devices, approve MDR responses, or alter licensing.
+  <p>Milepost displays provider evidence and can request a separately gated Quick Scan.
+    Administrators can also install BEST from a supported managed Windows computer's Actions tab when deployment is enabled.
+    Milepost cannot uninstall BEST, change policy, quarantine files, isolate devices, approve MDR responses, or alter licensing.
     A requested scan is not reported as successful until the gateway records a terminal provider result.</p>
   <p>BEST is Bitdefender's endpoint security software. EDR is endpoint detection and response; MDR is the provider's managed detection and response service.</p>
   <h3>Current approved API boundary</h3>
   <p>Endpoint inventory and detail, applied-policy evidence, licensing/EDR/MDR evidence,
-    synchronization health, and Quick Scan task status are supported. Policy catalog, installation packages,
-    quarantine, incidents/MDR findings, and Event Push are unavailable to the current approved provider key.
+    synchronization health, and Quick Scan task status are supported. Installation packages use a separate deployment connection.
+    Policy catalog, quarantine, incidents/MDR findings, and Event Push are not exposed by this reader.
     Milepost does not present those unavailable read families as empty, and an endpoint's applied-policy evidence
     is not a browsable policy catalog.</p>
 </details>

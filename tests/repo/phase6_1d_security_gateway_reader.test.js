@@ -42,7 +42,10 @@ test('the release gate is literal-true, default-off, allowlisted, and separately
   assert.match(LIB, /\(\$raw\['enabled'\]\s*\?\?\s*null\)\s*===\s*true/);
   assert.match(LIB, /in_array\(\$tenant,\s*\$config\['tenant_slugs'\]\s*\?\?\s*\[\],\s*true\)/);
   assert.match(RENDER, /in_array\(\(string\)\(\$u\['role'\]\s*\?\?\s*''\),\s*\['admin', 'tech'\],\s*true\)/);
-  assert.match(RENDER, /\(\$mpSecurity\['enabled'\]\s*\?\?\s*null\)\s*===\s*true/);
+  // The branded destination stays discoverable while disabled. Provider reads retain their
+  // server-side configuration gate; navigation is not a provider permission boundary.
+  assert.match(RENDER, /mp_nav_link\('bitdefender\.php', 'security', 'Bitdefender'/);
+  assert.match(PAGE, /mp_security_gateway_config\(\$rawConfig\) === null/);
 });
 
 test('Milepost uses only closed signed gateway routes and never calls GravityZone', () => {
@@ -155,7 +158,7 @@ test('license, MDR, stale, and unknown evidence remain truthful', () => {
   assert.match(PAGE, /Stale, unavailable, offline, expired, none, or unknown evidence fails closed/);
   assert.match(PAGE, /did not assume failure or success/);
   assert.match(PAGE, /Current approved API boundary/);
-  assert.match(PAGE, /Policy catalog, installation packages,[\s\S]*quarantine, incidents\/MDR findings, and Event Push are unavailable/);
+  assert.match(PAGE, /Policy catalog, quarantine, incidents\/MDR findings, and Event Push are not exposed by this reader/);
   assert.match(PAGE, /does not present those unavailable read families as empty/);
 });
 
@@ -183,6 +186,6 @@ test('guided security review keeps data limits visible while provider detail is 
   assert.ok(PAGE.indexOf('Endpoint currently reported infected:') < PAGE.indexOf('<summary>Technical details:'),
     'infection evidence must remain outside the closed technical fold');
   assert.match(PAGE, /#security-computer-detail/);
-  assert.match(PAGE, /It cannot install or uninstall BEST, change policy, quarantine files, isolate devices, approve MDR responses, or alter licensing/);
+  assert.match(PAGE, /Milepost cannot uninstall BEST, change policy, quarantine files, isolate devices, approve MDR responses, or alter licensing/);
   assert.match(PAGE, /not reported as successful until the gateway records a terminal provider result/);
 });

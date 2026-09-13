@@ -180,6 +180,7 @@ function render_client_dashboard_content(
       <div class="client-dashboard-actions">
         <?php if ($canAddComputers): ?><a class="btn-primary" href="deploy.php?client_id=<?= (int)($client['id'] ?? 0) ?>">Add computer</a><?php endif; ?>
         <?php if ($canManageNetworks): ?><a class="btn-ghost" href="network_integrations.php?id=<?= (int)($client['id'] ?? 0) ?>">Network monitoring</a><?php endif; ?>
+        <a class="btn-ghost" href="bitdefender.php?tab=computers&amp;client_id=<?= (int)($client['id'] ?? 0) ?>">Bitdefender</a>
         <a class="btn-ghost client-dashboard-back" href="clients.php">View all clients</a>
       </div>
     </div>

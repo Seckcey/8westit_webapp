@@ -1,0 +1,152 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/bitdefender_workspace.php';
+require_once __DIR__ . '/capabilities.php';
+
+/** The production view also accepts synthetic models for isolated rendering tests. */
+function mp_bd_workspace_render(array $m): void
+{
+    $tab = $m['query']['tab'];
+    $clientId = $m['clientId'];
+    $summary = $m['summary'];
+    $modules = mp_bd_workspace_module_labels();
+    $byAgent = [];
+    foreach ($m['visibleEndpoints'] ?? [] as $endpoint) {
+        if ($endpoint['milepost_linked']) $byAgent[$endpoint['milepost_agent_id']] = $endpoint;
+    }
+    ?>
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=1">
+<div class="bd-workspace">
+  <div class="bd-heading">
+    <div><h1><img class="bd-vendor-logo" src="assets/img/bitdefender-logo.png" alt="Bitdefender" width="192" height="30"></h1>
+      <p class="bd-subtitle">Protection, deployment, and licenses</p></div>
+    <form method="get" action="bitdefender.php" class="bd-client-picker">
+      <input type="hidden" name="tab" value="<?= e($tab) ?>">
+      <label for="bd-client">Client</label>
+      <div><select id="bd-client" name="client_id">
+        <option value="0">All clients</option>
+        <?php foreach (array_slice($m['clients'], 0, 1000) as $item): ?>
+          <option value="<?= (int)$item['id'] ?>"<?= (int)$item['id'] === $clientId ? ' selected' : '' ?>><?= e((string)$item['name']) ?></option>
+        <?php endforeach; ?>
+      </select><button class="btn-ghost" type="submit">View</button></div>
+    </form>
+  </div>
+  <p class="bd-connection"><?= e(mp_bd_workspace_connection($summary)) ?>
+    <?php if ($summary !== null): ?> · Last successful refresh <?= e(mp_bd_workspace_time($summary['sync_health']['last_success_at'] ?? null)) ?><?php endif; ?>
+  </p>
+  <nav class="bd-tabs" aria-label="Bitdefender workspace">
+    <?php foreach (MP_BD_WORKSPACE_TABS as $key => $label): ?>
+      <a href="<?= e(mp_bd_workspace_url($key, $clientId)) ?>"<?= $tab === $key ? ' aria-current="page"' : '' ?>><?= e($label) ?></a>
+    <?php endforeach; ?>
+  </nav>
+  <?php if (!$m['connected'] || $summary === null): ?>
+    <div class="bd-notice"><strong>Bitdefender reports are unavailable.</strong>
+      <p>An administrator needs to check this workspace's connection and access. Computer inventory remains available below.</p></div>
+  <?php elseif (($summary['last_source_mode'] ?? '') === 'mock'): ?>
+    <div class="bd-notice"><strong>Test evidence</strong><p>This connection is returning mock data. It is not production protection or billing evidence.</p></div>
+  <?php endif; ?>
+  <?php if ($clientId > 0): ?>
+    <p class="bd-scope">Viewing <?= e((string)$m['client']['name']) ?> · <a href="client.php?id=<?= $clientId ?>">Open client</a></p>
+  <?php endif; ?>
+
+  <?php if ($tab === 'products'): ?>
+    <div class="bd-section-head"><h2>Products & add-ons</h2><a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">View computers</a></div>
+    <div class="bd-products">
+      <section><h3>Endpoint protection</h3><p>Antimalware and the protection modules included in your approved package.</p><span>Choose from the available packages below.</span></section>
+      <section><h3>Detection & response</h3><p>EDR adds endpoint detection and response. The EDR sensor must be included and active.</p><span>Check the package's reported modules.</span></section>
+      <section><h3>Managed response</h3><p>MDR adds a managed response service. Its entitlement and monitoring are verified separately.</p><a href="<?= e(mp_bd_workspace_url('billing', $clientId)) ?>">Review licensing</a></section>
+    </div>
+    <div class="bd-notice"><strong>Product changes need licensing and package configuration.</strong>
+      <p>Selecting a module filter below finds existing packages. It does not purchase an add-on or change a client's protection.</p></div>
+    <div class="bd-section-head"><h2>Available installation packages</h2><span>Windows · Managed Milepost computers</span></div>
+    <?php if ($clientId > 0): ?>
+      <div class="bd-empty"><strong>Client company mapping is not connected yet.</strong>
+        <p>Account packages cannot be assumed to belong to this client. <a href="<?= e(mp_bd_workspace_url('products')) ?>">Review connected-account packages</a>.</p></div>
+    <?php elseif ($m['packages'] === null): ?>
+      <div class="bd-empty"><strong><?= $m['deployEnabled'] ? 'Packages could not be read.' : 'Deployment connection is not enabled.' ?></strong>
+        <p>An administrator can check the separate deployment connection. Existing protection reports remain available in Clients & computers.</p></div>
+    <?php elseif ($m['packages'] === []): ?>
+      <div class="bd-empty"><strong>No eligible Windows packages were reported.</strong><p>Configure the intended company's installation package in GravityZone, then refresh this page.</p></div>
+    <?php else: ?>
+      <fieldset class="bd-module-filters"><legend>Find packages with these included modules</legend>
+        <?php foreach ($modules as $key => $label): ?><label><input type="checkbox" data-bd-filter="<?= e($key) ?>"> <?= e($label) ?></label><?php endforeach; ?>
+      </fieldset>
+      <p class="bd-filter-count" data-bd-filter-count aria-live="polite"><?= count($m['packages']) ?> packages</p>
+      <div class="bd-package-list">
+        <?php foreach ($m['packages'] as $package): ?>
+          <details class="bd-package" data-bd-modules="<?= e(implode(' ', array_keys(array_filter($package['modules'], static fn(string $value): bool => $value === 'enabled')))) ?>">
+            <summary><strong><?= e($package['name']) ?></strong><span>View modules and installation requirements</span></summary>
+            <?php if ($package['description'] !== ''): ?><p><?= e($package['description']) ?></p><?php endif; ?>
+            <dl class="bd-facts">
+              <?php foreach ($modules as $key => $label): ?><div><dt><?= e($label) ?></dt><dd><?= e(ucfirst($package['modules'][$key])) ?></dd></div><?php endforeach; ?>
+              <div><dt>Removes other antivirus</dt><dd><?= e(mp_security_gateway_fact_label($package['removes_competitors'])) ?></dd></div>
+              <div><dt>Reported</dt><dd><?= e(mp_bd_workspace_time($package['observed_at'])) ?></dd></div>
+            </dl>
+            <p><a class="btn-primary" href="<?= e(mp_bd_workspace_url('computers')) ?>">Choose a computer</a></p>
+            <p class="bd-help">Review this exact package on the computer's Actions tab. Installation requires an administrator and a compatible agent.</p>
+          </details>
+        <?php endforeach; ?>
+      </div>
+      <p class="bd-empty" data-bd-no-packages hidden>No packages report every selected module as enabled.</p>
+    <?php endif; ?>
+  <?php elseif ($tab === 'computers'): ?>
+    <div class="bd-section-head"><h2>Clients & computers</h2><a href="security.php">Detailed protection reports</a></div>
+    <?php if (!$m['ledgerAvailable']): ?><p class="bd-notice">Deployment links could not be read. Provider evidence is shown without assuming a new link.</p><?php endif; ?>
+    <?php if ($m['agentLimitReached']): ?><p class="bd-notice">This view is limited to the first 1,000 computers. Counts below cover the displayed records.</p><?php endif; ?>
+    <div class="bd-table-scroll"><table><thead><tr><th>Computer</th><th>Client</th><th>Protection report</th><th>Next step</th></tr></thead><tbody>
+      <?php foreach ($m['visibleAgents'] as $agent): $endpoint = $byAgent[(int)$agent['id']] ?? null; ?>
+        <tr><td><a class="bd-device-name" href="agent.php?id=<?= (int)$agent['id'] ?>&amp;tab=actions#bitdefender-deploy"><?= e((string)($agent['display_name'] ?: $agent['hostname'])) ?></a><small><?= e((string)$agent['os_name']) ?> · Agent <?= e((string)$agent['agent_version']) ?></small></td>
+          <td><?= e($m['clientNames'][(int)$agent['client_id']] ?? 'Unavailable') ?></td>
+          <td><?php if ($endpoint !== null): ?><a href="security.php?endpoint=<?= e($endpoint['endpoint_ref']) ?>#security-computer-detail"><?= e(mp_security_gateway_protection_label($endpoint['protection_state'])) ?></a><small>Linked to this computer</small><?php else: ?><?= $m['visibleEndpoints'] === null ? 'Unavailable' : 'Not linked' ?><small>Protection is not inferred from inventory.</small><?php endif; ?></td>
+          <td><?php if ($endpoint !== null): ?><a href="security.php?endpoint=<?= e($endpoint['endpoint_ref']) ?>#security-computer-detail">Review protection</a>
+            <?php elseif (stripos((string)$agent['os_name'], 'windows') === false): ?>Supported installation method needed
+            <?php elseif (!mp_agent_supports_capability($agent, 'bitdefender_install')): ?><a href="agent.php?id=<?= (int)$agent['id'] ?>&amp;tab=actions">Update Milepost agent</a>
+            <?php else: ?><a href="agent.php?id=<?= (int)$agent['id'] ?>&amp;tab=actions#bitdefender-deploy">Review installation</a><?php endif; ?></td></tr>
+      <?php endforeach; ?>
+      <?php if ($m['visibleAgents'] === []): ?><tr><td colspan="4">No managed computers in this view.</td></tr><?php endif; ?>
+    </tbody></table></div>
+    <?php $unlinked = array_filter($m['visibleEndpoints'] ?? [], static fn(array $e): bool => !$e['milepost_linked']); ?>
+    <?php if ($clientId === 0 && $unlinked !== []): ?>
+      <h2 class="bd-secondary-heading">Provider computers needing a link</h2>
+      <p class="bd-help">These reports have no unambiguous Milepost computer link. Verify the existing installation before deploying again.</p>
+      <div class="bd-table-scroll"><table><thead><tr><th>Provider computer</th><th>Link status</th><th>Report</th></tr></thead><tbody>
+        <?php foreach ($unlinked as $endpoint): ?><tr><td><?= e($endpoint['name']) ?></td><td><?= $endpoint['mapping_state'] === 'needs_review' ? 'Conflicting links — review required' : 'Not linked' ?></td><td><a href="security.php?endpoint=<?= e($endpoint['endpoint_ref']) ?>#security-computer-detail">Review provider evidence</a></td></tr><?php endforeach; ?>
+      </tbody></table></div>
+    <?php endif; ?>
+  <?php elseif ($tab === 'deployments'): ?>
+    <div class="bd-section-head"><h2>Deployment history</h2><a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">Choose a computer</a></div>
+    <p class="bd-help">Installation receipts and current protection are separate. Open an in-progress computer to reconcile its latest provider evidence.</p>
+    <?php if ($m['deployments'] === null): ?><div class="bd-empty">Deployment history is unavailable.</div>
+    <?php else: ?>
+      <?php if (count($m['deployments']) > 100): ?><p class="bd-help">Showing the latest 100 deployments.</p><?php endif; ?>
+      <div class="bd-table-scroll"><table><thead><tr><th>Computer</th><th>Package</th><th>Installation receipt</th><th>Last update</th></tr></thead><tbody>
+        <?php foreach (array_slice($m['deployments'], 0, 100) as $deployment): ?>
+          <tr><td><a href="agent.php?id=<?= (int)$deployment['agent_id'] ?>&amp;tab=actions#bitdefender-deploy"><?= e((string)($deployment['display_name'] ?: $deployment['hostname'])) ?></a></td><td><?= e($deployment['package_name']) ?></td><td><?= e(bd_deploy_state_text($deployment['state'])) ?><?php if (($reason = mp_bd_workspace_receipt_reason($deployment['state_reason'])) !== ''): ?><small><?= e($reason) ?></small><?php endif; ?></td><td><?= e(mp_bd_workspace_time($deployment['updated_at'])) ?></td></tr>
+        <?php endforeach; ?>
+        <?php if ($m['deployments'] === []): ?><tr><td colspan="4">No deployment receipts in this view.</td></tr><?php endif; ?>
+      </tbody></table></div>
+    <?php endif; ?>
+  <?php elseif ($tab === 'billing'): $usage = mp_bd_workspace_usage($summary); ?>
+    <div class="bd-section-head"><h2>Licenses & billing</h2><span><?= e($usage['month'] ?: 'Period unavailable') ?></span></div>
+    <?php if ($clientId > 0): ?><div class="bd-notice"><strong>Client-level license usage is not connected yet.</strong><p>The connected account's totals cannot be assigned to this client. <a href="<?= e(mp_bd_workspace_url('billing')) ?>">Review account-level evidence</a>.</p></div>
+    <?php elseif ($summary !== null): $license = $summary['license_evidence']; ?>
+      <div class="bd-metrics"><section><span>Reported license slots used</span><strong><?= $license['used_slots'] === null ? 'Not reported' : (int)$license['used_slots'] ?></strong><small>Account evidence · <?= e(ucfirst($license['state'])) ?></small></section>
+        <section><span>Reported slot allocation</span><strong><?= $license['total_slots'] === null ? 'Not reported' : (int)$license['total_slots'] ?></strong><small>Not a device inventory count</small></section>
+        <section><span>Monthly usage evidence</span><strong><?= $usage['source'] === 'test' ? 'Test data' : ($usage['available'] ? 'Available' : 'Needs review') ?></strong><small><?= e(mp_bd_workspace_time($license['observed_at'])) ?></small></section></div>
+      <dl class="bd-facts"><div><dt>EDR entitlement</dt><dd><?= e(mp_security_gateway_fact_label($license['edr_available'])) ?></dd></div><div><dt>MDR service</dt><dd><?= e(mp_security_gateway_fact_label($license['mdr_service_state'])) ?></dd></div><div><dt>Company MDR enrollment</dt><dd><?= e(mp_security_gateway_fact_label($license['mdr_company_enrollment_state'])) ?></dd></div></dl>
+      <p class="bd-help">Account entitlement does not confirm that each computer is licensed or monitored by MDR. Individual license evidence is available in the computer's protection report.</p>
+      <h2 class="bd-secondary-heading">Reported product usage</h2>
+      <?php if (!$usage['available']): ?><p class="bd-notice">Current production usage is unavailable or incomplete. Any retained quantities below require review and cannot be used as current billable usage.</p><?php endif; ?>
+      <div class="bd-table-scroll"><table><thead><tr><th>Provider product</th><th>Reported quantity</th><th>Billing treatment</th></tr></thead><tbody>
+        <?php foreach ($usage['rows'] as $row): ?><tr><td><?= e($row['label']) ?></td><td><?= (int)$row['quantity'] ?><?= !$row['current'] ? ' (last reported)' : '' ?></td><td><?= $row['control_total'] ? 'Control total — do not add to product charges' : 'Approved SKU and agreement mapping required' ?></td></tr><?php endforeach; ?>
+        <?php if ($usage['rows'] === []): ?><tr><td colspan="3"><?= $usage['available'] ? 'No product usage reported for this period.' : 'Product usage unavailable.' ?></td></tr><?php endif; ?>
+      </tbody></table></div>
+    <?php endif; ?>
+    <h2 class="bd-secondary-heading">Pricing and invoice readiness</h2>
+    <dl class="bd-facts"><div><dt>Supplier cost and product mapping</dt><dd>Current rate card verification required</dd></div><div><dt>Client price</dt><dd>Customer agreement in Coastmark</dd></div><div><dt>Automatic security usage billing</dt><dd>Not connected</dd></div></dl>
+    <p class="bd-help">Managed Milepost computers are not MDR consumption. Included bundle components and the aggregate endpoint count must not become duplicate charges. Removing a computer does not erase earlier usage in the billing period.</p>
+  <?php endif; ?>
+</div>
+<script src="assets/js/bitdefender.js?v=1" defer></script>
+<?php
+}

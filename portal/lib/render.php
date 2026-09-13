@@ -177,6 +177,7 @@ function mp_nav_active(): string
         'agent.php' => 'clients.php', 'remote.php' => 'clients.php',
         'terminal.php' => 'clients.php', 'computers.php' => 'clients.php',
         'client.php' => 'clients.php',
+        'security.php' => 'bitdefender.php',
         'deploy.php' => 'clients.php', 'enroll-keys.php' => 'clients.php',
         'client_report.php' => 'reports.php',
         'automation_review.php' => 'automation.php', 'automation_closeout.php' => 'automation.php',
@@ -401,7 +402,10 @@ function layout_header(
     <?php mp_nav_link('work_queue.php', 'alerts', 'Needs attention', $mpActive); ?>
     <?php mp_nav_link('clients.php', 'deploy', 'Clients &amp; computers', $mpActive); ?>
     <?php mp_nav_link('reports.php', 'reports', 'Reports', $mpActive); ?>
-    <?php $mpAdvancedPages = ['noc.php', 'baselines.php', 'alerts.php', 'patches.php', 'software.php', 'network.php', 'security.php', 'automation.php', 'automation_assistant.php', 'users.php', 'tenants.php', 'policies.php', 'audit_trail.php']; ?>
+    <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)): ?>
+      <?php mp_nav_link('bitdefender.php', 'security', 'Bitdefender', $mpActive); ?>
+    <?php endif; ?>
+    <?php $mpAdvancedPages = ['noc.php', 'baselines.php', 'alerts.php', 'patches.php', 'software.php', 'network.php', 'automation.php', 'automation_assistant.php', 'users.php', 'tenants.php', 'policies.php', 'audit_trail.php']; ?>
     <details class="nav-advanced"<?= in_array($mpActive, $mpAdvancedPages, true) ? ' open' : '' ?>>
     <summary><?= mp_nav_icon('fixes') ?><span>Advanced tools</span><span class="nav-chevron" aria-hidden="true">⌄</span></summary>
     <div class="nav-advanced-links">
@@ -414,11 +418,6 @@ function layout_header(
     <?php mp_nav_link('patches.php', 'updates', 'Updates', $mpActive); ?>
     <?php mp_nav_link('software.php', 'software', 'Software', $mpActive); ?>
     <?php mp_nav_link('network.php', 'network', 'Network', $mpActive); ?>
-    <?php $mpSecurity = cfg('security_gateway', []); ?>
-    <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)
-        && is_array($mpSecurity) && ($mpSecurity['enabled'] ?? null) === true): ?>
-      <?php mp_nav_link('security.php', 'security', 'Security', $mpActive); ?>
-    <?php endif; ?>
     <span class="nav-sec">Tools</span>
     <?php mp_nav_link('automation.php', 'fixes', 'Automatic&nbsp;Fixes', $mpActive); ?>
     <?php mp_nav_link('automation_assistant.php', 'assistant', 'Script assistant', $mpActive); ?>

@@ -489,9 +489,8 @@ function bd_deploy_for_job(PDO $pdo, int $agentId, int $jobId): ?array
 /**
  * Everything the endpoint page needs to render the Bitdefender section, in one read.
  *
- * Returns `null` when the section must not appear at all — the gate is off, the identity is
- * incomplete, or this tenant is not allowlisted. A page that cannot deploy shows nothing rather
- * than a disabled control that invites a support question.
+ * Returns `null` when deployment controls are unavailable: the gate is off, the identity is
+ * incomplete, or this tenant is not allowlisted. The page can still explain the next step.
  *
  * The package catalogue is fetched from the gateway on render. That is deliberate: a package the
  * technician can see is one the gateway will still resolve a moment later, and a stale browser
@@ -570,6 +569,7 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         'deployment' => $deployment,
         'history' => $history,
         'catalogue_error' => $catalogueError,
+        'provider_endpoint' => $providerEndpoint,
         // Admin-only, gate on, eligible, and at least one package the gateway still offers.
         'may_request' => bd_deploy_role_allowed($user, $rawConfig)
             && $eligibility['ok'] && $packages !== [],

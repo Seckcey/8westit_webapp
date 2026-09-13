@@ -6,6 +6,15 @@ here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-09-09 UTC.
 
+### Bitdefender workspace — implementation in progress
+
+The approved Atera-style direction is being implemented as a dedicated primary-navigation workspace.
+The first release adds product/package visibility, client/device access, deployment receipts and
+license/usage evidence, plus a default-off background reconciliation worker. Per-client company
+mapping, product changes, bulk deployment and security usage invoicing remain incomplete.
+Implementation scope, verification and runtime activation evidence live in
+[`BITDEFENDER_WORKSPACE_IMPLEMENTATION.md`](BITDEFENDER_WORKSPACE_IMPLEMENTATION.md).
+
 ### Recent endpoints — deployed and verified
 
 The founder-requested Home change replaces the right-hand Continue setup tile with

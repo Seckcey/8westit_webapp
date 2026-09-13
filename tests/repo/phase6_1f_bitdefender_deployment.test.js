@@ -393,10 +393,14 @@ test('the deployment card reaches the workspace layout, which is what production
   assert.ok(quickBlock.includes('endif'), 'the card must render after the tools.enabled block closes, not inside it');
 });
 
-test('the deployment section is absent, not disabled, when deployment is unavailable', () => {
+test('unavailable deployment explains the next step without offering installation controls', () => {
   const closure = AGENT_PAGE.slice(AGENT_PAGE.indexOf('$render_bitdefender = function'), AGENT_PAGE.indexOf('$render_runcmd = function'));
-  assert.match(closure, /if \(\$bdContext === null\) return;/,
-    'a page that cannot deploy must render nothing rather than a control nobody can explain');
+  const unavailable = closure.slice(closure.indexOf('if ($bdContext === null)'), closure.indexOf("$deployment = $bdContext"));
+  assert.match(unavailable, /Deployment is not available for this computer/);
+  assert.match(unavailable, /href="bitdefender\.php"/);
+  assert.match(unavailable, /return;/);
+  assert.doesNotMatch(unavailable, /<form|<button|bitdefender_deploy["']|method="post"/i,
+    'an unavailable computer gets an explanation, never installation controls');
 });
 
 test('the deployment form is CSRF-protected and requires the typed confirmation', () => {
