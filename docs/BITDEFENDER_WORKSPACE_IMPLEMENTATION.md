@@ -62,8 +62,35 @@ empty filter result, client navigation/filter persistence, completed receipt wor
 desktop and 390px viewport checks. No horizontal document overflow or browser errors observed.
 No real endpoint installation or provider mutation was issued in these checks.
 
-CI, merge, release SHA, runtime worker installation and signed-in acceptance are recorded below
-only after verified completion.
+## First workspace release — deployed and verified
+
+PR [#492](https://github.com/Seckcey/8westit_webapp/pull/492) merged as
+`c9278787c83aeb584a52b8bef9089a382e2b2ea6`. PR CI `34781809322` and exact-main CI
+`34782396438` passed all required lanes, including the two-tenant MySQL guard. Local full Node
+testing is not reported as passing: Windows lacks the Linux shell used by deployment tests,
+CRLF checkout affects a vendored asset hash, and local endpoint protection removed an unrelated
+Westy test file. The unrelated deletion was not staged; Linux CI tested the committed file.
+
+Protected pre-audit `34782862682`, deploy `34783009371`, and post-audit `34783071841` passed.
+Deployment completed at **2026-09-13T21:10:57Z** on `milepost-ec2` / `ip-172-31-31-195`.
+Apache's `support.8westit.com` vhost serves `/srv/8west/apps/milepost/current/public`;
+`deploy-state/current.sha` was read back as the exact merge SHA above. The previous live SHA was
+`f328e20c6a698e619f6b062eec10f71c81b128b9`. Protected release backup and rollback receipt:
+`/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260913T211057Z-c9278787c83aeb584a52b8bef9089a382e2b2ea6.MZ7K7u/deploy-receipt.json`.
+
+Signed-in acceptance on the deployed site confirmed primary navigation and the official wordmark,
+all four tabs, two real package/module reports, EDR filtering, the completed pilot receipt and prior
+failures, client-filtered computer records, explicit update requirements on an older agent, and the
+client dashboard shortcut. Account license evidence reported two used slots and separate endpoint,
+EDR and MDR quantities; the endpoint control total is visibly excluded from product charges.
+Selecting a client withheld account-wide license totals and retained the client across tabs.
+The shared suite app launcher/account controls remained present. A 390px viewport check had no
+document overflow and rendered usable wrapping tabs; the viewport was reset. The fresh live tab
+reported no browser warnings/errors. No installation, scan or license mutation was issued.
+
+**Background worker remains OFF.** Running the installed CLI as `www-data` printed
+`Bitdefender receipt checks disabled.` No cron entry or feature activation was installed by this
+release. The next runtime approval must name its tenant scope and schedule explicitly.
 
 ## Remaining work and boundaries
 
