@@ -1,6 +1,11 @@
 {
-  "current": "63abc90240156bdc5e6684f64eb139d6f7dbdc52",
+  "current": "1e688acc09065f498fa3b5de63bd80c438185379",
   "historical": [
+    "6093d040a4779ac859b3aa91d0bdf72ff5f7644c",
+    "9f4f68f211b5e924b26287aa07f7e78f3270c5c6",
+    "cb5679fbb3111357e419a081f1ddb35a6af7ac2b",
+    "bb9f835e496bc6f526173f637486cce4aadd5c4f",
+    "63abc90240156bdc5e6684f64eb139d6f7dbdc52",
     "6808dc10eecc641d479dd2271e816bb023cf3d3f",
     "ba4d9c4bc082db8a749a57abb58d9d3da1442f43",
     "ce25e36c011d4f404171e1dc3f05122f34c73960",
@@ -107,6 +112,11 @@
     "596a2906447de0b465c7e665d7930adce124a591"
   ],
   "historicalNotes": {
+    "6093d040a4779ac859b3aa91d0bdf72ff5f7644c": "Bitdefender 2D link-route fix PR #482 (deploy 34740927589, 2026-09-13; superseded by the agent-walk fix PR #483, deploy 34741987861)",
+    "9f4f68f211b5e924b26287aa07f7e78f3270c5c6": "Bitdefender 2D intent-prefix fix PR #481 (deploy 34739869553, 2026-09-13; superseded by PR #482, deploy 34740927589)",
+    "cb5679fbb3111357e419a081f1ddb35a6af7ac2b": "Bitdefender 2D workspace-card fix PR #480 (deploy 34738654032, 2026-09-13; superseded by PR #481, deploy 34739869553)",
+    "bb9f835e496bc6f526173f637486cce4aadd5c4f": "Bitdefender 2D reconcile PR #479 (deploy 34733854194, 2026-09-13; superseded by PR #480, deploy 34738654032)",
+    "63abc90240156bdc5e6684f64eb139d6f7dbdc52": "Home recent-endpoint release (deploy 34410420730, 2026-09-09; superseded by the Bitdefender 2D reconcile release, deploy 34733854194)",
     "ba4d9c4bc082db8a749a57abb58d9d3da1442f43": "Approved Westy workflow migration and application release, deploy 34174528232; superseded by phone inventory fix, deploy 34176074284",
     "ce25e36c011d4f404171e1dc3f05122f34c73960": "Suite branding cache refresh, deploy 34091974124; superseded by approved Westy workflow migration/application release, deploy 34174528232",
     "f9add4541376f3340d14fb9d9b766154adb9ce67": "Suite drawer phone fit, deploy 34091191726; superseded by cache version release 34091974124",

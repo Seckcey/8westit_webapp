@@ -31,9 +31,17 @@ See the [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md)
 
 ### Current production and Westy MSP workflow
 
-Milepost is deployed at `63abc90240156bdc5e6684f64eb139d6f7dbdc52`.
-Use `expected_current_sha=63abc90240156bdc5e6684f64eb139d6f7dbdc52`, after fresh
-verification. The Home recent-endpoint release passed protected deployment `34410420730`.
+Milepost is deployed at `1e688acc09065f498fa3b5de63bd80c438185379`.
+Use `expected_current_sha=1e688acc09065f498fa3b5de63bd80c438185379`, after fresh
+verification. The Bitdefender 2D release passed five protected deployments on 2026-09-13, each
+superseding the last and now historical except the current: `34733854194`
+(`bb9f835e496bc6f526173f637486cce4aadd5c4f`), `34738654032`
+(`cb5679fbb3111357e419a081f1ddb35a6af7ac2b`), `34739869553`
+(`9f4f68f211b5e924b26287aa07f7e78f3270c5c6`), `34740927589`
+(`6093d040a4779ac859b3aa91d0bdf72ff5f7644c`), `34741987861`
+(`1e688acc09065f498fa3b5de63bd80c438185379`); the migrate-only run was `34731186096`. Earlier
+`63abc90240156bdc5e6684f64eb139d6f7dbdc52` (Home recent-endpoint release, protected deployment
+`34410420730`) is historical.
 Previous production `6808dc10eecc641d479dd2271e816bb023cf3d3f` is preserved as historical
 release evidence.
 The preceding founder-approved workflow migration and application release
@@ -892,6 +900,30 @@ is post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
   deployment, isolation, and uninstall remain separate approval-gated slices (the rotated key
   permits them; no code calls them). Gateway evidence: `docs/PRODUCTION_ACTIVATION.md` in the
   gateway repo. See [`PHASE_6_1E_BITDEFENDER_PHASE_2A_CORE.md`](PHASE_6_1E_BITDEFENDER_PHASE_2A_CORE.md).
+- **6.1f Bitdefender Phase 2D deployment — RELEASED, canary SUCCEEDED (`8west`, 2026-09-13)** —
+  Milepost-driven Bitdefender BEST deployment to managed Windows endpoints, administrators only,
+  behind three default-off gates. Milepost: PRs #475/#476/#477 (contract, ledger schema, agent
+  channel, UI, compiled installer), #479 (reconcile: provider evidence drives
+  `awaiting_enrollment → policy_applied → edr_active → succeeded`; ask-when-unsure match
+  confirmation; ledger links applied before scoring), and the four fixes the first real canary
+  click forced — #480 (card reaches the workspace layout), #481 (intent-id prefixes), #482 (deploy
+  identity may POST the installation-link route), #483 (agent reports walk the agent-side ladder;
+  recovery from a finished job), #484/#485/#486 (agent 1.25.1/1.25.2 and their guard pins) — live as `1e688acc…` (protected deploys `34733854194`,
+  `34738654032`, `34739869553`, `34740927589`, `34741987861`). Migration `bitdefender_deployments`
+  applied by protected run `34731186096` (S1 verified). Gateway (`8_west_it_security`): PR #9
+  (`ee1dd971…`, Packages API + installation links behind the `deploy` scope), #10 (classified
+  audit + WARN for a failed catalogue read), #11 (vendor-shape flag decoding), #12 (activation
+  record); live image `f5a60641…`, migration 004 applied, identity `milepost-deploy-v1`. Agent
+  1.25.0 (signed run `34737089854`) shipped the installer; 1.25.1 (signed run `34743163648`)
+  corrected the downloader stub's silent invocation (`/bdparams /silent silent`); **1.25.2** (signed
+  run `34744356542`) keeps the stub's own file name, which the stub reads its package from. Canary:
+  FRANKIE_DESKTOP (agent 2), deployment `5` — installed 07:16:58–07:19:58 UTC (agent 1.25.2, exit 0, publisher trusted), matched high at the next gateway sync and walked awaiting_enrollment → policy_applied → edr_active → succeeded at 07:26:28 UTC on GravityZone's evidence (Default policy applied, BEST 8.26.9.664 current, antimalware and EDR sensor on; this endpoint reports license_state=active). The company-level
+  licensing discrepancy (`usedSlots=0`) stays with Bitdefender/Rain Networks; this endpoint itself
+  reports `license_state=active`.
+  Follow-ups: cron reconcile pass; DB-backed test of `bd_deploy_reconcile`; one-row-per-reference
+  link table with a unique key; administrator unlink; gateway mapping flag; 1.25.1 templates
+  placed on the server for future enrollments (the fleet stays on 1.24.0 until then). Record:
+  [`docs/PHASE_6_1F_BITDEFENDER_PHASE_2D_DEPLOYMENT.md`](PHASE_6_1F_BITDEFENDER_PHASE_2D_DEPLOYMENT.md).
 - **6.1b ransomware-canary DESIGN complete** (#187 — design + threat model only). **Implementation
   APPROVED (Frankie, 2026-08-02): "approve 6.1b, D1–D5 as recommended"** — all five §9 review asks
   adopt the recorded recommendations (ruling recorded in the design doc §9). Sprint shape

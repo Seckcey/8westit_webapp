@@ -2,23 +2,23 @@
 
 ## Status
 
-**RELEASE IN PROGRESS (2026-09-13).** The contract slice is merged, and the release sequence below
-is being executed step by step with evidence. What is true right now:
+**RELEASED 2026-09-13; canary SUCCEEDED.** Every gate is live for `8west` and the sequence below was
+executed with evidence. What is true now:
 
 | Piece | State |
 | --- | --- |
 | Agent capability `bitdefender_install` + job type | **built**; advertised by agent 1.25.0 (unsigned build), by no installed agent yet |
 | Third `deploy` gateway identity, package/link client | **built**; production identity creation is a root-only operator step (release step 5) |
 | Deployment state machine, eligibility, matching | **built and wired** |
-| **Reconcile** — provider evidence drives `awaiting_enrollment → … → succeeded` | **built** (this revision); runs on endpoint-page load; asks an administrator when the match is ambiguous |
+| **Reconcile** — provider evidence drives `awaiting_enrollment → … → succeeded` | **live and proven** (PR #479; #483 adds the agent-side walk and recovery from a finished job); runs on endpoint-page load; asks an administrator when the match is ambiguous |
 | Database schema (migration `bitdefender_deployments`) | **APPLIED in production** — protected run `34731186096`, 2026-09-13; verified S1: both tables, 0 rows, ENUM appended, four FKs |
 | Gateway migration 004 + image `ee1dd971…` | **applied and built** on the host (2026-09-13); container recreate is release step 3 |
 | Agent-channel API endpoint (`api/bd_install.php`) | **built**, reachable only by an authenticated agent holding the job |
 | Deployment ledger persistence + tenancy registration | **built** |
 | Technician UI (start, progress, ask-when-unsure) | **built** |
-| Signed agent release 1.25.0 | **not yet signed** — waits for the final `main` tip after this revision merges |
-| Production switches (`GATEWAY_DEPLOYMENT_ENABLED`, `deploy_enabled`) | **off** |
-| Canary (FRANKIE_DESKTOP) | **not started** |
+| Signed agent release | **1.25.0** (run `34737089854`), **1.25.1** (run `34743163648`, downloader switch) and **1.25.2** (run `34744356542`, kept stub file name) — 1.25.2 installed on FRANKIE_DESKTOP; the fleet stays on 1.24.0 until the templates are placed |
+| Production switches (`GATEWAY_DEPLOYMENT_ENABLED`, `deploy_enabled`) | **on for `8west`** (gateway 02:55, Milepost 04:14 UTC; backups `20260913T025530Z-…-deploy-config.php`, `20260913T041451Z-…-enable-config.php`) |
+| Canary (FRANKIE_DESKTOP, agent 2) | **SUCCEEDED** — deployment #5; installed 07:16:58–07:19:58 UTC (agent 1.25.2, exit 0, publisher trusted), matched high at the next gateway sync and walked `awaiting_enrollment → policy_applied → edr_active → succeeded` at 07:26:28 UTC on GravityZone's evidence (Default policy applied, BEST 8.26.9.664 current, antimalware and EDR sensor on; this endpoint reports `license_state=active`) |
 
 The Security Gateway side lives in its own repository; see that repo's `docs/PHASE_2D_ACCEPTANCE.md`
 and `docs/PRODUCTION_ACTIVATION.md`.
@@ -269,7 +269,7 @@ read-then-write window. Only the SHA-256 of the ticket is stored, never the tick
 ## Verification performed for this slice
 
 - `portal/tests/bitdefender_deploy_store_seam_test.php` — 7 checks, no database: every SQL statement in the ledger store is held to the tenancy seam's own rules (registered table + explicit predicate through the seam; `tenant_id = :tenant` on any direct prepare; no scoped table bypasses the seam). Added because a review found an `agents`-only read routed through `tenant_prepare()`, which the seam refuses — every reconcile would have thrown and the hermetic suite could not see it (CI's static tenancy guard refused the same statement on the pull request; this suite is the Phase 2D-local check that runs in seconds).
-- `portal/tests/bitdefender_deploy_test.php` — 128 hermetic checks (J–O added with the reconcile: evidence verdict, step ladder, choices/confirmation, event reasons). Now executed by `ci.yml`; it was not before this revision.
+- `portal/tests/bitdefender_deploy_test.php` — 145 hermetic checks (J–R added with the reconcile: evidence verdict, step ladder, choices/confirmation, event reasons). Now executed by `ci.yml`; it was not before this revision.
 - `portal/tests/capabilities_test.php` — 82 checks, extended to cover the new capability and job.
 - `portal/tests/security_gateway_test.php` — 109 checks, unchanged and still green.
 - `tests/repo/phase6_1f_bitdefender_deployment.test.js` — 22 contract guards (three added: reconcile is the only writer of provider states and the agent channel never names one; an ambiguous match is settled only by an administrator from the offered choices; the Phase 2D PHP suites run in CI).
@@ -282,10 +282,39 @@ read-then-write window. Only the SHA-256 of the ticket is stored, never the tick
 Founder-authorized 2026-09-11: the migration apply, the signed 1.25.0 release, and the first
 canary client (**FRANKIE_DESKTOP**). The steps below are what those authorizations unlock.
 
-**Progress (2026-09-13):** step 1 done (gateway `ee1dd971…`, Milepost `e3c74ccc…`); step 2 done
-(protected run `34731186096`, S1 verified on the live database); step 3 half done (image built,
-gateway migration 004 applied; container recreate follows step 5's env edit so it happens once);
-steps 4–9 pending. The reconcile revision is being merged before step 4 so the portal deploys once.
+**Executed 2026-09-13 (all UTC):** step 1 — gateway `ee1dd971…`, Milepost `e3c74ccc…` then
+`bb9f835e…` (reconcile); step 2 — protected run `34731186096`, S1 verified live; step 3 — gateway
+migration 004, container recreated three times (`ee1dd971…` → `a5b5454e…` → `f5a60641…`, the two
+step-8 fixes); step 4 — protected deploys `34733854194`, `34738654032`, `34739869553`,
+`34740927589`, `34741987861` (live `1e688acc…`); step 5 — identity `milepost-deploy-v1`, gateway
+switches on, Milepost `deploy_enabled=false` then `true` at 04:14; step 6 — agent 1.25.0, then
+1.25.1 and 1.25.2 (below); step 8 — first live Packages read: two packages, both
+`removes_competing_software`, EDR sensor present; step 9 — five deployment attempts, the fifth
+**succeeded** (deployment #5): installed 07:16:58–07:19:58 UTC (agent 1.25.2, exit 0, publisher trusted), matched high at the next gateway sync and walked `awaiting_enrollment → policy_applied → edr_active → succeeded` at 07:26:28 UTC on GravityZone's evidence (Default policy applied, BEST 8.26.9.664 current, antimalware and EDR sensor on; this endpoint reports `license_state=active`).
+
+**What the first real clicks found (each fixed, tested first, guarded, deployed):**
+
+1. *Bare 502 on the catalogue read* — gateway PR #10: classified audit row + WARN.
+2. *`getPackageDetails` flags are numbers* — gateway PR #11 decodes the vendor's documented shape.
+3. *The card never reached the workspace layout* (production's default look draws only the
+   closures it is handed) — PR #480.
+4. *Intent ids minted with prefixes the generator refuses* — PR #481 (the request collapsed to
+   "could not be started").
+5. *The deploy identity could not POST its own link request* (`can_mutate=false` refused every
+   POST) — PR #482: `post_routes = ['installation_link']`, nothing else.
+6. *Agent stage reports arrive in the agent's order* ("downloading" before the link exchange;
+   "verified" with "downloading" never recorded) — PR #483: reports walk the agent-side ladder
+   from `delivered`; a deployment is recovered from its finished job.
+7. *`/silent` leaves the GravityZone downloader stub idle* (no network, no kit, no log, until the
+   30-minute timeout; deployment #3) — agent 1.25.1 launches it with `/bdparams /silent silent`.
+8. *The stub exits 3 when renamed* (deployment #4: saved as `bdinstaller.exe`; the stub reads its
+   package id from its own file name; Bitdefender: "do not alter the installer file name") —
+   agent 1.25.2 keeps the validated `setupdownloader_[…].exe` name.
+
+Also observed and recorded as follow-ups: a timed-out stub survived `Process.Kill()` (orphaned
+SYSTEM process; the scratch directory was still removed) — kill the process tree on timeout; and
+while a deployment job holds the agent's execution gate (up to 30 minutes) other gated jobs wait
+and time out (`rustdesk_execution_gate_unavailable`) — expected, but worth a shorter gate window.
 
 Each step is separately reversible, and the order matters for one reason: **the schema must exist
 before the code that reads it, and the code must exist before anything is switched on.** Every gate
@@ -342,13 +371,13 @@ that is the honest result rather than a defect in this slice.
 
 ## Remaining work and gates
 
-1. Finish the release sequence: portal deploy (4), the `deploy` identity (5), agent 1.25.0 signed
-   and installed on FRANKIE_DESKTOP (6), both switches (7), the first live package READ (8), the
-   canary (9). Each with evidence in this document.
+1. ~~Finish the release sequence~~ — done 2026-09-13; evidence in the Status table above.
 2. A named client under the Authenticode wider-rollout gate — open **client-by-client only**;
    Frankie names the client.
 3. Follow-ups recorded above: a cron reconcile pass; a database-backed test of
-   `bd_deploy_reconcile`; a one-row-per-reference link table with a unique key; an administrator unlink action; the gateway mapping flag
-   (recording the link on the gateway side as well) once the canary has proved the Milepost-side
-   ledger.
+   `bd_deploy_reconcile`; a one-row-per-reference link table with a unique key; an administrator
+   unlink action; the gateway mapping flag (recording the link on the gateway side as well); the
+   agent killing the installer's process tree on timeout; placing the 1.25.2 templates on the
+   server for future enrollments (until then the fleet stays on 1.24.0 and only FRANKIE_DESKTOP
+   can be offered a deployment).
 4. Phase 2C (uninstall) is not built and not approved.
