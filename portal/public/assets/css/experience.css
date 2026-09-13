@@ -80,18 +80,8 @@ html[data-theme="dark"] {
 .workspace-name {color:var(--ink);font-weight:750;font-size:28px;letter-spacing:-.04em}
 .workspace-name:hover {color:var(--ink);text-decoration:none}
 .workspace-actions {display:flex;align-items:center;gap:14px}
-.workspace-actions .app-drawer {width:38px;flex:0 0 38px;padding:0}
 .workspace-add {white-space:nowrap}
 .workspace-add>span {font-size:20px;line-height:16px;vertical-align:-1px}
-.workspace-bar .app-drawer-btn {color:var(--slate);border-radius:8px}
-.workspace-bar .app-drawer-btn:hover,.workspace-bar .app-drawer-btn[aria-expanded="true"] {background:var(--surface-2);color:var(--ink);border-color:var(--line)}
-.workspace-bar .app-drawer-panel {position:absolute;left:auto;right:0;bottom:auto;top:calc(100% + 12px);width:360px;max-height:75vh;overflow:auto}
-.workspace-bar img.app-drawer-mark {display:block;width:56px;height:56px;padding:0;object-fit:contain;background:transparent}
-@media (max-width:780px) {
-  .workspace-bar .app-drawer-panel {position:fixed;left:16px;right:16px;top:160px;width:auto;max-height:calc(100dvh - 180px)}
-}
-.workspace-bar .app-drawer-item {display:grid;justify-items:center;align-content:start;gap:7px;min-width:0;padding:11px 6px;border-radius:9px;color:var(--ink);font-size:.78rem;text-align:center;text-decoration:none}
-.workspace-bar .app-drawer-item:hover {background:var(--surface-hover)}
 .nav-advanced {border-top:1px solid rgba(255,255,255,.15);margin-top:auto;padding-top:16px}
 .nav-advanced summary {display:flex;align-items:center;gap:12px;list-style:none;color:#e3ebfa;padding:13px 12px;border-radius:8px;font-weight:550}
 .nav-advanced summary::-webkit-details-marker {display:none}
@@ -117,9 +107,6 @@ html[data-theme="dark"] {
 .reports-empty {padding:20px 0}
 .experience-shell .topbar {background:#061b3d;color:#fff;scrollbar-width:thin;scrollbar-color:#264165 #061b3d}
 .experience-shell .topnav a {color:#d5e0f1}
-.experience-shell .topnav .who {font-size:.85rem}
-.experience-shell .topnav .nav-signout {font-size:.75rem;min-height:30px;padding:6px;background:transparent;border:0;box-shadow:none;color:#adbed5}
-.experience-shell .who-avatar {width:34px;height:34px;background:#0c51c4;font-size:.95rem}
 @media(min-width:781px) {
   body.experience-shell {grid-template-columns:var(--mp-sidebar-w,246px) minmax(0,1fr);grid-template-rows:auto 1fr auto}
   .experience-shell .topbar {grid-row:1/-1;padding:25px 16px 14px;height:100dvh;gap:0;z-index:40}
@@ -130,7 +117,6 @@ html[data-theme="dark"] {
   .experience-shell .topnav>a.active {background:#0846b8;color:#fff;box-shadow:inset 0 0 0 1px rgba(110,172,255,.2)}
   .experience-shell .topnav>a.active .nav-ico {color:#fff}
   .experience-shell .nav-ico {width:22px;height:22px}
-  .experience-shell .topnav .who {margin-top:8px;padding:18px 6px 6px;min-height:54px;font-size:.87rem;gap:10px}
   .experience-shell .topnav .nav-settings {min-height:44px;padding:10px 12px;font-size:.95rem}
   .experience-shell .workspace-bar {grid-column:2;grid-row:1}
   .experience-shell main.container {grid-row:2}

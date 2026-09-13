@@ -7,7 +7,7 @@ require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/remote_readiness.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260909b');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260912a');
 
 /**
  * Technician Workspace (Phase 5.1) UI switch — DEFAULT ON since the Phase 5.1 completion sprint.
@@ -188,13 +188,62 @@ function mp_nav_active(): string
 }
 
 /**
- * The 8 West IT 365 app drawer — the Office-style waffle, ported from 8 West ID.
+ * The account menu beside the app drawer (the shared w365 placement contract): who you are, Suite
+ * settings when a suite session exists, this app's Settings page, and Sign out. It replaces the
+ * identity block and the Sign out button that used to sit at the bottom of the sidebar, so identity
+ * lives in the same place in every 8 West IT 365 app: top right, after the squares.
+ *
+ * The avatar shows ONLY when the suite session's immutable subject matches THIS user's stored
+ * suite_subject — so one person's photo can never appear for another. Both must be non-empty; a
+ * local login (no subject) or an unmapped user falls back to the letter mark. AND the image must be
+ * SAME-ORIGIN: Milepost's CSP is `img-src 'self' data:`, so a remote avatar (8 West ID serves them
+ * from id.8westit.com) is BLOCKED by the browser and renders as a broken-image box, which is worse
+ * than the letter it replaced. Until the avatar is served from this origin (backlog 15), the letter
+ * mark is the honest, working display.
+ */
+function mp_account_menu(array $u): void
+{
+    $name = trim((string)(($u['full_name'] ?? '') ?: ($u['username'] ?? '')));
+    $initial = $name === '' ? '?' : mb_strtoupper(mb_substr($name, 0, 1));
+    $role = (string)($u['role'] ?? '');
+    $roleLabel = $role === 'admin' ? 'Administrator' : ($role === 'tech' ? 'Technician' : ucfirst($role));
+    $subj = (string)($_SESSION['suite_subject'] ?? '');
+    $userSubj = (string)($u['suite_subject'] ?? '');
+    $avatar = (string)($_SESSION['suite_avatar'] ?? '');
+    $avatarUsable = $avatar !== ''
+        && $subj !== '' && $subj === $userSubj
+        && !preg_match('~^(?:[a-z][a-z0-9+.-]*:)?//~i', $avatar);   // same-origin only
+    $hasSuite = array_key_exists('suite_products', $_SESSION ?? []);
+    ?>
+    <div class="w365-anchor" data-w365-account>
+      <button type="button" class="w365-account-btn" data-w365-account-button aria-haspopup="menu" aria-expanded="false"
+              aria-controls="w365-account-menu" aria-label="Account menu for <?= e($name) ?>">
+        <?php if ($avatarUsable): ?><img class="w365-avatar" src="<?= e($avatar) ?>" alt="" width="32" height="32"><?php else: ?><span class="w365-avatar" aria-hidden="true"><?= e($initial) ?></span><?php endif; ?>
+        <span class="w365-account-name"><?= e($name) ?></span>
+        <svg viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M1 3l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+      <div class="w365-menu" id="w365-account-menu" data-w365-account-menu role="menu" hidden>
+        <div class="w365-menu-who"><strong><?= e($name) ?></strong><span><?= e((string)($u['username'] ?? '')) ?><?= $roleLabel !== '' ? ' · ' . e($roleLabel) : '' ?></span></div>
+        <?php if ($hasSuite): ?>
+          <a class="w365-menu-item" role="menuitem" href="https://id.8westit.com/settings.php" target="_blank" rel="noopener noreferrer">Suite settings</a>
+        <?php endif; ?>
+        <a class="w365-menu-item" role="menuitem" href="account.php">Settings</a>
+        <hr class="w365-menu-sep">
+        <a class="w365-menu-item" role="menuitem" href="logout.php">Sign out</a>
+      </div>
+    </div>
+    <?php
+}
+
+/**
+ * The 8 West IT 365 app drawer — the Office-style waffle, in the shared w365 markup that every suite
+ * app renders in the same place (top right, before the account menu).
  *
  * Always rendered for a signed-in user (founder requirement: "always available"), but its CONTENTS
  * are only ever what we honestly know. The three states come from suite_apps_drawer(); there is no
- * fourth state that guesses. Tiles carry the product's initial rather than a remote image: Milepost
- * does not host the other products' artwork, and an <img> to another origin would both break under
- * the CSP and leak a request on every page load.
+ * fourth state that guesses. Tiles carry the product's SAME-ORIGIN mark from the vendored package
+ * (the CSP is img-src 'self'; a cross-origin logo would be blocked and would leak a request on every
+ * page load); the shared launcher script swaps in the product's initial if a mark ever fails to load.
  *
  * Presentation only — read-only links, no new permission, no switch, nothing executable.
  */
@@ -203,47 +252,38 @@ function mp_app_drawer(): void
     require_once __DIR__ . '/suite_apps.php';
 
     $hasSuite = array_key_exists('suite_products', $_SESSION ?? []);
-    $drawer = suite_apps_drawer($hasSuite, $_SESSION['suite_products'] ?? null, suite_app_registry());
+    $drawer = suite_apps_drawer($hasSuite, $_SESSION['suite_products'] ?? null, suite_app_registry(), 'milepost');
     ?>
-    <div class="app-drawer" data-app-drawer>
-      <button type="button" class="app-drawer-btn" data-app-drawer-button
+    <div class="w365-anchor" data-w365-drawer>
+      <button type="button" class="w365-waffle" data-w365-drawer-button
               aria-label="Open 8 West IT 365 apps" aria-haspopup="true" aria-expanded="false"
-              aria-controls="mp-app-drawer-panel" title="8 West IT 365 apps">
+              aria-controls="w365-app-drawer" title="8 West IT 365 apps">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><g fill="currentColor">
           <rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9.5" y="2" width="5" height="5" rx="1"/><rect x="17" y="2" width="5" height="5" rx="1"/>
           <rect x="2" y="9.5" width="5" height="5" rx="1"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><rect x="17" y="9.5" width="5" height="5" rx="1"/>
           <rect x="2" y="17" width="5" height="5" rx="1"/><rect x="9.5" y="17" width="5" height="5" rx="1"/><rect x="17" y="17" width="5" height="5" rx="1"/>
         </g></svg>
       </button>
-      <div class="app-drawer-panel" id="mp-app-drawer-panel" data-app-drawer-panel hidden>
-        <div class="app-drawer-head"><strong>8 West IT 365</strong><span>Your apps</span></div>
+      <div class="w365-drawer" id="w365-app-drawer" data-w365-drawer-panel hidden>
+        <div class="w365-drawer-head"><strong>8 West IT 365</strong><span>Your apps</span></div>
         <?php if ($drawer['state'] === 'apps'): ?>
-          <div class="app-drawer-grid">
+          <nav class="w365-drawer-grid" aria-label="8 West IT 365 apps">
             <?php foreach ($drawer['apps'] as $app): ?>
-              <a class="app-drawer-item" href="<?= e($app['url']) ?>" target="_blank" rel="noopener noreferrer"
+              <a class="w365-tile" href="<?= e($app['url']) ?>" target="_blank" rel="noopener noreferrer"
                  title="<?= e($app['desc']) ?>">
-                <?php if (($app['logo'] ?? '') !== ''): ?>
-                  <?php /* SAME-ORIGIN ONLY: the registry stores a bare FILENAME and the path is built
-                           here, so a registry entry can never aim the browser at another host. The CSP
-                           is img-src 'self', so a cross-origin logo would be blocked anyway — and would
-                           leak a request to that host on every page load. Falls back to the letter mark
-                           if the file is ever missing. */ ?>
-                  <img class="app-drawer-mark" src="assets/img/brand/products/<?= e($app['logo']) ?>?v=<?= MP_ASSET_VER ?>"
-                       alt="" width="34" height="34" loading="lazy"
-                       onerror="this.style.display='none';this.nextElementSibling.style.display='grid';">
-                  <span class="app-drawer-mark" aria-hidden="true" style="display:none"><?= e(suite_app_initial($app['name'])) ?></span>
-                <?php else: ?>
-                  <span class="app-drawer-mark" aria-hidden="true"><?= e(suite_app_initial($app['name'])) ?></span>
-                <?php endif; ?>
-                <span class="app-drawer-name"><?= e($app['name']) ?></span>
+                <span class="w365-tile-mark"><?php if (($app['mark'] ?? '') !== ''): ?><img src="assets/w365/marks/<?= e($app['mark']) ?>?v=<?= MP_ASSET_VER ?>" alt="" width="48" height="48" loading="lazy" data-initial="<?= e(suite_app_initial($app['name'])) ?>"><?php else: ?><?= e(suite_app_initial($app['name'])) ?><?php endif; ?></span>
+                <span class="w365-tile-name"><?= e($app['name']) ?></span>
               </a>
             <?php endforeach; ?>
-          </div>
+          </nav>
         <?php elseif ($drawer['state'] === 'none'): ?>
-          <p class="app-drawer-note">No other 8 West IT 365 apps are licensed for your account.</p>
+          <p class="w365-drawer-note">No other 8 West IT 365 apps are licensed for your account.</p>
         <?php else: ?>
-          <p class="app-drawer-note">Sign in with 8 West ID to see the apps licensed for your account.</p>
-          <a class="app-drawer-link" href="https://id.8westit.com/" target="_blank" rel="noopener noreferrer">Go to 8 West ID</a>
+          <p class="w365-drawer-note">Sign in with 8 West ID to see the apps licensed for your account.</p>
+          <a class="w365-drawer-link" href="https://id.8westit.com/" target="_blank" rel="noopener noreferrer">Go to 8 West ID</a>
+        <?php endif; ?>
+        <?php if ($drawer['state'] !== 'no_suite'): ?>
+          <div class="w365-drawer-foot"><a href="https://id.8westit.com/?apps=1" target="_blank" rel="noopener noreferrer">8 West IT 365 home</a></div>
         <?php endif; ?>
       </div>
     </div>
@@ -319,6 +359,7 @@ function layout_header(
 <?php if (!empty($_SESSION['suite_theme'])): ?>
 <script>(function(){try{var t=<?= json_encode($_SESSION['suite_theme']) ?>;localStorage.setItem('mp-theme',t);document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
 <?php endif; ?>
+<link rel="stylesheet" href="assets/w365/w365.css?v=<?= MP_ASSET_VER ?>">
 <link rel="stylesheet" href="assets/css/app.css?v=<?= MP_ASSET_VER ?>">
 <link rel="stylesheet" href="assets/css/experience.css?v=<?= MP_ASSET_VER ?>">
 <link rel="stylesheet" href="assets/vendor/driver/driver.css?v=1.8.0">
@@ -375,38 +416,21 @@ function layout_header(
     </div>
     </details>
     <?php mp_nav_link('account.php', 'settings', 'Settings', $mpActive, 'nav-settings'); ?>
-    <?php if ($u): ?>
-      <?php /* The avatar shows ONLY when the suite session's immutable subject matches THIS user's
-               stored suite_subject — so one person's photo can never appear for another. Both must be
-               non-empty; a local login (no subject) or an unmapped user falls back to the letter mark.
-               Previously keyed on the email local-part vs the Milepost username, which only matched by
-               coincidence and silently hid the founder's own avatar. */ ?>
-      <?php /* AND the image must be SAME-ORIGIN. Milepost's CSP is `img-src 'self' data:`, so a
-               remote avatar (8 West ID serves them from id.8westit.com) is BLOCKED by the browser and
-               renders as a broken-image box — which is worse than the letter it replaced. Rendering an
-               <img> the CSP will refuse is never right; until the avatar is served from this origin
-               (backlog 15), the letter mark is the honest, working display. */ ?>
-      <?php
-        $mpSubj = (string)($_SESSION['suite_subject'] ?? '');
-        $mpUserSubj = (string)($u['suite_subject'] ?? '');
-        $mpAvatar = (string)($_SESSION['suite_avatar'] ?? '');
-        $mpAvatarUsable = $mpAvatar !== ''
-            && $mpSubj !== '' && $mpSubj === $mpUserSubj
-            && !preg_match('~^(?:[a-z][a-z0-9+.-]*:)?//~i', $mpAvatar);   // same-origin only
-      ?>
-      <a class="who" href="account.php" title="My account"><?php if ($mpAvatarUsable): ?><img class="who-avatar" style="object-fit:cover;" src="<?= e($mpAvatar) ?>" alt=""><?php else: ?><span class="who-avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr(trim($u['full_name'] ?: $u['username']), 0, 1))) ?></span><?php endif; ?><span class="nav-txt"><?= e($u['full_name'] ?: $u['username']) ?></span></a>
-      <a class="btn-ghost nav-signout" href="logout.php">Sign out</a>
-    <?php endif; ?>
   </nav>
 </header>
 <div class="workspace-bar">
   <a class="workspace-name" href="index.php">Milepost</a>
   <div class="workspace-actions">
-    <?php if ($u): ?>
-      <?php mp_app_drawer(); ?>
-    <?php endif; ?>
     <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)): ?>
       <a class="btn-primary workspace-add" href="deploy.php"><span aria-hidden="true">＋</span> Add computer</a>
+    <?php endif; ?>
+    <?php /* The shared suite cluster (w365): the app drawer, then the account menu, at the right end of
+             the page header — the same place in every 8 West IT 365 app. */ ?>
+    <?php if ($u): ?>
+      <div class="w365-cluster">
+      <?php mp_app_drawer(); ?>
+      <?php mp_account_menu($u); ?>
+      </div>
     <?php endif; ?>
   </div>
 </div>
@@ -428,6 +452,7 @@ function layout_footer(bool $sensitiveResponse = false): void
         unset($__mpWesty);
     }
 ?>
+<script src="assets/w365/w365-launcher.js?v=<?= MP_ASSET_VER ?>" defer></script>
 <script src="assets/js/app.js?v=<?= MP_ASSET_VER ?>"></script>
 <?php if (!$sensitiveResponse): ?>
 <script src="assets/vendor/driver/driver.js.iife.js?v=1.8.0"></script>

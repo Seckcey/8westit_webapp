@@ -40,6 +40,33 @@ readiness/acceptance/rollback contract is
 
 ---
 
+## Suite placement (w365) — Milepost adopted; six apps to go (recorded 2026-09-12)
+
+Frank's direction: every 8 West IT 365 app keeps its own look; what becomes uniform is where the app
+drawer (the squares) and the account menu sit — right end of the page header, squares then avatar —
+what the drawer lists (the licensed apps from the verified claim), and that every other "All apps"
+link goes away. The shared piece is the **w365** package
+([`Seckcey/8_west_suite_ui`](https://github.com/Seckcey/8_west_suite_ui), v0.2.0), vendored per app;
+Milepost's adoption is recorded in [`docs/SHARED_SUITE_UI.md`](docs/SHARED_SUITE_UI.md). Remaining,
+one bounded PR each, in this order:
+
+1. **8 West ID** (S): already has the waffle and the avatar top right; delete the extra "Your apps"
+   nav link and the drawer's "View all apps" footer; add a test that its catalog equals the package
+   registry (it is the registry owner).
+2. **Safeharbor** (M): cluster at the right of the top bar; move the sidebar user menu there; persist
+   the licence list at auth.php:166; delete the hard-coded three-link suite block (render.php:154-161).
+3. **Control Panel** (M): cluster at the right of the nav strip; expose products on `/api/me`; render
+   the drawer client-side; delete the "All apps" link (index.html:54); Sign out visible at every width.
+4. **Logbook** (M): branch from origin/main (the local checkout is ~40 commits behind); cluster in
+   the header right, replacing the avatar + Sign out pill; products array on SessionFacts; delete the
+   "All apps" list item.
+5. **Cloudline** (M): branch from origin/main (16 behind); cluster in the top strip, replacing the
+   avatar/email + Sign out button; store the products list from the verifier; delete the sidebar
+   "All apps" link.
+6. **Coastmark** (M) then **Waypoint** (S): add a slim right-aligned cluster above the main canvas
+   (the layout has no top bar); move the sidebar account footer into it; delete the sidebar "All apps"
+   link and the Westy panel's hard-coded app links.
+
 ## Founder-gated — Westy troubleshooter activation tails (shipped 2026-09-04)
 
 **RESOLVED 2026-09-04 — all three tails are done.** The migration was registered (PR #443)
