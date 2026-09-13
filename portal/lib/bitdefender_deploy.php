@@ -177,6 +177,54 @@ function bd_deploy_eligibility(array $agentRow, ?array $providerEndpoint, ?array
 }
 
 /**
+ * The provider endpoints that could be this agent, bucketed the way the confidence rule reads
+ * them. One place reads the candidates, so the guess, the "ask when unsure" list and the
+ * confirmation check can never disagree about who is a candidate.
+ *
+ * @param array<string,mixed>       $agentRow  needs `id` and `hostname`
+ * @param list<array<string,mixed>> $endpoints normalized gateway endpoints
+ * @return array{owned:?string,name:list<array{endpoint_ref:string,name:string,fqdn:string}>,fqdn:list<array{endpoint_ref:string,name:string,fqdn:string}>}
+ */
+function bd_deploy_match_candidates(array $agentRow, array $endpoints): array
+{
+    $buckets = ['owned' => null, 'name' => [], 'fqdn' => []];
+    $agentId = (int)($agentRow['id'] ?? 0);
+    $hostname = strtolower(trim((string)($agentRow['hostname'] ?? '')));
+    if ($hostname === '') return $buckets;
+
+    $seen = [];
+    foreach ($endpoints as $endpoint) {
+        if (!is_array($endpoint)) continue;
+        $ref = (string)($endpoint['endpoint_ref'] ?? '');
+        if (!mp_security_gateway_reference_valid($ref, 'endpoint') || isset($seen[$ref])) continue;
+        $seen[$ref] = true;
+        $linked = ($endpoint['milepost_linked'] ?? false) === true;
+        $linkedAgent = $endpoint['milepost_agent_id'] ?? null;
+        // An endpoint already owned by this agent is the answer, whatever its name says.
+        if ($linked && is_int($linkedAgent) && $linkedAgent === $agentId && $agentId > 0) {
+            $buckets['owned'] ??= $ref;
+            continue;
+        }
+        // An endpoint owned by a different agent is never a candidate; claiming it would move
+        // another device's provider evidence onto this one.
+        if ($linked) continue;
+
+        $name = trim((string)($endpoint['name'] ?? ''));
+        $fqdn = trim((string)($endpoint['fqdn'] ?? ''));
+        $fqdnHost = $fqdn === '' ? '' : explode('.', strtolower($fqdn))[0];
+        $candidate = ['endpoint_ref' => $ref, 'name' => $name, 'fqdn' => $fqdn];
+        if (strtolower($name) === $hostname) {
+            $buckets['name'][] = $candidate;
+        } elseif ($fqdnHost !== '' && $fqdnHost === $hostname) {
+            // The provider's display name disagrees with its own DNS name. That is plausible,
+            // and it is precisely the case a person should confirm rather than a rule decide.
+            $buckets['fqdn'][] = $candidate;
+        }
+    }
+    return $buckets;
+}
+
+/**
  * Score the match between a Milepost agent and the provider's endpoints after an install.
  *
  * Founder ruling (2026-09-11): Milepost may guess, and must ask when unsure. This is that rule
@@ -189,55 +237,62 @@ function bd_deploy_eligibility(array $agentRow, ?array $providerEndpoint, ?array
  */
 function bd_deploy_match_confidence(array $agentRow, array $endpoints): array
 {
-    $none = ['confidence' => 'none', 'endpoint_ref' => null];
-    $agentId = (int)($agentRow['id'] ?? 0);
-    $hostname = strtolower(trim((string)($agentRow['hostname'] ?? '')));
-    if ($hostname === '') return $none;
-
-    $exactName = [];
-    $fqdnOnly = [];
-    foreach ($endpoints as $endpoint) {
-        if (!is_array($endpoint)) continue;
-        $ref = (string)($endpoint['endpoint_ref'] ?? '');
-        if (!mp_security_gateway_reference_valid($ref, 'endpoint')) continue;
-        $linked = ($endpoint['milepost_linked'] ?? false) === true;
-        $linkedAgent = $endpoint['milepost_agent_id'] ?? null;
-        // An endpoint already owned by this agent is the answer, whatever its name says.
-        if ($linked && is_int($linkedAgent) && $linkedAgent === $agentId && $agentId > 0) {
-            return ['confidence' => 'high', 'endpoint_ref' => $ref];
-        }
-        // An endpoint owned by a different agent is never a candidate; claiming it would move
-        // another device's provider evidence onto this one.
-        if ($linked) continue;
-
-        $name = strtolower(trim((string)($endpoint['name'] ?? '')));
-        $fqdnHost = strtolower(trim((string)($endpoint['fqdn'] ?? '')));
-        $fqdnHost = $fqdnHost === '' ? '' : explode('.', $fqdnHost)[0];
-        if ($name === $hostname) {
-            $exactName[] = $ref;
-        } elseif ($fqdnHost !== '' && $fqdnHost === $hostname) {
-            // The provider's display name disagrees with its own DNS name. That is plausible,
-            // and it is precisely the case a person should confirm rather than a rule decide.
-            $fqdnOnly[] = $ref;
-        }
+    $candidates = bd_deploy_match_candidates($agentRow, $endpoints);
+    if ($candidates['owned'] !== null) {
+        return ['confidence' => 'high', 'endpoint_ref' => $candidates['owned']];
     }
-    $exactName = array_values(array_unique($exactName));
-    $fqdnOnly = array_values(array_unique($fqdnOnly));
-    if ($exactName === [] && $fqdnOnly === []) return $none;
+    if ($candidates['name'] === [] && $candidates['fqdn'] === []) {
+        return ['confidence' => 'none', 'endpoint_ref' => null];
+    }
     // Exactly one unambiguous candidate, and nothing else plausible, is the only auto-link case.
-    if (count($exactName) === 1 && $fqdnOnly === []) {
-        return ['confidence' => 'high', 'endpoint_ref' => $exactName[0]];
+    if (count($candidates['name']) === 1 && $candidates['fqdn'] === []) {
+        return ['confidence' => 'high', 'endpoint_ref' => $candidates['name'][0]['endpoint_ref']];
     }
     // More than one device answering to the same name, or a name/DNS disagreement, is the case
     // a human must settle. Milepost never resolves ambiguity by picking one.
     return ['confidence' => 'low', 'endpoint_ref' => null];
 }
 
-/** Only an unambiguous match links without a technician. Everything else waits for a person. */
+/** Only a high-confidence match with a valid reference is linked without a person. */
 function bd_deploy_match_autolink(array $match): bool
 {
     return ($match['confidence'] ?? '') === 'high'
         && mp_security_gateway_reference_valid($match['endpoint_ref'] ?? null, 'endpoint');
+}
+
+/** The match confidences the ledger may record. `confirmed` is a person's answer, never a guess. */
+function bd_deploy_match_confidences(): array
+{
+    return ['high', 'low', 'none', 'confirmed'];
+}
+
+/**
+ * What a person may pick from when the rule could not decide. Empty whenever the rule was
+ * confident (nothing to ask) or found nothing (nothing to offer).
+ *
+ * @return list<array{endpoint_ref:string,name:string,fqdn:string,basis:string}>
+ */
+function bd_deploy_match_choices(array $agentRow, array $endpoints): array
+{
+    if (bd_deploy_match_confidence($agentRow, $endpoints)['confidence'] !== 'low') return [];
+    $candidates = bd_deploy_match_candidates($agentRow, $endpoints);
+    $choices = [];
+    foreach (['name', 'fqdn'] as $basis) {
+        foreach ($candidates[$basis] as $candidate) {
+            $choices[] = $candidate + ['basis' => $basis];
+        }
+    }
+    return $choices;
+}
+
+/** True only when the rule asked, and the answer is one of the choices it offered. */
+function bd_deploy_match_confirmable(array $agentRow, array $endpoints, mixed $endpointRef): bool
+{
+    if (!is_string($endpointRef) || !mp_security_gateway_reference_valid($endpointRef, 'endpoint')) return false;
+    foreach (bd_deploy_match_choices($agentRow, $endpoints) as $choice) {
+        if (hash_equals($choice['endpoint_ref'], $endpointRef)) return true;
+    }
+    return false;
 }
 
 /**
@@ -289,4 +344,131 @@ function bd_deploy_state_for_outcome(string $code): string
         'unknown_error' => 'unknown',
         default => 'failed',
     };
+}
+
+/**
+ * Apply Milepost's own ledger to a provider endpoint listing before scoring it.
+ *
+ * The gateway's endpoint→agent mapping flag is off in this release, so `milepost_linked` in the
+ * listing cannot reflect what this ledger already knows. Founder ruling 2: Milepost owns the
+ * list. A reference another agent's deployment recorded is removed outright — two agents that
+ * happen to share a hostname must never close on each other's evidence — and one this agent
+ * recorded is marked as owned, which the confidence rule treats as the answer.
+ *
+ * @param list<array<string,mixed>>                      $endpoints normalized gateway endpoints
+ * @param list<array{agent_id:int,endpoint_ref:string}>  $links     every (agent_id, endpoint_ref) the tenant's ledger holds
+ * @return list<array<string,mixed>>
+ */
+function bd_deploy_apply_ledger_links(array $endpoints, array $links, int $agentId): array
+{
+    $owner = [];
+    foreach ($links as $link) {
+        if (!is_array($link)) continue;
+        $ref = $link['endpoint_ref'] ?? null;
+        $owningAgent = $link['agent_id'] ?? null;
+        if (!is_string($ref) || !mp_security_gateway_reference_valid($ref, 'endpoint')
+            || !is_int($owningAgent) || $owningAgent <= 0) continue;
+        // A reference the ledger attributes to two different agents is contested: nobody's.
+        $owner[$ref] = isset($owner[$ref]) && $owner[$ref] !== $owningAgent ? 0 : $owningAgent;
+    }
+    $applied = [];
+    foreach ($endpoints as $endpoint) {
+        if (!is_array($endpoint)) continue;
+        $ref = $endpoint['endpoint_ref'] ?? null;
+        $owningAgent = is_string($ref) ? ($owner[$ref] ?? null) : null;
+        if ($owningAgent === null) { $applied[] = $endpoint; continue; }
+        if ($owningAgent !== $agentId || $agentId <= 0) continue;
+        $applied[] = array_replace($endpoint, ['milepost_linked' => true, 'milepost_agent_id' => $agentId]);
+    }
+    return $applied;
+}
+
+/* ── Reconcile: the provider's evidence drives the provider-side states ─────────────── */
+
+/**
+ * The live states the reconcile loop may advance. Everything before `reboot_required` is the
+ * endpoint's own account of the install and belongs to the agent channel; nothing here touches it.
+ */
+function bd_deploy_reconcile_states(): array
+{
+    return ['reboot_required', 'awaiting_enrollment', 'policy_applied', 'edr_active'];
+}
+
+/** Reason codes only the reconcile loop and a person's match confirmation may write. */
+function bd_deploy_reconcile_reasons(): array
+{
+    return [
+        'endpoint_matched',        // the rule linked the provider endpoint to this agent
+        'match_confirmed',         // an administrator settled an ambiguous match
+        'provider_enrolled',       // GravityZone lists the endpoint
+        'provider_policy_applied', // ... with its policy applied
+        'provider_edr_active',     // ... with current BEST, antimalware and the EDR sensor on
+        'provider_confirmed',      // the only way a deployment succeeds
+    ];
+}
+
+/** The reason recorded for each reconcile step. */
+function bd_deploy_reconcile_reason(string $to): string
+{
+    return match ($to) {
+        'awaiting_enrollment' => 'provider_enrolled',
+        'policy_applied' => 'provider_policy_applied',
+        'edr_active' => 'provider_edr_active',
+        'succeeded' => 'provider_confirmed',
+        default => '',
+    };
+}
+
+/** An event reason is an agent outcome code or a reconcile reason; anything else is blanked. */
+function bd_deploy_event_reason(string $reason): string
+{
+    return in_array($reason, bd_deploy_outcome_codes(), true) || in_array($reason, bd_deploy_reconcile_reasons(), true)
+        ? $reason
+        : '';
+}
+
+/**
+ * The highest state the provider's own evidence supports for a matched endpoint.
+ *
+ * Reads a normalized endpoint detail (mp_security_gateway_read_endpoint). Only `complete` detail
+ * counts; `stale` and `unavailable` support nothing, because "nobody currently knows" is not
+ * evidence. License state is deliberately absent: the licensing discrepancy is reported
+ * separately and never gates protection (design doc, "The licensing discrepancy").
+ *
+ * @return string awaiting_enrollment | policy_applied | edr_active
+ */
+function bd_deploy_evidence_state(?array $detail): string
+{
+    if (!is_array($detail) || ($detail['detail_state'] ?? null) !== 'complete') return 'awaiting_enrollment';
+    $protection = $detail['protection_state'] ?? 'unknown';
+    if (!in_array($protection, ['agent_current', 'attention_required'], true)
+        || (($detail['policy']['state'] ?? null) !== 'applied')) {
+        return 'awaiting_enrollment';
+    }
+    $modules = is_array($detail['modules'] ?? null) ? $detail['modules'] : [];
+    if ($protection === 'agent_current'
+        && ($detail['product_outdated'] ?? true) === false
+        && ($modules['antimalware'] ?? null) === 'enabled'
+        && ($modules['edr_sensor'] ?? null) === 'enabled') {
+        return 'edr_active';
+    }
+    return 'policy_applied';
+}
+
+/**
+ * The ordered states to walk from $from toward what the evidence supports. Forward only, never
+ * past the evidence, never from an agent-owned or terminal state. `succeeded` follows
+ * `edr_active` evidence and nothing else, which is the state machine's own rule restated.
+ *
+ * @return list<string>
+ */
+function bd_deploy_reconcile_steps(string $from, string $evidenceState): array
+{
+    if (!in_array($from, bd_deploy_reconcile_states(), true)) return [];
+    $ladder = ['reboot_required', 'awaiting_enrollment', 'policy_applied', 'edr_active', 'succeeded'];
+    $target = $evidenceState === 'edr_active' ? 'succeeded' : $evidenceState;
+    $fromIndex = array_search($from, $ladder, true);
+    $targetIndex = array_search($target, $ladder, true);
+    if ($fromIndex === false || $targetIndex === false || $targetIndex <= $fromIndex) return [];
+    return array_slice($ladder, $fromIndex + 1, $targetIndex - $fromIndex);
 }

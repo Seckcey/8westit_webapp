@@ -190,7 +190,7 @@ function bd_deploy_record_event(
         'deployment' => $deploymentId,
         'from_state' => $from,
         'to_state' => $to,
-        'reason' => bd_deploy_outcome_code($reason) === 'unknown_error' && $reason !== 'unknown_error' ? '' : $reason,
+        'reason' => bd_deploy_event_reason($reason),
         'user' => $userId,
         'source' => in_array($source, ['portal', 'agent', 'reconcile'], true) ? $source : 'portal',
     ]);
@@ -278,21 +278,102 @@ function bd_deploy_record_exit_code(PDO $pdo, int $deploymentId, ?int $exitCode)
 }
 
 /** Attach the reconciled provider endpoint and how confident the match was. */
-function bd_deploy_record_match(PDO $pdo, int $deploymentId, array $match): void
+function bd_deploy_record_match(PDO $pdo, int $deploymentId, array $match, bool $onlyIfUnlinked = false): bool
 {
     $confidence = (string)($match['confidence'] ?? 'none');
     $endpointRef = $match['endpoint_ref'] ?? null;
-    if (!in_array($confidence, ['high', 'low', 'none'], true)) return;
-    if ($endpointRef !== null && !mp_security_gateway_reference_valid($endpointRef, 'endpoint')) return;
+    if (!in_array($confidence, bd_deploy_match_confidences(), true)) return false;
+    if ($endpointRef !== null && !mp_security_gateway_reference_valid($endpointRef, 'endpoint')) return false;
+    // The unlinked-only form is what page-load reconciliation and a person's confirmation use:
+    // whichever writer lands second finds the row already linked and changes nothing.
     $st = tenant_prepare($pdo, 'UPDATE bitdefender_deployments
            SET endpoint_ref = :ref, match_confidence = :confidence, updated_at = NOW()
-         WHERE tenant_id = :tenant AND id = :id');
+         WHERE tenant_id = :tenant AND id = :id' . ($onlyIfUnlinked ? ' AND endpoint_ref IS NULL' : ''));
     $st->execute([
         'ref' => $endpointRef,
         'confidence' => $confidence,
         'tenant' => tenant_require(),
         'id' => $deploymentId,
     ]);
+    return $st->rowCount() === 1;
+}
+
+/** Every (agent_id, endpoint_ref) this tenant's ledger holds — what the provider's mapping flag cannot tell us. */
+function bd_deploy_ledger_links(PDO $pdo): array
+{
+    $st = tenant_prepare($pdo, 'SELECT agent_id, endpoint_ref FROM bitdefender_deployments
+         WHERE tenant_id = :tenant AND endpoint_ref IS NOT NULL');
+    $st->execute(['tenant' => tenant_require()]);
+    $links = [];
+    foreach ($st->fetchAll() ?: [] as $row) {
+        $links[] = ['agent_id' => (int)$row['agent_id'], 'endpoint_ref' => (string)$row['endpoint_ref']];
+    }
+    return $links;
+}
+
+/**
+ * Advance one deployment from the provider's own evidence.
+ *
+ * Runs on page load, so it is built to be safe to repeat: the match record only ever fills an
+ * empty link, and every state move is the compare-and-swap in bd_deploy_transition, so two
+ * loads racing each other cannot double-apply a step. It only reads from the provider; it never
+ * asks the provider to do anything.
+ *
+ * The two readers are injected so the decision path is exercised without a gateway:
+ *   $readEndpoints(string $slug): array              — mp_security_gateway_read_endpoints shape
+ *   $readEndpoint(string $slug, string $ref): array  — mp_security_gateway_read_endpoint shape
+ *
+ * @return array{deployment:array,endpoint:?array,choices:list<array>,advanced:list<string>}
+ */
+function bd_deploy_reconcile(
+    PDO $pdo,
+    array $agentRow,
+    array $deployment,
+    string $slug,
+    callable $readEndpoints,
+    callable $readEndpoint
+): array {
+    $id = (int)$deployment['id'];
+    $state = (string)$deployment['state'];
+    $result = ['deployment' => $deployment, 'endpoint' => null, 'choices' => [], 'advanced' => []];
+    if (!in_array($state, bd_deploy_reconcile_states(), true)) return $result;
+
+    $ref = $deployment['endpoint_ref'] ?? null;
+    if (!is_string($ref) || !mp_security_gateway_reference_valid($ref, 'endpoint')) {
+        $listing = $readEndpoints($slug);
+        if (($listing['ok'] ?? false) !== true || !is_array($listing['data'] ?? null)) return $result;
+        // Milepost's own ledger outranks the provider's mapping flag (off in this release): a
+        // reference another deployment already recorded is never a candidate here.
+        $endpoints = bd_deploy_apply_ledger_links($listing['data'], bd_deploy_ledger_links($pdo), (int)$agentRow['id']);
+        $match = bd_deploy_match_confidence($agentRow, $endpoints);
+        if (bd_deploy_match_autolink($match)) {
+            if (bd_deploy_record_match($pdo, $id, $match, true)) {
+                bd_deploy_record_event($pdo, $id, $state, $state, 'endpoint_matched', null, 'reconcile');
+            }
+            $linked = (bd_deploy_by_id($pdo, $id) ?? $deployment)['endpoint_ref'] ?? null;
+            $ref = is_string($linked) && $linked !== '' ? $linked : (string)$match['endpoint_ref'];
+        } else {
+            // Unsure, or nothing yet. Record "low" once so the page can ask; never pick one.
+            if ($match['confidence'] === 'low' && (string)($deployment['match_confidence'] ?? '') !== 'low') {
+                bd_deploy_record_match($pdo, $id, $match, true);
+            }
+            $result['choices'] = bd_deploy_match_choices($agentRow, $endpoints);
+            $result['deployment'] = bd_deploy_by_id($pdo, $id) ?? $deployment;
+            return $result;
+        }
+    }
+
+    $detail = $readEndpoint($slug, $ref);
+    if (($detail['ok'] ?? false) === true && is_array($detail['data'] ?? null)) {
+        $result['endpoint'] = $detail['data'];
+        $current = (string)((bd_deploy_by_id($pdo, $id) ?? $deployment)['state']);
+        foreach (bd_deploy_reconcile_steps($current, bd_deploy_evidence_state($detail['data'])) as $to) {
+            if (!bd_deploy_transition($pdo, $id, $to, bd_deploy_reconcile_reason($to), null, 'reconcile')) break;
+            $result['advanced'][] = $to;
+        }
+    }
+    $result['deployment'] = bd_deploy_by_id($pdo, $id) ?? $deployment;
+    return $result;
 }
 
 /**
@@ -354,13 +435,30 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
     if ($slug === null || !mp_security_gateway_tenant_allowed($slug, $config)) return null;
 
     $deployment = bd_deploy_latest_for_agent($pdo, (int)$agentRow['id']);
+
+    // A deployment past the install is reconciled first: the provider's evidence is what moves
+    // it, and only that evidence can close it. The page shows what the ledger says afterwards.
+    $providerEndpoint = null;
+    $choices = [];
+    if ($deployment !== null && in_array((string)$deployment['state'], bd_deploy_reconcile_states(), true)) {
+        $reconciled = bd_deploy_reconcile(
+            $pdo,
+            $agentRow,
+            $deployment,
+            $slug,
+            static fn(string $tenant): array => mp_security_gateway_read_endpoints($tenant, $rawConfig),
+            static fn(string $tenant, string $ref): array => mp_security_gateway_read_endpoint($tenant, $ref, $rawConfig)
+        );
+        $deployment = $reconciled['deployment'];
+        $providerEndpoint = $reconciled['endpoint'];
+        $choices = $reconciled['choices'];
+    }
     $history = $deployment === null ? [] : bd_deploy_history($pdo, (int)$deployment['id'], 25);
 
     // Provider evidence for THIS device, when the gateway already knows it. A device the provider
     // has never seen is eligible; one it reports on is never reinstalled over.
-    $providerEndpoint = null;
     $endpointRef = $deployment['endpoint_ref'] ?? null;
-    if (is_string($endpointRef) && mp_security_gateway_reference_valid($endpointRef, 'endpoint')) {
+    if ($providerEndpoint === null && is_string($endpointRef) && mp_security_gateway_reference_valid($endpointRef, 'endpoint')) {
         $detail = mp_security_gateway_read_endpoint($slug, $endpointRef, $rawConfig);
         if (($detail['ok'] ?? false) === true && is_array($detail['data'] ?? null)) {
             $providerEndpoint = $detail['data'];
@@ -389,6 +487,9 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         // Admin-only, gate on, eligible, and at least one package the gateway still offers.
         'may_request' => bd_deploy_role_allowed($user, $rawConfig)
             && $eligibility['ok'] && $packages !== [],
+        // Founder ruling: ask when unsure. Offered only to an administrator, only while unsure.
+        'match_choices' => $choices,
+        'may_confirm_match' => bd_deploy_role_allowed($user, $rawConfig) && $choices !== [],
     ];
 }
 
@@ -462,6 +563,66 @@ function bd_deploy_handle_request(
             . ' package=' . $packageRef . ' removes_competitors=' . (string)$chosen['removes_competitors']
     );
     return ['ok', 'Bitdefender deployment started. It runs on this computer at the next agent check-in.'];
+}
+
+/**
+ * An administrator settles an ambiguous match.
+ *
+ * Only a reference the rule itself offers as a choice — re-read live, at the moment of
+ * confirmation — is accepted. A stale form, a guessed reference, or a computer that stopped
+ * being ambiguous since the page rendered is refused; the person refreshes and looks again.
+ *
+ * @return array{0:string,1:string} [flash level, message]
+ */
+function bd_deploy_handle_match_confirmation(
+    PDO $pdo,
+    array $agentRow,
+    array $user,
+    array $post,
+    ?array $rawConfig = null
+): array {
+    if ($rawConfig === null) {
+        $configured = cfg('security_gateway', []);
+        $rawConfig = is_array($configured) ? $configured : [];
+    }
+    if (!bd_deploy_role_allowed($user, $rawConfig)) {
+        return ['err', 'Only an administrator can link this computer to its Bitdefender record.'];
+    }
+    $config = mp_security_gateway_deploy_config($rawConfig);
+    $slug = $config === null ? null : bd_deploy_tenant_slug($pdo, tenant_require());
+    if ($config === null || $slug === null || !mp_security_gateway_tenant_allowed($slug, $config)) {
+        return ['err', 'Bitdefender deployment is not available for this tenant.'];
+    }
+    $deployment = bd_deploy_latest_for_agent($pdo, (int)$agentRow['id']);
+    if ($deployment === null || !in_array((string)$deployment['state'], bd_deploy_reconcile_states(), true)) {
+        return ['err', 'There is no deployment waiting for a Bitdefender match on this computer.'];
+    }
+    $existing = $deployment['endpoint_ref'] ?? null;
+    if (is_string($existing) && $existing !== '') {
+        return ['err', 'This computer is already linked to its Bitdefender record.'];
+    }
+    $listing = mp_security_gateway_read_endpoints($slug, $rawConfig);
+    if (($listing['ok'] ?? false) !== true || !is_array($listing['data'] ?? null)) {
+        return ['err', 'Milepost could not read Bitdefender right now. Try again shortly.'];
+    }
+    $endpointRef = $post['endpoint_ref'] ?? null;
+    $endpoints = bd_deploy_apply_ledger_links($listing['data'], bd_deploy_ledger_links($pdo), (int)$agentRow['id']);
+    if (!bd_deploy_match_confirmable($agentRow, $endpoints, $endpointRef)) {
+        return ['err', 'That choice is no longer offered. Refresh the page and choose again.'];
+    }
+    $id = (int)$deployment['id'];
+    $state = (string)$deployment['state'];
+    if (!bd_deploy_record_match($pdo, $id, ['confidence' => 'confirmed', 'endpoint_ref' => (string)$endpointRef], true)) {
+        return ['err', 'This computer was linked a moment ago by someone else. Refresh the page.'];
+    }
+    bd_deploy_record_event($pdo, $id, $state, $state, 'match_confirmed', (int)$user['id'], 'portal');
+    audit(
+        (int)$user['id'],
+        (int)$agentRow['id'],
+        'bitdefender_match_confirm',
+        'deployment=' . $id . ' endpoint=' . (string)$endpointRef
+    );
+    return ['ok', 'Linked. Milepost confirms protection from Bitdefender on the next refresh of this page.'];
 }
 
 /** Plain-language text for a refusal reason. Never provider or agent text. */

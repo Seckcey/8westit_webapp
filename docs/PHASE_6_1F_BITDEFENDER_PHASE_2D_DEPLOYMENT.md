@@ -2,29 +2,26 @@
 
 ## Status
 
-**SOURCE ONLY — contract slice.** What exists in this repository today is the *contract*: the
-dedicated agent capability and job type, the third gateway identity, the package and
-installation-link client, and the pure deployment library with its state machine, eligibility
-rules and endpoint-matching logic. All of it is inert.
-
-What does **not** exist yet, and must not be described as if it does:
+**RELEASE IN PROGRESS (2026-09-13).** The contract slice is merged, and the release sequence below
+is being executed step by step with evidence. What is true right now:
 
 | Piece | State |
 | --- | --- |
-| Agent capability `bitdefender_install` + job type | **built** (portal side), advertised by **no agent** |
-| Third `deploy` gateway identity, package/link client | **built**, configured **nowhere** |
-| Deployment state machine, eligibility, matching | **built**, called by nothing yet |
-| Database schema (migration artifact) | **written**, registered with **no applier**, applied **nowhere** |
-| Protected migration tooling | **built** — catalogue pins, contract, applier, verifier, workflow choice and operator confirmations |
+| Agent capability `bitdefender_install` + job type | **built**; advertised by agent 1.25.0 (unsigned build), by no installed agent yet |
+| Third `deploy` gateway identity, package/link client | **built**; production identity creation is a root-only operator step (release step 5) |
+| Deployment state machine, eligibility, matching | **built and wired** |
+| **Reconcile** — provider evidence drives `awaiting_enrollment → … → succeeded` | **built** (this revision); runs on endpoint-page load; asks an administrator when the match is ambiguous |
+| Database schema (migration `bitdefender_deployments`) | **APPLIED in production** — protected run `34731186096`, 2026-09-13; verified S1: both tables, 0 rows, ENUM appended, four FKs |
+| Gateway migration 004 + image `ee1dd971…` | **applied and built** on the host (2026-09-13); container recreate is release step 3 |
 | Agent-channel API endpoint (`api/bd_install.php`) | **built**, reachable only by an authenticated agent holding the job |
 | Deployment ledger persistence + tenancy registration | **built** |
-| Technician UI | **built** — the endpoint page can start a deployment when every gate is on |
-| Windows agent installer code | **built and wired**, capability advertised |
-| Signed agent release 1.25.0 | **not built** — the version is bumped, no release cut |
-| Production configuration, canary, rollout | **not started** |
+| Technician UI (start, progress, ask-when-unsure) | **built** |
+| Signed agent release 1.25.0 | **not yet signed** — waits for the final `main` tip after this revision merges |
+| Production switches (`GATEWAY_DEPLOYMENT_ENABLED`, `deploy_enabled`) | **off** |
+| Canary (FRANKIE_DESKTOP) | **not started** |
 
-The Security Gateway side is in its own repository and its own PR, also source-only; see that
-repo's `docs/PHASE_2D_ACCEPTANCE.md`.
+The Security Gateway side lives in its own repository; see that repo's `docs/PHASE_2D_ACCEPTANCE.md`
+and `docs/PRODUCTION_ACTIVATION.md`.
 
 ## Founder rulings (2026-09-11)
 
@@ -122,6 +119,51 @@ deployment that reaches `succeeded` therefore reports **enrolled and protected w
 pending**, explicitly not "licensed". Milepost does not infer coverage or billable quantity from a
 successful install.
 
+### Reconcile — how a deployment actually reaches `succeeded`
+
+Nothing on the agent side can move a deployment past `reboot_required` / `awaiting_enrollment`.
+The **reconcile** step in `bitdefender_deploy_store.php` (`bd_deploy_reconcile`) is the only
+writer of the provider-side states, and it runs every time an administrator or technician opens
+the endpoint page while a deployment is in one of `reboot_required`, `awaiting_enrollment`,
+`policy_applied` or `edr_active`:
+
+1. **Match.** If the ledger row has no `endpoint_ref`, it reads the tenant's endpoint list through
+   the read identity, **applies Milepost's own ledger first** (`bd_deploy_apply_ledger_links`: a
+   reference another agent's deployment already recorded is removed; one this agent recorded is
+   treated as owned — the gateway's `milepost_linked` flag is off in this release and cannot carry
+   this), and scores the rest with `bd_deploy_match_confidence`. `high` links the row
+   (`match_confidence = high`, event `endpoint_matched`, source `reconcile`). `low` records
+   `low` once and the page offers the candidates to an **administrator** (`bitdefender_confirm_match`,
+   CSRF, re-validated live against `bd_deploy_match_confirmable` at the moment of confirmation;
+   recorded as `match_confidence = confirmed`, event `match_confirmed`). `none` does nothing and
+   waits for the next sync.
+2. **Evidence.** With a link, it reads the endpoint detail and reduces it with
+   `bd_deploy_evidence_state`: `complete` detail with `agent_current`/`attention_required` and
+   the policy `applied` is at least `policy_applied`; `agent_current`, product not outdated,
+   `antimalware` and `edr_sensor` both `enabled` is `edr_active`. `stale`/`unavailable` detail
+   supports nothing. **License state is never read** (the discrepancy above).
+3. **Steps.** `bd_deploy_reconcile_steps` walks forward only, one CAS transition per step, each
+   with its own reason (`provider_enrolled`, `provider_policy_applied`, `provider_edr_active`,
+   `provider_confirmed`) and source `reconcile`. `edr_active` evidence walks through to
+   `succeeded`; weaker evidence never moves a row backward; agent-owned and terminal states are
+   never touched.
+
+Every write is idempotent or compare-and-swap, so a page reloaded twice cannot double-apply a step
+or overwrite a link. The gateway's own endpoint→agent mapping flag stays **off**; the link is
+recorded in Milepost's ledger (founder ruling 2: Milepost owns the list).
+
+The ledger rule exists because of a review finding on this revision: without it, two agents
+sharing a hostname (a reimaged machine, an OOBE default name) would let the second claim the first
+one's GravityZone endpoint and close as `succeeded` on someone else's evidence. The check is
+application-level; a database unique key on `(tenant_id, endpoint_ref)` is the follow-up that
+closes the remaining concurrent-page-load window.
+
+**Deliberately not built yet:** a cron pass. A deployment nobody looks at stays where the agent
+left it until someone opens the page. That is honest (nothing is claimed that was not checked) but
+it is a follow-up, as is a database-backed test of `bd_deploy_reconcile` itself — the decision
+functions it composes are covered hermetically (J–M in the pure suite); the composition is proved
+by the canary.
+
 ## Eligibility
 
 A deployment is offered only when all of these hold:
@@ -147,6 +189,10 @@ founder ruling Milepost guesses and asks when unsure:
 
 An endpoint already linked to a different agent is never a candidate. An endpoint already linked to
 *this* agent is the answer regardless of name.
+
+A person's answer is recorded as **confirmed**, a fourth confidence distinct from `high`, so an
+audit can always tell a rule's guess from an administrator's decision. Only a reference the rule
+itself offered as a choice — re-read live at the moment of confirmation — is accepted.
 
 ## Competing security software
 
@@ -210,10 +256,10 @@ read-then-write window. Only the SHA-256 of the ticket is stored, never the tick
 
 ## Verification performed for this slice
 
-- `portal/tests/bitdefender_deploy_test.php` — 84 hermetic checks.
+- `portal/tests/bitdefender_deploy_test.php` — 123 hermetic checks (J–N added with the reconcile: evidence verdict, step ladder, choices/confirmation, event reasons). Now executed by `ci.yml`; it was not before this revision.
 - `portal/tests/capabilities_test.php` — 82 checks, extended to cover the new capability and job.
 - `portal/tests/security_gateway_test.php` — 109 checks, unchanged and still green.
-- `tests/repo/phase6_1f_bitdefender_deployment.test.js` — 19 contract guards.
+- `tests/repo/phase6_1f_bitdefender_deployment.test.js` — 22 contract guards (three added: reconcile is the only writer of provider states and the agent channel never names one; an ambiguous match is settled only by an administrator from the offered choices; the Phase 2D PHP suites run in CI).
 - `agent/EightWestAgent.Tests` — 911 assertions (52 new), and the publisher allowlist was **proven
   non-vacuous**: planting a wrong publisher in the allowlist broke exactly the two gate assertions,
   and reverting restored green.
@@ -221,8 +267,12 @@ read-then-write window. Only the SHA-256 of the ticket is stored, never the tick
 ## Release sequence — the order is the safety
 
 Founder-authorized 2026-09-11: the migration apply, the signed 1.25.0 release, and the first
-canary client (**FRANKIE_DESKTOP**). The steps below are what those authorizations unlock; none of
-them has been run.
+canary client (**FRANKIE_DESKTOP**). The steps below are what those authorizations unlock.
+
+**Progress (2026-09-13):** step 1 done (gateway `ee1dd971…`, Milepost `e3c74ccc…`); step 2 done
+(protected run `34731186096`, S1 verified on the live database); step 3 half done (image built,
+gateway migration 004 applied; container recreate follows step 5's env edit so it happens once);
+steps 4–9 pending. The reconcile revision is being merged before step 4 so the portal deploys once.
 
 Each step is separately reversible, and the order matters for one reason: **the schema must exist
 before the code that reads it, and the code must exist before anything is switched on.** Every gate
@@ -279,15 +329,13 @@ that is the honest result rather than a defect in this slice.
 
 ## Remaining work and gates
 
-1. **Applying** the migration. The tooling exists and the founder authorized the apply on
-   2026-09-11; the apply itself has not been run and needs the operator sequence below.
-2. The agent-facing one-shot ticket endpoint, the progress endpoint, and the technician UI.
-3. The Windows agent: compiled installer path, Authenticode publisher gate, existing-BEST
-   detection, competing-software preflight, timeouts, temp cleanup.
-4. Agent 1.25.0 through the signed-release workflow, then a canary.
-5. Production configuration on both sides, then a named client under the Authenticode
-   wider-rollout gate — which is open **client-by-client only** and needs Frankie to name the
-   client.
-
-Until every one of those is done this slice is source-only, and describing it otherwise would be
-false.
+1. Finish the release sequence: portal deploy (4), the `deploy` identity (5), agent 1.25.0 signed
+   and installed on FRANKIE_DESKTOP (6), both switches (7), the first live package READ (8), the
+   canary (9). Each with evidence in this document.
+2. A named client under the Authenticode wider-rollout gate — open **client-by-client only**;
+   Frankie names the client.
+3. Follow-ups recorded above: a cron reconcile pass; a database-backed test of
+   `bd_deploy_reconcile`; a unique key on `(tenant_id, endpoint_ref)`; the gateway mapping flag
+   (recording the link on the gateway side as well) once the canary has proved the Milepost-side
+   ledger.
+4. Phase 2C (uninstall) is not built and not approved.

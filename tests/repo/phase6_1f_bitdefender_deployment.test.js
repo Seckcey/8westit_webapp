@@ -21,6 +21,8 @@ const CAPS = read('portal/lib/capabilities.php');
 const DEPLOY = read('portal/lib/bitdefender_deploy.php');
 const GATEWAY = read('portal/lib/security_gateway.php');
 const CONFIG = read('portal/config/config.sample.php');
+const BD_INSTALL = read('portal/public/api/bd_install.php');
+const CI = read('.github/workflows/ci.yml');
 
 const runPhp = (t, script, expected) => {
   let stdout;
@@ -81,6 +83,56 @@ test('only provider evidence can close a deployment', () => {
   const producers = forward.split('\n').filter((line) => line.includes("'succeeded'"));
   assert.equal(producers.length, 1, `succeeded is reachable from more than one state:\n${producers.join('\n')}`);
   assert.ok(producers[0].includes("'edr_active'"), producers[0]);
+});
+
+test('only provider evidence, read by the reconcile loop, moves a deployment past the install', () => {
+  // The endpoint page reconciles before it renders, through the two READ-ONLY gateway readers.
+  assert.match(STORE, /function bd_deploy_reconcile\(/);
+  assert.match(STORE, /bd_deploy_reconcile\(\s*\$pdo,\s*\$agentRow,\s*\$deployment,\s*\$slug,/);
+  assert.match(STORE, /mp_security_gateway_read_endpoints\(\$tenant, \$rawConfig\)/);
+  assert.match(STORE, /mp_security_gateway_read_endpoint\(\$tenant, \$ref, \$rawConfig\)/);
+  // Every reconcile move is recorded as the provider's word, never the agent's.
+  assert.match(STORE, /bd_deploy_transition\(\$pdo, \$id, \$to, bd_deploy_reconcile_reason\(\$to\), null, 'reconcile'\)/);
+  // The agent channel never reconciles and never names a provider-side state.
+  assert.ok(!BD_INSTALL.includes('bd_deploy_reconcile'), 'the agent channel must not drive provider states');
+  for (const state of ["'policy_applied'", "'edr_active'", "'succeeded'"]) {
+    assert.ok(!BD_INSTALL.includes(state), `api/bd_install.php must never name ${state}`);
+  }
+  // The verdict reads only complete detail, requires the EDR sensor, and never reads the license.
+  const verdict = DEPLOY.slice(DEPLOY.indexOf('function bd_deploy_evidence_state'), DEPLOY.indexOf('function bd_deploy_reconcile_steps'));
+  assert.match(verdict, /'detail_state'\] \?\? null\) !== 'complete'/);
+  assert.match(verdict, /edr_sensor/);
+  assert.ok(!verdict.includes('license'), 'license state must never gate the protection verdict');
+  // The reconcile ladder ends at succeeded only through edr_active.
+  assert.match(DEPLOY, /\$target = \$evidenceState === 'edr_active' \? 'succeeded' : \$evidenceState;/);
+});
+
+test('an ambiguous match is settled only by an administrator choosing from what the rule offered', () => {
+  assert.match(STORE, /function bd_deploy_handle_match_confirmation\(/);
+  assert.match(STORE, /if \(!bd_deploy_role_allowed\(\$user, \$rawConfig\)\) \{\n        return \['err', 'Only an administrator can link/);
+  assert.match(STORE, /bd_deploy_match_confirmable\(\$agentRow, \$endpoints, \$endpointRef\)/);
+  // Milepost's own ledger outranks the provider's mapping flag (off in this release): a reference
+  // another deployment recorded is removed before scoring, in BOTH places a match can be made.
+  assert.equal(
+    (STORE.match(/bd_deploy_apply_ledger_links\(\$listing\['data'\], bd_deploy_ledger_links\(\$pdo\), \(int\)\$agentRow\['id'\]\)/g) || []).length,
+    2,
+    'both the reconcile and the confirmation must apply the ledger before scoring',
+  );
+  assert.match(STORE, /SELECT agent_id, endpoint_ref FROM bitdefender_deployments\n\s+WHERE tenant_id = :tenant AND endpoint_ref IS NOT NULL/);
+  assert.ok(!STORE.includes("bd_deploy_match_confidence($agentRow, $listing['data'])"), 'never score the raw listing');
+  assert.match(STORE, /\['confidence' => 'confirmed', 'endpoint_ref' => \(string\)\$endpointRef\], true\)/);
+  assert.match(AGENT_PAGE, /\$action === 'bitdefender_confirm_match'/);
+  assert.match(AGENT_PAGE, /bd_deploy_handle_match_confirmation\(db\(\), \$agent, \$user, \$_POST\)/);
+  // The choice form renders only for an administrator, only while the rule is unsure.
+  assert.match(AGENT_PAGE, /if \(\$bdContext\['may_confirm_match'\]\)/);
+  assert.match(STORE, /'may_confirm_match' => bd_deploy_role_allowed\(\$user, \$rawConfig\) && \$choices !== \[\]/);
+  // A person's answer is its own confidence, never laundered as a high-confidence guess.
+  assert.match(DEPLOY, /return \['high', 'low', 'none', 'confirmed'\];/);
+});
+
+test('the Phase 2D PHP suites run in test-only CI', () => {
+  assert.ok(CI.includes('php portal/tests/bitdefender_deploy_test.php'), 'CI must execute the pure Phase 2D suite');
+  assert.ok(CI.includes('php portal/tests/bitdefender_deployments_migration_mysql_test.php'), 'CI must execute the migration proof');
 });
 
 test('the deploy identity is a third, separately keyed, default-off credential', () => {

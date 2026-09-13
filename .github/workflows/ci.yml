@@ -353,6 +353,12 @@ jobs:
           set -euo pipefail
           php portal/tests/immutable_delivery_test.php
 
+      - name: Run Bitdefender Phase 2D deployment contract tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/bitdefender_deploy_test.php
+
       - name: Run Linux L1 portal tests (PHP, DB-free + SQLite)
         shell: bash
         run: |
