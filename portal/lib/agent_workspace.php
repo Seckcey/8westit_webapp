@@ -179,6 +179,8 @@ function render_agent_workspace(array $ctx): void
           <?php if ($isAdmin): ?>Enable <code>tools.enabled</code> in <code>config.php</code> after reviewing the seeded catalog.<?php endif; ?></p>
       </section>
     <?php endif; ?>
+    <?php // Bitdefender deployment (Phase 2D): its own gates, independent of tools.enabled. ?>
+    <?php if (isset($C['bitdefender'])) $C['bitdefender'](); ?>
   </div>
 
   <?php // ── CONSOLE (raw command form is admin-only inside runcmd; techs see only Recent commands) ── ?>
