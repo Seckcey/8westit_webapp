@@ -287,6 +287,160 @@ bd_t('I3 an outcome code can never carry a link',
 bd_t('I4 agent text is never echoed into the deployment record',
     bd_deploy_outcome_code("installer_exit_nonzero\nhttps://cloud.test/x.exe") === 'unknown_error');
 
+/* ── J. provider evidence → the highest state it supports (never an exit code) ──────── */
+$detailFor = static fn(array $over = []): array => array_replace_recursive([
+    'endpoint_ref' => $endpointRef,
+    'detail_state' => 'complete',
+    'protection_state' => 'agent_current',
+    'product_outdated' => false,
+    'policy' => ['name' => 'Workstations', 'state' => 'applied'],
+    'modules' => ['antimalware' => 'enabled', 'advanced_threat_control' => 'enabled', 'edr_sensor' => 'enabled'],
+    'license_state' => 'pending_authentication',
+], $over);
+bd_t('J1 no evidence supports nothing beyond awaiting enrollment',
+    bd_deploy_evidence_state(null) === 'awaiting_enrollment');
+bd_t('J2 current BEST, policy applied, antimalware and EDR sensor on is edr_active',
+    bd_deploy_evidence_state($detailFor()) === 'edr_active');
+bd_t('J3 license state never gates the verdict (the licensing discrepancy is honored)',
+    bd_deploy_evidence_state($detailFor(['license_state' => 'none_or_not_applicable'])) === 'edr_active'
+    && bd_deploy_evidence_state($detailFor(['license_state' => 'expired'])) === 'edr_active');
+bd_t('J4 EDR sensor off caps the verdict at policy_applied',
+    bd_deploy_evidence_state($detailFor(['modules' => ['edr_sensor' => 'disabled']])) === 'policy_applied');
+bd_t('J5 antimalware unknown caps the verdict at policy_applied',
+    bd_deploy_evidence_state($detailFor(['modules' => ['antimalware' => 'unknown']])) === 'policy_applied');
+bd_t('J6 an outdated product caps the verdict at policy_applied',
+    bd_deploy_evidence_state($detailFor(['product_outdated' => true])) === 'policy_applied');
+bd_t('J7 attention_required with the policy applied is policy_applied, not active',
+    bd_deploy_evidence_state($detailFor(['protection_state' => 'attention_required'])) === 'policy_applied');
+bd_t('J8 a policy not yet applied is only awaiting enrollment',
+    bd_deploy_evidence_state($detailFor(['policy' => ['state' => 'not_applied']])) === 'awaiting_enrollment');
+bd_t('J9 stale or unavailable detail can never advance a deployment',
+    bd_deploy_evidence_state($detailFor(['detail_state' => 'stale'])) === 'awaiting_enrollment'
+    && bd_deploy_evidence_state($detailFor(['detail_state' => 'unavailable'])) === 'awaiting_enrollment');
+bd_t('J10 a provider that says not enrolled supports nothing',
+    bd_deploy_evidence_state($detailFor(['protection_state' => 'not_enrolled'])) === 'awaiting_enrollment');
+
+/* ── K. reconcile steps: forward only, evidence-bounded, agent states untouched ─────── */
+bd_t('K1 full evidence walks awaiting_enrollment to succeeded through every provider state',
+    bd_deploy_reconcile_steps('awaiting_enrollment', 'edr_active') === ['policy_applied', 'edr_active', 'succeeded']);
+$walk = 'awaiting_enrollment';
+$allAllowed = true;
+foreach (bd_deploy_reconcile_steps('awaiting_enrollment', 'edr_active') as $step) {
+    $allAllowed = $allAllowed && bd_deploy_transition_allowed($walk, $step);
+    $walk = $step;
+}
+bd_t('K2 every reconcile step is a transition the state machine already permits', $allAllowed);
+bd_t('K3 policy-only evidence stops at policy_applied and never reaches succeeded',
+    bd_deploy_reconcile_steps('awaiting_enrollment', 'policy_applied') === ['policy_applied']);
+bd_t('K4 weaker evidence never moves a deployment backward',
+    bd_deploy_reconcile_steps('policy_applied', 'awaiting_enrollment') === []
+    && bd_deploy_reconcile_steps('edr_active', 'policy_applied') === []);
+bd_t('K5 a matched endpoint moves reboot_required forward',
+    bd_deploy_reconcile_steps('reboot_required', 'awaiting_enrollment') === ['awaiting_enrollment']);
+bd_t('K6 edr_active with active evidence closes as succeeded',
+    bd_deploy_reconcile_steps('edr_active', 'edr_active') === ['succeeded']);
+bd_t('K7 agent-owned states are never advanced by provider evidence',
+    bd_deploy_reconcile_steps('installing', 'edr_active') === []
+    && bd_deploy_reconcile_steps('verified', 'edr_active') === []
+    && bd_deploy_reconcile_steps('requested', 'edr_active') === []);
+bd_t('K8 terminal states are never reopened',
+    bd_deploy_reconcile_steps('succeeded', 'edr_active') === []
+    && bd_deploy_reconcile_steps('failed', 'edr_active') === []
+    && bd_deploy_reconcile_steps('unknown', 'edr_active') === []);
+bd_t('K9 reconcile reasons are their own vocabulary, distinct from agent outcomes',
+    array_intersect(bd_deploy_reconcile_reasons(), bd_deploy_outcome_codes()) === []
+    && bd_deploy_reconcile_reason('succeeded') === 'provider_confirmed'
+    && bd_deploy_reconcile_reason('edr_active') === 'provider_edr_active'
+    && bd_deploy_reconcile_reason('policy_applied') === 'provider_policy_applied'
+    && bd_deploy_reconcile_reason('awaiting_enrollment') === 'provider_enrolled');
+bd_t('K10 only the four provider-side live states are reconciled',
+    bd_deploy_reconcile_states() === ['reboot_required', 'awaiting_enrollment', 'policy_applied', 'edr_active']);
+
+/* ── L. asking when unsure: the choices a person may confirm ───────────────────────── */
+$endpointRef2 = 'ep_' . str_repeat('d', 32);
+$twin = array_replace($exact, ['endpoint_ref' => $endpointRef2, 'fqdn' => 'rpm-dc1.other.test']);
+$choices = bd_deploy_match_choices($agentForMatch, [$exact, $twin]);
+bd_t('L1 two computers with the same name are both offered as choices',
+    array_column($choices, 'endpoint_ref') === [$endpointRef, $endpointRef2]);
+bd_t('L2 a listed choice can be confirmed',
+    bd_deploy_match_confirmable($agentForMatch, [$exact, $twin], $endpointRef2) === true);
+bd_t('L3 a valid reference that is not a choice cannot be confirmed',
+    bd_deploy_match_confirmable($agentForMatch, [$exact, $twin], 'ep_' . str_repeat('e', 32)) === false
+    && bd_deploy_match_confirmable($agentForMatch, [$exact, $twin], 'not-a-ref') === false
+    && bd_deploy_match_confirmable($agentForMatch, [$exact, $twin], null) === false);
+bd_t('L4 when the rule is already confident there is nothing to confirm',
+    bd_deploy_match_confirmable($agentForMatch, [$exact], $endpointRef) === false
+    && bd_deploy_match_choices($agentForMatch, [$exact]) === []);
+bd_t('L5 with no candidates there is nothing to confirm',
+    bd_deploy_match_confirmable($agentForMatch, [], $endpointRef) === false);
+bd_t('L6 a computer already linked to another agent is never a choice',
+    bd_deploy_match_choices($agentForMatch, [
+        $exact, array_replace($twin, ['milepost_linked' => true, 'milepost_agent_id' => 99]),
+    ]) === []);
+$dnsOnly = array_replace($exact, ['endpoint_ref' => $endpointRef2, 'name' => 'WS-OLD-NAME']);
+$mixed = bd_deploy_match_choices($agentForMatch, [$exact, $dnsOnly]);
+bd_t('L7 a name/DNS disagreement is offered with its basis so a person can judge it',
+    array_column($mixed, 'basis', 'endpoint_ref') === [$endpointRef => 'name', $endpointRef2 => 'fqdn']
+    && $mixed[0]['name'] === 'RPM-DC1' && $mixed[1]['fqdn'] === 'rpm-dc1.example.test');
+bd_t('L8 a choice never carries more than the reference, the two names and the basis',
+    array_keys($mixed[0]) === ['endpoint_ref', 'name', 'fqdn', 'basis']);
+bd_t('L9 the confidence rule still reads the same candidates (refactor kept H intact)',
+    bd_deploy_match_confidence($agentForMatch, [$exact, $twin])['confidence'] === 'low'
+    && bd_deploy_match_confidence($agentForMatch, [$exact, $dnsOnly])['confidence'] === 'low');
+
+/* ── M. what an event may say ───────────────────────────────────────────────────────── */
+bd_t('M1 agent outcome codes are valid event reasons', bd_deploy_event_reason('installer_timeout') === 'installer_timeout');
+bd_t('M2 reconcile reasons are valid event reasons',
+    bd_deploy_event_reason('provider_confirmed') === 'provider_confirmed'
+    && bd_deploy_event_reason('endpoint_matched') === 'endpoint_matched'
+    && bd_deploy_event_reason('match_confirmed') === 'match_confirmed');
+bd_t('M3 anything else is blanked, never stored', bd_deploy_event_reason('https://cloud.test/x.exe') === ''
+    && bd_deploy_event_reason('') === '');
+bd_t('M4 a person-confirmed link is its own match confidence, distinct from a guess',
+    bd_deploy_match_confidences() === ['high', 'low', 'none', 'confirmed']);
+
+/* ── N. the ledger's own links outrank the provider's mapping flag (which is off) ───── */
+$endpointRef3 = 'ep_' . str_repeat('f', 32);
+$stranger = array_replace($exact, ['endpoint_ref' => $endpointRef3, 'name' => 'SOMETHING-ELSE', 'fqdn' => '']);
+$ledger = [
+    ['agent_id' => 99, 'endpoint_ref' => $endpointRef],   // another agent's deployment already owns E
+    ['agent_id' => 41, 'endpoint_ref' => $endpointRef3],  // this agent's earlier deployment recorded F
+];
+$applied = bd_deploy_apply_ledger_links([$exact, $twin, $stranger], $ledger, 41);
+bd_t('N1 an endpoint another agent already claimed in the ledger is never a candidate',
+    bd_deploy_match_confidence($agentForMatch, bd_deploy_apply_ledger_links([$exact], [['agent_id' => 99, 'endpoint_ref' => $endpointRef]], 41))['confidence'] === 'none');
+bd_t('N2 an endpoint this agent recorded before is the answer whatever its name says now',
+    bd_deploy_match_confidence($agentForMatch, bd_deploy_apply_ledger_links([$stranger], [['agent_id' => 41, 'endpoint_ref' => $endpointRef3]], 41))
+        === ['confidence' => 'high', 'endpoint_ref' => $endpointRef3]);
+bd_t('N3 unrelated endpoints pass through untouched and the claimed one is gone',
+    array_column($applied, 'endpoint_ref') === [$endpointRef2, $endpointRef3]
+    && $applied[0] === $twin
+    && $applied[1]['milepost_linked'] === true && $applied[1]['milepost_agent_id'] === 41);
+bd_t('N4 a claimed endpoint cannot be offered as a choice or confirmed',
+    bd_deploy_match_choices($agentForMatch, bd_deploy_apply_ledger_links([$exact, $twin], [['agent_id' => 99, 'endpoint_ref' => $endpointRef]], 41)) === []
+    && bd_deploy_match_confirmable($agentForMatch, bd_deploy_apply_ledger_links([$exact, $twin], [['agent_id' => 99, 'endpoint_ref' => $endpointRef]], 41), $endpointRef) === false);
+bd_t('N5 an empty ledger changes nothing',
+    bd_deploy_apply_ledger_links([$exact, $twin], [], 41) === [$exact, $twin]);
+bd_t('N6 a malformed ledger row is ignored rather than trusted',
+    bd_deploy_apply_ledger_links([$exact], [['agent_id' => 'x', 'endpoint_ref' => $endpointRef], ['endpoint_ref' => 'junk']], 41) === [$exact]);
+
+/* ── O. when Milepost itself cannot be sure, a name match is never "high" ──────────── */
+bd_t('O1 a single exact name match is only low when another Milepost agent shares the hostname or the listing may be incomplete',
+    bd_deploy_match_confidence($agentForMatch, [$exact], true) === ['confidence' => 'low', 'endpoint_ref' => null]
+    && bd_deploy_match_confidence($agentForMatch, [$exact], false) === ['confidence' => 'high', 'endpoint_ref' => $endpointRef]);
+bd_t('O2 the one candidate is then offered as a choice a person can confirm',
+    array_column(bd_deploy_match_choices($agentForMatch, [$exact], true), 'endpoint_ref') === [$endpointRef]
+    && bd_deploy_match_confirmable($agentForMatch, [$exact], $endpointRef, true) === true
+    && bd_deploy_match_choices($agentForMatch, [$exact], false) === []);
+bd_t('O3 an endpoint the ledger already attributes to this agent stays the answer even then',
+    bd_deploy_match_confidence($agentForMatch, [array_replace($exact, ['milepost_linked' => true, 'milepost_agent_id' => 41])], true)
+        === ['confidence' => 'high', 'endpoint_ref' => $endpointRef]);
+bd_t('O4 nothing plausible is still none, not low',
+    bd_deploy_match_confidence($agentForMatch, [], true)['confidence'] === 'none'
+    && bd_deploy_match_confidence($agentForMatch, [array_replace($exact, ['name' => 'OTHER', 'fqdn' => 'other.example.test'])], true)['confidence'] === 'none');
+bd_t('O5 an autolink is refused whenever the rule had to ask',
+    bd_deploy_match_autolink(bd_deploy_match_confidence($agentForMatch, [$exact], true)) === false);
+
 echo "\n" . ($FAIL === 0 ? 'BITDEFENDER PHASE 2D TESTS PASSED' : 'BITDEFENDER PHASE 2D TESTS FAILED')
     . " ($PASS pass, $FAIL fail)\n";
 exit($FAIL === 0 ? 0 : 1);

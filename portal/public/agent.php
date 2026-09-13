@@ -112,6 +112,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         // so the page and any future caller cannot drift apart on what is allowed.
         [$level, $message] = bd_deploy_handle_request(db(), $agent, $user, $_POST);
         $_SESSION['mp_flash'] = [$level, $message];
+    } elseif ($action === 'bitdefender_confirm_match') {
+        // Founder ruling: Milepost guesses and asks when unsure. This is the answer to the ask —
+        // admin-only, and only a choice the rule itself offers at this moment is accepted.
+        [$level, $message] = bd_deploy_handle_match_confirmation(db(), $agent, $user, $_POST);
+        $_SESSION['mp_flash'] = [$level, $message];
     } elseif ($action === 'run_script') {
         // Run a saved library script on this device (DESTRUCTIVE → admin-only; the click is the approval).
         if (($user['role'] ?? '') !== 'admin') {
@@ -1117,6 +1122,36 @@ $render_bitdefender = function () use ($bdContext, $csrf): void {
       <?php elseif ((string)$deployment['state'] === 'unknown'): ?>
         <p class="muted small">Milepost could not tell what happened on the computer. Check Bitdefender
           before starting another deployment.</p>
+      <?php endif; ?>
+
+      <?php if (in_array((string)$deployment['state'], bd_deploy_reconcile_states(), true)): ?>
+        <?php if ($bdContext['may_confirm_match']): ?>
+          <form method="post" style="margin-top:8px">
+            <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+            <input type="hidden" name="action" value="bitdefender_confirm_match">
+            <p class="muted small">Bitdefender shows more than one computer that could be this one.
+              Milepost will not guess. Pick the right one, or leave it until you are sure.</p>
+            <?php foreach ($bdContext['match_choices'] as $choice): ?>
+              <label class="lbl" style="display:block">
+                <input type="radio" name="endpoint_ref" value="<?= e((string)$choice['endpoint_ref']) ?>" required>
+                <?= e((string)$choice['name']) ?>
+                <?php if ((string)$choice['fqdn'] !== ''): ?>
+                  <span class="muted small">(<?= e((string)$choice['fqdn']) ?>)</span>
+                <?php endif; ?>
+                <?php if ((string)$choice['basis'] === 'fqdn'): ?>
+                  <span class="muted small">&mdash; its display name differs from its DNS name</span>
+                <?php endif; ?>
+              </label>
+            <?php endforeach; ?>
+            <button class="btn" type="submit">Link this computer</button>
+          </form>
+        <?php elseif ($bdContext['match_choices'] !== []): ?>
+          <p class="muted small">Bitdefender shows more than one computer that could be this one.
+            An administrator needs to pick the right one.</p>
+        <?php else: ?>
+          <p class="muted small">Milepost checks Bitdefender each time this page loads and moves the
+            deployment forward only on Bitdefender's own evidence.</p>
+        <?php endif; ?>
       <?php endif; ?>
     <?php endif; ?>
 

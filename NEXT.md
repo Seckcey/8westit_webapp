@@ -78,20 +78,24 @@ Gateway repo's `docs/PRODUCTION_ACTIVATION.md`. What is left, in order:
    uninstall via `deleteEndpoint` with a typed confirmation and elevated role. Restart and agent
    repair have no API and become Milepost agent jobs (own job types in `capabilities.php`, never the
    generic PowerShell path).
-5. **Phase 2D — deployment: IN PROGRESS, source-only.** Two draft PRs are open and CI-green:
-   the gateway side (`8_west_it_security` #9 — read-only Packages API, opaque `pkg_` catalogue,
-   installation-link issuance behind a new default-off `deploy` scope and tenant allowlist) and the
-   Milepost side (#475 — dedicated `bitdefender_install` capability and job type, third deploy
-   identity, deployment library and state machine, schema, and the compiled agent installer).
-   Founder rulings 2026-09-11: Milepost guesses the endpoint match and asks when unsure; Milepost
-   owns the ledger while the gateway owns the provider verdict; **managed endpoints only, so the
-   agentless link handoff is OUT — a device without our agent does not get Bitdefender through
+5. **Phase 2D — deployment: RELEASE IN PROGRESS (2026-09-13).** Merged and CI-green on both
+   sides: gateway `8_west_it_security` #9 (`ee1dd971…` — read-only Packages API, opaque `pkg_`
+   catalogue, installation-link issuance behind a default-off `deploy` scope and tenant allowlist)
+   and Milepost #475/#476/#477 (dedicated `bitdefender_install` capability and job type, third
+   deploy identity, deployment library and state machine, ledger schema, agent-channel endpoint,
+   technician UI, compiled agent installer) plus the reconcile revision (provider evidence drives
+   `awaiting_enrollment → policy_applied → edr_active → succeeded`; asks an administrator when
+   the endpoint match is ambiguous). Founder rulings 2026-09-11: Milepost guesses the endpoint
+   match and asks when unsure; Milepost owns the ledger while the gateway owns the provider
+   verdict; **managed endpoints only — a device without our agent does not get Bitdefender through
    Milepost**; administrators only.
-   Still to do, in order: the protected-migration tooling (this is the 28th) plus founder
-   authorization to apply it; the agent-facing one-shot ticket endpoint, the progress endpoint and
-   the technician UI; wiring the agent job handler and advertising the capability; signed agent
-   1.25.0 and a canary; production configuration on both sides; then a named client under the
-   Authenticode wider-rollout gate. Two packages already exist for 8 West IT.
+   Done with evidence: migration `bitdefender_deployments` applied (protected run `34731186096`,
+   S1 verified); gateway migration 004 applied and image `ee1dd971…` built on the host.
+   Still to do, in order: portal deploy; the root-only `deploy` identity + gateway container
+   recreate; signed agent 1.25.0 installed on FRANKIE_DESKTOP; both switches; the first live
+   package READ; the canary; then a named client under the Authenticode wider-rollout gate.
+   Follow-ups: a cron reconcile pass; a DB-backed test of `bd_deploy_reconcile`; the gateway
+   mapping flag.
    Record: [`docs/PHASE_6_1F_BITDEFENDER_PHASE_2D_DEPLOYMENT.md`](docs/PHASE_6_1F_BITDEFENDER_PHASE_2D_DEPLOYMENT.md).
 6. **Phase 2E — incidents, push, alerts, reports**: Incidents v1.2 pull; Event Push needs a public
    ingest route (an outward-facing Apache change, its own approval) plus the gateway's raw receiver;
