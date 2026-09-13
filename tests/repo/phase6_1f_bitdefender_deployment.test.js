@@ -301,6 +301,25 @@ test('the agent build that ships the installer is 1.25.0, matching the registry 
 const AGENT_PAGE = read('portal/public/agent.php');
 const STORE = read('portal/lib/bitdefender_deploy_store.php');
 
+test('the deployment card reaches the workspace layout, which is what production renders', () => {
+  // The endpoint page has two layouts. The classic one renders the card inline; the workspace
+  // layout (workspace.enabled, DEFAULT-ON) renders only the closures it is handed. The first
+  // canary attempt (2026-09-13) found the card missing in production for exactly that reason:
+  // it was never passed into the workspace map, so no tab could draw it.
+  assert.match(AGENT_PAGE, /'bitdefender' => \$render_bitdefender,/,
+    'agent.php must hand the deployment card to the workspace renderer');
+  const WORKSPACE = read('portal/lib/agent_workspace.php');
+  const start = WORKSPACE.indexOf('id="ws-panel-actions"');
+  assert.ok(start > 0, 'the workspace Actions panel must exist');
+  const actionsPanel = WORKSPACE.slice(start, WORKSPACE.indexOf('id="ws-panel-', start + 20));
+  assert.match(actionsPanel, /\$C\['bitdefender'\]\(\)/,
+    'the Actions tab must draw the deployment card');
+  // Deployment is not a governed Quick Action: it has its own gates and must not disappear
+  // behind tools.enabled.
+  const quickBlock = actionsPanel.slice(actionsPanel.indexOf('$toolsOn'), actionsPanel.indexOf("$C['bitdefender']"));
+  assert.ok(quickBlock.includes('endif'), 'the card must render after the tools.enabled block closes, not inside it');
+});
+
 test('the deployment section is absent, not disabled, when deployment is unavailable', () => {
   const closure = AGENT_PAGE.slice(AGENT_PAGE.indexOf('$render_bitdefender = function'), AGENT_PAGE.indexOf('$render_runcmd = function'));
   assert.match(closure, /if \(\$bdContext === null\) return;/,

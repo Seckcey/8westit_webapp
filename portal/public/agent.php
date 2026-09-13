@@ -1518,6 +1518,10 @@ if (workspace_enabled()) {
         // Phase 6.2a: "Security posture" evidence section (Software tab) — the closure itself
         // gates on vuln.enabled and renders nothing while off.
         'vuln' => $render_vuln,
+        // Phase 6.1f / Bitdefender 2D: the deployment card (Actions tab). The closure renders
+        // nothing unless deployment is available for this tenant; it is not a governed Quick
+        // Action and does not depend on tools.enabled.
+        'bitdefender' => $render_bitdefender,
     ]);
 } elseif ($isRestrictedPlatform) {
     // Classic layout, non-Windows device: presence + inventory cards only. The POST allowlist is
