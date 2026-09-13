@@ -358,6 +358,7 @@ jobs:
         run: |
           set -euo pipefail
           php portal/tests/bitdefender_deploy_test.php
+          php portal/tests/bitdefender_deploy_store_seam_test.php
 
       - name: Run Linux L1 portal tests (PHP, DB-free + SQLite)
         shell: bash

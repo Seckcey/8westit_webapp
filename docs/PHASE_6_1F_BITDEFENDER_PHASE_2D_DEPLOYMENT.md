@@ -265,6 +265,7 @@ read-then-write window. Only the SHA-256 of the ticket is stored, never the tick
 
 ## Verification performed for this slice
 
+- `portal/tests/bitdefender_deploy_store_seam_test.php` — 7 checks, no database: every SQL statement in the ledger store is held to the tenancy seam's own rules (registered table + explicit predicate through the seam; `tenant_id = :tenant` on any direct prepare; no scoped table bypasses the seam). Added because a review found an `agents`-only read routed through `tenant_prepare()`, which the seam refuses — every reconcile would have thrown and the hermetic suite could not see it (CI's static tenancy guard refused the same statement on the pull request; this suite is the Phase 2D-local check that runs in seconds).
 - `portal/tests/bitdefender_deploy_test.php` — 128 hermetic checks (J–O added with the reconcile: evidence verdict, step ladder, choices/confirmation, event reasons). Now executed by `ci.yml`; it was not before this revision.
 - `portal/tests/capabilities_test.php` — 82 checks, extended to cover the new capability and job.
 - `portal/tests/security_gateway_test.php` — 109 checks, unchanged and still green.

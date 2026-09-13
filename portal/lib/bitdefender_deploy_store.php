@@ -320,7 +320,11 @@ function bd_deploy_hostname_shared(PDO $pdo, array $agentRow): bool
 {
     $hostname = trim((string)($agentRow['hostname'] ?? ''));
     if ($hostname === '') return false;
-    $st = tenant_prepare($pdo, 'SELECT COUNT(*) FROM agents
+    // `agents` is not a seam-registered table (tenant_prepare refuses a statement that touches
+    // none), so this is the tree's agents-only read pattern: a direct prepare that still carries
+    // the explicit tenant predicate. portal/tests/bitdefender_deploy_store_seam_test.php holds
+    // every statement in this file to that rule.
+    $st = $pdo->prepare('SELECT COUNT(*) FROM agents
          WHERE tenant_id = :tenant AND id <> :id AND LOWER(hostname) = LOWER(:hostname)');
     $st->execute(['tenant' => tenant_require(), 'id' => (int)($agentRow['id'] ?? 0), 'hostname' => $hostname]);
     return (int)$st->fetchColumn() > 0;

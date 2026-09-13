@@ -43,6 +43,10 @@ test('the hermetic Bitdefender deployment suite passes', (t) => {
   runPhp(t, 'portal/tests/bitdefender_deploy_test.php', /BITDEFENDER PHASE 2D TESTS PASSED/);
 });
 
+test('every SQL statement in the ledger store satisfies the tenancy seam, checked without a database', (t) => {
+  runPhp(t, 'portal/tests/bitdefender_deploy_store_seam_test.php', /BITDEFENDER DEPLOY STORE SEAM TESTS PASSED/);
+});
+
 test('the capability suite still passes with the new job type in the enum', (t) => {
   runPhp(t, 'portal/tests/capabilities_test.php', /PHASE 6 R3 CAPABILITY TESTS PASSED/);
 });
@@ -117,7 +121,8 @@ test('an ambiguous match is settled only by an administrator choosing from what 
   assert.match(STORE, /bd_deploy_match_confidence\(\$agentRow, \$endpoints, \$mustAsk\)/);
   assert.match(STORE, /bd_deploy_match_choices\(\$agentRow, \$endpoints, \$mustAsk\)/);
   assert.match(STORE, /count\(\$listing\) >= MP_SECURITY_GATEWAY_MAX_ENDPOINTS/);
-  assert.match(STORE, /WHERE tenant_id = :tenant AND id <> :id AND LOWER\(hostname\) = LOWER\(:hostname\)/);
+  assert.match(STORE, /\$pdo->prepare\('SELECT COUNT\(\*\) FROM agents\n\s+WHERE tenant_id = :tenant AND id <> :id AND LOWER\(hostname\) = LOWER\(:hostname\)'\)/,
+    'agents is not seam-registered: the read must be a direct prepare that still carries the tenant predicate');
   assert.match(DEPLOY, /if \(!\$mustAsk && count\(\$candidates\['name'\]\) === 1 && \$candidates\['fqdn'\] === \[\]\)/);
   // Milepost's own ledger outranks the provider's mapping flag (off in this release): a reference
   // another deployment recorded is removed before scoring, in BOTH places a match can be made.
@@ -140,6 +145,7 @@ test('an ambiguous match is settled only by an administrator choosing from what 
 
 test('the Phase 2D PHP suites run in test-only CI', () => {
   assert.ok(CI.includes('php portal/tests/bitdefender_deploy_test.php'), 'CI must execute the pure Phase 2D suite');
+  assert.ok(CI.includes('php portal/tests/bitdefender_deploy_store_seam_test.php'), 'CI must execute the store seam suite');
   assert.ok(CI.includes('php portal/tests/bitdefender_deployments_migration_mysql_test.php'), 'CI must execute the migration proof');
 });
 
