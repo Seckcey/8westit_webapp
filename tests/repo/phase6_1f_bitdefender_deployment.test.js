@@ -301,6 +301,26 @@ test('the agent build that ships the installer is 1.25.0, matching the registry 
 const AGENT_PAGE = read('portal/public/agent.php');
 const STORE = read('portal/lib/bitdefender_deploy_store.php');
 
+test('agent reports walk the agent-side ladder and can never reach a provider-side state', () => {
+  // The canary (2026-09-13) reported "downloading" before its link exchange and "verified" with
+  // "downloading" never recorded; a one-step map refused every later report, including the final
+  // outcome. The walk is bounded: only the four agent-side states after the link, plus the two
+  // hand-off states, plus containment.
+  assert.match(DEPLOY, /return \['delivered', 'downloading', 'verified', 'installing'\];/);
+  const steps = DEPLOY.slice(DEPLOY.indexOf('function bd_deploy_agent_steps'), DEPLOY.indexOf('function bd_deploy_outcome_from_job'));
+  assert.match(steps, /\$target === 'reboot_required' \|\| \$target === 'awaiting_enrollment'/);
+  for (const forbidden of ["'policy_applied'", "'edr_active'", "'succeeded'"]) {
+    assert.ok(!steps.includes(forbidden), `the agent walk must never name ${forbidden}`);
+  }
+  assert.match(BD_INSTALL, /\$moved = bd_deploy_walk\(\$pdo, \$deploymentId, \$target, \$outcome === 'ok' \? '' : \$outcome, 'agent'\);/,
+    'the progress handler must walk, not single-step');
+  // Recovery from a finished job runs before the provider reconcile and only from an agent state.
+  assert.match(STORE, /in_array\(\(string\)\$deployment\['state'\], bd_deploy_agent_ladder\(\), true\)\) \{\n\s+\$deployment = bd_deploy_recover_from_job\(\$pdo, \$deployment\);/);
+  assert.match(STORE, /bd_deploy_walk\(\$pdo, \$id, bd_deploy_state_for_outcome\(\$code\), \$code === 'ok' \? '' : \$code, 'reconcile'\)/);
+  // The job read is a direct prepare (jobs/agents are not seam-registered) that still carries the tenant predicate.
+  assert.match(STORE, /FROM jobs j\n\s+JOIN agents a ON a\.id = j\.agent_id\n\s+WHERE j\.id = :job AND j\.agent_id = :agent AND a\.tenant_id = :tenant/);
+});
+
 test('the deploy identity may POST exactly the installation-link route and nothing else', () => {
   // The first canary (2026-09-13) failed at the link exchange: the deploy config carried only
   // can_mutate=false and the request helper refused every POST for it, so the link request never

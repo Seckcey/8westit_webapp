@@ -298,6 +298,57 @@ function bd_deploy_record_match(PDO $pdo, int $deploymentId, array $match, bool 
     return $st->rowCount() === 1;
 }
 
+/**
+ * Walk an agent-reported target through every step it implies (bd_deploy_agent_steps), one
+ * compare-and-swap transition per step, the reason on the last. True when the row reached it.
+ */
+function bd_deploy_walk(PDO $pdo, int $deploymentId, string $target, string $reason, string $source): bool
+{
+    $row = bd_deploy_by_id($pdo, $deploymentId);
+    if ($row === null) return false;
+    $steps = bd_deploy_agent_steps((string)$row['state'], $target);
+    if ($steps === []) return false;
+    $last = count($steps) - 1;
+    foreach ($steps as $index => $to) {
+        if (!bd_deploy_transition($pdo, $deploymentId, $to, $index === $last ? $reason : '', null, $source)) return false;
+    }
+    return true;
+}
+
+/** The deployment's job as the agent finished it, or null. jobs is not seam-registered; the tenant predicate rides on the owning agent. */
+function bd_deploy_job_result(PDO $pdo, array $deployment): ?array
+{
+    $jobId = (int)($deployment['job_id'] ?? 0);
+    if ($jobId <= 0) return null;
+    $st = $pdo->prepare('SELECT j.status, j.exit_code, j.output FROM jobs j
+          JOIN agents a ON a.id = j.agent_id
+         WHERE j.id = :job AND j.agent_id = :agent AND a.tenant_id = :tenant');
+    $st->execute(['job' => $jobId, 'agent' => (int)$deployment['agent_id'], 'tenant' => tenant_require()]);
+    $row = $st->fetch();
+    return is_array($row) ? $row : null;
+}
+
+/**
+ * Recover a deployment the agent's own reports never moved past an agent-side state, from its
+ * finished job. The job result is the agent's final report (it writes "outcome=<code>" there so
+ * the portal can reconcile); the exit code is copied if the live report never recorded it. This
+ * can reach nothing beyond reboot_required / awaiting_enrollment: provider evidence alone moves
+ * a deployment from there, and nothing here can reach succeeded.
+ */
+function bd_deploy_recover_from_job(PDO $pdo, array $deployment): array
+{
+    $id = (int)$deployment['id'];
+    if (!in_array((string)$deployment['state'], bd_deploy_agent_ladder(), true)) return $deployment;
+    $job = bd_deploy_job_result($pdo, $deployment);
+    $code = $job === null ? null : bd_deploy_outcome_from_job($job);
+    if ($code === null) return $deployment;
+    if (($deployment['installer_exit_code'] ?? null) === null && ($job['exit_code'] ?? null) !== null) {
+        bd_deploy_record_exit_code($pdo, $id, (int)$job['exit_code']);
+    }
+    bd_deploy_walk($pdo, $id, bd_deploy_state_for_outcome($code), $code === 'ok' ? '' : $code, 'reconcile');
+    return bd_deploy_by_id($pdo, $id) ?? $deployment;
+}
+
 /** Every (agent_id, endpoint_ref) this tenant's ledger holds — what the provider's mapping flag cannot tell us. */
 function bd_deploy_ledger_links(PDO $pdo): array
 {
@@ -470,6 +521,11 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
     // it, and only that evidence can close it. The page shows what the ledger says afterwards.
     $providerEndpoint = null;
     $choices = [];
+    // A deployment the agent's progress reports never moved is recovered from its finished job
+    // first, so the provider reconcile below can pick it up in the same request.
+    if ($deployment !== null && in_array((string)$deployment['state'], bd_deploy_agent_ladder(), true)) {
+        $deployment = bd_deploy_recover_from_job($pdo, $deployment);
+    }
     if ($deployment !== null && in_array((string)$deployment['state'], bd_deploy_reconcile_states(), true)) {
         $reconciled = bd_deploy_reconcile(
             $pdo,

@@ -131,7 +131,10 @@ $target = is_string($stage) && in_array($stage, ['downloading', 'verified', 'ins
     : bd_deploy_state_for_outcome($outcome);
 
 if ($exitCode !== null) bd_deploy_record_exit_code($pdo, $deploymentId, $exitCode);
-$moved = bd_deploy_transition($pdo, $deploymentId, $target, $outcome === 'ok' ? '' : $outcome, null, 'agent');
+// The agent reports in its own order and timing: from `delivered` onward a report walks every
+// step it implies; a report that arrives before the link was delivered is still refused, because
+// moving the row early would break the one-shot link exchange that is about to happen.
+$moved = bd_deploy_walk($pdo, $deploymentId, $target, $outcome === 'ok' ? '' : $outcome, 'agent');
 
 $current = bd_deploy_by_id($pdo, $deploymentId);
 json_out([
