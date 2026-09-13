@@ -388,6 +388,56 @@ function bd_deploy_apply_ledger_links(array $endpoints, array $links, int $agent
     return $applied;
 }
 
+/* ── Agent reports: the agent-side ladder, walked in the agent's own order ──────────── */
+
+/** The agent-side states a stage or outcome report may walk, once the link has been delivered. */
+function bd_deploy_agent_ladder(): array
+{
+    return ['delivered', 'downloading', 'verified', 'installing'];
+}
+
+/**
+ * The steps to walk from $from to an agent-reported $target.
+ *
+ * The agent reports in its own order and timing. On the canary (2026-09-13) "downloading"
+ * arrived before the link exchange — the row was still `authorized`, and refusing that report is
+ * right, because moving the row early would break the one-shot link exchange about to happen —
+ * and then "verified" arrived with "downloading" never recorded, which a one-step map refused
+ * forever. So a report from `delivered` onward walks every implied step; a report before
+ * `delivered` is refused; a provider-side target is never walked (only provider evidence moves
+ * those); containment targets are direct, because containment is always allowed.
+ *
+ * @return list<string>
+ */
+function bd_deploy_agent_steps(string $from, string $target): array
+{
+    if ($target === 'failed' || $target === 'canceled' || $target === 'unknown') {
+        return bd_deploy_transition_allowed($from, $target) ? [$target] : [];
+    }
+    $ladder = bd_deploy_agent_ladder();
+    $fromIndex = array_search($from, $ladder, true);
+    if ($fromIndex === false) return [];
+    if ($target === 'reboot_required' || $target === 'awaiting_enrollment') {
+        return array_merge(array_slice($ladder, $fromIndex + 1), [$target]);
+    }
+    $targetIndex = array_search($target, $ladder, true);
+    if ($targetIndex === false || $targetIndex <= $fromIndex) return [];
+    return array_slice($ladder, $fromIndex + 1, $targetIndex - $fromIndex);
+}
+
+/**
+ * The agent's final outcome as it lands in a finished job's result ("outcome=<code> …"). The
+ * agent writes that line precisely so the portal can reconcile a deployment whose progress
+ * reports never landed. Anything that is not a coded outcome line is nothing; a coded but
+ * unknown outcome collapses to the safe generic exactly as a live report would.
+ */
+function bd_deploy_outcome_from_job(array $job): ?string
+{
+    if (!in_array((string)($job['status'] ?? ''), ['done', 'error'], true)) return null;
+    if (preg_match('/^outcome=([a-z_]{2,40})(?![a-z_])/', (string)($job['output'] ?? ''), $m) !== 1) return null;
+    return bd_deploy_outcome_code($m[1]);
+}
+
 /* ── Reconcile: the provider's evidence drives the provider-side states ─────────────── */
 
 /**

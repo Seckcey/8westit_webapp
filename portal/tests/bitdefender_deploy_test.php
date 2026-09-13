@@ -482,6 +482,59 @@ bd_t('P5 the deploy config still cannot mutate in general',
     (mp_security_gateway_deploy_config($deployConfig)['can_mutate'] ?? null) === false
     && (mp_security_gateway_deploy_config($deployConfig)['post_routes'] ?? null) === ['installation_link']);
 
+/* ── Q. agent reports walk the agent-side ladder in the agent's own order ─────────────── */
+// The canary (2026-09-13 05:47) reported "downloading" before its link exchange (row still
+// authorized → rightly refused), then "verified" and "installing" with "downloading" never
+// recorded → refused by the one-step map, and the final outcome would have been refused too.
+$pairwise = static function (string $from, array $steps): bool {
+    foreach ($steps as $to) { if (!bd_deploy_transition_allowed($from, $to)) return false; $from = $to; }
+    return true;
+};
+bd_t('Q1 a final outcome from delivered walks every implied step to awaiting_enrollment',
+    bd_deploy_agent_steps('delivered', 'awaiting_enrollment') === ['downloading', 'verified', 'installing', 'awaiting_enrollment']
+    && $pairwise('delivered', bd_deploy_agent_steps('delivered', 'awaiting_enrollment')));
+bd_t('Q2 a later stage walks the skipped ones; a repeat or earlier stage is a no-op',
+    bd_deploy_agent_steps('delivered', 'verified') === ['downloading', 'verified']
+    && bd_deploy_agent_steps('installing', 'installing') === []
+    && bd_deploy_agent_steps('verified', 'downloading') === []);
+bd_t('Q3 a stage reported before the link was delivered is still refused',
+    bd_deploy_agent_steps('authorized', 'downloading') === []
+    && bd_deploy_agent_steps('link_acquired', 'verified') === []
+    && bd_deploy_agent_steps('requested', 'awaiting_enrollment') === []);
+bd_t('Q4 reboot_required is reached the same way',
+    bd_deploy_agent_steps('installing', 'reboot_required') === ['reboot_required']
+    && bd_deploy_agent_steps('delivered', 'reboot_required') === ['downloading', 'verified', 'installing', 'reboot_required']
+    && $pairwise('delivered', bd_deploy_agent_steps('delivered', 'reboot_required')));
+bd_t('Q5 containment targets are direct from any live state and never from a terminal one',
+    bd_deploy_agent_steps('delivered', 'failed') === ['failed']
+    && bd_deploy_agent_steps('installing', 'unknown') === ['unknown']
+    && bd_deploy_agent_steps('authorized', 'failed') === ['failed']
+    && bd_deploy_agent_steps('succeeded', 'failed') === []
+    && bd_deploy_agent_steps('failed', 'canceled') === []);
+bd_t('Q6 an agent report can never walk onto a provider-side state',
+    bd_deploy_agent_steps('delivered', 'policy_applied') === []
+    && bd_deploy_agent_steps('installing', 'edr_active') === []
+    && bd_deploy_agent_steps('installing', 'succeeded') === []
+    && bd_deploy_agent_steps('awaiting_enrollment', 'succeeded') === []);
+bd_t('Q7 the agent ladder is exactly the four agent-side states after the link',
+    bd_deploy_agent_ladder() === ['delivered', 'downloading', 'verified', 'installing']);
+
+/* ── R. a finished job is the agent's own final report ─────────────────────────────── */
+bd_t('R1 a done job with outcome=ok reports ok',
+    bd_deploy_outcome_from_job(['status' => 'done', 'exit_code' => 0, 'output' => 'outcome=ok — Bitdefender installed.']) === 'ok');
+bd_t('R2 an errored job with a coded outcome reports that code',
+    bd_deploy_outcome_from_job(['status' => 'error', 'exit_code' => 1, 'output' => 'outcome=installer_exit_nonzero — The installer exited 1.']) === 'installer_exit_nonzero'
+    && bd_deploy_outcome_from_job(['status' => 'done', 'exit_code' => 3010, 'output' => 'outcome=reboot_required reboot_pending=true']) === 'reboot_required');
+bd_t('R3 a job still running or queued reports nothing',
+    bd_deploy_outcome_from_job(['status' => 'running', 'output' => 'outcome=ok']) === null
+    && bd_deploy_outcome_from_job(['status' => 'queued', 'output' => '']) === null);
+bd_t('R4 output that is not an outcome line reports nothing; a coded but unknown outcome collapses safely',
+    bd_deploy_outcome_from_job(['status' => 'done', 'output' => 'Installed successfully']) === null
+    && bd_deploy_outcome_from_job(['status' => 'done', 'output' => '']) === null
+    && bd_deploy_outcome_from_job(['status' => 'done', 'output' => 'outcome=weird_thing — x']) === 'unknown_error');
+bd_t('R5 a job output can never smuggle a link into an outcome',
+    bd_deploy_outcome_from_job(['status' => 'done', 'output' => 'outcome=https://cloud.test/setupdownloader_[t].exe']) === 'unknown_error');
+
 echo "\n" . ($FAIL === 0 ? 'BITDEFENDER PHASE 2D TESTS PASSED' : 'BITDEFENDER PHASE 2D TESTS FAILED')
     . " ($PASS pass, $FAIL fail)\n";
 exit($FAIL === 0 ? 0 : 1);
