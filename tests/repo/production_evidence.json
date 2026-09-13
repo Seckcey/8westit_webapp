@@ -1,6 +1,7 @@
 {
-  "current": "1e688acc09065f498fa3b5de63bd80c438185379",
+  "current": "bb6670ffb44fe4ec9d2b9c03b31bb165b617658a",
   "historical": [
+    "1e688acc09065f498fa3b5de63bd80c438185379",
     "6093d040a4779ac859b3aa91d0bdf72ff5f7644c",
     "9f4f68f211b5e924b26287aa07f7e78f3270c5c6",
     "cb5679fbb3111357e419a081f1ddb35a6af7ac2b",
@@ -112,6 +113,7 @@
     "596a2906447de0b465c7e665d7930adce124a591"
   ],
   "historicalNotes": {
+    "1e688acc09065f498fa3b5de63bd80c438185379": "Bitdefender 2D agent-walk fix PR #483 (deploy 34741987861, 2026-09-13; superseded by the w365 suite placement release PR #478, deploy 34746530050)",
     "6093d040a4779ac859b3aa91d0bdf72ff5f7644c": "Bitdefender 2D link-route fix PR #482 (deploy 34740927589, 2026-09-13; superseded by the agent-walk fix PR #483, deploy 34741987861)",
     "9f4f68f211b5e924b26287aa07f7e78f3270c5c6": "Bitdefender 2D intent-prefix fix PR #481 (deploy 34739869553, 2026-09-13; superseded by PR #482, deploy 34740927589)",
     "cb5679fbb3111357e419a081f1ddb35a6af7ac2b": "Bitdefender 2D workspace-card fix PR #480 (deploy 34738654032, 2026-09-13; superseded by PR #481, deploy 34739869553)",
