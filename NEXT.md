@@ -78,24 +78,17 @@ Gateway repo's `docs/PRODUCTION_ACTIVATION.md`. What is left, in order:
    uninstall via `deleteEndpoint` with a typed confirmation and elevated role. Restart and agent
    repair have no API and become Milepost agent jobs (own job types in `capabilities.php`, never the
    generic PowerShell path).
-5. **Phase 2D — deployment: RELEASE IN PROGRESS (2026-09-13).** Merged and CI-green on both
-   sides: gateway `8_west_it_security` #9 (`ee1dd971…` — read-only Packages API, opaque `pkg_`
-   catalogue, installation-link issuance behind a default-off `deploy` scope and tenant allowlist)
-   and Milepost #475/#476/#477 (dedicated `bitdefender_install` capability and job type, third
-   deploy identity, deployment library and state machine, ledger schema, agent-channel endpoint,
-   technician UI, compiled agent installer) plus the reconcile revision (provider evidence drives
-   `awaiting_enrollment → policy_applied → edr_active → succeeded`; asks an administrator when
-   the endpoint match is ambiguous). Founder rulings 2026-09-11: Milepost guesses the endpoint
-   match and asks when unsure; Milepost owns the ledger while the gateway owns the provider
-   verdict; **managed endpoints only — a device without our agent does not get Bitdefender through
-   Milepost**; administrators only.
-   Done with evidence: migration `bitdefender_deployments` applied (protected run `34731186096`,
-   S1 verified); gateway migration 004 applied and image `ee1dd971…` built on the host.
-   Still to do, in order: portal deploy; the root-only `deploy` identity + gateway container
-   recreate; signed agent 1.25.0 installed on FRANKIE_DESKTOP; both switches; the first live
-   package READ; the canary; then a named client under the Authenticode wider-rollout gate.
-   Follow-ups: a cron reconcile pass; a DB-backed test of `bd_deploy_reconcile`; the gateway
-   mapping flag.
+5. **Phase 2D — deployment: RELEASED 2026-09-13, canary SUCCEEDED.** Every gate is live for `8west`:
+   Milepost PRs #475–#477 (contract), #479 (reconcile), #480–#483 (the four fixes the first real
+   clicks forced), #484–#486 (agent 1.25.1/1.25.2: `/bdparams /silent silent`, and the stub keeps its
+   own file name); gateway PRs #9–#12 (live image `f5a60641…`). Migration applied (`34731186096`);
+   portal live `1e688acc…`. Canary on FRANKIE_DESKTOP: deployment #5 installed 07:16:58–07:19:58 UTC (agent 1.25.2, exit 0, publisher trusted), matched high at the next gateway sync and walked `awaiting_enrollment → policy_applied → edr_active → succeeded` at 07:26:28 UTC on GravityZone's evidence (Default policy applied, BEST 8.26.9.664 current, antimalware and EDR sensor on; this endpoint reports `license_state=active`).
+   Rulings: Milepost guesses and asks when unsure; Milepost owns the ledger, the gateway the
+   provider verdict; **managed endpoints only**; administrators only.
+   Follow-ups: cron reconcile pass; DB-backed test of `bd_deploy_reconcile`; link table with a
+   unique key; admin unlink; gateway mapping flag; agent kills the installer's process tree on
+   timeout; place the 1.25.2 templates on the server; then a named client under the Authenticode
+   wider-rollout gate.
    Record: [`docs/PHASE_6_1F_BITDEFENDER_PHASE_2D_DEPLOYMENT.md`](docs/PHASE_6_1F_BITDEFENDER_PHASE_2D_DEPLOYMENT.md).
 6. **Phase 2E — incidents, push, alerts, reports**: Incidents v1.2 pull; Event Push needs a public
    ingest route (an outward-facing Apache change, its own approval) plus the gateway's raw receiver;

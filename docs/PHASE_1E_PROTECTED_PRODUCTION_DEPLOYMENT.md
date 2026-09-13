@@ -157,13 +157,22 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `63abc90240156bdc5e6684f64eb139d6f7dbdc52` is the accepted live portal state as of 2026-09-09 UTC.
-> Exact-main CI `34409559541`, pre-audit `34410322235`, deployment `34410420730` and
-> post-audit `34410539970` passed. The recent-endpoint tile changed five application files,
-> deleted none and ran no migration. Signed-in desktop/phone acceptance passed; configuration
-> and signed installers were unchanged. See the
-> [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md).
-> **Next `expected_current_sha=63abc90240156bdc5e6684f64eb139d6f7dbdc52`.**
+> `1e688acc09065f498fa3b5de63bd80c438185379` is the accepted live portal state as of 2026-09-13 UTC
+> (Bitdefender Phase 2D: PR #483, deployment `34741987861`; `current.sha` read back on the host).
+> The 2D release went out as five protected deployments the same day, each superseding the last
+> (all now historical except the current): `34733854194`
+> (`bb9f835e496bc6f526173f637486cce4aadd5c4f`), `34738654032`
+> (`cb5679fbb3111357e419a081f1ddb35a6af7ac2b`), `34739869553`
+> (`9f4f68f211b5e924b26287aa07f7e78f3270c5c6`), `34740927589`
+> (`6093d040a4779ac859b3aa91d0bdf72ff5f7644c`), `34741987861`
+> (`1e688acc09065f498fa3b5de63bd80c438185379`) — after the migrate-only run `34731186096` applied
+> `bitdefender_deployments`. Later merges to `main` (agent 1.25.1/1.25.2, guards, docs) changed no
+> deployable file. See the
+> [Phase 2D record](PHASE_6_1F_BITDEFENDER_PHASE_2D_DEPLOYMENT.md).
+> **Next `expected_current_sha=1e688acc09065f498fa3b5de63bd80c438185379`.**
+>
+> **Previous accepted production, now historical:** `63abc90240156bdc5e6684f64eb139d6f7dbdc52`
+> (Home recent-endpoint release, deployment `34410420730`, 2026-09-09).
 >
 > **Previous workflow and phone correction release, now historical.**
 > `6808dc10eecc641d479dd2271e816bb023cf3d3f` was the accepted live portal state on 2026-09-08 UTC.
