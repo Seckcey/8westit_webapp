@@ -108,6 +108,15 @@ recorded in the package contract (`docs/DESIGN.md`, "Identity") so every app sho
 
 ## Rollout across the suite
 
-Milepost is the first consumer. The remaining apps, one pull request each: 8 West ID, Safeharbor,
-Control Panel, Logbook, Cloudline, Coastmark, Waypoint. Recorded in `NEXT.md`. Production status and
-release evidence live only in [`MILEPOST_PRODUCT_ROADMAP.md`](MILEPOST_PRODUCT_ROADMAP.md).
+Milepost was the first consumer. On 2026-09-13 the other six 8 West IT 365 apps adopted the same
+package version (w365 0.2.0) and were released to production the same day: 8 West ID `06854f8`,
+Safeharbor `67ea9e3`, Coastmark `211abca`, Cloudline `4ee7fa6`, Logbook `617167a` and Control Panel
+`4656bc2`, each through its own reviewed release path with its own release record (listed in
+`NEXT.md`). Waypoint is out of scope by Frank's ruling: it has no 8 West ID integration and is not an
+8 West IT 365 app. Milepost's own production status and release evidence live only in
+[`MILEPOST_PRODUCT_ROADMAP.md`](MILEPOST_PRODUCT_ROADMAP.md).
+
+One package defect surfaced during the rollout and is queued for w365 0.2.1: the cluster's button
+reset (`.w365-cluster button`, specificity 0-1-1) outranks `.w365-menu-item` (0-1-0), so a `<button>`
+menu item renders without padding. Milepost's menu items are links and are unaffected; the apps with
+button items carry a one-line consumer rule until the package fix is re-vendored everywhere.

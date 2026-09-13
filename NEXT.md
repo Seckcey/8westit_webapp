@@ -40,32 +40,40 @@ readiness/acceptance/rollback contract is
 
 ---
 
-## Suite placement (w365) — Milepost adopted; six apps to go (recorded 2026-09-12)
+## Suite placement (w365) — all seven apps live (recorded 2026-09-13)
 
 Frank's direction: every 8 West IT 365 app keeps its own look; what becomes uniform is where the app
 drawer (the squares) and the account menu sit — right end of the page header, squares then avatar —
-what the drawer lists (the licensed apps from the verified claim), and that every other "All apps"
-link goes away. The shared piece is the **w365** package
-([`Seckcey/8_west_suite_ui`](https://github.com/Seckcey/8_west_suite_ui), v0.2.0), vendored per app;
-Milepost's adoption is recorded in [`docs/SHARED_SUITE_UI.md`](docs/SHARED_SUITE_UI.md). Remaining,
-one bounded PR each, in this order:
+what the drawer lists (the licensed apps from the verified claim), that the account menu shows the
+8 West ID name, email and picture, and that every other "All apps" link goes away. The shared piece
+is the **w365** package ([`Seckcey/8_west_suite_ui`](https://github.com/Seckcey/8_west_suite_ui),
+v0.2.0, manifest `f70a308b…`), vendored per app. Frank ruled on 2026-09-13 that only the seven
+8 West IT 365 apps are in scope; Waypoint (the standalone edition, no 8 West ID integration) is out.
 
-1. **8 West ID** (S): already has the waffle and the avatar top right; delete the extra "Your apps"
-   nav link and the drawer's "View all apps" footer; add a test that its catalog equals the package
-   registry (it is the registry owner).
-2. **Safeharbor** (M): cluster at the right of the top bar; move the sidebar user menu there; persist
-   the licence list at auth.php:166; delete the hard-coded three-link suite block (render.php:154-161).
-3. **Control Panel** (M): cluster at the right of the nav strip; expose products on `/api/me`; render
-   the drawer client-side; delete the "All apps" link (index.html:54); Sign out visible at every width.
-4. **Logbook** (M): branch from origin/main (the local checkout is ~40 commits behind); cluster in
-   the header right, replacing the avatar + Sign out pill; products array on SessionFacts; delete the
-   "All apps" list item.
-5. **Cloudline** (M): branch from origin/main (16 behind); cluster in the top strip, replacing the
-   avatar/email + Sign out button; store the products list from the verifier; delete the sidebar
-   "All apps" link.
-6. **Coastmark** (M) then **Waypoint** (S): add a slim right-aligned cluster above the main canvas
-   (the layout has no top bar); move the sidebar account footer into it; delete the sidebar "All apps"
-   link and the Westy panel's hard-coded app links.
+Every app is deployed; each repo carries its own release record:
+
+| App | Release | Live since (UTC) | Record |
+|---|---|---|---|
+| Milepost | `f328e20` (PR #478 placement, PR #489 identity) | 2026-09-13 | [`docs/SHARED_SUITE_UI.md`](docs/SHARED_SUITE_UI.md) |
+| 8 West ID | `06854f8` (PR #121) | 2026-09-13 17:12 | `8_west_id/docs/W365_PLACEMENT_RELEASE_2026_09_13.md` |
+| Safeharbor | `67ea9e3` (PR #121) | 2026-09-13 17:22 | `8_west_helpdesk/docs/w365-placement-release-2026-09-13.md` |
+| Coastmark | `211abca` (PR #85) | 2026-09-13 17:11 | `coastmark/docs/w365-placement-release-2026-09-13.md` |
+| Cloudline | `4ee7fa6` (PRs #222, #223) | 2026-09-13 17:24 | `8_west_cloudline/docs/W365_PLACEMENT_RELEASE_2026_09_13.md` |
+| Logbook | `617167a` (PR #99) | 2026-09-13 17:37 (first attempt 17:28 rolled back over file modes) | `8_west_logbook/docs/evidence/w365-placement-release-2026-09-13.md` |
+| Control Panel | `4656bc2` (PRs #50, #51) | 2026-09-13 17:42 | `8_west_control_panel/docs/MILEPOST_EC2_PRODUCTION_2026_08_22.md` |
+
+Open items:
+
+1. **Frank's signed-in acceptance** of the drawer and the account menu in each app (name, email and
+   picture identical everywhere; the drawer listing only licensed apps). Not done by the assistant.
+2. **Package fix queued (w365 0.2.1):** `.w365-cluster button { padding: 0 }` (specificity 0-1-1)
+   outranks `.w365-menu-item` (0-1-0), so a `<button class="w365-menu-item">` inside the account
+   menu renders with no padding. Cloudline, Coastmark and Control Panel carry a one-line consumer
+   rule (`.w365-menu button.w365-menu-item { padding: 8px 12px }`) until the package fixes it and
+   every app re-vendors; Milepost, 8 West ID, Safeharbor and Logbook use `<a>` items and are not
+   affected.
+3. **Control Panel break-glass sessions** render the drawer's `no_suite` state (a local identity whose
+   products list is app-written, not an entitlement). Deliberate; worth Frank's confirmation.
 
 ## Founder-gated — Westy troubleshooter activation tails (shipped 2026-09-04)
 
