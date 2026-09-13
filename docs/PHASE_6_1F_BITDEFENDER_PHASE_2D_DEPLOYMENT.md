@@ -154,9 +154,12 @@ recorded in Milepost's ledger (founder ruling 2: Milepost owns the list).
 
 The ledger rule exists because of a review finding on this revision: without it, two agents
 sharing a hostname (a reimaged machine, an OOBE default name) would let the second claim the first
-one's GravityZone endpoint and close as `succeeded` on someone else's evidence. The check is
-application-level; a database unique key on `(tenant_id, endpoint_ref)` is the follow-up that
-closes the remaining concurrent-page-load window.
+one's GravityZone endpoint and close as `succeeded` on someone else's evidence. The second
+adversarial pass then showed the ledger alone is not enough when *neither* same-named agent is
+linked yet, which is why a shared hostname (and a capped listing) now force the rule to ask. The
+check is application-level; a one-row-per-reference link table with a unique key is the follow-up
+that closes the remaining concurrent-page-load window, and an administrator "unlink" action is the
+follow-up for a confirmed link that turns out wrong.
 
 **Deliberately not built yet:** a cron pass. A deployment nobody looks at stays where the agent
 left it until someone opens the page. That is honest (nothing is claimed that was not checked) but
@@ -189,6 +192,12 @@ founder ruling Milepost guesses and asks when unsure:
 
 An endpoint already linked to a different agent is never a candidate. An endpoint already linked to
 *this* agent is the answer regardless of name.
+
+Two more cases are **low** by construction, because the uncertainty is on Milepost's side rather
+than the provider's: another Milepost agent in the tenant carries the same hostname (a reimaged
+machine, an OOBE default name — whichever page opened first would otherwise take the one endpoint),
+or the provider listing hit its 500-endpoint cap (a competitor may be missing from a truncated
+list). In both, a single name match is offered to an administrator instead of auto-linked.
 
 A person's answer is recorded as **confirmed**, a fourth confidence distinct from `high`, so an
 audit can always tell a rule's guess from an administrator's decision. Only a reference the rule
@@ -256,7 +265,7 @@ read-then-write window. Only the SHA-256 of the ticket is stored, never the tick
 
 ## Verification performed for this slice
 
-- `portal/tests/bitdefender_deploy_test.php` — 123 hermetic checks (J–N added with the reconcile: evidence verdict, step ladder, choices/confirmation, event reasons). Now executed by `ci.yml`; it was not before this revision.
+- `portal/tests/bitdefender_deploy_test.php` — 128 hermetic checks (J–O added with the reconcile: evidence verdict, step ladder, choices/confirmation, event reasons). Now executed by `ci.yml`; it was not before this revision.
 - `portal/tests/capabilities_test.php` — 82 checks, extended to cover the new capability and job.
 - `portal/tests/security_gateway_test.php` — 109 checks, unchanged and still green.
 - `tests/repo/phase6_1f_bitdefender_deployment.test.js` — 22 contract guards (three added: reconcile is the only writer of provider states and the agent channel never names one; an ambiguous match is settled only by an administrator from the offered choices; the Phase 2D PHP suites run in CI).
@@ -335,7 +344,7 @@ that is the honest result rather than a defect in this slice.
 2. A named client under the Authenticode wider-rollout gate — open **client-by-client only**;
    Frankie names the client.
 3. Follow-ups recorded above: a cron reconcile pass; a database-backed test of
-   `bd_deploy_reconcile`; a unique key on `(tenant_id, endpoint_ref)`; the gateway mapping flag
+   `bd_deploy_reconcile`; a one-row-per-reference link table with a unique key; an administrator unlink action; the gateway mapping flag
    (recording the link on the gateway side as well) once the canary has proved the Milepost-side
    ledger.
 4. Phase 2C (uninstall) is not built and not approved.

@@ -312,6 +312,31 @@ function bd_deploy_ledger_links(PDO $pdo): array
 }
 
 /**
+ * True when another Milepost agent in this tenant carries the same hostname. Two agents answering
+ * to one name means a provider endpoint of that name could be either of them, so the rule asks.
+ * Archived agents count: their endpoint may still be in the provider's list.
+ */
+function bd_deploy_hostname_shared(PDO $pdo, array $agentRow): bool
+{
+    $hostname = trim((string)($agentRow['hostname'] ?? ''));
+    if ($hostname === '') return false;
+    $st = tenant_prepare($pdo, 'SELECT COUNT(*) FROM agents
+         WHERE tenant_id = :tenant AND id <> :id AND LOWER(hostname) = LOWER(:hostname)');
+    $st->execute(['tenant' => tenant_require(), 'id' => (int)($agentRow['id'] ?? 0), 'hostname' => $hostname]);
+    return (int)$st->fetchColumn() > 0;
+}
+
+/**
+ * Milepost itself cannot be sure when another agent shares the hostname or when the provider
+ * listing hit its cap (a competitor may be missing from a truncated list). Either way the rule
+ * must ask rather than guess.
+ */
+function bd_deploy_must_ask(PDO $pdo, array $agentRow, array $listing): bool
+{
+    return bd_deploy_hostname_shared($pdo, $agentRow) || count($listing) >= MP_SECURITY_GATEWAY_MAX_ENDPOINTS;
+}
+
+/**
  * Advance one deployment from the provider's own evidence.
  *
  * Runs on page load, so it is built to be safe to repeat: the match record only ever fills an
@@ -345,7 +370,8 @@ function bd_deploy_reconcile(
         // Milepost's own ledger outranks the provider's mapping flag (off in this release): a
         // reference another deployment already recorded is never a candidate here.
         $endpoints = bd_deploy_apply_ledger_links($listing['data'], bd_deploy_ledger_links($pdo), (int)$agentRow['id']);
-        $match = bd_deploy_match_confidence($agentRow, $endpoints);
+        $mustAsk = bd_deploy_must_ask($pdo, $agentRow, $listing['data']);
+        $match = bd_deploy_match_confidence($agentRow, $endpoints, $mustAsk);
         if (bd_deploy_match_autolink($match)) {
             if (bd_deploy_record_match($pdo, $id, $match, true)) {
                 bd_deploy_record_event($pdo, $id, $state, $state, 'endpoint_matched', null, 'reconcile');
@@ -357,7 +383,7 @@ function bd_deploy_reconcile(
             if ($match['confidence'] === 'low' && (string)($deployment['match_confidence'] ?? '') !== 'low') {
                 bd_deploy_record_match($pdo, $id, $match, true);
             }
-            $result['choices'] = bd_deploy_match_choices($agentRow, $endpoints);
+            $result['choices'] = bd_deploy_match_choices($agentRow, $endpoints, $mustAsk);
             $result['deployment'] = bd_deploy_by_id($pdo, $id) ?? $deployment;
             return $result;
         }
@@ -607,7 +633,8 @@ function bd_deploy_handle_match_confirmation(
     }
     $endpointRef = $post['endpoint_ref'] ?? null;
     $endpoints = bd_deploy_apply_ledger_links($listing['data'], bd_deploy_ledger_links($pdo), (int)$agentRow['id']);
-    if (!bd_deploy_match_confirmable($agentRow, $endpoints, $endpointRef)) {
+    $mustAsk = bd_deploy_must_ask($pdo, $agentRow, $listing['data']);
+    if (!bd_deploy_match_confirmable($agentRow, $endpoints, $endpointRef, $mustAsk)) {
         return ['err', 'That choice is no longer offered. Refresh the page and choose again.'];
     }
     $id = (int)$deployment['id'];

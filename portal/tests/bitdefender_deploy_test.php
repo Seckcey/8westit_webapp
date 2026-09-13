@@ -424,6 +424,23 @@ bd_t('N5 an empty ledger changes nothing',
 bd_t('N6 a malformed ledger row is ignored rather than trusted',
     bd_deploy_apply_ledger_links([$exact], [['agent_id' => 'x', 'endpoint_ref' => $endpointRef], ['endpoint_ref' => 'junk']], 41) === [$exact]);
 
+/* ── O. when Milepost itself cannot be sure, a name match is never "high" ──────────── */
+bd_t('O1 a single exact name match is only low when another Milepost agent shares the hostname or the listing may be incomplete',
+    bd_deploy_match_confidence($agentForMatch, [$exact], true) === ['confidence' => 'low', 'endpoint_ref' => null]
+    && bd_deploy_match_confidence($agentForMatch, [$exact], false) === ['confidence' => 'high', 'endpoint_ref' => $endpointRef]);
+bd_t('O2 the one candidate is then offered as a choice a person can confirm',
+    array_column(bd_deploy_match_choices($agentForMatch, [$exact], true), 'endpoint_ref') === [$endpointRef]
+    && bd_deploy_match_confirmable($agentForMatch, [$exact], $endpointRef, true) === true
+    && bd_deploy_match_choices($agentForMatch, [$exact], false) === []);
+bd_t('O3 an endpoint the ledger already attributes to this agent stays the answer even then',
+    bd_deploy_match_confidence($agentForMatch, [array_replace($exact, ['milepost_linked' => true, 'milepost_agent_id' => 41])], true)
+        === ['confidence' => 'high', 'endpoint_ref' => $endpointRef]);
+bd_t('O4 nothing plausible is still none, not low',
+    bd_deploy_match_confidence($agentForMatch, [], true)['confidence'] === 'none'
+    && bd_deploy_match_confidence($agentForMatch, [array_replace($exact, ['name' => 'OTHER', 'fqdn' => 'other.example.test'])], true)['confidence'] === 'none');
+bd_t('O5 an autolink is refused whenever the rule had to ask',
+    bd_deploy_match_autolink(bd_deploy_match_confidence($agentForMatch, [$exact], true)) === false);
+
 echo "\n" . ($FAIL === 0 ? 'BITDEFENDER PHASE 2D TESTS PASSED' : 'BITDEFENDER PHASE 2D TESTS FAILED')
     . " ($PASS pass, $FAIL fail)\n";
 exit($FAIL === 0 ? 0 : 1);

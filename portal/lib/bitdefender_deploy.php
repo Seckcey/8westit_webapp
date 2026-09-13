@@ -231,11 +231,15 @@ function bd_deploy_match_candidates(array $agentRow, array $endpoints): array
  * in one place. `high` means exactly one unambiguous candidate; anything a human should look at
  * is `low`; nothing plausible is `none`. Ambiguity can never be resolved by picking one.
  *
+ * `$mustAsk` is the caller saying Milepost itself cannot be sure — another Milepost agent shares
+ * this hostname, or the provider listing may be incomplete — so a name match is never `high`.
+ * An endpoint the ledger already attributes to this agent is still the answer.
+ *
  * @param array<string,mixed>              $agentRow  needs `id` and `hostname`
  * @param list<array<string,mixed>>        $endpoints normalized gateway endpoints
  * @return array{confidence:string,endpoint_ref:?string}
  */
-function bd_deploy_match_confidence(array $agentRow, array $endpoints): array
+function bd_deploy_match_confidence(array $agentRow, array $endpoints, bool $mustAsk = false): array
 {
     $candidates = bd_deploy_match_candidates($agentRow, $endpoints);
     if ($candidates['owned'] !== null) {
@@ -244,8 +248,9 @@ function bd_deploy_match_confidence(array $agentRow, array $endpoints): array
     if ($candidates['name'] === [] && $candidates['fqdn'] === []) {
         return ['confidence' => 'none', 'endpoint_ref' => null];
     }
-    // Exactly one unambiguous candidate, and nothing else plausible, is the only auto-link case.
-    if (count($candidates['name']) === 1 && $candidates['fqdn'] === []) {
+    // Exactly one unambiguous candidate, and nothing else plausible, is the only auto-link case —
+    // and only when nothing on Milepost's side makes that uniqueness suspect.
+    if (!$mustAsk && count($candidates['name']) === 1 && $candidates['fqdn'] === []) {
         return ['confidence' => 'high', 'endpoint_ref' => $candidates['name'][0]['endpoint_ref']];
     }
     // More than one device answering to the same name, or a name/DNS disagreement, is the case
@@ -272,9 +277,9 @@ function bd_deploy_match_confidences(): array
  *
  * @return list<array{endpoint_ref:string,name:string,fqdn:string,basis:string}>
  */
-function bd_deploy_match_choices(array $agentRow, array $endpoints): array
+function bd_deploy_match_choices(array $agentRow, array $endpoints, bool $mustAsk = false): array
 {
-    if (bd_deploy_match_confidence($agentRow, $endpoints)['confidence'] !== 'low') return [];
+    if (bd_deploy_match_confidence($agentRow, $endpoints, $mustAsk)['confidence'] !== 'low') return [];
     $candidates = bd_deploy_match_candidates($agentRow, $endpoints);
     $choices = [];
     foreach (['name', 'fqdn'] as $basis) {
@@ -286,10 +291,10 @@ function bd_deploy_match_choices(array $agentRow, array $endpoints): array
 }
 
 /** True only when the rule asked, and the answer is one of the choices it offered. */
-function bd_deploy_match_confirmable(array $agentRow, array $endpoints, mixed $endpointRef): bool
+function bd_deploy_match_confirmable(array $agentRow, array $endpoints, mixed $endpointRef, bool $mustAsk = false): bool
 {
     if (!is_string($endpointRef) || !mp_security_gateway_reference_valid($endpointRef, 'endpoint')) return false;
-    foreach (bd_deploy_match_choices($agentRow, $endpoints) as $choice) {
+    foreach (bd_deploy_match_choices($agentRow, $endpoints, $mustAsk) as $choice) {
         if (hash_equals($choice['endpoint_ref'], $endpointRef)) return true;
     }
     return false;

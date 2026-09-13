@@ -110,7 +110,15 @@ test('only provider evidence, read by the reconcile loop, moves a deployment pas
 test('an ambiguous match is settled only by an administrator choosing from what the rule offered', () => {
   assert.match(STORE, /function bd_deploy_handle_match_confirmation\(/);
   assert.match(STORE, /if \(!bd_deploy_role_allowed\(\$user, \$rawConfig\)\) \{\n        return \['err', 'Only an administrator can link/);
-  assert.match(STORE, /bd_deploy_match_confirmable\(\$agentRow, \$endpoints, \$endpointRef\)/);
+  assert.match(STORE, /bd_deploy_match_confirmable\(\$agentRow, \$endpoints, \$endpointRef, \$mustAsk\)/);
+  // When Milepost itself cannot be sure — another agent shares the hostname, or the provider
+  // listing hit its cap — a name match is never auto-linked: the same question at both sites.
+  assert.equal((STORE.match(/\$mustAsk = bd_deploy_must_ask\(\$pdo, \$agentRow, \$listing\['data'\]\);/g) || []).length, 2);
+  assert.match(STORE, /bd_deploy_match_confidence\(\$agentRow, \$endpoints, \$mustAsk\)/);
+  assert.match(STORE, /bd_deploy_match_choices\(\$agentRow, \$endpoints, \$mustAsk\)/);
+  assert.match(STORE, /count\(\$listing\) >= MP_SECURITY_GATEWAY_MAX_ENDPOINTS/);
+  assert.match(STORE, /WHERE tenant_id = :tenant AND id <> :id AND LOWER\(hostname\) = LOWER\(:hostname\)/);
+  assert.match(DEPLOY, /if \(!\$mustAsk && count\(\$candidates\['name'\]\) === 1 && \$candidates\['fqdn'\] === \[\]\)/);
   // Milepost's own ledger outranks the provider's mapping flag (off in this release): a reference
   // another deployment recorded is removed before scoring, in BOTH places a match can be made.
   assert.equal(
