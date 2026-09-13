@@ -41,7 +41,7 @@ const check = (name, pass, detail = '') => {
 /* This is Milepost's real Westy structure and local app CSS. The inline event
    wiring models assets/js/westy.js without invoking chat or apply endpoints. */
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Milepost Westy contract</title>
-<link rel="stylesheet" href="/assets/css/app.css"></head><body>
+<link rel="stylesheet" href="/assets/w365/w365.css"><link rel="stylesheet" href="/assets/css/app.css"></head><body>
 <main><h1>Milepost</h1><p>Shared Westy layout integration fixture.</p></main>
 <div id="westy-root" data-csrf="t" data-uid="1">
   <button type="button" id="westy-bubble" aria-expanded="false" aria-controls="westy-panel"

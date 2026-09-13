@@ -6,9 +6,13 @@
  * its inputs as arguments, so the hermetic suite proves the entitlement filtering without
  * credentials, a database, or a signed token.
  *
- * WHAT THIS IS. The suite-wide launcher, ported from 8 West ID (id.8westit.com), which owns the
- * canonical implementation (`app/lib/render.php::app_launcher_html()`). Milepost renders the same
- * affordance so an operator can cross to another suite app from any page.
+ * WHAT THIS IS. The suite-wide launcher. Its markup, styling and behaviour are the shared w365
+ * package (Seckcey/8_west_suite_ui) vendored under public/assets/w365/ — the same bar and drawer
+ * every 8 West IT 365 app renders — and the PRODUCT REGISTRY is the package's w365-products.json,
+ * generated from 8 West ID's canonical app/config/products.php, versioned with the package and
+ * pinned by tests/repo/w365_vendored.test.js. Milepost is a CONSUMER of that registry, never its
+ * owner: the earlier hand-copied registry that lived in this file had already drifted (it lacked
+ * Logbook and pointed two products at retired entry URLs), which is exactly why it is gone.
  *
  * ENTITLEMENT IS THE WHOLE POINT. 8 West ID's drawer shows ONLY the products the signed-in person
  * is licensed for — it is driven by the same entitlement list as SSO (`8west:products`, per
@@ -22,62 +26,64 @@
  * renders the drawer with a sign-in prompt — never a guessed or fabricated app list. "We don't
  * know your apps" is the honest answer, and it is not the same as "you have no apps".
  *
- * DRIFT WARNING (read before editing SUITE_APP_REGISTRY). The token carries product KEYS only —
- * not names, URLs, or artwork — so this file must carry its own key => presentation map, mirroring
- * 8 West ID's `products` registry (its server-side config.php, normalised by
- * config/product_overrides.php). The two CAN drift: a product renamed or re-homed there will not
- * follow here. Keep this list small and deliberate; a repo guard pins its shape so adding an entry
- * is a visible change, never an accident. Milepost is a CONSUMER of that registry, never its owner.
+ * THE CURRENT APP. The drawer lists OTHER apps: Milepost is left out of its own drawer, so a viewer
+ * licensed for Milepost alone sees "No other 8 West IT 365 apps are licensed for your account",
+ * which is true.
  */
 declare(strict_types=1);
 
 /**
- * Key => presentation, mirroring 8 West ID's product registry as of 2026-08-06.
+ * The product registry: key => presentation, read from the vendored w365-products.json.
+ *
+ * Closed-world and fail-closed: a missing or malformed file yields an EMPTY registry (the drawer
+ * then honestly shows no apps; the vendoring guard test fails the build before that can ship), a
+ * product with a non-https entry URL or a key that is not a durable claim key is dropped, and the
+ * mark is reduced to a bare same-origin FILE NAME so a registry entry can never aim the browser at
+ * another host (the CSP is img-src 'self').
  *
  * `url` is each product's SUITE ENTRY POINT, not its app root — several apps only read the shared
- * `ewid_token` cookie on a dedicated route, and linking to the root would bounce the operator to a
- * fresh sign-in. Those are commented individually because getting one wrong is invisible until a
- * user clicks it.
+ * `ewid_token` cookie on a dedicated route. Those values come from 8 West ID's catalog through the
+ * package generator, so they cannot drift here.
+ *
+ * @return array<string,array{name:string,full_name:string,url:string,desc:string,mark:string}>
  */
-function suite_app_registry(): array
+function suite_app_registry(?string $registryFile = null): array
 {
-    return [
-        'milepost' => [
-            'name' => 'Milepost',
-            'url'  => 'https://support.8westit.com',
-            'desc' => 'Client operations & remote management',
-            'logo' => 'milepost-logo-square-20260907.png',
-        ],
-        'safeharbor' => [
-            'name' => 'Safeharbor',
-            'url'  => 'https://safeharbor.8westit.com',
-            'desc' => 'Ticketing & helpdesk for MSPs',
-            'logo' => 'safeharbor-logo-square-20260907.png',
-        ],
-        'coastmark' => [
-            'name' => 'Coastmark',
-            // Laravel: ONLY /auth/suite reads the ewid_token cookie; every other route sends an
-            // unauthenticated visitor to the Microsoft sign-in page.
-            'url'  => 'https://coastmark.8westit.com/auth/suite',
-            'desc' => 'Billing & accounting for MSPs',
-            'logo' => 'coastmark-logo-square-20260907.png',
-        ],
-        'missioncontrol' => [
-            'name' => 'Cloudline',
-            // Customer-facing product. Its /auth/suite is the token-reading entry point.
-            'url'  => 'https://mc.8westit.com/auth/suite',
-            'desc' => 'Microsoft cloud management for every customer',
-            'logo' => 'cloudline-logo-square-20260907.png',
-        ],
-        'coastline_control_panel' => [
-            'name' => '8 West IT 365 Control Panel',
-            // Different parent domain, so this tile enters the additive authorization-code flow
-            // instead of relying on the .8westit.com cookie.
-            'url'  => 'https://cp.8westit.com/auth/login',
-            'desc' => 'Tenant-isolated server monitoring and advisory operations',
-            'logo' => 'controlpanel-logo-square-20260907.png',
-        ],
-    ];
+    $file = $registryFile ?? (__DIR__ . '/../public/assets/w365/w365-products.json');
+    $raw = is_file($file) ? file_get_contents($file) : false;
+    $decoded = is_string($raw) ? json_decode($raw, true) : null;
+    $products = is_array($decoded) && is_array($decoded['products'] ?? null) ? $decoded['products'] : [];
+
+    $out = [];
+    foreach ($products as $p) {
+        if (!is_array($p)) {
+            continue;
+        }
+        $key = $p['key'] ?? null;
+        if (!is_string($key) || preg_match('/^[a-z][a-z0-9_]{0,31}$/D', $key) !== 1) {
+            continue;
+        }
+        $url = $p['url'] ?? null;
+        if (!is_string($url) || !str_starts_with($url, 'https://')) {
+            continue;
+        }
+        $mark = basename((string)($p['mark'] ?? ''));
+        if (preg_match('/^[a-z0-9-]+\.png$/D', $mark) !== 1) {
+            $mark = '';
+        }
+        $name = trim((string)($p['short_name'] ?? ''));
+        if ($name === '') {
+            $name = trim((string)($p['name'] ?? $key));
+        }
+        $out[$key] = [
+            'name'      => $name,
+            'full_name' => trim((string)($p['name'] ?? $name)),
+            'url'       => $url,
+            'desc'      => (string)($p['desc'] ?? ''),
+            'mark'      => $mark,
+        ];
+    }
+    return $out;
 }
 
 /**
@@ -86,8 +92,8 @@ function suite_app_registry(): array
  * Fail-closed and closed-world: a non-array claim yields []; non-string members are dropped; and a
  * key absent from the registry is DROPPED rather than rendered, because Milepost has no name, URL
  * or artwork for it — a tile it cannot describe is worse than no tile. (8 West ID gaining a new
- * product therefore shows nothing here until this registry is updated: a visible gap, not a broken
- * link. That is the deliberate trade recorded in the drift warning above.)
+ * product therefore shows nothing here until the package is bumped: a visible gap, not a broken
+ * link.)
  *
  * @param mixed $claim the raw 8west:products value from the verified token
  * @return array<int,string> registry keys, order preserved, de-duplicated
@@ -115,15 +121,16 @@ function suite_apps_entitled($claim, array $registry): array
 /**
  * The drawer's state for a request. Three honest outcomes, never a fabricated list:
  *
- *   'apps'     — a verified suite session with at least one known entitled product.
- *   'none'     — a verified suite session entitled to nothing this registry knows about.
+ *   'apps'     — a verified suite session with at least one OTHER known entitled product.
+ *   'none'     — a verified suite session entitled to nothing else this registry knows about.
  *   'no_suite' — no suite session at all (a local Milepost login). We do not know their apps.
  *
- * @param bool  $hasSuiteSession whether the request carries a verified 8 West ID token
- * @param mixed $productsClaim   the raw 8west:products claim (ignored without a suite session)
- * @return array{state:string,apps:array<int,array{key:string,name:string,url:string,desc:string}>}
+ * @param bool        $hasSuiteSession whether the request carries a verified 8 West ID token
+ * @param mixed       $productsClaim   the raw 8west:products claim (ignored without a suite session)
+ * @param string|null $currentKey      this app's own product key, left out of its own drawer
+ * @return array{state:string,apps:array<int,array{key:string,name:string,url:string,desc:string,mark:string}>}
  */
-function suite_apps_drawer($hasSuiteSession, $productsClaim, array $registry): array
+function suite_apps_drawer($hasSuiteSession, $productsClaim, array $registry, ?string $currentKey = null): array
 {
     if (!$hasSuiteSession) {
         return ['state' => 'no_suite', 'apps' => []];
@@ -131,22 +138,25 @@ function suite_apps_drawer($hasSuiteSession, $productsClaim, array $registry): a
 
     $apps = [];
     foreach (suite_apps_entitled($productsClaim, $registry) as $key) {
+        if ($currentKey !== null && $key === $currentKey) {
+            continue;
+        }
         $entry = $registry[$key];
         $apps[] = [
             'key'  => $key,
             'name' => (string)($entry['name'] ?? $key),
             'url'  => (string)($entry['url'] ?? ''),
             'desc' => (string)($entry['desc'] ?? ''),
-            // Local filename only — never a URL. The drawer prefixes the app's own asset path, so a
+            // Bare FILE NAME only — never a URL. The renderer prefixes the vendored marks/ path, so a
             // registry entry can never point the browser at another origin (the CSP is img-src 'self').
-            'logo' => (string)($entry['logo'] ?? ''),
+            'mark' => (string)($entry['mark'] ?? ''),
         ];
     }
 
     return ['state' => $apps === [] ? 'none' : 'apps', 'apps' => $apps];
 }
 
-/** The one-letter mark shown on a tile — the product's initial, never a fetched remote image. */
+/** The one-letter mark shown on a tile when its artwork is missing — the product's initial. */
 function suite_app_initial(string $name): string
 {
     $trimmed = trim($name);

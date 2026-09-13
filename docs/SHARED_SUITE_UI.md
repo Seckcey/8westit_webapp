@@ -1,0 +1,84 @@
+# Shared suite UI (w365) — Milepost integration record
+
+## What this is
+
+The one thing every 8 West IT 365 app shares in its chrome: the app drawer (the 3 by 3 squares that
+list the suite apps you are licensed for) and the account menu, in the same place in every app, the
+right end of the page header, squares then avatar. Each app keeps its own logo, colours, typeface and
+layout. The package is **w365** from [`Seckcey/8_west_suite_ui`](https://github.com/Seckcey/8_west_suite_ui);
+its placement contract is the package's `docs/DESIGN.md`, its consumer rules `docs/CONSUMING.md`.
+
+Founder direction, 2026-09-12: uniformity of where the account menu and the app drawer are, and
+nothing else about the apps' look. (An earlier, broader draft that restyled the whole chrome was
+withdrawn the same day.)
+
+Milepost was the first consumer.
+
+## Where the cluster sits in Milepost
+
+In the workspace bar at the top of the content column, at its right end: **Add computer**, then the
+squares, then the account menu. The account menu (name, username and role, Suite settings when a
+suite session exists, Settings, Sign out) replaces the identity block and the Sign out button that
+used to sit at the bottom of the sidebar. The sidebar, the painted logo, the colours and the type are
+unchanged.
+
+## How it is delivered
+
+The package is **vendored**, not hot-loaded: `portal/public/assets/w365/` is an exact copy of one
+tagged release (`w365.css`, `w365-launcher.js`, `w365-products.json`, `marks/*.png`,
+`w365-manifest.json`). Everything is served from Milepost's own origin, so the Content Security
+Policy in `portal/lib/bootstrap.php` did not change. `tests/repo/w365_vendored.test.js` pins the
+vendored copy to the release (the manifest's sha256, the version, every file's hash); editing a
+vendored file in place, a half-synced copy or a stray file fails CI.
+
+The panels take Milepost's colours through hooks mapped in `app.css` (`--w365-surface: var(--surface)`
+and so on), so they follow the light, dark and system themes with everything else.
+
+### Bumping the package
+
+```sh
+bash tools/w365/sync-suite-ui.sh --tag vX.Y.Z --dest portal/public/assets/w365
+```
+
+(or `tools/w365/sync-suite-ui.ps1 -Tag vX.Y.Z -Dest portal/public/assets/w365`). The script downloads
+the GitHub Release asset, verifies every file against the manifest, replaces the directory atomically
+and prints the manifest sha256. Then update `PINNED_VERSION` and `PINNED_MANIFEST_SHA256` in
+`tests/repo/w365_vendored.test.js`, bump `MP_ASSET_VER` in `portal/lib/render.php`, and commit the
+three together. Never hand-edit anything under `assets/w365/`.
+
+## What changed in Milepost
+
+- `portal/lib/render.php`: `layout_header()` loads `w365.css` before `app.css`; the workspace bar's
+  right end is Add computer, then the shared cluster (`mp_app_drawer()` in the shared markup, and
+  the new `mp_account_menu()`); the sidebar's identity block and Sign out button are gone;
+  `layout_footer()` loads `w365-launcher.js`. `MP_ASSET_VER` bumped.
+- `portal/lib/suite_apps.php`: the product registry is read from the vendored `w365-products.json`
+  (generated from 8 West ID's canonical catalog) instead of a hand-copied array that had already
+  drifted (it lacked Logbook and pointed Cloudline and Control Panel at retired entry URLs). Marks
+  are reduced to bare same-origin file names; non-https entries and malformed keys are dropped; the
+  current app is excluded from its own drawer. The three honest states are unchanged. The drawer's
+  footer links to the 8 West ID launcher page.
+- `app.css` / `experience.css`: the hook mapping is added; the old local drawer styles and the
+  sidebar identity styles are removed. Nothing else changes.
+- `app.js`: the local drawer script is removed; the shared launcher wires the drawer and the menu.
+- `_style-preview.html` mirrors the workspace bar with the cluster.
+- Removed: `portal/public/assets/img/brand/products/` (five 1.8 MB PNGs and three unused SVGs); the
+  package ships 112px tiles of the same artwork.
+
+## Tests
+
+- `php portal/tests/suite_apps_test.php` — hermetic: entitlement filtering, the three states, the
+  registry read from the vendored JSON, current-app exclusion, fail-closed on a missing file.
+- `tests/repo/suite_app_drawer.test.js` — the drawer stays entitlement-driven, same-origin and
+  presentation-only, inside the shared cluster; pins point at the vendored package files.
+- `tests/repo/w365_vendored.test.js` — the vendored copy is the pinned release; the layout loads it
+  first and from this origin; the cluster order in the header; no identity in the sidebar; the hooks.
+- `tests/repo/mobile_ux.test.js` — unchanged.
+- The browser fixtures (`onboarding_tour_browser_test.mjs`, `westy_workflow_browser_test.mjs`,
+  `westy_layout_contract_test.mjs`) load `w365.css` alongside `app.css`.
+
+## Rollout across the suite
+
+Milepost is the first consumer. The remaining apps, one pull request each: 8 West ID, Safeharbor,
+Control Panel, Logbook, Cloudline, Coastmark, Waypoint. Recorded in `NEXT.md`. Production status and
+release evidence live only in [`MILEPOST_PRODUCT_ROADMAP.md`](MILEPOST_PRODUCT_ROADMAP.md).

@@ -92,6 +92,7 @@ const fixture = (missing = false, dark = false, scenario = 'clients') => {
   return `<!doctype html>
 <html lang="en"${dark ? ' data-theme="dark"' : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Clients - Milepost</title>
+<link rel="stylesheet" href="/assets/w365/w365.css">
 <link rel="stylesheet" href="/assets/css/app.css">
 <link rel="stylesheet" href="/assets/vendor/driver/driver.css">
 <link rel="stylesheet" href="/assets/css/onboarding-tour.css">

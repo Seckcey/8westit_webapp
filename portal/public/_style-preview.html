@@ -5,10 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Milepost — style preview</title>
 <script>(function(){try{var t=localStorage.getItem('mp-theme')||'system';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','system');}})();</script>
+<link rel="stylesheet" href="assets/w365/w365.css">
 <link rel="stylesheet" href="assets/css/app.css">
+<link rel="stylesheet" href="assets/css/experience.css">
 <style>/* preview-only: not part of the app */ body{padding-bottom:90px} .pv-note{color:var(--slate);font-size:.8rem;margin:6px 0 0}</style>
 </head>
-<body>
+<body class="experience-shell">
 <header class="topbar">
   <a class="brand" href="#">
     <span class="brand-fallback" style="display:flex">
@@ -39,10 +41,47 @@
     <a href="#"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7z"/><path d="M18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg><span class="nav-txt">Assistant</span></a>
     <span class="nav-sec">Admin</span>
     <a href="#"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c.6-3.4 2.8-5 5.5-5s4.9 1.6 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.8 15.2c2.3.2 4.1 1.6 4.7 4.3"/></svg><span class="nav-txt">Users</span></a>
-    <a class="who" href="#" title="My account"><span class="who-avatar" aria-hidden="true">F</span><span class="nav-txt">Frank</span></a>
-    <a class="btn-ghost nav-signout" href="#">Sign out</a>
   </nav>
 </header>
+<!-- Mirrors the workspace bar in layout_header(): the app's own control, then the shared w365 cluster
+     (app drawer, account menu) at the right end — the same place in every 8 West IT 365 app. -->
+<div class="workspace-bar">
+  <a class="workspace-name" href="#">Milepost</a>
+  <div class="workspace-actions">
+    <a class="btn-primary workspace-add" href="#"><span aria-hidden="true">＋</span> Add computer</a>
+    <div class="w365-cluster">
+      <div class="w365-anchor" data-w365-drawer>
+        <button type="button" class="w365-waffle" data-w365-drawer-button aria-label="Open 8 West IT 365 apps" aria-haspopup="true" aria-expanded="false" aria-controls="w365-app-drawer" title="8 West IT 365 apps">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><g fill="currentColor"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9.5" y="2" width="5" height="5" rx="1"/><rect x="17" y="2" width="5" height="5" rx="1"/><rect x="2" y="9.5" width="5" height="5" rx="1"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><rect x="17" y="9.5" width="5" height="5" rx="1"/><rect x="2" y="17" width="5" height="5" rx="1"/><rect x="9.5" y="17" width="5" height="5" rx="1"/><rect x="17" y="17" width="5" height="5" rx="1"/></g></svg>
+        </button>
+        <div class="w365-drawer" id="w365-app-drawer" data-w365-drawer-panel hidden>
+          <div class="w365-drawer-head"><strong>8 West IT 365</strong><span>Your apps</span></div>
+          <nav class="w365-drawer-grid" aria-label="8 West IT 365 apps">
+            <a class="w365-tile" href="#"><span class="w365-tile-mark"><img src="assets/w365/marks/safeharbor.png" alt="" width="48" height="48"></span><span class="w365-tile-name">Safeharbor</span></a>
+            <a class="w365-tile" href="#"><span class="w365-tile-mark"><img src="assets/w365/marks/coastmark.png" alt="" width="48" height="48"></span><span class="w365-tile-name">Coastmark</span></a>
+            <a class="w365-tile" href="#"><span class="w365-tile-mark"><img src="assets/w365/marks/logbook.png" alt="" width="48" height="48"></span><span class="w365-tile-name">Logbook</span></a>
+            <a class="w365-tile" href="#"><span class="w365-tile-mark"><img src="assets/w365/marks/cloudline.png" alt="" width="48" height="48"></span><span class="w365-tile-name">Cloudline</span></a>
+            <a class="w365-tile" href="#"><span class="w365-tile-mark"><img src="assets/w365/marks/controlpanel.png" alt="" width="48" height="48"></span><span class="w365-tile-name">Control Panel</span></a>
+          </nav>
+          <div class="w365-drawer-foot"><a href="#">8 West IT 365 home</a></div>
+        </div>
+      </div>
+      <div class="w365-anchor" data-w365-account>
+        <button type="button" class="w365-account-btn" data-w365-account-button aria-haspopup="menu" aria-expanded="false" aria-controls="w365-account-menu" aria-label="Account menu for Frank">
+          <span class="w365-avatar" aria-hidden="true">F</span><span class="w365-account-name">Frank</span>
+          <svg viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M1 3l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
+        <div class="w365-menu" id="w365-account-menu" data-w365-account-menu role="menu" hidden>
+          <div class="w365-menu-who"><strong>Frank</strong><span>seckcey · Administrator</span></div>
+          <a class="w365-menu-item" role="menuitem" href="#">Suite settings</a>
+          <a class="w365-menu-item" role="menuitem" href="#">Settings</a>
+          <hr class="w365-menu-sep">
+          <a class="w365-menu-item" role="menuitem" href="#">Sign out</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
 
 <main class="container">
   <div class="page-head">
@@ -159,6 +198,7 @@
        In the app it is created by app.js and auto-hides; here it is pinned .show for reference. -->
   <div class="mp-toast show" role="status">Saved</div>
 </main>
+<script src="assets/w365/w365-launcher.js" defer></script>
 <script src="assets/js/app.js"></script>
 </body>
 </html>

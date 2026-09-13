@@ -75,6 +75,37 @@ t('D1: initial is the first letter, upper-cased', suite_app_initial('milepost') 
 t('D2: blank name degrades to a placeholder, never a crash', suite_app_initial('   ') === '?');
 t('D3: multibyte names are handled', suite_app_initial('Ärend') === 'Ä');
 
+/* ── E. The registry is the vendored w365 package, and the app you are in is not "another" app. ─ */
+$vendoredFile = dirname(__DIR__) . '/public/assets/w365/w365-products.json';
+$vendored = json_decode((string)file_get_contents($vendoredFile), true);
+$vendoredKeys = array_map(static fn (array $p): string => (string)$p['key'], (array)($vendored['products'] ?? []));
+t('E1: the registry is exactly the vendored package registry', array_keys($REG) === $vendoredKeys && $vendoredKeys !== []);
+t('E2: logbook is present (the hand-copied registry this replaced had lost it)', isset($REG['logbook']));
+$marksOk = true;
+foreach ($REG as $key => $entry) {
+    $mark = (string)($entry['mark'] ?? '');
+    if (preg_match('/^[a-z0-9-]+\.png$/D', $mark) !== 1 || !is_file(dirname(__DIR__) . '/public/assets/w365/marks/' . $mark)) {
+        $marksOk = false;
+    }
+}
+t('E3: every mark is a bare file name that exists in the vendored marks/ directory', $marksOk);
+t('E4: the drawer shows the SHORT product name', ($REG['coastline_control_panel']['name'] ?? '') === 'Control Panel');
+$others = suite_apps_drawer(true, ['milepost', 'safeharbor'], $REG, 'milepost');
+t('E5: the current app is left out of its own drawer', count($others['apps']) === 1 && $others['apps'][0]['key'] === 'safeharbor');
+t('E6: a viewer licensed only for this app honestly sees "none"', suite_apps_drawer(true, ['milepost'], $REG, 'milepost')['state'] === 'none');
+t('E7: a missing registry file fails closed to an empty registry', suite_app_registry(sys_get_temp_dir() . '/does-not-exist-' . getmypid() . '.json') === []);
+$tmp = tempnam(sys_get_temp_dir(), 'w365');
+file_put_contents($tmp, json_encode(['products' => [
+    ['key' => 'ok_app', 'name' => 'Ok', 'url' => 'https://ok.8westit.com', 'mark' => 'marks/ok.png'],
+    ['key' => 'plain_http', 'name' => 'Bad', 'url' => 'http://insecure.example', 'mark' => 'marks/x.png'],
+    ['key' => 'Bad Key', 'name' => 'Bad', 'url' => 'https://ok.8westit.com'],
+    ['key' => 'remote_mark', 'name' => 'Bad', 'url' => 'https://ok.8westit.com', 'mark' => 'https://evil.example/x.png'],
+]]));
+$filtered = suite_app_registry($tmp);
+unlink($tmp);
+t('E8: non-https urls and malformed keys are dropped; a remote mark is reduced to a bare file name',
+    array_keys($filtered) === ['ok_app', 'remote_mark'] && $filtered['remote_mark']['mark'] === 'x.png' && $filtered['ok_app']['mark'] === 'ok.png');
+
 echo "\n";
 if ($FAIL > 0) { echo "SUITE APP DRAWER TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " checks failed.\n"; exit(1); }
 echo "SUITE APP DRAWER TESTS PASSED: all $PASS checks passed.\n";

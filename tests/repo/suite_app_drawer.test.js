@@ -24,8 +24,8 @@ const stripPhpComments = (src) => src.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\
 const LIB = readN('portal/lib/suite_apps.php');
 const RENDER = readN('portal/lib/render.php');
 const AUTH = readN('portal/lib/auth.php');
-const CSS = readN('portal/public/assets/css/app.css');
-const JS = readN('portal/public/assets/js/app.js');
+const CSS = readN('portal/public/assets/w365/w365.css');       // the vendored shared package
+const JS = readN('portal/public/assets/w365/w365-launcher.js'); // the vendored shared package
 
 test('the hermetic app-drawer suite passes', (t) => {
   let stdout;
@@ -101,26 +101,26 @@ test('the drawer is presentation only — no execution surface, no remote assets
   for (const src of imgSrcs) {
     assert.doesNotMatch(src, /^https?:|^\/\//i,
       `drawer logo "${src}" must be same-origin — a remote logo is CSP-blocked and leaks a request`);
-    assert.match(src, /^assets\/img\/brand\/products\//,
-      `drawer logo "${src}" must come from the app's own product-logo directory`);
+    assert.match(src, /^assets\/w365\/marks\//,
+      `drawer logo "${src}" must come from the vendored package's marks directory on this origin`);
   }
   assert.match(drawerFn, /rel="noopener noreferrer"/, 'cross-origin links must carry noopener noreferrer');
   assert.match(drawerFn, /e\(\$app\['url'\]\)/, 'every rendered value must be escaped');
 });
 
 test('the waffle is always available to a signed-in user, and is wired up', () => {
-  assert.match(RENDER, /<\?php if \(\$u\): \?>\s*\n\s*<\?php mp_app_drawer\(\); \?>/,
-    'the drawer must render for every signed-in user, on every page that uses the shared layout');
-  assert.match(CSS, /\.app-drawer-btn\{/, 'the button must be styled');
-  assert.match(CSS, /\.app-drawer-panel\{[\s\S]{0,200}background:var\(--surface\)/,
-    'the panel must use the themeable surface token so it works in dark mode');
-  assert.match(JS, /\[data-app-drawer-button\]/, 'the open/close behaviour must be wired');
+  assert.match(RENDER, /<\?php if \(\$u\): \?>\s*<div class="w365-cluster">\s*<\?php mp_app_drawer\(\); \?>\s*<\?php mp_account_menu\(\$u\); \?>/,
+    'the drawer must render for every signed-in user, on every page that uses the shared layout, inside the shared cluster');
+  assert.match(CSS, /\.w365-waffle \{/, 'the button must be styled by the shared package');
+  assert.match(CSS, /\.w365-drawer, \.w365-menu \{[\s\S]{0,400}background: var\(--w365-surface, /,
+    'the panel must take its surface from the --w365-surface hook (mapped to the themed Milepost --surface) so it works in dark mode');
+  assert.match(JS, /\[data-w365-drawer-button\]/, 'the open/close behaviour must be wired by the shared launcher');
   assert.match(JS, /aria-expanded/, 'aria-expanded must track the panel state');
 });
 
 test('MP_ASSET_VER moved with the css/js change (cache-buster doctrine)', () => {
-  assert.doesNotMatch(RENDER, /MP_ASSET_VER', '20260731b'/,
-    'app.css and app.js changed in this slice, so the asset version must not still be the previous value');
+  assert.doesNotMatch(RENDER, /MP_ASSET_VER', '20260909b'/,
+    'the shell, app.css and app.js changed in this slice, so the asset version must not still be the previous value');
   assert.match(RENDER, /define\('MP_ASSET_VER', '[0-9]{8}[a-z]'\)/, 'the asset version must stay well-formed');
 });
 

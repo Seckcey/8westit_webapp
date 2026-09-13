@@ -247,6 +247,12 @@ and `agent-template-lite.msi`.
   lib that only pulls `bootstrap.php`), or you get a fatal undefined-function 500 that `php -l` can't catch —
   verify new endpoints by hitting them, not just linting.
 - **Bump `MP_ASSET_VER`** in `lib/render.php` whenever you change `app.css`/`app.js` (cache-buster).
+- **The app drawer and the account menu are the shared suite package.** They are the vendored w365
+  package under `portal/public/assets/w365/` (record and bump procedure:
+  [`docs/SHARED_SUITE_UI.md`](docs/SHARED_SUITE_UI.md)); every 8 West IT 365 app renders them in the
+  same place, top right, squares then avatar. Never edit those files in place —
+  `tests/repo/w365_vendored.test.js` pins them to the tagged release; change the package repo, tag,
+  and re-run `tools/w365/sync-suite-ui.sh`.
 - **Agent version** is derived from the assembly — bump it in `EightWestAgent.csproj` **and** `Product.wxs`
   together; don't hardcode a version string anywhere else.
 - Front-end is vanilla JS (no build step); build DOM from server data with `textContent`/`createElement`
