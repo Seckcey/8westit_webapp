@@ -1,6 +1,7 @@
 {
-  "current": "bb6670ffb44fe4ec9d2b9c03b31bb165b617658a",
+  "current": "f328e20c6a698e619f6b062eec10f71c81b128b9",
   "historical": [
+    "bb6670ffb44fe4ec9d2b9c03b31bb165b617658a",
     "1e688acc09065f498fa3b5de63bd80c438185379",
     "6093d040a4779ac859b3aa91d0bdf72ff5f7644c",
     "9f4f68f211b5e924b26287aa07f7e78f3270c5c6",
@@ -113,6 +114,7 @@
     "596a2906447de0b465c7e665d7930adce124a591"
   ],
   "historicalNotes": {
+    "bb6670ffb44fe4ec9d2b9c03b31bb165b617658a": "w365 suite placement release PR #478 (deploy 34746530050, 2026-09-13; superseded by the 8 West ID identity release PR #489, deploy 34762921089)",
     "1e688acc09065f498fa3b5de63bd80c438185379": "Bitdefender 2D agent-walk fix PR #483 (deploy 34741987861, 2026-09-13; superseded by the w365 suite placement release PR #478, deploy 34746530050)",
     "6093d040a4779ac859b3aa91d0bdf72ff5f7644c": "Bitdefender 2D link-route fix PR #482 (deploy 34740927589, 2026-09-13; superseded by the agent-walk fix PR #483, deploy 34741987861)",
     "9f4f68f211b5e924b26287aa07f7e78f3270c5c6": "Bitdefender 2D intent-prefix fix PR #481 (deploy 34739869553, 2026-09-13; superseded by PR #482, deploy 34740927589)",

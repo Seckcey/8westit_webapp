@@ -157,15 +157,22 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `bb6670ffb44fe4ec9d2b9c03b31bb165b617658a` is the accepted live portal state as of 2026-09-13 UTC
-> (suite placement release, PR #478 / w365 0.2.0: protected audit `34746474107` `AUDIT OK` against the
-> previous baseline, deployment `34746530050` `DEPLOY OK`, post-deploy audit `34746580090` `AUDIT OK`; backup
-> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260913T075917Z-bb6670ffb44fe4ec9d2b9c03b31bb165b617658a.gYf3my`;
-> `migration=none`). Read-only verification: the vendored package files are served from this
-> origin with the manifest hashes, the registry carries Logbook, the login page and the root
-> redirect behave normally. **Next `expected_current_sha=bb6670ffb44fe4ec9d2b9c03b31bb165b617658a`.**
+> `f328e20c6a698e619f6b062eec10f71c81b128b9` is the accepted live portal state as of 2026-09-13 UTC
+> (8 West ID identity release, PR #489: protected audit `34762877593` `AUDIT OK` against the previous
+> baseline, deployment `34762921089` `DEPLOY OK`, post-deploy audit `34762966346` `AUDIT OK`; backup
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260913T143211Z-f328e20c6a698e619f6b062eec10f71c81b128b9.sWLRxg`;
+> `migration=none`). Read-only verification: the served Content-Security-Policy carries
+> `img-src 'self' data: https://id.8westit.com`, the vendored package files still match their
+> manifest, the login page and the root redirect behave normally.
+> **Next `expected_current_sha=f328e20c6a698e619f6b062eec10f71c81b128b9`.**
 >
-> **Previous accepted production, now historical:** `1e688acc09065f498fa3b5de63bd80c438185379`
+> **Previous accepted production, now historical:** `bb6670ffb44fe4ec9d2b9c03b31bb165b617658a`
+> was the accepted live portal state earlier on 2026-09-13 UTC (suite placement release, PR #478 /
+> w365 0.2.0: protected audit `34746474107`, deployment `34746530050`, post-deploy audit
+> `34746580090`; backup
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260913T075917Z-bb6670ffb44fe4ec9d2b9c03b31bb165b617658a.gYf3my`).
+>
+> **Earlier accepted production, historical:** `1e688acc09065f498fa3b5de63bd80c438185379`
 > was the accepted live portal state earlier on 2026-09-13 UTC
 > (Bitdefender Phase 2D: PR #483, deployment `34741987861`; `current.sha` read back on the host).
 > The 2D release went out as five protected deployments the same day, each superseding the last
