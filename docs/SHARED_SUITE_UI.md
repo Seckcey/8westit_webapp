@@ -77,6 +77,23 @@ three together. Never hand-edit anything under `assets/w365/`.
 - The browser fixtures (`onboarding_tour_browser_test.mjs`, `westy_workflow_browser_test.mjs`,
   `westy_layout_contract_test.mjs`) load `w365.css` alongside `app.css`.
 
+## Production acceptance — 2026-09-13 UTC
+
+Merged as `bb6670ffb44fe4ec9d2b9c03b31bb165b617658a` (PR #478, squash) after pull-request CI `34745778556` and push-to-main CI
+`34746135509` passed. Protected release: read-only audit `34746474107` (`AUDIT OK` against
+`1e688acc09065f498fa3b5de63bd80c438185379`), deployment `34746530050` (`DEPLOY OK`, backup
+`/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260913T075917Z-bb6670ffb44fe4ec9d2b9c03b31bb165b617658a.gYf3my`),
+post-deploy audit `34746580090` (`AUDIT OK`). `migration=none`; no configuration, database, agent or
+installer change.
+
+Read-only verification from outside: `/assets/w365/w365.css`, `w365-launcher.js`,
+`w365-products.json` and `marks/safeharbor.png` return 200 with the right types; the live
+stylesheet's sha256 equals the vendored manifest entry; the live manifest is version 0.2.0; the
+registry contains `logbook`; `/login.php` returns 200 and `/index.php` redirects to it. The new
+PHP (`mp_app_drawer()` in the shared markup, `mp_account_menu()`) was executed hermetically for all
+three drawer states before merge. The signed-in check (the cluster at the right end of the bar, the
+five other apps in the drawer, Sign out from the avatar menu, the local-login state) is Frank's.
+
 ## Rollout across the suite
 
 Milepost is the first consumer. The remaining apps, one pull request each: 8 West ID, Safeharbor,

@@ -157,7 +157,16 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `1e688acc09065f498fa3b5de63bd80c438185379` is the accepted live portal state as of 2026-09-13 UTC
+> `bb6670ffb44fe4ec9d2b9c03b31bb165b617658a` is the accepted live portal state as of 2026-09-13 UTC
+> (suite placement release, PR #478 / w365 0.2.0: protected audit `34746474107` `AUDIT OK` against the
+> previous baseline, deployment `34746530050` `DEPLOY OK`, post-deploy audit `34746580090` `AUDIT OK`; backup
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260913T075917Z-bb6670ffb44fe4ec9d2b9c03b31bb165b617658a.gYf3my`;
+> `migration=none`). Read-only verification: the vendored package files are served from this
+> origin with the manifest hashes, the registry carries Logbook, the login page and the root
+> redirect behave normally. **Next `expected_current_sha=bb6670ffb44fe4ec9d2b9c03b31bb165b617658a`.**
+>
+> **Previous accepted production, now historical:** `1e688acc09065f498fa3b5de63bd80c438185379`
+> was the accepted live portal state earlier on 2026-09-13 UTC
 > (Bitdefender Phase 2D: PR #483, deployment `34741987861`; `current.sha` read back on the host).
 > The 2D release went out as five protected deployments the same day, each superseding the last
 > (all now historical except the current): `34733854194`
@@ -169,7 +178,6 @@ below are retained as historical evidence:
 > `bitdefender_deployments`. Later merges to `main` (agent 1.25.1/1.25.2, guards, docs) changed no
 > deployable file. See the
 > [Phase 2D record](PHASE_6_1F_BITDEFENDER_PHASE_2D_DEPLOYMENT.md).
-> **Next `expected_current_sha=1e688acc09065f498fa3b5de63bd80c438185379`.**
 >
 > **Previous accepted production, now historical:** `63abc90240156bdc5e6684f64eb139d6f7dbdc52`
 > (Home recent-endpoint release, deployment `34410420730`, 2026-09-09).

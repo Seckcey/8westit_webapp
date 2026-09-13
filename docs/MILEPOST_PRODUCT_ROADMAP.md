@@ -31,10 +31,16 @@ See the [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md)
 
 ### Current production and Westy MSP workflow
 
-Milepost is deployed at `1e688acc09065f498fa3b5de63bd80c438185379`.
-Use `expected_current_sha=1e688acc09065f498fa3b5de63bd80c438185379`, after fresh
-verification. The Bitdefender 2D release passed five protected deployments on 2026-09-13, each
-superseding the last and now historical except the current: `34733854194`
+Milepost is deployed at `bb6670ffb44fe4ec9d2b9c03b31bb165b617658a`.
+Use `expected_current_sha=bb6670ffb44fe4ec9d2b9c03b31bb165b617658a`, after fresh
+verification. That is the suite placement release (PR #478, w365 0.2.0: the app drawer and the
+account menu at the right end of the page header in the shared package; see
+[`SHARED_SUITE_UI.md`](SHARED_SUITE_UI.md)), accepted on 2026-09-13 through protected audit
+`34746474107`, deployment `34746530050` and post-deploy audit `34746580090`; `migration=none`, no configuration,
+database or agent change. Previous production `1e688acc09065f498fa3b5de63bd80c438185379`
+(Bitdefender 2D, deployment `34741987861`) is now historical.
+The Bitdefender 2D release passed five protected deployments on 2026-09-13, each
+superseding the last, all now historical: `34733854194`
 (`bb9f835e496bc6f526173f637486cce4aadd5c4f`), `34738654032`
 (`cb5679fbb3111357e419a081f1ddb35a6af7ac2b`), `34739869553`
 (`9f4f68f211b5e924b26287aa07f7e78f3270c5c6`), `34740927589`
@@ -908,7 +914,7 @@ is post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
   confirmation; ledger links applied before scoring), and the four fixes the first real canary
   click forced — #480 (card reaches the workspace layout), #481 (intent-id prefixes), #482 (deploy
   identity may POST the installation-link route), #483 (agent reports walk the agent-side ladder;
-  recovery from a finished job), #484/#485/#486 (agent 1.25.1/1.25.2 and their guard pins) — live as `1e688acc…` (protected deploys `34733854194`,
+  recovery from a finished job), #484/#485/#486 (agent 1.25.1/1.25.2 and their guard pins) — released as `1e688acc…` (protected deploys `34733854194`,
   `34738654032`, `34739869553`, `34740927589`, `34741987861`). Migration `bitdefender_deployments`
   applied by protected run `34731186096` (S1 verified). Gateway (`8_west_it_security`): PR #9
   (`ee1dd971…`, Packages API + installation links behind the `deploy` scope), #10 (classified
