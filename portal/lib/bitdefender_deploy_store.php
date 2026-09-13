@@ -551,6 +551,10 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
     }
 
     $eligibility = bd_deploy_eligibility($agentRow, $providerEndpoint, $deployment);
+    require_once __DIR__ . '/bitdefender_customers.php';
+    if ($eligibility['ok'] && mp_bd_customer_deployment_pending($rawConfig, $slug)) {
+        $eligibility = ['ok' => false, 'reason' => 'customer_deployment_not_connected'];
+    }
 
     $packages = [];
     $catalogueError = null;
@@ -724,6 +728,7 @@ function bd_deploy_reason_text(string $reason): string
         'provider_evidence_unknown' => 'Bitdefender has not reported on this computer yet, so Milepost cannot tell whether it is already protected.',
         'deployment_in_flight' => 'A Bitdefender deployment is already running on this computer. Wait for it to finish.',
         'capability_missing' => 'This computer Milepost agent cannot install Bitdefender yet. It needs the newer agent.',
+        'customer_deployment_not_connected' => 'Client deployment is not connected yet. The existing account package cannot be used for this client.',
         'agent_version_unsupported' => 'This computer Milepost agent is too old to install Bitdefender. Update the agent first.',
         'platform_not_allowed', 'unknown_platform' => 'Bitdefender deployment from Milepost is for Windows computers only.',
         'endpoint_archived' => 'This computer is archived.',

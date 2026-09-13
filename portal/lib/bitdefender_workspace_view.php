@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/bitdefender_workspace.php';
 require_once __DIR__ . '/capabilities.php';
+require_once __DIR__ . '/bitdefender_customer_view.php';
 
 /** The production view also accepts synthetic models for isolated rendering tests. */
 function mp_bd_workspace_render(array $m): void
@@ -60,7 +61,7 @@ function mp_bd_workspace_render(array $m): void
       <p>Selecting a module filter below finds existing packages. It does not purchase an add-on or change a client's protection.</p></div>
     <div class="bd-section-head"><h2>Available installation packages</h2><span>Windows · Managed Milepost computers</span></div>
     <?php if ($clientId > 0): ?>
-      <div class="bd-empty"><strong>Client company mapping is not connected yet.</strong>
+      <div class="bd-empty"><strong>Client installation packages are not connected yet.</strong>
         <p>Account packages cannot be assumed to belong to this client. <a href="<?= e(mp_bd_workspace_url('products')) ?>">Review connected-account packages</a>.</p></div>
     <?php elseif ($m['packages'] === null): ?>
       <div class="bd-empty"><strong><?= $m['deployEnabled'] ? 'Packages could not be read.' : 'Deployment connection is not enabled.' ?></strong>
@@ -91,6 +92,7 @@ function mp_bd_workspace_render(array $m): void
     <?php endif; ?>
   <?php elseif ($tab === 'computers'): ?>
     <div class="bd-section-head"><h2>Clients & computers</h2><a href="security.php">Detailed protection reports</a></div>
+    <?php mp_bd_customer_render($m); ?>
     <?php if (!$m['ledgerAvailable']): ?><p class="bd-notice">Deployment links could not be read. Provider evidence is shown without assuming a new link.</p><?php endif; ?>
     <?php if ($m['agentLimitReached']): ?><p class="bd-notice">This view is limited to the first 1,000 computers. Counts below cover the displayed records.</p><?php endif; ?>
     <div class="bd-table-scroll"><table><thead><tr><th>Computer</th><th>Client</th><th>Protection report</th><th>Next step</th></tr></thead><tbody>

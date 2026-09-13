@@ -1,4 +1,8 @@
 .bd-workspace{max-width:1240px;margin:0 auto;color:var(--ink)}
+.bd-client-connection{padding:20px;margin:0 0 24px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.bd-company-form{display:grid;gap:10px;max-width:620px}
+.bd-company-form select,.bd-company-form input[type=text]{width:100%;min-width:0;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit}
+.bd-company-form button{justify-self:start}
 .bd-workspace h1,.bd-workspace h2,.bd-workspace h3,.bd-workspace p{margin-top:0}
 .bd-heading{display:flex;justify-content:space-between;align-items:center;gap:24px;flex-wrap:wrap;margin:8px 0 18px}
 .bd-heading h1{margin:0 0 9px;font-size:28px;line-height:1}

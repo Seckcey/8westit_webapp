@@ -12,7 +12,10 @@ The approved Atera-style direction now has a dedicated primary-navigation worksp
 `c9278787c83aeb584a52b8bef9089a382e2b2ea6` (PR #492) and verified signed in on September 13.
 It provides product/package visibility, client/device access, deployment receipts and
 license/usage evidence, plus a background reconciliation worker that remains off. Per-client company
-mapping, product changes, bulk deployment and security usage invoicing remain incomplete.
+mapping is now implemented in default-off follow-up source, with gateway migration and pilot
+activation pending. Client-aware installation, product changes, bulk deployment and security usage
+invoicing remain incomplete. The reviewed scope and proposed internal pilot are recorded in
+[`BITDEFENDER_CLIENT_CONNECTIONS.md`](BITDEFENDER_CLIENT_CONNECTIONS.md).
 Implementation scope, verification and runtime activation evidence live in
 [`BITDEFENDER_WORKSPACE_IMPLEMENTATION.md`](BITDEFENDER_WORKSPACE_IMPLEMENTATION.md).
 

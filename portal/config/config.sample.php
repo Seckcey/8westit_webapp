@@ -670,6 +670,12 @@ return [
         // Read-only provider reconciliation of already-linked installation receipts. Requires
         // the reviewed cron/bitdefender_reconcile.php entry; never queues or retries an install.
         'reconcile_enabled' => false,
+        // Client/company visibility and mapping need Security Gateway migration 005 first.
+        'customer_companies_enabled' => false,
+        'customer_mapping_enabled' => false,
+        'customer_tenant_slugs' => [],
+        'customer_mapping_key_id' => '',
+        'customer_mapping_hmac_secret' => '',
 
         // Separate mutation interlock — DEFAULT OFF and inert without its own credential. This channel
         // permits only the gateway-owned `quick_scan` contract; it cannot submit arbitrary actions or
