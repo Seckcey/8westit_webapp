@@ -230,8 +230,10 @@ can uninstall a customer's security product.
 `BitdefenderInstaller.cs` is compiled, narrowly scoped code. It parses a closed-world payload that
 carries a deployment id, an opaque package reference and a one-shot ticket — **never a URL and
 never a command line** — exchanges the ticket for the private link at run time, downloads over
-HTTPS only, proves the file, runs it with the single literal argument `/silent`, enforces a
-30-minute timeout, and deletes its scratch directory.
+HTTPS only, proves the file, runs it with the single literal argument string
+`/bdparams /silent silent` (the GravityZone downloader stub's silent invocation — `/silent`
+alone left the stub idle on the first canary until the timeout killed it; fixed in agent 1.25.1),
+enforces a 30-minute timeout, and deletes its scratch directory.
 
 Two independent facts are required before anything runs, and neither substitutes for the other:
 WinVerifyTrust must prove the Authenticode signature and the Windows trust chain, **and** the

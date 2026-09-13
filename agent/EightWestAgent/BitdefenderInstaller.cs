@@ -397,13 +397,15 @@ namespace EightWest.Agent
         }
 
         /// <summary>
-        /// Run the verified installer silently, with a hard timeout. The only argument passed is
-        /// Bitdefender's documented silent switch; no argument is ever taken from the payload, the
-        /// portal, or the provider.
+        /// Run the verified installer silently, with a hard timeout. The only argument string
+        /// passed is the one the GravityZone downloader stub (setupdownloader_*.exe) accepts for a
+        /// silent install: "/bdparams /silent silent". "/silent" alone left the stub idle — no
+        /// network, no kit, no log — on the first canary (2026-09-13) until the timeout killed it.
+        /// No argument is ever taken from the payload, the portal, or the provider.
         /// </summary>
         public static int RunSilently(string installerPath)
         {
-            var psi = new ProcessStartInfo(installerPath, "/silent")
+            var psi = new ProcessStartInfo(installerPath, "/bdparams /silent silent")
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,

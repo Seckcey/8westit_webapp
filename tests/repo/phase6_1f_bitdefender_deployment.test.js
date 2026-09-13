@@ -216,10 +216,13 @@ test('the installer never uninstalls, stops or kills anything', () => {
   }
 });
 
-test('the only installer argument is the documented silent switch', () => {
+test('the only installer argument is the downloader stub\'s documented silent invocation', () => {
+  // "/bdparams /silent silent" is what the GravityZone downloader stub accepts (the same string
+  // every working RMM deployment uses). "/silent" alone left the stub idle — no network, no kit,
+  // no log — on the first canary (2026-09-13) until the 30-minute timeout killed it.
   const run = INSTALLER.slice(INSTALLER.indexOf('public static int RunSilently'), INSTALLER.indexOf('ScratchDirectory'));
-  assert.match(run, /new ProcessStartInfo\(installerPath, "\/silent"\)/,
-    'the argument string must be a literal, never built from a payload or provider value');
+  assert.match(run, /new ProcessStartInfo\(installerPath, "\/bdparams \/silent silent"\)/,
+    'the argument string must be the stub\'s silent invocation, as a literal, never built from a payload or provider value');
   assert.ok(!/\+\s*(plan|payload|url|args)/i.test(run), 'no caller-supplied value may reach the command line');
 });
 
@@ -292,8 +295,10 @@ test('the agent outcome vocabulary is closed and mirrors the portal', () => {
     'the agent and portal outcome vocabularies have diverged');
 });
 
-test('the agent build that ships the installer is 1.25.0, matching the registry minimum', () => {
-  assert.match(CSPROJ, /<Version>1\.25\.0<\/Version>/);
+test('the agent build that ships the installer is 1.25.1, at or above the 1.25.0 registry minimum', () => {
+  // 1.25.0 shipped the installer; 1.25.1 corrects the downloader stub's silent switch. The
+  // registry minimum stays 1.25.0: both builds advertise the capability and speak the same job.
+  assert.match(CSPROJ, /<Version>1\.25\.1<\/Version>/);
   assert.match(CAPS, /'bitdefender_install' => \['label' => '[^']+', 'platforms' => \['windows'\], 'min_version' => '1\.25\.0'\]/);
 });
 
