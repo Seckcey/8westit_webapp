@@ -193,37 +193,40 @@ function mp_nav_active(): string
  * identity block and the Sign out button that used to sit at the bottom of the sidebar, so identity
  * lives in the same place in every 8 West IT 365 app: top right, after the squares.
  *
- * The avatar shows ONLY when the suite session's immutable subject matches THIS user's stored
- * suite_subject — so one person's photo can never appear for another. Both must be non-empty; a
- * local login (no subject) or an unmapped user falls back to the letter mark. AND the image must be
- * SAME-ORIGIN: Milepost's CSP is `img-src 'self' data:`, so a remote avatar (8 West ID serves them
- * from id.8westit.com) is BLOCKED by the browser and renders as a broken-image box, which is worse
- * than the letter it replaced. Until the avatar is served from this origin (backlog 15), the letter
- * mark is the honest, working display.
+ * WHO. With a suite session the menu shows the 8 West ID identity — the token's `name`, `email` and
+ * the `8west:avatar` picture — so a person sees the same name and picture in every suite app (the
+ * w365 identity rule). A local Milepost login shows the Milepost account name and a letter mark.
+ *
+ * THE PICTURE. 8 West ID serves avatars from https://id.8westit.com, which Milepost's CSP allows in
+ * img-src (the same allowance Logbook, Cloudline and Control Panel carry). Only that origin or a
+ * same-origin path is ever rendered; anything else falls back to the initials. Pages that answer
+ * with the stricter self-only policy ($allowRemoteAvatar = false) render the initials too, so a
+ * secret-bearing response never references another host.
  */
-function mp_account_menu(array $u): void
+function mp_account_menu(array $u, bool $allowRemoteAvatar = true): void
 {
-    $name = trim((string)(($u['full_name'] ?? '') ?: ($u['username'] ?? '')));
-    $initial = $name === '' ? '?' : mb_strtoupper(mb_substr($name, 0, 1));
+    $hasSuite = array_key_exists('suite_products', $_SESSION ?? []);
+    $suiteName = $hasSuite ? trim((string)($_SESSION['suite_name'] ?? '')) : '';
+    $suiteEmail = $hasSuite ? trim((string)($_SESSION['suite_email'] ?? '')) : '';
+    $localName = trim((string)(($u['full_name'] ?? '') ?: ($u['username'] ?? '')));
+    $name = $suiteName !== '' ? $suiteName : $localName;
+    $initials = mp_name_initials($name);
     $role = (string)($u['role'] ?? '');
     $roleLabel = $role === 'admin' ? 'Administrator' : ($role === 'tech' ? 'Technician' : ucfirst($role));
-    $subj = (string)($_SESSION['suite_subject'] ?? '');
-    $userSubj = (string)($u['suite_subject'] ?? '');
-    $avatar = (string)($_SESSION['suite_avatar'] ?? '');
-    $avatarUsable = $avatar !== ''
-        && $subj !== '' && $subj === $userSubj
-        && !preg_match('~^(?:[a-z][a-z0-9+.-]*:)?//~i', $avatar);   // same-origin only
-    $hasSuite = array_key_exists('suite_products', $_SESSION ?? []);
+    $secondary = $suiteEmail !== '' ? $suiteEmail : (string)($u['username'] ?? '');
+    $avatar = $hasSuite ? (string)($_SESSION['suite_avatar'] ?? '') : '';
+    $avatarUsable = $allowRemoteAvatar && $avatar !== ''
+        && (str_starts_with($avatar, 'https://id.8westit.com/') || preg_match('~^(?![a-z][a-z0-9+.-]*:)(?!//)~i', $avatar) === 1);
     ?>
     <div class="w365-anchor" data-w365-account>
       <button type="button" class="w365-account-btn" data-w365-account-button aria-haspopup="menu" aria-expanded="false"
               aria-controls="w365-account-menu" aria-label="Account menu for <?= e($name) ?>">
-        <?php if ($avatarUsable): ?><img class="w365-avatar" src="<?= e($avatar) ?>" alt="" width="32" height="32"><?php else: ?><span class="w365-avatar" aria-hidden="true"><?= e($initial) ?></span><?php endif; ?>
+        <?php if ($avatarUsable): ?><img class="w365-avatar" src="<?= e($avatar) ?>" alt="" width="32" height="32" referrerpolicy="no-referrer"><?php else: ?><span class="w365-avatar" aria-hidden="true"><?= e($initials) ?></span><?php endif; ?>
         <span class="w365-account-name"><?= e($name) ?></span>
         <svg viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M1 3l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
       </button>
       <div class="w365-menu" id="w365-account-menu" data-w365-account-menu role="menu" hidden>
-        <div class="w365-menu-who"><strong><?= e($name) ?></strong><span><?= e((string)($u['username'] ?? '')) ?><?= $roleLabel !== '' ? ' · ' . e($roleLabel) : '' ?></span></div>
+        <div class="w365-menu-who"><strong><?= e($name) ?></strong><span><?= e($secondary) ?><?= $roleLabel !== '' ? ' · ' . e($roleLabel) : '' ?></span></div>
         <?php if ($hasSuite): ?>
           <a class="w365-menu-item" role="menuitem" href="https://id.8westit.com/settings.php" target="_blank" rel="noopener noreferrer">Suite settings</a>
         <?php endif; ?>
@@ -233,6 +236,19 @@ function mp_account_menu(array $u): void
       </div>
     </div>
     <?php
+}
+
+/** Initials for the letter mark: first letters of the first and last word, one letter for one word. */
+function mp_name_initials(string $name): string
+{
+    $parts = preg_split('/\s+/', trim($name)) ?: [];
+    $parts = array_values(array_filter($parts, static fn (string $p): bool => $p !== ''));
+    if ($parts === []) {
+        return '?';
+    }
+    $first = mb_substr($parts[0], 0, 1);
+    $last = count($parts) > 1 ? mb_substr($parts[count($parts) - 1], 0, 1) : '';
+    return mb_strtoupper($first . $last);
 }
 
 /**
@@ -318,7 +334,7 @@ function layout_header(
     if (!$sensitiveResponse && $extraConnectSrc !== '' && !headers_sent()
         && preg_match('#^wss://[A-Za-z0-9.-]+(?::[0-9]{1,5})?$#D', $extraConnectSrc) === 1) {
         header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://westy.8westit.com; "
-            . "style-src 'self' 'unsafe-inline' https://westy.8westit.com; img-src 'self' data:; "
+            . "style-src 'self' 'unsafe-inline' https://westy.8westit.com; img-src 'self' data: https://id.8westit.com; "
             . "connect-src 'self' " . $extraConnectSrc . "; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
     }
     if ($sensitiveResponse && !headers_sent()) {
@@ -429,7 +445,7 @@ function layout_header(
     <?php if ($u): ?>
       <div class="w365-cluster">
       <?php mp_app_drawer(); ?>
-      <?php mp_account_menu($u); ?>
+      <?php mp_account_menu($u, !$sensitiveResponse); ?>
       </div>
     <?php endif; ?>
   </div>

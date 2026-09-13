@@ -680,6 +680,7 @@ function suite_sso_refresh_claims(?array $verifiedClaims = null): void
     $productsSig = json_encode($claims['8west:products'] ?? null);
     $preferencesSig = json_encode($claims['8west:preferences'] ?? null);
     $etag = $claims['sub'] . '|' . ($claims['8west:theme'] ?? '') . '|' . ($claims['8west:avatar'] ?? '')
+        . '|' . ($claims['name'] ?? '') . '|' . ($claims['email'] ?? '')
         . '|' . (string)$productsSig . '|' . (string)$preferencesSig . '|' . ($claims['exp'] ?? '');
     if (($_SESSION['suite_claims_etag'] ?? '') === $etag) return;
     $_SESSION['suite_claims_etag'] = $etag;
@@ -690,6 +691,10 @@ function suite_sso_refresh_claims(?array $verifiedClaims = null): void
     $_SESSION['suite_preferences'] = suite_preferences_from_claim($claims);
     $_SESSION['suite_theme'] = $_SESSION['suite_preferences']['theme'];
     $_SESSION['suite_avatar'] = is_string($claims['8west:avatar'] ?? null) ? $claims['8west:avatar'] : null;
+    // The 8 West ID identity as the person sees it in every suite app (w365 identity rule): the
+    // token's `name` and `email`, shown in the account menu instead of the Milepost account name.
+    $_SESSION['suite_name'] = trim((string)($claims['name'] ?? ''));
+    $_SESSION['suite_email'] = trim((string)($claims['email'] ?? ''));
     // WHOSE avatar this is, keyed on the IMMUTABLE suite subject (`sub`, e.g. "t1u1") — the same
     // value users.suite_subject stores and that SSO already maps identities on.
     //
@@ -1104,6 +1109,8 @@ function login_attempt(string $username, string $password): ?array
             $_SESSION['suite_theme'],
             $_SESSION['suite_avatar'],
             $_SESSION['suite_avatar_username'],
+            $_SESSION['suite_name'],
+            $_SESSION['suite_email'],
         );
         tenant_query($testPdo ?? db(), 'UPDATE users SET last_login_at = NOW() WHERE id = ? AND tenant_id = ?',
             [(int)$u['id'], $tid], $tid);

@@ -109,7 +109,7 @@ test('the drawer is presentation only — no execution surface, no remote assets
 });
 
 test('the waffle is always available to a signed-in user, and is wired up', () => {
-  assert.match(RENDER, /<\?php if \(\$u\): \?>\s*<div class="w365-cluster">\s*<\?php mp_app_drawer\(\); \?>\s*<\?php mp_account_menu\(\$u\); \?>/,
+  assert.match(RENDER, /<\?php if \(\$u\): \?>\s*<div class="w365-cluster">\s*<\?php mp_app_drawer\(\); \?>\s*<\?php mp_account_menu\(\$u, !\$sensitiveResponse\); \?>/,
     'the drawer must render for every signed-in user, on every page that uses the shared layout, inside the shared cluster');
   assert.match(CSS, /\.w365-waffle \{/, 'the button must be styled by the shared package');
   assert.match(CSS, /\.w365-drawer, \.w365-menu \{[\s\S]{0,400}background: var\(--w365-surface, /,

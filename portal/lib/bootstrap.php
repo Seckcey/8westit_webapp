@@ -111,7 +111,7 @@ function security_headers(): void
     header('X-Content-Type-Options: nosniff');
     header('X-Frame-Options: DENY');
     header('Referrer-Policy: same-origin');
-    header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://westy.8westit.com; style-src 'self' 'unsafe-inline' https://westy.8westit.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://westy.8westit.com; style-src 'self' 'unsafe-inline' https://westy.8westit.com; img-src 'self' data: https://id.8westit.com; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
     $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
         || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
     if ($https) header('Strict-Transport-Security: max-age=31536000');
