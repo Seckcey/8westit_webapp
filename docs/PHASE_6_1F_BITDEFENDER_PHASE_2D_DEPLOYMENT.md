@@ -230,7 +230,8 @@ can uninstall a customer's security product.
 `BitdefenderInstaller.cs` is compiled, narrowly scoped code. It parses a closed-world payload that
 carries a deployment id, an opaque package reference and a one-shot ticket — **never a URL and
 never a command line** — exchanges the ticket for the private link at run time, downloads over
-HTTPS only, proves the file, runs it with the single literal argument string
+HTTPS only into a private scratch directory **under the stub's own file name** (it identifies its
+package from it; renamed, it exits at once — agent 1.25.2), proves the file, runs it with the single literal argument string
 `/bdparams /silent silent` (the GravityZone downloader stub's silent invocation — `/silent`
 alone left the stub idle on the first canary until the timeout killed it; fixed in agent 1.25.1),
 enforces a 30-minute timeout, and deletes its scratch directory.

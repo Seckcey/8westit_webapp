@@ -2484,7 +2484,7 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.25.1", "the agent reports version 1.25.1 (Bitdefender 2D installer, downloader switch fix)");
+            Assert(Worker.Version == "1.25.2", "the agent reports version 1.25.2 (Bitdefender 2D installer: downloader switch + kept file name)");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
@@ -6149,6 +6149,28 @@ namespace EightWest.Agent.Tests
             {
                 Assert(!BitdefenderInstaller.IsAllowedInstallerUrl(bad),
                     "refused installer link: " + RuntimeDiagnostics.SafeToken(bad ?? "<null>", 48));
+            }
+
+            Console.WriteLine("== Bitdefender 2D: the downloader stub keeps its own file name ==");
+            Assert(BitdefenderInstaller.InstallerFileName(
+                "https://cloud.gravityzone.bitdefender.com/Packages/BSTWIN/0/setupdownloader_[aHR0cH-bGFuZz1lbi1VUw==].exe")
+                == "setupdownloader_[aHR0cH-bGFuZz1lbi1VUw==].exe",
+                "the stub's own file name is kept exactly — it identifies the package");
+            Assert(BitdefenderInstaller.InstallerFileName(
+                "https://cloud.gravityzone.bitdefender.com/Packages/BSTWIN/0/setupdownloader_%5BaHR0cH%5D.exe")
+                == "setupdownloader_[aHR0cH].exe", "a percent-encoded name is decoded once");
+            foreach (var bad in new[]
+            {
+                "https://cloud.gravityzone.bitdefender.com/Packages/BSTWIN/0/bdinstaller.exe",
+                "https://cloud.gravityzone.bitdefender.com/Packages/BSTWIN/0/setupdownloader_[aHR0cH].msi",
+                "https://cloud.gravityzone.bitdefender.com/Packages/BSTWIN/0/setupdownloader_[..%2F..%2Fx].exe",
+                "https://cloud.gravityzone.bitdefender.com/Packages/BSTWIN/0/setupdownloader_[a b].exe",
+                "https://cloud.gravityzone.bitdefender.com/Packages/BSTWIN/0/",
+                "http://cloud.gravityzone.bitdefender.com/Packages/BSTWIN/0/setupdownloader_[aHR0cH].exe",
+            })
+            {
+                Assert(BitdefenderInstaller.InstallerFileName(bad) == null,
+                    "refused installer file name: " + RuntimeDiagnostics.SafeToken(bad, 72));
             }
 
             Console.WriteLine("== Bitdefender 2D: only a correctly signed Bitdefender installer may run ==");
