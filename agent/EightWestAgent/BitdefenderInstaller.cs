@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
@@ -423,6 +424,30 @@ namespace EightWest.Agent
                 return process.ExitCode;
             }
         }
+
+        /// <summary>
+        /// The installer's own file name, taken from the link and kept unchanged on disk. The
+        /// GravityZone downloader stub identifies its package from its file name
+        /// (setupdownloader_[encoded-package-id].exe); renamed, it cannot find its package and
+        /// exits — exactly what the first real install attempt did (2026-09-13, exit 3, saved as
+        /// "bdinstaller.exe"). Bitdefender's guidance: do not alter the installer file name.
+        /// Only that exact shape is accepted, decoded once, with no path separators; anything
+        /// else refuses the link before download. The name is never logged (it carries the
+        /// package token).
+        /// </summary>
+        public static string InstallerFileName(string link)
+        {
+            Uri uri;
+            if (!IsAllowedInstallerUrl(link) || !Uri.TryCreate(link, UriKind.Absolute, out uri)) return null;
+            string last = uri.AbsolutePath;
+            int slash = last.LastIndexOf('/');
+            if (slash >= 0) last = last.Substring(slash + 1);
+            last = Uri.UnescapeDataString(last);
+            return InstallerFileNamePattern.IsMatch(last) ? last : null;
+        }
+
+        private static readonly Regex InstallerFileNamePattern =
+            new Regex(@"^setupdownloader_\[[A-Za-z0-9+=_-]{4,255}\]\.exe$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         /// <summary>The private scratch directory for one deployment. Removed when the job ends.</summary>
         public static string ScratchDirectory(long deploymentId)

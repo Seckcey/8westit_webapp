@@ -226,6 +226,20 @@ test('the only installer argument is the downloader stub\'s documented silent in
   assert.ok(!/\+\s*(plan|payload|url|args)/i.test(run), 'no caller-supplied value may reach the command line');
 });
 
+test('the downloader stub is saved under its own validated file name, never a fixed one', () => {
+  // The stub identifies its package from its file name (setupdownloader_[id].exe). The first
+  // real install attempt (2026-09-13) saved it as bdinstaller.exe and it exited 3 at once;
+  // Bitdefender's guidance is "do not alter the installer file name".
+  assert.ok(!WORKER.includes('"bdinstaller.exe"'), 'no fixed installer file name');
+  assert.match(WORKER, /string installerFileName = BitdefenderInstaller\.InstallerFileName\(link\);/);
+  assert.match(WORKER, /string installerPath = System\.IO\.Path\.Combine\(scratch, installerFileName\);/);
+  assert.match(INSTALLER, /new Regex\(@"\^setupdownloader_\\\[\[A-Za-z0-9\+=_-\]\{4,255\}\\\]\\\.exe\$"/,
+    'the accepted file-name shape is exact: the stub prefix, one bracketed token, .exe');
+  const fn = INSTALLER.slice(INSTALLER.indexOf('public static string InstallerFileName'), INSTALLER.indexOf('private static readonly Regex InstallerFileNamePattern'));
+  assert.match(fn, /Uri\.UnescapeDataString\(last\)/, 'decoded exactly once');
+  assert.ok(!/Log\./.test(fn), 'the file name (it carries the package token) is never logged');
+});
+
 test('the payload carries no url and no command, and is closed-world', () => {
   const parse = INSTALLER.slice(INSTALLER.indexOf('public static BitdefenderInstallPlan ParsePayload'), INSTALLER.indexOf('private static bool IsPackageRef'));
   assert.match(parse, /key != "deployment_id" && key != "package_ref" && key != "ticket"\) return null;/,
@@ -295,10 +309,11 @@ test('the agent outcome vocabulary is closed and mirrors the portal', () => {
     'the agent and portal outcome vocabularies have diverged');
 });
 
-test('the agent build that ships the installer is 1.25.1, at or above the 1.25.0 registry minimum', () => {
-  // 1.25.0 shipped the installer; 1.25.1 corrects the downloader stub's silent switch. The
-  // registry minimum stays 1.25.0: both builds advertise the capability and speak the same job.
-  assert.match(CSPROJ, /<Version>1\.25\.1<\/Version>/);
+test('the agent build that ships the installer is 1.25.2, at or above the 1.25.0 registry minimum', () => {
+  // 1.25.0 shipped the installer; 1.25.1 corrected the downloader stub's silent switch; 1.25.2
+  // keeps the stub's own file name. The registry minimum stays 1.25.0: every build advertises the
+  // capability and speaks the same job.
+  assert.match(CSPROJ, /<Version>1\.25\.2<\/Version>/);
   assert.match(CAPS, /'bitdefender_install' => \['label' => '[^']+', 'platforms' => \['windows'\], 'min_version' => '1\.25\.0'\]/);
 });
 

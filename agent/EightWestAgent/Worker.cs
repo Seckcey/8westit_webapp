@@ -50,7 +50,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.25.1";
+            return "1.25.2";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -1866,7 +1866,6 @@ namespace EightWest.Agent
 
             ReportBitdefenderStage(jobId, "downloading");
             var scratch = BitdefenderInstaller.ScratchDirectory(plan.DeploymentId);
-            var installerPath = System.IO.Path.Combine(scratch, "bdinstaller.exe");
             try
             {
                 System.IO.Directory.CreateDirectory(scratch);
@@ -1875,6 +1874,14 @@ namespace EightWest.Agent
                 if (string.IsNullOrEmpty(link))
                     return BitdefenderOutcome(jobId, "link_unavailable", null, false,
                         "The portal did not provide an authorized installation link.");
+
+                // The downloader stub identifies its package from its own file name; it is kept
+                // exactly (validated shape, decoded once, no separators) and never logged.
+                string installerFileName = BitdefenderInstaller.InstallerFileName(link);
+                if (installerFileName == null)
+                    return BitdefenderOutcome(jobId, "link_unavailable", null, false,
+                        "The installation link did not name a GravityZone downloader package.");
+                string installerPath = System.IO.Path.Combine(scratch, installerFileName);
 
                 string downloadOutcome;
                 bool downloaded = BitdefenderInstaller.Download(link, installerPath, out downloadOutcome);
