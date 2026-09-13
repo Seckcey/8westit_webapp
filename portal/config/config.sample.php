@@ -667,6 +667,9 @@ return [
         'hmac_secret'     => '', // protected config.php only; 32-256 bytes
         'tenant_slugs'    => [], // exact lowercase Milepost tenant slugs; empty means no requests
         'timeout_seconds' => 5,  // bounded 1..15
+        // Read-only provider reconciliation of already-linked installation receipts. Requires
+        // the reviewed cron/bitdefender_reconcile.php entry; never queues or retries an install.
+        'reconcile_enabled' => false,
 
         // Separate mutation interlock — DEFAULT OFF and inert without its own credential. This channel
         // permits only the gateway-owned `quick_scan` contract; it cannot submit arbitrary actions or

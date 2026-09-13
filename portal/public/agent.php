@@ -1094,13 +1094,19 @@ $render_quickactions = function () use ($toolsOn, $isAdmin): void {
 };
 
 $render_bitdefender = function () use ($bdContext, $csrf): void {
-    // The whole section is absent when deployment is not available for this tenant. A disabled
-    // control that nobody can explain is worse than no control.
-    if ($bdContext === null) return;
+    require_once __DIR__ . '/../lib/bitdefender_workspace.php';
+    if ($bdContext === null) {
+        echo '<section class="card" id="bitdefender-deploy"><h3>Bitdefender protection</h3>'
+            . '<p>Deployment is not available for this computer right now. '
+            . 'An administrator can review the connection and deployment requirements in '
+            . '<a href="bitdefender.php">Bitdefender</a>.</p></section>';
+        return;
+    }
     $deployment = $bdContext['deployment'];
 ?>
   <section class="card" id="bitdefender-deploy">
     <h3>Bitdefender protection</h3>
+    <p class="muted small"><a href="bitdefender.php">Open Bitdefender workspace</a></p>
 
     <?php if (is_array($deployment)): ?>
       <p>
@@ -1114,8 +1120,10 @@ $render_bitdefender = function () use ($bdContext, $csrf): void {
         </span>
       </p>
       <?php if (in_array((string)$deployment['state'], ['succeeded', 'edr_active', 'policy_applied'], true)): ?>
-        <p class="muted small">Bitdefender confirms this computer. Licensing is reported separately and
-          is currently unresolved with Bitdefender, so Milepost does not claim this computer is licensed.</p>
+        <p class="muted small">Current endpoint license:
+          <b><?= e(mp_bd_workspace_license($bdContext['provider_endpoint'] ?? null)) ?></b>.
+          Observed <?= e(mp_bd_workspace_time($bdContext['provider_endpoint']['observed_at'] ?? null)) ?>.
+          Licensing and current protection are separate from this installation receipt.</p>
       <?php elseif ((string)$deployment['state'] === 'failed'): ?>
         <p class="muted small">Nothing was left running. You can start a new deployment below once the
           cause is understood — repeating the same failure will not fix it.</p>
