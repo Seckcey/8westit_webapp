@@ -8,15 +8,20 @@ here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-09-14 UTC.
 
-### Autonomous service first build — candidate, not activated
+### Autonomous service first build — internal pilot active
 
 Frankie authorized the first implementation toward unattended routine support.
-The candidate adds sampled Windows performance diagnostics, database-service
+The release adds sampled Windows performance diagnostics, database-service
 discovery and bounded same-customer case recall to the existing Westy workflow.
 Existing exact command approvals and independent recovery checks still apply.
-The paired Safeharbor/Coastmark candidate adds covered-service completion without
+The paired Safeharbor/Coastmark release adds covered-service completion without
 invented labor or an extra invoice. See [scope and validation](WESTY_AUTONOMOUS_SERVICE_2026_09_14.md).
-Production gates, repair authorization and pilot settings have not changed.
+Milepost `f17c5b0dd23dcde6c28d6f3b2b12081fdfdb5c04` is deployed. The
+owner-approved pilot is active for 8WV-FRANKIE only, with minute-by-minute workers
+and a verified working assistant connection. Live read-only job 4371 returned
+fresh performance counters. No eligible incident has completed; standing repair
+execution and confirmed customer delivery remain the next build. See the
+[production release and activation evidence](WESTY_INTERNAL_PILOT_RELEASE_2026_09_14.md).
 
 ### Bitdefender operational integration — closed out
 
@@ -96,9 +101,15 @@ See the [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md)
 
 ### Current production and Westy MSP workflow
 
-Milepost is deployed at `db272dde6bc2009613469660f49b732db2ffd67e`.
-Use `expected_current_sha=db272dde6bc2009613469660f49b732db2ffd67e`, after fresh verification.
-This is the admin/tech Bitdefender operational closeout (PR #503). Exact-main CI
+Milepost is deployed at `f17c5b0dd23dcde6c28d6f3b2b12081fdfdb5c04`.
+Use `expected_current_sha=f17c5b0dd23dcde6c28d6f3b2b12081fdfdb5c04`, after fresh verification.
+The internal Westy pilot (PR #505) passed exact-main CI `34822947967`, pre-audit
+`34830011796`, deployment `34830200158` and final audit `34831690179`.
+Exact computer authority, protected provider/config updates and live acceptance
+are recorded in [the pilot release](WESTY_INTERNAL_PILOT_RELEASE_2026_09_14.md).
+
+The preceding `db272dde6bc2009613469660f49b732db2ffd67e` is the historical
+admin/tech Bitdefender operational closeout (PR #503). Its exact-main CI
 `34810464984`, pre-audit `34811019612`, deployment `34811169114` and post-audit `34811246343` passed.
 Signed-in acceptance and fresh provider reads confirm RPM-STEPH remains licensed/current with
 applied policy and active AV/EDR. No additional installation job was created. The Gateway is
@@ -138,17 +149,19 @@ passed exact-main CI `34175646700` and deployment `34176074284`.
 Westy now has the deployed alert-bound troubleshooting, exact-command approval,
 signed Safeharbor ticket ownership/takeover, fresh recovery checks and reviewed
 Coastmark billing integration. Safeharbor, Coastmark and Control Panel approved
-releases are also live. The new workflow and financial automation gates remain
-off pending the named pilot settings review. The source release did not execute
-customer commands, close tickets, post invoices or send email.
+releases are also live. The September 14 workflow and covered-service gates are
+active only for the reviewed internal pilot. A live read-only commissioning job
+passed; no real incident has been repaired, closed or accounted for yet.
 
 See [production evidence](WESTY_PRODUCTION_RELEASE_2026_09_08.md),
 [workflow guide](WESTY_MSP_WORKFLOW.md), [suite sweep](SUITE_UX_SWEEP_2026_09_07.md)
 and [pilot runbook](FIRST_MSP_PILOT_RUNBOOK_2026_09_07.md).
 Billing uses actual approved Safeharbor technician time and the customer's
 Coastmark agreement. Westy's elapsed time is not automatically billable.
-The selected pilot requires automatic posting only after settings review and
-manual invoice sending by its owner; automatic sending remains disabled.
+The September 14 pilot supersedes the earlier invoice-review proposal for
+covered routine work: it records $0 additional service under the internal plan.
+Invoice posting and sending remain disabled; the covered-service receiver
+creates no invoice or invented technician time.
 
 ### Previous branding release — 2026-09-07
 

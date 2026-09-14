@@ -157,15 +157,24 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `db272dde6bc2009613469660f49b732db2ffd67e` is the accepted live portal state as of 2026-09-14 UTC
-> (admin/tech Bitdefender operational closeout, PR #503). Exact-main CI `34810464984`,
+> `f17c5b0dd23dcde6c28d6f3b2b12081fdfdb5c04` is the accepted live portal state as of 2026-09-14 UTC
+> (internal Westy pilot, PR #505). Exact-main CI `34822947967`, pre-audit `34830011796`,
+> deployment `34830200158` and final audit `34831690179` passed. No Milepost migration
+> was needed. The exact one-computer workflow, paired service identity and working
+> assistant provider are active. Live read-only job 4371 returned current performance
+> counters; no real incident has completed. Config ownership was corrected before
+> the final protected audit. Backup and activation evidence are in
+> [the pilot release record](WESTY_INTERNAL_PILOT_RELEASE_2026_09_14.md).
+> **Next `expected_current_sha=f17c5b0dd23dcde6c28d6f3b2b12081fdfdb5c04`.**
+>
+> The prior `db272dde6bc2009613469660f49b732db2ffd67e` is historical
+> (admin/tech Bitdefender operational closeout, PR #503). Its exact-main CI `34810464984`,
 > pre-audit `34811019612`, deployment `34811169114` and post-audit `34811246343` passed.
 > No migration, configuration, credential or agent change occurred. Retained rollback backup:
 > `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260914T055222Z-db272dde6bc2009613469660f49b732db2ffd67e.z2BTRG`.
 > Signed-in acceptance and fresh provider reads confirm RPM-STEPH remains licensed/current,
 > with applied policy, active AV/EDR and no new installation job. See
 > [the operational release record](BITDEFENDER_OPERATIONS.md).
-> **Next `expected_current_sha=db272dde6bc2009613469660f49b732db2ffd67e`.**
 >
 > The prior mapping/report release `144acd2a25daf33f0862921ec4d5fe6f9d0cbf3e` is historical:
 > exact-main CI `34807341950`, pre-audit `34807495753`, deploy `34807562435`, post-audit

@@ -1,6 +1,8 @@
 # Westy autonomous service: first build
 
-Status: implementation candidate, not an activation or a production repair.
+Status: deployed September 14; the one-computer internal pilot is active.
+See [the release record](WESTY_INTERNAL_PILOT_RELEASE_2026_09_14.md) for current
+runtime evidence. A live incident repair has not yet been demonstrated.
 
 Frankie authorized implementation on September 14. The target is unattended
 routine service with Frankie as the sole exception owner. Slow PCs and slow
@@ -46,9 +48,9 @@ fingerprint when workflow mode is enabled. Review the resulting material and
 refresh the sponsor's exact approval through the normal UI before activation.
 Do not change the agent-wide policy to bypass that gate.
 
-The pilot remains 8WV-FRANKIE only. A live activation still needs the exact
-tenant/customer/sponsor/rule settings, paired Safeharbor service identity and
-recovery acceptance. Do not repurpose old mismatched tickets or invent a fault
+The pilot remains 8WV-FRANKIE only. Exact tenant/customer/sponsor/rule settings
+and the paired Safeharbor service identity are active. Real incident recovery
+acceptance remains outstanding. Do not repurpose old mismatched tickets or invent a fault
 to demonstrate success. Approved repair reuse and arbitration with existing
 self-healing workers need the next implementation slice; this change does not
 connect arbitrary generated repairs to standing approval.
