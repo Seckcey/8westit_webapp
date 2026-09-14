@@ -2,14 +2,15 @@
 
 **Current operational contract:** [Bitdefender operations](BITDEFENDER_OPERATIONS.md). RPM client installation and the scheduled receipt worker are accepted. Admin/tech initiation supersedes the original admin-only ruling. Original release checklists, source-only notes and canary measurements below are historical; current runtime identity is in the roadmap.
 
-## Status
+## Historical September 13 release record
 
-**RELEASED 2026-09-13; canary SUCCEEDED.** Every gate is live for `8west` and the sequence below was
-executed with evidence. What is true now:
+**RELEASED 2026-09-13; canary SUCCEEDED.** The table retains build, activation and
+canary milestones from that release. These measurements are superseded by the current
+[operations runbook](BITDEFENDER_OPERATIONS.md) and later RPM acceptance:
 
 | Piece | State |
 | --- | --- |
-| Agent capability `bitdefender_install` + job type | **built**; advertised by agent 1.25.0 (unsigned build), by no installed agent yet |
+| Agent capability `bitdefender_install` + job type | **built**; advertised by agent 1.25.0 (unsigned build), subsequently installed as signed 1.25.2 on the internal canary and RPM-STEPH |
 | Third `deploy` gateway identity, package/link client | **built**; production identity creation is a root-only operator step (release step 5) |
 | Deployment state machine, eligibility, matching | **built and wired** |
 | **Reconcile** — provider evidence drives `awaiting_enrollment → … → succeeded` | **live and proven** (PR #479; #483 adds the agent-side walk and recovery from a finished job); runs on endpoint-page load; asks an administrator when the match is ambiguous |
@@ -163,11 +164,9 @@ check is application-level; a one-row-per-reference link table with a unique key
 that closes the remaining concurrent-page-load window, and an administrator "unlink" action is the
 follow-up for a confirmed link that turns out wrong.
 
-**Historical gap, now closed by the approved five-minute receipt worker and database-backed customer tests:** the first slice had no cron pass. A deployment nobody looks at stays where the agent
-left it until someone opens the page. That is honest (nothing is claimed that was not checked) but
-it is a follow-up, as is a database-backed test of `bd_deploy_reconcile` itself — the decision
-functions it composes are covered hermetically (J–M in the pure suite); the composition is proved
-by the canary.
+**Historical gap, now closed by the approved five-minute receipt worker and database-backed customer tests:** the first slice had no cron pass. At that time a deployment waited for a page visit. The current approved `8west` worker
+checks existing receipts every five minutes, and the customer transaction/reconciliation tests
+exercise the database path. Neither page reads nor that worker create installations.
 
 ## Eligibility
 
@@ -255,7 +254,7 @@ on a background thread, holding the process-wide execution gate. The job type de
 reaches `JobRunner.Execute` — that switch is what maps a job onto a shell, and a guard asserts
 `JobRunner` does not know this job type exists.
 
-**Historical source-only milestone, superseded by the accepted releases above:** at that point nothing could start a deployment: there is no technician UI, so no `bitdefender_install`
+**Historical source-only milestone, superseded by the accepted releases above:** at that point nothing could start a deployment: there was no technician UI, so no `bitdefender_install`
 job can be minted. The endpoint is reachable only by an authenticated agent presenting a job it
 already holds.
 

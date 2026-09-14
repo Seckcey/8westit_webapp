@@ -1,5 +1,7 @@
 # Phase 6.1d — Bitdefender Security Gateway reader
 
+Current operational workflow and release boundaries: [Bitdefender operations](BITDEFENDER_OPERATIONS.md). This remains the historical reader acceptance; packages, customer mapping and deliberate installation were accepted in later releases.
+
 ## Outcome
 
 Milepost contains a default-off, internal, read-only view over normalized endpoint-security evidence

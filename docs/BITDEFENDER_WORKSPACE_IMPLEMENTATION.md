@@ -3,7 +3,7 @@
 The operational workspace, client mapping, client-specific package review and single-computer
 installation are deployed and accepted, including RPM-STEPH on September 14, 2026 UTC.
 The current operations and permission contract is [Bitdefender operations](BITDEFENDER_OPERATIONS.md).
-The admin/tech authorization closeout described there is awaiting its recorded protected release.
+The admin/tech authorization closeout is deployed and accepted; its exact release evidence is recorded there.
 Optional incident/Event Push reporting and commercial usage invoicing remain separate scope.
 
 The records below describe the original workspace release. Read them as dated acceptance,
