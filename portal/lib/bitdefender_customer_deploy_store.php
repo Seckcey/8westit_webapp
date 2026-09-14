@@ -14,7 +14,7 @@ function bd_customer_storage_ready(PDO $pdo): bool
 /** Fresh owned client identity. Optional lock is taken only inside the tenant/agent transaction. */
 function bd_customer_agent_owner(PDO $pdo, int $agentId, bool $lock = false): ?array
 {
-    $st = $pdo->prepare('SELECT a.id, a.tenant_id, a.client_id, a.is_archived, c.suite_customer_id
+    $st = tenant_prepare($pdo, 'SELECT a.id, a.tenant_id, a.client_id, a.is_archived, c.suite_customer_id
         FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = :client_tenant
         WHERE a.id = :agent AND a.tenant_id = :tenant AND a.is_archived = 0' . ($lock ? ' FOR UPDATE' : ''));
     $st->execute(['agent' => $agentId, 'tenant' => tenant_require(), 'client_tenant' => tenant_require()]);
@@ -99,7 +99,7 @@ function bd_customer_validate_job(PDO $pdo, array $deployment, array $raw, bool 
     if (!$actor->fetchColumn()) return ['ok' => false, 'error' => 'customer_authorization_changed'];
     // The agent accepts exactly these three keys. Bind that unchanged wire contract to the
     // immutable server receipt, including the secret ticket digest, before claim or delivery.
-    $job = $pdo->prepare('SELECT j.payload, d.ticket_hash FROM jobs j JOIN bitdefender_deployments d
+    $job = tenant_prepare($pdo, 'SELECT j.payload, d.ticket_hash FROM jobs j JOIN bitdefender_deployments d
         ON d.job_id = j.id AND d.agent_id = j.agent_id AND d.tenant_id = :tenant
         WHERE j.id = :job AND j.agent_id = :agent AND j.job_type = \'bitdefender_install\' AND d.id = :deployment');
     $job->execute(['tenant' => tenant_require(), 'job' => (int)$deployment['job_id'], 'agent' => (int)$deployment['agent_id'], 'deployment' => (int)$deployment['id']]);
