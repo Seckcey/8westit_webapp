@@ -45,7 +45,8 @@ small pilot worker's limits remain; fleet expansion is outside scope.
 
 Frankie approved **$15/device/month** as the standard Secure Plus price for AV/EPP, EDR and MDR
 Foundations. The corrected Rain quote supports a **provisional $5.70 supplier allowance including
-its fee**; actual recurring terms and bundle assignment still need verification. Supplier cost
+its fee**; actual recurring supplier terms still need verification. RPM's assigned `mspSecurePlus`
+and active MDR Foundations service were verified during the authorized endpoint acceptance. Supplier cost
 remains configurable in future Coastmark commercial records, never a hard-coded Milepost billing
 rule. Included components must not be charged again as add-ons. No invoices or charges are authorized.
 
@@ -224,14 +225,17 @@ adoption rather than reinstalled merely to test this path. Current protection an
 remain unproven by the infrastructure activation; supplier terms/bundle assignment and billing
 remain outside this slice.
 
-## Subsequently authorized RPM-STEPH preparation
+## Subsequently authorized RPM-STEPH installation accepted
 
 Frankie named RPM-STEPH and authorized getting RPM ready. Its signed native agent update to
 1.25.2 succeeded at **2026-09-14T04:02:43Z**, with `bitdefender_install` advertised and the
 one-computer opt-in consumed. Original updater config and MSI bytes were restored. Fresh
 Defender telemetry reports active real-time/tamper protection and current signatures.
-The remaining gate is a provider company conflict: creating `RPM` returns “Name already exist,”
-but the connected partner's company and folder inventories do not expose it. Interactive
-provider sign-in is needed to resolve the account before mapping or installing. No BEST job or
-private link was issued. Details and the bounded continuation are in the
+After Frankie signed in, company ownership checks led to the qualified **RPM - 8 West IT**
+company and its own Secure Plus workstation package. The normal signed-in connection and install
+flow submitted only RPM-STEPH, receipt 6 / job 4353. Customer claim, private-link delivery and fresh
+provider reconciliation completed; the receipt **succeeded at 04:30:04 UTC**. BEST 8.26.9.664 is
+licensed, product/signatures current, AV/EDR enabled, and the MDR recommended workstation policy
+applied. GravityZone independently lists MDR Foundations active. No SOC response or compliance
+certification is inferred. The previous company conflict and guarded installation evidence are in the
 [RPM-STEPH record](deployment/RPM_STEPH_BITDEFENDER_2026_09_14.md).

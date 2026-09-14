@@ -22,6 +22,12 @@ response service. [Bitdefender's MSP solution brief](https://www.bitdefender.com
 also describes that bundle. A selected bundle must not receive additional charges for its included
 AV, EDR, and MDR components. Separately licensed optional products need separate verified costs.
 
+The separately authorized RPM-STEPH deployment on September 14 UTC verified RPM's actual
+`mspSecurePlus` assignment, active AV/EDR and **Active — MDR Foundations for MSP** service status.
+That provider evidence resolves the RPM bundle assignment; it does not verify Rain's recurring
+invoice, supplier fee treatment or a tested SOC response. See the
+[RPM acceptance](deployment/RPM_STEPH_BITDEFENDER_2026_09_14.md). No customer invoice or charge was issued.
+
 ## Cost-based retail options
 
 The standard $15 rate is approved; other rows remain comparison options, not approved discounts
