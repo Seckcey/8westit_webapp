@@ -21,7 +21,7 @@ $temp=sys_get_temp_dir().'/mp-westy-queue-'.bin2hex(random_bytes(8));
 mkdir($temp.'/lib',0700,true); mkdir($temp.'/cron',0700,true);
 $pdo=null;
 try {
-    foreach (['tenancy.php','westy_workflow.php','westy_workflow_policy.php'] as $file) copy(__DIR__.'/../lib/'.$file,$temp.'/lib/'.$file);
+    foreach (['tenancy.php','westy_workflow.php','westy_workflow_policy.php','westy_workflow_learning.php'] as $file) copy(__DIR__.'/../lib/'.$file,$temp.'/lib/'.$file);
     copy(__DIR__.'/../cron/westy_workflow.php',$temp.'/cron/westy_workflow.php');
     queue_check(hash_file('sha256',$temp.'/cron/westy_workflow.php')===hash_file('sha256',__DIR__.'/../cron/westy_workflow.php'),'cron source runs byte-for-byte');
     file_put_contents($temp.'/lib/bootstrap.php', <<<'PHP'
@@ -35,7 +35,7 @@ function db(): PDO {
 }
 function cfg(string $key,$default=null) {
     return ['tenancy'=>['mode'=>'pool'],'westy_workflow'=>['enabled'=>true,'auto_start'=>[],
-        'tenant_slugs'=>['fixture'],'customer_ids'=>['33333333-3333-4333-8333-333333333333']]][$key]??$default;
+        'tenant_slugs'=>['fixture'],'customer_ids'=>['33333333-3333-4333-8333-333333333333'],'agent_ids'=>[4,5]]][$key]??$default;
 }
 PHP);
     file_put_contents($temp.'/lib/westy_diag_driver.php', <<<'PHP'
@@ -133,7 +133,7 @@ PHP);
     $pdo=null;
     $resolved=realpath($temp); $parent=realpath(sys_get_temp_dir());
     if (!$resolved || !$parent || !str_starts_with($resolved,$parent.DIRECTORY_SEPARATOR) || !str_starts_with(basename($resolved),'mp-westy-queue-')) throw new RuntimeException('Fixture cleanup scope changed');
-    foreach (['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_policy.php','westy_diag_driver.php'] as $file) @unlink($temp.'/lib/'.$file);
+    foreach (['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_diag_driver.php'] as $file) @unlink($temp.'/lib/'.$file);
     foreach (['queue.sqlite','queue.sqlite-journal','queue.sqlite-wal','queue.sqlite-shm','held-probe.php'] as $file) @unlink($temp.'/'.$file);
     @unlink($temp.'/cron/westy_workflow.php'); @rmdir($temp.'/lib'); @rmdir($temp.'/cron'); @rmdir($temp);
 }

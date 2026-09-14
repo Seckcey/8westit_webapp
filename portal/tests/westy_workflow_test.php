@@ -36,14 +36,14 @@ wf_check(westy_workflow_recovery(array_replace($e,['last_eval_at'=>'2026-09-07 1
 /* Execute actual storage and tenant seam in an isolated tree, never loading checkout config. */
 $tmp = sys_get_temp_dir() . '/mp-westymsp-' . bin2hex(random_bytes(8));
 mkdir($tmp.'/lib',0700,true); mkdir($tmp.'/config',0700,true);
-foreach (['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_policy.php'] as $f) copy(__DIR__.'/../lib/'.$f,$tmp.'/lib/'.$f);
+foreach (['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_policy.php','westy_workflow_learning.php'] as $f) copy(__DIR__.'/../lib/'.$f,$tmp.'/lib/'.$f);
 $customer = westy_workflow_uuid();
-$config = ['tenancy'=>['mode'=>'pool'], 'westy_workflow'=>['enabled'=>true,'tenant_slugs'=>['fixture'],'customer_ids'=>[$customer]]];
+$config = ['tenancy'=>['mode'=>'pool'], 'westy_workflow'=>['enabled'=>true,'tenant_slugs'=>['fixture'],'customer_ids'=>[$customer],'agent_ids'=>[4]]];
 file_put_contents($tmp.'/config/config.php','<?php return '.var_export($config,true).';');
 register_shutdown_function(static function () use ($tmp): void {
     $resolved=realpath($tmp); $base=realpath(sys_get_temp_dir());
     if (!$resolved || !$base || !str_starts_with($resolved,$base.DIRECTORY_SEPARATOR) || !str_starts_with(basename($resolved),'mp-westymsp-')) return;
-    foreach (['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_policy.php'] as $f) @unlink($tmp.'/lib/'.$f);
+    foreach (['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_policy.php','westy_workflow_learning.php'] as $f) @unlink($tmp.'/lib/'.$f);
     @unlink($tmp.'/config/config.php'); @rmdir($tmp.'/config'); @rmdir($tmp.'/lib'); @rmdir($tmp);
 });
 /* The pure policy was loaded above; copy has identical declarations and is marked included. */
@@ -64,12 +64,15 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
     wf_check(westy_workflow_available($pdo), 'schema available');
     $alert=westy_workflow_alert($pdo,6);
     wf_check($alert!==null && westy_workflow_allowed($alert), 'permanent scoped customer binding');
+    wf_check(!westy_workflow_allowed(array_replace($alert,['agent_id'=>7])), 'same customer does not authorize another computer');
     wf_check(westy_workflow_alert($pdo,7)===null, 'other tenant alert invisible');
     $pdo->prepare('INSERT INTO clients VALUES(5,1,?)')->execute([westy_workflow_uuid()]);
     $pdo->exec("INSERT INTO agents VALUES(6,1,5,0,'2026-09-09 12:00:00')");
     for ($n=100;$n<160;$n++) $pdo->exec("INSERT INTO alerts VALUES($n,6,'open','disk')");
+    $pdo->exec("INSERT INTO agents VALUES(7,1,3,0,'2026-09-10 12:00:00')");
+    for ($n=200;$n<260;$n++) $pdo->exec("INSERT INTO alerts VALUES($n,7,'open','disk')");
     $candidates=westy_workflow_auto_candidates($pdo,['disk']);
-    wf_check(count($candidates)===1 && (int)$candidates[0]['id']===6,'customer authority is filtered before candidate limit so other clients cannot starve the pilot');
+    wf_check(count($candidates)===1 && (int)$candidates[0]['id']===6,'customer and computer authority are filtered before candidate limit so other work cannot starve the pilot');
     wf_check(westy_workflow_auto_candidates($pdo,['unknown'])===[],'automatic starts respect exact rule scope');
     $w=westy_workflow_attach($pdo,10,$alert);
     $w=westy_workflow_for_session($pdo,10);
@@ -90,6 +93,14 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
     $w=westy_workflow_deliver($pdo,10,static fn(string $body):array=>$receipt);
     wf_check($w['pending_payload']===null && $w['remote_state']==='working' && (int)$w['remote_version']===1,'verified receipt completes claim');
     global $CONFIG;
+    foreach ([[],['4'],[0],null] as $ids) {
+        $CONFIG['westy_workflow']['agent_ids']=$ids;
+        wf_check(!westy_workflow_allowed($alert) && westy_workflow_auto_candidates($pdo,['disk'])===[], 'invalid or removed computer scope grants no work');
+        $sent=false; $refused=false;
+        try {westy_workflow_deliver($pdo,10,static function()use(&$sent):array{$sent=true;return [];});} catch(RuntimeException $e) {$refused=true;}
+        wf_check($refused && !$sent,'computer revocation stops an existing workflow before transport');
+    }
+    $CONFIG['westy_workflow']['agent_ids']=[4];
     $CONFIG['westy_workflow']['escalation_assignees']=['fixture'=>22,'other'=>'9'];
     wf_check(westy_workflow_payload($w,'escalate','Needs technician')['assignee_id']===22,'escalation uses the configured tenant technician');
     wf_check(westy_workflow_payload($w,'status','Status')['assignee_id']===null,'staff assignment only rides escalation');

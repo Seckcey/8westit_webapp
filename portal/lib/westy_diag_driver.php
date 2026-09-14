@@ -143,7 +143,10 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
         westy_diag_device_context($agentRow, diag_agent_alerts($pdo, $agentId)), $note
     );
 
-    if ($workflow) $turn .= "\nReviewed diagnostic scripts (use exact bytes for automatic checks):\n" . json_encode(westy_workflow_checks(), JSON_UNESCAPED_SLASHES);
+    if ($workflow) {
+        $turn .= "\nReviewed diagnostic scripts (use exact bytes for automatic checks):\n" . json_encode(westy_workflow_checks(), JSON_UNESCAPED_SLASHES);
+        $turn .= westy_workflow_learning_context($pdo,$workflow);
+    }
 
     for ($attempt = 0; $attempt < 2; $attempt++) {
         if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {

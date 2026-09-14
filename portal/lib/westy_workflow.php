@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/westy_workflow_policy.php';
+require_once __DIR__ . '/westy_workflow_learning.php';
 
 function westy_workflow_config(): array
 {
@@ -62,20 +63,31 @@ function westy_workflow_allowed(array $alert): bool
 {
     $c = westy_workflow_config();
     return westy_workflow_enabled()
+        && in_array((int)($alert['agent_id'] ?? 0), westy_workflow_agent_ids(), true)
         && in_array($alert['tenant_slug'] ?? null, $c['tenant_slugs'] ?? [], true)
         && westy_workflow_uuid_valid($alert['suite_customer_id'] ?? null)
         && in_array($alert['suite_customer_id'], $c['customer_ids'] ?? [], true);
 }
 
-/** Filter customer authority before bounding the automatic-start queue. */
+/** Missing, malformed or empty device scope grants no workflow authority. */
+function westy_workflow_agent_ids(): array
+{
+    $ids = westy_workflow_config()['agent_ids'] ?? [];
+    if (!is_array($ids) || !array_is_list($ids) || !$ids || count($ids)>1000) return [];
+    foreach ($ids as $id) if (!is_int($id) || $id<1) return [];
+    return array_values(array_unique($ids));
+}
+
+/** Filter customer and device authority before bounding the automatic-start queue. */
 function westy_workflow_auto_candidates(PDO $pdo, array $rules): array
 {
     $cfg = westy_workflow_config();
     $customers = $cfg['customer_ids'] ?? [];
     $slugs = $cfg['tenant_slugs'] ?? [];
+    $agents = westy_workflow_agent_ids();
     if (!westy_workflow_enabled() || !is_array($customers) || !is_array($slugs)
         || !$customers || count($customers) > 1000 || !$slugs || count($slugs) > 1000
-        || !$rules || count($rules) > 20) return [];
+        || !$agents || !$rules || count($rules) > 20) return [];
     foreach ($customers as $id) if (!westy_workflow_uuid_valid($id)) return [];
     foreach ($slugs as $slug) if (!is_string($slug) || preg_match('/^[a-z0-9][a-z0-9-]{0,63}$/D', $slug) !== 1) return [];
     foreach ($rules as $rule) if (!is_string($rule) || $rule === '' || strlen($rule) > 190) return [];
@@ -86,10 +98,11 @@ function westy_workflow_auto_candidates(PDO $pdo, array $rules): array
         JOIN tenants t ON t.id=a.tenant_id AND t.status='active'
         WHERE a.tenant_id=? AND c.tenant_id=? AND a.is_archived=0 AND al.status IN ('open','acked')
         AND t.slug IN (" . $marks($slugs) . ") AND c.suite_customer_id IN (" . $marks($customers) . ")
+        AND a.id IN (" . $marks($agents) . ")
         AND al.rule_key IN (" . $marks($rules) . ")
         AND NOT EXISTS (SELECT 1 FROM westy_alert_workflows w WHERE w.tenant_id=? AND w.alert_id=al.id)
         ORDER BY a.last_seen_at DESC,al.id LIMIT 50");
-    $q->execute(array_merge([$tid,$tid],array_values($slugs),array_values($customers),array_values($rules),[$tid]));
+    $q->execute(array_merge([$tid,$tid],array_values($slugs),array_values($customers),$agents,array_values($rules),[$tid]));
     return $q->fetchAll(PDO::FETCH_ASSOC);
 }
 
