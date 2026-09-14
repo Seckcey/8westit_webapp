@@ -160,7 +160,17 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // (no bootstrap, no tenant seam, no mp_job_insert reachable) solely to show the widened
   // jobs.job_type ENUM stores the new value and still stores the last pre-existing one.
   'portal/tests/bitdefender_deployments_migration_mysql_test.php',
+  // The case-recall fixture has only an in-memory SQLite connection and no portal bootstrap.
+  // Its synthetic completed jobs are historical evidence, not production job creation.
+  'portal/tests/westy_workflow_learning_test.php',
 ]);
+
+test('the case-recall job fixture remains CLI-only and in-memory', () => {
+  const source = readN('portal/tests/westy_workflow_learning_test.php');
+  assert.match(source, /PHP_SAPI !== 'cli'/);
+  assert.match(source, /new PDO\('sqlite::memory:'/);
+  assert.doesNotMatch(source, /require[^;]*(?:bootstrap|config)|\bdb\(/);
+});
 
 test('no production PHP outside jobs.php contains a raw jobs INSERT', () => {
   const offenders = [];

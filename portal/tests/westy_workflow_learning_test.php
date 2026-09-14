@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__.'/../lib/westy_workflow_learning.php';
 $tenant=1;
 function tenant_require(): int { global $tenant; return $tenant; }
