@@ -1,0 +1,141 @@
+<?php
+declare(strict_types=1);
+define('MP_BOOTSTRAP_THROW_ON_MISSING_CONFIG', true);
+try { require_once __DIR__ . '/../lib/tenancy.php'; } catch (RuntimeException $e) {
+    if ($e->getMessage() !== 'configuration unavailable') throw $e;
+}
+$CONFIG = ['tenancy' => ['mode' => 'pool']];
+if (!defined('MP_SQL_NOT_AN_ALIAS')) {
+    preg_match('/^const MP_SQL_NOT_AN_ALIAS = \[(.*?)\];/ms', (string)file_get_contents(__DIR__ . '/../lib/tenancy.php'), $match);
+    preg_match_all("/'([A-Z_]+)'/", $match[1], $words); define('MP_SQL_NOT_AN_ALIAS', $words[1]);
+}
+require_once __DIR__ . '/../lib/bitdefender_reconcile_worker.php';
+// Execute the real SQL with only MySQL's locking suffix removed. Linux CI separately executes
+// the real DDL and MySQL tests; this fixture exercises application transactions and boundaries.
+class CustomerFixturePDO extends PDO {
+    public function prepare(string $query, array $options = []): PDOStatement|false {
+        return parent::prepare(str_replace(' FOR UPDATE', '', $query), $options);
+    }
+}
+function customer_check(bool $ok, string $name): void { global $checks; if (!$ok) throw new RuntimeException($name); $checks++; }
+$checks = 0;
+$pdo = new CustomerFixturePDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+$pdo->sqliteCreateFunction('NOW', static fn(): string => gmdate('Y-m-d H:i:s'));
+$pdo->exec('CREATE TABLE tenants (id INTEGER PRIMARY KEY, slug TEXT, status TEXT)');
+$pdo->exec('CREATE TABLE clients (id INTEGER PRIMARY KEY, tenant_id INTEGER, suite_customer_id TEXT, name TEXT)');
+$pdo->exec('CREATE TABLE agents (id INTEGER PRIMARY KEY, tenant_id INTEGER, client_id INTEGER, is_archived INTEGER, hostname TEXT, display_name TEXT, os_name TEXT, agent_version TEXT, capabilities_json TEXT)');
+$pdo->exec('CREATE TABLE users (id INTEGER PRIMARY KEY, tenant_id INTEGER, role TEXT, is_active INTEGER)');
+$pdo->exec("CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id INTEGER, created_by INTEGER, job_type TEXT, payload TEXT, status TEXT DEFAULT 'queued', queued_at TEXT, picked_at TEXT, finished_at TEXT, exit_code INTEGER, output TEXT)");
+$pdo->exec("CREATE TABLE bitdefender_deployments (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER, agent_id INTEGER, package_ref TEXT, package_name TEXT, removes_competitors TEXT, state TEXT, state_reason TEXT, job_id INTEGER, correlation_id TEXT, idempotency_key TEXT, requested_by INTEGER, ticket_hash TEXT, link_issued_at TEXT, link_delivered_at TEXT, installer_exit_code INTEGER, endpoint_ref TEXT, match_confidence TEXT, created_at TEXT, updated_at TEXT, UNIQUE(tenant_id,idempotency_key))");
+$pdo->exec("CREATE UNIQUE INDEX deployment_one_active ON bitdefender_deployments(tenant_id,agent_id) WHERE state NOT IN ('succeeded','failed','canceled','unknown')");
+$pdo->exec('CREATE TABLE bitdefender_customer_deployments (tenant_id INTEGER, deployment_id INTEGER, client_id INTEGER, job_id INTEGER, tenant_slug TEXT, customer_id TEXT, company_ref TEXT, mapping_revision INTEGER, package_facts TEXT, created_at TEXT, PRIMARY KEY(tenant_id,deployment_id), UNIQUE(tenant_id,job_id))');
+$pdo->exec('CREATE TABLE bitdefender_deployment_events (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER, deployment_id INTEGER, from_state TEXT, to_state TEXT, reason_code TEXT, actor_user_id INTEGER, source TEXT, occurred_at TEXT)');
+$uuid = '01234567-89ab-4def-8123-456789abcdef';
+$uuid2 = '11234567-89ab-4def-8123-456789abcdef';
+$pdo->exec("INSERT INTO tenants VALUES (7,'tenant-a','active'),(8,'tenant-b','active')");
+$pdo->exec("INSERT INTO clients VALUES (21,7,'$uuid','North'),(22,7,'$uuid2','South'),(23,8,'$uuid','Foreign')");
+$pdo->exec("INSERT INTO users VALUES (7,7,'admin',1),(8,8,'admin',1)");
+$pdo->exec("INSERT INTO agents VALUES (11,7,21,0,'TEST-PC','','Windows 11','1.25.2','[\"bitdefender_install\"]'),(12,7,22,0,'OTHER-PC','','Windows 11','1.25.2','[\"bitdefender_install\"]'),(13,8,23,0,'TEST-PC','','Windows 11','1.25.2','[\"bitdefender_install\"]')");
+tenant_bind(7);
+$binding = ['tenant'=>'tenant-a','customer_id'=>$uuid,'company_ref'=>'cmp_'.str_repeat('a',32),'mapping_revision'=>1];
+$modules = array_fill_keys(array_keys(mp_bd_workspace_module_labels()), 'disabled'); $modules['antimalware']='enabled';
+$package = ['package_ref'=>'pkg_'.str_repeat('a',32),'name'=>'AV package','description'=>'Fixture','platform'=>'windows','modules'=>$modules,'removes_competitors'=>'unknown','warnings'=>[],'observed_at'=>gmdate('c'),'facts_hash'=>str_repeat('a',64)];
+$package=bd_customer_package($package); $modules=$package['modules'];
+customer_check(bd_customer_package($package) !== null, 'fresh complete package accepted');
+$old=$package; $old['observed_at']=gmdate('c',time()-901);
+customer_check(bd_customer_package($old)===null,'stale package refused');
+$owner=bd_customer_agent_owner($pdo,11);
+$session=[]; $token=bd_customer_review($session,$owner,$binding,[$package]);
+$review=bd_customer_review_selection($session,$token,$owner,$binding,$package);
+customer_check($review!==null,'review freezes exact computer and package');
+$post=['csrf'=>str_repeat('a',64),'action'=>'install_computer','review_token'=>$token,'package_ref'=>$package['package_ref'],'confirm'=>'INSTALL BITDEFENDER'];
+customer_check(bd_customer_install_form_valid($post,['csrf'=>$post['csrf']]),'valid scoped installation form');
+foreach ([[],['csrf'=>''],['csrf'=>str_repeat('b',64)]] as $csrfSession) customer_check(!bd_customer_install_form_valid($post,$csrfSession),'missing or mismatched CSRF refused');
+$badPost=$post;$badPost['confirm']=[];
+customer_check(!bd_customer_install_form_valid($badPost,['csrf'=>$post['csrf']]),'non-scalar confirmation refused before provider read');
+$badPost=$post;$badPost['customer_id']=$uuid;
+customer_check(!bd_customer_install_form_valid($badPost,['csrf'=>$post['csrf']]),'browser cannot override customer identity');
+$changed=$package; $changed['facts_hash']=str_repeat('b',64);
+customer_check(bd_customer_review_selection($session,$token,$owner,$binding,$changed)===null,'changed package requires fresh review');
+customer_check(bd_customer_review_selection($session,$token,bd_customer_agent_owner($pdo,12),$binding,$package)===null,'review cannot move to another client computer');
+customer_check(bd_customer_review_selection($session,$token,$owner,$binding,$package,time()+901)===null,'expired review refused');
+$customer=['binding'=>$binding,'client_id'=>21];
+$created=bd_deploy_create($pdo,11,$package,7,$review['idempotency_key'],$review['correlation_id'],$customer);
+$deployment=bd_deploy_by_id($pdo,$created['deployment_id']);
+customer_check($deployment['state']==='authorized','real create mints receipt and authorizes');
+$duplicate=bd_deploy_create($pdo,11,$package,7,$review['idempotency_key'],$review['correlation_id'],$customer);
+customer_check($duplicate['duplicate'] && $duplicate['job_id']===$created['job_id'] && (int)$pdo->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===1,'exact retry creates one canonical job');
+try { bd_deploy_create($pdo,11,$changed,7,$review['idempotency_key'],$review['correlation_id'],$customer); throw new RuntimeException('substitution accepted'); }
+catch (MpBitdefenderDeployRefused $e) { customer_check($e->getMessage()==='customer_request_changed','same key cannot substitute package facts'); }
+$receipt=bd_customer_receipt($pdo,$deployment);
+customer_check($receipt['binding']===$binding && $receipt['package']['modules']===$modules,'durable receipt retains identity and module facts');
+$reordered=$package;$reordered['modules']=array_reverse($modules,true);
+$pdo->prepare('UPDATE bitdefender_customer_deployments SET package_facts=?')->execute([json_encode($reordered)]);
+customer_check(bd_customer_receipt($pdo,$deployment)['package']['modules']===$modules,'stored JSON object ordering cannot change semantic package facts');
+$readPackages=static fn($t,$u):array=>['ok'=>true,'binding'=>$binding,'data'=>[$package]];
+customer_check(bd_customer_validate_job($pdo,$deployment,[],false,$readPackages)['ok'],'claim accepts fresh matching job and binding');
+$payload=(string)$pdo->query('SELECT payload FROM jobs')->fetchColumn();
+$wire=json_decode($payload,true); customer_check(array_keys($wire)===['deployment_id','package_ref','ticket'],'existing strict agent payload remains unchanged');
+$wire['package_ref']='pkg_'.str_repeat('f',32); $pdo->prepare('UPDATE jobs SET payload=?')->execute([json_encode($wire)]);
+customer_check(bd_customer_validate_job($pdo,$deployment,[],false,$readPackages)['error']==='customer_request_changed','claim rejects tampered package payload');
+$pdo->prepare('UPDATE jobs SET payload=?')->execute([$payload]);
+customer_check(bd_customer_validate_job($pdo,$deployment,[],false,static fn()=>['ok'=>false])['retryable'],'provider outage leaves claim retryable');
+$badBinding=$binding;$badBinding['mapping_revision']=2;
+customer_check(bd_customer_validate_job($pdo,$deployment,[],false,static fn()=>['ok'=>true,'binding'=>$badBinding,'data'=>[$package]])['error']==='customer_mapping_changed','claim rejects stale mapping');
+customer_check(bd_customer_validate_job($pdo,$deployment,[],false,static fn()=>['ok'=>true,'binding'=>$binding,'data'=>[$changed]])['error']==='customer_package_changed','claim rejects changed package facts');
+$pdo->exec('UPDATE users SET is_active=0 WHERE id=7');
+customer_check(bd_customer_validate_job($pdo,$deployment,[],false,$readPackages)['error']==='customer_authorization_changed','claim checks current admin authority');
+$pdo->exec('UPDATE users SET is_active=1 WHERE id=7');
+foreach (['client_id=22','is_archived=1','tenant_id=8'] as $mutation) {
+    $pdo->exec('UPDATE agents SET '.$mutation.' WHERE id=11');
+    customer_check(bd_customer_validate_job($pdo,$deployment,[],false,$readPackages)['error']==='customer_ownership_changed','claim and delivery reject '.$mutation);
+    $pdo->exec('UPDATE agents SET client_id=21,is_archived=0,tenant_id=7 WHERE id=11');
+}
+customer_check(bd_deploy_consume_ticket($pdo,$deployment['id'],11,$created['ticket']),'private ticket delivered once');
+customer_check(!bd_deploy_consume_ticket($pdo,$deployment['id'],11,$created['ticket']),'ticket replay refused');
+bd_deploy_walk($pdo,$deployment['id'],'awaiting_enrollment','','agent');
+$deployment=bd_deploy_by_id($pdo,$deployment['id']);
+$agent=$pdo->query('SELECT * FROM agents WHERE id=11')->fetch();
+$detail=['endpoint_ref'=>'ep_'.str_repeat('a',32),'name'=>'TEST-PC','fqdn'=>'test-pc.example.invalid','milepost_linked'=>false,'milepost_agent_id'=>null,
+    'detail_state'=>'complete','observed_at'=>gmdate('c'),'protection_state'=>'attention_required','policy'=>['state'=>'applied'],
+    'security_agent'=>['product_version'=>'8.test'],'modules'=>$modules,'license_state'=>'unknown'];
+$config=['enabled'=>true,'base_url'=>'https://gateway.example.invalid','key_id'=>'reader','hmac_secret'=>str_repeat('r',32),'tenant_slugs'=>['tenant-a'],
+    'customer_companies_enabled'=>true,'customer_tenant_slugs'=>['tenant-a'],'deploy_enabled'=>true,'deploy_key_id'=>'deployer','deploy_hmac_secret'=>str_repeat('d',32)];
+$wireDetail=$detail+['tenant_id'=>'tenant-a','provider'=>'bitdefender','machine_type'=>'computer','product_outdated'=>false,'online_state'=>'online','malware'=>['detected_last_24h'=>'no','infected'=>'no']];
+$wireDetail['security_agent']['signatures_outdated']='no';
+$catalogue=['binding'=>$binding,'source_mode'=>'live','observed_at'=>gmdate('c'),'items'=>[$wireDetail]];
+$transport=static function($url,$headers,$timeout,$max,$method,$body)use(&$catalogue,$uuid):array{
+    customer_check(str_contains($url,'/customers/'.$uuid.'/') && $method==='GET' && $body==='','transport uses the scoped read route');
+    return ['status'=>200,'body'=>json_encode($catalogue),'error'=>''];
+};
+customer_check(bd_customer_read('tenant-a',$uuid,'endpoints',$config,$transport)['ok'],'actual endpoint wire envelope normalizes');
+$catalogue['items'][0]['endpoint_ref']=[];
+customer_check(!bd_customer_read('tenant-a',$uuid,'endpoints',$config,$transport)['ok'],'malformed provider reference refused without a type error');
+$catalogue['items']=[$wireDetail];$catalogue['items'][0]['tenant_id']='tenant-b';
+customer_check(!bd_customer_read('tenant-a',$uuid,'endpoints',$config,$transport)['ok'],'transport rejects cross-tenant endpoint');
+$catalogue['items']=[$package];
+customer_check(bd_customer_read('tenant-a',$uuid,'packages',$config,$transport)['ok'],'actual package wire envelope normalizes');
+$catalogue['items'][0]['installation_link']='https://download.example.invalid/private-fixture';
+customer_check(!bd_customer_read('tenant-a',$uuid,'packages',$config,$transport)['ok'],'private link cannot enter listing');
+customer_check(bd_customer_evidence_ready($detail,$package),'AV-only installation can be confirmed without EDR or a false licensing claim');
+$stale=$detail;$stale['observed_at']=gmdate('c',time()-901);
+customer_check(!bd_customer_evidence_ready($stale,$package),'stale detail cannot complete');
+$edr=$package;$edr['modules']['edr_sensor']='enabled';
+customer_check(!bd_customer_evidence_ready($detail,$edr),'selected EDR must be confirmed');
+customer_check(bd_deploy_agent_steps('installing','modules_active')===[],'agent cannot report provider module success');
+$readInventory=static fn($t,$u):array=>['ok'=>true,'binding'=>$binding,'data'=>[$detail]];
+$unavailable=bd_customer_reconcile($pdo,$agent,$deployment,'tenant-a',static fn()=>['ok'=>false],[]);
+customer_check($unavailable['advanced']===[] && $unavailable['deployment']['state']==='awaiting_enrollment','outage preserves pending receipt');
+$done=bd_worker_run_tenant($pdo,'tenant-a',static fn()=>throw new RuntimeException('legacy endpoint route used'),40,$readInventory);
+customer_check($done['advanced']===3 && bd_deploy_by_id($pdo,$deployment['id'])['state']==='succeeded','background worker matches and completes through selected modules');
+$historic=bd_deploy_by_id($pdo,$deployment['id']);
+$current=bd_customer_current_endpoint($pdo,$historic,$receipt,'tenant-a',[],$readInventory);
+customer_check($current['ok'] && $current['data']['license_state']==='unknown','current license is separate from successful receipt');
+$pdo->exec('UPDATE agents SET client_id=22 WHERE id=11');
+customer_check(array_column(mp_bd_workspace_deployments($pdo,21),'id')===[$deployment['id']] && mp_bd_workspace_deployments($pdo,22)===[],'moved computer history stays with original client');
+customer_check(!bd_customer_current_endpoint($pdo,$historic,$receipt,'tenant-a',[],$readInventory)['ok'],'old company evidence not shown for moved computer');
+customer_check(bd_deploy_by_id($pdo,$deployment['id'])['state']==='succeeded','historical result is preserved after move');
+tenant_unbind();tenant_bind(8);
+customer_check(bd_deploy_by_id($pdo,$deployment['id'])===null && mp_bd_workspace_deployments($pdo,0)===[],'other tenant cannot read receipts');
+tenant_unbind();
+echo "BITDEFENDER CUSTOMER DEPLOYMENT TESTS PASSED ($checks checks)\n";

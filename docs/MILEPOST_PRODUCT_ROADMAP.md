@@ -18,8 +18,13 @@ for `8west`. No customer billing or new endpoint deployment was activated. Clien
 product changes, bulk deployment and security usage
 invoicing remain incomplete. The reviewed scope and completed internal pilot are recorded in
 [`BITDEFENDER_CLIENT_CONNECTIONS.md`](BITDEFENDER_CLIENT_CONNECTIONS.md).
-Cost-based [pricing options](BITDEFENDER_PRICING_OPTIONS.md) remain proposals pending a retail
-decision and reconciliation of the current Rain invoice and licensed bundle.
+Frankie approved **$15/device/month** as the standard Secure Plus selling price for AV/EPP, EDR
+and MDR Foundations. The configurable **$5.70 supplier allowance remains provisional**, pending
+current Rain invoice and bundle verification. Included components must not be charged twice;
+no invoices or charges are authorized. See [pricing](BITDEFENDER_PRICING_OPTIONS.md).
+The [client deployment slice](BITDEFENDER_CUSTOMER_DEPLOYMENT.md) adds isolated company packages,
+immutable job receipts and provider reconciliation. Its new migrations and Gateway activation
+require separate production approval; source implementation is not proof of a fresh installation.
 Implementation scope, verification and runtime activation evidence live in
 [`BITDEFENDER_WORKSPACE_IMPLEMENTATION.md`](BITDEFENDER_WORKSPACE_IMPLEMENTATION.md).
 

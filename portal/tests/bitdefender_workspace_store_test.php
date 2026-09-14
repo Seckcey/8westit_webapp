@@ -49,7 +49,7 @@ tenant_unbind();
 try { mp_bd_workspace_clients($pdo); throw new RuntimeException('unbound query succeeded'); }
 catch (TenantScopeMissing $e) { $checks++; }
 require_once __DIR__ . '/../lib/bitdefender_reconcile_worker.php';
-foreach (['package_ref','removes_competitors','job_id','correlation_id','requested_by','link_issued_at','link_delivered_at','installer_exit_code','match_confidence'] as $column) {
+foreach (['idempotency_key','package_ref','removes_competitors','job_id','correlation_id','requested_by','link_issued_at','link_delivered_at','installer_exit_code','match_confidence'] as $column) {
     $pdo->exec('ALTER TABLE bitdefender_deployments ADD COLUMN ' . $column . ' TEXT');
 }
 $pdo->exec('CREATE TABLE bitdefender_deployment_events (tenant_id INTEGER, deployment_id INTEGER, from_state TEXT, to_state TEXT, reason_code TEXT, actor_user_id INTEGER, source TEXT, occurred_at TEXT)');

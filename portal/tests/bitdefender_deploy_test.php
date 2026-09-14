@@ -159,7 +159,7 @@ foreach ([
 ] as $state) {
     bd_t("F1 the state vocabulary contains $state", in_array($state, $states, true));
 }
-bd_t('F2 the vocabulary is closed', count($states) === 15);
+bd_t('F2 the vocabulary is closed', count($states) === 16);
 bd_t('F3 terminal states are exactly the four end states',
     bd_deploy_terminal_states() === ['succeeded', 'failed', 'canceled', 'unknown']);
 bd_t('F4 the happy path advances one step at a time',
@@ -354,7 +354,7 @@ bd_t('K9 reconcile reasons are their own vocabulary, distinct from agent outcome
     && bd_deploy_reconcile_reason('policy_applied') === 'provider_policy_applied'
     && bd_deploy_reconcile_reason('awaiting_enrollment') === 'provider_enrolled');
 bd_t('K10 only the four provider-side live states are reconciled',
-    bd_deploy_reconcile_states() === ['reboot_required', 'awaiting_enrollment', 'policy_applied', 'edr_active']);
+    bd_deploy_reconcile_states() === ['reboot_required', 'awaiting_enrollment', 'policy_applied', 'edr_active', 'modules_active']);
 
 /* ── L. asking when unsure: the choices a person may confirm ───────────────────────── */
 $endpointRef2 = 'ep_' . str_repeat('d', 32);
