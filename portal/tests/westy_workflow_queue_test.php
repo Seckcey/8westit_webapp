@@ -35,7 +35,7 @@ function db(): PDO {
 }
 function cfg(string $key,$default=null) {
     return ['tenancy'=>['mode'=>'pool'],'westy_workflow'=>['enabled'=>true,'auto_start'=>[],
-        'tenant_slugs'=>['fixture'],'customer_ids'=>['33333333-3333-4333-8333-333333333333']]][$key]??$default;
+        'tenant_slugs'=>['fixture'],'customer_ids'=>['33333333-3333-4333-8333-333333333333'],'agent_ids'=>[4,5]]][$key]??$default;
 }
 PHP);
     file_put_contents($temp.'/lib/westy_diag_driver.php', <<<'PHP'

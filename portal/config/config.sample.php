@@ -719,6 +719,7 @@ return [
         'hmac_secret' => '',
         'tenant_slugs' => [],
         'customer_ids' => [],
+        'agent_ids' => [], // Exact positive integer IDs; required for starts AND continued workflow actions.
         'escalation_assignees' => [], // Exact tenant_slug => active Safeharbor technician ID.
         'auto_start' => [],
     ],

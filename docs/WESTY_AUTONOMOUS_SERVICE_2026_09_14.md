@@ -11,6 +11,10 @@ the execution boundary.
 
 ## What changes
 
+- An explicit `westy_workflow.agent_ids` list is required as well as tenant and
+  customer scope. Missing, empty or malformed lists grant no workflow authority.
+  Candidate selection filters computers before the queue limit, and continued
+  actions recheck the scope. Removing a computer stops its next workflow action.
 - The exact reviewed catalog adds a two-second Windows performance sample:
   current total CPU, memory pressure, disk activity and the busiest 15 processes.
   It uses a WMI refresher with an initial and a second read. The script works on
