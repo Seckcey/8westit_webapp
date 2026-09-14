@@ -69,8 +69,11 @@ function bd_customer_confirm_match(PDO $pdo, array $agent, array $deployment, ar
         $tenant = $pdo->prepare('SELECT status FROM tenants WHERE id = ? FOR UPDATE'); $tenant->execute([tenant_require()]);
         $owner = bd_customer_agent_owner($pdo, (int)$agent['id'], true);
         $current = bd_deploy_by_id($pdo, (int)$deployment['id']);
+        $actor = tenant_prepare($pdo, 'SELECT id FROM users WHERE tenant_id = :tenant AND id = :user AND role = \'admin\' AND is_active = 1 FOR UPDATE');
+        $actor->execute(['tenant' => tenant_require(), 'user' => (int)$user['id']]);
         if ($tenant->fetchColumn() !== 'active' || $owner === null || !bd_customer_owner_matches($owner, $receipt, $slug)
-            || $current === null || !in_array($current['state'], bd_deploy_reconcile_states(), true) || !empty($current['endpoint_ref'])) throw new MpBitdefenderDeployRefused('Match changed');
+            || !$actor->fetchColumn() || $current === null || (int)$current['agent_id'] !== (int)$agent['id']
+            || !in_array($current['state'], bd_deploy_reconcile_states(), true) || !empty($current['endpoint_ref'])) throw new MpBitdefenderDeployRefused('Match changed');
         $items = bd_deploy_apply_ledger_links($listing['data'], bd_deploy_ledger_links($pdo), (int)$agent['id']);
         if (!bd_deploy_match_confirmable($agent, $items, $ref, bd_deploy_must_ask($pdo, $agent, $items))
             || !bd_deploy_record_match($pdo, (int)$current['id'], ['confidence' => 'confirmed', 'endpoint_ref' => $ref], true)) throw new MpBitdefenderDeployRefused('Match changed');
