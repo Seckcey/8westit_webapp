@@ -43,6 +43,8 @@ setup/review filters and direct connection actions are deployed in PR #500, with
 report correction in PR #501. Signed-in desktop and phone-width acceptance passed; the directory
 shows nine tenant clients, two verified connections and seven needing setup. Unloaded customer
 reports now link to the exact client rather than claiming the computer is unlinked.
+The initial mapping release `b6d16890b2eee52aa429cfa59be7337a524fbc32` is retained as historical
+evidence; the current accepted portal version is recorded below.
 See [mapping improvements](BITDEFENDER_CLIENT_MAPPING_UX.md) and the
 [RPM-STEPH preparation record](deployment/RPM_STEPH_BITDEFENDER_2026_09_14.md).
 Implementation scope, verification and runtime activation evidence live in

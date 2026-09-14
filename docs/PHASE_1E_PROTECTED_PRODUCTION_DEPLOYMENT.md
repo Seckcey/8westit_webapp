@@ -157,15 +157,21 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `13be3e172ce85a892cf19f5132707792b4d79d35` is the accepted live portal state as of 2026-09-14 UTC
-> (client-specific Bitdefender portal, PR #496). Exact-main CI `34800569472`, pre-audit
-> `34801036078`, deployment `34801098144` and post-audit `34801168372` passed. The release changed
-> 15 portal files with no deletion, `migration=none`, and no configuration or agent change. Backup:
-> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260914T030112Z-13be3e172ce85a892cf19f5132707792b4d79d35.drBHuu`.
-> Signed-in acceptance preserved the company assignment and historical receipts; new client installation
-> remains unavailable pending the separately approved migrations and Gateway replacement. See
-> [the complete record](BITDEFENDER_CUSTOMER_DEPLOYMENT.md). The receiver marker and zero-drift post-audit agree.
-> **Next `expected_current_sha=13be3e172ce85a892cf19f5132707792b4d79d35`.**
+> `144acd2a25daf33f0862921ec4d5fe6f9d0cbf3e` is the accepted live portal state as of 2026-09-14 UTC
+> (easier Bitdefender mapping, PR #500, plus the unloaded-report correction, PR #501). Exact-main
+> CI `34807341950`, pre-audit `34807495753`, deployment `34807562435` and post-audit `34807618432`
+> passed. The mapping release changed five portal files and its correction one template, with no
+> deletion, migration, configuration or agent change. Final correction backup:
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260914T045213Z-144acd2a25daf33f0862921ec4d5fe6f9d0cbf3e.imxE9F`.
+> Signed-in desktop/mobile acceptance verified client search, setup guidance and exact report links;
+> RPM-STEPH remains succeeded with active license and current protection. See
+> [the complete record](BITDEFENDER_CLIENT_MAPPING_UX.md). The receiver marker and post-audit agree.
+> **Next `expected_current_sha=144acd2a25daf33f0862921ec4d5fe6f9d0cbf3e`.**
+>
+> The initial mapping release `b6d16890b2eee52aa429cfa59be7337a524fbc32` and earlier client installation
+> portal `13be3e172ce85a892cf19f5132707792b4d79d35` are historical. Their production workflows and
+> backups remain in [mapping acceptance](BITDEFENDER_CLIENT_MAPPING_UX.md) and
+> [client deployment](BITDEFENDER_CUSTOMER_DEPLOYMENT.md).
 >
 > The preceding client connection pilot `be4cd7170f361903afc8e454bda053b465744af9` and workspace
 > release `c9278787c83aeb584a52b8bef9089a382e2b2ea6` are historical; their acceptance remains in
