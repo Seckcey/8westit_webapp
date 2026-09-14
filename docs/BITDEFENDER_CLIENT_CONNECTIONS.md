@@ -1,7 +1,7 @@
-# Bitdefender client connections — source ready, activation pending
+# Bitdefender client connections — internal pilot deployed
 
-September 13, 2026. The first branded workspace is already deployed and signed-in verified;
-this follow-up implements its client/company connection controls. It does not complete product
+September 13, 2026 Pacific time (September 14 UTC). Frankie approved the internal pilot, and the
+client/company connection controls are now deployed and signed-in verified. It does not complete product
 activation, client-aware installation, existing-install adoption, batch deployment or invoicing.
 
 ## What changes
@@ -51,9 +51,10 @@ mapping, installation, scan, quote acceptance or payment was submitted during th
 The new hierarchy request uses a bounded 15-second transport budget; ordinary reader requests
 retain their existing timeout. This is a small internal pilot. The gateway verifies each direct
 child, so a large customer directory requires background synchronization before general rollout.
-CI and final source review evidence are recorded after completion.
+PR #494 final-head CI `34785645708` passed at `d80b0b92b9b73881635e76927f58d68579a3a3e8`.
+The reviewed merge and live release evidence are recorded below.
 
-## Concrete activation scope for approval
+## Approved activation scope
 
 1. Verify the production host, portal SHA and gateway image, then confirm no installation is in
    flight. Preserve a recoverable gateway DB backup and the previous image/config. Pause gateway
@@ -74,9 +75,55 @@ CI and final source review evidence are recorded after completion.
    Record exact runtime flags, health, readback and audit evidence. Roll back by disabling new
    gates/schedule and restoring prior images/config; retain additive tables and mapping history.
 
-This plan is not authorization to migrate, configure credentials, activate tenant access, install
-on a new computer, create provider companies, select billable products or invoice a customer.
-Those actions still require the concrete production/product decision.
+Frankie explicitly approved this internal pilot in the task, including its database update,
+restricted mapping access, the named internal assignment and five-minute receipt checks. That
+approval does not activate installation on another computer, provider company creation, billable
+product selection or customer invoicing.
+
+## Production acceptance
+
+Milepost PR #494 merged as `be4cd7170f361903afc8e454bda053b465744af9`. Exact-main CI
+`34794435486`, protected pre-audit `34794987918` and deploy `34795071955` passed. An earlier
+audit `34794751635` was correctly refused because main CI had not finished; no production apply
+ran from that attempt. Post-deploy audit `34795383320` passed. The successful release retains
+the workflow's exact-SHA/CI/audit gates. Portal backup/rollback receipt:
+`/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260914T011125Z-be4cd7170f361903afc8e454bda053b465744af9.lbNG3P/deploy-receipt.json`.
+The live state file on `milepost-ec2` / `ip-172-31-31-195` returned the merge SHA above.
+Apache's existing support vhost serves the portal and proxies only the existing tenant API prefix.
+
+Gateway PR #14 merged and deployed as `dcca004a43b1ce7055e327a6cfe83d665abefd53`; exact-main
+CI `34794432162` passed. Migration 005 ran with provisioning writers stopped, after the dedicated
+database backup, and passed a repeat run and checksum verification. Its SHA-256 is
+`cf3cd5aeefc239bdc7090f325ab57a427e034ef345a6d16ec461afcb967755ff`.
+Protected gateway/config backups and receipts are in
+`/srv/8west/apps/security-gateway/backups/customer-pilot-20260914T010506Z-dcca004`.
+The previous service remains stopped as `8west-security-gateway-prev-f5a6064-20260914T010506Z`.
+
+Only `8west` is authorized for the **8 West Ventures** partner connection. The new standalone
+`milepost-customer-mapping-v1` identity is tenant-allowlisted; no secret left the host. A temporary,
+tenant-scoped operator identity validated the connection and was then removed from active config.
+The existing global operator identity and all existing reader/action/deploy scopes were preserved.
+
+The live signed-in administrator form connected **8 West Ventures, LLC** (Milepost client 2) to
+**8 West IT**. A refresh retained “Connected and verified” without a rebind form. The database
+contains exactly one `8west` customer binding, one accepted connection-validation audit event and
+one accepted client-binding event. Browser warnings/errors were empty. SSO restored the existing
+8 West ID session without password entry. The displayed computer protection states remain their
+own evidence; a company assignment does not make an endpoint healthy or enrolled.
+
+The protected portal config was backed up, syntax-checked, compared against the original with
+only the six approved keys excluded, and replaced after a content-drift check. The update preserves
+its existing assignment/array structure and all unrelated values. The reader tenant list remains
+exactly `['8west']`. Both mapping gates and receipt reconciliation are on for this internal pilot.
+`/etc/cron.d/milepost-bitdefender-reconcile` runs the CLI as `www-data` every five minutes and logs
+counts through `milepost-bitdefender-reconcile`. Its first observed scheduled run at
+**2026-09-14T01:15:01Z** reported `checked=0 advanced=0 unavailable=0 backlog=0 failed_tenants=0`.
+This is a verified successful no-op: all four existing receipts were terminal (three failed, one
+succeeded), so there was no in-flight receipt to advance. No new installation, scan or charge ran.
+
+Rollback: disable the new portal gates and remove only the named cron entry; restore the protected
+gateway/config snapshots and previous image if needed. Keep the additive mapping tables and audit
+history. Restoring the older database dump would discard later history and is a separate decision.
 
 ## Billing decision still required
 
@@ -86,3 +133,7 @@ single-unit quote to $5.70. Both expire September 27 and neither PDF proves acce
 invoice treatment. Current provider usage has separate endpoint/EDR/MDR quantities. Confirm the
 accepted supplier plan and its bundle rules before wiring product changes and security usage
 into Coastmark agreements. The existing managed-computer billing count is not MDR consumption.
+Frankie's recalled $5.50 cost remains approximate. Rain's email explicitly describes the corrected
+Secure Plus option as monthly, but current invoice and provider-bundle reconciliation are still
+pending. [Pricing options](BITDEFENDER_PRICING_OPTIONS.md) recommend considering $15/device/month;
+no retail price or customer billing has been activated.
