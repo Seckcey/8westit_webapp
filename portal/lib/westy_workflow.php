@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/westy_workflow_policy.php';
+require_once __DIR__ . '/westy_workflow_learning.php';
 
 function westy_workflow_config(): array
 {

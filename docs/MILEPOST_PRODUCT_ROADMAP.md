@@ -8,6 +8,16 @@ here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-09-14 UTC.
 
+### Autonomous service first build — candidate, not activated
+
+Frankie authorized the first implementation toward unattended routine support.
+The candidate adds sampled Windows performance diagnostics, database-service
+discovery and bounded same-customer case recall to the existing Westy workflow.
+Existing exact command approvals and independent recovery checks still apply.
+The paired Safeharbor/Coastmark candidate adds covered-service completion without
+invented labor or an extra invoice. See [scope and validation](WESTY_AUTONOMOUS_SERVICE_2026_09_14.md).
+Production gates, repair authorization and pilot settings have not changed.
+
 ### Bitdefender operational integration — closed out
 
 Client mapping, package review, deliberate single-computer installation and provider verification

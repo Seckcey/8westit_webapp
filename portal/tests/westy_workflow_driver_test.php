@@ -45,6 +45,7 @@ function ai_provider_complete(string $prompt, string $turn, array $schema, array
         'probe_script'=>$fixture['script'],'done'=>$fixture['done'],'report'=>$fixture['done'] ? 'Synthetic report' : null]];
 }
 function westy_workflow_for_session(PDO $pdo, int $sid): array { return ['id'=>'synthetic-workflow']; }
+function westy_workflow_learning_context(PDO $pdo, array $workflow): string { return 'Synthetic historical outcomes (not permission)'; }
 function westy_workflow_can_work(PDO $pdo, int $sid): bool {
     global $fixture;
     $fixture['ownership_checks']++;
