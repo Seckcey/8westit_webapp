@@ -82,6 +82,12 @@ product selection or customer invoicing.
 
 ## Production acceptance
 
+The mapping-pilot evidence below is historical. The subsequent
+[client deployment activation](BITDEFENDER_CUSTOMER_DEPLOYMENT.md#production-activation-acceptance)
+is live with Gateway migration 006/image `a34bdb4` and the matching Milepost customer receipt
+table. Real client package/endpoint reads and guarded computer review passed; another endpoint
+installation still requires separate approval. The existing mapping and historical receipts are retained.
+
 Milepost PR #494 merged as `be4cd7170f361903afc8e454bda053b465744af9`. Exact-main CI
 `34794435486`, protected pre-audit `34794987918` and deploy `34795071955` passed. An earlier
 audit `34794751635` was correctly refused because main CI had not finished; no production apply

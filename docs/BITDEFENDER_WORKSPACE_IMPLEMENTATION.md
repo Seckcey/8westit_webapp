@@ -102,14 +102,16 @@ scheduled run are recorded in [client connection acceptance](BITDEFENDER_CLIENT_
 ## Remaining work and boundaries
 
 The legacy provider account binds one GravityZone company to each MSP tenant. A Milepost client
-is not an MSP tenant. The new client assignment is verified separately, but customer-scoped
-packages and usage are not implemented yet. Account totals cannot be labeled as an individual client's.
-The workspace keeps this limitation visible instead of granting clients the internal pilot package.
+is not an MSP tenant. The new client assignment is verified separately, and customer-scoped
+packages are now live through the [client deployment slice](BITDEFENDER_CUSTOMER_DEPLOYMENT.md).
+Customer usage remains incomplete. Account totals cannot be labeled as an individual client's.
+Only packages from the client's verified company are available to its guarded installation path.
 
 The default-off [client connection follow-up](BITDEFENDER_CLIENT_CONNECTIONS.md) now binds stable
 suite customer identities to verified companies; the migration and internal pilot are deployed.
-The deployment contract must carry those verified provider company assignments,
-with mapping revision checks at request, agent claim and reconciliation. The gateway owns raw
+The deployed customer contract carries those verified provider company assignments,
+with mapping revision checks at request, agent claim and reconciliation. Fresh endpoint acceptance
+still needs its separate computer/package approval. The gateway owns raw
 provider identifiers and credentials; Milepost receives opaque references. Existing installations
 need explicit adoption. Client reassignment must not carry a queued job or package into another
 company. No synthetic tenant identifiers or hostname-only company matching are acceptable.

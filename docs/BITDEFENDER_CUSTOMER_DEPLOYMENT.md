@@ -1,8 +1,8 @@
 # Client-specific Bitdefender installation
 
-September 14, 2026 UTC. Source implementation is authorized. New production migrations, Gateway
-activation and another endpoint installation require separate approval. The existing pilot
-proves the client/company assignment, not a fresh installation or healthy protection.
+September 14, 2026 UTC. Source implementation and the exact production activation packet below
+are approved and deployed. Another endpoint installation remains a separate approval. Live package
+and review acceptance proves the client/company path, not a fresh installation or healthy protection.
 
 ## Implemented behavior
 
@@ -79,7 +79,8 @@ The temporary preview and disposable local MySQL instance were removed after ver
 including MySQL race tests and no reachable Go vulnerabilities. Its documentation closeout is
 [PR #17](https://github.com/Seckcey/8_west_it_security/pull/17), with
 [green main CI](https://github.com/Seckcey/8_west_it_security/actions/runs/34800395216).
-Production Gateway remains `8west-security-gateway:dcca004a43b1ce7055e327a6cfe83d665abefd53`.
+At portal release time Gateway still ran `dcca004a43b1ce7055e327a6cfe83d665abefd53`;
+the subsequent approved activation below replaces it with `a34bdb49cb4b72a51d6606027b941dbc5fd893ba`.
 
 The **portal portion is deployed** at `13be3e172ce85a892cf19f5132707792b4d79d35`:
 [pre-audit](https://github.com/Seckcey/8westit_webapp/actions/runs/34801036078),
@@ -108,7 +109,9 @@ Windows full repository testing is not reported as passing: Bash/WSL and CRLF ba
 affect the harness, and endpoint protection removed the unrelated Westy test. Its deletion is not
 staged. Required Linux CI must pass on the committed tree before the scoped portal release.
 
-## Exact next production approval
+## Approved production activation packet
+
+Frankie answered **“all approved”** to this exact packet. Execution and readback follow below.
 
 Target: `milepost-ec2` / expected host `ip-172-31-31-195`, existing tenant **8west**, Milepost
 client **2 — 8 West Ventures, LLC**, verified existing company **8 West IT**. Re-read live host,
@@ -140,3 +143,81 @@ Rollback restores the previous pinned Gateway image and protected portal release
 customer deployment gates if containment is needed. Retain additive tables and historical receipts.
 A DB restore would discard later history and needs separate authorization. No rollback uninstalls
 BEST; any future endpoint uninstall requires its own explicit approval.
+
+## Production activation acceptance
+
+The approved activation ran on `milepost-ec2` / `ip-172-31-31-195` on September 14 UTC.
+Preflight re-read portal `13be3e172ce85a892cf19f5132707792b4d79d35`, the previous Gateway image,
+the exact stable client UUID/company binding at revision 1, and zero pending installation jobs.
+All five existing Gateway migration checksums matched the reviewed source.
+
+Gateway migration 006 applied after stopping only Gateway and backing up its dedicated database.
+It passed a repeat migration; all pre-existing tables other than migration history retained their
+checksums. Both new tables started empty. At **03:26:44 UTC**, only `8west-security-gateway` was
+replaced with image `8west-security-gateway:a34bdb49cb4b72a51d6606027b941dbc5fd893ba`, image ID
+`sha256:bf676808eeab0a2a98d1cab5e70a8eea0ecf2a5ef50df5fc25d6dce59ba9a7bd`.
+The full container environment, portal config, host networking, restart policy and mounts matched
+their pre-activation values. Loopback health/readiness passed; public health/events stayed 404,
+and an unauthenticated tenant request stayed 401. No credentials or allowlists were expanded.
+
+Gateway backup/config/container evidence is retained root-only at
+`/srv/8west/apps/security-gateway/backups/customer-deployment-20260914T032426Z-a34bdb4`.
+The database backup checksum is `66bb6348ad79a7106139fa9b1349ac47d708133444be4bf006fa58c724f202d8`.
+The old service is retained stopped as `8west-security-gateway-prev-dcca004-20260914T032644Z`.
+Its image can be restored without dropping the additive tables or historical rows.
+
+Milepost's exact reviewed migration tooling was hash-checked against source `322eea5f1bc31aa43c39dedff7e3d72554c0f8e4`.
+Only its two dispatch files and new applier/contract were synced. Existing dependencies matched;
+the server's unused older confirmation helper and receiver configuration were preserved.
+Tool backups are under `deploy-state/tool-sync-backups/customer-deployment-322eea5`.
+The [protected pre-audit](https://github.com/Seckcey/8westit_webapp/actions/runs/34802364153) passed.
+The [database-only migration](https://github.com/Seckcey/8westit_webapp/actions/runs/34802521848)
+passed at **03:25:17 UTC**, with exact S0 prerequisites and empty S2 readback, `schema_ok=true`,
+`drift=false`, zero mismatches. It did not advance or change the deployed portal SHA.
+Protected receipt:
+`/srv/8west/apps/milepost/deploy-state/backups/milepost-migration-receipt-20260914T032514Z-322eea5f1bc31aa43c39dedff7e3d72554c0f8e4.json`.
+Its 130,742,974-byte database backup was rehashed successfully:
+`4ba3e109e03cbc724b99b8e6cf443b28fc091b26f4244ba98d994156744706d9`.
+The [post-activation audit](https://github.com/Seckcey/8westit_webapp/actions/runs/34802773452)
+passed with zero changed/deleted deployable files, unchanged config and the expected live SHA.
+The next scheduled worker tick at **2026-09-14T03:30:01Z** reported
+`checked=0 advanced=0 unavailable=0 backlog=0 failed_tenants=0`. This verifies scheduled execution
+after the Gateway replacement; with no pending receipts, it does not prove a fresh installation.
+
+Real Milepost transports returned two packages and two complete provider endpoints for the exact
+client binding. Package and endpoint reads took 1.18 and 1.55 seconds. The customer cache contains
+one `8west`/revision-1 catalogue with two packages; legacy package/endpoint caches and the immutable
+binding retained their checksums. An unknown customer was refused with `conflict`; another tenant
+was refused with `customer_connection_unavailable`. No private installation link was requested.
+Live signed requests using the reader identity on customer package routes and the deployment
+identity on customer endpoint routes both returned 403 (`forbidden`).
+
+Both real Windows packages enable antimalware, EDR, advanced threat control, anti-exploit,
+network attack defense, firewall and content control; device control is disabled. Both report
+`removes_competitors=yes`. Observed package fingerprints (re-read before any later approval):
+
+| Package | Facts SHA-256 |
+| --- | --- |
+| 8 West IT-Default-Install | `315fa512a2b7f5b40b1234201647685bc1d39bb45d8e9fe57059604216d85d31` |
+| 8 West IT - Windows Workstation - MDR Pilot | `2a1adbb13049c15f514b05a5233352afe3700610b0823d5bd72331400a85c7f9` |
+
+Signed-in acceptance as Frankie Gonzalez exercised Products & add-ons → expanded module/removal
+details → Choose a computer → Review installation → Deployment history. Page identity, content,
+rendering, interactions and console checks passed in the Codex in-app browser at 1280×720 and
+390×844. Document widths matched their scroll widths (1265/1265 and 375/375). This is browser
+emulation, not a physical-device test. Temporary viewport settings were reset.
+
+The existing `8WVFRANKIE_DESKTOP` review shows its historical provider-confirmed installation,
+active license and current **Needs review** protection separately, and correctly blocks reinstall.
+The older `8WV-FRANKIE` agent still requires an agent update; macOS remains unsupported by this
+Windows installation path. Client inventory uses independent opaque endpoint references, so
+legacy installations appear under “Provider computers needing a link” until explicit adoption;
+they are not silently relinked. Historical review evidence remains visible through its receipt.
+All four historical receipts/jobs remain three failed/error and one succeeded/done. The new
+customer receipt and installation-request tables remain empty. No endpoint installation occurred.
+
+Fresh installation/claim/private-link/reconciliation acceptance still needs a separately named,
+compatible computer and exact package/removal approval. Existing endpoints must be reviewed for
+adoption rather than reinstalled merely to test this path. Current protection and MDR monitoring
+remain unproven by the infrastructure activation; supplier terms/bundle assignment and billing
+remain outside this slice.
