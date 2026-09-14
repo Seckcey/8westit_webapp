@@ -104,10 +104,10 @@ if ($action === 'link') {
         AND agent_id = :agent AND ticket_hash = :ticket AND link_delivered_at IS NULL AND state IN (\'authorized\',\'link_acquired\')');
     $ticketCheck->execute(['tenant' => tenant_require(), 'id' => $deploymentId, 'agent' => $agentId, 'ticket' => bd_deploy_ticket_hash($ticket)]);
     if (!$ticketCheck->fetchColumn()) json_err('Not found', 404);
-    $result = $validation['receipt'] !== null ? bd_customer_installation_link($deployment, $validation['receipt'], $rawConfig) : mp_security_gateway_installation_link(
+    $result = $validation['receipt'] !== null ? bd_customer_installation_link($deployment, $validation['receipt'], $rawConfig, $validation['actor']) : mp_security_gateway_installation_link(
         $tenantSlug,
         (string)$deployment['package_ref'],
-        ['id' => $requestedBy, 'role' => 'admin'],
+        $validation['actor'],
         bd_deploy_gateway_idempotency($deploymentId),
         (string)$deployment['correlation_id'],
         bd_deploy_confirmation(),
@@ -122,6 +122,7 @@ if ($action === 'link') {
     try {
         $tenantLock = $pdo->prepare('SELECT status FROM tenants WHERE id = ? FOR UPDATE'); $tenantLock->execute([tenant_require()]);
         $owner = $validation['receipt'] === null ? null : bd_customer_agent_owner($pdo, $agentId, true);
+        if (bd_deploy_current_actor($pdo, $requestedBy, true) !== $validation['actor']) throw new RuntimeException('Authorization changed');
         if ($tenantLock->fetchColumn() !== 'active' || ($validation['receipt'] !== null
             && ($owner === null || !bd_customer_owner_matches($owner, $validation['receipt'], $tenantSlug)))) throw new RuntimeException('Ownership changed');
         bd_deploy_mark_link_issued($pdo, $deploymentId);

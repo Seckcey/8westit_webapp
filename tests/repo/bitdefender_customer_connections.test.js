@@ -10,7 +10,8 @@ test('client connection executes its scoped contract and display tests', () => {
 test('client mapping uses the owned selected client and validates the session before gateway calls', () => {
   assert.match(page, /\$clients = mp_bd_workspace_clients\(db\(\)\)/);
   assert.match(page, /\$clientId > 0 && \$client === null/);
-  assert.match(page, /\$user\['role'\] \?\? ''\) !== 'admin'/);
+  assert.match(page, /\$installationPost \? \['admin', 'tech'\] : \['admin'\]/);
+  assert.match(page, /\$customerCanMap = \(\$user\['role'\] \?\? ''\) === 'admin'/);
   const csrf = page.indexOf('mp_bd_customer_form_valid($_POST, $_SESSION)');
   assert.ok(csrf > 0 && csrf < page.indexOf('mp_bd_customer_connect('));
   assert.ok(csrf < page.indexOf('mp_bd_customer_read('));

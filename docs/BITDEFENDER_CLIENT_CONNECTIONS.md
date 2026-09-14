@@ -1,5 +1,7 @@
 # Bitdefender client connections — internal pilot deployed
 
+Current client setup, supported operations and release status: [Bitdefender operations](BITDEFENDER_OPERATIONS.md). Dated acceptance below remains historical evidence; it does not authorize automatic deployment to client computers.
+
 September 13, 2026 Pacific time (September 14 UTC). Frankie approved the internal pilot, and the
 client/company connection controls are now deployed and signed-in verified. It does not complete product
 activation, client-aware installation, existing-install adoption, batch deployment or invoicing.
@@ -145,4 +147,4 @@ pending. Frankie subsequently approved **$15/device/month** as the standard Secu
 price, with AV/EPP, EDR and MDR Foundations included. The provisional $5.70 supplier allowance
 must remain configurable. Included components cannot be charged again as add-ons. No customer
 invoice or charge is authorized. See [pricing](BITDEFENDER_PRICING_OPTIONS.md) and the
-[client deployment slice](BITDEFENDER_CUSTOMER_DEPLOYMENT.md) for the next implementation.
+[client deployment slice](BITDEFENDER_CUSTOMER_DEPLOYMENT.md) for the accepted RPM installation and subsequent operational workflow.

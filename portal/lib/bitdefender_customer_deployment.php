@@ -75,8 +75,10 @@ function bd_customer_read(string $tenant, string $customer, string $kind, array 
 }
 
 /** Only the authenticated agent link endpoint may call this; never return its data to a browser. */
-function bd_customer_installation_link(array $deployment, array $receipt, array $raw, ?callable $transport = null): array
+function bd_customer_installation_link(array $deployment, array $receipt, array $raw, array $actor, ?callable $transport = null): array
 {
+    if ((int)($actor['id'] ?? 0) <= 0 || (int)$actor['id'] !== (int)$deployment['requested_by']
+        || !in_array($actor['role'] ?? null, ['admin', 'tech'], true)) return ['ok' => false, 'error' => 'forbidden'];
     $binding = $receipt['binding'];
     $customerConfig = mp_bd_customer_config($raw); $config = mp_security_gateway_deploy_config($raw);
     if ($config === null || $customerConfig === null || !bd_customer_binding_valid($binding)
@@ -86,7 +88,7 @@ function bd_customer_installation_link(array $deployment, array $receipt, array 
         'agent_id' => (int)$deployment['agent_id'], 'job_id' => (int)$deployment['job_id'],
         'idempotency_key' => bd_deploy_gateway_idempotency((int)$deployment['id']),
         'correlation_id' => $deployment['correlation_id'], 'confirmation' => bd_deploy_confirmation(),
-        'actor' => ['type' => 'milepost_user', 'id' => (string)$deployment['requested_by'], 'role' => 'admin']];
+        'actor' => ['type' => 'milepost_user', 'id' => (string)$actor['id'], 'role' => $actor['role']]];
     $response = mp_security_gateway_request($binding['tenant'], 'customer_installation_link', $config, $transport, null, null,
         $binding['customer_id'] . '/' . $deployment['package_ref'], $payload);
     if (!$response['ok']) return $response;

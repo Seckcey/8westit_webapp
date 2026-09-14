@@ -1,5 +1,7 @@
 # Milepost — Authoritative Product Roadmap
 
+The operational Bitdefender closeout is scoped to client mapping, package review, deliberate admin/tech single-computer installation and provider verification. See [the operations runbook](BITDEFENDER_OPERATIONS.md) for capability/role boundaries and the authorization release record. Incident/Event Push reporting is outside this closeout. Automatic fleet installation is prohibited.
+
 **This is the single authoritative roadmap.** It records founder-approved product decisions and phase
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
@@ -20,8 +22,8 @@ is implemented in PR #496 and Gateway PR #16, with the portal portion deployed a
 Gateway migration 006, Milepost `bitdefender_customer_deployments`, and Gateway image `a34bdb4`
 are now live with unchanged credentials/allowlists. Signed-in client package/module reads and
 computer review pass. Existing installation blocks reinstall; the later RPM acceptance is recorded below.
-Product changes, bulk deployment
-and security usage invoicing remain incomplete. The reviewed scope and completed internal pilot are recorded in
+Product editing and security usage invoicing remain outside the operational closeout.
+Automatic fleet installation is prohibited; a multi-computer deployment UI is not implemented. The reviewed scope and completed internal pilot are recorded in
 [`BITDEFENDER_CLIENT_CONNECTIONS.md`](BITDEFENDER_CLIENT_CONNECTIONS.md).
 Frankie approved **$15/device/month** as the standard Secure Plus selling price for AV/EPP, EDR
 and MDR Foundations. The configurable **$5.70 supplier allowance remains provisional**, pending
@@ -965,7 +967,7 @@ is post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
   permits them; no code calls them). Gateway evidence: `docs/PRODUCTION_ACTIVATION.md` in the
   gateway repo. See [`PHASE_6_1E_BITDEFENDER_PHASE_2A_CORE.md`](PHASE_6_1E_BITDEFENDER_PHASE_2A_CORE.md).
 - **6.1f Bitdefender Phase 2D deployment — RELEASED, canary SUCCEEDED (`8west`, 2026-09-13)** —
-  Milepost-driven Bitdefender BEST deployment to managed Windows endpoints, administrators only,
+  Milepost-driven Bitdefender BEST deployment to managed Windows endpoints, with the original admin-only authorization amended to admin/tech in the operational closeout,
   behind three default-off gates. Milepost: PRs #475/#476/#477 (contract, ledger schema, agent
   channel, UI, compiled installer), #479 (reconcile: provider evidence drives
   `awaiting_enrollment → policy_applied → edr_active → succeeded`; ask-when-unsure match

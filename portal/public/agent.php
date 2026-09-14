@@ -1093,7 +1093,7 @@ $render_quickactions = function () use ($toolsOn, $isAdmin): void {
 <?php
 };
 
-$render_bitdefender = function () use ($bdContext, $csrf): void {
+$render_bitdefender = function () use ($bdContext, $csrf, $agent): void {
     require_once __DIR__ . '/../lib/bitdefender_workspace.php';
     if ($bdContext === null) {
         echo '<section class="card" id="bitdefender-deploy"><h3>Bitdefender protection</h3>'
@@ -1155,7 +1155,7 @@ $render_bitdefender = function () use ($bdContext, $csrf): void {
           </form>
         <?php elseif ($bdContext['match_choices'] !== []): ?>
           <p class="muted small">Bitdefender shows more than one computer that could be this one.
-            An administrator needs to pick the right one.</p>
+            An admin or technician needs to pick the right one.</p>
         <?php else: ?>
           <p class="muted small">Milepost checks Bitdefender each time this page loads and moves the
             deployment forward only on Bitdefender's own evidence.</p>
@@ -1168,7 +1168,7 @@ $render_bitdefender = function () use ($bdContext, $csrf): void {
     <?php elseif ($bdContext['catalogue_error'] !== null): ?>
       <p class="muted">Milepost could not read the installation packages right now. Try again shortly.</p>
     <?php elseif (!$bdContext['may_request']): ?>
-      <p class="muted">Only an administrator can start a Bitdefender deployment on this computer.</p>
+      <p class="muted">An admin or technician must confirm a Bitdefender installation on this computer.</p>
     <?php elseif (($bdContext['customer'] ?? null) !== null): ?>
       <p><a class="btn" href="<?= e('bitdefender.php?tab=computers&client_id=' . (int)$agent['client_id'] . '&agent_id=' . (int)$agent['id'] . '#client-installation') ?>">Review client installation in Bitdefender</a></p>
     <?php else: ?>

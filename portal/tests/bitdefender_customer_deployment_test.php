@@ -84,8 +84,21 @@ $badBinding=$binding;$badBinding['mapping_revision']=2;
 customer_check(bd_customer_validate_job($pdo,$deployment,[],false,static fn()=>['ok'=>true,'binding'=>$badBinding,'data'=>[$package]])['error']==='customer_mapping_changed','claim rejects stale mapping');
 customer_check(bd_customer_validate_job($pdo,$deployment,[],false,static fn()=>['ok'=>true,'binding'=>$binding,'data'=>[$changed]])['error']==='customer_package_changed','claim rejects changed package facts');
 $pdo->exec('UPDATE users SET is_active=0 WHERE id=7');
-customer_check(bd_customer_validate_job($pdo,$deployment,[],false,$readPackages)['error']==='customer_authorization_changed','claim checks current admin authority');
+customer_check(bd_customer_validate_job($pdo,$deployment,[],false,$readPackages)['error']==='customer_authorization_changed','claim checks current operator authority');
 $pdo->exec('UPDATE users SET is_active=1 WHERE id=7');
+foreach (["role='viewer'",'tenant_id=8','is_active=0'] as $mutation) {
+    $pdo->exec('UPDATE users SET '.$mutation.' WHERE id=7');
+    customer_check(bd_customer_validate_job($pdo,$deployment,[],false,$readPackages)['error']==='customer_authorization_changed','queued customer request refuses revoked or foreign operator');
+    $legacy=$deployment;$legacy['idempotency_key']='idem-'.str_repeat('a',32);
+    customer_check(!bd_customer_validate_job($pdo,$legacy,[])['ok'],'legacy request also refuses revoked or foreign operator');
+    try { bd_deploy_create($pdo,11,$package,7,$review['idempotency_key'],$review['correlation_id'],$customer); throw new RuntimeException('revoked retry accepted'); }
+    catch (MpBitdefenderDeployRefused $e) { customer_check($e->getMessage()==='customer_authorization_changed','revoked retry cannot create or authorize a job'); }
+    $pdo->exec("UPDATE users SET role='admin',tenant_id=7,is_active=1 WHERE id=7");
+}
+$pdo->exec("UPDATE users SET role='tech' WHERE id=7");
+customer_check(bd_customer_validate_job($pdo,$deployment,[],false,$readPackages)['actor']===['id'=>7,'role'=>'tech'],'claim uses actual technician authority');
+customer_check(bd_deploy_current_actor($pdo,999)===null && bd_deploy_current_actor($pdo,8)===null,'missing and foreign identities refused');
+$pdo->exec("UPDATE users SET role='admin' WHERE id=7");
 foreach (['client_id=22','is_archived=1','tenant_id=8'] as $mutation) {
     $pdo->exec('UPDATE agents SET '.$mutation.' WHERE id=11');
     customer_check(bd_customer_validate_job($pdo,$deployment,[],false,$readPackages)['error']==='customer_ownership_changed','claim and delivery reject '.$mutation);
@@ -121,15 +134,15 @@ $linkBody=['binding'=>$binding,'package'=>$package,'installation_link'=>'https:/
 $linkTransport=static function($url,$headers,$timeout,$max,$method,$body)use(&$linkBody,$binding,$package,$deployment):array{
     $request=json_decode($body,true);
     customer_check($method==='POST' && str_ends_with($url,'/customers/'.$binding['customer_id'].'/packages/'.$package['package_ref'].'/installation-link')
-        && $request['binding']===$binding && $request['package_facts_hash']===$package['facts_hash']
+        && $request['actor']===['type'=>'milepost_user','id'=>'7','role'=>'tech'] && $request['binding']===$binding && $request['package_facts_hash']===$package['facts_hash']
         && $request['agent_id']===(int)$deployment['agent_id'] && $request['job_id']===(int)$deployment['job_id'],'private issuance carries exact customer package and job');
     return ['status'=>200,'body'=>json_encode($linkBody),'error'=>''];
 };
-customer_check(bd_customer_installation_link($deployment,$receipt,$config,$linkTransport)['ok'],'private issuance accepts matching immediate response');
+customer_check(bd_customer_installation_link($deployment,$receipt,$config,['id'=>7,'role'=>'tech'],$linkTransport)['ok'],'private issuance accepts matching immediate response');
 $linkBody['binding']['company_ref']='cmp_'.str_repeat('f',32);
-customer_check(!bd_customer_installation_link($deployment,$receipt,$config,$linkTransport)['ok'],'private issuance refuses another company');
+customer_check(!bd_customer_installation_link($deployment,$receipt,$config,['id'=>7,'role'=>'tech'],$linkTransport)['ok'],'private issuance refuses another company');
 $linkBody['binding']=$binding;$linkBody['package']['facts_hash']=str_repeat('f',64);
-customer_check(!bd_customer_installation_link($deployment,$receipt,$config,$linkTransport)['ok'],'private issuance refuses changed package');
+customer_check(!bd_customer_installation_link($deployment,$receipt,$config,['id'=>7,'role'=>'tech'],$linkTransport)['ok'],'private issuance refuses changed package');
 customer_check(bd_customer_evidence_ready($detail,$package),'AV-only installation can be confirmed without EDR or a false licensing claim');
 $stale=$detail;$stale['observed_at']=gmdate('c',time()-901);
 customer_check(!bd_customer_evidence_ready($stale,$package),'stale detail cannot complete');
@@ -149,6 +162,9 @@ customer_check(array_column(mp_bd_workspace_deployments($pdo,21),'id')===[$deplo
 customer_check(!bd_customer_current_endpoint($pdo,$historic,$receipt,'tenant-a',[],$readInventory)['ok'],'old company evidence not shown for moved computer');
 customer_check(bd_deploy_by_id($pdo,$deployment['id'])['state']==='succeeded','historical result is preserved after move');
 $pdo->exec('UPDATE agents SET client_id=21 WHERE id=11');
+$jobCount=(int)$pdo->query('SELECT COUNT(*) FROM jobs')->fetchColumn();
+customer_check($jobCount===1,'page reads and background reconciliation never create installations');
+$pdo->exec("UPDATE users SET role='tech' WHERE id=7");
 $next=bd_deploy_create($pdo,11,$package,7,'bdc-'.str_repeat('e',32),'corr-'.str_repeat('e',32),$customer);
 bd_deploy_consume_ticket($pdo,$next['deployment_id'],11,$next['ticket']);
 bd_deploy_walk($pdo,$next['deployment_id'],'awaiting_enrollment','','agent');
@@ -157,14 +173,15 @@ $candidate=$detail;$candidate['endpoint_ref']='ep_'.str_repeat('b',32);
 $candidate2=$candidate;$candidate2['endpoint_ref']='ep_'.str_repeat('c',32);
 $ambiguousRead=static fn()=>['ok'=>true,'binding'=>$binding,'data'=>[$candidate,$candidate2]];
 $ambiguous=bd_customer_reconcile($pdo,$agent,$pending,'tenant-a',$ambiguousRead,[]);
-customer_check($ambiguous['advanced']===[] && empty($ambiguous['deployment']['endpoint_ref']) && count($ambiguous['choices'])===2,'ambiguous customer inventory requires administrator selection');
-$admin=['id'=>7,'role'=>'admin'];
+customer_check($ambiguous['advanced']===[] && empty($ambiguous['deployment']['endpoint_ref']) && count($ambiguous['choices'])===2,'ambiguous customer inventory requires operator selection');
+$admin=['id'=>7,'role'=>'tech'];
+customer_check((int)$pdo->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===$jobCount+1,'technician explicit request creates exactly one selected computer job');
 customer_check(bd_customer_confirm_match($pdo,$agent,$pending,$admin,'ep_'.str_repeat('f',32),'tenant-a',[],$ambiguousRead)[0]==='err','match cannot select an endpoint absent from current company');
 $pdo->exec('UPDATE users SET is_active=0 WHERE id=7');
-customer_check(bd_customer_confirm_match($pdo,$agent,$pending,$admin,$candidate['endpoint_ref'],'tenant-a',[],$ambiguousRead)[0]==='err','match rechecks administrator authority');
+customer_check(bd_customer_confirm_match($pdo,$agent,$pending,$admin,$candidate['endpoint_ref'],'tenant-a',[],$ambiguousRead)[0]==='err','match rechecks operator authority');
 $pdo->exec('UPDATE users SET is_active=1 WHERE id=7');
 customer_check(bd_customer_confirm_match($pdo,$agent,$pending,$admin,$candidate['endpoint_ref'],'tenant-a',[],static fn()=>['ok'=>true,'binding'=>$badBinding,'data'=>[$candidate]])[0]==='err','match refuses changed customer binding');
-customer_check(bd_customer_confirm_match($pdo,$agent,$pending,$admin,$candidate['endpoint_ref'],'tenant-a',[],$ambiguousRead)[0]==='ok','administrator can resolve a current offered ambiguity');
+customer_check(bd_customer_confirm_match($pdo,$agent,$pending,$admin,$candidate['endpoint_ref'],'tenant-a',[],$ambiguousRead)[0]==='ok','technician can resolve a current offered ambiguity');
 $pdo->exec('UPDATE agents SET client_id=22 WHERE id=11');
 bd_worker_run_tenant($pdo,'tenant-a',static fn()=>throw new RuntimeException('legacy route used'),40,static fn()=>throw new RuntimeException('moved customer inventory read'));
 customer_check(bd_deploy_by_id($pdo,$pending['id'])['state']==='failed','background worker contains a moved pending computer before provider reads');

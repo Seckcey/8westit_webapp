@@ -1,5 +1,7 @@
 # Easier client mapping — September 14, 2026 UTC
 
+Current client setup, supported operations and release status: [Bitdefender operations](BITDEFENDER_OPERATIONS.md). Dated acceptance below remains historical evidence; it does not authorize automatic deployment to client computers.
+
 Status: deployed and accepted, including the report-label correction.
 
 Tenants with the existing Bitdefender connection enabled can open **Map clients to Bitdefender**,

@@ -1,5 +1,7 @@
 # Phase 6.1f / Bitdefender 2D — controlled BEST deployment from Milepost
 
+**Current operational contract:** [Bitdefender operations](BITDEFENDER_OPERATIONS.md). RPM client installation and the scheduled receipt worker are accepted. Admin/tech initiation supersedes the original admin-only ruling. Original release checklists, source-only notes and canary measurements below are historical; current runtime identity is in the roadmap.
+
 ## Status
 
 **RELEASED 2026-09-13; canary SUCCEEDED.** Every gate is live for `8west` and the sequence below was
@@ -34,8 +36,8 @@ Four decisions were put to Frankie in plain language and answered:
 3. **Scope:** managed endpoints only. **A device without the Milepost agent does not get
    Bitdefender through Milepost.** There is no agentless installation-link handoff in this slice,
    which also removes the operator link-reveal flow entirely.
-4. **Authorization:** administrators only. Technicians may watch a deployment; they may not start
-   one.
+4. **Authorization (amended September 14):** an admin or technician must review and explicitly
+   confirm a selected computer. Client mapping and scheduled checks never authorize a fleet rollout.
 
 ## Ownership boundary
 
@@ -161,7 +163,7 @@ check is application-level; a one-row-per-reference link table with a unique key
 that closes the remaining concurrent-page-load window, and an administrator "unlink" action is the
 follow-up for a confirmed link that turns out wrong.
 
-**Deliberately not built yet:** a cron pass. A deployment nobody looks at stays where the agent
+**Historical gap, now closed by the approved five-minute receipt worker and database-backed customer tests:** the first slice had no cron pass. A deployment nobody looks at stays where the agent
 left it until someone opens the page. That is honest (nothing is claimed that was not checked) but
 it is a follow-up, as is a database-backed test of `bd_deploy_reconcile` itself — the decision
 functions it composes are covered hermetically (J–M in the pure suite); the composition is proved
@@ -218,7 +220,7 @@ statement, and a setting the provider did not state stays **unknown** — it is 
 | `security_gateway.deploy_enabled` + third identity | Milepost `config.php` (new) |
 | `GATEWAY_DEPLOYMENT_ENABLED` + tenant allowlist | Security Gateway environment (new) |
 | `deploy` HMAC scope, alone on its own identity | Security Gateway (new) |
-| admin role + typed `INSTALL BITDEFENDER` confirmation | Milepost and the gateway, both |
+| active admin or tech role + typed `INSTALL BITDEFENDER` confirmation | Milepost and the gateway, both |
 | agent capability advertisement + 1.25.0 floor | Milepost job contract |
 
 The deploy credential may not reuse the read key or the action key, or either secret. A key that
@@ -253,7 +255,7 @@ on a background thread, holding the process-wide execution gate. The job type de
 reaches `JobRunner.Execute` — that switch is what maps a job onto a shell, and a guard asserts
 `JobRunner` does not know this job type exists.
 
-**Nothing can start a deployment yet**: there is no technician UI, so no `bitdefender_install`
+**Historical source-only milestone, superseded by the accepted releases above:** at that point nothing could start a deployment: there is no technician UI, so no `bitdefender_install`
 job can be minted. The endpoint is reachable only by an authenticated agent presenting a job it
 already holds.
 
@@ -369,7 +371,7 @@ Licensing stays separately unresolved: GravityZone reports `licensed=0` / `usedS
 service is active, so the canary will report **enrolled and protected with license pending**, and
 that is the honest result rather than a defect in this slice.
 
-## Remaining work and gates
+## Historical follow-ups from the September 13 canary
 
 1. ~~Finish the release sequence~~ — done 2026-09-13; evidence in the Status table above.
 2. A named client under the Authenticode wider-rollout gate — open **client-by-client only**;

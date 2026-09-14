@@ -1,5 +1,7 @@
 # Milepost — RMM (Remote Monitoring & Management)
 
+For Bitdefender client setup, role permissions, installation and verification, use the [operations runbook](docs/BITDEFENDER_OPERATIONS.md). Current release evidence belongs in the [authoritative roadmap](docs/MILEPOST_PRODUCT_ROADMAP.md).
+
 **Milepost** is a proprietary, commercial RMM by **8 West IT** (a DBA of 8 West Ventures, LLC) — a platform to track client
 computers and remote into them for support. *Every endpoint, every mile.* Closed source, all rights reserved.
 

@@ -5,8 +5,8 @@ declare(strict_types=1);
  *
  * PDO-injected plumbing over the pure contract in bitdefender_deploy.php, in the mp_job_insert
  * style: no cfg(), no session, no provider call. Authorization, CSRF, confirmation and the
- * kill switches all stay at the call sites; this file guarantees the row shape, the tenant
- * boundary, and the transitions.
+ * kill switches are enforced at the call sites; current user authority is rechecked here.
+ * This file guarantees the row shape, tenant boundary and transitions.
  *
  * Two invariants live here rather than in a caller, because a caller can forget:
  *  - Every statement carries an explicit tenant predicate, so tenant_prepare() cannot refuse it
@@ -21,6 +21,17 @@ require_once __DIR__ . '/bitdefender_customer_deploy_store.php';
 
 /** Typed refusal when a deployment cannot be created for this endpoint right now. */
 final class MpBitdefenderDeployRefused extends RuntimeException {}
+
+/** Current tenant-owned human authority, never a role supplied by the browser or agent. */
+function bd_deploy_current_actor(PDO $pdo, int $userId, bool $lock = false): ?array
+{
+    $st = tenant_prepare($pdo, 'SELECT id, role FROM users WHERE tenant_id = :tenant AND id = :user
+        AND is_active = 1' . ($lock ? ' FOR UPDATE' : ''));
+    $st->execute(['tenant' => tenant_require(), 'user' => $userId]);
+    $actor = $st->fetch();
+    return is_array($actor) && in_array($actor['role'], ['admin', 'tech'], true)
+        ? ['id' => (int)$actor['id'], 'role' => $actor['role']] : null;
+}
 
 /** The columns a caller may read. No ticket, no link, ever. */
 const MP_BD_DEPLOY_COLUMNS =
@@ -137,10 +148,12 @@ function bd_deploy_create(
                     || $previous['package_ref'] !== $packageRef || $prior === null
                     || !bd_customer_binding_same($prior['binding'], $customer['binding'])
                     || $prior['package']['facts_hash'] !== $package['facts_hash']) throw new MpBitdefenderDeployRefused('customer_request_changed');
+                if (bd_deploy_current_actor($pdo, $userId, true) === null) throw new MpBitdefenderDeployRefused('customer_authorization_changed');
                 if ($ownTransaction) $pdo->commit();
                 return ['deployment_id' => (int)$previous['id'], 'job_id' => (int)$previous['job_id'], 'ticket' => '', 'duplicate' => true];
             }
         }
+        if (bd_deploy_current_actor($pdo, $userId, true) === null) throw new MpBitdefenderDeployRefused('customer_authorization_changed');
         $insert = tenant_prepare($pdo, 'INSERT INTO bitdefender_deployments
             (tenant_id, agent_id, package_ref, package_name, removes_competitors, state, state_reason,
              correlation_id, idempotency_key, requested_by, ticket_hash, created_at, updated_at)
@@ -669,7 +682,7 @@ function bd_deploy_handle_request(
         $rawConfig = is_array($configured) ? $configured : [];
     }
     if (!bd_deploy_role_allowed($user, $rawConfig)) {
-        return ['err', 'Only an administrator can deploy Bitdefender to a computer.'];
+        return ['err', 'Only an admin or technician can deploy Bitdefender to a computer.'];
     }
     if (!is_string($post['confirm'] ?? null) || !hash_equals(bd_deploy_confirmation(), $post['confirm'])) {
         return ['err', 'Type ' . bd_deploy_confirmation() . ' exactly to confirm this deployment.'];
@@ -733,7 +746,7 @@ function bd_deploy_handle_request(
 }
 
 /**
- * An administrator settles an ambiguous match.
+ * An admin or tech settles an ambiguous match.
  *
  * Only a reference the rule itself offers as a choice — re-read live, at the moment of
  * confirmation — is accepted. A stale form, a guessed reference, or a computer that stopped
@@ -753,7 +766,7 @@ function bd_deploy_handle_match_confirmation(
         $rawConfig = is_array($configured) ? $configured : [];
     }
     if (!bd_deploy_role_allowed($user, $rawConfig)) {
-        return ['err', 'Only an administrator can link this computer to its Bitdefender record.'];
+        return ['err', 'Only an admin or technician can link this computer to its Bitdefender record.'];
     }
     $config = mp_security_gateway_deploy_config($rawConfig);
     $slug = $config === null ? null : bd_deploy_tenant_slug($pdo, tenant_require());
@@ -807,7 +820,7 @@ function bd_deploy_reason_text(string $reason): string
         'customer_evidence_unavailable' => 'Current client packages and computer evidence are unavailable. Verify the client connection and deployment storage, then refresh.',
         'customer_ownership_changed' => 'This computer was moved or archived. Review its current client before starting another installation.',
         'customer_mapping_changed', 'customer_package_changed', 'customer_request_changed' => 'The client connection or selected package changed. Review a fresh installation request.',
-        'customer_authorization_changed' => 'The requesting administrator no longer has permission to install.',
+        'customer_authorization_changed' => 'The requesting operator no longer has permission to install.',
         'agent_version_unsupported' => 'This computer Milepost agent is too old to install Bitdefender. Update the agent first.',
         'platform_not_allowed', 'unknown_platform' => 'Bitdefender deployment from Milepost is for Windows computers only.',
         'endpoint_archived' => 'This computer is archived.',
