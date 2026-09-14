@@ -115,7 +115,7 @@ function bd_customer_validate_job(PDO $pdo, array $deployment, array $raw, bool 
     return ['ok' => false, 'error' => 'customer_package_changed'];
 }
 
-/** Server-side review snapshot binds the confirmation to what the administrator saw. */
+/** Server-side review snapshot binds the confirmation to what the operator saw. */
 function bd_customer_review(array &$session, array $owner, array $binding, array $packages, ?int $now = null): string
 {
     $now ??= time();

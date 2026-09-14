@@ -70,7 +70,7 @@ function bd_deploy_role_allowed(array $user, ?array $rawConfig = null): bool
 function bd_deploy_states(): array
 {
     return [
-        'requested',           // an administrator confirmed; nothing has happened yet
+        'requested',           // an admin or tech confirmed; nothing has happened yet
         'authorized',          // role, gates, tenant, package and eligibility all re-checked
         'link_acquired',       // the gateway issued a private link (never stored)
         'delivered',           // the agent collected the link through its one-shot ticket

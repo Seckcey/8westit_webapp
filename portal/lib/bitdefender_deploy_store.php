@@ -651,10 +651,10 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         'history' => $history,
         'catalogue_error' => $catalogueError,
         'provider_endpoint' => $providerEndpoint,
-        // Admin-only, gate on, eligible, and at least one package the gateway still offers.
+        // Authorized admin or tech, gate on, eligible, with a currently offered package.
         'may_request' => bd_deploy_role_allowed($user, $rawConfig)
             && $eligibility['ok'] && $packages !== [],
-        // Founder ruling: ask when unsure. Offered only to an administrator, only while unsure.
+        // Founder ruling: ask when unsure. Only an authorized admin or tech may choose.
         'match_choices' => $choices,
         'may_confirm_match' => bd_deploy_role_allowed($user, $rawConfig) && $choices !== [],
     ];
