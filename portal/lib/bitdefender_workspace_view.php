@@ -103,12 +103,14 @@ function mp_bd_workspace_render(array $m): void
     <?php if ($m['agentLimitReached']): ?><p class="bd-notice">This view is limited to the first 1,000 computers. Counts below cover the displayed records.</p><?php endif; ?>
     <div class="bd-table-scroll"><table><thead><tr><th>Computer</th><th>Client</th><th>Protection report</th><th>Next step</th></tr></thead><tbody>
       <?php foreach ($m['visibleAgents'] as $agent): $endpoint = $byAgent[(int)$agent['id']] ?? null;
+        $needsClientReport = $clientId === 0 && !empty($m['customerVisible']) && $endpoint === null;
         $reportUrl = !empty($m['customerInventory']) ? bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])
             : 'security.php?endpoint=' . ($endpoint['endpoint_ref'] ?? '') . '#security-computer-detail'; ?>
         <tr><td><a class="bd-device-name" href="agent.php?id=<?= (int)$agent['id'] ?>&amp;tab=actions#bitdefender-deploy"><?= e((string)($agent['display_name'] ?: $agent['hostname'])) ?></a><small><?= e((string)$agent['os_name']) ?> · Agent <?= e((string)$agent['agent_version']) ?></small></td>
           <td><?= e($m['clientNames'][(int)$agent['client_id']] ?? 'Unavailable') ?></td>
-          <td><?php if ($endpoint !== null): ?><a href="<?= e($reportUrl) ?>"><?= e(mp_security_gateway_protection_label($endpoint['protection_state'])) ?></a><small>Linked to this computer</small><?php else: ?><?= $m['visibleEndpoints'] === null ? 'Unavailable' : 'Not linked' ?><small>Protection is not inferred from inventory.</small><?php endif; ?></td>
+          <td><?php if ($endpoint !== null): ?><a href="<?= e($reportUrl) ?>"><?= e(mp_security_gateway_protection_label($endpoint['protection_state'])) ?></a><small>Linked to this computer</small><?php elseif ($needsClientReport): ?>Client report not loaded<small>Open this client's report to check protection.</small><?php else: ?><?= $m['visibleEndpoints'] === null ? 'Unavailable' : 'Not linked' ?><small>Protection is not inferred from inventory.</small><?php endif; ?></td>
           <td><?php if ($endpoint !== null): ?><a href="<?= e($reportUrl) ?>">Review protection</a>
+            <?php elseif ($needsClientReport): ?><a href="<?= e(bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])) ?>">Open client report</a>
             <?php elseif (stripos((string)$agent['os_name'], 'windows') === false): ?>Supported installation method needed
             <?php elseif (!mp_agent_supports_capability($agent, 'bitdefender_install')): ?><a href="agent.php?id=<?= (int)$agent['id'] ?>&amp;tab=actions">Update Milepost agent</a>
             <?php else: ?><a href="<?= e(bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])) ?>">Review installation</a><?php endif; ?></td></tr>
