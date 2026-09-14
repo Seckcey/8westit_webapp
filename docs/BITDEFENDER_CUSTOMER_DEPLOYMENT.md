@@ -100,6 +100,9 @@ Production reads confirmed the expected host and portal SHA, the unchanged Gatew
 customer sidecar table, and unchanged pilot totals: three failed receipts/jobs and one successful
 receipt/done job, with no pending installation. Live client-specific package reads and fresh
 customer deployment acceptance still require the activation and later endpoint approvals below.
+The existing five-minute worker ran after deployment at **2026-09-14 03:05:01 UTC** and reported
+`checked=0 advanced=0 unavailable=0 backlog=0 failed_tenants=0`. This confirms the scheduled
+worker remains operational; with no pending receipts, it does not prove a fresh deployment.
 
 Windows full repository testing is not reported as passing: Bash/WSL and CRLF baseline differences
 affect the harness, and endpoint protection removed the unrelated Westy test. Its deletion is not
