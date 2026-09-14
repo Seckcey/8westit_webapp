@@ -18,4 +18,34 @@
     if (empty) empty.hidden = visible !== 0;
   }
   filters.forEach(input => input.addEventListener('change', filterPackages));
+
+  const clientFilters = root.querySelector('[data-bd-client-filters]');
+  const clientSearch = root.querySelector('[data-bd-client-search]');
+  const clientStatus = root.querySelector('[data-bd-client-status]');
+  const clientRows = Array.from(root.querySelectorAll('[data-bd-client-row]'));
+  const clientCount = root.querySelector('[data-bd-client-count]');
+  const noClients = root.querySelector('[data-bd-no-clients]');
+  if (clientFilters && clientSearch && clientStatus) {
+    const indexedRows = clientRows.map(row => ({ row, text: [
+      row.querySelector('[data-bd-client-name]')?.textContent || '',
+      row.querySelector('[data-bd-company-name]')?.textContent || ''
+    ].join(' ').toLocaleLowerCase() }));
+    function filterClients() {
+      const search = clientSearch.value.trim().toLocaleLowerCase();
+      const status = clientStatus.value;
+      let visible = 0;
+      indexedRows.forEach(({ row, text }) => {
+        const connected = row.dataset.bdConnection === 'connected';
+        row.hidden = !text.includes(search) || (status === 'connected' && !connected)
+          || (status === 'needs_setup' && connected);
+        if (!row.hidden) visible++;
+      });
+      if (clientCount) clientCount.textContent = `${visible} of ${clientRows.length} clients shown`;
+      if (noClients) noClients.hidden = visible !== 0 || clientRows.length === 0;
+    }
+    clientSearch.addEventListener('input', filterClients);
+    clientStatus.addEventListener('change', filterClients);
+    clientFilters.hidden = false;
+    filterClients();
+  }
 })();

@@ -17,7 +17,7 @@ function mp_bd_workspace_render(array $m): void
         if ($endpoint['milepost_linked']) $byAgent[$endpoint['milepost_agent_id']] = $endpoint;
     }
     ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=1">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=2">
 <div class="bd-workspace">
   <div class="bd-heading">
     <div><h1><img class="bd-vendor-logo" src="assets/img/bitdefender-logo.png" alt="Bitdefender" width="192" height="30"></h1>
@@ -41,6 +41,9 @@ function mp_bd_workspace_render(array $m): void
       <a href="<?= e(mp_bd_workspace_url($key, $clientId)) ?>"<?= $tab === $key ? ' aria-current="page"' : '' ?>><?= e($label) ?></a>
     <?php endforeach; ?>
   </nav>
+  <?php if (($m['customerVisible'] ?? false) === true && $tab !== 'computers'): ?>
+    <p class="bd-setup-link"><a class="btn-primary" href="<?= e(mp_bd_workspace_url('computers')) ?>#client-connections">Map clients to Bitdefender</a></p>
+  <?php endif; ?>
   <?php if (!$m['connected'] || $summary === null): ?>
     <div class="bd-notice"><strong>Bitdefender reports are unavailable.</strong>
       <p>An administrator needs to check this workspace's connection and access. Computer inventory remains available below.</p></div>
@@ -63,7 +66,7 @@ function mp_bd_workspace_render(array $m): void
     <div class="bd-section-head"><h2>Available installation packages</h2><span>Windows · Managed Milepost computers</span></div>
     <?php if ($clientId > 0 && $m['packages'] === null): ?>
       <div class="bd-empty"><strong>Client installation packages are not connected yet.</strong>
-        <p>Account packages cannot be assumed to belong to this client. <a href="<?= e(mp_bd_workspace_url('products')) ?>">Review connected-account packages</a>.</p></div>
+        <p>Verify this client's company connection, then refresh its packages. <a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>#client-connection">Review client connection</a>.</p></div>
     <?php elseif ($m['packages'] === null): ?>
       <div class="bd-empty"><strong><?= $m['deployEnabled'] ? 'Packages could not be read.' : 'Deployment connection is not enabled.' ?></strong>
         <p>An administrator can check the separate deployment connection. Existing protection reports remain available in Clients & computers.</p></div>
@@ -95,6 +98,7 @@ function mp_bd_workspace_render(array $m): void
     <div class="bd-section-head"><h2>Clients & computers</h2><a href="security.php">Detailed protection reports</a></div>
     <?php mp_bd_customer_render($m); ?>
     <?php bd_customer_install_render($m); ?>
+    <h2 class="bd-secondary-heading" id="client-computers">Computers<?= $clientId > 0 ? ' for ' . e((string)$m['client']['name']) : '' ?></h2>
     <?php if (!$m['ledgerAvailable']): ?><p class="bd-notice">Deployment links could not be read. Provider evidence is shown without assuming a new link.</p><?php endif; ?>
     <?php if ($m['agentLimitReached']): ?><p class="bd-notice">This view is limited to the first 1,000 computers. Counts below cover the displayed records.</p><?php endif; ?>
     <div class="bd-table-scroll"><table><thead><tr><th>Computer</th><th>Client</th><th>Protection report</th><th>Next step</th></tr></thead><tbody>
@@ -153,6 +157,6 @@ function mp_bd_workspace_render(array $m): void
     <p class="bd-help">Managed Milepost computers are not MDR consumption. Included bundle components and the aggregate endpoint count must not become duplicate charges. Removing a computer does not erase earlier usage in the billing period.</p>
   <?php endif; ?>
 </div>
-<script src="assets/js/bitdefender.js?v=1" defer></script>
+<script src="assets/js/bitdefender.js?v=2" defer></script>
 <?php
 }
