@@ -8,15 +8,20 @@ here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-09-14 UTC.
 
-### Autonomous service first build — candidate, not activated
+### Autonomous service first build — internal pilot active
 
 Frankie authorized the first implementation toward unattended routine support.
-The candidate adds sampled Windows performance diagnostics, database-service
+The release adds sampled Windows performance diagnostics, database-service
 discovery and bounded same-customer case recall to the existing Westy workflow.
 Existing exact command approvals and independent recovery checks still apply.
-The paired Safeharbor/Coastmark candidate adds covered-service completion without
+The paired Safeharbor/Coastmark release adds covered-service completion without
 invented labor or an extra invoice. See [scope and validation](WESTY_AUTONOMOUS_SERVICE_2026_09_14.md).
-Production gates, repair authorization and pilot settings have not changed.
+Milepost `f17c5b0dd23dcde6c28d6f3b2b12081fdfdb5c04` is deployed. The
+owner-approved pilot is active for 8WV-FRANKIE only, with minute-by-minute workers
+and a verified working assistant connection. Live read-only job 4371 returned
+fresh performance counters. No eligible incident has completed; standing repair
+execution and confirmed customer delivery remain the next build. See the
+[production release and activation evidence](WESTY_INTERNAL_PILOT_RELEASE_2026_09_14.md).
 
 ### Bitdefender operational integration — closed out
 
