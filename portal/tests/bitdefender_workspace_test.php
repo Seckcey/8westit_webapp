@@ -93,4 +93,12 @@ ob_start(); mp_bd_workspace_render($model); $html = (string)ob_get_clean();
 bd_workspace_check(str_contains($html, '&lt;script&gt;bad&lt;/script&gt;') && !str_contains($html, '<script>bad</script>'), 'client labels cannot inject markup');
 bd_workspace_check(str_contains($html, 'Client-level license usage is not connected yet.') && !str_contains($html, 'Reported license slots used'), 'selected client never inherits account license counts');
 bd_workspace_check(!str_contains($html, 'method="post"'), 'the initial workspace has no commercial or deployment mutation');
+$directoryModel = $model;
+$directoryModel['query'] = ['tab' => 'computers']; $directoryModel['clientId'] = 0;
+$directoryModel['client'] = null; $directoryModel['customerVisible'] = true;
+$directoryModel['visibleAgents'] = [['id' => 11, 'client_id' => 21, 'display_name' => '',
+    'hostname' => 'Customer computer', 'os_name' => 'Windows 11', 'agent_version' => '1.25.2']];
+ob_start(); mp_bd_workspace_render($directoryModel); $html = (string)ob_get_clean();
+bd_workspace_check(str_contains($html, 'Client report not loaded') && !str_contains($html, 'Not linked'), 'absence from account inventory cannot claim a customer computer is unlinked');
+bd_workspace_check(str_contains($html, 'client_id=21&amp;agent_id=11#client-installation') && str_contains($html, 'Open client report'), 'all-clients computer routes to its own customer evidence before installation');
 echo "BITDEFENDER WORKSPACE TESTS PASSED ($passed checks)\n";
