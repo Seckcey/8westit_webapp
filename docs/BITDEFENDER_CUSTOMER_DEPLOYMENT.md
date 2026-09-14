@@ -1,8 +1,10 @@
 # Client-specific Bitdefender installation
 
 September 14, 2026 UTC. Source implementation and the exact production activation packet below
-are approved and deployed. Another endpoint installation remains a separate approval. Live package
-and review acceptance proves the client/company path, not a fresh installation or healthy protection.
+are approved and deployed. The subsequently authorized RPM-STEPH installation succeeded with fresh
+provider evidence at 04:30:04 UTC; see the [endpoint acceptance](deployment/RPM_STEPH_BITDEFENDER_2026_09_14.md).
+Any further endpoint installation remains separately scoped. The historical activation evidence
+below precedes the RPM installation and must be read with that later acceptance.
 
 ## Implemented behavior
 

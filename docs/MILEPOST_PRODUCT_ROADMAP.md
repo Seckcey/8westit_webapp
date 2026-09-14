@@ -6,7 +6,7 @@ here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-09-14 UTC.
 
-### Bitdefender workspace — client packages and deployment path live; fresh installation acceptance pending
+### Bitdefender workspace — RPM installation accepted; easier client mapping in release validation
 
 The approved Atera-style direction now has a dedicated primary-navigation workspace, deployed as
 `c9278787c83aeb584a52b8bef9089a382e2b2ea6` (PR #492) and verified signed in on September 13.
@@ -19,7 +19,7 @@ is implemented in PR #496 and Gateway PR #16, with the portal portion deployed a
 `13be3e172ce85a892cf19f5132707792b4d79d35`. Frankie approved the exact activation packet;
 Gateway migration 006, Milepost `bitdefender_customer_deployments`, and Gateway image `a34bdb4`
 are now live with unchanged credentials/allowlists. Signed-in client package/module reads and
-computer review pass. Existing installation blocks reinstall; no new endpoint installation ran.
+computer review pass. Existing installation blocks reinstall; the later RPM acceptance is recorded below.
 Product changes, bulk deployment
 and security usage invoicing remain incomplete. The reviewed scope and completed internal pilot are recorded in
 [`BITDEFENDER_CLIENT_CONNECTIONS.md`](BITDEFENDER_CLIENT_CONNECTIONS.md).
@@ -33,11 +33,14 @@ Frankie subsequently selected **RPM-STEPH** and authorized getting RPM's prerequ
 The native signed update to **1.25.2** succeeded at **2026-09-14T04:02:43Z**; that computer now
 advertises `bitdefender_install`. Original updater config and MSI bytes were restored after the
 single-computer opt-in was consumed. Fresh Defender telemetry reports real-time and tamper
-protection enabled with signatures less than a day old. Bitdefender installation is still pending:
-the provider rejects creating `RPM` because the name exists, but neither the connected partner's
-company catalogue nor its company/folder inventory exposes that account. Resolve the existing
-company in the signed-in provider console before selecting its package or connecting it to RPM;
-do not substitute the internal `8 West IT` company. See the
+protection enabled with signatures less than a day old before BEST installation. After signed-in
+company verification, the qualified **RPM - 8 West IT** company and its Secure Plus workstation
+package were prepared. Milepost connected RPM and installed only RPM-STEPH: receipt 6 / job 4353
+**succeeded at 04:30:04 UTC**, with fresh licensed BEST, current product/signatures, AV/EDR enabled
+and the MDR recommended workstation policy applied. MDR Foundations service is active; SOC response
+and compliance are not certified by this evidence. The searchable client mapping directory,
+setup/review filters and direct connection actions are implemented and awaiting portal release.
+See [mapping improvements](BITDEFENDER_CLIENT_MAPPING_UX.md) and the
 [RPM-STEPH preparation record](deployment/RPM_STEPH_BITDEFENDER_2026_09_14.md).
 Implementation scope, verification and runtime activation evidence live in
 [`BITDEFENDER_WORKSPACE_IMPLEMENTATION.md`](BITDEFENDER_WORKSPACE_IMPLEMENTATION.md).

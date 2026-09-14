@@ -1,6 +1,6 @@
 # RPM-STEPH Bitdefender preparation — September 14, 2026 UTC
 
-Status: **agent prerequisite complete; company resolution and Bitdefender deployment pending**.
+Status: **single-computer Bitdefender deployment succeeded at 04:30:04 UTC**.
 Frankie selected RPM-STEPH and then authorized getting RPM's missing prerequisites ready. That
 extends the earlier internal-client pilot only to RPM and this computer. No invoices, extra paid
 add-ons, broad rollout, credential expansion or compliance certification are implied.
@@ -47,7 +47,7 @@ The updater only increases versions, so restoring publication does not downgrade
 Root-only backup and receipt directory:
 `/srv/8west/apps/milepost/deploy-state/backups/rpm-steph-agent-20260914`.
 
-## Provider company conflict
+## Provider company conflict and resolution
 
 Read-only provider calls verify the already connected partner, **8 West Ventures**, supports
 `mspSecurePlus` among its allowed protection models and monthly subscriptions. This is partner
@@ -66,13 +66,40 @@ This is an unresolved provider name/visibility conflict; it must not be reported
 RPM does not exist anywhere. Protected operator records are retained root-only at
 `/srv/8west/apps/security-gateway/backups/rpm-steph-20260914`.
 
-The provider console currently requires interactive sign-in. The outstanding action is to
-identify the existing RPM account there and establish its exact ownership/access, then verify
-or configure its approved Secure Plus assignment and RPM-specific Windows package. No RPM
-mapping, package mutation, private installation-link request or BEST installation occurred.
-The internal client mapping, Gateway credential scopes and route allowlists remain unchanged.
+Frankie signed into GravityZone. The console also showed only the internal customer under the
+connected partner. A separately named, authorized customer **RPM - 8 West IT** was then created
+under that verified partner; readback confirmed exact parent, customer type, management access,
+enforced 2FA, monthly Endpoint Security, `mspSecurePlus` and MDR Foundations. This resolves the
+local setup without claiming ownership of any inaccessible company named RPM.
 
-Once the exact company is resolved, use Milepost's normal client connection and single-computer
-install review with explicit module/removal evidence. Verify RPM-company enrollment, policy,
-installed and active protection, licensing and actual MDR status after installation. An exit
-code or newly present service alone cannot close deployment acceptance.
+The RPM-owned **RPM - Windows Workstation - Secure Plus** package enables antivirus, advanced
+threat control, exploit/network protection, firewall, web/content protection and EDR. Competing
+antivirus removal is explicitly enabled and was disclosed before installation. Device control,
+relay/Exchange roles and power-user mode are disabled; no optional paid add-ons were selected.
+One initial package request was rejected for conflicting legacy/modern module fields. The
+corrected request succeeded, and exact company/package ownership and modules were read back.
+No Gateway code, credential scopes or route allowlists changed.
+
+## Signed-in installation and fresh provider acceptance
+
+Milepost's normal administrator form connected client 1 RPM to that company with the exact
+typed confirmation. Its single-computer package review submitted **receipt 6 / job 4353** for
+agent 7 RPM-STEPH at **04:19:08 UTC**. No other computer installation was requested. The job
+used the existing authenticated claim and private-link delivery path; no private URL was
+copied into operator files or documentation. Installing began at 04:19:48; the receipt reached
+awaiting enrollment at 04:25:03, then **succeeded at 04:30:04**. The canonical job is `done`.
+
+Fresh GravityZone evidence identifies exactly RPM-STEPH in the RPM company, managed and licensed,
+BEST **8.26.9.664**, product/signatures not outdated, and the applied
+**RPM - 8 West IT - MDR recommended (workstation)** policy. Antivirus, EDR, anti-tampering,
+firewall, exploit and network protection report enabled. The first update timestamp arrived
+naturally at provider-local `2026-09-13T21:28:03`; no forced update or weakened evidence gate
+was needed. The UI reports **Without issues**. Milepost's signed-in view subsequently shows
+**Done — confirmed by Bitdefender**, **Security software current**, active license and refuses
+reinstall over the working product.
+
+GravityZone's MDR service page independently lists RPM as **Active — MDR Foundations for MSP**.
+This verifies service activation, not a tested SOC response or compliance certification. Actual
+supplier recurring charges remain unverified; the $5.70 allowance is still provisional. Root-only
+provider/operator evidence remains in the directory above. Original internal bindings and all
+other endpoint installation receipts were preserved.
