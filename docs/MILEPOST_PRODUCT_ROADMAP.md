@@ -29,7 +29,16 @@ current Rain invoice and bundle verification. Included components must not be ch
 no invoices or charges are authorized. See [pricing](BITDEFENDER_PRICING_OPTIONS.md).
 The [client deployment slice](BITDEFENDER_CUSTOMER_DEPLOYMENT.md) adds isolated company packages,
 immutable job receipts and provider reconciliation. Its migrations and Gateway activation passed;
-a separately approved computer/package canary is still needed to prove a fresh installation.
+Frankie subsequently selected **RPM-STEPH** and authorized getting RPM's prerequisites ready.
+The native signed update to **1.25.2** succeeded at **2026-09-14T04:02:43Z**; that computer now
+advertises `bitdefender_install`. Original updater config and MSI bytes were restored after the
+single-computer opt-in was consumed. Fresh Defender telemetry reports real-time and tamper
+protection enabled with signatures less than a day old. Bitdefender installation is still pending:
+the provider rejects creating `RPM` because the name exists, but neither the connected partner's
+company catalogue nor its company/folder inventory exposes that account. Resolve the existing
+company in the signed-in provider console before selecting its package or connecting it to RPM;
+do not substitute the internal `8 West IT` company. See the
+[RPM-STEPH preparation record](deployment/RPM_STEPH_BITDEFENDER_2026_09_14.md).
 Implementation scope, verification and runtime activation evidence live in
 [`BITDEFENDER_WORKSPACE_IMPLEMENTATION.md`](BITDEFENDER_WORKSPACE_IMPLEMENTATION.md).
 

@@ -221,3 +221,15 @@ compatible computer and exact package/removal approval. Existing endpoints must 
 adoption rather than reinstalled merely to test this path. Current protection and MDR monitoring
 remain unproven by the infrastructure activation; supplier terms/bundle assignment and billing
 remain outside this slice.
+
+## Subsequently authorized RPM-STEPH preparation
+
+Frankie named RPM-STEPH and authorized getting RPM ready. Its signed native agent update to
+1.25.2 succeeded at **2026-09-14T04:02:43Z**, with `bitdefender_install` advertised and the
+one-computer opt-in consumed. Original updater config and MSI bytes were restored. Fresh
+Defender telemetry reports active real-time/tamper protection and current signatures.
+The remaining gate is a provider company conflict: creating `RPM` returns “Name already exist,”
+but the connected partner's company and folder inventories do not expose it. Interactive
+provider sign-in is needed to resolve the account before mapping or installing. No BEST job or
+private link was issued. Details and the bounded continuation are in the
+[RPM-STEPH record](deployment/RPM_STEPH_BITDEFENDER_2026_09_14.md).
