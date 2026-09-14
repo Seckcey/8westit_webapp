@@ -79,14 +79,14 @@ test('deployment cannot be expressed as a generic command payload', () => {
 });
 
 test('only provider evidence can close a deployment', () => {
-  // succeeded must be reachable from edr_active and from nothing else. An agent-reported state
+  // Success may follow either legacy EDR or customer package modules. An agent-reported state
   // reaching succeeded would mean "the installer exited 0" was accepted as "the endpoint is
   // protected", which is the exact failure this slice is designed to prevent.
   assert.match(DEPLOY, /'edr_active' => \['succeeded'\]/);
   const forward = DEPLOY.slice(DEPLOY.indexOf('$forward = ['), DEPLOY.indexOf('];', DEPLOY.indexOf('$forward = [')));
   const producers = forward.split('\n').filter((line) => line.includes("'succeeded'"));
-  assert.equal(producers.length, 1, `succeeded is reachable from more than one state:\n${producers.join('\n')}`);
-  assert.ok(producers[0].includes("'edr_active'"), producers[0]);
+  assert.equal(producers.length, 2, `unexpected success producer:\n${producers.join('\n')}`);
+  assert.ok(producers.every(line => /'(edr_active|modules_active)' =>/.test(line)));
 });
 
 test('only provider evidence, read by the reconcile loop, moves a deployment past the install', () => {
@@ -370,7 +370,7 @@ test('every intent-id prefix the deployment path asks for is one the generator a
       assert.ok(allowed.has(m[1]), `${file} asks the intent generator for '${m[1]}', which it refuses`);
     }
   }
-  assert.match(STORE, /mp_security_gateway_intent_id\('idem'\),\s*mp_security_gateway_intent_id\('corr'\)/,
+  assert.match(STORE, /mp_security_gateway_intent_id\('idem'\),\s*\$review\['correlation_id'\] \?\? mp_security_gateway_intent_id\('corr'\)/,
     'the request handler must mint idem + corr');
 });
 

@@ -17,13 +17,14 @@ declare(strict_types=1);
 require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/jobs.php';
 require_once __DIR__ . '/bitdefender_deploy.php';
+require_once __DIR__ . '/bitdefender_customer_deploy_store.php';
 
 /** Typed refusal when a deployment cannot be created for this endpoint right now. */
 final class MpBitdefenderDeployRefused extends RuntimeException {}
 
 /** The columns a caller may read. No ticket, no link, ever. */
 const MP_BD_DEPLOY_COLUMNS =
-    'id, tenant_id, agent_id, package_ref, package_name, removes_competitors, state, state_reason,
+    'id, tenant_id, agent_id, idempotency_key, package_ref, package_name, removes_competitors, state, state_reason,
      job_id, correlation_id, requested_by, link_issued_at, link_delivered_at, installer_exit_code,
      endpoint_ref, match_confidence, created_at, updated_at';
 
@@ -99,7 +100,8 @@ function bd_deploy_create(
     array $package,
     int $userId,
     string $idempotencyKey,
-    string $correlationId
+    string $correlationId,
+    ?array $customer = null
 ): array {
     $packageRef = (string)($package['package_ref'] ?? '');
     $packageName = (string)($package['name'] ?? '');
@@ -120,6 +122,25 @@ function bd_deploy_create(
         throw new RuntimeException('bd_deploy_create: could not start transaction');
     }
     try {
+        if ($customer !== null) {
+            $activeTenant = $pdo->prepare('SELECT status FROM tenants WHERE id = ? FOR UPDATE');
+            $activeTenant->execute([$tenantId]);
+            if ($activeTenant->fetchColumn() !== 'active') throw new MpBitdefenderDeployRefused('customer_ownership_changed');
+            $owner = bd_customer_agent_owner($pdo, $agentId, true);
+            if ($owner === null || !bd_customer_owner_matches($owner, $customer, bd_deploy_tenant_slug($pdo, $tenantId) ?? '')) throw new MpBitdefenderDeployRefused('customer_ownership_changed');
+            $duplicate = tenant_prepare($pdo, 'SELECT ' . MP_BD_DEPLOY_COLUMNS . ' FROM bitdefender_deployments WHERE tenant_id = :tenant AND idempotency_key = :intent');
+            $duplicate->execute(['tenant' => $tenantId, 'intent' => $idempotencyKey]);
+            $previous = $duplicate->fetch();
+            if (is_array($previous)) {
+                $prior = bd_customer_receipt($pdo, $previous);
+                if ((int)$previous['agent_id'] !== $agentId || (int)$previous['requested_by'] !== $userId
+                    || $previous['package_ref'] !== $packageRef || $prior === null
+                    || !bd_customer_binding_same($prior['binding'], $customer['binding'])
+                    || $prior['package']['facts_hash'] !== $package['facts_hash']) throw new MpBitdefenderDeployRefused('customer_request_changed');
+                if ($ownTransaction) $pdo->commit();
+                return ['deployment_id' => (int)$previous['id'], 'job_id' => (int)$previous['job_id'], 'ticket' => '', 'duplicate' => true];
+            }
+        }
         $insert = tenant_prepare($pdo, 'INSERT INTO bitdefender_deployments
             (tenant_id, agent_id, package_ref, package_name, removes_competitors, state, state_reason,
              correlation_id, idempotency_key, requested_by, ticket_hash, created_at, updated_at)
@@ -148,6 +169,23 @@ function bd_deploy_create(
         if (!is_string($payload)) throw new RuntimeException('bd_deploy_create: payload encode failed');
 
         $jobId = mp_job_insert($pdo, $agentId, $userId, bd_deploy_job_type(), $payload);
+
+        if ($customer !== null) {
+            $owner = bd_customer_agent_owner($pdo, $agentId, true);
+            $slug = bd_deploy_tenant_slug($pdo, $tenantId);
+            if (!str_starts_with($idempotencyKey, 'bdc-') || $owner === null || $slug === null
+                || !bd_customer_binding_valid($customer['binding'] ?? null)
+                || !bd_customer_owner_matches($owner, $customer, $slug)
+                || bd_customer_package($package) === null) throw new MpBitdefenderDeployRefused('customer_ownership_changed');
+            $bound = tenant_prepare($pdo, 'INSERT INTO bitdefender_customer_deployments
+                (tenant_id, deployment_id, client_id, job_id, tenant_slug, customer_id, company_ref, mapping_revision, package_facts)
+                VALUES (:tenant, :deployment, :client, :job, :slug, :customer, :company, :revision, :facts)');
+            $bound->execute(['tenant' => $tenantId, 'deployment' => $deploymentId, 'client' => $owner['client_id'], 'job' => $jobId,
+                'slug' => $slug, 'customer' => $customer['binding']['customer_id'], 'company' => $customer['binding']['company_ref'],
+                'revision' => $customer['binding']['mapping_revision'], 'facts' => json_encode($package, JSON_THROW_ON_ERROR)]);
+        } elseif (str_starts_with($idempotencyKey, 'bdc-')) {
+            throw new MpBitdefenderDeployRefused('customer_mapping_changed');
+        }
 
         $link = tenant_prepare($pdo, 'UPDATE bitdefender_deployments
                SET job_id = :job, state = \'authorized\', updated_at = NOW()
@@ -339,6 +377,14 @@ function bd_deploy_recover_from_job(PDO $pdo, array $deployment): array
 {
     $id = (int)$deployment['id'];
     if (!in_array((string)$deployment['state'], bd_deploy_agent_ladder(), true)) return $deployment;
+    $receipt = bd_customer_receipt($pdo, $deployment);
+    if ($receipt !== null) {
+        $owner = bd_customer_agent_owner($pdo, (int)$deployment['agent_id']);
+        if ($owner === null || !bd_customer_owner_matches($owner, $receipt, bd_deploy_tenant_slug($pdo, tenant_require()) ?? '')) {
+            bd_deploy_transition($pdo, $id, 'failed', 'customer_ownership_changed', null, 'reconcile');
+            return bd_deploy_by_id($pdo, $id) ?? $deployment;
+        }
+    }
     $job = bd_deploy_job_result($pdo, $deployment);
     $code = $job === null ? null : bd_deploy_outcome_from_job($job);
     if ($code === null) return $deployment;
@@ -417,6 +463,9 @@ function bd_deploy_reconcile(
     $state = (string)$deployment['state'];
     $result = ['deployment' => $deployment, 'endpoint' => null, 'choices' => [], 'advanced' => []];
     if (!in_array($state, bd_deploy_reconcile_states(), true)) return $result;
+    if (bd_customer_receipt($pdo, $deployment) !== null) {
+        return bd_customer_reconcile($pdo, $agentRow, $deployment, $slug);
+    }
 
     $ref = $deployment['endpoint_ref'] ?? null;
     if (!is_string($ref) || !mp_security_gateway_reference_valid($ref, 'endpoint')) {
@@ -544,21 +593,35 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
     // has never seen is eligible; one it reports on is never reinstalled over.
     $endpointRef = $deployment['endpoint_ref'] ?? null;
     if ($providerEndpoint === null && is_string($endpointRef) && mp_security_gateway_reference_valid($endpointRef, 'endpoint')) {
-        $detail = mp_security_gateway_read_endpoint($slug, $endpointRef, $rawConfig);
+        $receipt = bd_customer_receipt($pdo, $deployment);
+        $detail = $receipt === null ? mp_security_gateway_read_endpoint($slug, $endpointRef, $rawConfig)
+            : bd_customer_current_endpoint($pdo, $deployment, $receipt, $slug, $rawConfig);
         if (($detail['ok'] ?? false) === true && is_array($detail['data'] ?? null)) {
             $providerEndpoint = $detail['data'];
         }
     }
 
     $eligibility = bd_deploy_eligibility($agentRow, $providerEndpoint, $deployment);
+    $customer = null;
     require_once __DIR__ . '/bitdefender_customers.php';
-    if ($eligibility['ok'] && mp_bd_customer_deployment_pending($rawConfig, $slug)) {
-        $eligibility = ['ok' => false, 'reason' => 'customer_deployment_not_connected'];
-    }
-
     $packages = [];
     $catalogueError = null;
-    if ($eligibility['ok']) {
+    if (mp_bd_customer_deployment_pending($rawConfig, $slug)) {
+        $owner = bd_customer_storage_ready($pdo) ? bd_customer_agent_owner($pdo, (int)$agentRow['id']) : null;
+        $catalogue = $owner === null ? ['ok' => false] : bd_customer_read($slug, $owner['suite_customer_id'], 'packages', $rawConfig);
+        $inventory = $owner === null ? ['ok' => false] : bd_customer_read($slug, $owner['suite_customer_id'], 'endpoints', $rawConfig);
+        if (($catalogue['ok'] ?? false) !== true || ($inventory['ok'] ?? false) !== true
+            || !bd_customer_binding_same($catalogue['binding'] ?? [], $inventory['binding'] ?? [])) {
+            $eligibility = ['ok' => false, 'reason' => 'customer_evidence_unavailable'];
+        } else {
+            $packages = $catalogue['data'];
+            $customer = ['binding' => $catalogue['binding'], 'client_id' => (int)$owner['client_id'], 'owner' => $owner];
+            $candidates = bd_deploy_match_candidates($agentRow, $inventory['data']);
+            if ($eligibility['ok'] && ($candidates['owned'] !== null || $candidates['name'] !== [] || $candidates['fqdn'] !== [])) {
+                $eligibility = ['ok' => false, 'reason' => 'already_protected'];
+            }
+        }
+    } elseif ($eligibility['ok']) {
         $catalogue = mp_security_gateway_read_packages($slug, $rawConfig);
         if (($catalogue['ok'] ?? false) === true && is_array($catalogue['data'] ?? null)) {
             $packages = $catalogue['data'];
@@ -569,6 +632,7 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
 
     return [
         'packages' => $packages,
+        'customer' => $customer,
         'eligibility' => $eligibility,
         'deployment' => $deployment,
         'history' => $history,
@@ -607,10 +671,10 @@ function bd_deploy_handle_request(
     if (!bd_deploy_role_allowed($user, $rawConfig)) {
         return ['err', 'Only an administrator can deploy Bitdefender to a computer.'];
     }
-    if (!hash_equals(bd_deploy_confirmation(), (string)($post['confirm'] ?? ''))) {
+    if (!is_string($post['confirm'] ?? null) || !hash_equals(bd_deploy_confirmation(), $post['confirm'])) {
         return ['err', 'Type ' . bd_deploy_confirmation() . ' exactly to confirm this deployment.'];
     }
-    $packageRef = (string)($post['package_ref'] ?? '');
+    $packageRef = $post['package_ref'] ?? null;
     if (!mp_security_gateway_reference_valid($packageRef, 'package')) {
         return ['err', 'Choose an installation package.'];
     }
@@ -619,7 +683,7 @@ function bd_deploy_handle_request(
     if ($context === null) {
         return ['err', 'Bitdefender deployment is not available for this tenant.'];
     }
-    if (!$context['eligibility']['ok']) {
+    if (!$context['eligibility']['ok'] && !($context['customer'] !== null && $context['eligibility']['reason'] === 'deployment_in_flight')) {
         return ['err', bd_deploy_reason_text($context['eligibility']['reason'])];
     }
     $chosen = null;
@@ -628,6 +692,14 @@ function bd_deploy_handle_request(
     }
     if ($chosen === null) {
         return ['err', 'That installation package is no longer offered. Refresh the page and choose again.'];
+    }
+
+    $review = null;
+    if ($context['customer'] !== null) {
+        $review = bd_customer_review_selection($_SESSION ?? [], $post['review_token'] ?? null, $context['customer']['owner'], $context['customer']['binding'], $chosen);
+        if ($review === null) return ['err', 'The client connection or package changed, or this review expired. Refresh and review the installation again.'];
+        if ($context['eligibility']['reason'] === 'deployment_in_flight'
+            && ($context['deployment']['idempotency_key'] ?? '') !== $review['idempotency_key']) return ['err', bd_deploy_reason_text('deployment_in_flight')];
     }
 
     try {
@@ -639,15 +711,17 @@ function bd_deploy_handle_request(
             // The generator accepts exactly two prefixes; the canary's first click (2026-09-13)
             // found this call asking for others and the whole request collapsing to "could not
             // be started". The guard now checks every call site against the generator's list.
-            mp_security_gateway_intent_id('idem'),
-            mp_security_gateway_intent_id('corr')
+            $review['idempotency_key'] ?? mp_security_gateway_intent_id('idem'),
+            $review['correlation_id'] ?? mp_security_gateway_intent_id('corr'),
+            $context['customer']
         );
     } catch (MpBitdefenderDeployRefused $e) {
-        return ['err', bd_deploy_reason_text('deployment_in_flight')];
+        return ['err', bd_deploy_reason_text($e->getMessage())];
     } catch (Throwable $e) {
         return ['err', 'The deployment could not be started. Nothing was sent to the computer.'];
     }
 
+    if (($created['duplicate'] ?? false) === true) return ['ok', 'This installation request is already recorded. No second job was created.'];
     audit(
         (int)$user['id'],
         (int)$agentRow['id'],
@@ -694,6 +768,7 @@ function bd_deploy_handle_match_confirmation(
     if (is_string($existing) && $existing !== '') {
         return ['err', 'This computer is already linked to its Bitdefender record.'];
     }
+    if (bd_customer_receipt($pdo, $deployment) !== null) return bd_customer_confirm_match($pdo, $agentRow, $deployment, $user, $post['endpoint_ref'] ?? null, $slug, $rawConfig);
     $listing = mp_security_gateway_read_endpoints($slug, $rawConfig);
     if (($listing['ok'] ?? false) !== true || !is_array($listing['data'] ?? null)) {
         return ['err', 'Milepost could not read Bitdefender right now. Try again shortly.'];
@@ -729,6 +804,10 @@ function bd_deploy_reason_text(string $reason): string
         'deployment_in_flight' => 'A Bitdefender deployment is already running on this computer. Wait for it to finish.',
         'capability_missing' => 'This computer Milepost agent cannot install Bitdefender yet. It needs the newer agent.',
         'customer_deployment_not_connected' => 'Client deployment is not connected yet. The existing account package cannot be used for this client.',
+        'customer_evidence_unavailable' => 'Current client packages and computer evidence are unavailable. Verify the client connection and deployment storage, then refresh.',
+        'customer_ownership_changed' => 'This computer was moved or archived. Review its current client before starting another installation.',
+        'customer_mapping_changed', 'customer_package_changed', 'customer_request_changed' => 'The client connection or selected package changed. Review a fresh installation request.',
+        'customer_authorization_changed' => 'The requesting administrator no longer has permission to install.',
         'agent_version_unsupported' => 'This computer Milepost agent is too old to install Bitdefender. Update the agent first.',
         'platform_not_allowed', 'unknown_platform' => 'Bitdefender deployment from Milepost is for Windows computers only.',
         'endpoint_archived' => 'This computer is archived.',
@@ -750,6 +829,7 @@ function bd_deploy_state_text(string $state): string
         'awaiting_enrollment' => 'Installed — waiting for Bitdefender to show this computer',
         'policy_applied' => 'Bitdefender shows this computer with its policy applied',
         'edr_active' => 'Protection modules and EDR are active',
+        'modules_active' => 'Selected package modules confirmed by Bitdefender',
         'succeeded' => 'Done — confirmed by Bitdefender',
         'failed' => 'Failed',
         'canceled' => 'Canceled',

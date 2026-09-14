@@ -1,8 +1,9 @@
-# Bitdefender pricing options — proposed, not activated
+# Bitdefender pricing — approved standard, billing not activated
 
-Prepared September 13, 2026 Pacific time. Frankie approved the internal company-connection pilot
-and asked for profitable pricing options. He recalls approximately $5.50 monthly supplier cost;
-he has not approved a retail rate, customer billing, or a provider product change.
+Updated September 13, 2026 Pacific time. Frankie approved **$15 per device per month** as the
+standard Secure Plus selling price, for the intended **AV/EPP, EDR and MDR Foundations** bundle.
+That decision does not authorize invoices, customer charges, license purchases or provider changes.
+The supplier allowance remains provisional and configurable; it is separate from the approved rate.
 
 ## What the supplier evidence supports
 
@@ -23,14 +24,15 @@ AV, EDR, and MDR components. Separately licensed optional products need separate
 
 ## Cost-based retail options
 
-These are proposed prices, not claimed market averages. Use a provisional **$5.70 per device
+The standard $15 rate is approved; other rows remain comparison options, not approved discounts
+or separate product prices. Use a provisional **$5.70 per device
 per month** supplier allowance for comparison. Rain's actual fee is not necessarily a fixed $0.17
 per device: confirm payment method, fee basis, quantity rounding and invoice treatment.
 
 | Retail per device/month | Contribution after provisional supplier cost | Margin before other delivery costs | Suggested use |
 | --- | --- | --- | --- |
 | $12 | $6.30 | 52.5% | Negotiated volume or an existing managed-service bundle |
-| **$15** | **$9.30** | **62.0%** | **Recommended initial standard price** |
+| **$15** | **$9.30** | **62.0%** | **Approved standard Secure Plus price** |
 | $18 | $12.30 | 68.3% | Standalone managed service when its additional support/reporting scope is defined |
 
 Margin is `(retail - supplier cost) / retail`; contribution is not net profit. These figures
@@ -40,8 +42,8 @@ provisional $570 supplier allowance. With another $2/device of monthly delivery 
 would fall to $730 and margin to 48.7%. If desired margin is 60%, supplier cost alone implies a
 $14.25 floor; total delivery cost must be used before treating that as a sustainable floor.
 
-Recommend starting proposals at **$15/device/month**, with $12 available only when volume or
-the wider service agreement supports it. Define onboarding, policy review, health monitoring,
+Use **$15/device/month** as the standard. Any negotiated discount needs its own agreement approval.
+Define onboarding, policy review, health monitoring,
 customer communication and incident-response responsibilities explicitly. Bitdefender's MDR
 service must not be sold as unlimited 8 West breach recovery, guaranteed prevention, or automatic
 proof that every endpoint is enrolled. Do not promise optional patching, encryption or XDR unless
@@ -54,10 +56,14 @@ accepted SKU, unit basis, monthly cutoff, removals, minimums, fee treatment and 
 Current provider usage shows separate endpoint, EDR and MDR quantities; do not assume each is a
 separate purchased line, and never charge the aggregate endpoint control total as another SKU.
 
-Record the chosen retail rate and service scope on each Coastmark agreement, not as a universal
-Milepost constant. Invoice from immutable client/product/period usage with adjustment/reversal
+Record the approved standard and each accepted service scope on its Coastmark agreement. Store
+supplier unit cost, fee treatment and effective dates as configurable commercial inputs when billing
+is implemented; never hard-code the provisional $5.70 into Milepost or derive charges from package
+module switches. Included AV/EPP, EDR and MDR Foundations must not be billed again as add-ons.
+Invoice from immutable client/product/period usage with adjustment/reversal
 handling. Managed-computer counts, a requested installation and the company mapping itself are
 not licensed-product consumption. Unknown or stale evidence blocks automatic charging.
 
-This document activates no price or invoice. Client-specific installation, product selection,
-bulk deployment and the security usage billing adapter remain separate implementation work.
+The selling-price decision is approved; invoice execution remains unauthorized. Client-specific
+installation is implemented in the [next slice](BITDEFENDER_CUSTOMER_DEPLOYMENT.md), with production
+activation tracked separately. Bulk deployment and the security usage billing adapter remain deferred.

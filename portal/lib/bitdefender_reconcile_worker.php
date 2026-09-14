@@ -2,21 +2,23 @@
 declare(strict_types=1);
 require_once __DIR__ . '/bitdefender_workspace_store.php';
 
-/** Only already-linked, provider-owned states. Never auto-match, queue, install, or retry. */
+/** Legacy linked receipts plus customer receipts with an immutable company boundary. No new jobs. */
 function bd_worker_candidates(PDO $pdo, int $afterId = 0): array
 {
     $st = tenant_prepare($pdo, 'SELECT d.id, d.agent_id FROM bitdefender_deployments d
-        JOIN agents a ON a.id = d.agent_id AND a.tenant_id = :agent_tenant
-        WHERE d.tenant_id = :tenant AND a.is_archived = 0 AND d.id > :after_id
-          AND d.endpoint_ref IS NOT NULL
-          AND d.state IN (\'reboot_required\',\'awaiting_enrollment\',\'policy_applied\',\'edr_active\')
+        LEFT JOIN agents a ON a.id = d.agent_id AND a.tenant_id = :agent_tenant
+        WHERE d.tenant_id = :tenant AND d.id > :after_id
+          AND ((a.is_archived = 0 AND d.endpoint_ref IS NOT NULL
+            AND d.state IN (\'reboot_required\',\'awaiting_enrollment\',\'policy_applied\',\'edr_active\'))
+            OR (d.idempotency_key LIKE \'bdc-%\' AND d.state IN
+              (\'authorized\',\'link_acquired\',\'delivered\',\'downloading\',\'verified\',\'installing\',\'reboot_required\',\'awaiting_enrollment\',\'policy_applied\',\'modules_active\')))
         ORDER BY d.id LIMIT 51');
     $st->execute(['tenant' => tenant_require(), 'agent_tenant' => tenant_require(), 'after_id' => $afterId]);
     return $st->fetchAll() ?: [];
 }
 
 /** Bounded pass with injectable provider reads; all writes use the existing state machine. */
-function bd_worker_run_tenant(PDO $pdo, string $slug, callable $readEndpoint, int $budgetSeconds = 40): array
+function bd_worker_run_tenant(PDO $pdo, string $slug, callable $readEndpoint, int $budgetSeconds = 40, ?callable $readCustomer = null): array
 {
     $result = ['checked' => 0, 'advanced' => 0, 'unavailable' => 0, 'backlog' => false];
     $deadline = microtime(true) + max(1, min(45, $budgetSeconds));
@@ -37,6 +39,13 @@ function bd_worker_run_tenant(PDO $pdo, string $slug, callable $readEndpoint, in
             $st->execute(['agent' => (int)$candidate['agent_id'], 'tenant' => $tenant]);
             $agent = $st->fetch();
             $deployment = bd_deploy_by_id($pdo, $after);
+            if (is_array($deployment) && str_starts_with((string)($deployment['idempotency_key'] ?? ''), 'bdc-')) {
+                $deployment = bd_deploy_recover_from_job($pdo, $deployment);
+                $reconciled = bd_customer_reconcile($pdo, is_array($agent) ? $agent : [], $deployment, $slug, $readCustomer);
+                $result['checked']++; $result['advanced'] += count($reconciled['advanced']);
+                if (!$reconciled['provider_available']) $result['unavailable']++;
+                continue;
+            }
             if (!is_array($agent) || !is_array($deployment)
                 || (int)$deployment['agent_id'] !== (int)$agent['id']
                 || !in_array($deployment['state'], bd_deploy_reconcile_states(), true)

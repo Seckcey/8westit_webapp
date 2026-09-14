@@ -442,6 +442,12 @@ if [[ "$selection" == "bitdefender_deployments" ]]; then
   [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]]     || { echo "REFUSED: sync and hash-check the Bitdefender deployments server migration tools for the exact target SHA first"; exit 1; }
   echo "server migration tooling sync attestation accepted"
 fi
+if [[ "$selection" == "bitdefender_customer_deployments" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]]     || { echo "REFUSED: Bitdefender customer deployments migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST BITDEFENDER CUSTOMER DEPLOYMENTS TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]]     || { echo "REFUSED: sync and hash-check the Bitdefender customer deployments server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
 
 if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
   case "${MP_MIGRATION_SELECTION:-}" in
@@ -559,6 +565,9 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
       ;;
     bitdefender_deployments)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST BITDEFENDER DEPLOYMENTS MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST BITDEFENDER DEPLOYMENTS MIGRATION'"; exit 1; }
+      ;;
+    bitdefender_customer_deployments)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST BITDEFENDER CUSTOMER DEPLOYMENTS MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST BITDEFENDER CUSTOMER DEPLOYMENTS MIGRATION'"; exit 1; }
       ;;
     *)
       echo "REFUSED: unknown migration selection" >&2; exit 1 ;;

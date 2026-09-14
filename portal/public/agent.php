@@ -1169,6 +1169,8 @@ $render_bitdefender = function () use ($bdContext, $csrf): void {
       <p class="muted">Milepost could not read the installation packages right now. Try again shortly.</p>
     <?php elseif (!$bdContext['may_request']): ?>
       <p class="muted">Only an administrator can start a Bitdefender deployment on this computer.</p>
+    <?php elseif (($bdContext['customer'] ?? null) !== null): ?>
+      <p><a class="btn" href="<?= e('bitdefender.php?tab=computers&client_id=' . (int)$agent['client_id'] . '&agent_id=' . (int)$agent['id'] . '#client-installation') ?>">Review client installation in Bitdefender</a></p>
     <?php else: ?>
       <form method="post" onsubmit="return confirm('Install Bitdefender on this computer?');">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">

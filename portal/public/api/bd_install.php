@@ -51,6 +51,7 @@ if (!is_int($jobId) || $jobId <= 0 || !is_string($action) || !in_array($action, 
 
 $pdo = db();
 $agentId = (int)$agent['id'];
+header('Cache-Control: no-store, private');
 
 // The job must be one this agent actually holds. A deployment whose job is not running is not
 // entitled to a link: the agent either has not claimed it or has already finished with it.
@@ -93,7 +94,17 @@ if ($action === 'link') {
     // The requesting operator is replayed as the actor so the gateway's audit names the human who
     // authorized this deployment, not the machine collecting the link.
     $requestedBy = (int)$deployment['requested_by'];
-    $result = mp_security_gateway_installation_link(
+    $validation = bd_customer_validate_job($pdo, $deployment, $rawConfig);
+    if (!$validation['ok']) {
+        if (($validation['retryable'] ?? false) !== true) bd_deploy_transition($pdo, $deploymentId, 'failed', $validation['error'], null, 'agent');
+        json_err('Deployment authorization unavailable', 409);
+    }
+    // Verify the ticket before any provider issuance, including exact retries.
+    $ticketCheck = tenant_prepare($pdo, 'SELECT id FROM bitdefender_deployments WHERE tenant_id = :tenant AND id = :id
+        AND agent_id = :agent AND ticket_hash = :ticket AND link_delivered_at IS NULL AND state IN (\'authorized\',\'link_acquired\')');
+    $ticketCheck->execute(['tenant' => tenant_require(), 'id' => $deploymentId, 'agent' => $agentId, 'ticket' => bd_deploy_ticket_hash($ticket)]);
+    if (!$ticketCheck->fetchColumn()) json_err('Not found', 404);
+    $result = $validation['receipt'] !== null ? bd_customer_installation_link($deployment, $validation['receipt'], $rawConfig) : mp_security_gateway_installation_link(
         $tenantSlug,
         (string)$deployment['package_ref'],
         ['id' => $requestedBy, 'role' => 'admin'],
@@ -106,13 +117,17 @@ if ($action === 'link') {
         bd_deploy_transition($pdo, $deploymentId, 'failed', 'link_unavailable', null, 'agent');
         json_err('Deployment is unavailable', 502);
     }
-    bd_deploy_mark_link_issued($pdo, $deploymentId);
-
-    // Atomic one-shot. If this returns false the ticket was wrong, already spent, or the
-    // deployment moved on — in every case the agent gets nothing.
-    if (!bd_deploy_consume_ticket($pdo, $deploymentId, $agentId, $ticket)) {
-        json_err('Not found', 404);
-    }
+    // Fence moves, archival and concurrent ticket requests through the final handoff transaction.
+    $pdo->beginTransaction();
+    try {
+        $tenantLock = $pdo->prepare('SELECT status FROM tenants WHERE id = ? FOR UPDATE'); $tenantLock->execute([tenant_require()]);
+        $owner = $validation['receipt'] === null ? null : bd_customer_agent_owner($pdo, $agentId, true);
+        if ($tenantLock->fetchColumn() !== 'active' || ($validation['receipt'] !== null
+            && ($owner === null || !bd_customer_owner_matches($owner, $validation['receipt'], $tenantSlug)))) throw new RuntimeException('Ownership changed');
+        bd_deploy_mark_link_issued($pdo, $deploymentId);
+        if (!bd_deploy_consume_ticket($pdo, $deploymentId, $agentId, $ticket)) throw new RuntimeException('Ticket unavailable');
+        $pdo->commit();
+    } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); json_err('Not found', 404); }
 
     // The link is in this response and nowhere else. Do not log, audit, or store it.
     json_out(['ok' => true, 'installation_link' => $result['data']['installation_link']]);
@@ -130,11 +145,23 @@ $target = is_string($stage) && in_array($stage, ['downloading', 'verified', 'ins
     ? $stage
     : bd_deploy_state_for_outcome($outcome);
 
+$progressReceipt = bd_customer_receipt($pdo, $deployment);
+if ($progressReceipt !== null) {
+    $pdo->beginTransaction();
+    $tenantLock = $pdo->prepare('SELECT status FROM tenants WHERE id = ? FOR UPDATE'); $tenantLock->execute([tenant_require()]);
+    $owner = bd_customer_agent_owner($pdo, $agentId, true);
+    if ($tenantLock->fetchColumn() !== 'active' || $owner === null
+        || !bd_customer_owner_matches($owner, $progressReceipt, bd_deploy_tenant_slug($pdo, tenant_require()) ?? '')) {
+        bd_deploy_transition($pdo, $deploymentId, 'failed', 'customer_ownership_changed', null, 'agent');
+        $pdo->commit(); json_err('Deployment ownership changed', 409);
+    }
+}
 if ($exitCode !== null) bd_deploy_record_exit_code($pdo, $deploymentId, $exitCode);
 // The agent reports in its own order and timing: from `delivered` onward a report walks every
 // step it implies; a report that arrives before the link was delivered is still refused, because
 // moving the row early would break the one-shot link exchange that is about to happen.
 $moved = bd_deploy_walk($pdo, $deploymentId, $target, $outcome === 'ok' ? '' : $outcome, 'agent');
+if ($progressReceipt !== null) $pdo->commit();
 
 $current = bd_deploy_by_id($pdo, $deploymentId);
 json_out([

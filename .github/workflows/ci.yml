@@ -361,6 +361,8 @@ jobs:
           php portal/tests/bitdefender_deploy_store_seam_test.php
           php portal/tests/bitdefender_workspace_test.php
           php portal/tests/bitdefender_customers_test.php
+          php portal/tests/bitdefender_customer_deployment_test.php
+          php tools/deploy/tests/bitdefender_customer_deployments_verifier_test.php
           php portal/tests/bitdefender_workspace_store_test.php
 
       - name: Run Linux L1 portal tests (PHP, DB-free + SQLite)
@@ -652,6 +654,7 @@ jobs:
           php portal/tests/remote_readiness_db_test.php
           php portal/tests/tenancy_db_test.php
           php portal/tests/bitdefender_deployments_migration_mysql_test.php
+          php portal/tests/bitdefender_customer_deployments_migration_mysql_test.php
           php tools/deploy/tests/self_healing_v2_migration_db_test.php
           php tools/deploy/tests/self_healing_v2_runtime_db_test.php
           php tools/deploy/tests/script_catalog_provenance_migration_db_test.php

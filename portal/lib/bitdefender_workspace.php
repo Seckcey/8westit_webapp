@@ -10,12 +10,23 @@ const MP_BD_WORKSPACE_TABS = [
 
 function mp_bd_workspace_query(array $query): ?array
 {
-    if (array_diff(array_keys($query), ['client_id', 'tab']) !== []) return null;
+    if (array_diff(array_keys($query), ['client_id', 'tab', 'agent_id']) !== []) return null;
     $tab = $query['tab'] ?? 'products';
     if (!is_string($tab) || !isset(MP_BD_WORKSPACE_TABS[$tab])) return null;
     $value = $query['client_id'] ?? '0';
     if (!is_string($value) || preg_match('/^(?:0|[1-9][0-9]{0,9})$/D', $value) !== 1) return null;
-    return ['tab' => $tab, 'client_id' => (int)$value];
+    $out = ['tab' => $tab, 'client_id' => (int)$value];
+    if (isset($query['agent_id'])) {
+        if ($tab !== 'computers' || (int)$value <= 0 || !is_string($query['agent_id'])
+            || preg_match('/^[1-9][0-9]{0,9}$/D', $query['agent_id']) !== 1) return null;
+        $out['agent_id'] = (int)$query['agent_id'];
+    }
+    return $out;
+}
+
+function bd_customer_install_url(int $client, int $agent): string
+{
+    return mp_bd_workspace_url('computers', $client) . '&agent_id=' . $agent . '#client-installation';
 }
 
 function mp_bd_workspace_url(string $tab = 'products', int $clientId = 0): string

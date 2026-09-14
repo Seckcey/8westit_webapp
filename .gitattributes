@@ -14,3 +14,5 @@ portal/db/migrations/2026-09-04_westy_diag_followups.sql text eol=lf
 # bash on macOS if checked out with CRLF, and Go sources are conventionally LF.
 agent-mac/**                             text eol=lf
 portal/db/migrations/2026-09-11_bitdefender_deployments.sql text eol=lf
+
+portal/db/migrations/2026-09-14_bitdefender_customer_deployments.sql text eol=lf

@@ -125,7 +125,7 @@ Rollback: disable the new portal gates and remove only the named cron entry; res
 gateway/config snapshots and previous image if needed. Keep the additive mapping tables and audit
 history. Restoring the older database dump would discard later history and is a separate decision.
 
-## Billing decision still required
+## Approved selling price; supplier and billing verification outstanding
 
 Rain's August 28 quotes differ: 55790 quotes base MSP protection at $1.75; revised 55792 quotes
 Secure Plus SKU `2765SEPSN012AAZZ` at $5.53, with a separate 3% portal-payment fee bringing that
@@ -135,5 +135,8 @@ accepted supplier plan and its bundle rules before wiring product changes and se
 into Coastmark agreements. The existing managed-computer billing count is not MDR consumption.
 Frankie's recalled $5.50 cost remains approximate. Rain's email explicitly describes the corrected
 Secure Plus option as monthly, but current invoice and provider-bundle reconciliation are still
-pending. [Pricing options](BITDEFENDER_PRICING_OPTIONS.md) recommend considering $15/device/month;
-no retail price or customer billing has been activated.
+pending. Frankie subsequently approved **$15/device/month** as the standard Secure Plus selling
+price, with AV/EPP, EDR and MDR Foundations included. The provisional $5.70 supplier allowance
+must remain configurable. Included components cannot be charged again as add-ons. No customer
+invoice or charge is authorized. See [pricing](BITDEFENDER_PRICING_OPTIONS.md) and the
+[client deployment slice](BITDEFENDER_CUSTOMER_DEPLOYMENT.md) for the next implementation.

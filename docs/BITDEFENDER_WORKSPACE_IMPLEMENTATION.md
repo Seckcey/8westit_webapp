@@ -3,6 +3,11 @@
 Status: in progress, September 13, 2026. The first workspace and internal client-connection pilot
 are deployed; this is not product v1.0. See [pilot acceptance](BITDEFENDER_CLIENT_CONNECTIONS.md).
 
+The next [client-specific installation slice](BITDEFENDER_CUSTOMER_DEPLOYMENT.md) is implemented
+for review and testing. It adds scoped package/module reads, one-computer confirmation and
+immutable receipts through background reconciliation. Its additive migrations and Gateway
+activation remain approval gated; the source release authorizes no endpoint installation.
+
 The approved direction is a dedicated Bitdefender workspace, available from primary navigation
 and from each client, with product choices, deployment tracking and clear license/billing evidence.
 The inspection found a working installer but an incomplete client-company and commercial model.

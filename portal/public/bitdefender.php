@@ -35,11 +35,22 @@ if ($clientId > 0 && $client === null) {
     exit('Unavailable');
 }
 $customerError = null;
+$installationAgent = null;
+if (isset($query['agent_id'])) {
+    $st = db()->prepare('SELECT id, tenant_id, client_id, hostname, display_name, os_name, agent_version, capabilities_json, last_seen_at, is_archived
+        FROM agents WHERE id = :agent AND client_id = :client AND tenant_id = :tenant AND is_archived = 0');
+    $st->execute(['agent' => $query['agent_id'], 'client' => $clientId, 'tenant' => $tenantId]);
+    $installationAgent = $st->fetch() ?: null;
+    if ($installationAgent === null) { http_response_code(404); exit('Unavailable'); }
+}
+$installationPost = $method === 'POST' && ($_POST['action'] ?? '') === 'install_computer';
 // Validate role, owned client and CSRF before any provider read or mapping request.
 if ($method === 'POST') {
     session_start_secure();
     if (($user['role'] ?? '') !== 'admin' || $client === null || $query['tab'] !== 'computers'
-        || !mp_bd_customer_form_valid($_POST, $_SESSION)) {
+        || (!$installationPost && !mp_bd_customer_form_valid($_POST, $_SESSION))
+        || ($installationPost && ($installationAgent === null
+            || !bd_customer_install_form_valid($_POST, $_SESSION)))) {
         http_response_code(403); exit('Unavailable');
     }
     csrf_check();
@@ -58,6 +69,11 @@ $customerVisible = $customerConfig !== null && $slug !== null && mp_security_gat
 $customerWriteConfig = mp_bd_customer_config($rawConfig, true);
 $customerCanMap = ($user['role'] ?? '') === 'admin' && $customerWriteConfig !== null && $slug !== null
     && mp_security_gateway_tenant_allowed($slug, $customerWriteConfig);
+if ($installationPost) {
+    $_SESSION['bd_install_notice'] = ['tenant' => $tenantId, 'client' => $clientId, 'agent' => (int)$installationAgent['id'],
+        'flash' => bd_deploy_handle_request(db(), $installationAgent, $user, $_POST, $rawConfig)];
+    header('Location: ' . bd_customer_install_url($clientId, (int)$installationAgent['id']), true, 303); exit;
+}
 if ($method === 'POST') {
     if (!$customerCanMap) { http_response_code(403); exit('Client connections are not enabled.'); }
     $result = mp_bd_customer_connect($slug, $client, $user,
@@ -87,6 +103,11 @@ $summaryResult = $connected ? mp_security_gateway_read_summary($slug, $rawConfig
 $summary = $summaryResult['ok'] ? $summaryResult['data'] : null;
 $endpointResult = $summary !== null ? mp_security_gateway_read_endpoints($slug, $rawConfig) : ['ok' => false];
 $endpoints = $endpointResult['ok'] ? $endpointResult['data'] : null;
+$customerInventory = $client !== null && $customerVisible && bd_customer_storage_ready(db());
+if ($customerInventory) {
+    $endpointResult = bd_customer_read($slug, (string)$client['suite_customer_id'], 'endpoints', $rawConfig);
+    $endpoints = $endpointResult['ok'] ? $endpointResult['data'] : null;
+}
 $ledgerAvailable = true;
 $links = [];
 try {
@@ -100,14 +121,18 @@ if ($endpoints !== null) $endpoints = mp_bd_workspace_links($endpoints, $links, 
 $visibleAgents = array_values(array_filter($agents, static fn(array $agent): bool =>
     $clientId === 0 || (int)$agent['client_id'] === $clientId));
 $visibleEndpoints = $endpoints === null ? null : mp_bd_workspace_client_endpoints($endpoints, $clientId);
+// The gateway has already proved this entire inventory belongs to the selected company.
+// Keep unlinked provider computers visible without guessing a Milepost association.
+if ($customerInventory && $endpoints !== null) $visibleEndpoints = $endpoints;
 $packages = null;
 $deploymentConfig = mp_security_gateway_deploy_config($rawConfig);
 $deployEnabled = $deploymentConfig !== null && $slug !== null
     && mp_security_gateway_tenant_allowed($slug, $deploymentConfig);
 // The legacy account catalogue has no client-company binding. Never present it as a selected
 // client's catalogue. This limitation stays explicit until the customer contract is available.
-if ($query['tab'] === 'products' && $deployEnabled && $clientId === 0) {
-    $result = mp_security_gateway_read_packages($slug, $rawConfig);
+if ($query['tab'] === 'products' && $deployEnabled) {
+    $result = $clientId === 0 ? mp_security_gateway_read_packages($slug, $rawConfig)
+        : bd_customer_read($slug, (string)$client['suite_customer_id'], 'packages', $rawConfig);
     $packages = $result['ok'] ? $result['data'] : null;
 }
 $deployments = null;
@@ -120,10 +145,21 @@ if ($query['tab'] === 'deployments') {
         $ledgerAvailable = false;
     }
 }
+$installationContext = null; $installationReview = null; $installationFlash = null;
+if ($installationAgent !== null) {
+    $installationContext = bd_deploy_page_context(db(), $installationAgent, $user, $rawConfig);
+    if (($installationContext['may_request'] ?? false) && ($installationContext['customer'] ?? null) !== null) {
+        $installationReview = bd_customer_review($_SESSION, $installationContext['customer']['owner'],
+            $installationContext['customer']['binding'], $installationContext['packages']);
+    }
+    $notice = $_SESSION['bd_install_notice'] ?? [];
+    if (($notice['tenant'] ?? null) === $tenantId && ($notice['client'] ?? null) === $clientId
+        && ($notice['agent'] ?? null) === (int)$installationAgent['id']) { $installationFlash = $notice['flash']; unset($_SESSION['bd_install_notice']); }
+}
 $model = compact('query', 'clientId', 'client', 'clients', 'clientNames', 'visibleAgents',
     'visibleEndpoints', 'summary', 'connected', 'packages', 'deployEnabled', 'deployments',
     'ledgerAvailable', 'agentLimitReached', 'customerVisible', 'customerCanMap', 'customerCatalogue',
-    'customerError', 'customerNotice');
+    'customerError', 'customerNotice', 'customerInventory', 'installationAgent', 'installationContext', 'installationReview', 'installationFlash');
 layout_header('Bitdefender', $user, false);
 mp_bd_workspace_render($model);
 layout_footer();

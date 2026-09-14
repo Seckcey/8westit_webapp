@@ -81,6 +81,7 @@ function bd_deploy_states(): array
         'awaiting_enrollment', // installed; GravityZone has not shown the endpoint yet
         'policy_applied',      // GravityZone shows the endpoint with its expected policy
         'edr_active',          // GravityZone shows current BEST, active modules and EDR Sensor
+        'modules_active',      // Customer package's selected modules are provider-confirmed
         'succeeded',           // provider-confirmed; the only success state
         'failed',
         'canceled',
@@ -98,7 +99,7 @@ function bd_deploy_terminal_states(): array
  * The legal transition map. PURE and fail-closed: an unrecognized state on either side is
  * never a legal transition, and a terminal state never moves again.
  *
- * `succeeded` is reachable ONLY from `edr_active`. That is the mechanical expression of the
+ * `succeeded` is reachable only from provider-owned `edr_active` or `modules_active`. This enforces the
  * rule that installation success is insufficient — an agent can never drive a deployment to
  * success, because every agent-reported state is on the other side of `awaiting_enrollment`.
  */
@@ -121,8 +122,9 @@ function bd_deploy_transition_allowed(string $from, string $to): bool
         'installing' => ['reboot_required', 'awaiting_enrollment'],
         'reboot_required' => ['awaiting_enrollment'],
         'awaiting_enrollment' => ['policy_applied'],
-        'policy_applied' => ['edr_active'],
+        'policy_applied' => ['edr_active', 'modules_active'],
         'edr_active' => ['succeeded'],
+        'modules_active' => ['succeeded'],
     ];
     return in_array($to, $forward[$from] ?? [], true);
 }
@@ -446,7 +448,7 @@ function bd_deploy_outcome_from_job(array $job): ?string
  */
 function bd_deploy_reconcile_states(): array
 {
-    return ['reboot_required', 'awaiting_enrollment', 'policy_applied', 'edr_active'];
+    return ['reboot_required', 'awaiting_enrollment', 'policy_applied', 'edr_active', 'modules_active'];
 }
 
 /** Reason codes only the reconcile loop and a person's match confirmation may write. */
@@ -477,6 +479,8 @@ function bd_deploy_reconcile_reason(string $to): string
 /** An event reason is an agent outcome code or a reconcile reason; anything else is blanked. */
 function bd_deploy_event_reason(string $reason): string
 {
+    if (in_array($reason, ['customer_ownership_changed', 'customer_mapping_changed', 'customer_package_changed',
+        'customer_authorization_changed', 'provider_modules_confirmed'], true)) return $reason;
     return in_array($reason, bd_deploy_outcome_codes(), true) || in_array($reason, bd_deploy_reconcile_reasons(), true)
         ? $reason
         : '';

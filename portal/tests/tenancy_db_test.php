@@ -391,6 +391,8 @@ $ddl = [
         state VARCHAR(32) NOT NULL DEFAULT 'requested') ENGINE=InnoDB",
     "CREATE TABLE bitdefender_deployment_events (id BIGINT AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1, deployment_id BIGINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+    "CREATE TABLE bitdefender_customer_deployments (deployment_id BIGINT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
 ];
 foreach ($ddl as $stmt) $pdo->exec($stmt);
 

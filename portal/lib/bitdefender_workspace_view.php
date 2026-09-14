@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/bitdefender_workspace.php';
 require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/bitdefender_customer_view.php';
+require_once __DIR__ . '/bitdefender_customer_install_view.php';
 
 /** The production view also accepts synthetic models for isolated rendering tests. */
 function mp_bd_workspace_render(array $m): void
@@ -60,7 +61,7 @@ function mp_bd_workspace_render(array $m): void
     <div class="bd-notice"><strong>Product changes need licensing and package configuration.</strong>
       <p>Selecting a module filter below finds existing packages. It does not purchase an add-on or change a client's protection.</p></div>
     <div class="bd-section-head"><h2>Available installation packages</h2><span>Windows · Managed Milepost computers</span></div>
-    <?php if ($clientId > 0): ?>
+    <?php if ($clientId > 0 && $m['packages'] === null): ?>
       <div class="bd-empty"><strong>Client installation packages are not connected yet.</strong>
         <p>Account packages cannot be assumed to belong to this client. <a href="<?= e(mp_bd_workspace_url('products')) ?>">Review connected-account packages</a>.</p></div>
     <?php elseif ($m['packages'] === null): ?>
@@ -83,8 +84,8 @@ function mp_bd_workspace_render(array $m): void
               <div><dt>Removes other antivirus</dt><dd><?= e(mp_security_gateway_fact_label($package['removes_competitors'])) ?></dd></div>
               <div><dt>Reported</dt><dd><?= e(mp_bd_workspace_time($package['observed_at'])) ?></dd></div>
             </dl>
-            <p><a class="btn-primary" href="<?= e(mp_bd_workspace_url('computers')) ?>">Choose a computer</a></p>
-            <p class="bd-help">Review this exact package on the computer's Actions tab. Installation requires an administrator and a compatible agent.</p>
+            <p><a class="btn-primary" href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">Choose a computer</a></p>
+            <p class="bd-help">Choose one computer to review this package and confirm installation. An administrator and a compatible agent are required.</p>
           </details>
         <?php endforeach; ?>
       </div>
@@ -93,26 +94,29 @@ function mp_bd_workspace_render(array $m): void
   <?php elseif ($tab === 'computers'): ?>
     <div class="bd-section-head"><h2>Clients & computers</h2><a href="security.php">Detailed protection reports</a></div>
     <?php mp_bd_customer_render($m); ?>
+    <?php bd_customer_install_render($m); ?>
     <?php if (!$m['ledgerAvailable']): ?><p class="bd-notice">Deployment links could not be read. Provider evidence is shown without assuming a new link.</p><?php endif; ?>
     <?php if ($m['agentLimitReached']): ?><p class="bd-notice">This view is limited to the first 1,000 computers. Counts below cover the displayed records.</p><?php endif; ?>
     <div class="bd-table-scroll"><table><thead><tr><th>Computer</th><th>Client</th><th>Protection report</th><th>Next step</th></tr></thead><tbody>
-      <?php foreach ($m['visibleAgents'] as $agent): $endpoint = $byAgent[(int)$agent['id']] ?? null; ?>
+      <?php foreach ($m['visibleAgents'] as $agent): $endpoint = $byAgent[(int)$agent['id']] ?? null;
+        $reportUrl = !empty($m['customerInventory']) ? bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])
+            : 'security.php?endpoint=' . ($endpoint['endpoint_ref'] ?? '') . '#security-computer-detail'; ?>
         <tr><td><a class="bd-device-name" href="agent.php?id=<?= (int)$agent['id'] ?>&amp;tab=actions#bitdefender-deploy"><?= e((string)($agent['display_name'] ?: $agent['hostname'])) ?></a><small><?= e((string)$agent['os_name']) ?> · Agent <?= e((string)$agent['agent_version']) ?></small></td>
           <td><?= e($m['clientNames'][(int)$agent['client_id']] ?? 'Unavailable') ?></td>
-          <td><?php if ($endpoint !== null): ?><a href="security.php?endpoint=<?= e($endpoint['endpoint_ref']) ?>#security-computer-detail"><?= e(mp_security_gateway_protection_label($endpoint['protection_state'])) ?></a><small>Linked to this computer</small><?php else: ?><?= $m['visibleEndpoints'] === null ? 'Unavailable' : 'Not linked' ?><small>Protection is not inferred from inventory.</small><?php endif; ?></td>
-          <td><?php if ($endpoint !== null): ?><a href="security.php?endpoint=<?= e($endpoint['endpoint_ref']) ?>#security-computer-detail">Review protection</a>
+          <td><?php if ($endpoint !== null): ?><a href="<?= e($reportUrl) ?>"><?= e(mp_security_gateway_protection_label($endpoint['protection_state'])) ?></a><small>Linked to this computer</small><?php else: ?><?= $m['visibleEndpoints'] === null ? 'Unavailable' : 'Not linked' ?><small>Protection is not inferred from inventory.</small><?php endif; ?></td>
+          <td><?php if ($endpoint !== null): ?><a href="<?= e($reportUrl) ?>">Review protection</a>
             <?php elseif (stripos((string)$agent['os_name'], 'windows') === false): ?>Supported installation method needed
             <?php elseif (!mp_agent_supports_capability($agent, 'bitdefender_install')): ?><a href="agent.php?id=<?= (int)$agent['id'] ?>&amp;tab=actions">Update Milepost agent</a>
-            <?php else: ?><a href="agent.php?id=<?= (int)$agent['id'] ?>&amp;tab=actions#bitdefender-deploy">Review installation</a><?php endif; ?></td></tr>
+            <?php else: ?><a href="<?= e(bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])) ?>">Review installation</a><?php endif; ?></td></tr>
       <?php endforeach; ?>
       <?php if ($m['visibleAgents'] === []): ?><tr><td colspan="4">No managed computers in this view.</td></tr><?php endif; ?>
     </tbody></table></div>
     <?php $unlinked = array_filter($m['visibleEndpoints'] ?? [], static fn(array $e): bool => !$e['milepost_linked']); ?>
-    <?php if ($clientId === 0 && $unlinked !== []): ?>
+    <?php if (($clientId === 0 || !empty($m['customerInventory'])) && $unlinked !== []): ?>
       <h2 class="bd-secondary-heading">Provider computers needing a link</h2>
       <p class="bd-help">These reports have no unambiguous Milepost computer link. Verify the existing installation before deploying again.</p>
       <div class="bd-table-scroll"><table><thead><tr><th>Provider computer</th><th>Link status</th><th>Report</th></tr></thead><tbody>
-        <?php foreach ($unlinked as $endpoint): ?><tr><td><?= e($endpoint['name']) ?></td><td><?= $endpoint['mapping_state'] === 'needs_review' ? 'Conflicting links — review required' : 'Not linked' ?></td><td><a href="security.php?endpoint=<?= e($endpoint['endpoint_ref']) ?>#security-computer-detail">Review provider evidence</a></td></tr><?php endforeach; ?>
+        <?php foreach ($unlinked as $endpoint): ?><tr><td><?= e($endpoint['name']) ?></td><td><?= $endpoint['mapping_state'] === 'needs_review' ? 'Conflicting links — review required' : 'Not linked' ?></td><td><?php if (!empty($m['customerInventory'])): ?><?= e(mp_security_gateway_protection_label($endpoint['protection_state'])) ?> · License: <?= e(mp_bd_workspace_license($endpoint)) ?><?php else: ?><a href="security.php?endpoint=<?= e($endpoint['endpoint_ref']) ?>#security-computer-detail">Review provider evidence</a><?php endif; ?></td></tr><?php endforeach; ?>
       </tbody></table></div>
     <?php endif; ?>
   <?php elseif ($tab === 'deployments'): ?>
