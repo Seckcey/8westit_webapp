@@ -58,12 +58,12 @@ authorized `createCompany` request specified customer `RPM`, that exact parent, 
 enforced 2FA, monthly Endpoint Security, `mspSecurePlus` and MDR Foundations own use. It supplied
 no minimum usage, reserved-seat commitment, extra paid add-ons, new user or email invitation.
 The provider returned JSON-RPC `-32602`, `Validation exception: Name already exist`.
-The request was **not retried**, and no successful creation is evidenced.
+That request was **not retried** and did not create a company.
 
 Further read-only checks of the partner's direct/default company lists, company folders and
 Companies network container still exposed only the internal customer and no RPM company.
-This is an unresolved provider name/visibility conflict; it must not be reported as proof that
-RPM does not exist anywhere. Protected operator records are retained root-only at
+That left a provider name/visibility conflict; those checks did not prove that RPM does not
+exist anywhere. Protected operator records are retained root-only at
 `/srv/8west/apps/security-gateway/backups/rpm-steph-20260914`.
 
 Frankie signed into GravityZone. The console also showed only the internal customer under the
