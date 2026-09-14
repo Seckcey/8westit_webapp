@@ -6,7 +6,7 @@ here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-09-14 UTC.
 
-### Bitdefender workspace — internal client connection pilot deployed; full integration in progress
+### Bitdefender workspace — client packages and deployment path live; fresh installation acceptance pending
 
 The approved Atera-style direction now has a dedicated primary-navigation workspace, deployed as
 `c9278787c83aeb584a52b8bef9089a382e2b2ea6` (PR #492) and verified signed in on September 13.
@@ -16,8 +16,11 @@ license/usage evidence. The approved internal client connection pilot is now liv
 the verified **8 West Ventures, LLC → 8 West IT** assignment and observed five-minute receipt checks
 for `8west`. No customer billing or new endpoint deployment was activated. Client-aware installation
 is implemented in PR #496 and Gateway PR #16, with the portal portion deployed at
-`13be3e172ce85a892cf19f5132707792b4d79d35`. Its new migrations and Gateway replacement remain
-unapproved, so the customer installation path is unavailable. Product changes, bulk deployment
+`13be3e172ce85a892cf19f5132707792b4d79d35`. Frankie approved the exact activation packet;
+Gateway migration 006, Milepost `bitdefender_customer_deployments`, and Gateway image `a34bdb4`
+are now live with unchanged credentials/allowlists. Signed-in client package/module reads and
+computer review pass. Existing installation blocks reinstall; no new endpoint installation ran.
+Product changes, bulk deployment
 and security usage invoicing remain incomplete. The reviewed scope and completed internal pilot are recorded in
 [`BITDEFENDER_CLIENT_CONNECTIONS.md`](BITDEFENDER_CLIENT_CONNECTIONS.md).
 Frankie approved **$15/device/month** as the standard Secure Plus selling price for AV/EPP, EDR
@@ -25,8 +28,8 @@ and MDR Foundations. The configurable **$5.70 supplier allowance remains provisi
 current Rain invoice and bundle verification. Included components must not be charged twice;
 no invoices or charges are authorized. See [pricing](BITDEFENDER_PRICING_OPTIONS.md).
 The [client deployment slice](BITDEFENDER_CUSTOMER_DEPLOYMENT.md) adds isolated company packages,
-immutable job receipts and provider reconciliation. Its new migrations and Gateway activation
-require separate production approval; source implementation is not proof of a fresh installation.
+immutable job receipts and provider reconciliation. Its migrations and Gateway activation passed;
+a separately approved computer/package canary is still needed to prove a fresh installation.
 Implementation scope, verification and runtime activation evidence live in
 [`BITDEFENDER_WORKSPACE_IMPLEMENTATION.md`](BITDEFENDER_WORKSPACE_IMPLEMENTATION.md).
 
@@ -61,9 +64,12 @@ This is the client-specific Bitdefender portal release (PR #496), accepted on Se
 exact-main CI `34800569472`, pre-audit `34801036078`, deployment `34801098144` and post-audit
 `34801168372` passed. It changed 15 portal files, with no deletion, migration, config or agent change.
 Signed-in desktop/phone-width checks preserved the verified company assignment and four historical
-receipts; new installation stays unavailable pending the separately approved migrations/Gateway
-activation. Gateway still runs `dcca004a43b1ce7055e327a6cfe83d665abefd53`. Full evidence, backup and
-the exact approval packet are in [the client deployment record](BITDEFENDER_CUSTOMER_DEPLOYMENT.md).
+receipts. The subsequently approved database-only migration `34802521848` passed exact empty S2
+verification without changing that portal SHA. Gateway now runs `a34bdb49cb4b72a51d6606027b941dbc5fd893ba`
+with migration 006, healthy readback and unchanged runtime environment. Live customer packages,
+module/removal disclosures and guarded computer review pass; no endpoint installation was issued.
+Full evidence, backups, remaining acceptance and the approved packet are in
+[the client deployment record](BITDEFENDER_CUSTOMER_DEPLOYMENT.md).
 
 The earlier `f328e20c6a698e619f6b062eec10f71c81b128b9` is the 8 West ID identity release
 (PR #489: the account menu shows the 8 West ID
