@@ -37,6 +37,8 @@ update directive and an audit entry identifying the operator path. No generic sh
 job was used. The agent downloaded through the existing authenticated `agent_update.php` route
 at **04:02:25 UTC**, then reported **1.25.2** and `bitdefender_install` at **04:02:43 UTC**.
 Heartbeat consumed the one-time opt-in; other opt-ins remained zero.
+During the **03:59:56–04:03:26 UTC** staging window, the download audit recorded one native
+update download, for agent 7, and no `agent_download` or `agent_download_immutable` events.
 
 Immediately afterward, the full MSI and config were restored byte-for-byte to their originals;
 the pending restore timer was stopped. The restored target is 1.24.0, fleet setting true, and
