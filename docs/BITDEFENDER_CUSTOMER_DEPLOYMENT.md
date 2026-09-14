@@ -91,7 +91,7 @@ change. The final audit found zero changed/deleted files against the new live ba
 Protected rollback evidence is retained at
 `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260914T030112Z-13be3e172ce85a892cf19f5132707792b4d79d35.drBHuu/deploy-receipt.json`.
 
-Signed-in acceptance as Frankie Gonzalez verified the existing client 2 company assignment,
+Before the infrastructure activation below, signed-in acceptance as Frankie Gonzalez verified the existing client 2 company assignment,
 three scoped computers, the new single-computer review, and all four legacy receipts. On the
 previously installed computer, the historical successful receipt, active license and current
 **Needs review** protection state remain distinct. New installation is unavailable while the
@@ -99,8 +99,8 @@ customer table/Gateway routes are absent; there was no confirmation button. Desk
 browser checks had no page overflow or browser warnings/errors. No installation was submitted.
 Production reads confirmed the expected host and portal SHA, the unchanged Gateway image, no
 customer sidecar table, and unchanged pilot totals: three failed receipts/jobs and one successful
-receipt/done job, with no pending installation. Live client-specific package reads and fresh
-customer deployment acceptance still require the activation and later endpoint approvals below.
+receipt/done job, with no pending installation. At that stage, live client-specific package reads
+awaited the activation below; fresh customer installation acceptance still needs separate endpoint approval.
 The existing five-minute worker ran after deployment at **2026-09-14 03:05:01 UTC** and reported
 `checked=0 advanced=0 unavailable=0 backlog=0 failed_tenants=0`. This confirms the scheduled
 worker remains operational; with no pending receipts, it does not prove a fresh deployment.
