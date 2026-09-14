@@ -1,5 +1,7 @@
 # Client-specific Bitdefender installation
 
+Current role rules and operational closeout: [Bitdefender operations](BITDEFENDER_OPERATIONS.md). Mapping never starts an installation; an admin or tech must confirm one selected computer. Historical release records below retain their original scopes and counts.
+
 September 14, 2026 UTC. Source implementation and the exact production activation packet below
 are approved and deployed. The subsequently authorized RPM-STEPH installation succeeded with fresh
 provider evidence at 04:30:04 UTC; see the [endpoint acceptance](deployment/RPM_STEPH_BITDEFENDER_2026_09_14.md).
@@ -9,7 +11,7 @@ below precedes the RPM installation and must be read with that later acceptance.
 ## Implemented behavior
 
 The branded workspace reads packages for the selected client's verified company. It shows exact
-modules, warnings and competing-antivirus removal before an administrator chooses one compatible
+modules, warnings and competing-antivirus removal before an admin or technician chooses one compatible
 Windows computer and types `INSTALL BITDEFENDER`. Existing CSRF, role, tenant, capability and
 version checks remain. No company, package, policy, license or add-on is created or modified.
 
@@ -22,14 +24,14 @@ history, and hard deletion of those referenced rows is refused.
 A server review token freezes the computer and package the operator saw. Exact retries reuse the
 receipt and job; substitutions require another review.
 
-Claim re-reads computer ownership, current admin authority, stored job payload and fresh client
+Claim re-reads computer ownership, current tenant-owned, active admin/tech authority, stored job payload and fresh client
 package evidence. Outages leave queued claims retryable; changed ownership/mapping/package fails
 closed. Private-link issuance repeats these checks and forces fresh Gateway package evidence.
-Final ticket delivery locks tenant/computer ownership and returns the URL once to the authenticated
+Final ticket delivery locks tenant/computer ownership and rechecks the same active human actor and returns the URL once to the authenticated
 agent. No URL enters listings, receipts, events or audit logs. Progress refuses moved/archived devices.
 
 Background reconciliation uses the receipt's customer inventory. Only a unique exact match can
-link automatically; ambiguity requires fresh administrator confirmation. Completion requires
+link automatically; ambiguity requires fresh admin/tech confirmation. Completion requires
 fresh enrollment, applied policy, installed BEST and every explicitly enabled package module:
 `policy_applied → modules_active → succeeded`. AV-only packages do not falsely require EDR;
 EDR packages do require it. Installer exit status cannot complete a receipt. Licensing, current

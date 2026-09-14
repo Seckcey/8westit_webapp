@@ -48,14 +48,14 @@ function bd_deploy_job_type(): string
 }
 
 /**
- * Admin-only (founder ruling, 2026-09-11), and only while the separately keyed deploy identity
- * is fully configured. A technician may watch a deployment; only an administrator may start one,
- * because the selected package can uninstall a customer's existing security product.
+ * An admin or tech must deliberately confirm a selected computer (founder ruling, 2026-09-14).
+ * The separately keyed deployment identity must also be fully configured. Mapping a client
+ * or reconciling existing receipts never authorizes installation on its computers.
  */
 function bd_deploy_role_allowed(array $user, ?array $rawConfig = null): bool
 {
     if (mp_security_gateway_deploy_config($rawConfig) === null) return false;
-    return (string)($user['role'] ?? '') === 'admin' && (int)($user['id'] ?? 0) > 0;
+    return in_array($user['role'] ?? null, ['admin', 'tech'], true) && (int)($user['id'] ?? 0) > 0;
 }
 
 /**
@@ -70,7 +70,7 @@ function bd_deploy_role_allowed(array $user, ?array $rawConfig = null): bool
 function bd_deploy_states(): array
 {
     return [
-        'requested',           // an administrator confirmed; nothing has happened yet
+        'requested',           // an admin or tech confirmed; nothing has happened yet
         'authorized',          // role, gates, tenant, package and eligibility all re-checked
         'link_acquired',       // the gateway issued a private link (never stored)
         'delivered',           // the agent collected the link through its one-shot ticket

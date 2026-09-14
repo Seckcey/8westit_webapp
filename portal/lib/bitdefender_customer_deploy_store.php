@@ -57,11 +57,11 @@ function bd_customer_current_endpoint(PDO $pdo, array $deployment, array $receip
     return ['ok' => false];
 }
 
-/** An administrator may resolve only a freshly offered match in this receipt's company. */
+/** An admin or tech may resolve only a freshly offered match in this receipt's company. */
 function bd_customer_confirm_match(PDO $pdo, array $agent, array $deployment, array $user, mixed $ref, string $slug, array $raw, ?callable $read = null): array
 {
     $receipt = bd_customer_receipt($pdo, $deployment);
-    if ($receipt === null || ($user['role'] ?? '') !== 'admin') return ['err', 'Administrator confirmation required.'];
+    if ($receipt === null || !in_array($user['role'] ?? '', ['admin', 'tech'], true)) return ['err', 'Admin or technician confirmation required.'];
     $listing = $read === null ? bd_customer_read($slug, $receipt['binding']['customer_id'], 'endpoints', $raw) : $read($slug, $receipt['binding']['customer_id']);
     if (($listing['ok'] ?? false) !== true || !bd_customer_binding_same($receipt['binding'], $listing['binding'] ?? [])) return ['err', 'Current client evidence is unavailable. Refresh and review the connection.'];
     $pdo->beginTransaction();
@@ -69,10 +69,9 @@ function bd_customer_confirm_match(PDO $pdo, array $agent, array $deployment, ar
         $tenant = $pdo->prepare('SELECT status FROM tenants WHERE id = ? FOR UPDATE'); $tenant->execute([tenant_require()]);
         $owner = bd_customer_agent_owner($pdo, (int)$agent['id'], true);
         $current = bd_deploy_by_id($pdo, (int)$deployment['id']);
-        $actor = tenant_prepare($pdo, 'SELECT id FROM users WHERE tenant_id = :tenant AND id = :user AND role = \'admin\' AND is_active = 1 FOR UPDATE');
-        $actor->execute(['tenant' => tenant_require(), 'user' => (int)$user['id']]);
+        $actor = bd_deploy_current_actor($pdo, (int)$user['id'], true);
         if ($tenant->fetchColumn() !== 'active' || $owner === null || !bd_customer_owner_matches($owner, $receipt, $slug)
-            || !$actor->fetchColumn() || $current === null || (int)$current['agent_id'] !== (int)$agent['id']
+            || $actor === null || $current === null || (int)$current['agent_id'] !== (int)$agent['id']
             || !in_array($current['state'], bd_deploy_reconcile_states(), true) || !empty($current['endpoint_ref'])) throw new MpBitdefenderDeployRefused('Match changed');
         $items = bd_deploy_apply_ledger_links($listing['data'], bd_deploy_ledger_links($pdo), (int)$agent['id']);
         if (!bd_deploy_match_confirmable($agent, $items, $ref, bd_deploy_must_ask($pdo, $agent, $items))
@@ -88,15 +87,13 @@ function bd_customer_confirm_match(PDO $pdo, array $agent, array $deployment, ar
 function bd_customer_validate_job(PDO $pdo, array $deployment, array $raw, bool $lock = false, ?callable $read = null): array
 {
     $receipt = bd_customer_receipt($pdo, $deployment);
-    if ($receipt === null) return ['ok' => true, 'receipt' => null];
+    $actor = bd_deploy_current_actor($pdo, (int)$deployment['requested_by'], $lock);
+    if ($actor === null) return ['ok' => false, 'error' => 'customer_authorization_changed'];
+    if ($receipt === null) return ['ok' => true, 'receipt' => null, 'actor' => $actor];
     if (!in_array($deployment['state'], ['authorized', 'link_acquired'], true)) return ['ok' => false, 'error' => 'customer_request_changed'];
     $owner = bd_customer_agent_owner($pdo, (int)$deployment['agent_id'], $lock);
     $slug = bd_deploy_tenant_slug($pdo, tenant_require());
     if ($owner === null || $slug === null || !bd_customer_owner_matches($owner, $receipt, $slug)) return ['ok' => false, 'error' => 'customer_ownership_changed'];
-    // Only the still-authorized administrator can be replayed to the gateway.
-    $actor = tenant_prepare($pdo, 'SELECT id FROM users WHERE tenant_id = :tenant AND id = :user AND role = \'admin\' AND is_active = 1');
-    $actor->execute(['tenant' => tenant_require(), 'user' => (int)$deployment['requested_by']]);
-    if (!$actor->fetchColumn()) return ['ok' => false, 'error' => 'customer_authorization_changed'];
     // The agent accepts exactly these three keys. Bind that unchanged wire contract to the
     // immutable server receipt, including the secret ticket digest, before claim or delivery.
     $job = tenant_prepare($pdo, 'SELECT j.payload, d.ticket_hash FROM jobs j JOIN bitdefender_deployments d
@@ -113,12 +110,12 @@ function bd_customer_validate_job(PDO $pdo, array $deployment, array $raw, bool 
     if (!bd_customer_binding_same($receipt['binding'], $response['binding'] ?? [])) return ['ok' => false, 'error' => 'customer_mapping_changed'];
     foreach ($response['data'] as $package) {
         if ($package['package_ref'] === $deployment['package_ref'] && $package['facts_hash'] === $receipt['package']['facts_hash']
-            && $package['modules'] === $receipt['package']['modules'] && $package['removes_competitors'] === $deployment['removes_competitors']) return ['ok' => true, 'receipt' => $receipt];
+            && $package['modules'] === $receipt['package']['modules'] && $package['removes_competitors'] === $deployment['removes_competitors']) return ['ok' => true, 'receipt' => $receipt, 'actor' => $actor];
     }
     return ['ok' => false, 'error' => 'customer_package_changed'];
 }
 
-/** Server-side review snapshot binds the confirmation to what the administrator saw. */
+/** Server-side review snapshot binds the confirmation to what the operator saw. */
 function bd_customer_review(array &$session, array $owner, array $binding, array $packages, ?int $now = null): string
 {
     $now ??= time();

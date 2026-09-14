@@ -21,7 +21,7 @@ function bd_customer_install_render(array $m): void
         </dl>
         <p class="bd-help">Package selection does not purchase a license. An installation receipt does not prove current protection or MDR monitoring.</p>
         <?php if (!$context['may_request']): ?>
-          <p><?= $context['eligibility']['ok'] ? 'An administrator must review an available package and confirm installation.' : e(bd_deploy_reason_text($context['eligibility']['reason'])) ?></p>
+          <p><?= $context['eligibility']['ok'] ? 'An admin or technician must review an available package and confirm installation.' : e(bd_deploy_reason_text($context['eligibility']['reason'])) ?></p>
         <?php elseif (!empty($m['installationReview'])): ?>
           <form method="post">
             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">

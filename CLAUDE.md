@@ -1,5 +1,7 @@
 # Milepost Core — an 8 West IT product
 
+**Bitdefender installation authority:** Only a tenant-owned, active admin or technician may deliberately authorize installation on a selected managed Windows computer, after package review and exact confirmation. Client mapping, enrollment, scheduled receipt checks, policy evaluation and page reads must never trigger installation across a client's fleet. Company mapping remains admin-only. Preserve the actual requester role in private-link audit requests; recheck current authority before job delivery. Operational instructions: [Bitdefender operations](docs/BITDEFENDER_OPERATIONS.md).
+
 Proprietary, closed-source RMM (remote monitoring & management) SaaS for the MSP **8 West IT**
 (a DBA of **8 West Ventures, LLC**, the registered California legal entity — the name that appears
 on the Authenticode certificate subject and all agent/installer publisher metadata).

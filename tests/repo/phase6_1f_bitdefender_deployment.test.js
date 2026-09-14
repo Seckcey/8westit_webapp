@@ -111,9 +111,9 @@ test('only provider evidence, read by the reconcile loop, moves a deployment pas
   assert.match(DEPLOY, /\$target = \$evidenceState === 'edr_active' \? 'succeeded' : \$evidenceState;/);
 });
 
-test('an ambiguous match is settled only by an administrator choosing from what the rule offered', () => {
+test('an ambiguous match is settled only by an authorized operator choosing from what the rule offered', () => {
   assert.match(STORE, /function bd_deploy_handle_match_confirmation\(/);
-  assert.match(STORE, /if \(!bd_deploy_role_allowed\(\$user, \$rawConfig\)\) \{\n        return \['err', 'Only an administrator can link/);
+  assert.match(STORE, /if \(!bd_deploy_role_allowed\(\$user, \$rawConfig\)\) \{\n        return \['err', 'Only an admin or technician can link/);
   assert.match(STORE, /bd_deploy_match_confirmable\(\$agentRow, \$endpoints, \$endpointRef, \$mustAsk\)/);
   // When Milepost itself cannot be sure — another agent shares the hostname, or the provider
   // listing hit its cap — a name match is never auto-linked: the same question at both sites.
@@ -136,7 +136,7 @@ test('an ambiguous match is settled only by an administrator choosing from what 
   assert.match(STORE, /\['confidence' => 'confirmed', 'endpoint_ref' => \(string\)\$endpointRef\], true\)/);
   assert.match(AGENT_PAGE, /\$action === 'bitdefender_confirm_match'/);
   assert.match(AGENT_PAGE, /bd_deploy_handle_match_confirmation\(db\(\), \$agent, \$user, \$_POST\)/);
-  // The choice form renders only for an administrator, only while the rule is unsure.
+  // The choice form renders only for an authorized operator, only while the rule is unsure.
   assert.match(AGENT_PAGE, /if \(\$bdContext\['may_confirm_match'\]\)/);
   assert.match(STORE, /'may_confirm_match' => bd_deploy_role_allowed\(\$user, \$rawConfig\) && \$choices !== \[\]/);
   // A person's answer is its own confidence, never laundered as a high-confidence guess.
@@ -160,10 +160,11 @@ test('the deploy identity is a third, separately keyed, default-off credential',
   assert.match(GATEWAY, /hash_equals\(\$actionSecret, \$secret\)/);
 });
 
-test('deployment requires an administrator, not a technician', () => {
-  assert.match(DEPLOY, /=== 'admin'/);
-  assert.ok(!/'tech'/.test(DEPLOY.slice(DEPLOY.indexOf('function bd_deploy_role_allowed'), DEPLOY.indexOf('function bd_deploy_states'))),
-    'the role gate must not admit technicians');
+test('deployment admits only the two authorized human roles behind the deploy gate', () => {
+  const gate = DEPLOY.slice(DEPLOY.indexOf('function bd_deploy_role_allowed'), DEPLOY.indexOf('function bd_deploy_states'));
+  assert.match(gate, /mp_security_gateway_deploy_config/);
+  assert.match(gate, /in_array\(\$user\['role'\] \?\? null, \['admin', 'tech'\], true\)/);
+  assert.match(gate, /\$user\['id'\] \?\? 0\) > 0/);
 });
 
 test('no installer link may be persisted, rendered or logged by the portal', () => {
@@ -426,7 +427,7 @@ test('the browser can never choose the package facts that get recorded', () => {
   }
 });
 
-test('the deployment action is admin-only and confirmed before anything is minted', () => {
+test('the deployment action is admin-or-tech and confirmed before anything is minted', () => {
   const handler = STORE.slice(STORE.indexOf('function bd_deploy_handle_request'), STORE.indexOf('function bd_deploy_reason_text'));
   const roleAt = handler.indexOf('bd_deploy_role_allowed');
   const confirmAt = handler.indexOf('hash_equals(bd_deploy_confirmation()');

@@ -1,16 +1,13 @@
 # Bitdefender workspace implementation
 
-Status: in progress, September 13, 2026. The first workspace and internal client-connection pilot
-are deployed; this is not product v1.0. See [pilot acceptance](BITDEFENDER_CLIENT_CONNECTIONS.md).
+The operational workspace, client mapping, client-specific package review and single-computer
+installation are deployed and accepted, including RPM-STEPH on September 14, 2026 UTC.
+The current operations and permission contract is [Bitdefender operations](BITDEFENDER_OPERATIONS.md).
+The admin/tech authorization closeout described there is awaiting its recorded protected release.
+Optional incident/Event Push reporting and commercial usage invoicing remain separate scope.
 
-The next [client-specific installation slice](BITDEFENDER_CUSTOMER_DEPLOYMENT.md) is implemented
-for review and testing. It adds scoped package/module reads, one-computer confirmation and
-immutable receipts through background reconciliation. Its additive migrations and Gateway
-activation remain approval gated; the source release authorizes no endpoint installation.
-
-The approved direction is a dedicated Bitdefender workspace, available from primary navigation
-and from each client, with product choices, deployment tracking and clear license/billing evidence.
-The inspection found a working installer but an incomplete client-company and commercial model.
+The records below describe the original workspace release. Read them as dated acceptance,
+with current runtime identity in the [roadmap](MILEPOST_PRODUCT_ROADMAP.md).
 
 ## First release
 
@@ -18,7 +15,7 @@ The inspection found a working installer but an incomplete client-company and co
 - Products & add-ons, Clients & computers, Deployments, and Licenses & billing tabs.
 - Read-only filters over real approved installation packages. Filters cannot purchase modules,
   edit a package, or claim that a license is enabled. Existing per-computer installation controls
-  retain their administrator, tenant, capability, CSRF and typed-confirmation requirements.
+  retain their admin-or-tech, tenant, capability, CSRF and typed-confirmation requirements.
 - Tenant- and client-filtered inventory and deployment receipts, including conservative display
   links from the existing deployment ledger. Conflicts stay unresolved, never matched by name.
   This display projection does not change provider mappings or Quick Scan POST authorization.
@@ -110,14 +107,13 @@ Only packages from the client's verified company are available to its guarded in
 The default-off [client connection follow-up](BITDEFENDER_CLIENT_CONNECTIONS.md) now binds stable
 suite customer identities to verified companies; the migration and internal pilot are deployed.
 The deployed customer contract carries those verified provider company assignments,
-with mapping revision checks at request, agent claim and reconciliation. Fresh endpoint acceptance
-still needs its separate computer/package approval. The gateway owns raw
+with mapping revision checks at request, agent claim and reconciliation. RPM-STEPH completed fresh endpoint acceptance; each additional computer still needs deliberate operator confirmation. The gateway owns raw
 provider identifiers and credentials; Milepost receives opaque references. Existing installations
 need explicit adoption. Client reassignment must not carry a queued job or package into another
 company. No synthetic tenant identifiers or hostname-only company matching are acceptable.
 
-Product selection and bulk deployment depend on that binding, licensed package configuration,
-current partner permissions and a verified product catalogue. A selected add-on, a licensed add-on,
+Package selection depends on that binding, licensed package configuration,
+current partner permissions and a verified product catalogue. Fleet-wide automatic installation is prohibited; no bulk installation workflow is implemented. A selected add-on, a licensed add-on,
 an installed module and an active service must remain separate states. AV-only packages cannot
 inherit the existing EDR-required success predicate. No package, licensing, policy, company or
 provider task mutation is activated by this first release.

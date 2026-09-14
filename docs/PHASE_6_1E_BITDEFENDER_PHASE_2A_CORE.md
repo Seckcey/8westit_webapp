@@ -1,5 +1,7 @@
 # Phase 6.1e — Bitdefender Phase 2A Core operator surface
 
+Current client setup, supported operations and release status: [Bitdefender operations](BITDEFENDER_OPERATIONS.md). Dated acceptance below remains historical evidence; it does not authorize automatic deployment to client computers.
+
 ## Status
 
 **Live canary for tenant `8west` since 2026-09-05.** PR #438 merged as

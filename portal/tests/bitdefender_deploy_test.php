@@ -139,8 +139,8 @@ foreach ([
 }
 
 /* ── E. role, confirmation, and the master gates ───────────────────────────────────── */
-bd_t('E1 deployment is refused for a technician',
-    !bd_deploy_role_allowed(['id' => 9, 'role' => 'tech'], $deployConfig));
+bd_t('E1 deployment is allowed for a technician',
+    bd_deploy_role_allowed(['id' => 9, 'role' => 'tech'], $deployConfig));
 bd_t('E2 deployment is allowed for an admin',
     bd_deploy_role_allowed(['id' => 7, 'role' => 'admin'], $deployConfig));
 bd_t('E3 an admin is still refused while the gate is off',
@@ -468,6 +468,13 @@ bd_t('P2 the request names the human actor, the typed confirmation and both inte
     && ($sentBody['confirmation'] ?? '') === 'INSTALL BITDEFENDER'
     && ($sentBody['idempotency_key'] ?? '') === 'bd-deploy-000000000002'
     && str_starts_with((string)($sentBody['correlation_id'] ?? ''), 'corr-'));
+$sentRequests = [];
+$techIssued = mp_security_gateway_installation_link('8west', $packageRef, ['id' => 9, 'role' => 'tech'],
+    'bd-deploy-000000000003', 'corr-' . str_repeat('b', 32), 'INSTALL BITDEFENDER', $deployConfig, $linkTransport);
+$techBody = json_decode($sentRequests[0]['body'] ?? '{}', true);
+bd_t('P2b technician identity is preserved in the signed request', $techIssued['ok'] && $techBody['actor'] === ['type' => 'milepost_user', 'id' => '9', 'role' => 'tech']);
+bd_t('E3b technician cannot bypass a disabled gate', !bd_deploy_role_allowed(['id' => 9, 'role' => 'tech'], $base));
+bd_t('E3c role without a human identity is refused', !bd_deploy_role_allowed(['role' => 'tech'], $deployConfig));
 $sentRequests = [];
 $refused = mp_security_gateway_request('8west', 'endpoint_action', mp_security_gateway_deploy_config($deployConfig),
     $linkTransport, null, null, $endpointRef, ['anything' => true]);
