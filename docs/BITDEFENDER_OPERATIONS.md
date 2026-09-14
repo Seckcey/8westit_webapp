@@ -2,8 +2,8 @@
 
 Scope confirmed by Frankie on September 14, 2026 UTC: close out the operational integration.
 Client connections, customer-specific packages, one-computer installation and provider verification
-are accepted, including RPM-STEPH. The admin/tech authorization amendment is implemented in the
-accompanying release; exact CI, deployment and post-release evidence will be recorded below.
+are accepted, including RPM-STEPH. The admin/tech authorization amendment is merged, deployed
+and verified; exact CI, deployment and post-release evidence is recorded below.
 The [roadmap](MILEPOST_PRODUCT_ROADMAP.md) is the authority for the current production revision.
 
 ## Supported operations and permissions
@@ -47,7 +47,9 @@ still needing setup in the September 14 nine-client directory.
 ## Install and verify one computer
 
 1. An admin or tech opens the selected client's computer and reviews its offered packages.
-   The agent must be active, Windows, at least 1.25.2 and advertise `bitdefender_install`.
+   Use the accepted signed agent 1.25.2 or newer, active on Windows and advertising
+   `bitdefender_install`. The technical capability floor remains 1.25.0; the earlier
+   1.25.0/1.25.1 installers predate the canary fixes, so use the accepted build.
    Existing protection, ambiguous/stale evidence, another active request, an unavailable package,
    a changed client assignment or an archived computer blocks installation.
 2. Review modules and the provider's competing-antivirus removal disclosure. Choose the exact
@@ -110,4 +112,42 @@ manual matching and the fact that reads/reconciliation create no jobs. Mapping s
 Browser acceptance uses the actual view with synthetic roles and read-only signed-in production
 checks. No new endpoint installation is needed to validate this permission amendment.
 
-Release evidence: pending the exact reviewed PR/main CI and protected deployment recorded here.
+[Milepost PR #503](https://github.com/Seckcey/8westit_webapp/pull/503) merged as
+`db272dde6bc2009613469660f49b732db2ffd67e`. [PR CI](https://github.com/Seckcey/8westit_webapp/actions/runs/34809850112)
+and [exact-main CI](https://github.com/Seckcey/8westit_webapp/actions/runs/34810464984)
+passed: 1,492 repository checks, zero failures, 23 expected platform skips, PHP syntax,
+real MySQL isolation, realtime, all platform agent checks, signing/repair and browser contracts.
+Focused local tests passed 148 deployment, 76 customer deployment, 75 mapping and 44 workspace
+checks, plus 49 repository guards and 46 production-reference checks (8 platform skips).
+
+Protected [pre-audit](https://github.com/Seckcey/8westit_webapp/actions/runs/34811019612),
+[deployment](https://github.com/Seckcey/8westit_webapp/actions/runs/34811169114) and
+[post-audit](https://github.com/Seckcey/8westit_webapp/actions/runs/34811246343) passed for this exact SHA.
+The receiver's canonical current marker agrees. Retained portal rollback backup:
+`/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260914T055222Z-db272dde6bc2009613469660f49b732db2ffd67e.z2BTRG`.
+No migration, feature gate, credential, installer template or endpoint agent changed.
+
+The Gateway companion [PR #21](https://github.com/Seckcey/8_west_it_security/pull/21) is deployed
+as `ee912c48d42a5f964421c9d59f618091f757236a`, image ID
+`sha256:0de44657e2c5e13683d2bf97293d0fd3842229cc0b7add502e3287ddfc6e4e37`.
+Its [PR CI](https://github.com/Seckcey/8_west_it_security/actions/runs/34809848467) and
+[main CI](https://github.com/Seckcey/8_west_it_security/actions/runs/34810072650) passed, including
+race tests and shared MySQL receipt contracts. Full runtime environment equality, unchanged
+mounts/network/security settings, health/readiness and retained-container rollback were verified.
+See the [Gateway release record](https://github.com/Seckcey/8_west_it_security/blob/main/docs/BITDEFENDER_OPERATIONS.md).
+
+At **2026-09-14 05:53:09 UTC**, live PHP/HMAC reads confirmed both permitted roles, viewer refusal and the
+requester's current database authority. RPM-STEPH remained `succeeded`, licensed and
+`agent_current`, BEST 8.26.9.664, applied policy and enabled AV/EDR. The five historical
+installation jobs remained unchanged in count; latest job is still 4353. The RPM package and
+two verified client mappings remained readable. Configuration fingerprints were unchanged:
+Gateway environment `ca2e40b862297dd1d7dc2907752caaad2f23019f8da97fd8cedf24a97f4a956b`,
+portal config `85e524f822c7efc6e57d11207e37f3df36ae394998309d57d0a9793eb51a6ec1`.
+
+Actual-view synthetic admin/tech/unauthorized-role previews passed on desktop and at 390px,
+including module/removal review and exact confirmation, with no browser warnings/errors.
+Signed-in production acceptance confirmed RPM's current report, receipt and reinstall refusal.
+The role amendment was verified without a new installation or a real technician account rollout.
+Both repositories' open PR lists were reviewed; implementation and documentation PRs were merged
+only after their selected checks passed. Historical source-only/pending-installation notes now
+point to the accepted operational workflow.

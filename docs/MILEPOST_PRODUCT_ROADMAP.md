@@ -8,7 +8,16 @@ here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-09-14 UTC.
 
-### Bitdefender workspace — RPM installation and easier client mapping deployed and accepted
+### Bitdefender operational integration — closed out
+
+Client mapping, package review, deliberate single-computer installation and provider verification
+are accepted. An active tenant admin or tech can initiate installation; mapping remains admin-only.
+The requester retains their actual role, and current authority is checked before job creation,
+claim and final private-link delivery. No client mapping, page read or scheduled worker creates
+installation jobs. Incident/Event Push reporting and invoicing are outside this approved closeout.
+See [the operations and release record](BITDEFENDER_OPERATIONS.md).
+
+#### Earlier workspace, client mapping and RPM acceptance milestones
 
 The approved Atera-style direction now has a dedicated primary-navigation workspace, deployed as
 `c9278787c83aeb584a52b8bef9089a382e2b2ea6` (PR #492) and verified signed in on September 13.
@@ -20,7 +29,7 @@ for `8west`. No customer billing or new endpoint deployment was activated. Clien
 is implemented in PR #496 and Gateway PR #16, with the portal portion deployed at
 `13be3e172ce85a892cf19f5132707792b4d79d35`. Frankie approved the exact activation packet;
 Gateway migration 006, Milepost `bitdefender_customer_deployments`, and Gateway image `a34bdb4`
-are now live with unchanged credentials/allowlists. Signed-in client package/module reads and
+were activated with unchanged credentials/allowlists; the current runtime is recorded below. Signed-in client package/module reads and
 computer review pass. Existing installation blocks reinstall; the later RPM acceptance is recorded below.
 Product editing and security usage invoicing remain outside the operational closeout.
 Automatic fleet installation is prohibited; a multi-computer deployment UI is not implemented. The reviewed scope and completed internal pilot are recorded in
@@ -77,18 +86,20 @@ See the [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md)
 
 ### Current production and Westy MSP workflow
 
-Milepost is deployed at `144acd2a25daf33f0862921ec4d5fe6f9d0cbf3e`.
-Use `expected_current_sha=144acd2a25daf33f0862921ec4d5fe6f9d0cbf3e`, after fresh verification.
-This is the easier Bitdefender client mapping release (PR #500) plus the accurate unloaded-client
-report label (PR #501). Exact-main CI `34807341950`, pre-audit `34807495753`, deployment
-`34807562435` and post-audit `34807618432` passed. Signed-in desktop/phone-width checks verify
-client search, setup filtering, mapping guidance and exact client report links. No mapping-release
-migration, config, credential, Gateway image or agent change occurred. Gateway remains
-`a34bdb49cb4b72a51d6606027b941dbc5fd893ba` with migration 006. The earlier approved database-only
-migration `34802521848` and client deployment activation remain valid; the independently authorized
-RPM-STEPH receipt 6 succeeded at 04:30:04 UTC and still reports current protection.
-Full release/rollback evidence is in [the mapping acceptance](BITDEFENDER_CLIENT_MAPPING_UX.md);
-the original activation packet is in [the client deployment record](BITDEFENDER_CUSTOMER_DEPLOYMENT.md).
+Milepost is deployed at `db272dde6bc2009613469660f49b732db2ffd67e`.
+Use `expected_current_sha=db272dde6bc2009613469660f49b732db2ffd67e`, after fresh verification.
+This is the admin/tech Bitdefender operational closeout (PR #503). Exact-main CI
+`34810464984`, pre-audit `34811019612`, deployment `34811169114` and post-audit `34811246343` passed.
+Signed-in acceptance and fresh provider reads confirm RPM-STEPH remains licensed/current with
+applied policy and active AV/EDR. No additional installation job was created. The Gateway is
+`ee912c48d42a5f964421c9d59f618091f757236a`; migration 006 remains applied, with no new migration,
+configuration, credential, allowlist or agent change. Full evidence, role boundaries and rollback
+are in [Bitdefender operations](BITDEFENDER_OPERATIONS.md).
+
+The previous mapping/report release `144acd2a25daf33f0862921ec4d5fe6f9d0cbf3e` (PR #501), main CI
+`34807341950`, pre-audit `34807495753`, deploy `34807562435` and post-audit `34807618432`,
+is historical. Its [mapping acceptance](BITDEFENDER_CLIENT_MAPPING_UX.md) and original
+[client deployment record](BITDEFENDER_CUSTOMER_DEPLOYMENT.md) retain their dated evidence.
 
 The earlier `f328e20c6a698e619f6b062eec10f71c81b128b9` is the 8 West ID identity release
 (PR #489: the account menu shows the 8 West ID
