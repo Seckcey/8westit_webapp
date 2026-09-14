@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_store.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_view.php';
+require_once __DIR__ . '/../lib/bitdefender_customers.php';
 
 enforce_https();
 $user = require_login();
@@ -10,8 +11,9 @@ if (!in_array((string)($user['role'] ?? ''), ['admin', 'tech'], true)) {
     http_response_code(403);
     exit('Unavailable');
 }
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
-    header('Allow: GET');
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+if (!in_array($method, ['GET', 'POST'], true)) {
+    header('Allow: GET, POST');
     http_response_code(405);
     exit('Method not allowed');
 }
@@ -32,6 +34,16 @@ if ($clientId > 0 && $client === null) {
     http_response_code(404);
     exit('Unavailable');
 }
+$customerError = null;
+// Validate role, owned client and CSRF before any provider read or mapping request.
+if ($method === 'POST') {
+    session_start_secure();
+    if (($user['role'] ?? '') !== 'admin' || $client === null || $query['tab'] !== 'computers'
+        || !mp_bd_customer_form_valid($_POST, $_SESSION)) {
+        http_response_code(403); exit('Unavailable');
+    }
+    csrf_check();
+}
 $agents = mp_bd_workspace_agents(db(), $clientId);
 $agentLimitReached = count($agents) > 1000;
 $agents = array_slice($agents, 0, 1000);
@@ -41,6 +53,35 @@ $rawConfig = cfg('security_gateway', []);
 $rawConfig = is_array($rawConfig) ? $rawConfig : [];
 $config = mp_security_gateway_config($rawConfig);
 $slug = bd_deploy_tenant_slug(db(), $tenantId);
+$customerConfig = mp_bd_customer_config($rawConfig);
+$customerVisible = $customerConfig !== null && $slug !== null && mp_security_gateway_tenant_allowed($slug, $customerConfig);
+$customerWriteConfig = mp_bd_customer_config($rawConfig, true);
+$customerCanMap = ($user['role'] ?? '') === 'admin' && $customerWriteConfig !== null && $slug !== null
+    && mp_security_gateway_tenant_allowed($slug, $customerWriteConfig);
+if ($method === 'POST') {
+    if (!$customerCanMap) { http_response_code(403); exit('Client connections are not enabled.'); }
+    $result = mp_bd_customer_connect($slug, $client, $user,
+        ['company_ref' => $_POST['company_ref'], 'confirmation' => $_POST['confirmation']], $rawConfig);
+    if ($result['ok']) {
+        $_SESSION['bd_customer_notice'] = ['tenant_id' => $tenantId, 'client_id' => $clientId];
+        header('Location: ' . mp_bd_workspace_url('computers', $clientId), true, 303); exit;
+    }
+    $customerError = match ($result['error'] ?? '') {
+        'conflict' => 'This company or client already has an assignment, or its verification changed. Refresh and review the connection.',
+        'invalid_request' => 'Select a company and enter the exact confirmation shown below.',
+        default => 'The connection could not be confirmed. Refresh to check its status before trying the same selection again.',
+    };
+}
+$customerNotice = false;
+if (($_SESSION['bd_customer_notice']['tenant_id'] ?? null) === $tenantId
+    && ($_SESSION['bd_customer_notice']['client_id'] ?? null) === $clientId) {
+    $customerNotice = true; unset($_SESSION['bd_customer_notice']);
+}
+$customerCatalogue = null;
+if ($customerVisible && $query['tab'] === 'computers' && $client !== null) {
+    $result = mp_bd_customer_read($slug, $rawConfig);
+    $customerCatalogue = $result['ok'] ? $result['data'] : null;
+}
 $connected = $config !== null && $slug !== null && mp_security_gateway_tenant_allowed($slug, $config);
 $summaryResult = $connected ? mp_security_gateway_read_summary($slug, $rawConfig) : ['ok' => false];
 $summary = $summaryResult['ok'] ? $summaryResult['data'] : null;
@@ -81,7 +122,8 @@ if ($query['tab'] === 'deployments') {
 }
 $model = compact('query', 'clientId', 'client', 'clients', 'clientNames', 'visibleAgents',
     'visibleEndpoints', 'summary', 'connected', 'packages', 'deployEnabled', 'deployments',
-    'ledgerAvailable', 'agentLimitReached');
+    'ledgerAvailable', 'agentLimitReached', 'customerVisible', 'customerCanMap', 'customerCatalogue',
+    'customerError', 'customerNotice');
 layout_header('Bitdefender', $user, false);
 mp_bd_workspace_render($model);
 layout_footer();

@@ -32,7 +32,7 @@ new endpoint file that is not added here — or that matches no known auth class
 |---|---|---|
 | `account.php` | session-page | Own-account settings (password change). |
 | `agent.php` | session-page | Device detail page (workspace/classic) + operator actions. |
-| `bitdefender.php` | session-page | Read-only branded Bitdefender workspace for authenticated admin/tech users. GET-only canonical tab/client selection; explicit tenant/client inventory and receipt queries; separate allowlisted gateway reader/deployment catalogue. No installation, product purchase, or billing mutation. |
+| `bitdefender.php` | session-page | Branded Bitdefender workspace for authenticated admin/tech users. Canonical GET tab/client selection; tenant/client inventory and receipt queries. A separate default-off client/company connection permits admin-only, CSRF-checked POST with exact confirmation and a dedicated gateway identity. Customer UUID comes from the owned client record; browser tenant/customer/actor overrides are refused. No installation, product purchase, or billing mutation. |
 | `alerts.php` | session-page | Alerts dashboard. |
 | `automation.php` | session-page | Automatic Fixes page + Phase 4A readiness panel. |
 | `baselines.php` | session-page | Dynamic-baseline anomaly review (read-only; detects and reports, never alerts). |

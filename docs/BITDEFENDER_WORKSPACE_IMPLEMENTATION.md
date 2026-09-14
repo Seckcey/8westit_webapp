@@ -98,7 +98,9 @@ The current gateway binds one GravityZone company to each MSP tenant. A Milepost
 MSP tenant. Account packages and usage therefore cannot be labeled as an individual client's.
 The workspace keeps this limitation visible instead of granting clients the internal pilot package.
 
-The next contract must bind stable suite tenant/customer identities to verified provider companies,
+The default-off [client connection follow-up](BITDEFENDER_CLIENT_CONNECTIONS.md) now binds stable
+suite customer identities to verified companies in source; migration and pilot activation are pending.
+The deployment contract must carry those verified provider company assignments,
 with mapping revision checks at request, agent claim and reconciliation. The gateway owns raw
 provider identifiers and credentials; Milepost receives opaque references. Existing installations
 need explicit adoption. Client reassignment must not carry a queued job or package into another
