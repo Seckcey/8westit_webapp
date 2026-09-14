@@ -14,9 +14,11 @@ It provides product/package visibility, client/device access, deployment receipt
 license/usage evidence. The approved internal client connection pilot is now live at
 `be4cd7170f361903afc8e454bda053b465744af9` (PR #494), with Gateway PR #14/migration 005,
 the verified **8 West Ventures, LLC → 8 West IT** assignment and observed five-minute receipt checks
-for `8west`. No customer billing or new endpoint deployment was activated. Client-aware installation,
-product changes, bulk deployment and security usage
-invoicing remain incomplete. The reviewed scope and completed internal pilot are recorded in
+for `8west`. No customer billing or new endpoint deployment was activated. Client-aware installation
+is implemented in PR #496 and Gateway PR #16, with the portal portion deployed at
+`13be3e172ce85a892cf19f5132707792b4d79d35`. Its new migrations and Gateway replacement remain
+unapproved, so the customer installation path is unavailable. Product changes, bulk deployment
+and security usage invoicing remain incomplete. The reviewed scope and completed internal pilot are recorded in
 [`BITDEFENDER_CLIENT_CONNECTIONS.md`](BITDEFENDER_CLIENT_CONNECTIONS.md).
 Frankie approved **$15/device/month** as the standard Secure Plus selling price for AV/EPP, EDR
 and MDR Foundations. The configurable **$5.70 supplier allowance remains provisional**, pending
@@ -53,9 +55,18 @@ See the [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md)
 
 ### Current production and Westy MSP workflow
 
-Milepost is deployed at `f328e20c6a698e619f6b062eec10f71c81b128b9`.
-Use `expected_current_sha=f328e20c6a698e619f6b062eec10f71c81b128b9`, after fresh
-verification. That is the 8 West ID identity release (PR #489: the account menu shows the 8 West ID
+Milepost is deployed at `13be3e172ce85a892cf19f5132707792b4d79d35`.
+Use `expected_current_sha=13be3e172ce85a892cf19f5132707792b4d79d35`, after fresh verification.
+This is the client-specific Bitdefender portal release (PR #496), accepted on September 14 UTC:
+exact-main CI `34800569472`, pre-audit `34801036078`, deployment `34801098144` and post-audit
+`34801168372` passed. It changed 15 portal files, with no deletion, migration, config or agent change.
+Signed-in desktop/phone-width checks preserved the verified company assignment and four historical
+receipts; new installation stays unavailable pending the separately approved migrations/Gateway
+activation. Gateway still runs `dcca004a43b1ce7055e327a6cfe83d665abefd53`. Full evidence, backup and
+the exact approval packet are in [the client deployment record](BITDEFENDER_CUSTOMER_DEPLOYMENT.md).
+
+The earlier `f328e20c6a698e619f6b062eec10f71c81b128b9` is the 8 West ID identity release
+(PR #489: the account menu shows the 8 West ID
 name, email and profile picture; `img-src` widened by exactly `https://id.8westit.com`; see
 [`SHARED_SUITE_UI.md`](SHARED_SUITE_UI.md)), accepted on 2026-09-13 through protected audit
 `34762877593`, deployment `34762921089` and post-deploy audit `34762966346`; `migration=none`, no configuration,

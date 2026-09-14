@@ -157,14 +157,27 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `f328e20c6a698e619f6b062eec10f71c81b128b9` is the accepted live portal state as of 2026-09-13 UTC
+> `13be3e172ce85a892cf19f5132707792b4d79d35` is the accepted live portal state as of 2026-09-14 UTC
+> (client-specific Bitdefender portal, PR #496). Exact-main CI `34800569472`, pre-audit
+> `34801036078`, deployment `34801098144` and post-audit `34801168372` passed. The release changed
+> 15 portal files with no deletion, `migration=none`, and no configuration or agent change. Backup:
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260914T030112Z-13be3e172ce85a892cf19f5132707792b4d79d35.drBHuu`.
+> Signed-in acceptance preserved the company assignment and historical receipts; new client installation
+> remains unavailable pending the separately approved migrations and Gateway replacement. See
+> [the complete record](BITDEFENDER_CUSTOMER_DEPLOYMENT.md). The receiver marker and zero-drift post-audit agree.
+> **Next `expected_current_sha=13be3e172ce85a892cf19f5132707792b4d79d35`.**
+>
+> The preceding client connection pilot `be4cd7170f361903afc8e454bda053b465744af9` and workspace
+> release `c9278787c83aeb584a52b8bef9089a382e2b2ea6` are historical; their acceptance remains in
+> [client connections](BITDEFENDER_CLIENT_CONNECTIONS.md) and [workspace implementation](BITDEFENDER_WORKSPACE_IMPLEMENTATION.md).
+>
+> **Earlier accepted production, historical:** `f328e20c6a698e619f6b062eec10f71c81b128b9` was accepted on 2026-09-13 UTC
 > (8 West ID identity release, PR #489: protected audit `34762877593` `AUDIT OK` against the previous
 > baseline, deployment `34762921089` `DEPLOY OK`, post-deploy audit `34762966346` `AUDIT OK`; backup
 > `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260913T143211Z-f328e20c6a698e619f6b062eec10f71c81b128b9.sWLRxg`;
 > `migration=none`). Read-only verification: the served Content-Security-Policy carries
 > `img-src 'self' data: https://id.8westit.com`, the vendored package files still match their
 > manifest, the login page and the root redirect behave normally.
-> **Next `expected_current_sha=f328e20c6a698e619f6b062eec10f71c81b128b9`.**
 >
 > **Previous accepted production, now historical:** `bb6670ffb44fe4ec9d2b9c03b31bb165b617658a`
 > was the accepted live portal state earlier on 2026-09-13 UTC (suite placement release, PR #478 /
