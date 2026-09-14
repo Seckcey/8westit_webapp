@@ -4,18 +4,22 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-09-09 UTC.
+Last revised: 2026-09-14 UTC.
 
-### Bitdefender workspace — first release deployed; client integration in progress
+### Bitdefender workspace — internal client connection pilot deployed; full integration in progress
 
 The approved Atera-style direction now has a dedicated primary-navigation workspace, deployed as
 `c9278787c83aeb584a52b8bef9089a382e2b2ea6` (PR #492) and verified signed in on September 13.
 It provides product/package visibility, client/device access, deployment receipts and
-license/usage evidence, plus a background reconciliation worker that remains off. Per-client company
-mapping is now implemented in default-off follow-up source, with gateway migration and pilot
-activation pending. Client-aware installation, product changes, bulk deployment and security usage
-invoicing remain incomplete. The reviewed scope and proposed internal pilot are recorded in
+license/usage evidence. The approved internal client connection pilot is now live at
+`be4cd7170f361903afc8e454bda053b465744af9` (PR #494), with Gateway PR #14/migration 005,
+the verified **8 West Ventures, LLC → 8 West IT** assignment and observed five-minute receipt checks
+for `8west`. No customer billing or new endpoint deployment was activated. Client-aware installation,
+product changes, bulk deployment and security usage
+invoicing remain incomplete. The reviewed scope and completed internal pilot are recorded in
 [`BITDEFENDER_CLIENT_CONNECTIONS.md`](BITDEFENDER_CLIENT_CONNECTIONS.md).
+Cost-based [pricing options](BITDEFENDER_PRICING_OPTIONS.md) remain proposals pending a retail
+decision and reconciliation of the current Rain invoice and licensed bundle.
 Implementation scope, verification and runtime activation evidence live in
 [`BITDEFENDER_WORKSPACE_IMPLEMENTATION.md`](BITDEFENDER_WORKSPACE_IMPLEMENTATION.md).
 

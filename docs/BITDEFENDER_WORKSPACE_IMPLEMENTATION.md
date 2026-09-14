@@ -1,6 +1,7 @@
 # Bitdefender workspace implementation
 
-Status: in progress, September 13, 2026. This is a scoped capability release, not product v1.0.
+Status: in progress, September 13, 2026. The first workspace and internal client-connection pilot
+are deployed; this is not product v1.0. See [pilot acceptance](BITDEFENDER_CLIENT_CONNECTIONS.md).
 
 The approved direction is a dedicated Bitdefender workspace, available from primary navigation
 and from each client, with product choices, deployment tracking and clear license/billing evidence.
@@ -36,7 +37,7 @@ backup and existing rollback protections. No schema change is required for this 
 The original checkout's unrelated missing Westy test must not be staged or removed from Git.
 
 Background checks require the reviewed CLI script and an explicit protected runtime configuration
-change: `security_gateway.reconcile_enabled = true`. Install one minute cron under www-data,
+change: `security_gateway.reconcile_enabled = true`. The approved internal pilot uses five-minute cron under www-data,
 using `/srv/8west/apps/milepost/current/cron/bitdefender_reconcile.php`; retain all existing jobs.
 The worker uses only the configured reader's existing tenant allowlist. MySQL connection-scoped
 locks prevent overlapping workers for a tenant. It limits each tenant to 200 checked receipts and
@@ -88,18 +89,20 @@ The shared suite app launcher/account controls remained present. A 390px viewpor
 document overflow and rendered usable wrapping tabs; the viewport was reset. The fresh live tab
 reported no browser warnings/errors. No installation, scan or license mutation was issued.
 
-**Background worker remains OFF.** Running the installed CLI as `www-data` printed
+**At this first release, the background worker remained OFF.** Running the installed CLI as `www-data` printed
 `Bitdefender receipt checks disabled.` No cron entry or feature activation was installed by this
-release. The next runtime approval must name its tenant scope and schedule explicitly.
+release. Frankie subsequently approved the `8west` five-minute pilot; its activation and observed
+scheduled run are recorded in [client connection acceptance](BITDEFENDER_CLIENT_CONNECTIONS.md).
 
 ## Remaining work and boundaries
 
-The current gateway binds one GravityZone company to each MSP tenant. A Milepost client is not an
-MSP tenant. Account packages and usage therefore cannot be labeled as an individual client's.
+The legacy provider account binds one GravityZone company to each MSP tenant. A Milepost client
+is not an MSP tenant. The new client assignment is verified separately, but customer-scoped
+packages and usage are not implemented yet. Account totals cannot be labeled as an individual client's.
 The workspace keeps this limitation visible instead of granting clients the internal pilot package.
 
 The default-off [client connection follow-up](BITDEFENDER_CLIENT_CONNECTIONS.md) now binds stable
-suite customer identities to verified companies in source; migration and pilot activation are pending.
+suite customer identities to verified companies; the migration and internal pilot are deployed.
 The deployment contract must carry those verified provider company assignments,
 with mapping revision checks at request, agent claim and reconciliation. The gateway owns raw
 provider identifiers and credentials; Milepost receives opaque references. Existing installations
