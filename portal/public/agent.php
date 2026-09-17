@@ -1232,6 +1232,9 @@ $render_bitdefender = function () use ($bdContext, $csrf, $agent): void {
 
 $render_runcmd = function () use ($isAdmin, $csrf, $agent): void {
 ?>
+  <?php if ($isAdmin && tenant_require()===1 && (int)$agent['id']===4): ?>
+    <p><a href="repair_reconciliation.php">Review historical task closeout</a></p>
+  <?php endif; ?>
   <?php if ($isAdmin): ?>
   <section class="card">
     <h3>Run a command</h3>

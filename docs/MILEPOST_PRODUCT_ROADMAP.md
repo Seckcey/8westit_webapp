@@ -32,6 +32,13 @@ The internal pilot still excludes Spooler, the service is healthy, and four old
 unresolved delivered shell jobs require evidence-based reconciliation before
 activation. See [repair scope, tests, current evidence, and remaining decision](WESTY_REPAIR_SLICE_2026_09_17.md).
 
+The subsequent local/server investigation is complete: those four tasks ended,
+no drill firewall rules remained, and their original results are unknown. The
+approved next code change adds exact-evidence administrator receipts for that
+historical closeout while preserving all original job results and future repair
+gates. Its migration, operator write switch and live closeout remain separate
+decisions. See [historical job closeout](WESTY_JOB_RECONCILIATION_2026_09_17.md).
+
 ### Bitdefender operational integration — closed out
 
 Client mapping, package review, deliberate single-computer installation and provider verification

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "tenant_id": 1,
+  "agent_id": 4,
+  "client_id": 2,
+  "customer_id": "d2cd5603-512e-46ab-b4c4-469563695b2e",
+  "hostname": "8WV-FRANKIE",
+  "evidence_job_id": 4639,
+  "evidence_payload_sha256": "4022ba3773df3f093a5f36e997af3f7a0982fb397c8622539ed6b0567e75a203",
+  "evidence_output_sha256": "b339bfcb23447cee140e3abe3e59e22d711eb874bc7631d3d272d26f71a46f43",
+  "jobs": {
+    "426": {"sha256": "30b3392725b34b5d29e2b4965011ef4d84c87cff93bc52ce399180b72a85570e", "picked_at": "2026-08-02 03:59:28", "description": "Reviewed portal firewall drill"},
+    "432": {"sha256": "53b98cd6e45b7d5b477e74e7f94b480b49dbc6e6d1e5c875308ce4a796149f17", "picked_at": "2026-08-02 04:25:48", "description": "Reviewed agent firewall and delayed restart drill"},
+    "438": {"sha256": "1cf30e553d5ea6b50c384f752f57301cf1ab1a65b6c85cbb3a408c89a3b948bb", "picked_at": "2026-08-02 05:02:39", "description": "Reviewed agent stop and delayed start drill"},
+    "1497": {"sha256": "7b2dd7ff85d9cbc63317622b948e96a6697c51b17b3dd3cdb8ebc3ab5ae66445", "picked_at": "2026-08-13 11:17:15", "description": "Reviewed read-only pending reboot check"}
+  }
+}

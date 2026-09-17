@@ -171,6 +171,7 @@ function tenant_scoped_tables(): array
         'policies',
         'policy_assignments',
         'repair_executions',
+        'repair_reconciliations',
         'script_schedules',
         'scripts',
         'software_licenses',
