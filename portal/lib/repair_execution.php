@@ -8,13 +8,28 @@ function repair_execution_enabled(): bool
 }
 
 /** Once installed, durable ownership stays enforced even when the activation switch is turned off. */
-function repair_execution_required(PDO $pdo): bool
+function repair_execution_required(PDO $pdo, ?int $agentId = null): bool
 {
-    try { tenant_query($pdo,'SELECT generation FROM repair_executions WHERE tenant_id=? LIMIT 0',[tenant_require()]); return true; }
+    try { tenant_query($pdo,'SELECT generation FROM repair_executions WHERE tenant_id=? LIMIT 0',[tenant_require()]); }
     catch (PDOException $e) {
         if (!repair_execution_enabled() && ($e->errorInfo[1]??null)===1146) return false;
         throw $e;
     }
+    if ($agentId === null) return true;
+    $scope=cfg('repair_execution',[])['scope']??'all';
+    if ($scope==='all') return true;
+    if ($scope!=='internal_pilot') throw new RuntimeException('Unknown repair coordination scope');
+    // This bounded rollout is anchored to the reviewed computer, not a model-editable allowlist.
+    // Scope only chooses where coordination starts; it never grants execution authority.
+    require_once __DIR__.'/repair_reconciliation.php';
+    $pilot=repair_reconciliation_manifest();
+    if (!is_int($pilot['agent_id']??null) || $pilot['agent_id']<=0) throw new RuntimeException('Repair pilot identity unavailable');
+    if ($agentId===$pilot['agent_id']) return true;
+    // A durable execution cannot lose its fence through a scope or tenant-binding change.
+    // This existence-only device lookup exposes no other tenant's job data.
+    $q=$pdo->prepare('SELECT 1 FROM repair_executions WHERE agent_id=? LIMIT 1 FOR UPDATE');
+    $q->execute([$agentId]);
+    return $q->fetchColumn()!==false;
 }
 
 /** A real agent result is the release evidence. Expiry, timeout and worker death are not. */

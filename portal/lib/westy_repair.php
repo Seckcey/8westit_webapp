@@ -24,7 +24,8 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
         || ($script['catalog_key']??'')!=='fix_restart_spooler') return false;
     $s=westy_diag_session_get($pdo,tenant_require(),$sid);
     $w=westy_workflow_for_session($pdo,$sid);
-    if (!$s || !$w || $s['status']!=='active' || !repair_execution_session_authorized($pdo,$sid,(int)$s['agent_id'],true)
+    if (!$s || !$w || $s['status']!=='active' || !repair_execution_required($pdo,(int)$s['agent_id'])
+        || !repair_execution_session_authorized($pdo,$sid,(int)$s['agent_id'],true)
         || !in_array(westy_diag_fresh_level($pdo,(int)$s['user_id']),['auto','yolo'],true)
         || !westy_workflow_can_work($pdo,$sid)) return false;
     $al=westy_workflow_alert($pdo,(int)$w['alert_id']);

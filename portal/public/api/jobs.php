@@ -195,7 +195,7 @@ if ($method === 'GET') {
                         }
                     }
                 }
-                if ($claimAllowed && repair_execution_required($pdo)) {
+                if ($claimAllowed && repair_execution_required($pdo,(int)$claimAgent['id'])) {
                     $claimAllowed=repair_execution_claim($pdo,(int)$candidate['id'],(int)$claimAgent['id']);
                 }
                 if ($claimAllowed) {

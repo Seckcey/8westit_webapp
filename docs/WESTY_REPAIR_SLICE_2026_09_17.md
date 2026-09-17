@@ -152,6 +152,21 @@ regressions also pass. CI runs the MySQL test in the two-tenant suite.
 
 ## Exact remaining activation decision
 
+The follow-up bounded rollout adds `repair_execution.scope=internal_pilot`. With
+that setting, coordination begins only on the fixed computer in the reviewed
+reconciliation manifest (production agent 4). Other computers retain their existing
+queue and delivery behavior. Any computer already holding a durable execution stays
+coordinated even after narrowing scope, switching automatic repair off, or changing
+its tenant binding. Current locking reads prevent an old worker snapshot from missing
+a newly committed fence. An unknown scope fails closed; omitted scope retains the
+original all-device behavior. This setting grants no script or case authority.
+
+Fresh September 17 inspection found 38 legacy queued jobs on three other computers.
+Therefore set the bounded scope before the coordination migration. The isolated
+MySQL suite now passes 89 checks, including unchanged unrelated queues, preserved
+fences after scope removal, tenant reassignment and stale transaction snapshots.
+The protected migration payload is unchanged. Production activation is still pending.
+
 Activation requires a separately reviewed operational step. First reconcile the
 four uncertain jobs using fresh device/process evidence and an auditable disposition;
 do not delete them or fabricate exit codes. Installing the schema enforces
