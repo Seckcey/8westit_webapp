@@ -307,6 +307,10 @@ function alert_state_upsert(PDO $pdo, int $agentId, string $ruleKey, string $lev
          ON DUPLICATE KEY UPDATE breach_level=VALUES(breach_level), breach_since=VALUES(breach_since),
            clear_since=VALUES(clear_since), last_val=VALUES(last_val), last_eval_at=VALUES(last_eval_at)'
     )->execute([$agentId, $ruleKey, $level, $breachSince, $clearSince, $val, $now]);
+    try {
+        require_once __DIR__.'/repair_observation.php';
+        repair_observation_record($pdo,$agentId,$ruleKey,$level,$val,$now);
+    } catch (Throwable $e) { /* Missing repair evidence cannot become verified recovery. Normal monitoring continues. */ }
 }
 
 function alert_insert(PDO $pdo, int $agentId, string $ruleKey, string $mk, string $inst, string $sev,

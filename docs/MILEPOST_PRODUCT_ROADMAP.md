@@ -6,7 +6,7 @@ The operational Bitdefender closeout is scoped to client mapping, package review
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-09-14 UTC.
+Last revised: 2026-09-17 UTC.
 
 ### Autonomous service first build — internal pilot active
 
@@ -16,12 +16,20 @@ discovery and bounded same-customer case recall to the existing Westy workflow.
 Existing exact command approvals and independent recovery checks still apply.
 The paired Safeharbor/Coastmark release adds covered-service completion without
 invented labor or an extra invoice. See [scope and validation](WESTY_AUTONOMOUS_SERVICE_2026_09_14.md).
-Milepost `f17c5b0dd23dcde6c28d6f3b2b12081fdfdb5c04` is deployed. The
-owner-approved pilot is active for 8WV-FRANKIE only, with minute-by-minute workers
-and a verified working assistant connection. Live read-only job 4371 returned
-fresh performance counters. No eligible incident has completed; standing repair
-execution and confirmed customer delivery remain the next build. See the
-[production release and activation evidence](WESTY_INTERNAL_PILOT_RELEASE_2026_09_14.md).
+The September 14 release and activation record is historical. Fresh September 17
+checks found two real cases: memory alert 640 escalated as ticket 614, and CPU
+alert 644 recovered after diagnostics as ticket 618. Coastmark accepted one
+covered-service completion with zero additional charge and no invoice. Neither
+case proves an autonomous repair or customer-message delivery.
+
+The next repair slice connects the existing exact-approved Spooler automation to
+the case with shared durable device ownership, fenced delivery, one job per
+attempt, sustained service monitoring, recurrence history, and the existing
+covered-service outbox. The protected additive migration and runtime switches
+remain separate activation gates. No live repair is authorized by deployment.
+The internal pilot still excludes Spooler, the service is healthy, and four old
+unresolved delivered shell jobs require evidence-based reconciliation before
+activation. See [repair scope, tests, current evidence, and remaining decision](WESTY_REPAIR_SLICE_2026_09_17.md).
 
 ### Bitdefender operational integration — closed out
 

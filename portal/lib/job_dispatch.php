@@ -51,6 +51,11 @@ function mp_job_dispatch_rt(
     ?callable $rtOnline = null,
     ?callable $rtDispatch = null
 ): array {
+    // Guarded executions use the durable polling claim. No ambiguous RT retry can redeliver them.
+    if (in_array($type, ['powershell','cmd'], true) && repair_execution_required($pdo)) {
+        $id=mp_job_insert($pdo,$agentId,$createdBy,$type,$payload,['execution'=>$opts['execution']??[], 'tool_action_id'=>$opts['tool_action_id']??null]);
+        return ['job_id'=>$id,'via'=>'poll','path'=>'poll'];
+    }
     $tool    = $opts['tool_action_id'] ?? null;
     $timeout = $opts['timeout_secs'] ?? null;
 

@@ -18,6 +18,7 @@ try {
     $result = mp_run_active_tenants($pdo, static function () use ($pdo, &$startFailures, &$heldSessions): void {
         $tid = tenant_require();
         if (!westy_workflow_available($pdo)) throw new RuntimeException('Workflow storage unavailable.');
+        westy_repair_recurrences($pdo);
         $cfg = westy_workflow_config();
         if (!ai_enabled() || empty(ai_assistant_gate((string)(ai_assistant_approval_state()['state'] ?? ''))['ok'])) return;
         /* Automatic starts require a separate tenant policy, exact rule allowlist and staff sponsor.

@@ -1,12 +1,13 @@
 <?php
 /** Execute the real driver against isolated provider/transport fixtures; no application config or network. */
 declare(strict_types=1);
+function westy_repair_step(PDO $pdo, array $session): bool { return false; }
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/../lib/westy_workflow_policy.php';
 $root = sys_get_temp_dir() . '/mp-westy-driver-' . bin2hex(random_bytes(8));
 mkdir($root, 0700, true);
 copy(__DIR__ . '/../lib/westy_diag_driver.php', $root . '/westy_diag_driver.php');
-foreach (['ai.php','tenancy.php','realtime.php','job_dispatch.php','westy_failure.php','westy_diag.php','westy_workflow.php'] as $file) {
+foreach (['ai.php','tenancy.php','realtime.php','job_dispatch.php','westy_failure.php','westy_diag.php','westy_workflow.php', 'westy_repair.php'] as $file) {
     file_put_contents($root . '/' . $file, '<?php');
 }
 register_shutdown_function(static function () use ($root): void {

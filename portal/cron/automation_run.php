@@ -38,6 +38,8 @@ if (is_file($mpCapabilitiesLib)) require_once $mpCapabilitiesLib;
 $mpAlertsLib = __DIR__ . '/../lib/alerts.php';
 if (is_file($mpAlertsLib)) require_once $mpAlertsLib;
 
+require_once __DIR__.'/../lib/automation_dispatch.php';
+
 $line = static function (string $s): void { fwrite(STDOUT, '[' . gmdate('Y-m-d H:i:s') . "Z] $s\n"); };
 if (!automation_enabled()) { $line('automation disabled — nothing to do.'); exit(0); }
 
@@ -95,139 +97,7 @@ try {
             // match/cap/duplicate/cooldown from the LOCKED row, and performs the reservation, exact-snapshot
             // job insert, run_count update, and automation_runs.job_id update INSIDE the same transaction. On
             // any refusal or failure the whole transaction rolls back — NO reservation, NO job, NO run_count.
-            $res = automation_approval_guarded('automation', $aid, static function (array $ctx) use ($al): array {
-                $pdo = $ctx['pdo'];
-                $a   = $ctx['subject'];                                       // locked current automation row
-                $id  = (int)$a['id'];
-                if (empty($a['is_enabled']))       return ['ok' => false, 'reason' => 'skipped'];             // no longer enabled
-                if (!automation_enabled())         return ['ok' => false, 'reason' => 'safety_blocked'];      // master gate flipped off
-                $contract = automation_v2_contract($a, $ctx['script']);
-                if (empty($contract['ok']))        return ['ok' => false, 'reason' => 'malformed'];           // catalog/profile drift
-                $isV2 = ($contract['mode'] ?? '') === 'v2';
-                // Phase 4A.4 candidate hardening — re-read the candidate alert from CURRENT state before any
-                // reservation or job, so a stale list entry cannot fire: require it to still exist, still be
-                // open, and its agent still non-archived, then target the CURRENT row. The final v2 outcome
-                // reservation performs the authoritative locking/open-lineage check immediately before commit.
-                // Slice B: the re-read also re-asserts the device owner, so a device reassigned to another
-                // tenant between list and fire can no longer be targeted.
-                $alSt = $pdo->prepare("SELECT a.id, a.agent_id, a.rule_key, a.metric_key, a.instance, a.severity FROM alerts a JOIN agents ag ON ag.id = a.agent_id WHERE a.id=? AND a.status='open' AND ag.is_archived=0 AND ag.tenant_id=?");
-                $alSt->execute([(int)$al['id'], tenant_require()]);
-                $al = $alSt->fetch();
-                if (!$al)                          return ['ok' => false, 'reason' => 'skipped'];             // closed/gone alert or archived agent
-
-                $agent = null;
-                if ($isV2) {
-                    // Serialize all tenant-wide v2 safety reads and freeze current endpoint ownership/scope.
-                    // Locking reads below see the latest committed state even under MySQL REPEATABLE READ.
-                    $tenant = $pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE');
-                    $tenant->execute([tenant_require()]);
-                    if ($tenant->fetchColumn() !== 'active') return ['ok' => false, 'reason' => 'safety_blocked'];
-
-                    $agentSt = tenant_prepare($pdo,
-                        'SELECT ag.id, ag.client_id, ag.site_id, ag.group_id, ag.os_name,
-                                ag.capabilities_json, ag.last_seen_at, ag.presence, ag.is_archived, ag.isolated
-                           FROM automations a
-                           JOIN agents ag ON ag.tenant_id = a.tenant_id
-                          WHERE a.id=? AND a.tenant_id=? AND ag.id=? FOR UPDATE'
-                    );
-                    $agentSt->execute([$id, tenant_require(), (int)$al['agent_id']]);
-                    $agent = $agentSt->fetch();
-                    if (!is_array($agent)) return ['ok' => false, 'reason' => 'safety_blocked'];
-                }
-
-                // One decision clock, sampled inside the protected callback after the v2 ownership locks.
-                $decisionTs = time();
-                $matches = $isV2
-                    ? self_healing_v2_trigger_matches(
-                        $a,
-                        $al,
-                        static fn(array $automation, array $alert): bool =>
-                            automation_matches_agent_snapshot($automation, $alert, $agent)
-                    )
-                    : automation_matches($a, $al);
-                if (!$matches)                     return ['ok' => false, 'reason' => 'skipped'];             // no longer matches (edited/moved)
-                $cap = (int)$a['max_per_day'];                               // authoritative cap, under lock
-                if ($cap > 0) {
-                    $c = $pdo->prepare('SELECT COUNT(*) FROM automation_runs WHERE automation_id=? AND created_at >= ?');
-                    $c->execute([$id, gmdate('Y-m-d 00:00:00', $decisionTs)]);
-                    if ((int)$c->fetchColumn() >= $cap) return ['ok' => false, 'reason' => 'skipped'];        // daily cap reached
-                }
-                $ex = $pdo->prepare('SELECT 1 FROM automation_runs WHERE automation_id=? AND alert_id=?');
-                $ex->execute([$id, (int)$al['id']]);
-                if ($ex->fetchColumn()) return ['ok' => false, 'reason' => 'skipped'];                         // already fired for this alert
-                if ((int)$a['cooldown_min'] > 0) {
-                    $lr = $pdo->prepare('SELECT MAX(created_at) FROM automation_runs WHERE automation_id=? AND agent_id=?');
-                    $lr->execute([$id, (int)$al['agent_id']]);
-                    $last = $lr->fetchColumn();
-                    if ($last && ($decisionTs - strtotime($last . ' UTC')) < (int)$a['cooldown_min'] * 60) return ['ok' => false, 'reason' => 'skipped'];  // within cooldown
-                }
-
-                if ($isV2) {
-                    $policy = $contract['policy'];
-                    if (!is_array($policy)
-                        || !function_exists('mp_agent_job_decision')
-                        || !function_exists('policy_load_assignments')
-                        || !function_exists('alert_lookup_rule')) {
-                        return ['ok' => false, 'reason' => 'storage_unavailable'];
-                    }
-
-                    $maintenance = self_healing_v2_maintenance_active($pdo, $id, (int)$al['agent_id'], $decisionTs);
-                    $eligible = self_healing_v2_endpoint_eligibility(
-                        $agent,
-                        $policy,
-                        mp_agent_job_decision($agent, 'powershell'),
-                        $maintenance,
-                        $decisionTs
-                    );
-                    if (empty($eligible['ok'])) return ['ok' => false, 'reason' => 'safety_blocked'];
-
-                    // The verifier must outlive the CURRENT alert clear window. Policy storage failures are
-                    // not allowed to degrade to defaults for an autonomous repair.
-                    $assignments = policy_load_assignments(true);
-                    if (!is_array($assignments)) return ['ok' => false, 'reason' => 'storage_unavailable'];
-                    $effective = policy_resolve(policy_scope_chain($agent), $assignments);
-                    $thresholds = is_array($effective['thresholds'] ?? null) ? $effective['thresholds'] : [];
-                    $alertRule = alert_lookup_rule($thresholds, (string)$al['metric_key'], (string)$al['instance']);
-                    if (!is_array($alertRule)
-                        || (function_exists('alert_human_resolve_only') && alert_human_resolve_only((string)$al['metric_key']))
-                        || (int)$policy['verification_timeout_min'] <= (int)$alertRule['clear_min']) {
-                        return ['ok' => false, 'reason' => 'safety_blocked'];
-                    }
-
-                    $hourly = self_healing_v2_tenant_hourly_decision(
-                        self_healing_v2_tenant_hourly_count($pdo, gmdate('Y-m-d H:00:00', $decisionTs)),
-                        $policy
-                    );
-                    if (empty($hourly['ok'])) return ['ok' => false, 'reason' => 'safety_blocked'];
-                    $circuit = self_healing_v2_circuit_status($pdo, $id, $policy, $decisionTs);
-                    if (!empty($circuit['open'])) return ['ok' => false, 'reason' => 'safety_blocked'];
-                }
-
-                // Reserve (uq_autorun) INSIDE the txn — rolled back with everything on any later failure.
-                try { $pdo->prepare('INSERT INTO automation_runs (automation_id, alert_id, agent_id) VALUES (?,?,?)')->execute([$id, (int)$al['id'], (int)$al['agent_id']]); }
-                catch (Throwable $e) { return ['ok' => false, 'reason' => 'skipped']; }   // uq_autorun: another tick claimed it
-                $runId = (int)$pdo->lastInsertId();
-                // Enqueue using the LOCKED script snapshot (no refetch), inside the same transaction. A failed
-                // enqueue (non-runnable snapshot, no positive job id, or run-count miss) returns a failed
-                // protected result, so the WHOLE transaction rolls back — the automation_runs reservation, the
-                // job insert, and the run_count update. "fired" is never reported when no job exists.
-                $enq = mp_enqueue_locked_script($ctx['pdo'], $ctx['script'], (int)$al['agent_id']);
-                if (empty($enq['ok'])) return ['ok' => false, 'reason' => ((string)($enq['reason'] ?? '') === 'malformed' ? 'malformed' : 'internal_error')];
-                // Bind the confirmed positive job id to the reservation, and CONFIRM the update landed before
-                // reporting fired (only for a confirmed positive job id).
-                $bind = $pdo->prepare('UPDATE automation_runs SET job_id=? WHERE id=?');
-                $bind->execute([(int)$enq['job_id'], $runId]);
-                if ($bind->rowCount() !== 1) return ['ok' => false, 'reason' => 'internal_error'];
-                if ($isV2) {
-                    $scriptFp = automation_approval_script_fingerprint($ctx['script']);
-                    $approvalFp = automation_approval_automation_fingerprint($a, $scriptFp);
-                    if (!preg_match('/^[0-9a-f]{64}$/D', $approvalFp)
-                        || !self_healing_v2_outcome_reserve($pdo, $runId, ['approval_fingerprint' => $approvalFp])) {
-                        return ['ok' => false, 'reason' => 'internal_error'];
-                    }
-                }
-                return ['ok' => true, 'reason' => 'fired'];
-            }, true);
+            $res = automation_dispatch_candidate($aid, $al);
             if (!empty($res['ok'])) $firedForAuto++;
             $reason = !empty($res['ok']) ? 'fired' : (string)($res['reason'] ?? 'internal_error');
             $bump($reason);

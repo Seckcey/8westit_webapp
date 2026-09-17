@@ -105,7 +105,7 @@ try {
             // reported fired ONLY when at least one autonomous job was actually created.
             $made = 0;
             foreach ($agents as $aid) {
-                $enq = mp_enqueue_locked_script($ctx['pdo'], $ctx['script'], (int)$aid);
+                $enq = mp_enqueue_locked_script($ctx['pdo'], $ctx['script'], (int)$aid, ['kind'=>'schedule','subject_id'=>(int)$s['id'],'fingerprint'=>mp_locked_fingerprint('schedule',$s,$ctx['script'])]);
                 if (empty($enq['ok'])) return ['ok' => false, 'reason' => ((string)($enq['reason'] ?? '') === 'malformed' ? 'malformed' : 'internal_error')];
                 // Phase 6.0a — attribution for script-signal alerts: record which schedule + script this
                 // dispatched job serves, in the SAME transaction, so the completion hook can turn the run's

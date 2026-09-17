@@ -1,0 +1,170 @@
+<?php
+declare(strict_types=1);
+
+/** Activation is separate from deployment and requires the additive migration first. */
+function repair_execution_enabled(): bool
+{
+    return function_exists('cfg') && (cfg('repair_execution', [])['enabled'] ?? false) === true;
+}
+
+/** Once installed, durable ownership stays enforced even when the activation switch is turned off. */
+function repair_execution_required(PDO $pdo): bool
+{
+    try { tenant_query($pdo,'SELECT generation FROM repair_executions WHERE tenant_id=? LIMIT 0',[tenant_require()]); return true; }
+    catch (PDOException $e) {
+        if (!repair_execution_enabled() && ($e->errorInfo[1]??null)===1146) return false;
+        throw $e;
+    }
+}
+
+/** A real agent result is the release evidence. Expiry, timeout and worker death are not. */
+function repair_execution_unsettled(array $row): bool
+{
+    if (!empty($row['refused_at']) && empty($row['delivered_at'])) return false;
+    return !in_array($row['status'] ?? '', ['done','error'], true) || $row['exit_code'] === null;
+}
+
+/** Caller owns tenant then device locks. All PowerShell is conservative: unknown means mutating. */
+function repair_execution_assert_idle(PDO $pdo, int $agentId): void
+{
+    if (!$pdo->inTransaction()) throw new LogicException('Repair ownership requires a transaction');
+    // Only an unclaimed, expired reservation can be safely retired automatically.
+    tenant_query($pdo, 'UPDATE repair_executions r JOIN jobs j ON j.id=r.job_id SET r.refused_at=UTC_TIMESTAMP(),j.status=\'expired\',j.finished_at=UTC_TIMESTAMP()
+        WHERE r.tenant_id=? AND r.agent_id=? AND r.delivered_at IS NULL AND r.refused_at IS NULL AND r.expires_at<=UTC_TIMESTAMP() AND j.status=\'queued\'', [tenant_require(),$agentId]);
+    $q = tenant_query($pdo, 'SELECT r.*,j.status,j.exit_code FROM repair_executions r
+        JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
+        WHERE r.tenant_id=? AND r.agent_id=?
+          AND (r.refused_at IS NULL OR r.delivered_at IS NOT NULL)
+          AND (j.status NOT IN (\'done\',\'error\') OR j.exit_code IS NULL) ORDER BY r.generation DESC FOR UPDATE', [tenant_require(),$agentId]);
+    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        if (repair_execution_unsettled($r)) throw new RuntimeException('Device execution requires reconciliation');
+    }
+    // Pre-activation jobs are equally real. A timed-out delivered job still blocks new work.
+    $q = $pdo->prepare("SELECT id FROM jobs WHERE agent_id=? AND job_type IN ('powershell','cmd')
+        AND (status IN ('queued','running') OR (status='expired' AND picked_at IS NOT NULL AND exit_code IS NULL)) LIMIT 1 FOR UPDATE");
+    $q->execute([$agentId]);
+    if ($q->fetchColumn()) throw new RuntimeException('Earlier device execution is unresolved');
+}
+
+function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $payload, array $context): void
+{
+    $q=$pdo->prepare('SELECT client_id FROM agents WHERE id=? AND tenant_id=? FOR UPDATE');
+    $q->execute([$agentId,tenant_require()]);
+    $client=$q->fetchColumn();
+    $customerQuery=tenant_query($pdo,'SELECT suite_customer_id FROM clients WHERE id=? AND tenant_id=? FOR UPDATE',[$client?:0,tenant_require()]);
+    $customer=$customerQuery->fetchColumn()?:null;
+    $kind=$context['kind']??'operator';
+    if (!in_array($kind,['automation','schedule','westy','operator'],true)) throw new InvalidArgumentException('Invalid execution owner');
+    $snapshot=['client_id'=>$client?:null,'customer_id'=>$customer,'script_sha256'=>hash('sha256',$payload),'owner_kind'=>$kind,'subject_id'=>$context['subject_id']??null,'session_id'=>$context['session_id']??null,'approval_fingerprint'=>$context['fingerprint']??null];
+    $agentQuery=$pdo->prepare('SELECT * FROM agents WHERE id=? AND tenant_id=? FOR UPDATE');
+    $agentQuery->execute([$agentId,tenant_require()]);
+    if (!repair_execution_authorized($pdo,$snapshot,['payload'=>$payload],$agentQuery->fetch(PDO::FETCH_ASSOC))) throw new RuntimeException('Execution authority changed before queueing');
+    tenant_query($pdo, 'INSERT INTO repair_executions
+        (tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,subject_id,session_id,script_sha256,approval_fingerprint,expires_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        [tenant_require(),$agentId,$client?:null,$customer,$jobId,bin2hex(random_bytes(32)),$kind,
+         $context['subject_id']??null,$context['session_id']??null,hash('sha256',$payload),
+         $context['fingerprint']??null,gmdate('Y-m-d H:i:s',time()+300)]);
+}
+
+/** Current locking reads: a repeatable-read snapshot cannot preserve a revoked staff permission. */
+function repair_execution_session_authorized(PDO $pdo, int $sid, int $agentId, bool $automatic): bool
+{
+    require_once __DIR__.'/westy_diag_driver.php';
+    $s=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE id=? AND tenant_id=? FOR UPDATE',[$sid,tenant_require()])->fetch(PDO::FETCH_ASSOC);
+    if (!$s || (int)$s['agent_id']!==$agentId || !in_array($s['status'],['active','awaiting_approval'],true)) return false;
+    $actor=tenant_query($pdo,"SELECT * FROM users WHERE id=? AND tenant_id=? AND is_active=1 AND role IN ('admin','tech') FOR UPDATE",[$s['user_id'],tenant_require()])->fetch(PDO::FETCH_ASSOC);
+    if (!$actor || !ai_enabled() || ($automatic && !in_array($actor['westy_permission'],['auto','yolo'],true))) return false;
+    $state=automation_approval_resolve(mp_lock_decisions($pdo,'assistant',MP_ASSISTANT_SUBJECT_ID),ai_assistant_fingerprint(ai_assistant_material()));
+    if ($state!==MP_APPROVAL_APPROVED) return false;
+    return westy_workflow_can_work($pdo,$sid);
+}
+
+/** Current exact approval and scope; the saved body is never replaced by a newer script. */
+function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agent): bool
+{
+    if ((int)($agent['client_id']??0)!==(int)($r['client_id']??0) || !empty($agent['isolated'])) return false;
+    $cq=tenant_query($pdo,'SELECT suite_customer_id FROM clients WHERE id=? AND tenant_id=? FOR UPDATE',[$agent['client_id']??0,tenant_require()]);
+    if (($cq->fetchColumn()?:null)!==($r['customer_id']??null)) return false;
+    if (!hash_equals($r['script_sha256'],hash('sha256',(string)$job['payload']))) return false;
+    $kind=$r['owner_kind'];
+    if (in_array($kind,['automation','schedule','westy'],true) && !repair_execution_enabled()) return false;
+    if (in_array($kind,['automation','schedule'],true)) {
+        require_once __DIR__.'/automation.php';
+        require_once __DIR__.'/automation_approval.php';
+        $subject=mp_lock_row($pdo,$kind==='automation'?'automations':'script_schedules',(int)$r['subject_id']);
+        if (!$subject || empty($subject['is_enabled']) || !($kind==='automation'?automation_enabled():scheduled_scripts_enabled())) return false;
+        $script=mp_lock_row($pdo,'scripts',(int)$subject['script_id']);
+        if (!$script || !hash_equals($r['script_sha256'],hash('sha256',$script['body']))
+            || !hash_equals((string)$r['approval_fingerprint'],mp_locked_fingerprint($kind,$subject,$script))
+            || automation_approval_subject_state($kind,$subject,$script,mp_lock_decisions($pdo,$kind,(int)$subject['id']))!==MP_APPROVAL_APPROVED
+            || automation_approval_script_state($script,mp_lock_decisions($pdo,'script',(int)$script['id']))!==MP_APPROVAL_APPROVED
+            || !self_healing_v2_scope_matches($subject,$agent)) return false;
+        $windows=tenant_query($pdo,'SELECT * FROM maintenance_windows WHERE tenant_id=? AND is_enabled=1 FOR UPDATE',[tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($windows as $window) if (self_healing_v2_scope_matches($window,$agent) && self_healing_v2_window_active($window,time())) return false;
+        require_once __DIR__.'/westy_workflow.php';
+        $work=tenant_query($pdo,"SELECT session_id FROM westy_alert_workflows WHERE tenant_id=? AND agent_id=? AND remote_state IN ('unclaimed','working','human_owned','needs_human') FOR UPDATE",[tenant_require(),$agent['id']])->fetchAll(PDO::FETCH_COLUMN);
+        foreach ($work as $sid) if (!westy_workflow_can_work($pdo,(int)$sid)) return false;
+    }
+    if (!empty($r['session_id'])) {
+        require_once __DIR__.'/westy_diag_driver.php';
+        $s=westy_diag_session_get($pdo,tenant_require(),(int)$r['session_id']);
+        if (!$s || !repair_execution_session_authorized($pdo,(int)$s['id'],(int)$agent['id'],$kind==='automation')) return false;
+        if ($kind==='westy') {
+            $q=$pdo->prepare('SELECT * FROM westy_diag_probes WHERE id=? AND session_id=? FOR UPDATE');
+            $q->execute([(int)$r['subject_id'],(int)$s['id']]); $probe=$q->fetch(PDO::FETCH_ASSOC);
+            if (!$probe || !hash_equals($r['script_sha256'],hash('sha256',$probe['script']))
+                || !in_array($probe['decision'],['auto','approved'],true)) return false;
+            if ($probe['decision']==='auto' && westy_workflow_probe_gate(westy_diag_fresh_level($pdo,(int)$s['user_id']),$probe['script'])!=='run') return false;
+        }
+        if ($kind==='automation' && !westy_repair_authority($pdo,(int)$s['id'],$subject,$script)) return false;
+    }
+    return true;
+}
+
+/** Fence the immutable generation/token AND expiry before delivery. Never renew an old owner. */
+function repair_execution_claim(PDO $pdo, int $jobId, int $agentId, ?array $owner = null): bool
+{
+    if (!$pdo->inTransaction()) throw new LogicException('Repair claim requires a transaction');
+    $q=$pdo->prepare('SELECT j.*,a.client_id,a.site_id,a.group_id,a.isolated FROM jobs j JOIN agents a ON a.id=j.agent_id
+        WHERE j.id=? AND a.id=? AND a.tenant_id=? AND a.is_archived=0 FOR UPDATE');
+    $q->execute([$jobId,$agentId,tenant_require()]); $job=$q->fetch(PDO::FETCH_ASSOC);
+    if (!$job || !in_array($job['job_type'],['powershell','cmd'],true)) return (bool)$job;
+    $r=tenant_query($pdo,'SELECT * FROM repair_executions WHERE job_id=? AND tenant_id=? FOR UPDATE',[$jobId,tenant_require()])->fetch(PDO::FETCH_ASSOC);
+    // Unreceipted queued jobs must be reviewed after activation, never silently grandfathered.
+    $ok=$r && $job['status']==='queued' && $r['refused_at']===null && $r['delivered_at']===null && $r['expires_at']>gmdate('Y-m-d H:i:s');
+    if ($owner!==null && (!$r || (string)($owner['generation']??'')!==(string)$r['generation'] || !hash_equals($r['owner_token'],(string)($owner['owner_token']??'')))) return false;
+    if ($ok) {
+        $agent=$job; $agent['id']=$agentId;
+        $ok=repair_execution_authorized($pdo,$r,$job,$agent);
+    }
+    if (!$ok) {
+        if (!$r) {
+            $pdo->prepare("UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status='queued'")->execute([$jobId,$agentId]);
+        }
+        if (!$r || $r['delivered_at']===null) {
+            mp_audit_write($pdo,tenant_require(),null,$agentId,'repair_refused',
+                'job='.$jobId.' reason=authority_expired_or_changed','',true);
+        }
+        if ($r && $r['delivered_at']===null) {
+            tenant_query($pdo,'UPDATE repair_executions SET refused_at=UTC_TIMESTAMP() WHERE generation=? AND tenant_id=?',[$r['generation'],tenant_require()]);
+            $pdo->prepare("UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status IN ('queued','running')")->execute([$jobId,$agentId]);
+        }
+        return false;
+    }
+    tenant_query($pdo,'UPDATE repair_executions SET delivered_at=UTC_TIMESTAMP() WHERE generation=? AND tenant_id=? AND delivered_at IS NULL',[$r['generation'],tenant_require()]);
+    return true;
+}
+
+/** Retain the original failure-stop policy, incorporating stricter sustained-recovery outcomes. */
+function repair_execution_circuit_open(PDO $pdo, int $automationId, array $policy, int $now): bool
+{
+    $rows=self_healing_v2_recent_terminal_outcomes($pdo,$automationId,$policy,$now);
+    foreach ($rows as &$row) {
+        $state=tenant_query($pdo,'SELECT state FROM westy_repair_attempts WHERE automation_run_id=? AND tenant_id=? FOR UPDATE',
+            [$row['automation_run_id'],tenant_require()])->fetchColumn();
+        if (in_array($state,['failed','recurrence'],true)) $row['outcome_state']='failed';
+    }
+    unset($row);
+    return self_healing_v2_circuit_decision($rows,$policy,$now)['open'];
+}

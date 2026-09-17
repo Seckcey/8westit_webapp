@@ -195,6 +195,9 @@ if ($method === 'GET') {
                         }
                     }
                 }
+                if ($claimAllowed && repair_execution_required($pdo)) {
+                    $claimAllowed=repair_execution_claim($pdo,(int)$candidate['id'],(int)$claimAgent['id']);
+                }
                 if ($claimAllowed) {
                     $upd = $pdo->prepare(
                         'UPDATE jobs SET status="running", picked_at=NOW() WHERE id=? AND status="queued"'

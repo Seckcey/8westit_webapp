@@ -28,7 +28,8 @@ function stripComments(src) {
 
 const LIB = readN('portal/lib/automation.php');
 const APPROVAL_LIB = readN('portal/lib/automation_approval.php');
-const RUNNER = readN('portal/cron/automation_run.php');
+const RUNNER = readN('portal/cron/automation_run.php') + '\n' + readN('portal/lib/automation_dispatch.php');
+assert.match(readN('portal/cron/automation_run.php'), /automation_dispatch_candidate\(\$aid, \$al\)/);
 const VERIFIER = readN('portal/cron/automation_verify.php');
 const HUB = readN('portal/public/automation.php');
 const APPROVALS = readN('portal/public/automation_approvals.php');

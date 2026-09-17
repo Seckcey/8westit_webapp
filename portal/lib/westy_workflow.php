@@ -304,6 +304,11 @@ function westy_workflow_reconcile(PDO $pdo, array $session): ?array
     $w = westy_workflow_deliver($pdo, $sid);
     if (!$w || $w['pending_payload'] !== null || $w['remote_state'] !== 'working') return $w;
     $state = (string)$session['status'];
+    if (function_exists('repair_execution_required') && repair_execution_required($pdo)) {
+        require_once __DIR__.'/westy_repair.php';
+        $repair=westy_repair_reconcile($pdo,$w);
+        if ($repair !== null) return westy_workflow_deliver($pdo,$sid);
+    }
     if ($state === 'done') {
         $proof = westy_workflow_evidence($pdo, $w);
         if ($proof !== null) {

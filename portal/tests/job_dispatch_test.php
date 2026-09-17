@@ -15,6 +15,13 @@ function tenant_require(): int
     return $MP_DISPATCH_TEST_TENANT_ID;
 }
 
+// Historical no-migration fixture; installed-schema behavior has real MySQL coverage.
+function tenant_query(PDO $pdo, string $sql, array $params = []): PDOStatement
+{
+    $e = new PDOException('Repair schema absent in legacy fixture');
+    $e->errorInfo = ['42S02', 1146, 'table absent'];
+    throw $e;
+}
 require_once dirname(__DIR__) . '/lib/jobs.php';
 require_once dirname(__DIR__) . '/lib/job_dispatch.php';
 
