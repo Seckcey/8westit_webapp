@@ -22,7 +22,8 @@ alert 644 recovered after diagnostics as ticket 618. Coastmark accepted one
 covered-service completion with zero additional charge and no invoice. Neither
 case proves an autonomous repair or customer-message delivery.
 
-The next repair slice connects the existing exact-approved Spooler automation to
+The next repair slice shipped as `4672b0e` on September 17. It connects the existing
+exact-approved Spooler automation to
 the case with shared durable device ownership, fenced delivery, one job per
 attempt, sustained service monitoring, recurrence history, and the existing
 covered-service outbox. The protected additive migration and runtime switches

@@ -3,10 +3,42 @@
 ## Release boundary
 
 This is the next implementation after the September 14 diagnostic pilot. The
-portal code can be released with `migration=none`: repair activation remains off.
+portal code was deployed with `migration=none`: repair activation remains off.
 This document does not authorize migration, change pilot scope, clear uncertain
 jobs, or cause a production incident. The main checkout's unrelated deleted
 probe test and untracked research directory were preserved in a separate worktree.
+
+## Production release and acceptance
+
+[PR 507](https://github.com/Seckcey/8westit_webapp/pull/507) shipped as
+`4672b0ea1a5e33e5d25b4818cfa57ab91f76744f` at 03:35 UTC on September 17.
+[PR CI](https://github.com/Seckcey/8westit_webapp/actions/runs/35177517797),
+[exact-main CI](https://github.com/Seckcey/8westit_webapp/actions/runs/35178057598),
+[pre-audit](https://github.com/Seckcey/8westit_webapp/actions/runs/35178616511),
+[deployment](https://github.com/Seckcey/8westit_webapp/actions/runs/35178674723), and
+[post-audit](https://github.com/Seckcey/8westit_webapp/actions/runs/35178742441) passed.
+The protected audit verifies the complete deployed baseline, not just HTTP status.
+The release changed 17 deployable files and deleted none. Backup/receipt:
+
+`/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260917T033505Z-4672b0ea1a5e33e5d25b4818cfa57ab91f76744f.ek27Mk`
+
+At 03:35–03:36 UTC, the marker matched the released SHA, both repair switches
+remained absent/off, all three repair tables were absent, and pilot settings were
+unchanged. Checksums of Milepost/Safeharbor config and both Westy/report cron files
+matched the pre-release values. The new live helper, running as `www-data` in a
+read-only transaction, returned repair disabled, coordination not installed, and
+zero eligible repair choices for real session 3/ticket 618. No device job was
+created by this acceptance check. The 03:36 worker tick completed with
+`tenants=3 failed=0 start_failed=0 held=0`. Agent 4 checked in at 03:35:32 and
+its service sample at 03:35:31 still showed Spooler running. The prior case and
+covered-service outcomes remained intact. This is live abstention/continuity
+proof, **not a real repair trial**.
+
+All 144 PHP test files selected by the CI workflow passed on isolated Coastline,
+including 44 executed repair checks plus protected migration verification. The
+full required PR/main CI passed. This task's three test containers and temporary
+network were removed after testing; desktop Docker was never started. No browser
+tabs were opened. The unrelated main-checkout deletion and research folder remain.
 
 ## Smallest repair path
 
@@ -125,6 +157,9 @@ four uncertain jobs using fresh device/process evidence and an auditable disposi
 do not delete them or fabricate exit codes. Installing the schema enforces
 coordination for all shell writers, including when repair switches are off, so
 inventory unresolved shell work across tenants before scheduling that migration.
+After schema installation, `repair_execution.enabled=false` also refuses automatic
+shell queues; coordinate the migration and config decision explicitly so existing
+automation is not inadvertently paused. This switch never grants script approval.
 
 Then obtain explicit approval for the protected `repair_execution` migration and
 Westy's Spooler rule on **agent 4 only**, the customer above, sponsor 1, and the exact
