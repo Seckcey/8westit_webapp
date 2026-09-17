@@ -391,6 +391,11 @@ $ddl = [
         state VARCHAR(32) NOT NULL DEFAULT 'requested') ENGINE=InnoDB",
     "CREATE TABLE bitdefender_deployment_events (id BIGINT AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1, deployment_id BIGINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+    // New repair tables remain tenant-owned in the preflight's full-schema fixture.
+    "CREATE TABLE repair_executions (generation BIGINT PRIMARY KEY,
+        tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE westy_repair_attempts (workflow_id CHAR(36) PRIMARY KEY,
+        tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE bitdefender_customer_deployments (deployment_id BIGINT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
 ];

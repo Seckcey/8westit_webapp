@@ -170,6 +170,7 @@ function tenant_scoped_tables(): array
         'patch_rollouts',
         'policies',
         'policy_assignments',
+        'repair_executions',
         'script_schedules',
         'scripts',
         'software_licenses',
@@ -185,11 +186,10 @@ function tenant_scoped_tables(): array
            unbuildable raw; probe rows are only ever reached after a tenant-scoped session fetch
            (portal/lib/westy_diag.php). */
         'westy_alert_workflows',
-        'repair_executions',
-        'westy_repair_attempts',
         'westy_diag_sessions',
         'westy_failure_outbox',
         'westy_provider_health',
+        'westy_repair_attempts',
     ];
 }
 
