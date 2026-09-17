@@ -7,7 +7,7 @@ test('repair delivery has exactly one fence before the queued-to-running transit
   const api=read('portal/public/api/jobs.php');
   assert.equal((api.match(/repair_execution_claim\(/g)||[]).length,1);
   assert.ok(api.indexOf('repair_execution_claim(')<api.indexOf('UPDATE jobs SET status="running", picked_at=NOW() WHERE id=? AND status="queued"'));
-  assert.match(read('portal/lib/job_dispatch.php'),/repair_execution_required\(\$pdo\)[\s\S]*?'via'=>'poll'/);
+  assert.match(read('portal/lib/job_dispatch.php'),/repair_execution_required\(\$pdo,\$agentId\)[\s\S]*?'via'=>'poll'/);
 });
 test('repair migration pins and refused payload edits are executed by PHP', () => {
   const code=`require 'tools/deploy/repair_execution_migration_contract.php';

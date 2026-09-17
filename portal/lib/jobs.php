@@ -180,7 +180,7 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
             }
         }
 
-        if (in_array($jobType, ['powershell','cmd'], true) && repair_execution_required($pdo)) {
+        if (in_array($jobType, ['powershell','cmd'], true) && repair_execution_required($pdo,$agentId)) {
             if (($opts['status']??'queued')==='running') throw new RuntimeException('Guarded execution requires durable polling delivery');
             if (!empty($opts['execution']['probe_id'])) {
                 $existing=$pdo->prepare('SELECT j.id,j.payload FROM westy_diag_probes p JOIN jobs j ON j.id=p.job_id AND j.agent_id=? WHERE p.id=? AND p.session_id=? FOR UPDATE');
@@ -202,7 +202,7 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
         }
         $jobId = (int)$pdo->lastInsertId();
         if ($jobId <= 0) throw new RuntimeException('mp_job_insert: no job id');
-        if (in_array($jobType, ['powershell','cmd'], true) && repair_execution_required($pdo)) {
+        if (in_array($jobType, ['powershell','cmd'], true) && repair_execution_required($pdo,$agentId)) {
             repair_execution_reserve($pdo,$agentId,$jobId,$payload,$opts['execution']??[]);
             if (!empty($opts['execution']['probe_id'])) {
                 $link=$pdo->prepare('UPDATE westy_diag_probes SET job_id=? WHERE id=? AND session_id=? AND job_id IS NULL');
