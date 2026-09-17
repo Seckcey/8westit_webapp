@@ -578,8 +578,9 @@ mpm_migration_entry_ok() {
   basebitdefenderdeploy="$(basename "$MPM_REPO_PATH_BITDEFENDER_DEPLOYMENTS")"
   local basebitdefendercustomer
   basebitdefendercustomer="$(basename "$MPM_REPO_PATH_BITDEFENDER_CUSTOMER_DEPLOYMENTS")"
-  local baserepair
+  local baserepair basereconciliation
   baserepair="$(basename "$MPM_REPO_PATH_REPAIR_EXECUTION")"
+  basereconciliation="$(basename "$MPM_REPO_PATH_REPAIR_RECONCILIATION")"
   [[ -n "$n" ]] || return 1
   [[ "$n" != /* ]] || return 1          # no absolute
   [[ "$n" != *\\* ]] || return 1        # no backslash / escaped control char
@@ -591,7 +592,7 @@ mpm_migration_entry_ok() {
   fi
   case "$n" in
     manifests/migration-metadata.json) return 0 ;;
-    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" || "$n" == "migration/$basesnmphealth" || "$n" == "migration/$basesnmpalerts" || "$n" == "migration/$basesnmpinterfaces" || "$n" == "migration/$basesnmplldp" || "$n" == "migration/$basesnmpifh" || "$n" == "migration/$basesnmpnrules" || "$n" == "migration/$baseselfhealing" || "$n" == "migration/$basecatalogprovenance" || "$n" == "migration/$basecommunity" || "$n" == "migration/$basemineindex" || "$n" == "migration/$basesmarteralerts" || "$n" == "migration/$basemanagedcustomer" || "$n" == "migration/$basemanagedcustomeridentity" || "$n" == "migration/$basewestyfailure" || "$n" == "migration/$basewestydiag" || "$n" == "migration/$basewestydiagfollowups" || "$n" == "migration/$basewestyworkflows" || "$n" == "migration/$basebitdefenderdeploy" || "$n" == "migration/$basebitdefendercustomer" || "$n" == "migration/$baserepair" ]] && return 0; return 1 ;;
+    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" || "$n" == "migration/$basesnmphealth" || "$n" == "migration/$basesnmpalerts" || "$n" == "migration/$basesnmpinterfaces" || "$n" == "migration/$basesnmplldp" || "$n" == "migration/$basesnmpifh" || "$n" == "migration/$basesnmpnrules" || "$n" == "migration/$baseselfhealing" || "$n" == "migration/$basecatalogprovenance" || "$n" == "migration/$basecommunity" || "$n" == "migration/$basemineindex" || "$n" == "migration/$basesmarteralerts" || "$n" == "migration/$basemanagedcustomer" || "$n" == "migration/$basemanagedcustomeridentity" || "$n" == "migration/$basewestyfailure" || "$n" == "migration/$basewestydiag" || "$n" == "migration/$basewestydiagfollowups" || "$n" == "migration/$basewestyworkflows" || "$n" == "migration/$basebitdefenderdeploy" || "$n" == "migration/$basebitdefendercustomer" || "$n" == "migration/$baserepair" || "$n" == "migration/$basereconciliation" ]] && return 0; return 1 ;;
     *) return 1 ;;
   esac
 }

@@ -10,6 +10,12 @@ close any job, enable the new closeout switch, or activate automatic repair.
 
 ## Release and live acceptance
 
+The September 17 follow-up migration audit refused the closeout package before any
+database access: its pinned file was missing from the receiver's archive-entry
+allowlist. The rollout follow-up adds that exact basename and tests both actual
+repair packages through safe archive extraction, including rejection of traversal,
+unknown files and suffix lookalikes. Payload hashes and migration SQL are unchanged.
+
 The subsequent closeout operation is authorized by Frankie. Before any live write,
 the confirmation was changed from a native browser dialog to a required, explicitly
 labeled checkbox, checked again by the server. The isolated Coastline browser test

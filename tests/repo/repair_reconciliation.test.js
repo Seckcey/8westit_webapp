@@ -6,6 +6,24 @@ const path = require('node:path');
 const {execFileSync} = require('node:child_process');
 const read = p => fs.readFileSync(p,'utf8').replace(/\r\n/g,'\n');
 
+test('both pinned repair packages pass the actual receiver archive-entry checks', {skip:process.platform==='win32'}, () => {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'mp-repair-packages-'));
+  try {
+    const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+    for (const id of ['repair_execution','repair_reconciliation']) {
+      const output=path.join(root,id), extracted=path.join(root,id+'-extracted');
+      fs.mkdirSync(extracted);
+      execFileSync('bash',['tools/deploy/build_migration.sh',sha,id,output],{encoding:'utf8'});
+      execFileSync('bash',['-c','set -euo pipefail; source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mp_inspect_and_extract_archive "$1" "$2" mpm_migration_entry_ok','repair-package',path.join(output,'milepost-migration.tar.gz'),extracted],{encoding:'utf8'});
+      assert.equal(fs.readdirSync(path.join(extracted,'migration')).length,1);
+    }
+    execFileSync('bash',['-c',`set -euo pipefail; source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh
+for bad in 'migration/../2026-09-17_repair_reconciliation.sql' 'migration/2026-09-17_repair_reconciliation.sql.extra' 'migration/unreviewed.sql'; do
+  if mpm_migration_entry_ok "$bad"; then exit 1; fi
+done`],{encoding:'utf8'});
+  } finally { fs.rmSync(root,{recursive:true,force:true}); }
+});
+
 test('closeout POST requires an explicit acknowledgement before invoking the recorder', () => {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'mp-closeout-request-'));
   try {
