@@ -598,6 +598,23 @@ function tenant_bound(): ?int
 }
 
 /**
+ * Safety metadata for a device CURRENTLY owned by the bound tenant, never job data.
+ * Execution receipts retain their original tenant after reassignment. The new device
+ * owner must still honor that fence without being able to read the prior customer's
+ * script, result, identity or receipt. Keep this exceptional lineage join in the
+ * tenancy boundary and return only existence. A locking read rejects stale snapshots.
+ */
+function tenant_device_has_execution_fence(PDO $pdo, int $agentId): bool
+{
+    $tenantId=tenant_require();
+    $q=$pdo->prepare('SELECT 1 FROM repair_executions r
+        JOIN agents a ON a.id=r.agent_id
+        WHERE a.id=? AND a.tenant_id=? LIMIT 1 FOR UPDATE');
+    $q->execute([$agentId,$tenantId]);
+    return $q->fetchColumn()!==false;
+}
+
+/**
  * THE PREFERRED PUBLIC API: run $fn with $tenantId bound, unbinding in a `finally`.
  *
  * Preferred because the unbind is STRUCTURAL. A bind that is never unbound in a long-running CLI

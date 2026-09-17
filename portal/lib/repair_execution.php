@@ -26,10 +26,7 @@ function repair_execution_required(PDO $pdo, ?int $agentId = null): bool
     if (!is_int($pilot['agent_id']??null) || $pilot['agent_id']<=0) throw new RuntimeException('Repair pilot identity unavailable');
     if ($agentId===$pilot['agent_id']) return true;
     // A durable execution cannot lose its fence through a scope or tenant-binding change.
-    // This existence-only device lookup exposes no other tenant's job data.
-    $q=$pdo->prepare('SELECT 1 FROM repair_executions WHERE agent_id=? LIMIT 1 FOR UPDATE');
-    $q->execute([$agentId]);
-    return $q->fetchColumn()!==false;
+    return tenant_device_has_execution_fence($pdo,$agentId);
 }
 
 /** A real agent result is the release evidence. Expiry, timeout and worker death are not. */

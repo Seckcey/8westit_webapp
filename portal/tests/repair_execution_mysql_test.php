@@ -386,9 +386,12 @@ $p->exec("UPDATE jobs SET status='expired',picked_at=UTC_TIMESTAMP() WHERE id=$o
 $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE job_id='.$outsideFence);
 $GLOBALS['CONFIG']['repair_execution']['enabled']=false;
 check(repair_execution_required($p,3) && denied(static fn()=>mp_job_insert(db(),3,1,'cmd','scope removal takeover')),'narrowed scope and disabled switch cannot release a crashed device job');
-$p->exec('UPDATE agents SET tenant_id=2 WHERE id=3');tenant_unbind();tenant_bind(2);
+$p->exec('UPDATE agents SET tenant_id=2 WHERE id=3');
+check(!tenant_device_has_execution_fence($p,3),'previous tenant cannot inspect a reassigned computer fence');
+tenant_unbind();tenant_bind(2);
 check(repair_execution_required($p,3) && denied(static fn()=>mp_job_insert(db(),3,null,'cmd','tenant move takeover')),'tenant reassignment cannot bypass existing durable device ownership');
 tenant_unbind();tenant_bind(1);$p->exec('UPDATE agents SET tenant_id=1 WHERE id=3');
+tenant_unbind();check(denied(static fn()=>tenant_device_has_execution_fence(db(),3)),'fence metadata requires an explicit bound tenant');tenant_bind(1);
 $GLOBALS['CONFIG']['repair_execution']['scope']='misspelled';
 check(denied(static fn()=>repair_execution_required(db(),3)),'unknown rollout scope fails closed');
 unset($GLOBALS['CONFIG']['repair_execution']['scope']);

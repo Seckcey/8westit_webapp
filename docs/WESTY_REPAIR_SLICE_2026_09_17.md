@@ -163,7 +163,7 @@ original all-device behavior. This setting grants no script or case authority.
 
 Fresh September 17 inspection found 38 legacy queued jobs on three other computers.
 Therefore set the bounded scope before the coordination migration. The isolated
-MySQL suite now passes 89 checks, including unchanged unrelated queues, preserved
+MySQL suite now passes 91 checks, including unchanged unrelated queues, preserved
 fences after scope removal, tenant reassignment and stale transaction snapshots.
 The protected migration payload is unchanged. Production activation is still pending.
 
