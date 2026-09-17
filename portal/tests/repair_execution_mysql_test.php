@@ -1,0 +1,246 @@
+<?php
+/** Actual MySQL transactions and production helpers; only the external Safeharbor transport is replaced. */
+declare(strict_types=1);
+if (PHP_SAPI!=='cli') exit(2);
+$host=getenv('MILEPOST_TEST_DB_HOST'); $base=getenv('MILEPOST_TEST_DB_NAME');
+if (!$host || !preg_match('/^milepost_[a-z0-9_]*test[a-z0-9_]*$/',(string)$base)
+    || getenv('MILEPOST_TEST_DB_ALLOW_DROP')!=='YES') exit(2);
+$schema=$base.'_repair_'.bin2hex(random_bytes(3));
+$root=sys_get_temp_dir().'/mp-repair-'.bin2hex(random_bytes(6));
+mkdir($root.'/lib',0700,true); mkdir($root.'/config',0700,true);
+foreach (glob(__DIR__.'/../lib/*.php') as $file) copy($file,$root.'/lib/'.basename($file));
+$workflow=file_get_contents($root.'/lib/westy_workflow.php');
+$start=strpos($workflow,'function westy_workflow_send(string $body): array');
+$end=strpos($workflow,'function westy_workflow_receipt_valid',$start);
+$workflow=substr($workflow,0,$start)."function westy_workflow_send(string \$body): array { return repair_test_receiver(\$body); }\n\n".substr($workflow,$end);
+file_put_contents($root.'/lib/westy_workflow.php',$workflow);
+// The window itself is tested below. Make the integration scenario independent of CI wall-clock hour.
+$repair=file_get_contents($root.'/lib/westy_repair.php');
+$repair=str_replace('westy_repair_window_open()','westy_repair_window_open(1789614000)',$repair);
+file_put_contents($root.'/lib/westy_repair.php',$repair);
+$customer='11111111-1111-4111-8111-111111111111';
+$config=['db'=>['host'=>$host,'port'=>(int)(getenv('MILEPOST_TEST_DB_PORT')?:3306),'name'=>$schema,
+    'user'=>getenv('MILEPOST_TEST_DB_USER'),'pass'=>getenv('MILEPOST_TEST_DB_PASS')?:'','charset'=>'utf8mb4'],
+    'tenancy'=>['mode'=>'pool'],'repair_execution'=>['enabled'=>true],'westy_repairs'=>['enabled'=>true],
+    'automation'=>['enabled'=>true,'scheduled_enabled'=>true],'ai'=>['enabled'=>true,'provider'=>'stub','allow_stub'=>true],
+    'westy_workflow'=>['enabled'=>true,'tenant_slugs'=>['test'],'customer_ids'=>[$customer],'agent_ids'=>[1],
+        'escalation_assignees'=>['test'=>1],'auto_start'=>[['enabled'=>true,'tenant_id'=>1,'sponsor_user_id'=>1,'rule_keys'=>['svc_running:Spooler']]]]];
+file_put_contents($root.'/config/config.php',"<?php\nreturn ".var_export($config,true).';');
+$options=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false];
+$dsn='mysql:host='.$host.';port='.$config['db']['port'];
+$admin=new PDO($dsn,$config['db']['user'],$config['db']['pass'],$options);
+$admin->exec("CREATE DATABASE `$schema` CHARACTER SET utf8mb4");
+register_shutdown_function(static function()use($admin,$schema,$root):void {
+    if (function_exists('db') && db()->inTransaction()) db()->rollBack();
+    $admin->exec("DROP DATABASE IF EXISTS `$schema`");
+    $it=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
+    foreach($it as $f) { if($f->isDir()) rmdir($f->getPathname()); else unlink($f->getPathname()); } rmdir($root);
+});
+require $root.'/lib/westy_diag_driver.php';
+tenant_bind(1); $p=db(); $other=new PDO($dsn.';dbname='.$schema,$config['db']['user'],$config['db']['pass'],$options);
+$other->exec('SET innodb_lock_wait_timeout=1');
+$ddl=[
+"CREATE TABLE tenants (id INT UNSIGNED PRIMARY KEY,status VARCHAR(20),slug VARCHAR(100))",
+"CREATE TABLE users (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,is_active INT,role VARCHAR(20),westy_permission VARCHAR(10))",
+"CREATE TABLE clients (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,suite_customer_id CHAR(36))",
+"CREATE TABLE agents (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,client_id INT UNSIGNED,site_id INT UNSIGNED NULL,group_id INT UNSIGNED NULL,os_name VARCHAR(80),capabilities_json TEXT,agent_version VARCHAR(20),last_seen_at DATETIME,presence VARCHAR(20),is_archived INT DEFAULT 0,isolated INT DEFAULT 0)",
+"CREATE TABLE jobs (id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,agent_id INT UNSIGNED,created_by INT UNSIGNED NULL,job_type VARCHAR(40),payload MEDIUMTEXT,status VARCHAR(20) DEFAULT 'queued',exit_code INT NULL,queued_at DATETIME DEFAULT CURRENT_TIMESTAMP,picked_at DATETIME NULL,finished_at DATETIME NULL,output TEXT,delivered_via VARCHAR(20) DEFAULT 'poll',tool_action_id VARCHAR(100) NULL)",
+"CREATE TABLE scripts (id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,tenant_id INT UNSIGNED,name VARCHAR(160),description VARCHAR(500),language VARCHAR(20),platform VARCHAR(20),body TEXT,version INT DEFAULT 1,run_count INT DEFAULT 0,risk_level VARCHAR(20),generated_by_ai INT DEFAULT 0,review_required INT DEFAULT 1,ai_review_status VARCHAR(20) DEFAULT 'none',catalog_key VARCHAR(64),catalog_revision CHAR(64),catalog_imported_at DATETIME)",
+"CREATE TABLE automations (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,name VARCHAR(160),script_id INT UNSIGNED,is_enabled INT,scope_type VARCHAR(20),scope_id INT NULL,match_rule VARCHAR(80),match_severity VARCHAR(20),cooldown_min INT,max_per_day INT)",
+"CREATE TABLE script_schedules (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,script_id INT UNSIGNED,is_enabled INT,scope_type VARCHAR(20),scope_id INT NULL,schedule_type VARCHAR(20),interval_min INT,time_of_day VARCHAR(8),days_of_week VARCHAR(30),last_run_at DATETIME NULL)",
+"CREATE TABLE automation_approval_decisions (id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,tenant_id INT UNSIGNED,subject_type VARCHAR(20),subject_id INT UNSIGNED,fingerprint CHAR(64),decision VARCHAR(20),KEY decision_range(tenant_id,subject_type,subject_id))",
+"CREATE TABLE alerts (id BIGINT UNSIGNED PRIMARY KEY,agent_id INT UNSIGNED,rule_key VARCHAR(80),metric_key VARCHAR(40),instance VARCHAR(64),severity VARCHAR(20),status VARCHAR(20),opened_at DATETIME DEFAULT CURRENT_TIMESTAMP,resolved_at DATETIME NULL)",
+"CREATE TABLE alert_state (agent_id INT UNSIGNED,rule_key VARCHAR(80),breach_level VARCHAR(20),breach_since DATETIME NULL,clear_since DATETIME NULL,last_eval_at DATETIME NULL,last_val DOUBLE,PRIMARY KEY(agent_id,rule_key))",
+"CREATE TABLE automation_runs (id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,automation_id INT UNSIGNED,alert_id BIGINT UNSIGNED,agent_id INT UNSIGNED,job_id INT UNSIGNED,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,UNIQUE KEY uq_autorun(automation_id,alert_id))",
+"CREATE TABLE maintenance_windows (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,scope_type VARCHAR(20),scope_id INT NULL,starts_at DATETIME,ends_at DATETIME,recurrence VARCHAR(100),is_enabled INT)",
+"CREATE TABLE policies (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,doc_json TEXT)",
+"CREATE TABLE policy_assignments (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,policy_id INT,scope_type VARCHAR(20),scope_id INT NULL,priority INT,is_enabled INT)",
+"CREATE TABLE westy_diag_sessions (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,user_id INT UNSIGNED,agent_id INT UNSIGNED,status VARCHAR(20),workflow_key CHAR(36),problem TEXT,report TEXT,permission_snapshot VARCHAR(10),created_at DATETIME DEFAULT CURRENT_TIMESTAMP,closed_at DATETIME NULL)",
+"CREATE TABLE westy_diag_probes (id INT UNSIGNED PRIMARY KEY,session_id INT UNSIGNED,script TEXT,script_sha256 CHAR(64),decision VARCHAR(20),job_id INT NULL)",
+"CREATE TABLE audit_log (id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,tenant_id INT UNSIGNED,user_id INT NULL,agent_id INT NULL,action VARCHAR(80),detail TEXT,ip VARCHAR(64),created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
+];
+foreach($ddl as $sql) $p->exec($sql.' ENGINE=InnoDB');
+foreach(['2026-08-21_self_healing_v2.sql','2026-09-07_westy_alert_workflows.sql'] as $file) {
+    $sql=file_get_contents(__DIR__.'/../db/migrations/'.$file);
+    $sql=str_replace('ALTER TABLE westy_diag_sessions ADD COLUMN workflow_key CHAR(36) NULL;','',$sql);
+    $p->exec($sql);
+}
+require __DIR__.'/../../tools/deploy/repair_execution_migration_contract.php';
+$migration=file_get_contents(__DIR__.'/../db/migrations/2026-09-17_repair_execution.sql');
+if (rex_payload_errors($migration,true)!==[]) throw new RuntimeException('Migration pins failed');
+$statements=rex_split_statements(rex_exec_section($migration));
+if (rex_migration_snapshot($p,$schema)['recovery_state']!=='S0') throw new RuntimeException('Expected pristine schema');
+$p->exec($statements[2]);
+if (rex_migration_snapshot($p,$schema)['recovery_state']!=='DRIFT') throw new RuntimeException('Partial DDL must refuse');
+$p->exec('DROP TABLE repair_executions');
+rex_apply_statements($p,$schema,$statements);
+$p->exec('ALTER TABLE repair_observations ADD COLUMN unexpected INT');
+if (rex_migration_snapshot($p,$schema)['recovery_state']!=='DRIFT') throw new RuntimeException('Schema drift must refuse');
+$p->exec('ALTER TABLE repair_observations DROP COLUMN unexpected');
+echo "PASS protected exact migration, partial-DDL refusal, and schema drift detection\n";
+$p->exec("INSERT INTO tenants VALUES (1,'active','test'),(2,'active','other')");
+$p->exec("INSERT INTO users VALUES (1,1,1,'admin','auto')");
+$p->prepare('INSERT INTO clients VALUES (1,1,?)')->execute([$customer]);
+$p->exec("INSERT INTO agents (id,tenant_id,client_id,os_name,capabilities_json,agent_version,last_seen_at,presence) VALUES (1,1,1,'Windows 11','[\"powershell_jobs\"]','1.24.0',UTC_TIMESTAMP(),'online'),(2,2,NULL,'Windows 11','[\"powershell_jobs\"]','1.24.0',UTC_TIMESTAMP(),'online')");
+$p->exec("INSERT INTO alerts (id,agent_id,rule_key,metric_key,instance,severity,status) VALUES (1,1,'svc_running:Spooler','svc_running','Spooler','critical','open')");
+foreach(mp_builtin_script_catalog() as $entry) if($entry['key']==='fix_restart_spooler') $recipe=$entry;
+$p->prepare('INSERT INTO scripts (id,tenant_id,name,description,language,platform,body,risk_level,catalog_key,catalog_revision,catalog_imported_at) VALUES (1,1,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())')->execute([$recipe['name'],$recipe['description'],$recipe['language'],$recipe['language'],$recipe['body'],$recipe['risk_level'],$recipe['key'],mp_catalog_revision($recipe)]);
+$p->exec("INSERT INTO automations VALUES (1,1,'Synthetic Spooler',1,1,'device',1,'svc_running:Spooler','critical',60,3)");
+$profile=self_healing_v2_profile_bind(1,mp_catalog_self_heal_profile('fix_restart_spooler'),'svc_running:Spooler');
+$p->beginTransaction(); self_healing_v2_policy_save($p,1,$profile['policy']); $p->commit();
+$p->exec("INSERT INTO script_schedules VALUES (1,1,1,1,'device',1,'interval',60,NULL,NULL,NULL)");
+$p->exec("INSERT INTO policies VALUES (1,1,'{\"thresholds\":{\"svc_running:Spooler\":{\"critical\":0,\"op\":\"eq\",\"clear_min\":3}}}')");
+$p->exec("INSERT INTO policy_assignments VALUES (1,1,1,'device',1,100,1)");
+$wf='22222222-2222-4222-8222-222222222222';
+$p->prepare("INSERT INTO westy_diag_sessions (id,tenant_id,user_id,agent_id,status,workflow_key) VALUES (1,1,1,1,'active',?)")->execute([$wf]);
+$p->prepare("INSERT INTO westy_alert_workflows (id,tenant_id,alert_id,agent_id,session_id,tenant_slug,customer_id,remote_state,ticket_id) VALUES (?,1,1,1,1,'test',?,'working',10)")->execute([$wf,$customer]);
+$remote='working';
+function repair_test_receiver(string $body): array {
+    global $remote; $q=json_decode($body,true);
+    return ['ok'=>true]+array_intersect_key($q,array_flip(['event_key','tenant_slug','customer_id','alert_key','workflow_key','action']))+
+        ['receipt_id'=>$q['action']==='status'?null:$q['event_key'],'version'=>$q['expected_version']+($q['action']==='status'?0:1),'state'=>$remote,'ticket_id'=>10,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=10'];
+}
+$pass=0;
+function check(bool $ok,string $name): void { global $pass; if(!$ok) throw new RuntimeException('FAIL '.$name); $pass++; echo "PASS $name\n"; }
+function denied(callable $f): bool { try { $f(); return false; } catch(Throwable) { return true; } }
+function approve(string $kind,int $id): void {
+    $p=db(); $p->beginTransaction();
+    if($kind==='assistant') $fp=ai_assistant_fingerprint(ai_assistant_material());
+    else { $subject=mp_lock_row($p,$kind==='script'?'scripts':($kind==='automation'?'automations':'script_schedules'),$id); $script=$kind==='script'?null:mp_lock_row($p,'scripts',(int)$subject['script_id']); $fp=mp_locked_fingerprint($kind,$subject,$script); }
+    $p->prepare("INSERT INTO automation_approval_decisions (tenant_id,subject_type,subject_id,fingerprint,decision) VALUES (1,?,?,?,'approved')")->execute([$kind,$id,$fp]); $p->commit();
+}
+foreach(['script','automation','schedule','assistant'] as $kind) approve($kind,1);
+check(repair_execution_required($p),'installed schema enforces shared ownership');
+check(denied(static fn()=>mp_job_insert(db(),2,null,'powershell','test')),'foreign tenant cannot queue');
+$p->beginTransaction(); $id=mp_job_insert($p,1,null,'powershell','test');
+check(denied(static fn()=>mp_job_insert($other,1,null,'powershell','competing')),'independent connection cannot pass ownership transaction');
+$p->rollBack();
+$childCode='require '.var_export($root.'/lib/westy_diag_driver.php',true).'; tenant_bind(1); echo mp_job_insert(db(),1,null,"powershell","after-crash"),PHP_EOL; sleep(60);';
+$child=proc_open([PHP_BINARY,'-r',$childCode],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+$id=(int)fgets($pipes[1]); proc_terminate($child,9);
+foreach($pipes as $pipe) fclose($pipe); proc_close($child);
+check($id>0,'fresh process can reserve after rolled-back transaction');
+check((int)$p->query('SELECT COUNT(*) FROM repair_executions WHERE job_id='.$id)->fetchColumn()===1,'committed ownership survives a killed worker process');
+check(denied(static fn()=>mp_job_insert(db(),1,null,'powershell','duplicate')),'committed queued job blocks another worker');
+$r=$p->query('SELECT * FROM repair_executions WHERE job_id='.$id)->fetch();
+$p->beginTransaction(); check(repair_execution_claim($p,$id,1,$r),'current generation can claim once'); $p->commit();
+$p->exec("UPDATE jobs SET status='expired',picked_at=UTC_TIMESTAMP(),finished_at=UTC_TIMESTAMP() WHERE id=$id");
+$p->exec("UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE job_id=$id");
+check(denied(static fn()=>mp_job_insert(db(),1,null,'powershell','after-expiry')),'expired delivered job blocks takeover after worker crash');
+$p->beginTransaction(); check(!repair_execution_claim($p,$id,1,$r),'expired worker cannot redeliver'); $p->commit();
+$p->exec("UPDATE jobs SET status='done',exit_code=0 WHERE id=$id");
+$id=mp_job_insert($p,1,null,'powershell','never-delivered');
+$p->exec("UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE job_id=$id");
+$replacement=mp_job_insert($p,1,null,'powershell','new-generation');
+check($replacement!==$id,'only expired never-delivered reservations can be replaced');
+$p->beginTransaction(); check(!repair_execution_claim($p,$replacement,1,$r),'old generation token cannot claim successor'); $p->commit();
+check($p->query("SELECT refused_at FROM repair_executions WHERE job_id=$replacement")->fetchColumn()===null,'stale worker cannot cancel a newer owner');
+$p->beginTransaction(); check(repair_execution_claim($p,$replacement,1),'new owner remains claimable after stale worker refusal'); $p->commit();
+$p->exec("UPDATE jobs SET status='done',exit_code=0,finished_at=UTC_TIMESTAMP() WHERE id=$replacement");
+$al=['id'=>1,'agent_id'=>1];
+$preview=automation_dispatch_candidate(1,$al,1,true);
+if (empty($preview['ok'])) echo json_encode($preview).PHP_EOL;
+check(!empty($preview['ok']),'real guarded evaluator offers exact approved eligible Spooler recipe');
+$result=automation_dispatch_candidate(1,$al,1);
+check(!empty($result['ok']),'shared dispatcher commits repair, run, exact version and workflow atomically');
+$job=(int)$result['job_id'];
+check((int)$p->query('SELECT COUNT(*) FROM westy_repair_attempts')->fetchColumn()===1,'one durable attempt linked to case');
+$again=automation_dispatch_candidate(1,$al,1);
+check(!empty($again['ok']) && (int)$again['job_id']===$job && (int)$p->query('SELECT COUNT(*) FROM automation_runs')->fetchColumn()===1,'uncertain dispatch cannot create a duplicate repair');
+// Each refusal is rolled back so the same synthetic queue item can exercise independent gates.
+$oldPolicy=$CONFIG['westy_workflow'];
+$CONFIG['westy_workflow']['auto_start'][0]['rule_keys']=[];
+$p->beginTransaction(); check(!repair_execution_claim($p,$job,1),'removing exact pilot symptom authority blocks delivery'); $p->rollBack();
+$CONFIG['westy_workflow']=$oldPolicy;
+$CONFIG['westy_repairs']['enabled']=false;
+$p->beginTransaction(); check(!repair_execution_claim($p,$job,1),'repair kill switch blocks already queued delivery'); $p->rollBack();
+$CONFIG['westy_repairs']['enabled']=true;
+check(denied(static fn()=>mp_job_insert(db(),1,null,'cmd','competing command')),'command and PowerShell repairs share the durable exclusion');
+$remote='human_owned';
+$p->beginTransaction(); check(!repair_execution_claim($p,$job,1),'fresh human takeover refuses payload delivery'); $p->commit();
+check((int)$p->query("SELECT COUNT(*) FROM repair_executions WHERE job_id=$job AND delivered_at IS NOT NULL")->fetchColumn()===0,'takeover never marks a command delivered');
+$remote='working';
+$p->exec("UPDATE westy_alert_workflows SET remote_state='working',pending_payload=NULL");
+$script=script_get(1); $schedule=$p->query('SELECT * FROM script_schedules WHERE id=1')->fetch();
+$ctx=['kind'=>'schedule','subject_id'=>1,'fingerprint'=>mp_locked_fingerprint('schedule',$schedule,$script)];
+$id=mp_job_insert($p,1,null,'powershell',$script['body'],['execution'=>$ctx]);
+$p->prepare("INSERT INTO automation_approval_decisions (tenant_id,subject_type,subject_id,fingerprint,decision) VALUES (1,'script',1,?,'rejected')")->execute([automation_approval_script_fingerprint($script)]);
+$p->beginTransaction(); check(!repair_execution_claim($p,$id,1),'revoked script approval stops scheduled delivery'); $p->commit();
+check(denied(static fn()=>mp_job_insert(db(),1,null,'powershell',$script['body'],['execution'=>$ctx])),'revoked approval also stops queueing');
+approve('script',1);
+$id=mp_job_insert($p,1,null,'powershell',$script['body'],['execution'=>$ctx]);
+$p->exec("UPDATE scripts SET body=CONCAT(body,' changed'),version=version+1 WHERE id=1");
+$p->beginTransaction(); check(!repair_execution_claim($p,$id,1),'changed exact script version refuses delivery'); $p->commit();
+$p->prepare('UPDATE scripts SET body=?,version=1 WHERE id=1')->execute([$script['body']]);
+$id=mp_job_insert($p,1,null,'powershell','binding'); $p->exec('UPDATE agents SET client_id=99 WHERE id=1');
+$p->beginTransaction(); check(!repair_execution_claim($p,$id,1),'changed customer binding refuses delivery'); $p->commit(); $p->exec('UPDATE agents SET client_id=1 WHERE id=1');
+$probeScript=array_values(westy_workflow_checks())[0];
+$p->prepare("INSERT INTO westy_diag_probes VALUES (1,1,?,?,'auto',NULL)")->execute([$probeScript,hash('sha256',$probeScript)]);
+$id=mp_job_insert($p,1,1,'powershell',$probeScript,['execution'=>['kind'=>'westy','subject_id'=>1,'session_id'=>1,'probe_id'=>1]]);
+$p->exec("UPDATE users SET westy_permission='ask' WHERE id=1");
+$p->beginTransaction(); check(!repair_execution_claim($p,$id,1),'permission downgrade stops an already queued Westy check'); $p->commit();
+$p->exec("UPDATE users SET westy_permission='auto' WHERE id=1");
+$p->beginTransaction(); $p->query('SELECT * FROM users')->fetchAll();
+$other->exec("UPDATE users SET is_active=0 WHERE id=1");
+check(!repair_execution_session_authorized($p,1,1,true),'locking authorization rejects revocation newer than repeatable-read snapshot'); $p->rollBack();
+$p->exec('UPDATE users SET is_active=1 WHERE id=1');
+$p->exec("UPDATE automation_run_outcomes SET created_at=UTC_TIMESTAMP()-INTERVAL 20 MINUTE");
+// Replay synthetic completion and real monitoring through production reconciliation helpers.
+$p->exec("UPDATE westy_diag_sessions SET status='active',closed_at=NULL WHERE id=1");
+$p->exec("UPDATE westy_alert_workflows SET remote_state='working',pending_payload=NULL,attempts=0");
+$p->exec("UPDATE jobs SET status='done',exit_code=0,picked_at=UTC_TIMESTAMP()-INTERVAL 17 MINUTE,finished_at=UTC_TIMESTAMP()-INTERVAL 16 MINUTE WHERE id=$job");
+$p->exec("UPDATE repair_executions SET refused_at=NULL,delivered_at=UTC_TIMESTAMP()-INTERVAL 17 MINUTE WHERE job_id=$job");
+$p->exec("UPDATE alerts SET status='resolved',resolved_at=UTC_TIMESTAMP()-INTERVAL 12 MINUTE WHERE id=1");
+$p->exec("INSERT INTO alert_state (agent_id,rule_key,breach_level,last_val,last_eval_at) VALUES (1,'svc_running:Spooler','none',1,UTC_TIMESTAMP()-INTERVAL 2 MINUTE)");
+$stamp=time();
+for($i=0;$i<=15;$i++) repair_observation_record($p,1,'svc_running:Spooler','none',1.0,gmdate('Y-m-d H:i:s',$stamp-900+$i*60));
+$w=westy_workflow_for_session($p,1);
+westy_repair_reconcile($p,$w); // job terminal -> original self-healing verifier
+westy_repair_reconcile($p,$w); // job_done -> verification_pending
+westy_repair_reconcile($p,$w); // original verifier observes timely recovery
+$p->prepare('UPDATE alert_state SET last_eval_at=?')->execute([gmdate('Y-m-d H:i:s',$stamp)]);
+$recovered=westy_repair_reconcile($p,$w); // fresh monitor -> sustained verifier
+if ($recovered['state']!=='verified') echo json_encode([$recovered,$p->query('SELECT * FROM automation_run_outcomes')->fetch(),$p->query('SELECT * FROM westy_alert_workflows')->fetch()]).PHP_EOL;
+check($recovered['state']==='verified','real stored job and telemetry resolve the repair ledger');
+$payload=json_decode($p->query('SELECT pending_payload FROM westy_alert_workflows')->fetchColumn(),true);
+check($payload['action']==='resolve' && $payload['job_id']===$job && $payload['verification_method']==='agent_job_and_alert_recovery','case resolution preserves covered-service evidence contract');
+check($p->query('SELECT status FROM westy_diag_sessions WHERE id=1')->fetchColumn()==='done','verified repair closes diagnostic session');
+$stablePayload=$p->query('SELECT pending_payload FROM westy_alert_workflows')->fetchColumn();
+westy_repair_reconcile($p,$w);
+check($p->query('SELECT pending_payload FROM westy_alert_workflows')->fetchColumn()===$stablePayload,'uncertain case delivery retains the identical event body');
+// A later breached sample records recurrence without minting a repair or claiming message delivery.
+$p->exec("UPDATE westy_repair_attempts SET verified_at=verified_at-INTERVAL 1 SECOND");
+repair_observation_record($p,1,'svc_running:Spooler','critical',0.0,gmdate('Y-m-d H:i:s',$stamp));
+westy_repair_recurrences($p);
+check($p->query('SELECT state FROM westy_repair_attempts')->fetchColumn()==='recurrence','passive telemetry records actual recurrence after verification');
+check((int)$p->query('SELECT COUNT(*) FROM automation_runs')->fetchColumn()===1,'recurrence cannot grant authority or queue a retry');
+// Rewind only synthetic evidence to test the no-monitoring timeout path through storage.
+$p->exec("DELETE FROM repair_observations");
+$p->exec("UPDATE westy_repair_attempts SET state='observing',verified_at=NULL");
+$p->exec("UPDATE jobs SET finished_at=UTC_TIMESTAMP()-INTERVAL 40 MINUTE WHERE id=$job");
+$p->exec("UPDATE westy_diag_sessions SET status='active',closed_at=NULL WHERE id=1");
+$p->exec("UPDATE westy_alert_workflows SET pending_payload=NULL,remote_state='working'");
+$failed=westy_repair_reconcile($p,westy_workflow_for_session($p,1));
+$payload=json_decode($p->query('SELECT pending_payload FROM westy_alert_workflows')->fetchColumn(),true);
+check($failed['state']==='failed' && $payload['action']==='escalate','missing sustained recovery reaches Frankie through existing exception outbox');
+
+$circuitPolicy=$profile['policy']; $circuitPolicy['circuit_failure_limit']=1;
+$p->beginTransaction();
+check(repair_execution_circuit_open($p,1,$circuitPolicy,time()),'sustained-recovery failure contributes to the existing failure stop');
+$p->rollBack();
+$now=1790035200; $r=['state'=>'observing','reason'=>'none','healthy_since'=>null,'last_evidence_at'=>null,'verified_at'=>null];
+$e=['outcome_state'=>'healed','lineage_valid'=>true,'job_status'=>'done','exit_code'=>0,'finished_at'=>gmdate('Y-m-d H:i:s',$now-1000),'last_eval_at'=>gmdate('Y-m-d H:i:s',$now),'last_val'=>1,'breach_level'=>'none','active_same_rule_count'=>0,'alert_status'=>'resolved','verification_timeout_min'=>15,'samples'=>[]];
+check(westy_repair_recovery($r,$e,$now)['state']!=='verified','successful job without recorded samples is not recovery');
+for($i=0;$i<=15;$i++) $e['samples'][]=['observed_at'=>gmdate('Y-m-d H:i:s',$now-900+$i*60),'healthy'=>1];
+check(westy_repair_recovery($r,$e,$now)['state']==='verified','full fresh symptom-specific recovery window verifies');
+$e['samples'][8]['healthy']=0;
+check(westy_repair_recovery($r,$e,$now)['state']!=='verified','temporary recovery followed by breach fails sustained window');
+$e['samples'][8]['healthy']=1; unset($e['samples'][8],$e['samples'][9]);
+check(westy_repair_recovery($r,$e,$now)['state']!=='verified','missing monitoring interval cannot count as recovery');
+$e['job_status']='error'; check(westy_repair_recovery($r,$e,$now)['state']==='failed','execution failure retained even if monitoring looks healthy');
+$e['job_status']='done'; $e['last_eval_at']=gmdate('Y-m-d H:i:s',$now-500);
+check(westy_repair_recovery($r,$e,$now+2000)['state']==='failed','failed recovery reaches a bounded human-review outcome');
+$r['state']='verified'; $e['samples']=[['observed_at'=>gmdate('Y-m-d H:i:s',$now),'healthy'=>0]];
+check(westy_repair_recovery($r,$e,$now)['state']==='recurrence','later symptom recurrence retained without permission expansion');
+check(!westy_repair_window_open(strtotime('2026-09-17 18:00:00 UTC')) && westy_repair_window_open(strtotime('2026-09-17 03:00:00 UTC')),'Pacific restart restriction is enforced');
+echo "$pass checks passed\n";

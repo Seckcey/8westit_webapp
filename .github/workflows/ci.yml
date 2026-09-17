@@ -672,6 +672,7 @@ jobs:
           php portal/tests/westy_diagnostics_mysql_test.php
           php portal/tests/westy_alert_workflows_migration_mysql_test.php
           php portal/tests/westy_workflow_start_lock_mysql_test.php
+          php portal/tests/repair_execution_mysql_test.php
           php portal/tests/westy_diag_followups_mysql_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
           php tools/deploy/tests/snmp_foundation_migration_db_test.php

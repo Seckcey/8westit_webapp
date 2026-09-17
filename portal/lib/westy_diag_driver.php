@@ -7,6 +7,7 @@ require_once __DIR__ . '/job_dispatch.php';
 require_once __DIR__ . '/westy_failure.php';
 require_once __DIR__ . '/westy_diag.php';
 require_once __DIR__ . '/westy_workflow.php';
+require_once __DIR__ . '/westy_repair.php';
 
 /** One driver at a time across browser tabs and workers, without holding a transaction over AI. */
 function diag_lock(PDO $pdo, string $scope): ?string
@@ -32,6 +33,7 @@ function diag_poll_step(PDO $pdo, int $tid, int $uid, array $session): ?string
     $sid = (int)$session['id'];
     $aid = (int)$session['agent_id'];
     westy_workflow_reconcile($pdo, $session);
+    if (westy_repair_step($pdo,$session)) return null;
     if (in_array($session['status'], ['done', 'aborted', 'error', 'awaiting_approval'], true)) return null;
     if (!westy_workflow_can_work($pdo, $sid)) return 'Waiting for the ticket handoff or a technician. No new command was sent.';
     $exec = westy_diag_probe_executing($pdo, $sid);
@@ -228,7 +230,7 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
         // BEFORE dispatch, so a dispatch refusal still leaves the full §1 audit trail.
         $p = westy_diag_probe_add($pdo, $sid, $seq, (string)$t['hypothesis'], (string)$t['explanation'], (string)$t['probe_script'], $class, 'auto');
         try {
-            $d = mp_job_dispatch_rt($pdo, $agentId, $uid, 'powershell', (string)$t['probe_script'], ['timeout_secs' => 60]);
+            $d = mp_job_dispatch_rt($pdo, $agentId, $uid, 'powershell', (string)$t['probe_script'], ['timeout_secs' => 60, 'execution'=>['kind'=>'westy','subject_id'=>(int)$p['id'],'session_id'=>$sid,'probe_id'=>(int)$p['id']]]);
         } catch (Throwable $e) {
             // The jobs seam re-validates tenant ownership + the platform/capability contract under
             // lock and throws on refusal — that must never become a silent retry here.

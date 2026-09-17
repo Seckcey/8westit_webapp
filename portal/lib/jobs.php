@@ -26,6 +26,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/rustdesk.php';
+require_once __DIR__ . '/repair_execution.php';
 
 /** Typed refusal used when the platform/capability snapshot changes before a real-time push. */
 final class MpJobContractRefused extends RuntimeException {}
@@ -74,7 +75,7 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
     if (!array_key_exists($jobType, mp_job_requirements())) {
         throw new InvalidArgumentException('mp_job_insert: unknown job type');
     }
-    $unknown = array_diff(array_keys($opts), ['status', 'delivered_via', 'tool_action_id']);
+    $unknown = array_diff(array_keys($opts), ['status', 'delivered_via', 'tool_action_id', 'execution']);
     if ($unknown) {
         throw new InvalidArgumentException('mp_job_insert: unknown option ' . implode(',', $unknown));
     }
@@ -179,6 +180,21 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
             }
         }
 
+        if (in_array($jobType, ['powershell','cmd'], true) && repair_execution_required($pdo)) {
+            if (($opts['status']??'queued')==='running') throw new RuntimeException('Guarded execution requires durable polling delivery');
+            if (!empty($opts['execution']['probe_id'])) {
+                $existing=$pdo->prepare('SELECT j.id,j.payload FROM westy_diag_probes p JOIN jobs j ON j.id=p.job_id AND j.agent_id=? WHERE p.id=? AND p.session_id=? FOR UPDATE');
+                $existing->execute([$agentId,$opts['execution']['probe_id'],$opts['execution']['session_id']]);
+                $prior=$existing->fetch(PDO::FETCH_ASSOC);
+                if ($prior) {
+                    if (!hash_equals(hash('sha256',$payload),hash('sha256',$prior['payload']))) throw new RuntimeException('Probe payload changed');
+                    if ($ownTransaction && !$pdo->commit()) throw new RuntimeException('Probe reconciliation commit failed');
+                    return (int)$prior['id'];
+                }
+            }
+            repair_execution_assert_idle($pdo,$agentId);
+        }
+
         $sql = 'INSERT INTO jobs (' . implode(', ', $cols) . ') VALUES (' . implode(',', $vals) . ')';
         $insert = $pdo->prepare($sql);
         if (!$insert instanceof PDOStatement || $insert->execute($params) !== true) {
@@ -186,6 +202,14 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
         }
         $jobId = (int)$pdo->lastInsertId();
         if ($jobId <= 0) throw new RuntimeException('mp_job_insert: no job id');
+        if (in_array($jobType, ['powershell','cmd'], true) && repair_execution_required($pdo)) {
+            repair_execution_reserve($pdo,$agentId,$jobId,$payload,$opts['execution']??[]);
+            if (!empty($opts['execution']['probe_id'])) {
+                $link=$pdo->prepare('UPDATE westy_diag_probes SET job_id=? WHERE id=? AND session_id=? AND job_id IS NULL');
+                $link->execute([$jobId,$opts['execution']['probe_id'],$opts['execution']['session_id']]);
+                if ($link->rowCount()!==1) throw new RuntimeException('Probe already has a job');
+            }
+        }
         if ($ownTransaction && !$pdo->commit()) {
             throw new RuntimeException('mp_job_insert: commit failed');
         }

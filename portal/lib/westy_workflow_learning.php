@@ -50,6 +50,7 @@ function westy_workflow_learning_context(PDO $pdo, array $workflow): string
 {
     try {
         $lessons = westy_workflow_lessons($pdo,$workflow);
+        if (function_exists('westy_repair_lessons')) $lessons=array_merge($lessons,westy_repair_lessons($pdo,$workflow));
     } catch (Throwable) {
         return "\nPRIOR CASE OUTCOMES: unavailable. Do not infer previous success.\n";
     }

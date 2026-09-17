@@ -277,7 +277,7 @@ case 'approve':
 
     $level = westy_diag_fresh_level($pdo, $uid);   // §3: fresh at every probe execution
     try {
-        $d = mp_job_dispatch_rt($pdo, $agentId, $uid, 'powershell', (string)$probe['script'], ['timeout_secs' => 60]);
+        $d = mp_job_dispatch_rt($pdo, $agentId, $uid, 'powershell', (string)$probe['script'], ['timeout_secs' => 60, 'execution'=>['kind'=>'westy','subject_id'=>(int)$probe['id'],'session_id'=>$sid,'probe_id'=>(int)$probe['id']]]);
     } catch (Throwable $e) {
         westy_diag_session_close($pdo, $tid, $sid, 'error', null);
         audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' error: approved probe dispatch failed/refused');

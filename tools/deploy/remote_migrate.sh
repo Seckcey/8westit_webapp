@@ -207,8 +207,14 @@ case "$MIG_ID" in
   "$MPM_ID_WESTY_ALERT_WORKFLOWS") APPLIER="$HERE/apply_westy_alert_workflows_migration.php" ;;
   "$MPM_ID_BITDEFENDER_DEPLOYMENTS") APPLIER="$HERE/apply_bitdefender_deployments_migration.php" ;;
   "$MPM_ID_BITDEFENDER_CUSTOMER_DEPLOYMENTS") APPLIER="$HERE/apply_bitdefender_customer_deployments_migration.php" ;;
+  "$MPM_ID_REPAIR_EXECUTION") APPLIER="$HERE/apply_repair_execution_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
+
+if [[ "$MIG_ID" == "$MPM_ID_REPAIR_EXECUTION" ]]; then
+  [[ -f "$APPLIER" && -f "$HERE/repair_execution_migration_contract.php" ]] \
+    || mp_die "repair migration tools are absent: refused"
+fi
 
 # Independent payload pin verification (full + executable-section SHA-256, size cap, regular file).
 mpm_verify_file "$MIG_ID" "$PAYLOAD"

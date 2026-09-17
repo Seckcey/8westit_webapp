@@ -76,8 +76,8 @@ test('jobs.php locks active tenant then current agent before minting', () => {
     'required order is tenant lock, then owned-agent lock, then INSERT');
   assert.ok(repairContract > agentLock && repairBranch > repairContract && repairDedupe > repairBranch && insert > repairDedupe,
     'RustDesk repair must apply the locked shared contract then dedupe active rotations before INSERT');
-  assert.equal((mintCode.match(/\bSELECT\b/gi) || []).length, 3,
-    'only tenant, agent, and RustDesk active-repair locking SELECTs may exist in this helper');
+  assert.equal((mintCode.match(/\bSELECT\b/gi) || []).length, 4,
+    'only tenant, agent, RustDesk, and canonical Westy probe locking SELECTs may exist in this helper');
   assert.match(LIB_CODE, /WHERE id=\? AND status='running'/,
     "demotion must keep its no-double-run AND status='running' guard");
   assert.match(LIB_CODE, /throw new InvalidArgumentException/,
@@ -96,7 +96,7 @@ const ROUTED = {
   'portal/public/terminal_action.php': { requires: "require_once __DIR__ . '/../lib/job_dispatch.php'", mints: 0, dispatches: 0 },
   'portal/public/patches_action.php':  { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 1, dispatches: 0 },
   'portal/cron/patch_rollout.php':     { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 4, dispatches: 0 },
-  'portal/lib/job_dispatch.php':       { requires: "require_once __DIR__ . '/jobs.php'", mints: 2, dispatches: 0 },
+  'portal/lib/job_dispatch.php':       { requires: "require_once __DIR__ . '/jobs.php'", mints: 3, dispatches: 0 },
   'portal/lib/scripts.php':            { requires: "require_once __DIR__ . '/jobs.php'", mints: 2, dispatches: 0 },
 };
 

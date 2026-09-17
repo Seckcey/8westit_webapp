@@ -62,7 +62,8 @@ const HUB   = readN('portal/public/automation.php');
 const SCR   = readN('portal/lib/scripts.php');
 const AUTO  = readN('portal/lib/automation.php');
 const CRON1 = readN('portal/cron/script_dispatch.php');
-const CRON2 = readN('portal/cron/automation_run.php');
+const CRON2 = readN('portal/cron/automation_run.php') + '\n' + readN('portal/lib/automation_dispatch.php');
+assert.match(readN('portal/cron/automation_run.php'), /automation_dispatch_candidate\(\$aid, \$al\)/);
 const MIG   = readN('portal/db/migrations/2026-07-15_phase4a4_automation_approval_decisions.sql');
 
 const PHP_TEST_REL = 'portal/tests/phase4a4_automation_approval_test.php';
@@ -346,7 +347,7 @@ test('both autonomous dispatchers gate every job through the atomic approval con
 
 test('the autonomous enqueue helper takes the guarded PDO, returns a structured result, and confirms job id + run-count', () => {
   const enq = phpFunction(SCR, 'mp_enqueue_locked_script');
-  assert.match(enq, /function mp_enqueue_locked_script\(PDO \$pdo, array \$script, int \$agentId\): array/, 'must take the guarded PDO and return an array');
+  assert.match(enq, /function mp_enqueue_locked_script\(PDO \$pdo, array \$script, int \$agentId, array \$execution = \[\]\): array/, 'must take the guarded PDO and return an array');
   assert.ok(!/\bdb\(\)/.test(enq), 'must use the injected PDO, never db()');
   assert.match(enq, /mp_enqueue_precheck\(/, 'must validate the snapshot + target via the pure precheck');
   assert.match(enq, /\$jid <= 0\)\s*return \['ok' => false/, 'must require a positive job id (never return 0)');

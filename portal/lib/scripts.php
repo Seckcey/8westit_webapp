@@ -163,7 +163,7 @@ function mp_enqueue_precheck(array $script, int $agentId): array
  * run_count increment, schedule claim, or reservation survives a failed enqueue. No database detail is ever
  * exposed. The manual runner below uses the same active-tenant/current-agent mint gate.
  */
-function mp_enqueue_locked_script(PDO $pdo, array $script, int $agentId): array
+function mp_enqueue_locked_script(PDO $pdo, array $script, int $agentId, array $execution = []): array
 {
     $pre = mp_enqueue_precheck($script, $agentId);
     if (empty($pre['ok'])) return ['ok' => false, 'reason' => (string)($pre['reason'] ?? 'malformed')];
@@ -174,7 +174,8 @@ function mp_enqueue_locked_script(PDO $pdo, array $script, int $agentId): array
             $agentId,
             null,
             (string)$script['language'],
-            (string)($script['body'] ?? '')
+            (string)($script['body'] ?? ''),
+            ['execution'=>$execution]
         );
         if ($jid <= 0) return ['ok' => false, 'reason' => 'internal_error'];
         // Catalogue form ON PURPOSE: a built-in (NULL-tenant) script is runnable by any tenant, and a

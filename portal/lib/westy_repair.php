@@ -1,0 +1,220 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/automation_dispatch.php';
+require_once __DIR__.'/repair_execution.php';
+require_once __DIR__.'/repair_observation.php';
+
+/** No schedule, script import or model response can enable this slice. */
+function westy_repair_enabled(): bool
+{
+    return repair_execution_enabled() && (cfg('westy_repairs',[])['enabled']??false)===true;
+}
+
+/** The existing internal pilot excludes service restarts between 07:00 and 19:00 Pacific. */
+function westy_repair_window_open(?int $now=null): bool
+{
+    $hour=(int)(new DateTimeImmutable('@'.($now??time())))->setTimezone(new DateTimeZone('America/Los_Angeles'))->format('G');
+    return $hour<7 || $hour>=19;
+}
+
+/** A single reviewed recipe; resolve its immutable script and parameters only on the server. */
+function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $script): bool
+{
+    if (!westy_repair_enabled() || !westy_repair_window_open()
+        || ($script['catalog_key']??'')!=='fix_restart_spooler') return false;
+    $s=westy_diag_session_get($pdo,tenant_require(),$sid);
+    $w=westy_workflow_for_session($pdo,$sid);
+    if (!$s || !$w || $s['status']!=='active' || !repair_execution_session_authorized($pdo,$sid,(int)$s['agent_id'],true)
+        || !in_array(westy_diag_fresh_level($pdo,(int)$s['user_id']),['auto','yolo'],true)
+        || !westy_workflow_can_work($pdo,$sid)) return false;
+    $al=westy_workflow_alert($pdo,(int)$w['alert_id']);
+    if (!$al || !westy_workflow_allowed($al) || $al['suite_customer_id']!==$w['customer_id']
+        || (int)$al['agent_id']!==(int)$s['agent_id'] || $al['rule_key']!=='svc_running:Spooler') return false;
+    // An alert must be explicitly in this sponsor's current approved automatic-start scope.
+    foreach (westy_workflow_config()['auto_start']??[] as $policy) {
+        if (($policy['enabled']??false)===true && (int)($policy['tenant_id']??0)===tenant_require()
+            && (int)($policy['sponsor_user_id']??0)===(int)$s['user_id']
+            && in_array($al['rule_key'],$policy['rule_keys']??[],true)) return true;
+    }
+    return false;
+}
+
+function westy_repair_event(PDO $pdo, array $w, string $event, string $reason): void
+{
+    mp_audit_write($pdo,tenant_require(),null,(int)$w['agent_id'],'westy_repair',
+        'workflow='.$w['id'].' alert='.(int)$w['alert_id'].' event='.$event.' reason='.$reason,'',true);
+}
+
+/** Called inside the existing guarded dispatch transaction: job/run/case commit together. */
+function westy_repair_bind(PDO $pdo, int $sid, int $runId, array $script): void
+{
+    $w=westy_workflow_for_session($pdo,$sid);
+    if (!$w || !$pdo->inTransaction()) throw new LogicException('Repair case binding unavailable');
+    $prior=tenant_query($pdo,'SELECT automation_run_id FROM westy_repair_attempts WHERE workflow_id=? AND tenant_id=? FOR UPDATE',[$w['id'],tenant_require()])->fetchColumn();
+    if ($prior!==false) {
+        if ((int)$prior!==$runId) throw new RuntimeException('Case already owns another attempt');
+        return;
+    }
+    tenant_query($pdo,'INSERT INTO westy_repair_attempts (workflow_id,tenant_id,automation_run_id,script_sha256) VALUES (?,?,?,?)',
+        [$w['id'],tenant_require(),$runId,hash('sha256',$script['body'])]);
+    westy_repair_event($pdo,$w,'selected','exact_approved_spooler');
+}
+
+/** Same guarded evaluator as dispatch, including caps, current alert, ownership and maintenance. */
+function westy_repair_choices(PDO $pdo, array $w): array
+{
+    if (!westy_repair_enabled()) return [];
+    $al=westy_workflow_alert($pdo,(int)$w['alert_id']);
+    if (!$al || $al['rule_key']!=='svc_running:Spooler') return [];
+    $rows=tenant_query($pdo,"SELECT a.id FROM automations a JOIN scripts s ON s.id=a.script_id AND s.tenant_id=a.tenant_id
+        WHERE a.tenant_id=? AND a.is_enabled=1 AND s.catalog_key='fix_restart_spooler' ORDER BY a.id",[tenant_require()])->fetchAll(PDO::FETCH_COLUMN);
+    $choices=[];
+    foreach ($rows as $id) {
+        $r=automation_dispatch_candidate((int)$id,$al,(int)$w['session_id'],true);
+        if (empty($r['ok'])) westy_repair_event($pdo,$w,'refused',(string)($r['reason']??'safety_blocked'));
+        if (!empty($r['ok'])) $choices[]=['automation_id'=>(int)$id,'recipe'=>'fix_restart_spooler','symptom'=>'svc_running:Spooler'];
+    }
+    return $choices;
+}
+
+/** One attempt per case. An uncertain response resumes the recorded job, never a new run. */
+function westy_repair_step(PDO $pdo, array $session): bool
+{
+    if (!westy_repair_enabled()) return false;
+    $w=westy_workflow_for_session($pdo,(int)$session['id']);
+    if (!$w) return false;
+    $old=tenant_query($pdo,'SELECT * FROM westy_repair_attempts WHERE workflow_id=? AND tenant_id=?',[$w['id'],tenant_require()])->fetch(PDO::FETCH_ASSOC);
+    if ($old) { westy_repair_reconcile($pdo,$w); return true; }
+    if ($session['status']!=='active') return false;
+    $choices=westy_repair_choices($pdo,$w);
+    if (!$choices) return false;
+    // Deterministic controller selection: the language model cannot supply code or parameters.
+    $al=westy_workflow_alert($pdo,(int)$w['alert_id']);
+    $r=automation_dispatch_candidate($choices[0]['automation_id'],$al,(int)$session['id']);
+    if (empty($r['ok'])) westy_repair_event($pdo,$w,'refused',(string)($r['reason']??'safety_blocked'));
+    return true;
+}
+
+/** Monitoring samples must span the complete window with no gap exceeding two minutes. */
+function westy_repair_recovery(array $r, array $e, int $now): array
+{
+    $out=['state'=>$r['state'],'reason'=>$r['reason'],'healthy_since'=>$r['healthy_since'],'last_evidence_at'=>$r['last_evidence_at'],'verified_at'=>$r['verified_at']];
+    if (in_array($r['state'],['failed','recurrence'],true)) return $out;
+    if (($e['lineage_valid']??false)!==true) { $out['state']='failed'; $out['reason']='lineage_changed'; return $out; }
+    $finish=self_healing_v2_utc_parse($e['finished_at']??null);
+    $sample=self_healing_v2_utc_parse($e['last_eval_at']??null);
+    $healthy=($e['lineage_valid']??false)===true && ($e['breach_level']??'')==='none'
+        && (float)($e['last_val']??0)===1.0 && (int)($e['active_same_rule_count']??-1)===0
+        && ($e['alert_status']??'')==='resolved' && $sample!==null && $finish!==null
+        && $sample>$finish && $sample<=$now && $now-$sample<=120;
+    if ($r['state']==='verified') {
+        if (count(array_filter($e['samples']??[],static fn($sample)=>(int)$sample['healthy']!==1))>0 || ($e['active_same_rule_count']??0)>0 || ($sample!==null && $sample>$finish && ($e['breach_level']??'none')!=='none')) {
+            $out['state']='recurrence'; $out['reason']='symptom_returned';
+        }
+        return $out;
+    }
+    if (in_array($e['outcome_state']??'',self_healing_v2_failure_states(),true) || in_array($e['job_status']??'', ['error','expired'],true) || ($e['job_status']??'')==='done' && (string)($e['exit_code']??'')!=='0') {
+        $out['state']='failed'; $out['reason']='execution_not_successful'; return $out;
+    }
+    if (($e['job_status']??'')!=='done' || $finish===null) return $out;
+    $window=(int)($e['verification_timeout_min']??0)*60;
+    if ($window<60 || ($e['lineage_valid']??false)!==true) { $out['state']='failed'; $out['reason']='lineage_changed'; return $out; }
+    if (!isset($e['samples']) || !is_array($e['samples'])) $healthy=false;
+    $observed=repair_observation_window($e['samples']??[],$now);
+    $since=$observed['since'];
+    if ($observed['last']!==$sample) $healthy=false;
+    if ($healthy && $since!==null) {
+        $out['healthy_since']=gmdate('Y-m-d H:i:s',$since);
+        $out['last_evidence_at']=gmdate('Y-m-d H:i:s',$sample);
+        if (($e['outcome_state']??'')==='healed' && $sample-$since >= $window && $sample<=$finish+2*$window+120) { $out['state']='verified'; $out['reason']='sustained_monitoring'; $out['verified_at']=gmdate('Y-m-d H:i:s',$now); return $out; }
+    } elseif (!$healthy) $out['healthy_since']=null;
+    // Bounded observation: allow one clear/dwell window then one complete sustained window.
+    if ($now>$finish+2*$window+120) { $out['state']='failed'; $out['reason']=$healthy?'recovery_window_incomplete':'recovery_not_verified'; }
+    else $out['state']='observing';
+    return $out;
+}
+
+function westy_repair_reconcile(PDO $pdo, array $w): ?array
+{
+    return mp_active_tenant_write($pdo,tenant_require(),static function(PDO $pdo) use($w): ?array {
+        $r=tenant_query($pdo,'SELECT * FROM westy_repair_attempts WHERE workflow_id=? AND tenant_id=? FOR UPDATE',[$w['id'],tenant_require()])->fetch(PDO::FETCH_ASSOC);
+        if (!$r) return null;
+        self_healing_v2_outcome_reconcile_one($pdo,(int)$r['automation_run_id']);
+        $q=tenant_prepare($pdo,"SELECT j.id AS job_id,j.status AS job_status,j.exit_code,j.finished_at,a.status AS alert_status,a.resolved_at,
+            st.last_eval_at,st.last_val,st.breach_level,o.verification_timeout_min,o.outcome_state,ex.generation,ex.delivered_at,ex.refused_at,ex.script_sha256 AS execution_sha256,j.payload,
+            (SELECT COUNT(*) FROM alerts x WHERE x.agent_id=a.agent_id AND x.rule_key=a.rule_key AND x.status IN ('open','acked')) AS active_same_rule_count
+            FROM automation_runs ar JOIN jobs j ON j.id=ar.job_id AND j.agent_id=ar.agent_id
+            JOIN automation_run_outcomes o ON o.automation_run_id=ar.id
+            JOIN agents ag ON ag.id=ar.agent_id AND ag.tenant_id=? AND ag.is_archived=0
+            JOIN repair_executions ex ON ex.job_id=j.id AND ex.tenant_id=?
+            JOIN clients c ON c.id=ag.client_id AND c.tenant_id=? AND c.suite_customer_id=?
+            JOIN alerts a ON a.id=ar.alert_id AND a.agent_id=ar.agent_id AND a.rule_key='svc_running:Spooler'
+            LEFT JOIN alert_state st ON st.agent_id=a.agent_id AND st.rule_key=a.rule_key
+            WHERE ar.id=? AND ar.alert_id=? AND ar.agent_id=?");
+        $q->execute([tenant_require(),tenant_require(),tenant_require(),$w['customer_id'],$r['automation_run_id'],$w['alert_id'],$w['agent_id']]);
+        $e=$q->fetch(PDO::FETCH_ASSOC)?:[];
+        $e['lineage_valid']=$e && hash_equals($r['script_sha256'],(string)$e['execution_sha256'])
+            && hash_equals($r['script_sha256'],hash('sha256',(string)$e['payload']))
+            && ($e['job_status']!=='done' || $e['delivered_at']!==null && $e['refused_at']===null);
+        unset($e['payload']);
+        $sampleQuery=$pdo->prepare('SELECT observed_at,healthy FROM repair_observations WHERE generation=? AND observed_at>? ORDER BY observed_at');
+        $sampleQuery->execute([$e['generation']??0,$r['verified_at']??($e['finished_at']??gmdate('Y-m-d H:i:s'))]);
+        $e['samples']=$sampleQuery->fetchAll(PDO::FETCH_ASSOC);
+        $next=westy_repair_recovery($r,$e,time());
+        if (!in_array($r['state'],['verified','recurrence','failed'],true)) {
+            $receipt=tenant_query($pdo,'SELECT * FROM repair_executions WHERE job_id=? AND tenant_id=? FOR UPDATE',[$e['job_id']??0,tenant_require()])->fetch(PDO::FETCH_ASSOC);
+            $agentQuery=$pdo->prepare('SELECT * FROM agents WHERE id=? AND tenant_id=? AND is_archived=0 FOR UPDATE');
+            $agentQuery->execute([$w['agent_id'],tenant_require()]); $agent=$agentQuery->fetch(PDO::FETCH_ASSOC);
+            $jobQuery=$pdo->prepare('SELECT payload FROM jobs WHERE id=? AND agent_id=?');
+            $jobQuery->execute([$e['job_id']??0,$w['agent_id']]); $payload=$jobQuery->fetchColumn();
+            if (!$receipt || !$agent || !repair_execution_authorized($pdo,$receipt,['payload'=>$payload],$agent)) {
+                $next['state']='failed'; $next['reason']='authority_or_ownership_changed'; $next['verified_at']=null;
+            }
+        }
+        $w=westy_workflow_for_session($pdo,(int)$w['session_id']);
+        tenant_query($pdo,'UPDATE westy_repair_attempts SET state=?,reason=?,healthy_since=?,last_evidence_at=?,verified_at=? WHERE workflow_id=? AND tenant_id=?',
+            [$next['state'],$next['reason'],$next['healthy_since'],$next['last_evidence_at'],$next['verified_at'],$w['id'],tenant_require()]);
+        if (in_array($next['state'],['verified','failed','recurrence'],true)) {
+            westy_diag_session_close($pdo,tenant_require(),(int)$w['session_id'],
+                $next['state']==='verified'?'done':'error',
+                $next['state']==='verified'?'Approved Spooler repair completed with sustained service monitoring.':null);
+        }
+        if ($next['state']!==$r['state']) westy_repair_event($pdo,$w,$next['state'],$next['reason']);
+        if (in_array($next['state'],['verified','failed','recurrence'],true) && $w['remote_state']==='working' && $w['pending_payload']===null) {
+            if ($next['state']==='verified') {
+                $proof=['job_id'=>(int)$e['job_id'],'job_completed_at'=>gmdate('Y-m-d\TH:i:s\Z',strtotime($e['finished_at'].' UTC')),
+                    'alert_resolved_at'=>gmdate('Y-m-d\TH:i:s\Z',strtotime($e['resolved_at'].' UTC')),'verification_method'=>'agent_job_and_alert_recovery'];
+                $proof['evidence_sha256']=hash('sha256',json_encode([$r,$next,$e],JSON_THROW_ON_ERROR));
+                westy_workflow_enqueue($pdo,$w,'resolve','The approved Print Spooler repair succeeded. Fresh service monitoring remained healthy for the full recovery window.',$proof);
+            } else westy_workflow_enqueue($pdo,$w,'escalate','The repair did not produce verified sustained recovery. Frankie must review the saved attempt.');
+        }
+        return $next;
+    });
+}
+
+/** Passive recurrence reconciliation continues after the case is closed; it never queues device work. */
+function westy_repair_recurrences(PDO $pdo): void
+{
+    if (!repair_execution_required($pdo)) return;
+    $rows=tenant_query($pdo,"SELECT DISTINCT w.* FROM westy_repair_attempts r
+        JOIN westy_alert_workflows w ON w.id=r.workflow_id AND w.tenant_id=r.tenant_id
+        JOIN automation_runs ar ON ar.id=r.automation_run_id
+        JOIN repair_executions ex ON ex.job_id=ar.job_id AND ex.tenant_id=r.tenant_id
+        JOIN repair_observations o ON o.generation=ex.generation AND o.observed_at>r.verified_at AND o.healthy=0
+        WHERE r.tenant_id=? AND w.tenant_id=? AND ex.tenant_id=? AND r.state='verified' ORDER BY w.updated_at LIMIT 50",
+        [tenant_require(),tenant_require(),tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
+    foreach($rows as $w) westy_repair_reconcile($pdo,$w);
+}
+
+/** Historical outcomes can inform a suggestion, never an approval or execution gate. */
+function westy_repair_lessons(PDO $pdo,array $w): array
+{
+    if (!repair_execution_required($pdo)) return [];
+    return tenant_query($pdo,"SELECT r.state,r.reason,r.script_sha256,r.verified_at FROM westy_repair_attempts r
+        JOIN westy_alert_workflows prior ON prior.id=r.workflow_id AND prior.tenant_id=r.tenant_id
+        JOIN alerts a ON a.id=prior.alert_id AND a.agent_id=prior.agent_id
+        JOIN alerts current_alert ON current_alert.id=? AND current_alert.rule_key=a.rule_key
+        WHERE r.tenant_id=? AND prior.tenant_id=? AND prior.customer_id=? AND prior.id<>?
+          AND r.created_at>=UTC_TIMESTAMP()-INTERVAL 30 DAY ORDER BY r.created_at DESC LIMIT 5",
+        [$w['alert_id'],tenant_require(),tenant_require(),$w['customer_id'],$w['id']])->fetchAll(PDO::FETCH_ASSOC);
+}
