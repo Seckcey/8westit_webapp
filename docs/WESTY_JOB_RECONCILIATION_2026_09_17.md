@@ -8,6 +8,45 @@ adds a deliberate administrator closeout for four reviewed historical jobs on
 `d2cd5603-512e-46ab-b4c4-469563695b2e`). Deployment alone does not apply a migration,
 close any job, enable the new closeout switch, or activate automatic repair.
 
+## Release and live acceptance
+
+[PR #509](https://github.com/Seckcey/8westit_webapp/pull/509) shipped as `7135ab5`
+to the verified Milepost EC2 application at 09:05 UTC on September 17.
+[PR CI](https://github.com/Seckcey/8westit_webapp/actions/runs/35201668045),
+[merged-release CI](https://github.com/Seckcey/8westit_webapp/actions/runs/35202464885),
+[pre-release audit](https://github.com/Seckcey/8westit_webapp/actions/runs/35203065299),
+[protected deployment](https://github.com/Seckcey/8westit_webapp/actions/runs/35203158999),
+and [post-release audit](https://github.com/Seckcey/8westit_webapp/actions/runs/35203278541)
+passed. Deployment selected `migration=none` and retained its verified backup and
+receipt under the normal external deployment-state directory.
+
+At 09:06–09:07 UTC, the signed-in Frankie administrator page displayed all four
+actual tasks, their pinned diagnostic evidence and original unknown results.
+It explicitly said closeout was not activated and offered no write buttons.
+The deployed evidence checks accepted each exact job and fresh device continuity.
+All four original job records remained unchanged; no receipt table or receipt
+was created. Closeout and both repair switches remained absent/off. Configuration
+and scheduled-task fingerprints matched the pre-release baseline. Apache, MySQL,
+alert and automation workers were healthy; the Westy pull service exited successfully.
+No new device job, repair, invoice or customer-message delivery occurred.
+
+Final repository CI passed 1,499 checks, with 23 planned platform/scope skips and
+zero failures. All merged-release check groups passed, including database isolation,
+browser contracts and agent builds. Another 230 focused repair/deployment checks
+and protected migration package validation passed on Coastline. Initial CI exposed
+a test-only recurrence timestamp assumption; the fixture now anchors both timestamps
+to the same clock. A redundant documentary checksum also triggered the conservative
+secret scanner and was removed from prose. Production time checks, verification pins
+and secret guards were unchanged.
+
+The original computer evidence was also parsed through the shipped validator from
+its retained authenticated receipt, without sending another device command. This
+acceptance proves evidence review, not a successful repair or a completed closeout.
+The synthetic browser submission limitation below remains an activation check.
+Temporary Coastline containers and their synthetic databases were removed. The
+production acceptance tab was closed; the browser tool could not close two earlier
+unmarked temporary test tabs after its stalled native dialog. No user tab was closed.
+
 The original [repair release](WESTY_REPAIR_SLICE_2026_09_17.md) remains the source
 for delivery fencing, exact repair approvals and sustained recovery requirements.
 This exception cannot retire a newer fenced execution or an automation run.

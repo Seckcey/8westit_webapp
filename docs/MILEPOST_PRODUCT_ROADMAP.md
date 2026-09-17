@@ -34,10 +34,13 @@ activation. See [repair scope, tests, current evidence, and remaining decision](
 
 The subsequent local/server investigation is complete: those four tasks ended,
 no drill firewall rules remained, and their original results are unknown. The
-approved next code change adds exact-evidence administrator receipts for that
-historical closeout while preserving all original job results and future repair
-gates. Its migration, operator write switch and live closeout remain separate
-decisions. See [historical job closeout](WESTY_JOB_RECONCILIATION_2026_09_17.md).
+closeout code shipped as `7135ab5` through PR #509 and protected release on
+September 17. The signed-in page and deployed validator accepted the four actual
+jobs and diagnostic evidence, while closeout remained disabled and original rows
+unchanged. Exact-evidence administrator receipts preserve unknown outcomes and all
+future repair gates. Its migration, operator write switch and live closeout remain
+separate decisions; the synthetic browser submit check remains unverified after a
+browser-tool dialog stall. See [release and acceptance](WESTY_JOB_RECONCILIATION_2026_09_17.md).
 
 ### Bitdefender operational integration — closed out
 
