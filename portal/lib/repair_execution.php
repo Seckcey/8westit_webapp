@@ -40,10 +40,15 @@ function repair_execution_assert_idle(PDO $pdo, int $agentId): void
         if (repair_execution_unsettled($r)) throw new RuntimeException('Device execution requires reconciliation');
     }
     // Pre-activation jobs are equally real. A timed-out delivered job still blocks new work.
-    $q = $pdo->prepare("SELECT id FROM jobs WHERE agent_id=? AND job_type IN ('powershell','cmd')
-        AND (status IN ('queued','running') OR (status='expired' AND picked_at IS NOT NULL AND exit_code IS NULL)) LIMIT 1 FOR UPDATE");
+    $q = $pdo->prepare("SELECT id,status FROM jobs WHERE agent_id=? AND job_type IN ('powershell','cmd')
+        AND (status IN ('queued','running') OR (status='expired' AND picked_at IS NOT NULL AND exit_code IS NULL)) FOR UPDATE");
     $q->execute([$agentId]);
-    if ($q->fetchColumn()) throw new RuntimeException('Earlier device execution is unresolved');
+    require_once __DIR__.'/repair_reconciliation.php';
+    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $legacy) {
+        if ($legacy['status']!=='expired' || !repair_reconciliation_released($pdo,(int)$legacy['id'])) {
+            throw new RuntimeException('Earlier device execution is unresolved');
+        }
+    }
 }
 
 function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $payload, array $context): void

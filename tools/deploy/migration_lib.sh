@@ -404,9 +404,18 @@ MPM_SIZE_BYTES_REPAIR_EXECUTION="2513"
 MPM_MAX_BYTES_REPAIR_EXECUTION="65536"
 MPM_TABLE_REPAIR_EXECUTION="repair_executions"
 
+MPM_ID_REPAIR_RECONCILIATION="repair_reconciliation"
+MPM_REPO_PATH_REPAIR_RECONCILIATION="portal/db/migrations/2026-09-17_repair_reconciliation.sql"
+MPM_FULL_SHA256_REPAIR_RECONCILIATION="51f434427989a12b8ce58a9102dfb0e76f9f6a9a8e19c5029da2aaa5215dcc0a"
+MPM_EXEC_SHA256_REPAIR_RECONCILIATION="02eea8d33ec9eeb8ab6733b0bd6eb7ac8ed5f0efdf4bca9e927f86b1b035ae76"
+MPM_MODE_REPAIR_RECONCILIATION="100644"
+MPM_SIZE_BYTES_REPAIR_RECONCILIATION="1389"
+MPM_MAX_BYTES_REPAIR_RECONCILIATION="65536"
+MPM_TABLE_REPAIR_RECONCILIATION="repair_reconciliations"
+
 # mpm_is_known_id <id> — succeed ONLY for an allow-listed identifier. Never expands or evals input.
 mpm_is_known_id() {
-  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "${1:-}" == "$MPM_ID_SELF_HEALING_V2" || "${1:-}" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" || "${1:-}" == "$MPM_ID_SMARTER_ALERTS" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" || "${1:-}" == "$MPM_ID_WESTY_FAILURE_OUTBOX" || "${1:-}" == "$MPM_ID_WESTY_DIAGNOSTICS" || "${1:-}" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" || "${1:-}" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" || "${1:-}" == "$MPM_ID_BITDEFENDER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_BITDEFENDER_CUSTOMER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_REPAIR_EXECUTION" ]]
+  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "${1:-}" == "$MPM_ID_SELF_HEALING_V2" || "${1:-}" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" || "${1:-}" == "$MPM_ID_SMARTER_ALERTS" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" || "${1:-}" == "$MPM_ID_WESTY_FAILURE_OUTBOX" || "${1:-}" == "$MPM_ID_WESTY_DIAGNOSTICS" || "${1:-}" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" || "${1:-}" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" || "${1:-}" == "$MPM_ID_BITDEFENDER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_BITDEFENDER_CUSTOMER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_REPAIR_EXECUTION" || "${1:-}" == "$MPM_ID_REPAIR_RECONCILIATION" ]]
 }
 
 # mpm_field <id> <field> — echo a pinned value for a KNOWN id. field ∈ {path,full_sha256,exec_sha256,mode,
@@ -508,6 +517,9 @@ mpm_field() {
   elif [[ "$id" == "$MPM_ID_REPAIR_EXECUTION" ]]; then
     path="$MPM_REPO_PATH_REPAIR_EXECUTION"; full="$MPM_FULL_SHA256_REPAIR_EXECUTION"; esha="$MPM_EXEC_SHA256_REPAIR_EXECUTION"
     mode="$MPM_MODE_REPAIR_EXECUTION"; cap="$MPM_MAX_BYTES_REPAIR_EXECUTION"; table="$MPM_TABLE_REPAIR_EXECUTION"
+  elif [[ "$id" == "$MPM_ID_REPAIR_RECONCILIATION" ]]; then
+    path="$MPM_REPO_PATH_REPAIR_RECONCILIATION"; full="$MPM_FULL_SHA256_REPAIR_RECONCILIATION"; esha="$MPM_EXEC_SHA256_REPAIR_RECONCILIATION"
+    mode="$MPM_MODE_REPAIR_RECONCILIATION"; cap="$MPM_MAX_BYTES_REPAIR_RECONCILIATION"; table="$MPM_TABLE_REPAIR_RECONCILIATION"
   else
     # Every allow-listed id has an EXPLICIT branch above. A trailing catch-all branch used to resolve to
     # the last entry's pins, so adding an id to mpm_is_known_id while forgetting it here would have
@@ -619,6 +631,7 @@ mpm_id_for_basename() {
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_BITDEFENDER_DEPLOYMENTS")" ]]; then printf '%s\n' "$MPM_ID_BITDEFENDER_DEPLOYMENTS"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_BITDEFENDER_CUSTOMER_DEPLOYMENTS")" ]]; then printf '%s\n' "$MPM_ID_BITDEFENDER_CUSTOMER_DEPLOYMENTS"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_REPAIR_EXECUTION")" ]]; then printf '%s\n' "$MPM_ID_REPAIR_EXECUTION"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_REPAIR_RECONCILIATION")" ]]; then printf '%s\n' "$MPM_ID_REPAIR_RECONCILIATION"; return 0; fi
   return 1
 }
 
@@ -684,6 +697,9 @@ mpm_verify_file() {
   fi
   if [[ "$id" == "$MPM_ID_REPAIR_EXECUTION" && "$size" != "$MPM_SIZE_BYTES_REPAIR_EXECUTION" ]]; then
     mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_REPAIR_EXECUTION}-byte blob: refused"
+  fi
+  if [[ "$id" == "$MPM_ID_REPAIR_RECONCILIATION" && "$size" != "$MPM_SIZE_BYTES_REPAIR_RECONCILIATION" ]]; then
+    mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_REPAIR_RECONCILIATION}-byte blob: refused"
   fi
 
   local want_full got_full want_exec got_exec

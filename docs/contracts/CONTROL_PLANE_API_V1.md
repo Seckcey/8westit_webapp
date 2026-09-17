@@ -66,6 +66,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `audit_export.php` | session-page-admin | Audit-trail CSV export (read-only; same filters as the page; capped, honest-empty). |
 | `audit_trail.php` | session-page-admin | Fleet-wide audit-trail review (read-only; filterable; exposes usernames/IPs, hence admin). |
 | `automation_approvals.php` | session-page-admin | Version-bound automation approval gate (Phase 4A.4). |
+| `repair_reconciliation.php` | session-page-admin | Read-only review and deliberate, default-off POST closeout for four pinned historical jobs. CSRF plus single-use server review token; current admin and exact evidence rechecked under device ownership locks. Appends a cessation receipt and audit; cannot run a command, alter the original result, or grant repair permission. |
 | `compliance_export.php` | session-page-admin | Compliance evidence pack CSV export (read-only; per client; every control area emitted, including those Milepost cannot evidence). |
 | `compliance_pack.php` | session-page-admin | Per-client compliance evidence pack (read-only; print-friendly; framework-mapped evidence for human review, never a compliance claim). |
 | `email_test.php` | session-page-admin | Outbound-email delivery check: non-secret SMTP config summary + send one test message via mailer_send() (CSRF, PRG, audited; changes no config, flips no switch). |

@@ -163,7 +163,20 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // The case-recall fixture has only an in-memory SQLite connection and no portal bootstrap.
   // Its synthetic completed jobs are historical evidence, not production job creation.
   'portal/tests/westy_workflow_learning_test.php',
+  // Legacy reconciliation must seed already-delivered jobs, which cannot be minted through
+  // the live queue. This CLI suite creates a new synthetic MySQL schema and copied config.
+  'portal/tests/repair_execution_mysql_test.php',
 ]);
+
+test('repair closeout fixtures are confined to an explicitly allowed synthetic database', () => {
+  const source = readN('portal/tests/repair_execution_mysql_test.php');
+  assert.match(source, /PHP_SAPI!=='cli'/);
+  assert.match(source, /MILEPOST_TEST_DB_ALLOW_DROP/);
+  assert.match(source, /\^milepost_\[a-z0-9_\]\*test\[a-z0-9_\]\*\$/);
+  assert.match(source, /CREATE DATABASE/);
+  assert.match(source, /DROP DATABASE IF EXISTS/);
+  assert.match(source, /\$root\.'\/config\/config.php'/);
+});
 
 test('the case-recall job fixture remains CLI-only and in-memory', () => {
   const source = readN('portal/tests/westy_workflow_learning_test.php');

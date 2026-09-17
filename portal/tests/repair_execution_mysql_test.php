@@ -209,7 +209,8 @@ $stablePayload=$p->query('SELECT pending_payload FROM westy_alert_workflows')->f
 westy_repair_reconcile($p,$w);
 check($p->query('SELECT pending_payload FROM westy_alert_workflows')->fetchColumn()===$stablePayload,'uncertain case delivery retains the identical event body');
 // A later breached sample records recurrence without minting a repair or claiming message delivery.
-$p->exec("UPDATE westy_repair_attempts SET verified_at=verified_at-INTERVAL 1 SECOND");
+// Bind both synthetic timestamps to the same clock; slow CI may cross a second during verification.
+$p->prepare("UPDATE westy_repair_attempts SET verified_at=?")->execute([gmdate('Y-m-d H:i:s',$stamp-1)]);
 repair_observation_record($p,1,'svc_running:Spooler','critical',0.0,gmdate('Y-m-d H:i:s',$stamp));
 westy_repair_recurrences($p);
 check($p->query('SELECT state FROM westy_repair_attempts')->fetchColumn()==='recurrence','passive telemetry records actual recurrence after verification');
@@ -243,4 +244,125 @@ check(westy_repair_recovery($r,$e,$now+2000)['state']==='failed','failed recover
 $r['state']='verified'; $e['samples']=[['observed_at'=>gmdate('Y-m-d H:i:s',$now),'healthy'=>0]];
 check(westy_repair_recovery($r,$e,$now)['state']==='recurrence','later symptom recurrence retained without permission expansion');
 check(!westy_repair_window_open(strtotime('2026-09-17 18:00:00 UTC')) && westy_repair_window_open(strtotime('2026-09-17 03:00:00 UTC')),'Pacific restart restriction is enforced');
+/** Synthetic fixtures only, included by the isolated MySQL repair suite. */
+require_once $root.'/lib/repair_reconciliation.php';
+require_once __DIR__.'/../../tools/deploy/repair_reconciliation_migration_contract.php';
+check(!repair_reconciliation_installed($p),'missing closeout schema preserves existing ownership behavior');
+$closeoutSql=file_get_contents(__DIR__.'/../db/migrations/2026-09-17_repair_reconciliation.sql');
+check(rrc_payload_errors($closeoutSql,true)===[],'closeout migration has exact independent pins');
+rrc_apply_statements($p,$schema,rrc_split_statements(rrc_exec_section($closeoutSql)));
+check(rrc_migration_snapshot($p,$schema)['recovery_state']==='S2','protected closeout schema verifies exactly');
+check(denied(static fn()=>rrc_apply_statements($p,$schema,rrc_split_statements(rrc_exec_section($closeoutSql)))),'existing closeout schema requires protected receipt verification');
+$p->exec('ALTER TABLE repair_reconciliations ADD COLUMN unexpected INT');
+check(rrc_migration_snapshot($p,$schema)['recovery_state']==='DRIFT','closeout schema drift refuses replay');
+$p->exec('ALTER TABLE repair_reconciliations DROP COLUMN unexpected');
+$p->exec("UPDATE jobs SET status='done',exit_code=0"); // Existing synthetic scenarios are complete.
+$p->exec("ALTER TABLE agents ADD COLUMN hostname VARCHAR(100) NOT NULL DEFAULT 'SYNTHETIC'");
+$p->exec('CREATE TABLE agent_metrics_latest (agent_id INT UNSIGNED PRIMARY KEY,uptime_secs BIGINT UNSIGNED,sampled_at DATETIME) ENGINE=InnoDB');
+$p->exec('INSERT INTO agent_metrics_latest VALUES (1,3600,UTC_TIMESTAMP())');
+$p->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP()');
+$now=time();
+$proof=['schema'=>1,'hostname'=>'SYNTHETIC','boot_at_utc'=>gmdate('c',$now-3600),'collected_at_utc'=>gmdate('c',$now-120),
+ 'services'=>[['Name'=>'EightWestAgent','State'=>'Running','StartMode'=>'Auto','ProcessId'=>100],['Name'=>'Spooler','State'=>'Running','StartMode'=>'Auto','ProcessId'=>200]],
+ 'related_processes'=>[['name'=>'EightWestAgent.exe','pid'=>100,'parent_pid'=>1,'created_at_utc'=>gmdate('c',$now-3500),'contains_old_drill_marker'=>false],
+ ['name'=>'powershell.exe','pid'=>300,'parent_pid'=>100,'created_at_utc'=>gmdate('c',$now-125),'contains_old_drill_marker'=>false]],
+ 'firewall_query_succeeded'=>true,'old_drill_firewall_rules'=>[],'state_file_exists'=>true,'old_job_results'=>[]];
+$proofOutput=json_encode($proof,JSON_UNESCAPED_SLASHES);
+$evidencePayload='synthetic diagnostic; not an executable production recipe';
+$p->prepare("INSERT INTO jobs (id,agent_id,created_by,job_type,payload,status,exit_code,output,picked_at,finished_at) VALUES (20000,1,1,'powershell',?,'done',0,?,?,?)")
+ ->execute([$evidencePayload,$proofOutput,gmdate('Y-m-d H:i:s',$now-125),gmdate('Y-m-d H:i:s',$now-110)]);
+$m=['version'=>1,'tenant_id'=>1,'agent_id'=>1,'client_id'=>1,'customer_id'=>$customer,'hostname'=>'SYNTHETIC','evidence_job_id'=>20000,
+ 'evidence_payload_sha256'=>hash('sha256',$evidencePayload),'evidence_output_sha256'=>hash('sha256',$proofOutput),'jobs'=>[]];
+for($i=20001;$i<=20004;$i++) {
+ $payload='synthetic historical task '.$i; $picked=gmdate('Y-m-d H:i:s',$now-86400);
+ $p->prepare("INSERT INTO jobs (id,agent_id,job_type,payload,status,picked_at,finished_at) VALUES (?,1,'powershell',?,'expired',?,?)")->execute([$i,$payload,$picked,$picked]);
+ $m['jobs'][$i]=['sha256'=>hash('sha256',$payload),'picked_at'=>$picked,'description'=>'Synthetic reviewed task'];
+}
+mkdir($root.'/resources',0700,true);
+file_put_contents($root.'/resources/repair_reconciliation_20260917.json',json_encode($m));
+$GLOBALS['CONFIG']['repair_reconciliation']=['enabled'=>true];
+function closeout_review(int $id): string {
+ $p=db(); $p->beginTransaction(); try { $c=repair_reconciliation_context($p,$id,true); $p->commit(); return $c['fingerprint']; }
+ catch(Throwable $e){$p->rollBack(); throw $e;}
+}
+function closeout_released(int $id): bool {
+ $p=db(); $p->beginTransaction(); try {$yes=repair_reconciliation_released($p,$id);$p->commit();return $yes;}catch(Throwable $e){$p->rollBack();throw $e;}
+}
+$original=$p->query('SELECT * FROM jobs WHERE id BETWEEN 20001 AND 20004 ORDER BY id')->fetchAll();
+$fp=closeout_review(20001);
+check(denied(static fn()=>closeout_review(19999)),'unreviewed job IDs cannot use legacy reconciliation');
+$GLOBALS['CONFIG']['repair_reconciliation']['enabled']=false;
+check(denied(static fn()=>repair_reconciliation_record(db(),20001,1,$fp)),'dark write switch refuses closeout');
+$GLOBALS['CONFIG']['repair_reconciliation']['enabled']=true;
+$p->exec("UPDATE users SET role='tech' WHERE id=1");
+check(denied(static fn()=>repair_reconciliation_record(db(),20001,1,$fp)),'revoked administrator role refuses a previously reviewed closeout');
+$p->exec("UPDATE users SET role='admin',is_active=0 WHERE id=1");
+check(denied(static fn()=>repair_reconciliation_record(db(),20001,1,$fp)),'inactive administrator cannot close a job');
+$p->exec('UPDATE users SET is_active=1 WHERE id=1');
+$p->exec("UPDATE clients SET suite_customer_id='changed' WHERE id=1");
+check(denied(static fn()=>repair_reconciliation_record(db(),20001,1,$fp)),'changed customer binding refuses closeout');
+$p->prepare('UPDATE clients SET suite_customer_id=? WHERE id=1')->execute([$customer]);
+$p->exec('UPDATE agents SET tenant_id=2 WHERE id=1');
+check(denied(static fn()=>repair_reconciliation_record(db(),20001,1,$fp)),'changed tenant ownership refuses closeout');
+$p->exec('UPDATE agents SET tenant_id=1 WHERE id=1');
+$p->exec('UPDATE agent_metrics_latest SET sampled_at=UTC_TIMESTAMP()-INTERVAL 10 MINUTE');
+check(denied(static fn()=>repair_reconciliation_record(db(),20001,1,$fp)),'stale continuity evidence refuses closeout');
+$p->exec('UPDATE agent_metrics_latest SET sampled_at=UTC_TIMESTAMP(),uptime_secs=172800');
+check(denied(static fn()=>repair_reconciliation_record(db(),20001,1,$fp)),'contradictory boot evidence refuses closeout');
+$p->exec('UPDATE agent_metrics_latest SET uptime_secs=3600');
+$p->exec("UPDATE jobs SET payload='tampered' WHERE id=20001");
+check(denied(static fn()=>repair_reconciliation_record(db(),20001,1,$fp)),'changed original script refuses closeout');
+$p->exec("UPDATE jobs SET payload='synthetic historical task 20001' WHERE id=20001");
+$p->exec("UPDATE jobs SET output='AI says it is fixed' WHERE id=20000");
+check(denied(static fn()=>repair_reconciliation_record(db(),20001,1,$fp)),'altered or AI-provided diagnostic evidence refuses closeout');
+$p->prepare('UPDATE jobs SET output=? WHERE id=20000')->execute([$proofOutput]);
+check(denied(static fn()=>repair_reconciliation_record(db(),20001,1,str_repeat('0',64))),'stale review fingerprint cannot approve a different decision');
+$p->exec("INSERT INTO jobs (id,agent_id,job_type,payload,status) VALUES (20010,1,'cmd','synthetic active work','running')");
+check(denied(static fn()=>repair_reconciliation_record(db(),20001,1,$fp)),'current device work blocks operator closeout');
+$p->exec("UPDATE jobs SET status='done',exit_code=0 WHERE id=20010");
+$other->beginTransaction(); $other->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE');
+$p->exec('SET innodb_lock_wait_timeout=1');
+check(denied(static fn()=>repair_reconciliation_record(db(),20001,1,$fp)),'another worker ownership transaction blocks reconciliation');
+$other->rollBack();
+// A fenced execution can never be reclassified as legacy, even with a matching manifest.
+$p->prepare("INSERT INTO repair_executions (tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,script_sha256,expires_at,delivered_at) VALUES (1,1,1,?,20001,?,'operator',?,UTC_TIMESTAMP(),UTC_TIMESTAMP())")
+ ->execute([$customer,str_repeat('a',64),$m['jobs'][20001]['sha256']]);
+check(denied(static fn()=>repair_reconciliation_record(db(),20001,1,$fp)),'fenced worker cannot use historical job exception');
+$p->exec('DELETE FROM repair_executions WHERE job_id=20001');
+$first=repair_reconciliation_record($p,20001,1,$fp);
+check(!$first['already_recorded'] && closeout_released(20001),'exact reviewed closeout records a valid cessation receipt');
+$again=repair_reconciliation_record($other,20001,1,$fp);
+check($again['already_recorded'] && (int)$p->query('SELECT COUNT(*) FROM repair_reconciliations')->fetchColumn()===1,'uncertain response reconciles one receipt across connections');
+check((int)$p->query("SELECT COUNT(*) FROM audit_log WHERE action='repair_reconciled'")->fetchColumn()===1,'duplicate request does not duplicate the operator audit');
+check(denied(static fn()=>mp_job_insert(db(),1,1,'powershell','successor')),'remaining unresolved jobs still prevent dispatch');
+file_put_contents($root.'/config/config.php',"<?php\nreturn ".var_export($GLOBALS['CONFIG'],true).';');
+$childReview=closeout_review(20002);
+$childCode='require '.var_export($root.'/lib/westy_diag_driver.php',true).'; require '.var_export($root.'/lib/repair_reconciliation.php',true).'; tenant_bind(1); $r=repair_reconciliation_record(db(),20002,1,'.var_export($childReview,true).'); echo $r["job_id"],PHP_EOL; sleep(60);';
+$child=proc_open([PHP_BINARY,'-r',$childCode],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+$recorded=(int)fgets($pipes[1]); proc_terminate($child,9);
+foreach($pipes as $pipe) fclose($pipe); proc_close($child);
+check($recorded===20002 && closeout_released(20002),'committed closeout survives a killed worker without rewriting the job');
+foreach([20002,20003,20004] as $id) repair_reconciliation_record($p,$id,1,closeout_review($id));
+check($original===$p->query('SELECT * FROM jobs WHERE id BETWEEN 20001 AND 20004 ORDER BY id')->fetchAll(),'closeout preserves original job rows including null exit and output');
+$beforeOutcomes=$p->query('SELECT * FROM automation_run_outcomes')->fetchAll();
+$beforeCases=$p->query('SELECT * FROM westy_alert_workflows')->fetchAll();
+$GLOBALS['CONFIG']['repair_reconciliation']['enabled']=false;
+check(closeout_released(20001),'recorded historical fact remains valid with write switch off');
+$GLOBALS['CONFIG']['repair_execution']['enabled']=true;
+$next=mp_job_insert($p,1,1,'powershell','synthetic successor');
+check($next>20010,'all exact closeouts permit the normal guarded queue path');
+check(denied(static fn()=>mp_job_insert(db(),1,1,'cmd','overlapping successor')),'successor immediately reestablishes exclusive device ownership');
+$p->beginTransaction(); check(repair_execution_claim($p,$next,1),'new receipt uses the existing fenced claim'); $p->commit();
+$p->exec("UPDATE jobs SET status='expired',picked_at=UTC_TIMESTAMP() WHERE id=$next");
+$p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE job_id='.$next);
+check(denied(static fn()=>mp_job_insert(db(),1,1,'powershell','after-crash')),'new delivered worker remains blocking after expiry');
+check(denied(static fn()=>closeout_review($next)),'legacy closeout cannot retire a crashed successor');
+$p->exec("UPDATE jobs SET status='done',exit_code=0 WHERE id=$next");
+$p->exec("UPDATE jobs SET payload='changed' WHERE id=20003");
+check(!closeout_released(20003) && denied(static fn()=>mp_job_insert(db(),1,1,'powershell','changed history')),'receipt cannot release a changed historical job');
+$p->exec("UPDATE jobs SET payload='synthetic historical task 20003' WHERE id=20003");
+$p->exec("UPDATE jobs SET status='error',exit_code=17,output='real late failure' WHERE id=20002");
+check(!closeout_released(20002),'late real result supersedes the unknown-outcome receipt');
+check((int)$p->query('SELECT exit_code FROM jobs WHERE id=20002')->fetchColumn()===17,'late failure is not rewritten as success');
+check($beforeOutcomes===$p->query('SELECT * FROM automation_run_outcomes')->fetchAll() && $beforeCases===$p->query('SELECT * FROM westy_alert_workflows')->fetchAll(),'closeout never resolves a case or changes covered-service/failure outcomes');
 echo "$pass checks passed\n";
