@@ -26,26 +26,33 @@ The next repair slice shipped as `4672b0e` on September 17. It connects the exis
 exact-approved Spooler automation to
 the case with shared durable device ownership, fenced delivery, one job per
 attempt, sustained service monitoring, recurrence history, and the existing
-covered-service outbox. The protected additive migration and runtime switches
-remain separate activation gates. No live repair is authorized by deployment.
-The internal pilot still excludes Spooler, the service is healthy, and four old
-unresolved delivered shell jobs require evidence-based reconciliation before
-activation. See [repair scope, tests, current evidence, and remaining decision](WESTY_REPAIR_SLICE_2026_09_17.md).
+covered-service outbox. Under Frankie's subsequent operational authorization,
+the protected migrations and bounded activation completed at 15:58 UTC on
+September 17. The current application is `02596e6` (PR #512). Coordination and
+the exact-approved Spooler recipe are enabled only for agent 4, `8WV-FRANKIE`;
+the existing daytime exclusion, human takeover, exact approval and recovery gates
+remain in force. The service is healthy; no repair was run or verified.
+See [repair scope, tests, current evidence, and remaining decision](WESTY_REPAIR_SLICE_2026_09_17.md).
 
 The subsequent local/server investigation is complete: those four tasks ended,
 no drill firewall rules remained, and their original results are unknown. The
 closeout code shipped as `7135ab5` through PR #509 and protected release on
 September 17. The signed-in page and deployed validator accepted the four actual
-jobs and diagnostic evidence, while closeout remained disabled and original rows
-unchanged. Exact-evidence administrator receipts preserve unknown outcomes and all
-future repair gates. Its migration, operator write switch and live closeout remain
-separate decisions; the synthetic browser submit check remains unverified after a
-browser-tool dialog stall. See [release and acceptance](WESTY_JOB_RECONCILIATION_2026_09_17.md).
+jobs and diagnostic evidence. PR #511 replaced the stalled native browser dialog
+with a required acknowledgement checked by the server. Both the synthetic browser
+test and the signed-in live closeout now pass. Four append-only receipts recorded
+at 15:56 UTC say **ended; original result unknown**. Original job rows are unchanged,
+no command was rerun, and closeout writing is off again. See
+[release and acceptance](WESTY_JOB_RECONCILIATION_2026_09_17.md).
 
-Frankie subsequently authorized the bounded closeout operation. A follow-up replaces
-the native confirmation with an explicit checkbox enforced by the server. Coastline
-browser submission, reload and write-disable checks now pass; this follow-up release
-and the four live receipts are pending. Autonomous repair activation remains off.
+PR #512 also limits initial coordination to the reviewed computer while preserving
+any durable execution fence after scope or ownership changes. The 38 pre-existing
+queued jobs on three other computers remain unchanged. Coastline passed 91 actual
+MySQL repair/closeout checks and 24 focused repository checks; PR and exact-main CI
+passed. Ticket 614 remains `needs_human`, and both current cases offer no eligible
+repair. Frankie still needs to review that handoff. A real autonomous repair and
+sustained recovery remain unproven until a genuine authorized incident occurs;
+customer-message delivery remains a separate unfinished slice.
 
 ### Bitdefender operational integration — closed out
 

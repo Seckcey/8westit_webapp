@@ -3,9 +3,9 @@
 ## Release boundary
 
 This is the next implementation after the September 14 diagnostic pilot. The
-portal code was deployed with `migration=none`: repair activation remains off.
-This document does not authorize migration, change pilot scope, clear uncertain
-jobs, or cause a production incident. The main checkout's unrelated deleted
+initial portal code was deployed with `migration=none`. Frankie subsequently
+authorized reconciliation and bounded activation, completed below on September 17.
+No production incident was created. The main checkout's unrelated deleted
 probe test and untracked research directory were preserved in a separate worktree.
 
 ## Production release and acceptance
@@ -150,7 +150,53 @@ service proof. The migration test verifies pristine apply, exact signatures,
 partial-DDL refusal and schema drift. Existing self-healing and Westy focused
 regressions also pass. CI runs the MySQL test in the two-tenant suite.
 
-## Exact remaining activation decision
+## Bounded activation — September 17, 15:58 UTC
+
+PR #512 shipped as `02596e63919ce4871baeb46c38d704642c0fca49` through
+[protected deployment](https://github.com/Seckcey/8westit_webapp/actions/runs/35243283653)
+after [PR CI](https://github.com/Seckcey/8westit_webapp/actions/runs/35241005003) and
+[exact-main CI](https://github.com/Seckcey/8westit_webapp/actions/runs/35241745894).
+The four old tasks were reconciled as ended with unknown original results through
+the signed-in administrator page; original rows and evidence are unchanged.
+
+Before installing coordination, configuration was set to `scope=internal_pilot`
+with automatic repair off. The [protected audit](https://github.com/Seckcey/8westit_webapp/actions/runs/35243413985)
+and [database-only migration](https://github.com/Seckcey/8westit_webapp/actions/runs/35243521965)
+passed. The verified logical backup is
+`milepost-dbbackup-20260917T155724Z-02596e63919ce4871baeb46c38d704642c0fca49.sql`
+(141,977,861 bytes; SHA-256
+`7ea524d9a9aaa6355bfdab908adea6ad9ceb2ffd5a0f754b9b1b093cff182aa1`).
+The matching protected migration receipt confirms the three exact empty tables.
+
+At 15:58 UTC, `repair_execution.enabled=true`, `scope=internal_pilot`, and
+`westy_repairs.enabled=true` were enabled. Only `svc_running:Spooler` was added to
+the existing agent-4/customer/sponsor-1 automatic-start policy. Exact automation 5,
+script 15 version 1, approval fingerprint
+`eac41ce6181f6f196d9b700601375453cfef8faa82654f31b09245471279e1cf`
+and script SHA-256
+`a8cebb84edc0801e613dbf0c37503530032faf1664d123d1acd534089ca75e78`
+were rechecked immediately before and after activation. No approval was created
+or broadened. The script restarts Spooler and checks its state; it does not purge
+the print queue. No cleanup or database recipe was substituted.
+
+Live production helpers confirm coordination applies to agent 4 and does not begin
+on agents 9, 14 or 16. Their 38 pre-existing queued jobs retain the same complete-row
+digest `fd9a9d95bc378447ccd9f00f4bbcbbd72001d3f943e309289362bea65ffbaaea`.
+The Spooler sample is healthy, there is no open Spooler alert, and the daytime
+restart exclusion is closed. No new job or repair attempt was created by activation.
+Both real cases return no eligible repair choices. Ticket 614 remains `needs_human`;
+the pending second diagnostic was neither approved nor run. Its existing human
+handoff remains effective and requires Frankie to review the case.
+The scheduled worker's 15:59 and 16:00 UTC passes reported
+`tenants=3 failed=0 start_failed=0 held=0`; the durable repair tables still contain
+no repair attempt. This worker summary is operational evidence, not recovery proof.
+
+No real autonomous repair or sustained post-repair recovery has been verified.
+The real-computer evidence proves cessation of old processes and absence of the
+reviewed firewall residue, not success of the old commands. Wait for a genuine,
+currently authorized Spooler incident and the complete 15-minute recovery evidence.
+
+### Scope and rollback
 
 The follow-up bounded rollout adds `repair_execution.scope=internal_pilot`. With
 that setting, coordination begins only on the fixed computer in the reviewed
@@ -165,21 +211,13 @@ Fresh September 17 inspection found 38 legacy queued jobs on three other compute
 Therefore set the bounded scope before the coordination migration. The isolated
 MySQL suite now passes 91 checks, including unchanged unrelated queues, preserved
 fences after scope removal, tenant reassignment and stale transaction snapshots.
-The protected migration payload is unchanged. Production activation is still pending.
+The protected migration payload is unchanged. That bounded scope is now active.
 
-Activation requires a separately reviewed operational step. First reconcile the
-four uncertain jobs using fresh device/process evidence and an auditable disposition;
-do not delete them or fabricate exit codes. Installing the schema enforces
-coordination for all shell writers, including when repair switches are off, so
-inventory unresolved shell work across tenants before scheduling that migration.
-After schema installation, `repair_execution.enabled=false` also refuses automatic
-shell queues; coordinate the migration and config decision explicitly so existing
-automation is not inadvertently paused. This switch never grants script approval.
-
-Then obtain explicit approval for the protected `repair_execution` migration and
-Westy's Spooler rule on **agent 4 only**, the customer above, sponsor 1, and the exact
-currently approved script/automation fingerprint. Recheck hashes and approvals at
-that time; the historical SHA is not a substitute for current approval. Keep the
+The coordinated operation was explicitly authorized and performed in that order.
+Installing the schema enforces coordination for all shell writers on the scoped
+computer, including when repair switches are off. This switch never grants script
+approval. Future actions must recheck current hashes and approval; a historical
+SHA is not a substitute for current approval. Keep the
 07:00–19:00 Pacific exclusion and all existing limits. A healthy service is not a
 reason to execute a restart; wait for a genuine eligible incident.
 
@@ -188,8 +226,12 @@ workflow, a verified backup/restore, exact target SHA and matching server tools:
 `SYNCED MILEPOST REPAIR EXECUTION TOOLS FOR <sha>` and
 `APPLY MILEPOST REPAIR EXECUTION MIGRATION`. Partial DDL refuses automatic replay
 and retains the backup for operator recovery. No other application's database is
-part of this migration. A rollout can be stopped with both new gates off, but
-unresolved delivered jobs retain their ownership until positively reconciled.
+part of this migration. To stop new automatic repair, disable both repair gates
+while retaining `scope=internal_pilot`, the deployed scope-aware code, the tables
+and all durable receipts. The operator's compare-and-swap hold procedure returns
+to that prepared state. Do not restore a pre-scope configuration or older global
+coordination code after installing the schema: omitted scope means all computers.
+Unresolved delivered jobs retain ownership until positively reconciled.
 
 Customer-result email with bound recipients and provider/inbox evidence remains a
 separate delivery slice. Current system notes and accounting acceptance do not

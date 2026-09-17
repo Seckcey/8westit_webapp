@@ -8,7 +8,33 @@ adds a deliberate administrator closeout for four reviewed historical jobs on
 `d2cd5603-512e-46ab-b4c4-469563695b2e`). Deployment alone does not apply a migration,
 close any job, enable the new closeout switch, or activate automatic repair.
 
-## Release and live acceptance
+## Current live acceptance — 15:58 UTC
+
+Frankie authorized reconciliation and bounded pilot activation. The normal protected
+workflow applied the receipt migration and released PR #512 as
+`02596e63919ce4871baeb46c38d704642c0fca49` at 15:55 UTC. PR #511's server-enforced
+checkbox had already shipped as `c1d4fa2`. The package allowlist correction below
+was included; no migration SQL or checksum was changed.
+
+The signed-in administrator page recorded all four receipts at 15:56:18–15:56:31 UTC,
+using authenticated diagnostic 4639 and fresh device continuity. Audits 131410–131413
+each record `ended_result_unknown`. There are exactly four receipts, no reruns, and
+the SHA-256 of the four original complete job rows remains
+`9ceac326c6e77becfeaeb871c280c7b9f83ee80d45433114faf338a98949ed41`.
+Closeout writing was disabled immediately afterward; reload retained all four
+recorded conclusions and removed the write controls. Receipt validity was checked
+again after disabling writes. No successful historical command or repair is claimed.
+
+Evidence: [PR #511](https://github.com/Seckcey/8westit_webapp/pull/511),
+[PR #512](https://github.com/Seckcey/8westit_webapp/pull/512),
+[exact-main CI](https://github.com/Seckcey/8westit_webapp/actions/runs/35241745894),
+[pre-audit](https://github.com/Seckcey/8westit_webapp/actions/runs/35242699354),
+[migration and deployment](https://github.com/Seckcey/8westit_webapp/actions/runs/35243283653),
+[post-deploy audit](https://github.com/Seckcey/8westit_webapp/actions/runs/35243413985).
+The verified logical backup and migration receipt use timestamp `20260917T155516Z`
+and the full release SHA under the existing protected deployment-state directory.
+
+## Earlier release evidence
 
 The September 17 follow-up migration audit refused the closeout package before any
 database access: its pinned file was missing from the receiver's archive-entry
@@ -22,8 +48,8 @@ labeled checkbox, checked again by the server. The isolated Coastline browser te
 proved unchecked submission is blocked, a confirmed submission creates one receipt,
 reload preserves that receipt and unknown original outcome, and disabling writes
 removes the forms while preserving the receipt. Request tests also reject missing,
-wrong and array-valued acknowledgement. Production activation remains pending until
-this small follow-up completes the normal reviewed release.
+wrong and array-valued acknowledgement. That follow-up and the live operation are
+now complete as recorded above.
 
 [PR #509](https://github.com/Seckcey/8westit_webapp/pull/509) shipped as `7135ab5`
 to the verified Milepost EC2 application at 09:05 UTC on September 17.
@@ -141,12 +167,12 @@ The full existing repair cases remain in the same suite. All 144 CI-selected PHP
 test files passed, including 79 repair/closeout checks. No production database was
 used for these tests and desktop Docker was not started.
 
-The isolated browser preview rendered all four synthetic review cards. Its native
-confirmation dialog stalled the browser automation tool, so the browser submission
-was not counted as verified. Transactional closeout and repeat-request behavior
-were verified by the MySQL suite; live closeout remains disabled.
+The initial native-dialog preview was not counted as verified. PR #511's replacement
+passed synthetic checkbox submission, reload and disable checks. The normal live
+page then recorded each of the four real receipts. The final Coastline MySQL suite
+passes 91 checks after adding bounded rollout and tenant-reassignment coverage.
 
-## Separate operational decision
+## Protected operation and continuing boundary
 
 The additive migration is fixed-selection `repair_reconciliation`, independently
 pinned from the unchanged `repair_execution` migration. It creates one empty
@@ -157,13 +183,14 @@ normal backup/restore and exact-SHA protected workflow with matching server tool
 - `SYNCED MILEPOST REPAIR RECONCILIATION TOOLS FOR <sha>`
 - `APPLY MILEPOST REPAIR RECONCILIATION MIGRATION`
 
-After explicit migration/operational approval, the new write switch is
-`repair_reconciliation.enabled=true`. Then an administrator can review and record
-the four closeouts. The code release does not grant that approval. No follow-up
+With Frankie's operational approval, the write switch was enabled only for the
+four reviewed closeouts and then disabled. The code release itself grants no
+approval. No follow-up
 endpoint command is required merely to reproduce already authenticated evidence.
 If the pinned evidence or current continuity check fails, stop and investigate.
 
-The separate repair coordination migration, its impact on other queued shell
-work, and the exact Spooler-only pilot scope still require their own coordinated
-activation decision. No other application's database, reports, credentials,
+The separately protected repair coordination migration and Spooler-only pilot
+activation completed afterward; see the repair slice record. The unrelated 38
+queued jobs were preserved through explicit internal-only coordination scope.
+No other application's database, reports, credentials,
 financial controls or unrelated device jobs are part of this closeout.
