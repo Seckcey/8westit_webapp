@@ -9,6 +9,11 @@ const read = p => fs.readFileSync(p,'utf8').replace(/\r\n/g,'\n');
 test('both pinned repair packages pass the actual receiver archive-entry checks', {skip:process.platform==='win32'}, () => {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'mp-repair-packages-'));
   try {
+    const portal=path.join(root,'apps','portal'), backups=path.join(root,'backups');
+    fs.mkdirSync(path.join(portal,'public'),{recursive:true});
+    fs.mkdirSync(path.join(portal,'config'));
+    fs.mkdirSync(backups);
+    fs.writeFileSync(path.join(portal,'config','config.php'),"<?php throw new RuntimeException('Audit must never load database configuration');");
     const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
     for (const id of ['repair_execution','repair_reconciliation']) {
       const output=path.join(root,id), extracted=path.join(root,id+'-extracted');
@@ -16,6 +21,10 @@ test('both pinned repair packages pass the actual receiver archive-entry checks'
       execFileSync('bash',['tools/deploy/build_migration.sh',sha,id,output],{encoding:'utf8'});
       execFileSync('bash',['-c','set -euo pipefail; source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mp_inspect_and_extract_archive "$1" "$2" mpm_migration_entry_ok','repair-package',path.join(output,'milepost-migration.tar.gz'),extracted],{encoding:'utf8'});
       assert.equal(fs.readdirSync(path.join(extracted,'migration')).length,1);
+      const audit=execFileSync('bash',['tools/deploy/remote_migrate.sh','audit',path.join(output,'milepost-migration.tar.gz')],{
+        encoding:'utf8',env:{...process.env,MP_PORTAL_ROOT:portal,MP_DOCROOT:path.join(portal,'public'),MP_BACKUP_ROOT:backups,MP_LOCK_FILE:path.join(backups,'test.lock')}
+      });
+      assert.match(audit,/MIGRATION AUDIT/);
     }
     execFileSync('bash',['-c',`set -euo pipefail; source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh
 for bad in 'migration/../2026-09-17_repair_reconciliation.sql' 'migration/2026-09-17_repair_reconciliation.sql.extra' 'migration/unreviewed.sql'; do
