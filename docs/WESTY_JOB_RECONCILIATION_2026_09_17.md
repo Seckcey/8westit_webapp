@@ -46,7 +46,7 @@ The reviewed manifest in `portal/resources/repair_reconciliation_20260917.json`
 pins the exact device/customer, four job IDs, original command hashes and delivery
 timestamps, and diagnostic 4639's actual stored script/output hashes. The normal
 HTML form converted the approved script's LF line endings to CRLF; its normalized
-hash remained the approved `4f5dcfc218bcad59c0bd95a22b2e62535a81c08c59837331b1408ae33ac29df1`.
+hash matched the exactly approved script retained with the diagnostic receipt.
 The manifest pins the actual stored bytes, not a permissive text comparison.
 
 An administrator reviews the evidence through `repair_reconciliation.php`, linked
