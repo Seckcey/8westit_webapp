@@ -209,7 +209,8 @@ $stablePayload=$p->query('SELECT pending_payload FROM westy_alert_workflows')->f
 westy_repair_reconcile($p,$w);
 check($p->query('SELECT pending_payload FROM westy_alert_workflows')->fetchColumn()===$stablePayload,'uncertain case delivery retains the identical event body');
 // A later breached sample records recurrence without minting a repair or claiming message delivery.
-$p->exec("UPDATE westy_repair_attempts SET verified_at=verified_at-INTERVAL 1 SECOND");
+// Bind both synthetic timestamps to the same clock; slow CI may cross a second during verification.
+$p->prepare("UPDATE westy_repair_attempts SET verified_at=?")->execute([gmdate('Y-m-d H:i:s',$stamp-1)]);
 repair_observation_record($p,1,'svc_running:Spooler','critical',0.0,gmdate('Y-m-d H:i:s',$stamp));
 westy_repair_recurrences($p);
 check($p->query('SELECT state FROM westy_repair_attempts')->fetchColumn()==='recurrence','passive telemetry records actual recurrence after verification');
