@@ -19,6 +19,7 @@ if (($_SERVER['REQUEST_METHOD']??'')==='POST') {
     $_SESSION['repair_closeout_reviews']=$tokens;
     try {
         if (($_POST['action']??'')!=='record' || !$review || (int)$review['actor']!==(int)$user['id']) throw new RuntimeException('Please reload and review this task again.');
+        if (($_POST['confirm_unknown']??'')!=='yes') throw new RuntimeException('Confirm that this task ended with its original result still unknown.');
         $result=repair_reconciliation_record($pdo,(int)$review['job'],(int)$user['id'],$review['fingerprint']);
         $_SESSION['repair_closeout_flash']=['ok','Task '.$result['job_id'].' recorded as ended; original result unknown.'];
     } catch (Throwable $e) {
@@ -65,10 +66,11 @@ layout_header('Historical task closeout', $user);
     <p>Device restarted at <?= e($card['proof']['boot_at']) ?> UTC. Evidence collected at <?= e($card['proof']['observed_at']) ?> UTC by diagnostic <?= (int)$manifest['evidence_job_id'] ?>.</p>
     <p><?= !empty($card['recorded'])?'Closeout recorded.':'Ready for administrator review.' ?> Original result: unknown.</p>
     <?php if (isset($card['token'])): ?>
-    <form method="post" onsubmit="return confirm('Record this reviewed task as ended with its original result still unknown? This may release its hold on future approved work.');">
+    <form method="post">
       <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
       <input type="hidden" name="action" value="record">
       <input type="hidden" name="review_token" value="<?= e($card['token']) ?>">
+      <p><label><input type="checkbox" name="confirm_unknown" value="yes" required> I reviewed task <?= $card['id'] ?>: it ended, but its original result is still unknown. Recording this may release its hold on future approved work.</label></p>
       <button type="submit" class="btn">Record ended — result unknown</button>
     </form>
     <?php endif; ?>

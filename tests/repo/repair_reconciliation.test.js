@@ -1,8 +1,42 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const {execFileSync} = require('node:child_process');
 const read = p => fs.readFileSync(p,'utf8').replace(/\r\n/g,'\n');
+
+test('closeout POST requires an explicit acknowledgement before invoking the recorder', () => {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'mp-closeout-request-'));
+  try {
+    fs.mkdirSync(path.join(root,'public'));
+    fs.mkdirSync(path.join(root,'lib'));
+    fs.copyFileSync('portal/public/repair_reconciliation.php',path.join(root,'public','repair_reconciliation.php'));
+    fs.writeFileSync(path.join(root,'lib','render.php'),`<?php
+function enforce_https() {} function require_admin() { return ['id'=>1]; }
+function csrf_token() { return 'synthetic'; } function csrf_check() {}
+function db() { return null; } function tenant_require() { return 1; }
+function repair_reconciliation_manifest() { return ['tenant_id'=>1,'agent_id'=>1]; }
+function repair_reconciliation_record(...$args) { echo 'RECORDED'; return ['job_id'=>20001]; }
+function audit(...$args) { echo 'REFUSED'; }
+`);
+    for (const name of ['jobs','repair_reconciliation']) fs.writeFileSync(path.join(root,'lib',name+'.php'),'<?php');
+    fs.writeFileSync(path.join(root,'request.php'),`<?php
+ob_start();
+$_SERVER['REQUEST_METHOD']='POST';
+$_SESSION=['repair_closeout_reviews'=>['review'=>['actor'=>1,'job'=>20001,'fingerprint'=>'synthetic','expires'=>time()+60]]];
+$_POST=['action'=>'record','review_token'=>'review'];
+if ($argv[1]!=='missing') $_POST['confirm_unknown']=$argv[1]==='array'?['yes']:$argv[1];
+require __DIR__.'/public/repair_reconciliation.php';
+`);
+    for (const value of ['missing','no','array']) {
+      assert.equal(execFileSync('php',[path.join(root,'request.php'),value],{encoding:'utf8'}),'REFUSED');
+    }
+    assert.equal(execFileSync('php',[path.join(root,'request.php'),'yes'],{encoding:'utf8'}),'RECORDED');
+  } finally {
+    fs.rmSync(root,{recursive:true,force:true});
+  }
+});
 
 test('legacy closeout is a four-job evidence review, never a command or repair result writer', () => {
   const manifest=JSON.parse(read('portal/resources/repair_reconciliation_20260917.json'));

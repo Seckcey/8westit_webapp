@@ -42,6 +42,11 @@ future repair gates. Its migration, operator write switch and live closeout rema
 separate decisions; the synthetic browser submit check remains unverified after a
 browser-tool dialog stall. See [release and acceptance](WESTY_JOB_RECONCILIATION_2026_09_17.md).
 
+Frankie subsequently authorized the bounded closeout operation. A follow-up replaces
+the native confirmation with an explicit checkbox enforced by the server. Coastline
+browser submission, reload and write-disable checks now pass; this follow-up release
+and the four live receipts are pending. Autonomous repair activation remains off.
+
 ### Bitdefender operational integration — closed out
 
 Client mapping, package review, deliberate single-computer installation and provider verification

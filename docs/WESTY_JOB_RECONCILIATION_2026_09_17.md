@@ -10,6 +10,15 @@ close any job, enable the new closeout switch, or activate automatic repair.
 
 ## Release and live acceptance
 
+The subsequent closeout operation is authorized by Frankie. Before any live write,
+the confirmation was changed from a native browser dialog to a required, explicitly
+labeled checkbox, checked again by the server. The isolated Coastline browser test
+proved unchecked submission is blocked, a confirmed submission creates one receipt,
+reload preserves that receipt and unknown original outcome, and disabling writes
+removes the forms while preserving the receipt. Request tests also reject missing,
+wrong and array-valued acknowledgement. Production activation remains pending until
+this small follow-up completes the normal reviewed release.
+
 [PR #509](https://github.com/Seckcey/8westit_webapp/pull/509) shipped as `7135ab5`
 to the verified Milepost EC2 application at 09:05 UTC on September 17.
 [PR CI](https://github.com/Seckcey/8westit_webapp/actions/runs/35201668045),
