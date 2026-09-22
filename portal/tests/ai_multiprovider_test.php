@@ -126,7 +126,7 @@ t('a provider with no key is refused by complete()',
 $credentialPath = tempnam(sys_get_temp_dir(), 'milepost-wif-');
 $savedAi = $GLOBALS['CONFIG']['ai'];
 try {
-    $token = 'sk-ant-oat01-'.str_repeat('synthetic', 5);
+    $token = sprintf('sk-ant-oat01-%s', str_repeat('FAKE', 10));
     $document = ['version'=>1, 'app'=>'milepost', 'environment'=>'testing', 'token_type'=>'Bearer', 'access_token'=>$token, 'expires_at'=>time()+600];
     file_put_contents($credentialPath, json_encode($document)); chmod($credentialPath, 0640);
     $GLOBALS['CONFIG']['ai'] = array_replace($savedAi, ['auth_mode'=>'federation', 'credential_file'=>$credentialPath, 'credential_app'=>'milepost', 'credential_environment'=>'testing']);
