@@ -6,7 +6,7 @@ The operational Bitdefender closeout is scoped to client mapping, package review
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-09-17 UTC.
+Last revised: 2026-09-22 UTC.
 
 ### Autonomous service first build — internal pilot active
 
@@ -28,7 +28,7 @@ the case with shared durable device ownership, fenced delivery, one job per
 attempt, sustained service monitoring, recurrence history, and the existing
 covered-service outbox. Under Frankie's subsequent operational authorization,
 the protected migrations and bounded activation completed at 15:58 UTC on
-September 17. The current application is `02596e6` (PR #512). Coordination and
+September 17. That application release was `02596e6` (PR #512). Coordination and
 the exact-approved Spooler recipe are enabled only for agent 4, `8WV-FRANKIE`;
 the existing daytime exclusion, human takeover, exact approval and recovery gates
 remain in force. The service is healthy; no repair was run or verified.
@@ -132,8 +132,14 @@ See the [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md)
 
 ### Current production and Westy MSP workflow
 
-Milepost is deployed at `f17c5b0dd23dcde6c28d6f3b2b12081fdfdb5c04`.
-Use `expected_current_sha=f17c5b0dd23dcde6c28d6f3b2b12081fdfdb5c04`, after fresh verification.
+Milepost is deployed at `a0fe25cf74b0f44cb2ef85c93b69ec35473127c5`.
+Use `expected_current_sha=a0fe25cf74b0f44cb2ef85c93b69ec35473127c5`, after fresh verification.
+[Anthropic federation release](anthropic-federation-release-2026-09-22.md):
+exact-main CI, protected deploy and live structured provider checks passed;
+signed-in acceptance awaits fresh MFA. Existing repair gates are unchanged.
+The immediately preceding repair release was `02596e63919ce4871baeb46c38d704642c0fca49`.
+
+Historical internal pilot source: `f17c5b0dd23dcde6c28d6f3b2b12081fdfdb5c04`.
 The internal Westy pilot (PR #505) passed exact-main CI `34822947967`, pre-audit
 `34830011796`, deployment `34830200158` and final audit `34831690179`.
 Exact computer authority, protected provider/config updates and live acceptance

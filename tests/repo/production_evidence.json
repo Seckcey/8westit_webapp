@@ -1,6 +1,8 @@
 {
-  "current": "f17c5b0dd23dcde6c28d6f3b2b12081fdfdb5c04",
+  "current": "a0fe25cf74b0f44cb2ef85c93b69ec35473127c5",
   "historical": [
+    "02596e63919ce4871baeb46c38d704642c0fca49",
+    "f17c5b0dd23dcde6c28d6f3b2b12081fdfdb5c04",
     "db272dde6bc2009613469660f49b732db2ffd67e",
     "144acd2a25daf33f0862921ec4d5fe6f9d0cbf3e",
     "b6d16890b2eee52aa429cfa59be7337a524fbc32",
@@ -231,7 +233,9 @@
     "28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3": "Phase 4A.3 release",
     "f89a31e944fc1a3a58f3990fbef3f2d3da68875b": "Sprint 2.2 + Phase 4A.2",
     "d699c26e3a02fd0698bf45975408a6b2046cb1cf": "Phase 4A.1",
-    "596a2906447de0b465c7e665d7930adce124a591": "first controlled bootstrap"
+    "596a2906447de0b465c7e665d7930adce124a591": "first controlled bootstrap",
+    "f17c5b0dd23dcde6c28d6f3b2b12081fdfdb5c04": "Internal Westy pilot release; superseded by later repair and federation releases.",
+    "02596e63919ce4871baeb46c38d704642c0fca49": "Repair-scope release PR #512; prior runtime before federation deployment 35676767037."
   },
   "historicalContext": [
     "CONSTANT-LAG CORRECTION (2026-08-10). This constant read '1e07075…' until now — the T-7",

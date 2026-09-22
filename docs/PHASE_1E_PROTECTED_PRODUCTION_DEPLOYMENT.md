@@ -157,15 +157,16 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `f17c5b0dd23dcde6c28d6f3b2b12081fdfdb5c04` is the accepted live portal state as of 2026-09-14 UTC
-> (internal Westy pilot, PR #505). Exact-main CI `34822947967`, pre-audit `34830011796`,
-> deployment `34830200158` and final audit `34831690179` passed. No Milepost migration
-> was needed. The exact one-computer workflow, paired service identity and working
-> assistant provider are active. Live read-only job 4371 returned current performance
-> counters; no real incident has completed. Config ownership was corrected before
-> the final protected audit. Backup and activation evidence are in
-> [the pilot release record](WESTY_INTERNAL_PILOT_RELEASE_2026_09_14.md).
-> **Next `expected_current_sha=f17c5b0dd23dcde6c28d6f3b2b12081fdfdb5c04`.**
+> `a0fe25cf74b0f44cb2ef85c93b69ec35473127c5` is live as of 2026-09-22 UTC (PR #514).
+> Exact-main CI `35674713077`, pre-audit `35676177161` and protected deployment
+> `35676767037` passed. Live Anthropic federation returned a structured READY;
+> no migration or endpoint action ran. Signed-in acceptance awaits fresh MFA.
+> [Release and rollback evidence](anthropic-federation-release-2026-09-22.md).
+> **Next `expected_current_sha=a0fe25cf74b0f44cb2ef85c93b69ec35473127c5`.**
+>
+> Historical internal pilot: `f17c5b0dd23dcde6c28d6f3b2b12081fdfdb5c04`, PR #505, CI `34822947967`,
+> pre-audit `34830011796`, deploy `34830200158`, final audit `34831690179`.
+> Its [original record](WESTY_INTERNAL_PILOT_RELEASE_2026_09_14.md) remains historical.
 >
 > The prior `db272dde6bc2009613469660f49b732db2ffd67e` is historical
 > (admin/tech Bitdefender operational closeout, PR #503). Its exact-main CI `34810464984`,
