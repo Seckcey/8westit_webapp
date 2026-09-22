@@ -562,6 +562,11 @@ return [
     // NOTHING is ever sent to a provider. The API key lives here (server-side, gitignored config.php) and
     // is NEVER sent to the browser; all AI calls are made server-side. Generated scripts never auto-run.
     'ai' => [
+        // See docs/anthropic-federation.md before enabling this mode.
+        'auth_mode' => 'api_key',
+        'credential_file' => '/run/8west-westy/milepost/credential.json',
+        'credential_app' => 'milepost',
+        'credential_environment' => 'production',
         'enabled'    => false,               // master gate
         'provider'   => 'anthropic',         // DEFAULT provider when a request doesn't pick one; 'stub' is DEV/TEST only
         'api_key'    => '',                  // Anthropic API key (also readable as providers.anthropic.api_key). Server-side only.
