@@ -123,6 +123,25 @@ t('ai_enabled is false when no provider has a key', ai_enabled() === false);
 t('a provider with no key is refused by complete()',
     (ai_provider_complete('sys', 'usr', ['type' => 'object'], ['provider' => 'openai', 'model' => 'gpt-5', 'effort' => 'high'])['ok'] ?? true) === false);
 // restore keys for the remaining tests
+$credentialPath = tempnam(sys_get_temp_dir(), 'milepost-wif-');
+$savedAi = $GLOBALS['CONFIG']['ai'];
+try {
+    $token = 'sk-ant-oat01-'.str_repeat('synthetic', 5);
+    $document = ['version'=>1, 'app'=>'milepost', 'environment'=>'testing', 'token_type'=>'Bearer', 'access_token'=>$token, 'expires_at'=>time()+600];
+    file_put_contents($credentialPath, json_encode($document)); chmod($credentialPath, 0640);
+    $GLOBALS['CONFIG']['ai'] = array_replace($savedAi, ['auth_mode'=>'federation', 'credential_file'=>$credentialPath, 'credential_app'=>'milepost', 'credential_environment'=>'testing']);
+    t('keyless federation is ready', ai_provider_ready('anthropic') && ai_enabled());
+    t('federation emits Bearer only', ai_provider_auth_header('anthropic') === 'Authorization: Bearer '.$token);
+    $GLOBALS['CONFIG']['ai']['providers']['openai']['api_key'] = 'old-static-key';
+    t('federation prevents provider fallback', !ai_provider_ready('openai'));
+    $document['expires_at'] = time()-1;
+    file_put_contents($credentialPath, json_encode($document));
+    t('expired federation is unavailable', !ai_enabled());
+    t('Anthropic errors cannot echo credentials', !str_contains(ai_parse_anthropic(401, ['error'=>['message'=>$token]])['error'], $token));
+} finally {
+    unlink($credentialPath);
+    $GLOBALS['CONFIG']['ai'] = $savedAi;
+}
 $GLOBALS['CONFIG']['ai']['providers'] = ['anthropic' => ['api_key' => 'sk-ant-TEST'], 'openai' => ['api_key' => 'sk-oai-TEST'], 'xai' => ['api_key' => 'sk-xai-TEST']];
 
 /* ── 4. Config model override (correct model IDs without a code change) ────────────────────────── */

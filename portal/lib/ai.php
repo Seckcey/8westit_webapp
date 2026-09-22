@@ -16,6 +16,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/westy_credentials.php';
 require_once __DIR__ . '/tenancy.php';               // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/automation_approval.php';   // Phase 4A.8 — the assistant's activation is approval-bound
 
@@ -123,6 +124,18 @@ function ai_provider_key(string $provider): string
     return $key;
 }
 
+/** Credentials are never exposed by catalog or selection responses. */
+function ai_provider_auth_header(string $provider): ?string
+{
+    $config = ai_config();
+    $perProvider = is_array($config['providers'][$provider] ?? null) ? $config['providers'][$provider] : [];
+    $effective = $perProvider + $config;
+    if ($provider === 'anthropic') return westy_anthropic_auth($effective, ai_provider_key($provider), ai_provider_endpoint($provider));
+    if (($effective['auth_mode'] ?? 'api_key') !== 'api_key') return null;
+    $key = ai_provider_key($provider);
+    return $key !== '' ? 'Authorization: Bearer '.$key : null;
+}
+
 /** Per-provider endpoint (config override, else the built-in default). */
 function ai_provider_endpoint(string $provider): string
 {
@@ -141,7 +154,7 @@ function ai_provider_endpoint(string $provider): string
 /** Does a provider have a usable API key configured? */
 function ai_provider_ready(string $provider): bool
 {
-    return isset(ai_provider_catalog()[$provider]) && ai_provider_key($provider) !== '';
+    return isset(ai_provider_catalog()[$provider]) && ai_provider_auth_header($provider) !== null;
 }
 
 /**
@@ -189,7 +202,7 @@ function ai_enabled(): bool
     $c = ai_config();
     if (empty($c['enabled'])) return false;
     if (($c['provider'] ?? '') === 'stub') return !empty($c['allow_stub']);   // dev/test only
-    foreach (array_keys(ai_provider_catalog()) as $p) if (ai_provider_key($p) !== '') return true;
+    foreach (array_keys(ai_provider_catalog()) as $p) if (ai_provider_ready($p)) return true;
     return false;
 }
 
@@ -408,7 +421,7 @@ function ai_provider_complete(string $system, string $user, array $schema, ?arra
     $sel      = $sel ?: ai_resolve_selection([]);
     $provider = (string)$sel['provider'];
     if (!ai_provider_ready($provider)) {
-        return ['ok' => false, 'error' => 'The selected AI provider (' . $provider . ') is not configured with an API key.'];
+        return ['ok' => false, 'error' => 'The selected AI provider (' . $provider . ') does not have usable credentials.'];
     }
     switch ($provider) {
         case 'anthropic': return ai_anthropic_complete($system, $user, $schema, $sel);
@@ -443,7 +456,7 @@ function ai_parse_anthropic(int $http, $j): array
 {
     if (!is_array($j)) return ['ok' => false, 'error' => 'AI provider returned an unreadable response (HTTP ' . $http . ').'];
     if ($http !== 200 || ($j['type'] ?? '') === 'error') {
-        return ['ok' => false, 'error' => 'AI provider error: ' . (string)($j['error']['message'] ?? ('HTTP ' . $http))];
+        return ['ok' => false, 'error' => 'AI provider error (HTTP ' . $http . ').'];
     }
     if (($j['stop_reason'] ?? '') === 'refusal') {
         return ['ok' => false, 'refusal' => true, 'error' => 'The assistant declined this request.'];
@@ -509,13 +522,13 @@ function ai_parse_openai(int $http, $j): array
 function ai_anthropic_complete(string $system, string $user, array $schema, array $sel): array
 {
     $c   = ai_config();
-    $key = ai_provider_key('anthropic');
-    if ($key === '') return ['ok' => false, 'error' => 'Claude (Anthropic) is not configured (no API key).'];
+    $auth = ai_provider_auth_header('anthropic');
+    if ($auth === null) return ['ok' => false, 'error' => 'Claude credentials are unavailable.'];
 
     $body = ai_anthropic_body($system, $user, $schema, $sel, (int)($c['max_tokens'] ?? 8000));
     $res  = ai_http_post(ai_provider_endpoint('anthropic'), [
         'Content-Type: application/json',
-        'x-api-key: ' . $key,
+        $auth,
         'anthropic-version: ' . (string)($c['anthropic_version'] ?? '2023-06-01'),
     ], $body, (int)($c['timeout'] ?? 180));
     if (!empty($res['error'])) return ['ok' => false, 'error' => $res['error']];
