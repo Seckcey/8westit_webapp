@@ -78,7 +78,7 @@ $pdo->exec('CREATE TABLE clients (
     suite_customer_id TEXT NULL UNIQUE, suite_customer_version INTEGER NOT NULL DEFAULT 0,
     UNIQUE(tenant_id,name))');
 $pdo->exec('CREATE TABLE agents (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER)');
-$pdo->exec('CREATE TABLE enrollment_keys (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER)');
+$pdo->exec('CREATE TABLE enrollment_keys (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER, is_active INTEGER NOT NULL DEFAULT 1, expires_at TEXT)');
 $pdo->exec('CREATE TABLE managed_customer_outbox (
     id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, suite_customer_id TEXT NOT NULL,
     event_id TEXT NOT NULL UNIQUE, source_version INTEGER NOT NULL, status TEXT NOT NULL,
@@ -219,6 +219,9 @@ mcil_check($renamed['renamed'] === true && $renamed['source_version'] === 2
         === '8 West Lifestyle Test',
     'bound rename advances both destinations contiguously with one event identity');
 
+$pdo->exec("INSERT INTO enrollment_keys(client_id,is_active,expires_at) VALUES
+    ($clientId,1,NULL),($clientId,0,NULL),($clientId,1,'2020-01-01 00:00:00')");
+$deleteKeysBefore=$pdo->query("SELECT * FROM enrollment_keys WHERE client_id=$clientId ORDER BY id")->fetchAll();
 $pdo->exec("CREATE TRIGGER reject_identity_version_3 BEFORE INSERT ON managed_customer_identity_outbox
     WHEN NEW.source_version=3 BEGIN SELECT RAISE(ABORT,'test refusal'); END");
 $deleteRolledBack = false;
@@ -231,11 +234,12 @@ try {
 } catch (Throwable $e) { $deleteRolledBack = true; }
 mcil_check($deleteRolledBack
     && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE id=$clientId")->fetchColumn() === 1
+    && $pdo->query("SELECT * FROM enrollment_keys WHERE client_id=$clientId ORDER BY id")->fetchAll()===$deleteKeysBefore
     && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE suite_customer_id='
         . $pdo->quote($customerId))->fetchColumn() === 2
     && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_outbox WHERE suite_customer_id='
         . $pdo->quote($customerId))->fetchColumn() === 2,
-    'a refused identity delete insert restores the client and removes the uncommitted tombstone');
+    'a refused identity delete insert restores the client, all setup keys and both event histories');
 $pdo->exec('DROP TRIGGER reject_identity_version_3');
 
 $deleted = $write(1, static fn(PDO $transactionPdo): array => mp_managed_customer_identity_delete_client(
@@ -249,6 +253,7 @@ $deleteV2 = $pdo->query('SELECT event_id,payload_json FROM managed_customer_iden
     . $pdo->quote($customerId) . ' AND source_version=3')->fetch();
 mcil_check($deleted === ['ok'=>true, 'error'=>null]
     && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE id=$clientId")->fetchColumn() === 0
+    && (int)$pdo->query("SELECT COUNT(*) FROM enrollment_keys WHERE client_id=$clientId")->fetchColumn() === 0
     && is_array($deleteV1) && is_array($deleteV2)
     && $deleteV1['event_id'] === $deleteV2['event_id']
     && (json_decode((string)$deleteV2['payload_json'], true)['status'] ?? null) === 'inactive',

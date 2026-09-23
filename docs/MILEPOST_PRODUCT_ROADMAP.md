@@ -1,6 +1,6 @@
 # Milepost — Authoritative Product Roadmap
 
-The operational Bitdefender closeout is scoped to client mapping, package review, deliberate admin/tech single-computer installation and provider verification. See [the operations runbook](BITDEFENDER_OPERATIONS.md) for capability/role boundaries and the authorization release record. Incident/Event Push reporting is outside this closeout. Automatic fleet installation is prohibited.
+The operational Bitdefender scope includes customer creation and mapping, package creation and review, deliberate admin/tech single-computer installation, provider verification and durable creation results. See [the operations runbook](BITDEFENDER_OPERATIONS.md) for capability/role boundaries and release records. Incident/Event Push reporting is outside this closeout. Automatic fleet installation is prohibited.
 
 **This is the single authoritative roadmap.** It records founder-approved product decisions and phase
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
@@ -8,15 +8,17 @@ here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-09-23 UTC.
 
-### Central private device read boundary — released, customer canary pending
+### Central private device read boundary — live owner canary verified
 
-The dedicated Central read service is deployed as `4fc7212fa0782228fdd910c9f2b8724c943effb2`
-through PR #516 and protected release `35830723736`. The verified migration created an empty,
-disabled-by-default account table. The service is configured for the verified 8 West IT provider,
-with a new dedicated key and no customer bindings. Unsigned requests, signed requests for an
-unprovisioned account and replayed signatures are denied in production. No device action or provider
-call is possible through the read route. A real customer-owner mapping and signed-in canary remain
-required; this is not paid Central readiness. See the [release record](CENTRAL_DEVICES_RELEASE_2026_09_23.md).
+The dedicated read service shipped through PR #516 and protected release `35830723736`, and
+remains unchanged in the newer Milepost release `d774a4e2e7d68557c4a8ba112983a68dae032b43`.
+One explicitly selected owner is bound to 8 West Ventures, LLC through independent ID, Central
+and Milepost records. Live reads returned exactly that customer's three active devices; another
+customer's device, wrong ownership/version and tampered references were denied. Ordinary user
+sign-in/MFA reached the same list, detail and refresh in Central. The user's existing suite-owner
+role is preserved. This route creates no device action, ticket, invoice or provider call, and never
+claims current protection from historical receipts. This is private read-only acceptance, not paid
+Central readiness. See the [release record](CENTRAL_DEVICES_RELEASE_2026_09_23.md).
 
 ### Autonomous service first build — internal pilot active
 
@@ -142,8 +144,17 @@ See the [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md)
 
 ### Current production and Westy MSP workflow
 
-Milepost is deployed at `a0fe25cf74b0f44cb2ef85c93b69ec35473127c5`.
-Use `expected_current_sha=a0fe25cf74b0f44cb2ef85c93b69ec35473127c5`, after fresh verification.
+Milepost is deployed at `d774a4e2e7d68557c4a8ba112983a68dae032b43`.
+Use `expected_current_sha=d774a4e2e7d68557c4a8ba112983a68dae032b43`, after fresh verification.
+The [Ignore, Bitdefender creation and client-deletion release](deployment/ATTENTION_BITDEFENDER_CREATION_RELEASE_2026_09_23.md)
+passed exact-main CI, protected migration/deployment and post-audit. Ignore supports occurrence,
+device and client scopes with Restore; Bitdefender supports customer creation/mapping, package creation
+and durable results. Clients without assigned computers can be removed with their setup keys atomically.
+Security Gateway is `e57a5d8000f933e51b965d58f0ccbd12931b5626`; its additive migration 007 and
+independent creation identity are enabled for `8west`. Frankie owns live hands-on acceptance.
+The preceding portal release was `4fc7212fa0782228fdd910c9f2b8724c943effb2` (Central foundation).
+
+The earlier `a0fe25cf74b0f44cb2ef85c93b69ec35473127c5`
 [Anthropic federation release](anthropic-federation-release-2026-09-22.md):
 exact-main CI, protected deploy and live structured provider checks passed;
 signed-in acceptance awaits fresh MFA. Existing repair gates are unchanged.
@@ -159,7 +170,7 @@ The preceding `db272dde6bc2009613469660f49b732db2ffd67e` is the historical
 admin/tech Bitdefender operational closeout (PR #503). Its exact-main CI
 `34810464984`, pre-audit `34811019612`, deployment `34811169114` and post-audit `34811246343` passed.
 Signed-in acceptance and fresh provider reads confirm RPM-STEPH remains licensed/current with
-applied policy and active AV/EDR. No additional installation job was created. The Gateway is
+applied policy and active AV/EDR. No additional installation job was created. At that checkpoint the Gateway was
 `ee912c48d42a5f964421c9d59f618091f757236a`; migration 006 remains applied, with no new migration,
 configuration, credential, allowlist or agent change. Full evidence, role boundaries and rollback
 are in [Bitdefender operations](BITDEFENDER_OPERATIONS.md).
