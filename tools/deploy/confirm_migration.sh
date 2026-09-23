@@ -30,6 +30,19 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 selection="${MP_MIGRATION_SELECTION:-}"
 
+# Central's tenant registry requires its account table on the first code release.
+central_marker="portal/db/migrations/2026-09-22_central_device_accounts.sql"
+if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$central_marker" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ && "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: Central prerequisite requires exact target and accepted production SHAs"; exit 1; }
+  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}^{commit}" 2>/dev/null \
+    || { echo "REFUSED: accepted production commit is unavailable"; exit 1; }
+  if ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$central_marker" 2>/dev/null; then
+    [[ "$selection" == "central_devices" ]] \
+      || { echo "REFUSED: apply Central account bindings before the first Central portal release"; exit 1; }
+  fi
+fi
+
 # This script ships in the same target tree as the receipt-table migration. If the accepted production
 # baseline does not yet contain that fixed migration path, this is the first application release that
 # needs it: migration=none (or a different migration) must fail before any portal stream can begin. Once
@@ -470,6 +483,13 @@ if [[ "$selection" == "alert_ignores" ]]; then
   echo "server migration tooling sync attestation accepted"
 fi
 
+if [[ "$selection" == "central_devices" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]]     || { echo "REFUSED: Central devices migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST CENTRAL DEVICES TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]]     || { echo "REFUSED: sync and hash-check the Central devices server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
+
 if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
   case "${MP_MIGRATION_SELECTION:-}" in
     phase4a4_approval_table)
@@ -598,6 +618,9 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
       ;;
     alert_ignores)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST ALERT IGNORES MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST ALERT IGNORES MIGRATION'"; exit 1; }
+      ;;
+    central_devices)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST CENTRAL DEVICES MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST CENTRAL DEVICES MIGRATION'"; exit 1; }
       ;;
     *)
       echo "REFUSED: unknown migration selection" >&2; exit 1 ;;
