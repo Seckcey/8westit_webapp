@@ -21,6 +21,7 @@
  *    * * * * * /usr/local/bin/php /home/<acct>/public_html/8westit/webapp/portal/cron/alerts_dispatch.php >/dev/null 2>&1
  */
 declare(strict_types=1);
+require_once __DIR__ . '/../lib/feature_customer_scope.php';
 
 // The DB isolation harness copies this cron into a disposable portal tree and injects its own
 // bootstrap. Keep that seam pure; production still loads the real workflow helper before dispatch.
@@ -397,7 +398,9 @@ try {
           lands in the same detection second), so no schema change is needed. */
 try {
     $rcfg = mp_reminder_config(is_array($a) ? $a : []);
-    if ($rcfg !== null) {
+    $reminderClients = $rcfg === null ? [] : mp_feature_scoped_clients($pdo, mp_feature_config_scope($a['escalation']), tenant_require());
+    if ($rcfg !== null && $reminderClients !== []) {
+        $reminderPredicate = $reminderClients === null ? '' : ' AND ag.client_id IN (' . implode(',', array_fill(0, count($reminderClients), '?')) . ')';
         // Slice B: the candidate sweep is bounded to the bound tenant's devices (agents.tenant_id,
         // ruling R3) — the alert_deliveries join is lineage-consistent already, so the agents join
         // is the one predicate needed. Routed through the seam (the join touches alert_deliveries).
@@ -410,12 +413,12 @@ try {
                FROM alerts a
                JOIN agents ag ON ag.id = a.agent_id AND ag.tenant_id = ?
                LEFT JOIN alert_deliveries d ON d.alert_id = a.id AND d.tenant_id = ?
-              WHERE a.status='open' AND a.opened_at <= ?
+              WHERE a.status='open' AND a.opened_at <= ? {$reminderPredicate}
            GROUP BY a.id, a.agent_id, a.severity, a.opened_at
            ORDER BY a.opened_at
               LIMIT 200"
         );
-        $cand->execute([tenant_require(), tenant_require(), gmdate('Y-m-d H:i:s', $nowTs - $rcfg['after_min'] * 60)]);
+        $cand->execute(array_merge([tenant_require(), tenant_require(), gmdate('Y-m-d H:i:s', $nowTs - $rcfg['after_min'] * 60)], $reminderClients ?? []));
         $reminded = 0;
         foreach ($cand->fetchAll() as $al) {
             if (!mp_reminder_severity_match((string)$al['severity'], $rcfg)) continue;

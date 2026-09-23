@@ -27,6 +27,7 @@ test('the hermetic reminder suite passes', (t) => {
   let stdout;
   try {
     stdout = execFileSync('php', ['portal/tests/alert_reminder_test.php'], { cwd: REPO_ROOT, encoding: 'utf8' });
+    stdout += execFileSync('php', ['portal/tests/feature_customer_scope_test.php'], { cwd: REPO_ROOT, encoding: 'utf8' });
   } catch (e) {
     if (e && e.code === 'ENOENT') {
       if (IN_CI) assert.fail('php is unavailable in CI — the reminder test must not skip');
@@ -53,7 +54,7 @@ test('lib/alert_reminders.php is pure and fails closed to OFF', () => {
 
 test('the cron section is default-off, outbox-only, ack-respecting, and maintenance-symmetric', () => {
   assert.match(CRON, /\$rcfg = mp_reminder_config\(/, 'the cron must parse config through the pure lib');
-  assert.match(CRON, /if \(\$rcfg !== null\) \{/, 'the entire reminder section must be gated on the parsed config (absent = byte-identical)');
+  assert.match(CRON, /if \(\$rcfg !== null && \$reminderClients !== \[\]\) \{/, 'the entire reminder section must require a parsed config and admitted clients');
   assert.match(CRON, /a\.status='open' AND a\.opened_at <= \?/, "candidates must be status='open' only — acknowledging stops reminders");
   assert.match(CRON, /maintenance_active_for_agent\(\(int\)\$al\['agent_id'\], \$nowTs\)/, 'the maintenance hold must stay symmetric with detection');
   assert.match(CRON, /alert_enqueue\(\$pdo, \(int\)\$al\['id'\], 'open',\s*mp_reminder_tier_recipients\(/,

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/alert_reminders.php';   // pure parse — for the truthful escalation-status line
+require_once __DIR__ . '/../lib/feature_customer_scope.php';
 enforce_https();
 $user = require_login();
 $isAdmin = (($user['role'] ?? '') === 'admin');   // maintenance-window mutations are admin-only (mirrors the server gate)
@@ -11,6 +12,8 @@ $csrf = csrf_token();
 // same fail-closed parse the cron uses — never a hardcoded claim. Read-only.
 $alertsCfg = cfg('alerts', []);
 $rcfg = mp_reminder_config(is_array($alertsCfg) ? $alertsCfg : []);
+$reminderClients = $rcfg === null ? [] : mp_feature_scoped_clients(db(), mp_feature_config_scope($alertsCfg['escalation']), tenant_require());
+if ($reminderClients === []) $rcfg = null;
 
 layout_header('Alerts', $user);
 ?>
@@ -31,7 +34,7 @@ layout_header('Alerts', $user);
   <?php if ($rcfg === null): ?>
     Follow-up reminders are <b>off</b> for computer alerts. An open computer alert notifies once and then waits.
   <?php else: ?>
-    Follow-up reminders are <b>on</b> for computer alerts: first after <?= (int)$rcfg['after_min'] ?> min<?= $rcfg['repeat_min'] > 0 ? ', repeating every ' . (int)$rcfg['repeat_min'] . ' min' : ' (once only)' ?>,
+    Follow-up reminders are <b>on</b> for <?= $reminderClients === null ? 'computer alerts' : 'computer alerts for enrolled clients' ?>: first after <?= (int)$rcfg['after_min'] ?> min<?= $rcfg['repeat_min'] > 0 ? ', repeating every ' . (int)$rcfg['repeat_min'] . ' min' : ' (once only)' ?>,
     <?= $rcfg['severity'] === 'any' ? 'any severity' : 'critical alerts only' ?><?= count($rcfg['tiers']) > 0 ? ', escalating to ' . count($rcfg['tiers']) . ' additional recipient tier(s) as an alert ages' : '' ?>.
     Acknowledging an alert stops its reminders.
   <?php endif; ?>
