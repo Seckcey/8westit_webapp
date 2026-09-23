@@ -1,6 +1,6 @@
 # Milepost — Authoritative Product Roadmap
 
-The operational Bitdefender closeout is scoped to client mapping, package review, deliberate admin/tech single-computer installation and provider verification. See [the operations runbook](BITDEFENDER_OPERATIONS.md) for capability/role boundaries and the authorization release record. Incident/Event Push reporting is outside this closeout. Automatic fleet installation is prohibited.
+The operational Bitdefender scope includes customer creation and mapping, package creation and review, deliberate admin/tech single-computer installation, provider verification and durable creation results. See [the operations runbook](BITDEFENDER_OPERATIONS.md) for capability/role boundaries and release records. Incident/Event Push reporting is outside this closeout. Automatic fleet installation is prohibited.
 
 **This is the single authoritative roadmap.** It records founder-approved product decisions and phase
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
