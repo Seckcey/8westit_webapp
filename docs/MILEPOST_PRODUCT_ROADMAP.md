@@ -6,7 +6,17 @@ The operational Bitdefender closeout is scoped to client mapping, package review
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-09-22 UTC.
+Last revised: 2026-09-23 UTC.
+
+### Central private device read boundary — released, customer canary pending
+
+The dedicated Central read service is deployed as `4fc7212fa0782228fdd910c9f2b8724c943effb2`
+through PR #516 and protected release `35830723736`. The verified migration created an empty,
+disabled-by-default account table. The service is configured for the verified 8 West IT provider,
+with a new dedicated key and no customer bindings. Unsigned requests, signed requests for an
+unprovisioned account and replayed signatures are denied in production. No device action or provider
+call is possible through the read route. A real customer-owner mapping and signed-in canary remain
+required; this is not paid Central readiness. See the [release record](CENTRAL_DEVICES_RELEASE_2026_09_23.md).
 
 ### Autonomous service first build — internal pilot active
 
