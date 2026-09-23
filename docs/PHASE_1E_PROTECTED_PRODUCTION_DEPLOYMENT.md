@@ -157,12 +157,20 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `a0fe25cf74b0f44cb2ef85c93b69ec35473127c5` is live as of 2026-09-22 UTC (PR #514).
+> `d774a4e2e7d68557c4a8ba112983a68dae032b43` is live as of 2026-09-23 UTC (PRs #517 and #518).
+> Exact-main CI `35833376379`, pre-audit `35834370687`, protected deployment `35834488414`
+> and post-audit `35834588751` passed. The additive Ignore ledger is exact, and the release adds
+> Ignore/Restore, Bitdefender customer/package creation and atomic client/setup-key deletion.
+> Frankie owns hands-on acceptance; no live test company/package, Ignore decision or client deletion ran.
+> [Release and rollback evidence](deployment/ATTENTION_BITDEFENDER_CREATION_RELEASE_2026_09_23.md).
+> **Next `expected_current_sha=d774a4e2e7d68557c4a8ba112983a68dae032b43`.**
+>
+> The prior `4fc7212fa0782228fdd910c9f2b8724c943effb2` Central foundation is historical.
+> The earlier `a0fe25cf74b0f44cb2ef85c93b69ec35473127c5` was the 2026-09-22 federation release (PR #514).
 > Exact-main CI `35674713077`, pre-audit `35676177161` and protected deployment
 > `35676767037` passed. Live Anthropic federation returned a structured READY;
 > no migration or endpoint action ran. Signed-in acceptance awaits fresh MFA.
 > [Release and rollback evidence](anthropic-federation-release-2026-09-22.md).
-> **Next `expected_current_sha=a0fe25cf74b0f44cb2ef85c93b69ec35473127c5`.**
 >
 > Historical internal pilot: `f17c5b0dd23dcde6c28d6f3b2b12081fdfdb5c04`, PR #505, CI `34822947967`,
 > pre-audit `34830011796`, deploy `34830200158`, final audit `34831690179`.

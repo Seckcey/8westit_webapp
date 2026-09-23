@@ -16,6 +16,9 @@ separates this slice from the remaining documented GravityZone API capabilities.
 | --- | --- | --- |
 | Browse clients, protection, packages and receipts | Tenant admin or tech | Scoped reads; unavailable/stale evidence stays visible |
 | Connect a Milepost client to a GravityZone company | Tenant admin | Exact verified company, stable suite customer identity, typed `CONNECT BITDEFENDER CLIENT` |
+| Create a GravityZone customer and connect it | Active tenant admin | Review monthly product, type `CREATE BITDEFENDER CLIENT`; durable result and verified automatic mapping |
+| Create a client-specific installer package | Active tenant admin | Explicit modules/settings, type `CREATE BITDEFENDER PACKAGE`; verified result, no installation |
+| Check a creation result | Active tenant admin | Read-back and pending mapping only; never repeats a creation mutation |
 | Install BEST on a selected managed Windows computer | Active tenant admin or tech | Review exact client/package/modules and removal behavior, then type `INSTALL BITDEFENDER` |
 | Resolve an ambiguous installed-computer match | Active tenant admin or tech | Choose only from freshly offered endpoints in the receipt's company |
 | Quick Scan from the existing endpoint action surface | Authorized admin or tech | Separate action identity/gate, exact confirmation and provider task receipt |

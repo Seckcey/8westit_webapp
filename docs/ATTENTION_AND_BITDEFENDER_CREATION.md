@@ -1,6 +1,6 @@
 # Ignore alerts and create Bitdefender clients/packages
 
-Status: implementation and synthetic acceptance; production release and live provider acceptance are not yet recorded here.
+Status: deployed September 23, 2026. Required CI and protected production checks passed; Frankie elected to perform hands-on acceptance himself. No live provider creation or Ignore decision was made for testing. See the [release evidence and rollback record](deployment/ATTENTION_BITDEFENDER_CREATION_RELEASE_2026_09_23.md).
 
 ## Needs attention
 
@@ -29,8 +29,8 @@ For a connected client, **Products & add-ons → Create Package** creates a dete
 1. Release the Security Gateway companion with additive migration `007_customer_provisioning.sql`. Its required Go checks, race suite and MySQL contract tests must pass.
 2. Keep existing reader, mapping and deployment identities unchanged. Configure a **new**, independent HMAC identity with only `customer-provisioning` and an explicit tenant allowlist. The provider API key remains server-side. Enable `GATEWAY_CUSTOMER_PROVISIONING_ENABLED=true` only for the existing verified customer-company configuration. Package creation also requires the tenant's deployment gate.
 3. In Milepost's protected runtime `security_gateway` configuration, set `customer_provisioning_enabled`, `customer_provisioning_key_id` and `customer_provisioning_hmac_secret` for that identity. Reader/mapping/deployment credentials must not be reused.
-4. Apply the protected Ignore migration, then release the exact tested Milepost SHA through its standard workflow. Check signed-in admin and technician views, CSRF/tenant denials, Ignore/Restore and current totals.
-5. For live provider acceptance, use an explicitly selected client and agreed protection product/package settings. Verify company ownership, automatic mapping and package read-back. Retain operation/audit references. This document does not authorize creating a test customer on a billable live account.
+4. Apply the protected Ignore migration, then release the exact tested Milepost SHA through its standard workflow. Retain source, migration, backup and health evidence. Frankie elected to handle signed-in admin/technician views, Ignore/Restore and current totals himself.
+5. Frankie also owns live provider acceptance, choosing the client and protection product/package settings. Company ownership, automatic mapping and package read-back can be checked through Creation results. No live test customer or package is required for release; no such object was created by the assistant.
 
 Rollback: disable the provisioning flag first, then roll back application releases if required. Keep both additive ledgers and audit records. Already-created provider objects remain; rolling back code must not delete them or replay their writes. Ignore restoration is an operator action; application rollback alone does not undo decisions already used to suppress deliveries.
 
