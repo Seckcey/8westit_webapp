@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/tenancy.php';
 
 function mp_feature_config_scope(array $feature): mixed
 {
@@ -34,7 +35,7 @@ function mp_feature_scoped_clients(PDO $pdo, mixed $scope, int $tenantId): ?arra
     $tenant=$q->fetch(PDO::FETCH_ASSOC);
     if (!$tenant) return [];
     if (mp_feature_scope_matches($scope,$tenant,null)) return null;
-    $q=$pdo->prepare('SELECT id,suite_customer_id FROM clients WHERE tenant_id=?'); $q->execute([$tenantId]);
+    $q=tenant_query($pdo,'SELECT id,suite_customer_id FROM clients WHERE tenant_id=?',[$tenantId],$tenantId);
     $ids=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $client) {
         if(mp_feature_scope_matches($scope,$tenant,$client['suite_customer_id'])) $ids[]=(int)$client['id'];

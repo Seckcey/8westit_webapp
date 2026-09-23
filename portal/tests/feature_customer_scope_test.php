@@ -1,6 +1,14 @@
 <?php
 declare(strict_types=1);
-require_once __DIR__ . '/../lib/feature_customer_scope.php';
+$fixture=sys_get_temp_dir().'/mp-feature-scope-'.bin2hex(random_bytes(8));
+mkdir($fixture,0700);mkdir($fixture.'/lib',0700);mkdir($fixture.'/config',0700);
+foreach(['bootstrap.php','tenancy.php','feature_customer_scope.php'] as $file)copy(__DIR__.'/../lib/'.$file,$fixture.'/lib/'.$file);
+file_put_contents($fixture.'/config/config.php',"<?php return [];\n");
+register_shutdown_function(static function()use($fixture):void{
+    foreach(['bootstrap.php','tenancy.php','feature_customer_scope.php'] as $file)unlink($fixture.'/lib/'.$file);
+    unlink($fixture.'/config/config.php');rmdir($fixture.'/lib');rmdir($fixture.'/config');rmdir($fixture);
+});
+require_once $fixture.'/lib/feature_customer_scope.php';
 $customer='d2cd5603-512e-46ab-b4c4-469563695b2e';
 $other='f22fc65c-70ca-439e-b703-f85c82da885d';
 $tenant=['id'=>1,'slug'=>'8west','status'=>'active','created_at'=>'2026-08-01 00:00:00'];
