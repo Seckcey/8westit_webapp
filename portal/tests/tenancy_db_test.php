@@ -77,7 +77,7 @@ if (!@mkdir($root, 0700, true) || !@mkdir($root . '/portal/lib', 0700, true) || 
     fwrite(STDERR, "could not create the private fixture tree\n"); exit(2);
 }
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'tenancy.php', 'tenancy_readiness.php', 'tenant_provisioning.php', 'svc_notify.php', 'policy.php', 'alerts.php'] as $f) {
+foreach (['bootstrap.php', 'tenancy.php', 'tenancy_readiness.php', 'tenant_provisioning.php', 'svc_notify.php', 'policy.php', 'alerts.php', 'feature_customer_scope.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 $cfg = "<?php\nreturn ['db' => ['host' => " . var_export($dbHost, true) . ", 'port' => " . var_export($dbPort, true)
@@ -109,6 +109,7 @@ try {
 require_once $root . '/portal/lib/tenancy_readiness.php';
 require_once $root . '/portal/lib/tenant_provisioning.php';
 require_once $root . '/portal/lib/alerts.php';
+require_once $root . '/portal/lib/feature_customer_scope.php';
 require_once $portalDir . '/lib/script_catalog.php';
 define('MP_ALERTS_DISPATCH_SEAM_ONLY', true);
 require_once $portalDir . '/cron/alerts_dispatch.php';

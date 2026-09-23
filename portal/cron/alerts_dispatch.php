@@ -21,7 +21,9 @@
  *    * * * * * /usr/local/bin/php /home/<acct>/public_html/8westit/webapp/portal/cron/alerts_dispatch.php >/dev/null 2>&1
  */
 declare(strict_types=1);
-require_once __DIR__ . '/../lib/feature_customer_scope.php';
+if (!defined('MP_ALERTS_DISPATCH_SEAM_ONLY')) {
+    require_once __DIR__ . '/../lib/feature_customer_scope.php';
+}
 
 // The DB isolation harness copies this cron into a disposable portal tree and injects its own
 // bootstrap. Keep that seam pure; production still loads the real workflow helper before dispatch.
