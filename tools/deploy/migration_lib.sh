@@ -605,7 +605,8 @@ mpm_migration_entry_ok() {
   local baserepair basereconciliation basecentral
   baserepair="$(basename "$MPM_REPO_PATH_REPAIR_EXECUTION")"
   basereconciliation="$(basename "$MPM_REPO_PATH_REPAIR_RECONCILIATION")"
-  local baseignores="$(basename "$MPM_REPO_PATH_ALERT_IGNORES")"
+  local baseignores
+  baseignores="$(basename "$MPM_REPO_PATH_ALERT_IGNORES")"
   basecentral="$(basename "$MPM_REPO_PATH_CENTRAL_DEVICES")"
   [[ -n "$n" ]] || return 1
   [[ "$n" != /* ]] || return 1          # no absolute
@@ -729,6 +730,9 @@ mpm_verify_file() {
   fi
   if [[ "$id" == "$MPM_ID_REPAIR_RECONCILIATION" && "$size" != "$MPM_SIZE_BYTES_REPAIR_RECONCILIATION" ]]; then
     mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_REPAIR_RECONCILIATION}-byte blob: refused"
+  fi
+  if [[ "$id" == "$MPM_ID_ALERT_IGNORES" && "$size" != "$MPM_SIZE_BYTES_ALERT_IGNORES" ]]; then
+    mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_ALERT_IGNORES}-byte blob: refused"
   fi
   if [[ "$id" == "$MPM_ID_CENTRAL_DEVICES" && "$size" != "$MPM_SIZE_BYTES_CENTRAL_DEVICES" ]]; then
     mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_CENTRAL_DEVICES}-byte blob: refused"

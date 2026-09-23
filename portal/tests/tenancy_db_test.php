@@ -401,6 +401,9 @@ $ddl = [
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE central_device_accounts (account_ref CHAR(36) PRIMARY KEY,
         tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE alert_ignores (id BIGINT PRIMARY KEY,tenant_id INT NOT NULL,
+        scope VARCHAR(12),agent_id INT,client_id INT,alert_id INT,rule_key VARCHAR(190),
+        restored_at DATETIME) ENGINE=InnoDB",
 ];
 foreach ($ddl as $stmt) $pdo->exec($stmt);
 
