@@ -279,6 +279,9 @@ $payload1 = mp_managed_customer_identity_v2_payload(
     $customer, 1, '8 West Lifestyle', 'active', '8-west-lifestyle',
     'frank@go8west.com', null, $event1, 1609459200
 );
+// The successor admission registry is empty in this historical-foundation fixture.
+// Its real DDL and guards are exercised separately by managed-client acceptance.
+$pdo->exec('CREATE TABLE suite_managed_providers (tenant_id INT PRIMARY KEY, provider_slug VARCHAR(64) NOT NULL)');
 $wrongProviderRefused = mci_db_throws(
     fn() => mci_db_scoped_store($pdo, 2, $payload1, '2026-08-29 00:00:00'),
     TenantLifecycleInvalid::class
