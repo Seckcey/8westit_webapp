@@ -170,7 +170,7 @@ test('queue items deep-link to the right Workspace tabs', () => {
   assert.match(WQ_LIB, /'agent\.php\?id=' \. \$aid \. '&tab=software'/, 'update items must target the Software tab');
 });
 
-test('the queue refresh is a timed visible-only reload — no network API, no form, no unsafe sink', () => {
+test('the queue refresh is a timed visible-only reload with explicit ignore forms and no unsafe sink', () => {
   assert.match(WQ_PAGE, /id="wq-refresh"/, 'a manual Refresh control must exist');
   assert.match(WQ_PAGE, /setInterval\(/, 'the timed refresh must exist');
   assert.match(WQ_PAGE, /60000/, 'the refresh cadence must be 60 s');
@@ -183,7 +183,9 @@ test('the queue refresh is a timed visible-only reload — no network API, no fo
   for (const sink of [/innerHTML/, /outerHTML/, /insertAdjacentHTML/, /document\.write/, /\beval\s*\(/, /new Function/]) {
     assert.doesNotMatch(WQ_PAGE, sink, `the page must still use no unsafe DOM sink (${sink})`);
   }
-  assert.ok(!/<form/i.test(WQ_PAGE), 'the page must still contain no form');
+  assert.match(WQ_PAGE, /<form method="post" action="attention_action\.php">/);
+  assert.match(WQ_PAGE, /name="csrf"/);
+  assert.doesNotMatch(WQ_PAGE, /\b(?:alert_ignore_save|alert_ignore_restore)\s*\(/, 'writes belong to the separate action route');
   // Filter persistence across the reload.
   assert.match(WQ_PAGE, /window\.location\.hash/, 'filter state must restore from the URL hash');
   assert.match(WQ_PAGE, /history\.replaceState/, 'filter state must persist to the URL hash');

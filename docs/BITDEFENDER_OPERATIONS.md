@@ -6,6 +6,10 @@ are accepted, including RPM-STEPH. The admin/tech authorization amendment is mer
 and verified; exact CI, deployment and post-release evidence is recorded below.
 The [roadmap](MILEPOST_PRODUCT_ROADMAP.md) is the authority for the current production revision.
 
+The September 22 [client/package creation contract](ATTENTION_AND_BITDEFENDER_CREATION.md)
+records the new creation controls and their release status. The [API capability inventory](BITDEFENDER_API_CAPABILITIES_2026-09-22.md)
+separates this slice from the remaining documented GravityZone API capabilities.
+
 ## Supported operations and permissions
 
 | Operation | Who can initiate it | Behavior |

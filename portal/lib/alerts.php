@@ -19,6 +19,7 @@
  * ALL of this is gated by config.php `alerts.enabled`; when false the engine is a no-op.
  */
 declare(strict_types=1);
+if (is_file(__DIR__ . '/alert_ignore.php')) require_once __DIR__ . '/alert_ignore.php';
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/policy.php';
 /* Sprint 8.1.2: svc emission hooks (no-ops while svc.enabled is false). The require is tolerant so
@@ -815,17 +816,26 @@ function alerts_open_count(): int
  *  SQL is INLINE in the seam call (T-7, pre-flight finding #5: assembled-into-a-variable SQL is
  *  invisible to every static guard, and this query joins the scoped `users` table). $where comes
  *  from the closed vocabulary below and $limit is int-clamped — the predicate tokens are static. */
-function alerts_list(string $status = 'active', int $limit = 200): array
+function alerts_list(string $status = 'active', int $limit = 200, bool $attentionOnly = false): array
 {
     $limit = max(1, min(500, $limit));
     $where = "a.status IN('open','acked')";
     if ($status === 'resolved') $where = "a.status='resolved'";
     elseif ($status === 'all')  $where = '1=1';
+    // Filter before LIMIT so ignored incidents cannot crowd actionable work out of the queue.
+    if ($attentionOnly) $where .= ' AND ag.is_archived=0';
+    if ($attentionOnly && function_exists('alert_ignore_available') && alert_ignore_available(db())) {
+        $where .= " AND NOT EXISTS (SELECT 1 FROM alert_ignores i WHERE i.tenant_id=ag.tenant_id
+            AND i.restored_at IS NULL AND BINARY i.rule_key=BINARY a.rule_key
+            AND ((i.scope='once' AND i.agent_id=a.agent_id AND i.alert_id=a.id)
+              OR (i.scope='device' AND i.agent_id=a.agent_id)
+              OR (i.scope='client' AND i.client_id=ag.client_id)))";
+    }
     $st = tenant_prepare(db(),
            "SELECT a.id, a.agent_id, a.rule_key, a.metric_key, a.instance, a.severity, a.status,
                    a.threshold, a.trigger_value, a.last_val, a.message,
                    a.opened_at, a.acked_at, a.resolved_at,
-                   ag.hostname, ag.display_name, u.username AS acked_by_name
+                   ag.hostname, ag.display_name, ag.tenant_id, ag.client_id, u.username AS acked_by_name
               FROM alerts a
               JOIN agents ag ON ag.id = a.agent_id AND ag.tenant_id = ?
               LEFT JOIN users u ON u.id = a.acked_by AND u.tenant_id = ?
@@ -835,7 +845,8 @@ function alerts_list(string $status = 'active', int $limit = 200): array
                       a.opened_at DESC
              LIMIT $limit");
     $st->execute([tenant_require(), tenant_require()]);
-    return $st->fetchAll();
+    $rows = $st->fetchAll();
+    return function_exists('alert_ignore_attach') ? alert_ignore_attach(db(), tenant_require(), $rows) : $rows;
 }
 
 /** Ack an open alert (records who + when for MTTA). Returns true if it transitioned.

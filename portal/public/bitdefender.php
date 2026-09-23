@@ -4,6 +4,7 @@ require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_store.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_view.php';
 require_once __DIR__ . '/../lib/bitdefender_customers.php';
+require_once __DIR__ . '/../lib/bitdefender_provisioning.php';
 
 enforce_https();
 $user = require_login();
@@ -69,6 +70,25 @@ $customerVisible = $customerConfig !== null && $slug !== null && mp_security_gat
 $customerWriteConfig = mp_bd_customer_config($rawConfig, true);
 $customerCanMap = ($user['role'] ?? '') === 'admin' && $customerWriteConfig !== null && $slug !== null
     && mp_security_gateway_tenant_allowed($slug, $customerWriteConfig);
+$provisionConfig=mp_bd_provision_config($rawConfig);
+$canProvision=($user['role'] ?? '')==='admin' && $provisionConfig!==null && $slug!==null
+    && mp_security_gateway_tenant_allowed($slug,$provisionConfig) && $client!==null && mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null);
+$provisionNotice=null; $provisionOperations=null;
+$provisionFlash=$_SESSION['bd_provision_notice'] ?? null;
+if (is_array($provisionFlash) && ($provisionFlash['tenant_id'] ?? null)===$tenantId && ($provisionFlash['client_id'] ?? null)===$clientId) {
+    $provisionNotice=$provisionFlash['message'];unset($_SESSION['bd_provision_notice']);
+}
+if ($canProvision) {
+    $result=mp_security_gateway_request($slug,'customer_provisions',$provisionConfig,null,null,null,$client['suite_customer_id']);
+    if ($result['ok'] && is_array($result['data']['operations'] ?? null) && count($result['data']['operations'])<=100) {
+        $provisionOperations=[];
+        foreach($result['data']['operations'] as $operation) {
+            $validated=mp_bd_provision_operation($operation,$client['suite_customer_id']);
+            if ($validated===null) {$provisionOperations=null;break;}
+            $provisionOperations[]=$validated;
+        }
+    }
+}
 if ($installationPost) {
     $_SESSION['bd_install_notice'] = ['tenant' => $tenantId, 'client' => $clientId, 'agent' => (int)$installationAgent['id'],
         'flash' => bd_deploy_handle_request(db(), $installationAgent, $user, $_POST, $rawConfig)];
@@ -94,7 +114,7 @@ if (($_SESSION['bd_customer_notice']['tenant_id'] ?? null) === $tenantId
     $customerNotice = true; unset($_SESSION['bd_customer_notice']);
 }
 $customerCatalogue = null;
-if ($customerVisible && $query['tab'] === 'computers') {
+if ($customerVisible && in_array($query['tab'],['computers','products'],true)) {
     $result = mp_bd_customer_read($slug, $rawConfig);
     $customerCatalogue = $result['ok'] ? $result['data'] : null;
 }
@@ -159,7 +179,8 @@ if ($installationAgent !== null) {
 $model = compact('query', 'clientId', 'client', 'clients', 'clientNames', 'visibleAgents',
     'visibleEndpoints', 'summary', 'connected', 'packages', 'deployEnabled', 'deployments',
     'ledgerAvailable', 'agentLimitReached', 'customerVisible', 'customerCanMap', 'customerCatalogue',
-    'customerError', 'customerNotice', 'customerInventory', 'installationAgent', 'installationContext', 'installationReview', 'installationFlash');
+    'customerError', 'customerNotice', 'customerInventory', 'installationAgent', 'installationContext', 'installationReview', 'installationFlash',
+    'canProvision','provisionNotice','provisionOperations');
 layout_header('Bitdefender', $user, false);
 mp_bd_workspace_render($model);
 layout_footer();

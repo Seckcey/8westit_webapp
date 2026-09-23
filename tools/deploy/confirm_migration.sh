@@ -463,6 +463,13 @@ if [[ "$selection" == "repair_reconciliation" ]]; then
   echo "server migration tooling sync attestation accepted"
 fi
 
+if [[ "$selection" == "alert_ignores" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]]     || { echo "REFUSED: Alert ignores migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST ALERT IGNORES TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]]     || { echo "REFUSED: sync and hash-check the Alert ignores server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
+
 if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
   case "${MP_MIGRATION_SELECTION:-}" in
     phase4a4_approval_table)
@@ -588,6 +595,9 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
       ;;
     repair_reconciliation)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST REPAIR RECONCILIATION MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST REPAIR RECONCILIATION MIGRATION'"; exit 1; }
+      ;;
+    alert_ignores)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST ALERT IGNORES MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST ALERT IGNORES MIGRATION'"; exit 1; }
       ;;
     *)
       echo "REFUSED: unknown migration selection" >&2; exit 1 ;;

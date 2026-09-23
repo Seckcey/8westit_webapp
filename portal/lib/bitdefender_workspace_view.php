@@ -17,7 +17,7 @@ function mp_bd_workspace_render(array $m): void
         if ($endpoint['milepost_linked']) $byAgent[$endpoint['milepost_agent_id']] = $endpoint;
     }
     ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=2">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=3">
 <div class="bd-workspace">
   <div class="bd-heading">
     <div><h1><img class="bd-vendor-logo" src="assets/img/bitdefender-logo.png" alt="Bitdefender" width="192" height="30"></h1>
@@ -54,7 +54,19 @@ function mp_bd_workspace_render(array $m): void
     <p class="bd-scope">Viewing <?= e((string)$m['client']['name']) ?> · <a href="client.php?id=<?= $clientId ?>">Open client</a></p>
   <?php endif; ?>
 
+  <?php if (is_string($m['provisionNotice'] ?? null)): ?><p class="bd-notice" role="status"><?= e($m['provisionNotice']) ?></p><?php endif; ?>
+  <?php if (($m['canProvision'] ?? false)===true): ?>
+    <?php if (($m['provisionOperations'] ?? null)===null): ?><p class="bd-notice">Creation status could not be refreshed. Check again before submitting another creation.</p>
+    <?php elseif ($m['provisionOperations']!==[]): ?>
+    <details class="bd-provision-history" open><summary>Creation results</summary>
+      <?php foreach($m['provisionOperations'] as $op): ?><div class="bd-provision-result"><strong><?= e($op['name']) ?></strong><span><?= e(mp_bd_provision_status($op['state'])) ?></span>
+      <?php if ($op['state']!=='succeeded'): ?><form method="post" action="bitdefender_provision.php"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="client_id" value="<?= $clientId ?>"><input type="hidden" name="kind" value="<?= e($op['kind']) ?>"><input type="hidden" name="operation_ref" value="<?= e($op['operation_ref']) ?>"><button class="btn-ghost" type="submit">Check result</button></form><?php endif; ?></div><?php endforeach; ?>
+    </details>
+    <?php endif; ?>
+  <?php endif; ?>
   <?php if ($tab === 'products'): ?>
+    <?php /* Package creation is always scoped to a mapped client. */ ?>
+    <?php if (function_exists('mp_bd_provision_render') && isset($m['customerCatalogue']['bindings'][$m['client']['suite_customer_id'] ?? ''])) mp_bd_provision_render($m,'package'); ?>
     <div class="bd-section-head"><h2>Products & add-ons</h2><a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">View computers</a></div>
     <div class="bd-products">
       <section><h3>Endpoint protection</h3><p>Antimalware and the protection modules included in your approved package.</p><span>Choose from the available packages below.</span></section>
@@ -71,7 +83,7 @@ function mp_bd_workspace_render(array $m): void
       <div class="bd-empty"><strong><?= $m['deployEnabled'] ? 'Packages could not be read.' : 'Deployment connection is not enabled.' ?></strong>
         <p>An administrator can check the separate deployment connection. Existing protection reports remain available in Clients & computers.</p></div>
     <?php elseif ($m['packages'] === []): ?>
-      <div class="bd-empty"><strong>No eligible Windows packages were reported.</strong><p>Configure the intended company's installation package in GravityZone, then refresh this page.</p></div>
+      <div class="bd-empty"><strong>No eligible Windows packages were reported.</strong><p><?= ($m['canProvision'] ?? false) ? 'Select a connected client and use Create Package to prepare its installation package.' : 'An administrator can enable package creation and check this client’s deployment connection.' ?></p></div>
     <?php else: ?>
       <fieldset class="bd-module-filters"><legend>Find packages with these included modules</legend>
         <?php foreach ($modules as $key => $label): ?><label><input type="checkbox" data-bd-filter="<?= e($key) ?>"> <?= e($label) ?></label><?php endforeach; ?>

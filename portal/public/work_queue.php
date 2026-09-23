@@ -1,15 +1,14 @@
 <?php
 /**
- * Milepost — Phase 5.1: Technician Work Queue (READ-ONLY).
+ * Milepost — Technician Work Queue with durable operator ignore decisions.
  *
  * A cross-fleet "what needs attention now" page for daily MSP work: open alerts, offline devices,
  * pending/critical updates, and recently-failed jobs, in one prioritized, filterable list with fast
  * navigation to the existing device / alert / update / remote pages.
  *
  * It GATHERS via the existing read helpers (alerts_list, patch_fleet, the fleet agents query, and the
- * bounded failed-jobs reader) and hands the data to the PURE work_queue_snapshot(). It has no POST handler,
- * no form, no mutation/execution/activation control, and issues no JavaScript network request — the inline
- * script only filters already-rendered rows client-side. It changes nothing and runs nothing.
+ * bounded failed-jobs reader) and hands the data to the PURE work_queue_snapshot().
+ * CSRF-protected ignore forms post to attention_action.php; the inline script only filters rows.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
@@ -17,6 +16,7 @@ require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping se
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/work_queue.php';
+require_once __DIR__ . '/../lib/alert_ignore.php';
 
 enforce_https();
 $user = require_login();
@@ -42,8 +42,14 @@ foreach ($agents as $i => $r) {
 
 $patchOn     = patch_enabled();
 $patchFleet  = $patchOn ? patch_fleet() : [];
-$alerts      = alerts_list('active', 200);
+$alerts      = alerts_list('active', 200, true);
 $failedJobs  = work_queue_recent_failed_jobs(40);
+$agents = alert_ignore_queue_agents(db(),tenant_require(),$agents,$alerts);
+$canIgnore = in_array($user['role'] ?? '', ['admin','tech'],true) && alert_ignore_available(db());
+$ignoredRules = alert_ignore_rules(db(),tenant_require());
+$ignoredView = (string)($_GET['view'] ?? '') === 'ignored';
+$notice = $_SESSION['attention_notice'] ?? null;
+unset($_SESSION['attention_notice']);
 
 $snap = work_queue_snapshot($alerts, $patchFleet, $agents, $failedJobs, $patchOn);
 $historyView = (string)($_GET['view'] ?? '') === 'history';
@@ -56,13 +62,14 @@ $kindLabel = ['alert' => 'Alert', 'offline' => 'Computer check-in', 'patch' => '
 
 layout_header('Needs attention', $user);
 ?>
-<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>">
+<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-ignore1">
 <div class="attention-page">
 <div class="page-head attention-head">
   <div><p class="attention-eyebrow">Your next step</p><h2>Needs attention</h2></div>
   <a class="btn-sm btn-ghost" href="alerts.php">View all alerts</a>
 </div>
 <p class="page-sub">A clear place to start. Review an item to see what happened and decide what comes next.</p>
+<?php if (is_array($notice) && ($notice['tenant_id'] ?? null) === tenant_require()): ?><p role="status"><?= e($notice['message']) ?></p><?php endif; ?>
 <div class="attention-summary">
   <div class="stat-pills">
     <span class="pill"><b><?= (int)$snap['totals']['items'] ?></b> current items</span>
@@ -71,12 +78,30 @@ layout_header('Needs attention', $user);
   <p class="muted small attention-updated">Updated <?= e(gmdate('H:i')) ?> UTC <button type="button" id="wq-refresh" class="btn-sm btn-ghost">Refresh</button></p>
 </div>
 <nav class="attention-view-tabs" aria-label="Work queue view">
-  <a href="work_queue.php"<?= !$historyView ? ' aria-current="page"' : '' ?>>Current work <span><?= (int)$snap['totals']['items'] ?></span></a>
+  <a href="work_queue.php"<?= !$historyView && !$ignoredView ? ' aria-current="page"' : '' ?>>Current work <span><?= (int)$snap['totals']['items'] ?></span></a>
   <a href="work_queue.php?view=history"<?= $historyView ? ' aria-current="page"' : '' ?>>Older command history <span><?= (int)$snap['history_totals']['items'] ?></span></a>
+  <a href="work_queue.php?view=ignored"<?= $ignoredView ? ' aria-current="page"' : '' ?>>Manage ignored alerts <span><?= count($ignoredRules) ?></span></a>
 </nav>
 <p class="muted small attention-scope"><?php if ($historyView): ?>Command failures more than <?= (int)$snap['recent_failure_days'] ?> days old from the latest 40 recorded failures. This is history, not a claim that a computer still has a problem. Each computer’s Timeline keeps its earlier activity.<?php else: ?>Open computer alerts, missing check-ins, outstanding updates, and commands that failed in the last <?= (int)$snap['recent_failure_days'] ?> days. Unresolved alerts stay here regardless of age. <a href="alerts.php">Network incidents are in All alerts.</a><?php endif; ?></p>
 
-<?php if ($items === []): ?>
+<?php if ($ignoredView): ?>
+  <section class="card attention-list" aria-label="Ignored alerts">
+  <h3>Ignored alerts</h3><p>Decisions apply to everyone working in this tenant. Monitoring and alert history continue. Restore a decision to show matching active alerts again.</p>
+  <?php if (!$ignoredRules): ?><p>No ignored alerts.</p><?php endif; ?>
+  <?php foreach ($ignoredRules as $rule):
+      $target = $rule['scope'] === 'client' ? 'Client #' . (int)$rule['client_id'] : 'Device #' . (int)$rule['agent_id'];
+      foreach ($agents as $agent) {
+          if ($rule['scope'] === 'client' && (int)($agent['client_id'] ?? 0) === (int)$rule['client_id']) $target = (string)$agent['client_name'];
+          elseif ($rule['scope'] !== 'client' && (int)$agent['id'] === (int)$rule['agent_id']) $target = (string)(($agent['display_name'] ?? '') ?: $agent['hostname']);
+      }
+  ?>
+    <div class="attention-ignored-rule"><strong><?= e($rule['rule_key']) ?></strong> · <?= e($target) ?> · <?= e(['once'=>'This occurrence','device'=>'This device','client'=>'This client'][$rule['scope']] ?? '') ?>
+      <span class="muted small">Ignored <?= e($rule['created_at']) ?> UTC</span>
+      <?php if ($canIgnore): ?><form method="post" action="attention_action.php"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="restore"><input type="hidden" name="id" value="<?= (int)$rule['id'] ?>"><button class="btn-sm btn-ghost" type="submit">Restore</button></form><?php endif; ?>
+    </div>
+  <?php endforeach; ?>
+  </section>
+<?php elseif ($items === []): ?>
   <div class="mp-panel is-info attention-empty">
     <div class="mp-panel-title"><?= $historyView ? 'No older command failures in this view' : 'No current items in the available reports' ?></div>
     <div class="mp-panel-sub muted"><?= $historyView ? 'Open a computer’s Timeline to review its earlier activity.' : 'A source can be temporarily unavailable. Check the computer and alert pages if you are expecting an issue.' ?></div>
@@ -130,7 +155,13 @@ layout_header('Needs attention', $user);
           <td class="attention-item-copy" data-label="Issue"><span class="attention-kind muted small"><?= e($kl) ?></span><a class="attention-item-title" href="<?= e($it['href']) ?>"><?= e($it['title']) ?></a><p class="muted small"><?= e($it['detail']) ?></p><?php if ($it['kind'] === 'alert'): ?><span class="tag tag-st-<?= e($it['status_label']) ?>"><?= $it['status_label'] === 'acked' ? 'Being reviewed' : 'Open' ?></span><?php endif; ?><?php if ($it['technical_detail'] !== ''): ?><details class="attention-technical"><summary>Technical details</summary><p><?= nl2br(e($it['technical_detail'])) ?></p></details><?php endif; ?></td>
           <td data-label="Computer &amp; client"><?php if ($aid > 0): ?><a href="agent.php?id=<?= $aid ?>"><?= e($it['device']) ?></a><?php else: ?><?= e($it['device']) ?><?php endif; ?><span class="attention-client muted small"><?= e($it['client'] !== '' ? $it['client'] : 'No client assigned') ?></span></td>
           <td class="muted small attention-age" data-label="When"><span><?= e($it['age_context']) ?></span><time title="<?= e($it['at'] !== '' ? $it['at'] . ' UTC' : 'Time unavailable') ?>"><?= e($it['age_label']) ?></time></td>
-          <td class="attention-action"><a class="btn-sm btn-primary" href="<?= e($it['href']) ?>"><?= e($it['review_label']) ?></a><?php if ($it['kind'] === 'alert' && (int)($it['alert_id'] ?? 0) > 0): ?> <a class="btn-sm btn-ghost" href="westy_diag.php?alert_id=<?= (int)$it['alert_id'] ?>">Troubleshoot with Westy</a><?php endif; ?></td>
+          <td class="attention-action"><a class="btn-sm btn-primary" href="<?= e($it['href']) ?>"><?= e($it['review_label']) ?></a><?php if ($it['kind'] === 'alert' && (int)($it['alert_id'] ?? 0) > 0): ?> <a class="btn-sm btn-ghost" href="westy_diag.php?alert_id=<?= (int)$it['alert_id'] ?>">Troubleshoot with Westy</a>
+          <?php if ($canIgnore): ?><details class="attention-ignore"><summary class="btn-sm btn-ghost">Ignore</summary><form method="post" action="attention_action.php">
+            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="ignore"><input type="hidden" name="id" value="<?= (int)$it['alert_id'] ?>">
+            <p class="muted small">Applies only to this alert type.</p>
+            <button type="submit" name="scope" value="once">Ignore Once</button><button type="submit" name="scope" value="device">Ignore for this Device</button><button type="submit" name="scope" value="client"<?= $it['client'] === '' ? ' disabled title="Assign this device to a client first"' : '' ?>>Ignore for this Client</button>
+          </form></details><?php endif; ?>
+          <?php endif; ?></td>
         </tr>
       <?php endforeach; ?>
       <tr id="wq-nomatch" style="display:none"><td colspan="5" class="muted small"><?= e('No items match. Try another computer, client, or issue.') ?></td></tr>

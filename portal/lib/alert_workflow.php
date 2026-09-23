@@ -1,6 +1,7 @@
 <?php
 /** Smarter Alerts v1 — tenant-safe assignment and timed notification muting. */
 declare(strict_types=1);
+if (is_file(__DIR__ . '/alert_ignore.php')) require_once __DIR__ . '/alert_ignore.php';
 require_once __DIR__ . '/bootstrap.php';
 if (is_file(__DIR__ . '/tenancy.php')) require_once __DIR__ . '/tenancy.php';
 
@@ -169,6 +170,10 @@ function alert_workflow_mute(string $source, int $sourceId, int $minutes, int $a
 /** Dispatch-time truth check. Missing table/state/expired mute means deliver normally. */
 function alert_workflow_mute_reason(PDO $pdo, int $tenantId, string $source, int $sourceId, string $now): ?string
 {
+    if ($source === 'endpoint' && function_exists('alert_ignore_reason')) {
+        $ignore = alert_ignore_reason($pdo,$tenantId,$sourceId);
+        if ($ignore !== null) return $ignore;
+    }
     if (!alert_workflow_schema_available($pdo) || !in_array($source, MP_ALERT_WORKFLOW_SOURCES, true)) return null;
     $st = tenant_prepare($pdo,
         'SELECT muted_until FROM alert_workflows WHERE tenant_id=? AND source_type=? AND source_id=? AND muted_until>?', $tenantId);

@@ -17,6 +17,7 @@
  * X-8W-Service / X-8W-Timestamp / X-8W-Signature.
  */
 declare(strict_types=1);
+if (is_file(__DIR__ . '/alert_ignore.php')) require_once __DIR__ . '/alert_ignore.php';
 require_once __DIR__ . '/bootstrap.php';
 /* Phase 7 / T-5: the outbox INSERT routes through the seam with its lineage-derived tenant.
    Tolerant for the same hermetic-fixture reason as alerts.php — a fixture that actually reaches
@@ -70,6 +71,7 @@ function svc_notify_alert_event(PDO $pdo, int $alertId, string $event): void
                 || $tenantId !== $boundTenantId) {
                 throw new TenantLifecycleInvalid('svc enqueue lineage changed');
             }
+            if ($event === 'opened' && function_exists('alert_ignore_reason') && alert_ignore_reason($transactionPdo,$tenantId,$alertId) !== null) return;
             $payload = svc_build_payload($lockedRow, $event);
             if ($payload === null) return;
             tenant_query($transactionPdo,
@@ -243,6 +245,12 @@ function svc_dispatch_due(PDO $pdo, int $limit = 10, ?callable $sender = null): 
                 $lock->execute([(int)$candidate['id'], $tenantId, $now]);
                 $row = $lock->fetch();
                 if (!is_array($row)) return null;
+
+                if (($row['event'] ?? '') === 'opened' && function_exists('alert_ignore_reason') && alert_ignore_reason($transactionPdo,$tenantId,(int)$row['alert_id']) !== null) {
+                    tenant_query($transactionPdo,'UPDATE svc_outbox SET attempts=max_attempts,last_error=? WHERE id=? AND tenant_id=? AND delivered_at IS NULL',
+                        ['Ignored by operator',(int)$row['id'],$tenantId],$tenantId);
+                    return null;
+                }
 
                 $err = null;
                 if ($sender((string)$row['payload_json'], $err)) {

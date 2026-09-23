@@ -1,0 +1,22 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/../lib/auth.php';
+require_once __DIR__ . '/../lib/tenancy.php';
+require_once __DIR__ . '/../lib/alert_ignore.php';
+enforce_https();
+$user = require_login();
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') { http_response_code(405); exit('POST required'); }
+csrf_check();
+if (!in_array($user['role'] ?? '', ['admin','tech'], true)) { http_response_code(403); exit('Operator access required'); }
+$tid = tenant_require();
+$action = (string)($_POST['action'] ?? '');
+$id = (int)($_POST['id'] ?? 0);
+$scope = (string)($_POST['scope'] ?? '');
+try {
+    $ok = $action === 'restore'
+        ? alert_ignore_restore(db(),$tid,$id,(int)$user['id'])
+        : ($action === 'ignore' && alert_ignore_save(db(),$tid,$id,$scope,(int)$user['id']));
+    if ($ok) audit((int)$user['id'],null,'alert_ignore_' . $action,'id=' . $id . ' scope=' . $scope);
+} catch (Throwable $e) { $ok = false; }
+$_SESSION['attention_notice'] = ['tenant_id'=>$tid,'message'=>$ok ? ($action === 'restore' ? 'Ignore removed. Matching active alerts can appear again.' : 'Alert ignored. Monitoring and history are retained.') : 'The change could not be saved. Refresh and try again.'];
+header('Location: work_queue.php' . ($action === 'restore' ? '?view=ignored' : ''),true,303);

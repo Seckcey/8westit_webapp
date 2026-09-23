@@ -1,0 +1,107 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/bitdefender_customers.php';
+
+const MP_BD_PROVISION_MODULES = ['antimalware'=>'Antimalware','advancedThreatControl'=>'Advanced Threat Control','advancedAntiExploit'=>'Advanced Anti-Exploit','networkAttackDefense'=>'Network Attack Defense','firewall'=>'Firewall','contentControl'=>'Web protection','deviceControl'=>'Device Control','edrSensor'=>'EDR Sensor'];
+
+function mp_bd_provision_config(array $raw): ?array
+{
+    $config = mp_bd_customer_config($raw);
+    if ($config === null || ($raw['customer_provisioning_enabled'] ?? null) !== true) return null;
+    $key = $raw['customer_provisioning_key_id'] ?? null;
+    $secret = $raw['customer_provisioning_hmac_secret'] ?? null;
+    if (!is_string($key) || preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/D',$key) !== 1
+        || !is_string($secret) || strlen($secret)<32 || strlen($secret)>256 || preg_match('/[\x00-\x1F\x7F]/',$secret)) return null;
+    foreach (['','action_','deploy_','customer_mapping_'] as $prefix) {
+        if ($key === ($raw[$prefix.'key_id'] ?? '') || hash_equals((string)($raw[$prefix.'hmac_secret'] ?? ''),$secret)) return null;
+    }
+    $config['key_id']=$key; $config['hmac_secret']=$secret;
+    $config['can_mutate']=false;
+    $config['post_routes']=['customer_create','customer_package_create','customer_provision_reconcile'];
+    $config['timeout_seconds']=90;
+    return $config;
+}
+
+function mp_bd_provision_payload(array $input,array $user): ?array
+{
+    if (($user['role'] ?? '') !== 'admin' || (int)($user['id'] ?? 0)<=0) return null;
+    foreach (['kind','name','confirmation'] as $key) if (!is_string($input[$key] ?? null)) return null;
+    foreach (['description','protection_model'] as $key) if (isset($input[$key]) && !is_string($input[$key])) return null;
+    $kind=$input['kind']; $name=trim($input['name']);
+    if ($name==='' || strlen($name)>255 || preg_match('/[\x00-\x1F\x7F]/',$name)) return null;
+    $out=['name'=>$name,'description'=>'','protection_model'=>'','modules'=>(object)[],
+        'remove_competitors'=>false,'scan_before_install'=>false,
+        'actor'=>['type'=>'milepost_user','id'=>(string)(int)$user['id'],'role'=>'admin'],
+        'correlation_id'=>'mp-provision-'.bin2hex(random_bytes(12)),'confirmation'=>$input['confirmation']];
+    if ($kind==='company') {
+        if (mb_strlen($name)>64 || $input['confirmation']!=='CREATE BITDEFENDER CLIENT'
+            || !in_array($input['protection_model'] ?? '',['mspSecureEssentials','mspSecure','mspSecurePlus','mspSecureExtra'],true)) return null;
+        $out['protection_model']=$input['protection_model'];
+    } elseif ($kind==='package') {
+        if ($input['confirmation']!=='CREATE BITDEFENDER PACKAGE') return null;
+        $description=trim($input['description'] ?? '');
+        if (strlen($description)>255 || preg_match('/[\x00-\x1F\x7F]/',$description)) return null;
+        $selected=$input['modules'] ?? [];
+        if (!is_array($selected) || !array_is_list($selected)) return null;
+        foreach ($selected as $module) if (!is_string($module) || !isset(MP_BD_PROVISION_MODULES[$module])) return null;
+        if (!in_array('antimalware',$selected,true)) return null;
+        $out['description']=$description; $out['modules']=[];
+        foreach (MP_BD_PROVISION_MODULES as $module=>$label) $out['modules'][$module]=in_array($module,$selected,true);
+        foreach (['remove_competitors','scan_before_install'] as $key) {
+            if (isset($input[$key]) && $input[$key]!=='1') return null;
+            $out[$key]=isset($input[$key]);
+        }
+    } else return null;
+    return $out;
+}
+
+function mp_bd_provision_operation(mixed $raw,string $customer): ?array
+{
+    if (!is_array($raw) || !mp_security_gateway_keys_exact($raw,['operation_ref','customer_id','kind','name','state','created_at','updated_at'],['error_code','object_ref'])
+        || ($raw['customer_id'] ?? '')!==$customer || !is_string($raw['operation_ref']) || preg_match('/^op_[a-f0-9]{32}$/D',$raw['operation_ref'])!==1
+        || !in_array($raw['kind'],['company','package'],true) || !in_array($raw['state'],['creating','created','succeeded','failed','unknown'],true)
+        || !is_string($raw['name']) || strlen($raw['name'])>255
+        || mp_security_gateway_timestamp($raw['created_at'])===null || mp_security_gateway_timestamp($raw['updated_at'])===null) return null;
+    if (isset($raw['object_ref']) && !mp_security_gateway_reference_valid($raw['object_ref'],$raw['kind']==='company'?'company':'package')) return null;
+    if (isset($raw['error_code']) && !in_array($raw['error_code'],['creation_outcome_unknown','provider_rejected_creation','audit_unavailable'],true)) return null;
+    return $raw;
+}
+
+function mp_bd_provision_status(string $state): string
+{
+    return match($state) {
+        'succeeded'=>'Verified and ready',
+        'created'=>'Created in Bitdefender; verification or connection still pending',
+        'creating'=>'Creation submitted; refresh to check the result',
+        'failed'=>'Creation was not accepted. Review the connection and product, then submit the form again to retry',
+        default=>'Outcome unknown; review existing companies or packages before any further creation',
+    };
+}
+
+function mp_bd_provision_render(array $m,string $kind): void
+{
+    if (($m['canProvision'] ?? false)!==true || ($m['client'] ?? null)===null) return;
+    $client=$m['client']; $isCompany=$kind==='company';
+    $title=$isCompany?'Create in GravityZone & Connect':'Create Package';
+    $confirmation=$isCompany?'CREATE BITDEFENDER CLIENT':'CREATE BITDEFENDER PACKAGE';
+    ?>
+    <details class="bd-provision"><summary class="btn-primary"><?= e($title) ?></summary>
+    <form method="post" action="bitdefender_provision.php" class="bd-company-form">
+      <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="client_id" value="<?= (int)$client['id'] ?>"><input type="hidden" name="kind" value="<?= e($kind) ?>">
+      <p><?= $isCompany?'Create a managed customer company and connect it to this Milepost client.':'Create an installation package for this client. It becomes available after Bitdefender confirms it.' ?></p>
+      <label><?= $isCompany?'Company name':'Package name' ?><input name="name" required maxlength="<?= $isCompany?64:255 ?>" value="<?= e($client['name'].($isCompany?'':' - Windows')) ?>"></label>
+      <?php if ($isCompany): ?>
+      <label>Monthly protection product<select name="protection_model" required><option value="mspSecureEssentials">Secure Essentials</option><option value="mspSecure">Secure</option><option value="mspSecurePlus" selected>Secure Plus</option><option value="mspSecureExtra">Secure Extra</option></select></label>
+      <p class="bd-help">Uses the partner's monthly subscription pool. Usage is billed under your Bitdefender agreement. The product must be available on your partner account.</p>
+      <?php else: ?>
+      <label>Description<input name="description" maxlength="255"></label>
+      <fieldset><legend>Protection modules</legend><?php foreach(MP_BD_PROVISION_MODULES as $key=>$label): ?><label><input type="checkbox" name="modules[]" value="<?= e($key) ?>"<?= in_array($key,['antimalware','advancedThreatControl','advancedAntiExploit','networkAttackDefense','edrSensor'],true)?' checked':'' ?>> <?= e($label) ?></label><?php endforeach; ?></fieldset>
+      <label><input type="checkbox" name="remove_competitors" value="1"> Remove competing antivirus during installation</label>
+      <label><input type="checkbox" name="scan_before_install" value="1"> Scan before installation</label>
+      <p class="bd-help">Antimalware is required. Select EDR Sensor for EDR coverage. Creating a package does not install it; choose a computer and review installation separately.</p>
+      <?php endif; ?>
+      <label>Type <?= e($confirmation) ?> to confirm<input name="confirmation" required autocomplete="off" placeholder="<?= e($confirmation) ?>"></label>
+      <button class="btn-primary" type="submit"><?= e($title) ?></button>
+    </form></details>
+    <?php
+}

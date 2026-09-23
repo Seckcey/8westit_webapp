@@ -118,6 +118,7 @@ function work_queue_snapshot(array $alerts, array $patchFleet, array $agents, ar
 
     // --- Open/acked alerts. ---------------------------------------------------------------------------
     foreach ($alerts as $al) {
+        if (!empty($al['is_ignored'])) continue;
         $status = in_array($al['status'] ?? '', MP_EVENT_ALERT_STATUS, true) ? (string)$al['status'] : 'open';
         if ($status === 'resolved') continue;   // the queue is what still needs attention
         $sev  = mp_event_alert_sev($al['severity'] ?? '');   // the shared event-model whitelist
@@ -133,7 +134,7 @@ function work_queue_snapshot(array $alerts, array $patchFleet, array $agents, ar
 
     // --- Offline / not-recently-seen devices. ---------------------------------------------------------
     foreach ($agents as $a) {
-        if (!empty($a['_online'])) continue;
+        if (!empty($a['_online']) || !empty($a['_ignore_offline'])) continue;
         $aid = (int)($a['id'] ?? 0);
         if ($aid <= 0) continue;
         $items[] = $mk('offline', 'warning', 'This computer has not checked in', 'It may be turned off or disconnected. Check with the person using it.', $aid, (string)($a['last_seen_at'] ?? ''), 'agent.php?id=' . $aid, 'offline');

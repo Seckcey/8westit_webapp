@@ -678,6 +678,10 @@ return [
         // Client/company visibility and mapping need Security Gateway migration 005 first.
         'customer_companies_enabled' => false,
         'customer_mapping_enabled' => false,
+        // Separate admin-only company/package creation identity. Enable after gateway migration 007.
+        'customer_provisioning_enabled' => false,
+        'customer_provisioning_key_id' => '',
+        'customer_provisioning_hmac_secret' => '',
         'customer_tenant_slugs' => [],
         'customer_mapping_key_id' => '',
         'customer_mapping_hmac_secret' => '',
