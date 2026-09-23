@@ -48,7 +48,7 @@ This is workspace/owner provisioning. General managed-client Add Client identity
 
 Reviewed operational scripts and evidence are retained in the protected server backup paths. Unrelated dirty local work was preserved. All builds occurred on Coastline.
 
-Own disposable Coastline containers: suite-onboarding-pg, suite-onboarding-mysql, suite-onboarding-cm-pg; stop these after remaining tests. Never start the old Coastline Logbook/Cloudline production copies or desktop Docker. Four verified task transfer image archives were removed from production /tmp after load/release verification, reclaiming 716,943,804 bytes. Root filesystem was 72% used with 3.9 GB available afterward. All production rollback images and backups were retained.
+Own disposable Coastline containers suite-onboarding-pg, suite-onboarding-mysql and suite-onboarding-cm-pg were stopped after testing; all three were verified running=false. Never start the old Coastline Logbook/Cloudline production copies or desktop Docker. Four verified task transfer image archives were removed from production /tmp after load/release verification, reclaiming 716,943,804 bytes. Root filesystem was 72% used with 3.9 GB available afterward. All production rollback images and backups were retained.
 
 The original audit is a pre-activation snapshot. This record does not claim full task completion.
 
