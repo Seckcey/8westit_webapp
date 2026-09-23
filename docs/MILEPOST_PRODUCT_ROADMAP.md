@@ -8,6 +8,18 @@ here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-09-23 UTC.
 
+### Central private device read boundary — live owner canary verified
+
+The dedicated read service shipped through PR #516 and protected release `35830723736`, and
+remains unchanged in the newer Milepost release `d774a4e2e7d68557c4a8ba112983a68dae032b43`.
+One explicitly selected owner is bound to 8 West Ventures, LLC through independent ID, Central
+and Milepost records. Live reads returned exactly that customer's three active devices; another
+customer's device, wrong ownership/version and tampered references were denied. Ordinary user
+sign-in/MFA reached the same list, detail and refresh in Central. The user's existing suite-owner
+role is preserved. This route creates no device action, ticket, invoice or provider call, and never
+claims current protection from historical receipts. This is private read-only acceptance, not paid
+Central readiness. See the [release record](CENTRAL_DEVICES_RELEASE_2026_09_23.md).
+
 ### Autonomous service first build — internal pilot active
 
 Frankie authorized the first implementation toward unattended routine support.
