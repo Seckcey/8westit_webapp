@@ -608,6 +608,7 @@ jobs:
         run: |
           set -euo pipefail
           php portal/tests/logbook_export_test.php
+          php portal/tests/central_devices_test.php
 
   portal-db-tenancy:
     name: Two-tenant DB isolation suite
@@ -657,6 +658,7 @@ jobs:
           php portal/tests/bitdefender_deployments_migration_mysql_test.php
           php portal/tests/bitdefender_customer_deployments_migration_mysql_test.php
           php tools/deploy/tests/self_healing_v2_migration_db_test.php
+          php tools/deploy/tests/central_devices_migration_test.php
           php tools/deploy/tests/self_healing_v2_runtime_db_test.php
           php tools/deploy/tests/script_catalog_provenance_migration_db_test.php
           php tools/deploy/tests/script_community_foundation_migration_db_test.php
