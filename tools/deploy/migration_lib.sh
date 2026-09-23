@@ -753,6 +753,10 @@ mpm_verify_file() {
     mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_CENTRAL_DEVICES}-byte blob: refused"
   fi
 
+  if [[ "$id" == "$MPM_ID_MANAGED_PROVIDERS" && "$size" != "$MPM_SIZE_BYTES_MANAGED_PROVIDERS" ]]; then
+    mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_MANAGED_PROVIDERS}-byte blob: refused"
+  fi
+
   local want_full got_full want_exec got_exec
   want_full="$(mpm_field "$id" full_sha256)"
   got_full="$(mp_sha256 "$file")"

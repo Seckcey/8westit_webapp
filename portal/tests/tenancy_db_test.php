@@ -400,6 +400,7 @@ $ddl = [
         tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE bitdefender_customer_deployments (deployment_id BIGINT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+    "CREATE TABLE suite_managed_providers (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE central_device_accounts (account_ref CHAR(36) PRIMARY KEY,
         tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE alert_ignores (id BIGINT PRIMARY KEY,tenant_id INT NOT NULL,

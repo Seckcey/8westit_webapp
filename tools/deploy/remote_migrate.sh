@@ -2093,6 +2093,7 @@ if [[ "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ]]; then
 fi
 if [[ "$MIG_ID" == "$MPM_ID_MANAGED_PROVIDERS" ]]; then
   # The app's pre-existing identities/events are retained by the pinned applier.
+  # shellcheck disable=SC2016  # single-quoted PHP variables are intentional
   printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '
     $j=json_decode(stream_get_contents(STDIN),true);
     exit(($j["schema_ok"]??false)===true && ($j["drift"]??true)===false

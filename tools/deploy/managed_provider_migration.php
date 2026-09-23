@@ -188,7 +188,11 @@ try {
         $path=$arg('--out')??'';$fd=fopen($path,'x');if($fd===false)throw new RuntimeException('backup defaults creation failed');
         chmod($path,0600);
         $quote=static fn(string $v):string=>'"'.str_replace(['\\','"'],['\\\\','\\"'],$v).'"';
-        fwrite($fd,"[client]\nhost=".$quote($db['host'])."\nport=".(int)($db['port']??3306)."\nuser=".$quote($db['user'])."\npassword=".$quote($db['pass'])."\n");fclose($fd);echo $db['name'],"\n";exit;
+        $values = ['host'=>$quote($db['host']), 'port'=>(int)($db['port']??3306),
+            'user'=>$quote($db['user']), 'password'=>$quote($db['pass'])];
+        $lines = ['[client]'];
+        foreach ($values as $key=>$value) $lines[] = $key.'='.$value;
+        fwrite($fd,implode("\n",$lines)."\n");fclose($fd);echo $db['name'],"\n";exit;
     }
     $admin=in_array('--admin-socket',$args,true);
     if($admin && (!function_exists('posix_geteuid') || posix_geteuid()!==0))throw new RuntimeException('root required');

@@ -336,7 +336,9 @@ $masterArgs = $args(
     '8 West Lifestyle Test', 2, 'master-refused', 'master@example.com'
 );
 $master = $run($masterArgs, 'plan');
-mciu_check($other['exit_code'] === 2 && $master['exit_code'] === 2,
+mciu_check($other['exit_code'] === 1 && $other['payload']['error'] === 'operation_refused'
+    && $master['exit_code'] === 2
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_bindings WHERE tenant_id=2')->fetchColumn() === 1,
     'non-provider tenancy and the master customer UUID are refused before any identity write');
 
 $staleVersionArgs = array_map(

@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+// Invoked on demand by the suite coordinator at
+// /srv/8west/apps/milepost/current/cron/managed_provider_register.php; no independent cron schedule.
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/../lib/bootstrap.php';
 require_once __DIR__ . '/../lib/suite_workspace_manifest.php';
