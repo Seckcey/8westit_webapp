@@ -238,7 +238,7 @@ if (!mkdir($libDir, 0700, true) || !mkdir($configDir, 0700, true)) {
     fwrite(STDERR, "Could not create fixture.\n"); exit(2);
 }
 foreach ([
-    'bootstrap.php','tenancy.php','managed_customer.php',
+    'bootstrap.php','tenancy.php','managed_customer.php','suite_managed_provider.php',
     'managed_customer_identity_v2.php','managed_customer_identity.php',
 ] as $file) {
     if (!copy($root . '/portal/lib/' . $file, $libDir . '/' . $file)) {

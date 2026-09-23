@@ -49,7 +49,7 @@ $configDir = $fixture . DIRECTORY_SEPARATOR . 'portal' . DIRECTORY_SEPARATOR . '
 if (!mkdir($libDir, 0700, true) || !mkdir($configDir, 0700, true)) {
     fwrite(STDERR, "Could not create fixture.\n"); exit(2);
 }
-foreach (['bootstrap.php', 'tenancy.php', 'managed_customer.php', 'managed_customer_identity_v2.php'] as $file) {
+foreach (['bootstrap.php', 'tenancy.php', 'managed_customer.php', 'suite_managed_provider.php', 'managed_customer_identity_v2.php'] as $file) {
     if (!copy($repoRoot . DIRECTORY_SEPARATOR . 'portal' . DIRECTORY_SEPARATOR . 'lib'
         . DIRECTORY_SEPARATOR . $file, $libDir . DIRECTORY_SEPARATOR . $file)) {
         fwrite(STDERR, "Could not copy fixture library.\n"); exit(2);
@@ -164,7 +164,7 @@ check(!mp_managed_customer_identity_v2_payload_valid($masterPayload)
     && !mp_managed_customer_identity_v2_payload_valid($missingIdentityPayload),
     'validator blocks the master customer and refuses added or missing fields');
 check(!mp_managed_customer_identity_v2_payload_valid(array_replace($identityPayload, ['schema_version' => '2']))
-    && !mp_managed_customer_identity_v2_payload_valid(array_replace($identityPayload, ['provider_tenant_slug' => 'other']))
+    && !mp_managed_customer_identity_v2_payload_valid(array_replace($identityPayload, ['provider_tenant_slug' => 'Other!']))
     && !mp_managed_customer_identity_v2_payload_valid(array_replace($identityPayload, ['identity_tenant_slug' => '8west']))
     && !mp_managed_customer_identity_v2_payload_valid(array_replace($identityPayload, ['owner_role' => 'msp_owner']))
     && !mp_managed_customer_identity_v2_payload_valid(array_replace($identityPayload, ['weekly_report_email' => 'Reports@example.com']))
@@ -178,6 +178,9 @@ check(!mp_managed_customer_identity_v2_payload_valid(array_replace($identityPayl
         1609459200
     ),
     'validator refuses coerced/provider fields, provider/customer slug collisions, elevated roles, bad text/email, and unsafe timestamps');
+check(mp_managed_customer_identity_v2_payload_valid(array_replace($identityPayload, ['provider_tenant_slug' => 'other']))
+    && !mp_managed_customer_identity_v2_payload_valid(array_replace($identityPayload, ['provider_tenant_slug' => 'other', 'identity_tenant_slug' => 'other'])),
+    'strict external provider payloads remain valid while equal provider/client slugs refuse');
 $allReservedIdentitySlugsBlocked = true;
 foreach (MP_MANAGED_CUSTOMER_IDENTITY_V2_RESERVED_SLUGS as $reservedIdentitySlug) {
     if (!throws(fn() => mp_managed_customer_identity_v2_payload(
