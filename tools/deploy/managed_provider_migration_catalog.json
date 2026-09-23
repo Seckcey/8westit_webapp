@@ -1,0 +1,650 @@
+[
+    {
+        "tables": {
+            "managed_customer_identity_bindings": "d96ad11e5c3624ead44029e93b45602f20c707c9d262536164d2d54e0b3ab6db",
+            "managed_customer_identity_outbox": "848052990bddf0959dbfb5b3bdf972ba41f418f5a5eb2813de16055f82c617d9",
+            "suite_managed_providers": null
+        },
+        "triggers": {
+            "trg_mci_binding_no_delete": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "DELETE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_binding_no_update": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "UPDATE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_outbox_business_immutable": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "UPDATE",
+                "dc938865e2170402f401022bdfd06ca20ea81234188e2a7a61df255a16436a5a"
+            ],
+            "trg_mci_outbox_insert_guard": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "INSERT",
+                "99c6f12893994667e429033e55d5a7adca268423fbabc3318def326bee162572"
+            ],
+            "trg_mci_outbox_no_delete": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "DELETE",
+                "93f2d394f8e7adc5b4068a8ae5474c77dd6b06f5be25fa15fadad472f36d7337"
+            ]
+        },
+        "routines": []
+    },
+    {
+        "tables": {
+            "managed_customer_identity_bindings": "d96ad11e5c3624ead44029e93b45602f20c707c9d262536164d2d54e0b3ab6db",
+            "managed_customer_identity_outbox": "848052990bddf0959dbfb5b3bdf972ba41f418f5a5eb2813de16055f82c617d9",
+            "suite_managed_providers": null
+        },
+        "triggers": {
+            "trg_mci_binding_no_delete": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "DELETE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_binding_no_update": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "UPDATE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_outbox_business_immutable": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "UPDATE",
+                "dc938865e2170402f401022bdfd06ca20ea81234188e2a7a61df255a16436a5a"
+            ],
+            "trg_mci_outbox_insert_guard": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "INSERT",
+                "99c6f12893994667e429033e55d5a7adca268423fbabc3318def326bee162572"
+            ],
+            "trg_mci_outbox_no_delete": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "DELETE",
+                "93f2d394f8e7adc5b4068a8ae5474c77dd6b06f5be25fa15fadad472f36d7337"
+            ]
+        },
+        "routines": []
+    },
+    {
+        "tables": {
+            "managed_customer_identity_bindings": "d96ad11e5c3624ead44029e93b45602f20c707c9d262536164d2d54e0b3ab6db",
+            "managed_customer_identity_outbox": "848052990bddf0959dbfb5b3bdf972ba41f418f5a5eb2813de16055f82c617d9",
+            "suite_managed_providers": null
+        },
+        "triggers": {
+            "trg_mci_binding_no_delete": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "DELETE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_binding_no_update": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "UPDATE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_outbox_business_immutable": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "UPDATE",
+                "dc938865e2170402f401022bdfd06ca20ea81234188e2a7a61df255a16436a5a"
+            ],
+            "trg_mci_outbox_insert_guard": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "INSERT",
+                "99c6f12893994667e429033e55d5a7adca268423fbabc3318def326bee162572"
+            ],
+            "trg_mci_outbox_no_delete": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "DELETE",
+                "93f2d394f8e7adc5b4068a8ae5474c77dd6b06f5be25fa15fadad472f36d7337"
+            ]
+        },
+        "routines": []
+    },
+    {
+        "tables": {
+            "managed_customer_identity_bindings": "d96ad11e5c3624ead44029e93b45602f20c707c9d262536164d2d54e0b3ab6db",
+            "managed_customer_identity_outbox": "848052990bddf0959dbfb5b3bdf972ba41f418f5a5eb2813de16055f82c617d9",
+            "suite_managed_providers": "b4503f738b69a58c28757c80b7e68b783b04b861391fa0d949e13ac81607704b"
+        },
+        "triggers": {
+            "trg_mci_binding_no_delete": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "DELETE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_binding_no_update": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "UPDATE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_outbox_business_immutable": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "UPDATE",
+                "dc938865e2170402f401022bdfd06ca20ea81234188e2a7a61df255a16436a5a"
+            ],
+            "trg_mci_outbox_insert_guard": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "INSERT",
+                "99c6f12893994667e429033e55d5a7adca268423fbabc3318def326bee162572"
+            ],
+            "trg_mci_outbox_no_delete": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "DELETE",
+                "93f2d394f8e7adc5b4068a8ae5474c77dd6b06f5be25fa15fadad472f36d7337"
+            ]
+        },
+        "routines": []
+    },
+    {
+        "tables": {
+            "managed_customer_identity_bindings": "d96ad11e5c3624ead44029e93b45602f20c707c9d262536164d2d54e0b3ab6db",
+            "managed_customer_identity_outbox": "848052990bddf0959dbfb5b3bdf972ba41f418f5a5eb2813de16055f82c617d9",
+            "suite_managed_providers": "b4503f738b69a58c28757c80b7e68b783b04b861391fa0d949e13ac81607704b"
+        },
+        "triggers": {
+            "suite_managed_provider_immutable": [
+                "suite_managed_providers",
+                "BEFORE",
+                "UPDATE",
+                "bed5f8635ba0191a6f1fcbb3635c389f65e28eefb82c304890591410ec4bd268"
+            ],
+            "trg_mci_binding_no_delete": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "DELETE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_binding_no_update": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "UPDATE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_outbox_business_immutable": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "UPDATE",
+                "dc938865e2170402f401022bdfd06ca20ea81234188e2a7a61df255a16436a5a"
+            ],
+            "trg_mci_outbox_insert_guard": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "INSERT",
+                "99c6f12893994667e429033e55d5a7adca268423fbabc3318def326bee162572"
+            ],
+            "trg_mci_outbox_no_delete": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "DELETE",
+                "93f2d394f8e7adc5b4068a8ae5474c77dd6b06f5be25fa15fadad472f36d7337"
+            ]
+        },
+        "routines": []
+    },
+    {
+        "tables": {
+            "managed_customer_identity_bindings": "d96ad11e5c3624ead44029e93b45602f20c707c9d262536164d2d54e0b3ab6db",
+            "managed_customer_identity_outbox": "848052990bddf0959dbfb5b3bdf972ba41f418f5a5eb2813de16055f82c617d9",
+            "suite_managed_providers": "b4503f738b69a58c28757c80b7e68b783b04b861391fa0d949e13ac81607704b"
+        },
+        "triggers": {
+            "suite_managed_provider_immutable": [
+                "suite_managed_providers",
+                "BEFORE",
+                "UPDATE",
+                "bed5f8635ba0191a6f1fcbb3635c389f65e28eefb82c304890591410ec4bd268"
+            ],
+            "suite_managed_provider_no_delete": [
+                "suite_managed_providers",
+                "BEFORE",
+                "DELETE",
+                "53f5a386a12564878f3785691ef3c6691f1d00f349bee50d172e648a1951ddef"
+            ],
+            "trg_mci_binding_no_delete": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "DELETE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_binding_no_update": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "UPDATE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_outbox_business_immutable": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "UPDATE",
+                "dc938865e2170402f401022bdfd06ca20ea81234188e2a7a61df255a16436a5a"
+            ],
+            "trg_mci_outbox_insert_guard": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "INSERT",
+                "99c6f12893994667e429033e55d5a7adca268423fbabc3318def326bee162572"
+            ],
+            "trg_mci_outbox_no_delete": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "DELETE",
+                "93f2d394f8e7adc5b4068a8ae5474c77dd6b06f5be25fa15fadad472f36d7337"
+            ]
+        },
+        "routines": []
+    },
+    {
+        "tables": {
+            "managed_customer_identity_bindings": "d96ad11e5c3624ead44029e93b45602f20c707c9d262536164d2d54e0b3ab6db",
+            "managed_customer_identity_outbox": "848052990bddf0959dbfb5b3bdf972ba41f418f5a5eb2813de16055f82c617d9",
+            "suite_managed_providers": "b4503f738b69a58c28757c80b7e68b783b04b861391fa0d949e13ac81607704b"
+        },
+        "triggers": {
+            "suite_managed_provider_immutable": [
+                "suite_managed_providers",
+                "BEFORE",
+                "UPDATE",
+                "bed5f8635ba0191a6f1fcbb3635c389f65e28eefb82c304890591410ec4bd268"
+            ],
+            "suite_managed_provider_insert_guard": [
+                "suite_managed_providers",
+                "BEFORE",
+                "INSERT",
+                "743804d751c2c65897b55e223819d593f5681b03c098a34882dde785b69747a7"
+            ],
+            "suite_managed_provider_no_delete": [
+                "suite_managed_providers",
+                "BEFORE",
+                "DELETE",
+                "53f5a386a12564878f3785691ef3c6691f1d00f349bee50d172e648a1951ddef"
+            ],
+            "trg_mci_binding_no_delete": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "DELETE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_binding_no_update": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "UPDATE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_outbox_business_immutable": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "UPDATE",
+                "dc938865e2170402f401022bdfd06ca20ea81234188e2a7a61df255a16436a5a"
+            ],
+            "trg_mci_outbox_insert_guard": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "INSERT",
+                "99c6f12893994667e429033e55d5a7adca268423fbabc3318def326bee162572"
+            ],
+            "trg_mci_outbox_no_delete": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "DELETE",
+                "93f2d394f8e7adc5b4068a8ae5474c77dd6b06f5be25fa15fadad472f36d7337"
+            ]
+        },
+        "routines": []
+    },
+    {
+        "tables": {
+            "managed_customer_identity_bindings": "d96ad11e5c3624ead44029e93b45602f20c707c9d262536164d2d54e0b3ab6db",
+            "managed_customer_identity_outbox": "848052990bddf0959dbfb5b3bdf972ba41f418f5a5eb2813de16055f82c617d9",
+            "suite_managed_providers": "b4503f738b69a58c28757c80b7e68b783b04b861391fa0d949e13ac81607704b"
+        },
+        "triggers": {
+            "suite_managed_provider_immutable": [
+                "suite_managed_providers",
+                "BEFORE",
+                "UPDATE",
+                "bed5f8635ba0191a6f1fcbb3635c389f65e28eefb82c304890591410ec4bd268"
+            ],
+            "suite_managed_provider_insert_guard": [
+                "suite_managed_providers",
+                "BEFORE",
+                "INSERT",
+                "743804d751c2c65897b55e223819d593f5681b03c098a34882dde785b69747a7"
+            ],
+            "suite_managed_provider_lease_guard": [
+                "suite_managed_providers",
+                "BEFORE",
+                "UPDATE",
+                "44b3026b9706c991a70d1690805f0eba5f9c81b22f7e83ebf1810c16916d1894"
+            ],
+            "suite_managed_provider_no_delete": [
+                "suite_managed_providers",
+                "BEFORE",
+                "DELETE",
+                "53f5a386a12564878f3785691ef3c6691f1d00f349bee50d172e648a1951ddef"
+            ],
+            "trg_mci_binding_no_delete": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "DELETE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_binding_no_update": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "UPDATE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_outbox_business_immutable": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "UPDATE",
+                "dc938865e2170402f401022bdfd06ca20ea81234188e2a7a61df255a16436a5a"
+            ],
+            "trg_mci_outbox_insert_guard": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "INSERT",
+                "99c6f12893994667e429033e55d5a7adca268423fbabc3318def326bee162572"
+            ],
+            "trg_mci_outbox_no_delete": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "DELETE",
+                "93f2d394f8e7adc5b4068a8ae5474c77dd6b06f5be25fa15fadad472f36d7337"
+            ]
+        },
+        "routines": []
+    },
+    {
+        "tables": {
+            "managed_customer_identity_bindings": "d96ad11e5c3624ead44029e93b45602f20c707c9d262536164d2d54e0b3ab6db",
+            "managed_customer_identity_outbox": "848052990bddf0959dbfb5b3bdf972ba41f418f5a5eb2813de16055f82c617d9",
+            "suite_managed_providers": "b4503f738b69a58c28757c80b7e68b783b04b861391fa0d949e13ac81607704b"
+        },
+        "triggers": {
+            "suite_managed_provider_immutable": [
+                "suite_managed_providers",
+                "BEFORE",
+                "UPDATE",
+                "bed5f8635ba0191a6f1fcbb3635c389f65e28eefb82c304890591410ec4bd268"
+            ],
+            "suite_managed_provider_insert_guard": [
+                "suite_managed_providers",
+                "BEFORE",
+                "INSERT",
+                "743804d751c2c65897b55e223819d593f5681b03c098a34882dde785b69747a7"
+            ],
+            "suite_managed_provider_lease_guard": [
+                "suite_managed_providers",
+                "BEFORE",
+                "UPDATE",
+                "44b3026b9706c991a70d1690805f0eba5f9c81b22f7e83ebf1810c16916d1894"
+            ],
+            "suite_managed_provider_no_delete": [
+                "suite_managed_providers",
+                "BEFORE",
+                "DELETE",
+                "53f5a386a12564878f3785691ef3c6691f1d00f349bee50d172e648a1951ddef"
+            ],
+            "trg_mci_binding_no_delete": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "DELETE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_binding_no_update": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "UPDATE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_outbox_business_immutable": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "UPDATE",
+                "dc938865e2170402f401022bdfd06ca20ea81234188e2a7a61df255a16436a5a"
+            ],
+            "trg_mci_outbox_insert_guard": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "INSERT",
+                "99c6f12893994667e429033e55d5a7adca268423fbabc3318def326bee162572"
+            ],
+            "trg_mci_outbox_no_delete": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "DELETE",
+                "93f2d394f8e7adc5b4068a8ae5474c77dd6b06f5be25fa15fadad472f36d7337"
+            ],
+            "trg_mci_provider_migration_block": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "INSERT",
+                "592469a524f34f3b5d11a605b5e0c8a88273d5dd96d27b41b5ff0bcbe895aabb"
+            ]
+        },
+        "routines": []
+    },
+    {
+        "tables": {
+            "managed_customer_identity_bindings": "d96ad11e5c3624ead44029e93b45602f20c707c9d262536164d2d54e0b3ab6db",
+            "managed_customer_identity_outbox": "848052990bddf0959dbfb5b3bdf972ba41f418f5a5eb2813de16055f82c617d9",
+            "suite_managed_providers": "b4503f738b69a58c28757c80b7e68b783b04b861391fa0d949e13ac81607704b"
+        },
+        "triggers": {
+            "suite_managed_provider_immutable": [
+                "suite_managed_providers",
+                "BEFORE",
+                "UPDATE",
+                "bed5f8635ba0191a6f1fcbb3635c389f65e28eefb82c304890591410ec4bd268"
+            ],
+            "suite_managed_provider_insert_guard": [
+                "suite_managed_providers",
+                "BEFORE",
+                "INSERT",
+                "743804d751c2c65897b55e223819d593f5681b03c098a34882dde785b69747a7"
+            ],
+            "suite_managed_provider_lease_guard": [
+                "suite_managed_providers",
+                "BEFORE",
+                "UPDATE",
+                "44b3026b9706c991a70d1690805f0eba5f9c81b22f7e83ebf1810c16916d1894"
+            ],
+            "suite_managed_provider_no_delete": [
+                "suite_managed_providers",
+                "BEFORE",
+                "DELETE",
+                "53f5a386a12564878f3785691ef3c6691f1d00f349bee50d172e648a1951ddef"
+            ],
+            "trg_mci_binding_no_delete": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "DELETE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_binding_no_update": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "UPDATE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_outbox_business_immutable": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "UPDATE",
+                "dc938865e2170402f401022bdfd06ca20ea81234188e2a7a61df255a16436a5a"
+            ],
+            "trg_mci_outbox_no_delete": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "DELETE",
+                "93f2d394f8e7adc5b4068a8ae5474c77dd6b06f5be25fa15fadad472f36d7337"
+            ],
+            "trg_mci_provider_migration_block": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "INSERT",
+                "592469a524f34f3b5d11a605b5e0c8a88273d5dd96d27b41b5ff0bcbe895aabb"
+            ]
+        },
+        "routines": []
+    },
+    {
+        "tables": {
+            "managed_customer_identity_bindings": "d96ad11e5c3624ead44029e93b45602f20c707c9d262536164d2d54e0b3ab6db",
+            "managed_customer_identity_outbox": "848052990bddf0959dbfb5b3bdf972ba41f418f5a5eb2813de16055f82c617d9",
+            "suite_managed_providers": "b4503f738b69a58c28757c80b7e68b783b04b861391fa0d949e13ac81607704b"
+        },
+        "triggers": {
+            "suite_managed_provider_immutable": [
+                "suite_managed_providers",
+                "BEFORE",
+                "UPDATE",
+                "bed5f8635ba0191a6f1fcbb3635c389f65e28eefb82c304890591410ec4bd268"
+            ],
+            "suite_managed_provider_insert_guard": [
+                "suite_managed_providers",
+                "BEFORE",
+                "INSERT",
+                "743804d751c2c65897b55e223819d593f5681b03c098a34882dde785b69747a7"
+            ],
+            "suite_managed_provider_lease_guard": [
+                "suite_managed_providers",
+                "BEFORE",
+                "UPDATE",
+                "44b3026b9706c991a70d1690805f0eba5f9c81b22f7e83ebf1810c16916d1894"
+            ],
+            "suite_managed_provider_no_delete": [
+                "suite_managed_providers",
+                "BEFORE",
+                "DELETE",
+                "53f5a386a12564878f3785691ef3c6691f1d00f349bee50d172e648a1951ddef"
+            ],
+            "trg_mci_binding_no_delete": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "DELETE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_binding_no_update": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "UPDATE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_outbox_business_immutable": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "UPDATE",
+                "dc938865e2170402f401022bdfd06ca20ea81234188e2a7a61df255a16436a5a"
+            ],
+            "trg_mci_outbox_insert_guard": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "INSERT",
+                "c0f51bfcc77f9102f27bdd8f409e0afb2a21b2de29a179638b5fc79ab2f8bba7"
+            ],
+            "trg_mci_outbox_no_delete": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "DELETE",
+                "93f2d394f8e7adc5b4068a8ae5474c77dd6b06f5be25fa15fadad472f36d7337"
+            ],
+            "trg_mci_provider_migration_block": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "INSERT",
+                "592469a524f34f3b5d11a605b5e0c8a88273d5dd96d27b41b5ff0bcbe895aabb"
+            ]
+        },
+        "routines": []
+    },
+    {
+        "tables": {
+            "managed_customer_identity_bindings": "d96ad11e5c3624ead44029e93b45602f20c707c9d262536164d2d54e0b3ab6db",
+            "managed_customer_identity_outbox": "848052990bddf0959dbfb5b3bdf972ba41f418f5a5eb2813de16055f82c617d9",
+            "suite_managed_providers": "b4503f738b69a58c28757c80b7e68b783b04b861391fa0d949e13ac81607704b"
+        },
+        "triggers": {
+            "suite_managed_provider_immutable": [
+                "suite_managed_providers",
+                "BEFORE",
+                "UPDATE",
+                "bed5f8635ba0191a6f1fcbb3635c389f65e28eefb82c304890591410ec4bd268"
+            ],
+            "suite_managed_provider_insert_guard": [
+                "suite_managed_providers",
+                "BEFORE",
+                "INSERT",
+                "743804d751c2c65897b55e223819d593f5681b03c098a34882dde785b69747a7"
+            ],
+            "suite_managed_provider_lease_guard": [
+                "suite_managed_providers",
+                "BEFORE",
+                "UPDATE",
+                "44b3026b9706c991a70d1690805f0eba5f9c81b22f7e83ebf1810c16916d1894"
+            ],
+            "suite_managed_provider_no_delete": [
+                "suite_managed_providers",
+                "BEFORE",
+                "DELETE",
+                "53f5a386a12564878f3785691ef3c6691f1d00f349bee50d172e648a1951ddef"
+            ],
+            "trg_mci_binding_no_delete": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "DELETE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_binding_no_update": [
+                "managed_customer_identity_bindings",
+                "BEFORE",
+                "UPDATE",
+                "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+            ],
+            "trg_mci_outbox_business_immutable": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "UPDATE",
+                "dc938865e2170402f401022bdfd06ca20ea81234188e2a7a61df255a16436a5a"
+            ],
+            "trg_mci_outbox_insert_guard": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "INSERT",
+                "c0f51bfcc77f9102f27bdd8f409e0afb2a21b2de29a179638b5fc79ab2f8bba7"
+            ],
+            "trg_mci_outbox_no_delete": [
+                "managed_customer_identity_outbox",
+                "BEFORE",
+                "DELETE",
+                "93f2d394f8e7adc5b4068a8ae5474c77dd6b06f5be25fa15fadad472f36d7337"
+            ]
+        },
+        "routines": []
+    }
+]

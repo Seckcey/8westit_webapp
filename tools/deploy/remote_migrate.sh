@@ -200,6 +200,7 @@ case "$MIG_ID" in
   "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX") APPLIER="$HERE/apply_script_community_mine_index_migration.php" ;;
   "$MPM_ID_SMARTER_ALERTS") APPLIER="$HERE/apply_smarter_alerts_v1_migration.php" ;;
   "$MPM_ID_MANAGED_CUSTOMER_OUTBOX") APPLIER="$HERE/apply_managed_customer_outbox_migration.php" ;;
+  "$MPM_ID_MANAGED_PROVIDERS") APPLIER="$HERE/managed_provider_migration.php" ;;
   "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX") APPLIER="$HERE/apply_managed_customer_identity_outbox_migration.php" ;;
   "$MPM_ID_WESTY_FAILURE_OUTBOX") APPLIER="$HERE/apply_westy_failure_outbox_migration.php" ;;
   "$MPM_ID_WESTY_DIAGNOSTICS") APPLIER="$HERE/apply_westy_diagnostics_migration.php" ;;
@@ -831,7 +832,31 @@ elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" ]]; then
   fi
 fi
 
-if [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
+if [[ "$MIG_ID" == "$MPM_ID_MANAGED_PROVIDERS" ]]; then
+  verify_receipted_prerequisite "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" "managed customer identity foundation" >/dev/null
+  [[ "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" ]] \
+    || mp_die "REFUSED: provider migration catalog drift"
+  if RECEIPT="$(find_strong_migration_receipt "$MIG_ID")"; then
+    [[ "$PRE_SCHEMA_OK" == "true" ]] || mp_die "REFUSED: receipted provider schema drift"
+    mp_log "MIGRATION ALREADY APPLIED: exact managed provider successor and historical backup verified."
+    exit 0
+  fi
+  MANAGED_PROVIDERS_PARTIAL_RECOVERY=false
+  if [[ "$PRE_EXISTS" == "true" ]]; then
+    [[ "$PRE_ROWS" == "0" ]] || mp_die "REFUSED: unreceipted provider registry contains rows"
+    INTENT_FIELDS="$(find_verified_historical_feature_intent)" \
+      || mp_die "REFUSED: interrupted provider migration requires its verified original backup"
+    IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT RECOVERY_INTENT_TARGET <<< "$INTENT_FIELDS"
+    if [[ "$PRE_SCHEMA_OK" == "true" ]]; then
+      RECEIPT_FILE="$(write_migration_receipt "$(date -u +%Y%m%dT%H%M%SZ)" "$RECOVERY_BACKUP_BASE" "$RECOVERY_BACKUP_SHA" "$RECOVERY_INTENT_TARGET")"
+      mp_log "MIGRATION RECOVERED: exact provider successor and original backup verified."
+      exit 0
+    fi
+    # An interrupted release must be resumed from the same exact reviewed commit.
+    [[ "$RECOVERY_INTENT_TARGET" == "$TARGET_SHA" ]] || mp_die "REFUSED: resume provider migration from its original release SHA"
+    MANAGED_PROVIDERS_PARTIAL_RECOVERY=true
+  fi
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
   # 4A.8 widens the EXISTING 4A.4 table's ENUM. The table must exist; rows are legitimate and preserved.
   if [[ "$PRE_EXISTS" != "true" ]]; then
     mp_die "REFUSED: table $TABLE is absent — apply $MPM_ID_PHASE4A4 first"
@@ -1780,7 +1805,8 @@ if [[ "${ONBOARDING_PARTIAL_RECOVERY:-false}" == "true" || "${SNMP_PARTIAL_RECOV
       || "${SELF_HEALING_V2_PARTIAL_RECOVERY:-false}" == "true" \
       || "${SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY:-false}" == "true" \
       || "${MANAGED_CUSTOMER_OUTBOX_PARTIAL_RECOVERY:-false}" == "true" \
-      || "${WESTY_ALERT_WORKFLOWS_PARTIAL_RECOVERY:-false}" == "true" ]]; then
+      || "${WESTY_ALERT_WORKFLOWS_PARTIAL_RECOVERY:-false}" == "true" \
+      || "${MANAGED_PROVIDERS_PARTIAL_RECOVERY:-false}" == "true" ]]; then
   # Keep the original pre-DDL rollback point. The intent verifier immediately above already re-hashed
   # this exact backup before authorizing the partial foreign-key resume.
   TS="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -1840,6 +1866,7 @@ if [[ ( "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARD
         || "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" || "$MIG_ID" == "$MPM_ID_SMARTER_ALERTS" \
         || "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" \
         || "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" \
+        || "$MIG_ID" == "$MPM_ID_MANAGED_PROVIDERS" \
         || "$MIG_ID" == "$MPM_ID_WESTY_FAILURE_OUTBOX" \
         || "$MIG_ID" == "$MPM_ID_WESTY_DIAGNOSTICS" \
         || "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" \
@@ -1856,7 +1883,8 @@ if [[ ( "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARD
       && "${SELF_HEALING_V2_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY:-false}" != "true" \
       && "${MANAGED_CUSTOMER_OUTBOX_PARTIAL_RECOVERY:-false}" != "true" \
-      && "${WESTY_ALERT_WORKFLOWS_PARTIAL_RECOVERY:-false}" != "true" ]]; then
+      && "${WESTY_ALERT_WORKFLOWS_PARTIAL_RECOVERY:-false}" != "true" \
+      && "${MANAGED_PROVIDERS_PARTIAL_RECOVERY:-false}" != "true" ]]; then
   INTENT_FILE="$MP_BACKUP_ROOT/milepost-migration-intent-$TS-$TARGET_SHA.json"
   INTENT_TMP="$(mktemp "$MP_BACKUP_ROOT/.mp-migration-intent-$TS-$TARGET_SHA.tmp.XXXXXX")" \
     || mp_die "could not create the pre-DDL recovery-intent temporary file"
@@ -2062,6 +2090,15 @@ if [[ "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ]]; then
      && "$APPLY_WORKFLOWS_ROWS" == "0" \
      && "$APPLY_ROWS_ARE_WESTY_ALERT_WORKFLOWS_OBJECTS" == "true" ]] \
     || mp_die "migration verification failed after apply - the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
+fi
+if [[ "$MIG_ID" == "$MPM_ID_MANAGED_PROVIDERS" ]]; then
+  # The app's pre-existing identities/events are retained by the pinned applier.
+  # shellcheck disable=SC2016  # single-quoted PHP variables are intentional
+  printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '
+    $j=json_decode(stream_get_contents(STDIN),true);
+    exit(($j["schema_ok"]??false)===true && ($j["drift"]??true)===false
+      && ($j["row_count"]??-1)===0 ? 0 : 1);' \
+    || mp_die "provider migration exact empty postflight failed; retain write freeze and backup"
 fi
 # 4A.4 additionally requires the new table to be EMPTY; 4A.8 legitimately preserves rows recorded since 4A.4.
 if [[ ( "$MIG_ID" == "$MPM_ID_PHASE4A4" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" \

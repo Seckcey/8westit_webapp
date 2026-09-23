@@ -293,8 +293,8 @@ test('transactional producer is tenant-scoped, operator-only, and keeps transpor
     'ordinary browser customer creation must remain unbound');
   assert.match(STORAGE, /mp_managed_customer_identity_v1_event[\s\S]*mp_managed_customer_event_for_sequence/,
     'v2 lifecycle facts must derive from the exact frozen v1 source event');
-  assert.match(STORAGE, /MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG, \$tenantSlug/,
-    'identity-bound production must require the exact provider tenant');
+  assert.match(STORAGE, /mp_managed_customer_identity_provider_tenant_slug\(\$pdo, \$tenantId\), \$tenantSlug/,
+    'identity-bound production must recheck the exact admitted provider tenant');
   assert.match(MIGRATION_DB_TEST,
     /function mci_db_scoped_store[\s\S]*return tenant_scope\([\s\S]*mp_managed_customer_identity_store/,
     'raw-store MySQL checks must bind the exact tenant in pool mode');

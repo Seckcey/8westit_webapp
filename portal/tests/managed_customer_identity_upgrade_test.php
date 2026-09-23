@@ -39,7 +39,7 @@ if (!mkdir($libDir, 0700, true) || !mkdir($configDir, 0700, true)) {
     fwrite(STDERR, "Could not create identity-upgrade fixture.\n"); exit(2);
 }
 foreach ([
-    'bootstrap.php','tenancy.php','managed_customer.php','managed_customer_identity_v2.php',
+    'bootstrap.php','tenancy.php','managed_customer.php','suite_managed_provider.php', 'managed_customer_identity_v2.php',
     'managed_customer_identity.php','installer_delivery.php','managed_customer_operator.php',
 ] as $file) {
     if (!copy($repoRoot . '/portal/lib/' . $file, $libDir . '/' . $file)) {
@@ -336,7 +336,9 @@ $masterArgs = $args(
     '8 West Lifestyle Test', 2, 'master-refused', 'master@example.com'
 );
 $master = $run($masterArgs, 'plan');
-mciu_check($other['exit_code'] === 2 && $master['exit_code'] === 2,
+mciu_check($other['exit_code'] === 1 && $other['payload']['error'] === 'operation_refused'
+    && $master['exit_code'] === 2
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_bindings WHERE tenant_id=2')->fetchColumn() === 1,
     'non-provider tenancy and the master customer UUID are refused before any identity write');
 
 $staleVersionArgs = array_map(

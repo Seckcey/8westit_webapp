@@ -104,7 +104,8 @@ function mp_managed_customer_identity_v2_payload(
     string $weeklyReportEmail,
     ?string $ownerInviteEmail,
     string $eventId,
-    ?int $occurredAt = null
+    ?int $occurredAt = null,
+    string $providerTenantSlug = MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG
 ): array {
     $now = time();
     $weeklyReportEmail = mp_managed_customer_identity_v2_email($weeklyReportEmail) ?? '';
@@ -117,7 +118,7 @@ function mp_managed_customer_identity_v2_payload(
 
     $payload = [
         'schema_version' => MP_MANAGED_CUSTOMER_IDENTITY_V2_SCHEMA_VERSION,
-        'provider_tenant_slug' => MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG,
+        'provider_tenant_slug' => $providerTenantSlug,
         'customer_id' => $customerId,
         'source_version' => $sourceVersion,
         'display_name' => $displayName,
@@ -160,7 +161,7 @@ function mp_managed_customer_identity_v2_payload_valid(array $event, ?int $now =
 
     $weeklyReportEmail = mp_managed_customer_identity_v2_email($event['weekly_report_email']);
     $ownerInviteEmail = $event['owner_invite_email'];
-    if ($event['provider_tenant_slug'] !== MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG
+    if (!mp_managed_customer_identity_provider_slug_valid($event['provider_tenant_slug'])
         || hash_equals($event['provider_tenant_slug'], $event['identity_tenant_slug'])
         || !mp_managed_customer_uuidv4_valid($event['customer_id'])
         || $event['customer_id'] === MP_MANAGED_CUSTOMER_IDENTITY_V2_MASTER_CUSTOMER_ID
@@ -177,4 +178,9 @@ function mp_managed_customer_identity_v2_payload_valid(array $event, ?int $now =
         return false;
     }
     return true;
+}
+
+function mp_managed_customer_identity_provider_slug_valid(string $slug): bool
+{
+    return preg_match('/\A[a-z0-9][a-z0-9-]{1,62}\z/D', $slug) === 1 && $slug !== 'internal';
 }
