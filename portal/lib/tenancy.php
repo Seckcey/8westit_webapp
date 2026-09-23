@@ -178,6 +178,7 @@ function tenant_scoped_tables(): array
         'scripts',
         'software_licenses',
         'svc_outbox',
+        'suite_managed_providers',
         'tenant_settings',
         'tool_actions',
         'users',

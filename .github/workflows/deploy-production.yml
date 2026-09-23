@@ -67,6 +67,7 @@ on:
           - smarter_alerts_v1
           - managed_customer_outbox
           - managed_customer_identity_outbox
+          - managed_providers
           - westy_failure_outbox
           - westy_diagnostics
           - westy_diag_followups

@@ -51,7 +51,7 @@ if (!mkdir($libDir, 0700, true) || !mkdir($configDir, 0700, true)) {
 }
 foreach ([
     'bootstrap.php', 'tenancy.php', 'managed_customer.php',
-    'managed_customer_identity_v2.php', 'managed_customer_identity.php',
+    'suite_managed_provider.php', 'managed_customer_identity_v2.php', 'managed_customer_identity.php',
 ] as $file) {
     if (!copy($repoRoot . '/portal/lib/' . $file, $libDir . '/' . $file)) {
         fwrite(STDERR, "Could not copy fixture library.\n"); exit(2);

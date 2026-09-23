@@ -479,7 +479,7 @@ function mp_managed_customer_operator_create_identity(
     $ownerInviteEmail = $ownerInviteSupplied
         ? mp_managed_customer_identity_v2_email((string)$options['owner-invite-email'])
         : null;
-    if (!hash_equals(MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG, $tenantSlug)
+    if (!hash_equals(mp_managed_customer_identity_provider_tenant_slug($pdo, $tenantId), $tenantSlug)
         || !mp_managed_customer_identity_v2_display_name_valid($displayName)
         || mp_house_reclaim_client_name_reserved($tenantId, $displayName)
         || !mp_managed_customer_identity_v2_slug_valid($identityTenantSlug)
@@ -595,7 +595,7 @@ function mp_managed_customer_operator_upgrade_identity(
     $ownerInviteEmail = $ownerInviteSupplied
         ? mp_managed_customer_identity_v2_email((string)$options['owner-invite-email'])
         : null;
-    if (!hash_equals(MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG, $tenantSlug)
+    if (!hash_equals(mp_managed_customer_identity_provider_tenant_slug($pdo, $tenantId), $tenantSlug)
         || !mp_managed_customer_uuidv4_valid($customerId)
         || hash_equals(MP_MANAGED_CUSTOMER_IDENTITY_V2_MASTER_CUSTOMER_ID, $customerId)
         || !mp_managed_customer_identity_v2_display_name_valid($displayName)

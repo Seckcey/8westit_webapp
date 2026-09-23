@@ -432,7 +432,7 @@ function mp_managed_customer_identity_delivery_transaction(
         }
         $row = $tenant->fetch();
         if (!is_array($row) || ($row['status'] ?? null) !== 'active'
-            || ($row['slug'] ?? null) !== MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG) {
+            || ($row['slug'] ?? null) !== mp_managed_customer_identity_provider_tenant_slug($pdo, $tenantId)) {
             throw new TenantLifecycleInvalid('managed customer identity tenant is not active provider');
         }
         $result = $work($pdo, (string)$row['slug']);
@@ -666,6 +666,12 @@ function mp_managed_customer_identity_dispatch_due(
     $tenantId = tenant_require();
     $tenantSlug = mp_managed_customer_active_tenant_slug($pdo, $tenantId);
     $allowlists = mp_managed_customer_identity_dispatch_allowlists_required();
+    require_once __DIR__ . '/suite_managed_provider.php';
+    if ($tenantSlug !== '8west' && suite_managed_provider($pdo, $tenantSlug) !== null) {
+        $allowlists['tenant_slugs'][] = $tenantSlug;
+        $allowlists['tenant_wide_slugs'][] = $tenantSlug;
+    }
+
     $tenantAllowed = in_array($tenantSlug, $allowlists['tenant_slugs'], true);
     $tenantWideAllowed = in_array($tenantSlug, $allowlists['tenant_wide_slugs'], true);
     if (!$tenantAllowed || (!$tenantWideAllowed && $allowlists['customer_ids'] === [])) return $empty;
@@ -781,6 +787,11 @@ function mp_managed_customer_identity_dispatch_due(
                 );
 
                 $lockedAllowlists = mp_managed_customer_identity_dispatch_allowlists_required();
+                if ($tenantSlug !== '8west' && suite_managed_provider($transactionPdo, $tenantSlug, true) !== null) {
+                    $lockedAllowlists['tenant_slugs'][] = $tenantSlug;
+                    $lockedAllowlists['tenant_wide_slugs'][] = $tenantSlug;
+                }
+
                 if (mp_managed_customer_identity_dispatch_route(
                     $lockedAllowlists,
                     $lockedTenantSlug,

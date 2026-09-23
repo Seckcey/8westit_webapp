@@ -184,7 +184,9 @@ function mp_managed_customer_identity_store(
         $eventId,
         $sourceVersion
     ): array {
-        mp_managed_customer_identity_provider_tenant_slug($transactionPdo, $tenantId);
+        if (!hash_equals(mp_managed_customer_identity_provider_tenant_slug($transactionPdo, $tenantId), $payload['provider_tenant_slug'])) {
+            throw new TenantLifecycleInvalid('provider ownership mismatch');
+        }
         $binding = mp_managed_customer_identity_binding_lock($transactionPdo, $tenantId, $customerId);
         $existing = mp_managed_customer_identity_event_lock(
             $transactionPdo,
@@ -293,8 +295,9 @@ function mp_managed_customer_identity_store(
 /** Require the provider's exact active tenant while the caller owns its transaction. */
 function mp_managed_customer_identity_provider_tenant_slug(PDO $pdo, int $tenantId): string
 {
-    $tenantSlug = mp_managed_customer_tenant_slug($pdo, $tenantId);
-    if (!hash_equals(MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG, $tenantSlug)) {
+    $tenantSlug = mp_managed_customer_active_tenant_slug($pdo, $tenantId);
+    require_once __DIR__ . '/suite_managed_provider.php';
+    if ($tenantSlug !== '8west' && suite_managed_provider($pdo, $tenantSlug, true) === null) {
         throw new TenantLifecycleInvalid('managed customer identity producer requires the provider tenant');
     }
     return $tenantSlug;
@@ -315,7 +318,7 @@ function mp_managed_customer_identity_v1_event(
     string $status
 ): array {
     if (!$pdo->inTransaction() || tenant_require() !== $tenantId
-        || !hash_equals(MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG, $tenantSlug)
+        || !hash_equals(mp_managed_customer_identity_provider_tenant_slug($pdo, $tenantId), $tenantSlug)
         || !mp_managed_customer_uuidv4_valid($customerId)
         || $sourceVersion < 1
         || !mp_managed_customer_identity_v2_display_name_valid($displayName)
@@ -348,10 +351,7 @@ function mp_managed_customer_identity_payload_from_v1(
     ?string $ownerInviteEmail
 ): array {
     if (!mp_managed_customer_event_valid($v1Event)
-        || !hash_equals(
-            MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG,
-            (string)$v1Event['tenant_slug']
-        )) {
+        || !mp_managed_customer_identity_provider_slug_valid((string)$v1Event['tenant_slug'])) {
         throw new TenantLifecycleInvalid('managed customer identity source event is invalid');
     }
     $occurredAt = DateTimeImmutable::createFromFormat(
@@ -374,7 +374,8 @@ function mp_managed_customer_identity_payload_from_v1(
             $weeklyReportEmail,
             $ownerInviteEmail,
             (string)$v1Event['event_id'],
-            $occurredAt->getTimestamp()
+            $occurredAt->getTimestamp(),
+            (string)$v1Event['tenant_slug']
         );
     } catch (InvalidArgumentException $e) {
         throw new TenantLifecycleInvalid('managed customer identity projection facts are invalid');

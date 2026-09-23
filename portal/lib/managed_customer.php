@@ -1040,6 +1040,12 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
     $tenantId = tenant_require();
     $tenantSlug = mp_managed_customer_active_tenant_slug($pdo, $tenantId);
     $allowlists = mp_managed_customer_dispatch_allowlists_required();
+    require_once __DIR__ . '/suite_managed_provider.php';
+    if ($tenantSlug !== '8west' && suite_managed_provider($pdo, $tenantSlug) !== null) {
+        $allowlists['tenant_slugs'][] = $tenantSlug;
+        $allowlists['tenant_wide_slugs'][] = $tenantSlug;
+    }
+
     $tenantAllowed = in_array($tenantSlug, $allowlists['tenant_slugs'], true);
     $tenantWideAllowed = in_array($tenantSlug, $allowlists['tenant_wide_slugs'], true);
     if (!$tenantAllowed || (!$tenantWideAllowed && $allowlists['customer_ids'] === [])) {
@@ -1136,6 +1142,11 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
                 // Re-validate the process's strict routing decision after the row lock. Any
                 // in-process decision drift leaves the row untouched and consumes no attempt.
                 $lockedAllowlists = mp_managed_customer_dispatch_allowlists_required();
+                if ($tenantSlug !== '8west' && suite_managed_provider($transactionPdo, $tenantSlug, true) !== null) {
+                    $lockedAllowlists['tenant_slugs'][] = $tenantSlug;
+                    $lockedAllowlists['tenant_wide_slugs'][] = $tenantSlug;
+                }
+
                 $route = mp_managed_customer_dispatch_route(
                     $lockedAllowlists,
                     $tenantSlug,

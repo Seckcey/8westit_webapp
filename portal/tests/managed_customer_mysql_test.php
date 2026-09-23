@@ -259,7 +259,7 @@ try {
         'bootstrap.php',
         'tenancy.php',
         'managed_customer.php',
-        'managed_customer_identity_v2.php',
+        'suite_managed_provider.php', 'managed_customer_identity_v2.php',
         'managed_customer_identity.php',
         'installer_delivery.php',
         'managed_customer_operator.php',

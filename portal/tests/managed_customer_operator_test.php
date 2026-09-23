@@ -39,7 +39,7 @@ if (!mkdir($libDir, 0700, true) || !mkdir($configDir, 0700, true)) {
     fwrite(STDERR, "Could not create operator fixture.\n"); exit(2);
 }
 foreach ([
-    'bootstrap.php', 'tenancy.php', 'managed_customer.php', 'managed_customer_identity_v2.php',
+    'bootstrap.php', 'tenancy.php', 'managed_customer.php', 'suite_managed_provider.php', 'managed_customer_identity_v2.php',
     'managed_customer_identity.php', 'installer_delivery.php', 'managed_customer_operator.php',
     'managed_customer_web_onboarding.php',
 ] as $file) {

@@ -40,6 +40,15 @@ function mp_managed_customer_web_onboarding_plan(
 
     $ownerInviteEmail = $inviteOwner ? $weeklyReportEmail : null;
     $tenantSlug = mp_managed_customer_active_tenant_slug($pdo, $tenantId);
+    if ($tenantSlug !== '8west') {
+        require_once __DIR__ . '/suite_managed_provider.php';
+        $provider = suite_managed_provider($pdo, $tenantSlug);
+        if ($provider === null) throw new TenantLifecycleInvalid('Client setup is waiting for workspace activation.');
+        $prefix = 'm' . $provider['issuer_tenant_id'] . '-';
+        if (!str_starts_with($identityTenantSlug, $prefix)) $identityTenantSlug = $prefix . $identityTenantSlug;
+        if (!mp_managed_customer_identity_v2_slug_valid($identityTenantSlug)) throw new InvalidArgumentException('Use a shorter client ID name.');
+    }
+
     $options = [
         'tenant' => $tenantSlug,
         'name' => $displayName,

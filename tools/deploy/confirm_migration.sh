@@ -30,6 +30,19 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 selection="${MP_MIGRATION_SELECTION:-}"
 
+# A first provider-aware portal release must carry its reviewed forward migration.
+provider_marker="portal/db/migrations/2026-09-23_managed_providers.sql"
+if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$provider_marker" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ && "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: provider migration requires exact release identities"; exit 1; }
+  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}^{commit}" 2>/dev/null \
+    || { echo "REFUSED: accepted production commit is unavailable"; exit 1; }
+  if ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$provider_marker" 2>/dev/null; then
+    [[ "$selection" == "managed_providers" ]] \
+      || { echo "REFUSED: managed providers must migrate before the first portal release"; exit 1; }
+  fi
+fi
+
 # Central's tenant registry requires its account table on the first code release.
 central_marker="portal/db/migrations/2026-09-22_central_device_accounts.sql"
 if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$central_marker" ]]; then
@@ -409,6 +422,11 @@ if [[ "$selection" == "managed_customer_outbox" ]]; then
     || { echo "REFUSED: sync and hash-check the managed-customer outbox server migration tools for the exact target SHA first"; exit 1; }
   echo "server migration tooling sync attestation accepted"
 fi
+if [[ "$selection" == "managed_providers" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ \
+     && "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "SYNCED MILEPOST MANAGED PROVIDERS TOOLS FOR ${MP_MIGRATION_TARGET_SHA}" ]] \
+    || { echo "REFUSED: sync and hash-check managed provider tools for the exact target SHA"; exit 1; }
+fi
 if [[ "$selection" == "managed_customer_identity_outbox" ]]; then
   [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
     || { echo "REFUSED: managed-customer identity outbox migration requires the exact target SHA for server-tool verification"; exit 1; }
@@ -583,6 +601,10 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
     managed_customer_outbox)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST MANAGED CUSTOMER OUTBOX MIGRATION" ]] \
         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST MANAGED CUSTOMER OUTBOX MIGRATION'"; exit 1; }
+      ;;
+    managed_providers)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST MANAGED PROVIDERS MIGRATION" ]] \
+        || { echo "REFUSED: managed provider migration confirmation mismatch"; exit 1; }
       ;;
     managed_customer_identity_outbox)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST MANAGED CUSTOMER IDENTITY OUTBOX MIGRATION" ]] \
