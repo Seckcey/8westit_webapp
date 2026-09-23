@@ -12,8 +12,15 @@ function suite_managed_provider(PDO $pdo, string $slug, bool $lock = false): ?ar
         && !(int)$pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE name='suite_managed_providers' AND type='table'")->fetchColumn()) return null;
     $suffix = $lock && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite' ? ' FOR SHARE' : '';
     $tenantId = tenant_require();
-    $q = tenant_prepare($pdo, 'SELECT * FROM suite_managed_providers WHERE tenant_id = ? AND provider_slug = ?' . $suffix, $tenantId);
-    $q->execute([$tenantId, $slug]);
+    try {
+        $q = tenant_prepare($pdo, 'SELECT * FROM suite_managed_providers WHERE tenant_id = ? AND provider_slug = ?' . $suffix, $tenantId);
+        $q->execute([$tenantId, $slug]);
+    } catch (PDOException $error) {
+        // A historical foundation without the additive registry admits nobody.
+        // Permission, connectivity, and other failures remain visible.
+        if ($error->getCode() === '42S02') return null;
+        throw $error;
+    }
     $row = $q->fetch(PDO::FETCH_ASSOC);
     if (!is_array($row) || $row['lease_until'] <= gmdate('Y-m-d H:i:s')) return null;
     $q = tenant_prepare($pdo, 'SELECT id, tenant_id, role, is_active, suite_subject FROM users WHERE tenant_id = ? AND id = ?' . $suffix, (int)$row['tenant_id']);
@@ -84,7 +91,12 @@ function suite_managed_provider_enrolled(PDO $pdo, int $tenantId): bool
 {
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
         && !(int)$pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE name='suite_managed_providers' AND type='table'")->fetchColumn()) return false;
-    $q = tenant_prepare($pdo, 'SELECT COUNT(*) FROM suite_managed_providers WHERE tenant_id = ?', $tenantId);
-    $q->execute([$tenantId]);
+    try {
+        $q = tenant_prepare($pdo, 'SELECT COUNT(*) FROM suite_managed_providers WHERE tenant_id = ?', $tenantId);
+        $q->execute([$tenantId]);
+    } catch (PDOException $error) {
+        if ($error->getCode() === '42S02') return false;
+        throw $error;
+    }
     return (int)$q->fetchColumn() === 1;
 }
