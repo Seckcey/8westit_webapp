@@ -54,10 +54,15 @@ operator and atomically creates the client, lower-case UUIDv4 `suite_customer_id
 permanent identity binding, and ID v2 event. If any insert fails, none commits. The Add Computers page accepts
 only an existing customer and can no longer create a name-only client that bypasses identity onboarding.
 
-Ordinary deletion keeps the existing endpoint/enrollment guards, refuses the reserved reclaim client, and
-freezes the next `inactive` version before removing the client. Outbox rows have no client foreign key and
-survive deletion. A legacy client with no suite identity is atomically adopted as active v1 and then made
-inactive v2 so consumers never receive an unexplained tombstone.
+Ordinary deletion requires an administrator and no assigned computers, and refuses the reserved reclaim
+client. Active, disabled and expired enrollment keys no longer block removal: all keys owned through that
+exact tenant/client are explicitly deleted before the client, invalidating existing setup links. The
+confirmation explains this. Enrollment and deletion serialize under the same tenant lock. The next
+`inactive` event, key cleanup and client deletion share one transaction; a v1 or bound identity-v2 event
+failure restores the client, keys and both event histories. Other clients and tenants are unaffected.
+Outbox history survives deletion. A legacy client with no suite identity is atomically adopted as active v1
+and then made inactive v2 so consumers never receive an unexplained tombstone. This does not delete a
+GravityZone company or start an endpoint action. No schema migration is needed for this behavior.
 
 The supported operator can instead adopt a legacy client **active-only**. It locks one exact tenant/client,
 requires the expected display name and legacy version 0, mints the UUID plus active v1 in the same transaction,

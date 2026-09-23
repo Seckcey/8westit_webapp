@@ -76,7 +76,7 @@ $pdo->exec("CREATE TABLE agents (
     CONSTRAINT fk_agents_client FOREIGN KEY(client_id) REFERENCES clients(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
 $pdo->exec("CREATE TABLE enrollment_keys (
-    id INT UNSIGNED NOT NULL AUTO_INCREMENT, client_id INT UNSIGNED NULL, PRIMARY KEY(id),
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT, client_id INT UNSIGNED NULL, is_active TINYINT NOT NULL DEFAULT 1, expires_at DATETIME NULL, PRIMARY KEY(id),
     CONSTRAINT fk_keys_client FOREIGN KEY(client_id) REFERENCES clients(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
 $pdo->exec("INSERT INTO tenants(id,slug,name,status) VALUES
@@ -185,6 +185,34 @@ $pdo->exec('DROP TRIGGER trg_test_refuse_identity_v2');
 $renamed = $write(1, static fn(PDO $transactionPdo): array => mp_managed_customer_identity_rename_client(
     $transactionPdo, 1, $clientId, 'MySQL Test Customer', 1, 'MySQL Test Customer Renamed'
 ));
+$pdo->exec("INSERT INTO enrollment_keys(client_id,is_active,expires_at) VALUES
+    ($clientId,1,NULL),($clientId,0,NULL),($clientId,1,'2020-01-01 00:00:00')");
+$deleteKeysBefore=$pdo->query("SELECT * FROM enrollment_keys WHERE client_id=$clientId ORDER BY id")->fetchAll();
+$pdo->exec("INSERT INTO agents(client_id) VALUES($clientId)");
+$blockedDelete=$write(1,static fn(PDO $tx):array=>mp_managed_customer_identity_delete_client($tx,1,$clientId));
+mcil_mysql_check(!$blockedDelete['ok']
+    && $pdo->query("SELECT * FROM enrollment_keys WHERE client_id=$clientId ORDER BY id")->fetchAll()===$deleteKeysBefore,
+    'MySQL refuses assigned-computer deletion without removing any setup key');
+$pdo->exec("DELETE FROM agents WHERE client_id=$clientId");
+$pdo->exec("INSERT INTO clients(tenant_id,name) VALUES(1,'Other client'),(2,'Other tenant')");
+$pdo->exec("INSERT INTO enrollment_keys(client_id) SELECT id FROM clients WHERE id<>$clientId");
+$otherKeys=$pdo->query("SELECT * FROM enrollment_keys WHERE client_id<>$clientId ORDER BY id")->fetchAll();
+$pdo->exec("CREATE TRIGGER trg_test_refuse_identity_delete
+    BEFORE INSERT ON managed_customer_identity_outbox FOR EACH ROW
+    FOLLOWS trg_mci_outbox_insert_guard
+    BEGIN IF NEW.source_version=3 THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='test delete refusal';
+    END IF; END");
+$deleteRolledBack=false;
+try {$write(1,static fn(PDO $tx):array=>mp_managed_customer_identity_delete_client($tx,1,$clientId));}
+catch(PDOException $e){$deleteRolledBack=true;}
+mcil_mysql_check($deleteRolledBack
+    && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE id=$clientId")->fetchColumn()===1
+    && $pdo->query("SELECT * FROM enrollment_keys WHERE client_id=$clientId ORDER BY id")->fetchAll()===$deleteKeysBefore
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox')->fetchColumn()===2
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_outbox')->fetchColumn()===2,
+    'MySQL downstream refusal restores client, all key states and both lifecycle histories');
+$pdo->exec('DROP TRIGGER trg_test_refuse_identity_delete');
 $deleted = $write(1, static fn(PDO $transactionPdo): array => mp_managed_customer_identity_delete_client(
     $transactionPdo, 1, $clientId
 ));
@@ -199,6 +227,9 @@ mcil_mysql_check($renamed['source_version'] === 2 && $deleted === ['ok'=>true,'e
     && array_column($v1Events, 'status') === ['active','active','inactive']
     && array_column($v2Events, 'status') === ['active','active','inactive'],
     'MySQL keeps bound create, rename, and delete histories contiguous and identical by event id');
+mcil_mysql_check((int)$pdo->query("SELECT COUNT(*) FROM enrollment_keys WHERE client_id=$clientId")->fetchColumn()===0
+    && $pdo->query('SELECT * FROM enrollment_keys ORDER BY id')->fetchAll()===$otherKeys,
+    'MySQL deletes active, disabled and expired setup keys without affecting other clients or tenants');
 
 $dispatch = static function (PDO $connection, callable $sender): array {
     return tenant_scope(

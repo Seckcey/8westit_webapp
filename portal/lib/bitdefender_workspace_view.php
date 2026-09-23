@@ -17,7 +17,7 @@ function mp_bd_workspace_render(array $m): void
         if ($endpoint['milepost_linked']) $byAgent[$endpoint['milepost_agent_id']] = $endpoint;
     }
     ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=3">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=4">
 <div class="bd-workspace">
   <div class="bd-heading">
     <div><h1><img class="bd-vendor-logo" src="assets/img/bitdefender-logo.png" alt="Bitdefender" width="192" height="30"></h1>
