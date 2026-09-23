@@ -325,6 +325,9 @@ return [
         // stops the reminders. 'repeat_min' 0 = one reminder only; 'severity' 'critical' (default)
         // or 'any'. Uncomment to turn on:
         // 'escalation' => ['after_min' => 30, 'repeat_min' => 60, 'severity' => 'critical'],
+        // To enroll selected existing clients, include 'scope' in escalation:
+        // ['tenant_ids'=>[1], 'customer_ids'=>['<immutable customer UUID>'], 'new_tenants_after'=>null].
+        // A UTC cutoff admits only new non-house MSP tenants; absent scope keeps legacy behavior.
         //
         // Escalation TIERS (v2, optional): as an unacked alert ages past each tier's 'after_min',
         // that tier's addresses are ADDED to subsequent reminders — the audience only ever widens
@@ -447,6 +450,8 @@ return [
         // (open/acked) alerts: 'critical' holds on critical alerts only, 'any' on any severity.
         // It only ever HOLDS (re-checked each minute) — the max_failure_pct auto-halt is unchanged.
         // 'rollout_health_gate' => ['enabled' => true, 'block_on' => 'critical'],
+        // The same optional 'scope' selects existing customers for client-scoped rollouts.
+        // Shared/mixed rollouts are not held on behalf of an individually enrolled customer.
     ],
 
     // --- Third-party app patching (Phase 3, winget) ---

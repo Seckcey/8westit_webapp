@@ -15,6 +15,7 @@
  *   * * * * * /usr/local/bin/php /home/<acct>/public_html/8westit/webapp/portal/cron/patch_rollout.php >/dev/null 2>&1
  */
 declare(strict_types=1);
+require_once __DIR__ . '/../lib/feature_customer_scope.php';
 
 if (PHP_SAPI !== 'cli') {
     http_response_code(403);
@@ -211,6 +212,14 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
             // HOLD the promotion while this ring's devices carry active alerts. Re-checked every
             // tick; never halts or mutates state — max_failure_pct auto-halt is unchanged.
             $gcfg = mp_ring_gate_config(cfg('patch', []));
+            if ($gcfg !== null) {
+                $patchSettings = cfg('patch', []);
+                $gateClients = mp_feature_scoped_clients($pdo, mp_feature_config_scope($patchSettings['rollout_health_gate']), tenant_require());
+                // A shared rollout cannot be held on behalf of one enrolled client.
+                // Existing-client activation therefore applies to client-scoped rollouts.
+                if ($gateClients !== null && (($ro['scope_type'] ?? '') !== 'client'
+                    || !in_array((int)($ro['scope_id'] ?? 0), $gateClients, true))) $gcfg = null;
+            }
             if ($gcfg !== null && $total > 0) {
                 $sv = $pdo->prepare(
                     "SELECT al.severity
