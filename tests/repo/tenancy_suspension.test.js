@@ -302,8 +302,14 @@ test('admin and client surfaces delegate to the protected lifecycle helpers', ()
     'the bound-identity helper must retain the established guarded client deletion');
   assert.match(managedCustomer, /mp_house_reclaim_client_row_reserved\(\$client\)/,
     'the delegated manual delete must refuse the exact reserved row');
-  assert.match(managedCustomer, /agent_count[\s\S]*key_count[\s\S]*> 0/,
-    'the delegated client deletion must refuse while any device or enrollment key references it');
+  assert.match(managedCustomer, /if \(\(int\)\$client\['agent_count'\] > 0\)/,
+    'the delegated client deletion must refuse while any computer references it');
+  assert.match(managedCustomer,
+    /DELETE FROM enrollment_keys WHERE client_id IN\s*\(SELECT id FROM clients WHERE id = \? AND tenant_id = \?\)/,
+    'enrollment key removal must prove client ownership in the current tenant');
+  assert.match(managedCustomer,
+    /DELETE FROM enrollment_keys[\s\S]*DELETE FROM clients WHERE id = \? AND tenant_id = \?/,
+    'setup keys must be removed before the client can be deleted');
 
   const agent = readN('portal/public/agent.php');
   assert.match(agent, /if \(\$cid === null\)[\s\S]*Every device must belong to a client/,

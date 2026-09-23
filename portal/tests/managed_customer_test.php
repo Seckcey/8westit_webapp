@@ -338,7 +338,7 @@ $pdo->exec("CREATE TABLE clients (
     id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, name TEXT NOT NULL, notes TEXT,
     suite_customer_id TEXT NULL UNIQUE, suite_customer_version INTEGER NOT NULL DEFAULT 0)");
 $pdo->exec("CREATE TABLE agents (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER)");
-$pdo->exec("CREATE TABLE enrollment_keys (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER)");
+$pdo->exec("CREATE TABLE enrollment_keys (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER, is_active INTEGER NOT NULL DEFAULT 1, expires_at TEXT)");
 $pdo->exec("CREATE TABLE managed_customer_outbox (
     id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, suite_customer_id TEXT NOT NULL,
     event_id TEXT NOT NULL UNIQUE, source_version INTEGER NOT NULL, status TEXT NOT NULL,
@@ -383,13 +383,25 @@ check($reservedResult['ok'] === false
 $blockedId = mp_active_tenant_write($pdo, 1,
     fn(PDO $transactionPdo): int => mp_managed_customer_create_client($transactionPdo, 1, 'Blocked Client'));
 $pdo->exec("INSERT INTO agents (client_id) VALUES ($blockedId)");
+$pdo->exec("INSERT INTO enrollment_keys (client_id) VALUES ($blockedId)");
 $beforeBlockedDelete = (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox')->fetchColumn();
 $blockedResult = mp_active_tenant_write($pdo, 1,
     fn(PDO $transactionPdo): array => mp_managed_customer_delete_client($transactionPdo, 1, $blockedId));
 check($blockedResult['ok'] === false
     && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE id=$blockedId")->fetchColumn() === 1
+    && (int)$pdo->query("SELECT COUNT(*) FROM enrollment_keys WHERE client_id=$blockedId")->fetchColumn() === 1
     && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox')->fetchColumn() === $beforeBlockedDelete,
-    'device/enrollment ownership guard still prevents deletion and emits no inactive event');
+    'assigned-computer guard leaves client and keys unchanged and emits no inactive event');
+
+$pdo->exec("INSERT INTO enrollment_keys(client_id,is_active,expires_at) VALUES
+    ($clientId,1,NULL),($clientId,0,NULL),($clientId,1,'2020-01-01 00:00:00')");
+$pdo->exec("INSERT INTO clients(tenant_id,name) VALUES(2,'Foreign key owner')");
+$foreignClientId=(int)$pdo->lastInsertId();
+$pdo->exec("INSERT INTO enrollment_keys(client_id) VALUES($foreignClientId)");
+$untouchedKeys=$pdo->query("SELECT * FROM enrollment_keys WHERE client_id!=$clientId ORDER BY id")->fetchAll();
+$foreignDelete=mp_active_tenant_write($pdo,1,
+    fn(PDO $tx):array=>mp_managed_customer_delete_client($tx,1,$foreignClientId));
+check(!$foreignDelete['ok'],'foreign client cannot be deleted through key cleanup');
 
 $deleteResult = mp_active_tenant_write($pdo, 1,
     fn(PDO $transactionPdo): array => mp_managed_customer_delete_client($transactionPdo, 1, $clientId));
@@ -398,6 +410,9 @@ $history = $pdo->query("SELECT suite_customer_id,source_version,status,payload_j
     . ' ORDER BY source_version')->fetchAll();
 check($deleteResult['ok'] === true && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE id=$clientId")->fetchColumn() === 0,
     'ordinary deletion removes the local client only after its event is frozen');
+check((int)$pdo->query("SELECT COUNT(*) FROM enrollment_keys WHERE client_id=$clientId")->fetchColumn()===0
+    && $pdo->query('SELECT * FROM enrollment_keys ORDER BY id')->fetchAll()===$untouchedKeys,
+    'active, disabled and expired setup keys are removed; other client and tenant keys are unchanged');
 check(count($history) === 2 && (int)$history[0]['source_version'] === 1 && $history[0]['status'] === 'active'
     && (int)$history[1]['source_version'] === 2 && $history[1]['status'] === 'inactive'
     && $history[0]['suite_customer_id'] === $history[1]['suite_customer_id'],

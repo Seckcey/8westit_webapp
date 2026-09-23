@@ -619,7 +619,8 @@ function mp_managed_customer_rename_client(
 /**
  * Delete an ordinary client only after freezing its inactive event. Legacy clients created before
  * this migration are adopted with active v1 and then inactive v2 in the same transaction, so a
- * downstream never sees an unexplained tombstone. The reserved reclaim row is always untouched.
+ * downstream never sees an unexplained tombstone. All scoped enrollment keys are deleted in
+ * the same transaction, invalidating setup links. The reserved reclaim row is always untouched.
  *
  * @return array{ok:bool,error:?string}
  */
@@ -632,8 +633,8 @@ function mp_managed_customer_delete_client(PDO $pdo, int $tenantId, int $clientI
     if (mp_house_reclaim_client_row_reserved($client)) {
         return ['ok' => false, 'error' => 'The reserved reclaim client cannot be deleted.'];
     }
-    if ((int)$client['agent_count'] > 0 || (int)$client['key_count'] > 0) {
-        return ['ok' => false, 'error' => 'Move every device and remove every enrollment key before deleting this client.'];
+    if ((int)$client['agent_count'] > 0) {
+        return ['ok' => false, 'error' => 'Move every assigned computer before deleting this client.'];
     }
 
     $displayName = (string)$client['name'];
@@ -663,6 +664,11 @@ function mp_managed_customer_delete_client(PDO $pdo, int $tenantId, int $clientI
         $displayName,
         'inactive'
     );
+    // Enrollment rechecks client/key ownership under this same tenant lock. Remove the
+    // secrets before the client FK can set client_id to NULL; downstream failures roll both back.
+    tenant_query($pdo, 'DELETE FROM enrollment_keys WHERE client_id IN
+        (SELECT id FROM clients WHERE id = ? AND tenant_id = ?)',
+        [$clientId, $tenantId], $tenantId);
     $delete = tenant_prepare($pdo, 'DELETE FROM clients WHERE id = ? AND tenant_id = ?', $tenantId);
     $delete->execute([$clientId, $tenantId]);
     if ($delete->rowCount() !== 1) {
