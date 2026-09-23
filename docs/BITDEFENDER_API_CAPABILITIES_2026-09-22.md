@@ -54,7 +54,7 @@ Sources: the family links above, the [cloud API navigation and version notes](ht
 
 ## Suggested sequence toward maximum coverage
 
-1. Release this creation slice and verify a real approved company/package through signed-in Milepost.
+1. Frankie verifies the deployed creation slice with his chosen real company/package through signed-in Milepost. See the [September 23 release record](deployment/ATTENTION_BITDEFENDER_CREATION_RELEASE_2026_09_23.md); no live test object was created by the assistant.
 2. Add a permissions/licensing capability screen, package edit/retire, policy reads/assignment/module controls, and task progress. These remove common portal trips.
 3. Add routine licensing/usage exports, reports, events delivery and notification preferences.
 4. Add quarantine, inventory organization, patch visibility and maintenance windows.
