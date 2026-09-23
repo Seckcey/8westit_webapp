@@ -133,11 +133,10 @@ test('work_queue_recent_failed_jobs() is a bounded, read-only reader', () => {
 
 /* ── 4/5. The page is READ-ONLY / GET-only, and its inline filter is inert. ───────────────────────── */
 
-test('the page is GET-only and read-only (no POST/form/CSRF/write/mutation)', () => {
+test('the page is a reader with CSRF-protected ignore forms on a separate action route', () => {
   assert.ok(!/\$_POST/.test(PAGE), 'no $_POST');
-  assert.ok(!/<form/i.test(PAGE), 'no form');
-  assert.ok(!/method\s*=\s*["']post["']/i.test(PAGE), 'submits nothing');
-  assert.ok(!/csrf/i.test(PAGE), 'no CSRF needed on a read-only page');
+  assert.match(PAGE, /action="attention_action\.php"/, 'ignore posts only to the dedicated route');
+  assert.match(PAGE, /csrf_token\(\)/, 'ignore decisions carry CSRF');
   // SQL-write detection is phrase-specific so the English word "Update(s)" in the UI never false-positives.
   for (const write of [/\bINSERT\s+INTO\b/i, /\bUPDATE\s+\w+\s+SET\b/i, /\bDELETE\s+FROM\b/i, /\bREPLACE\s+INTO\b/i,
     /->exec\(/, /_save\s*\(/, /_delete\s*\(/, /set_enabled\s*\(/, /_toggle\b/, /\baudit\s*\(/]) {

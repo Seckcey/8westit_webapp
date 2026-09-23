@@ -209,6 +209,7 @@ case "$MIG_ID" in
   "$MPM_ID_BITDEFENDER_CUSTOMER_DEPLOYMENTS") APPLIER="$HERE/apply_bitdefender_customer_deployments_migration.php" ;;
   "$MPM_ID_REPAIR_EXECUTION") APPLIER="$HERE/apply_repair_execution_migration.php" ;;
   "$MPM_ID_REPAIR_RECONCILIATION") APPLIER="$HERE/apply_repair_reconciliation_migration.php" ;;
+  "$MPM_ID_ALERT_IGNORES") APPLIER="$HERE/apply_alert_ignores_migration.php" ;;
   "$MPM_ID_CENTRAL_DEVICES") APPLIER="$HERE/apply_central_devices_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
@@ -229,6 +230,11 @@ if [[ "$MIG_ID" == "$MPM_ID_CENTRAL_DEVICES" ]]; then
 fi
 
 # Independent payload pin verification (full + executable-section SHA-256, size cap, regular file).
+if [[ "$MIG_ID" == "$MPM_ID_ALERT_IGNORES" ]]; then
+  [[ -f "$APPLIER" && -f "$HERE/alert_ignores_migration_contract.php" ]] \
+    || mp_die "alert ignore migration tools are absent: refused"
+fi
+
 mpm_verify_file "$MIG_ID" "$PAYLOAD"
 
 # Strict manifest validation (JSON, allow-listed id, 40-hex target, pins match). Prints the target SHA.

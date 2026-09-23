@@ -75,6 +75,7 @@ on:
           - bitdefender_customer_deployments
           - repair_execution
           - repair_reconciliation
+          - alert_ignores
           - central_devices
         default: none
       migration_confirmation:

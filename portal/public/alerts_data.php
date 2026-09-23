@@ -39,6 +39,8 @@ foreach (alerts_list($status, 300) as $r) {
         'instance'    => (string)$r['instance'],
         'severity'    => (string)$r['severity'],
         'status'      => (string)$r['status'],
+        'is_ignored'  => !empty($r['is_ignored']),
+        'ignore_scope' => $r['ignore_scope'] ?? null,
         'threshold'   => $r['threshold']  !== null ? (float)$r['threshold']  : null,
         'last_val'  => $r['last_val'] !== null ? (float)$r['last_val'] : null,
         'message'     => (string)$r['message'],

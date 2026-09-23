@@ -325,7 +325,7 @@ layout_header('Alerts', $user);
   function titleCase(s) { s = String(s || ''); return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
   function sevTag(sev) { return el('span', 'tag tag-sev-' + sev, titleCase(sev)); }
   function statusTag(a) {
-    const lbl = { open: 'Open', acked: 'Being reviewed', resolved: 'Resolved' }[a.status] || titleCase(a.status);
+    const lbl = a.is_ignored ? 'Ignored · ' + ({once:'this occurrence',device:'this device',client:'this client'}[a.ignore_scope] || '') : ({ open: 'Open', acked: 'Being reviewed', resolved: 'Resolved' }[a.status] || titleCase(a.status));
     const s = el('span', 'tag tag-st-' + a.status, lbl);
     if (a.status === 'acked' && a.acked_by) s.title = 'by ' + a.acked_by;
     return s;

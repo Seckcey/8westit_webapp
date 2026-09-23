@@ -44,7 +44,7 @@ catch (Throwable $e) { $sources['agents'] = false; }
 try { $setups = mp_home_setups_read(db(), $tenantId, gmdate('Y-m-d H:i:s')); }
 catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
 catch (Throwable $e) { $sources['setups'] = false; }
-try { $alerts = alerts_list('active', 500); }
+try { $alerts = alerts_list('active', 500, true); }
 catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
 catch (Throwable $e) { $sources['alerts'] = false; }
 $sources['alerts_limited'] = count($alerts) >= 500;
@@ -61,6 +61,7 @@ foreach ($agents as &$agent) $agent['_online'] = agent_is_online_with_presence($
 unset($agent);
 $patchOn = patch_enabled();
 $patchFleet = $patchOn ? patch_fleet() : [];
+if (function_exists('alert_ignore_queue_agents')) $agents = alert_ignore_queue_agents(db(),tenant_require(),$agents,$alerts);
 $queue = work_queue_snapshot($alerts, $patchFleet, $agents, work_queue_recent_failed_jobs(40), $patchOn);
 $networkAlerts = (function_exists('snmp_network_alerts_open_count') ? snmp_network_alerts_open_count() : 0)
     + (function_exists('snmp_network_rule_alerts_open_count') ? snmp_network_rule_alerts_open_count() : 0);

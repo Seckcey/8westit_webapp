@@ -150,7 +150,7 @@ if ($dsn === null) {
     if ($isMysql) {
         // Scratch rebuild: stub parents (minimal columns for the join) + the
         // REAL migration DDL for svc_outbox, lifted out of the migration file.
-        foreach (['svc_outbox', 'alerts', 'agents', 'clients', 'tenants'] as $tbl) {
+        foreach (['alert_ignores', 'svc_outbox', 'alerts', 'agents', 'clients', 'tenants'] as $tbl) {
             $pdo->exec('DROP TABLE IF EXISTS `' . $tbl . '`');
         }
         $mig = (string)file_get_contents(__DIR__ . '/../db/migrations/2026-07-28_svc_outbox.sql');
@@ -189,6 +189,7 @@ if ($dsn === null) {
                         delivered_at TEXT NULL,
                         created_at TEXT NOT NULL DEFAULT '')");
     }
+    $pdo->exec('CREATE TABLE alert_ignores (id INT PRIMARY KEY,tenant_id INT,scope VARCHAR(12),agent_id INT,client_id INT,alert_id INT,rule_key VARCHAR(190),restored_at VARCHAR(30))');
     $pdo->exec("INSERT INTO tenants (id, status) VALUES (1, 'active')");
     $pdo->exec("INSERT INTO clients (id, name) VALUES (1, 'Acme Dental')");
     $pdo->exec("INSERT INTO agents (id, client_id, hostname, display_name) VALUES (7, 1, 'ACME-DC01', 'Acme DC (primary)')");
@@ -256,6 +257,24 @@ if ($dsn === null) {
     svc_notify_alert_event($pdo, 42, 'opened');    // id 3
     $pdo->exec("UPDATE svc_outbox SET next_attempt_at = '2999-01-01 00:00:00' WHERE id = 3");
     t('dispatch_skips_future', svc_dispatch_due($pdo, 10, $fail)['due'] === 0);
+
+    // An operator decision suppresses both already queued and future opening-ticket deliveries.
+    $pdo->exec("UPDATE svc_outbox SET next_attempt_at='2000-01-01 00:00:00' WHERE id=3");
+    $pdo->exec("INSERT INTO alert_ignores VALUES(1,1,'device',7,NULL,NULL,'disk_free',NULL)");
+    $before=count($captured);
+    svc_dispatch_due($pdo,10,$sender);
+    $ignored=$pdo->query('SELECT * FROM svc_outbox WHERE id=3')->fetch();
+    t('ignore_prevents_queued_sender',count($captured)===$before);
+    t('ignore_is_terminal_without_false_delivery',$ignored['delivered_at']===null && (int)$ignored['attempts']===(int)$ignored['max_attempts'] && $ignored['last_error']==='Ignored by operator');
+    svc_notify_alert_event($pdo,42,'opened');
+    t('ignore_prevents_new_opening_delivery',$count()===3);
+    $pdo->exec("UPDATE alerts SET resolved_at='2026-09-22 12:00:00' WHERE id=42");
+    svc_notify_alert_event($pdo,42,'resolved');
+    $resolved=svc_dispatch_due($pdo,10,$sender);
+    t('ignore_keeps_existing_ticket_resolution',$resolved['sent']===1 && count($captured)===$before+1);
+    $pdo->exec("UPDATE alert_ignores SET restored_at='2026-09-22 12:01:00' WHERE id=1");
+    svc_notify_alert_event($pdo,42,'opened');
+    t('restore_allows_new_opening_delivery',$count()===5);
 }
 
 echo "---\n{$PASS} passed, {$FAIL} failed, {$SKIP} skipped\n";

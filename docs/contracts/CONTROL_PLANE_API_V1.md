@@ -57,7 +57,9 @@ new endpoint file that is not added here — or that matches no known auth class
 | `software.php` | session-page | Software inventory + script library. |
 | `terminal.php` | session-page | Phase 6.4 real-time interactive terminal page (admin/tech, tenant-scoped device picker; RT-presence-honest; vendored xterm.js; states sessions are not recorded). |
 | `westy_diag.php` | session-page | Phase 6.3 Westy remote diagnostics console (admin/tech, tenant-scoped device picker; per-user permission level ask/auto/yolo; read-only probes run by level, mutations always prompt). |
-| `work_queue.php` | session-page | Read-only Needs attention queue, with current computer work and a separate bounded older-command history. Review links open existing details; no remote launch or automatic action is offered. |
+| `work_queue.php` | session-page | Needs attention reader, older-command history, and restore management. Admin/tech Ignore forms post to attention_action.php. |
+| `attention_action.php` | session-page | POST-only, CSRF-protected admin/tech Ignore or Restore. Active tenant and actor are checked again under the tenant write lock. |
+| `bitdefender_provision.php` | session-page | POST-only, CSRF-protected admin company/package creation and result reconciliation. Owned client, tenant allowlist, separate provisioning identity and explicit confirmation required. |
 
 ### Admin-only pages (session, admin)
 

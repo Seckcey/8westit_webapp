@@ -96,7 +96,8 @@ function mp_bd_customer_render(array $m): void
       <?php else:
           $available = array_filter($data['companies'], static fn(array $c): bool => $c['available'] && !isset($data['assigned'][$c['company_ref']])); ?>
         <p>Choose the existing Bitdefender company that belongs to this client. This saves the company assignment; product licenses and installations are separate steps.</p>
-        <?php if ($available === []): ?><p>No verified, unassigned companies are available. An administrator needs to prepare this client's company in GravityZone.</p>
+        <?php if (function_exists('mp_bd_provision_render')) mp_bd_provision_render($m,'company'); ?>
+        <?php if ($available === []): ?><p>No verified, unassigned companies are available. <?= ($m['canProvision'] ?? false) ? "Create this client's company using the form above." : 'An administrator can enable company creation or refresh the company connection.' ?></p>
         <?php elseif (($m['customerCanMap'] ?? false) !== true): ?><p>An administrator can connect this client once mapping access is enabled.</p>
         <?php else: ?>
           <form method="post" action="<?= e(mp_bd_workspace_url('computers', $m['clientId'])) ?>" class="bd-company-form">

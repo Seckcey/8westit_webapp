@@ -77,3 +77,9 @@
   .attention-empty{padding:24px}
   .attention-updated{font-size:.8rem}
 }
+.attention-ignore { position:relative; display:inline-block; }
+.attention-ignore summary { cursor:pointer; }
+.attention-ignore form { min-width:210px; padding:12px; border:1px solid var(--line); border-radius:8px; background:var(--surface); }
+.attention-ignore button { display:block; width:100%; padding:9px; text-align:left; border:0; border-radius:4px; background:transparent; color:inherit; cursor:pointer; }
+.attention-ignore button:hover,.attention-ignore button:focus-visible { background:var(--surface-hover); }
+.attention-ignored-rule { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:14px; border-bottom:1px solid var(--border, #d9dfe8); }

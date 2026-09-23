@@ -1,0 +1,31 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../lib/auth.php';
+require_once __DIR__.'/../lib/bitdefender_workspace_store.php';
+require_once __DIR__.'/../lib/bitdefender_provisioning.php';
+enforce_https(); $user=require_login();
+if (($_SERVER['REQUEST_METHOD'] ?? '')!=='POST') {http_response_code(405);exit('POST required');}
+csrf_check();
+if (($user['role'] ?? '')!=='admin') {http_response_code(403);exit('Administrator access required');}
+$tid=tenant_require(); $clientId=(int)($_POST['client_id'] ?? 0); $client=null;
+foreach(mp_bd_workspace_clients(db()) as $candidate) if ((int)$candidate['id']===$clientId) $client=$candidate;
+if ($client===null || !mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null)) {http_response_code(404);exit('Client unavailable');}
+$raw=cfg('security_gateway',[]); $config=is_array($raw)?mp_bd_provision_config($raw):null;
+$slug=bd_deploy_tenant_slug(db(),$tid);
+if ($config===null || $slug===null || !mp_security_gateway_tenant_allowed($slug,$config)) {http_response_code(403);exit('Creation is not enabled for this tenant');}
+$payload=mp_bd_provision_payload($_POST,$user);
+$kind=($_POST['kind'] ?? '')==='company'?'company':'package';
+$message='Check the form fields and type the exact confirmation.';
+if (isset($_POST['operation_ref']) && is_string($_POST['operation_ref']) && preg_match('/^op_[a-f0-9]{32}$/D',$_POST['operation_ref'])===1) {
+    $result=mp_security_gateway_request($slug,'customer_provision_reconcile',$config,null,null,null,$client['suite_customer_id'].'/'.$_POST['operation_ref'],
+        ['actor'=>['type'=>'milepost_user','id'=>(string)(int)$user['id'],'role'=>'admin'],'correlation_id'=>'mp-recheck-'.bin2hex(random_bytes(12))]);
+    $operation=$result['ok']?mp_bd_provision_operation($result['data']['operation'] ?? null,$client['suite_customer_id']):null;
+    $message=$operation!==null?mp_bd_provision_status($operation['state']):'The result could not be checked. No new creation was requested.';
+} elseif ($payload!==null) {
+    $result=mp_security_gateway_request($slug,$kind==='company'?'customer_create':'customer_package_create',$config,null,null,null,$client['suite_customer_id'],$payload);
+    $operation=$result['ok']?mp_bd_provision_operation($result['data']['operation'] ?? null,$client['suite_customer_id']):null;
+    $message=$operation!==null?mp_bd_provision_status($operation['state']):(($result['error'] ?? '')==='conflict'?'A company, package, or previous creation already exists with this identity. Review the existing result.':'Creation could not be confirmed. Refresh the operation status before trying the same request again.');
+    if ($operation!==null) audit((int)$user['id'],null,'bitdefender_'.$kind.'_create',$operation['operation_ref'].' '.$operation['state']);
+}
+$_SESSION['bd_provision_notice']=['tenant_id'=>$tid,'client_id'=>$clientId,'message'=>$message];
+header('Location: '.mp_bd_workspace_url($kind==='company'?'computers':'products',$clientId),true,303);

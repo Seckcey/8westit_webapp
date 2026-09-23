@@ -361,6 +361,8 @@ jobs:
           php portal/tests/bitdefender_deploy_store_seam_test.php
           php portal/tests/bitdefender_workspace_test.php
           php portal/tests/bitdefender_customers_test.php
+          php portal/tests/alert_ignore_test.php
+          php portal/tests/bitdefender_provisioning_test.php
           php portal/tests/bitdefender_customer_deployment_test.php
           php tools/deploy/tests/bitdefender_customer_deployments_verifier_test.php
           php portal/tests/bitdefender_workspace_store_test.php
@@ -675,6 +677,7 @@ jobs:
           php portal/tests/westy_alert_workflows_migration_mysql_test.php
           php portal/tests/westy_workflow_start_lock_mysql_test.php
           php portal/tests/repair_execution_mysql_test.php
+          php portal/tests/alert_ignores_migration_mysql_test.php
           php portal/tests/westy_diag_followups_mysql_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
           php tools/deploy/tests/snmp_foundation_migration_db_test.php
@@ -984,6 +987,9 @@ jobs:
           NODE_PATH="$playwright_root/node_modules" \
             PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
             node portal/tests/westy_workflow_browser_test.mjs
+          NODE_PATH="$playwright_root/node_modules" \
+            PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
+            node portal/tests/attention_provisioning_browser_test.mjs
 
   ci-gate:
     name: ci-gate
