@@ -166,7 +166,21 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // Legacy reconciliation must seed already-delivered jobs, which cannot be minted through
   // the live queue. This CLI suite creates a new synthetic MySQL schema and copied config.
   'portal/tests/repair_execution_mysql_test.php',
+  // Native ownership tests seed an already-running Windows job in a scratch MySQL schema
+  // to prove the generic result path stays usable while native job types remain fenced.
+  'portal/tests/native_operations_mysql_test.php',
 ]);
+
+test('native result fixtures require explicit disposable MySQL configuration', () => {
+  const source = readN('portal/tests/native_operations_mysql_test.php');
+  assert.match(source, /PHP_SAPI !== 'cli'/);
+  assert.match(source, /MILEPOST_TEST_DB_ALLOW_DROP/);
+  assert.match(source, /\$allow!==\s*'YES'/);
+  assert.match(source, /\^\[A-Za-z0-9_\]\*test\[A-Za-z0-9_\]\*\$/);
+  assert.match(source, /CREATE DATABASE/);
+  assert.match(source, /DROP DATABASE IF EXISTS/);
+  assert.match(source, /\$root\.'\/config\/config.php'/);
+});
 
 test('repair closeout fixtures are confined to an explicitly allowed synthetic database', () => {
   const source = readN('portal/tests/repair_execution_mysql_test.php');
