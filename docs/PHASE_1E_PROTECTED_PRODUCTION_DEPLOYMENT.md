@@ -157,7 +157,17 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `951983db7d392d3f54dc587b6553aa9da2adfd56` is live as of September 24, 11:44 UTC (PR #532).
+> `0b73c9e33008b7a5f1bb3b84c404ed9ff7efcc1d` is live as of September 24, 12:48 UTC (PR #536),
+> including customer enrollment evidence, monitoring inputs and guarded repair coverage from PR #533.
+> Exact-main CI `36000619263`, pre-audit `36001225352`, deployment `36001359012` and
+> post-audit `36001509928` passed. The initial PR #533 release was
+> `38c736ee759b26f493dc95d79b7361bee8d7a87d` (deployment `35999592502`). Neither release changed
+> configuration or ran a migration. Signed-in customer/setup reads passed; new repair flags remain off.
+> [Release evidence, operational limits and recovery](CUSTOMER_OPERATIONS_2026_09_24.md).
+> **Next `expected_current_sha=0b73c9e33008b7a5f1bb3b84c404ed9ff7efcc1d`**, after fresh verification.
+>
+> **Previous accepted production — historical:**
+> `951983db7d392d3f54dc587b6553aa9da2adfd56` was deployed on September 24, 11:44 UTC (PR #532).
 > Exact-main CI `35993371382`, pre-audit `35994474608`, Android migration-only `35994574643`, native
 > migration/deployment `35994689064`, and post-audit `35994849306` passed. Both schemas are exact S2
 > with no drift. Linux 0.2.0-1 and Mac 0.5.0 artifacts are published for both architectures; the live PHP
@@ -165,7 +175,6 @@ below are retained as historical evidence:
 > The first Linux/Mac local upgrades, installed operations/recovery, fresh signed-in browser checks,
 > and Android provider/device acceptance remain pending.
 > [Release, installation, acceptance limits and recovery](deployment/NATIVE_DEVICE_OPERATIONS_2026_09_24.md).
-> **Next `expected_current_sha=951983db7d392d3f54dc587b6553aa9da2adfd56`**, after fresh verification.
 >
 > **Previous accepted production — historical:**
 > `a38f1d80e5e2ea4260eb3a285d6eafa24d6378d7` was deployed on September 24 UTC (PR #529). Exact-main CI

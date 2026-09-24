@@ -148,16 +148,27 @@ See the [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md)
 
 ### Current production and Westy MSP workflow
 
-Milepost is deployed at `951983db7d392d3f54dc587b6553aa9da2adfd56`.
-Use `expected_current_sha=951983db7d392d3f54dc587b6553aa9da2adfd56`, after fresh verification.
+Milepost is deployed at `0b73c9e33008b7a5f1bb3b84c404ed9ff7efcc1d`.
+Use `expected_current_sha=0b73c9e33008b7a5f1bb3b84c404ed9ff7efcc1d`, after fresh verification.
+The [customer operations release](CUSTOMER_OPERATIONS_2026_09_24.md) adds setup-link
+enrollment receipts, guarded same-customer reenrollment, customer monitoring inputs
+and two additional guarded repair recipes. PR #533 initially shipped as
+`38c736ee759b26f493dc95d79b7361bee8d7a87d`; PR #536 corrected Windows inventory
+freshness to match its six-hour reporting cadence. Both releases passed exact-main
+CI, protected deployment and post-audit. Signed-in customer/setup reads passed.
+Customer settings were not changed, new repair recipes remain off, and genuine
+enrollment/repair acceptance remains a separate named-customer operation.
+The preceding portal revision `951983db7d392d3f54dc587b6553aa9da2adfd56` is historical.
 The [native operations release](deployment/NATIVE_DEVICE_OPERATIONS_2026_09_24.md) shipped Linux 0.2.0-1,
 Mac 0.5.0 and Android enterprise/enrollment/policy/action workflows in PR #532. Exact-main CI,
 both protected migrations, deployment and post-audit passed; the four published artifacts and signatures
 were verified using the live service identity. Native management is enabled only for tenant 1/client 2,
-8 West Ventures, LLC. Linux 17 and Mac 9 still require the owner's first local upgrade and native job,
-service and recovery acceptance. The new Linux collector was exercised read-only on Coastline; this is
+8 West Ventures, LLC. The owner has since installed Linux 17 at 0.2.0; its helper startup correction
+and native job/service/recovery acceptance are tracked by the device-agent task. Mac 9 still requires
+the first local upgrade and physical acceptance. The new Linux collector was exercised read-only on Coastline; this is
 not installed-helper acceptance. Android requires the owner's Google admin binding, quota approval,
-upstream callback-log verification and real enrollment. Authenticated post-release browser checks are pending.
+upstream callback-log verification and real enrollment. Native/Android page and device acceptance
+remain tracked separately in that release record.
 The previous revision `a38f1d80e5e2ea4260eb3a285d6eafa24d6378d7` is historical.
 That [combined device-agent release](deployment/DEVICE_AGENTS_RELEASE_2026_09_24.md) published and enabled
 Linux amd64/arm64 installers, published Mac 0.4.0 health inventory, and deployed Android inventory setup.
