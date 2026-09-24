@@ -96,7 +96,10 @@
           const detail = root.querySelector('[data-ep-pending-result="' + jobId + '"]');
           if (detail) {
             detail.textContent = label + '. ';
-            const link = document.createElement('a'); link.href = row.querySelector('a').href; link.textContent = 'View the full result'; detail.appendChild(link);
+            const button = document.createElement('button'); button.type = 'button'; button.className = 'ep-link'; button.textContent = 'View the full result';
+            // The current GET already has this job's fragment. An identical anchor only scrolls;
+            // explicitly reload the result page so the server renders the newly returned output.
+            button.addEventListener('click', () => window.location.reload()); detail.appendChild(button);
           }
         }
       } catch (_) { /* Leave the last known status; never turn a network error into completion. */ }
