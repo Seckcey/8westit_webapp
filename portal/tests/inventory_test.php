@@ -187,9 +187,9 @@ render_inventory($normalized, 'linux');
 $html = (string)ob_get_clean();
 inv_check(str_contains($html, 'Linux host health')
     && str_contains($html, 'Memory available')
-    && str_contains($html, 'cannot restart services')
-    && str_contains($html, 'open a remote session'),
-    'C1 Linux rendering is explicit about useful health and L1 limits');
+    && str_contains($html, 'Available checks and actions depend on the installed agent')
+    && str_contains($html, 'permissions set on this device'),
+    'C1 Linux rendering distinguishes health evidence from version and permission-dependent actions');
 ob_start();
 render_inventory($normalized, 'windows');
 $windowsHtml = (string)ob_get_clean();

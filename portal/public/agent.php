@@ -1340,6 +1340,13 @@ $render_recent = function () use ($id, $jobRows): void {
 <?php
 };
 
+$render_software_inventory = function () use ($invRow, $inventory): void {
+    require_once __DIR__ . '/../lib/endpoint_view.php';
+    $rows = [];
+    foreach ($inventory['software'] ?? [] as $software) $rows[] = [$software['name']??'', $software['version']??'', $software['publisher']??''];
+    ?><section class="ep-section"><div class="ep-section-head"><h2>Installed software</h2><span class="ep-muted"><?= mp_endpoint_time($invRow['updated_at']??null) ?></span></div><?php mp_endpoint_table(['Name','Version','Publisher'],$rows,'No software inventory has been reported.',true); ?></section><?php
+};
+
 $render_inventory = function () use ($invRow, $inventory, $agentPlatform): void {
 ?>
 <section class="card">
@@ -1548,6 +1555,7 @@ if (workspace_enabled()) {
         'system' => $render_system, 'quickactions' => $render_quickactions, 'runcmd' => $render_runcmd,
         'runscript' => $render_runscript, 'recent' => $render_recent, 'inventory' => $render_inventory,
         'archive' => $render_archive,
+        'softwareInventory' => $render_software_inventory,
         // Phase 5.2: Live Terminal card (Console tab) — null unless terminal.enabled AND admin.
         'terminal' => $render_terminal,
         // Phase 6.2a: "Security posture" evidence section (Software tab) — the closure itself

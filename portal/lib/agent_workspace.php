@@ -222,7 +222,7 @@ function render_agent_workspace(array $ctx): void
   <?php // ── SOFTWARE (Patch status + Third-party apps; render_inventory stays on Overview) ── ?>
   <div class="ws-panel<?= $active === 'software' ? ' active' : '' ?>" id="ws-panel-software"
        role="tabpanel" aria-labelledby="ws-tab-software" data-ws-panel="software">
-    <?php $C['patch'](); $C['winget'](); ?>
+    <?php $C['patch'](); $C['winget'](); if (isset($C['softwareInventory'])) $C['softwareInventory'](); ?>
     <?php // Phase 6.2a: "Security posture" evidence section — DEFAULT-OFF (vuln.enabled); the
     // closure itself gates on cfg() and renders nothing while off. ?>
     <?php if (!empty($C['vuln']) && is_callable($C['vuln'])) { $C['vuln'](); } ?>
