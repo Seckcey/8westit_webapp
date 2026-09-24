@@ -42,11 +42,11 @@ function mp_native_workspace(array $ctx): void
       <nav class="ep-breadcrumb" aria-label="Breadcrumb"><a href="clients.php">Clients &amp; computers</a><span>/</span><a href="client.php?id=<?= (int)$agent['client_id'] ?>"><?= e($agent['client_name']) ?></a></nav>
       <header class="ep-heading"><div><div class="ep-title-line"><h1><?= e($name) ?></h1><span class="ep-presence<?= $online ? ' is-online' : '' ?>"><i></i><?= $online ? 'Online' : 'Offline' ?></span></div><p><?= e($os ?: ($platform === 'linux' ? 'Linux' : 'macOS')) ?> <span>·</span> <?= !empty($agent['last_seen_at']) ? 'Last seen ' . e(time_ago($agent['last_seen_at'])) : 'Waiting for the first check-in' ?></p></div>
         <div class="ep-heading-actions"><?php $checkButton('diagnostics', 'Run health check', true); ?>
+          <?php if ($platform === 'macos'): ?><a class="ep-button" href="remote.php?id=<?= $id ?>">Remote access</a><?php endif; ?>
           <details class="ep-actions-menu"><summary class="ep-button">More actions <?= mp_endpoint_icon('chevron') ?></summary><div>
             <button type="button" data-ep-open="logs">Collect recent logs</button><button type="button" data-ep-open="processes">View running processes</button>
             <?php if ($isAdmin): ?><button type="button" data-ep-open="command">Run a script</button><button type="button" data-ep-open="reboot">Review restart</button><button type="button" data-ep-open="agent_update">Update Milepost agent</button><?php endif; ?>
             <button type="button" data-ep-open="westy">Ask Westy</button>
-            <?php if ($platform === 'macos'): ?><a href="remote.php?id=<?= $id ?>">Remote access</a><?php endif; ?>
           </div></details>
         </div>
       </header>
@@ -109,10 +109,12 @@ function mp_native_workspace(array $ctx): void
           <details class="ep-disclosure"><summary>Network interfaces</summary><?php $rows=[]; foreach($data['network']['interfaces']??[] as $interface) $rows[]=[$interface['name']??'',mp_native_display($interface['up']??null),$interface['rx_bytes']??'Not reported',$interface['tx_bytes']??'Not reported']; mp_endpoint_table(['Interface','Connected','Bytes received','Bytes sent'],$rows,'No interfaces reported.',true); ?></details>
           <details class="ep-disclosure"><summary>Collection details</summary><p>Some device information may be unavailable because the agent cannot read it.</p><pre class="ep-output"><?= e(implode("\n",$data['collection_status']??[]) ?: 'No collection warnings reported.') ?></pre></details>
         </section>
-        <?php if ($isAdmin): ?><section class="ep-section"><h2>Manage this device</h2><details class="ep-disclosure"><summary>Rename device</summary><form method="post" action="agent.php?id=<?= $id ?>"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="update_agent"><input type="hidden" name="client_id" value="<?= (int)$agent['client_id'] ?>"><label>Display name<input name="display_name" maxlength="120" value="<?= e($name) ?>"></label><button class="ep-button">Save name</button></form></details>
+        <section class="ep-section"><h2>Manage this device</h2><details class="ep-disclosure"><summary>Rename device</summary><form method="post" action="agent.php?id=<?= $id ?>"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="update_agent"><input type="hidden" name="client_id" value="<?= (int)$agent['client_id'] ?>"><label>Display name<input name="display_name" maxlength="120" value="<?= e($name) ?>"></label><button class="ep-button">Save name</button></form></details>
+          <?php if ($isAdmin): ?>
           <details class="ep-disclosure"><summary>Remove from dashboard</summary><p>This stops showing and monitoring this device here. Its history is kept.</p><form method="post" action="agent.php?id=<?= $id ?>" data-ep-confirm="Remove this device from the dashboard?"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="archive"><button class="ep-button">Remove this device</button></form></details>
           <?php if ($platform === 'linux'): ?><details class="ep-disclosure"><summary>Revoke agent access</summary><p>The agent will stop connecting. A local administrator must enroll it again before monitoring can resume.</p><form method="post" action="agent.php?id=<?= $id ?>" data-ep-confirm="Revoke this Linux agent's access? Local re-enrollment will be required."><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="reset_token"><button class="ep-button">Revoke access</button></form></details><?php endif; ?>
-        </section><?php endif; ?>
+          <?php endif; ?>
+        </section>
       <?php endif; ?>
       <footer class="ep-footer"><span>Agent <?= e($agent['agent_version']) ?></span><button type="button" class="ep-link" data-ep-open="westy">Need help? Ask Westy</button></footer>
       <?php if (isset($last['services'])): ?><datalist id="ep-service-names"><?php foreach(mp_endpoint_result($last['services'])['rows'] as $service): ?><option value="<?= e($service[0]) ?>"><?= e($service[2] ?? '') ?></option><?php endforeach; ?></datalist><?php endif; ?>
