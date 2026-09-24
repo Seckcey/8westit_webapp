@@ -15,6 +15,13 @@ function mp_enrollment_customer_matches(?array $existing, int $clientId): bool
         && ($existing['client_id'] === null || (int)$existing['client_id'] === $clientId)));
 }
 
+function mp_computer_inventory_max_age(array $row): int
+{
+    // Windows sends inventory every six hours; allow one hour for the next successful upload.
+    // Mac and Linux send it every 30 minutes and retain the two-hour grace window.
+    return stripos((string)($row['os_name'] ?? ''), 'windows') !== false ? 7 * 3600 : 2 * 3600;
+}
+
 function mp_enrollment_connection_state(array $row, int $now): array
 {
     $parse = static fn($v) => is_string($v) && $v !== '' ? strtotime($v . ' UTC') : false;
@@ -29,7 +36,7 @@ function mp_enrollment_connection_state(array $row, int $now): array
     $grace = max(150, min(3600, (int)($row['heartbeat_secs'] ?? 60) * 3));
     if ($now - $seen > $grace) return ['state' => 'stale', 'label' => 'Check-in overdue',
         'help' => 'The computer connected before. Check its power, internet connection and Milepost service.'];
-    if ($inventory === false || $inventory <= $enrolled || $inventory > $now || $now - $inventory > 7200) {
+    if ($inventory === false || $inventory <= $enrolled || $inventory > $now || $now - $inventory > mp_computer_inventory_max_age($row)) {
         return ['state' => 'inventory', 'label' => 'Connected; waiting for inventory',
             'help' => 'Milepost has heard from this installation and is waiting for fresh computer details.'];
     }
