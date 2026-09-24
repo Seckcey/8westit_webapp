@@ -451,8 +451,8 @@ func (realUpdateOps) Finish(txn updateTransaction) error {
 			return fmt.Errorf("%w: service restart failed", errHelperReload)
 		}
 		// The helper acknowledges only after its socket is ready. A bounded loop
-		// also covers the small interval between systemd considering Type=simple
-		// started and the helper completing socket setup.
+		// also covers the interval between systemd readiness and the helper's
+		// correlated, durable update acknowledgement.
 		for time.Now().Unix() <= txn.HelperReloadDeadline {
 			if _, err := os.Lstat(reloadMarkerPath); os.IsNotExist(err) {
 				return finalizeUpdateTransaction(txn)

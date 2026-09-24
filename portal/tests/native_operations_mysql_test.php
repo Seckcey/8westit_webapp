@@ -71,6 +71,15 @@ try{
     nmt_check((int)$latest['client_id']===3&&is_string($since)&&$since!==''&&hash_equals($since,(string)$latest['binding_since']),'new telemetry establishes a fresh customer binding marker');
     nmt_check((mp_native_snapshot($p,11)['data']['hardware']['hostname']??'')==='new-host','new customer reads only its post-move latest snapshot');
     $old=(int)$p->query("SELECT COUNT(*) FROM agent_metric_samples WHERE agent_id=11 AND value=99 AND sampled_at < ".$p->quote($since))->fetchColumn();$leaked=(int)$p->query("SELECT COUNT(*) FROM agent_metric_samples WHERE agent_id=11 AND value=99 AND sampled_at >= ".$p->quote($since))->fetchColumn();nmt_check($old===1&&$leaked===0,'history fence excludes the prior customer metric sample');
+    $trendSql=<<<'SQL'
+SELECT s.metric_key,FROM_UNIXTIME(FLOOR(UNIX_TIMESTAMP(s.sampled_at)/600)*600) AS sampled_at,AVG(s.value) AS v FROM agent_metric_samples s JOIN agents a ON a.id=s.agent_id AND a.tenant_id=? JOIN native_telemetry_latest n ON n.agent_id=a.id AND n.tenant_id=a.tenant_id AND n.client_id=a.client_id WHERE s.agent_id=? AND s.metric_key IN ('cpu','mem') AND s.instance='' AND s.sampled_at>=n.binding_since AND s.sampled_at > DATE_SUB(NOW(),INTERVAL 24 HOUR) GROUP BY s.metric_key,FROM_UNIXTIME(FLOOR(UNIX_TIMESTAMP(s.sampled_at)/600)*600) ORDER BY sampled_at LIMIT 288
+SQL;
+    $nativePage=file_get_contents(dirname(__DIR__).'/public/native_device.php');nmt_check(is_string($nativePage)&&str_contains($nativePage,$trendSql),'native device page uses the MySQL-proven trend query');
+    $p->exec("SET SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES'");
+    $p->exec("UPDATE native_telemetry_latest SET binding_since=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE tenant_id=1 AND agent_id=11");
+    $p->exec("DELETE FROM agent_metric_samples WHERE agent_id=11;INSERT INTO agent_metric_samples VALUES(11,'cpu','',10,UTC_TIMESTAMP()-INTERVAL 4 MINUTE),(11,'cpu','',30,UTC_TIMESTAMP()-INTERVAL 3 MINUTE),(11,'mem','',40,UTC_TIMESTAMP()-INTERVAL 2 MINUTE)");
+    $trend=$p->prepare($trendSql);$trend->execute([1,11]);$trendRows=$trend->fetchAll();nmt_check(count($trendRows)>=2&&count(array_filter($trendRows,static fn(array$row):bool=>$row['metric_key']==='cpu'&&(float)$row['v']>=10.0&&(float)$row['v']<=30.0))>=1,'native trend read executes with ONLY_FULL_GROUP_BY and returns current-customer buckets');
+    $trend->execute([2,11]);nmt_check($trend->fetchAll()===[],'native trend read refuses a cross-tenant device lookup');
 } finally {
     if(function_exists('db')){try{if(db()->inTransaction())db()->rollBack();}catch(Throwable$ignored){}}
     foreach([$schema,$drift]as$name){try{$admin->exec("DROP DATABASE IF EXISTS `$name`");}catch(Throwable$ignored){}}

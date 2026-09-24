@@ -116,6 +116,11 @@ func main() {
 	if err := os.Chmod(socketPath, 0o660); err != nil {
 		fatal("chmod helper socket: " + err.Error())
 	}
+	// systemd orders the network agent after this readiness notification. Its
+	// initial capability probe must never race socket creation or permissions.
+	if err := notifySystemdReady(os.Getenv("NOTIFY_SOCKET")); err != nil {
+		fatal("systemd readiness notification failed")
+	}
 	// A version-bound marker is acknowledged only after the new helper has a
 	// ready, correctly owned socket. The independent update supervisor remains
 	// alive in its own systemd cgroup until it observes this receipt.
@@ -190,11 +195,18 @@ func serve(connection *net.UnixConn, agentUID uint32, jobs identity) {
 	defer cancel()
 	lock, err := acquireOperationLock()
 	if err != nil {
-		writeResponse(connection, response{OK: true, Status: "error", ExitCode: 75, Output: "another privileged operation is active"})
+		writeResponse(connection, operationLockFailure(err))
 		return
 	}
 	defer lock.Close()
 	writeResponse(connection, execute(ctx, p, jobs, agentUID, req, lock))
+}
+
+func operationLockFailure(err error) response {
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return response{OK: true, Status: "error", ExitCode: 75, Output: "another privileged operation is active"}
+	}
+	return response{OK: true, Status: "error", ExitCode: 70, Output: "local operation lock is unavailable or unsafe; administrator repair is required"}
 }
 
 func execute(ctx context.Context, p policy, jobs identity, agentUID uint32, req request, lock *os.File) response {
@@ -363,12 +375,8 @@ func peerUID(connection *net.UnixConn) (uint32, error) {
 
 func prepareSocketPath(agentGID uint32) error {
 	dir := filepath.Dir(socketPath)
-	info, err := os.Lstat(dir)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("systemd helper runtime directory is missing or unsafe")
-	}
-	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Uid != 0 || stat.Gid != agentGID || info.Mode().Perm() != 0o750 {
-		return errors.New("systemd helper runtime directory ownership or mode is unsafe")
+	if err := prepareRuntimeDirectory(dir, agentGID); err != nil {
+		return err
 	}
 	if existing, err := os.Lstat(socketPath); err == nil {
 		stat, ok := existing.Sys().(*syscall.Stat_t)
@@ -380,6 +388,29 @@ func prepareSocketPath(agentGID uint32) error {
 		}
 	} else if !os.IsNotExist(err) {
 		return err
+	}
+	return nil
+}
+
+// systemd recreates ownership from User/Group before each service command. Do
+// this inside the helper, while retaining root's primary GID for package files
+// and recovery journals. An open directory descriptor prevents symlink swaps.
+func prepareRuntimeDirectory(dir string, agentGID uint32) error {
+	fd, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return errors.New("systemd helper runtime directory is missing or unsafe")
+	}
+	defer syscall.Close(fd)
+	var before syscall.Stat_t
+	if syscall.Fstat(fd, &before) != nil || before.Uid != 0 || (before.Gid != 0 && before.Gid != agentGID) || before.Mode&0o7777 != 0o750 {
+		return errors.New("systemd helper runtime directory ownership or mode is unsafe")
+	}
+	if err := syscall.Fchown(fd, 0, int(agentGID)); err != nil {
+		return errors.New("cannot set helper runtime directory group")
+	}
+	var after syscall.Stat_t
+	if syscall.Fstat(fd, &after) != nil || after.Uid != 0 || after.Gid != agentGID || after.Mode&0o7777 != 0o750 {
+		return errors.New("helper runtime directory verification failed")
 	}
 	return nil
 }

@@ -18,12 +18,12 @@ function mp_native_prepare_manifest(string $path, string $platform, string $sha)
     mp_native_prepare_exact_keys($m,$linux
         ? ['kind','schemaVersion','sourceCommit','agentVersion','packageVersion','artifacts']
         : ['kind','schemaVersion','sourceCommit','agentVersion','artifacts'],'Release manifest');
-    $version=$linux?'0.2.0':'0.5.0';
+    $version=$linux?'0.2.1':'0.5.0';
     if (($m['kind']??null)!==($linux?'milepost-linux-agent-release':'milepost-mac-agent-release')
         || ($m['schemaVersion']??null)!=='1.0.0' || ($m['sourceCommit']??null)!==$sha
         || ($m['agentVersion']??null)!==$version || !is_array($m['artifacts']??null)
         || !array_is_list($m['artifacts']) || count($m['artifacts'])!==2) throw new RuntimeException('Bundle source/version/schema mismatch.');
-    if ($linux && (!is_string($m['packageVersion']??null) || preg_match('/^0\.2\.0-[1-9][0-9]*$/D',$m['packageVersion'])!==1)) throw new RuntimeException('Linux package version mismatch.');
+    if ($linux && (!is_string($m['packageVersion']??null) || preg_match('/^0\.2\.1-[1-9][0-9]*$/D',$m['packageVersion'])!==1)) throw new RuntimeException('Linux package version mismatch.');
     $seen=[];
     foreach ($m['artifacts'] as $artifact) {
         if (!is_array($artifact)) throw new RuntimeException('Release artifact metadata is invalid.');
@@ -44,10 +44,39 @@ function mp_native_prepare_manifest(string $path, string $platform, string $sha)
     return $m;
 }
 
+function mp_native_prepare_preserved(array $prior, array $next, string $platform, string $root): array
+{
+    $pins=$prior['releases'][$platform]??null;
+    if (!is_array($pins)) throw new RuntimeException('Preserved platform release pins are unavailable.');
+    $architectures=array_keys($pins); sort($architectures);
+    if ($architectures!==['amd64','arm64']) throw new RuntimeException('Preserved platform requires exactly amd64 and arm64 release pins.');
+    $expected=$platform==='linux'
+        ? ['version','sha256','size_bytes','source_commit','artifact_file','package_version']
+        : ['version','sha256','size_bytes','source_commit','artifact_file'];
+    $public=base64_decode((string)($next['update_public_key']??''),true);
+    if (!is_string($public) || strlen($public)!==SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES) throw new RuntimeException('Preserved platform trust key is invalid.');
+    foreach (['amd64','arm64'] as $arch) {
+        $release=$pins[$arch];
+        if (!is_array($release)) throw new RuntimeException('Preserved platform release pin is invalid.');
+        mp_native_prepare_exact_keys($release,$expected,'Preserved release pin');
+        $manifest=mp_native_release_manifest($release,$platform,$arch,time());
+        $handle=mp_native_release_open($release,$root.'/installers'); fclose($handle);
+        $signed=mp_native_release_sign($manifest,$next,$root);
+        $manifestBytes=base64_decode((string)($signed['manifest_b64']??''),true);
+        $signature=base64_decode((string)($signed['signature_b64']??''),true);
+        if (!is_string($manifestBytes) || !is_string($signature)
+            || !sodium_crypto_sign_verify_detached($signature,$manifestBytes,$public)) {
+            throw new RuntimeException('Preserved platform signed manifest verification failed.');
+        }
+    }
+    return $pins;
+}
+
 if (PHP_SAPI!=='cli') { http_response_code(404); exit; }
 try {
     if (count($argv)!==7) throw new RuntimeException('usage: prepare-config.php <source-sha> <portal-root> <linux-bundle> <mac-bundle> <existing-signing-key> <new-private-config>');
     [, $sha,$root,$linux,$mac,$key,$out]=$argv;
+    if ($linux==='-' && $mac==='-') throw new RuntimeException('At least one native release bundle is required.');
     if (preg_match('/^[a-f0-9]{40}$/D',$sha)!==1 || realpath($root)!==$root || is_link($root.'/config/config.php') || !is_file($root.'/config/config.php')) throw new RuntimeException('Invalid source or portal root.');
     $base=require $root.'/config/config.php';
     if (!is_array($base)) throw new RuntimeException('Invalid production configuration.');
@@ -63,9 +92,13 @@ try {
     $next=$prior+['pilot_customers'=>$scope];
     $next['update_public_key']=$public; $next['update_signing_key_file']=$key; $next['releases']=[];
     foreach (['linux'=>$linux,'macos'=>$mac] as $platform=>$bundle) {
+        if ($bundle==='-') {
+            $next['releases'][$platform]=mp_native_prepare_preserved($prior,$next,$platform,$root);
+            continue;
+        }
         $manifestName=$platform==='linux'?'linux-agent-release.json':'mac-agent-release.json';
         $m=mp_native_prepare_manifest($bundle.'/'.$manifestName,$platform,$sha);
-        $version=$platform==='linux'?'0.2.0':'0.5.0';
+        $version=$platform==='linux'?'0.2.1':'0.5.0';
         foreach ($m['artifacts'] as $artifact) {
             $arch=$artifact['architecture']??'';
             if (!in_array($arch,['amd64','arm64'],true) || isset($next['releases'][$platform][$arch])) throw new RuntimeException('Invalid or duplicate architecture.');
