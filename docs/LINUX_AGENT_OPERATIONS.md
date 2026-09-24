@@ -1,15 +1,20 @@
-# Linux native agent operations (0.2.1 pilot)
+# Linux native agent operations (0.2.2 pilot)
 
-This document defines the Linux 0.2.1/package 0.2.1-1 implementation and its honest pilot boundary.
+This document defines the Linux 0.2.2/package 0.2.2-1 implementation and its honest pilot boundary.
 It supersedes the observation-only runtime section of `LINUX_AGENT_L1.md`; that older file remains the
 0.1.0 release record. The production host is not changed by this source work. Installing or upgrading the
 package and editing the root-owned helper policy require a separately controlled root acceptance session.
 
-The 0.2.1 correction fixes the 0.2.0 systemd runtime-directory ownership defect. The helper retains
+The 0.2.1 correction fixed the 0.2.0 systemd runtime-directory ownership defect. The helper retains
 UID/GID root:root, validates and sets the socket directory's group inside its main process, and sends
 systemd readiness only after its socket is ready. Heartbeats refresh optional capabilities with a
 two-second bound, so helper recovery or failure is reflected without restarting the network agent.
 See [the corrective release record](deployment/LINUX_HELPER_STARTUP_FIX_2026_09_24.md) for live status.
+The 0.2.2 source additionally retains the already-bounded `CAP_SETUID` through systemd's sandbox
+setup, so the helper can switch to the isolated job UID. Job startup explicitly clears supplementary
+groups; UID switching clears permitted, effective and ambient capabilities. `NoNewPrivileges=yes`
+remains enabled. The root update supervisor retains the same bounded capability for package scripts
+that drop identity. See [command acceptance and capability correction](deployment/LINUX_COMMAND_CAPABILITY_FIX_2026_09_24.md).
 
 ## Runtime and capability boundary
 
@@ -218,7 +223,7 @@ first owner-run upgrade to 0.2.0 establishes the cache and key needed for future
 ## Build and acceptance
 
 Local checks require Go format, unit/race tests, vet, and Linux amd64/arm64 cross-builds. The source-bound
-release tooling must build package 0.2.1-1 and verify both agent/helper binaries, all three units, the root policy,
+release tooling must build package 0.2.2-1 and verify both agent/helper binaries, all three units, the root policy,
 maintainer scripts, metadata, modes, hashes, sizes, and exact source commit without installing a package.
 
 Native acceptance still requires real root-controlled Debian/Ubuntu hosts for both architectures:

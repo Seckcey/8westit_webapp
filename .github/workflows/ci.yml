@@ -230,6 +230,7 @@ jobs:
             'tools/linux-release/prepare-stage.sh'
             'tools/linux-release/publish-stage.sh'
             'tools/linux-release/repair-helper-0.2.0.sh'
+            'tools/linux-release/repair-helper-capability-0.2.0.sh'
             'tools/linux-release/validate-bundle.sh'
             'tools/linux-release/validate-stage.sh'
             'tools/mac-release/apple-sign-notarize.sh'
@@ -276,7 +277,7 @@ jobs:
             "${expected_scripts[@]}"
 
           rendered_linux_installer="$work_dir/milepost-linux-installer.sh"
-          php -r "require 'portal/lib/linux_installer.php'; echo mp_linux_installer_script('https://support.example.test/milepost','v1.Safe-Test_Ticket.signature','0.2.1-1',str_repeat('a',64),str_repeat('b',64),base64_encode(str_repeat('k',32)),str_repeat('c',40));" \
+          php -r "require 'portal/lib/linux_installer.php'; echo mp_linux_installer_script('https://support.example.test/milepost','v1.Safe-Test_Ticket.signature','0.2.2-1',str_repeat('a',64),str_repeat('b',64),base64_encode(str_repeat('k',32)),str_repeat('c',40));" \
             > "$rendered_linux_installer"
           /bin/bash -n "$rendered_linux_installer"
           env -u SHELLCHECK_OPTS "$shellcheck_binary" \
@@ -797,7 +798,7 @@ jobs:
         working-directory: agent-linux
         run: |
           set -euo pipefail
-          sudo "$(command -v go)" test -count=1 -timeout=30s ./cmd/milepost-helper -run '^TestPrepareRuntimeDirectory'
+          sudo "$(command -v go)" test -count=1 -timeout=30s ./cmd/milepost-helper -run '^(TestPrepareRuntimeDirectory|TestHelperCommand)'
 
       - name: Cross-build and inspect both Debian packages
         shell: bash
@@ -805,13 +806,13 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/build.sh all
-          ./scripts/package-deb.sh amd64 0.2.1-1
-          ./scripts/package-deb.sh arm64 0.2.1-1
+          ./scripts/package-deb.sh amd64 0.2.2-1
+          ./scripts/package-deb.sh arm64 0.2.2-1
           for architecture in amd64 arm64; do
-            package="dist/milepost-agent_0.2.1-1_${architecture}.deb"
+            package="dist/milepost-agent_0.2.2-1_${architecture}.deb"
             test -s "$package"
             test "$(dpkg-deb --field "$package" Package)" = 'milepost-agent'
-            test "$(dpkg-deb --field "$package" Version)" = '0.2.1-1'
+            test "$(dpkg-deb --field "$package" Version)" = '0.2.2-1'
             test "$(dpkg-deb --field "$package" Architecture)" = "$architecture"
             contents=$(dpkg-deb --contents "$package")
             grep -Eq ' \./usr/lib/milepost-agent/milepost-agent$' <<< "$contents"

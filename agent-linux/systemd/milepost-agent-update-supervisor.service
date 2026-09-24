@@ -16,7 +16,8 @@ User=root
 Group=root
 NoNewPrivileges=yes
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_FSETID CAP_KILL CAP_MKNOD CAP_SETFCAP CAP_SETGID CAP_SETUID CAP_SYS_CHROOT
-AmbientCapabilities=
+# Preserve the already-bounded capability for package scripts that drop identity.
+AmbientCapabilities=CAP_SETUID
 ProtectSystem=strict
 ReadWritePaths=/var/lib/milepost-agent /var/lib/milepost-jobs /var/lib/milepost-agent-updater /var/lib/dpkg /var/lib/apt /var/log /var/cache/apt -/var/cache/debconf -/var/cache/man -/var/cache/ldconfig -/var/lib/man-db -/var/lib/ucf -/var/lib/update-notifier /run/systemd /run/dbus /usr /etc
 ProtectHome=yes

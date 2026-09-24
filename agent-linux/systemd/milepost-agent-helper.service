@@ -21,7 +21,9 @@ RuntimeDirectoryMode=0750
 RuntimeDirectoryPreserve=no
 NoNewPrivileges=yes
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_FSETID CAP_KILL CAP_MKNOD CAP_SETFCAP CAP_SETGID CAP_SETUID CAP_SYS_CHROOT
-AmbientCapabilities=
+# systemd's seccomp setup otherwise drops CAP_SETUID before exec even for root.
+# The command runner clears this capability when switching to the isolated UID.
+AmbientCapabilities=CAP_SETUID
 ProtectSystem=strict
 ReadWritePaths=/var/lib/milepost-agent /var/lib/milepost-jobs /var/lib/milepost-agent-updater /run/milepost-agent-helper /var/lib/dpkg /var/lib/apt /var/log /var/cache/apt -/var/cache/debconf -/var/cache/man -/var/cache/ldconfig -/var/lib/man-db -/var/lib/ucf -/var/lib/update-notifier /run/systemd /run/dbus /usr /etc
 ProtectHome=yes

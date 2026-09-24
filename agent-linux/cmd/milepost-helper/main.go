@@ -281,7 +281,7 @@ func run(ctx context.Context, path string, args []string, stdin string, credenti
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if credential != nil {
-		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: credential.uid, Gid: credential.gid, Groups: []uint32{}, NoSetGroups: true}
+		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: credential.uid, Gid: credential.gid, Groups: []uint32{}}
 		cmd.Dir = workingDir
 	}
 	cmd.Cancel = func() error {
@@ -316,6 +316,8 @@ func run(ctx context.Context, path string, args []string, stdin string, credenti
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		exitCode = exitErr.ExitCode()
+	} else {
+		return response{OK: true, Status: "error", ExitCode: 126, Output: "fixed executable could not start or complete: " + err.Error()}
 	}
 	return response{OK: true, Status: "error", ExitCode: exitCode, Output: text}
 }
