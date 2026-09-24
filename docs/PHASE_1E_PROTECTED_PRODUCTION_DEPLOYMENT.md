@@ -157,14 +157,23 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `0b73c9e33008b7a5f1bb3b84c404ed9ff7efcc1d` is live as of September 24, 12:48 UTC (PR #536),
+> `b5f429e5ca7b9b7f88401f21283801c001d49520` is live as of September 24, 13:21 UTC (PR #535).
+> Exact-main CI `36003837093`, pre-audit `36004850277`, deployment `36004975502` and post-audit
+> `36005121775` passed. The portal trend fix is signed-in accepted; Linux 0.2.1-1 packages and
+> signatures are verified for both architectures. Mac files and trust are preserved. No migration
+> ran; private configuration changed only the Linux release/installer metadata. Installed Coastline
+> helper repair, command and signed-update acceptance remain pending owner root execution.
+> [Corrective release and recovery evidence](deployment/LINUX_HELPER_STARTUP_FIX_2026_09_24.md).
+> **Next `expected_current_sha=b5f429e5ca7b9b7f88401f21283801c001d49520`**, after fresh verification.
+>
+> **Previous accepted production — historical:**
+> `0b73c9e33008b7a5f1bb3b84c404ed9ff7efcc1d` was live as of September 24, 12:48 UTC (PR #536),
 > including customer enrollment evidence, monitoring inputs and guarded repair coverage from PR #533.
 > Exact-main CI `36000619263`, pre-audit `36001225352`, deployment `36001359012` and
 > post-audit `36001509928` passed. The initial PR #533 release was
 > `38c736ee759b26f493dc95d79b7361bee8d7a87d` (deployment `35999592502`). Neither release changed
 > configuration or ran a migration. Signed-in customer/setup reads passed; new repair flags remain off.
 > [Release evidence, operational limits and recovery](CUSTOMER_OPERATIONS_2026_09_24.md).
-> **Next `expected_current_sha=0b73c9e33008b7a5f1bb3b84c404ed9ff7efcc1d`**, after fresh verification.
 >
 > **Previous accepted production — historical:**
 > `951983db7d392d3f54dc587b6553aa9da2adfd56` was deployed on September 24, 11:44 UTC (PR #532).
