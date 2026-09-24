@@ -67,6 +67,7 @@ Linux is enabled, both Debian architectures are published, and both Mac 0.4.0 bi
 The Android schema is exact and its protected pilot credentials authenticated with Google. Its enterprise
 has not been created and quota approval remains pending, so provider inventory is not yet verified.
 Signed-in Linux setup and Android setup-required pages passed acceptance; Central's independent signed
-service and desktop/mobile regression checks also passed. Coastline installation needs the owner's local
-sudo authentication; no native Linux or Mac endpoint acceptance is claimed yet.
+service and desktop/mobile regression checks also passed. After the owner installed on Coastline,
+native Linux enrollment, continuing heartbeat, inventory and signed-in health-page acceptance passed
+on September 24 UTC. The service remains running and enabled at boot. Native Mac acceptance is pending.
 See the [release record](deployment/DEVICE_AGENTS_RELEASE_2026_09_24.md) for hashes, receipts and remaining gates.

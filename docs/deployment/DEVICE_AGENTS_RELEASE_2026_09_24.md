@@ -64,15 +64,32 @@ exact approved Ventures customer should receive this pilot binding; do not broad
 - The existing Ventures setup link was resumed through the normal signed-in Add Computers page.
   Linux is selectable, its install command is offered, and the page explains Debian/Ubuntu systemd support
   and presence/inventory/health scope. The Mac option is also present.
-- **Coastline native installation remains pending.** The owner selected this Ubuntu 24.04.4 amd64 host.
-  Its service install requires local sudo authentication. The normal Ventures Linux setup page was left
-  open for the owner to copy/run its command; no password should be sent through chat.
+- **Coastline native installation accepted on 2026-09-24 UTC.** The owner completed installation on
+  the approved Ubuntu 24.04.4 amd64 host using local sudo authentication. Package `0.1.0-1` and agent
+  `0.1.0` are installed. The `milepost-agent` service runs as the dedicated unprivileged user/group,
+  is enabled at boot, and remained active with zero restarts during verification.
+- Production contains exactly one matching Coastline endpoint, agent 17, in tenant 1 / client 2
+  (8 West Ventures, LLC). Enrollment occurred at `07:46:52Z`. Heartbeat advanced from `07:47:53Z` to
+  `07:48:53Z`; the later read at `07:48:57Z` was four seconds fresh. Stored capabilities are exactly
+  `heartbeat_presence`, `inventory`, and `linux_host_health`.
+- The authenticated inventory received at `07:46:53Z` contains system, CPU, disks, network, software
+  and versioned Linux health sections: 12 mounts, 64 interfaces and 529 packages. The signed-in client
+  dashboard shows **8WV-coastline**, Online, Linux, under the intended customer. Its device page renders
+  the hardware, software count and Linux health observations correctly.
+- The first health snapshot reports one failed unit, `8west-backup.service`, available updates and
+  a pending reboot. Independent host reads confirm the backup failure predates installation
+  (`03:20:24Z`) and the reboot-required flag exists. These are host findings, not an agent crash.
+  The initial inventory reported 36 updates; counts describe that snapshot, not a continuously refreshed
+  patch scan. Hardware/mount/network collection is explicitly partial, including the 64-interface cap;
+  the UI does not present missing observations as healthy. No host repair, update or reboot was performed.
 - Automatic approval review rejected an attempted server-to-Coastline signed enrollment-link transfer
   with only `blocked by policy`. No link was transferred by that action. The unused task launcher was
-  removed; no alternate credential-transfer route was used. Authenticated package download and real
-  enrollment/heartbeat/inventory therefore remain canary acceptance gates.
-- After owner installation, verify the `milepost-agent` service, tenant/client assignment, Linux classification,
-  heartbeat and inventory. Keep the installed agent active after acceptance, as requested.
+  removed; no alternate credential-transfer route was used. The owner's subsequent normal installation
+  and the live enrollment/heartbeat/inventory evidence above close the native Linux installation gate.
+- The installed Linux agent remains active, as requested. This acceptance covers observation-only L1;
+  remote control, commands, patch installation and real-time performance are not implemented. The generic
+  overview still contains Windows-oriented live-performance placeholders; Linux's populated inventory and
+  host-health section is the accepted view. Platform-specific overview wording remains a later UI follow-up.
 - Mac health includes uptime, load, estimated available memory and observed FileVault/SIP/firewall posture.
   Jamf is not required for this health slice. Native Mac installation/reporting and remote control are not
   established by cross-builds or synthetic inventory tests.
