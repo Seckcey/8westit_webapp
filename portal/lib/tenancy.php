@@ -130,6 +130,8 @@ function tenant_scoped_tables(): array
         'alert_deliveries',
         'alert_ignores',
         'alert_workflows',
+        'android_devices',
+        'android_enterprise_mappings',
         'automation_approval_decisions',
         'automations',
         'bitdefender_customer_deployments',

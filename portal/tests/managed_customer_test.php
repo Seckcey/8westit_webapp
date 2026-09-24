@@ -396,6 +396,23 @@ check($blockedResult['ok'] === false
     && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox')->fetchColumn() === $beforeBlockedDelete,
     'assigned-computer guard leaves client and keys unchanged and emits no inactive event');
 
+// Additive Android ownership must block deletion before any key or lifecycle mutation.
+foreach (['android_enterprise_mappings', 'android_devices'] as $androidTable) {
+    $pdo->exec("CREATE TABLE $androidTable (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, client_id INTEGER NOT NULL)");
+    $androidClientId = mp_active_tenant_write($pdo, 1,
+        fn(PDO $tx): int => mp_managed_customer_create_client($tx, 1, 'Android owner'));
+    $pdo->exec("INSERT INTO $androidTable (id,tenant_id,client_id) VALUES (1,1,$androidClientId)");
+    $pdo->exec("INSERT INTO enrollment_keys (client_id) VALUES ($androidClientId)");
+    $androidBefore = $pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll();
+    $androidResult = mp_active_tenant_write($pdo, 1,
+        fn(PDO $tx): array => mp_managed_customer_delete_client($tx, 1, $androidClientId));
+    check(!$androidResult['ok'] && str_contains($androidResult['error'], 'Android')
+        && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE id=$androidClientId")->fetchColumn() === 1
+        && (int)$pdo->query("SELECT COUNT(*) FROM enrollment_keys WHERE client_id=$androidClientId")->fetchColumn() === 1
+        && $pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll() === $androidBefore,
+        "$androidTable ownership refuses deletion with a readable explanation and no mutations");
+}
+
 $pdo->exec("INSERT INTO enrollment_keys(client_id,is_active,expires_at) VALUES
     ($clientId,1,NULL),($clientId,0,NULL),($clientId,1,'2020-01-01 00:00:00')");
 $pdo->exec("INSERT INTO clients(tenant_id,name) VALUES(2,'Foreign key owner')");

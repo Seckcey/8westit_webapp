@@ -29,7 +29,7 @@ const CLIENT = readN('portal/public/client.php');
 const RT = readN('realtime/backend/src/dispatch.js');
 
 test('the closed contract covers every current jobs enum type and never defaults to Windows', () => {
-  assert.match(CAP, /return \['windows', 'macos', 'linux', 'unknown'\];/,
+  assert.match(CAP, /return \['windows', 'macos', 'linux', 'android', 'unknown'\];/,
     'platform vocabulary must remain closed and include explicit quarantine');
   assert.match(CAP, /return count\(\$families\) === 1 \? \$families\[0\] : 'unknown';/,
     'zero or ambiguous family matches must quarantine, never inherit Windows');

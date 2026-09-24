@@ -64,7 +64,8 @@ func TestHeartbeatBodyCarriesRustDesk(t *testing.T) {
 	// The heartbeat advertises exactly what this build can do, including guarded Mac Remote In.
 	// Jobs/metrics/self-update stay absent until they ship; the planned 6.1 sensor must never appear.
 	caps, ok := b["capabilities"].([]string)
-	if !ok || len(caps) != 3 || caps[0] != "heartbeat_presence" || caps[1] != "inventory" || caps[2] != "macos_rustdesk_remote_in" {
+	if !ok || len(caps) != 4 || caps[0] != "heartbeat_presence" || caps[1] != "inventory" ||
+		caps[2] != "macos_rustdesk_remote_in" || caps[3] != "macos_host_health" {
 		t.Fatalf("capabilities wrong: %+v", b["capabilities"])
 	}
 	for _, c := range caps {
@@ -76,6 +77,12 @@ func TestHeartbeatBodyCarriesRustDesk(t *testing.T) {
 	b2 := heartbeatBody("alice", "10.0.0.2", "0.2.0", rdReport{})
 	if _, ok := b2["rustdesk_status"]; ok {
 		t.Fatalf("empty status must omit rustdesk_status (%+v)", b2)
+	}
+}
+
+func TestMacOSHostHealthReleaseVersion(t *testing.T) {
+	if agentVersion != "0.4.0" {
+		t.Fatalf("macos_host_health requires agent 0.4.0, got %q", agentVersion)
 	}
 }
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Milepost macOS agent 0.3.0 installer (presence, inventory, M1 Remote In readiness).
+# Milepost macOS agent 0.4.0 installer (presence, inventory, host health, M1 Remote In readiness).
 #
 # Usage (as root):
 #   sudo ./install.sh --portal https://support.8westit.com --key-stdin [--bin ./dist/milepost-agent]

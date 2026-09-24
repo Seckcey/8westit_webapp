@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * macOS AGENT GUARD — M1 controlled Remote In readiness pilot (test-only).
+ * macOS AGENT GUARD — read-only host health + M1 controlled Remote In readiness (test-only).
  *
  * Runs in CI via the existing `node --test "tests/repo/*.test.js"` job. Proves, without a Mac:
  *   1. the Go module vets and its unit tests pass (`go vet ./...`, `go test ./...` in agent-mac/);
@@ -9,7 +9,7 @@
  *      other API path — i.e. it does not invent server surface;
  *   3. scope is honored: no job/command execution; the RustDesk provisioning is hash-pinned to an
  *      official release asset and Mac heartbeats never transmit the unattended password;
- *   4. the inventory keys match what portal/lib/inventory_view.php renders (contract stays in lockstep);
+ *   4. inventory keys match what the portal renders, including the closed read-only health contract;
  *   5. secret hygiene: config/state files are 0600 and no credential is hard-coded;
  *   6. blast radius: Mac M1 does not modify the Windows agent, realtime service, DB schema, or SNMP
  *      implementation;
@@ -98,7 +98,7 @@ test('inventory keys match portal/lib/inventory_view.php', () => {
   const view = read('portal/lib/inventory_view.php');
   const inv = readMac('inventory.go');
   // Top-level sections the renderer reads.
-  for (const section of ['system', 'cpu', 'disks', 'network', 'software']) {
+  for (const section of ['system', 'cpu', 'disks', 'network', 'software', 'macos_health']) {
     assert.ok(view.includes(`['${section}']`) || view.includes(`["${section}"]`),
       `renderer should read section ${section}`);
     assert.ok(inv.includes(`"${section}"`), `agent must emit section ${section}`);
@@ -108,6 +108,35 @@ test('inventory keys match portal/lib/inventory_view.php', () => {
     'size_gb', 'free_gb', 'ipv4', 'mac', 'name', 'version']) {
     assert.ok(inv.includes(`"${key}"`), `agent inventory must emit key "${key}"`);
   }
+});
+
+test('macOS host health is closed, bounded, read-only, and independent of Remote In', () => {
+  const health = readMac('macos_health.go');
+  const inv = readMac('inventory.go');
+  const portal = readMac('portal.go');
+  assert.ok(inv.includes('collectMacOSHealth()'), 'inventory must collect host health independently');
+  assert.match(portal, /"macos_host_health"/,
+    '0.4.0 must advertise its host-health capability');
+  assert.match(health, /macOSHealthSchema\s*=\s*"milepost\.macos_health\.v1"/);
+  for (const field of ['uptime_seconds', 'load_1m', 'load_5m', 'load_15m',
+    'memory_total_bytes', 'memory_available_bytes', 'filevault_enabled', 'sip_enabled',
+    'application_firewall_enabled', 'collection_status']) {
+    assert.ok(health.includes(`"${field}"`), `health contract must include ${field}`);
+  }
+  for (const command of ['/usr/sbin/sysctl', '/usr/bin/vm_stat', '/usr/bin/fdesetup',
+    '/usr/bin/csrutil', '/usr/libexec/ApplicationFirewall/socketfilterfw']) {
+    assert.ok(health.includes(`"${command}"`), `collector must pin absolute command ${command}`);
+  }
+  assert.match(health, /macOSHealthTimeout\s*=\s*3 \* time\.Second/);
+  assert.match(health, /cmd\.WaitDelay\s*=\s*macOSHealthWaitDelay/,
+    'a descendant inheriting stdout must not extend command lifetime indefinitely');
+  assert.match(health, /macOSHealthOutputLimit\s*=\s*16 \* 1024/);
+  assert.match(health, /stdout\.truncated/,
+    'bounded output truncation must remain an explicit incomplete observation');
+  assert.match(health, /"LC_ALL=C", "LANG=C"/,
+    'native posture parsers require a stable C locale');
+  assert.doesNotMatch(health, /rustdesk|remoteEndpoint|os\.WriteFile|os\.Remove|exec\.Command\(/i,
+    'host-health collector must remain independent of Remote In and local mutation');
 });
 
 /* ── 5. Secret hygiene. ───────────────────────────────────────────────────────────────────────────── */
@@ -134,7 +163,7 @@ test('Mac runtime remains independent of Windows, realtime, DB, and SNMP impleme
 /* ── 7. Doc honesty. ──────────────────────────────────────────────────────────────────────────────── */
 test('the README is honest about the controlled Mac Remote In pilot', () => {
   const r = readMac('README.md').toLowerCase().replace(/\s+/g, ' '); // collapse line-wraps
-  for (const phrase of ['no server', 'presence', 'inventory', 'remote in readiness pilot',
+  for (const phrase of ['no server', 'presence', 'inventory', 'host health', 'remote in readiness pilot',
     'matching, controlled real-session receipt', 'jamf is an optional future']) {
     assert.ok(r.includes(phrase), `README should state "${phrase}"`);
   }

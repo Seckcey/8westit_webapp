@@ -50,11 +50,12 @@ func collectInventory() map[string]any {
 	}
 
 	inv := map[string]any{
-		"system":   system,
-		"cpu":      cpu,
-		"disks":    parseDf(run("df", "-k")),
-		"network":  collectNetwork(),
-		"software": collectSoftware(),
+		"system":       system,
+		"cpu":          cpu,
+		"disks":        parseDf(run("df", "-k")),
+		"network":      collectNetwork(),
+		"software":     collectSoftware(),
+		"macos_health": collectMacOSHealth(),
 	}
 	return inv
 }

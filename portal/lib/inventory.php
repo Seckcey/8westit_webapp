@@ -10,6 +10,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/capabilities.php';
+require_once __DIR__ . '/macos_health.php';
 
 const MP_INVENTORY_MAX_ENCODED_BYTES = 1_500_000;
 const MP_INVENTORY_MAX_DISKS = 256;
@@ -301,7 +302,8 @@ function mp_linux_health_normalize(mixed $value): array
 function mp_inventory_normalize(
     array $data,
     string $platform = 'unknown',
-    bool $linuxHealthAdvertised = false
+    bool $linuxHealthAdvertised = false,
+    bool $macosHealthAdvertised = false
 ): array
 {
     if (array_is_list($data) && $data !== []) {
@@ -366,6 +368,12 @@ function mp_inventory_normalize(
         }
         $out['linux_health'] = mp_linux_health_normalize($data['linux_health']);
     }
+    if (array_key_exists('macos_health', $data)) {
+        if ($platform !== 'macos' || !$macosHealthAdvertised) {
+            throw new InvalidArgumentException('inventory macos_health is not authorized for this agent');
+        }
+        $out['macos_health'] = mp_macos_health_normalize($data['macos_health']);
+    }
 
     $encoded = json_encode($out, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     if (strlen($encoded) > MP_INVENTORY_MAX_ENCODED_BYTES) {
@@ -390,20 +398,21 @@ function mp_inventory_store(PDO $pdo, array $agent, int $tenantId, array $normal
         throw new LengthException('normalized inventory exceeds storage limit');
     }
     $containsLinuxHealth = array_key_exists('linux_health', $normalized);
+    $containsMacosHealth = array_key_exists('macos_health', $normalized);
 
     mp_active_tenant_write($pdo, $tenantId, static function (PDO $transactionPdo) use (
-        $agentId, $tenantId, $tokenHash, $cleanJson, $containsLinuxHealth
+        $agentId, $tenantId, $tokenHash, $cleanJson, $containsLinuxHealth, $containsMacosHealth
     ): void {
         // Minimum authorization projection only. Inventory never needs remote credentials or any other
         // secret-bearing agent columns in memory; current schema derives platform from os_name.
         if ((string)$transactionPdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
             $owner = $transactionPdo->prepare(
-                'SELECT id, os_name, capabilities_json FROM agents
+                'SELECT id, os_name, capabilities_json, agent_version FROM agents
                  WHERE id = ? AND tenant_id = ? AND is_archived = 0 AND auth_token_hash = ?'
             );
         } else {
             $owner = $transactionPdo->prepare(
-                'SELECT id, os_name, capabilities_json FROM agents
+                'SELECT id, os_name, capabilities_json, agent_version FROM agents
                  WHERE id = ? AND tenant_id = ? AND is_archived = 0 AND auth_token_hash = ? FOR UPDATE'
             );
         }
@@ -415,6 +424,9 @@ function mp_inventory_store(PDO $pdo, array $agent, int $tenantId, array $normal
         if (!is_array($currentAgent)) throw new TenantLifecycleInvalid('inventory agent ownership changed');
         if ($containsLinuxHealth && !mp_agent_supports_capability($currentAgent, 'linux_host_health')) {
             throw new TenantLifecycleInvalid('inventory Linux health authorization changed');
+        }
+        if ($containsMacosHealth && !mp_agent_supports_capability($currentAgent, 'macos_host_health')) {
+            throw new TenantLifecycleInvalid('inventory Mac health authorization changed');
         }
 
         if ((string)$transactionPdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {

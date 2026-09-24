@@ -2,7 +2,7 @@
 # Milepost deploy — PROTECTED MIGRATION CATALOG + verifiers (Phase 4A.4).
 #
 # This is the SOLE authority for which migration may ever be applied by the protected mechanism. It is a
-# FIXED, hardcoded allow-list (currently twenty-eight entries: the 4A.4 approval table, the 4A.8 ENUM widen that
+# FIXED, hardcoded allow-list (currently thirty-six entries: the 4A.4 approval table, the 4A.8 ENUM widen that
 # adds the 'assistant' subject kind to it, the 6.1c governed-host-isolation column + action seed, the
 # 6.1c jobs.job_type ENUM widen that lets the dispatch table store the two isolation job types, the
 # Phase 7 T-2 tenancy schema — the tenants anchor table plus the additive tenant_id columns, foreign keys
@@ -25,7 +25,7 @@
 #
 # shellcheck shell=bash
 
-# ── The fixed catalog. The ONLY selectable identifiers are the twenty-eight pinned below. ───────────────
+# ── The fixed catalog. The ONLY selectable identifiers are the thirty-six pinned below. ───────────────
 # Fields are pinned to the exact migration committed at repository path REPO_PATH. FULL_SHA256 pins the
 # whole file (LF-normalized, as git stores it); EXEC_SHA256 pins the executable section (from the first
 # `SET NAMES utf8mb4;` through EOF) — the same value the runtime guard freezes. TABLE is the migration's
@@ -441,9 +441,18 @@ MPM_SIZE_BYTES_CENTRAL_DEVICES="965"
 MPM_MAX_BYTES_CENTRAL_DEVICES="65536"
 MPM_TABLE_CENTRAL_DEVICES="central_device_accounts"
 
+MPM_ID_ANDROID_DEVICE_MANAGEMENT="android_device_management"
+MPM_REPO_PATH_ANDROID_DEVICE_MANAGEMENT="portal/db/migrations/2026-09-23_android_device_management.sql"
+MPM_FULL_SHA256_ANDROID_DEVICE_MANAGEMENT="384f41016ca0cf6678a3824139628bfb0c4bfbe0bb2dbc6d068a61f232884d8e"
+MPM_EXEC_SHA256_ANDROID_DEVICE_MANAGEMENT="4c67c3c81f850b020d3f94542bb13b3eb4ac7a38806329bb573ca0afb6ba70be"
+MPM_MODE_ANDROID_DEVICE_MANAGEMENT="100644"
+MPM_SIZE_BYTES_ANDROID_DEVICE_MANAGEMENT="6050"
+MPM_MAX_BYTES_ANDROID_DEVICE_MANAGEMENT="65536"
+MPM_TABLE_ANDROID_DEVICE_MANAGEMENT="android_enterprise_mappings"
+
 # mpm_is_known_id <id> — succeed ONLY for an allow-listed identifier. Never expands or evals input.
 mpm_is_known_id() {
-  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "${1:-}" == "$MPM_ID_SELF_HEALING_V2" || "${1:-}" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" || "${1:-}" == "$MPM_ID_SMARTER_ALERTS" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_PROVIDERS" || "${1:-}" == "$MPM_ID_WESTY_FAILURE_OUTBOX" || "${1:-}" == "$MPM_ID_WESTY_DIAGNOSTICS" || "${1:-}" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" || "${1:-}" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" || "${1:-}" == "$MPM_ID_BITDEFENDER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_BITDEFENDER_CUSTOMER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_REPAIR_EXECUTION" || "${1:-}" == "$MPM_ID_REPAIR_RECONCILIATION" || "${1:-}" == "$MPM_ID_CENTRAL_DEVICES" || "${1:-}" == "$MPM_ID_ALERT_IGNORES" ]]
+  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "${1:-}" == "$MPM_ID_SELF_HEALING_V2" || "${1:-}" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" || "${1:-}" == "$MPM_ID_SMARTER_ALERTS" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_PROVIDERS" || "${1:-}" == "$MPM_ID_WESTY_FAILURE_OUTBOX" || "${1:-}" == "$MPM_ID_WESTY_DIAGNOSTICS" || "${1:-}" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" || "${1:-}" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" || "${1:-}" == "$MPM_ID_BITDEFENDER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_BITDEFENDER_CUSTOMER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_REPAIR_EXECUTION" || "${1:-}" == "$MPM_ID_REPAIR_RECONCILIATION" || "${1:-}" == "$MPM_ID_CENTRAL_DEVICES" || "${1:-}" == "$MPM_ID_ALERT_IGNORES" || "${1:-}" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" ]]
 }
 
 # mpm_field <id> <field> — echo a pinned value for a KNOWN id. field ∈ {path,full_sha256,exec_sha256,mode,
@@ -557,6 +566,9 @@ mpm_field() {
   elif [[ "$id" == "$MPM_ID_CENTRAL_DEVICES" ]]; then
     path="$MPM_REPO_PATH_CENTRAL_DEVICES"; full="$MPM_FULL_SHA256_CENTRAL_DEVICES"; esha="$MPM_EXEC_SHA256_CENTRAL_DEVICES"
     mode="$MPM_MODE_CENTRAL_DEVICES"; cap="$MPM_MAX_BYTES_CENTRAL_DEVICES"; table="$MPM_TABLE_CENTRAL_DEVICES"
+  elif [[ "$id" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" ]]; then
+    path="$MPM_REPO_PATH_ANDROID_DEVICE_MANAGEMENT"; full="$MPM_FULL_SHA256_ANDROID_DEVICE_MANAGEMENT"; esha="$MPM_EXEC_SHA256_ANDROID_DEVICE_MANAGEMENT"
+    mode="$MPM_MODE_ANDROID_DEVICE_MANAGEMENT"; cap="$MPM_MAX_BYTES_ANDROID_DEVICE_MANAGEMENT"; table="$MPM_TABLE_ANDROID_DEVICE_MANAGEMENT"
   else
     # Every allow-listed id has an EXPLICIT branch above. A trailing catch-all branch used to resolve to
     # the last entry's pins, so adding an id to mpm_is_known_id while forgetting it here would have
@@ -616,12 +628,13 @@ mpm_migration_entry_ok() {
   basebitdefenderdeploy="$(basename "$MPM_REPO_PATH_BITDEFENDER_DEPLOYMENTS")"
   local basebitdefendercustomer
   basebitdefendercustomer="$(basename "$MPM_REPO_PATH_BITDEFENDER_CUSTOMER_DEPLOYMENTS")"
-  local baserepair basereconciliation basecentral
+  local baserepair basereconciliation basecentral baseandroid
   baserepair="$(basename "$MPM_REPO_PATH_REPAIR_EXECUTION")"
   basereconciliation="$(basename "$MPM_REPO_PATH_REPAIR_RECONCILIATION")"
   local baseignores
   baseignores="$(basename "$MPM_REPO_PATH_ALERT_IGNORES")"
   basecentral="$(basename "$MPM_REPO_PATH_CENTRAL_DEVICES")"
+  baseandroid="$(basename "$MPM_REPO_PATH_ANDROID_DEVICE_MANAGEMENT")"
   [[ -n "$n" ]] || return 1
   [[ "$n" != /* ]] || return 1          # no absolute
   [[ "$n" != *\\* ]] || return 1        # no backslash / escaped control char
@@ -633,7 +646,7 @@ mpm_migration_entry_ok() {
   fi
   case "$n" in
     manifests/migration-metadata.json) return 0 ;;
-    migration/*) [[ "$n" == "migration/$basemanagedproviders" || "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" || "$n" == "migration/$basesnmphealth" || "$n" == "migration/$basesnmpalerts" || "$n" == "migration/$basesnmpinterfaces" || "$n" == "migration/$basesnmplldp" || "$n" == "migration/$basesnmpifh" || "$n" == "migration/$basesnmpnrules" || "$n" == "migration/$baseselfhealing" || "$n" == "migration/$basecatalogprovenance" || "$n" == "migration/$basecommunity" || "$n" == "migration/$basemineindex" || "$n" == "migration/$basesmarteralerts" || "$n" == "migration/$basemanagedcustomer" || "$n" == "migration/$basemanagedcustomeridentity" || "$n" == "migration/$basewestyfailure" || "$n" == "migration/$basewestydiag" || "$n" == "migration/$basewestydiagfollowups" || "$n" == "migration/$basewestyworkflows" || "$n" == "migration/$basebitdefenderdeploy" || "$n" == "migration/$basebitdefendercustomer" || "$n" == "migration/$baserepair" || "$n" == "migration/$basereconciliation" || "$n" == "migration/$baseignores" || "$n" == "migration/$basecentral" ]] && return 0; return 1 ;;
+    migration/*) [[ "$n" == "migration/$basemanagedproviders" || "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" || "$n" == "migration/$basesnmphealth" || "$n" == "migration/$basesnmpalerts" || "$n" == "migration/$basesnmpinterfaces" || "$n" == "migration/$basesnmplldp" || "$n" == "migration/$basesnmpifh" || "$n" == "migration/$basesnmpnrules" || "$n" == "migration/$baseselfhealing" || "$n" == "migration/$basecatalogprovenance" || "$n" == "migration/$basecommunity" || "$n" == "migration/$basemineindex" || "$n" == "migration/$basesmarteralerts" || "$n" == "migration/$basemanagedcustomer" || "$n" == "migration/$basemanagedcustomeridentity" || "$n" == "migration/$basewestyfailure" || "$n" == "migration/$basewestydiag" || "$n" == "migration/$basewestydiagfollowups" || "$n" == "migration/$basewestyworkflows" || "$n" == "migration/$basebitdefenderdeploy" || "$n" == "migration/$basebitdefendercustomer" || "$n" == "migration/$baserepair" || "$n" == "migration/$basereconciliation" || "$n" == "migration/$baseignores" || "$n" == "migration/$basecentral" || "$n" == "migration/$baseandroid" ]] && return 0; return 1 ;;
     *) return 1 ;;
   esac
 }
@@ -677,6 +690,7 @@ mpm_id_for_basename() {
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_REPAIR_RECONCILIATION")" ]]; then printf '%s\n' "$MPM_ID_REPAIR_RECONCILIATION"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_ALERT_IGNORES")" ]]; then printf '%s\n' "$MPM_ID_ALERT_IGNORES"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_CENTRAL_DEVICES")" ]]; then printf '%s\n' "$MPM_ID_CENTRAL_DEVICES"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_ANDROID_DEVICE_MANAGEMENT")" ]]; then printf '%s\n' "$MPM_ID_ANDROID_DEVICE_MANAGEMENT"; return 0; fi
   return 1
 }
 
@@ -751,6 +765,9 @@ mpm_verify_file() {
   fi
   if [[ "$id" == "$MPM_ID_CENTRAL_DEVICES" && "$size" != "$MPM_SIZE_BYTES_CENTRAL_DEVICES" ]]; then
     mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_CENTRAL_DEVICES}-byte blob: refused"
+  fi
+  if [[ "$id" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" && "$size" != "$MPM_SIZE_BYTES_ANDROID_DEVICE_MANAGEMENT" ]]; then
+    mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_ANDROID_DEVICE_MANAGEMENT}-byte blob: refused"
   fi
 
   if [[ "$id" == "$MPM_ID_MANAGED_PROVIDERS" && "$size" != "$MPM_SIZE_BYTES_MANAGED_PROVIDERS" ]]; then

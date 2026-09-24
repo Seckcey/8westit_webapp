@@ -86,6 +86,19 @@ package after its binary exists:
 The packager verifies the completed archive's directory, control-file, maintainer-script, executable, and
 unit modes plus root ownership and exact package/version/architecture metadata before reporting success.
 
+For an actual combined Milepost release, do not publish the loose `dist/` outputs. From a clean checkout
+of the reviewed combined commit on the Coastline build host, create the source-bound two-architecture
+bundle instead:
+
+```sh
+tools/linux-release/build-release.sh "$REVIEWED_COMMIT" 0.1.0-1 /private/new-linux-bundle
+```
+
+That helper runs the Go checks, builds both architectures, packages both Debian archives, records their
+exact hashes/sizes/metadata, and validates the result without installing, extracting, or executing either
+package. The private stage and publication flow is documented in `docs/LINUX_AGENT_L1.md`; package
+publication and the `linux_agent` switch are one combined deployment action, never a later toggle release.
+
 Packages create the static service identity and protected directories, but do not start or enroll the agent
 without configuration. Package upgrades safely stop and restart an already-active configured service.
 The Debian package and the manual scripts are mutually exclusive owners: manual install/uninstall refuses

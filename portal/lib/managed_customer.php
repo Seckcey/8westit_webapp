@@ -637,6 +637,24 @@ function mp_managed_customer_delete_client(PDO $pdo, int $tenantId, int $clientI
         return ['ok' => false, 'error' => 'Move every assigned computer before deleting this client.'];
     }
 
+    // The client lock also serializes Android mapping and sync writes. Older installations
+    // may not have these additive tables yet; any other database failure must still surface.
+    foreach (['android_enterprise_mappings', 'android_devices'] as $androidTable) {
+        $metadata = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+            ? $pdo->prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?")
+            : $pdo->prepare('SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?');
+        $metadata->execute([$androidTable]);
+        if ($metadata->fetchColumn() === false) continue;
+        $assigned = $androidTable === 'android_enterprise_mappings'
+            ? tenant_query($pdo, 'SELECT 1 FROM android_enterprise_mappings WHERE tenant_id=? AND client_id=? LIMIT 1',
+                [$tenantId, $clientId], $tenantId)->fetchColumn()
+            : tenant_query($pdo, 'SELECT 1 FROM android_devices WHERE tenant_id=? AND client_id=? LIMIT 1',
+                [$tenantId, $clientId], $tenantId)->fetchColumn();
+        if ($assigned !== false) {
+            return ['ok' => false, 'error' => 'This client has Android inventory connected. Have a service administrator resolve its Android ownership before deleting the client.'];
+        }
+    }
+
     $displayName = (string)$client['name'];
     $adoption = mp_managed_customer_adopt_locked(
         $pdo,

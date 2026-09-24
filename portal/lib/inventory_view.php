@@ -75,6 +75,37 @@ function render_inventory(array $inv, string $platform = 'unknown'): void
     </table>
 
     <?php
+    $macHealth = ($platform === 'macos' && is_array($inv['macos_health'] ?? null)
+        && ($inv['macos_health']['schema'] ?? null) === 'milepost.macos_health.v1')
+        ? $inv['macos_health'] : null;
+    if ($macHealth !== null):
+        $postureLabel = static fn(mixed $value): string => $value === true ? 'On' : ($value === false ? 'Off' : 'Unknown');
+        $macStatuses = is_array($macHealth['collection_status'] ?? null) ? $macHealth['collection_status'] : [];
+        $macEstimatedMemory = in_array('memory_available_estimated', $macStatuses, true);
+        $macPartial = array_diff(array_filter($macStatuses, 'is_string'), ['memory_available_estimated']) !== [];
+    ?>
+    <section class="card" style="margin-top:1rem" aria-label="Mac health snapshot">
+      <h4>Mac health snapshot</h4>
+      <p class="muted">Reported with inventory. Unknown means the agent could not verify that setting.</p>
+      <dl class="kv">
+        <dt>Uptime</dt><dd><?= e($formatUptime($macHealth['uptime_seconds'] ?? null)) ?></dd>
+        <dt>Memory available<?= $macEstimatedMemory ? ' (estimated)' : '' ?></dt><dd><?= e($formatBytes($macHealth['memory_available_bytes'] ?? null)) ?> of <?= e($formatBytes($macHealth['memory_total_bytes'] ?? null)) ?></dd>
+        <dt>Load average (1 / 5 / 15 minutes)</dt><dd><?php
+          $macLoads = [];
+          foreach (['load_1m', 'load_5m', 'load_15m'] as $field) {
+              $value = $macHealth[$field] ?? null;
+              $macLoads[] = (is_int($value) || is_float($value)) && is_finite((float)$value)
+                  ? number_format((float)$value, 2) : 'Unknown';
+          }
+          echo e(implode(' / ', $macLoads));
+        ?></dd>
+        <dt>FileVault disk encryption</dt><dd><?= e($postureLabel($macHealth['filevault_enabled'] ?? null)) ?></dd>
+        <dt>System Integrity Protection</dt><dd><?= e($postureLabel($macHealth['sip_enabled'] ?? null)) ?></dd>
+        <dt>Application firewall</dt><dd><?= e($postureLabel($macHealth['application_firewall_enabled'] ?? null)) ?></dd>
+      </dl>
+      <?php if ($macPartial): ?><p class="muted">Some readings were unavailable. Available readings are shown above.</p><?php endif; ?>
+    </section>
+    <?php endif;
     $health = ($platform === 'linux' && is_array($inv['linux_health'] ?? null)
         && ($inv['linux_health']['schema'] ?? null) === 'milepost.linux_health.v1')
         ? $inv['linux_health'] : null;
