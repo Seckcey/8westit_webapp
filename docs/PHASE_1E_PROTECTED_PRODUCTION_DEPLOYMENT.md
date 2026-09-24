@@ -157,12 +157,22 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `a38f1d80e5e2ea4260eb3a285d6eafa24d6378d7` is live as of September 24 UTC (PR #529). Exact-main CI
+> `951983db7d392d3f54dc587b6553aa9da2adfd56` is live as of September 24, 11:44 UTC (PR #532).
+> Exact-main CI `35993371382`, pre-audit `35994474608`, Android migration-only `35994574643`, native
+> migration/deployment `35994689064`, and post-audit `35994849306` passed. Both schemas are exact S2
+> with no drift. Linux 0.2.0-1 and Mac 0.5.0 artifacts are published for both architectures; the live PHP
+> identity verified all four Ed25519 manifests. Native scope is exactly tenant 1/client 2.
+> The first Linux/Mac local upgrades, installed operations/recovery, fresh signed-in browser checks,
+> and Android provider/device acceptance remain pending.
+> [Release, installation, acceptance limits and recovery](deployment/NATIVE_DEVICE_OPERATIONS_2026_09_24.md).
+> **Next `expected_current_sha=951983db7d392d3f54dc587b6553aa9da2adfd56`**, after fresh verification.
+>
+> **Previous accepted production — historical:**
+> `a38f1d80e5e2ea4260eb3a285d6eafa24d6378d7` was deployed on September 24 UTC (PR #529). Exact-main CI
 > `35964248344`, pre-audit `35964917206`, protected migration/deployment `35965099075`, and post-audit
 > `35965694105` passed. Linux delivery is enabled with both pinned packages; Mac 0.4.0 artifacts are published.
 > Android's exact schema and Google credential authentication passed; enterprise/device acceptance is pending.
 > [Release, acceptance limits and recovery](deployment/DEVICE_AGENTS_RELEASE_2026_09_24.md).
-> **Next `expected_current_sha=a38f1d80e5e2ea4260eb3a285d6eafa24d6378d7`**, after fresh verification.
 >
 > **Previous accepted production — historical:**
 > `a06988d38871442f3633d0d7cd90ff9d6c72f7d3` was deployed on September 24 UTC (PR #525). Exact-main CI

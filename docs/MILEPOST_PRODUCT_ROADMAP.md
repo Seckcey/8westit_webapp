@@ -148,14 +148,23 @@ See the [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md)
 
 ### Current production and Westy MSP workflow
 
-Milepost is deployed at `a38f1d80e5e2ea4260eb3a285d6eafa24d6378d7`.
-Use `expected_current_sha=a38f1d80e5e2ea4260eb3a285d6eafa24d6378d7`, after fresh verification.
-The [combined device-agent release](deployment/DEVICE_AGENTS_RELEASE_2026_09_24.md) published and enabled
+Milepost is deployed at `951983db7d392d3f54dc587b6553aa9da2adfd56`.
+Use `expected_current_sha=951983db7d392d3f54dc587b6553aa9da2adfd56`, after fresh verification.
+The [native operations release](deployment/NATIVE_DEVICE_OPERATIONS_2026_09_24.md) shipped Linux 0.2.0-1,
+Mac 0.5.0 and Android enterprise/enrollment/policy/action workflows in PR #532. Exact-main CI,
+both protected migrations, deployment and post-audit passed; the four published artifacts and signatures
+were verified using the live service identity. Native management is enabled only for tenant 1/client 2,
+8 West Ventures, LLC. Linux 17 and Mac 9 still require the owner's first local upgrade and native job,
+service and recovery acceptance. The new Linux collector was exercised read-only on Coastline; this is
+not installed-helper acceptance. Android requires the owner's Google admin binding, quota approval,
+upstream callback-log verification and real enrollment. Authenticated post-release browser checks are pending.
+The previous revision `a38f1d80e5e2ea4260eb3a285d6eafa24d6378d7` is historical.
+That [combined device-agent release](deployment/DEVICE_AGENTS_RELEASE_2026_09_24.md) published and enabled
 Linux amd64/arm64 installers, published Mac 0.4.0 health inventory, and deployed Android inventory setup.
 Protected post-audit passed. Google's pilot credentials authenticated; enterprise creation, quota approval
-and enrolled-device acceptance remain pending. Coastline passed native Linux installation, enrollment,
-continuing heartbeat, inventory and signed-in health-page acceptance on September 24 UTC. Its service
-remains running and enabled at boot. Native Mac acceptance is still pending.
+and enrolled-device acceptance remain pending. Coastline passed Linux 0.1.0 installation, enrollment,
+continuing heartbeat, inventory and signed-in health-page acceptance on September 24 UTC. That installed
+service remains running and enabled at boot; this earlier evidence does not accept the new 0.2.0 operations.
 The previous production revision `a06988d38871442f3633d0d7cd90ff9d6c72f7d3` is historical.
 The managed-client and per-MSP integration releases are deployed and enabled;
 [activation evidence](SUITE_INTEGRATION_ACTIVATION_2026_09_23.md) records exact CI,
