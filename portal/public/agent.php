@@ -781,7 +781,7 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
     <p class="muted">No scan reported yet — waiting for this computer's first update report.</p>
   <?php else: ?>
     <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
-      <span class="pill"><b><?= $pPending === 0 ? ($pReboot ? 'Updates installed · restart needed' : 'Up to date') : $pPending . ' updates waiting' ?></b></span>
+      <span class="pill"><b><?= $pPending === 0 ? ($pReboot ? 'Updates installed · restart needed' : 'Up to date') : $pPending . ($pPending === 1 ? ' update waiting' : ' updates waiting') ?></b></span>
       <?php if ($pCrit > 0): ?><span class="tag tag-sev-critical"><?= $pCrit ?> critical/security</span><?php endif; ?>
       <?php if ($pReboot): ?><span class="tag tag-sev-warning">Restart needed</span><?php endif; ?>
       <?php if ($pComp !== null): ?><span class="pill">compliance <b><?= e(rtrim(rtrim(number_format($pComp, 1), '0'), '.')) ?>%</b></span><?php endif; ?>
@@ -815,7 +815,7 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
         <?php if (($user['role'] ?? '') === 'admin'): ?>
           <div class="rule-editor-actions">
             <button class="btn-sm btn-primary" onclick="return confirm('Install the selected updates on this device now? It runs in the background and may require a reboot afterward.');">Install selected</button>
-            <span class="muted small">Installs run in the background (can take minutes). Reboot is manual — use Run a command → restart.</span>
+            <span class="muted small">Installation can take several minutes. Restart remains a separate action in Commands.</span>
           </div>
         <?php else: ?>
           <p class="muted small" style="margin-top:10px">Only admins can install updates.</p>

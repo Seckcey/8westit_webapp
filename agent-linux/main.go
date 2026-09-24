@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	agentVersion      = "0.2.3"
+	agentVersion      = "0.2.4"
 	linuxEnrollmentOS = "Linux"
 	heartbeatInterval = 60 * time.Second
 	inventoryInterval = 30 * time.Minute

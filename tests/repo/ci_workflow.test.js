@@ -780,7 +780,7 @@ test('the Linux agent job pins Go and proves native/race/cross-package contracts
     'the job must reject package or installer sources missing their executable Git mode');
   assert.match(block, /working-directory:\s*agent-linux[\s\S]*?go vet \.\/\.\.\.[\s\S]*?go test -count=1 -timeout=2m \.\/\.\.\.[\s\S]*?go test -race -count=1 -timeout=3m \.\/\.\.\./,
     'linux-only source must run natively with bounded ordinary and race suites');
-  assert.match(block, /scripts\/build\.sh all[\s\S]*?package-deb\.sh amd64 0\.2\.3-1[\s\S]*?package-deb\.sh arm64 0\.2\.3-1/,
+  assert.match(block, /scripts\/build\.sh all[\s\S]*?package-deb\.sh amd64 0\.2\.4-1[\s\S]*?package-deb\.sh arm64 0\.2\.4-1/,
     'both static architectures and exact Debian release packages must be built');
   assert.doesNotMatch(block, /upload-artifact|release|publish|deploy/i,
     'the Linux job is verification only and must not publish or deploy a package');
@@ -853,8 +853,8 @@ test('the required test commands are actually present', () => {
     ['tracked-file enumeration via git', /git ls-files/],
     ['official ShellCheck execution', /env -u SHELLCHECK_OPTS "\$shellcheck_binary"/],
     ['Linux native race test', /go test -race -count=1 -timeout=3m \.\/\.\.\./],
-    ['Linux amd64 package build', /scripts\/package-deb\.sh amd64 0\.2\.3-1/],
-    ['Linux arm64 package build', /scripts\/package-deb\.sh arm64 0\.2\.3-1/],
+    ['Linux amd64 package build', /scripts\/package-deb\.sh amd64 0\.2\.4-1/],
+    ['Linux arm64 package build', /scripts\/package-deb\.sh arm64 0\.2\.4-1/],
     ['targeted agent-update safety tests', /php portal\/tests\/agent_update_pin_test\.php/],
     ['authenticated client-dashboard contract tests', /php portal\/tests\/client_dashboard_test\.php/],
     ['tenant cron fault-isolation tests', /php portal\/tests\/tenant_cron_fanout_test\.php/],

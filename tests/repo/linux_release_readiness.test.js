@@ -12,7 +12,7 @@ const { spawnSync } = require('node:child_process');
 const { REPO_ROOT } = require('./_helpers');
 const TOOLS = path.join(REPO_ROOT, 'tools', 'linux-release');
 const COMMIT = '1234567890abcdef1234567890abcdef12345678';
-const VERSION = '0.2.3-1';
+const VERSION = '0.2.4-1';
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const commandAvailable = (command, args = ['--version']) => spawnSync(command, args, { encoding: 'utf8' }).status === 0;
@@ -49,7 +49,7 @@ function makeManifest(bundle, artifacts) {
     kind: 'milepost-linux-agent-release',
     schemaVersion: '1.0.0',
     sourceCommit: COMMIT,
-    agentVersion: '0.2.3',
+    agentVersion: '0.2.4',
     packageVersion: VERSION,
     artifacts: artifacts.map(({ arch, file, packageName = 'milepost-agent', version = VERSION }) => ({
       architecture: arch,
@@ -126,8 +126,8 @@ test('release tooling is source-bound and publishes packages before the atomic c
   assert.match(build, /git rev-parse HEAD[\s\S]*SOURCE_COMMIT/);
   assert.match(build, /git status --porcelain=v1 --untracked-files=all --[\s\S]*agent-linux[\s\S]*tools\/linux-release[\s\S]*tools\/native-release[\s\S]*portal\/lib\/native_update\.php/,
     'the source-commit claim must fail closed on dirty agent, release tooling, or native signing-authority inputs');
-  assert.match(build, /VERSION" == '0\.2\.3-1'/,
-    'the 0.2.3 source bundle cannot be relabeled as another Debian release');
+  assert.match(build, /VERSION" == '0\.2\.4-1'/,
+    'the 0.2.4 source bundle cannot be relabeled as another Debian release');
   assert.match(build, /package-deb\.sh" amd64[\s\S]*package-deb\.sh" arm64/);
 
   const validate = read('tools/linux-release/validate-bundle.sh');
@@ -216,7 +216,7 @@ test('bundle validator accepts both reviewed packages and rejects corruption or 
 
 test('bundle validator rejects mismatched Debian metadata and package-owned endpoint config',
   { skip: !haveLinuxPackageTools && 'Linux dpkg-deb/bash/PHP tools unavailable' }, (t) => {
-    const wrongVersion = makeBundle(t, { arm64: { actualVersion: '0.2.3-2' } });
+    const wrongVersion = makeBundle(t, { arm64: { actualVersion: '0.2.4-2' } });
     let result = run('bash', [path.join(TOOLS, 'validate-bundle.sh'), wrongVersion, COMMIT]);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /Debian metadata mismatch/);
