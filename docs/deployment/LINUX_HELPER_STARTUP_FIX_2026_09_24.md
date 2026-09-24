@@ -1,5 +1,7 @@
 # Linux helper startup and native trends correction
 
+Historical release record. Subsequent owner repairs, successful commands and signed Linux 0.2.2 upgrade are recorded in [the capability correction](LINUX_COMMAND_CAPABILITY_FIX_2026_09_24.md). Pending acceptance statements below describe the earlier 0.2.1 release checkpoint.
+
 Status: Linux 0.2.1 is published; the portal trend correction is deployed. Installed-helper repair,
 command execution and the 0.2.0-to-0.2.1 canary upgrade remain owner-dependent and unaccepted.
 Scope remains tenant 1/client 2, Linux agent 17 on Coastline. Preserve Windows, Mac, Android,

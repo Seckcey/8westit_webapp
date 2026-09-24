@@ -1,6 +1,6 @@
 # Linux command capability correction
 
-Status: command execution accepted on the owner-repaired 0.2.0 canary; permanent 0.2.2 release in progress.
+Status: Linux 0.2.2 is published and the signed canary upgrade passed; final temporary-override retirement is pending.
 The pilot remains only tenant 1/client 2, Linux agent 17, Coastline. Mac, Windows, Android, enrollment,
 signing trust and root-owned operation policy are preserved.
 
@@ -56,3 +56,55 @@ CI requires this real root test as well as race and package checks. A missing-in
 exercises launch failure reporting. Release and signed-upgrade receipts will be appended after execution.
 
 Local validation on Coastline's isolated test container: Go vet and race suite passed; the explicit root identity/startup tests passed; all 36 CI/release guards and 20 native configuration checks passed. The regression pins its OS thread before setting the per-thread NoNewPrivileges flag so the tested child necessarily inherits it.
+
+## Published release and signed upgrade
+
+PR #539 merged as `ccc8f72c1372afb0607b9a3b992912cfd52371a1`. PR CI `36027199091`
+and exact-main CI `36027944020` passed. Protected pre-audit `36029022584`, deployment
+`36029119419` and post-publication audit `36029248110` passed. No migration ran.
+Linux-only publication completed at 16:42:29 UTC; service-identity read-back verified both
+artifacts and detached signatures. Mac 0.5.0 pins/bytes and the signing trust key were preserved.
+
+| Architecture | Package | Bytes | SHA-256 |
+| --- | --- | ---: | --- |
+| amd64 | 0.2.2-1 | 2843290 | `4a1387f12cc749322b8f101fe90e6572fb9f3b621b2b7ffef1c48bfaf769efee` |
+| arm64 | 0.2.2-1 | 2568960 | `44b9c9bcc8ee388b0443e78bdeda0335fa6ef51838e44901dd87a73a2b4b4b25` |
+
+Portal job **6683**, created 16:42:50 UTC, completed **done / exit 0** with:
+
+> agent update installed, restarted, authenticated, committed its rollback cache, and reloaded the privileged helper
+
+At 16:43:46 UTC, host read-back confirmed package `0.2.2-1`, agent binary `0.2.2`, helper
+`Type=notify`, `Group=root`, ambient CAP_SETUID and both services active with zero automatic
+restarts. The portal received agent 17 at version 0.2.2 under the original tenant 1/client 2.
+This verifies the direct signed 0.2.0 to 0.2.2 upgrade; it does not establish fault-injected rollback.
+Windows agent 4 stayed 1.24.0, active Mac 9 stayed 0.2.4, archived Mac 8 stayed archived,
+and Central client 11 stayed empty. Android signup/enterprise bindings remain absent.
+
+Production config SHA-256 after publication:
+`5384a7bc649ec150a1171e24b8da4f821fc33036108cc5be0ea3a83d59ab44a1`.
+Protected source packet: `/srv/8west/apps/milepost/deploy-state/linux-helper-source-ccc8f72/`.
+Recovery directories beneath `/srv/8west/apps/milepost/deploy-state/backups/`:
+
+- `linux-agent-20260924T164228Z-ccc8f72c1372afb0607b9a3b992912cfd52371a1/`.
+- `linux-helper-native-config-20260924T164229Z-ccc8f72c1372afb0607b9a3b992912cfd52371a1/`.
+
+The temporary helper override still needs its final owner-run retirement check. The checked script
+`/home/seckcey/milepost-helper-retire-override-0.2.2.sh` requires installed 0.2.2-1, the exact known
+override and safe file metadata. It holds the operation lock, preserves a root-only recovery copy,
+checks protected configuration/policy hashes, and restores the override if packaged startup fails.
+Script SHA-256: `3b214bd00d31d7d6ad044e30c0389872bbf1bc2b8f4359c96f9780d8a58461c0`.
+The owner's root terminal is required because the SSH account has no sudo access.
+
+Post-upgrade command **6684**, created 16:45:26 UTC, returned **done / exit 0**. It reported
+`milepost-agent (linux) 0.2.2`, UID/GID `milepost-jobs`, empty supplementary groups,
+zero permitted/effective/ambient capabilities and `NoNewPrivs: 1`.
+The packaged-only verification remains distinct until the temporary override is retired.
+
+Portal recovery directory:
+`milepost-backup-20260924T164204Z-ccc8f72c1372afb0607b9a3b992912cfd52371a1.bYiwzV/`.
+Task cleanup removed `/home/seckcey/milepost-linux-capability-d2b1` and the labeled test image;
+no task container remains. Release archives/build log are retained locally, published recovery
+material is retained on production, and the owner repair/retirement scripts remain available.
+Both Milepost services stayed active; backup service was inactive with Result=success and
+Uptime Kuma remained healthy. Backup/migration recovery material was not touched.
