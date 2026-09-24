@@ -20,7 +20,9 @@ job, telemetry and agent pages, protected migrations and release tooling. Its
 integrated release `951983db7d392d3f54dc587b6553aa9da2adfd56` is now deployed and
 audited. This branch has been rebased on it, with the enrollment, monitoring,
 repair and browser checks rerun successfully against that shared code. Its
-documentation closeout must finish before this PR merges or deploys.
+documentation closeout merged as `c1f66d2` (PR #534), and this branch has also
+been rebased on that record. The native task released its merge/deploy hold;
+production remains at `951983d` until this slice's protected release succeeds.
 The active suite assessment task is working in Coastmark only and reported no
 Milepost overlap. No changes to other repositories are included here.
 
@@ -177,7 +179,7 @@ protected migration hashes match repository bytes.
 
 ## Remaining release and operational checks
 
-1. Await the native-agent documentation closeout, then require green PR and exact-main CI.
+1. Require green PR and exact-main CI on the coordinated head.
 2. Finish release review and the coordinated Milepost portal release.
 3. For broader repair activation, review/import the changed scripts, approve exact
    script/automation versions and select the named customer/device/symptom scope.
