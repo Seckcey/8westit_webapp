@@ -1,6 +1,7 @@
 {
-  "current": "a38f1d80e5e2ea4260eb3a285d6eafa24d6378d7",
+  "current": "951983db7d392d3f54dc587b6553aa9da2adfd56",
   "historical": [
+    "a38f1d80e5e2ea4260eb3a285d6eafa24d6378d7",
     "a06988d38871442f3633d0d7cd90ff9d6c72f7d3",
     "d774a4e2e7d68557c4a8ba112983a68dae032b43",
     "4fc7212fa0782228fdd910c9f2b8724c943effb2",
@@ -127,6 +128,7 @@
     "596a2906447de0b465c7e665d7930adce124a591"
   ],
   "historicalNotes": {
+    "a38f1d80e5e2ea4260eb3a285d6eafa24d6378d7": "Combined device-agent foundation PR #529; superseded by native Linux/Mac and Android operations PR #532, deploy 35994689064.",
     "a06988d38871442f3633d0d7cd90ff9d6c72f7d3": "Managed-client and per-MSP integration activation PR #525; superseded by combined device-agent release PR #529, deploy 35965099075.",
     "db272dde6bc2009613469660f49b732db2ffd67e": "Admin/tech Bitdefender operational closeout PR #503, deploy 34811169114; superseded by the internal Westy pilot PR #505, deploy 34830200158",
     "bb6670ffb44fe4ec9d2b9c03b31bb165b617658a": "w365 suite placement release PR #478 (deploy 34746530050, 2026-09-13; superseded by the 8 West ID identity release PR #489, deploy 34762921089)",
