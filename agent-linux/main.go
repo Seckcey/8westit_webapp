@@ -17,10 +17,13 @@ import (
 )
 
 const (
-	agentVersion      = "0.2.0"
+	agentVersion      = "0.2.1"
 	linuxEnrollmentOS = "Linux"
 	heartbeatInterval = 60 * time.Second
 	inventoryInterval = 30 * time.Minute
+	// Optional capabilities reflect the root helper's current policy and update
+	// readiness. Keep this probe well below the independent heartbeat cadence.
+	helperCapabilityProbeTimeout = 2 * time.Second
 	// A local inventory pass is bounded below the heartbeat cadence. Even if every optional
 	// package/service probe is slow, the next presence heartbeat is not held indefinitely.
 	inventoryCollectionTimeout = 20 * time.Second
@@ -207,20 +210,6 @@ func (r *agentRunner) run(ctx context.Context, once bool) error {
 	r.state = st
 	r.credentialEpoch = 1
 	r.capabilities = append([]string(nil), advertisedCapabilities...)
-	if executor := r.operations; executor != nil && executor.helper != nil {
-		statusCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		status := executor.helper.Status(statusCtx)
-		cancel()
-		if status.Command {
-			r.capabilities = append(r.capabilities, "native_command_linux")
-		}
-		if status.ServiceControl || status.PackageInstall || status.Reboot {
-			r.capabilities = append(r.capabilities, "native_privileged_linux")
-		}
-		if status.AgentUpdate {
-			r.capabilities = append(r.capabilities, "native_update_linux")
-		}
-	}
 	r.prepareEnrollmentFacts()
 	if r.localIP == nil {
 		r.localIP = newLocalIPCache()
@@ -347,7 +336,7 @@ func (r *agentRunner) runHeartbeat(ctx context.Context) error {
 		LastUser:     r.lastUser,
 		LocalIP:      r.currentLocalIP(),
 		AgentVersion: agentVersion,
-		Capabilities: append([]string(nil), r.currentCapabilities()...),
+		Capabilities: r.capabilitiesForHeartbeat(ctx),
 	}
 	if err := r.portal.heartbeat(ctx, r.state.Token, hb); err != nil {
 		if errors.Is(err, errUnauthorized) {
@@ -461,6 +450,34 @@ func (r *agentRunner) currentCapabilities() []string {
 		return advertisedCapabilities
 	}
 	return r.capabilities
+}
+
+// capabilitiesForHeartbeat returns a fresh snapshot so helper recovery or
+// failure is reflected by the next heartbeat without mutating shared runner
+// state. The fixed unprivileged capabilities remain available when the helper
+// is absent, times out, or reports no optional operations.
+func (r *agentRunner) capabilitiesForHeartbeat(ctx context.Context) []string {
+	capabilities := append([]string(nil), advertisedCapabilities...)
+	executor := r.operations
+	if executor == nil || executor.helper == nil {
+		return capabilities
+	}
+	statusCtx, cancel := context.WithTimeout(ctx, helperCapabilityProbeTimeout)
+	status := executor.helper.Status(statusCtx)
+	cancel()
+	if !status.Available {
+		return capabilities
+	}
+	if status.Command {
+		capabilities = append(capabilities, "native_command_linux")
+	}
+	if status.ServiceControl || status.PackageInstall || status.Reboot {
+		capabilities = append(capabilities, "native_privileged_linux")
+	}
+	if status.AgentUpdate {
+		capabilities = append(capabilities, "native_update_linux")
+	}
+	return capabilities
 }
 
 func (r *agentRunner) runResident(ctx context.Context, heartbeatTicks, inventoryTicks <-chan time.Time) error {

@@ -32,13 +32,13 @@ function nrc_manifest(string $platform, string $sha, string $bundle, array $arti
     foreach ($artifacts as [$arch, $file]) {
         $path = $bundle . '/' . $file;
         $row = ['architecture' => $arch, 'file' => $file, 'sha256' => hash_file('sha256', $path), 'bytes' => filesize($path)];
-        if ($platform === 'linux') { $row['package'] = 'milepost-agent'; $row['version'] = '0.2.0-1'; }
+        if ($platform === 'linux') { $row['package'] = 'milepost-agent'; $row['version'] = '0.2.1-1'; }
         else { $row['format'] = 'mach-o-64'; $row['cpu'] = $arch === 'amd64' ? 'x86_64' : 'arm64'; }
         $rows[] = $row;
     }
     $manifest = ['kind' => 'milepost-' . ($platform === 'linux' ? 'linux' : 'mac') . '-agent-release', 'schemaVersion' => '1.0.0', 'sourceCommit' => $sha,
-        'agentVersion' => $platform === 'linux' ? '0.2.0' : '0.5.0', 'artifacts' => $rows];
-    if ($platform === 'linux') $manifest['packageVersion'] = '0.2.0-1';
+        'agentVersion' => $platform === 'linux' ? '0.2.1' : '0.5.0', 'artifacts' => $rows];
+    if ($platform === 'linux') $manifest['packageVersion'] = '0.2.1-1';
     file_put_contents($bundle . '/' . ($platform === 'linux' ? 'linux-agent-release.json' : 'mac-agent-release.json'), json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 }
 
@@ -108,6 +108,57 @@ try {
         && count($staged['native_agent_management']['releases']['macos']) === 2, 'release map contains exactly both approved architectures');
     nrc_check(!str_contains((string)file_get_contents($out), trim((string)file_get_contents($key))), 'staged configuration never embeds the signing secret');
     nrc_check(hash_file('sha256', $configPath) === $baseHash, 'source configuration remains byte-for-byte unchanged');
+
+    $combinedBase = $base;
+    $priorPins = $staged['native_agent_management']['releases'];
+    $priorMacBytes = [
+        'amd64' => hash_file('sha256', $portal . '/installers/mac/milepost-agent-amd64'),
+        'arm64' => hash_file('sha256', $portal . '/installers/mac/milepost-agent-arm64'),
+    ];
+    $base['native_agent_management'] = $staged['native_agent_management'];
+    file_put_contents($configPath, "<?php\nreturn " . var_export($base, true) . ";\n");
+    $linuxOnlySha = str_repeat('b', 40);
+    nrc_manifest('linux', $linuxOnlySha, $linux, [
+        ['amd64', 'milepost-agent-amd64.deb'], ['arm64', 'milepost-agent-arm64.deb'],
+    ]);
+    $linuxOnlyOut = $private . '/linux-only.php';
+    [$status, , $stderr] = nrc_run([PHP_BINARY, $tool, $linuxOnlySha, realpath($portal), $linux, '-', $key, $linuxOnlyOut]);
+    nrc_check($status === 0 && $stderr === '' && is_file($linuxOnlyOut), 'Linux-only release stages while preserving the current Mac platform');
+    $linuxOnly = require $linuxOnlyOut;
+    nrc_check($linuxOnly['native_agent_management']['releases']['macos'] === $priorPins['macos']
+        && hash_file('sha256', $portal . '/installers/mac/milepost-agent-amd64') === $priorMacBytes['amd64']
+        && hash_file('sha256', $portal . '/installers/mac/milepost-agent-arm64') === $priorMacBytes['arm64'],
+        'Linux-only release preserves exact Mac pins and artifact bytes');
+    nrc_check(array_keys($linuxOnly['native_agent_management']['releases']) === ['linux', 'macos']
+        && count(array_filter($linuxOnly['native_agent_management']['releases']['linux'], static fn(array $pin): bool => ($pin['source_commit'] ?? null) === $linuxOnlySha)) === 2
+        && count(array_filter($linuxOnly['native_agent_management']['releases']['macos'], static fn(array $pin): bool => ($pin['source_commit'] ?? null) === $sha)) === 2,
+        'fresh release map contains only selected new Linux source and preserved old Mac source');
+
+    $missingPinBase = $base;
+    unset($missingPinBase['native_agent_management']['releases']['macos']['arm64']);
+    file_put_contents($configPath, "<?php\nreturn " . var_export($missingPinBase, true) . ";\n");
+    $missingPinOut = $private . '/missing-preserved-pin.php';
+    [$status, , $stderr] = nrc_run([PHP_BINARY, $tool, $linuxOnlySha, realpath($portal), $linux, '-', $key, $missingPinOut]);
+    nrc_check($status !== 0 && !file_exists($missingPinOut) && str_contains($stderr, 'exactly amd64 and arm64'), 'preserved platform with a missing architecture pin is refused');
+
+    file_put_contents($configPath, "<?php\nreturn " . var_export($base, true) . ";\n");
+    $preservedArtifact = $portal . '/installers/mac/milepost-agent-arm64';
+    $preservedBytes = (string)file_get_contents($preservedArtifact);
+    file_put_contents($preservedArtifact, 'corrupt', FILE_APPEND);
+    $corruptPreservedOut = $private . '/corrupt-preserved.php';
+    [$status, , $stderr] = nrc_run([PHP_BINARY, $tool, $linuxOnlySha, realpath($portal), $linux, '-', $key, $corruptPreservedOut]);
+    nrc_check($status !== 0 && !file_exists($corruptPreservedOut) && str_contains($stderr, 'artifact'), 'corrupt preserved-platform artifact is refused');
+    file_put_contents($preservedArtifact, $preservedBytes);
+
+    $noOpOut = $private . '/no-op.php';
+    [$status, , $stderr] = nrc_run([PHP_BINARY, $tool, $linuxOnlySha, realpath($portal), '-', '-', $key, $noOpOut]);
+    nrc_check($status !== 0 && !file_exists($noOpOut) && str_contains($stderr, 'At least one'), 'two preserve markers are refused as a no-op');
+
+    $base = $combinedBase;
+    file_put_contents($configPath, "<?php\nreturn " . var_export($base, true) . ";\n");
+    nrc_manifest('linux', $sha, $linux, [
+        ['amd64', 'milepost-agent-amd64.deb'], ['arm64', 'milepost-agent-arm64.deb'],
+    ]);
 
     if (PHP_OS_FAMILY !== 'Windows') {
         $symlink = $private . '/symlinked-signing.key';

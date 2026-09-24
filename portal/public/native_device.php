@@ -55,7 +55,10 @@ try {
     $snapshot = mp_native_snapshot(db(), $id);
     $h = tenant_prepare(db(), 'SELECT j.id,j.status,j.exit_code,j.output,j.created_at,j.finished_at,r.operation FROM native_job_requests r JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id WHERE r.tenant_id=? AND r.agent_id=? AND r.client_id=? ORDER BY j.id DESC LIMIT 30');
     $h->execute([tenant_require(), $id, (int)$agent['client_id']]); $history = $h->fetchAll(PDO::FETCH_ASSOC);
-    $t = tenant_prepare(db(), "SELECT s.metric_key,FROM_UNIXTIME(FLOOR(UNIX_TIMESTAMP(s.sampled_at)/600)*600) AS sampled_at,AVG(s.value) AS v FROM agent_metric_samples s JOIN agents a ON a.id=s.agent_id AND a.tenant_id=? JOIN native_telemetry_latest n ON n.agent_id=a.id AND n.tenant_id=a.tenant_id AND n.client_id=a.client_id WHERE s.agent_id=? AND s.metric_key IN ('cpu','mem') AND s.instance='' AND s.sampled_at>=n.binding_since AND s.sampled_at > DATE_SUB(NOW(),INTERVAL 24 HOUR) GROUP BY s.metric_key,FLOOR(UNIX_TIMESTAMP(s.sampled_at)/600) ORDER BY sampled_at LIMIT 288");
+    $trendSql = <<<'SQL'
+SELECT s.metric_key,FROM_UNIXTIME(FLOOR(UNIX_TIMESTAMP(s.sampled_at)/600)*600) AS sampled_at,AVG(s.value) AS v FROM agent_metric_samples s JOIN agents a ON a.id=s.agent_id AND a.tenant_id=? JOIN native_telemetry_latest n ON n.agent_id=a.id AND n.tenant_id=a.tenant_id AND n.client_id=a.client_id WHERE s.agent_id=? AND s.metric_key IN ('cpu','mem') AND s.instance='' AND s.sampled_at>=n.binding_since AND s.sampled_at > DATE_SUB(NOW(),INTERVAL 24 HOUR) GROUP BY s.metric_key,FROM_UNIXTIME(FLOOR(UNIX_TIMESTAMP(s.sampled_at)/600)*600) ORDER BY sampled_at LIMIT 288
+SQL;
+    $t = tenant_prepare(db(), $trendSql);
     $t->execute([tenant_require(), $id]); $trends = $t->fetchAll(PDO::FETCH_ASSOC);
     $alerts = tenant_prepare(db(), 'SELECT l.severity,l.message,l.opened_at FROM alerts l JOIN agents a ON a.id=l.agent_id AND a.tenant_id=? JOIN native_telemetry_latest n ON n.agent_id=a.id AND n.tenant_id=a.tenant_id AND n.client_id=a.client_id WHERE l.agent_id=? AND l.opened_at>=n.binding_since AND l.status IN ("open","acked") ORDER BY l.opened_at DESC LIMIT 20');
     $alerts->execute([tenant_require(), $id]); $openAlerts = $alerts->fetchAll(PDO::FETCH_ASSOC);
