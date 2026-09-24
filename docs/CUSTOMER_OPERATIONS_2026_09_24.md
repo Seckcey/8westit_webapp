@@ -1,6 +1,7 @@
 # Customer enrollment evidence, monitoring inputs and repair coverage
 
-Status: implementation and isolated verification; not deployed or activated.
+Status: portal code deployed and audited at `0b73c9e`; signed-in read acceptance
+passed. New repair recipes remain off pending deliberate customer/device approval.
 
 This slice belongs entirely to Milepost. An MSP is a tenant; its clients are
 customers; each customer's computers are endpoints. Existing enrolled computers
@@ -22,7 +23,7 @@ audited. This branch has been rebased on it, with the enrollment, monitoring,
 repair and browser checks rerun successfully against that shared code. Its
 documentation closeout merged as `c1f66d2` (PR #534), and this branch has also
 been rebased on that record. The native task released its merge/deploy hold;
-production remains at `951983d` until this slice's protected release succeeds.
+the initial portal release followed that verified `951983d` baseline.
 The active suite assessment task is working in Coastmark only and reported no
 Milepost overlap. No changes to other repositories are included here.
 
@@ -43,6 +44,9 @@ superseded enrollment generations. Enrollment initializes `last_seen_at`, so tha
 initial timestamp is deliberately insufficient: a later heartbeat is required.
 Fresh post-enrollment inventory is separately required for Connected and reporting.
 Overdue contact and missing inventory have distinct states and next steps.
+Windows inventory uses its normal six-hour reporting interval plus one hour of
+upload grace. Mac and Linux report every 30 minutes and retain a two-hour grace
+window. These are inventory windows, separate from frequent heartbeat checks.
 
 These are retained audit receipts, not a new permanent installation ledger. Old
 installations without receipts remain visible in the customer computer list;
@@ -126,8 +130,9 @@ Coastmark, billing, customer messaging or other repository changes were made.
 All database records, jobs, devices and repair outcomes below were synthetic;
 none of these tests dispatched a repair to a real customer computer.
 
-- 47 setup/receipt checks: current generation, customer ownership, archived/foreign
+- 51 setup/receipt checks: current generation, customer ownership, archived/foreign
   exclusion, wrong-customer refusal, fresh heartbeat/inventory and stale states.
+  Normal Windows reporting cadence and its expired grace window are exercised.
 - 15 actual enrollment endpoint checks against MySQL using real bootstrap, identity
   locks and audit writes: new/existing/unassigned devices, same-MSP wrong-customer
   refusal, foreign-MSP refusal and receipt-failure rollback of credentials/key uses.
@@ -148,8 +153,8 @@ Playwright job. The Windows job executes the actual catalog cleanup body without
 requiring PHP on the Windows runner. Catalog edits select that Windows proof even
 when no agent source changes. Existing PR/native-test scheduling is preserved.
 
-Browser QA used Playwright because the Browser plugin/skill is not available.
-The real `customer_monitoring.php` and `deploy.php` pages, real policy helpers and
+Isolated browser QA used Playwright. The real `customer_monitoring.php` and
+`deploy.php` pages, real policy helpers and
 actual assets ran with fixture authentication and SQLite at
 `http://127.0.0.1:18984` inside an isolated Coastline container. Viewports were
 1440×1000 and 390×1000. Page identity, meaningful content, no PHP/runtime errors,
@@ -177,12 +182,90 @@ and subnet `10.204.228.0/28`. Do not reuse another task's container or database.
 Use `git -c core.autocrlf=false archive` when preparing the Linux test copy so
 protected migration hashes match repository bytes.
 
-## Remaining release and operational checks
+The isolated Coastline container, synthetic MySQL volume, network, test checkout
+and uploaded archives were removed after verification. Logs and screenshots were
+retained outside the repository. Other tasks' resources were preserved.
 
-1. Require green PR and exact-main CI on the coordinated head.
-2. Finish release review and the coordinated Milepost portal release.
-3. For broader repair activation, review/import the changed scripts, approve exact
+## Release evidence
+
+[PR #533](https://github.com/Seckcey/8westit_webapp/pull/533) merged on September 24
+at 12:19:47 UTC as `38c736ee759b26f493dc95d79b7361bee8d7a87d`. Its Git tree matches
+reviewed head `360f3dae14fda1383a1ee862efa706350a9b60b1` exactly. Final PR CI
+[35997436751](https://github.com/Seckcey/8westit_webapp/actions/runs/35997436751)
+passed, including 1,543 repository checks with 23 expected skips and no failures.
+An earlier full run identified one obsolete Linux setup-copy assertion; the
+corrected guard now requires the released capabilities and the local-upgrade,
+customer scope, local policy and operator-permission disclosures.
+
+Pre-release inspection independently confirmed host `ip-172-31-31-195`, application
+`/srv/8west/apps/milepost/current`, and receiver state `951983d`. The protected
+configuration hash was
+`99417999e127494be5b19e6f6da02e4be7ee9d163ab3960c25b6259a4e7e740a`.
+Both new recipe switches were false, repair coordination remained `internal_pilot`,
+and native management remained exactly tenant 1/client 2. The customer had no
+policies created by this new form and no new enrollment receipts. Central client
+11 still had zero agents. The existing backup receipt, replaced-file directory
+and previous-state record were present. The owner renewed browser sign-in and the
+existing Ventures customer page showed four active computers.
+
+The initial release passed exact-main CI
+[35998363647](https://github.com/Seckcey/8westit_webapp/actions/runs/35998363647),
+protected pre-audit [35999356183](https://github.com/Seckcey/8westit_webapp/actions/runs/35999356183),
+deployment [35999592502](https://github.com/Seckcey/8westit_webapp/actions/runs/35999592502)
+and post-audit [35999704763](https://github.com/Seckcey/8westit_webapp/actions/runs/35999704763).
+Deployment completed at 12:32:05 UTC with 11 changed portal files and zero
+deletions. The configuration hash remained unchanged; no database migration ran.
+Its receipt and rollback files are retained under
+`/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260924T123204Z-38c736ee759b26f493dc95d79b7361bee8d7a87d.HK5YQ9/`.
+
+Fresh signed-in reads verified the new customer link, real coverage rows,
+inherited service lists, existing setup-link resume, the honest empty receipt
+state for a historical used link, and the Windows/Mac/Linux setup descriptions.
+No setup key, customer policy, repair or endpoint action was created for this
+acceptance. Live review identified the original two-hour Windows inventory label
+as too short for the agent's six-hour cadence. [PR #536](https://github.com/Seckcey/8westit_webapp/pull/536)
+corrects that shared receipt/coverage window and explains the cadence on the page.
+Its focused 51 setup checks, 15 monitoring checks and desktop/phone browser tests
+passed; the browser fixture reproduces the finding with five-hour-old inventory.
+PR CI [36000323069](https://github.com/Seckcey/8westit_webapp/actions/runs/36000323069)
+passed before merge at `0b73c9e33008b7a5f1bb3b84c404ed9ff7efcc1d` (12:41:07 UTC),
+whose tree matches the reviewed `b3078cb` head exactly.
+
+The correction passed exact-main CI
+[36000619263](https://github.com/Seckcey/8westit_webapp/actions/runs/36000619263),
+pre-audit [36001225352](https://github.com/Seckcey/8westit_webapp/actions/runs/36001225352),
+deployment [36001359012](https://github.com/Seckcey/8westit_webapp/actions/runs/36001359012)
+and post-audit [36001509928](https://github.com/Seckcey/8westit_webapp/actions/runs/36001509928).
+Deployment completed at 12:48:36 UTC with three changed files and zero deletions.
+Its receipt and previous-file/state backups are retained under
+`/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260924T124836Z-0b73c9e33008b7a5f1bb3b84c404ed9ff7efcc1d.Ktcpsb/`.
+Both portal releases used the existing protected workflow, no migration and no
+configuration change. Recovery retains both receipts; a rollback must account for
+which of the two code deltas is being reversed, under the existing operation lock.
+
+At 12:50:27 UTC, independent production read-back confirmed the final marker,
+unchanged configuration hash, both new recipes off, internal repair pilot scope
+and native tenant 1/client 2 scope. Agents 2, 4, 9 and 17 retained that ownership;
+agent 8 remained archived and Central client 11 remained empty. Linux 17 reported
+0.2.0 following the owner's separate native-task installation; this slice did not
+upgrade it or certify its helper. Windows versions remained 1.25.2/1.24.0 and Mac
+9 remained 0.2.4. The monitoring-policy and enrollment-receipt counts remained zero.
+Fresh signed-in navigation showed the new cadence explanation and marked both
+Windows inventory reports Recent, while preserving truthful missing/stale states.
+
+The native-agent task held its subsequent merge/publication while these portal
+releases ran. Its Linux helper correction and physical operation acceptance remain
+owned by that task. The Central task was excluded from further coordination at
+the owner's request. No other application's repository was changed here.
+
+## Remaining operational checks
+
+1. Choose each customer's actual service lists, thresholds and antivirus monitoring
+   preferences. The form is available; no customer values were invented or saved.
+2. For broader repair activation, review/import the changed scripts, approve exact
    script/automation versions and select the named customer/device/symptom scope.
    Actual customer inputs and new repair activation are not inferred from code approval.
-4. Verify the signed-in operator experience and real endpoint evidence. A synthetic
-   healed result is not live customer repair acceptance.
+3. Verify receipt evidence during the next specifically approved installation.
+   Existing computers do not need reenrollment just to create historical receipts.
+   Genuine repair execution and sustained recovery remain unproven by this slice;
+   the repair and form-write tests used isolated records, not live customer changes.
