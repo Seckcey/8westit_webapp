@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../../lib/bootstrap.php';
 require_once __DIR__ . '/../../../lib/tenancy.php';
 require_once __DIR__ . '/../../../lib/central_devices.php';
+require_once __DIR__ . '/../../../lib/central_protection.php';
 header('Cache-Control: no-store');
 header('Content-Type: application/json');
 try {
@@ -13,7 +14,9 @@ try {
     central_devices_auth(db(), $config, $body, $_SERVER, time());
     $request = central_devices_request($body);
     tenant_bind($config['tenant_id']);
-    $response = central_devices_read(db(), $config, $request, time());
+    $response = central_devices_read(db(), $config, $request, time(),
+        static fn(PDO $db,array $binding,array $rows,int $now):array =>
+            central_protection_read($db,$binding,$rows,(array)cfg('security_gateway',[]),$now));
     echo json_encode($response, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
 } catch (CentralDevicesRefused $e) {
     http_response_code($e->status);
