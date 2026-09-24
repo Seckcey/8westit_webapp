@@ -1,5 +1,7 @@
 # Automatic managed-client onboarding — September 23, 2026
 
+> Historical release record. The [September 24 integration activation](../SUITE_INTEGRATION_ACTIVATION_2026_09_23.md) supersedes the disabled-enrollment statements below. New eligible MSP enrollment and Cloudline/Logbook registration are now enabled; existing-client scope remains Ventures-only.
+
 Verified September 24, 2026 at 00:07 UTC (September 23 in Los Angeles). This bounded Milepost → ID → Safeharbor slice is implemented, merged, deployed and accepted within the scope below. Full eight-app onboarding and automatic enrollment of future production signups remain incomplete and disabled.
 
 ## Result and admission boundary

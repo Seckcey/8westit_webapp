@@ -1,5 +1,7 @@
 # Ventures activation and suite workspace provisioning — September 23, 2026
 
+> Historical release record. The [September 24 integration activation](../SUITE_INTEGRATION_ACTIVATION_2026_09_23.md) supersedes the disabled-enrollment statements below. New eligible MSP enrollment and Cloudline/Logbook registration are now enabled; existing-client scope remains Ventures-only.
+
 Updated 24 September 2026, 00:07 UTC (23 September Pacific). The automatic Milepost → ID → Safeharbor managed-client slice is deployed and accepted. The overall eight-app request is not complete. [Latest cross-app release, migration, restore and acceptance evidence](MANAGED_CLIENT_ONBOARDING_2026_09_23.md). Existing-client activation is restricted to 8 West Ventures, LLC (customer UUID d2cd5603-512e-46ab-b4c4-469563695b2e).
 
 ## Deployed source
