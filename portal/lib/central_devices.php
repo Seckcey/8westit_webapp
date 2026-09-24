@@ -115,7 +115,7 @@ function central_devices_projection(array $row, array $b, string $secret, int $n
     ];
 }
 
-function central_devices_read(PDO $pdo, array $config, array $r, int $now): array
+function central_devices_read(PDO $pdo, array $config, array $r, int $now, ?callable $protection = null): array
 {
     $b = central_devices_binding($pdo, $config, $r);
     $after = $r['cursor'] === null ? 0 : central_devices_token_id($r['cursor'], $b, 'cursor', $config['secret'], $now);
@@ -132,6 +132,10 @@ function central_devices_read(PDO $pdo, array $config, array $r, int $now): arra
     if ($device !== 0 && !$rows) throw new CentralDevicesRefused(404);
     $hasMore = count($rows) > 20; $rows = array_slice($rows, 0, 20);
     $items = array_map(fn(array $row): array => central_devices_projection($row, $b, $config['secret'], $now), $rows);
+    if ($protection !== null) {
+        $facts = $protection($pdo, $b, $rows, $now);
+        foreach ($rows as $i => $row) if (isset($facts[(int)$row['id']])) $items[$i]['protection']=$facts[(int)$row['id']];
+    }
     // Fresh autocommit reads: no repeatable-read snapshot can mask reassignment.
     foreach ($rows as $row) {
         $check = tenant_prepare($pdo, 'SELECT a.id FROM agents a
