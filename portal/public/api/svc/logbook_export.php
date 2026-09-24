@@ -29,7 +29,11 @@ enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('method_not_allowed', 405);
 
-$configured = cfg('logbook_export', null);
+require_once __DIR__.'/../../../lib/suite_logbook_registration.php';
+try {
+    $configured = mp_suite_logbook_registration(db(), (string)($_SERVER['HTTP_X_MILEPOST_LOGBOOK'] ?? ''))
+        ?? cfg('logbook_export', null);
+} catch (Throwable) { json_err('unauthorized', 401); }
 $safe = mp_logbook_export_config($configured);
 if ($safe === null) json_err('unavailable', 503);
 
@@ -53,6 +57,11 @@ try {
 try {
     $request = mp_logbook_export_request($rawBody);
     $page = mp_logbook_export_fetch(db(), $safe['tenant_id'], $request);
+    if (isset($configured['customer_ids'])) {
+        // Keep the upstream cursor, including pages containing only held clients.
+        $page['items'] = array_values(array_filter($page['items'], static fn(array $row): bool =>
+            in_array($row['customer_id'] ?? null, $configured['customer_ids'], true)));
+    }
 } catch (LogbookExportInvalid $e) {
     json_err('invalid_request', 400);
 } catch (Throwable $e) {
