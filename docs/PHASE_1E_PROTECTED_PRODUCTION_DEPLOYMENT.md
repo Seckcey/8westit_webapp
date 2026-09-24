@@ -157,14 +157,19 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `b5f429e5ca7b9b7f88401f21283801c001d49520` is live as of September 24, 13:21 UTC (PR #535).
-> Exact-main CI `36003837093`, pre-audit `36004850277`, deployment `36004975502` and post-audit
-> `36005121775` passed. The portal trend fix is signed-in accepted; Linux 0.2.1-1 packages and
-> signatures are verified for both architectures. Mac files and trust are preserved. No migration
-> ran; private configuration changed only the Linux release/installer metadata. Installed Coastline
-> helper repair, command and signed-update acceptance remain pending owner root execution.
-> [Corrective release and recovery evidence](deployment/LINUX_HELPER_STARTUP_FIX_2026_09_24.md).
-> **Next `expected_current_sha=b5f429e5ca7b9b7f88401f21283801c001d49520`**, after fresh verification.
+> `ccc8f72c1372afb0607b9a3b992912cfd52371a1` is live as of September 24, 16:42 UTC (PR #539).
+> Exact-main CI `36027944020`, pre-audit `36029022584`, deployment `36029119419` and post-audit
+> `36029248110` passed. Linux 0.2.2-1 packages and signatures are verified for both architectures.
+> Real command job 6676 passed; signed upgrade job 6683 advanced Coastline from 0.2.0 to 0.2.2,
+> preserved agent 17's identity and returned exit 0 after authenticated restart/helper reload.
+> The temporary repair override still awaits owner-run retirement and packaged-only verification.
+> Mac files and trust are preserved. No migration ran; only Linux release/installer configuration changed.
+> [Release and recovery evidence](deployment/LINUX_COMMAND_CAPABILITY_FIX_2026_09_24.md).
+> **Next `expected_current_sha=ccc8f72c1372afb0607b9a3b992912cfd52371a1`**, after fresh verification.
+>
+> The previous helper/trend release `b5f429e5ca7b9b7f88401f21283801c001d49520` (PR #535),
+> exact-main CI `36003837093`, pre-audit `36004850277`, deployment `36004975502` and post-audit
+> `36005121775` are historical. [Prior evidence](deployment/LINUX_HELPER_STARTUP_FIX_2026_09_24.md).
 >
 > **Previous accepted production — historical:**
 > `0b73c9e33008b7a5f1bb3b84c404ed9ff7efcc1d` was live as of September 24, 12:48 UTC (PR #536),

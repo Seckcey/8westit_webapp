@@ -148,16 +148,17 @@ See the [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md)
 
 ### Current production and Westy MSP workflow
 
-Milepost is deployed at `b5f429e5ca7b9b7f88401f21283801c001d49520`.
-Use `expected_current_sha=b5f429e5ca7b9b7f88401f21283801c001d49520`, after fresh verification.
-The [Linux helper correction](deployment/LINUX_HELPER_STARTUP_FIX_2026_09_24.md) shipped in PR #535:
-Linux 0.2.1-1 is published for both architectures and the native trend read is fixed and accepted
-in the signed-in page. Exact-main CI `36003837093`, pre-audit `36004850277`, deployment
-`36004975502` and post-audit `36005121775` passed. Mac pins and bytes, signing trust and the
-tenant 1/client 2 pilot are preserved. Coastline remains installed at 0.2.0; the owner-run helper
-repair, genuine command result and signed upgrade acceptance remain pending. Small boot-volume
-disk alert thresholds also need follow-up tuning. The preceding revision
-`0b73c9e33008b7a5f1bb3b84c404ed9ff7efcc1d` is historical.
+Milepost is deployed at `ccc8f72c1372afb0607b9a3b992912cfd52371a1`.
+Use `expected_current_sha=ccc8f72c1372afb0607b9a3b992912cfd52371a1`, after fresh verification.
+The [Linux command correction](deployment/LINUX_COMMAND_CAPABILITY_FIX_2026_09_24.md) shipped in
+PR #539 as Linux 0.2.2-1. Actual isolated command job 6676 passed, and signed upgrade job 6683
+successfully advanced Coastline directly from 0.2.0 to 0.2.2 with its identity preserved.
+Exact-main CI `36027944020`, pre-audit `36029022584`, deployment `36029119419` and post-audit
+`36029248110` passed. Both architectures and signatures are verified; Mac pins and bytes,
+signing trust and tenant 1/client 2 scope are preserved. Final retirement of the temporary
+helper override remains owner-run acceptance. Small boot-volume disk alert thresholds remain
+follow-up tuning. The preceding helper/trend correction `b5f429e5ca7b9b7f88401f21283801c001d49520`
+and customer revision `0b73c9e33008b7a5f1bb3b84c404ed9ff7efcc1d` are historical.
 The [customer operations release](CUSTOMER_OPERATIONS_2026_09_24.md) adds setup-link
 enrollment receipts, guarded same-customer reenrollment, customer monitoring inputs
 and two additional guarded repair recipes. PR #533 initially shipped as
