@@ -51,5 +51,6 @@ foreach ($groups as &$agents) {
 }
 unset($agents);
 layout_header((string)$client['name'], $user, false);
+if (($user['role'] ?? '') === 'admin') echo '<p><a class="btn-ghost" href="customer_monitoring.php?id=' . $clientId . '">Customer monitoring setup</a></p>';
 render_client_dashboard_content($client, $groups, $online, $total, $patchActive, ($user['role'] ?? '') === 'admin');
 layout_footer();

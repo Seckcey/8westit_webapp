@@ -60,7 +60,7 @@ function mp_builtin_script_catalog(): array
             'key' => 'maint_clear_temp', 'category' => 'maintenance',
             'name' => 'Maintenance — Clear temp files',
             'language' => 'powershell', 'risk_level' => 'medium',
-            'description' => 'Deletes files older than 24 hours from C:\Windows\Temp and every local user profile\'s Temp folder. Files in use are skipped silently. Reports the space reclaimed.',
+            'description' => 'Deletes only ordinary files older than 24 hours directly inside C:\Windows\Temp. Refuses linked folders, skips links and subfolders, and leaves user profiles untouched. Reports reclaimed space.',
             'self_heal' => [
                 'triggers' => [
                     ['rule_key' => 'disk_pct:C:', 'metric_key' => 'disk_pct', 'instance' => 'C:'],
@@ -72,22 +72,31 @@ function mp_builtin_script_catalog(): array
                 'tenant_hourly_cap' => 10, 'eligible_seen_within_min' => 5,
             ],
             'body' => <<<'PS'
-$ErrorActionPreference = 'SilentlyContinue'
+$ErrorActionPreference = 'Stop'
 $cutoff = (Get-Date).AddHours(-24)
-$targets = @("$env:SystemRoot\Temp")
-Get-ChildItem 'C:\Users' -Directory | ForEach-Object {
-  $t = Join-Path $_.FullName 'AppData\Local\Temp'
-  if (Test-Path $t) { $targets += $t }
-}
-$freed = 0L; $failed = 0
-foreach ($dir in $targets) {
-  Get-ChildItem $dir -Recurse -Force -File | Where-Object { $_.LastWriteTime -lt $cutoff } | ForEach-Object {
-    $len = $_.Length
-    Remove-Item $_.FullName -Force
-    if ($?) { $freed += $len } else { $failed++ }
+$root = 'C:\Windows\Temp'
+foreach ($parent in @('C:\', 'C:\Windows', $root)) {
+  $item = Get-Item -LiteralPath $parent -Force
+  if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'System temp location is not an ordinary directory.'
   }
 }
-"Temp cleanup complete."
+$freed = 0L; $failed = 0
+# No recursion: nested folders and user-controlled directory links are never traversed.
+foreach ($file in Get-ChildItem -LiteralPath $root -Force -File) {
+  if ($file.LastWriteTime -ge $cutoff -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+  try {
+    $current = Get-Item -LiteralPath $file.FullName -Force
+    if ($current.PSIsContainer -or ($current.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $current.LastWriteTime -ge $cutoff) { continue }
+    if (-not [String]::Equals($current.DirectoryName, $root, [StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected temp file location.' }
+    $len = $current.Length
+    Remove-Item -LiteralPath $current.FullName -Force -ErrorAction Stop
+    $freed += $len
+  } catch {
+    $failed++
+  }
+}
+"System temp cleanup complete. Subfolders and user profiles were not changed."
 "Space reclaimed : {0:N1} MB" -f ($freed / 1MB)
 "Files skipped (in use/locked): $failed"
 exit 0
@@ -985,13 +994,15 @@ PS,
                 'tenant_hourly_cap' => 10, 'eligible_seen_within_min' => 5,
             ],
             'body' => <<<'PS'
-$ErrorActionPreference = 'SilentlyContinue'
-$before = (Get-MpComputerStatus).AntivirusSignatureVersion
+$ErrorActionPreference = 'Stop'
+$status = Get-MpComputerStatus
+if (-not $status.AntivirusEnabled -or -not $status.AMServiceEnabled) { throw 'Microsoft Defender is not the active antivirus service.' }
+$before = $status.AntivirusSignatureVersion
 "Signature version before: $before"
 Update-MpSignature
 $after = (Get-MpComputerStatus).AntivirusSignatureVersion
 "Signature version after : $after"
-if ($after) { exit 0 } else { "Signature update did not complete."; exit 1 }
+if ($after) { exit 0 } else { throw 'Signature update did not complete.' }
 PS,
         ],
         [

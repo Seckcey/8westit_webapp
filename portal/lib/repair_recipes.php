@@ -1,0 +1,55 @@
+<?php
+/** Reviewed symptoms and evidence only. Neither an AI response nor policy input can add a recipe. */
+declare(strict_types=1);
+
+function westy_repair_recipes(): array
+{
+    return [
+        'svc_running:Spooler' => ['catalog_key' => 'fix_restart_spooler', 'title' => 'Print Spooler recovery',
+            'max_gap_seconds' => 120, 'restart' => true, 'value_kind' => 'service'],
+        'disk_pct:C:' => ['catalog_key' => 'maint_clear_temp', 'title' => 'System temporary-file cleanup',
+            'max_gap_seconds' => 120, 'restart' => false, 'value_kind' => 'disk_pct'],
+        'disk_free_gb:C:' => ['catalog_key' => 'maint_clear_temp', 'title' => 'System temporary-file cleanup',
+            'max_gap_seconds' => 120, 'restart' => false, 'value_kind' => 'disk_free_gb'],
+        'av_signature_age_days:Microsoft Defender Antivirus' => ['catalog_key' => 'sec_defender_update_sigs',
+            'title' => 'Defender signature update', 'max_gap_seconds' => 1860, 'restart' => false, 'value_kind' => 'signature_age'],
+    ];
+}
+
+function westy_repair_recipe(string $rule): ?array { return westy_repair_recipes()[$rule] ?? null; }
+
+/** New recipes stay off until explicitly selected; existing Spooler behavior is preserved. */
+function westy_repair_recipe_enabled(array $recipe): bool
+{
+    return $recipe['catalog_key'] === 'fix_restart_spooler'
+        || (cfg('westy_repairs', [])['recipes'][$recipe['catalog_key']] ?? false) === true;
+}
+
+/** A clear alert alone is insufficient when a value is missing or physically invalid. */
+function westy_repair_sample_healthy(array $recipe, string $level, mixed $value): bool
+{
+    if ($level !== 'none' || !is_numeric($value) || !is_finite((float)$value)) return false;
+    $v = (float)$value;
+    return match ($recipe['value_kind']) {
+        'service' => $v === 1.0,
+        'disk_pct' => $v >= 0 && $v <= 100,
+        'disk_free_gb' => $v >= 0,
+        // This ceiling remains even if someone relaxes the alert threshold during observation.
+        'signature_age' => $v >= 0 && $v <= 7,
+        default => false,
+    };
+}
+
+/** Relaxing a policy during recovery cannot erase the original incident's numeric boundary. */
+function westy_repair_original_threshold_clear(array $recipe, mixed $value, mixed $op, mixed $threshold): bool
+{
+    if ($recipe['value_kind'] === 'service') return true; // exact running=1 is checked independently
+    if (!is_numeric($value) || !is_numeric($threshold) || !is_finite((float)$threshold)) return false;
+    return match ($op) {
+        'gt' => (float)$value <= (float)$threshold,
+        'gte' => (float)$value < (float)$threshold,
+        'lt' => (float)$value >= (float)$threshold,
+        'lte' => (float)$value > (float)$threshold,
+        default => false,
+    };
+}
