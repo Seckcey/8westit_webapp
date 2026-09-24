@@ -138,7 +138,9 @@ test('deploy links carry only signed share tokens and artifact hygiene is explic
   assert.match(linuxBlock, /id_make_share_token\(\$linuxSubkey, \$rowId\)/);
   assert.match(linuxBlock, /linux-install\.php\?t=/);
   assert.doesNotMatch(linuxBlock, /key_value|\?k=/);
-  assert.match(DEPLOY, /It reports presence, inventory, and host health; it does not enable remote control or computer actions/);
+  assert.match(DEPLOY, /Milepost for Linux 0\.2 supports Debian\/Ubuntu-style systemd computers on amd64 or arm64, with health reports, system checks and approved computer actions/);
+  assert.match(DEPLOY, /A computer administrator must run the first upgrade from an older agent locally/);
+  assert.match(DEPLOY, /Computer actions also require the approved customer scope, local policy and operator permissions/);
   assert.match(IGNORE, /agent-linux\/dist\//);
   assert.match(IGNORE, /portal\/installers\/linux\/milepost-agent-\*\.deb/);
   assert.match(README, /Never commit an installer or agent binary/);

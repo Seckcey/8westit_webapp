@@ -49,8 +49,6 @@ $ddl=[
 "CREATE TABLE automations (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,name VARCHAR(160),script_id INT UNSIGNED,is_enabled INT,scope_type VARCHAR(20),scope_id INT NULL,match_rule VARCHAR(80),match_severity VARCHAR(20),cooldown_min INT,max_per_day INT)",
 "CREATE TABLE script_schedules (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,script_id INT UNSIGNED,is_enabled INT,scope_type VARCHAR(20),scope_id INT NULL,schedule_type VARCHAR(20),interval_min INT,time_of_day VARCHAR(8),days_of_week VARCHAR(30),last_run_at DATETIME NULL)",
 "CREATE TABLE automation_approval_decisions (id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,tenant_id INT UNSIGNED,subject_type VARCHAR(20),subject_id INT UNSIGNED,fingerprint CHAR(64),decision VARCHAR(20),KEY decision_range(tenant_id,subject_type,subject_id))",
-"CREATE TABLE alerts (id BIGINT UNSIGNED PRIMARY KEY,agent_id INT UNSIGNED,rule_key VARCHAR(80),metric_key VARCHAR(40),instance VARCHAR(64),severity VARCHAR(20),status VARCHAR(20),opened_at DATETIME DEFAULT CURRENT_TIMESTAMP,resolved_at DATETIME NULL)",
-"CREATE TABLE alert_state (agent_id INT UNSIGNED,rule_key VARCHAR(80),breach_level VARCHAR(20),breach_since DATETIME NULL,clear_since DATETIME NULL,last_eval_at DATETIME NULL,last_val DOUBLE,PRIMARY KEY(agent_id,rule_key))",
 "CREATE TABLE automation_runs (id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,automation_id INT UNSIGNED,alert_id BIGINT UNSIGNED,agent_id INT UNSIGNED,job_id INT UNSIGNED,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,UNIQUE KEY uq_autorun(automation_id,alert_id))",
 "CREATE TABLE maintenance_windows (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,scope_type VARCHAR(20),scope_id INT NULL,starts_at DATETIME,ends_at DATETIME,recurrence VARCHAR(100),is_enabled INT)",
 "CREATE TABLE policies (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,doc_json TEXT)",
@@ -60,6 +58,14 @@ $ddl=[
 "CREATE TABLE audit_log (id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,tenant_id INT UNSIGNED,user_id INT NULL,agent_id INT NULL,action VARCHAR(80),detail TEXT,ip VARCHAR(64),created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
 ];
 foreach($ddl as $sql) $p->exec($sql.' ENGINE=InnoDB');
+// Execute the real alert schema so recovery tests cannot invent a comparator/evidence column.
+$alertMigration=file_get_contents(__DIR__.'/../db/migrations/2026-07-01_phase2_alerting.sql');
+foreach (['alerts','alert_state'] as $table) {
+    if (!preg_match('/CREATE TABLE IF NOT EXISTS '.$table.' \([\s\S]*?\) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;/', $alertMigration, $definition)) {
+        throw new RuntimeException('Actual alert table definition unavailable');
+    }
+    $p->exec($definition[0]);
+}
 foreach(['2026-08-21_self_healing_v2.sql','2026-09-07_westy_alert_workflows.sql'] as $file) {
     $sql=file_get_contents(__DIR__.'/../db/migrations/'.$file);
     $sql=str_replace('ALTER TABLE westy_diag_sessions ADD COLUMN workflow_key CHAR(36) NULL;','',$sql);
@@ -82,7 +88,7 @@ $p->exec("INSERT INTO tenants VALUES (1,'active','test'),(2,'active','other')");
 $p->exec("INSERT INTO users VALUES (1,1,1,'admin','auto')");
 $p->prepare('INSERT INTO clients VALUES (1,1,?)')->execute([$customer]);
 $p->exec("INSERT INTO agents (id,tenant_id,client_id,os_name,capabilities_json,agent_version,last_seen_at,presence) VALUES (1,1,1,'Windows 11','[\"powershell_jobs\"]','1.24.0',UTC_TIMESTAMP(),'online'),(2,2,NULL,'Windows 11','[\"powershell_jobs\"]','1.24.0',UTC_TIMESTAMP(),'online')");
-$p->exec("INSERT INTO alerts (id,agent_id,rule_key,metric_key,instance,severity,status) VALUES (1,1,'svc_running:Spooler','svc_running','Spooler','critical','open')");
+$p->exec("INSERT INTO alerts (id,agent_id,rule_key,metric_key,instance,severity,status,opened_at) VALUES (1,1,'svc_running:Spooler','svc_running','Spooler','critical','open',UTC_TIMESTAMP())");
 foreach(mp_builtin_script_catalog() as $entry) if($entry['key']==='fix_restart_spooler') $recipe=$entry;
 $p->prepare('INSERT INTO scripts (id,tenant_id,name,description,language,platform,body,risk_level,catalog_key,catalog_revision,catalog_imported_at) VALUES (1,1,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())')->execute([$recipe['name'],$recipe['description'],$recipe['language'],$recipe['language'],$recipe['body'],$recipe['risk_level'],$recipe['key'],mp_catalog_revision($recipe)]);
 $p->exec("INSERT INTO automations VALUES (1,1,'Synthetic Spooler',1,1,'device',1,'svc_running:Spooler','critical',60,3)");
@@ -230,7 +236,7 @@ $p->beginTransaction();
 check(repair_execution_circuit_open($p,1,$circuitPolicy,time()),'sustained-recovery failure contributes to the existing failure stop');
 $p->rollBack();
 $now=1790035200; $r=['state'=>'observing','reason'=>'none','healthy_since'=>null,'last_evidence_at'=>null,'verified_at'=>null];
-$e=['outcome_state'=>'healed','lineage_valid'=>true,'job_status'=>'done','exit_code'=>0,'finished_at'=>gmdate('Y-m-d H:i:s',$now-1000),'last_eval_at'=>gmdate('Y-m-d H:i:s',$now),'last_val'=>1,'breach_level'=>'none','active_same_rule_count'=>0,'alert_status'=>'resolved','verification_timeout_min'=>15,'samples'=>[]];
+$e=['rule_key'=>'svc_running:Spooler','outcome_state'=>'healed','lineage_valid'=>true,'job_status'=>'done','exit_code'=>0,'finished_at'=>gmdate('Y-m-d H:i:s',$now-1000),'last_eval_at'=>gmdate('Y-m-d H:i:s',$now),'last_val'=>1,'breach_level'=>'none','active_same_rule_count'=>0,'alert_status'=>'resolved','verification_timeout_min'=>15,'samples'=>[]];
 check(westy_repair_recovery($r,$e,$now)['state']!=='verified','successful job without recorded samples is not recovery');
 for($i=0;$i<=15;$i++) $e['samples'][]=['observed_at'=>gmdate('Y-m-d H:i:s',$now-900+$i*60),'healthy'=>1];
 check(westy_repair_recovery($r,$e,$now)['state']==='verified','full fresh symptom-specific recovery window verifies');
@@ -396,4 +402,5 @@ $GLOBALS['CONFIG']['repair_execution']['scope']='misspelled';
 check(denied(static fn()=>repair_execution_required(db(),3)),'unknown rollout scope fails closed');
 unset($GLOBALS['CONFIG']['repair_execution']['scope']);
 check(repair_execution_required($p,3),'existing all-device mode stays compatible');
+require __DIR__.'/repair_recipe_scenarios.php';
 echo "$pass checks passed\n";

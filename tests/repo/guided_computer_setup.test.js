@@ -30,7 +30,8 @@ test('guided setup retains reviewed identity and explicit installation boundarie
   assert.match(deploy, /automatically asks for administrator approval/);
   assert.match(deploy, /administrator's credentials if the client uses a standard account/);
   assert.match(deploy, /error stays visible and gives the location of a local result log/);
-  assert.match(deploy, /This count does not show which computer used it/);
+  assert.match(deploy, /mp_enrollment_receipts\(db\(\), tenant_require\(\), \$selectedClientId, \$newKeyId\)/);
+  assert.match(deploy, /Older computers are still available in the client’s computer list/);
   assert.match(deploy, /<details class="setup-details">\s*<summary>Technical details<\/summary>/);
   assert.doesNotMatch(read('portal/public/assets/js/setup.js'), /fetch\(|XMLHttpRequest|innerHTML/);
 });

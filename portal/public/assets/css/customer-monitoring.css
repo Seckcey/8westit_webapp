@@ -1,0 +1,8 @@
+.customer-monitoring { min-width: 0; max-width: 100%; }
+.customer-monitoring .table-wrap { max-width: 100%; overflow-x: auto; }
+.customer-monitoring table { width: 100%; border-collapse: collapse; }
+.customer-monitoring th, .customer-monitoring td { padding: 8px; text-align: left; vertical-align: top; }
+.customer-monitoring section table { min-width: 680px; }
+.customer-monitoring label { display: block; margin-top: 16px; }
+.customer-monitoring input[type=number] { min-width: 76px; }
+.customer-monitoring h1 { overflow-wrap: anywhere; }

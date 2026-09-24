@@ -1,0 +1,105 @@
+/** Actual pages, policy writers and setup receipts; synthetic auth/SQLite, no provider or endpoint. */
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdtemp,mkdir,copyFile,cp,writeFile,rm,realpath} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+const require=createRequire(import.meta.url);
+const {chromium}=require('playwright');
+const portal=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const parent=await realpath(os.tmpdir());
+const root=await mkdtemp(path.join(parent,'mp-customer-browser-'));
+const shots=process.env.MP_CUSTOMER_SCREENSHOTS||path.join(parent,'mp-customer-shots');
+let server,browser; const errors=[];
+const fixture=`<?php
+session_start(); define('MP_ASSET_VER','fixture'); define('MP_SINGLE_TENANT_ID',1);
+function e($v):string{return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
+function enforce_https():void{}
+function require_login():array{return ['id'=>1,'role'=>'admin'];}
+function require_admin():array{if(($_GET['role']??'')==='tech'){http_response_code(403);exit('Admins only');}return require_login();}
+function tenant_require():int{return 1;}
+function cfg($key,$default=null){return ['base_url'=>'https://example.test','app_secret'=>str_repeat('x',64),'installer_delivery'=>['mode'=>'immutable']][$key]??$default;}
+function mp_house_reclaim_client_row_reserved(array $r):bool{return false;}
+function mp_onboarding_tutorial_default_state():array{return [];}
+function csrf_token():string{return $_SESSION['csrf']='fixture-token';}
+function csrf_check():void{if(($_POST['csrf']??'')!==($_SESSION['csrf']??'')){http_response_code(403);exit('CSRF');}}
+function db():PDO{static $p;if($p)return $p;
+$p=new PDO('sqlite:'.__DIR__.'/fixture.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+$p->sqliteCreateFunction('UTC_TIMESTAMP',fn()=>gmdate('Y-m-d H:i:s'));
+$p->exec("CREATE TABLE IF NOT EXISTS tenants (id INTEGER PRIMARY KEY,status TEXT);
+CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEXT,is_active INTEGER);
+CREATE TABLE IF NOT EXISTS clients (id INTEGER PRIMARY KEY,tenant_id INTEGER,name TEXT,notes TEXT);
+CREATE TABLE IF NOT EXISTS agents (id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER,site_id INTEGER,group_id INTEGER,hostname TEXT,display_name TEXT,os_name TEXT,agent_version TEXT,site TEXT,last_seen_at TEXT,heartbeat_secs INTEGER,is_archived INTEGER,policy_etag TEXT);
+CREATE TABLE IF NOT EXISTS inventory (agent_id INTEGER PRIMARY KEY,updated_at TEXT);
+CREATE TABLE IF NOT EXISTS alert_state (agent_id INTEGER,rule_key TEXT,last_eval_at TEXT);
+CREATE TABLE IF NOT EXISTS policies (id INTEGER PRIMARY KEY AUTOINCREMENT,tenant_id INTEGER,name TEXT,description TEXT,doc_json TEXT,created_by INTEGER);
+CREATE TABLE IF NOT EXISTS policy_assignments (id INTEGER PRIMARY KEY AUTOINCREMENT,tenant_id INTEGER,policy_id INTEGER,scope_type TEXT,scope_id INTEGER,priority INTEGER,is_enabled INTEGER);
+CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT,tenant_id INTEGER,agent_id INTEGER,action TEXT,detail TEXT,created_at TEXT);
+CREATE TABLE IF NOT EXISTS enrollment_keys (id INTEGER PRIMARY KEY,client_id INTEGER,site TEXT,name_prefix TEXT,bundle_rustdesk INTEGER,created_at TEXT,use_count INTEGER,expires_at TEXT,is_active INTEGER);
+INSERT OR IGNORE INTO tenants VALUES (1,'active'); INSERT OR IGNORE INTO users VALUES (1,1,'admin',1);
+INSERT OR IGNORE INTO clients VALUES (10,1,'Example Dental',''),(20,2,'Other MSP customer','');
+INSERT OR IGNORE INTO agents VALUES (1,1,10,NULL,NULL,'FRONT-DESK','Front desk','Windows 11','1.24.0','Office',UTC_TIMESTAMP(),60,0,NULL);
+INSERT OR IGNORE INTO inventory VALUES (1,datetime(UTC_TIMESTAMP(),'-5 hours'));
+INSERT OR IGNORE INTO enrollment_keys VALUES (101,10,'Office','',0,'2026-09-01 12:00:00',1,NULL,1);
+INSERT OR IGNORE INTO audit_log VALUES (1,1,1,'enrollment_receipt','v1 key=101 client=10','2026-09-01 12:00:00');");return $p;}
+function tenant_prepare(PDO $p,string $sql,?int $tid=null):PDOStatement{return $p->prepare(str_replace(' FOR UPDATE','',$sql));}
+function tenant_query(PDO $p,string $sql,array $args=[]):PDOStatement{$q=tenant_prepare($p,$sql);$q->execute($args);return $q;}
+function mp_active_tenant_write(PDO $p,int $tid,callable $f){$own=!$p->inTransaction();if($own)$p->beginTransaction();try{$result=$f($p);if($own)$p->commit();return $result;}catch(Throwable $e){if($own)$p->rollBack();throw $e;}}
+function mp_audit_write(PDO $p,?int $tid,?int $uid,?int $aid,string $action,string $detail='',?string $ip=null,bool $required=false):void{$p->prepare('INSERT INTO audit_log (tenant_id,agent_id,action,detail,created_at) VALUES (?,?,?,?,UTC_TIMESTAMP())')->execute([$tid,$aid,$action,$detail]);}
+function layout_header($title,$user=null,...$rest):void{echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'.e($title).'</title><link rel="stylesheet" href="assets/w365/w365.css"><link rel="stylesheet" href="assets/css/app.css"><link rel="stylesheet" href="assets/css/experience.css"></head><body><main style="max-width:1200px;margin:auto;padding:24px">';}
+function layout_footer():void{echo '</main></body></html>';}
+`;
+try {
+  await mkdir(path.join(root,'lib')); await mkdir(path.join(root,'public')); await mkdir(shots,{recursive:true});
+  await cp(path.join(portal,'lib'),path.join(root,'lib'),{recursive:true});
+  await writeFile(path.join(root,'lib','fixture.php'),fixture);
+  for(const name of ['render','bootstrap','tenancy','managed_customer','onboarding']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
+  for(const name of ['customer_monitoring','deploy']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
+  await cp(path.join(portal,'public','assets'),path.join(root,'public','assets'),{recursive:true});
+  server=spawn(process.env.MP_PHP_BINARY||'php',['-S','127.0.0.1:18984','-t',path.join(root,'public')],{stdio:['ignore','ignore','pipe']});
+  let stderr=''; server.stderr.on('data',v=>stderr+=v);
+  const base='http://127.0.0.1:18984';
+  for(let i=0;i<50;i++){try{if((await fetch(base+'/customer_monitoring.php?id=10')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));if(i===49)throw Error(stderr);}
+  browser=await chromium.launch({headless:true});
+  for(const width of [1440,390]) {
+    const context=await browser.newContext({viewport:{width,height:1000}}); const page=await context.newPage();
+    page.on('pageerror',e=>errors.push(e.message));
+    await page.goto(base+'/customer_monitoring.php?id=10');
+    assert.equal(await page.title(),'Customer monitoring');
+    assert.ok(await page.getByRole('heading',{name:'Example Dental — monitoring'}).isVisible());
+    assert.match(await page.getByRole('row').filter({hasText:'Front desk'}).getByRole('cell').nth(2).innerText(),/Recent/,'routine Windows inventory must not be labeled stale');
+    await page.getByLabel('Service list',{exact:true}).selectOption('replace');
+    await page.getByLabel('Service names, one per line').fill('Spooler\nExampleService');
+    await page.getByLabel('CPU usage (%) warning').fill('85'); await page.getByLabel('CPU usage (%) critical').fill('95');
+    await page.getByRole('button',{name:'Save monitoring'}).click();
+    await page.waitForURL('**/customer_monitoring.php?id=10');
+    assert.ok(await page.getByRole('status').filter({hasText:'Monitoring settings saved'}).isVisible());
+    assert.match(await page.locator('body').innerText(),/Spooler, ExampleService/);
+    await page.screenshot({path:path.join(shots,'monitoring-'+width+'.png'),fullPage:true});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'monitoring page overflow');
+    await page.getByLabel('Service names, one per line').fill('Spooler; restart');
+    await page.getByRole('button',{name:'Save monitoring'}).click();
+    assert.ok(await page.getByRole('alert').filter({hasText:'Use service names'}).isVisible());
+    assert.equal(await page.getByLabel('Service names, one per line').inputValue(),'Spooler; restart');
+    await page.locator('input[name="revision"]').evaluate(input=>input.name='revision[]');
+    await page.getByRole('button',{name:'Save monitoring'}).click();
+    assert.ok(await page.getByRole('alert').filter({hasText:'Monitoring form unavailable'}).isVisible());
+    await page.goto(base+'/deploy.php?resume=101');
+    assert.equal(await page.title(),'Add a computer');
+    assert.ok(await page.getByText('Connected and reporting',{exact:false}).isVisible());
+    await page.getByRole('link',{name:'Refresh status',exact:true}).click();
+    assert.ok(await page.getByRole('link',{name:'Front desk',exact:true}).isVisible());
+    await page.screenshot({path:path.join(shots,'enrollment-'+width+'.png'),fullPage:true});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'enrollment page overflow');
+    assert.equal((await page.goto(base+'/customer_monitoring.php?id=20')).status(),404);
+    assert.equal((await page.goto(base+'/customer_monitoring.php?id=10&role=tech')).status(),403);
+    await context.close();
+  }
+  assert.deepEqual(errors,[]); assert.doesNotMatch(stderr,/PHP (?:Warning|Fatal error)/);
+  console.log('PASS customer operations browser: actual save, validation, receipts, scope and role refusal at 1440px and 390px; screenshots '+shots);
+} finally {
+  if(browser)await browser.close(); if(server){server.kill();await new Promise(resolve=>server.once('exit',resolve));}
+  const actual=await realpath(root); assert.ok(actual.startsWith(parent+path.sep)); await rm(actual,{recursive:true,force:true});
+}

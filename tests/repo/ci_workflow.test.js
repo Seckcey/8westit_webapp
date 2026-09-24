@@ -937,6 +937,18 @@ test('the required test commands are actually present', () => {
     assert.equal(phpLintBlock.split(/\r?\n/).filter(line => line.trim() === command).length, 1,
       `${command} must run exactly once in the PHP job`);
   }
+  for (const [job, commands] of [
+    ['php-lint', ['php portal/tests/customer_monitoring_test.php', 'php portal/tests/repair_recipes_test.php']],
+    ['portal-db-tenancy', ['php portal/tests/enrollment_customer_mysql_test.php', 'php portal/tests/customer_monitoring_mysql_test.php']],
+    ['onboarding-browser', ['node portal/tests/customer_operations_browser_test.mjs']],
+    ['agent-windows', ['./portal/tests/system_temp_recipe_test.ps1']],
+  ]) {
+    const block = jobBlock(CODE, job);
+    for (const command of commands) {
+      assert.equal(block.split(/\r?\n/).filter(line => line.trim() === command).length, 1,
+        `${command} must run exactly once in ${job}`);
+    }
+  }
 
   for (const command of [
     'php portal/tests/audit_write_test.php',

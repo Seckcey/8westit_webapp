@@ -20,11 +20,9 @@ test('repair migration pins and refused payload edits are executed by PHP', () =
   assert.match(read('tools/deploy/confirm_migration.sh'),/SYNCED MILEPOST REPAIR EXECUTION TOOLS FOR/);
   assert.match(read('.github/workflows/ci.yml'),/php portal\/tests\/repair_execution_mysql_test.php/);
 });
-test('only the reviewed service recipe can be selected and learning cannot queue work', () => {
+test('reviewed repair recipes require exact opt-in and evidence; learning cannot queue work', () => {
   const repair=read('portal/lib/westy_repair.php');
-  assert.match(repair,/catalog_key.*fix_restart_spooler/);
-  assert.match(repair,/rule_key.*svc_running:Spooler/);
-  assert.doesNotMatch(repair,/maint_clear_temp/);
+  assert.match(execFileSync('php',['portal/tests/repair_recipes_test.php'],{encoding:'utf8'}),/PASS repair recipe evidence/);
   const lessons=repair.slice(repair.indexOf('function westy_repair_lessons'));
   assert.doesNotMatch(lessons,/mp_job_insert|automation_dispatch_candidate|INSERT INTO|UPDATE /);
 });

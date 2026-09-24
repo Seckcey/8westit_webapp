@@ -183,7 +183,8 @@ $selectedClient = null;
 foreach ($clients as $client) if ((int)$client['id'] === $selectedClientId) $selectedClient = $client;
 if ($selectedClient === null) $selectedClientId = 0;
 $step = $newReady ? 3 : ($selectedClient !== null ? 2 : 1);
-$progress = $newReady ? mp_computer_setup_progress(db(), tenant_require(), $selectedClientId) : ['total' => 0, 'checked_in' => 0];
+require_once __DIR__ . '/../lib/enrollment_evidence.php';
+$enrollmentReceipts = $newReady ? mp_enrollment_receipts(db(), tenant_require(), $selectedClientId, $newKeyId) : [];
 $onboardingState = ['eligible' => false, 'client_created' => false, 'deployment_created' => false,
     'agent_seen' => false, 'complete' => false];
 $onboardingPresentation = mp_onboarding_tutorial_default_state();
@@ -274,19 +275,27 @@ layout_header('Add a computer', $user, true, $newReady);
           <img class="setup-computer-art" src="assets/img/experience-connect.png" alt="">
         </div>
         <div class="setup-actions"><button type="button" class="btn-primary" data-copy="<?= $system === 'mac' ? 'mac-cmd' : 'linux-cmd' ?>">Copy install command</button></div>
-        <p class="muted small"><?= $system === 'mac' ? 'macOS setup provides computer presence and inventory. Remote control is not included in this installer.' : 'Linux setup supports Debian/Ubuntu-style systemd computers on amd64 or arm64. It reports presence, inventory, and host health; it does not enable remote control or computer actions.' ?></p>
+        <p class="muted small"><?= $system === 'mac' ? 'Milepost for Mac 0.5 adds health reports, system checks and approved computer actions. Screen control needs its own setup and macOS permissions.' : 'Milepost for Linux 0.2 supports Debian/Ubuntu-style systemd computers on amd64 or arm64, with health reports, system checks and approved computer actions.' ?></p>
+        <p class="muted small">A computer administrator must run the first upgrade from an older agent locally. Computer actions also require the approved customer scope, local policy and operator permissions.</p>
         <?php endif; ?>
         <p class="setup-note"><span aria-hidden="true">ⓘ</span> A link is ready. Creating a link does not connect a computer.</p>
         <div class="setup-connection-state" role="status">
-          <span class="setup-clock" aria-hidden="true"><?= $progress['checked_in'] > 0 ? '✓' : '◷' ?></span>
-          <div><strong><?= $progress['checked_in'] > 0 ? 'Check the client’s computer list' : 'Waiting for first connection' ?></strong>
-            <p><?= $progress['checked_in'] > 0
-                ? e($selectedClient['name']) . ' has ' . $progress['checked_in'] . ' computer' . ($progress['checked_in'] === 1 ? ' that has' : 's that have') . ' checked in. Open the list to confirm the computer you just added.'
-                : 'After the installer finishes, refresh this page to check for the client’s first computer.' ?></p>
-            <?php if ((int)$readyRow['use_count'] > 0): ?><p class="small">This link has been used for <?= (int)$readyRow['use_count'] ?> enrollment<?= (int)$readyRow['use_count'] === 1 ? '' : 's' ?>. This count does not show which computer used it.</p><?php endif; ?>
+          <span class="setup-clock" aria-hidden="true">◷</span>
+          <div><strong>Computers from this setup link</strong>
+            <p><?= $enrollmentReceipts ? 'Review each computer below, then refresh to check for new reports.' : 'No current installation receipt is available for this link. Older computers are still available in the client’s computer list.' ?></p>
+            <p class="small">Downloads and installation failures before first contact are visible only on the computer. Refresh an expired installer from this link. Receipts follow the audit retention period.</p>
           </div>
-          <a class="btn-sm btn-ghost" href="<?= $progress['checked_in'] > 0 ? 'client.php?id=' . $selectedClientId : 'deploy.php?resume=' . $newKeyId . '&amp;system=' . e($system) ?>"><?= $progress['checked_in'] > 0 ? 'View computers' : 'Refresh status' ?></a>
+          <a class="btn-sm btn-ghost" href="deploy.php?resume=<?= $newKeyId ?>&amp;system=<?= e($system) ?>">Refresh status</a>
         </div>
+        <?php foreach ($enrollmentReceipts as $receipt): $connection = mp_enrollment_connection_state($receipt, time()); ?>
+        <article class="mp-panel is-info">
+          <strong><a href="agent.php?id=<?= (int)$receipt['agent_id'] ?>"><?= e($receipt['display_name'] ?: $receipt['hostname']) ?></a> — <?= e($connection['label']) ?></strong>
+          <p><?= e($connection['help']) ?></p>
+          <p class="small">Client: <?= e($selectedClient['name']) ?> · Site: <?= e($receipt['site'] ?: 'Not set') ?> · <?= e($receipt['os_name']) ?> · Agent <?= e($receipt['agent_version']) ?></p>
+          <p class="small">Last check-in (UTC): <?= e($receipt['last_seen_at'] ?? 'Not received') ?> · Inventory (UTC): <?= e($receipt['inventory_at'] ?? 'Not received') ?></p>
+        </article>
+        <?php endforeach; ?>
+        <p><a href="client.php?id=<?= $selectedClientId ?>">View all client computers</a><?php if ($canAddClient): ?> · <a href="customer_monitoring.php?id=<?= $selectedClientId ?>">Set up customer monitoring</a><?php endif; ?></p>
         <details class="setup-details">
           <summary>Technical details</summary>
           <div class="setup-details-content">
