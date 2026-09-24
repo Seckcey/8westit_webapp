@@ -1,9 +1,10 @@
-param([string]$Php = 'php')
 $ErrorActionPreference = 'Stop'
-$catalog = & $Php -r 'require "portal/lib/script_catalog.php"; echo json_encode(mp_builtin_script_catalog());' | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw 'Catalog export failed' }
-$body = ($catalog | Where-Object key -EQ 'maint_clear_temp').body
-if (-not $body) { throw 'Recipe missing' }
+# Read the exact PHP nowdoc so the Windows runner does not need a second PHP installation.
+# PHP lint and catalog import tests separately validate the surrounding catalog structure.
+$source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../lib/script_catalog.php'))
+$recipes = [regex]::Matches($source, "(?s)'key' => 'maint_clear_temp'.*?'body' => <<<'PS'\r?\n(?<body>.*?)\r?\nPS,")
+if ($recipes.Count -ne 1) { throw 'Expected one system temp catalog body' }
+$body = $recipes[0].Groups['body'].Value
 $tokens = $null; $errors = $null
 $null = [System.Management.Automation.Language.Parser]::ParseInput($body, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw 'Recipe syntax invalid' }

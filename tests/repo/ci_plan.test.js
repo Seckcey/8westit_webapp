@@ -21,6 +21,12 @@ test('each native agent and realtime have separate scopes', () => {
   only(['agent-linux/main.go'], ['linux']);
   only(['realtime/backend/src/server.js'], ['realtime']);
 });
+
+test('catalog recipes retain the actual Windows cleanup boundary proof', () => {
+  for (const file of ['portal/lib/script_catalog.php', 'portal/tests/system_temp_recipe_test.ps1']) {
+    only([file], ['portal', 'windows']);
+  }
+});
 test('installer/bootstrap/API changes retain all native compatibility proofs', () => {
   for (const file of ['portal/lib/immutable_installer.php', 'portal/resources/immutable_installer_bootstrap.ps1', 'portal/tests/ImmutableInstallerBootstrap.Tests.ps1', 'portal/public/api/heartbeat.php', 'portal/public/mac-install.php', 'portal/public/linux-install.php', 'portal/lib/capabilities.php']) {
     only([file], ['portal', 'windows', 'mac', 'linux']);

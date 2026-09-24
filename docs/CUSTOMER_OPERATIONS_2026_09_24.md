@@ -11,11 +11,16 @@ remain the starting point. This does not create an MSP signup workflow.
 The implementation started from `a779c8e` in the isolated branch
 `codex/milepost-customer-operations-20260924`. The primary checkout's deleted
 probe test and untracked research were left untouched and excluded from this PR.
+Windows refuses restoration of that existing probe test, so the editing worktree
+excludes only `portal/tests/westy_probe_policy_test.php` through sparse checkout.
+The file remains in Git and the complete Linux test archives.
 
 The active device-agent task owns the native agent expansion, shared capability,
 job, telemetry and agent pages, protected migrations and release tooling. Its
-integrated release must finish first. Rebase this branch on that accepted release,
-add the new CI invocations below and rerun the affected checks before merging.
+integrated release `951983db7d392d3f54dc587b6553aa9da2adfd56` is now deployed and
+audited. This branch has been rebased on it, with the enrollment, monitoring,
+repair and browser checks rerun successfully against that shared code. Its
+documentation closeout must finish before this PR merges or deploys.
 The active suite assessment task is working in Coastmark only and reported no
 Milepost overlap. No changes to other repositories are included here.
 
@@ -42,6 +47,8 @@ installations without receipts remain visible in the customer computer list;
 their link of origin is not guessed. Receipt visibility follows audit retention.
 Downloads and installation failures before first contact still have only the local
 installer result log. Remote access and protection readiness remain separate.
+The Mac/Linux installer descriptions reflect the released native operations and
+explain the first local upgrade and separate scope, local policy and permissions.
 
 ### Customer monitoring
 
@@ -131,6 +138,13 @@ none of these tests dispatched a repair to a real customer computer.
   (20) regression suites.
 - Executed Windows cleanup fixture: old literal-name file removed; new files,
   nested files and junction targets retained; linked cleanup root refused.
+  The same fixture also passed under Windows PowerShell, the agent's shell.
+
+CI now runs the pure checks in its PHP job, the enrollment/monitoring database
+checks alongside the existing repair suite, and the browser fixture in its pinned
+Playwright job. The Windows job executes the actual catalog cleanup body without
+requiring PHP on the Windows runner. Catalog edits select that Windows proof even
+when no agent source changes. Existing PR/native-test scheduling is preserved.
 
 Browser QA used Playwright because the Browser plugin/skill is not available.
 The real `customer_monitoring.php` and `deploy.php` pages, real policy helpers and
@@ -163,12 +177,10 @@ protected migration hashes match repository bytes.
 
 ## Remaining release and operational checks
 
-1. Await the native-agent release receipts; rebase and rerun affected contracts.
-2. Add pure monitoring/recipe, MySQL enrollment/monitoring, browser and Windows cleanup test
-   invocations to CI after the other task's workflow edits have landed.
-3. Finish PR/CI review and the coordinated Milepost portal release.
-4. For broader repair activation, review/import the changed scripts, approve exact
+1. Await the native-agent documentation closeout, then require green PR and exact-main CI.
+2. Finish release review and the coordinated Milepost portal release.
+3. For broader repair activation, review/import the changed scripts, approve exact
    script/automation versions and select the named customer/device/symptom scope.
    Actual customer inputs and new repair activation are not inferred from code approval.
-5. Verify the signed-in operator experience and real endpoint evidence. A synthetic
+4. Verify the signed-in operator experience and real endpoint evidence. A synthetic
    healed result is not live customer repair acceptance.

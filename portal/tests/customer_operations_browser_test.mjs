@@ -53,9 +53,9 @@ function layout_footer():void{echo '</main></body></html>';}
 `;
 try {
   await mkdir(path.join(root,'lib')); await mkdir(path.join(root,'public')); await mkdir(shots,{recursive:true});
+  await cp(path.join(portal,'lib'),path.join(root,'lib'),{recursive:true});
   await writeFile(path.join(root,'lib','fixture.php'),fixture);
   for(const name of ['render','bootstrap','tenancy','managed_customer','onboarding']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
-  for(const name of ['policy','policy_admin','customer_monitoring','client_dashboard','enrollment_evidence','computer_setup','installer_delivery','linux_installer']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
   for(const name of ['customer_monitoring','deploy']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
   await cp(path.join(portal,'public','assets'),path.join(root,'public','assets'),{recursive:true});
   server=spawn(process.env.MP_PHP_BINARY||'php',['-S','127.0.0.1:18984','-t',path.join(root,'public')],{stdio:['ignore','ignore','pipe']});

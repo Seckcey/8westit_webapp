@@ -275,7 +275,8 @@ layout_header('Add a computer', $user, true, $newReady);
           <img class="setup-computer-art" src="assets/img/experience-connect.png" alt="">
         </div>
         <div class="setup-actions"><button type="button" class="btn-primary" data-copy="<?= $system === 'mac' ? 'mac-cmd' : 'linux-cmd' ?>">Copy install command</button></div>
-        <p class="muted small"><?= $system === 'mac' ? 'macOS setup provides computer presence and inventory. Remote control is not included in this installer.' : 'Linux setup supports Debian/Ubuntu-style systemd computers on amd64 or arm64. It reports presence, inventory, and host health; it does not enable remote control or computer actions.' ?></p>
+        <p class="muted small"><?= $system === 'mac' ? 'Milepost for Mac 0.5 adds health reports, system checks and approved computer actions. Screen control needs its own setup and macOS permissions.' : 'Milepost for Linux 0.2 supports Debian/Ubuntu-style systemd computers on amd64 or arm64, with health reports, system checks and approved computer actions.' ?></p>
+        <p class="muted small">A computer administrator must run the first upgrade from an older agent locally. Computer actions also require the approved customer scope, local policy and operator permissions.</p>
         <?php endif; ?>
         <p class="setup-note"><span aria-hidden="true">ⓘ</span> A link is ready. Creating a link does not connect a computer.</p>
         <div class="setup-connection-state" role="status">
