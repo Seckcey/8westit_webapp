@@ -88,12 +88,15 @@
         const status = row.querySelector('[data-ep-job-status]');
         status.textContent = label;
         status.className = 'ep-status' + (failed ? ' ep-status-error' : job.running ? ' ep-status-pending' : '');
+        const resultSection = document.getElementById('result-' + jobId);
+        const resultStatus = resultSection && resultSection.querySelector('.ep-status');
+        if (resultStatus) { resultStatus.textContent = label; resultStatus.className = status.className; }
         if (!job.running) {
           pending.delete(jobId);
           const detail = root.querySelector('[data-ep-pending-result="' + jobId + '"]');
           if (detail) {
             detail.textContent = label + '. ';
-            const link = document.createElement('a'); link.href = row.querySelector('a').href; link.textContent = 'Open the completed result'; detail.appendChild(link);
+            const link = document.createElement('a'); link.href = row.querySelector('a').href; link.textContent = 'View the full result'; detail.appendChild(link);
           }
         }
       } catch (_) { /* Leave the last known status; never turn a network error into completion. */ }

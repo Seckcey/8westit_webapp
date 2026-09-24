@@ -118,10 +118,21 @@ function mp_endpoint_result(array $job): array
         }
         $result['kind'] = $result['rows'] ? 'processes' : 'text';
     } elseif ($operation === 'diagnostics' && is_array($json)) {
-        $result['description'] = 'The device returned a health report. Expand the technical output for the full readings.';
+        $result['description'] = 'Readings returned by this device. Collection details are available in the technical output.';
         $result['columns'] = ['Check', 'Result'];
-        foreach (['uptime' => 'Uptime reading', 'loadavg' => 'Processor load', 'memory' => 'Memory reading', 'pressure_cpu' => 'Processor pressure', 'pressure_memory' => 'Memory pressure', 'pressure_io' => 'Disk pressure'] as $key => $label) {
-            $result['rows'][] = [$label, isset($json[$key]) ? 'Collected' : 'Not available'];
+        $uptime = 'Not available';
+        if (is_string($json['uptime']??null) && preg_match('/^([0-9]{1,12})(?:\.[0-9]+)?\s/', $json['uptime'], $m)) { $seconds=(int)$m[1]; $uptime=intdiv($seconds,86400).' days, '.intdiv($seconds%86400,3600).' hours'; }
+        $result['rows'][]=['Time since restart',$uptime];
+        $loads=is_string($json['loadavg']??null)?preg_split('/\s+/',trim($json['loadavg'])):[];
+        $result['rows'][]=['Processor load (1 / 5 / 15 minutes)',count($loads)>=3&&is_numeric($loads[0])&&is_numeric($loads[1])&&is_numeric($loads[2])?implode(' / ',array_slice($loads,0,3)):'Not available'];
+        $memory=is_string($json['memory']??null)?$json['memory']:'';
+        $total=preg_match('/^MemTotal:\s+(\d{1,15}) kB/m',$memory,$m)?(float)$m[1]*1024:null;
+        $available=preg_match('/^MemAvailable:\s+(\d{1,15}) kB/m',$memory,$m)?(float)$m[1]*1024:null;
+        $result['rows'][]=['Memory available',$available!==null&&$total!==null?mp_endpoint_bytes($available).' of '.mp_endpoint_bytes($total):'Not available'];
+        foreach (['pressure_cpu'=>'Processor waiting','pressure_memory'=>'Memory waiting','pressure_io'=>'Disk waiting'] as $key=>$label) {
+            $pressure=is_string($json[$key]??null)?$json[$key]:'';
+            $value=preg_match('/^some avg10=([0-9.]+)/m',$pressure,$m)&&is_numeric($m[1])?round((float)$m[1],2).'% over the last 10 seconds':'Not available';
+            $result['rows'][]=[$label,$value];
         }
         $result['kind'] = 'diagnostics';
     }

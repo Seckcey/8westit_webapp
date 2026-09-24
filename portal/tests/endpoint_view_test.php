@@ -20,6 +20,9 @@ foreach(['error','queued','running','expired'] as $status) check(mp_endpoint_res
 check(mp_endpoint_result(array_replace($job,['exit_code'=>1]))['kind']==='text','nonzero exit cannot authorize candidates');
 check(mp_endpoint_status(['status'=>'done','exit_code'=>1])===['Failed','error'],'nonzero exit is failed even with done status');
 check(mp_endpoint_status(['status'=>'expired'])[1]==='warning','expired result remains unconfirmed');
+$health=mp_endpoint_result(['operation'=>'diagnostics','status'=>'done','exit_code'=>0,'output'=>json_encode(['uptime'=>'90000.2 123.4','loadavg'=>'0.10 0.20 0.30 1/100 123','memory'=>"MemTotal: 8388608 kB\nMemAvailable: 4194304 kB\n",'pressure_cpu'=>'some avg10=1.20 avg60=0.40 avg300=0.10 total=123'])]);
+check($health['rows'][0][1]==='1 days, 1 hours'&&$health['rows'][2][1]==='4.0 GiB of 8.0 GiB','health check reports useful uptime and memory values');
+check($health['rows'][3][1]==='1.2% over the last 10 seconds'&&$health['rows'][4][1]==='Not available','pressure values are readable and missing checks remain unavailable');
 $job['output']="Software Update Tool\n* Label: Safari18.0SonomaAuto-18.0\n  Title: Safari, Version: 18.0, Size: 123KiB, Recommended: YES";
 $mac=mp_endpoint_result($job);check($mac['kind']==='updates'&&$mac['rows'][0]===['Safari18.0SonomaAuto-18.0','Safari','18.0'],'Mac update label preserved for review');
 $service=['operation'=>'services','status'=>'done','exit_code'=>0,'output'=>"  ssh.service loaded active running OpenSSH server\n"];

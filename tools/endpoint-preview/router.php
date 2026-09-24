@@ -52,5 +52,5 @@ mp_native_workspace(compact('agent','user','flash','snapshot','history','trends'
 layout_footer(true);
 $html=ob_get_clean();
 $context=http_build_query(array_intersect_key($_GET,array_flip(['platform','state','role','theme'])));
-if($context!=='') $html=preg_replace_callback('/(href|action)="((?:native_device|agent)\.php\?[^"]*)"/',static fn($m)=>$m[1].'="'.$m[2].'&amp;'.e($context).'"',$html);
+if($context!=='') $html=preg_replace_callback('/(href|action)="((?:native_device|agent)\.php\?[^"]*)"/',static function($m) use($context) { $parts=explode('#',$m[2],2);return $m[1].'="'.$parts[0].'&amp;'.e($context).(isset($parts[1])?'#'.$parts[1]:'').'"'; },$html);
 echo $html;
