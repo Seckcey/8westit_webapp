@@ -1717,7 +1717,7 @@ elif [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" ]]; then
     mp_die "REFUSED: Westy diagnostics follow-ups recovery state is not an admitted S0 state without a receipt - manual review required"
   fi
 elif [[ "$MIG_ID" == "$MPM_ID_NATIVE_AGENT_OPERATIONS" || "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_OPERATIONS" ]]; then
-  if OPERATIONS_RECEIPT="$(find_strong_migration_receipt "$MIG_ID")"; then
+  if (find_strong_migration_receipt "$MIG_ID" >/dev/null); then
     [[ "$PRE_RECOVERY_STATE" == "S2" && "$PRE_EXISTS" == "true" && "$PRE_SCHEMA_OK" == "true" \
        && "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
        && "$PRE_ROWS" =~ ^[0-9]+$ ]] || mp_die "REFUSED: receipted operations schema drift; manual review required"
