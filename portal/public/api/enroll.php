@@ -12,6 +12,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../lib/auth.php';
 require_once __DIR__ . '/../../lib/realtime.php';
 require_once __DIR__ . '/../../lib/update.php';
+require_once __DIR__ . '/../../lib/enrollment_evidence.php';
 enforce_https();
 
 // Brute-force backstop: enrollment keys are 256-bit (unguessable), but failure floods still
@@ -147,6 +148,18 @@ try {
         $transactionRefusal = 'tenant_mismatch';
         throw new TenantLifecycleInvalid('agent belongs to another tenant');
     }
+    if ($existing) {
+        // The shared UID lock returns only identity and tenant, not customer ownership.
+        $customerLock = $pdo->prepare('SELECT client_id FROM agents WHERE id=? AND tenant_id=? FOR UPDATE');
+        $customerLock->execute([$existing['id'], $tenantId]);
+        $customerRow = $customerLock->fetch(PDO::FETCH_ASSOC);
+        if (!$customerRow) throw new TenantLifecycleInvalid('existing computer ownership unavailable');
+        $existing['client_id'] = $customerRow['client_id'];
+    }
+    if (!mp_enrollment_customer_matches($existing ?: null, (int)$ek['client_id'])) {
+        $transactionRefusal = 'customer_mismatch';
+        throw new TenantLifecycleInvalid('existing computer must be moved explicitly before enrollment');
+    }
 
     // Every mutation and its audit row commit together under the key-derived tenant scope.
     $agentId = tenant_scope($tenantId, function () use ($pdo, $existing, $tenantId, $tokenHash, $hostname, $osName, $osVer, $ver, $ek, $kSite, $kTags, $displayName, $uid) {
@@ -180,6 +193,8 @@ try {
         $used->execute([$ek['id']]);
         if ($used->rowCount() !== 1) throw new TenantLifecycleInvalid('enrollment key changed during use');
         audit(null, $agentId, $existing ? 'enroll_reattach' : 'enroll', 'host=' . $hostname);
+        mp_audit_write($pdo, $tenantId, null, $agentId, 'enrollment_receipt',
+            mp_enrollment_receipt_detail((int)$ek['id'], (int)$ek['client_id']), null, true);
         return $agentId;
     });
 
