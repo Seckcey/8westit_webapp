@@ -61,11 +61,12 @@ func TestHeartbeatBodyCarriesRustDesk(t *testing.T) {
 	if _, ok := b["public_ip"]; ok {
 		t.Fatalf("public_ip must never be sent (%+v)", b)
 	}
-	// The heartbeat advertises exactly what this build can do, including guarded Mac Remote In.
-	// Jobs/metrics/self-update stay absent until they ship; the planned 6.1 sensor must never appear.
+	// The heartbeat advertises the installed native job journal and telemetry loops. Platform-specific
+	// command and privilege capabilities are added only when their local prerequisites are present.
 	caps, ok := b["capabilities"].([]string)
-	if !ok || len(caps) != 4 || caps[0] != "heartbeat_presence" || caps[1] != "inventory" ||
-		caps[2] != "macos_rustdesk_remote_in" || caps[3] != "macos_host_health" {
+	if !ok || len(caps) < 6 || caps[0] != "heartbeat_presence" || caps[1] != "inventory" ||
+		caps[2] != "macos_rustdesk_remote_in" || caps[3] != "macos_host_health" ||
+		caps[4] != "native_jobs_macos" || caps[5] != "native_telemetry_macos" {
 		t.Fatalf("capabilities wrong: %+v", b["capabilities"])
 	}
 	for _, c := range caps {
@@ -81,8 +82,8 @@ func TestHeartbeatBodyCarriesRustDesk(t *testing.T) {
 }
 
 func TestMacOSHostHealthReleaseVersion(t *testing.T) {
-	if agentVersion != "0.4.0" {
-		t.Fatalf("macos_host_health requires agent 0.4.0, got %q", agentVersion)
+	if agentVersion != "0.5.0" {
+		t.Fatalf("native macOS operations require agent 0.5.0, got %q", agentVersion)
 	}
 }
 

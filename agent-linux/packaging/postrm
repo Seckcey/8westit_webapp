@@ -7,9 +7,13 @@ if [ "${1:-}" = remove ] || [ "${1:-}" = purge ]; then
   if [ "${1:-}" = purge ]; then
     systemctl stop milepost-agent.service >/dev/null 2>&1 || true
     systemctl is-active --quiet milepost-agent.service && { echo "milepost-agent did not stop" >&2; exit 1; }
+    systemctl stop milepost-agent-update-supervisor.service >/dev/null 2>&1 || true
+    systemctl is-active --quiet milepost-agent-update-supervisor.service && { echo "milepost-agent-update-supervisor did not stop" >&2; exit 1; }
+    systemctl stop milepost-agent-helper.service >/dev/null 2>&1 || true
+    systemctl is-active --quiet milepost-agent-helper.service && { echo "milepost-agent-helper did not stop" >&2; exit 1; }
   fi
 
-  for SAFE_DIR in /run/milepost-agent /var/lib/milepost-agent /etc/milepost-agent; do
+  for SAFE_DIR in /run/milepost-agent /var/lib/milepost-agent /var/lib/milepost-agent-updater /etc/milepost-agent; do
     [ ! -L "$SAFE_DIR" ] || { echo "unsafe managed directory: $SAFE_DIR" >&2; exit 1; }
   done
 
@@ -41,14 +45,27 @@ EOF
     if [ -n "$CONFIG_GID" ]; then
       [ "$STATE_GID" = "$CONFIG_GID" ] || { echo "Milepost config/state group mismatch" >&2; exit 1; }
     fi
-    UNSAFE_STATE_TEMP=$(find /var/lib/milepost-agent -mindepth 1 -maxdepth 1 -name '.milepost-state-*' \
+    UNSAFE_STATE_TEMP=$(find /var/lib/milepost-agent -mindepth 1 -maxdepth 1 \( -name '.milepost-state-*' -o -name '.milepost-jobs-*' \) \
       ! \( -type f -links 1 -uid "$STATE_UID" -gid "$STATE_GID" -perm 0600 \) -print -quit)
     [ -z "$UNSAFE_STATE_TEMP" ] || { echo "unsafe stale state temporary file" >&2; exit 1; }
-    find /var/lib/milepost-agent -mindepth 1 -maxdepth 1 -name '.milepost-state-*' -type f -links 1 \
+    find /var/lib/milepost-agent -mindepth 1 -maxdepth 1 \( -name '.milepost-state-*' -o -name '.milepost-jobs-*' \) -type f -links 1 \
       -uid "$STATE_UID" -gid "$STATE_GID" -perm 0600 -delete
   fi
 
   if [ "${1:-}" = purge ]; then
+    if [ -e /etc/milepost-agent/update-public-key ] || [ -L /etc/milepost-agent/update-public-key ]; then
+      [ -f /etc/milepost-agent/update-public-key ] && [ ! -L /etc/milepost-agent/update-public-key ] \
+        && [ "$(stat -c '%u %g %a %h' -- /etc/milepost-agent/update-public-key)" = '0 0 600 1' ] \
+        || { echo "unsafe Milepost update public-key path" >&2; exit 1; }
+    fi
+    if [ -d /var/lib/milepost-agent-updater ]; then
+      [ "$(stat -c '%u %g %a' -- /var/lib/milepost-agent-updater)" = '0 0 700' ] \
+        || { echo "unsafe Milepost updater directory" >&2; exit 1; }
+      UNSAFE_UPDATER_FILE=$(find /var/lib/milepost-agent-updater -mindepth 1 -maxdepth 1 \
+        ! \( -type f -links 1 -uid 0 -gid 0 \
+          \( \( -name supervisor -perm 0700 \) -o \( ! -name supervisor -perm 0600 \) \) \) -print -quit)
+      [ -z "$UNSAFE_UPDATER_FILE" ] || { echo "unsafe Milepost updater file" >&2; exit 1; }
+    fi
     if [ -e /etc/milepost-agent/config.json ] || [ -L /etc/milepost-agent/config.json ]; then
       [ -n "$CONFIG_GID" ] && [ -f /etc/milepost-agent/config.json ] && [ ! -L /etc/milepost-agent/config.json ] \
         || { echo "unsafe Milepost config path" >&2; exit 1; }
@@ -61,9 +78,16 @@ EOF
       [ "$(stat -c '%u %g %a %h' -- /var/lib/milepost-agent/state.json)" = "$STATE_UID $STATE_GID 600 1" ] \
         || { echo "unsafe Milepost state ownership or mode" >&2; exit 1; }
     fi
-    rm -f -- /run/milepost-agent/agent.lock /var/lib/milepost-agent/state.json \
-      /var/lib/dpkg/milepost-agent.restart-after-upgrade /etc/milepost-agent/config.json
-    rmdir -- /run/milepost-agent /var/lib/milepost-agent /etc/milepost-agent 2>/dev/null || true
+    rm -f -- /run/milepost-agent/agent.lock /var/lib/milepost-agent/state.json /var/lib/milepost-agent/jobs.json \
+      /var/lib/milepost-agent/update-candidate.deb /var/lib/dpkg/milepost-agent.restart-after-upgrade \
+      /etc/milepost-agent/config.json /etc/milepost-agent/update-public-key
+    rm -f -- /var/lib/milepost-agent-updater/installed.deb /var/lib/milepost-agent-updater/installed.json \
+      /var/lib/milepost-agent-updater/candidate.deb /var/lib/milepost-agent-updater/prior.deb \
+      /var/lib/milepost-agent-updater/prior.json /var/lib/milepost-agent-updater/helper-reload.json \
+      /var/lib/milepost-agent-updater/supervisor /var/lib/milepost-agent-updater/operations.lock \
+      /var/lib/milepost-agent-updater/transaction.json /var/lib/milepost-agent-updater/last-transaction.json \
+      /var/lib/milepost-agent-updater/heartbeat-ack.json
+    rmdir -- /run/milepost-agent /var/lib/milepost-agent /var/lib/milepost-agent-updater /etc/milepost-agent 2>/dev/null || true
   else
     rm -f -- /var/lib/dpkg/milepost-agent.restart-after-upgrade
   fi

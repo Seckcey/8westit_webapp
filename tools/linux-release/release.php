@@ -1,6 +1,6 @@
 <?php
 /**
- * Linux L1 release manifest and config helper.
+ * Linux native-agent release manifest and config helper.
  *
  * This helper never loads a Debian package or executes a package payload. The shell wrappers use
  * dpkg-deb only for read-only archive metadata inspection.
@@ -64,8 +64,8 @@ function load_manifest(string $bundleDir, string $expectedCommit): array
     if (($manifest['sourceCommit'] ?? null) !== $expectedCommit) {
         fail_release('release manifest source commit does not match the combined release');
     }
-    if (($manifest['agentVersion'] ?? null) !== '0.1.0') {
-        fail_release('release manifest agent version must be 0.1.0');
+    if (($manifest['agentVersion'] ?? null) !== '0.2.0') {
+        fail_release('release manifest agent version must be 0.2.0');
     }
     if (!valid_version($manifest['packageVersion'] ?? null)) {
         fail_release('release manifest package version is invalid');
@@ -138,6 +138,7 @@ function enabled_config(array $base, array $manifest): array
     if (!$present) $result['linux_agent'] = [];
     $result['linux_agent']['enabled'] = true;
     $result['linux_agent']['package_version'] = $manifest['packageVersion'];
+    $result['linux_agent']['source_commit'] = $manifest['sourceCommit'];
     $result['linux_agent']['sha256_amd64'] = $artifacts['amd64']['sha256'];
     $result['linux_agent']['sha256_arm64'] = $artifacts['arm64']['sha256'];
     return $result;

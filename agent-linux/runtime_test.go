@@ -228,7 +228,7 @@ func TestTokenPersistenceFailurePreventsAuthenticatedUse(t *testing.T) {
 }
 
 func TestClosedCapabilitiesAndCadence(t *testing.T) {
-	want := []string{"heartbeat_presence", "inventory", "linux_host_health"}
+	want := []string{"heartbeat_presence", "inventory", "linux_host_health", "native_jobs_linux", "native_telemetry_linux"}
 	if !reflect.DeepEqual(advertisedCapabilities, want) {
 		t.Fatalf("capability drift: %v", advertisedCapabilities)
 	}

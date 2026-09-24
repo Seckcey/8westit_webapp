@@ -66,10 +66,16 @@ new endpoint file that is not added here — or that matches no known auth class
 | Endpoint | Class | Purpose |
 |---|---|---|
 | `audit_export.php` | session-page-admin | Audit-trail CSV export (read-only; same filters as the page; capped, honest-empty). |
-| `android_devices.php` | session-page-admin | Customer-owned Android inventory and visible connection setup. Read-only page; no enrollment, policy, command, remote-control or wipe action. |
+| `android_devices.php` | session-page-admin | Customer-owned Android inventory, setup, policy/enrollment forms, operations and security alerts. Page reads do not contact Google or dispatch work; the dedicated CSRF-protected actions below require explicit admin submissions. |
 | `api/admin/android_status.php` | session-page-admin | GET-only tenant-owned connection status. No credential, token or provider payload is returned. |
 | `api/admin/android_mapping.php` | session-page-admin | POST-only, CSRF-protected local enterprise mapping. Rechecks active tenant and locked canonical customer against the trusted operator binding. Creates no Google object. |
 | `api/admin/android_sync.php` | session-page-admin | POST-only, CSRF-protected bounded read from Google. Rechecks tenant, customer, binding and sync revision before replacing a complete local inventory snapshot. Partial results preserve previous inventory. |
+| `api/admin/android_signup_start.php` | session-page-admin | POST/CSRF creates a signup URL only for an approved customer/admin/domain binding. Random single-use state and the current tenant/customer bind the callback. |
+| `api/admin/android_signup_callback.php` | session-page-admin | Google GET callback requires the administrator session and exact unexpired signup state. Consumes the transient enterprise token once, binds only the returned enterprise, then redirects without secrets; uncertain creation is never blindly repeated. |
+| `api/admin/android_enrollment.php` | session-page-admin | POST/CSRF creates a bounded, one-time enrollment token for the customer's published policy. Secret and locally rendered QR appear on one no-store/no-referrer page; only fingerprints and ownership are persisted. |
+| `api/admin/android_policy.php` | session-page-admin | POST/CSRF validates the closed policy/app fields and publishes a customer-bound immutable revision. Provider outcomes and unknown state are recorded. |
+| `api/admin/android_command.php` | session-page-admin | POST/CSRF requires exact typed device confirmation and an additional destructive approval for wipe. Locks current tenant/customer/device/policy and records one canonical operation; no automatic resend. |
+| `api/admin/android_reconcile.php` | session-page-admin | POST/CSRF explicitly reconciles a scoped pending/unknown provider result by read-back, preserving uncertain state instead of recreating tokens or commands. |
 | `audit_trail.php` | session-page-admin | Fleet-wide audit-trail review (read-only; filterable; exposes usernames/IPs, hence admin). |
 | `automation_approvals.php` | session-page-admin | Version-bound automation approval gate (Phase 4A.4). |
 | `repair_reconciliation.php` | session-page-admin | Read-only review and deliberate, default-off POST closeout for four pinned historical jobs. CSRF plus single-use server review token; current admin and exact evidence rechecked under device ownership locks. Appends a cessation receipt and audit; cannot run a command, alter the original result, or grant repair permission. |
@@ -132,6 +138,9 @@ new endpoint file that is not added here — or that matches no known auth class
 | `api/heartbeat.php` | agent | Heartbeat + directives. |
 | `api/inventory.php` | agent | Inventory report. |
 | `api/jobs.php` | agent | Job poll/claim (claims `status='queued'` only). |
+| `api/native_telemetry.php` | agent | POST-only, bounded Linux/Mac telemetry for the approved native pilot. Rechecks current bearer, tenant, client, archive state and capability under locks; timestamps observations at receipt and prevents old-owner alert writes. |
+| `api/native_update.php` | agent | GET signed, expiring Linux/Mac release manifest or exact verified artifact. Requires current native pilot/capability and closed architecture; no caller-selected URL, filename or signing authority. |
+| `native_device.php` | session-page | Admin/tech native health, trends and customer-bound operation history. POST/CSRF requests read-only checks; scripts, privileged actions and updates require current admin/capability and exact RUN-device approval. Westy sees only the operator description and explicitly selected previewed health evidence and cannot dispatch work. |
 | `api/bd_install.php` | agent | Bitdefender 2D deployment channel, default-off. The agent exchanges a one-shot ticket for ONE private installation link, and reports bounded progress codes. The job must belong to this authenticated agent and still be running; the exchange is an atomic UPDATE guarded on the link never having been delivered, so a replay gets nothing. The link is returned once and is never stored, logged, audited or rendered. Outcomes are a closed vocabulary — agent text never reaches storage. |
 | `api/lan_report.php` | agent | LAN discovery scan reports (gated by `lan_discovery.enabled`; sanitized in lib/lan.php). |
 | `api/patch_report.php` | agent | Windows Update scan results. |

@@ -40,7 +40,7 @@ test('the closed contract covers every current jobs enum type and never defaults
   // proved why this pin matters: the application knew a job type the dispatch table could not
   // store, and the first mint died at "Data truncated for column 'job_type'". Point this at the
   // newest widen whenever a job type is added.
-  const migration = readN('portal/db/migrations/2026-09-11_bitdefender_deployments.sql');
+  const migration = readN('portal/db/migrations/2026-09-24_native_agent_operations.sql');
   const match = migration.match(/job_type enum\(([^)]+)\)/i);
   assert.ok(match, 'current jobs enum must be readable');
   const enumTypes = [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
@@ -48,8 +48,11 @@ test('the closed contract covers every current jobs enum type and never defaults
   const mapped = [...contract.matchAll(/^\s*'([^']+)'\s*=>/gm)].map((m) => m[1]);
   assert.deepStrictEqual(mapped, enumTypes, 'each current jobs enum type must have exactly one requirement');
   for (const type of enumTypes) {
-    assert.match(contract, new RegExp(`'${type}'\\s*=> \\['platforms' => \\['windows'\\], 'capability' => '[a-z_]+'(?:, 'min_agent_version' => '[0-9.]+')?\\]`),
-      `${type} must explicitly name Windows plus one registered capability`);
+    const native = {linux_operation:['linux','native_jobs_linux','0.2.0'],macos_operation:['macos','native_jobs_macos','0.5.0']}[type];
+    const platform = native ? native[0] : 'windows';
+    assert.match(contract, new RegExp(`'${type}'\\s*=> \\['platforms' => \\['${platform}'\\], 'capability' => '[a-z_]+'(?:, 'min_agent_version' => '[0-9.]+')?\\]`),
+      `${type} must explicitly name its one platform plus one registered capability`);
+    if (native) assert.ok(contract.includes(`'${type}' => ['platforms' => ['${native[0]}'], 'capability' => '${native[1]}', 'min_agent_version' => '${native[2]}']`),'native operation requires its own capability and minimum version');
   }
   assert.match(contract, /'rustdesk_refresh'\s*=>[^\n]*'min_agent_version' => '1\.21\.3'/,
     'verified repair minimum must be part of the shared job contract');

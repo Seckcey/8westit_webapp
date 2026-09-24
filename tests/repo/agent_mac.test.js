@@ -1,14 +1,13 @@
 'use strict';
 
 /**
- * macOS AGENT GUARD — read-only host health + M1 controlled Remote In readiness (test-only).
+ * macOS AGENT GUARD — 0.5 native operations + controlled Remote In readiness (test-only).
  *
  * Runs in CI via the existing `node --test "tests/repo/*.test.js"` job. Proves, without a Mac:
  *   1. the Go module vets and its unit tests pass (`go vet ./...`, `go test ./...` in agent-mac/);
- *   2. the agent speaks only the three verified portal endpoints (enroll / heartbeat / inventory) and no
- *      other API path — i.e. it does not invent server surface;
- *   3. scope is honored: no job/command execution; the RustDesk provisioning is hash-pinned to an
- *      official release asset and Mac heartbeats never transmit the unattended password;
+ *   2. the agent speaks only the six reviewed portal endpoints and does not invent server surface;
+ *   3. native work is macos_operation-only, closed-decoded, durably journaled, result-retried, and runs
+ *      arbitrary scripts only through the isolated account; RustDesk remains hash-pinned and password-free;
  *   4. inventory keys match what the portal renders, including the closed read-only health contract;
  *   5. secret hygiene: config/state files are 0600 and no credential is hard-coded;
  *   6. blast radius: Mac M1 does not modify the Windows agent, realtime service, DB schema, or SNMP
@@ -48,19 +47,57 @@ test('agent-mac go vet + go test pass', { skip: !selected('mac') && 'macOS agent
   }
 });
 
-/* ── 2. Only the three verified portal endpoints are called. ──────────────────────────────────────── */
-test('the agent calls only enroll / heartbeat / inventory', () => {
+/* ── 2. Only the six reviewed portal endpoints are called. ───────────────────────────────────────── */
+test('the agent calls exactly the six reviewed native Mac endpoints', () => {
   const src = fs.readdirSync(MAC).filter((f) => f.endsWith('.go')).map(readMac).join('\n');
   const paths = [...src.matchAll(/\/api\/([a-z_]+)\.php/g)].map((m) => m[1]);
   const uniq = [...new Set(paths)].sort();
-  assert.deepEqual(uniq, ['enroll', 'heartbeat', 'inventory'],
-    `agent must hit only enroll/heartbeat/inventory, saw: ${uniq.join(', ')}`);
+  assert.deepEqual(uniq, ['enroll', 'heartbeat', 'inventory', 'jobs', 'native_telemetry', 'native_update'],
+    `agent must hit only the six reviewed endpoints, saw: ${uniq.join(', ')}`);
 });
 
-/* ── 3. Scope: no execution surface; RustDesk is pinned and password-free on the wire. ───────────── */
-test('no job/command execution; RustDesk provisioning is exact, pinned, and password-free', () => {
+/* ── 3. Native execution is closed, durable, bounded, and isolated. ──────────────────────────────── */
+test('native jobs are macos_operation-only, closed-decoded, durable, and isolated from agent identity', () => {
+  const jobs = readMac('native_jobs.go');
+  const operations = readMac('native_operations_darwin.go');
+  const main = readMac('main.go');
+  assert.match(jobs, /nativeJobSchema\s*=\s*"milepost\.native_job\.v1"/);
+  assert.match(jobs, /j\.JobType != "macos_operation"/,
+    'the runner must refuse every non-macOS portal job type');
+  assert.match(jobs, /func parseNativeJobPayload[\s\S]*DisallowUnknownFields\(\)[\s\S]*trailing JSON data/,
+    'the outer job payload must be a closed single JSON object');
+  assert.match(jobs, /func decodeArgs[\s\S]*DisallowUnknownFields\(\)[\s\S]*io\.EOF/,
+    'every operation argument object must reject extra fields and trailing JSON');
+  assert.match(jobs, /j = &jobJournal\{[\s\S]*Phase: "claimed"\}[\s\S]*saveJobJournal\(m\.path, \*j\)[\s\S]*m\.executeClaimed/,
+    'the at-most-once claim marker must be durable before execution');
+  assert.match(jobs, /Execution outcome is unknown after an agent restart; the job was not re-executed\./,
+    'an interrupted execution must become an explicit uncertainty result instead of running twice');
+  assert.match(jobs, /postNativeJobResult\(\*j\.Result\)[\s\S]*if ack[\s\S]*removeJobJournal/,
+    'completed results must retry from the journal until the portal acknowledges them');
+  assert.match(jobs, /maxJobOutputBytes\s*=\s*64 \* 1024/);
+  assert.match(main, /go newNativeJobManager\(cli\)\.run\(ctx\)[\s\S]*go runNativeTelemetryLoop\(ctx, cli\)/,
+    'job retries and telemetry must run independently of the heartbeat loop');
+  assert.doesNotMatch(main, /job execution is unsupported on Mac/,
+    'operator logs must not describe the supported 0.5 native worker as unavailable');
+  assert.match(main, /native job\(s\) pending; worker polls independently/);
+
+  const commandStart = operations.indexOf('func executeIsolatedCommand');
+  const commandEnd = operations.indexOf('func executeDiagnostics', commandStart);
+  assert.ok(commandStart >= 0 && commandEnd > commandStart, 'isolated command implementation must exist');
+  const command = operations.slice(commandStart, commandEnd);
+  assert.match(operations, /const nativeJobUser = "_milepostjobs"/);
+  assert.match(command, /syscall\.Credential\{Uid: uint32\(uid\), Gid: uint32\(gid\), Groups: \[\]uint32\{\}\}/,
+    'the command identity must have no supplemental groups');
+  assert.match(command, /runNative\(ctx, "\/bin\/sh", \[\]string\{"-s"\}, a\.Script, cred, dir\)/,
+    'v1 commands must use the fixed isolated /bin/sh contract');
+  assert.doesNotMatch(command, /json:"(?:argv|env|cwd)"|configPath|bearerToken|enrollment/i,
+    'the command contract must not accept process overrides or expose agent credentials/config');
+  assert.match(operations, /trustedOperationsPolicyPresent\(\)/,
+    'privileged capability advertisement must remain gated by the root-owned local policy');
+});
+
+test('RustDesk provisioning is exact, pinned, and password-free', () => {
   const all = fs.readdirSync(MAC).filter((f) => f.endsWith('.go')).map(readMac).join('\n');
-  assert.ok(!/\/api\/jobs\.php/.test(all), 'the mac agent must not touch the jobs endpoint');
   const rd = readMac('rustdesk.go');
   // Installer pinning: official RustDesk release URLs only, each with a 64-hex SHA-256 pin, and the
   // download must be refused on mismatch. 8 West never re-signs the third-party binary.
@@ -161,12 +198,13 @@ test('Mac runtime remains independent of Windows, realtime, DB, and SNMP impleme
 });
 
 /* ── 7. Doc honesty. ──────────────────────────────────────────────────────────────────────────────── */
-test('the README is honest about the controlled Mac Remote In pilot', () => {
+test('the README is honest about 0.5 operations and remaining physical Mac acceptance', () => {
   const r = readMac('README.md').toLowerCase().replace(/\s+/g, ' '); // collapse line-wraps
-  for (const phrase of ['no server', 'presence', 'inventory', 'host health', 'remote in readiness pilot',
-    'matching, controlled real-session receipt', 'jamf is an optional future']) {
+  for (const phrase of ['0.5.0', 'native operations', 'durable native jobs', 'isolated script identity',
+    'constrained locally allowlisted root operations', 'independent recovery watchdog', 'no server',
+    'matching successful operator receipt', "apple's privacy grants", 'real lab evidence']) {
     assert.ok(r.includes(phrase), `README should state "${phrase}"`);
   }
-  assert.ok(r.includes('not yet') && r.includes('job/command execution'),
-    'README must keep job/command execution outside the Mac pilot');
+  assert.ok(r.includes('not proof of production-ready unattended mac support'),
+    'README must distinguish implemented operations from physical Mac and remote-consent acceptance');
 });

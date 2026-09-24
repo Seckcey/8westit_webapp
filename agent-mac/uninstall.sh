@@ -9,13 +9,17 @@
 set -euo pipefail
 
 LABEL="com.8westit.agent"
+WATCHDOG_LABEL="com.8westit.agent-update-watchdog"
 RUNTIME_PARENT="/Library/Application Support/8WestIT"
 RUNTIME_DIR="$RUNTIME_PARENT/AgentRuntime"
 BIN_DEST="/Library/Application Support/8WestIT/AgentRuntime/milepost-agent"
+WATCHDOG_BIN_DEST="/Library/Application Support/8WestIT/AgentRuntime/milepost-agent-watchdog"
 LEGACY_BIN_DEST="/usr/local/bin/milepost-agent"
 SUPPORT_DIR="/Library/Application Support/8WestIT/Agent"
 LOG_DIR="/Library/Logs/8WestIT"
 PLIST_DEST="/Library/LaunchDaemons/${LABEL}.plist"
+WATCHDOG_PLIST_DEST="/Library/LaunchDaemons/${WATCHDOG_LABEL}.plist"
+UPDATE_DIR="/Library/Application Support/Milepost"
 STATE_PATH="$SUPPORT_DIR/state.json"
 RD_DAEMON_LABEL="com.carriez.RustDesk_service"
 RD_AGENT_LABEL="com.carriez.RustDesk_server"
@@ -92,6 +96,7 @@ verify_target_absent() {
 
 # Stop the Milepost reconciler before retiring RustDesk jobs; otherwise a heartbeat tick could
 # add/start another UID between the ownership snapshot and absence verification.
+verify_target_absent "system/$WATCHDOG_LABEL"
 verify_target_absent "system/$LABEL"
 if [ "$CLEANUP_OK" -ne 1 ]; then
   echo "==> Uninstall incomplete: the Milepost reconciler could not be proven stopped." >&2
@@ -146,10 +151,13 @@ fi
 rm -f "$RD_AGENT_PLIST"
 rm -f "$RD_DAEMON_PLIST"
 rm -f "$PLIST_DEST"
+rm -f "$WATCHDOG_PLIST_DEST"
 rm -f "$BIN_DEST"
+rm -f "$WATCHDOG_BIN_DEST"
 rm -f "$LEGACY_BIN_DEST"
 rmdir "$RUNTIME_DIR" 2>/dev/null || true
 rm -rf "$SUPPORT_DIR"
+rm -rf "$UPDATE_DIR"
 if [ "$PURGE_LOGS" = "1" ]; then
   rm -rf "$LOG_DIR"
 fi

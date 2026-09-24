@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -17,6 +19,7 @@ type relayRotation struct {
 }
 
 type heartbeatResponse struct {
+	OK          bool
 	PendingJobs int
 	RustDesk    relayRotation
 }
@@ -26,11 +29,21 @@ type heartbeatResponse struct {
 type client struct {
 	baseURL string
 	token   string
+	tokenMu sync.RWMutex
 	http    *http.Client
 }
 
+func (c *client) setToken(token string) { c.tokenMu.Lock(); c.token = token; c.tokenMu.Unlock() }
+func (c *client) bearerToken() string   { c.tokenMu.RLock(); defer c.tokenMu.RUnlock(); return c.token }
+
 func newClient(baseURL string) *client {
-	return &client{baseURL: baseURL, http: &http.Client{Timeout: 30 * time.Second}}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	return &client{baseURL: baseURL, http: &http.Client{
+		Timeout:       30 * time.Second,
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
 }
 
 // enrollBody builds the enroll request payload. Pure (no I/O) so it is unit-tested.
@@ -47,10 +60,15 @@ func enrollBody(enrollKey, agentUID, hostname, osName, osVersion, agentVersion s
 
 // advertisedCapabilities is the capability set this build reports on every heartbeat (Phase 6 R3).
 // A compile-time constant on purpose — the set is version-pinned by construction, the portal
-// whitelists it against its own registry (mp_capabilities_registry()), and old portals ignore the
-// unknown key. The Mac agent heartbeats, uploads inventory, and provisions RustDesk remote-in; it
-// still does NOT run jobs, metrics, or self-update, so those keys stay absent.
+// whitelists it against its own registry (mp_capabilities_registry()), and old portals ignore unknown
+// keys. Native command/privilege keys are added dynamically only when their local prerequisites hold.
 var advertisedCapabilities = []string{"heartbeat_presence", "inventory", "macos_rustdesk_remote_in", "macos_host_health"}
+
+func currentCapabilities() []string {
+	capabilities := append([]string(nil), advertisedCapabilities...)
+	capabilities = append(capabilities, "native_jobs_macos", "native_telemetry_macos")
+	return append(capabilities, platformNativeCapabilities()...)
+}
 
 // heartbeatBody builds the heartbeat payload. Pure. The historical rustdesk_pass key is always empty
 // for Mac 0.3.0; rustdesk_status.remote carries credential presence without exposing its value.
@@ -63,7 +81,7 @@ func heartbeatBody(lastUser, localIP, agentVersion string, rd rdReport) map[stri
 		"rustdesk_id":      rd.ID,
 		"rustdesk_pass":    "", // Mac credentials are never transmitted; key retained for old portals.
 		"rustdesk_version": rd.Version,
-		"capabilities":     advertisedCapabilities,
+		"capabilities":     currentCapabilities(),
 	}
 	if rd.Status != nil {
 		body["rustdesk_status"] = rd.Status
@@ -117,13 +135,14 @@ func (c *client) enroll(enrollKey, agentUID, hostname, osName, osVersion, agentV
 // rotation that clears the old relay value; an absent or non-string key leaves that value unchanged.
 func parseHeartbeatResponse(body []byte) heartbeatResponse {
 	var wire struct {
+		OK          bool            `json:"ok"`
 		PendingJobs int             `json:"pending_jobs"`
 		RustDesk    json.RawMessage `json:"rustdesk"`
 	}
 	if json.Unmarshal(body, &wire) != nil {
 		return heartbeatResponse{}
 	}
-	response := heartbeatResponse{PendingJobs: wire.PendingJobs}
+	response := heartbeatResponse{OK: wire.OK, PendingJobs: wire.PendingJobs}
 	if len(wire.RustDesk) == 0 || bytes.Equal(bytes.TrimSpace(wire.RustDesk), []byte("null")) {
 		return response
 	}
@@ -164,26 +183,91 @@ func (c *client) postInventory(inv map[string]any) (int, error) {
 	return st, err
 }
 
+type claimedNativeJob struct {
+	ID      int64  `json:"id"`
+	JobType string `json:"job_type"`
+	Payload string `json:"payload"`
+}
+
+func (c *client) claimNativeJob() (*claimedNativeJob, error) {
+	status, body, err := c.request(http.MethodGet, "/api/jobs.php", true, nil)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("job claim HTTP %d", status)
+	}
+	var response struct {
+		OK  bool              `json:"ok"`
+		Job *claimedNativeJob `json:"job"`
+	}
+	if err := json.Unmarshal(body, &response); err != nil || !response.OK {
+		return nil, fmt.Errorf("job claim response invalid")
+	}
+	return response.Job, nil
+}
+
+func (c *client) postNativeJobResult(result nativeJobResult) (bool, error) {
+	status, body, err := c.post("/api/jobs.php", true, map[string]any{
+		"job_id": result.JobID, "status": result.Status, "exit_code": result.ExitCode, "output": result.Output,
+	})
+	if err != nil {
+		return false, err
+	}
+	// The portal treats an identical retry as success. Every other response remains in the outbox;
+	// in particular, 409 is a conflicting result and must never be silently acknowledged.
+	var response struct {
+		OK bool `json:"ok"`
+	}
+	if status == http.StatusOK && decodeClosedJSON(body, &response) == nil && response.OK {
+		return true, nil
+	}
+	return false, fmt.Errorf("job result acknowledgement invalid (HTTP %d)", status)
+}
+
+func (c *client) postNativeTelemetry(report nativeTelemetry) error {
+	status, _, err := c.post("/api/native_telemetry.php", true, map[string]any{"native_telemetry": report})
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("native telemetry HTTP %d", status)
+	}
+	return nil
+}
+
 // post is the single HTTP seam: JSON body, optional bearer auth, returns status + raw body.
 func (c *client) post(path string, auth bool, payload any) (int, []byte, error) {
 	buf, err := json.Marshal(payload)
 	if err != nil {
 		return 0, nil, err
 	}
-	req, err := http.NewRequest(http.MethodPost, c.baseURL+path, bytes.NewReader(buf))
+	return c.request(http.MethodPost, path, auth, bytes.NewReader(buf))
+}
+
+func (c *client) request(method, path string, auth bool, requestBody io.Reader) (int, []byte, error) {
+	req, err := http.NewRequest(method, c.baseURL+path, requestBody)
 	if err != nil {
 		return 0, nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.Header.Set("User-Agent", "MilepostMacAgent/"+agentVersion)
-	if auth && c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
+	if token := c.bearerToken(); auth && token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
+	if readErr != nil {
+		return 0, nil, readErr
+	}
+	if len(body) > 1<<20 {
+		return 0, nil, fmt.Errorf("response exceeds bound")
+	}
 	return resp.StatusCode, body, nil
 }

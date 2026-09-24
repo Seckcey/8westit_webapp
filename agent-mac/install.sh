@@ -1,5 +1,5 @@
 #!/bin/bash
-# Milepost macOS agent 0.4.0 installer (presence, inventory, host health, M1 Remote In readiness).
+# Milepost macOS agent 0.5.0 source-tree installer.
 #
 # Usage (as root):
 #   sudo ./install.sh --portal https://support.8westit.com --key-stdin [--bin ./dist/milepost-agent]
@@ -8,15 +8,20 @@
 # It installs the binary, writes root-only config, runs one bounded heartbeat-first verification, then
 # loads the recovery LaunchDaemon. Idempotent: re-running updates binary/config and reloads the daemon.
 set -euo pipefail
+PATH='/usr/bin:/bin:/usr/sbin:/sbin'; export PATH
 
 LABEL="com.8westit.agent"
+WATCHDOG_LABEL="com.8westit.agent-update-watchdog"
 RUNTIME_PARENT="/Library/Application Support/8WestIT"
 RUNTIME_DIR="$RUNTIME_PARENT/AgentRuntime"
 BIN_DEST="/Library/Application Support/8WestIT/AgentRuntime/milepost-agent"
+WATCHDOG_BIN="/Library/Application Support/8WestIT/AgentRuntime/milepost-agent-watchdog"
 LEGACY_BIN_DEST="/usr/local/bin/milepost-agent"
 SUPPORT_DIR="/Library/Application Support/8WestIT/Agent"
 LOG_DIR="/Library/Logs/8WestIT"
 PLIST_DEST="/Library/LaunchDaemons/${LABEL}.plist"
+WATCHDOG_PLIST_DEST="/Library/LaunchDaemons/${WATCHDOG_LABEL}.plist"
+UPDATE_ROOT="/Library/Application Support/Milepost/updates"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 PORTAL=""
@@ -112,18 +117,53 @@ if [ -z "$BIN_SRC" ] || [ ! -f "$BIN_SRC" ]; then
   echo "Agent binary not found. Build it first (see build.sh) or pass --bin <path>." >&2
   exit 1
 fi
+if [ "$("$BIN_SRC" -version)" != "milepost-agent (macOS) 0.5.0" ]; then
+  echo "Agent binary is not the reviewed macOS 0.5.0 build." >&2
+  exit 1
+fi
+
+# Match the hosted installer: a hidden, non-login account is the only identity allowed to run
+# arbitrary command jobs. Existing records are reused after their numeric binding is validated.
+if ! /usr/bin/dscl . -read /Groups/_milepostjobs >/dev/null 2>&1; then
+  JOB_ID=499
+  while [ "$JOB_ID" -ge 401 ]; do
+    if ! /usr/bin/dscl . -search /Users UniqueID "$JOB_ID" 2>/dev/null | /usr/bin/grep -q . \
+       && ! /usr/bin/dscl . -search /Groups PrimaryGroupID "$JOB_ID" 2>/dev/null | /usr/bin/grep -q .; then break; fi
+    JOB_ID=$((JOB_ID - 1))
+  done
+  [ "$JOB_ID" -ge 401 ] || { echo "No safe local ID is available for _milepostjobs." >&2; exit 1; }
+  /usr/bin/dscl . -create /Groups/_milepostjobs
+  /usr/bin/dscl . -create /Groups/_milepostjobs PrimaryGroupID "$JOB_ID"
+fi
+JOB_GID="$(/usr/bin/dscl . -read /Groups/_milepostjobs PrimaryGroupID | /usr/bin/awk '{print $2}')"
+if ! /usr/bin/dscl . -read /Users/_milepostjobs >/dev/null 2>&1; then
+  /usr/bin/dscl . -create /Users/_milepostjobs
+  /usr/bin/dscl . -create /Users/_milepostjobs UniqueID "$JOB_GID"
+  /usr/bin/dscl . -create /Users/_milepostjobs PrimaryGroupID "$JOB_GID"
+  /usr/bin/dscl . -create /Users/_milepostjobs UserShell /usr/bin/false
+  /usr/bin/dscl . -create /Users/_milepostjobs NFSHomeDirectory /var/empty
+  /usr/bin/dscl . -create /Users/_milepostjobs IsHidden 1
+  /usr/bin/dscl . -create /Users/_milepostjobs Password '*'
+fi
 
 echo "==> Installing Milepost macOS agent"
+for PROTECTED_PATH in "$RUNTIME_PARENT" "$RUNTIME_DIR" "$BIN_DEST" "$WATCHDOG_BIN" "$SUPPORT_DIR" "$PLIST_DEST" "$WATCHDOG_PLIST_DEST" "$UPDATE_ROOT"; do
+  [ ! -L "$PROTECTED_PATH" ] || { echo "Protected runtime path is linked: $PROTECTED_PATH" >&2; exit 1; }
+done
 install -d -o root -g wheel -m 0755 "$RUNTIME_PARENT"
 install -d -o root -g wheel -m 0755 "$RUNTIME_DIR"
 install -d -o root -g wheel -m 0700 "$SUPPORT_DIR"
 install -d -o root -g wheel -m 0755 "$LOG_DIR"
+install -d -o root -g wheel -m 0700 "$UPDATE_ROOT" "$UPDATE_ROOT/backups"
+[ ! -L /var/tmp/milepost-jobs ] || { echo "Protected job workspace path is linked." >&2; exit 1; }
+install -d -o root -g wheel -m 0711 /var/tmp/milepost-jobs
 
 install -o root -g wheel -m 0755 "$BIN_SRC" "$BIN_DEST"
+install -o root -g wheel -m 0755 "$BIN_SRC" "$WATCHDOG_BIN"
 
 # The daemon and its dropped-user helper both execute this path. Every Milepost-owned component is
 # root-owned, non-writable, and user-traversable; the separate secret directory remains 0700.
-for PROTECTED_PATH in "/Library" "/Library/Application Support" "$RUNTIME_PARENT" "$RUNTIME_DIR" "$BIN_DEST"; do
+for PROTECTED_PATH in "/Library" "/Library/Application Support" "$RUNTIME_PARENT" "$RUNTIME_DIR" "$BIN_DEST" "$WATCHDOG_BIN"; do
   if [ -L "$PROTECTED_PATH" ]; then
     echo "Protected runtime path is linked: $PROTECTED_PATH" >&2
     exit 1
@@ -135,34 +175,51 @@ for PROTECTED_PATH in "/Library" "/Library/Application Support" "$RUNTIME_PARENT
   fi
 done
 
-# Root-only config carrying the portal URL + enrollment key (used to (re)enroll if the token is lost).
-umask 077
-cat > "$SUPPORT_DIR/config.json" <<JSON
+# Existing config/state carry the live enrollment. An upgrade preserves both exactly; only a fresh
+# install consumes the supplied key into a new root-only config.
+STATE_SHA=""
+[ ! -f "$SUPPORT_DIR/state.json" ] || STATE_SHA="$(/usr/bin/shasum -a 256 "$SUPPORT_DIR/state.json" | /usr/bin/awk '{print $1}')"
+if [ ! -f "$SUPPORT_DIR/config.json" ]; then
+  umask 077
+  cat > "$SUPPORT_DIR/config.json" <<JSON
 {
   "portal_url": "$PORTAL",
   "enrollment_key": "$KEY"
 }
 JSON
-chmod 600 "$SUPPORT_DIR/config.json"
+  chmod 600 "$SUPPORT_DIR/config.json"
+fi
+if [ ! -f "$SUPPORT_DIR/operations-policy.json" ]; then
+  printf '%s\n' '{"schema":"milepost.macos_operations_policy.v1","service_labels":[],"allow_reboot":true}' > "$SUPPORT_DIR/operations-policy.json"
+  chmod 600 "$SUPPORT_DIR/operations-policy.json"
+fi
 unset KEY
 
 install -m 0644 "$HERE/com.8westit.agent.plist" "$PLIST_DEST"
+install -m 0644 "$HERE/com.8westit.agent-update-watchdog.plist" "$WATCHDOG_PLIST_DEST"
 
 # (Re)load the daemon. bootout is best-effort (fails harmlessly if not loaded).
 launchctl bootout system "$PLIST_DEST" 2>/dev/null || true
+launchctl bootout system "$WATCHDOG_PLIST_DEST" 2>/dev/null || true
 
 # Run one bounded, heartbeat-first verification before the daemon starts. This persists a single
 # identity and avoids racing two enrollments. Failure remains visible below while the installed
 # resident daemon provides the retry path.
 INITIAL_VERIFICATION_OK=1
-if ! "$BIN_DEST" -once; then
+if [ -z "$STATE_SHA" ] && ! "$BIN_DEST" -once; then
   INITIAL_VERIFICATION_OK=0
   echo "==> Agent installed; initial enrollment/Remote In verification is incomplete." >&2
   echo "    The resident daemon will retry. Review $LOG_DIR/agent.log and Milepost readiness." >&2
 fi
+if [ -n "$STATE_SHA" ] && [ "$(/usr/bin/shasum -a 256 "$SUPPORT_DIR/state.json" | /usr/bin/awk '{print $1}')" != "$STATE_SHA" ]; then
+  echo "Existing agent identity changed during upgrade; refusing to start the replacement." >&2
+  exit 1
+fi
 
 launchctl bootstrap system "$PLIST_DEST"
 launchctl enable "system/${LABEL}" 2>/dev/null || true
+launchctl bootstrap system "$WATCHDOG_PLIST_DEST"
+launchctl enable "system/${WATCHDOG_LABEL}" 2>/dev/null || true
 # The protected daemon is now loaded successfully; only now remove the retired admin-writable path.
 rm -f "$LEGACY_BIN_DEST"
 

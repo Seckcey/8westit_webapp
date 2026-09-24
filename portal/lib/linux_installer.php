@@ -27,6 +27,12 @@ function mp_linux_package_version(array $config): ?string
     return preg_match('/^[0-9][A-Za-z0-9.+:~\-]{0,63}$/D', $version) === 1 ? $version : null;
 }
 
+function mp_linux_source_commit(array $config): ?string
+{
+    $commit = $config['source_commit'] ?? null;
+    return is_string($commit) && preg_match('/^[a-f0-9]{40}$/D', $commit) === 1 ? $commit : null;
+}
+
 /**
  * Render the root-run bootstrap. The ticket reaches curl through stdin configuration and never argv;
  * the enrollment key is fetched only for a fresh config and never appears in this response.
@@ -36,10 +42,16 @@ function mp_linux_installer_script(
     string $ticket,
     string $packageVersion,
     string $shaAMD64,
-    string $shaArm64
+    string $shaArm64,
+    ?string $updatePublicKey = null,
+    ?string $sourceCommit = null
 ): string {
     if (!id_portal_url_is_cmd_safe($baseUrl)) {
         throw new InvalidArgumentException('unsupported Linux installer base URL');
+    }
+    $sourceCommit = trim((string)$sourceCommit);
+    if (preg_match('/^[a-f0-9]{40}$/D', $sourceCommit) !== 1) {
+        throw new InvalidArgumentException('unexpected Linux source commit shape');
     }
     if (preg_match('/^[A-Za-z0-9_.-]+$/D', $ticket) !== 1) {
         throw new InvalidArgumentException('unexpected Linux install ticket shape');
@@ -52,10 +64,18 @@ function mp_linux_installer_script(
             throw new InvalidArgumentException('unexpected Linux package digest shape');
         }
     }
+    $updatePublicKey = trim((string)$updatePublicKey);
+    if ($updatePublicKey !== '') {
+        $decodedUpdateKey = base64_decode($updatePublicKey, true);
+        if (!is_string($decodedUpdateKey) || strlen($decodedUpdateKey) !== 32
+            || base64_encode($decodedUpdateKey) !== $updatePublicKey) {
+            throw new InvalidArgumentException('unexpected Linux update public key shape');
+        }
+    }
 
     $template = <<<'BASH'
 #!/bin/bash
-# Milepost Linux agent installer (L1 0.1.0 — presence, inventory, and read-only host health).
+# Milepost Linux native agent installer (0.2.0).
 # The short-lived install ticket is carried in a request header; the enrollment key is never in a URL.
 set -euo pipefail
 
@@ -64,10 +84,17 @@ TICKET='__MP_INSTALL_TICKET__'
 EXPECTED_VERSION='__MP_PACKAGE_VERSION__'
 EXPECTED_SHA_AMD64='__MP_SHA_AMD64__'
 EXPECTED_SHA_ARM64='__MP_SHA_ARM64__'
+UPDATE_PUBLIC_KEY='__MP_UPDATE_PUBLIC_KEY__'
+SOURCE_COMMIT='__MP_SOURCE_COMMIT__'
 PACKAGE_NAME='milepost-agent'
 CONFIG_DIR='/etc/milepost-agent'
 CONFIG_PATH="${CONFIG_DIR}/config.json"
 CONFIG_TMP=''
+UPDATE_KEY_PATH="${CONFIG_DIR}/update-public-key"
+UPDATE_KEY_TMP=''
+UPDATER_DIR='/var/lib/milepost-agent-updater'
+CACHE_TMP=''
+ROLLBACK_META_TMP=''
 
 ticket_curl() {
   /usr/bin/curl --proto '=https' --config - "$@" <<CURLCFG
@@ -100,6 +127,9 @@ TMP="$(/usr/bin/mktemp -d)"
 # shellcheck disable=SC2329  # invoked indirectly by the EXIT trap below
 cleanup() {
   if [ -n "$CONFIG_TMP" ]; then /usr/bin/rm -f -- "$CONFIG_TMP"; fi
+  if [ -n "$UPDATE_KEY_TMP" ]; then /usr/bin/rm -f -- "$UPDATE_KEY_TMP"; fi
+  if [ -n "$CACHE_TMP" ]; then /usr/bin/rm -f -- "$CACHE_TMP"; fi
+  if [ -n "$ROLLBACK_META_TMP" ]; then /usr/bin/rm -f -- "$ROLLBACK_META_TMP"; fi
   /usr/bin/rm -rf -- "$TMP"
 }
 trap cleanup EXIT
@@ -169,7 +199,7 @@ else
 fi
 
 echo '==> Installing package'
-/usr/bin/dpkg --install "$DEB"
+/usr/bin/dpkg --force-confold --install "$DEB"
 require_safe_config_dir
 
 if [ "$CONFIG_EXISTS" = '0' ]; then
@@ -204,6 +234,25 @@ else
   echo '==> Preserving the existing device identity configuration'
 fi
 
+if [ -n "$UPDATE_PUBLIC_KEY" ]; then
+  if [ -L "$UPDATE_KEY_PATH" ] || { [ -e "$UPDATE_KEY_PATH" ] && [ ! -f "$UPDATE_KEY_PATH" ]; }; then
+    echo 'Refusing unsafe Milepost update public-key path.' >&2
+    exit 1
+  fi
+  if [ -e "$UPDATE_KEY_PATH" ] \
+    && [ "$(/usr/bin/stat -Lc '%U:%G:%a:%h' -- "$UPDATE_KEY_PATH")" != 'root:root:600:1' ]; then
+    echo 'Existing Milepost update public key has unsafe ownership or permissions.' >&2
+    exit 1
+  fi
+  UPDATE_KEY_TMP="$(/usr/bin/mktemp "${CONFIG_DIR}/.update-public-key.XXXXXX")"
+  # Bash builtin keeps the configured trust anchor out of process argv.
+  printf '%s\n' "$UPDATE_PUBLIC_KEY" > "$UPDATE_KEY_TMP"
+  /usr/bin/chown root:root -- "$UPDATE_KEY_TMP"
+  /usr/bin/chmod 0600 -- "$UPDATE_KEY_TMP"
+  /usr/bin/mv -T -- "$UPDATE_KEY_TMP" "$UPDATE_KEY_PATH"
+  UPDATE_KEY_TMP=''
+fi
+
 /usr/bin/systemctl daemon-reload
 if /usr/bin/systemctl is-failed --quiet milepost-agent.service; then
   /usr/bin/systemctl reset-failed milepost-agent.service
@@ -211,6 +260,25 @@ fi
 /usr/bin/systemctl enable --now milepost-agent.service
 for _attempt in {1..20}; do
   if /usr/bin/systemctl is-active --quiet milepost-agent.service; then
+    /usr/bin/install -d -o root -g root -m 0700 -- "$UPDATER_DIR"
+    CACHE_TMP="$(/usr/bin/mktemp "${UPDATER_DIR}/.installed.deb.XXXXXX")"
+    /usr/bin/install -o root -g root -m 0600 -- "$DEB" "$CACHE_TMP"
+    if [ "$(/usr/bin/sha256sum "$CACHE_TMP" | /usr/bin/awk '{print tolower($1)}')" != "$EXPECTED_SHA" ] \
+      || [ "$(/usr/bin/dpkg-deb --field "$CACHE_TMP" Package)" != "$PACKAGE_NAME" ] \
+      || [ "$(/usr/bin/dpkg-deb --field "$CACHE_TMP" Version)" != "$EXPECTED_VERSION" ] \
+      || [ "$(/usr/bin/dpkg-deb --field "$CACHE_TMP" Architecture)" != "$ARCH" ]; then
+      echo 'The installed package could not be retained as a verified future rollback artifact.' >&2
+      exit 1
+    fi
+    /usr/bin/mv -T -- "$CACHE_TMP" "${UPDATER_DIR}/installed.deb"
+    CACHE_TMP=''
+    ROLLBACK_META_TMP="$(/usr/bin/mktemp "${UPDATER_DIR}/.installed.json.XXXXXX")"
+    printf '{"schema":"milepost.linux_rollback.v1","version":"%s","package_version":"%s","architecture":"%s","sha256":"%s","source_commit":"%s"}\n' \
+      "${EXPECTED_VERSION%%-*}" "$EXPECTED_VERSION" "$ARCH" "$EXPECTED_SHA" "$SOURCE_COMMIT" > "$ROLLBACK_META_TMP"
+    /usr/bin/chown root:root -- "$ROLLBACK_META_TMP"
+    /usr/bin/chmod 0600 -- "$ROLLBACK_META_TMP"
+    /usr/bin/mv -T -- "$ROLLBACK_META_TMP" "${UPDATER_DIR}/installed.json"
+    ROLLBACK_META_TMP=''
     echo '==> Done. This Linux host should appear in Milepost within about one minute.'
     exit 0
   fi
@@ -228,6 +296,8 @@ BASH;
         '__MP_PACKAGE_VERSION__' => $packageVersion,
         '__MP_SHA_AMD64__' => $shaAMD64,
         '__MP_SHA_ARM64__' => $shaArm64,
+        '__MP_UPDATE_PUBLIC_KEY__' => $updatePublicKey,
+        '__MP_SOURCE_COMMIT__' => $sourceCommit,
     ];
     foreach ($replacements as $placeholder => $_) {
         if (substr_count($template, $placeholder) !== 1) {

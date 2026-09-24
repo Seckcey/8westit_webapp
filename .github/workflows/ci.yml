@@ -186,7 +186,7 @@ jobs:
 
           php -r 'exit((version_compare(PHP_VERSION, "8.3", ">=") && version_compare(PHP_VERSION, "8.4", "<")) ? 0 : 1);'
           rendered_mac_installer="$work_dir/mac-installer-rendered.sh"
-          php -r 'require "portal/lib/mac_installer.php"; echo mp_mac_installer_script("https://portal.example/milepost", "CI_INSTALL_TICKET", str_repeat("a", 64), str_repeat("b", 64));' \
+          php -r 'require "portal/lib/mac_installer.php"; echo mp_mac_installer_script("https://portal.example/milepost", "CI_INSTALL_TICKET", str_repeat("a", 64), str_repeat("b", 64), base64_encode(str_repeat("k", 32)));' \
             > "$rendered_mac_installer"
           bash -n "$rendered_mac_installer"
           env -u SHELLCHECK_OPTS "$shellcheck_binary" \
@@ -231,17 +231,19 @@ jobs:
             'tools/linux-release/publish-stage.sh'
             'tools/linux-release/validate-bundle.sh'
             'tools/linux-release/validate-stage.sh'
+            'tools/mac-release/apple-sign-notarize.sh'
             'tools/mac-release/build-release.sh'
             'tools/mac-release/prepare-stage.sh'
             'tools/mac-release/publish-stage.sh'
             'tools/mac-release/validate-bundle.sh'
             'tools/mac-release/validate-stage.sh'
+            'tools/mac-release/verify-apple-bundle.sh'
           )
 
           tracked_unsorted="$work_dir/tracked-shell-scripts.unsorted"
           tracked_sorted="$work_dir/tracked-shell-scripts.sorted"
           git ls-files -z 'agent-linux/packaging/*' 'agent-linux/scripts/*.sh' \
-            'agent-mac/*.sh' 'tools/deploy/*.sh' 'tools/deploy/tests/*.sh' 'tools/linux-release/*.sh' 'tools/mac-release/*.sh' > "$tracked_unsorted"
+            'agent-mac/*.sh' 'tools/deploy/*.sh' 'tools/deploy/tests/*.sh' 'tools/linux-release/*.sh' 'tools/mac-release/*.sh' ':(exclude)agent-linux/packaging/*.json' > "$tracked_unsorted"
           LC_ALL=C sort -z "$tracked_unsorted" > "$tracked_sorted"
           mapfile -d '' -t tracked_scripts < "$tracked_sorted"
 
@@ -273,7 +275,7 @@ jobs:
             "${expected_scripts[@]}"
 
           rendered_linux_installer="$work_dir/milepost-linux-installer.sh"
-          php -r "require 'portal/lib/linux_installer.php'; echo mp_linux_installer_script('https://support.example.test/milepost','v1.Safe-Test_Ticket.signature','0.1.0-1',str_repeat('a',64),str_repeat('b',64));" \
+          php -r "require 'portal/lib/linux_installer.php'; echo mp_linux_installer_script('https://support.example.test/milepost','v1.Safe-Test_Ticket.signature','0.2.0-1',str_repeat('a',64),str_repeat('b',64),base64_encode(str_repeat('k',32)),str_repeat('c',40));" \
             > "$rendered_linux_installer"
           /bin/bash -n "$rendered_linux_installer"
           env -u SHELLCHECK_OPTS "$shellcheck_binary" \
@@ -387,6 +389,9 @@ jobs:
           php portal/tests/linux_installer_test.php
           php portal/tests/macos_health_test.php
           php portal/tests/android_management_test.php
+          php portal/tests/native_operations_test.php
+          php portal/tests/native_release_config_test.php
+          php portal/tests/android_operations_test.php
 
       - name: Run targeted agent-update safety tests (PHP, DB-free)
         shell: bash
@@ -671,6 +676,8 @@ jobs:
           php portal/tests/remote_readiness_db_test.php
           php portal/tests/tenancy_db_test.php
           php portal/tests/android_management_mysql_test.php
+          php portal/tests/native_operations_mysql_test.php
+          php portal/tests/android_operations_mysql_test.php
           php portal/tests/bitdefender_deployments_migration_mysql_test.php
           php portal/tests/bitdefender_customer_deployments_migration_mysql_test.php
           php tools/deploy/tests/self_healing_v2_migration_db_test.php
@@ -764,7 +771,7 @@ jobs:
             echo "Go go1.26.5 is required; runner has ${installed_go:-<missing>}"
             exit 1
           fi
-          unformatted=$(gofmt -l agent-linux/*.go)
+          unformatted=$(gofmt -l agent-linux)
           if [ -n "$unformatted" ]; then
             echo 'Unformatted Linux Go source:'
             printf '%s\n' "$unformatted"
@@ -786,13 +793,13 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/build.sh all
-          ./scripts/package-deb.sh amd64 0.1.0-1
-          ./scripts/package-deb.sh arm64 0.1.0-1
+          ./scripts/package-deb.sh amd64 0.2.0-1
+          ./scripts/package-deb.sh arm64 0.2.0-1
           for architecture in amd64 arm64; do
-            package="dist/milepost-agent_0.1.0-1_${architecture}.deb"
+            package="dist/milepost-agent_0.2.0-1_${architecture}.deb"
             test -s "$package"
             test "$(dpkg-deb --field "$package" Package)" = 'milepost-agent'
-            test "$(dpkg-deb --field "$package" Version)" = '0.1.0-1'
+            test "$(dpkg-deb --field "$package" Version)" = '0.2.0-1'
             test "$(dpkg-deb --field "$package" Architecture)" = "$architecture"
             contents=$(dpkg-deb --contents "$package")
             grep -Eq ' \./usr/lib/milepost-agent/milepost-agent$' <<< "$contents"

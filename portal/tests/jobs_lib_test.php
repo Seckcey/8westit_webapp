@@ -182,7 +182,7 @@ t('A: tenant lock, agent lock, then INSERT are the only statements', count($pdo-
 t('A: tenant is locked first', sqlnorm($pdo->executed[0]['sql']) === 'SELECT status FROM tenants WHERE id = ? FOR UPDATE'
     && $pdo->executed[0]['params'] === [7]);
 t('A: current non-archived ownership is locked second',
-    sqlnorm($pdo->executed[1]['sql']) === 'SELECT id, os_name, capabilities_json, agent_version FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
+    sqlnorm($pdo->executed[1]['sql']) === 'SELECT id, os_name, capabilities_json, agent_version, client_id FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
     && $pdo->executed[1]['params'] === [12, 7]);
 t('A: plain SQL is the historical four-column INSERT', $insert !== null
     && sqlnorm($insert['sql']) === 'INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)');

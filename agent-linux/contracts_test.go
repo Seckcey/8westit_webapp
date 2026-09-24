@@ -185,8 +185,12 @@ func TestProductionStorePinsLinuxOwnershipValidators(t *testing.T) {
 }
 
 func TestBuildAndDebPackagingContracts(t *testing.T) {
-	if agentVersion != "0.1.0" {
+	if agentVersion != "0.2.0" {
 		t.Fatalf("agent/capability version drifted: %s", agentVersion)
+	}
+	helperState := readContractFile(t, "cmd/milepost-helper/update_state.go")
+	if !strings.Contains(helperState, `helperVersion   = "0.2.0"`) {
+		t.Fatal("root helper reload identity must advance with the packaged agent version")
 	}
 	build := readContractFile(t, "scripts/build.sh")
 	for _, needle := range []string{"CGO_ENABLED=0", "GOOS=linux", "amd64 arm64", "go test -timeout 2m ./...", "go vet ./..."} {
@@ -196,11 +200,12 @@ func TestBuildAndDebPackagingContracts(t *testing.T) {
 	}
 	packageScript := readContractFile(t, "scripts/package-deb.sh")
 	for _, needle := range []string{
-		"VERSION=${2:-0.1.0-1}", "Depends: ca-certificates, systemd, passwd",
+		"VERSION=${2:-0.2.0-1}", `[ "$VERSION" = 0.2.0-1 ]`, "Depends: ca-certificates, systemd, passwd, dpkg, apt",
 		"dpkg-deb --build --root-owner-group", "usr/lib/milepost-agent", "amd64|arm64",
 		"install -d -m 0755", `chmod 0644 "$PKG/DEBIAN/control"`,
 		`require_mode 755 "$PKG/usr/lib/milepost-agent/milepost-agent"`,
 		`require_mode 644 "$PKG/lib/systemd/system/milepost-agent.service"`,
+		`milepost-agent-update-supervisor.service`,
 		`require_mode 755 "$PKG/DEBIAN/$SCRIPT"`,
 		`DATA_ARCHIVE_LIST=$(dpkg-deb --contents "$OUTPUT")`,
 		`CONTROL_ARCHIVE_LIST=$(dpkg-deb --ctrl-tarfile "$OUTPUT" | tar -tvf -)`,
@@ -213,9 +218,9 @@ func TestBuildAndDebPackagingContracts(t *testing.T) {
 		}
 	}
 	readme := readContractFile(t, "README.md")
-	if strings.Count(readme, "scripts/package-deb.sh amd64 0.1.0-1") != 1 ||
-		strings.Count(readme, "scripts/package-deb.sh arm64 0.1.0-1") != 1 {
-		t.Fatal("Debian package examples must pin release 0.1.0-1")
+	if strings.Count(readme, "scripts/package-deb.sh amd64 0.2.0-1") != 1 ||
+		strings.Count(readme, "scripts/package-deb.sh arm64 0.2.0-1") != 1 {
+		t.Fatal("Debian package examples must pin release 0.2.0-1")
 	}
 	for _, script := range []string{"preinst", "postinst", "prerm", "postrm"} {
 		body := readContractFile(t, "packaging/"+script)
@@ -252,6 +257,9 @@ func TestBuildAndDebPackagingContracts(t *testing.T) {
 	}
 	prerm := readContractFile(t, "packaging/prerm")
 	postinst := readContractFile(t, "packaging/postinst")
+	if !strings.Contains(postinst, "systemctl enable milepost-agent-update-supervisor.service") {
+		t.Fatal("conditional update recovery supervisor is not enabled for boot-time recovery")
+	}
 	for _, body := range []string{prerm, postinst} {
 		if !strings.Contains(body, "/var/lib/dpkg/milepost-agent.restart-after-upgrade") {
 			t.Fatal("upgrade restart receipt is not kept under a root-owned package-state directory")
@@ -268,6 +276,33 @@ func TestBuildAndDebPackagingContracts(t *testing.T) {
 		if !strings.Contains(postrm, needle) {
 			t.Errorf("Debian purge crash-secret cleanup missing %q", needle)
 		}
+	}
+	supervisorSource := readContractFile(t, "cmd/milepost-helper/update_supervisor_linux.go")
+	for _, needle := range []string{
+		`operationLockPath = updaterDir + "/operations.lock"`,
+		`supervisorPath    = updaterDir + "/supervisor"`,
+		`startUpdateSupervisor()`,
+		`"restart", "milepost-agent-helper.service"`,
+	} {
+		if !strings.Contains(supervisorSource, needle) {
+			t.Errorf("independent update recovery contract missing %q", needle)
+		}
+	}
+	supervisorUnit := readContractFile(t, "systemd/milepost-agent-update-supervisor.service")
+	for _, needle := range []string{
+		"ExecStart=/var/lib/milepost-agent-updater/supervisor --supervise-update",
+		"ConditionFileIsExecutable=/var/lib/milepost-agent-updater/supervisor",
+		"Restart=on-failure", "TimeoutStartSec=20min", "WantedBy=multi-user.target", "RestrictAddressFamilies=AF_UNIX AF_NETLINK",
+	} {
+		if !strings.Contains(supervisorUnit, needle) {
+			t.Errorf("independent supervisor unit missing %q", needle)
+		}
+	}
+	if strings.Contains(supervisorUnit, "milepost-agent-helper.service\n") {
+		t.Fatal("independent supervisor must not be lifecycle-bound to the helper service")
+	}
+	if strings.Contains(supervisorUnit, "ConditionPathIsExecutable") {
+		t.Fatal("update supervisor uses an unknown systemd executable condition directive")
 	}
 }
 
@@ -306,7 +341,7 @@ func TestSourceHasNoExecutionRemoteOrInboundSurface(t *testing.T) {
 	}
 	source := combined.String()
 	for _, forbidden := range []string{
-		`/api/jobs.php`, `/api/agent_update.php`, `net.Listen(`, `http.ListenAndServe`, `websocket`,
+		`/api/agent_update.php`, `net.Listen(`, `http.ListenAndServe`, `websocket`,
 		`rustdesk`, `golang.org/x/crypto/ssh`, `exec.Command("sh"`, `exec.Command("bash"`,
 	} {
 		if strings.Contains(strings.ToLower(source), strings.ToLower(forbidden)) {
@@ -319,8 +354,8 @@ func TestSourceHasNoExecutionRemoteOrInboundSurface(t *testing.T) {
 			t.Errorf("endpoint %s count drifted", endpoint)
 		}
 	}
-	if strings.Count(source, `"os/exec"`) != 1 || !strings.Contains(readContractFile(t, "host_source.go"), `"os/exec"`) {
-		t.Fatal("fixed inventory command seam moved or multiplied")
+	if !strings.Contains(readContractFile(t, "host_source.go"), `"os/exec"`) {
+		t.Fatal("fixed command seam moved")
 	}
 }
 

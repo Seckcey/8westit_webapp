@@ -17,6 +17,7 @@ require_once __DIR__ . '/../../lib/lan_deploy.php';   // lan_deploy claim-time c
 require_once __DIR__ . '/../../lib/self_healing.php';
 require_once __DIR__ . '/../../lib/automation.php';
 require_once __DIR__ . '/../../lib/automation_approval.php';
+require_once __DIR__ . '/../../lib/native_management.php';
 enforce_https();
 
 $agent  = require_agent();
@@ -195,7 +196,14 @@ if ($method === 'GET') {
                         }
                     }
                 }
-                if ($claimAllowed && repair_execution_required($pdo,(int)$claimAgent['id'])) {
+                if ($claimAllowed && mp_native_is_job((string)$candidate['job_type'])) {
+                    $claimAllowed = mp_native_claim_allowed($pdo, $claimAgent, $candidate);
+                    if (!$claimAllowed) {
+                        $refuse = $pdo->prepare('UPDATE jobs SET status="expired", finished_at=NOW(), output=? WHERE id=? AND agent_id=? AND status="queued"');
+                        $refuse->execute(['Native operation authorization expired or changed.', (int)$candidate['id'], (int)$claimAgent['id']]);
+                    }
+                }
+                if ($claimAllowed && !mp_native_is_job((string)$candidate['job_type']) && repair_execution_required($pdo,(int)$claimAgent['id'])) {
                     $claimAllowed=repair_execution_claim($pdo,(int)$candidate['id'],(int)$claimAgent['id']);
                 }
                 if ($claimAllowed) {
@@ -266,11 +274,22 @@ if ($method === 'POST') {
     $output = (string)($in['output'] ?? '');
     if (strlen($output) > 1_000_000) $output = substr($output, 0, 1_000_000) . "\n...[truncated]";
 
+    if (in_array(mp_agent_platform($agent), ['linux', 'macos'], true)) {
+        try {
+            $receipt = mp_native_result($pdo, $agent, $jobId, $status, $exit, $output);
+            if ($receipt === true) json_out(['ok' => true]);
+            json_err('Native result did not match an executable job or prior receipt', 409);
+        } catch (InvalidArgumentException $e) { json_err('Native result exceeds limits', 400); }
+        catch (Throwable $e) { json_err('Native result unavailable', 503); }
+    }
+
     // Accept a result for a job that is still running OR was already expired (a long install that
     // overran the running-job cutoff can still post its real outcome — record it rather than lose it).
+    // A refreshed platform label cannot move native jobs into this legacy result path.
     $stmt = $pdo->prepare(
         'UPDATE jobs SET status=?, exit_code=?, output=?, finished_at=NOW()
-         WHERE id=? AND agent_id=? AND status IN ("running","expired")'
+         WHERE id=? AND agent_id=? AND status IN ("running","expired")
+           AND job_type NOT IN ("linux_operation","macos_operation")'
     );
     $stmt->execute([$status, $exit, $output, $jobId, $agent['id']]);
     if ($stmt->rowCount() === 0) json_err('Job not found or not running', 404);

@@ -120,5 +120,5 @@ amd64_sha256=$(sha256sum "$PORTAL_ROOT/installers/linux/milepost-agent-amd64.deb
 arm64_sha256=$(sha256sum "$PORTAL_ROOT/installers/linux/milepost-agent-arm64.deb" | awk '{print tolower($1)}')
 EOF
 chmod 0600 "$backup/publish-receipt"
-echo "linux-release: published both packages and enabled Linux L1 for $SOURCE_COMMIT"
+echo "linux-release: published both packages and enabled Linux native agent for $SOURCE_COMMIT"
 echo "linux-release: rollback material: $backup"

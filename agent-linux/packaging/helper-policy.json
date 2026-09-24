@@ -1,0 +1,7 @@
+{
+  "schema": "milepost.linux_helper_policy.v1",
+  "allowed_services": [],
+  "allowed_packages": ["ca-certificates", "curl", "openssl", "tzdata"],
+  "allow_reboot": true,
+  "allow_agent_update": true
+}

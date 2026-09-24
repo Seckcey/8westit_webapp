@@ -200,6 +200,44 @@ func TestPortalDoesNotReplayRedirectOrLeakBody(t *testing.T) {
 	}
 }
 
+func TestConfiguredPortalClientRefusesUpdateRedirect(t *testing.T) {
+	requests := 0
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.Header().Set("Location", "/api/native_update.php?arch=amd64")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+	client, err := newPortalClient(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.http.Transport = server.Client().Transport
+	status, _, err := client.getBounded(context.Background(), "/api/native_update.php?arch=amd64", testToken, 64*1024)
+	if err != nil || status != http.StatusTemporaryRedirect || requests != 1 {
+		t.Fatalf("update redirect followed or accepted: status=%d err=%v requests=%d", status, err, requests)
+	}
+}
+
+func TestMalformedHeartbeatCannotAcknowledgeUpdate(t *testing.T) {
+	for _, body := range []string{`not-json`, `{"ok":false}`, `{"ok":true} trailing`} {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, body)
+		}))
+		client := &portalClient{baseURL: server.URL, http: server.Client()}
+		helper := &helperFake{}
+		runner := &agentRunner{portal: client, state: agentState{Token: testToken}, localIP: &fakeLocalIPProvider{},
+			operations: &operationExecutor{helper: helper}, capabilities: advertisedCapabilities}
+		if err := runner.runHeartbeat(context.Background()); err == nil {
+			t.Fatalf("malformed heartbeat accepted: %q", body)
+		}
+		if helper.confirmCalls != 0 {
+			t.Fatalf("malformed heartbeat acknowledged update: %q", body)
+		}
+		server.Close()
+	}
+}
+
 func TestEnrollResponseRequiresValidJSONAndSuccess(t *testing.T) {
 	for _, body := range [][]byte{[]byte(`not-json`), []byte(`{"ok":false}`), []byte(`{"ok":true} trailing`)} {
 		var response enrollResponse

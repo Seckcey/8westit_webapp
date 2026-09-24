@@ -24,7 +24,8 @@ $own = tenant_prepare(db(), 'SELECT a.id FROM agents a JOIN clients c ON c.id = 
 $own->execute([tenant_require(), $agentId]);
 if (!$own->fetch()) json_err('Not found', 404);
 
-$stmt = db()->prepare('SELECT id, status, exit_code, output FROM jobs WHERE agent_id=? ORDER BY id DESC LIMIT 20');
+require_once __DIR__ . '/../lib/native_management.php';
+$stmt = db()->prepare('SELECT id, status, exit_code, output FROM jobs WHERE agent_id=? AND ' . mp_native_job_visibility_sql('jobs') . ' ORDER BY id DESC LIMIT 20');
 $stmt->execute([$agentId]);
 $jobs = [];
 foreach ($stmt->fetchAll() as $j) {

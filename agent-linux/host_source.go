@@ -78,6 +78,8 @@ func (realHostSource) Run(ctx context.Context, candidates, args []string, timeou
 	commandCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(commandCtx, path, args...)
+	configureProcessGroup(cmd)
+	cmd.Cancel = func() error { return killProcessGroup(cmd.Process) }
 	// Some helpers may spawn a descendant that retains stdout/stderr after the direct process
 	// exits. Bound os/exec's pipe-copy wait so such a descendant cannot hold an inventory pass
 	// (and therefore the presence loop) indefinitely.

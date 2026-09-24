@@ -6,7 +6,7 @@ function android_render_page(array $state,array $customers,array $devices,string
 {
     $managementLabel=static function(string$value):string{return match($value){'DEVICE_OWNER'=>'Fully managed','PROFILE_OWNER'=>'Work profile','COMPANY_OWNED'=>'Company-owned work profile','DEDICATED_DEVICE'=>'Dedicated device',default=>$value===''?'Unknown':ucwords(strtolower(str_replace('_',' ',$value)))};};
     ?>
-    <div class="page-head"><div><h2>Android devices</h2><p class="muted">Read-only inventory from Google Android Management API.</p></div></div>
+    <div class="page-head"><div><h2>Android devices</h2><p class="muted">Customer-scoped inventory and approved operations through Google Android Management API.</p></div></div>
     <?php if($flash):?><div class="alert<?=($flash[0]??'')==='ok'?' alert-ok':''?>" role="status"><?=e((string)($flash[1]??''))?></div><?php endif?>
     <section class="card" aria-labelledby="android-state-title"><h3 id="android-state-title">Connection status</h3>
     <?php if(($state['state']??'setup_required')==='setup_required'):?>
@@ -18,7 +18,7 @@ function android_render_page(array $state,array $customers,array $devices,string
     <?php else:?>
       <div class="mp-panel is-ok" role="status"><div class="mp-panel-title">Android inventory connection verified</div><p>Last successful provider verification: <?=e((string)($state['last_verified_at']??'unknown'))?> UTC.</p></div>
     <?php endif?>
-    <p>Your service administrator will connect the approved Google enterprise to the right customer. After that, use <strong>Sync inventory</strong> to refresh the device list. This connection reads inventory only; it does not enroll, control, or erase phones.</p>
+    <p>Your service administrator connects an approved Google enterprise to the right customer. After that, use <strong>Sync inventory</strong> to refresh the device list. Enrollment, policy changes, and device commands remain separate administrator-confirmed operations below.</p>
     <?php if(empty($state['schema_ready'])):?><p><strong>Service administrator action needed.</strong> Finish the Milepost database setup for Android inventory.</p><?php endif?>
     <?php if(!empty($state['schema_ready'])&&empty($state['bindings'])):?><p><strong>Service administrator action needed.</strong> Finish the protected Google connection and approve the enterprise for this customer.</p><?php endif?></section>
     <?php if(!empty($state['schema_ready'])):?>

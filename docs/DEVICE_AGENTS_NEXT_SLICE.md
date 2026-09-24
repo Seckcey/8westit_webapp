@@ -1,5 +1,10 @@
 # Device coverage: combined implementation slice
 
+This document records the earlier PR #529 slice. The subsequent Linux 0.2.0 / Mac 0.5.0 /
+Android operations work is tracked in
+[`deployment/NATIVE_DEVICE_OPERATIONS_2026_09_24.md`](deployment/NATIVE_DEVICE_OPERATIONS_2026_09_24.md).
+Its release and acceptance record supersedes capability limits below only when verified there.
+
 Owner authorization: 2026-09-23. Work started on `codex/device-agents-next-slice-20260923` from
 `cbca3d8`. The owner approved parallel development with one branch and one deployment, including
 Linux activation. Do not open or deploy a separate flag-only change. A feature is not complete just

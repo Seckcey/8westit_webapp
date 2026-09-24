@@ -1,6 +1,6 @@
 'use strict';
 
-/** Linux L1 portal contract guard. Behavioral details live in the paired PHP suites. */
+/** Linux native-agent portal contract guard. Behavioral details live in the paired PHP suites. */
 const test = require('node:test');
 const assert = require('node:assert');
 const { execFileSync } = require('node:child_process');
@@ -34,11 +34,14 @@ const LINUX_EXECUTABLES = Object.freeze([
   'agent-linux/scripts/uninstall.sh',
 ]);
 
-test('Linux host health is a closed 0.1.0 capability and not an execution capability', () => {
+test('Linux 0.2.0 keeps health, native jobs, command, telemetry, privilege, and update as separate capabilities', () => {
   assert.match(CAP, /'linux_host_health'\s*=>\s*\[[\s\S]*?'platforms'\s*=>\s*\['linux'\][\s\S]*?'min_version'\s*=>\s*'0\.1\.0'/);
   const jobs = CAP.slice(CAP.indexOf('function mp_job_requirements'), CAP.indexOf('function mp_agent_job_decision'));
-  assert.doesNotMatch(jobs, /linux_host_health|\['linux'\]/,
-    'read-only health must not become a job authorization route');
+  assert.match(jobs, /'linux_operation'\s*=>\s*\['platforms'\s*=>\s*\['linux'\],\s*'capability'\s*=>\s*'native_jobs_linux',\s*'min_agent_version'\s*=>\s*'0\.2\.0'/);
+  assert.doesNotMatch(jobs, /linux_host_health/, 'read-only health must not authorize execution');
+  for (const capability of ['native_jobs_linux', 'native_command_linux', 'native_telemetry_linux', 'native_privileged_linux', 'native_update_linux']) {
+    assert.match(CAP, new RegExp(`'${capability}'\\s*=>\\s*\\[[\\s\\S]*?'platforms'\\s*=>\\s*\\['linux'\\][\\s\\S]*?'min_version'\\s*=>\\s*'0\\.2\\.0'`));
+  }
 });
 
 test('inventory is bounded, allowlisted, platform-honest, and stored behind tenant+agent+token locks', () => {
@@ -111,6 +114,23 @@ test('Linux delivery is default-off, architecture pinned, and keeps credentials 
   assert.doesNotMatch(LINUX_INSTALLER, /\/usr\/bin\/[A-Za-z0-9._-]+[^\n]*"\$KEY"/);
   assert.match(LINUX_INSTALLER, /\/usr\/bin\/mv -T -- "\$CONFIG_TMP" "\$CONFIG_PATH"/);
   assert.match(LINUX_INSTALLER, /root:milepost-agent:640/);
+  assert.match(LINUX_INSTALLER, /\/var\/lib\/milepost-agent-updater/);
+  assert.match(LINUX_INSTALLER, /installed\.deb/);
+  assert.match(LINUX_INSTALLER, /milepost\.linux_rollback\.v1[\s\S]*?installed\.json/,
+    'the cached package must have root-owned hash and source-commit trust metadata');
+  assert.match(LINUX_INSTALLER, /UPDATE_PUBLIC_KEY='__MP_UPDATE_PUBLIC_KEY__'/);
+  assert.match(LINUX_INSTALLER, /update-public-key[\s\S]*?root:root:600:1[\s\S]*?mv -T -- "\$UPDATE_KEY_TMP" "\$UPDATE_KEY_PATH"/,
+    'the canonical release key must be installed atomically as a root-only trust anchor');
+  assert.match(LINUX_INSTALLER, /dpkg --force-confold --install "\$DEB"/,
+    'unattended upgrades must preserve the root-owned helper policy');
+  assert.match(LINUX_INSTALLER, /dpkg-deb --field "\$CACHE_TMP" Version/,
+    'the exact verified installed package must become the root-owned future rollback artifact');
+  const policy = read('agent-linux/packaging/helper-policy.json');
+  assert.match(policy, /"allowed_services": \[\]/);
+  for (const name of ['ca-certificates', 'curl', 'openssl', 'tzdata']) assert.ok(policy.includes(`"${name}"`));
+  assert.match(policy, /"allow_reboot": true/);
+  assert.match(LINUX_ENDPOINT, /mp_linux_source_commit\(\$linuxCfg\)[\s\S]*?cfg\('native_agent_management', \[\]\)[\s\S]*?\['update_public_key'\][\s\S]*?mp_linux_installer_script/,
+    'the installer must source the public key from the shared native-agent management config');
 });
 
 test('deploy links carry only signed share tokens and artifact hygiene is explicit', () => {

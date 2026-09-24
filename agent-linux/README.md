@@ -1,16 +1,33 @@
-# Milepost Linux L1 agent
+# Milepost Linux native agent
 
-The Linux L1 agent adds Linux endpoints to Milepost without adding an execution or remote-access surface.
-It opens no listening port and makes only three outbound HTTPS requests to the existing tenant-bound portal
-API:
+The Linux 0.2.0 agent adds outbound native telemetry and durable, policy-gated operations. The agent daemon
+opens no listening port. An optional package-installed root helper listens only on a protected local Unix
+socket and authenticates the `milepost-agent` peer with kernel credentials.
 
 - `POST /api/enroll.php` with a stable UUID and the installer-provided enrollment key;
 - `POST /api/heartbeat.php` every 60 seconds with presence facts and exactly
-  `heartbeat_presence`, `inventory`, and `linux_host_health` as capabilities;
-- `POST /api/inventory.php` at startup and every 30 minutes.
+  `heartbeat_presence`, `inventory`, `linux_host_health`, `native_jobs_linux`, and
+  `native_telemetry_linux` as capabilities;
+- `POST /api/inventory.php` at startup and every 30 minutes;
+- `POST /api/native_telemetry.php` every 60 seconds; and
+- `GET`/`POST /api/jobs.php` for one claimed Linux operation and its durable result receipt.
 
-This build deliberately contains **no** jobs polling or execution, WebSocket client, SSH client/server,
-shell runner, remote desktop, patching, self-update, retained SSH credential, or inbound listener. Unknown
+When the local package helper authenticates, heartbeat also advertises `native_command_linux`; it adds
+`native_privileged_linux` only when root policy enables a service, package, or reboot permission, and
+`native_update_linux` only when the pinned update key and matching trusted rollback package are ready.
+
+The native job worker supports bounded diagnostics, services, logs, processes, and package scans. Arbitrary
+scripts run only through the helper as the separate locked `milepost-jobs` identity, which cannot read agent
+configuration/state and has no supplementary groups. Root service control, package installation, and reboot
+require exact root-owned allowlists/permission. The pilot package permits only `ca-certificates`, `curl`,
+`openssl`, and `tzdata` installs plus delayed reboot; service controls remain empty, including the agent
+service itself. Signed updates accept no job-supplied URL or hash: the root
+helper verifies the portal-signed manifest and fixed staged package, journals an install/restart transaction,
+and launches a retained trusted supervisor in an independent systemd cgroup with a persistent root-only lock.
+It keeps the portal job pending across daemon restarts, requires a successful authenticated
+heartbeat plus rollback-cache commit and helper reload before reporting `done`, and restores a separately
+retained prior package/cache if agent or candidate-helper readiness fails. There is no WebSocket client, SSH client/server, remote desktop, retained
+SSH credential, network listener, unrestricted sudo, or Docker socket access. Unknown
 heartbeat response fields are ignored. A portal `401` clears the rejected bearer credential, persists
 `enrollment_blocked`, and stops without reusing the retained enrollment key. This is a deliberate containment
 boundary: an explicit local identity/configuration replacement or purge/reinstall is required before the host
@@ -22,6 +39,10 @@ due for retry after the next presence heartbeat, and shutdown never waits indefi
 that ignores cancellation. Heartbeats read the last known user and local IPv4 from memory; local-address
 enumeration is bounded, cached for five minutes, refreshed asynchronously, and single-flight, so it cannot
 hold the heartbeat path or accumulate overlapping probes.
+
+A claimed job is fsynced to `jobs.json` before execution. Results remain in the outbox until the portal
+confirms receipt. A crash after claim becomes an explicit uncertain terminal result on restart and is never
+automatically executed again. The journal retains a bounded receipt history to reconcile duplicate delivery.
 
 ## Inventory contract
 
@@ -57,6 +78,12 @@ Root is refused at runtime (except `--version`, which performs no I/O).
 | `/etc/milepost-agent/config.json` | `root:milepost-agent 0640` | portal URL + enrollment key |
 | `/var/lib/milepost-agent/` | `milepost-agent:milepost-agent 0700` | systemd StateDirectory |
 | `/var/lib/milepost-agent/state.json` | `milepost-agent:milepost-agent 0600` | stable UUID + bearer token |
+| `/var/lib/milepost-agent/jobs.json` | `milepost-agent:milepost-agent 0600` | claim journal and result outbox |
+| `/usr/lib/milepost-agent/milepost-helper` | `root:root 0755` | narrow local root broker |
+| `/etc/milepost-agent/helper-policy.json` | `root:root 0600` | service/package/reboot allowlist |
+| `/etc/milepost-agent/update-public-key` | `root:root 0600` | pinned Ed25519 release authority |
+| `/var/lib/milepost-agent-updater/` | `root:root 0700` | rollback package and finite update journal |
+| `/var/lib/milepost-jobs/` | `milepost-jobs:milepost-jobs 0700` | isolated script scratch directory |
 | `/run/milepost-agent/` | `milepost-agent:milepost-agent 0700` | systemd RuntimeDirectory |
 | `/run/milepost-agent/agent.lock` | `milepost-agent:milepost-agent 0600` | nonblocking process lock |
 
@@ -79,8 +106,8 @@ The build produces untracked static Linux binaries for `amd64` and `arm64` under
 package after its binary exists:
 
 ```sh
-./scripts/package-deb.sh amd64 0.1.0-1
-./scripts/package-deb.sh arm64 0.1.0-1
+./scripts/package-deb.sh amd64 0.2.0-1
+./scripts/package-deb.sh arm64 0.2.0-1
 ```
 
 The packager verifies the completed archive's directory, control-file, maintainer-script, executable, and
@@ -91,12 +118,13 @@ of the reviewed combined commit on the Coastline build host, create the source-b
 bundle instead:
 
 ```sh
-tools/linux-release/build-release.sh "$REVIEWED_COMMIT" 0.1.0-1 /private/new-linux-bundle
+tools/linux-release/build-release.sh "$REVIEWED_COMMIT" 0.2.0-1 /private/new-linux-bundle
 ```
 
 That helper runs the Go checks, builds both architectures, packages both Debian archives, records their
 exact hashes/sizes/metadata, and validates the result without installing, extracting, or executing either
-package. The private stage and publication flow is documented in `docs/LINUX_AGENT_L1.md`; package
+package. The private stage and publication flow and native-operation acceptance boundary are documented in
+`docs/LINUX_AGENT_OPERATIONS.md`; package
 publication and the `linux_agent` switch are one combined deployment action, never a later toggle release.
 
 Packages create the static service identity and protected directories, but do not start or enroll the agent
@@ -150,6 +178,9 @@ sudo systemctl stop milepost-agent
 sudo install -d -o milepost-agent -g milepost-agent -m 0700 /run/milepost-agent
 sudo -u milepost-agent /usr/lib/milepost-agent/milepost-agent --once
 ```
+
+`--print-telemetry` is an offline canary: it reads one bounded local telemetry sample and writes JSON to
+stdout without loading config/state, enrolling, or opening a network connection.
 
 ## Remove and revoke
 

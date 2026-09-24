@@ -47,16 +47,26 @@ for record in "${records[@]}"; do
     || { echo "linux-release: unreadable Debian data archive: $file" >&2; exit 1; }
   grep -Eq ' \./usr/lib/milepost-agent/milepost-agent$' <<<"$contents" \
     || { echo "linux-release: package binary is missing: $file" >&2; exit 1; }
+  grep -Eq ' \./usr/lib/milepost-agent/milepost-helper$' <<<"$contents" \
+    || { echo "linux-release: helper binary is missing: $file" >&2; exit 1; }
   grep -Eq ' \./lib/systemd/system/milepost-agent.service$' <<<"$contents" \
     || { echo "linux-release: package unit is missing: $file" >&2; exit 1; }
+  grep -Eq ' \./lib/systemd/system/milepost-agent-helper.service$' <<<"$contents" \
+    || { echo "linux-release: helper unit is missing: $file" >&2; exit 1; }
+  grep -Eq ' \./lib/systemd/system/milepost-agent-update-supervisor.service$' <<<"$contents" \
+    || { echo "linux-release: update supervisor unit is missing: $file" >&2; exit 1; }
+  grep -Eq ' \./etc/milepost-agent/helper-policy.json$' <<<"$contents" \
+    || { echo "linux-release: helper policy is missing: $file" >&2; exit 1; }
   ! grep -Eq ' \./etc/milepost-agent/config\.json$' <<<"$contents" \
     || { echo "linux-release: package must not own endpoint configuration: $file" >&2; exit 1; }
   controls="$(dpkg-deb --ctrl-tarfile "$package_path" | tar -tf -)" \
     || { echo "linux-release: unreadable Debian control archive: $file" >&2; exit 1; }
-  for required in ./control ./preinst ./postinst ./prerm ./postrm; do
+  for required in ./control ./conffiles ./preinst ./postinst ./prerm ./postrm; do
     grep -Fqx "$required" <<<"$controls" \
       || { echo "linux-release: package control member missing ($required): $file" >&2; exit 1; }
   done
+  [[ "$(dpkg-deb --ctrl-tarfile "$package_path" | tar -xOf - ./conffiles)" == /etc/milepost-agent/helper-policy.json ]] \
+    || { echo "linux-release: helper policy must be the only preserved conffile: $file" >&2; exit 1; }
 done
 [[ "${seen[amd64]:-}" == 1 && "${seen[arm64]:-}" == 1 ]] \
   || { echo 'linux-release: both amd64 and arm64 packages are required' >&2; exit 1; }

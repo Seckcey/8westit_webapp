@@ -1,6 +1,6 @@
 'use strict';
 
-/** Linux L1 release bundle and combined-publication guards (test-only). */
+/** Linux native-agent release bundle and combined-publication guards (test-only). */
 const test = require('node:test');
 const assert = require('node:assert');
 const crypto = require('node:crypto');
@@ -12,7 +12,7 @@ const { spawnSync } = require('node:child_process');
 const { REPO_ROOT } = require('./_helpers');
 const TOOLS = path.join(REPO_ROOT, 'tools', 'linux-release');
 const COMMIT = '1234567890abcdef1234567890abcdef12345678';
-const VERSION = '0.1.0-1';
+const VERSION = '0.2.0-1';
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const commandAvailable = (command, args = ['--version']) => spawnSync(command, args, { encoding: 'utf8' }).status === 0;
@@ -49,7 +49,7 @@ function makeManifest(bundle, artifacts) {
     kind: 'milepost-linux-agent-release',
     schemaVersion: '1.0.0',
     sourceCommit: COMMIT,
-    agentVersion: '0.1.0',
+    agentVersion: '0.2.0',
     packageVersion: VERSION,
     artifacts: artifacts.map(({ arch, file, packageName = 'milepost-agent', version = VERSION }) => ({
       architecture: arch,
@@ -84,9 +84,18 @@ Description: fixture
   const binary = path.join(root, 'usr', 'lib', 'milepost-agent', 'milepost-agent');
   fs.writeFileSync(binary, 'fixture binary bytes\n');
   fs.chmodSync(binary, 0o755);
+  const helper = path.join(root, 'usr', 'lib', 'milepost-agent', 'milepost-helper');
+  fs.writeFileSync(helper, 'fixture helper bytes\n');
+  fs.chmodSync(helper, 0o755);
   fs.writeFileSync(path.join(root, 'lib', 'systemd', 'system', 'milepost-agent.service'), '[Service]\nExecStart=/usr/lib/milepost-agent/milepost-agent\n');
+  fs.writeFileSync(path.join(root, 'lib', 'systemd', 'system', 'milepost-agent-helper.service'), '[Service]\nExecStart=/usr/lib/milepost-agent/milepost-helper\n');
+  fs.writeFileSync(path.join(root, 'lib', 'systemd', 'system', 'milepost-agent-update-supervisor.service'), '[Service]\nExecStart=/var/lib/milepost-agent-updater/supervisor --supervise-update\n');
+  fs.mkdirSync(path.join(root, 'etc', 'milepost-agent'), { recursive: true });
+  const policy = path.join(root, 'etc', 'milepost-agent', 'helper-policy.json');
+  fs.writeFileSync(policy, '{"schema":"milepost.linux_helper_policy.v1","allowed_services":[],"allowed_packages":[],"allow_reboot":false,"allow_agent_update":true}\n');
+  fs.chmodSync(policy, 0o600);
+  fs.writeFileSync(path.join(root, 'DEBIAN', 'conffiles'), '/etc/milepost-agent/helper-policy.json\n');
   if (ownsConfig) {
-    fs.mkdirSync(path.join(root, 'etc', 'milepost-agent'), { recursive: true });
     fs.writeFileSync(path.join(root, 'etc', 'milepost-agent', 'config.json'), '{}\n');
   }
   const output = path.join(bundle, `milepost-agent-${arch}.deb`);
@@ -115,7 +124,10 @@ test('release tooling is source-bound and publishes packages before the atomic c
   }
   const build = read('tools/linux-release/build-release.sh');
   assert.match(build, /git rev-parse HEAD[\s\S]*SOURCE_COMMIT/);
-  assert.match(build, /git status --porcelain=v1 --untracked-files=all -- agent-linux/);
+  assert.match(build, /git status --porcelain=v1 --untracked-files=all --[\s\S]*agent-linux[\s\S]*tools\/linux-release[\s\S]*tools\/native-release[\s\S]*portal\/lib\/native_update\.php/,
+    'the source-commit claim must fail closed on dirty agent, release tooling, or native signing-authority inputs');
+  assert.match(build, /VERSION" == '0\.2\.0-1'/,
+    'the 0.2.0 source bundle cannot be relabeled as another Debian release');
   assert.match(build, /package-deb\.sh" amd64[\s\S]*package-deb\.sh" arm64/);
 
   const validate = read('tools/linux-release/validate-bundle.sh');
@@ -124,6 +136,7 @@ test('release tooling is source-bound and publishes packages before the atomic c
   assert.match(validate, /dpkg-deb --field/);
   assert.match(validate, /dpkg-deb --contents/);
   assert.match(validate, /package must not own endpoint configuration/);
+  assert.match(validate, /helper policy must be the only preserved conffile/);
 
   const publish = read('tools/linux-release/publish-stage.sh');
   assert.match(publish, /DEPLOYED_SHA_FILE[\s\S]*SOURCE_COMMIT/,
@@ -169,6 +182,7 @@ echo json_encode(['same' => $base === $staged, 'linux' => $linux], JSON_THROW_ON
     assert.equal(observed.same, true);
     assert.equal(observed.linux.enabled, true);
     assert.equal(observed.linux.package_version, VERSION);
+    assert.equal(observed.linux.source_commit, COMMIT);
     if (state !== null) assert.equal(observed.linux.future_key, 'preserve-me');
     assert.equal(observed.linux.sha256_amd64, sha256(payloadA));
     assert.equal(observed.linux.sha256_arm64, sha256(payloadB));
@@ -202,7 +216,7 @@ test('bundle validator accepts both reviewed packages and rejects corruption or 
 
 test('bundle validator rejects mismatched Debian metadata and package-owned endpoint config',
   { skip: !haveLinuxPackageTools && 'Linux dpkg-deb/bash/PHP tools unavailable' }, (t) => {
-    const wrongVersion = makeBundle(t, { arm64: { actualVersion: '0.1.0-2' } });
+    const wrongVersion = makeBundle(t, { arm64: { actualVersion: '0.2.0-2' } });
     let result = run('bash', [path.join(TOOLS, 'validate-bundle.sh'), wrongVersion, COMMIT]);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /Debian metadata mismatch/);
