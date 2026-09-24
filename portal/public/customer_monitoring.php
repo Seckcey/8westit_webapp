@@ -66,12 +66,13 @@ layout_header('Customer monitoring', $user);
 <?php endif; ?>
 <section class="card"><h2>Device coverage</h2>
 <p>These are current device reports, separate from saved settings. Times are UTC. A recent reading shows data is arriving; it does not mean every condition is healthy.</p>
+<p class="muted small">Windows sends computer details every six hours. Mac and Linux normally send them every 30 minutes.</p>
 <?php if ($assignments === null): ?><p role="alert">Effective policies are unavailable. Coverage cannot be confirmed.</p><?php endif; ?>
 <?php if (!$devices): ?><p>No computers are assigned to this customer yet. <a href="deploy.php?client_id=<?= $clientId ?>">Add a computer</a>.</p><?php else: ?>
 <div class="table-wrap"><table><thead><tr><th>Computer</th><th>Last check-in</th><th>Inventory</th><th>Last alert evaluation</th><th>Effective services</th></tr></thead><tbody>
 <?php foreach ($devices as $device): $effective = $assignments === null ? null : policy_resolve(policy_scope_chain($device), $assignments); ?>
 <tr><td><a href="agent.php?id=<?= (int)$device['id'] ?>"><?= e($device['display_name'] ?: $device['hostname']) ?></a><br><small><?= e($device['os_name']) ?></small></td>
-<?php foreach (['last_seen_at', 'inventory_at', 'monitoring_at'] as $field): $stamp = $device[$field] ? strtotime($device[$field] . ' UTC') : false; $limit = $field === 'last_seen_at' ? max(150, min(3600, (int)$device['heartbeat_secs'] * 3)) : ($field === 'inventory_at' ? 7200 : 1800); ?><td><?= e($device[$field] ?? 'Not received') ?><br><small><?= $stamp !== false && $stamp <= time() && time() - $stamp <= $limit ? 'Recent' : 'Missing or stale' ?></small></td><?php endforeach; ?>
+<?php foreach (['last_seen_at', 'inventory_at', 'monitoring_at'] as $field): $stamp = $device[$field] ? strtotime($device[$field] . ' UTC') : false; $limit = $field === 'last_seen_at' ? max(150, min(3600, (int)$device['heartbeat_secs'] * 3)) : ($field === 'inventory_at' ? mp_computer_inventory_max_age($device) : 1800); ?><td><?= e($device[$field] ?? 'Not received') ?><br><small><?= $stamp !== false && $stamp <= time() && time() - $stamp <= $limit ? 'Recent' : 'Missing or stale' ?></small></td><?php endforeach; ?>
 <td><?= $effective === null ? 'Unavailable' : e(implode(', ', mp_monitor_services_sanitize($effective['monitor_services'] ?? [])) ?: 'None configured') ?><br><small>Windows service watch only</small></td></tr>
 <?php endforeach; ?>
 </tbody></table></div><p class="muted small">Showing up to 200 computers. Open a computer to inspect individual readings and capabilities.</p>

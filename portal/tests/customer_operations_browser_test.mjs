@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS enrollment_keys (id INTEGER PRIMARY KEY,client_id INT
 INSERT OR IGNORE INTO tenants VALUES (1,'active'); INSERT OR IGNORE INTO users VALUES (1,1,'admin',1);
 INSERT OR IGNORE INTO clients VALUES (10,1,'Example Dental',''),(20,2,'Other MSP customer','');
 INSERT OR IGNORE INTO agents VALUES (1,1,10,NULL,NULL,'FRONT-DESK','Front desk','Windows 11','1.24.0','Office',UTC_TIMESTAMP(),60,0,NULL);
-INSERT OR IGNORE INTO inventory VALUES (1,UTC_TIMESTAMP());
+INSERT OR IGNORE INTO inventory VALUES (1,datetime(UTC_TIMESTAMP(),'-5 hours'));
 INSERT OR IGNORE INTO enrollment_keys VALUES (101,10,'Office','',0,'2026-09-01 12:00:00',1,NULL,1);
 INSERT OR IGNORE INTO audit_log VALUES (1,1,1,'enrollment_receipt','v1 key=101 client=10','2026-09-01 12:00:00');");return $p;}
 function tenant_prepare(PDO $p,string $sql,?int $tid=null):PDOStatement{return $p->prepare(str_replace(' FOR UPDATE','',$sql));}
@@ -69,6 +69,7 @@ try {
     await page.goto(base+'/customer_monitoring.php?id=10');
     assert.equal(await page.title(),'Customer monitoring');
     assert.ok(await page.getByRole('heading',{name:'Example Dental — monitoring'}).isVisible());
+    assert.match(await page.getByRole('row').filter({hasText:'Front desk'}).getByRole('cell').nth(2).innerText(),/Recent/,'routine Windows inventory must not be labeled stale');
     await page.getByLabel('Service list',{exact:true}).selectOption('replace');
     await page.getByLabel('Service names, one per line').fill('Spooler\nExampleService');
     await page.getByLabel('CPU usage (%) warning').fill('85'); await page.getByLabel('CPU usage (%) critical').fill('95');

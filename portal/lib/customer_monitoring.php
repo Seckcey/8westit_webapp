@@ -1,6 +1,7 @@
 <?php
 /** Customer-scoped form over the existing policy resolver; no independent monitoring engine. */
 declare(strict_types=1);
+require_once __DIR__ . '/enrollment_evidence.php';
 
 function mp_customer_monitoring_metrics(): array
 {

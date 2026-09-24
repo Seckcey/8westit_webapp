@@ -98,5 +98,14 @@ setup_check(mp_enrollment_connection_state($evidence,$now)['state'] === 'reporti
 setup_check(mp_enrollment_connection_state($evidence,$now+3600)['state'] === 'stale', 'reporting transitions to stale without fresh contact');
 $evidence['last_seen_at']='2026-09-05 12:05:00';
 setup_check(mp_enrollment_connection_state($evidence,$now)['state'] === 'waiting', 'future heartbeat cannot prove reporting');
+$evidence = ['os_name'=>'Microsoft Windows 11 Pro','enrolled_at'=>gmdate('Y-m-d H:i:s',$now-86400),
+    'last_seen_at'=>gmdate('Y-m-d H:i:s',$now-30),'inventory_at'=>gmdate('Y-m-d H:i:s',$now-5*3600),'heartbeat_secs'=>60];
+setup_check(mp_enrollment_connection_state($evidence,$now)['state'] === 'reporting', 'normal six-hour Windows inventory cadence is not stale at five hours');
+$evidence['inventory_at']=gmdate('Y-m-d H:i:s',$now-7*3600);
+setup_check(mp_enrollment_connection_state($evidence,$now)['state'] === 'reporting', 'Windows inventory includes one-hour upload grace');
+$evidence['inventory_at']=gmdate('Y-m-d H:i:s',$now-7*3600-1);
+setup_check(mp_enrollment_connection_state($evidence,$now)['state'] === 'inventory', 'overdue Windows inventory still becomes stale');
+$evidence['os_name']='Linux'; $evidence['inventory_at']=gmdate('Y-m-d H:i:s',$now-3*3600);
+setup_check(mp_enrollment_connection_state($evidence,$now)['state'] === 'inventory', 'native inventory retains its shorter freshness window');
 echo "PASS=$pass FAIL=$fail\n";
 exit($fail === 0 ? 0 : 1);
