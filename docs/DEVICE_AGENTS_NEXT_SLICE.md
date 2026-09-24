@@ -59,3 +59,14 @@ The Central task confirmed branch `codex/central-protection-20260924`, also base
 It will avoid agent, inventory, capabilities, tenancy and shared portal changes. This task avoids its
 `central_devices` and Central lifecycle service files. Both tasks notify the other before release and
 must never overwrite a later production revision with an older source tree.
+
+## Published outcome — 2026-09-24 UTC
+
+PR #529 is merged and deployed at `a38f1d80e5e2ea4260eb3a285d6eafa24d6378d7`, including Central PR #528.
+Linux is enabled, both Debian architectures are published, and both Mac 0.4.0 binaries are published.
+The Android schema is exact and its protected pilot credentials authenticated with Google. Its enterprise
+has not been created and quota approval remains pending, so provider inventory is not yet verified.
+Signed-in Linux setup and Android setup-required pages passed acceptance; Central's independent signed
+service and desktop/mobile regression checks also passed. Coastline installation needs the owner's local
+sudo authentication; no native Linux or Mac endpoint acceptance is claimed yet.
+See the [release record](deployment/DEVICE_AGENTS_RELEASE_2026_09_24.md) for hashes, receipts and remaining gates.

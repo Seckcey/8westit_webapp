@@ -148,8 +148,14 @@ See the [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md)
 
 ### Current production and Westy MSP workflow
 
-Milepost is deployed at `a06988d38871442f3633d0d7cd90ff9d6c72f7d3`.
-Use `expected_current_sha=a06988d38871442f3633d0d7cd90ff9d6c72f7d3`, after fresh verification.
+Milepost is deployed at `a38f1d80e5e2ea4260eb3a285d6eafa24d6378d7`.
+Use `expected_current_sha=a38f1d80e5e2ea4260eb3a285d6eafa24d6378d7`, after fresh verification.
+The [combined device-agent release](deployment/DEVICE_AGENTS_RELEASE_2026_09_24.md) published and enabled
+Linux amd64/arm64 installers, published Mac 0.4.0 health inventory, and deployed Android inventory setup.
+Protected post-audit passed. Google's pilot credentials authenticated; enterprise creation, quota approval
+and enrolled-device acceptance remain pending. Coastline is the approved Linux canary; its installation
+requires the owner's local sudo authentication. Native Mac acceptance is also still pending.
+The previous production revision `a06988d38871442f3633d0d7cd90ff9d6c72f7d3` is historical.
 The managed-client and per-MSP integration releases are deployed and enabled;
 [activation evidence](SUITE_INTEGRATION_ACTIVATION_2026_09_23.md) records exact CI,
 protected deployment and scheduled/signed-in acceptance. The preceding release below remains included.
