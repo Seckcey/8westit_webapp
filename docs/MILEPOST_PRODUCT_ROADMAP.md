@@ -148,8 +148,16 @@ See the [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md)
 
 ### Current production and Westy MSP workflow
 
-Milepost is deployed at `0b73c9e33008b7a5f1bb3b84c404ed9ff7efcc1d`.
-Use `expected_current_sha=0b73c9e33008b7a5f1bb3b84c404ed9ff7efcc1d`, after fresh verification.
+Milepost is deployed at `b5f429e5ca7b9b7f88401f21283801c001d49520`.
+Use `expected_current_sha=b5f429e5ca7b9b7f88401f21283801c001d49520`, after fresh verification.
+The [Linux helper correction](deployment/LINUX_HELPER_STARTUP_FIX_2026_09_24.md) shipped in PR #535:
+Linux 0.2.1-1 is published for both architectures and the native trend read is fixed and accepted
+in the signed-in page. Exact-main CI `36003837093`, pre-audit `36004850277`, deployment
+`36004975502` and post-audit `36005121775` passed. Mac pins and bytes, signing trust and the
+tenant 1/client 2 pilot are preserved. Coastline remains installed at 0.2.0; the owner-run helper
+repair, genuine command result and signed upgrade acceptance remain pending. Small boot-volume
+disk alert thresholds also need follow-up tuning. The preceding revision
+`0b73c9e33008b7a5f1bb3b84c404ed9ff7efcc1d` is historical.
 The [customer operations release](CUSTOMER_OPERATIONS_2026_09_24.md) adds setup-link
 enrollment receipts, guarded same-customer reenrollment, customer monitoring inputs
 and two additional guarded repair recipes. PR #533 initially shipped as
