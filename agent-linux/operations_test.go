@@ -83,6 +83,20 @@ func TestAvailableUpdatesAreCandidatesNotInstalledInventory(t *testing.T) {
 	}
 }
 
+func TestAvailableUpdatesAcceptAptDependencyAnnotations(t *testing.T) {
+	output := "Inst console-setup-linux [1.226ubuntu1] (1.226ubuntu1.1 Ubuntu:24.04/noble-updates [all]) []\n" +
+		"Inst libkrb5support0 [1.20.1-6ubuntu2.7] (1.20.1-6ubuntu2.10 Ubuntu:24.04/noble-updates [amd64]) [libk5crypto3:amd64 ]\n"
+	rows, err := parseAvailableUpdates(output, nil)
+	if err != nil || len(rows) != 2 || rows[0]["name"] != "console-setup-linux" || rows[1]["available"] != "1.20.1-6ubuntu2.10" {
+		t.Fatalf("apt dependency annotations rejected valid candidates: %#v %v", rows, err)
+	}
+	for _, suffix := range []string{" [unterminated", " [] unexpected", " [bad;annotation]"} {
+		if _, err := parseAvailableUpdates("Inst curl [8.4] (8.5 Ubuntu [amd64])"+suffix, nil); err == nil {
+			t.Fatalf("unsupported annotation accepted: %q", suffix)
+		}
+	}
+}
+
 func TestPrivilegedOperationsOnlyReachHelper(t *testing.T) {
 	helper := &helperFake{result: operationResult{Status: "error", ExitCode: 77, Output: "denied"}}
 	executor := &operationExecutor{source: &operationSource{}, helper: helper}

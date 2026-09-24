@@ -35,9 +35,9 @@ The existing Milepost logo, account menu and suite launcher are retained instead
 
 ## Validation and release status
 
-Implementation and isolated preview checks are complete; production release evidence will be appended after the protected deployment and signed artifact publication.
+The redesign was merged in PR #542 and deployed through the protected production workflow. Live acceptance identified an Ubuntu apt dependency annotation that the 0.2.3 software-check parser rejected safely; the 0.2.4 follow-up accepts that format and retains malformed-output rejection. Its PR records the final deployment and repeat software-check evidence.
 
-- PHP endpoint presentation suite: 23 checks, including old/new package responses, incomplete/failed output, Mac output, escaping, unknown meters and filesystem filtering.
+- PHP endpoint presentation suite: 25 checks, including old/new package responses, incomplete/failed output, Mac output, escaping, unknown meters and filesystem filtering.
 - Native operation contract suite: 80 checks; existing workspace summary suite: 31 checks.
 - Alert state machine suite: 31 checks including capacity defaults and authored-policy preservation. Its pre-existing private fixture emits optional missing-module warnings without failing.
 - Focused repository checks: 68 passed, with three Linux-only artifact checks skipped on Windows; all five Linux release checks then passed in an isolated Coastline container.
@@ -45,3 +45,15 @@ Implementation and isolated preview checks are complete; production release evid
 - Browser preview verified desktop/mobile layout, confirmation enablement, section navigation by mouse/keyboard, software filtering, stale readings, Mac security visibility, and no browser errors during those checks. Fixtures are synthetic and cannot dispatch device actions.
 
 Preview harness: `tools/endpoint-preview/router.php`, only enabled under PHP's development server with `MP_ENDPOINT_PREVIEW=1`. It is outside the production web root. Container tests use an isolated Coastline directory and loopback port; no desktop containers are used.
+
+## Production evidence
+
+- Initial merged source: `08f1a4794d5d6c25775a69c579bdace4cf316191`, [PR #542](https://github.com/Seckcey/8westit_webapp/pull/542).
+- Exact-main CI [36062066404](https://github.com/Seckcey/8westit_webapp/actions/runs/36062066404), protected deploy [36062809711](https://github.com/Seckcey/8westit_webapp/actions/runs/36062809711), and post-publication audit [36062927181](https://github.com/Seckcey/8westit_webapp/actions/runs/36062927181) passed.
+- `milepost-ec2` release state and signed-in browser both confirmed the new release. PHP's `www-data` identity verified all four Linux/Mac artifact hashes and signatures; native scope remained tenant 1/client 2 and the existing Mac artifacts/trust key were preserved.
+- Coastline's signed 0.2.3 update job `6746` completed with exit 0. Host package readback was `0.2.3-1`, and the agent reported successful restart, authentication, rollback-cache commit and helper reload. Read-only health job `6747` completed and rendered uptime, processor load, memory availability and pressure readings.
+- Software job `6748` failed safely on apt's trailing `[]` and `[package:architecture ]` dependency annotations. The 0.2.4 regression covers both valid forms plus malformed/trailing content. This follow-up also corrects singular quantities, missing-report wording, Mac-specific health guidance and explicit device identity in action drawers.
+- Signed-in Windows agent 4 showed the new overview and sections; installed-software search narrowed 37 entries to the matching Tailscale entry. Existing update and remote-access controls remain available.
+- Signed-in Mac agent 9 showed the new workspace, hardware details and remote-access entry. Its installed 0.2.4 Mac agent does not support the newer native operation protocol; unavailable health/actions are labeled accordingly. No Mac software was changed or Mac operation success claimed.
+- Chrome Browser runtime supplied DOM, console and screenshot evidence at native 2560×1215, 1440×1000 and 390×844. Direct Browser screenshots were used for the final visual comparison; the CUA screenshot wrapper intermittently omitted the existing logo despite correct DOM/image loading, while direct Chrome capture rendered it correctly. The approved concepts were inspected with `view_image`. The comparison covered identity, navigation, attention rows, meters, recent activity, typography, spacing and the review drawer. Existing branding and measured-data copy are intentional deviations; no material layout mismatch remained.
+- Real operating-system package installs, reboots, service changes, scripts, Windows remote sessions and Westy provider calls were not part of acceptance. Restart/confirmation states and unavailable/failure states were exercised in the isolated synthetic preview.

@@ -55,6 +55,17 @@ function mp_endpoint_operation_label(string $operation): string
 }
 
 /** Old agents returned installed packages for package_scan. Never call those available updates. */
+function mp_endpoint_alert_message(array $alert): string
+{
+    $message = (string)($alert['message'] ?? '');
+    $metric = (string)($alert['metric_key'] ?? '');
+    $label = ['native_swap'=>'Swap used (%)', 'native_load'=>'Processor load per core',
+        'native_failed_services'=>'Failed services', 'native_reboot_required'=>'Restart required',
+        'native_containers_unhealthy'=>'Unhealthy containers', 'native_pending_updates'=>'Available updates',
+        'native_processes'=>'Running processes'][$metric] ?? null;
+    return $label !== null && str_starts_with($message, $metric . ' ') ? $label . substr($message, strlen($metric)) : $message;
+}
+
 function mp_endpoint_result(array $job): array
 {
     $output = (string)($job['output'] ?? '');
@@ -121,7 +132,7 @@ function mp_endpoint_result(array $job): array
         $result['description'] = 'Readings returned by this device. Collection details are available in the technical output.';
         $result['columns'] = ['Check', 'Result'];
         $uptime = 'Not available';
-        if (is_string($json['uptime']??null) && preg_match('/^([0-9]{1,12})(?:\.[0-9]+)?\s/', $json['uptime'], $m)) { $seconds=(int)$m[1]; $uptime=intdiv($seconds,86400).' days, '.intdiv($seconds%86400,3600).' hours'; }
+        if (is_string($json['uptime']??null) && preg_match('/^([0-9]{1,12})(?:\.[0-9]+)?\s/', $json['uptime'], $m)) { $seconds=(int)$m[1]; $days=intdiv($seconds,86400); $hours=intdiv($seconds%86400,3600); $uptime=$days.($days===1?' day, ':' days, ').$hours.($hours===1?' hour':' hours'); }
         $result['rows'][]=['Time since restart',$uptime];
         $loads=is_string($json['loadavg']??null)?preg_split('/\s+/',trim($json['loadavg'])):[];
         $result['rows'][]=['Processor load (1 / 5 / 15 minutes)',count($loads)>=3&&is_numeric($loads[0])&&is_numeric($loads[1])&&is_numeric($loads[2])?implode(' / ',array_slice($loads,0,3)):'Not available'];

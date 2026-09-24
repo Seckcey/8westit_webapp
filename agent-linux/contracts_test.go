@@ -210,11 +210,11 @@ func TestProductionStorePinsLinuxOwnershipValidators(t *testing.T) {
 }
 
 func TestBuildAndDebPackagingContracts(t *testing.T) {
-	if agentVersion != "0.2.3" {
+	if agentVersion != "0.2.4" {
 		t.Fatalf("agent/capability version drifted: %s", agentVersion)
 	}
 	helperState := readContractFile(t, "cmd/milepost-helper/update_state.go")
-	if !strings.Contains(helperState, `helperVersion   = "0.2.3"`) {
+	if !strings.Contains(helperState, `helperVersion   = "0.2.4"`) {
 		t.Fatal("root helper reload identity must advance with the packaged agent version")
 	}
 	build := readContractFile(t, "scripts/build.sh")
@@ -225,7 +225,7 @@ func TestBuildAndDebPackagingContracts(t *testing.T) {
 	}
 	packageScript := readContractFile(t, "scripts/package-deb.sh")
 	for _, needle := range []string{
-		"VERSION=${2:-0.2.3-1}", `[ "$VERSION" = 0.2.3-1 ]`, "Depends: ca-certificates, systemd, passwd, dpkg, apt",
+		"VERSION=${2:-0.2.4-1}", `[ "$VERSION" = 0.2.4-1 ]`, "Depends: ca-certificates, systemd, passwd, dpkg, apt",
 		"dpkg-deb --build --root-owner-group", "usr/lib/milepost-agent", "amd64|arm64",
 		"install -d -m 0755", `chmod 0644 "$PKG/DEBIAN/control"`,
 		`require_mode 755 "$PKG/usr/lib/milepost-agent/milepost-agent"`,
@@ -243,9 +243,9 @@ func TestBuildAndDebPackagingContracts(t *testing.T) {
 		}
 	}
 	readme := readContractFile(t, "README.md")
-	if strings.Count(readme, "scripts/package-deb.sh amd64 0.2.3-1") != 1 ||
-		strings.Count(readme, "scripts/package-deb.sh arm64 0.2.3-1") != 1 {
-		t.Fatal("Debian package examples must pin release 0.2.3-1")
+	if strings.Count(readme, "scripts/package-deb.sh amd64 0.2.4-1") != 1 ||
+		strings.Count(readme, "scripts/package-deb.sh arm64 0.2.4-1") != 1 {
+		t.Fatal("Debian package examples must pin release 0.2.4-1")
 	}
 	for _, script := range []string{"preinst", "postinst", "prerm", "postrm"} {
 		body := readContractFile(t, "packaging/"+script)

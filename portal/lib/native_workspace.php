@@ -37,6 +37,8 @@ function mp_native_workspace(array $ctx): void
     $newScan = $platform === 'linux' && version_compare((string)$agent['agent_version'], '0.2.3', '>=');
     $updates = $fresh ? ($data['updates']['available'] ?? null) : null;
     $reboot = $fresh ? ($data['updates']['reboot_required'] ?? null) : null;
+    $healthReceived = !empty($snapshot['received_at']) ? 'Health report received ' . mp_endpoint_time($snapshot['received_at']) . '.' : 'Health readings have not been reported yet.';
+    $inventoryReceived = !empty($inventoryAt) ? 'Inventory received ' . mp_endpoint_time($inventoryAt) . '.' : 'Inventory has not been reported yet.';
     ?>
     <div class="ep-workspace" data-ep-workspace data-agent-id="<?= $id ?>">
       <nav class="ep-breadcrumb" aria-label="Breadcrumb"><a href="clients.php">Clients &amp; computers</a><span>/</span><a href="client.php?id=<?= (int)$agent['client_id'] ?>"><?= e($agent['client_name']) ?></a></nav>
@@ -55,16 +57,16 @@ function mp_native_workspace(array $ctx): void
       <nav class="ep-tabs" aria-label="Device sections"><?php foreach ($tabs as $key=>$label): ?><a href="<?= e($url . '&tab=' . $key) ?>"<?= $tab === $key ? ' aria-current="page"' : '' ?>><?= e($label) ?></a><?php endforeach; ?></nav>
       <?php if ($tab === 'overview'): ?>
         <section class="ep-section"><h2>Needs attention</h2><div class="ep-attention">
-          <?php if (!$fresh): mp_endpoint_attention('warning', $snapshot ? 'Health readings are out of date' : 'Waiting for health readings', 'Current health is unknown. Run a health check or review the agent connection.', 'View device details', $url . '&tab=details'); endif; ?>
+          <?php if (!$fresh): mp_endpoint_attention('warning', $snapshot ? 'Health readings are out of date' : 'Waiting for health readings', $decisions['diagnostics']['ok'] ? 'Current health is unknown. Run a health check or review the agent connection.' : $decisions['diagnostics']['reason'], 'View device details', $url . '&tab=details'); endif; ?>
           <?php if ($reboot === true): mp_endpoint_attention('restart', 'Restart needed', ($platform === 'linux' ? 'Linux' : 'macOS') . ' reports that this ' . $deviceWord . ' needs a restart.', 'Review restart', 'reboot', true); endif; ?>
-          <?php if (is_numeric($updates) && $updates > 0): mp_endpoint_attention('updates', $updates . ' updates available', 'Review the available updates before choosing what to install.', 'Review updates', $url . '&tab=software'); endif; ?>
+          <?php if (is_numeric($updates) && $updates > 0): mp_endpoint_attention('updates', $updates . ((int)$updates === 1 ? ' update available' : ' updates available'), 'Review the available updates before choosing what to install.', 'Review updates', $url . '&tab=software'); endif; ?>
           <?php if ($openAlerts): mp_endpoint_attention('alerts', count($openAlerts) . (count($openAlerts)===20?'+':'') . (count($openAlerts) === 1 ? ' monitoring alert' : ' monitoring alerts'), 'Review the affected readings and the rules that raised these alerts.', 'View alerts', $url . '&tab=activity#device-alerts'); endif; ?>
           <?php if ($fresh && !$openAlerts && $reboot !== true && !($updates > 0)): ?><p class="ep-quiet"><?= mp_endpoint_icon('check') ?>No open alerts in the available records.</p><?php endif; ?>
         </div></section>
-        <section class="ep-section"><h2>Current usage</h2><?php mp_native_workspace_usage($data, (bool)$fresh); ?><p class="ep-muted">Reported <?= mp_endpoint_time($snapshot['received_at']??null) ?>.</p></section>
+        <section class="ep-section"><h2>Current usage</h2><?php mp_native_workspace_usage($data, (bool)$fresh, $platform); ?><p class="ep-muted"><?= $healthReceived ?></p></section>
         <section class="ep-section"><div class="ep-section-head"><h2>Recent activity</h2><a href="<?= e($url . '&tab=activity') ?>">View all activity</a></div><?php mp_native_workspace_history(array_slice($history, 0, 3), $url); ?></section>
       <?php elseif ($tab === 'performance'): ?>
-        <section class="ep-section"><h2>Current usage</h2><?php mp_native_workspace_usage($data, (bool)$fresh); ?><p class="ep-muted">Health report received <?= mp_endpoint_time($snapshot['received_at'] ?? null) ?><?= $fresh ? '.' : '. These readings are out of date or unavailable.' ?></p></section>
+        <section class="ep-section"><h2>Current usage</h2><?php mp_native_workspace_usage($data, (bool)$fresh, $platform); ?><p class="ep-muted"><?= $healthReceived ?><?= $snapshot && !$fresh ? ' These readings are out of date.' : '' ?></p></section>
         <section class="ep-section"><h2>Over the last 24 hours</h2><div class="ep-trends"><?php mp_native_render_trend($trends, 'cpu', 'Processor use'); mp_native_render_trend($trends, 'mem', 'Memory use'); ?></div></section>
         <section class="ep-section"><h2>Storage</h2><p class="ep-muted">Physical and persistent filesystems. Temporary and system filesystems are in Device details.</p><?php mp_native_workspace_disks($data['disks'] ?? [], false); ?></section>
       <?php elseif ($tab === 'software'): ?>
@@ -77,7 +79,7 @@ function mp_native_workspace(array $ctx): void
               </tbody></table></div><p class="ep-muted">Only packages permitted by this device's administrator can be installed. The device checks that permission again before making changes.</p>
             <?php else: ?><p>No updates were found in this check.</p><?php endif; ?>
           <?php elseif ($platform === 'macos'): ?><p>Run a check to see the updates Apple offers for this Mac. Some updates require someone at the Mac to authorize them.</p><?php if (isset($last['package_scan'])): ?><a href="<?= e($url . '&tab=activity&job=' . (int)$last['package_scan']['id']) ?>#result-<?= (int)$last['package_scan']['id'] ?>">View the latest software check</a><?php endif; ?><p><button type="button" class="ep-button" data-ep-open="package_install">Review a Mac update</button></p>
-          <?php else: ?><p class="ep-muted">An available-update list has not been collected yet. Installed packages are shown below.</p><?php endif; ?>
+          <?php elseif (isset($last['package_scan']) && $softwareResult['kind'] !== 'installed'): ?><p class="ep-muted">Latest software check: <?= e(mp_endpoint_status($last['package_scan'])[0]) ?>. <a href="<?= e($url . '&tab=activity&job=' . (int)$last['package_scan']['id']) ?>#result-<?= (int)$last['package_scan']['id'] ?>">View the check result</a> before trying again.</p><?php else: ?><p class="ep-muted">An available-update list has not been collected yet. Installed packages are shown below.</p><?php endif; ?>
           <?php if ($reboot === true): ?><div class="ep-inline-note"><?= mp_endpoint_icon('restart') ?><span>A restart is needed.</span><button type="button" class="ep-link" data-ep-open="reboot">Review restart</button></div><?php endif; ?>
         </section>
         <section class="ep-section"><div class="ep-section-head"><h2>Installed software</h2><span class="ep-muted"><?= mp_endpoint_time($inventoryAt ?? null) ?></span></div><?php $rows=[]; foreach ($inventory['software'] ?? [] as $software) $rows[] = [$software['name'] ?? '', $software['version'] ?? '', $software['publisher'] ?? '']; mp_endpoint_table(['Name','Version','Publisher'], $rows, 'No software inventory has been reported.', true); ?></section>
@@ -99,10 +101,10 @@ function mp_native_workspace(array $ctx): void
           </section>
         <?php endforeach; ?>
         <section class="ep-section" id="device-alerts"><h2>Monitoring alerts</h2><?php if (!$openAlerts): ?><p class="ep-muted">No open alerts in the available records.</p><?php endif; ?>
-          <?php foreach ($openAlerts as $alert): ?><article class="ep-alert-row"><h3><?= e(ucfirst($alert['severity'])) ?> · <?= e($alert['message']) ?></h3><p class="ep-muted">Opened <?= mp_endpoint_time($alert['opened_at']) ?></p><?php if (($alert['metric_key'] ?? '') === 'disk_free_gb' && in_array($alert['instance'] ?? '', ['/boot','/boot/efi'],true)): ?><p>Boot partitions are small by design. Review their percentage used and the monitoring rule before treating low free space as a capacity problem.</p><?php endif; ?></article><?php endforeach; ?>
+          <?php foreach ($openAlerts as $alert): ?><article class="ep-alert-row"><h3><?= e(ucfirst($alert['severity'])) ?> · <?= e(mp_endpoint_alert_message($alert)) ?></h3><p class="ep-muted">Opened <?= mp_endpoint_time($alert['opened_at']) ?></p><?php if (($alert['metric_key'] ?? '') === 'disk_free_gb' && in_array($alert['instance'] ?? '', ['/boot','/boot/efi'],true)): ?><p>Boot partitions are small by design. Review their percentage used and the monitoring rule before treating low free space as a capacity problem.</p><?php endif; ?></article><?php endforeach; ?>
         </section>
       <?php else: ?>
-        <section class="ep-section"><h2>Device details</h2><dl class="ep-facts"><?php foreach (['Name'=>$name,'Client'=>$agent['client_name'],'Operating system'=>$os,'Milepost agent'=>$agent['agent_version'],'Model'=>$system['model']??null,'Processor'=>$inventory['cpu']['name']??null,'Last signed-in user'=>$agent['last_user']??null] as $label=>$value): ?><div><dt><?= e($label) ?></dt><dd><?= e(is_scalar($value) && $value !== '' ? (string)$value : 'Not reported') ?></dd></div><?php endforeach; ?></dl><p class="ep-muted">Inventory received <?= mp_endpoint_time($inventoryAt ?? null) ?>. Health report received <?= mp_endpoint_time($snapshot['received_at'] ?? null) ?>.</p></section>
+        <section class="ep-section"><h2>Device details</h2><dl class="ep-facts"><?php foreach (['Name'=>$name,'Client'=>$agent['client_name'],'Operating system'=>$os,'Milepost agent'=>$agent['agent_version'],'Model'=>$system['model']??null,'Processor'=>$inventory['cpu']['name']??null,'Last signed-in user'=>$agent['last_user']??null] as $label=>$value): ?><div><dt><?= e($label) ?></dt><dd><?= e(is_scalar($value) && $value !== '' ? (string)$value : 'Not reported') ?></dd></div><?php endforeach; ?></dl><p class="ep-muted"><?= $inventoryReceived ?> <?= $healthReceived ?></p></section>
         <?php if ($platform==='macos'): $macHealth=$inventory['macos_health']??[]; ?><section class="ep-section"><h2>Mac security settings</h2><p class="ep-muted">Reported with inventory <?= mp_endpoint_time($inventoryAt??null) ?>. These settings do not prove the Mac is fully protected.</p><dl class="ep-facts"><?php foreach(['filevault_enabled'=>'FileVault disk encryption','sip_enabled'=>'System Integrity Protection','application_firewall_enabled'=>'Application firewall'] as $key=>$label): ?><div><dt><?= e($label) ?></dt><dd><?= ($macHealth[$key]??null)===true?'On':(($macHealth[$key]??null)===false?'Off':'Not reported') ?></dd></div><?php endforeach; ?></dl></section><?php endif; ?>
         <section class="ep-section"><h2>Technical details</h2><details class="ep-disclosure"><summary>All filesystems</summary><?php mp_native_workspace_disks($data['disks'] ?? [], true); ?></details>
           <details class="ep-disclosure"><summary>Full hardware and network inventory</summary><div class="ep-table-scroll"><?php render_inventory($inventory,$platform); ?></div></details>
@@ -124,7 +126,7 @@ function mp_native_workspace(array $ctx): void
     <?php
 }
 
-function mp_native_workspace_usage(array $data, bool $fresh): void
+function mp_native_workspace_usage(array $data, bool $fresh, string $platform = 'linux'): void
 {
     $cpu=$fresh ? ($data['cpu']['utilization_pct']??null) : null;
     $memory=$fresh ? ($data['memory']??[]) : [];
@@ -135,7 +137,7 @@ function mp_native_workspace_usage(array $data, bool $fresh): void
     mp_endpoint_meter('Processor', is_numeric($cpu)?(float)$cpu:null, $cpu===null?'Not reported':round($cpu,1).'% in use', $fresh?'':'Current reading unavailable');
     mp_endpoint_meter('Memory', $total>0&&$free!==null?100*$free/$total:null, $free===null?'Not reported':mp_endpoint_bytes($free).' available', $total===null?'Current reading unavailable':'of '.mp_endpoint_bytes($total),'ep-meter-memory');
     mp_endpoint_meter('Main disk', $diskTotal>0&&$diskFree!==null?100*(1-$diskFree/$diskTotal):null, $diskFree===null?'Not reported':mp_endpoint_bytes($diskFree).' available', $diskTotal===null?'Current reading unavailable':'of '.mp_endpoint_bytes($diskTotal).', '.round(100*(1-$diskFree/$diskTotal),1).'% used','ep-meter-disk');
-    ?></div><p class="ep-usage-note">Services: <?= $fresh&&isset($data['services']['failed_count']) ? ((int)$data['services']['failed_count']===0?'no failures reported':(int)$data['services']['failed_count'].' failed'):'not reported' ?> <span>·</span> Container health: <?= $fresh&&isset($data['containers']['unhealthy']) ? ((int)$data['containers']['unhealthy']===0?'no unhealthy containers reported':(int)$data['containers']['unhealthy'].' unhealthy'):'unavailable' ?></p><?php
+    ?></div><?php if ($platform === 'linux'): ?><p class="ep-usage-note">Services: <?= $fresh&&isset($data['services']['failed_count']) ? ((int)$data['services']['failed_count']===0?'no failures reported':(int)$data['services']['failed_count'].' failed'):'not reported' ?> <span>·</span> Container health: <?= $fresh&&isset($data['containers']['unhealthy']) ? ((int)$data['containers']['unhealthy']===0?'no unhealthy containers reported':(int)$data['containers']['unhealthy'].' unhealthy'):'unavailable' ?></p><?php endif;
 }
 
 function mp_native_workspace_disks(array $disks, bool $all): void
@@ -172,7 +174,7 @@ function mp_native_workspace_dialogs(array $agent,array $user,array $decisions,c
       'processes'=>['Check running processes','','Collects a list of running processes and their processor and memory use.','Collect process list'],
     ];
     foreach($actions as $op=>[$title,$notice,$description,$submit]): $decision=$decisions[$op]; $approval=mp_native_operations()[$op]['permission']!=='read'; ?>
-      <dialog class="ep-drawer" id="ep-dialog-<?= e($op) ?>" aria-labelledby="ep-dialog-title-<?= e($op) ?>"><button type="button" class="ep-close" data-ep-close aria-label="Close"><?= mp_endpoint_icon('close') ?></button><h2 id="ep-dialog-title-<?= e($op) ?>"><?= e($title) ?></h2><p><?= e($agent['client_name']) ?></p>
+      <dialog class="ep-drawer" id="ep-dialog-<?= e($op) ?>" aria-labelledby="ep-dialog-title-<?= e($op) ?>"><button type="button" class="ep-close" data-ep-close aria-label="Close"><?= mp_endpoint_icon('close') ?></button><h2 id="ep-dialog-title-<?= e($op) ?>"><?= e($title) ?></h2><p><strong><?= e($agent['display_name'] ?: $agent['hostname']) ?></strong><br><?= e($agent['client_name']) ?></p>
       <?php if (!$decision['ok']): ?><p class="ep-notice"><?= e($decision['reason']) ?></p><p><a href="deploy.php?client_id=<?= (int)$agent['client_id'] ?>">View agent setup instructions</a></p><button type="button" class="ep-button" data-ep-close>Close</button>
       <?php else: ?>
         <?php if ($notice): ?><p class="ep-drawer-notice"><?= mp_endpoint_icon('warning') ?><?= e($notice) ?></p><?php endif; ?><h3>What will happen</h3><p><?= e($description) ?></p>

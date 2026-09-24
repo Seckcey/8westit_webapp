@@ -251,7 +251,7 @@ func (e *operationExecutor) packageScan(ctx context.Context, raw json.RawMessage
 	return encoded
 }
 
-var availableUpdateRE = regexp.MustCompile(`^Inst ([a-z0-9][a-z0-9+.-]{0,127})(?: \[([^\]]+)\])? \(([^ )]+)(?: .*)?\)$`)
+var availableUpdateRE = regexp.MustCompile(`^Inst ([a-z0-9][a-z0-9+.-]{0,127})(?: \[([^\]]+)\])? \(([^ )]+)(?: .*)?\)(?: \[[a-z0-9+.:_ -]*\])?$`)
 
 func parseAvailableUpdates(output string, names []string) ([]map[string]string, error) {
 	selected := map[string]bool{}
