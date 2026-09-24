@@ -7,7 +7,7 @@ require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/remote_readiness.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260912a');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260924e');
 
 /**
  * Technician Workspace (Phase 5.1) UI switch — DEFAULT ON since the Phase 5.1 completion sprint.
@@ -174,7 +174,7 @@ function mp_nav_active(): string
 {
     $page = basename((string)($_SERVER['SCRIPT_NAME'] ?? ''));
     $map = [
-        'agent.php' => 'clients.php', 'remote.php' => 'clients.php',
+        'agent.php' => 'clients.php', 'native_device.php' => 'clients.php', 'remote.php' => 'clients.php',
         'terminal.php' => 'clients.php', 'computers.php' => 'clients.php',
         'client.php' => 'clients.php',
         'security.php' => 'bitdefender.php',
@@ -323,7 +323,8 @@ function layout_header(
     ?array $user,
     bool $showGlobalAlertCount = true,
     bool $sensitiveResponse = false,
-    string $extraConnectSrc = ''
+    string $extraConnectSrc = '',
+    bool $allowSensitiveLocalPolling = false
 ): void
 {
     security_headers();   // bootstrap.php — CSP/XFO/nosniff/referrer (+HSTS when on HTTPS)
@@ -345,9 +346,13 @@ function layout_header(
         // Secret-bearing handoffs never authorize Westy or any other cross-origin script. Replacing
         // the normal CSP here is deliberate: multiple policy headers can be hard to reason about,
         // while this response has a small, explicit self-only dependency surface.
-        header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; "
+        $sensitivePolicy = "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; "
             . "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; "
-            . "frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+            . "frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+        // Only explicitly opted-in native job views can poll same-origin status. Credential
+        // handoffs retain connect-src none and no sensitive page permits an external connection.
+        if ($allowSensitiveLocalPolling) $sensitivePolicy = str_replace("connect-src 'none'", "connect-src 'self'", $sensitivePolicy);
+        header($sensitivePolicy);
     }
     $u = $user;
     $suitePreferences = is_array($_SESSION['suite_preferences'] ?? null)
@@ -379,6 +384,7 @@ function layout_header(
 <link rel="stylesheet" href="assets/w365/w365.css?v=<?= MP_ASSET_VER ?>">
 <link rel="stylesheet" href="assets/css/app.css?v=<?= MP_ASSET_VER ?>">
 <link rel="stylesheet" href="assets/css/experience.css?v=<?= MP_ASSET_VER ?>">
+<link rel="stylesheet" href="assets/css/endpoint.css?v=<?= MP_ASSET_VER ?>">
 <link rel="stylesheet" href="assets/vendor/driver/driver.css?v=1.8.0">
 <link rel="stylesheet" href="assets/css/onboarding-tour.css?v=<?= MP_ASSET_VER ?>">
 </head>

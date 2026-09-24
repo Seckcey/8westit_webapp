@@ -244,7 +244,7 @@ test('the terminal renders only when admin AND terminal.enabled, wired through t
   assert.match(WS, /if \(!empty\(\$C\['terminal'\]\) && is_callable\(\$C\['terminal'\]\)\) \{ \$C\['terminal'\]\(\); \}/,
     'the Console tab must render the terminal only when the closure is callable');
   // The pinned Phase 5.1 tab allowlist is NOT modified (terminal lives inside the Console tab, not a new tab).
-  assert.match(AGENT, /\$WS_TAB_ALLOW = \['overview','actions','console','software','scripts','timeline'\]/,
+  assert.match(AGENT, /\$WS_TAB_ALLOW = \['overview','actions','console','software','scripts','timeline','performance','details'\]/,
     'the tab allowlist must stay byte-identical (no new terminal tab)');
 });
 

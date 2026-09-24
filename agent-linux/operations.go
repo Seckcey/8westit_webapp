@@ -232,10 +232,48 @@ func (e *operationExecutor) packageScan(ctx context.Context, raw json.RawMessage
 			return invalidArgs(errors.New("package name is invalid"))
 		}
 	}
-	sort.Strings(args.Names)
-	commandArgs := []string{"-W", "-f=${binary:Package}\t${Version}\t${db:Status-Abbrev}\n"}
-	commandArgs = append(commandArgs, args.Names...)
-	return commandOperation(ctx, e.source, []string{"/usr/bin/dpkg-query"}, commandArgs, 30*time.Second)
+	// Simulate an upgrade against the device's existing package lists. Never refresh lists,
+	// acquire a package lock, install software, or ask the privileged helper during a check.
+	result := e.source.Run(ctx, []string{"/usr/bin/apt-get", "/bin/apt-get"},
+		[]string{"-s", "-o", "Debug::NoLocking=1", "-o", "APT::Get::Show-Upgraded=true", "upgrade"},
+		30*time.Second, maxJobOutput)
+	if !result.Found || result.ExitCode != 0 || result.Err != nil || result.Truncated {
+		return operationResult{Status: "error", ExitCode: 1, Output: "The available-update check did not complete. No software was installed. Check the device's package manager and try again."}
+	}
+	updates, err := parseAvailableUpdates(result.Output, args.Names)
+	if err != nil {
+		return operationResult{Status: "error", ExitCode: 1, Output: "The package manager returned an incomplete or unsupported update list. No software was installed."}
+	}
+	encoded := jsonResult(map[string]any{"schema": "milepost.package_scan.v1", "complete": true, "source": "local_package_lists", "updates": updates})
+	if len(encoded.Output) > maxJobOutput {
+		return operationResult{Status: "error", ExitCode: 1, Output: "The available-update list is too large to return safely. No software was installed."}
+	}
+	return encoded
+}
+
+var availableUpdateRE = regexp.MustCompile(`^Inst ([a-z0-9][a-z0-9+.-]{0,127})(?: \[([^\]]+)\])? \(([^ )]+)(?: .*)?\)$`)
+
+func parseAvailableUpdates(output string, names []string) ([]map[string]string, error) {
+	selected := map[string]bool{}
+	for _, name := range names {
+		selected[name] = true
+	}
+	updates := []map[string]string{}
+	for _, line := range strings.Split(output, "\n") {
+		if !strings.HasPrefix(line, "Inst ") {
+			continue
+		}
+		match := availableUpdateRE.FindStringSubmatch(strings.TrimSpace(line))
+		if match == nil || len(updates) >= 500 {
+			return nil, errors.New("unsupported or excessive update rows")
+		}
+		if len(selected) > 0 && !selected[match[1]] {
+			continue
+		}
+		updates = append(updates, map[string]string{"name": match[1], "installed": match[2], "available": match[3]})
+	}
+	sort.Slice(updates, func(i, j int) bool { return updates[i]["name"] < updates[j]["name"] })
+	return updates, nil
 }
 
 func commandOperation(ctx context.Context, source hostSource, candidates, args []string, maximum time.Duration) operationResult {

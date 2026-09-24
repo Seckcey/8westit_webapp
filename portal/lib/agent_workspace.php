@@ -23,6 +23,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/activity_events.php';
+require_once __DIR__ . '/endpoint_view.php';
 
 /**
  * PURE: build the device "work summary" chips shown above the Workspace tabs — what needs attention on
@@ -136,47 +137,68 @@ function render_agent_workspace(array $ctx): void
     $tabs = $windowsSurface
         ? [
             'overview' => 'Overview',
-            'actions'  => 'Actions',
-            'console'  => 'Console',
-            'software' => 'Software',
+            'performance' => 'Performance',
+            'software' => 'Software & updates',
+            'actions'  => 'Tools',
+            'console'  => 'Commands',
             'scripts'  => 'Scripts',
-            'timeline' => 'Timeline',
+            'timeline' => 'Activity',
+            'details' => 'Device details',
         ]
         : ['overview' => 'Overview', 'timeline' => 'Timeline'];
     if (!isset($tabs[$active])) $active = 'overview';
 
     // ── Page header (outside tabs) — reuses the exact page-head closure (Remote In stays here). ──
+    echo '<div class="ep-workspace ep-windows" data-ep-workspace data-agent-id="' . $id . '">';
     $C['pagehead']();
     // ── Flash (above tabs) — reuses the exact flash closure. ──
     $C['flash']();
     // ── Phase 5.1: device work summary (what needs attention here, deep-linked to the right tab). ──
-    if (!empty($ctx['summary']) && is_array($ctx['summary'])) {
-        mp_render_workspace_summary($id, $ctx['summary']);
-    }
     ?>
 <div class="ws" data-ws>
   <div class="ws-tabs" role="tablist" aria-label="Device sections">
     <?php foreach ($tabs as $key => $label): $on = ($key === $active); ?>
       <button type="button" class="ws-tab<?= $on ? ' active' : '' ?>" role="tab"
               id="ws-tab-<?= $key ?>" data-ws-tab="<?= $key ?>"
-              aria-selected="<?= $on ? 'true' : 'false' ?>" aria-controls="ws-panel-<?= $key ?>"><?= e($label) ?></button>
+              tabindex="<?= $on ? '0' : '-1' ?>" aria-selected="<?= $on ? 'true' : 'false' ?>" aria-controls="ws-panel-<?= $key ?>"><?= e($label) ?></button>
     <?php endforeach; ?>
   </div>
 
   <?php // ── OVERVIEW ── ?>
   <div class="ws-panel<?= $active === 'overview' ? ' active' : '' ?>" id="ws-panel-overview"
        role="tabpanel" aria-labelledby="ws-tab-overview" data-ws-panel="overview">
-    <?php $C['live'](); $C['perf'](); $C['system'](); $C['inventory'](); $C['archive'](); ?>
+    <section class="ep-section"><h2>Needs attention</h2><div class="ep-attention">
+    <?php foreach (($ctx['summary'] ?? []) as $item):
+        if (in_array($item['key'], ['status','quiet'], true)) continue;
+        if (($item['severity'] ?? '') === 'ok') continue;
+        $detail = ['alerts'=>'Review the readings and rules behind these monitoring alerts.', 'updates'=>'Check the update list before choosing what to install.', 'jobs'=>'Review the result before retrying an action.'][$item['key']] ?? '';
+        $label = ['alerts'=>'View alerts','updates'=>'Review updates','jobs'=>'View results'][$item['key']] ?? 'View details';
+        mp_endpoint_attention($item['key']==='updates'?'updates':($item['key']==='alerts'?'alerts':'warning'),$item['label'],$detail,$label,'agent.php?id='.$id.'&tab='.$item['tab']);
+    endforeach; ?>
+    <?php foreach (($ctx['summary'] ?? []) as $item) if ($item['key']==='quiet'): ?><p class="ep-quiet"><?= mp_endpoint_icon('check') ?><?= e($item['label']) ?></p><?php endif; ?>
+    </div></section>
+    <?php $C['live'](); ?>
+    <?php if ($windowsSurface): ?><section class="ep-section"><div class="ep-section-head"><h2>Recent activity</h2><a href="agent.php?id=<?= $id ?>&amp;tab=timeline" data-ep-tab="timeline">View all activity</a></div>
+      <div class="ep-table-scroll"><table class="ep-table"><thead><tr><th scope="col">Action</th><th scope="col">Result</th><th scope="col">Requested</th></tr></thead><tbody>
+      <?php foreach (($ctx['recentJobs']??[]) as $job): $state=mp_endpoint_status($job); ?><tr><td><a href="agent.php?id=<?= $id ?>&amp;tab=console" data-ep-tab="console"><?= e(mp_job_type_label((string)($job['job_type']??''))) ?></a></td><td><span class="ep-status ep-status-<?= e($state[1]) ?>"><?= e($state[0]) ?></span></td><td><?= mp_endpoint_time($job['created_at']??null) ?></td></tr><?php endforeach; ?>
+      <?php if (empty($ctx['recentJobs'])): ?><tr><td colspan="3" class="ep-muted">No checks or actions have been requested for this device yet.</td></tr><?php endif; ?>
+      </tbody></table></div></section>
+    <?php else: $C['system'](); $C['inventory'](); $C['archive'](); endif; ?>
   </div>
 
   <?php if ($windowsSurface): // Windows-only panels ?>
+  <div class="ws-panel<?= $active === 'performance' ? ' active' : '' ?>" id="ws-panel-performance" role="tabpanel" aria-labelledby="ws-tab-performance" data-ws-panel="performance">
+    <?php $C['perf'](); ?>
+  </div>
+  <div class="ws-panel<?= $active === 'details' ? ' active' : '' ?>" id="ws-panel-details" role="tabpanel" aria-labelledby="ws-tab-details" data-ws-panel="details">
+    <?php $C['system'](); $C['inventory'](); ?><details class="ep-disclosure"><summary>Remove this device</summary><?php $C['archive'](); ?></details>
+  </div>
   <?php // ── ACTIONS (Governed Quick Actions; same tools.enabled behavior) ── ?>
   <div class="ws-panel<?= $active === 'actions' ? ' active' : '' ?>" id="ws-panel-actions"
        role="tabpanel" aria-labelledby="ws-tab-actions" data-ws-panel="actions">
     <?php if ($toolsOn): $C['quickactions'](); else: ?>
       <section class="card"><h3>Quick actions</h3>
-        <p class="muted small">Governed Quick Actions are turned off for this Milepost installation.
-          <?php if ($isAdmin): ?>Enable <code>tools.enabled</code> in <code>config.php</code> after reviewing the seeded catalog.<?php endif; ?></p>
+        <p class="muted small">Device tools have not been enabled for this workspace. Contact your Milepost administrator to set them up.</p>
       </section>
     <?php endif; ?>
     <?php // Bitdefender deployment (Phase 2D): its own gates, independent of tools.enabled. ?>
@@ -189,7 +211,7 @@ function render_agent_workspace(array $ctx): void
     <?php $C['runcmd'](); ?>
     <?php if (!$isAdmin): ?>
       <section class="card"><h3>Run a command</h3>
-        <p class="muted small">Raw commands are admin-only. Use the <b>Actions</b> tab for governed quick actions.</p>
+        <p class="muted small">An administrator is needed to run a command. Available checks and repairs are in <b>Tools</b>.</p>
       </section>
     <?php endif; ?>
     <?php // Phase 5.2: Live Terminal card — present only when terminal.enabled (DEFAULT OFF) and admin.
@@ -200,7 +222,7 @@ function render_agent_workspace(array $ctx): void
   <?php // ── SOFTWARE (Patch status + Third-party apps; render_inventory stays on Overview) ── ?>
   <div class="ws-panel<?= $active === 'software' ? ' active' : '' ?>" id="ws-panel-software"
        role="tabpanel" aria-labelledby="ws-tab-software" data-ws-panel="software">
-    <?php $C['patch'](); $C['winget'](); ?>
+    <?php $C['patch'](); $C['winget'](); if (isset($C['softwareInventory'])) $C['softwareInventory'](); ?>
     <?php // Phase 6.2a: "Security posture" evidence section — DEFAULT-OFF (vuln.enabled); the
     // closure itself gates on cfg() and renders nothing while off. ?>
     <?php if (!empty($C['vuln']) && is_callable($C['vuln'])) { $C['vuln'](); } ?>
@@ -222,9 +244,9 @@ function render_agent_workspace(array $ctx): void
   <div class="ws-panel<?= $active === 'timeline' ? ' active' : '' ?>" id="ws-panel-timeline"
        role="tabpanel" aria-labelledby="ws-tab-timeline" data-ws-panel="timeline">
     <section class="card">
-      <div class="card-head"><h3>Timeline</h3>
+      <div class="card-head"><h3>Activity</h3>
         <button type="button" class="btn-sm btn-ghost" data-tl-refresh>Refresh</button></div>
-      <p class="muted small">Recent activity for this device — jobs, alerts, self-healing, and key admin actions.</p>
+      <p class="muted small">Checks, updates, alerts, repairs, and administrator actions for this device.</p>
       <div class="ws-timeline" data-timeline="<?= $id ?>">
         <ol class="ws-tl-list" data-tl-list></ol>
         <p class="muted small" data-tl-status>Loading…</p>
@@ -242,6 +264,9 @@ function render_agent_workspace(array $ctx): void
   </div>
   <pre id="qa-output" class="mp-code"></pre>
 </section>
+<footer class="ep-footer"><span>Milepost agent <?= e((string)($ctx['agentVersion']??'—')) ?></span><span>Choose a section above to inspect or manage this device.</span></footer>
+</div>
+<script src="assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>" defer></script>
 
 <script>
 /* Phase 5 Tier B — Technician Workspace controller (vanilla JS; textContent/createElement only). */
@@ -249,7 +274,7 @@ function render_agent_workspace(array $ctx): void
   'use strict';
   var AGENT = <?= (int)$id ?>;
   var CSRF  = <?= json_encode($csrf) ?>;
-  var TABS  = ['overview','actions','console','software','scripts','timeline'];
+  var TABS  = ['overview','actions','console','software','scripts','timeline','performance','details'];
 
   function el(tag, cls, txt) { var n = document.createElement(tag); if (cls) n.className = cls;
     if (txt !== undefined && txt !== null) n.textContent = txt; return n; }
@@ -264,6 +289,7 @@ function render_agent_workspace(array $ctx): void
       var on = tabBtns[i].getAttribute('data-ws-tab') === key;
       tabBtns[i].classList.toggle('active', on);
       tabBtns[i].setAttribute('aria-selected', on ? 'true' : 'false');
+      tabBtns[i].tabIndex = on ? 0 : -1;
     }
     for (var j = 0; j < panels.length; j++) {
       panels[j].classList.toggle('active', panels[j].getAttribute('data-ws-panel') === key);
@@ -276,7 +302,17 @@ function render_agent_workspace(array $ctx): void
   }
   for (var t = 0; t < tabBtns.length; t++) {
     tabBtns[t].addEventListener('click', function (ev) { activate(ev.currentTarget.getAttribute('data-ws-tab'), true); });
+    tabBtns[t].addEventListener('keydown', function (ev) {
+      var index = Array.prototype.indexOf.call(tabBtns, ev.currentTarget), next = index;
+      if (ev.key === 'ArrowRight') next = (index + 1) % tabBtns.length;
+      else if (ev.key === 'ArrowLeft') next = (index + tabBtns.length - 1) % tabBtns.length;
+      else if (ev.key === 'Home') next = 0;
+      else if (ev.key === 'End') next = tabBtns.length - 1;
+      else return;
+      ev.preventDefault(); tabBtns[next].focus(); activate(tabBtns[next].getAttribute('data-ws-tab'), true);
+    });
   }
+  document.querySelectorAll('[data-ep-tab]').forEach(function(link) { link.addEventListener('click', function(ev) { ev.preventDefault(); activate(link.dataset.epTab,true); }); });
 
   /* Inject a hidden {tab} into every agent.php POST form so the PRG redirect returns to this tab.
      (Quick Actions use tools_action.php via fetch and are unaffected; archive redirects to index.php
@@ -359,10 +395,10 @@ function render_agent_workspace(array $ctx): void
           return;
         }
         for (var i = 0; i < d.actions.length; i++) qaWrap.appendChild(actionRow(d.actions[i]));
-      }).catch(function () {});
+      }).catch(function () { qaWrap.textContent = 'Tools could not be loaded. Refresh this page to try again.'; });
   }
   function actionRow(a) {
-    var wrapEl = el('div', 'qa-item'), head = el('div', 'qa-head');
+    var wrapEl = el('details', 'qa-item'), head = el('summary', 'qa-head');
     var btn = el('button', 'btn-sm ' + (a.tier === 'read' ? 'btn-ghost' : 'btn-primary'), a.display_name);
     btn.type = 'button';
     var inputs = {}, pbox = el('div', 'qa-params');
@@ -373,11 +409,13 @@ function render_agent_workspace(array $ctx): void
       lab.appendChild(inp); pbox.appendChild(lab); inputs[pm.name] = inp;
     });
     btn.addEventListener('click', function () { runAction(a, inputs, btn); });
-    head.appendChild(btn);
-    head.appendChild(el('span', 'tag ' + (RISK[a.tier] || 'tag-sev-info'), a.tier));
+    head.appendChild(el('strong', null, a.display_name));
+    head.appendChild(el('span', 'tag ' + (RISK[a.tier] || 'tag-sev-info'), {read:'Checks only',standard:'Changes this device',elevated:'Administrator action',destructive:'May interrupt work'}[a.tier] || 'Review before running'));
     if (a.description) head.appendChild(el('span', 'muted small', a.description));
     wrapEl.appendChild(head);
     if ((a.params || []).length) wrapEl.appendChild(pbox);
+    btn.textContent = a.tier === 'read' ? 'Run check' : 'Run reviewed action';
+    wrapEl.appendChild(btn);
     return wrapEl;
   }
   function runAction(a, inputs, btn) {
