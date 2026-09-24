@@ -50,7 +50,7 @@ func enrollBody(enrollKey, agentUID, hostname, osName, osVersion, agentVersion s
 // whitelists it against its own registry (mp_capabilities_registry()), and old portals ignore the
 // unknown key. The Mac agent heartbeats, uploads inventory, and provisions RustDesk remote-in; it
 // still does NOT run jobs, metrics, or self-update, so those keys stay absent.
-var advertisedCapabilities = []string{"heartbeat_presence", "inventory", "macos_rustdesk_remote_in"}
+var advertisedCapabilities = []string{"heartbeat_presence", "inventory", "macos_rustdesk_remote_in", "macos_host_health"}
 
 // heartbeatBody builds the heartbeat payload. Pure. The historical rustdesk_pass key is always empty
 // for Mac 0.3.0; rustdesk_status.remote carries credential presence without exposing its value.

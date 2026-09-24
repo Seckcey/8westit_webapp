@@ -76,9 +76,9 @@ test('served installer is root-gated, integrity-pinned, and writes a 0600 config
     'root daemon must live below a root-owned non-writable runtime directory');
   assert.ok(installer.includes('<string>/Library/Application Support/8WestIT/AgentRuntime/milepost-agent</string>'),
     'LaunchDaemon must execute the protected runtime path');
-  assert.ok(installer.includes('EXPECTED_VERSION="0.3.0"')
+  assert.ok(installer.includes('EXPECTED_VERSION="0.4.0"')
     && installer.includes('milepost-agent (macOS) ${EXPECTED_VERSION}'));
-  assert.match(installer, /presence, inventory, gated Remote In readiness/);
+  assert.match(installer, /presence, inventory, host health, gated Remote In readiness/);
 });
 
 test('hosted and tracked LaunchDaemons execute the same protected root-owned agent path', () => {

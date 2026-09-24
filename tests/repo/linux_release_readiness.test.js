@@ -1,0 +1,272 @@
+'use strict';
+
+/** Linux L1 release bundle and combined-publication guards (test-only). */
+const test = require('node:test');
+const assert = require('node:assert');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const { REPO_ROOT } = require('./_helpers');
+const TOOLS = path.join(REPO_ROOT, 'tools', 'linux-release');
+const COMMIT = '1234567890abcdef1234567890abcdef12345678';
+const VERSION = '0.1.0-1';
+const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const commandAvailable = (command, args = ['--version']) => spawnSync(command, args, { encoding: 'utf8' }).status === 0;
+const haveLinuxPackageTools = process.platform !== 'win32'
+  && commandAvailable('bash', ['--version'])
+  && commandAvailable('dpkg-deb', ['--version'])
+  && commandAvailable('php', ['--version']);
+
+function run(command, args, options = {}) {
+  return spawnSync(command, args, { encoding: 'utf8', ...options });
+}
+
+function makeConfig(root, state = false) {
+  const file = path.join(root, `config-${state === null ? 'absent' : String(state)}.php`);
+  const linux = state === null ? '' : `
+  'linux_agent' => [
+    'enabled' => ${state ? 'true' : 'false'},
+    'package_version' => '0.0.9-1',
+    'sha256_amd64' => '${'a'.repeat(64)}',
+    'sha256_arm64' => '${'b'.repeat(64)}',
+    'future_key' => 'preserve-me',
+  ],`;
+  fs.writeFileSync(file, `<?php
+return [
+  'db' => ['host' => 'private-db', 'pass' => 'fixture'],
+  'feature_that_must_survive' => ['enabled' => true, 'limit' => 17],${linux}
+];
+`);
+  return file;
+}
+
+function makeManifest(bundle, artifacts) {
+  const manifest = {
+    kind: 'milepost-linux-agent-release',
+    schemaVersion: '1.0.0',
+    sourceCommit: COMMIT,
+    agentVersion: '0.1.0',
+    packageVersion: VERSION,
+    artifacts: artifacts.map(({ arch, file, packageName = 'milepost-agent', version = VERSION }) => ({
+      architecture: arch,
+      file: path.basename(file),
+      package: packageName,
+      version,
+      sha256: sha256(file),
+      bytes: fs.statSync(file).size,
+    })),
+  };
+  fs.writeFileSync(path.join(bundle, 'linux-agent-release.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+}
+
+function buildDeb(bundle, arch, { actualVersion = VERSION, ownsConfig = false } = {}) {
+  const root = fs.mkdtempSync(path.join(bundle, `.pkg-${arch}-`));
+  fs.mkdirSync(path.join(root, 'DEBIAN'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'usr', 'lib', 'milepost-agent'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'lib', 'systemd', 'system'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'DEBIAN', 'control'), `Package: milepost-agent
+Version: ${actualVersion}
+Section: admin
+Priority: optional
+Architecture: ${arch}
+Maintainer: Test <test@example.invalid>
+Description: fixture
+`);
+  for (const script of ['preinst', 'postinst', 'prerm', 'postrm']) {
+    const scriptPath = path.join(root, 'DEBIAN', script);
+    fs.writeFileSync(scriptPath, '#!/bin/sh\nexit 0\n');
+    fs.chmodSync(scriptPath, 0o755);
+  }
+  const binary = path.join(root, 'usr', 'lib', 'milepost-agent', 'milepost-agent');
+  fs.writeFileSync(binary, 'fixture binary bytes\n');
+  fs.chmodSync(binary, 0o755);
+  fs.writeFileSync(path.join(root, 'lib', 'systemd', 'system', 'milepost-agent.service'), '[Service]\nExecStart=/usr/lib/milepost-agent/milepost-agent\n');
+  if (ownsConfig) {
+    fs.mkdirSync(path.join(root, 'etc', 'milepost-agent'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'etc', 'milepost-agent', 'config.json'), '{}\n');
+  }
+  const output = path.join(bundle, `milepost-agent-${arch}.deb`);
+  const result = run('dpkg-deb', ['--build', '--root-owner-group', root, output]);
+  fs.rmSync(root, { recursive: true, force: true });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  return output;
+}
+
+function makeBundle(t, overrides = {}) {
+  const bundle = fs.mkdtempSync(path.join(os.tmpdir(), 'milepost-linux-release-'));
+  t.after(() => fs.rmSync(bundle, { recursive: true, force: true }));
+  const amd64 = buildDeb(bundle, 'amd64', overrides.amd64);
+  const arm64 = buildDeb(bundle, 'arm64', overrides.arm64);
+  makeManifest(bundle, [
+    { arch: 'amd64', file: amd64, version: overrides.manifestVersion || VERSION },
+    { arch: 'arm64', file: arm64, version: overrides.manifestVersion || VERSION },
+  ]);
+  return bundle;
+}
+
+test('release tooling is source-bound and publishes packages before the atomic config activation', () => {
+  for (const file of ['release.php', 'build-release.sh', 'validate-bundle.sh', 'prepare-stage.sh',
+    'validate-stage.sh', 'publish-stage.sh']) {
+    assert.ok(fs.existsSync(path.join(TOOLS, file)), `${file} must exist`);
+  }
+  const build = read('tools/linux-release/build-release.sh');
+  assert.match(build, /git rev-parse HEAD[\s\S]*SOURCE_COMMIT/);
+  assert.match(build, /git status --porcelain=v1 --untracked-files=all -- agent-linux/);
+  assert.match(build, /package-deb\.sh" amd64[\s\S]*package-deb\.sh" arm64/);
+
+  const validate = read('tools/linux-release/validate-bundle.sh');
+  assert.doesNotMatch(validate, /dpkg(?:-deb)?\s+(?:--install|-i|--extract|-x)\b/,
+    'release validation must never install or extract an untrusted package root');
+  assert.match(validate, /dpkg-deb --field/);
+  assert.match(validate, /dpkg-deb --contents/);
+  assert.match(validate, /package must not own endpoint configuration/);
+
+  const publish = read('tools/linux-release/publish-stage.sh');
+  assert.match(publish, /DEPLOYED_SHA_FILE[\s\S]*SOURCE_COMMIT/,
+    'publication must bind to the already-deployed combined source commit');
+  const packageMove = publish.indexOf('milepost-agent-amd64.deb"');
+  const activationComment = publish.indexOf('Atomic config rename is deliberately last');
+  const configMove = publish.indexOf('"$tmp_config" "$live_config"');
+  assert.ok(packageMove >= 0 && activationComment > packageMove && configMove > activationComment,
+    'both package paths must be prepared before config atomically enables their public route');
+  assert.match(publish, /validate-stage\.sh[\s\S]*mkdir "\$lock"/,
+    'validation and optimistic config checking must happen before the publication lock/mutations');
+});
+
+test('config renderer handles absent, disabled, and already-enabled baselines without changing unrelated values', (t) => {
+  if (!commandAvailable('php', ['--version'])) return t.skip('PHP CLI unavailable');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'milepost-linux-config-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const bundle = path.join(root, 'bundle');
+  fs.mkdirSync(bundle);
+  const payloadA = path.join(bundle, 'milepost-agent-amd64.deb');
+  const payloadB = path.join(bundle, 'milepost-agent-arm64.deb');
+  fs.writeFileSync(payloadA, 'amd64 reviewed package fixture');
+  fs.writeFileSync(payloadB, 'arm64 reviewed package fixture');
+  makeManifest(bundle, [{ arch: 'amd64', file: payloadA }, { arch: 'arm64', file: payloadB }]);
+  const probe = `
+$base = include $argv[1]; $staged = include $argv[2];
+$linux = $staged['linux_agent']; unset($base['linux_agent'], $staged['linux_agent']);
+echo json_encode(['same' => $base === $staged, 'linux' => $linux], JSON_THROW_ON_ERROR);
+`;
+  for (const state of [null, false, true]) {
+    const base = makeConfig(root, state);
+    const staged = path.join(root, `staged-${state === null ? 'absent' : String(state)}.php`);
+    let result = run('php', [path.join(TOOLS, 'release.php'), 'render-config', bundle, COMMIT, base, staged]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    result = run('php', [path.join(TOOLS, 'release.php'), 'check-config', bundle, COMMIT, base, staged, '-']);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.doesNotMatch(result.stdout + result.stderr, /fixture/,
+      'config validation output must never expose unrelated secrets');
+
+    result = run('php', ['-r', probe, base, staged]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const observed = JSON.parse(result.stdout);
+    assert.equal(observed.same, true);
+    assert.equal(observed.linux.enabled, true);
+    assert.equal(observed.linux.package_version, VERSION);
+    if (state !== null) assert.equal(observed.linux.future_key, 'preserve-me');
+    assert.equal(observed.linux.sha256_amd64, sha256(payloadA));
+    assert.equal(observed.linux.sha256_arm64, sha256(payloadB));
+
+    if (state === false) {
+      fs.appendFileSync(staged, "<?php /* unrelated tamper */\n");
+      result = run('php', [path.join(TOOLS, 'release.php'), 'check-config', bundle, COMMIT, base, staged, '-']);
+      assert.notEqual(result.status, 0, 'a changed or output-producing staged config must fail closed');
+    }
+  }
+});
+
+test('bundle validator accepts both reviewed packages and rejects corruption or a missing architecture',
+  { skip: !haveLinuxPackageTools && 'Linux dpkg-deb/bash/PHP tools unavailable' }, (t) => {
+    const bundle = makeBundle(t);
+    const validator = path.join(TOOLS, 'validate-bundle.sh');
+    let result = run('bash', [validator, bundle, COMMIT]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+
+    fs.appendFileSync(path.join(bundle, 'milepost-agent-amd64.deb'), 'corrupt');
+    result = run('bash', [validator, bundle, COMMIT]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /size mismatch|SHA-256 mismatch/);
+
+    const fresh = makeBundle(t);
+    fs.rmSync(path.join(fresh, 'milepost-agent-arm64.deb'));
+    result = run('bash', [validator, fresh, COMMIT]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /missing or unsafe/);
+  });
+
+test('bundle validator rejects mismatched Debian metadata and package-owned endpoint config',
+  { skip: !haveLinuxPackageTools && 'Linux dpkg-deb/bash/PHP tools unavailable' }, (t) => {
+    const wrongVersion = makeBundle(t, { arm64: { actualVersion: '0.1.0-2' } });
+    let result = run('bash', [path.join(TOOLS, 'validate-bundle.sh'), wrongVersion, COMMIT]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Debian metadata mismatch/);
+
+    const ownsConfig = makeBundle(t, { amd64: { ownsConfig: true } });
+    result = run('bash', [path.join(TOOLS, 'validate-bundle.sh'), ownsConfig, COMMIT]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /must not own endpoint configuration/);
+  });
+
+test('publisher makes packages service-readable, preserves config, and refuses a stale baseline before mutation',
+  { skip: !haveLinuxPackageTools && 'Linux dpkg-deb/bash/PHP tools unavailable' }, (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'milepost-linux-publish-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const bundle = makeBundle(t);
+    const portal = path.join(root, 'portal');
+    const backup = path.join(root, 'backups');
+    const stage = path.join(root, 'stage');
+    const shaFile = path.join(root, 'current-sha');
+    const operationLock = path.join(root, 'production-operation.lock');
+    fs.mkdirSync(path.join(portal, 'config'), { recursive: true });
+    fs.mkdirSync(backup);
+    const config = makeConfig(path.join(portal, 'config'), null);
+    fs.renameSync(config, path.join(portal, 'config', 'config.php'));
+    fs.writeFileSync(shaFile, `${COMMIT}\n`);
+
+    let result = run('bash', [path.join(TOOLS, 'prepare-stage.sh'), bundle,
+      path.join(portal, 'config', 'config.php'), COMMIT, stage]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    result = run('bash', [path.join(TOOLS, 'publish-stage.sh'), stage, portal, backup, shaFile, COMMIT, operationLock]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+
+    for (const dir of [path.join(portal, 'installers'), path.join(portal, 'installers', 'linux')]) {
+      assert.equal(fs.statSync(dir).mode & 0o777, 0o755,
+        'the web-service account must be able to traverse the non-public package directory');
+    }
+    for (const arch of ['amd64', 'arm64']) {
+      assert.equal(fs.statSync(path.join(portal, 'installers', 'linux', `milepost-agent-${arch}.deb`)).mode & 0o777,
+        0o644, 'the web-service account must be able to read the reviewed package');
+    }
+    const probe = run('php', ['-r', '$c=include $argv[1]; echo json_encode($c);',
+      path.join(portal, 'config', 'config.php')]);
+    assert.equal(probe.status, 0, probe.stdout + probe.stderr);
+    const published = JSON.parse(probe.stdout);
+    assert.equal(published.linux_agent.enabled, true);
+    assert.deepEqual(published.feature_that_must_survive, { enabled: true, limit: 17 });
+    assert.equal(published.db.pass, 'fixture');
+    assert.ok(fs.readdirSync(backup).some((name) => name.startsWith('linux-agent-')),
+      'publication must retain private rollback material');
+
+    const stalePortal = path.join(root, 'stale-portal');
+    const staleStage = path.join(root, 'stale-stage');
+    fs.mkdirSync(path.join(stalePortal, 'config'), { recursive: true });
+    const staleGenerated = makeConfig(path.join(stalePortal, 'config'), null);
+    const staleConfig = path.join(stalePortal, 'config', 'config.php');
+    fs.renameSync(staleGenerated, staleConfig);
+    result = run('bash', [path.join(TOOLS, 'prepare-stage.sh'), bundle, staleConfig, COMMIT, staleStage]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    fs.appendFileSync(staleConfig, "\n// coordinated config change after staging\n");
+    const staleBytes = fs.readFileSync(staleConfig);
+    result = run('bash', [path.join(TOOLS, 'publish-stage.sh'), staleStage, stalePortal, backup,
+      shaFile, COMMIT, operationLock]);
+    assert.notEqual(result.status, 0, 'publisher must refuse a config changed after staging');
+    assert.deepEqual(fs.readFileSync(staleConfig), staleBytes, 'refusal must preserve the newer live config bytes');
+    assert.equal(fs.existsSync(path.join(stalePortal, 'installers')), false,
+      'stale config refusal must happen before placing either package');
+  });

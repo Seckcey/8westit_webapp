@@ -34,6 +34,7 @@ function mp_capabilities_registry(): array
         'inventory'          => ['label' => 'Hardware/software inventory',   'platforms' => ['windows', 'macos', 'linux'], 'min_version' => null],
         // 0.1.0 = the first Linux build shipping the bounded, read-only host-health inventory.
         'linux_host_health'  => ['label' => 'Linux host health inventory',   'platforms' => ['linux'],          'min_version' => '0.1.0'],
+        'macos_host_health'  => ['label' => 'Mac health and security posture', 'platforms' => ['macos'],         'min_version' => '0.4.0'],
         'powershell_jobs'    => ['label' => 'Job polling + PowerShell',      'platforms' => ['windows'],        'min_version' => null],
         'metrics_stream'     => ['label' => 'Metric series streaming',       'platforms' => ['windows'],        'min_version' => null],
         // 1.6.0 = rustdesk_agent_min_version() (portal/lib/rustdesk.php) — documented in code.
@@ -155,7 +156,7 @@ function mp_agent_has_capability(array $agentRow, string $capability): bool
 /** The closed platform vocabulary. `unknown` is an explicit quarantine state. */
 function mp_platform_values(): array
 {
-    return ['windows', 'macos', 'linux', 'unknown'];
+    return ['windows', 'macos', 'linux', 'android', 'unknown'];
 }
 
 /**
@@ -171,6 +172,8 @@ function mp_platform_from_os_name(string $osName): string
     if ($os === '') return 'unknown';
 
     $families = [];
+    // Android is a separate managed-device platform. It never inherits Linux or Windows actions.
+    if (preg_match('/\bandroid\b/', $os) === 1) $families[] = 'android';
     if (strpos($os, 'windows') !== false) $families[] = 'windows';
     if (strpos($os, 'macos') !== false
         || strpos($os, 'mac os') !== false
@@ -213,6 +216,13 @@ function mp_agent_supports_capability(array $agentRow, string $capability): bool
     if (!is_array($meta)) return false;
     $platform = mp_agent_platform($agentRow);
     if ($platform === 'unknown' || !in_array($platform, $meta['platforms'], true)) return false;
+    // Mac health v1 ships in 0.4.0. Its new ingestion contract requires a stable, supported build.
+    // Other legacy capabilities retain their existing version/authorization contracts.
+    if ($capability === 'macos_host_health') {
+        $version = trim((string)($agentRow['agent_version'] ?? ''));
+        if (preg_match('/^\d+\.\d+\.\d+$/D', $version) !== 1
+            || version_compare($version, (string)$meta['min_version'], '<')) return false;
+    }
     return mp_agent_has_capability($agentRow, $capability);
 }
 

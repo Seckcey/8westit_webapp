@@ -66,6 +66,10 @@ new endpoint file that is not added here — or that matches no known auth class
 | Endpoint | Class | Purpose |
 |---|---|---|
 | `audit_export.php` | session-page-admin | Audit-trail CSV export (read-only; same filters as the page; capped, honest-empty). |
+| `android_devices.php` | session-page-admin | Customer-owned Android inventory and visible connection setup. Read-only page; no enrollment, policy, command, remote-control or wipe action. |
+| `api/admin/android_status.php` | session-page-admin | GET-only tenant-owned connection status. No credential, token or provider payload is returned. |
+| `api/admin/android_mapping.php` | session-page-admin | POST-only, CSRF-protected local enterprise mapping. Rechecks active tenant and locked canonical customer against the trusted operator binding. Creates no Google object. |
+| `api/admin/android_sync.php` | session-page-admin | POST-only, CSRF-protected bounded read from Google. Rechecks tenant, customer, binding and sync revision before replacing a complete local inventory snapshot. Partial results preserve previous inventory. |
 | `audit_trail.php` | session-page-admin | Fleet-wide audit-trail review (read-only; filterable; exposes usernames/IPs, hence admin). |
 | `automation_approvals.php` | session-page-admin | Version-bound automation approval gate (Phase 4A.4). |
 | `repair_reconciliation.php` | session-page-admin | Read-only review and deliberate, default-off POST closeout for four pinned historical jobs. CSRF plus single-use server review token; current admin and exact evidence rechecked under device ownership locks. Appends a cessation receipt and audit; cannot run a command, alter the original result, or grant repair permission. |

@@ -50,7 +50,7 @@ if (!@mkdir($root . '/portal/lib', 0700, true) || !@mkdir($root . '/portal/confi
     fwrite(STDERR, "could not create private fixture tree\n"); exit(2);
 }
 $portal = dirname(__DIR__);
-foreach (['bootstrap.php', 'tenancy.php', 'capabilities.php', 'inventory.php'] as $file) {
+foreach (['bootstrap.php', 'tenancy.php', 'capabilities.php', 'inventory.php', 'macos_health.php'] as $file) {
     if (!@copy($portal . '/lib/' . $file, $root . '/portal/lib/' . $file)) {
         fwrite(STDERR, "fixture copy failed\n"); exit(2);
     }
@@ -99,6 +99,10 @@ try {
     $columnExists->execute(['agents', 'auth_token_hash']);
     if ((int)$columnExists->fetchColumn() === 0) {
         $pdo->exec("ALTER TABLE agents ADD COLUMN auth_token_hash CHAR(64) NOT NULL DEFAULT ''");
+    }
+    $columnExists->execute(['agents', 'agent_version']);
+    if ((int)$columnExists->fetchColumn() === 0) {
+        $pdo->exec("ALTER TABLE agents ADD COLUMN agent_version VARCHAR(32) NOT NULL DEFAULT ''");
     }
     $columnExists->execute(['agents', 'os_name']);
     if ((int)$columnExists->fetchColumn() === 0) {

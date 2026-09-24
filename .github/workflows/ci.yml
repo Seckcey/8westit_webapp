@@ -59,7 +59,8 @@ jobs:
     env:
       MILEPOST_CI_PLAN: ${{ needs.scope.outputs.plan }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Full protected-migration coverage now exceeds ten minutes on hosted runners.
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -225,12 +226,22 @@ jobs:
             'tools/deploy/tests/run_scenarios.sh'
             'tools/deploy/validate_gate.sh'
             'tools/deploy/verify_archive.sh'
+            'tools/linux-release/build-release.sh'
+            'tools/linux-release/prepare-stage.sh'
+            'tools/linux-release/publish-stage.sh'
+            'tools/linux-release/validate-bundle.sh'
+            'tools/linux-release/validate-stage.sh'
+            'tools/mac-release/build-release.sh'
+            'tools/mac-release/prepare-stage.sh'
+            'tools/mac-release/publish-stage.sh'
+            'tools/mac-release/validate-bundle.sh'
+            'tools/mac-release/validate-stage.sh'
           )
 
           tracked_unsorted="$work_dir/tracked-shell-scripts.unsorted"
           tracked_sorted="$work_dir/tracked-shell-scripts.sorted"
           git ls-files -z 'agent-linux/packaging/*' 'agent-linux/scripts/*.sh' \
-            'agent-mac/*.sh' 'tools/deploy/*.sh' 'tools/deploy/tests/*.sh' > "$tracked_unsorted"
+            'agent-mac/*.sh' 'tools/deploy/*.sh' 'tools/deploy/tests/*.sh' 'tools/linux-release/*.sh' 'tools/mac-release/*.sh' > "$tracked_unsorted"
           LC_ALL=C sort -z "$tracked_unsorted" > "$tracked_sorted"
           mapfile -d '' -t tracked_scripts < "$tracked_sorted"
 
@@ -367,13 +378,15 @@ jobs:
           php tools/deploy/tests/bitdefender_customer_deployments_verifier_test.php
           php portal/tests/bitdefender_workspace_store_test.php
 
-      - name: Run Linux L1 portal tests (PHP, DB-free + SQLite)
+      - name: Run device platform portal tests (PHP, DB-free + SQLite)
         shell: bash
         run: |
           set -euo pipefail
           php portal/tests/capabilities_test.php
           php portal/tests/inventory_test.php
           php portal/tests/linux_installer_test.php
+          php portal/tests/macos_health_test.php
+          php portal/tests/android_management_test.php
 
       - name: Run targeted agent-update safety tests (PHP, DB-free)
         shell: bash
@@ -657,6 +670,7 @@ jobs:
           set -euo pipefail
           php portal/tests/remote_readiness_db_test.php
           php portal/tests/tenancy_db_test.php
+          php portal/tests/android_management_mysql_test.php
           php portal/tests/bitdefender_deployments_migration_mysql_test.php
           php portal/tests/bitdefender_customer_deployments_migration_mysql_test.php
           php tools/deploy/tests/self_healing_v2_migration_db_test.php

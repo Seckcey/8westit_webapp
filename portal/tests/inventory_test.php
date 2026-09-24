@@ -224,7 +224,7 @@ $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
 $pdo->exec('CREATE TABLE tenants (id INTEGER PRIMARY KEY, status TEXT NOT NULL)');
 $pdo->exec('CREATE TABLE agents (
     id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, is_archived INTEGER NOT NULL, auth_token_hash TEXT NOT NULL,
-    os_name TEXT NOT NULL, capabilities_json TEXT NULL
+    os_name TEXT NOT NULL, capabilities_json TEXT NULL, agent_version TEXT NOT NULL DEFAULT \'\'
 )');
 $pdo->exec('CREATE TABLE inventory (agent_id INTEGER PRIMARY KEY, data_json TEXT NOT NULL, updated_at TEXT NOT NULL)');
 $pdo->exec("INSERT INTO tenants (id,status) VALUES (1,'active'),(2,'active'),(3,'active')");
@@ -265,6 +265,48 @@ $pdo->prepare('UPDATE tenants SET status=? WHERE id=2')->execute(['active']);
 $pdo->prepare('UPDATE agents SET is_archived=1 WHERE id=10')->execute();
 inv_check(inv_throws(fn() => mp_inventory_store($pdo, $agent, 2, []), TenantLifecycleInvalid::class),
     'D7 an archived agent cannot store inventory');
+
+// Mac reports share the authenticated inventory route but have an independent capability.
+$mac = ['macos_health' => ['schema' => 'milepost.macos_health.v1',
+    'uptime_seconds' => 3600, 'memory_total_bytes' => 8589934592,
+    'memory_available_bytes' => 4294967296, 'load_1m' => 0.5, 'load_5m' => 0.4,
+    'load_15m' => 0.3, 'filevault_enabled' => true, 'sip_enabled' => null,
+    'application_firewall_enabled' => false, 'collection_status' => [],
+    'invented_private_data' => 'discard']];
+$macNormalized = mp_inventory_normalize($mac, 'macos', false, true);
+inv_check(!isset($macNormalized['macos_health']['invented_private_data'])
+    && $macNormalized['macos_health']['filevault_enabled'] === true,
+    'E1 authorized Mac health normalizes without retaining unknown fields');
+foreach (['windows', 'linux', 'android', 'unknown'] as $wrongPlatform) {
+    inv_check(inv_throws(fn() => mp_inventory_normalize($mac, $wrongPlatform, true, true)),
+        'E2 other platforms cannot claim Mac health: ' . $wrongPlatform);
+}
+inv_check(inv_throws(fn() => mp_inventory_normalize($mac, 'macos', false, false)),
+    'E3 Mac health without an advertised capability is refused');
+ob_start(); render_inventory($macNormalized, 'macos'); $macHtml = ob_get_clean();
+inv_check(str_contains($macHtml, 'Mac health snapshot') && str_contains($macHtml, 'Unknown')
+    && str_contains($macHtml, '>Off<') && str_contains($macHtml, '>On<'),
+    'E4 Mac renderer distinguishes enabled, disabled and unknown security facts');
+ob_start(); render_inventory($macNormalized, 'linux'); $wrongHtml = ob_get_clean();
+inv_check(!str_contains($wrongHtml, 'Mac health snapshot'),
+    'E5 Mac section never appears on another platform');
+$pdo->prepare('UPDATE agents SET is_archived=0, os_name=?, capabilities_json=?, agent_version=? WHERE id=10')
+    ->execute(['macOS', '["macos_host_health"]', '0.4.0']);
+mp_inventory_store($pdo, $agent, 2, $macNormalized);
+$macStored = $pdo->query('SELECT data_json FROM inventory WHERE agent_id=10')->fetchColumn();
+$pdo->exec("UPDATE agents SET agent_version='0.3.0' WHERE id=10");
+inv_check(inv_throws(fn() => mp_inventory_store($pdo, $agent, 2, $macNormalized), TenantLifecycleInvalid::class)
+    && $pdo->query('SELECT data_json FROM inventory WHERE agent_id=10')->fetchColumn() === $macStored,
+    'E6a version rollback before the write cannot persist stale Mac health');
+$pdo->exec("UPDATE agents SET agent_version='0.4.0' WHERE id=10");
+$pdo->prepare('UPDATE agents SET capabilities_json=? WHERE id=10')->execute(['[]']);
+inv_check(inv_throws(fn() => mp_inventory_store($pdo, $agent, 2, $macNormalized), TenantLifecycleInvalid::class)
+    && $pdo->query('SELECT data_json FROM inventory WHERE agent_id=10')->fetchColumn() === $macStored,
+    'E6 capability revocation before the write cannot persist stale Mac health');
+$pdo->prepare('UPDATE agents SET capabilities_json=?, os_name=? WHERE id=10')
+    ->execute(['["macos_host_health"]', 'Android 16']);
+inv_check(inv_throws(fn() => mp_inventory_store($pdo, $agent, 2, $macNormalized), TenantLifecycleInvalid::class),
+    'E7 platform changes before the write cannot persist stale Mac health');
 
 echo "\n" . ($fail === 0 ? 'INVENTORY TESTS PASSED' : 'INVENTORY TESTS FAILED')
     . " ($pass pass, $fail fail)\n";

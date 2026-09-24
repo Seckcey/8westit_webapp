@@ -1,7 +1,9 @@
 # Linux agent L1 contract and release gates
 
-**Status (2026-08-16): implementation candidate, default off, not released.** Code and tests do not
-authorize package publication, configuration activation, a production deployment, or customer enrollment.
+**Status (2026-09-23): combined-release candidate, not yet deployed.** The repository now has a bounded,
+source-commit-bound path to build, validate, stage, and publish both Debian packages while enabling the
+delivery switch in the same combined Mac/Linux/Android deployment. Code and tests still do not themselves
+authorize a production deployment or customer enrollment.
 
 ## Product boundary
 
@@ -110,6 +112,78 @@ Both the hosted bootstrap and explicit manual `--replace-config` recovery clear 
 before an authorized start. Manual replacement starts an existing inactive installation by default; its
 `--no-start` option deliberately stages recovery without enrolling.
 
+## Combined release preparation and publication
+
+The protected portal release deliberately excludes `config.php`, `installers/**`, and binary artifacts.
+Linux therefore uses the companion tooling in `tools/linux-release/` immediately after the matching portal
+release, inside the same authorized deployment session. It does not change the protected workflow or create
+a separate Linux toggle deployment.
+
+On Coastline, from a clean checkout whose `HEAD` is the reviewed combined commit:
+
+```sh
+tools/linux-release/build-release.sh "$REVIEWED_COMMIT" 0.1.0-1 /private/new-linux-bundle
+```
+
+The output contains the two canonical delivery packages and `linux-agent-release.json`. The manifest binds
+the hashes, sizes, Debian metadata, package version, and both architectures to the exact 40-hex combined
+source commit. Validation uses `dpkg-deb` only to read archive metadata and listings. It never installs a
+package, extracts a package root, or executes a maintainer script or payload.
+
+After the protected portal release has advanced production to that exact commit, prepare a private stage on
+the deployment host using the live protected config as its base:
+
+```sh
+tools/linux-release/prepare-stage.sh \
+  /private/new-linux-bundle \
+  /absolute/portal-root/config/config.php \
+  "$REVIEWED_COMMIT" \
+  /private/new-linux-stage
+```
+
+The stage is mode `0700` and contains a production-config copy, so it must stay outside any served or shared
+directory. If `linux_agent` is absent, the renderer creates the exact enabled block. If the block is present,
+its switch must be a literal boolean: `false` becomes enabled for the first release, while `true` stays
+enabled for a future source-bound package upgrade. Malformed present values refuse. The renderer changes only
+`linux_agent.enabled`, `package_version`, and the two SHA-256 pins, preserves every other config value
+(including unknown future Linux keys), and emits no secret values. `validate-stage.sh` rechecks that semantic
+transition and the packages before publication.
+
+Publish that stage in the same deployment session:
+
+```sh
+tools/linux-release/publish-stage.sh \
+  /private/new-linux-stage \
+  /absolute/portal-root \
+  /absolute/private-backup-root \
+  /absolute/deploy-state/current-sha \
+  "$REVIEWED_COMMIT" \
+  /absolute/shared-production-operation.lock
+```
+
+Resolve the portal, backup, deployed-SHA, and shared operation-lock paths from the active production receiver
+configuration; never guess them from a historical checkout. The backup and stage must be outside the portal
+root. Publication refuses broad, relative, linked, missing, stale-config, or source-mismatched targets. It
+validates before locking, acquires the shared production-operation lock, then revalidates the live config and
+deployed SHA both after the lock and immediately before live renames. It takes a private rollback copy, makes
+the non-public installer path service-traversable (`0755`) with world-readable packages, moves both packages
+into their canonical paths, and atomically replaces `config.php` last. The delivery endpoint therefore cannot
+become enabled with a missing or unpinned architecture. The deployed-SHA file must already contain the same
+combined commit recorded by the package manifest, which prevents packages from one source revision being
+activated with portal code from another.
+
+The first release starts from an absent or disabled Linux block, so packages are fully in place before the
+route becomes public. A later already-enabled upgrade replaces two canonical package files before installing
+their new pins; during that short bounded interval, a download can fail closed with HTTP 503 because the old
+pin no longer matches. Schedule upgrades in a quiet window and retry after the publish receipt. Never weaken
+the hash check to avoid that fail-closed interval.
+
+Keep the emitted backup and receipt through acceptance. If publication fails before the final config rename,
+the old disabled config remains authoritative even if reviewed packages have been placed. After publication,
+verify both on-disk package hashes and the enabled config through the helper, then perform signed-in Add
+Computers acceptance for both architectures. Remove the private stage only after that acceptance and the
+rollback location have been recorded.
+
 Ordinary package removal preserves configuration, bearer identity, and any local enrollment block for safe
 reinstall. Purge removes local identity only after the operator archives/revokes the endpoint in Milepost and
 rotates any compromised enrollment key; deleting local files does not revoke the server token.
@@ -139,5 +213,7 @@ Release gates, still human and deliberately separate:
    same-version reinstall, version upgrade with identity preservation, removal, and operator-authorized purge.
 5. Run one `amd64` and one `arm64` canary for at least two inventory cycles; verify portal receipt time,
    capability visibility, no secret in journal/process argv/audit, and no unexpected outbound/inbound socket.
-6. Only then place artifacts, set both pins/version, enable `linux_agent`, and perform signed-in Add Computers
-   acceptance. A green CI run or merged commit is not release approval.
+6. In the first combined Mac/Linux/Android deployment, use the source-bound stage/publish helper to place both
+   artifacts, set both pins/version, and enable `linux_agent` atomically; then perform signed-in Add Computers
+   acceptance. Do not defer Linux enablement to a separate toggle PR or deployment. A green CI run or merged
+   commit is not release approval.

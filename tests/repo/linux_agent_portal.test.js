@@ -53,7 +53,7 @@ test('inventory is bounded, allowlisted, platform-honest, and stored behind tena
   const store = INVENTORY.slice(INVENTORY.indexOf('function mp_inventory_store'));
   assert.doesNotMatch(store, /SELECT\s+(?:\*|a\.\*)\s+FROM agents/i,
     'inventory authorization must not pull RustDesk or other unrelated secret-bearing columns');
-  assert.match(store, /SELECT id, os_name, capabilities_json FROM agents/,
+  assert.match(store, /SELECT id, os_name, capabilities_json, agent_version FROM agents/,
     'locked reauthorization reads only the minimum current policy projection');
   const active = store.indexOf('mp_active_tenant_write');
   const agent = store.indexOf('FROM agents');

@@ -1,5 +1,11 @@
 # macOS and Linux agent game plan
 
+**2026-09-23 owner update:** Linux activation and the next Mac/Android slice are authorized together
+on `codex/device-agents-next-slice-20260923`, with one combined deployment. Linux installer publication,
+reviewed package pins, and `linux_agent.enabled = true` are required release deliverables. Mac health
+work proceeds independently of Jamf and Remote In. The older sequencing and separate approval language
+below is historical; current scope and acceptance are in [DEVICE_AGENTS_NEXT_SLICE.md](DEVICE_AGENTS_NEXT_SLICE.md).
+
 **Status (2026-08-16): the safety foundation and Mac M1 code are merged; Linux L1 remains a default-off
 implementation candidate, and neither platform is released.** This document supersedes the forward-looking
 parts of `PHASE_7_MAC_COVERAGE_PLAN.md`. It does not authorize an agent rollout, a database migration, a

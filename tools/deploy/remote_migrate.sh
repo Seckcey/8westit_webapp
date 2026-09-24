@@ -212,6 +212,7 @@ case "$MIG_ID" in
   "$MPM_ID_REPAIR_RECONCILIATION") APPLIER="$HERE/apply_repair_reconciliation_migration.php" ;;
   "$MPM_ID_ALERT_IGNORES") APPLIER="$HERE/apply_alert_ignores_migration.php" ;;
   "$MPM_ID_CENTRAL_DEVICES") APPLIER="$HERE/apply_central_devices_migration.php" ;;
+  "$MPM_ID_ANDROID_DEVICE_MANAGEMENT") APPLIER="$HERE/apply_android_device_management_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
 
@@ -228,6 +229,10 @@ fi
 if [[ "$MIG_ID" == "$MPM_ID_CENTRAL_DEVICES" ]]; then
   [[ -f "$APPLIER" && -f "$HERE/central_devices_migration_contract.php" ]] \
     || mp_die "Central migration tools are absent: refused"
+fi
+
+if [[ "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" ]]; then
+  [[ -f "$APPLIER" ]] || mp_die "Android device management migration tool is absent: refused"
 fi
 
 # Independent payload pin verification (full + executable-section SHA-256, size cap, regular file).
@@ -350,6 +355,9 @@ if [[ "$MODE" == "audit" ]]; then
     mp_log "  scope        : all six tables, columns, indexes, composite foreign keys and check constraints are verified by the checksum-pinned applier; $TABLE is the pinned anchor only"
   elif [[ "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ]]; then
     mp_log "  action       : would add the nullable diagnostic workflow marker and exact workflow ledger after verified backup; no work, approval, ticket, or invoice created"
+  elif [[ "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" ]]; then
+    mp_log "  action       : would CREATE the two additive tenant-owned Android enterprise mapping and device tables after a verified backup"
+    mp_log "  scope        : both tables, every column/index/foreign key, and the empty S0/S2 transition are checksum-pinned; no enterprise, device, enrollment token, command, job, or activation is created"
   else
     mp_log "  action       : would CREATE TABLE IF NOT EXISTS $TABLE (additive; inserts no rows) after a verified backup"
   fi
@@ -398,6 +406,9 @@ PRE_ROWS_ARE_WESTY_DIAG_FOLLOWUPS_OBJECTS="$(pre_field row_count_is_westy_diag_f
 PRE_MARKED_SESSIONS="$(pre_field marked_sessions)"
 PRE_WORKFLOWS_ROWS="$(pre_field workflows_row_count)"
 PRE_ROWS_ARE_WESTY_WORKFLOW_OBJECTS="$(pre_field row_count_is_westy_workflow_object_count)"
+PRE_ANDROID_MAPPINGS_ROWS="$(pre_field mappings_row_count)"
+PRE_ANDROID_DEVICES_ROWS="$(pre_field devices_row_count)"
+PRE_ROWS_ARE_ANDROID_OBJECTS="$(pre_field row_count_is_android_object_count)"
 
 # Find a prior receipt for THIS migration + pinned checksum whose verification passed. Values are passed as
 # arguments to PHP (never interpolated into the code string).
@@ -1703,6 +1714,27 @@ elif [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" ]]; then
   else
     mp_die "REFUSED: Westy diagnostics follow-ups recovery state is not an admitted S0 state without a receipt - manual review required"
   fi
+elif [[ "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" ]]; then
+  # A receipted exact S2 may legitimately contain enrolled enterprises/devices later. Before the first
+  # receipt, only pristine S0 is admitted; any one-table prefix or schema mismatch requires manual review.
+  if ANDROID_RECEIPT="$(find_strong_migration_receipt "$MIG_ID")"; then
+    if [[ "$PRE_RECOVERY_STATE" == "S2" && "$PRE_EXISTS" == "true" \
+          && "$PRE_SCHEMA_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+          && "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" \
+          && "$PRE_ROWS" =~ ^[0-9]+$ && "$PRE_ANDROID_MAPPINGS_ROWS" =~ ^[0-9]+$ \
+          && "$PRE_ANDROID_DEVICES_ROWS" =~ ^[0-9]+$ && "$PRE_ROWS_ARE_ANDROID_OBJECTS" == "true" ]]; then
+      mp_log "MIGRATION ALREADY APPLIED: Android device management S2 is exact with a matching receipt (${PRE_ANDROID_MAPPINGS_ROWS} enterprise mappings and ${PRE_ANDROID_DEVICES_ROWS} devices preserved)."
+      mp_log "  receipt: $(basename "$ANDROID_RECEIPT")"
+      exit 0
+    fi
+    mp_die "REFUSED: receipted Android device management schema no longer matches pinned S2 - manual review required"
+  fi
+  [[ "$PRE_RECOVERY_STATE" == "S0" && "$PRE_EXISTS" == "false" \
+     && "$PRE_SCHEMA_OK" == "false" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+     && "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" \
+     && "$PRE_ROWS" == "0" && "$PRE_ANDROID_MAPPINGS_ROWS" == "0" \
+     && "$PRE_ANDROID_DEVICES_ROWS" == "0" && "$PRE_ROWS_ARE_ANDROID_OBJECTS" == "true" ]] \
+    || mp_die "REFUSED: Android device management requires pristine S0 before first apply; partial, populated, or drifted state needs manual review"
 elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" && "$PRE_EXISTS" == "true" ]]; then
   if [[ "$PRE_SCHEMA_OK" == "true" && "$PRE_ROWS" == "0" ]] && RECEIPT="$(find_matching_receipt)"; then
     mp_log "MIGRATION ALREADY APPLIED: $TABLE exists with the exact empty schema and a matching receipt."
@@ -1870,7 +1902,8 @@ if [[ ( "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARD
         || "$MIG_ID" == "$MPM_ID_WESTY_FAILURE_OUTBOX" \
         || "$MIG_ID" == "$MPM_ID_WESTY_DIAGNOSTICS" \
         || "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" \
-        || "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ) \
+        || "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" \
+        || "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" ) \
       && "${ONBOARDING_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_CLIENT_PARTIAL_RECOVERY:-false}" != "true" \
@@ -2091,6 +2124,26 @@ if [[ "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ]]; then
      && "$APPLY_ROWS_ARE_WESTY_ALERT_WORKFLOWS_OBJECTS" == "true" ]] \
     || mp_die "migration verification failed after apply - the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
+if [[ "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" ]]; then
+  # The first protected apply must finish at exact empty S2 before its receipt becomes authority.
+  # shellcheck disable=SC2016
+  android_apply_field() { printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '$j=json_decode(stream_get_contents(STDIN),true);$k=$argv[1];echo is_bool($j[$k]??null)?($j[$k]?"true":"false"):(string)($j[$k]??"");' "$1"; }
+  APPLY_ANDROID_RECOVERY_STATE="$(android_apply_field recovery_state)"
+  APPLY_ANDROID_EXISTS="$(android_apply_field table_exists)"
+  APPLY_ANDROID_SCHEMA_OK="$(android_apply_field schema_ok)"
+  APPLY_ANDROID_PARTIAL_CREATE_OK="$(android_apply_field partial_create_ok)"
+  APPLY_ANDROID_DRIFT="$(android_apply_field drift)"
+  APPLY_ANDROID_PREREQUISITES_OK="$(android_apply_field prerequisites_ok)"
+  APPLY_ANDROID_MAPPINGS_ROWS="$(android_apply_field mappings_row_count)"
+  APPLY_ANDROID_DEVICES_ROWS="$(android_apply_field devices_row_count)"
+  APPLY_ROWS_ARE_ANDROID_OBJECTS="$(android_apply_field row_count_is_android_object_count)"
+  [[ "$apply_rows" == "0" && "$APPLY_ANDROID_RECOVERY_STATE" == "S2" \
+     && "$APPLY_ANDROID_EXISTS" == "true" && "$APPLY_ANDROID_SCHEMA_OK" == "true" \
+     && "$APPLY_ANDROID_PARTIAL_CREATE_OK" == "false" && "$APPLY_ANDROID_DRIFT" == "false" \
+     && "$APPLY_ANDROID_PREREQUISITES_OK" == "true" && "$APPLY_ANDROID_MAPPINGS_ROWS" == "0" \
+     && "$APPLY_ANDROID_DEVICES_ROWS" == "0" && "$APPLY_ROWS_ARE_ANDROID_OBJECTS" == "true" ]] \
+    || mp_die "migration verification failed after Android device management apply - the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
+fi
 if [[ "$MIG_ID" == "$MPM_ID_MANAGED_PROVIDERS" ]]; then
   # The app's pre-existing identities/events are retained by the pinned applier.
   # shellcheck disable=SC2016  # single-quoted PHP variables are intentional
@@ -2114,7 +2167,8 @@ if [[ ( "$MIG_ID" == "$MPM_ID_PHASE4A4" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISIO
        || "$MIG_ID" == "$MPM_ID_WESTY_FAILURE_OUTBOX" \
        || "$MIG_ID" == "$MPM_ID_WESTY_DIAGNOSTICS" \
        || "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" \
-        || "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ) \
+        || "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" \
+        || "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" ) \
        && "$apply_rows" != "0" ]]; then
   mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
@@ -2173,6 +2227,8 @@ elif [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" ]]; then
   mp_log "MIGRATION APPLIED: session-owned append-only follow-up ledger verified exact at empty S1 (no follow-up, probe, session, report, or permission change created)."
 elif [[ "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ]]; then
   mp_log "MIGRATION APPLIED: nullable session marker and workflow ledger verified exact at empty S2; existing sessions preserved; no workflow, approval, command, ticket, invoice, or message created."
+elif [[ "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" ]]; then
+  mp_log "MIGRATION APPLIED: Android enterprise mapping and device tables verified exact at empty S2 (no enterprise, device, enrollment token, command, job, or activation created)."
 else
   mp_log "MIGRATION APPLIED: $TABLE created (additive; zero rows), schema verified exact."
 fi

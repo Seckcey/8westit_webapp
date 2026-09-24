@@ -47,14 +47,14 @@ function mp_mac_installer_script(
 
     $template = <<<'BASH'
 #!/bin/bash
-# Milepost macOS agent installer (Mac M1 0.3.0 — presence, inventory, gated Remote In readiness).
+# Milepost macOS agent installer (0.4.0 — presence, inventory, host health, gated Remote In readiness).
 # Delivered by mac-install.php. The enrollment key is fetched over a short-lived, ticket-authed
 # request and written only to a root-only config — it is never in this URL.
 set -euo pipefail
 
 BASE='__MP_BASE_URL__'
 TICKET='__MP_INSTALL_TICKET__'
-EXPECTED_VERSION="0.3.0"
+EXPECTED_VERSION="0.4.0"
 EXPECTED_SHA_ARM64="__MP_SHA_ARM64__"
 EXPECTED_SHA_AMD64="__MP_SHA_AMD64__"
 LABEL="com.8westit.agent"

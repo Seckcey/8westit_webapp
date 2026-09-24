@@ -34,7 +34,7 @@ check(($reg['macos_rustdesk_remote_in']['min_version'] ?? null) === '0.3.0'
       'A3b Mac remote-in has its independent 0.3.0 capability contract');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 16, 'A5 min_version is recorded only where code documents it (sixteen, including Mac remote, Linux L1, the SNMP floors, the 6.4 terminal, and the 2D Bitdefender installer)');
+check(count($mins) === 17, 'A5 documented minimum versions include the Mac 0.4.0 health capability');
 check(isset($reg['terminal']) && $reg['terminal']['min_version'] === '1.24.0'
       && $reg['terminal']['platforms'] === ['windows'],
       'A5f the Phase 6.4 terminal row records its 1.24.0 minimum, Windows-only');
@@ -98,7 +98,7 @@ check(!mp_agent_has_capability(['capabilities_json' => '["action_patch_install"]
       'C7 unknown action capability is always refused');
 
 /* ── D. platform classifier ────────────────────────────────────────────────────────── */
-check(mp_platform_values() === ['windows', 'macos', 'linux', 'unknown'],
+check(mp_platform_values() === ['windows', 'macos', 'linux', 'android', 'unknown'],
       'D1 closed platform vocabulary includes an explicit unknown quarantine state');
 check(mp_agent_platform(['os_name' => 'macOS']) === 'macos'
       && mp_agent_platform(['os_name' => 'Mac OS X 14.6']) === 'macos'
@@ -301,6 +301,30 @@ foreach (['macOS Sonoma', 'Ubuntu 24.04', ''] as $foreignOs) {
               'capabilities_json' => '["bitdefender_install"]',
           ], 'bitdefender_install')['ok'] === false,
           'G9 the install job is refused on a non-Windows or unknown platform (' . ($foreignOs === '' ? 'blank' : $foreignOs) . ')');
+}
+
+check(mp_agent_platform(['os_name' => 'Android 16']) === 'android',
+      'H1 Android has its own platform classification');
+foreach (['Android Linux', 'Windows Android', 'Android macOS'] as $mixedOs) {
+    check(mp_agent_platform(['os_name' => $mixedOs]) === 'unknown',
+          'H2 conflicting Android platform claims remain quarantined: ' . $mixedOs);
+}
+$androidAll = ['os_name' => 'Android 16', 'agent_version' => '99.0.0',
+    'capabilities_json' => json_encode(array_keys(mp_capabilities_registry()))];
+check(mp_agent_allowed_job_types($androidAll) === [],
+      'H3 Android cannot claim any desktop job even with every forged capability');
+check(!mp_agent_supports_capability($androidAll, 'linux_host_health')
+      && !mp_agent_supports_capability($androidAll, 'macos_host_health'),
+      'H4 Android cannot persist desktop health reports');
+check(mp_agent_supports_capability(['os_name' => 'macOS', 'agent_version' => '0.4.0',
+          'capabilities_json' => '["macos_host_health"]'], 'macos_host_health')
+      && !mp_agent_supports_capability(['os_name' => 'Ubuntu',
+          'capabilities_json' => '["macos_host_health"]'], 'macos_host_health'),
+      'H5 Mac health requires both the Mac platform and its capability');
+foreach (['', '0.3.0', '0.4.0-beta', 'invalid'] as $oldVersion) {
+    check(!mp_agent_supports_capability(['os_name' => 'macOS', 'agent_version' => $oldVersion,
+        'capabilities_json' => '["macos_host_health"]'], 'macos_host_health'),
+        'H6 unsupported agent versions cannot claim Mac health: ' . $oldVersion);
 }
 
 echo "\n" . ($fail === 0 ? 'PHASE 6 R3 CAPABILITY TESTS PASSED' : 'PHASE 6 R3 CAPABILITY TESTS FAILED') . " ($pass pass, $fail fail)\n";

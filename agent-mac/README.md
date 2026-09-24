@@ -1,20 +1,27 @@
-# Milepost macOS agent 0.3.0 — M1 Remote In readiness pilot
+# Milepost macOS agent 0.4.0 — host health and M1 Remote In readiness pilot
 
 A lightweight macOS endpoint agent that makes a Mac **appear on the Milepost dashboard** (online/offline,
-OS, IP, hardware, logged-in user), uploads a hardware/software **inventory** snapshot, and prepares
+OS, IP, hardware, logged-in user), uploads a hardware/software **inventory** snapshot with bounded
+read-only **host health**, and prepares
 **RustDesk Remote In** through the existing 8 West relay. It speaks the same `enroll`, `heartbeat`, and
 `inventory` API family as the Windows agent. Normal Mac Remote In remains withheld until the centralized
 readiness policy has both current local facts and a matching successful operator receipt.
 
-**In scope:** enroll, heartbeat (presence), inventory, RustDesk provisioning (hash-pinned official build
-and relay config), and provider-neutral Remote In readiness. **Not yet:** job/command execution, patching,
+**In scope:** enroll, heartbeat (presence), inventory, bounded macOS host health, RustDesk provisioning
+(hash-pinned official build and relay config), and provider-neutral Remote In readiness. **Not yet:** job/command execution, patching,
 self-update, Jamf API integration, or any claim that the daemon can inspect RustDesk's Apple privacy
 grants. Written in Go, standard library only, and runs as a launchd **LaunchDaemon** (root).
 
 ## What it reports
 - **enroll** → `{enrollment_key, agent_uid (UUID), hostname, os_name:"macOS", os_version, agent_version}`; stores the returned bearer token and the RustDesk relay host/key from the response.
-- **heartbeat** (every ~60s, `Authorization: Bearer`) → `{last_user, local_ip, agent_version, rustdesk_id, rustdesk_pass, rustdesk_version, rustdesk_status}`. `rustdesk_status.remote` is the bounded `milepost.remote_endpoint.v1` report. The historical `rustdesk_pass` key is always empty on Mac 0.3.0, and older plaintext state is removed on startup. Public IP is derived server-side.
-- **inventory** (every ~30 min) → `system{manufacturer,model,serial,ram_gb,os,os_build,uptime}`, `cpu{name,cores}`, `disks[]`, `network[]`, `software[]` — the exact keys `portal/lib/inventory_view.php` renders.
+- **heartbeat** (every ~60s, `Authorization: Bearer`) → `{last_user, local_ip, agent_version, rustdesk_id, rustdesk_pass, rustdesk_version, rustdesk_status}`. `rustdesk_status.remote` is the bounded `milepost.remote_endpoint.v1` report. The historical `rustdesk_pass` key is always empty on Mac 0.4.0, and older plaintext state is removed on startup. Public IP is derived server-side.
+- **inventory** (every ~30 min) → `system{manufacturer,model,serial,ram_gb,os,os_build,uptime}`, `cpu{name,cores}`, `disks[]`, `network[]`, `software[]`, plus the closed `macos_health` object documented in [MACOS_HOST_HEALTH.md](../docs/MACOS_HOST_HEALTH.md).
+
+Host health is independent of RustDesk and Remote In readiness. It reports bounded uptime, load, memory,
+FileVault, System Integrity Protection, and application-firewall observations. Unavailable or ambiguous
+facts remain `null`; command output, usernames, paths, processes, and other private endpoint data are not
+included. The agent advertises `macos_host_health` from version 0.4.0 while continuing to advertise no
+job execution capability.
 
 ## Remote-in (RustDesk) — managed deployment plus controlled verification
 The agent installs the reviewed **RustDesk 1.4.8** artifact (SHA-256 hash-pinned per architecture and copied
@@ -151,7 +158,7 @@ app, user identity, comments, NAT state, or any unrelated preference.
   distribution gate rather than a conclusion made by this pilot.
 
 ## Tests
-`go test ./...` covers the portal payloads, exact launchd templates/plans, artifact-validation plan and
+`go test ./...` covers the portal payloads, bounded health commands and parsers, explicit health unknowns/timeouts, exact launchd templates/plans, artifact-validation plan and
 actual architecture fold, TOML preservation/injection defense, bounded/special-file-safe reads, relay
 rotation epochs, password-plus-salt generation, nonblocking serialized provisioning, and inventory parsers.
 The suite has no Mac dependency and runs on any OS. CI also vets and cross-builds Darwin arm64 and amd64.

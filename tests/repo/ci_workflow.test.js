@@ -284,6 +284,16 @@ const SHELLCHECK_SCRIPTS = Object.freeze([
   'tools/deploy/tests/run_scenarios.sh',
   'tools/deploy/validate_gate.sh',
   'tools/deploy/verify_archive.sh',
+  'tools/linux-release/build-release.sh',
+  'tools/linux-release/prepare-stage.sh',
+  'tools/linux-release/publish-stage.sh',
+  'tools/linux-release/validate-bundle.sh',
+  'tools/linux-release/validate-stage.sh',
+  'tools/mac-release/build-release.sh',
+  'tools/mac-release/prepare-stage.sh',
+  'tools/mac-release/publish-stage.sh',
+  'tools/mac-release/validate-bundle.sh',
+  'tools/mac-release/validate-stage.sh',
 ]);
 
 /** Extract the literal, single-quoted entries in the ShellCheck job's expected_scripts array. */
