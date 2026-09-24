@@ -1,5 +1,9 @@
 # Milepost — RMM (Remote Monitoring & Management)
 
+> **IT 365 checkpoint — September 24, 2026 UTC:** automatic MSP onboarding is enabled.
+> Read the [suite stopping point](docs/IT_365_STOPPING_POINT_2026_09_24.md) for current scope,
+> accepted releases, remaining customer inputs and separate follow-up work.
+
 For Bitdefender client setup, role permissions, installation and verification, use the [operations runbook](docs/BITDEFENDER_OPERATIONS.md). Current release evidence belongs in the [authoritative roadmap](docs/MILEPOST_PRODUCT_ROADMAP.md).
 
 **Milepost** is a proprietary, commercial RMM by **8 West IT** (a DBA of 8 West Ventures, LLC) — a platform to track client

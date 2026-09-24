@@ -1,5 +1,9 @@
 # Milepost — Stopping-Point Assessment & Mission Control Handoff
 
+> **September 24 IT 365 closeout:** [current stopping point](IT_365_STOPPING_POINT_2026_09_24.md)
+> records enabled onboarding, accepted releases and remaining work. Earlier dated
+> checkpoints below retain their original evidence; they do not override this activation.
+
 **Date:** 2026-07-07
 **Author:** Opus (repo analysis; documentation only)
 **Repo state at assessment:** `main` @ `240da5f` ("Add reusable UX clarity components")

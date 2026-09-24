@@ -157,13 +157,20 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
+> `a06988d38871442f3633d0d7cd90ff9d6c72f7d3` is live as of September 24 UTC (PR #525). Exact-main CI
+> `35952560862`, protected audit `35952986068` and deployment `35953079351` passed.
+> Managed clients and per-MSP integrations remain enabled.
+> [Acceptance and recovery](../docs/SUITE_INTEGRATION_ACTIVATION_2026_09_23.md).
+> **Next `expected_current_sha=a06988d38871442f3633d0d7cd90ff9d6c72f7d3`**, after fresh verification.
+>
+> **Previous accepted production — historical:**
 > `d774a4e2e7d68557c4a8ba112983a68dae032b43` is live as of 2026-09-23 UTC (PRs #517 and #518).
 > Exact-main CI `35833376379`, pre-audit `35834370687`, protected deployment `35834488414`
 > and post-audit `35834588751` passed. The additive Ignore ledger is exact, and the release adds
 > Ignore/Restore, Bitdefender customer/package creation and atomic client/setup-key deletion.
 > Frankie owns hands-on acceptance; no live test company/package, Ignore decision or client deletion ran.
 > [Release and rollback evidence](deployment/ATTENTION_BITDEFENDER_CREATION_RELEASE_2026_09_23.md).
-> **Next `expected_current_sha=d774a4e2e7d68557c4a8ba112983a68dae032b43`.**
+> The former expected revision `d774a4e2e7d68557c4a8ba112983a68dae032b43` is superseded by the current marker above.
 >
 > The prior `4fc7212fa0782228fdd910c9f2b8724c943effb2` Central foundation is historical.
 > The earlier `a0fe25cf74b0f44cb2ef85c93b69ec35473127c5` was the 2026-09-22 federation release (PR #514).
