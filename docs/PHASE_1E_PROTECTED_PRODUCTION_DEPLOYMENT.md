@@ -157,11 +157,18 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `a06988d38871442f3633d0d7cd90ff9d6c72f7d3` is live as of September 24 UTC (PR #525). Exact-main CI
+> `a38f1d80e5e2ea4260eb3a285d6eafa24d6378d7` is live as of September 24 UTC (PR #529). Exact-main CI
+> `35964248344`, pre-audit `35964917206`, protected migration/deployment `35965099075`, and post-audit
+> `35965694105` passed. Linux delivery is enabled with both pinned packages; Mac 0.4.0 artifacts are published.
+> Android's exact schema and Google credential authentication passed; enterprise/device acceptance is pending.
+> [Release, acceptance limits and recovery](deployment/DEVICE_AGENTS_RELEASE_2026_09_24.md).
+> **Next `expected_current_sha=a38f1d80e5e2ea4260eb3a285d6eafa24d6378d7`**, after fresh verification.
+>
+> **Previous accepted production — historical:**
+> `a06988d38871442f3633d0d7cd90ff9d6c72f7d3` was deployed on September 24 UTC (PR #525). Exact-main CI
 > `35952560862`, protected audit `35952986068` and deployment `35953079351` passed.
 > Managed clients and per-MSP integrations remain enabled.
 > [Acceptance and recovery](../docs/SUITE_INTEGRATION_ACTIVATION_2026_09_23.md).
-> **Next `expected_current_sha=a06988d38871442f3633d0d7cd90ff9d6c72f7d3`**, after fresh verification.
 >
 > **Previous accepted production — historical:**
 > `d774a4e2e7d68557c4a8ba112983a68dae032b43` is live as of 2026-09-23 UTC (PRs #517 and #518).

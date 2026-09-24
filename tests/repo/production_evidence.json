@@ -1,6 +1,7 @@
 {
-  "current": "a06988d38871442f3633d0d7cd90ff9d6c72f7d3",
+  "current": "a38f1d80e5e2ea4260eb3a285d6eafa24d6378d7",
   "historical": [
+    "a06988d38871442f3633d0d7cd90ff9d6c72f7d3",
     "d774a4e2e7d68557c4a8ba112983a68dae032b43",
     "4fc7212fa0782228fdd910c9f2b8724c943effb2",
     "a0fe25cf74b0f44cb2ef85c93b69ec35473127c5",
@@ -126,6 +127,7 @@
     "596a2906447de0b465c7e665d7930adce124a591"
   ],
   "historicalNotes": {
+    "a06988d38871442f3633d0d7cd90ff9d6c72f7d3": "Managed-client and per-MSP integration activation PR #525; superseded by combined device-agent release PR #529, deploy 35965099075.",
     "db272dde6bc2009613469660f49b732db2ffd67e": "Admin/tech Bitdefender operational closeout PR #503, deploy 34811169114; superseded by the internal Westy pilot PR #505, deploy 34830200158",
     "bb6670ffb44fe4ec9d2b9c03b31bb165b617658a": "w365 suite placement release PR #478 (deploy 34746530050, 2026-09-13; superseded by the 8 West ID identity release PR #489, deploy 34762921089)",
     "1e688acc09065f498fa3b5de63bd80c438185379": "Bitdefender 2D agent-walk fix PR #483 (deploy 34741987861, 2026-09-13; superseded by the w365 suite placement release PR #478, deploy 34746530050)",
