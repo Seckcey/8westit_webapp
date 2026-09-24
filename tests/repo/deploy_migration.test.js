@@ -2160,8 +2160,8 @@ test('Self-Healing v2 protected recovery is policies-first, empty-before-receipt
     'fresh/resumed apply must explicitly close the two-table empty postcondition');
 });
 
-test('the catalog is a fixed thirty-six-id selection with no arbitrary path/SQL/command input', () => {
-  // The catalog legitimately pins EXACTLY thirty-six migrations (4A.4 table + 4A.8 ENUM widen + 6.1c isolation
+test('the catalog is a fixed thirty-eight-id selection with no arbitrary path/SQL/command input', () => {
+  // The catalog legitimately pins EXACTLY thirty-eight migrations (4A.4 table + 4A.8 ENUM widen + 6.1c isolation
   // column/seed + 6.1c jobs.job_type ENUM widen + the Phase 7 T-2 tenancy schema + the Phase 7 T-6
   // tenant_settings table — the fifth was added deliberately under founder ruling R1, which requires
   // tenancy migrations to ship through the PROTECTED mechanism rather than an ad-hoc SSH session, and
@@ -2201,7 +2201,8 @@ test('the catalog is a fixed thirty-six-id selection with no arbitrary path/SQL/
     '$MPM_ID_MANAGED_CUSTOMER_OUTBOX', '$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX', '$MPM_ID_MANAGED_PROVIDERS',
     '$MPM_ID_WESTY_FAILURE_OUTBOX', '$MPM_ID_WESTY_DIAGNOSTICS', '$MPM_ID_WESTY_DIAG_FOLLOWUPS', '$MPM_ID_WESTY_ALERT_WORKFLOWS',
     '$MPM_ID_BITDEFENDER_DEPLOYMENTS', '$MPM_ID_BITDEFENDER_CUSTOMER_DEPLOYMENTS', '$MPM_ID_REPAIR_EXECUTION', '$MPM_ID_REPAIR_RECONCILIATION', '$MPM_ID_CENTRAL_DEVICES', '$MPM_ID_ALERT_IGNORES', '$MPM_ID_ANDROID_DEVICE_MANAGEMENT',
-  ], 'mpm_is_known_id must accept exactly the thirty-six pinned identifiers (and nothing else)');
+    '$MPM_ID_NATIVE_AGENT_OPERATIONS', '$MPM_ID_ANDROID_DEVICE_OPERATIONS',
+  ], 'mpm_is_known_id must accept exactly the thirty-eight pinned identifiers (and nothing else)');
   assert.ok(LIBM.includes('MPM_ID_PHASE4A4="phase4a4_approval_table"'), 'the 4A.4 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_BITDEFENDER_DEPLOYMENTS="bitdefender_deployments"'), 'the Bitdefender 2D migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE4A8="phase4a8_assistant_enum"'), 'the 4A.8 migration id must be pinned');
@@ -2231,16 +2232,18 @@ test('the catalog is a fixed thirty-six-id selection with no arbitrary path/SQL/
   assert.ok(LIBM.includes('MPM_ID_WESTY_DIAGNOSTICS="westy_diagnostics"'), 'the Westy diagnostics migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_WESTY_DIAG_FOLLOWUPS="westy_diag_followups"'), 'the Westy diagnostics follow-ups migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_ANDROID_DEVICE_MANAGEMENT="android_device_management"'), 'the Android device-management migration id must be pinned');
-  // Exactly thirty-six catalog ids exist; growth requires this guard to change intentionally.
+  assert.ok(LIBM.includes('MPM_ID_NATIVE_AGENT_OPERATIONS="native_agent_operations"'), 'the native operations migration id must be pinned');
+  assert.ok(LIBM.includes('MPM_ID_ANDROID_DEVICE_OPERATIONS="android_device_operations"'), 'the Android operations migration id must be pinned');
+  // Exactly thirty-eight catalog ids exist; growth requires this guard to change intentionally.
   const idDefs = LIBM.match(/MPM_ID_[A-Z0-9_]+="/g) || [];
   assert.deepEqual([...new Set(idDefs)].sort(),
-    ['MPM_ID_ALERT_IGNORES="', 'MPM_ID_ANDROID_DEVICE_MANAGEMENT="', 'MPM_ID_BITDEFENDER_CUSTOMER_DEPLOYMENTS="', 'MPM_ID_BITDEFENDER_DEPLOYMENTS="', 'MPM_ID_CENTRAL_DEVICES="', 'MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX="', 'MPM_ID_MANAGED_CUSTOMER_OUTBOX="', 'MPM_ID_MANAGED_PROVIDERS="', 'MPM_ID_ONBOARDING_TUTORIAL="', 'MPM_ID_PHASE3_PATCHING="', 'MPM_ID_PHASE4A4="', 'MPM_ID_PHASE4A8="', 'MPM_ID_PHASE6_1C="', 'MPM_ID_PHASE6_1C_JE="', 'MPM_ID_PHASE7_3_SNMP="', 'MPM_ID_PHASE7_3_SNMP_ALERTS="', 'MPM_ID_PHASE7_3_SNMP_CLIENT="', 'MPM_ID_PHASE7_3_SNMP_HEALTH="', 'MPM_ID_PHASE7_3_SNMP_IFH="', 'MPM_ID_PHASE7_3_SNMP_INTERFACES="', 'MPM_ID_PHASE7_3_SNMP_LLDP="', 'MPM_ID_PHASE7_3_SNMP_NRULES="', 'MPM_ID_PHASE7_T2="', 'MPM_ID_PHASE7_T6="', 'MPM_ID_REPAIR_EXECUTION="', 'MPM_ID_REPAIR_RECONCILIATION="', 'MPM_ID_SCRIPT_CATALOG_PROVENANCE="', 'MPM_ID_SCRIPT_COMMUNITY_FOUNDATION="', 'MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX="', 'MPM_ID_SELF_HEALING_V2="', 'MPM_ID_SMARTER_ALERTS="', 'MPM_ID_TENANT_PROVISION="', 'MPM_ID_WESTY_ALERT_WORKFLOWS="', 'MPM_ID_WESTY_DIAGNOSTICS="', 'MPM_ID_WESTY_DIAG_FOLLOWUPS="', 'MPM_ID_WESTY_FAILURE_OUTBOX="'],
-    'the catalog must contain EXACTLY the thirty-six pinned migration ids');
+    ['MPM_ID_ALERT_IGNORES="', 'MPM_ID_ANDROID_DEVICE_MANAGEMENT="', 'MPM_ID_ANDROID_DEVICE_OPERATIONS="', 'MPM_ID_BITDEFENDER_CUSTOMER_DEPLOYMENTS="', 'MPM_ID_BITDEFENDER_DEPLOYMENTS="', 'MPM_ID_CENTRAL_DEVICES="', 'MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX="', 'MPM_ID_MANAGED_CUSTOMER_OUTBOX="', 'MPM_ID_MANAGED_PROVIDERS="', 'MPM_ID_NATIVE_AGENT_OPERATIONS="', 'MPM_ID_ONBOARDING_TUTORIAL="', 'MPM_ID_PHASE3_PATCHING="', 'MPM_ID_PHASE4A4="', 'MPM_ID_PHASE4A8="', 'MPM_ID_PHASE6_1C="', 'MPM_ID_PHASE6_1C_JE="', 'MPM_ID_PHASE7_3_SNMP="', 'MPM_ID_PHASE7_3_SNMP_ALERTS="', 'MPM_ID_PHASE7_3_SNMP_CLIENT="', 'MPM_ID_PHASE7_3_SNMP_HEALTH="', 'MPM_ID_PHASE7_3_SNMP_IFH="', 'MPM_ID_PHASE7_3_SNMP_INTERFACES="', 'MPM_ID_PHASE7_3_SNMP_LLDP="', 'MPM_ID_PHASE7_3_SNMP_NRULES="', 'MPM_ID_PHASE7_T2="', 'MPM_ID_PHASE7_T6="', 'MPM_ID_REPAIR_EXECUTION="', 'MPM_ID_REPAIR_RECONCILIATION="', 'MPM_ID_SCRIPT_CATALOG_PROVENANCE="', 'MPM_ID_SCRIPT_COMMUNITY_FOUNDATION="', 'MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX="', 'MPM_ID_SELF_HEALING_V2="', 'MPM_ID_SMARTER_ALERTS="', 'MPM_ID_TENANT_PROVISION="', 'MPM_ID_WESTY_ALERT_WORKFLOWS="', 'MPM_ID_WESTY_DIAGNOSTICS="', 'MPM_ID_WESTY_DIAG_FOLLOWUPS="', 'MPM_ID_WESTY_FAILURE_OUTBOX="'],
+    'the catalog must contain EXACTLY the thirty-eight pinned migration ids');
   // EVERY id resolves through its OWN explicit mpm_field branch. A trailing catch-all branch used to hand
   // back the LAST entry's path + checksums, so an id added to mpm_is_known_id but forgotten in mpm_field
   // would have silently built and verified a DIFFERENT migration under the new label.
   const fieldIds = LIBM.match(/\$id" == "\$MPM_ID_[A-Z0-9_]+"/g) || [];
-  assert.equal([...new Set(fieldIds)].length, 36, 'mpm_field must branch explicitly on all thirty-six ids');
+  assert.equal([...new Set(fieldIds)].length, 38, 'mpm_field must branch explicitly on all thirty-eight ids');
   assert.match(LIBM, /mp_die "migration id has no pinned fields: refused"/,
     'mpm_field must fail closed instead of falling through to another entry’s pins');
   // build + remote refuse an unknown id up front.

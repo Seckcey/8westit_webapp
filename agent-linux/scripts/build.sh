@@ -7,8 +7,12 @@ ROOT_DIR=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd -P)
 DIST_DIR="$ROOT_DIR/dist"
 TARGET=${1:-all}
 BUILD_TMP_FILE=
+HELPER_TMP_FILE=
 
-cleanup() { [ -z "$BUILD_TMP_FILE" ] || rm -f -- "$BUILD_TMP_FILE"; }
+cleanup() {
+  [ -z "$BUILD_TMP_FILE" ] || rm -f -- "$BUILD_TMP_FILE"
+  [ -z "$HELPER_TMP_FILE" ] || rm -f -- "$HELPER_TMP_FILE"
+}
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
@@ -35,5 +39,12 @@ for ARCH in $ARCHES; do
   chmod 0755 "$BUILD_TMP_FILE"
   mv -f -- "$BUILD_TMP_FILE" "$FINAL"
   BUILD_TMP_FILE=
+  HELPER_FINAL="$DIST_DIR/milepost-helper-linux-$ARCH"
+  HELPER_TMP_FILE=$(mktemp "$DIST_DIR/.milepost-helper-$ARCH.XXXXXX")
+  CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -buildvcs=false -ldflags="-s -w" -o "$HELPER_TMP_FILE" ./cmd/milepost-helper
+  chmod 0755 "$HELPER_TMP_FILE"
+  mv -f -- "$HELPER_TMP_FILE" "$HELPER_FINAL"
+  HELPER_TMP_FILE=
   echo "built $FINAL"
+  echo "built $HELPER_FINAL"
 done

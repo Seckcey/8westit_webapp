@@ -156,8 +156,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 header('Location: agent.php?id=' . $id); exit;
             }
         }
-        db()->prepare('UPDATE agents SET display_name=?, client_id=? WHERE id=? AND tenant_id=?')
-            ->execute([$name, $cid, $id, tenant_require()]);
+        require_once __DIR__ . '/../lib/native_management.php';
+        try { mp_native_save_metadata(db(), $id, $name, $cid); }
+        catch (RuntimeException $e) {
+            $_SESSION['mp_flash'] = ['err', $e instanceof PDOException ? 'Device could not be saved.' : $e->getMessage()];
+            header('Location: agent.php?id=' . $id); exit;
+        }
         $_SESSION['mp_flash'] = $reassignBlocked
             ? ['ok', 'Saved. (Client reassignment is admin-only — left unchanged.)']
             : ['ok', 'Saved.'];
@@ -417,7 +421,8 @@ $render_vuln = function () use ($id, $inventory): void {
     vuln_render_device_section($id, ['software' => $software]);
 };
 
-$jobs = db()->prepare('SELECT * FROM jobs WHERE agent_id=? ORDER BY id DESC LIMIT 20');
+require_once __DIR__ . '/../lib/native_management.php';
+$jobs = db()->prepare('SELECT * FROM jobs WHERE agent_id=? AND ' . mp_native_job_visibility_sql('jobs') . ' ORDER BY id DESC LIMIT 20');
 $jobs->execute([$id]);
 $jobRows = $jobs->fetchAll();
 
@@ -639,6 +644,9 @@ $render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $
     <?php endif; ?>
   </h2>
   <div>
+    <?php if (in_array($agentPlatform, ['linux', 'macos'], true)): ?>
+      <a class="btn-primary" href="native_device.php?id=<?= $id ?>">Native management</a>
+    <?php endif; ?>
     <?php if (!empty($remoteDecision['launch_allowed'])): ?>
       <a class="btn-primary" href="remote.php?id=<?= $id ?>" title="Connect to this computer's screen.">Remote In</a>
     <?php elseif ($agentPlatform === 'macos'
@@ -674,6 +682,12 @@ $render_flash = function () use ($flash): void {
 };
 
 $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liveAge, $liveOnline, $liveCpu, $liveMem, $liveDisk, $fmtPct, $fmtUp, $liveUptime, $liveUser): void {
+    if (in_array(mp_agent_platform($agent), ['linux', 'macos'], true)) {
+        require_once __DIR__ . '/../lib/native_view.php';
+        try { $snapshot = mp_native_snapshot(db(), $id); } catch (Throwable $e) { $snapshot = null; }
+        mp_native_render_summary($agent, $snapshot);
+        return;
+    }
 ?>
 <section class="card mp-live" data-agent-live="<?= $id ?>" data-heartbeat="<?= (int)$agent['heartbeat_secs'] ?>">
   <h3>Current status

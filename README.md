@@ -28,8 +28,8 @@ computers and remote into them for support. *Every endpoint, every mile.* Closed
 |-----------|----------|---------|
 | **`portal/`** | AWS EC2 (Ubuntu 24.04, Apache, PHP 8.3.x + MySQL 8.0.46; HostGator/cPanel historical) | Dashboard: online/offline, inventory, run commands, launch remote sessions |
 | **`agent/`** | Client PCs (.NET 4.8 Windows Service, MSI) | Checks in, reports inventory, runs your commands, manages RustDesk |
-| **`agent-mac/`** | Managed Macs (Go LaunchDaemon candidate) | Presence/inventory plus default-off Remote In readiness work; no Mac jobs |
-| **`agent-linux/`** | Debian/Ubuntu hosts (Go systemd candidate) | Default-off L1 presence, inventory, and read-only host health; no jobs or remote access |
+| **`agent-mac/`** | Managed Macs (Go LaunchDaemon, 0.5.0 pilot) | Presence, inventory, native telemetry, durable isolated operations, and signed watchdog updates; physical Mac and Apple Remote In consent remain acceptance gates |
+| **`agent-linux/`** | Debian/Ubuntu hosts (Go systemd agent) | 0.2.0 native jobs, isolated scripts, policy-gated service/package operations, telemetry, and signed updates for the approved customer pilot; installed-helper acceptance is recorded separately |
 | **`relay/`** | A small Linux VPS | Relays the actual remote-desktop sessions (the one thing HostGator can't host) |
 | **`realtime/`** | The same Linux VPS | *(optional)* Real-time backend — live presence/metrics + instant commands over WebSocket |
 

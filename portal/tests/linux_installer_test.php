@@ -20,6 +20,8 @@ function li_throws(callable $call): bool
 $a = str_repeat('a', 64);
 $b = str_repeat('b', 64);
 $ticket = 'v1.Purpose_Safe-Ticket.signature';
+$sourceCommit = str_repeat('c', 40);
+$updatePublicKey = base64_encode(str_repeat("\x42", 32));
 $cfg = ['package_version' => '0.1.0-1', 'sha256_amd64' => strtoupper($a), 'sha256_arm64' => $b];
 li_check(mp_linux_delivery_enabled(['enabled' => true])
     && !mp_linux_delivery_enabled(['enabled' => false])
@@ -37,7 +39,7 @@ li_check(mp_linux_package_sha256($cfg, 'i386') === null
     && mp_linux_package_version(['package_version' => '../bad']) === null,
     'A3 unknown architectures and malformed release evidence fail closed');
 
-$script = mp_linux_installer_script('https://support.example.test/milepost', $ticket, '0.1.0-1', $a, $b);
+$script = mp_linux_installer_script('https://support.example.test/milepost', $ticket, '0.1.0-1', $a, $b, $updatePublicKey, $sourceCommit);
 li_check(substr_count($script, $ticket) === 1
     && str_contains($script, "TICKET='$ticket'")
     && !preg_match('#https://[^\s"\']+[?&](?:ticket|auth|key)=#i', $script),
@@ -82,12 +84,26 @@ li_check(str_contains($script, '# shellcheck disable=SC2329  # invoked indirectl
 li_check(!preg_match('/(?:echo|printf)[^\n]*(?:TICKET|KEY).*>&2/', $script)
     && !str_contains($script, 'set -x'),
     'B8 installer has no ticket/key logging or shell trace path');
+li_check(str_contains($script, "UPDATE_PUBLIC_KEY='$updatePublicKey'")
+    && str_contains($script, "SOURCE_COMMIT='$sourceCommit'")
+    && str_contains($script, 'UPDATE_KEY_PATH="${CONFIG_DIR}/update-public-key"')
+    && str_contains($script, '/usr/bin/mv -T -- "$UPDATE_KEY_TMP" "$UPDATE_KEY_PATH"')
+    && str_contains($script, "'root:root:600:1'")
+    && str_contains($script, '/usr/bin/dpkg --force-confold --install "$DEB"'),
+    'B9 the canonical trust anchor is installed atomically and package upgrades preserve root policy');
+li_check(str_contains($script, 'milepost.linux_rollback.v1')
+    && str_contains($script, '"source_commit":"%s"')
+    && str_contains($script, '"${UPDATER_DIR}/installed.json"'),
+    'B10 rollback metadata binds the cached package hash, architecture, version, and source commit');
 
-li_check(li_throws(fn() => mp_linux_installer_script('http://example.test', $ticket, '0.1.0-1', $a, $b))
-    && li_throws(fn() => mp_linux_installer_script('https://example.test', 'bad ticket', '0.1.0-1', $a, $b))
-    && li_throws(fn() => mp_linux_installer_script('https://example.test', $ticket, '../1', $a, $b))
-    && li_throws(fn() => mp_linux_installer_script('https://example.test', $ticket, '0.1.0-1', 'bad', $b)),
+li_check(li_throws(fn() => mp_linux_installer_script('http://example.test', $ticket, '0.1.0-1', $a, $b, null, $sourceCommit))
+    && li_throws(fn() => mp_linux_installer_script('https://example.test', 'bad ticket', '0.1.0-1', $a, $b, null, $sourceCommit))
+    && li_throws(fn() => mp_linux_installer_script('https://example.test', $ticket, '../1', $a, $b, null, $sourceCommit))
+    && li_throws(fn() => mp_linux_installer_script('https://example.test', $ticket, '0.1.0-1', 'bad', $b, null, $sourceCommit)),
     'C1 unsafe origins, ticket shapes, versions, and hashes are rejected');
+li_check(li_throws(fn() => mp_linux_installer_script('https://example.test', $ticket, '0.1.0-1', $a, $b, 'bad', $sourceCommit))
+    && li_throws(fn() => mp_linux_installer_script('https://example.test', $ticket, '0.1.0-1', $a, $b, $updatePublicKey, 'bad')),
+    'C1a malformed update trust anchors and source commits are rejected');
 
 if (PHP_OS_FAMILY === 'Windows') {
     li_check(true, 'C2 rendered bash syntax is checked by the Linux CI runner (local Windows skip)');

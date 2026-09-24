@@ -31,7 +31,8 @@ function mp_mac_installer_script(
     string $baseUrl,
     string $ticket,
     string $shaArm64,
-    string $shaAMD64
+    string $shaAMD64,
+    string $updatePublicKey = ''
 ): string {
     if (!id_portal_url_is_cmd_safe($baseUrl)) {
         throw new InvalidArgumentException('unsupported Mac installer base URL');
@@ -44,26 +45,42 @@ function mp_mac_installer_script(
             throw new InvalidArgumentException('unexpected Mac agent digest shape');
         }
     }
+    if ($updatePublicKey !== '') {
+        $decodedKey = base64_decode($updatePublicKey, true);
+        if (!is_string($decodedKey) || strlen($decodedKey) !== 32
+            || base64_encode($decodedKey) !== $updatePublicKey) {
+            throw new InvalidArgumentException('unexpected Mac update public key');
+        }
+    }
 
     $template = <<<'BASH'
 #!/bin/bash
-# Milepost macOS agent installer (0.4.0 — presence, inventory, host health, gated Remote In readiness).
+# Milepost macOS agent installer (0.5.0 — native operations and telemetry).
 # Delivered by mac-install.php. The enrollment key is fetched over a short-lived, ticket-authed
 # request and written only to a root-only config — it is never in this URL.
 set -euo pipefail
+PATH='/usr/bin:/bin:/usr/sbin:/sbin'; export PATH
 
 BASE='__MP_BASE_URL__'
 TICKET='__MP_INSTALL_TICKET__'
-EXPECTED_VERSION="0.4.0"
+EXPECTED_VERSION="0.5.0"
 EXPECTED_SHA_ARM64="__MP_SHA_ARM64__"
 EXPECTED_SHA_AMD64="__MP_SHA_AMD64__"
+UPDATE_PUBLIC_KEY="__MP_UPDATE_PUBLIC_KEY__"
 LABEL="com.8westit.agent"
+WATCHDOG_LABEL="com.8westit.agent-update-watchdog"
 RUNTIME_DIR="/Library/Application Support/8WestIT/AgentRuntime"
 BIN_DEST="${RUNTIME_DIR}/milepost-agent"
+WATCHDOG_BIN="${RUNTIME_DIR}/milepost-agent-watchdog"
 LEGACY_BIN="/usr/local/bin/milepost-agent"
 SUPPORT_DIR="/Library/Application Support/8WestIT/Agent"
 LOG_DIR="/Library/Logs/8WestIT"
 PLIST_DEST="/Library/LaunchDaemons/${LABEL}.plist"
+WATCHDOG_PLIST="/Library/LaunchDaemons/${WATCHDOG_LABEL}.plist"
+POLICY_DEST="${SUPPORT_DIR}/operations-policy.json"
+UPDATE_KEY_DIR="/Library/Application Support/Milepost"
+UPDATE_KEY_DEST="${UPDATE_KEY_DIR}/update-public-key"
+UPDATE_ROOT="${UPDATE_KEY_DIR}/updates"
 
 ticket_curl() {
   /usr/bin/curl --proto '=https' --proto-redir '=https' --config - "$@" <<CURLCFG
@@ -99,22 +116,112 @@ if ! printf '%s' "$KEY" | grep -Eq '^[a-fA-F0-9]{64}$'; then
   echo "Enrollment failed: the portal did not return a valid key (link expired?)." >&2; exit 1
 fi
 
-echo "==> Installing"
+echo "==> Preparing isolated native-operation identity"
+if ! /usr/bin/dscl . -read /Groups/_milepostjobs >/dev/null 2>&1; then
+  JOB_ID=499
+  while [ "$JOB_ID" -ge 401 ]; do
+    if ! /usr/bin/dscl . -search /Users UniqueID "$JOB_ID" 2>/dev/null | /usr/bin/grep -q . \
+       && ! /usr/bin/dscl . -search /Groups PrimaryGroupID "$JOB_ID" 2>/dev/null | /usr/bin/grep -q .; then
+      break
+    fi
+    JOB_ID=$((JOB_ID - 1))
+  done
+  [ "$JOB_ID" -ge 401 ] || { echo "No safe local ID is available for _milepostjobs." >&2; exit 1; }
+  /usr/bin/dscl . -create /Groups/_milepostjobs
+  /usr/bin/dscl . -create /Groups/_milepostjobs PrimaryGroupID "$JOB_ID"
+fi
+JOB_GID="$(/usr/bin/dscl . -read /Groups/_milepostjobs PrimaryGroupID | /usr/bin/awk '{print $2}')"
+if ! /usr/bin/dscl . -read /Users/_milepostjobs >/dev/null 2>&1; then
+  /usr/bin/dscl . -create /Users/_milepostjobs
+  /usr/bin/dscl . -create /Users/_milepostjobs UniqueID "$JOB_GID"
+  /usr/bin/dscl . -create /Users/_milepostjobs PrimaryGroupID "$JOB_GID"
+  /usr/bin/dscl . -create /Users/_milepostjobs UserShell /usr/bin/false
+  /usr/bin/dscl . -create /Users/_milepostjobs NFSHomeDirectory /var/empty
+  /usr/bin/dscl . -create /Users/_milepostjobs RealName "Milepost isolated operations"
+  /usr/bin/dscl . -create /Users/_milepostjobs IsHidden 1
+  /usr/bin/dscl . -create /Users/_milepostjobs Password '*'
+fi
+JOB_UID="$(/usr/bin/dscl . -read /Users/_milepostjobs UniqueID | /usr/bin/awk '{print $2}')"
+USER_GID="$(/usr/bin/dscl . -read /Users/_milepostjobs PrimaryGroupID | /usr/bin/awk '{print $2}')"
+case "$JOB_UID:$USER_GID:$JOB_GID" in *[!0-9:]*|0:*|*:0:*|*::*) echo "_milepostjobs identity is invalid." >&2; exit 1;; esac
+[ "$USER_GID" = "$JOB_GID" ] || { echo "_milepostjobs group binding is invalid." >&2; exit 1; }
+
+echo "==> Installing with rollback protection"
+for protected in "/Library/Application Support/8WestIT" "$RUNTIME_DIR" "$SUPPORT_DIR" "$BIN_DEST" "$WATCHDOG_BIN" "$PLIST_DEST" "$WATCHDOG_PLIST" "$POLICY_DEST" "$UPDATE_KEY_DIR" "$UPDATE_KEY_DEST" "$UPDATE_ROOT"; do
+  [ ! -L "$protected" ] || { echo "Protected installer path is linked: $protected" >&2; exit 1; }
+done
 install -d -o root -g wheel -m 0755 "/Library/Application Support/8WestIT" "$RUNTIME_DIR"
 install -d -o root -g wheel -m 0700 "$SUPPORT_DIR"
 install -d -o root -g wheel -m 0755 "$LOG_DIR"
-install -o root -g wheel -m 0755 "$TMP/milepost-agent" "$BIN_DEST"
+[ ! -L /var/tmp/milepost-jobs ] || { echo "Protected job workspace path is linked." >&2; exit 1; }
+install -d -o root -g wheel -m 0711 /var/tmp/milepost-jobs
+HAD_BIN=0; HAD_WATCHDOG_BIN=0; HAD_PLIST=0; HAD_WATCHDOG_PLIST=0; HAD_CONFIG=0; HAD_POLICY=0; HAD_UPDATE_KEY=0
+[ ! -f "$BIN_DEST" ] || { cp -p "$BIN_DEST" "$TMP/old-bin"; HAD_BIN=1; }
+[ ! -f "$WATCHDOG_BIN" ] || { cp -p "$WATCHDOG_BIN" "$TMP/old-watchdog-bin"; HAD_WATCHDOG_BIN=1; }
+[ ! -f "$PLIST_DEST" ] || { cp -p "$PLIST_DEST" "$TMP/old-plist"; HAD_PLIST=1; }
+[ ! -f "$WATCHDOG_PLIST" ] || { cp -p "$WATCHDOG_PLIST" "$TMP/old-watchdog-plist"; HAD_WATCHDOG_PLIST=1; }
+[ ! -f "$SUPPORT_DIR/config.json" ] || { cp -p "$SUPPORT_DIR/config.json" "$TMP/old-config"; HAD_CONFIG=1; }
+[ ! -f "$POLICY_DEST" ] || { cp -p "$POLICY_DEST" "$TMP/old-policy"; HAD_POLICY=1; }
+[ ! -f "$UPDATE_KEY_DEST" ] || { cp -p "$UPDATE_KEY_DEST" "$TMP/old-update-key"; HAD_UPDATE_KEY=1; }
+STATE_SHA=''
+[ ! -f "$SUPPORT_DIR/state.json" ] || STATE_SHA="$(/usr/bin/shasum -a 256 "$SUPPORT_DIR/state.json" | /usr/bin/awk '{print $1}')"
+INSTALLING=1; SUCCESS=0
+rollback_install() {
+  /bin/launchctl bootout system "$PLIST_DEST" >/dev/null 2>&1 || true
+  /bin/launchctl bootout system "$WATCHDOG_PLIST" >/dev/null 2>&1 || true
+  if [ "$HAD_BIN" = 1 ]; then install -o root -g wheel -m 0755 "$TMP/old-bin" "$BIN_DEST"; else rm -f "$BIN_DEST"; fi
+  if [ "$HAD_WATCHDOG_BIN" = 1 ]; then install -o root -g wheel -m 0755 "$TMP/old-watchdog-bin" "$WATCHDOG_BIN"; else rm -f "$WATCHDOG_BIN"; fi
+  if [ "$HAD_PLIST" = 1 ]; then install -o root -g wheel -m 0644 "$TMP/old-plist" "$PLIST_DEST"; else rm -f "$PLIST_DEST"; fi
+  if [ "$HAD_WATCHDOG_PLIST" = 1 ]; then install -o root -g wheel -m 0644 "$TMP/old-watchdog-plist" "$WATCHDOG_PLIST"; else rm -f "$WATCHDOG_PLIST"; fi
+  if [ "$HAD_CONFIG" = 1 ]; then install -o root -g wheel -m 0600 "$TMP/old-config" "$SUPPORT_DIR/config.json"; else rm -f "$SUPPORT_DIR/config.json"; fi
+  if [ "$HAD_POLICY" = 1 ]; then install -o root -g wheel -m 0600 "$TMP/old-policy" "$POLICY_DEST"; else rm -f "$POLICY_DEST"; fi
+  if [ "$HAD_UPDATE_KEY" = 1 ]; then install -o root -g wheel -m 0600 "$TMP/old-update-key" "$UPDATE_KEY_DEST"; else rm -f "$UPDATE_KEY_DEST"; fi
+  [ "$HAD_PLIST" != 1 ] || /bin/launchctl bootstrap system "$PLIST_DEST" >/dev/null 2>&1 || true
+  [ "$HAD_WATCHDOG_PLIST" != 1 ] || /bin/launchctl bootstrap system "$WATCHDOG_PLIST" >/dev/null 2>&1 || true
+}
+cleanup() {
+  status=$?
+  set +e
+  if [ "$INSTALLING" = 1 ] && [ "$SUCCESS" != 1 ]; then rollback_install; echo "Installation failed; the previous agent was restored." >&2; fi
+  rm -rf "$TMP"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-umask 077
-cat > "$SUPPORT_DIR/config.json" <<JSON
+/bin/launchctl bootout system "$PLIST_DEST" >/dev/null 2>&1 || true
+/bin/launchctl bootout system "$WATCHDOG_PLIST" >/dev/null 2>&1 || true
+install -o root -g wheel -m 0755 "$TMP/milepost-agent" "$RUNTIME_DIR/.milepost-agent.new"
+mv -f "$RUNTIME_DIR/.milepost-agent.new" "$BIN_DEST"
+install -o root -g wheel -m 0755 "$TMP/milepost-agent" "$RUNTIME_DIR/.milepost-agent-watchdog.new"
+mv -f "$RUNTIME_DIR/.milepost-agent-watchdog.new" "$WATCHDOG_BIN"
+
+# Existing config and state are identity-bearing upgrade material. Never rewrite either during an upgrade.
+if [ "$HAD_CONFIG" != 1 ]; then
+  umask 077
+  cat > "$SUPPORT_DIR/config.json" <<JSON
 {
   "portal_url": "${BASE}",
   "enrollment_key": "${KEY}"
 }
 JSON
-chmod 600 "$SUPPORT_DIR/config.json"
+  chmod 600 "$SUPPORT_DIR/config.json"
+fi
+if [ "$HAD_POLICY" != 1 ]; then
+  printf '%s\n' '{"schema":"milepost.macos_operations_policy.v1","service_labels":[],"allow_reboot":true}' > "$POLICY_DEST"
+  chmod 600 "$POLICY_DEST"
+fi
+if [ -n "$UPDATE_PUBLIC_KEY" ]; then
+  install -d -o root -g wheel -m 0700 "$UPDATE_KEY_DIR"
+  printf '%s\n' "$UPDATE_PUBLIC_KEY" > "$UPDATE_KEY_DIR/.update-public-key.new"
+  chown root:wheel "$UPDATE_KEY_DIR/.update-public-key.new"; chmod 600 "$UPDATE_KEY_DIR/.update-public-key.new"
+  mv -f "$UPDATE_KEY_DIR/.update-public-key.new" "$UPDATE_KEY_DEST"
+fi
+install -d -o root -g wheel -m 0700 "$UPDATE_ROOT" "$UPDATE_ROOT/backups"
 
-cat > "$PLIST_DEST" <<'PLIST'
+cat > "$TMP/new-plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -140,25 +247,63 @@ cat > "$PLIST_DEST" <<'PLIST'
 </dict>
 </plist>
 PLIST
-chmod 644 "$PLIST_DEST"
+install -o root -g wheel -m 0644 "$TMP/new-plist" "$PLIST_DEST"
 
-launchctl bootout system "$PLIST_DEST" 2>/dev/null || true
+cat > "$TMP/new-watchdog-plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.8westit.agent-update-watchdog</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Library/Application Support/8WestIT/AgentRuntime/milepost-agent-watchdog</string>
+        <string>--internal-update-watchdog</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StartInterval</key>
+    <integer>15</integer>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+    <key>StandardOutPath</key>
+    <string>/Library/Logs/8WestIT/update-watchdog.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Library/Logs/8WestIT/update-watchdog.log</string>
+    <key>ProcessType</key>
+    <string>Background</string>
+</dict>
+</plist>
+PLIST
+install -o root -g wheel -m 0644 "$TMP/new-watchdog-plist" "$WATCHDOG_PLIST"
 
-# Enroll BEFORE starting the daemon: -once persists the agent identity (UUID + token), so the
-# daemon reuses it instead of racing this run into a second enrollment (= duplicate dashboard row).
-echo "==> Enrolling now..."
+# A fresh install enrolls before launchd starts. An upgrade deliberately skips -once: the preserved
+# state.json bearer + UUID remain authoritative and the daemon resumes that exact agent row.
 ENROLLED=0
-if "$BIN_DEST" -once; then
-  ENROLLED=1
+if [ -z "$STATE_SHA" ]; then
+  echo "==> Enrolling now..."
+  if "$BIN_DEST" -once; then ENROLLED=1; else echo "Initial enrollment did not complete; the daemon will retry automatically." >&2; fi
 else
-  echo "Initial enrollment did not complete; the daemon will retry automatically." >&2
+  CURRENT_STATE_SHA="$(/usr/bin/shasum -a 256 "$SUPPORT_DIR/state.json" | /usr/bin/awk '{print $1}')"
+  [ "$CURRENT_STATE_SHA" = "$STATE_SHA" ] || { echo "Existing agent identity changed during upgrade; refusing." >&2; exit 1; }
 fi
 
-launchctl bootstrap system "$PLIST_DEST"
-launchctl enable "system/${LABEL}" 2>/dev/null || true
+/bin/launchctl bootstrap system "$PLIST_DEST"
+/bin/launchctl enable "system/${LABEL}" 2>/dev/null || true
+/bin/launchctl bootstrap system "$WATCHDOG_PLIST"
+/bin/launchctl enable "system/${WATCHDOG_LABEL}" 2>/dev/null || true
+/bin/sleep 2
+/bin/launchctl print "system/${LABEL}" >/dev/null
+/bin/launchctl print "system/${WATCHDOG_LABEL}" >/dev/null
+[ "$("$BIN_DEST" -version)" = "milepost-agent (macOS) ${EXPECTED_VERSION}" ] || exit 1
+[ "$("$WATCHDOG_BIN" -version)" = "milepost-agent (macOS) ${EXPECTED_VERSION}" ] || exit 1
 rm -f "$LEGACY_BIN"
+SUCCESS=1
 if [ "$ENROLLED" = "1" ]; then
   echo "==> Done. This Mac appears on your Milepost dashboard within ~1 minute."
+elif [ -n "$STATE_SHA" ]; then
+  echo "==> Upgraded in place. Existing Milepost UUID and bearer state were preserved."
 else
   echo "==> Installed. Enrollment is pending; the daemon is running and will retry."
 fi
@@ -169,6 +314,7 @@ BASH;
         '__MP_INSTALL_TICKET__' => $ticket,
         '__MP_SHA_ARM64__' => $shaArm64,
         '__MP_SHA_AMD64__' => $shaAMD64,
+        '__MP_UPDATE_PUBLIC_KEY__' => $updatePublicKey,
     ];
     foreach ($replacements as $placeholder => $_) {
         if (substr_count($template, $placeholder) !== 1) {

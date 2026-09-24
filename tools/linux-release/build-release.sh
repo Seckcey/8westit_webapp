@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build both reviewed Linux L1 Debian packages and a source-commit-bound release manifest.
+# Build both reviewed Linux 0.2.0 Debian packages and a source-commit-bound release manifest.
 set -euo pipefail
 umask 077
 export LC_ALL=C
@@ -16,13 +16,16 @@ OUT="${3:-}"
 [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo 'linux-release: invalid source commit' >&2; exit 1; }
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+~-][A-Za-z0-9.]+)?$ ]] \
   || { echo 'linux-release: invalid Debian package version' >&2; exit 1; }
+[[ "$VERSION" == '0.2.0-1' ]] \
+  || { echo 'linux-release: this reviewed agent source must be packaged as 0.2.0-1' >&2; exit 1; }
 [[ ! -e "$OUT" && ! -L "$OUT" ]] || { echo 'linux-release: output path must not already exist' >&2; exit 1; }
 
 cd "$ROOT"
 [[ "$(git rev-parse HEAD)" == "$SOURCE_COMMIT" ]] \
   || { echo 'linux-release: checkout HEAD is not the reviewed combined release commit' >&2; exit 1; }
-[[ -z "$(git status --porcelain=v1 --untracked-files=all -- agent-linux)" ]] \
-  || { echo 'linux-release: agent-linux has tracked or untracked source changes' >&2; exit 1; }
+[[ -z "$(git status --porcelain=v1 --untracked-files=all -- \
+  agent-linux tools/linux-release tools/native-release portal/lib/native_update.php)" ]] \
+  || { echo 'linux-release: Linux agent or release-authority inputs have tracked or untracked changes' >&2; exit 1; }
 git cat-file -e "${SOURCE_COMMIT}:agent-linux/go.mod" 2>/dev/null \
   || { echo 'linux-release: source commit does not contain the Linux agent' >&2; exit 1; }
 
@@ -47,7 +50,7 @@ cat > "$OUT/linux-agent-release.json" <<JSON
   "kind": "milepost-linux-agent-release",
   "schemaVersion": "1.0.0",
   "sourceCommit": "$SOURCE_COMMIT",
-  "agentVersion": "0.1.0",
+  "agentVersion": "0.2.0",
   "packageVersion": "$VERSION",
   "artifacts": [
     {"architecture":"amd64","file":"milepost-agent-amd64.deb","package":"milepost-agent","version":"$VERSION","sha256":"$sha_amd64","bytes":$bytes_amd64},

@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/macos_health.php';
+require_once __DIR__ . '/native_telemetry.php';
 
 const MP_INVENTORY_MAX_ENCODED_BYTES = 1_500_000;
 const MP_INVENTORY_MAX_DISKS = 256;
@@ -303,7 +304,8 @@ function mp_inventory_normalize(
     array $data,
     string $platform = 'unknown',
     bool $linuxHealthAdvertised = false,
-    bool $macosHealthAdvertised = false
+    bool $macosHealthAdvertised = false,
+    bool $nativeTelemetryAdvertised = false
 ): array
 {
     if (array_is_list($data) && $data !== []) {
@@ -375,6 +377,12 @@ function mp_inventory_normalize(
         $out['macos_health'] = mp_macos_health_normalize($data['macos_health']);
     }
 
+    if (array_key_exists('native_telemetry', $data)) {
+        if (!in_array($platform, ['linux', 'macos'], true) || !$nativeTelemetryAdvertised) {
+            throw new InvalidArgumentException('inventory native telemetry is not authorized for this agent');
+        }
+        $out['native_telemetry'] = mp_native_telemetry_normalize($data['native_telemetry']);
+    }
     $encoded = json_encode($out, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     if (strlen($encoded) > MP_INVENTORY_MAX_ENCODED_BYTES) {
         throw new LengthException('normalized inventory exceeds storage limit');
@@ -399,9 +407,10 @@ function mp_inventory_store(PDO $pdo, array $agent, int $tenantId, array $normal
     }
     $containsLinuxHealth = array_key_exists('linux_health', $normalized);
     $containsMacosHealth = array_key_exists('macos_health', $normalized);
+    $containsNativeTelemetry = array_key_exists('native_telemetry', $normalized);
 
     mp_active_tenant_write($pdo, $tenantId, static function (PDO $transactionPdo) use (
-        $agentId, $tenantId, $tokenHash, $cleanJson, $containsLinuxHealth, $containsMacosHealth
+        $agentId, $tenantId, $tokenHash, $cleanJson, $containsLinuxHealth, $containsMacosHealth, $containsNativeTelemetry
     ): void {
         // Minimum authorization projection only. Inventory never needs remote credentials or any other
         // secret-bearing agent columns in memory; current schema derives platform from os_name.
@@ -427,6 +436,9 @@ function mp_inventory_store(PDO $pdo, array $agent, int $tenantId, array $normal
         }
         if ($containsMacosHealth && !mp_agent_supports_capability($currentAgent, 'macos_host_health')) {
             throw new TenantLifecycleInvalid('inventory Mac health authorization changed');
+        }
+        if ($containsNativeTelemetry && !mp_agent_supports_capability($currentAgent, 'native_telemetry_' . mp_agent_platform($currentAgent))) {
+            throw new TenantLifecycleInvalid('inventory native telemetry authorization changed');
         }
 
         if ((string)$transactionPdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {

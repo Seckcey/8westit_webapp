@@ -1,12 +1,10 @@
-// Command milepost-agent is the observation-only Milepost Linux L1 endpoint agent.
-//
-// It uses only outbound HTTPS to enroll, report presence, and upload inventory. This build has no
-// job transport or execution surface, no listener, no remote access, no shell, no patching, and no
-// self-update path.
+// Command milepost-agent is the outbound Milepost Linux native endpoint agent.
+// It reports presence/telemetry and executes durable policy-gated jobs without a network listener.
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -19,7 +17,7 @@ import (
 )
 
 const (
-	agentVersion      = "0.1.0"
+	agentVersion      = "0.2.0"
 	linuxEnrollmentOS = "Linux"
 	heartbeatInterval = 60 * time.Second
 	inventoryInterval = 30 * time.Minute
@@ -30,15 +28,18 @@ const (
 	// never joined by the presence loop, and the coordinator never launches a second copy.
 	inventoryTaskTimeout = inventoryCollectionTimeout + requestTimeout + 2*time.Second
 
-	defaultConfigPath = "/etc/milepost-agent/config.json"
-	defaultStatePath  = "/var/lib/milepost-agent/state.json"
-	defaultLockPath   = "/run/milepost-agent/agent.lock"
+	defaultConfigPath  = "/etc/milepost-agent/config.json"
+	defaultStatePath   = "/var/lib/milepost-agent/state.json"
+	defaultLockPath    = "/run/milepost-agent/agent.lock"
+	defaultJournalPath = "/var/lib/milepost-agent/jobs.json"
 )
 
 var advertisedCapabilities = []string{
 	"heartbeat_presence",
 	"inventory",
 	"linux_host_health",
+	"native_jobs_linux",
+	"native_telemetry_linux",
 }
 
 var errEnrollmentBlocked = errors.New("authentication rejected; explicit local re-enrollment required")
@@ -46,6 +47,7 @@ var errEnrollmentBlocked = errors.New("authentication rejected; explicit local r
 func main() {
 	once := flag.Bool("once", false, "run one heartbeat and inventory cycle, then exit")
 	showVersion := flag.Bool("version", false, "print the agent version and exit")
+	printTelemetry := flag.Bool("print-telemetry", false, "print one bounded native telemetry sample without configuration or network access")
 	flag.Parse()
 
 	if flag.NArg() != 0 {
@@ -54,6 +56,17 @@ func main() {
 	}
 	if *showVersion {
 		fmt.Println("milepost-agent (linux) " + agentVersion)
+		return
+	}
+	if *printTelemetry {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		encoded, err := json.Marshal(newNativeTelemetryCollector().Collect(ctx))
+		if err != nil || len(encoded) > 64*1024 {
+			fmt.Fprintln(os.Stderr, "milepost-agent: telemetry sample exceeded its bound")
+			os.Exit(1)
+		}
+		fmt.Println(string(encoded))
 		return
 	}
 	if err := requireUnprivilegedRuntime(); err != nil {
@@ -115,6 +128,12 @@ type agentRunner struct {
 	enrollmentOS    string
 	enrollmentReady bool
 	inventoryCancel context.CancelFunc
+	jobs            *jobManager
+	jobErrors       <-chan error
+	capabilities    []string
+	telemetry       telemetrySampler
+	telemetryPortal nativeTelemetryPortal
+	operations      *operationExecutor
 	// launchInventory is an injectable scheduling seam used by deterministic concurrency tests.
 	// Production leaves it nil and launchInventoryTask starts a goroutine directly.
 	launchInventory func(func())
@@ -142,12 +161,17 @@ func newAgentRunner(cfg config, store stateStore) (*agentRunner, error) {
 	if err != nil {
 		return nil, err
 	}
+	operations := newOperationExecutor(p)
 	return &agentRunner{
-		cfg:       cfg,
-		store:     store,
-		portal:    p,
-		collector: newLinuxInventoryCollector(),
-		localIP:   newLocalIPCache(),
+		cfg:             cfg,
+		store:           store,
+		portal:          p,
+		collector:       newLinuxInventoryCollector(),
+		localIP:         newLocalIPCache(),
+		jobs:            newJobManager(p, operations, defaultJournalPath),
+		telemetry:       newNativeTelemetryCollector(),
+		telemetryPortal: p,
+		operations:      operations,
 	}, nil
 }
 
@@ -182,6 +206,21 @@ func (r *agentRunner) run(ctx context.Context, once bool) error {
 	}
 	r.state = st
 	r.credentialEpoch = 1
+	r.capabilities = append([]string(nil), advertisedCapabilities...)
+	if executor := r.operations; executor != nil && executor.helper != nil {
+		statusCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		status := executor.helper.Status(statusCtx)
+		cancel()
+		if status.Command {
+			r.capabilities = append(r.capabilities, "native_command_linux")
+		}
+		if status.ServiceControl || status.PackageInstall || status.Reboot {
+			r.capabilities = append(r.capabilities, "native_privileged_linux")
+		}
+		if status.AgentUpdate {
+			r.capabilities = append(r.capabilities, "native_update_linux")
+		}
+	}
 	r.prepareEnrollmentFacts()
 	if r.localIP == nil {
 		r.localIP = newLocalIPCache()
@@ -196,6 +235,16 @@ func (r *agentRunner) run(ctx context.Context, once bool) error {
 
 	if once {
 		return r.runCycle(ctx, true)
+	}
+	if r.jobs != nil || (r.telemetry != nil && r.telemetryPortal != nil) {
+		jobErrors := make(chan error, 2)
+		r.jobErrors = jobErrors
+		if r.jobs != nil {
+			go func() { jobErrors <- r.jobs.Run(ctx, r.state.Token) }()
+		}
+		if r.telemetry != nil && r.telemetryPortal != nil {
+			go func() { jobErrors <- nativeTelemetryLoop(ctx, r.state.Token, r.telemetryPortal, r.telemetry) }()
+		}
 	}
 
 	heartbeats := time.NewTicker(heartbeatInterval)
@@ -298,13 +347,18 @@ func (r *agentRunner) runHeartbeat(ctx context.Context) error {
 		LastUser:     r.lastUser,
 		LocalIP:      r.currentLocalIP(),
 		AgentVersion: agentVersion,
-		Capabilities: append([]string(nil), advertisedCapabilities...),
+		Capabilities: append([]string(nil), r.currentCapabilities()...),
 	}
 	if err := r.portal.heartbeat(ctx, r.state.Token, hb); err != nil {
 		if errors.Is(err, errUnauthorized) {
 			return r.recoverUnauthorized(ctx)
 		}
 		return fmt.Errorf("heartbeat: %w", err)
+	}
+	if r.operations != nil && r.operations.helper != nil {
+		confirmCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		_ = r.operations.helper.ConfirmUpdate(confirmCtx)
+		cancel()
 	}
 	return nil
 }
@@ -333,6 +387,10 @@ func (r *agentRunner) collectAndPostInventory(ctx context.Context, snapshot cred
 	result := inventoryResult{Credential: snapshot}
 	collectionCtx, cancelCollection := context.WithTimeout(ctx, inventoryCollectionTimeout)
 	inv := r.collector.Collect(collectionCtx)
+	if r.telemetry != nil {
+		r.telemetry.UpdateInventory(inv)
+		inv["native_telemetry"] = r.telemetry.Collect(collectionCtx)
+	}
 	collectionErr := collectionCtx.Err()
 	cancelCollection()
 	if collectionErr != nil {
@@ -398,6 +456,13 @@ func (r *agentRunner) currentLocalIP() string {
 	return r.localIP.Current()
 }
 
+func (r *agentRunner) currentCapabilities() []string {
+	if len(r.capabilities) == 0 {
+		return advertisedCapabilities
+	}
+	return r.capabilities
+}
+
 func (r *agentRunner) runResident(ctx context.Context, heartbeatTicks, inventoryTicks <-chan time.Time) error {
 	results := make(chan inventoryResult, 1)
 	inventoryDue := true
@@ -436,6 +501,17 @@ func (r *agentRunner) runResident(ctx context.Context, heartbeatTicks, inventory
 
 	for {
 		select {
+		case jobErr, ok := <-r.jobErrors:
+			if !ok {
+				r.jobErrors = nil
+				continue
+			}
+			if errors.Is(jobErr, errUnauthorized) {
+				return r.recoverUnauthorized(ctx)
+			}
+			if jobErr != nil && !errors.Is(jobErr, context.Canceled) {
+				log.Printf("native job worker stopped: %v", jobErr)
+			}
 		case <-ctx.Done():
 			r.cancelRunningInventory()
 			if r.localIP != nil {

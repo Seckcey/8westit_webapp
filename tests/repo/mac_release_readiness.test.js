@@ -1,6 +1,6 @@
 'use strict';
 
-/** macOS 0.4.0 release bundle and combined-publication guards. */
+/** macOS 0.5.0 release bundle and combined-publication guards. */
 const test = require('node:test');
 const assert = require('node:assert');
 const crypto = require('node:crypto');
@@ -64,7 +64,7 @@ function makeManifest(bundle, artifacts) {
     kind: 'milepost-mac-agent-release',
     schemaVersion: '1.0.0',
     sourceCommit: COMMIT,
-    agentVersion: '0.4.0',
+    agentVersion: '0.5.0',
     artifacts: artifacts.map(({ arch, file, cpu = arch === 'amd64' ? 'x86_64' : 'arm64' }) => ({
       architecture: arch,
       file: `milepost-agent-${arch}`,
@@ -95,17 +95,23 @@ function makeBundle(t, options = {}) {
 
 test('release tooling is source-bound and publishes both raw binaries before the atomic pin update', () => {
   for (const file of ['release.php', 'build-release.sh', 'validate-bundle.sh', 'prepare-stage.sh',
-    'validate-stage.sh', 'publish-stage.sh']) {
+    'validate-stage.sh', 'publish-stage.sh', 'apple-sign-notarize.sh', 'verify-apple-bundle.sh']) {
     assert.ok(fs.existsSync(path.join(TOOLS, file)), `${file} must exist`);
   }
   const build = read('tools/mac-release/build-release.sh');
   assert.match(build, /git rev-parse HEAD[\s\S]*SOURCE_COMMIT/);
-  assert.match(build, /git status --porcelain=v1 --untracked-files=all -- agent-mac/);
+  assert.match(build, /RELEASE_PATHS=\(agent-mac tools\/mac-release tools\/native-release portal\/lib\/native_update\.php\)/);
+  assert.match(build, /git status --porcelain=v1 --untracked-files=all -- "\$\{RELEASE_PATHS\[@\]\}"/);
   assert.match(build, /GOOS=darwin GOARCH="\$arch"/);
   assert.match(build, /-buildvcs=true/);
   assert.match(build, /vcs\.revision=[^\n]*SOURCE_COMMIT/);
   assert.match(build, /vcs\.modified=false/);
-  assert.match(build, /agentVersion = "0\\\.4\\\.0"/);
+  assert.match(build, /agentVersion = "0\\\.5\\\.0"/);
+
+  const signing = read('tools/mac-release/apple-sign-notarize.sh');
+  assert.match(signing, /repository stores no Apple credentials/);
+  assert.match(signing, /unsupported unless the operator supplies[\s\S]*real Developer ID Application identity[\s\S]*existing notarytool keychain profile/);
+  assert.match(signing, /Apple signing is unsupported without operator-supplied credentials; none are stored in this repository/);
 
   const validate = read('tools/mac-release/validate-bundle.sh');
   assert.doesNotMatch(validate, /(?:chmod \+x|\.\/milepost-agent|"\$binary"\s*$)/m,
@@ -122,6 +128,22 @@ test('release tooling is source-bound and publishes both raw binaries before the
   assert.ok(binaryMove >= 0 && activationComment > binaryMove && configMove > activationComment,
     'both binaries must be placed before the config atomically publishes their pins');
   assert.match(publish, /validate-stage\.sh[\s\S]*mkdir "\$lock"/);
+});
+
+test('hosted 0.5.0 installer preserves enrolled identity and has rollback gates', () => {
+  const installer = read('portal/lib/mac_installer.php');
+  assert.match(installer, /EXPECTED_VERSION="0\.5\.0"/);
+  assert.match(installer, /HAD_CONFIG=0[\s\S]*old-config/);
+  assert.match(installer, /STATE_SHA=[\s\S]*state\.json/);
+  assert.match(installer, /if \[ "\$HAD_CONFIG" != 1 \]; then[\s\S]*config\.json/);
+  assert.match(installer, /rollback_install\(\)[\s\S]*old-bin[\s\S]*old-plist[\s\S]*old-config/);
+  assert.match(installer, /_milepostjobs[\s\S]*UserShell \/usr\/bin\/false/);
+  assert.match(installer, /operations-policy\.json[\s\S]*allow_reboot/);
+  assert.match(installer, /"service_labels":\[\],"allow_reboot":true/);
+  assert.match(installer, /update-public-key/);
+  assert.match(installer, /milepost-agent-watchdog/);
+  assert.match(installer, /com\.8westit\.agent-update-watchdog/);
+  assert.match(installer, /launchctl print "system\/\$\{WATCHDOG_LABEL\}"/);
 });
 
 test('config renderer preserves an already-enabled Mac block and every unrelated value', (t) => {

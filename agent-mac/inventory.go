@@ -49,13 +49,15 @@ func collectInventory() map[string]any {
 		cpu["cores"] = v
 	}
 
+	health := collectMacOSHealth()
 	inv := map[string]any{
-		"system":       system,
-		"cpu":          cpu,
-		"disks":        parseDf(run("df", "-k")),
-		"network":      collectNetwork(),
-		"software":     collectSoftware(),
-		"macos_health": collectMacOSHealth(),
+		"system":           system,
+		"cpu":              cpu,
+		"disks":            parseDf(run("df", "-k")),
+		"network":          collectNetwork(),
+		"software":         collectSoftware(),
+		"macos_health":     health,
+		"native_telemetry": collectNativeTelemetryWithHealth(health),
 	}
 	return inv
 }

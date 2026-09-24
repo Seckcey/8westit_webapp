@@ -25,13 +25,15 @@ $st->execute([tenant_require(), $id]);
 if (!$st->fetch()) json_err('Not found', 404);
 
 $jobId = (int)($_GET['job'] ?? 0);
+require_once __DIR__ . '/../lib/native_management.php';
+$nativeVisibility = mp_native_job_visibility_sql();
 
 // Single-job detail: full stored output (already capped at 1,000,000 bytes on write).
 if ($jobId > 0) {
     $j = tenant_prepare(db(), 'SELECT j.id, j.job_type, j.status, j.exit_code, j.output, j.created_at, j.finished_at,
                 j.delivered_via, j.tool_action_id, t.display_name AS action_name
            FROM jobs j LEFT JOIN tool_actions t ON t.id = j.tool_action_id AND (t.tenant_id IS NULL OR t.tenant_id = ?)
-          WHERE j.id=? AND j.agent_id=?'
+          WHERE j.id=? AND j.agent_id=? AND ' . $nativeVisibility
     );
     $j->execute([tenant_require(), $jobId, $id]);
     $row = $j->fetch();
@@ -56,7 +58,7 @@ if ($jobId > 0) {
 $rows = tenant_prepare(db(), 'SELECT j.id, j.job_type, j.status, j.exit_code, j.output, j.created_at, j.finished_at,
             j.delivered_via, j.tool_action_id, t.display_name AS action_name
        FROM jobs j LEFT JOIN tool_actions t ON t.id = j.tool_action_id AND (t.tenant_id IS NULL OR t.tenant_id = ?)
-      WHERE j.agent_id=? ORDER BY j.id DESC LIMIT 20'
+      WHERE j.agent_id=? AND ' . $nativeVisibility . ' ORDER BY j.id DESC LIMIT 20'
 );
 $rows->execute([tenant_require(), $id]);
 $out = [];

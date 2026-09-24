@@ -1,6 +1,6 @@
 // Command milepost-agent is the Milepost macOS endpoint agent. It enrolls, heartbeats, uploads
-// inventory, provisions a reviewed RustDesk build, and reports bounded Remote In readiness. It does
-// not execute portal jobs, patch, or self-update. The resident process runs as a root LaunchDaemon.
+// inventory/telemetry, executes capability-gated native jobs, provisions a reviewed RustDesk build,
+// and reports bounded Remote In readiness. The resident process runs as a root LaunchDaemon.
 package main
 
 import (
@@ -20,7 +20,7 @@ import (
 )
 
 // agentVersion is reported to the portal (agents.agent_version, <=32 chars). Bump on release.
-const agentVersion = "0.4.0"
+const agentVersion = "0.5.0"
 
 const (
 	inventoryInterval   = 30 * time.Minute
@@ -58,6 +58,15 @@ func main() {
 	if len(os.Args) == 2 && os.Args[1] == "--internal-rustdesk-managed-uids" {
 		if err := rdInternalManagedUIDs(os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "RustDesk managed-session evidence read failed")
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--internal-update-watchdog" {
+		log.SetFlags(log.LstdFlags | log.LUTC)
+		log.SetPrefix("milepost-update-watchdog: ")
+		if os.Geteuid() != 0 || runUpdateWatchdog() != nil {
+			fmt.Fprintln(os.Stderr, "Milepost update recovery watchdog failed")
 			os.Exit(1)
 		}
 		return
@@ -133,7 +142,7 @@ func retireLegacyRustDeskCredential(st state) (state, bool) {
 // so retries reattach the same portal row rather than orphaning devices.
 func ensureEnrolled(cli *client, cfg config, st state) (state, error) {
 	if st.Token != "" {
-		cli.token = st.Token
+		cli.setToken(st.Token)
 		return st, nil
 	}
 	if cfg.EnrollmentKey == "" {
@@ -157,7 +166,7 @@ func ensureEnrolled(cli *client, cfg config, st state) (state, error) {
 	if err := saveState(st); err != nil {
 		return st, fmt.Errorf("saving token: %w", err)
 	}
-	cli.token = st.Token
+	cli.setToken(st.Token)
 	log.Printf("enrolled (uid=%s)", st.AgentUID)
 	return st, nil
 }
@@ -572,7 +581,6 @@ func runLoop(cli *client, cfg config, st state) {
 	defer ticker.Stop()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-
 	tracker := &remoteInputTracker{}
 	probe := &remoteProbeCache{}
 	initialConsole := currentConsoleSession()
@@ -592,6 +600,10 @@ func runLoop(cli *client, cfg config, st state) {
 	rd := rdReport{Status: map[string]any{}}
 	runCycleForSupervisorEpoch(cli, cfg, &st, initialConsole, true, &rd, true,
 		tracker, probe, provision, 0, startupReady)
+	// Start only after the first heartbeat advertises the native capability set. Slow endpoint work
+	// and result retries remain independent of presence and the console-session safety supervisor.
+	go newNativeJobManager(cli).run(ctx)
+	go runNativeTelemetryLoop(ctx, cli)
 	lastInventory := time.Now()
 	for {
 		select {
@@ -814,7 +826,7 @@ func runCycleForSupervisorTransition(cli *client, cfg config, st *state, console
 	case status == http.StatusUnauthorized:
 		log.Printf("heartbeat unauthorized - re-enrolling")
 		st.Token = ""
-		cli.token = ""
+		cli.setToken("")
 		current = tracker.update(*st)
 		probe.updateInput(current)
 		if saveErr := saveState(*st); saveErr != nil {
@@ -840,6 +852,9 @@ func runCycleForSupervisorTransition(cli *client, cfg config, st *state, console
 	case status != http.StatusOK:
 		log.Printf("heartbeat HTTP %d", status)
 	default:
+		if shouldCommitUpgradeHeartbeat(status, response) {
+			recordUpgradeHeartbeatSuccess()
+		}
 		relayChanged = applyRelayRotation(st, response.RustDesk)
 		if relayChanged {
 			if saveErr := saveState(*st); saveErr != nil {
@@ -850,7 +865,7 @@ func runCycleForSupervisorTransition(cli *client, cfg config, st *state, console
 			current = sendBlockedRemoteTransition(cli, st, *rd, console, tracker, probe, current)
 		}
 		if response.PendingJobs > 0 {
-			log.Printf("heartbeat ok (%d job(s) queued - job execution is unsupported on Mac)", response.PendingJobs)
+			log.Printf("heartbeat ok (%d native job(s) pending; worker polls independently)", response.PendingJobs)
 		}
 	}
 
@@ -905,6 +920,10 @@ func runCycleForSupervisorTransition(cli *client, cfg config, st *state, console
 			log.Printf("inventory uploaded")
 		}
 	}
+}
+
+func shouldCommitUpgradeHeartbeat(status int, response heartbeatResponse) bool {
+	return status == http.StatusOK && response.OK
 }
 
 type consoleTransitionGuard struct {
@@ -1169,7 +1188,7 @@ func runOnceWithOptions(cli *client, cfg config, st *state, run rdCommandRunner,
 		}
 		if status == http.StatusUnauthorized && attempt == 0 {
 			st.Token = ""
-			cli.token = ""
+			cli.setToken("")
 			current = tracker.update(*st)
 			if _, ledgerErr := migrateRustDeskUIDLedger(st); ledgerErr != nil {
 				rdDisableOwnedEndpoint(context.Background(), st, run, "portal_token_revoked")

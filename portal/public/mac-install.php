@@ -28,6 +28,9 @@ if (!is_array($macCfg) || empty($macCfg['enabled'])) { mac_fail(404); }
 $pinArm64 = mp_mac_binary_sha256($macCfg, 'arm64');
 $pinAMD64 = mp_mac_binary_sha256($macCfg, 'amd64');
 $pinsReady = $pinArm64 !== null && $pinAMD64 !== null;
+$nativeManagement = cfg('native_agent_management');
+$updatePublicKey = is_array($nativeManagement) && is_string($nativeManagement['update_public_key'] ?? null)
+    ? trim((string)$nativeManagement['update_public_key']) : '';
 
 // Token security relies on app_secret; weak, empty, and sample values fail closed.
 if (!id_app_secret_ok(cfg('app_secret', ''))) { mac_fail(404); }
@@ -131,7 +134,13 @@ $ticket = id_make_install_ticket(
 audit(null, null, 'mac_agent_download', 'client=' . (string)($dep['client_name'] ?? ''));
 
 try {
-    $script = mp_mac_installer_script($baseUrl, $ticket, (string)$pinArm64, (string)$pinAMD64);
+    $script = mp_mac_installer_script(
+        $baseUrl,
+        $ticket,
+        (string)$pinArm64,
+        (string)$pinAMD64,
+        $updatePublicKey
+    );
 } catch (Throwable $e) {
     error_log('Mac installer rendering failed.');
     http_response_code(500);

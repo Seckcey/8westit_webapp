@@ -25,7 +25,8 @@ if (!mp_linux_delivery_enabled($linuxCfg)) linux_install_fail();
 $shaAMD64 = mp_linux_package_sha256($linuxCfg, 'amd64');
 $shaArm64 = mp_linux_package_sha256($linuxCfg, 'arm64');
 $packageVersion = mp_linux_package_version($linuxCfg);
-$releaseReady = $shaAMD64 !== null && $shaArm64 !== null && $packageVersion !== null;
+$sourceCommit = mp_linux_source_commit($linuxCfg);
+$releaseReady = $shaAMD64 !== null && $shaArm64 !== null && $packageVersion !== null && $sourceCommit !== null;
 
 if (!id_app_secret_ok(cfg('app_secret', ''))) linux_install_fail();
 $subkey = id_derive_subkey((string)cfg('app_secret', ''));
@@ -35,6 +36,10 @@ if (!id_portal_url_is_cmd_safe($baseUrl)) {
     exit('Portal base URL is not configured with a supported HTTPS origin and path.');
 }
 $deliveryCfg = id_delivery_config(cfg('installer_delivery'));
+$nativeManagementCfg = cfg('native_agent_management', []);
+$updatePublicKey = is_array($nativeManagementCfg) && is_string($nativeManagementCfg['update_public_key'] ?? null)
+    ? trim((string)$nativeManagementCfg['update_public_key'])
+    : '';
 
 $wantPackage = isset($_GET['package']);
 $wantKey = isset($_GET['key']);
@@ -123,7 +128,9 @@ try {
         $ticket,
         (string)$packageVersion,
         (string)$shaAMD64,
-        (string)$shaArm64
+        (string)$shaArm64,
+        $updatePublicKey,
+        (string)$sourceCommit
     );
 } catch (Throwable $e) {
     error_log('Linux installer rendering failed.');

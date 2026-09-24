@@ -53,9 +53,9 @@ test('admin surfaces derive tenant from session and revalidate the customer mapp
  assert.match(page,/require_admin\(/);assert.match(page,/android_render_page\(/);
 });
 
-test('Android is not presented as desktop control',()=>{
- assert.match(view,/reads inventory only/i);assert.match(view,/does not enroll, control, or erase phones/i);
+test('Android inventory remains distinct from desktop control',()=>{
+ assert.match(view,/read-only sync/i);assert.match(view,/does not infer desktop-style online\/offline presence/i);
  const docs=read('docs/ANDROID_DEVICE_MANAGEMENT.md');
- for(const term of ['remote-control','wipe devices','delete provider devices'])assert.match(docs,new RegExp(term,'i'));
+ for(const term of ['no custom Android daemon','remote screen control','administrator-confirmed device commands'])assert.match(docs,new RegExp(term,'i'));
  assert.doesNotMatch(lib,/\bagents\b|linux|windows|job_type|remote_session/i);
 });

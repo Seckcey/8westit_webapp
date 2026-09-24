@@ -195,14 +195,16 @@ test('R2-F5: push-deploy rejects the posted client before any dependent read', (
 test('R2-F6: device reassignment proves posted-client ownership before the device write', () => {
   const block = between(AGENT, "elseif ($action === 'update_agent')", "elseif ($action === 'update_agent_version')");
   const ownership = block.indexOf('SELECT id FROM clients WHERE id = ? AND tenant_id = ?');
-  const update = block.indexOf('UPDATE agents SET display_name=?, client_id=? WHERE id=? AND tenant_id=?');
+  const update = block.indexOf('mp_native_save_metadata(db(), $id, $name, $cid)');
   const ownershipBind = block.indexOf('$co->execute([$cid, tenant_require()]);');
   const refusal = block.indexOf('if (!$co->fetch())');
   const refusalExit = block.indexOf("header('Location: agent.php?id=' . $id); exit;", refusal);
-  const updateBind = block.indexOf('->execute([$name, $cid, $id, tenant_require()]);', update);
   assert.ok(ownership >= 0 && ownershipBind > ownership && refusal > ownershipBind
-      && refusalExit > refusal && update > refusalExit && updateBind > update,
-    'the exactly bound posted-client refusal must exit before the exactly bound device write');
+      && refusalExit > refusal && update > refusalExit,
+    'the exactly bound posted-client refusal must exit before the transactional metadata helper');
+  const helper=between(read('portal/lib/native_management.php'),'function mp_native_save_metadata','function mp_native_job_visibility_sql');
+  assert.match(helper,/SELECT id FROM clients WHERE tenant_id=\? AND id=\? FOR UPDATE[\s\S]*?\$owner->execute\(\[\$tenantId, \$clientId\]\)[\s\S]*?if \(!\$owner->fetchColumn\(\)\) throw[\s\S]*?UPDATE agents SET display_name=\?, client_id=\? WHERE id=\? AND tenant_id=\?[\s\S]*?->execute\(\[\$name, \$clientId, \$agentId, \$tenantId\]\)/,
+    'the helper must repeat client ownership under locks before the tenant-bound write');
   assert.match(block, /if \(!\$co->fetch\(\)\)[\s\S]*?Unknown client/);
   assert.match(DB, /old tenant-predicated write still creates split lineage/);
   assert.match(DB, /guarded foreign reassignment leaves client lineage intact/);

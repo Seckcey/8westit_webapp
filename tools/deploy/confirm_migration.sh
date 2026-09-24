@@ -69,6 +69,21 @@ if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$android_marker" ]]; the
   fi
 fi
 
+# Native job readers require the receipt tables on the first application release. The separately
+# prepared Android operations migration may run first in migrate-only mode; this final selection
+# re-verifies native S2 (or creates pristine S0) in the same protected workflow as the portal deploy.
+native_marker="portal/db/migrations/2026-09-24_native_agent_operations.sql"
+if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$native_marker" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ && "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: native operations prerequisite requires exact target and production SHAs"; exit 1; }
+  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}^{commit}" 2>/dev/null \
+    || { echo "REFUSED: accepted production commit is unavailable"; exit 1; }
+  if ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$native_marker" 2>/dev/null; then
+    [[ "$selection" == "native_agent_operations" ]] \
+      || { echo "REFUSED: native operations schema must be verified before the first native portal release"; exit 1; }
+  fi
+fi
+
 # This script ships in the same target tree as the receipt-table migration. If the accepted production
 # baseline does not yet contain that fixed migration path, this is the first application release that
 # needs it: migration=none (or a different migration) must fail before any portal stream can begin. Once
@@ -530,6 +545,18 @@ if [[ "$selection" == "android_device_management" ]]; then
   echo "server migration tooling sync attestation accepted"
 fi
 
+if [[ "$selection" == "native_agent_operations" ]]; then
+  expected_tooling_phrase="SYNCED MILEPOST NATIVE AGENT OPERATIONS TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the native_agent_operations server migration tools for the exact target SHA first"; exit 1; }
+fi
+
+if [[ "$selection" == "android_device_operations" ]]; then
+  expected_tooling_phrase="SYNCED MILEPOST ANDROID DEVICE OPERATIONS TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the android_device_operations server migration tools for the exact target SHA first"; exit 1; }
+fi
+
 if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
   case "${MP_MIGRATION_SELECTION:-}" in
     phase4a4_approval_table)
@@ -669,6 +696,14 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
     android_device_management)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST ANDROID DEVICE MANAGEMENT MIGRATION" ]] \
         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST ANDROID DEVICE MANAGEMENT MIGRATION'"; exit 1; }
+      ;;
+    native_agent_operations)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST NATIVE AGENT OPERATIONS MIGRATION" ]] \
+        || { echo "REFUSED: exact native_agent_operations migration confirmation required"; exit 1; }
+      ;;
+    android_device_operations)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST ANDROID DEVICE OPERATIONS MIGRATION" ]] \
+        || { echo "REFUSED: exact android_device_operations migration confirmation required"; exit 1; }
       ;;
     *)
       echo "REFUSED: unknown migration selection" >&2; exit 1 ;;

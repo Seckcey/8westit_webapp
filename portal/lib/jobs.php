@@ -133,7 +133,7 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
             throw new RuntimeException('mp_job_insert: tenant is not active');
         }
         $agent = $pdo->prepare(
-            'SELECT id, os_name, capabilities_json, agent_version
+            'SELECT id, os_name, capabilities_json, agent_version, client_id
                FROM agents
               WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
         );
@@ -152,6 +152,14 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
                 );
             }
             throw new RuntimeException('mp_job_insert: agent job contract refused ' . $decision['reason']);
+        }
+
+        if (in_array($jobType, ['linux_operation', 'macos_operation'], true)) {
+            require_once __DIR__ . '/native_management.php';
+            if (($opts['status'] ?? 'queued') === 'running' || ($opts['delivered_via'] ?? 'poll') !== 'poll') {
+                throw new RuntimeException('Native operations require durable polling delivery.');
+            }
+            mp_native_mint_guard($pdo, $agentRow, $createdBy, $jobType, $payload, $opts['execution'] ?? []);
         }
 
         if ($jobType === 'rustdesk_refresh') {

@@ -1,13 +1,30 @@
 #!/bin/sh
 set -eu
 
-for SAFE_DIR in /etc/milepost-agent /var/lib/milepost-agent; do
+for SAFE_DIR in /etc/milepost-agent /var/lib/milepost-agent /var/lib/milepost-jobs /var/lib/milepost-agent-updater; do
   if [ -e "$SAFE_DIR" ] || [ -L "$SAFE_DIR" ]; then
     [ -d "$SAFE_DIR" ] && [ ! -L "$SAFE_DIR" ] || { echo "unsafe managed directory: $SAFE_DIR" >&2; exit 1; }
   fi
 done
+if [ -d /var/lib/milepost-agent ]; then
+  [ "$(stat -c '%U:%G:%a' -- /var/lib/milepost-agent)" = 'milepost-agent:milepost-agent:700' ] \
+    || { echo "unsafe existing state directory ownership or mode" >&2; exit 1; }
+fi
+if [ -d /var/lib/milepost-jobs ]; then
+  [ "$(stat -c '%U:%G:%a' -- /var/lib/milepost-jobs)" = 'milepost-jobs:milepost-jobs:700' ] \
+    || { echo "unsafe existing jobs directory ownership or mode" >&2; exit 1; }
+fi
+if [ -d /var/lib/milepost-agent-updater ]; then
+  [ "$(stat -c '%u:%g:%a' -- /var/lib/milepost-agent-updater)" = '0:0:700' ] \
+    || { echo "unsafe existing updater directory ownership or mode" >&2; exit 1; }
+fi
 install -d -o root -g milepost-agent -m 0750 /etc/milepost-agent
 install -d -o milepost-agent -g milepost-agent -m 0700 /var/lib/milepost-agent
+install -d -o milepost-jobs -g milepost-jobs -m 0700 /var/lib/milepost-jobs
+install -d -o root -g root -m 0700 /var/lib/milepost-agent-updater
+
+[ "$(stat -c '%u %g %a' -- /var/lib/milepost-agent-updater)" = '0 0 700' ] \
+  || { echo "unsafe updater directory ownership or mode" >&2; exit 1; }
 
 SERVICE_UID=$(id -u milepost-agent)
 SERVICE_GID=$(id -g milepost-agent)
@@ -23,7 +40,10 @@ if [ -e /var/lib/milepost-agent/state.json ] || [ -L /var/lib/milepost-agent/sta
   STATE_STAT=$(stat -c '%u %g %a %h' -- /var/lib/milepost-agent/state.json)
   [ "$STATE_STAT" = "$SERVICE_UID $SERVICE_GID 600 1" ] || { echo "unsafe Milepost state ownership or mode" >&2; exit 1; }
 fi
-if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload
+  systemctl enable milepost-agent-update-supervisor.service >/dev/null
+fi
 
 MARKER=/var/lib/dpkg/milepost-agent.restart-after-upgrade
 if [ -e "$MARKER" ] || [ -L "$MARKER" ]; then

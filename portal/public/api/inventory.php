@@ -29,7 +29,8 @@ try {
         $data,
         mp_agent_platform($agent),
         mp_agent_supports_capability($agent, 'linux_host_health'),
-        mp_agent_supports_capability($agent, 'macos_host_health')
+        mp_agent_supports_capability($agent, 'macos_host_health'),
+        mp_agent_supports_capability($agent, 'native_telemetry_' . mp_agent_platform($agent))
     );
     // Store re-reads and re-authorizes the locked current agent row. The authenticated snapshot above
     // cannot race a later heartbeat capability clear/platform change into durable Linux health.

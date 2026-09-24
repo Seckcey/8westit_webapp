@@ -4,6 +4,8 @@ set -f
 
 SERVICE=milepost-agent
 SERVICE_GROUP=milepost-agent
+JOBS_SERVICE=milepost-jobs
+JOBS_GROUP=milepost-jobs
 MANUAL_UNIT=/etc/systemd/system/milepost-agent.service
 PACKAGE_BINARY=/usr/lib/milepost-agent/milepost-agent
 
@@ -53,6 +55,48 @@ else
   [ -x "$NOLOGIN_SHELL" ] || { echo "nologin shell is required" >&2; exit 1; }
   useradd --system --gid "$SERVICE_GROUP" --home-dir /nonexistent --no-create-home --shell "$NOLOGIN_SHELL" "$SERVICE"
 fi
+
+# Arbitrary operator scripts never run as root or as the credential-bearing daemon identity.
+# This second locked system identity has no supplementary groups and owns only its scratch directory.
+if ! getent group "$JOBS_GROUP" >/dev/null 2>&1; then
+  groupadd --system "$JOBS_GROUP"
+fi
+if ! getent passwd "$JOBS_SERVICE" >/dev/null 2>&1; then
+  if [ -x /usr/sbin/nologin ]; then JOBS_NOLOGIN=/usr/sbin/nologin; else JOBS_NOLOGIN=/sbin/nologin; fi
+  useradd --system --gid "$JOBS_GROUP" --home-dir /var/lib/milepost-jobs --no-create-home --shell "$JOBS_NOLOGIN" "$JOBS_SERVICE"
+fi
+JOBS_GROUP_ENTRY=$(getent group "$JOBS_GROUP") || { echo "milepost-jobs group is unavailable" >&2; exit 1; }
+IFS=: read -r JOBS_GROUP_NAME _ JOBS_GID JOBS_MEMBERS <<EOF
+$JOBS_GROUP_ENTRY
+EOF
+case "$JOBS_GID" in ''|*[!0-9]*) echo "milepost-jobs group has invalid GID" >&2; exit 1 ;; esac
+[ "$JOBS_GROUP_NAME" = "$JOBS_GROUP" ] && [ "$JOBS_GID" -gt 0 ] && [ "$JOBS_GID" -le "$SYS_GID_MAX" ] && [ -z "$JOBS_MEMBERS" ] \
+  || { echo "milepost-jobs must be a dedicated system group without members" >&2; exit 1; }
+JOBS_ACCOUNT_ENTRY=$(getent passwd "$JOBS_SERVICE") || { echo "milepost-jobs account is unavailable" >&2; exit 1; }
+IFS=: read -r JOBS_USER _ JOBS_UID JOBS_PRIMARY_GID _ JOBS_HOME JOBS_SHELL <<EOF
+$JOBS_ACCOUNT_ENTRY
+EOF
+case "$JOBS_UID:$JOBS_PRIMARY_GID" in *[!0-9:]*|:*|*:) echo "milepost-jobs account has invalid IDs" >&2; exit 1 ;; esac
+case "$JOBS_SHELL" in /usr/sbin/nologin|/sbin/nologin) ;; *) echo "milepost-jobs must use nologin" >&2; exit 1 ;; esac
+[ "$JOBS_USER" = "$JOBS_SERVICE" ] && [ "$JOBS_UID" -gt 0 ] && [ "$JOBS_UID" -le "$SYS_UID_MAX" ] \
+  && [ "$JOBS_PRIMARY_GID" = "$JOBS_GID" ] && [ "$JOBS_HOME" = /var/lib/milepost-jobs ] \
+  || { echo "milepost-jobs is not the expected system identity" >&2; exit 1; }
+JOBS_SHADOW_ENTRY=$(getent shadow "$JOBS_SERVICE" 2>/dev/null) || { echo "milepost-jobs password state is unavailable" >&2; exit 1; }
+IFS=: read -r JOBS_SHADOW_NAME JOBS_PASSWORD_HASH _ <<EOF
+$JOBS_SHADOW_ENTRY
+EOF
+[ "$JOBS_SHADOW_NAME" = "$JOBS_SERVICE" ] || { echo "milepost-jobs shadow resolver mismatch" >&2; exit 1; }
+case "$JOBS_PASSWORD_HASH" in '!'*|'*'*) ;; *) echo "milepost-jobs password must remain locked" >&2; exit 1 ;; esac
+[ "$(id -gn "$JOBS_SERVICE")" = "$JOBS_GROUP" ] \
+  && [ "$(id -Gn "$JOBS_SERVICE")" = "$JOBS_GROUP" ] \
+  || { echo "milepost-jobs must be a dedicated identity without supplementary groups" >&2; exit 1; }
+[ "$(id -u "$JOBS_SERVICE")" != "$(id -u "$SERVICE")" ] \
+  && [ "$(id -g "$JOBS_SERVICE")" != "$(id -g "$SERVICE")" ] \
+  || { echo "milepost-jobs must not share agent UID or GID" >&2; exit 1; }
+ALL_PASSWD=$(getent passwd) || { echo "could not enumerate identities" >&2; exit 1; }
+[ "$(printf '%s\n' "$ALL_PASSWD" | awk -F: -v uid="$JOBS_UID" '$3 == uid { count++ } END { print count + 0 }')" -eq 1 ] \
+  && [ "$(printf '%s\n' "$ALL_PASSWD" | awk -F: -v gid="$JOBS_GID" '$4 == gid { count++ } END { print count + 0 }')" -eq 1 ] \
+  || { echo "milepost-jobs UID/GID must not alias another account" >&2; exit 1; }
 
 FINAL_GROUP_ENTRY=$(getent group "$SERVICE_GROUP") \
   || { echo "could not resolve final milepost-agent group by name" >&2; exit 1; }

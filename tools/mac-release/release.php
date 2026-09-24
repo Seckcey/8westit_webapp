@@ -1,5 +1,5 @@
 <?php
-/** Closed manifest and production-config transition helper for macOS agent 0.4.0. */
+/** Closed manifest and production-config transition helper for macOS agent 0.5.0. */
 declare(strict_types=1);
 
 function fail_release(string $message): never
@@ -51,8 +51,8 @@ function load_manifest(string $bundleDir, string $expectedCommit): array
     if (($manifest['sourceCommit'] ?? null) !== $expectedCommit) {
         fail_release('release manifest source commit does not match the combined release');
     }
-    if (($manifest['agentVersion'] ?? null) !== '0.4.0') {
-        fail_release('release manifest agent version must be 0.4.0');
+    if (($manifest['agentVersion'] ?? null) !== '0.5.0') {
+        fail_release('release manifest agent version must be 0.5.0');
     }
     if (!is_array($manifest['artifacts'] ?? null) || count($manifest['artifacts']) !== 2) {
         fail_release('release manifest must contain exactly two artifacts');

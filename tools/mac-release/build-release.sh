@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build both reviewed macOS 0.4.0 binaries and a source-commit-bound release manifest.
+# Build both reviewed macOS 0.5.0 binaries and a source-commit-bound release manifest.
 set -euo pipefail
 umask 077
 export LC_ALL=C
@@ -18,12 +18,13 @@ OUT="${2:-}"
 cd "$ROOT"
 [[ "$(git rev-parse HEAD)" == "$SOURCE_COMMIT" ]] \
   || { echo 'mac-release: checkout HEAD is not the reviewed combined release commit' >&2; exit 1; }
-[[ -z "$(git status --porcelain=v1 --untracked-files=all -- agent-mac)" ]] \
-  || { echo 'mac-release: agent-mac has tracked or untracked source changes' >&2; exit 1; }
+RELEASE_PATHS=(agent-mac tools/mac-release tools/native-release portal/lib/native_update.php)
+[[ -z "$(git status --porcelain=v1 --untracked-files=all -- "${RELEASE_PATHS[@]}")" ]] \
+  || { echo 'mac-release: agent or release tooling has tracked or untracked source changes' >&2; exit 1; }
 git cat-file -e "${SOURCE_COMMIT}:agent-mac/go.mod" 2>/dev/null \
   || { echo 'mac-release: source commit does not contain the Mac agent' >&2; exit 1; }
-grep -Eq '^const agentVersion = "0\.4\.0"$' agent-mac/main.go \
-  || { echo 'mac-release: source does not declare agent version 0.4.0' >&2; exit 1; }
+grep -Eq '^const agentVersion = "0\.5\.0"$' agent-mac/main.go \
+  || { echo 'mac-release: source does not declare agent version 0.5.0' >&2; exit 1; }
 for command in go php sha256sum stat; do
   command -v "$command" >/dev/null 2>&1 || { echo "mac-release: $command is required" >&2; exit 1; }
 done
@@ -60,7 +61,7 @@ cat > "$OUT/mac-agent-release.json" <<JSON
   "kind": "milepost-mac-agent-release",
   "schemaVersion": "1.0.0",
   "sourceCommit": "$SOURCE_COMMIT",
-  "agentVersion": "0.4.0",
+  "agentVersion": "0.5.0",
   "artifacts": [
     {"architecture":"amd64","file":"milepost-agent-amd64","format":"mach-o-64","cpu":"x86_64","sha256":"$sha_amd64","bytes":$bytes_amd64},
     {"architecture":"arm64","file":"milepost-agent-arm64","format":"mach-o-64","cpu":"arm64","sha256":"$sha_arm64","bytes":$bytes_arm64}

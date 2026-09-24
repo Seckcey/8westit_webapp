@@ -65,6 +65,11 @@ function alert_default_thresholds(): array
 {
     return [
         'cpu'          => ['op' => 'gt', 'warning' => 90, 'critical' => 97, 'for_min' => 10],
+        'native_load' => ['op' => 'gt', 'warning' => 1.5, 'critical' => 3, 'for_min' => 15],
+        'native_swap' => ['op' => 'gt', 'warning' => 50, 'critical' => 90, 'for_min' => 10],
+        'native_failed_services' => ['op' => 'gte', 'warning' => 1, 'for_min' => 5],
+        'native_reboot_required' => ['op' => 'gte', 'warning' => 1, 'for_min' => 1440],
+        'native_containers_unhealthy' => ['op' => 'gte', 'warning' => 1, 'for_min' => 5],
         'mem'          => ['op' => 'gt', 'warning' => 90, 'critical' => 97, 'for_min' => 10],
         'disk_pct'     => ['op' => 'gt', 'warning' => 85, 'critical' => 95, 'for_min' => 0],
         'disk_free_gb' => ['op' => 'lt', 'warning' => 20, 'critical' => 5,  'for_min' => 0],

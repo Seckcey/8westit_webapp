@@ -35,6 +35,16 @@ function mp_capabilities_registry(): array
         // 0.1.0 = the first Linux build shipping the bounded, read-only host-health inventory.
         'linux_host_health'  => ['label' => 'Linux host health inventory',   'platforms' => ['linux'],          'min_version' => '0.1.0'],
         'macos_host_health'  => ['label' => 'Mac health and security posture', 'platforms' => ['macos'],         'min_version' => '0.4.0'],
+        'native_jobs_linux' => ['label' => 'Linux native diagnostics and jobs', 'platforms' => ['linux'], 'min_version' => '0.2.0'],
+        'native_jobs_macos' => ['label' => 'Mac native diagnostics and jobs', 'platforms' => ['macos'], 'min_version' => '0.5.0'],
+        'native_telemetry_linux' => ['label' => 'Linux operational telemetry', 'platforms' => ['linux'], 'min_version' => '0.2.0'],
+        'native_telemetry_macos' => ['label' => 'Mac operational telemetry', 'platforms' => ['macos'], 'min_version' => '0.5.0'],
+        'native_command_linux' => ['label' => 'Linux isolated script runner', 'platforms' => ['linux'], 'min_version' => '0.2.0'],
+        'native_command_macos' => ['label' => 'Mac isolated script runner', 'platforms' => ['macos'], 'min_version' => '0.5.0'],
+        'native_privileged_linux' => ['label' => 'Linux approved local operations', 'platforms' => ['linux'], 'min_version' => '0.2.0'],
+        'native_privileged_macos' => ['label' => 'Mac approved local operations', 'platforms' => ['macos'], 'min_version' => '0.5.0'],
+        'native_update_linux' => ['label' => 'Linux verified agent upgrade', 'platforms' => ['linux'], 'min_version' => '0.2.0'],
+        'native_update_macos' => ['label' => 'Mac verified agent upgrade', 'platforms' => ['macos'], 'min_version' => '0.5.0'],
         'powershell_jobs'    => ['label' => 'Job polling + PowerShell',      'platforms' => ['windows'],        'min_version' => null],
         'metrics_stream'     => ['label' => 'Metric series streaming',       'platforms' => ['windows'],        'min_version' => null],
         // 1.6.0 = rustdesk_agent_min_version() (portal/lib/rustdesk.php) — documented in code.
@@ -218,7 +228,7 @@ function mp_agent_supports_capability(array $agentRow, string $capability): bool
     if ($platform === 'unknown' || !in_array($platform, $meta['platforms'], true)) return false;
     // Mac health v1 ships in 0.4.0. Its new ingestion contract requires a stable, supported build.
     // Other legacy capabilities retain their existing version/authorization contracts.
-    if ($capability === 'macos_host_health') {
+    if ($capability === 'macos_host_health' || str_starts_with($capability, 'native_')) {
         $version = trim((string)($agentRow['agent_version'] ?? ''));
         if (preg_match('/^\d+\.\d+\.\d+$/D', $version) !== 1
             || version_compare($version, (string)$meta['min_version'], '<')) return false;
@@ -261,6 +271,8 @@ function mp_job_requirements(): array
         // capability and its own version floor — it must never be expressible as a
         // powershell/cmd payload, an automation template, a WinGet package or a LAN push.
         'bitdefender_install' => ['platforms' => ['windows'], 'capability' => 'bitdefender_install', 'min_agent_version' => '1.25.0'],
+        'linux_operation' => ['platforms' => ['linux'], 'capability' => 'native_jobs_linux', 'min_agent_version' => '0.2.0'],
+        'macos_operation' => ['platforms' => ['macos'], 'capability' => 'native_jobs_macos', 'min_agent_version' => '0.5.0'],
     ];
 }
 

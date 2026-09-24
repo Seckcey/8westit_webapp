@@ -156,6 +156,10 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     // WHOLE enum, which necessarily re-lists both isolation values. Same shape as the i3 repair
     // above — registry/dispatch parity DDL, one ALTER, no seed row, never a firing path.
     'portal/db/migrations/2026-09-11_bitdefender_deployments.sql',
+    // Native operation ENUM appends preserve the old Windows vocabulary; these are schema/verifier fixtures only.
+    'portal/db/migrations/2026-09-24_native_agent_operations.sql',
+    'tools/deploy/apply_native_agent_operations_migration.php',
+    'portal/tests/native_operations_mysql_test.php',
     'portal/lib/isolation.php',
     'portal/lib/tools.php',
     'portal/lib/capabilities.php',

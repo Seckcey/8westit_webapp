@@ -1,4 +1,4 @@
-# Milepost macOS agent 0.4.0 — host health and M1 Remote In readiness pilot
+# Milepost macOS agent 0.5.0 — native operations, telemetry, health, and Remote In pilot
 
 A lightweight macOS endpoint agent that makes a Mac **appear on the Milepost dashboard** (online/offline,
 OS, IP, hardware, logged-in user), uploads a hardware/software **inventory** snapshot with bounded
@@ -7,21 +7,23 @@ read-only **host health**, and prepares
 `inventory` API family as the Windows agent. Normal Mac Remote In remains withheld until the centralized
 readiness policy has both current local facts and a matching successful operator receipt.
 
-**In scope:** enroll, heartbeat (presence), inventory, bounded macOS host health, RustDesk provisioning
-(hash-pinned official build and relay config), and provider-neutral Remote In readiness. **Not yet:** job/command execution, patching,
-self-update, Jamf API integration, or any claim that the daemon can inspect RustDesk's Apple privacy
-grants. Written in Go, standard library only, and runs as a launchd **LaunchDaemon** (root).
+**In scope:** enroll, heartbeat, inventory, bounded macOS host health, native operational telemetry,
+durable native jobs with an isolated script identity, constrained locally allowlisted root operations,
+RustDesk provisioning, and provider-neutral Remote In readiness. Signed future updates can be verified
+and applied by an independent recovery watchdog that requires a nonce-bound authenticated heartbeat from
+the candidate or restores the prior binary. Jamf is not required. The agent never claims it can inspect or bypass Apple's
+privacy grants. See [MACOS_AGENT_OPERATIONS.md](../docs/MACOS_AGENT_OPERATIONS.md).
 
 ## What it reports
 - **enroll** → `{enrollment_key, agent_uid (UUID), hostname, os_name:"macOS", os_version, agent_version}`; stores the returned bearer token and the RustDesk relay host/key from the response.
-- **heartbeat** (every ~60s, `Authorization: Bearer`) → `{last_user, local_ip, agent_version, rustdesk_id, rustdesk_pass, rustdesk_version, rustdesk_status}`. `rustdesk_status.remote` is the bounded `milepost.remote_endpoint.v1` report. The historical `rustdesk_pass` key is always empty on Mac 0.4.0, and older plaintext state is removed on startup. Public IP is derived server-side.
+- **heartbeat** (every ~60s, `Authorization: Bearer`) → `{last_user, local_ip, agent_version, rustdesk_id, rustdesk_pass, rustdesk_version, rustdesk_status}`. `rustdesk_status.remote` is the bounded `milepost.remote_endpoint.v1` report. The historical `rustdesk_pass` key is always empty on Mac 0.4.0 and newer, and older plaintext state is removed on startup. Public IP is derived server-side.
 - **inventory** (every ~30 min) → `system{manufacturer,model,serial,ram_gb,os,os_build,uptime}`, `cpu{name,cores}`, `disks[]`, `network[]`, `software[]`, plus the closed `macos_health` object documented in [MACOS_HOST_HEALTH.md](../docs/MACOS_HOST_HEALTH.md).
 
 Host health is independent of RustDesk and Remote In readiness. It reports bounded uptime, load, memory,
 FileVault, System Integrity Protection, and application-firewall observations. Unavailable or ambiguous
 facts remain `null`; command output, usernames, paths, processes, and other private endpoint data are not
-included. The agent advertises `macos_host_health` from version 0.4.0 while continuing to advertise no
-job execution capability.
+included. The agent continues to advertise `macos_host_health` and 0.5.0 adds capability-gated native
+telemetry and jobs as documented in the operations runbook.
 
 ## Remote-in (RustDesk) — managed deployment plus controlled verification
 The agent installs the reviewed **RustDesk 1.4.8** artifact (SHA-256 hash-pinned per architecture and copied
@@ -62,7 +64,11 @@ or agent token generation. No console user means no ID query: root identity is n
 | Path | Purpose |
 |---|---|
 | `/Library/Application Support/8WestIT/AgentRuntime/milepost-agent` | root-owned, user-traversable daemon/helper binary (`0755`) |
+| `/Library/Application Support/8WestIT/AgentRuntime/milepost-agent-watchdog` | independent root-owned recovery watchdog executable (`0755`) |
 | `/Library/LaunchDaemons/com.8westit.agent.plist` | the daemon definition |
+| `/Library/LaunchDaemons/com.8westit.agent-update-watchdog.plist` | periodic update transaction/recovery watchdog |
+| `/Library/Application Support/Milepost/update-public-key` | pinned Ed25519 release public key (`0600`) |
+| `/Library/Application Support/Milepost/updates/` | root-only transaction, receipt, outcome, candidate, and retained prior-binary backup |
 | `/Library/LaunchDaemons/com.carriez.RustDesk_service.plist` | embedded RustDesk 1.4.8 system service definition (`root:wheel`, `0644`) |
 | `/Library/Application Support/8WestIT/AgentRuntime/com.carriez.RustDesk_server.plist` | package-private Aqua-only definition, explicitly bootstrapped only for the observed console UID (`root:wheel`, `0644`) |
 | `/var/root/Library/Preferences/com.carriez.RustDesk/RustDesk2.toml` | root relay configuration (`root:wheel`, `0600`) |
@@ -139,7 +145,7 @@ app, user identity, comments, NAT state, or any unrelated preference.
 - Relay configuration is never authorization: if the portal bearer token is absent after startup,
   revocation, or failed re-enrollment, normal RustDesk provisioning is denied at scheduling,
   coordinator, and worker boundaries. Exact endpoint-disable work remains allowed.
-- The Milepost agent hosts no server, runs no jobs, and opens no listening ports. It makes outbound HTTPS calls to the portal and
+- The Milepost agent hosts no server and opens no listening ports. Native jobs arrive only through outbound HTTPS polling; it makes outbound HTTPS calls to the portal and
   bounded TCP reachability checks to the configured relay on `21116`/`21117`. Inventory and readiness
   observation are bounded; the trusted per-user RustDesk `--get-id` call may initialize RustDesk's own
   ID/salt on first use. Provisioning remains a serialized, watchdog-bounded background path.

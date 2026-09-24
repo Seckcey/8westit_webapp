@@ -213,6 +213,8 @@ case "$MIG_ID" in
   "$MPM_ID_ALERT_IGNORES") APPLIER="$HERE/apply_alert_ignores_migration.php" ;;
   "$MPM_ID_CENTRAL_DEVICES") APPLIER="$HERE/apply_central_devices_migration.php" ;;
   "$MPM_ID_ANDROID_DEVICE_MANAGEMENT") APPLIER="$HERE/apply_android_device_management_migration.php" ;;
+  "$MPM_ID_NATIVE_AGENT_OPERATIONS") APPLIER="$HERE/apply_native_agent_operations_migration.php" ;;
+  "$MPM_ID_ANDROID_DEVICE_OPERATIONS") APPLIER="$HERE/apply_android_device_operations_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
 
@@ -1714,6 +1716,17 @@ elif [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" ]]; then
   else
     mp_die "REFUSED: Westy diagnostics follow-ups recovery state is not an admitted S0 state without a receipt - manual review required"
   fi
+elif [[ "$MIG_ID" == "$MPM_ID_NATIVE_AGENT_OPERATIONS" || "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_OPERATIONS" ]]; then
+  if (find_strong_migration_receipt "$MIG_ID" >/dev/null); then
+    [[ "$PRE_RECOVERY_STATE" == "S2" && "$PRE_EXISTS" == "true" && "$PRE_SCHEMA_OK" == "true" \
+       && "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+       && "$PRE_ROWS" =~ ^[0-9]+$ ]] || mp_die "REFUSED: receipted operations schema drift; manual review required"
+    mp_log "MIGRATION ALREADY APPLIED: exact operations schema and matching receipt; rows preserved."
+    exit 0
+  fi
+  [[ "$PRE_RECOVERY_STATE" == "S0" && "$PRE_EXISTS" == "false" && "$PRE_SCHEMA_OK" == "false" \
+     && "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+     && "$PRE_ROWS" == "0" ]] || mp_die "REFUSED: operations migration requires pristine S0; partial or unreceipted state needs review"
 elif [[ "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" ]]; then
   # A receipted exact S2 may legitimately contain enrolled enterprises/devices later. Before the first
   # receipt, only pristine S0 is admitted; any one-table prefix or schema mismatch requires manual review.
@@ -2123,6 +2136,16 @@ if [[ "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ]]; then
      && "$APPLY_WORKFLOWS_ROWS" == "0" \
      && "$APPLY_ROWS_ARE_WESTY_ALERT_WORKFLOWS_OBJECTS" == "true" ]] \
     || mp_die "migration verification failed after apply - the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
+fi
+if [[ "$MIG_ID" == "$MPM_ID_NATIVE_AGENT_OPERATIONS" || "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_OPERATIONS" ]]; then
+  # shellcheck disable=SC2016
+  printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '
+    $j=json_decode(stream_get_contents(STDIN),true);
+    exit(($j["schema_ok"]??false)===true && ($j["drift"]??true)===false
+      && ($j["recovery_state"]??"")==="S2" && ($j["prerequisites_ok"]??false)===true
+      && ($j["table_exists"]??false)===true && ($j["partial_create_ok"]??true)===false
+      && ($j["row_count"]??-1)===0 ? 0 : 1);' \
+    || mp_die "operations migration exact empty postflight failed; retain verified backup"
 fi
 if [[ "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" ]]; then
   # The first protected apply must finish at exact empty S2 before its receipt becomes authority.

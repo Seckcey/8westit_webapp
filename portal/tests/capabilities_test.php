@@ -34,7 +34,7 @@ check(($reg['macos_rustdesk_remote_in']['min_version'] ?? null) === '0.3.0'
       'A3b Mac remote-in has its independent 0.3.0 capability contract');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 17, 'A5 documented minimum versions include the Mac 0.4.0 health capability');
+check(count($mins) === 27, 'A5 documented minimum versions include native management capabilities');
 check(isset($reg['terminal']) && $reg['terminal']['min_version'] === '1.24.0'
       && $reg['terminal']['platforms'] === ['windows'],
       'A5f the Phase 6.4 terminal row records its 1.24.0 minimum, Windows-only');
@@ -181,14 +181,14 @@ $expectedJobs = [
     'lan_scan', 'wol_send', 'lan_deploy', 'host_isolate', 'host_isolate_lift',
     'bitdefender_install',
 ];
-check(array_keys($requirements) === $expectedJobs, 'F1 every current jobs enum type is covered exactly once');
+check(array_keys($requirements) === array_merge($expectedJobs, ['linux_operation', 'macos_operation']), 'F1 every current jobs enum type is covered exactly once');
 $contractShapeOk = true;
-foreach ($requirements as $requirement) {
+foreach ($requirements as $type => $requirement) {
     $contractShapeOk = $contractShapeOk
-        && $requirement['platforms'] === ['windows']
+        && $requirement['platforms'] === (in_array($type, ['linux_operation','macos_operation'], true) ? [str_replace('_operation','',$type)] : ['windows'])
         && isset($reg[$requirement['capability']]);
 }
-check($contractShapeOk, 'F2 every current job is explicitly Windows-only and names a registered capability');
+check($contractShapeOk, 'F2 every job has an explicit platform and registered capability');
 check(($requirements['rustdesk_refresh']['min_agent_version'] ?? null) === '1.21.3',
       'F2b verified RustDesk repair carries its 1.21.3 floor in the shared job contract');
 

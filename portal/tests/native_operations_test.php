@@ -1,0 +1,95 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/../lib/native_contract.php';
+require_once __DIR__ . '/../lib/native_telemetry.php';
+require_once __DIR__ . '/../lib/native_update.php';
+require_once __DIR__ . '/../lib/native_westy.php';
+$checks = 0;
+function native_check(bool $ok, string $name): void { global $checks; $checks++; if (!$ok) throw new RuntimeException($name); }
+function native_refuses(callable $fn, string $name): void { try { $fn(); } catch (Throwable $e) { native_check(true, $name); return; } native_check(false, $name); }
+$timelineSource=file_get_contents(__DIR__.'/../public/agent_timeline.php');
+native_check(is_string($timelineSource)&&str_contains($timelineSource,"mp_native_job_visibility_sql('j')")&&str_contains($timelineSource,'WHERE j.agent_id = ? AND $nativeVisibility$bw'),'Timeline fences native job metadata to the current customer binding');
+$jobsSource=file_get_contents(__DIR__.'/../public/api/jobs.php');
+native_check(is_string($jobsSource)&&preg_match('/UPDATE jobs SET status=\?, exit_code=\?, output=\?, finished_at=NOW\(\)\s+WHERE id=\? AND agent_id=\? AND status IN \("running","expired"\)\s+AND job_type NOT IN \("linux_operation","macos_operation"\)/',$jobsSource)===1,'generic Windows result persistence explicitly excludes native job types');
+$config = ['pilot_customers' => [['tenant_id' => 1, 'client_id' => 2]]];
+$linux = ['id' => 17, 'tenant_id' => 1, 'client_id' => 2, 'os_name' => 'Ubuntu Linux', 'agent_version' => '0.2.0', 'capabilities_json' => json_encode(['native_jobs_linux','native_telemetry_linux','native_command_linux','native_privileged_linux','native_update_linux'])];
+$mac = ['id' => 9, 'tenant_id' => 1, 'client_id' => 2, 'os_name' => 'macOS', 'agent_version' => '0.5.0', 'capabilities_json' => json_encode(['native_jobs_macos','native_command_macos','native_privileged_macos','native_update_macos'])];
+foreach ([$linux, $mac] as $agent) {
+    native_check(mp_native_operation_decision($agent, 'diagnostics', 'tech', $config)['ok'], 'technician can request scoped diagnostics');
+    native_check(!mp_native_operation_decision($agent, 'command', 'tech', $config)['ok'], 'technician cannot authorize raw script');
+    native_check(mp_native_operation_decision($agent, 'command', 'admin', $config)['ok'], 'administrator has isolated command capability');
+    native_check(!mp_native_operation_decision($agent + ['is_archived' => 1], 'command', 'client', $config)['ok'], 'customer role has no execution');
+    foreach (['powershell','cmd','restart','winget_install','patch_install','bitdefender_install'] as $type) native_check(!mp_agent_job_decision($agent, $type)['ok'], 'native agents never inherit Windows jobs');
+    foreach (['tenant_id' => 2, 'client_id' => 11, 'agent_version' => '0.1.0', 'capabilities_json' => '[]'] as $key => $value) {
+        native_check(!mp_native_operation_decision(array_replace($agent, [$key => $value]), 'diagnostics', 'admin', $config)['ok'], 'changed ownership/version/capabilities refuses');
+    }
+}
+$spoofed = array_replace($linux, ['os_name' => 'Windows 11']);
+native_check(!mp_agent_job_decision($spoofed, 'linux_operation')['ok'], 'forged Windows capability refuses');
+native_check(!mp_agent_job_decision(array_replace($linux, ['os_name' => 'Android 17 Linux']), 'linux_operation')['ok'], 'Android cannot inherit Linux');
+native_check(!mp_native_scope_allowed($linux, ['pilot_customers' => [['tenant_id' => 1, 'client_id' => '*']]]), 'scope wildcard refused');
+$base = ['schema' => 'milepost.native_job.v1', 'operation' => 'diagnostics', 'args' => []];
+native_check(mp_native_payload_normalize($base, 'linux')['timeout_seconds'] === 60, 'bounded diagnostic default');
+foreach ([['schema' => 'wrong'], ['operation' => 'powershell'], ['timeout_seconds' => '60'], ['timeout_seconds' => 61], ['args' => ['execute' => 'rm']], ['unreviewed' => true]] as $change) native_refuses(fn() => mp_native_payload_normalize(array_replace($base, $change), 'linux'), 'malformed diagnostic refused');
+$command = array_replace($base, ['operation' => 'command', 'args' => ['script' => 'id'], 'timeout_seconds' => 300]);
+native_check(mp_native_payload_normalize($command, 'linux')['args']['script'] === 'id', 'script preserved byte for byte');
+native_refuses(fn() => mp_native_payload_normalize(array_replace($command, ['args' => ['script' => str_repeat('x',32769)]]), 'linux'), 'oversized script refused, never truncated');
+native_refuses(fn() => mp_native_payload_normalize(array_replace($command, ['args' => ['script' => "x\0y"]]), 'linux'), 'NUL command refused');
+native_refuses(fn() => mp_native_payload_normalize(array_replace($command, ['args' => ['script' => 'id', 'uid' => 0]]), 'linux'), 'caller privilege overrides refused');
+foreach (['../sshd.service', '-x', 'a;reboot', 'a b'] as $name) native_refuses(fn() => mp_native_payload_normalize(array_replace($base, ['operation' => 'service_control', 'args' => ['name' => $name,'action' => 'restart']]), 'linux'), 'service injection refused');
+foreach (['--allow-unauthenticated', './payload.deb', 'https://example.test/p.deb', 'a;reboot'] as $name) native_refuses(fn() => mp_native_payload_normalize(array_replace($base, ['operation' => 'package_install', 'args' => ['packages' => [$name]]]), 'linux'), 'package source/flag injection refused');
+native_refuses(fn() => mp_native_payload_normalize(array_replace($base, ['operation' => 'agent_update', 'args' => ['url' => 'https://example.test/payload']]), 'linux'), 'caller cannot select update source');
+native_refuses(fn() => mp_native_payload_normalize(array_replace($base, ['operation' => 'reboot', 'args' => ['delay_seconds' => 0]]), 'linux'), 'restart retains notification window');
+native_refuses(fn() => mp_native_payload_normalize(array_replace($base, ['operation' => 'package_install', 'args' => ['kind'=>'softwareupdate','label'=>'update','restart'=>'if_required']]), 'macos'), 'Mac package update cannot force restart');
+$telemetry = ['schema'=>'milepost.native_telemetry.v1','cpu'=>['logical_count'=>4,'load_1m'=>2.0,'utilization_pct'=>20.0], 'memory'=>['total_bytes'=>1000,'available_bytes'=>400,'swap_total_bytes'=>100,'swap_free_bytes'=>20], 'disks'=>[['mountpoint'=>'/','fs_type'=>'ext4','total_bytes'=>100,'available_bytes'=>25],['mountpoint'=>'/run','fs_type'=>'tmpfs','total_bytes'=>10,'available_bytes'=>0]], 'services'=>['failed_count'=>0], 'updates'=>['available'=>null,'reboot_required'=>null], 'secrets'=>['credential'=>'should not survive'],'collection_status'=>['updates_unavailable']];
+$clean = mp_native_telemetry_normalize($telemetry);
+native_check(!isset($clean['secrets']), 'unrecognized observation fields dropped');
+$samples = mp_native_telemetry_samples($clean);
+native_check(in_array(['mem','',60.0],$samples,true), 'available memory yields usage percent');
+native_check(in_array(['native_swap','',80.0],$samples,true), 'swap usage measured');
+native_check(!in_array('native_pending_updates',array_column($samples,0),true), 'unknown updates never become zero');
+native_check(!in_array('/run',array_column($samples,1),true), 'tmpfs not treated as system disk alarm');
+native_refuses(fn()=>mp_native_telemetry_normalize(array_replace($telemetry,['cpu'=>['utilization_pct'=>'90']])), 'numeric strings refused');
+native_refuses(fn()=>mp_native_telemetry_normalize(array_replace($telemetry,['memory'=>['total_bytes'=>1,'available_bytes'=>2]])), 'impossible memory refused');
+native_refuses(fn()=>mp_native_telemetry_normalize(array_replace($telemetry,['updates'=>['reboot_required'=>'false']])), 'boolean strings refused');
+native_refuses(fn()=>mp_native_telemetry_normalize(array_replace($telemetry,['cpu'=>['utilization_pct'=>NAN]])), 'NaN refused');
+native_refuses(fn()=>mp_native_telemetry_normalize(array_replace($telemetry,['memory'=>['total_bytes'=>1.5]])), 'fractional byte counts refused');
+native_refuses(fn()=>mp_native_telemetry_normalize(array_replace($telemetry,['services'=>['failed_count'=>1.5]])), 'fractional service counts refused');
+$advice=['summary'=>'Need fresh evidence.','next_check'=>'diagnostics','shell_script'=>'','rationale'=>'The last report is stale.'];
+native_check(mp_native_westy_normalize($advice,'linux')===$advice,'Westy can request a diagnostic without creating a job');
+native_refuses(fn()=>mp_native_westy_normalize(array_replace($advice,['next_check'=>'reboot']),'linux'),'AI advice cannot disguise a restart as a read-only check');
+native_refuses(fn()=>mp_native_westy_normalize($advice+['approved'=>true],'linux'),'AI output cannot supply approval');
+native_refuses(fn()=>mp_native_westy_normalize(array_replace($advice,['shell_script'=>str_repeat('x',32769)]),'linux'),'oversized AI scripts fail before review');
+$release = ['version'=>'0.2.0','package_version'=>'0.2.0-1','sha256'=>str_repeat('a',64),'source_commit'=>str_repeat('b',40),'size_bytes'=>4096];
+$manifest=mp_native_release_manifest($release,'linux','amd64',1000);
+native_check($manifest['expires_at']===2800 && $manifest['artifact_path']==='/api/native_update.php?artifact=1&arch=amd64&version=0.2.0','release signed identity includes architecture/version and expiry');
+native_refuses(fn()=>mp_native_release_manifest($release,'windows','amd64',1000),'native release cannot publish Windows');
+native_refuses(fn()=>mp_native_release_manifest(array_replace($release,['package_version'=>'0.1.0-1']),'linux','amd64',1000),'binary/package version mismatch refused');
+if (function_exists('sodium_crypto_sign_keypair')) {
+    $root = sys_get_temp_dir() . '/mp-native-key-test-' . bin2hex(random_bytes(8));
+    mkdir($root,0700); mkdir($root.'/portal',0700); $keyPath=$root.'/signing.key';
+    $pair=sodium_crypto_sign_keypair(); $secret=sodium_crypto_sign_secretkey($pair); $public=sodium_crypto_sign_publickey($pair);
+    file_put_contents($keyPath,base64_encode($secret)); chmod($keyPath,0600);
+    try {
+        $signed=mp_native_release_sign($manifest,['update_signing_key_file'=>$keyPath,'update_public_key'=>base64_encode($public)],$root.'/portal');
+        native_check(sodium_crypto_sign_verify_detached(base64_decode($signed['signature_b64']),base64_decode($signed['manifest_b64']),$public),'release signature verifies exact bytes');
+        native_check(!sodium_crypto_sign_verify_detached(base64_decode($signed['signature_b64']),base64_decode($signed['manifest_b64']).' ',$public),'changed release bytes fail signature');
+        native_refuses(fn()=>mp_native_release_sign($manifest,['update_signing_key_file'=>$keyPath,'update_public_key'=>base64_encode(random_bytes(32))],$root.'/portal'),'changed trust key refused');
+    } finally { sodium_memzero($secret); sodium_memzero($pair); unlink($keyPath); rmdir($root.'/portal'); rmdir($root); }
+}
+$health = mp_native_westy_health_evidence(['received_at'=>'2026-09-24 10:30:00','data'=>[
+    'cpu'=>['logical_count'=>4,'utilization_pct'=>19.5,'note'=>'secret'],
+    'services'=>['failed_count'=>0,'failed_units'=>['private-customer.service']],
+    'hardware'=>['hostname'=>'private-host'], 'processes'=>['total'=>50,'command'=>'TOKEN=secret'],
+    'disks'=>[['mountpoint'=>'/private-customer','total_bytes'=>100,'available_bytes'=>25]],
+    'security'=>['filevault_enabled'=>null], 'logs'=>'private log payload',
+]]);
+native_check($health['cpu']['utilization_pct']===19.5 && $health['security']['filevault_enabled']===null,'Westy optional health preview preserves numeric readings and explicit unknowns');
+native_check(!str_contains(json_encode($health),'private') && !str_contains(json_encode($health),'secret'),'Westy health evidence excludes free text, identifiers, paths, logs and process arguments');
+native_check(mp_native_westy_health_evidence(null)===[],'missing health creates no fabricated evidence');
+native_check(mp_native_westy_validate_evidence($health)===$health,'provider accepts exactly the selected closed health evidence');
+native_refuses(fn()=>mp_native_westy_validate_evidence($health+['output'=>'private text']),'provider refuses raw output even from a new caller');
+native_refuses(fn()=>mp_native_westy_validate_evidence(array_replace($health,['cpu'=>['logical_count'=>'private text']])),'provider refuses text hidden in a numeric health field');
+$westySource=file_get_contents(__DIR__.'/../lib/native_westy.php');
+native_check(!str_contains($westySource,'j.output') && !str_contains($westySource,'mp_westy_failure_scrub_detail'),'native assistant never automatically selects raw output or relies on a failure-message scrubber');
+echo "Native operations: $checks checks passed\n";

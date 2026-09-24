@@ -42,6 +42,7 @@ function westy_chat_system_prompt(): string
          . 'them. Its ticket workflow must be enabled for that client. It opens or claims Safeharbor '
          . 'work, pauses for exact-command approval, verifies fresh recovery, and hands billing to '
          . 'Coastmark. Do not say a ticket closed or an invoice was sent without a receipt. '
+         . 'Linux and Mac use the computer page Native management link. Its Westy review reads recent native diagnostic results, requests checks, and proposes an unprivileged shell script for an administrator to review and approve on that page. Privileged operations remain subject to local device policy. Never route a Linux or Mac device through Windows PowerShell diagnostics. '
          . 'The buttons below this chat open Troubleshoot a computer and Review alerts. '
          . 'Automatic Fixes is a hub of collapsible tiles (click a tile to open it): '
          . 'Readiness, Repair scripts, Scheduled tasks ("alarm clocks — run a saved fix on a timer"), '
@@ -86,7 +87,7 @@ function westy_chat_system_prompt(): string
  */
 function westy_alert_rule_metric_keys(): array
 {
-    return ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'proc_running', 'eventlog_error_count', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow', 'agent_update_stalled'];
+    return ['cpu', 'native_load', 'native_swap', 'native_failed_services', 'native_reboot_required', 'native_containers_unhealthy', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'proc_running', 'eventlog_error_count', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow', 'agent_update_stalled'];
 }
 
 /**

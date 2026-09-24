@@ -26,6 +26,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/activity_events.php';
+require_once __DIR__ . '/../lib/native_management.php';
 enforce_https();
 
 $u = current_user();
@@ -62,12 +63,13 @@ $events = [];
 /* ── Source 1: jobs (rank 40). Quick actions fold in via tool_actions.display_name. ── */
 try {
     [$bw, $bp] = tl_boundary('j.created_at', 'j.id', $cursor, MP_EVENT_RANK['jobs']);
+    $nativeVisibility = mp_native_job_visibility_sql('j');
     $q = tenant_prepare(db(), "SELECT j.id, j.job_type, j.status, j.exit_code, j.created_at, j.created_by,
                 j.tool_action_id, t.display_name AS action_name, u.username AS au, u.full_name AS an
            FROM jobs j
            LEFT JOIN tool_actions t ON t.id = j.tool_action_id AND (t.tenant_id IS NULL OR t.tenant_id = ?)
            LEFT JOIN users u ON u.id = j.created_by AND u.tenant_id = ?
-          WHERE j.agent_id = ?$bw
+          WHERE j.agent_id = ? AND $nativeVisibility$bw
           ORDER BY j.created_at DESC, j.id DESC LIMIT $fetch"
     );
     $q->execute(array_merge([tenant_require(), tenant_require(), $id], $bp));

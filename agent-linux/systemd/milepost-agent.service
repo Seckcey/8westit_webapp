@@ -1,8 +1,9 @@
 [Unit]
-Description=Milepost Linux L1 observation agent
+Description=Milepost Linux native endpoint agent
 Documentation=https://support.8westit.com/
 Wants=network-online.target
-After=network-online.target
+Wants=milepost-agent-helper.service
+After=network-online.target milepost-agent-helper.service
 ConditionPathExists=/etc/milepost-agent/config.json
 StartLimitIntervalSec=5min
 StartLimitBurst=5

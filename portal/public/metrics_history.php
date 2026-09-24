@@ -32,6 +32,11 @@ $id = (int)($_GET['id'] ?? 0);
 $st = tenant_prepare(db(), 'SELECT a.id FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ? WHERE a.id=? AND a.is_archived=0');
 $st->execute([tenant_require(), $id]);
 if (!$st->fetch()) json_err('Not found', 404);
+require_once __DIR__ . '/../lib/native_telemetry.php';
+$device = db()->prepare('SELECT id,client_id,os_name FROM agents WHERE tenant_id=? AND id=?');
+$device->execute([tenant_require(), $id]);
+$device = $device->fetch(PDO::FETCH_ASSOC);
+$native = is_array($device) && in_array(mp_agent_platform($device), ['linux','macos'], true);
 
 // Whitelisted ranges + their storage source (shared pure resolver; unknown → default 24h).
 $range = (string)($_GET['range'] ?? '24h');
@@ -41,6 +46,11 @@ $windowSecs = $src['window_secs'];
 $bucketSecs = $src['bucket_secs'];
 
 $fromTs  = time() - $windowSecs;
+if ($native) {
+    $since = mp_native_history_since(db(), $device);
+    if ($since === null) json_out(['ok'=>true,'id'=>$id,'range'=>$range,'bucket_secs'=>$bucketSecs,'from'=>$fromTs,'pct'=>[],'latest'=>[]]);
+    $fromTs = max($fromTs, strtotime($since . ' UTC'));
+}
 $fromUtc = gmdate('Y-m-d H:i:s', $fromTs);
 
 // ── Percentage family for the chart: cpu, mem, and all disk volumes.

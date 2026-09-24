@@ -79,6 +79,16 @@ function android_device_projection(array $raw, string $enterprise): ?array
         ? $raw['policyCompliant'] : null;
     $apiLevel = is_int($raw['apiLevel'] ?? null) && $raw['apiLevel'] >= 1 && $raw['apiLevel'] <= 1000
         ? $raw['apiLevel'] : null;
+    $securityAlerts=[];
+    if($compliant===false)$securityAlerts[]=['category'=>'policy_noncompliance','severity'=>'warning','reason'=>'POLICY_NOT_COMPLIANT','summary'=>'Google reports this device is not compliant with its assigned policy.'];
+    $details=$raw['nonComplianceDetails']??[];
+    if(is_array($details)&&array_is_list($details))foreach(array_slice($details,0,100)as$detail){
+        if(!is_array($detail))continue;$reason=android_enum_text($detail['nonComplianceReason']??'',64);$setting=android_text($detail['settingName']??'',100);
+        if($reason==='')continue;$summary='Policy setting needs attention'.($setting!==''?': '.$setting:'').'.';
+        $securityAlerts[]=['category'=>'policy_noncompliance','severity'=>in_array($reason,['MANAGEMENT_MODE','INVALID_VALUE'],true)?'critical':'warning','reason'=>$reason,'summary'=>$summary];
+    }
+    $posture=is_array($raw['securityPosture']??null)?android_enum_text($raw['securityPosture']['devicePosture']??'',64):'';
+    if($posture!==''&&!in_array($posture,['SECURE','POSTURE_SECURE'],true))$securityAlerts[]=['category'=>'device_posture','severity'=>'critical','reason'=>$posture,'summary'=>'Google reports a device security posture that needs attention.'];
     return [
         'resource_name' => $name,
         'device_id' => $deviceId,
@@ -95,6 +105,7 @@ function android_device_projection(array $raw, string $enterprise): ?array
         'enrollment_time' => android_api_time($raw['enrollmentTime'] ?? null),
         'last_status_report_at' => android_api_time($raw['lastStatusReportTime'] ?? null),
         'last_policy_sync_at' => android_api_time($raw['lastPolicySyncTime'] ?? null),
+        'security_alerts' => $securityAlerts,
     ];
 }
 
@@ -139,6 +150,14 @@ function android_enterprise_binding(string $ref, ?array $root = null): ?array
 
 function android_binding_matches_mapping(?array $binding,array $mapping):bool
 {
+    if($binding===null&&function_exists('android_signup_binding')){
+        $signup=android_signup_binding((string)($mapping['binding_ref']??''));
+        if($signup!==null
+            &&isset($mapping['connection_ref'],$mapping['suite_customer_id'],$mapping['enterprise_name'])
+            &&android_enterprise_name($mapping['enterprise_name'])!==null
+            &&hash_equals((string)$signup['connection_ref'],(string)$mapping['connection_ref'])
+            &&hash_equals((string)$signup['suite_customer_id'],(string)$mapping['suite_customer_id']))return true;
+    }
     if($binding===null)return false;
     foreach(['binding_ref','enterprise_name','connection_ref','suite_customer_id']as$key)
         if(!isset($mapping[$key])||!hash_equals((string)$binding[$key],(string)$mapping[$key]))return false;
@@ -197,12 +216,16 @@ function android_http(string $method, string $url, array $headers, string $body,
 {
     if (!function_exists('curl_init')) throw new AndroidManagementUnavailable('transport_unavailable');
     $timeoutMs=max(1,min(15000,$timeoutMs));
-    $response = ''; $tooLarge = false;
+    $response = ''; $tooLarge = false; $retryAfter = null;
     $ch = curl_init($url);
     curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST=>$method, CURLOPT_HTTPHEADER=>$headers,
         CURLOPT_POSTFIELDS=>$body === '' ? null : $body, CURLOPT_RETURNTRANSFER=>false,
         CURLOPT_CONNECTTIMEOUT_MS=>min(5000,$timeoutMs), CURLOPT_TIMEOUT_MS=>$timeoutMs, CURLOPT_SSL_VERIFYPEER=>true,
         CURLOPT_SSL_VERIFYHOST=>2, CURLOPT_FOLLOWLOCATION=>false, CURLOPT_MAXREDIRS=>0,
+        CURLOPT_HEADERFUNCTION=>static function($h,string$line)use(&$retryAfter):int{
+            if(preg_match('/^Retry-After:\s*([0-9]{1,6})\s*$/i',trim($line),$m)===1)$retryAfter=max(0,min(86400,(int)$m[1]));
+            return strlen($line);
+        },
         CURLOPT_WRITEFUNCTION=>static function ($h, string $chunk) use (&$response,&$tooLarge,$maxBytes): int {
             if (strlen($response)+strlen($chunk)>$maxBytes) {$tooLarge=true;return 0;}
             $response.=$chunk; return strlen($chunk);
@@ -210,7 +233,7 @@ function android_http(string $method, string $url, array $headers, string $body,
     $ok = curl_exec($ch); $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
     if ($tooLarge) throw new AndroidManagementUnavailable('response_too_large');
     if ($ok === false) throw new AndroidManagementUnavailable('transport_error');
-    return ['status'=>$status,'body'=>$response];
+    return ['status'=>$status,'body'=>$response,'retry_after'=>$retryAfter];
 }
 
 function android_access_token(array $connection, ?callable $transport = null, ?int $now = null): string
@@ -452,7 +475,7 @@ function android_sync(PDO $pdo,int $tenantId,int $mappingId,?callable $transport
         });
         throw$e;
     }
-    return ['status'=>'ok','devices'=>count($devices),'finished_at'=>$now];
+    return ['status'=>'ok','devices'=>count($devices),'finished_at'=>$now,'projected_devices'=>$devices];
 }
 
 function android_setup_state(PDO $pdo,int $tenantId): array

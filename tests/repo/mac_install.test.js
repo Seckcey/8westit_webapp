@@ -62,7 +62,7 @@ test('audit never records the key or ticket', () => {
   }
 });
 
-test('served installer is root-gated, integrity-pinned, and writes a 0600 config', () => {
+test('served 0.5 installer is root-gated, integrity-pinned, isolated, and recovery-ready', () => {
   const endpoint = read(EP);
   const installer = read(HELPER);
   assert.match(endpoint, /id_portal_url_is_cmd_safe\(\$baseUrl\)/);
@@ -76,16 +76,22 @@ test('served installer is root-gated, integrity-pinned, and writes a 0600 config
     'root daemon must live below a root-owned non-writable runtime directory');
   assert.ok(installer.includes('<string>/Library/Application Support/8WestIT/AgentRuntime/milepost-agent</string>'),
     'LaunchDaemon must execute the protected runtime path');
-  assert.ok(installer.includes('EXPECTED_VERSION="0.4.0"')
+  assert.ok(installer.includes('EXPECTED_VERSION="0.5.0"')
     && installer.includes('milepost-agent (macOS) ${EXPECTED_VERSION}'));
-  assert.match(installer, /presence, inventory, host health, gated Remote In readiness/);
+  assert.match(installer, /0\.5\.0 — native operations and telemetry/);
+  assert.match(installer, /\/Users\/_milepostjobs UserShell \/usr\/bin\/false/,
+    'the installer must create the native command identity as a non-login account');
+  assert.match(installer, /milepost\.macos_operations_policy\.v1[^\n]*"service_labels":\[\],"allow_reboot":true/,
+    'fresh privileged policy must stay finite and exclude arbitrary service control');
+  assert.match(installer, /milepost-agent-watchdog[\s\S]*com\.8westit\.agent-update-watchdog/,
+    'the independent update recovery watchdog must be installed with the agent');
 });
 
 test('hosted and tracked LaunchDaemons execute the same protected root-owned agent path', () => {
   const hosted = read(HELPER);
   const tracked = read('agent-mac/com.8westit.agent.plist');
-  const hostedPlist = hosted.match(/cat > "\$PLIST_DEST" <<'PLIST'\n([\s\S]*?)\nPLIST/);
-  assert.ok(hostedPlist, 'hosted installer must expose one exact LaunchDaemon heredoc');
+  const hostedPlist = hosted.match(/cat > "\$TMP\/new-plist" <<'PLIST'\n([\s\S]*?)\nPLIST/);
+  assert.ok(hostedPlist, 'hosted installer must stage one exact agent LaunchDaemon heredoc');
   const canonicalPlist = (xml) => xml
     .replace(/<!--[\s\S]*?-->/g, '')
     .trim()
@@ -143,17 +149,20 @@ test('binary bytes are operator-pinned and verified before execution', () => {
     'download must be digest-verified before chmod, version execution, or install');
 });
 
-test('enrollment runs before daemon bootstrap without a false success', () => {
-  for (const rel of [HELPER, 'agent-mac/install.sh']) {
-    const src = read(rel);
-    const once = src.indexOf('-once');
-    const boot = src.indexOf('launchctl bootstrap system');
-    assert.ok(once !== -1 && boot !== -1, `${rel}: expected -once and bootstrap`);
-    assert.ok(once < boot, `${rel}: -once must persist identity before daemon bootstrap`);
-  }
+test('fresh enrollment precedes bootstrap while upgrades preserve config, UUID, and bearer state', () => {
   const hosted = read(HELPER);
+  assert.match(hosted, /if \[ "\$HAD_CONFIG" != 1 \]; then[\s\S]*config\.json[\s\S]*chmod 600/,
+    'hosted upgrades must not rewrite the identity-bearing config');
+  assert.match(hosted, /STATE_SHA=''[\s\S]*state\.json[\s\S]*if \[ -z "\$STATE_SHA" \]; then[\s\S]*"\$BIN_DEST" -once[\s\S]*else[\s\S]*CURRENT_STATE_SHA[\s\S]*Existing agent identity changed during upgrade; refusing[\s\S]*\/bin\/launchctl bootstrap system "\$PLIST_DEST"/,
+    'hosted fresh installs enroll once while upgrades verify the preserved UUID/bearer state');
   assert.ok(!hosted.includes('"$BIN_DEST" -once || true'));
   assert.match(hosted, /Enrollment is pending; the daemon is running and will retry/);
+
+  const manual = read('agent-mac/install.sh');
+  assert.match(manual, /if \[ ! -f "\$SUPPORT_DIR\/config\.json" \]; then[\s\S]*chmod 600/,
+    'manual upgrades must not rewrite the identity-bearing config');
+  assert.match(manual, /STATE_SHA=""[\s\S]*state\.json[\s\S]*if \[ -z "\$STATE_SHA" \] && ! "\$BIN_DEST" -once; then[\s\S]*INITIAL_VERIFICATION_OK=0[\s\S]*if \[ -n "\$STATE_SHA" \][\s\S]*Existing agent identity changed during upgrade[\s\S]*launchctl bootstrap system "\$PLIST_DEST"/,
+    'manual fresh installs expose incomplete enrollment while upgrades verify preserved UUID/bearer state');
 });
 
 test('manual installer accepts the enrollment key only through stdin or a protected file', () => {

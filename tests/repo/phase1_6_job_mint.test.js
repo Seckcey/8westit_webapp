@@ -67,7 +67,7 @@ test('jobs.php locks active tenant then current agent before minting', () => {
     'the locked tenant row must be rechecked as exactly active');
 
   const tenantLock = LIB_FLAT.indexOf('SELECT status FROM tenants WHERE id = ? FOR UPDATE');
-  const agentLock = LIB_FLAT.indexOf('SELECT id, os_name, capabilities_json, agent_version FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE');
+  const agentLock = LIB_FLAT.indexOf('SELECT id, os_name, capabilities_json, agent_version, client_id FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE');
   const repairContract = LIB_FLAT.indexOf('mp_agent_job_decision($agentRow, $jobType)', agentLock);
   const repairBranch = LIB_FLAT.indexOf("if ($jobType === 'rustdesk_refresh')", repairContract);
   const repairDedupe = LIB_FLAT.indexOf("SELECT id FROM jobs WHERE agent_id = ? AND job_type = 'rustdesk_refresh' AND status IN ('queued','running') ORDER BY id ASC LIMIT 1 FOR UPDATE", repairBranch);
@@ -166,7 +166,21 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // Legacy reconciliation must seed already-delivered jobs, which cannot be minted through
   // the live queue. This CLI suite creates a new synthetic MySQL schema and copied config.
   'portal/tests/repair_execution_mysql_test.php',
+  // Native ownership tests seed an already-running Windows job in a scratch MySQL schema
+  // to prove the generic result path stays usable while native job types remain fenced.
+  'portal/tests/native_operations_mysql_test.php',
 ]);
+
+test('native result fixtures require explicit disposable MySQL configuration', () => {
+  const source = readN('portal/tests/native_operations_mysql_test.php');
+  assert.match(source, /PHP_SAPI !== 'cli'/);
+  assert.match(source, /MILEPOST_TEST_DB_ALLOW_DROP/);
+  assert.match(source, /\$allow!==\s*'YES'/);
+  assert.match(source, /\^\[A-Za-z0-9_\]\*test\[A-Za-z0-9_\]\*\$/);
+  assert.match(source, /CREATE DATABASE/);
+  assert.match(source, /DROP DATABASE IF EXISTS/);
+  assert.match(source, /\$root\.'\/config\/config.php'/);
+});
 
 test('repair closeout fixtures are confined to an explicitly allowed synthetic database', () => {
   const source = readN('portal/tests/repair_execution_mysql_test.php');

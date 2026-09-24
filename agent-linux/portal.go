@@ -21,6 +21,7 @@ const (
 )
 
 var errUnauthorized = errors.New("portal authentication rejected")
+var errJobResultConflict = errors.New("portal rejected contradictory job result")
 
 type enrollRequest struct {
 	EnrollmentKey string `json:"enrollment_key"`
@@ -41,6 +42,24 @@ type heartbeatRequest struct {
 	LocalIP      string   `json:"local_ip"`
 	AgentVersion string   `json:"agent_version"`
 	Capabilities []string `json:"capabilities"`
+}
+
+type jobEnvelope struct {
+	ID      json.RawMessage `json:"id"`
+	JobType string          `json:"job_type"`
+	Payload string          `json:"payload"`
+}
+
+type jobPollResponse struct {
+	OK  bool         `json:"ok"`
+	Job *jobEnvelope `json:"job"`
+}
+
+type jobResultRequest struct {
+	JobID    json.RawMessage `json:"job_id"`
+	Status   string          `json:"status"`
+	ExitCode int             `json:"exit_code"`
+	Output   string          `json:"output"`
 }
 
 type portalClient struct {
@@ -113,6 +132,84 @@ func (c *portalClient) postInventory(ctx context.Context, token string, inventor
 		return err
 	}
 	return requireOKResponse(status, body)
+}
+
+func (c *portalClient) postNativeTelemetry(ctx context.Context, token string, telemetry map[string]any) error {
+	status, body, err := c.post(ctx, "/api/native_telemetry.php", true, token, map[string]any{"native_telemetry": telemetry})
+	if err != nil {
+		return err
+	}
+	return requireOKResponse(status, body)
+}
+
+func (c *portalClient) pollJob(ctx context.Context, token string) (*jobEnvelope, error) {
+	status, body, err := c.get(ctx, "/api/jobs.php", token)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("portal returned HTTP %d", status)
+	}
+	var response jobPollResponse
+	if err := decodeJSONResponse(body, &response); err != nil {
+		return nil, fmt.Errorf("job response: %w", err)
+	}
+	if !response.OK {
+		return nil, errors.New("portal did not confirm job poll")
+	}
+	return response.Job, nil
+}
+
+func (c *portalClient) postJobResult(ctx context.Context, token string, result jobResultRequest) error {
+	status, body, err := c.post(ctx, "/api/jobs.php", true, token, result)
+	if err != nil {
+		return err
+	}
+	if status == http.StatusConflict {
+		return errJobResultConflict
+	}
+	return requireOKResponse(status, body)
+}
+
+func (c *portalClient) get(ctx context.Context, path, token string) (int, []byte, error) {
+	return c.getBounded(ctx, path, token, maxResponseBytes)
+}
+
+func (c *portalClient) getBounded(ctx context.Context, path, token string, maximum int64) (int, []byte, error) {
+	token = strings.TrimSpace(token)
+	if !validBearerToken(token) {
+		return 0, nil, errors.New("authenticated request refused without a valid bearer token")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	if err != nil {
+		return 0, nil, errors.New("construct portal request")
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "MilepostLinuxAgent/"+agentVersion)
+	req.Header.Set("Authorization", "Bearer "+token)
+	client := c.http
+	if maximum > maxResponseBytes {
+		clone := *c.http
+		clone.Timeout = 0
+		client = &clone
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, fmt.Errorf("portal request failed: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return resp.StatusCode, nil, errUnauthorized
+	}
+	limited := io.LimitReader(resp.Body, maximum+1)
+	body, err := io.ReadAll(limited)
+	if err != nil {
+		return resp.StatusCode, nil, errors.New("read portal response")
+	}
+	if int64(len(body)) > maximum {
+		return resp.StatusCode, nil, errors.New("portal response exceeds bounded limit")
+	}
+	return resp.StatusCode, body, nil
 }
 
 func (c *portalClient) post(ctx context.Context, path string, authenticated bool, token string, payload any) (int, []byte, error) {
