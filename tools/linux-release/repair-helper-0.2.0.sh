@@ -1,6 +1,10 @@
 #!/bin/sh
 # Owner-run recovery for the published 0.2.0 helper startup defect.
 set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+LC_ALL=C
+export PATH LC_ALL
+umask 077
 [ "$(id -u)" = 0 ] || { echo 'Run this repair using normal administrator authorization.' >&2; exit 1; }
 [ "$(dpkg-query -W -f='${Version}' milepost-agent)" = '0.2.0-1' ] || { echo 'This repair is only for installed package 0.2.0-1.' >&2; exit 1; }
 DIR=/etc/systemd/system/milepost-agent-helper.service.d
@@ -29,6 +33,8 @@ if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
   META=$(stat -c '%u:%g:%a:%h' "$LOCK")
   [ "$META" = '0:0:600:1' ] || [ "$META" = "0:$AGENT_GID:600:1" ] || { echo 'Unexpected operation lock ownership or mode.' >&2; exit 1; }
 fi
+exec 9>>"$LOCK"
+flock -n 9 || { echo 'Another operation holds the lock; services were not changed.' >&2; exit 1; }
 systemctl stop milepost-agent.service milepost-agent-helper.service
 install -d -o root -g root -m 0755 "$DIR"
 STAGE=$(mktemp "$DIR/.runtime-repair.XXXXXX")
@@ -37,8 +43,8 @@ printf '%s\n' "$REPAIR" > "$STAGE"
 chown root:root "$STAGE"
 chmod 0644 "$STAGE"
 mv -f -- "$STAGE" "$FILE"
-# Preserve the lock inode and refuse to touch a lock held by another operation.
-if [ -e "$LOCK" ]; then flock -n "$LOCK" chown root:root "$LOCK"; fi
+# Keep the same inode locked through service readiness.
+chown root:root "$LOCK"
 systemctl daemon-reload
 systemctl start milepost-agent-helper.service
 timeout 5 sh -c 'until test -S /run/milepost-agent-helper/helper.sock; do sleep 0.1; done'
