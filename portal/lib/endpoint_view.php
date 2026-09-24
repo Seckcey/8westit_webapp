@@ -55,6 +55,17 @@ function mp_endpoint_operation_label(string $operation): string
 }
 
 /** Old agents returned installed packages for package_scan. Never call those available updates. */
+function mp_endpoint_alert_message(array $alert): string
+{
+    $message = (string)($alert['message'] ?? '');
+    $metric = (string)($alert['metric_key'] ?? '');
+    $label = ['native_swap'=>'Swap used (%)', 'native_load'=>'Processor load per core',
+        'native_failed_services'=>'Failed services', 'native_reboot_required'=>'Restart required',
+        'native_containers_unhealthy'=>'Unhealthy containers', 'native_pending_updates'=>'Available updates',
+        'native_processes'=>'Running processes'][$metric] ?? null;
+    return $label !== null && str_starts_with($message, $metric . ' ') ? $label . substr($message, strlen($metric)) : $message;
+}
+
 function mp_endpoint_result(array $job): array
 {
     $output = (string)($job['output'] ?? '');
