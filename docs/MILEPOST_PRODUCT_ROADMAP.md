@@ -1,12 +1,16 @@
 # Milepost — Authoritative Product Roadmap
 
+> **September 24 IT 365 closeout:** [current stopping point](IT_365_STOPPING_POINT_2026_09_24.md)
+> records enabled onboarding, accepted releases and remaining work. Earlier dated
+> checkpoints below retain their original evidence; they do not override this activation.
+
 The operational Bitdefender scope includes customer creation and mapping, package creation and review, deliberate admin/tech single-computer installation, provider verification and durable creation results. See [the operations runbook](BITDEFENDER_OPERATIONS.md) for capability/role boundaries and release records. Incident/Event Push reporting is outside this closeout. Automatic fleet installation is prohibited.
 
 **This is the single authoritative roadmap.** It records founder-approved product decisions and phase
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-09-23 UTC.
+Last revised: 2026-09-24 UTC.
 
 ### Central private device read boundary — live owner canary verified
 
@@ -144,8 +148,11 @@ See the [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md)
 
 ### Current production and Westy MSP workflow
 
-Milepost is deployed at `d774a4e2e7d68557c4a8ba112983a68dae032b43`.
-Use `expected_current_sha=d774a4e2e7d68557c4a8ba112983a68dae032b43`, after fresh verification.
+Milepost is deployed at `a06988d38871442f3633d0d7cd90ff9d6c72f7d3`.
+Use `expected_current_sha=a06988d38871442f3633d0d7cd90ff9d6c72f7d3`, after fresh verification.
+The managed-client and per-MSP integration releases are deployed and enabled;
+[activation evidence](SUITE_INTEGRATION_ACTIVATION_2026_09_23.md) records exact CI,
+protected deployment and scheduled/signed-in acceptance. The preceding release below remains included.
 The [Ignore, Bitdefender creation and client-deletion release](deployment/ATTENTION_BITDEFENDER_CREATION_RELEASE_2026_09_23.md)
 passed exact-main CI, protected migration/deployment and post-audit. Ignore supports occurrence,
 device and client scopes with Restore; Bitdefender supports customer creation/mapping, package creation

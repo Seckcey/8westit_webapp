@@ -1,5 +1,9 @@
 # NEXT — Milepost work queue
 
+> **September 24 IT 365 closeout:** [current stopping point](docs/IT_365_STOPPING_POINT_2026_09_24.md)
+> records enabled onboarding, accepted releases and remaining work. Earlier dated
+> checkpoints below retain their original evidence; they do not override this activation.
+
 **What this file is:** the short list of what is left to build, in the order it makes sense to do it,
 so you can open one file and decide what to tackle. Each item says what it is in plain language, how
 big it is, and whether it is already approved.
