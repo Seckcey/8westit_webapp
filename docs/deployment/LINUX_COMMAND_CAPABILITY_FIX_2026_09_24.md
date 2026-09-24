@@ -1,6 +1,6 @@
 # Linux command capability correction
 
-Status: Linux 0.2.2 is published and the signed canary upgrade passed; final temporary-override retirement is pending.
+Status: Linux 0.2.2 is published, the signed canary upgrade passed, and packaged startup is verified after temporary-override retirement.
 The pilot remains only tenant 1/client 2, Linux agent 17, Coastline. Mac, Windows, Android, enrollment,
 signing trust and root-owned operation policy are preserved.
 
@@ -89,7 +89,7 @@ Recovery directories beneath `/srv/8west/apps/milepost/deploy-state/backups/`:
 - `linux-agent-20260924T164228Z-ccc8f72c1372afb0607b9a3b992912cfd52371a1/`.
 - `linux-helper-native-config-20260924T164229Z-ccc8f72c1372afb0607b9a3b992912cfd52371a1/`.
 
-The temporary helper override still needs its final owner-run retirement check. The checked script
+The owner completed temporary helper override retirement. The checked script
 `/home/seckcey/milepost-helper-retire-override-0.2.2.sh` requires installed 0.2.2-1, the exact known
 override and safe file metadata. It holds the operation lock, preserves a root-only recovery copy,
 checks protected configuration/policy hashes, and restores the override if packaged startup fails.
@@ -99,7 +99,7 @@ The owner's root terminal is required because the SSH account has no sudo access
 Post-upgrade command **6684**, created 16:45:26 UTC, returned **done / exit 0**. It reported
 `milepost-agent (linux) 0.2.2`, UID/GID `milepost-jobs`, empty supplementary groups,
 zero permitted/effective/ambient capabilities and `NoNewPrivs: 1`.
-The packaged-only verification remains distinct until the temporary override is retired.
+This command preceded override retirement; packaged startup was verified separately below.
 
 Portal recovery directory:
 `milepost-backup-20260924T164204Z-ccc8f72c1372afb0607b9a3b992912cfd52371a1.bYiwzV/`.
@@ -108,3 +108,22 @@ no task container remains. Release archives/build log are retained locally, publ
 material is retained on production, and the owner repair/retirement scripts remain available.
 Both Milepost services stayed active; backup service was inactive with Result=success and
 Uptime Kuma remained healthy. Backup/migration recovery material was not touched.
+
+## Temporary override retired
+
+The owner ran the checked retirement script and reported successful service startup and preserved
+configuration/policy. Independent SSH verification on September 24 at approximately 20:15 UTC
+confirmed the override file is absent, `DropInPaths` is empty, package 0.2.2-1 is installed, and
+both services are active. The packaged helper reports `Type=notify`, `Group=root`,
+`AmbientCapabilities=cap_setuid`, `NoNewPrivileges=yes` and zero automatic restarts.
+Its process has root UID/GID, no supplementary groups, `CapPrm=CapEff=00000000800400ff`,
+`CapAmb=0000000000000080` and `NoNewPrivs=1`.
+
+PR #540's documentation closeout merged as `9783d878ed97495d1961e0cc500bebb39652a982`;
+main CI `36030035402` passed. Production remains `ccc8f72c1372afb0607b9a3b992912cfd52371a1`.
+After sign-in, fresh portal command **6727**, created 20:16:58 UTC, completed **done / exit 0**.
+It reported `Packaged helper acceptance`, agent 0.2.2, UID 994/GID 986 (`milepost-jobs`),
+empty supplementary groups, zero permitted/effective/ambient capabilities and `NoNewPrivs: 1`.
+This closes command execution acceptance with the packaged helper and no temporary drop-in.
+No further root repair is required for this correction. Mac local installation, Android provider/device
+acceptance, fault-injected rollback and other untested privileged operations remain separate boundaries.

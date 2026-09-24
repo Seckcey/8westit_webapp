@@ -162,7 +162,7 @@ below are retained as historical evidence:
 > `36029248110` passed. Linux 0.2.2-1 packages and signatures are verified for both architectures.
 > Real command job 6676 passed; signed upgrade job 6683 advanced Coastline from 0.2.0 to 0.2.2,
 > preserved agent 17's identity and returned exit 0 after authenticated restart/helper reload.
-> The temporary repair override still awaits owner-run retirement and packaged-only verification.
+> The temporary repair override is retired; packaged helper startup is verified without drop-ins.
 > Mac files and trust are preserved. No migration ran; only Linux release/installer configuration changed.
 > [Release and recovery evidence](deployment/LINUX_COMMAND_CAPABILITY_FIX_2026_09_24.md).
 > **Next `expected_current_sha=ccc8f72c1372afb0607b9a3b992912cfd52371a1`**, after fresh verification.
