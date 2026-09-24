@@ -60,7 +60,7 @@ echo "MP_TEMP_ROOT=$root\n";   // the repo guard asserts this path no longer exi
 $portalDir = dirname(__DIR__);
 foreach (['bootstrap.php', 'tenancy.php', 'auth.php', 'client_dashboard.php', 'policy.php', 'alerts.php',
           'capabilities.php', 'remote_readiness.php', 'render.php', 'suite_preferences.php', 'suite_revocation.php', 'activity_events.php',
-          'agent_workspace.php', 'operator_language.php', 'work_queue.php'] as $f) {
+          'agent_workspace.php', 'endpoint_view.php', 'operator_language.php', 'work_queue.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 

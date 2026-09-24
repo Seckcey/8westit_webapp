@@ -20,13 +20,19 @@ catch (Throwable $e) { json_err('Native telemetry unavailable', 503); }
 if ($samples !== []) {
     try {
         require_once __DIR__ . '/../../lib/alerts.php';
-        if (alerts_enabled()) mp_active_tenant_write(db(), tenant_require(), static function (PDO $pdo) use ($agent,$samples): void {
+        if (alerts_enabled()) mp_active_tenant_write(db(), tenant_require(), static function (PDO $pdo) use ($agent,$samples,$data): void {
             // A lifecycle reclaim between storage and alert evaluation must not attach stale observations to a new owner.
             $q=$pdo->prepare('SELECT client_id FROM agents WHERE tenant_id=? AND id=? AND is_archived=0 AND auth_token_hash=? FOR UPDATE');
             $q->execute([tenant_require(),(int)$agent['id'],(string)$agent['auth_token_hash']]);
             $clientId=$q->fetchColumn();
             if ($clientId===false || (int)$clientId!==(int)$agent['client_id']) throw new RuntimeException('Telemetry alert ownership changed.');
-            alerts_evaluate($pdo,(int)$agent['id'],$samples,gmdate('Y-m-d H:i:s'));
+            $capacities=[];
+            foreach ($data['disks'] ?? [] as $disk) if (mp_native_capacity_disk($disk)) {
+                $mount=$disk['mountpoint'];
+                $instance=strlen($mount)<=64?$mount:substr($mount,0,48).'-'.substr(hash('sha256',$mount),0,12);
+                $capacities[$instance]=$disk['total_bytes']/1073741824;
+            }
+            alerts_evaluate($pdo,(int)$agent['id'],$samples,gmdate('Y-m-d H:i:s'),$capacities);
         });
     } catch (Throwable $e) { error_log('native telemetry: alert evaluation unavailable'); }
 }

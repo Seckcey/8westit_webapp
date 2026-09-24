@@ -49,13 +49,21 @@ if ((int)($agent['isolated'] ?? 0) === 1) {
 // surface, but macOS, Linux, and unknown devices still have no job execution/update surface. The POST
 // boundary is authoritative; hiding the controls is only the matching presentation.
 $agentPlatform = mp_agent_platform($agent);
+// One staff-facing native workspace. Legacy POST handlers retain their existing authorization.
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET'
+    && in_array($user['role'] ?? '', ['admin', 'tech'], true)
+    && in_array($agentPlatform, ['linux', 'macos'], true)) {
+    $nativeTab = ['timeline' => 'activity', 'activity' => 'activity', 'console' => 'activity', 'software' => 'software', 'performance' => 'performance', 'services' => 'services', 'details' => 'details'][$_GET['tab'] ?? ''] ?? 'overview';
+    header('Location: native_device.php?id=' . $id . '&tab=' . $nativeTab);
+    exit;
+}
 $isWindows = $agentPlatform === 'windows';
 $isRestrictedPlatform = !$isWindows;
 $platformLabel = ['macos' => 'macOS', 'linux' => 'Linux', 'unknown' => 'unknown-platform'][$agentPlatform] ?? 'Windows';
 $hasRemoteSurface = $isWindows || $agentPlatform === 'macos';
 $canWake = mp_agent_job_decision($agent, 'wol_send')['ok'];
 
-$WS_TAB_ALLOW = ['overview','actions','console','software','scripts','timeline']; // Phase 5 Tier B tab allowlist
+$WS_TAB_ALLOW = ['overview','actions','console','software','scripts','timeline','performance','details']; // Device section allowlist
 // Non-Windows: narrow to the subset whose content exists without a Windows execution surface.
 // guard pins the full list above, and this only ever removes entries.
 if ($isRestrictedPlatform) $WS_TAB_ALLOW = ['overview', 'timeline'];
@@ -635,20 +643,20 @@ layout_header($agent['display_name'] ?: $agent['hostname'], $user);
 
 $render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $wolVerdict, $csrf, $isoBadge, $canWake, $agentPlatform, $remoteDecision): void {
 ?>
-<div class="page-head">
-  <h2>
-    <span class="dot <?= $online ? 'dot-on':'dot-off' ?>"></span>
+<nav class="ep-breadcrumb" aria-label="Breadcrumb"><a href="clients.php">Clients &amp; computers</a><span>/</span><a href="client.php?id=<?= (int)$agent['client_id'] ?>"><?= e($agent['client_name'] ?? 'Client') ?></a></nav>
+<div class="page-head ep-heading">
+  <div><div class="ep-title-line"><h1>
     <?= e($agent['display_name'] ?: $agent['hostname']) ?>
     <?php if ($isoBadge): ?>
       <span class="tag tag-sev-critical" title="<?= e($isoBadge['title']) ?>"><?= e($isoBadge['label']) ?></span>
     <?php endif; ?>
-  </h2>
-  <div>
+  </h1><span class="ep-presence<?= $online ? ' is-online' : '' ?>"><i></i><?= $online ? 'Online' : 'Offline' ?></span></div><p><?= e(trim($agent['os_name'].' '.$agent['os_version'])) ?> · Last seen <?= e(time_ago($agent['last_seen_at'])) ?></p></div>
+  <div class="ep-heading-actions">
     <?php if (in_array($agentPlatform, ['linux', 'macos'], true)): ?>
       <a class="btn-primary" href="native_device.php?id=<?= $id ?>">Native management</a>
     <?php endif; ?>
     <?php if (!empty($remoteDecision['launch_allowed'])): ?>
-      <a class="btn-primary" href="remote.php?id=<?= $id ?>" title="Connect to this computer's screen.">Remote In</a>
+      <a class="btn-primary ep-button ep-button-primary" href="remote.php?id=<?= $id ?>" title="Connect to this computer's screen.">Connect to computer</a>
     <?php elseif ($agentPlatform === 'macos'
         && (($remoteDecision['state'] ?? 'blocked') === 'verification_required'
             || !empty($remoteDecision['credential_entry_allowed']))): ?>
@@ -668,10 +676,9 @@ $render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $
     <?php if ($canWake && $wolVerdict['state'] !== 'none'): ?>
       <span class="muted small" style="display:block;margin-top:.35rem"><?= e(lan_wake_verdict_text($wolVerdict)) ?></span>
     <?php endif; ?>
-    <a class="back-link" href="computers.php">&larr; All computers</a>
+    <?php if ($agentPlatform === 'windows' && empty($remoteDecision['launch_allowed'])): ?><a class="ep-button" href="remote.php?id=<?= $id ?>">Review remote access</a><?php endif; ?>
   </div>
 </div>
-<p class="page-sub">Everything about this computer — live health, updates, apps, and actions.</p>
 <?php
 };
 
@@ -690,7 +697,7 @@ $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liv
     }
 ?>
 <section class="card mp-live" data-agent-live="<?= $id ?>" data-heartbeat="<?= (int)$agent['heartbeat_secs'] ?>">
-  <h3>Current status
+  <h3>Current usage
     <span class="mp-fresh<?= $liveStale ? ' mp-stale' : '' ?>" data-live-fresh><?php
       if ($liveSrc === 'realtime') { echo 'live'; }
       elseif ($liveSrc === 'snapshot') { echo 'Updated ' . e($fmtAge($liveAge)); }
@@ -703,7 +710,7 @@ $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liv
     // 7s poller can fill it in place — including the brand-new agent / fresh-DB case, where
     // the page starts in 'none' and becomes live with no reload. The hint below is just
     // toggled. Each metric tile carries a (possibly hidden) unit span the poller reconciles.
-    $tiles = [['cpu', 'CPU', $liveCpu], ['mem', 'Memory', $liveMem], ['disk_c', 'System drive (C:)', $liveDisk]];
+    $tiles = [['cpu', 'Processor used', $liveCpu], ['mem', 'Memory used', $liveMem], ['disk_c', 'Main disk used (C:)', $liveDisk]];
   ?>
   <div class="mp-live-grid">
     <?php foreach ($tiles as [$k, $lbl, $val]): ?>
@@ -722,7 +729,7 @@ $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liv
       <div class="mp-tile-val mp-user"><span data-metric="user"><?= $liveUser !== null ? e($liveUser) : '—' ?></span></div>
     </div>
   </div>
-  <p class="muted small mp-live-hint" data-live-empty<?= $liveSrc === 'none' ? '' : ' hidden' ?>>No live metrics yet — enable the real-time backend (DEPLOYMENT.md Part&nbsp;6) or wait for the next check-in.</p>
+  <p class="muted small mp-live-hint" data-live-empty<?= $liveSrc === 'none' ? '' : ' hidden' ?>>Waiting for current usage readings. The device will report them when it checks in.</p>
 </section>
 <?php
 };
@@ -1535,6 +1542,7 @@ if (workspace_enabled()) {
             $isWindows ? array_map('mp_event_from_job', $jobRows) : []
         ),
         'windowsSurface' => $isWindows,
+        'recentJobs' => array_slice($jobRows, 0, 3), 'agentVersion' => (string)$agent['agent_version'],
         'pagehead' => $render_pagehead, 'flash' => $render_flash, 'live' => $render_live,
         'perf' => $render_perf, 'patch' => $render_patch, 'winget' => $render_winget,
         'system' => $render_system, 'quickactions' => $render_quickactions, 'runcmd' => $render_runcmd,

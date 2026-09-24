@@ -55,8 +55,31 @@ func TestReadOperationsUseFixedExecutablesAndRejectInjectedNames(t *testing.T) {
 	if result.Status != "done" {
 		t.Fatalf("package scan=%+v", result)
 	}
-	if got := source.args[len(source.args)-1]; got != "openssl" {
-		t.Fatalf("package argument=%q", got)
+	if got := source.args[len(source.args)-1]; got != "upgrade" || source.args[0] != "-s" {
+		t.Fatalf("software check must only simulate an upgrade: %#v", source.args)
+	}
+}
+
+func TestAvailableUpdatesAreCandidatesNotInstalledInventory(t *testing.T) {
+	rows, err := parseAvailableUpdates("Reading package lists...\nInst openssl [3.0.1] (3.0.2 Ubuntu:24.04/noble-updates [amd64])\nInst curl (8.5.0 Ubuntu:24.04/noble [amd64])\nConf openssl (3.0.2 Ubuntu [amd64])\n", nil)
+	if err != nil || len(rows) != 2 || rows[0]["name"] != "curl" || rows[1]["installed"] != "3.0.1" || rows[1]["available"] != "3.0.2" {
+		t.Fatalf("candidate interpretation failed: %#v %v", rows, err)
+	}
+	rows, err = parseAvailableUpdates("Inst openssl [3.0.1] (3.0.2 Ubuntu [amd64])\nInst curl [8.4] (8.5 Ubuntu [amd64])", []string{"openssl"})
+	if err != nil || len(rows) != 1 || rows[0]["name"] != "openssl" {
+		t.Fatalf("selection failed: %#v %v", rows, err)
+	}
+	if _, err = parseAvailableUpdates("Inst malformed", nil); err == nil {
+		t.Fatal("malformed results must not become zero updates")
+	}
+	for _, command := range []commandResult{{Found: false}, {Found: true, ExitCode: 1}, {Found: true, Truncated: true}, {Found: true, Err: context.DeadlineExceeded}} {
+		source := &operationSource{result: command}
+		helper := &helperFake{}
+		executor := &operationExecutor{source: source, helper: helper}
+		result := executor.Execute(context.Background(), opPayload("package_scan", `{}`), "")
+		if result.Status != "error" || helper.called {
+			t.Fatalf("failed check claimed success or used helper: %+v", result)
+		}
 	}
 }
 

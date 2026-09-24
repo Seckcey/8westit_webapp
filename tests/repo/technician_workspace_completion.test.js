@@ -117,7 +117,7 @@ test('workspace_enabled() is DEFAULT-ON with an always-honored kill-switch, inje
 test('agent.php keeps the classic layout as the kill-switch fallback and the strict tab allowlist', () => {
   assert.match(AGENT, /if \(workspace_enabled\(\)\) \{/, 'agent.php must still gate on workspace_enabled()');
   assert.match(AGENT, /\/\/ Classic layout — byte-identical to the pre-refactor agent\.php\./, 'the classic fallback must survive');
-  assert.match(AGENT, /\$WS_TAB_ALLOW = \['overview','actions','console','software','scripts','timeline'\]/, 'the tab allowlist must be unchanged');
+  assert.match(AGENT, /\$WS_TAB_ALLOW = \['overview','actions','console','software','scripts','timeline','performance','details'\]/, 'the tab allowlist must include only the reviewed device sections');
   assert.match(AGENT, /in_array\(\$_GET\['tab'\] \?\? '', \$WS_TAB_ALLOW, true\)/, 'raw ?tab= must stay allowlist-validated');
   // The new per-device alerts read is bounded and reads only safe columns.
   assert.match(AGENT, /SELECT severity, status FROM alerts/, 'the alerts read must select severity+status only');
@@ -148,8 +148,9 @@ test('the summary renderer emits only agent.php tab links and is wired into the 
   assert.match(fn, /href="agent\.php\?id=<\?= \$agentId \?>&amp;tab=<\?= e\(\(string\)\$c\['tab'\]\) \?>"/,
     'chip links must go only to agent.php?id=&tab=');
   assert.doesNotMatch(fn, /<form|<script|onclick/i, 'the strip must be inert markup');
-  assert.match(WS, /if \(!empty\(\$ctx\['summary'\]\) && is_array\(\$ctx\['summary'\]\)\) \{\s*mp_render_workspace_summary\(\$id, \$ctx\['summary'\]\);/,
-    'the shell must render the strip only when the page supplies summary data');
+  assert.match(WS, /foreach \(\(\$ctx\['summary'\] \?\? \[\]\) as \$item\)/,
+    'attention rows must consume only the page-supplied summary');
+  assert.match(WS, /mp_endpoint_attention\(/, 'the overview must show actionable attention rows');
 });
 
 /* ── 4. Timeline endpoint auth unchanged. ──────────────────────────────────────────────────────────── */

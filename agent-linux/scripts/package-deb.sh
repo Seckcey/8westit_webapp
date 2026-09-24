@@ -6,13 +6,13 @@ export LC_ALL=C
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 ROOT_DIR=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd -P)
 ARCH=${1:-}
-VERSION=${2:-0.2.2-1}
+VERSION=${2:-0.2.3-1}
 
 case "$ARCH" in amd64|arm64) ;; *) echo "usage: $0 amd64|arm64 [version]" >&2; exit 2 ;; esac
 printf '%s\n' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([+~-][A-Za-z0-9.]+)?$' \
   || { echo "invalid Debian version" >&2; exit 2; }
-[ "$VERSION" = 0.2.2-1 ] \
-  || { echo "this reviewed agent source must be packaged as 0.2.2-1" >&2; exit 2; }
+[ "$VERSION" = 0.2.3-1 ] \
+  || { echo "this reviewed agent source must be packaged as 0.2.3-1" >&2; exit 2; }
 for REQUIRED_COMMAND in awk cat chmod dirname dpkg-deb grep install mkdir mktemp rm stat tar; do
   command -v "$REQUIRED_COMMAND" >/dev/null 2>&1 || { echo "$REQUIRED_COMMAND is required" >&2; exit 1; }
 done

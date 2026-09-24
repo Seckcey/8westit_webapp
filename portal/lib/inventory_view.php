@@ -119,7 +119,7 @@ function render_inventory(array $inv, string $platform = 'unknown'): void
     ?>
     <section class="card" style="margin-top:1rem">
       <h4>Linux host health</h4>
-      <p class="muted small">Read-only endpoint observations; this agent cannot restart services, install updates, run commands, or open a remote session.</p>
+      <p class="muted small">Last reported Linux health. Available checks and actions depend on the installed agent and the permissions set on this device.</p>
       <dl class="kv">
         <dt>System state</dt><dd><?= e($state) ?></dd>
         <dt>Architecture</dt><dd><?= e(is_string($health['architecture'] ?? null) ? $health['architecture'] : 'unknown') ?></dd>

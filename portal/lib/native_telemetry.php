@@ -75,6 +75,15 @@ function mp_native_telemetry_normalize(mixed $v): array
     return $out;
 }
 
+/** Only persistent, positive-capacity filesystems represent usable storage. */
+function mp_native_capacity_disk(array $disk): bool
+{
+    return ($disk['total_bytes'] ?? 0) > 0
+        && !in_array($disk['fs_type'] ?? '', ['tmpfs','devtmpfs','proc','sysfs','squashfs','overlay','cgroup','cgroup2',
+            'securityfs','pstore','debugfs','tracefs','configfs','fusectl','mqueue','hugetlbfs','rpc_pipefs','autofs',
+            'binfmt_misc','efivarfs','bpf','selinuxfs','nsfs','sockfs','pipefs','ramfs','devpts'], true);
+}
+
 /** Existing history/retention/threshold engine, with native gauges under explicit native keys. */
 function mp_native_telemetry_samples(array $v): array
 {
@@ -89,7 +98,7 @@ function mp_native_telemetry_samples(array $v): array
     if (($v['cpu']['logical_count'] ?? 0) > 0 && isset($v['cpu']['load_1m'])) $add('native_load', '', $v['cpu']['load_1m'] / $v['cpu']['logical_count']);
     foreach ($v['disks'] ?? [] as $disk) {
         // Virtual transient mounts are visible in inventory but do not produce capacity alarms.
-        if (in_array($disk['fs_type'] ?? '', ['tmpfs', 'devtmpfs', 'proc', 'sysfs', 'squashfs', 'overlay', 'cgroup', 'cgroup2'], true)) continue;
+        if (!mp_native_capacity_disk($disk)) continue;
         $name = $disk['mountpoint'];
         $instance = strlen($name) <= 64 ? $name : substr($name, 0, 48) . '-' . substr(hash('sha256', $name), 0, 12);
         if (($disk['total_bytes'] ?? 0) > 0 && isset($disk['available_bytes'])) $add('disk_pct', $instance, 100 * (1 - $disk['available_bytes'] / $disk['total_bytes']));

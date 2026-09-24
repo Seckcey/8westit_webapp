@@ -241,6 +241,15 @@ check(is_array($manualReset) && $manualReset['breach_level'] === 'none',
 check(is_array($manualReset) && $manualReset['last_eval_at'] === null,
       'C1d manual resolve clears telemetry time — a human-forced none is never fresh healing evidence');
 
+// Native defaults scale for small persistent partitions; authored policy and Windows stay unchanged.
+$diskRule=['warning'=>20.0,'critical'=>5.0,'for_min'=>5,'clear_min'=>5,'op'=>'lt'];
+$small=alert_native_capacity_rule($diskRule,[],'disk_free_gb','/boot',['/boot'=>2]);
+check($small['warning']===0.3&&$small['critical']===0.1,'D1 2 GiB boot disk uses capacity-aware defaults');
+check(alert_native_capacity_rule($diskRule,['disk_free_gb:/boot'=>['critical'=>1]],'disk_free_gb','/boot',['/boot'=>2])===$diskRule,'D2 exact authored threshold stays authoritative');
+check(alert_native_capacity_rule($diskRule,['disk_free_gb'=>['critical'=>1]],'disk_free_gb','/boot',['/boot'=>2])===$diskRule,'D3 global authored disk threshold stays authoritative');
+check(alert_native_capacity_rule($diskRule,[],'disk_free_gb','C:',[])===$diskRule,'D4 Windows and callers without capacities remain unchanged');
+check(alert_native_capacity_rule($diskRule,[],'disk_free_gb','/',['/'=>500])===$diskRule,'D5 large disk default retains existing ceilings');
+check(alert_native_capacity_rule($diskRule,[],'disk_free_gb','/',['/'=>0])===$diskRule,'D6 unavailable capacity never suppresses a rule');
 /* ── result ─────────────────────────────────────────────────────────────────────────────────── */
 echo "\n" . ($fail === 0 ? 'ALERT STATE MACHINE TESTS PASSED' : 'ALERT STATE MACHINE TESTS FAILED') . " ($pass pass, $fail fail)\n";
 exit($fail === 0 ? 0 : 1);

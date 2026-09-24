@@ -201,7 +201,7 @@ function alert_level(float $v, array $rule): array
  * $samples: list of [metric_key, instance, value]. $now: UTC 'Y-m-d H:i:s'. Never throws to caller
  * intent — callers still wrap in try/catch because this is best-effort off the metrics hot path.
  */
-function alerts_evaluate(PDO $pdo, int $agentId, array $samples, string $now): void
+function alerts_evaluate(PDO $pdo, int $agentId, array $samples, string $now, array $nativeDiskCapacities = []): void
 {
     if (!$samples) return;
     // Maintenance window = full suppression: skip evaluation entirely (no open/escalate/resolve,
@@ -231,6 +231,7 @@ function alerts_evaluate(PDO $pdo, int $agentId, array $samples, string $now): v
         $mk = (string)$s[0]; $inst = (string)$s[1];
         if (!is_numeric($s[2])) continue;
         $rule = alert_lookup_rule($thresholds, $mk, $inst);
+        $rule = alert_native_capacity_rule($rule, $thresholds, $mk, $inst, $nativeDiskCapacities);
         if ($rule === null) continue;
         $ruleKey = $inst !== '' ? ($mk . ':' . $inst) : $mk;
         $byRule[$ruleKey] = [$mk, $inst, (float)$s[2], $rule];
@@ -239,6 +240,20 @@ function alerts_evaluate(PDO $pdo, int $agentId, array $samples, string $now): v
         alerts_apply($pdo, $agentId, $ruleKey, $mk, $inst, $val, $rule, $now,
                      $state[$ruleKey] ?? null, $active[$ruleKey] ?? null);
     }
+}
+
+/** Native filesystems use capacity-aware defaults; authored rules and other collectors are unchanged. */
+function alert_native_capacity_rule(?array $rule, array $thresholds, string $metric, string $instance, array $capacities): ?array
+{
+    if ($rule === null || $metric !== 'disk_free_gb' || !isset($capacities[$instance])
+        || isset($thresholds[$metric . ':' . $instance]) || isset($thresholds[$metric])) return $rule;
+    $capacity = $capacities[$instance];
+    if (!is_numeric($capacity) || !is_finite((float)$capacity) || $capacity <= 0) return $rule;
+    // A 1 GiB boot partition cannot have 5 GiB free. Keep the familiar 20/5 GiB ceilings on
+    // large disks, but cap the default warning/critical levels at 15%/5% of each filesystem.
+    $rule['warning'] = min((float)$rule['warning'], $capacity * .15);
+    $rule['critical'] = min((float)$rule['critical'], $capacity * .05);
+    return $rule;
 }
 
 /** One rule's state transition for one fresh value. Writes alert_state + opens/escalates/resolves. */

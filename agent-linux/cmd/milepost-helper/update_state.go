@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	helperVersion   = "0.2.2"
+	helperVersion   = "0.2.3"
 	updaterDir      = "/var/lib/milepost-agent-updater"
 	rollbackPackage = updaterDir + "/installed.deb"
 	stagedPackage   = updaterDir + "/candidate.deb"

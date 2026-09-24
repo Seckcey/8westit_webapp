@@ -144,13 +144,13 @@ function mp_native_operation_decision(array $agent, string $operation, string $r
 {
     $meta = mp_native_operations()[$operation] ?? null;
     if (!$meta || !in_array($role, ['admin', 'tech'], true)) return ['ok' => false, 'reason' => 'Permission required.'];
-    if (!mp_native_scope_allowed($agent, $config)) return ['ok' => false, 'reason' => 'This customer is outside the approved native pilot.'];
+    if (!mp_native_scope_allowed($agent, $config)) return ['ok' => false, 'reason' => 'Remote checks and actions are not enabled for this client. Contact your Milepost administrator.'];
     $platform = mp_agent_platform($agent);
     $job = mp_agent_job_decision($agent, $platform . '_operation');
-    if (!$job['ok']) return ['ok' => false, 'reason' => 'Install the native management agent update first.'];
+    if (!$job['ok']) return ['ok' => false, 'reason' => 'This device needs a newer Milepost agent before it can run checks and actions.'];
     if ($meta['permission'] !== 'read' && $role !== 'admin') return ['ok' => false, 'reason' => 'An administrator must authorize this operation.'];
     if ($meta['permission'] !== 'read' && !mp_agent_supports_capability($agent, 'native_' . $meta['permission'] . '_' . $platform)) {
-        return ['ok' => false, 'reason' => 'The required local runner or approved helper is unavailable.'];
+        return ['ok' => false, 'reason' => 'This action is not set up on the device. A local administrator must enable the required Milepost component.'];
     }
     return ['ok' => true, 'reason' => ''];
 }
