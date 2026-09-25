@@ -33,11 +33,31 @@ remain in place.
 
 ## Release and acceptance
 
-Implementation is ready for reviewed CI and a serialized production release.
-Production acceptance and exact release evidence will be recorded after deployment.
-Do not infer recovery from a health endpoint or an existing local login.
+Deployed `144ee6666a936eb1a88459ba3ef7b5eff495fcd0` from [PR #548](https://github.com/Seckcey/8westit_webapp/pull/548) at 03:50 UTC. Exact-main [CI 36091373167](https://github.com/Seckcey/8westit_webapp/actions/runs/36091373167) and protected [deployment 36091917806](https://github.com/Seckcey/8westit_webapp/actions/runs/36091917806) passed.
 
-Preserve protected runtime and the versioned-feed latch. Use the application's
-established backup/release process. A source rollback reintroduces this parser
-failure while the date-only feed entry remains; do not clear all caches or alter
-roles/subscriptions to work around it.
+The deployment changed one application file, with zero deletions and no migration. Previous release: `06e4351d8bfe27230b627ce1998d0c74eeccdb1e`. The protected deployment receipt and rollback artifact are at:
+`/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260925T034959Z-144ee6666a936eb1a88459ba3ef7b5eff495fcd0.zJnXrX`.
+
+Protected configuration SHA-256 remained `30c43e510a89fa44c6635b194a15189cd1936777753ae35883ef347204516114`. The production parser now returns a versioned inventory for the unchanged fresh signed feed. RPM's previously deployed UniFi integration is retained.
+
+### Suite browser check
+
+All seven visible 8 West ID tiles were clicked again in the owner's signed-in Chrome session on 2026-09-25, approximately 03:52–03:55 UTC.
+
+| App | Observed result |
+|---|---|
+| Milepost | Home opened; the pre-existing local `seckcey` session remains. This is tile navigation proof, not a clean-session SSO admission test. The deployed parser separately accepted the fresh, HMAC-valid owner authorization feed. |
+| Safeharbor | The formerly failing tile admitted Frankie to Queue without a password prompt. |
+| Cloudline | The formerly failing `/auth/suite` tile admitted Frankie to Overview; protected Settings and Connections also opened. |
+| Coastmark | Home opened as Frankie through the ID tile. |
+| Logbook | Dashboard opened as Frankie. |
+| Control Panel | Dashboard opened as Frankie. |
+| Central | Authenticated dashboard opened with Account and Sign out controls. |
+
+Existing sessions for the unaffected apps were retained; this is not a claim of seven independent clean-browser logins. Cloudline's older Office 365 Email connection displays “Needs attention”; connector repair was outside this SSO change.
+
+### Coordination and boundaries
+
+Frankie explicitly approved the scoped authentication fixes, tests, deployment and repeat tile check at Ultra. Separate task worktrees and `codex/` branches preserved unrelated work. The active Coastmark task explicitly handed over the shared release window. The SSO task held `/run/lock/8west-suite-release.lock` and retained application-specific deployment/report/sync locks while releasing the three apps serially. The lock and Coastline build slot were released after acceptance; the shared record is `D:\projects\SUITE_RELEASE_COORDINATION.md`.
+
+ID, Coastmark, other suite source/runtime, credentials, entitlements and production schema were not changed by this repair. No broad cache clear ran; the versioned-feed latch was retained. A source rollback reintroduces the parser failure while the date-only feed entry remains.
