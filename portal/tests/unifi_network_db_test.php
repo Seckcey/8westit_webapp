@@ -1,0 +1,103 @@
+<?php
+/** Real MySQL tests with synthetic customers only; explicit throwaway database required. */
+declare(strict_types=1);
+$host = getenv('MILEPOST_TEST_DB_HOST') ?: ''; $port = (int)(getenv('MILEPOST_TEST_DB_PORT') ?: 3306);
+$user = getenv('MILEPOST_TEST_DB_USER') ?: ''; $pass = getenv('MILEPOST_TEST_DB_PASS') ?: '';
+$base = getenv('MILEPOST_TEST_DB_NAME') ?: '';
+if (!$host || !$user || getenv('MILEPOST_TEST_DB_ALLOW_DROP') !== 'YES' || !preg_match('/^[a-z0-9_]*test[a-z0-9_]*$/iD', $base)) exit(2);
+$schema = $base . '_unifi'; if (strlen($schema) > 64) exit(2);
+$root = sys_get_temp_dir() . '/mp-unifi-test-' . bin2hex(random_bytes(8));
+mkdir($root . '/lib', 0700, true); mkdir($root . '/config', 0700, true);
+register_shutdown_function(static function () use ($root): void {
+    foreach (['lib', 'config'] as $dir) { foreach (glob($root . '/' . $dir . '/*') ?: [] as $file) unlink($file); rmdir($root . '/' . $dir); }
+    rmdir($root);
+});
+function verify(bool $ok, string $name): void { if (!$ok) throw new RuntimeException($name); echo "ok $name\n"; }
+function denied(callable $f): bool { try { $f(); return false; } catch (Throwable $e) { return true; } }
+$opts = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES => false];
+$dsn = "mysql:host=$host;port=$port;charset=utf8mb4";
+$admin = new PDO($dsn, $user, $pass, $opts);
+$admin->exec("DROP DATABASE IF EXISTS `$schema`"); $admin->exec("CREATE DATABASE `$schema` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
+try {
+    $pdo = new PDO($dsn . ';dbname=' . $schema, $user, $pass, $opts);
+    $pdo->setAttribute(PDO::ATTR_CASE, PDO::CASE_LOWER);
+    $pdo->exec("SET time_zone='+00:00'");
+    $pdo->exec("CREATE TABLE tenants(id INT UNSIGNED PRIMARY KEY,status VARCHAR(20) NOT NULL) ENGINE=InnoDB");
+    $pdo->exec("CREATE TABLE users(id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED NOT NULL) ENGINE=InnoDB");
+    $pdo->exec("CREATE TABLE clients(id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED NOT NULL,name VARCHAR(100)) ENGINE=InnoDB");
+    $pdo->exec("CREATE TABLE sites(id INT UNSIGNED PRIMARY KEY,client_id INT UNSIGNED NOT NULL,name VARCHAR(100)) ENGINE=InnoDB");
+    $pdo->exec("CREATE TABLE network_devices(id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,client_id INT UNSIGNED,site_id INT UNSIGNED,base_mac CHAR(17),device_status VARCHAR(20)) ENGINE=InnoDB");
+    $sql = file_get_contents(__DIR__ . '/../db/migrations/2026-09-25_unifi_network.sql');
+    define('MP_UNIFI_MIGRATION_LIBRARY_ONLY', true);
+    require_once dirname(__DIR__, 2) . '/tools/deploy/apply_unifi_network_migration.php';
+    verify(unifi_mig_payload_errors($sql) === [], 'migration exact SQL pins');
+    verify(unifi_mig_snapshot($pdo, $schema)['recovery_state'] === 'S0', 'migration starts pristine');
+    foreach (preg_split('/;\s*(?:\n|$)/', substr($sql, strpos($sql, 'SET NAMES'))) as $statement) if (trim($statement) !== '') $pdo->exec($statement);
+    $verified = unifi_mig_snapshot($pdo, $schema);
+    verify($verified['recovery_state'] === 'S2' && $verified['schema_ok'], 'migration exact postflight: ' . implode(', ', $verified['mismatches']));
+    $pdo->exec("ALTER TABLE unifi_connections ALTER COLUMN is_enabled SET DEFAULT 1");
+    verify(!unifi_mig_verify($pdo, $schema)['exact'], 'migration refuses enabled-default drift');
+    $pdo->exec("ALTER TABLE unifi_connections ALTER COLUMN is_enabled SET DEFAULT 0");
+    $pdo->exec("INSERT INTO tenants VALUES (1,'active'),(2,'active')");
+    $pdo->exec("INSERT INTO users VALUES (1,1),(2,2)");
+    $pdo->exec("INSERT INTO clients VALUES (11,1,'First'),(12,1,'Second'),(21,2,'Other MSP')");
+    $pdo->exec("INSERT INTO sites VALUES (111,11,'First site'),(121,12,'Second site'),(211,21,'Other site')");
+    $pdo->exec("INSERT INTO network_devices VALUES (1,1,11,111,'aa:bb:cc:dd:ee:ff','reachable'),(2,1,12,121,'aa:bb:cc:dd:ee:ff','reachable'),(3,2,21,211,'aa:bb:cc:dd:ee:ff','reachable')");
+    $config = ['enabled' => true, 'credential_master_key_b64' => base64_encode(random_bytes(32))];
+    file_put_contents($root . '/config/config.php', '<?php return ' . var_export(['db' => ['host' => $host, 'port' => $port, 'name' => $schema, 'user' => $user, 'pass' => $pass, 'charset' => 'utf8mb4'], 'tenancy' => ['mode' => 'strict'], 'unifi_network' => $config], true) . ';');
+    foreach (['bootstrap.php', 'tenancy.php', 'unifi_network.php', 'unifi_store.php'] as $file) copy(__DIR__ . '/../lib/' . $file, $root . '/lib/' . $file);
+    require $root . '/lib/unifi_store.php';
+    $console = '11111111-1111-4111-8111-111111111111'; $site = '22222222-2222-4222-8222-222222222222';
+    $site2 = '33333333-3333-4333-8333-333333333333'; $device = '44444444-4444-4444-8444-444444444444';
+    $page = static fn(array $data): array => ['offset' => 0, 'count' => count($data), 'totalCount' => count($data), 'data' => $data];
+    $discover = fn() => $page([['id' => $site, 'name' => 'One', 'internalReference' => 'default'], ['id' => $site2, 'name' => 'Two', 'internalReference' => 'two']]);
+    $input = ['label' => 'Main office', 'console' => $console, 'api_key' => 'synthetic-api-key-for-tests'];
+    $a = tenant_scope(1, fn() => unifi_create($pdo, 11, 1, $input, $config, $discover));
+    $b = tenant_scope(1, fn() => unifi_create($pdo, 12, 1, $input, $config, $discover));
+    $c = tenant_scope(2, fn() => unifi_create($pdo, 21, 2, $input, $config, $discover));
+    verify($a !== $b && $b !== $c, 'any customer can have an independent connection');
+    tenant_scope(1, function () use ($pdo, $a, $b, $site, $site2): void {
+        verify(count(unifi_connections($pdo, 11)) === 1 && !array_key_exists('key_enc', unifi_connections($pdo, 11)[0]), 'browser projection scoped and credential-free');
+        verify(denied(fn() => unifi_connection($pdo, 12, $a)), 'same-MSP customer IDOR denied');
+        verify(denied(fn() => unifi_disable($pdo, 12, $a)), 'same-MSP customer mutation denied');
+        verify(denied(fn() => unifi_remove($pdo, 12, $a)), 'foreign customer removal denied');
+        verify(denied(fn() => unifi_connections($pdo, 21)), 'cross-MSP customer denied');
+        verify(denied(fn() => unifi_enable($pdo, 11, $a, $site, 121, 1)), 'foreign customer location denied');
+        unifi_enable($pdo, 11, $a, $site, 111, 1);
+        verify(denied(fn() => unifi_enable($pdo, 12, $b, $site, 121, 1)), 'one provider site cannot be assigned to two customers in an MSP');
+        unifi_enable($pdo, 12, $b, $site2, 121, 1);
+        verify(unifi_snmp_matches($pdo, 11, 111)['aa:bb:cc:dd:ee:ff'] === 1, 'MAC reconciliation stays in customer and location');
+        $pdo->exec("INSERT INTO network_devices VALUES (4,1,11,111,'aa:bb:cc:dd:ee:ff','reachable')");
+        verify(unifi_snmp_matches($pdo, 11, 111)['aa:bb:cc:dd:ee:ff'] === null, 'ambiguous MAC never attaches the wrong history');
+        $pdo->exec("DELETE FROM network_devices WHERE id=4");
+    });
+    tenant_scope(2, function () use ($pdo, $a, $c, $site): void {
+        verify(denied(fn() => unifi_connection($pdo, 21, $a)), 'foreign connection ID denied');
+        unifi_enable($pdo, 21, $c, $site, 211, 1);
+    });
+    $inventory = fn(string $path) => $page(str_ends_with($path, '/devices') ? [['id' => $device, 'name' => 'AP', 'state' => 'ONLINE', 'firmwareUpdatable' => true, 'macAddress' => 'aa:bb:cc:dd:ee:ff']] : []);
+    tenant_scope(1, function () use ($pdo, $a, $site, $site2, $config, $inventory, $discover): void {
+        verify(unifi_sync_one($pdo, unifi_connection($pdo, 11, $a), $config, $inventory), 'complete inventory persisted');
+        $saved = unifi_connection($pdo, 11, $a);
+        verify($saved['last_success_at'] !== null && $saved['failure_code'] === '', 'successful verification timestamp recorded');
+        $pdo->exec("UPDATE unifi_connections SET next_sync_at=NULL WHERE id=$a");
+        verify(!unifi_sync_one($pdo, unifi_connection($pdo, 11, $a), $config, fn() => throw new UnifiReadError('access_denied')), 'expired key fails refresh');
+        $failed = unifi_connection($pdo, 11, $a);
+        verify($failed['snapshot_json'] === $saved['snapshot_json'] && $failed['last_success_at'] === $saved['last_success_at'] && $failed['failure_code'] === 'access_denied', 'failed refresh preserves last known inventory and timestamp');
+        $pdo->exec("UPDATE unifi_connections SET next_sync_at=NULL WHERE id=$a");
+        $race = function (string $path) use ($pdo, $a, $inventory): array { static $once = false; if (!$once) { unifi_disable($pdo, 11, $a); $once = true; } return $inventory($path); };
+        verify(!unifi_sync_one($pdo, unifi_connection($pdo, 11, $a), $config, $race), 'disable during request rejects delayed result');
+        $paused = unifi_connection($pdo, 11, $a);
+        verify((int)$paused['is_enabled'] === 0 && $paused['snapshot_json'] === $saved['snapshot_json'], 'pause retains history');
+        unifi_rotate($pdo, 11, $a, 'replacement-synthetic-key', $config, $discover);
+        $rotated = unifi_connection($pdo, 11, $a);
+        verify((int)$rotated['is_enabled'] === 0 && unifi_open($rotated, $config) === 'replacement-synthetic-key', 'rotation encrypted and paused');
+        // Release the second synthetic connection's site, then verify reassignment clears stale data.
+        $pdo->exec("UPDATE unifi_connections SET unifi_site_id=NULL,is_enabled=0 WHERE client_id=12");
+        unifi_enable($pdo, 11, $a, $site2, 111, (int)$rotated['revision']);
+        verify(unifi_connection($pdo, 11, $a)['snapshot_json'] === null, 'site change cannot display former site data');
+        $pdo->exec("UPDATE tenants SET status='suspended' WHERE id=1");
+        verify(denied(fn() => unifi_connections($pdo, 11)), 'suspended tenant cannot read connection');
+    });
+    echo "UniFi customer isolation and lifecycle checks passed.\n";
+} finally { $admin->exec("DROP DATABASE IF EXISTS `$schema`"); }

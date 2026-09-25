@@ -505,7 +505,8 @@ function render_snmp_client_page(array$client,int$clientId,array$data,string$csr
     ?>
     <div class="page-head network-page-head">
       <div><h2>Network monitoring</h2><p class="page-sub"><?= e((string)($client['name']??'')) ?> · Secure, read-only checks for routers, switches, and access points.</p></div>
-      <a class="btn-ghost" href="client.php?id=<?= $clientId ?>">Back to client</a>
+      <div><a class="btn-primary" href="unifi_network.php?id=<?= $clientId ?>">UniFi Network</a>
+      <a class="btn-ghost" href="client.php?id=<?= $clientId ?>">Back to client</a></div>
     </div>
 
     <?php if($flash):?><div class="alert<?= $flash[0]==='ok'?' alert-ok':'' ?>" role="status"><?= e((string)$flash[1]) ?></div><?php endif;?>

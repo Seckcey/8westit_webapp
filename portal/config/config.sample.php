@@ -485,6 +485,13 @@ return [
     // remains the default.
     // Credentials live only in the encrypted database envelope; never put a community, auth secret,
     // or privacy secret in config.php.
+    // Official customer-scoped UniFi Network reader. Install unifi_network migration and minute cron.
+    // Generate a dedicated random 32-byte key; retain it securely to decrypt saved API credentials.
+    'unifi_network' => [
+        'enabled' => false,
+        'credential_master_key_b64' => '',
+    ],
+
     'network_snmp' => [
         'discovery_enabled' => false,
         'polling_enabled'   => false,

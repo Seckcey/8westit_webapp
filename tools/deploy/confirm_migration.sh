@@ -557,6 +557,12 @@ if [[ "$selection" == "android_device_operations" ]]; then
     || { echo "REFUSED: sync and hash-check the android_device_operations server migration tools for the exact target SHA first"; exit 1; }
 fi
 
+if [[ "$selection" == "unifi_network" ]]; then
+  expected_tooling_phrase="SYNCED MILEPOST UNIFI NETWORK TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the unifi_network server migration tools for the exact target SHA first"; exit 1; }
+fi
+
 if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
   case "${MP_MIGRATION_SELECTION:-}" in
     phase4a4_approval_table)
@@ -704,6 +710,10 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
     android_device_operations)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST ANDROID DEVICE OPERATIONS MIGRATION" ]] \
         || { echo "REFUSED: exact android_device_operations migration confirmation required"; exit 1; }
+      ;;
+    unifi_network)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST UNIFI NETWORK MIGRATION" ]] \
+        || { echo "REFUSED: exact unifi_network migration confirmation required"; exit 1; }
       ;;
     *)
       echo "REFUSED: unknown migration selection" >&2; exit 1 ;;

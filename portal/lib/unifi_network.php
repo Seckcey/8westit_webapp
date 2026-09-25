@@ -1,0 +1,201 @@
+<?php
+/** Official UniFi Network reader. Deliberately has no mutation or arbitrary URL facility. */
+declare(strict_types=1);
+
+final class UnifiReadError extends RuntimeException
+{
+    public function __construct(public readonly string $reason) { parent::__construct($reason); }
+}
+
+function unifi_uuid(mixed $value): bool
+{
+    return is_string($value) && preg_match('/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/Di', $value) === 1;
+}
+
+function unifi_console(mixed $value): string
+{
+    if (!is_string($value)) throw new DomainException('Enter a UniFi console link or console ID.');
+    $value = trim($value);
+    if (str_starts_with($value, 'https://')) {
+        $url = parse_url($value);
+        if (!is_array($url) || ($url['host'] ?? '') !== 'unifi.ui.com'
+            || isset($url['user']) || isset($url['pass']) || isset($url['port'])
+            || preg_match('~^/consoles/([^/]+)(?:/|$)~D', $url['path'] ?? '', $match) !== 1) {
+            throw new DomainException('Use the console link from unifi.ui.com.');
+        }
+        $value = $match[1];
+    }
+    if (!unifi_uuid($value) && preg_match('/^[0-9A-F]{12,32}:[0-9]{1,20}$/D', $value) !== 1) {
+        throw new DomainException('Enter a valid UniFi console ID.');
+    }
+    return unifi_uuid($value) ? strtolower($value) : strtoupper($value);
+}
+
+function unifi_api_key(mixed $value): string
+{
+    if (!is_string($value) || strlen($value) < 16 || strlen($value) > 2048
+        || preg_match('/^[\x21-\x7e]+$/D', $value) !== 1) {
+        throw new DomainException('Enter a valid UniFi API key.');
+    }
+    return $value;
+}
+
+function unifi_master(#[\SensitiveParameter] array $config): string
+{
+    $key = base64_decode((string)($config['credential_master_key_b64'] ?? ''), true);
+    if (!is_string($key) || strlen($key) !== 32) throw new UnifiReadError('storage_not_ready');
+    return hash_hkdf('sha256', $key, 32, 'milepost:unifi-network:v1');
+}
+
+function unifi_aad(array $row): string
+{
+    return json_encode(['unifi-network-v1', (int)$row['tenant_id'], (int)$row['client_id'],
+        (string)$row['console_id'], (string)$row['public_ref']], JSON_THROW_ON_ERROR);
+}
+
+function unifi_seal(#[\SensitiveParameter] string $key, array $row, #[\SensitiveParameter] array $config): string
+{
+    $iv = random_bytes(12); $tag = '';
+    $cipher = openssl_encrypt(unifi_api_key($key), 'aes-256-gcm', unifi_master($config),
+        OPENSSL_RAW_DATA, $iv, $tag, unifi_aad($row), 16);
+    if (!is_string($cipher)) throw new UnifiReadError('storage_not_ready');
+    return $iv . $tag . $cipher;
+}
+
+function unifi_open(array $row, #[\SensitiveParameter] array $config): string
+{
+    $data = (string)($row['key_enc'] ?? '');
+    if (strlen($data) < 44) throw new UnifiReadError('credential_unavailable');
+    $key = openssl_decrypt(substr($data, 28), 'aes-256-gcm', unifi_master($config),
+        OPENSSL_RAW_DATA, substr($data, 0, 12), substr($data, 12, 16), unifi_aad($row));
+    if (!is_string($key)) throw new UnifiReadError('credential_unavailable');
+    return unifi_api_key($key);
+}
+
+function unifi_read_url(string $console, string $path, int $offset = 0): string
+{
+    unifi_console($console);
+    $uuid = '[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}';
+    if ($offset < 0 || $offset > 10000
+        || preg_match('~^/v1/(?:sites|sites/' . $uuid . '/(?:devices|clients|wans))$~D', $path) !== 1) {
+        throw new UnifiReadError('invalid_request');
+    }
+    return 'https://api.ui.com/v1/connector/consoles/' . rawurlencode($console)
+        . '/proxy/network/integration' . $path . '?offset=' . $offset . '&limit=200';
+}
+
+/** TLS verification, no redirects, bounded body; errors never contain a key or provider response. */
+function unifi_http_get(string $console, #[\SensitiveParameter] string $key, string $path, int $offset = 0): array
+{
+    $url = unifi_read_url($console, $path, $offset);
+    unifi_api_key($key);
+    if (!function_exists('curl_init')) throw new UnifiReadError('reader_unavailable');
+    $ch = curl_init($url); $body = ''; $tooLarge = false;
+    curl_setopt_array($ch, [
+        CURLOPT_HTTPGET => true, CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_PROTOCOLS => CURLPROTO_HTTPS, CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 20,
+        CURLOPT_HTTPHEADER => ['Accept: application/json', 'X-API-Key: ' . $key],
+        CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use (&$body, &$tooLarge): int {
+            if (strlen($body) + strlen($chunk) > 2097152) { $tooLarge = true; return 0; }
+            $body .= $chunk; return strlen($chunk);
+        },
+    ]);
+    $ok = curl_exec($ch); $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    curl_close($ch);
+    if ($tooLarge) throw new UnifiReadError('capacity_exceeded');
+    if ($ok === false) throw new UnifiReadError('unreachable');
+    if ($status === 401 || $status === 403) throw new UnifiReadError('access_denied');
+    if ($status === 429) throw new UnifiReadError('rate_limited');
+    if ($status === 404) throw new UnifiReadError('not_supported');
+    if ($status !== 200) throw new UnifiReadError('provider_unavailable');
+    try { $json = json_decode($body, true, 32, JSON_THROW_ON_ERROR); }
+    catch (Throwable $e) { throw new UnifiReadError('invalid_response'); }
+    if (!is_array($json)) throw new UnifiReadError('invalid_response');
+    return $json;
+}
+
+/** Complete pagination or failure. A partial/duplicate page must never erase the last inventory. */
+function unifi_pages(callable $read, string $path, int $cap): array
+{
+    $out = []; $seen = []; $total = null; $offset = 0;
+    do {
+        $page = $read($path, $offset);
+        if (!is_array($page) || !is_int($page['totalCount'] ?? null)
+            || !is_int($page['count'] ?? null) || ($page['offset'] ?? null) !== $offset
+            || !is_array($page['data'] ?? null) || !array_is_list($page['data'])
+            || $page['count'] !== count($page['data']) || $page['count'] > 200
+            || $page['totalCount'] < 0 || $page['totalCount'] > $cap) {
+            throw new UnifiReadError(is_array($page) && ($page['totalCount'] ?? 0) > $cap
+                ? 'capacity_exceeded' : 'invalid_response');
+        }
+        if ($total !== null && $total !== $page['totalCount']) throw new UnifiReadError('inventory_changed');
+        $total = $page['totalCount'];
+        foreach ($page['data'] as $row) {
+            if (!is_array($row) || !unifi_uuid($row['id'] ?? null) || isset($seen[strtolower($row['id'])])) {
+                throw new UnifiReadError('invalid_response');
+            }
+            $seen[strtolower($row['id'])] = true; $out[] = $row;
+        }
+        $offset += $page['count'];
+        if ($offset > $total || ($page['count'] === 0 && $offset < $total)) throw new UnifiReadError('invalid_response');
+    } while ($offset < $total);
+    return $out;
+}
+
+function unifi_text(mixed $value, int $limit = 160): string
+{
+    if (!is_string($value) || preg_match('//u', $value) !== 1) return '';
+    return mb_substr((string)preg_replace('/[\x00-\x1f\x7f]/u', '', $value), 0, $limit);
+}
+
+function unifi_mac(mixed $value): string
+{
+    return is_string($value) && preg_match('/^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/Di', $value) === 1 ? strtolower($value) : '';
+}
+
+function unifi_sites(callable $read): array
+{
+    return array_map(static fn(array $r): array => ['id' => strtolower($r['id']),
+        'name' => unifi_text($r['name'] ?? ''), 'reference' => unifi_text($r['internalReference'] ?? '', 64)],
+        unifi_pages($read, '/v1/sites', 200));
+}
+
+/** Store only explicit inventory fields, never raw config, passwords, tokens or Wi-Fi PSKs. */
+function unifi_snapshot(callable $read, string $site): array
+{
+    if (!unifi_uuid($site)) throw new UnifiReadError('invalid_request');
+    $base = '/v1/sites/' . $site;
+    $devices = array_map(static function (array $r): array {
+        if (!is_string($r['state'] ?? null) || !is_bool($r['firmwareUpdatable'] ?? null)) throw new UnifiReadError('invalid_response');
+        return ['id' => strtolower($r['id']), 'name' => unifi_text($r['name'] ?? ''),
+            'model' => unifi_text($r['model'] ?? '', 80), 'state' => unifi_text($r['state'], 40),
+            'ip' => filter_var($r['ipAddress'] ?? '', FILTER_VALIDATE_IP) ?: '',
+            'mac' => unifi_mac($r['macAddress'] ?? ''), 'firmware' => unifi_text($r['firmwareVersion'] ?? '', 80),
+            'update_available' => $r['firmwareUpdatable'],
+            'features' => array_values(array_intersect(is_array($r['features'] ?? null) ? array_filter($r['features'], 'is_string') : [],
+                ['gateway', 'switching', 'accessPoint']))];
+    }, unifi_pages($read, $base . '/devices', 500));
+    $clients = array_map(static fn(array $r): array => [
+        'id' => strtolower($r['id']), 'name' => unifi_text($r['name'] ?? ''),
+        'type' => unifi_text($r['type'] ?? '', 40),
+        'ip' => filter_var($r['ipAddress'] ?? '', FILTER_VALIDATE_IP) ?: '',
+        'mac' => unifi_mac($r['macAddress'] ?? ''),
+        'uplink_id' => unifi_uuid($r['uplinkDeviceId'] ?? null) ? strtolower($r['uplinkDeviceId']) : '',
+    ], unifi_pages($read, $base . '/clients', 2000));
+    return ['version' => 1, 'devices' => $devices, 'clients' => $clients];
+}
+
+function unifi_error_message(string $code): string
+{
+    return match ($code) {
+        'access_denied' => 'UniFi denied access. Check the key, its expiration, and its Network and site permissions.',
+        'rate_limited' => 'UniFi asked us to slow down. A later refresh will retry.',
+        'not_supported' => 'This console or Network API is unavailable. Check the console link, firmware, and API permissions.',
+        'capacity_exceeded' => 'This site exceeds the current inventory limit (500 network devices or 2,000 connected clients).',
+        'inventory_changed' => 'Inventory changed during the refresh. The next refresh will try again.',
+        'storage_not_ready', 'credential_unavailable' => 'The encrypted credential store needs administrator attention.',
+        'unreachable', 'provider_unavailable' => 'The UniFi service or console could not be reached.',
+        default => 'The refresh could not be completed. The previous successful inventory has been retained.',
+    };
+}
