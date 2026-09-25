@@ -29,7 +29,7 @@ computers and remote into them for support. *Every endpoint, every mile.* Closed
 | **`portal/`** | AWS EC2 (Ubuntu 24.04, Apache, PHP 8.3.x + MySQL 8.0.46; HostGator/cPanel historical) | Dashboard: online/offline, inventory, run commands, launch remote sessions |
 | **`agent/`** | Client PCs (.NET 4.8 Windows Service, MSI) | Checks in, reports inventory, runs your commands, manages RustDesk |
 | **`agent-mac/`** | Managed Macs (Go LaunchDaemon, 0.5.0 pilot) | Presence, inventory, native telemetry, durable isolated operations, and signed watchdog updates; physical Mac and Apple Remote In consent remain acceptance gates |
-| **`agent-linux/`** | Debian/Ubuntu hosts (Go systemd agent) | 0.2.0 native jobs, isolated scripts, policy-gated service/package operations, telemetry, and signed updates for the approved customer pilot; installed-helper acceptance is recorded separately |
+| **`agent-linux/`** | Debian/Ubuntu hosts (Go systemd agent) | 0.2.4 native jobs, isolated scripts, policy-gated service/package operations, telemetry, and signed updates for the approved customer pilot; see the [agent contract](agent-linux/README.md) and [recorded endpoint acceptance](docs/deployment/ENDPOINT_UX_SWEEP_2026_09_24.md) |
 | **`relay/`** | A small Linux VPS | Relays the actual remote-desktop sessions (the one thing HostGator can't host) |
 | **`realtime/`** | The same Linux VPS | *(optional)* Real-time backend — live presence/metrics + instant commands over WebSocket |
 
@@ -173,14 +173,18 @@ Follow **`relay/README.md`** — spin up a $5 VPS, run `docker compose up -d`, o
 
 ## Continuous integration
 
-Every pull request and every push to `main` runs **[Milepost CI](.github/workflows/ci.yml)**: the repository
-guards (documentation, stale paths, secrets, mobile UX, CI safety, Authenticode readiness, immutable
-enrollment delivery), the real-time backend tests, a PHP syntax lint plus the DB-free immutable-delivery
-unit tests, the Windows agent build plus its 95-assertion harness, and an **Authenticode readiness** job
-that signs + verifies the agent and a Lite MSI with a **disposable self-signed certificate** (no production
-certificate, nothing published), proves that byte-patching a signed MSI breaks its signature, and runs the
-Pester tests for the immutable installer bootstrap. A final `ci-gate` job fails unless every one of them
-succeeded.
+Every pull request and every push to `main` runs **[Milepost CI](.github/workflows/ci.yml)**.
+The [change planner](tools/ci/plan.js) selects the affected application and deployment checks;
+repository guards and ShellCheck always run. Pull requests run selected application checks, while
+native agent/package, Authenticode and onboarding-browser checks run when selected on `main`.
+Main compares against the last successful ancestor CI so changes from a failed or cancelled run
+remain covered; a manual workflow run selects all components.
+
+Selected Windows verification includes an **Authenticode readiness** job that signs and verifies
+the agent and a Lite MSI with a **disposable self-signed certificate** (no production certificate,
+nothing published), checks that byte-patching a signed MSI breaks its signature, and runs the
+immutable installer bootstrap tests. The final `ci-gate` requires every selected job to succeed
+and accepts skipped jobs only when the verified plan does not require them.
 
 **Immutable enrollment delivery (Phase 1D)** supplies the production installation path that delivers the
 agent MSI **byte-for-byte unmodified**: a deployment-share token → a short-lived install ticket → a
@@ -189,8 +193,9 @@ the documented rollback, but production flipped to `immutable` with a real certi
 artifacts on 2026-07-19. The Authenticode gate is now open client-by-client under the ruling above. Details:
 **[`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md)**.
 
-**Current Windows install and Remote In state (2026-08-21):** production is at
-`17b8fadf7eb1f468b7e9760aa32a488c36686b3e`. A downloaded Windows bootstrap may be transferred to the target
+**Windows install and Remote In release record (2026-08-21):** revision
+`17b8fadf7eb1f468b7e9760aa32a488c36686b3e` introduced the ticket-expiry fix described here;
+it is a historical release identity, not the current production marker. A downloaded Windows bootstrap may be transferred to the target
 computer and started within four hours; an expired ticket now says to download a fresh copy instead of looking
 like a generic server failure. Milepost-managed endpoints receive the private RustDesk relay configuration
 automatically. A separately installed stock RustDesk technician viewer uses the public RustDesk network and
@@ -221,6 +226,11 @@ flag. See
 the authoritative **[`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md)**.
 
 ## Local development / verification
+Container builds, test copies and previews run on **`ssh coastline`**, in a separate task checkout
+with a unique Compose project, synthetic data, separate volumes and unused loopback ports.
+Keep the Windows desktop for editing and browser access; do not start Docker Desktop or reuse a
+production/rollback stack for tests. Stop the task's test containers after use.
+
 PHP isn't required to *edit* this, but to run the portal locally you'd need PHP + MySQL
 (e.g. XAMPP). In production it runs on AWS EC2 (Ubuntu 24.04, Apache, PHP 8.3.x + MySQL 8.0.46;
 HostGator is the historical pre-migration platform). The agent needs the .NET SDK
@@ -240,7 +250,7 @@ web_app/
 │  ├─ installer/        Product.wxs
 │  └─ build-agent.ps1
 ├─ agent-mac/      Go macOS agent candidate (release-gated; see docs/MACOS_LINUX_AGENT_GAMEPLAN.md)
-├─ agent-linux/    Go Linux L1 candidate (default off; see docs/LINUX_AGENT_L1.md)
+├─ agent-linux/    Go Linux native agent (customer-gated; see agent-linux/README.md)
 ├─ relay/          RustDesk self-host (docker-compose + guide)
 └─ realtime/       (optional) real-time backend — live presence/metrics + instant commands
    ├─ PHASE1-SPEC.md   full contract
