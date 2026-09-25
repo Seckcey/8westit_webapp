@@ -165,7 +165,7 @@ Both repositories' open PR lists were reviewed; implementation and documentation
 only after their selected checks passed. Historical source-only/pending-installation notes now
 point to the accepted operational workflow.
 
-## Provider UX follow-up — source changes, release pending (2026-09-25)
+## Provider UX follow-up — deployed and visually accepted (2026-09-25)
 
 The client overview now counts managed computers without an explicit linked provider report.
 It does not subtract provider totals from managed totals: only a provider link to that exact
@@ -184,8 +184,10 @@ computers navigation worked; no console warnings/errors were captured.
 
 `php portal/tests/bitdefender_workspace_test.php` now also checks exact-link coverage,
 other-computer links, empty/unavailable provider evidence and the rendered missing-report warning.
-These tests do not establish current endpoint protection. Chrome screenshot capture timed out;
-changed desktop/mobile rendering and signed-in visual acceptance remain unverified until a
-permitted preview or separately authorized release. The earlier rejected synthetic preview
-was not retried. This source follow-up has not been deployed and changes no licensing,
-provider configuration, company assignments, installation permissions or endpoint jobs.
+These tests do not establish current endpoint protection. The paragraph above records the
+pre-release baseline. After the protected release, signed-in Chrome desktop and 390px checks
+confirmed RPM's new missing-report warning and labelled computer rows, without horizontal
+page overflow or captured application console errors. The earlier rejected synthetic preview
+was not retried. The release changes no licensing, provider configuration, company
+assignments, installation permissions or endpoint jobs. Exact release and acceptance evidence
+is in the [September 25 release record](deployment/UNIFI_ACCOUNT_SITES_RELEASE_2026_09_25.md).
