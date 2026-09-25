@@ -73,4 +73,24 @@ Official references: [Network API 10.6.106](https://developer.ui.com/network/v10
 - Synthetic desktop, 390px mobile and dark-mode checks verified inventory tables, connected-client disclosure, connection settings and no horizontal page overflow after the mobile fix. Real production rendering was also inspected. MySQL isolation tests include separate customers in one tenant and another tenant; tenant lifecycle tests passed all 146 assertions.
 - Older long-form console IDs observed in other customer sites are accepted as well as RPM's UUID console ID. Console IDs are canonicalized before storage.
 
-**Provider acceptance is pending.** At 02:30 UTC there are zero saved or enabled connections, and RPM's two existing SNMP devices remain present. The browser form is prepared for `8 West IT 365 - RPM Network`, Network application only, RPM site only, with the displayed expiration October 24, 2026. Creation and encrypted storage in RPM's Milepost profile await the browser tool's action-time access/credential confirmation. No key has been created or copied. After approval, save and verify it, explicitly select the returned RPM site, enable that one connection and verify a fresh complete inventory against the console. Do not activate other customers as part of this pilot.
+At the initial 02:30 UTC release checkpoint there were zero connections. A Network-only, RPM-only key with October 24 expiration had been prepared but not created. The following acceptance supersedes that waiting state and records the actual owner-created key settings.
+
+## RPM provider acceptance — 2026-09-25 03:11 UTC
+
+The owner created the key and supplied it through the signed-in Chrome page. The displayed value was transferred directly to RPM's Milepost password field without printing it or placing it in source, logs, documentation or chat. The provider accepted the site-list read and Milepost saved the credential encrypted.
+
+The actual key is named `8 West IT 365 - RPM Network`, scoped only to RPM, with **Network and Protect** application access and **Never** expiration. These differ from the previously prepared form. No provider permissions were changed during acceptance. This implementation still calls only its allowlisted Network inventory GET endpoints.
+
+Connection 1 belongs to tenant 1 / customer 1 and is explicitly assigned to the verified UniFi `Default` site and Milepost location 1 (`9647 Prospect Dr.`). It is enabled. A database check confirmed exactly one connection, with zero connections for all other customers.
+
+The scheduled worker's first complete read succeeded at **03:11:02 UTC**, reporting `checked=1 failed=0 failed_tenants=0`. The persisted snapshot and signed-in RPM page agree:
+
+- Three network devices, all ONLINE: RPM (UDM Pro), Server Closet AP (AC Pro), and Shop AP (AC Pro). Device names, models and online state were compared with the live UniFi device list.
+- Nine connected clients; expanding the client section rendered nine rows.
+- Zero available firmware updates. Firmware displayed as 5.1.33 for the gateway and 6.8.2 for both access points.
+- No connection failure code. The next refresh was scheduled five minutes after success.
+- The page displayed Connected and the successful-refresh timestamp, with meaningful rendered content, working disclosure controls and no new application console errors.
+
+RPM's two existing SNMP records remain unchanged. Both have an empty saved `base_mac`, so the integration correctly leaves the SNMP-history link blank rather than guessing by IP or name. The gateway address shown by the API is its reported WAN address; the UniFi device-list UI shows its LAN address. Neither value is rewritten by this reader.
+
+This completes the RPM read-only Network pilot. Other customers remain available for individual connection setup. Camera viewing, network-changing commands and SNMP identity enrichment are not part of this acceptance.

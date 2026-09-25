@@ -12,7 +12,7 @@ here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-09-24 UTC.
 
-### UniFi Network customer connections — deployed; first provider connection pending
+### UniFi Network customer connections — deployed; RPM live inventory verified
 
 The first read-only integration adds customer-owned UniFi connections, network device and
 connected-client inventory, firmware visibility, encrypted keys and explicit freshness states.
@@ -21,9 +21,11 @@ network-changing controls remain separate work. See the [integration runbook](UN
 for scope, isolation tests, rollout and acceptance evidence. PR #545 is live at
 `06e4351d8bfe27230b627ce1998d0c74eeccdb1e` through protected deployment `36086282808`.
 The customer pages, encrypted store and scheduled reader are operational. Signed-in RPM and
-Nexgen setup pages passed acceptance. As of 2026-09-25 02:30 UTC, zero customers are connected:
-RPM's Network-only, RPM-only API key is prepared but awaits action-time credential approval.
-No successful real UniFi API read or customer monitoring activation is claimed yet.
+Nexgen setup pages passed acceptance. RPM's owner-created key was supplied through the browser
+and saved encrypted. The first automatic complete refresh succeeded at 2026-09-25 03:11:02 UTC:
+three network devices, all online, nine connected clients and zero firmware updates available.
+Only RPM is connected; other customers have independent setup available. The actual provider key
+is RPM-scoped, includes Network and Protect, and never expires; Milepost uses only Network reads.
 
 ### Central private device read boundary — live owner canary verified
 
