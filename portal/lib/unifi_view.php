@@ -2,11 +2,19 @@
 declare(strict_types=1);
 require_once __DIR__ . '/unifi_network.php';
 
+/** Only a bounded, past observation can be described as recent. */
+function unifi_view_recent(?string $checked, string $failure = '', ?int $now = null): bool
+{
+    $at = $checked ? strtotime($checked . ' UTC') : false;
+    $age = ($now ?? time()) - ($at === false ? 0 : $at);
+    return $at !== false && $failure === '' && $age >= 0 && $age <= 900;
+}
+
 function unifi_view_status(array $row, ?int $now = null): string
 {
     if (!(int)$row['is_enabled']) return $row['last_success_at'] ? 'Paused · saved inventory' : 'Ready to set up';
     if (!$row['last_success_at']) return $row['failure_code'] !== '' ? 'Connection needs attention' : 'Waiting for first refresh';
-    if ($row['failure_code'] !== '' || ($now ?? time()) - (strtotime($row['last_success_at'] . ' UTC') ?: 0) > 900) return 'Stale · last saved inventory';
+    if (!unifi_view_recent($row['last_success_at'], $row['failure_code'], $now)) return 'Stale · last saved inventory';
     return 'Connected';
 }
 
@@ -19,6 +27,8 @@ function render_unifi_page(array $client, array $rows, array $sites, array $matc
 {
     $clientId = (int)$client['id'];
     ?>
+    <link rel="stylesheet" href="assets/css/provider-views.css?v=1">
+    <script src="assets/js/provider-views.js?v=1" defer></script>
     <style>
       .unifi-stack{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:20px}.unifi-card{min-width:0;padding:24px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
       .unifi-head,.unifi-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.unifi-actions{justify-content:flex-start}
@@ -33,12 +43,12 @@ function render_unifi_page(array $client, array $rows, array $sites, array $matc
     </style>
     <div class="page-head"><div><h2>UniFi Network</h2><p class="page-sub"><?= e((string)$client['name']) ?> · Customer network connections</p></div>
       <div class="unifi-actions"><a class="btn-ghost" href="unifi_account.php">Map account sites</a><a class="btn-ghost" href="network_integrations.php?id=<?= $clientId ?>">Back to network monitoring</a></div></div>
-    <div class="unifi-stack">
+    <div class="unifi-stack" data-provider-forms>
     <?php if ($flash): ?><p class="unifi-note" role="status"><?= e((string)$flash[1]) ?></p><?php endif; ?>
     <?php if (!$ready): ?><p class="unifi-note">UniFi setup is awaiting server configuration. Saved inventory can still be reviewed.</p><?php endif; ?>
     <?php if ($mappedSites !== []): ?><section class="unifi-card" aria-label="Mapped Site Manager sites"><div class="unifi-subhead"><h3 class="unifi-section-title">Account sites mapped to this client</h3><a href="unifi_account.php">Manage mappings</a></div>
       <p class="unifi-meta">Site Manager counts are from the saved account discovery. Detailed Network devices below come from separate client connections.</p>
-      <div class="unifi-site-list"><?php foreach ($mappedSites as $mapped): $site = $mapped['site']; $checked = $mapped['last_success_at']; $fresh = $checked && $mapped['failure_code'] === '' && time() - (strtotime($checked . ' UTC') ?: 0) <= 900; ?>
+      <div class="unifi-site-list"><?php foreach ($mappedSites as $mapped): $site = $mapped['site']; $checked = $mapped['last_success_at']; $fresh = unifi_view_recent($checked, $mapped['failure_code']); ?>
         <div class="unifi-site"><h4><?= e($site['name'] ?? 'Previously mapped site unavailable') ?></h4><p class="unifi-meta"><?= $fresh && $site ? 'Recent account report' : 'Saved report · refresh needed' ?> · <?= e($checked ? $checked . ' UTC' : 'Never checked') ?></p>
           <?php if ($site): ?><p><?= $site['counts']['totalDevice'] === null ? 'Device count unavailable' : (int)$site['counts']['totalDevice'] . ' devices reported' ?> · <?= $site['counts']['offlineDevice'] === null ? 'Offline count unavailable' : (int)$site['counts']['offlineDevice'] . ' reported offline' ?></p><?php else: ?><p>This site is missing from the latest account discovery. Review its mapping.</p><?php endif; ?>
         </div><?php endforeach; ?></div></section><?php endif; ?>
@@ -54,7 +64,7 @@ function render_unifi_page(array $client, array $rows, array $sites, array $matc
         $updates = count(array_filter($devices, static fn(array $d): bool => $d['update_available']));
     ?>
       <section class="unifi-card" id="unifi-<?= $id ?>">
-        <div class="unifi-head"><div><h3><?= e($row['label']) ?></h3><p class="unifi-meta"><?= e($siteName ?: 'No UniFi site selected') ?></p></div><span class="unifi-status"><?= e($status) ?></span></div>
+        <div class="unifi-head"><div><h3><?= e($row['label']) ?></h3><p class="unifi-meta"><?= e($siteName ?: 'No UniFi site selected') ?></p></div><span class="unifi-status"><?= e($status === 'Connected' ? 'Recent saved inventory' : $status) ?></span></div>
         <p class="unifi-meta">Last successful inventory: <?= e($row['last_success_at'] ? $row['last_success_at'] . ' UTC' : 'Not yet verified') ?> · Checks approximately every 5 minutes while monitoring is active.</p>
         <?php if ($row['failure_code'] !== ''): ?><p class="unifi-note"><?= e(unifi_error_message($row['failure_code'])) ?></p><?php endif; ?>
         <?php if ($snapshot && ($offline > 0 || $updates > 0)): ?><div class="unifi-attention"><strong>Review network inventory</strong><span><?= $offline ?> device<?= $offline === 1 ? '' : 's' ?> not reported online · <?= $updates ?> firmware update<?= $updates === 1 ? '' : 's' ?> available<?= $status !== 'Connected' ? ' in the saved inventory' : '' ?></span></div><?php endif; ?>
@@ -62,30 +72,29 @@ function render_unifi_page(array $client, array $rows, array $sites, array $matc
           <a class="btn-ghost" href="https://unifi.ui.com/consoles/<?= e(rawurlencode($row['console_id'])) ?>/network" target="_blank" rel="noopener noreferrer">Open in UniFi</a>
           <?php if ((int)$row['is_enabled']): ?>
             <?php if ($ready): ?><form method="post"><?php render_unifi_hidden($csrf, $id, 'refresh'); ?><button class="btn-ghost">Refresh inventory</button></form><?php endif; ?>
-            <form method="post"><?php render_unifi_hidden($csrf, $id, 'disable'); ?><button class="btn-ghost">Pause monitoring</button></form>
           <?php endif; ?>
-          <form method="post" onsubmit="return confirm('Remove this connection, its saved key, and cached UniFi inventory? Existing SNMP history will remain.');"><?php render_unifi_hidden($csrf, $id, 'remove'); ?><button class="btn-ghost">Remove connection</button></form>
         </div>
+        <?php if (!$snapshot): ?><p class="unifi-note"><strong>No saved inventory yet.</strong> <?= (int)$row['is_enabled'] ? 'A successful refresh is needed before device counts or connectivity can be shown.' : 'Review connection settings, choose the verified site, and start monitoring to collect inventory.' ?></p><?php endif; ?>
         <?php if ($snapshot): ?>
           <div class="unifi-counts"><span><strong><?= count($devices) ?></strong>Network devices</span><span><strong><?= $online ?></strong>Reported online</span><span><strong><?= count($clients) ?></strong>Connected clients</span><span><strong><?= $updates ?></strong>Firmware updates available</span></div>
           <p class="unifi-meta">These are saved counts from the last successful refresh, including when the connection is paused or stale. Gateway connectivity is reported by UniFi; this is not an independent internet test.</p>
           <div class="unifi-subhead"><h4>Network devices</h4><span class="unifi-meta">Open UniFi for changes</span></div>
-          <div class="unifi-table"><table><caption class="sr-only">Network devices</caption><thead><tr><th>Device</th><th>Status</th><th>Address</th><th>Firmware</th><th>Saved history</th></tr></thead><tbody>
+          <div class="unifi-table unifi-device-table"><table><caption class="sr-only">Network devices</caption><thead><tr><th scope="col">Device</th><th scope="col">Status</th><th scope="col">Address</th><th scope="col">Firmware</th><th scope="col">Saved history</th></tr></thead><tbody>
           <?php foreach ($devices as $device): $snmpId = $matches[$id][$device['mac']] ?? null; ?>
             <tr><td><?= e($device['name'] ?: $device['model']) ?><br><span class="unifi-meta"><?= e($device['model']) ?></span></td>
-              <td><?= e(str_replace('_', ' ', $device['state'])) ?></td><td><?= e($device['ip'] ?: 'Unavailable') ?><br><span class="unifi-meta"><?= e($device['mac']) ?></span></td>
-              <td><?= e($device['firmware'] ?: 'Unavailable') ?><?= $device['update_available'] ? '<br><span class="unifi-meta">Update available</span>' : '' ?></td>
-              <td><?php if ($snmpId): ?><a href="network_integrations.php?id=<?= $clientId ?>#network-device-<?= (int)$snmpId ?>">SNMP record</a><?php else: ?>—<?php endif; ?></td></tr>
+              <td data-label="Reported status"><?= e(str_replace('_', ' ', $device['state'])) ?></td><td data-label="Address"><?= e($device['ip'] ?: 'Unavailable') ?><br><span class="unifi-meta"><?= e($device['mac']) ?></span></td>
+              <td data-label="Firmware"><?= e($device['firmware'] ?: 'Unavailable') ?><?= $device['update_available'] ? '<br><span class="unifi-meta">Update available</span>' : '' ?></td>
+              <td data-label="Saved history"><?php if ($snmpId): ?><a href="network_integrations.php?id=<?= $clientId ?>#network-device-<?= (int)$snmpId ?>">SNMP record</a><?php else: ?>No linked SNMP record<?php endif; ?></td></tr>
           <?php endforeach; ?>
           <?php if (!$devices): ?><tr><td colspan="5">UniFi returned no adopted network devices for this site.</td></tr><?php endif; ?>
           </tbody></table></div>
-          <details class="unifi-secondary"><summary>Connected clients (<?= count($clients) ?>) · saved inventory</summary><div class="unifi-table"><table><thead><tr><th>Name</th><th>Connection</th><th>IP address</th><th>MAC address</th></tr></thead><tbody>
-            <?php foreach ($clients as $connected): ?><tr><td><?= e($connected['name']) ?></td><td><?= e($connected['type']) ?></td><td><?= e($connected['ip']) ?></td><td><?= e($connected['mac']) ?></td></tr><?php endforeach; ?>
+          <details class="unifi-secondary"><summary>Connected clients (<?= count($clients) ?>) · saved inventory</summary><div class="unifi-table unifi-device-table"><table><caption class="sr-only">Connected clients in saved inventory</caption><thead><tr><th scope="col">Name</th><th scope="col">Connection</th><th scope="col">IP address</th><th scope="col">MAC address</th></tr></thead><tbody>
+            <?php foreach ($clients as $connected): ?><tr><td><?= e($connected['name']) ?></td><td data-label="Connection"><?= e($connected['type']) ?></td><td data-label="IP address"><?= e($connected['ip'] ?: 'Not reported') ?></td><td data-label="MAC address"><?= e($connected['mac'] ?: 'Not reported') ?></td></tr><?php endforeach; ?>
             <?php if (!$clients): ?><tr><td colspan="4">No connected clients were returned.</td></tr><?php endif; ?>
           </tbody></table></div></details>
         <?php endif; ?>
+          <details class="unifi-secondary"<?= !(int)$row['is_enabled'] ? ' open' : '' ?>><summary>Connection settings for <?= e($row['label']) ?></summary>
         <?php if ($ready): ?>
-          <details<?= !(int)$row['is_enabled'] ? ' open' : '' ?>><summary>Connection settings</summary>
             <p class="unifi-meta">Console: <code><?= e($row['console_id']) ?></code>. Confirm the selected site belongs to <?= e((string)$client['name']) ?>.</p>
             <form method="post" class="unifi-form"><?php render_unifi_hidden($csrf, $id, 'enable'); ?><input type="hidden" name="revision" value="<?= (int)$row['revision'] ?>">
               <label>UniFi site<select name="unifi_site_id" required><option value="">Choose a verified site</option><?php foreach ($available as $site): ?><option value="<?= e($site['id']) ?>"<?= $site['id'] === $row['unifi_site_id'] ? ' selected' : '' ?>><?= e($site['name'] . ' · ' . $site['reference']) ?></option><?php endforeach; ?></select></label>
@@ -96,12 +105,16 @@ function render_unifi_page(array $client, array $rows, array $sites, array $matc
               <label>Replacement API key<input class="unifi-key" type="password" name="api_key" required minlength="16" maxlength="2048" autocomplete="new-password" spellcheck="false"></label><button class="btn-ghost">Verify replacement key</button>
             </form>
             <p class="unifi-meta">The saved key cannot be displayed. Replacing it pauses monitoring until you confirm the site again.</p>
-          </details>
         <?php endif; ?>
+            <div class="unifi-secondary"><h4>Monitoring controls</h4><p class="unifi-meta">Pausing keeps saved inventory. Removing this connection deletes its saved key and inventory; existing SNMP history remains.</p><div class="unifi-actions">
+              <?php if ((int)$row['is_enabled']): ?><form method="post"><?php render_unifi_hidden($csrf, $id, 'disable'); ?><button class="btn-ghost">Pause monitoring</button></form><?php endif; ?>
+              <form method="post" onsubmit="return confirm('Remove this connection, its saved key, and cached UniFi inventory? Existing SNMP history will remain.');"><?php render_unifi_hidden($csrf, $id, 'remove'); ?><button class="btn-ghost">Remove connection</button></form>
+            </div></div>
+          </details>
       </section>
     <?php endforeach; ?>
     <?php if ($ready): ?>
-      <section class="unifi-card"><h3>Add a UniFi connection</h3>
+      <details class="unifi-card"<?= $rows === [] ? ' open' : '' ?>><summary>Add a UniFi connection</summary>
         <p>In <a href="https://unifi.ui.com/settings/api-keys" target="_blank" rel="noopener noreferrer">UniFi API settings</a>, create a key for Network and the customer’s site. Paste it here. Your UniFi account must own the console, or use an organization key with access to it.</p>
         <p class="unifi-meta">Use UniFi OS 5.0.3 or newer and a Network version with the Integration API. Expiring keys need replacement before they expire.</p>
         <form method="post" class="unifi-form" autocomplete="off"><?php render_unifi_hidden($csrf, 0, 'create'); ?>
@@ -111,7 +124,7 @@ function render_unifi_page(array $client, array $rows, array $sites, array $matc
           <button class="btn-primary">Verify and save key</button>
         </form>
         <p class="unifi-meta">This integration reads inventory only. Network changes remain in UniFi. Camera viewing will be added separately.</p>
-      </section>
+      </details>
     <?php endif; ?>
     </div>
     <?php

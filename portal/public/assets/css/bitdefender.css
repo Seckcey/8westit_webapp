@@ -73,6 +73,9 @@
 .bd-client-metrics span,.bd-client-metrics small{color:var(--slate);font-size:12px}
 .bd-client-metrics strong{font-size:17px;line-height:1.3;overflow-wrap:anywhere}
 .bd-overview-attention{margin:14px 0 0!important;padding:12px 14px;border-left:3px solid var(--mp-caution-ink);background:var(--mp-caution-bg);color:var(--mp-caution-ink);font-size:14px}
+.bd-overview-attention ul{padding-left:20px;margin:10px 0;line-height:1.6}
+.bd-workspace :is(a,button,input,select,summary):focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+@media(max-width:600px){.bd-computer-directory table,.bd-computer-directory tbody{display:block}.bd-computer-directory thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}.bd-computer-directory tr{display:grid;gap:10px;padding:16px 0;border-bottom:1px solid var(--line)}.bd-computer-directory td{display:block;min-width:0;border:0;padding:0!important;overflow-wrap:anywhere}.bd-computer-directory td:nth-child(2)::before{content:'Client: ';color:var(--slate)}.bd-computer-directory td:nth-child(3)::before{content:'Protection report';display:block;color:var(--slate);margin-bottom:4px}.bd-computer-directory td:last-child a{display:inline-block;min-height:24px;padding:10px 0}.bd-client-search label{min-width:0;flex-basis:100%}}
 @media(max-width:1000px){.bd-client-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.bd-client-overview{padding:14px}.bd-client-metrics{grid-template-columns:1fr}}
 @media(max-width:1000px){.bd-products,.bd-metrics{grid-template-columns:1fr}.bd-products section{padding:16px}.bd-products p{margin-bottom:7px}.bd-tabs{gap:17px}}

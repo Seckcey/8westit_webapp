@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/unifi_network.php';
 require_once __DIR__ . '/../lib/unifi_view.php';
+require_once __DIR__ . '/../lib/unifi_account_view.php';
 function check(bool $ok, string $name): void { if (!$ok) throw new RuntimeException($name); echo "ok $name\n"; }
 function rejects(callable $call): bool { try { $call(); return false; } catch (Throwable $e) { return true; } }
 function e(string $v): string { return htmlspecialchars($v, ENT_QUOTES, 'UTF-8'); }
@@ -61,4 +62,38 @@ check(!str_contains($html, $key) && !str_contains($html, 'key_enc'), 'page does 
 $mapped = [['site' => $accountSites[0], 'last_success_at' => '2020-01-01 00:00:00', 'failure_code' => '']];
 ob_start(); render_unifi_page(['id' => 11, 'name' => 'Customer'], [], [], [], 'csrf', true, null, $mapped); $html = ob_get_clean();
 check(str_contains($html, '&lt;script&gt;site&lt;/script&gt;') && str_contains($html, 'Saved report · refresh needed'), 'mapped account site is escaped and stale status shown');
+$now = 1800000000;
+foreach ([null, 'invalid', gmdate('Y-m-d H:i:s', $now + 1), gmdate('Y-m-d H:i:s', $now - 901)] as $checked) {
+    check(!unifi_view_recent($checked, '', $now), 'missing, invalid, future and expired observations are not recent');
+}
+check(unifi_view_recent(gmdate('Y-m-d H:i:s', $now - 900), '', $now), 'freshness boundary is inclusive');
+check(!unifi_view_recent(gmdate('Y-m-d H:i:s', $now), 'access_denied', $now), 'failed discovery does not claim fresh evidence');
+$viewRow['last_success_at'] = gmdate('Y-m-d H:i:s', $now + 1);
+check(str_starts_with(unifi_view_status($viewRow, $now), 'Stale'), 'future inventory cannot claim a connection');
+$viewRow['snapshot_json'] = null;
+ob_start(); render_unifi_page(['id' => 11, 'name' => 'Customer'], [$viewRow], [], [], 'csrf', true, null); $html = ob_get_clean();
+check(str_contains($html, 'No saved inventory yet.') && !str_contains($html, 'Reported online</span>'), 'no inventory has an explicit empty state, not zero online counts');
+check(strpos($html, 'Connection settings for') < strpos($html, '>Remove connection<'), 'removal is grouped under connection settings');
+$snapshot['clients'] = [['name' => 'Unknown address', 'type' => 'WIRED', 'ip' => '', 'mac' => '']];
+$viewRow['snapshot_json'] = json_encode($snapshot);
+ob_start(); render_unifi_page(['id' => 11, 'name' => 'Customer'], [$viewRow], [], [], 'csrf', true, null); $html = ob_get_clean();
+check(str_contains($html, 'data-label="IP address">Not reported') && str_contains($html, 'data-label="MAC address">Not reported'), 'missing client addresses render explicit unknown fields');
+$account = ['sites_json' => json_encode($accountSites), 'failure_code' => 'access_denied', 'last_success_at' => '2020-01-01 00:00:00'];
+$maps = [['site_id' => $accountSites[0]['id'], 'client_id' => 11], ['site_id' => str_repeat('c', 32), 'client_id' => 12]];
+$clients = [['id' => 11, 'name' => '<img src=x onerror=alert(1)>'], ['id' => 12, 'name' => 'Other client']];
+ob_start(); render_unifi_account($account, $maps, $clients, true, true, null, 'csrf'); $html = ob_get_clean();
+check(!str_contains($html, '<script>site') && !str_contains($html, '<img src=x') && str_contains($html, '&lt;img'), 'account view escapes site and client names including filter attributes');
+check(str_contains($html, '<strong>1</strong><span>Mapped to clients') && str_contains($html, '<strong>1</strong><span>Need a client')
+    && str_contains($html, '<strong>1</strong><span>Mapped sites missing'), 'missing sites do not inflate the discovered mapped total');
+check(substr_count($html, 'data-provider-state="mapped"') === 1 && substr_count($html, 'data-provider-state="unmapped"') === 1
+    && substr_count($html, 'data-provider-state="missing"') === 1, 'mapped, unmapped and missing sites remain separately reviewable');
+check(str_contains($html, 'Latest discovery failed.') && !str_contains($html, 'Recent saved discovery'), 'account failure retains sites without claiming recent discovery');
+check(str_contains($html, '<details class="provider-settings"><summary>Replace account key'), 'replacement key is collapsed on connected accounts');
+check(substr_count($html, 'name="csrf"') === substr_count($html, '<form method="post"'), 'every rendered account action preserves CSRF');
+ob_start(); render_unifi_account($account, [], [], true, true, null, 'csrf'); $html = ob_get_clean();
+check(str_contains($html, 'No Milepost clients are available') && !str_contains($html, 'name="client_id"'), 'no-client state explains the next step without an unusable mapping form');
+ob_start(); render_unifi_account(null, [], [], false, false, null, 'csrf'); $html = ob_get_clean();
+check(str_contains($html, 'Not connected') && !str_contains($html, 'type="password"'), 'disabled setup has no credential form');
+ob_start(); render_unifi_account(null, [], $clients, true, true, null, 'csrf'); $html = ob_get_clean();
+check(str_contains($html, 'Verify and connect') && !str_contains($html, 'data-provider-directory'), 'first account setup shows only its actionable connection step');
 echo "UniFi unit and rendering checks passed.\n";
