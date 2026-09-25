@@ -25,7 +25,7 @@ function unifi_console(mixed $value): string
         }
         $value = $match[1];
     }
-    if (!unifi_uuid($value) && preg_match('/^[0-9A-F]{12,32}:[0-9]{1,20}$/D', $value) !== 1) {
+    if (strlen($value) > 80 || (!unifi_uuid($value) && preg_match('/^[0-9A-F]{12,64}:[0-9]{1,20}$/Di', $value) !== 1)) {
         throw new DomainException('Enter a valid UniFi console ID.');
     }
     return unifi_uuid($value) ? strtolower($value) : strtoupper($value);

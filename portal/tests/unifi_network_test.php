@@ -19,6 +19,9 @@ $altered = $row; $altered['key_enc'][40] = chr(ord($altered['key_enc'][40]) ^ 1)
 check(rejects(fn() => unifi_open($altered, $config)), 'tampering refused');
 check(unifi_console('https://unifi.ui.com/consoles/' . $uuid . '/network/default/dashboard') === $uuid, 'console URL parsed');
 check(unifi_console('ABCDEFAB-1234-1234-1234-ABCDEFABCDEF') === 'abcdefab-1234-1234-1234-abcdefabcdef', 'console UUID canonicalized for unique site ownership');
+$legacyConsole = str_repeat('a1', 28) . ':1234567890';
+check(unifi_console('https://unifi.ui.com/consoles/' . $legacyConsole . '/network') === strtoupper($legacyConsole), 'older long console IDs accepted and canonicalized');
+check(rejects(fn() => unifi_console(str_repeat('A', 64) . ':' . str_repeat('1', 20))), 'overlong console identifier refused before storage');
 foreach (['https://evil.test/consoles/' . $uuid, 'https://user@unifi.ui.com/consoles/' . $uuid, '../x', 'http://127.0.0.1'] as $bad) check(rejects(fn() => unifi_console($bad)), 'invalid console refused');
 foreach (['/v1/sites/' . $uuid . '/devices/../actions', '/v1/sites/' . $uuid . '/wifi/broadcasts', '/v1/sites?x=y', '//evil.test'] as $bad) check(rejects(fn() => unifi_read_url($uuid, $bad)), 'non-inventory path refused');
 check(rejects(fn() => unifi_api_key("secret-key-secret\r\nInjected: true")), 'header injection refused');
