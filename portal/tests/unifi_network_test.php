@@ -28,7 +28,7 @@ check(rejects(fn() => unifi_api_key("secret-key-secret\r\nInjected: true")), 'he
 $accountSite = ['siteId' => str_repeat('a', 32), 'hostId' => $uuid,
     'meta' => ['name' => '<script>site</script>'],
     'statistics' => ['counts' => ['totalDevice' => 5, 'offlineDevice' => 1, 'pendingUpdateDevice' => 2]],
-    'permission' => 'admin', 'privateSecret' => 'never-store-me'];
+    'permission' => 'admin', 'internalField' => 'never-store-me'];
 $accountSites = unifi_account_sites(static fn(string $cursor): array => $cursor === ''
     ? ['data' => [$accountSite], 'nextToken' => 'page2:1']
     : ['data' => [['siteId' => str_repeat('b', 32), 'hostId' => $uuid, 'meta' => ['name' => 'Other']]]]);
