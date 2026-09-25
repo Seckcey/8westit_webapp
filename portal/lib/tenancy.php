@@ -190,6 +190,7 @@ function tenant_scoped_tables(): array
         'svc_outbox',
         'tenant_settings',
         'tool_actions',
+        'unifi_connections',
         'users',
         /* Phase 6.3: the diagnostics session row is tenant-owned and scoped here.
            westy_diag_probes is deliberately ABSENT: it carries no tenant_id column (the §5 schema,
@@ -1339,6 +1340,7 @@ function mp_tenant_lifecycle_atomic(
             'network_interface_runs_cancelled' => 0,
             'network_lldp_runs_cancelled' => 0,
             'network_profile_leases_cleared' => 0,
+            'unifi_connections_disabled' => 0,
             'svc_outbox_dead_lettered' => 0,
             'westy_failure_outbox_dead_lettered' => 0,
             'jobs_expired' => 0,
@@ -1382,6 +1384,17 @@ function mp_tenant_lifecycle_atomic(
                 throw new TenantLifecycleInvalid('tenant enrollment-key shutdown failed');
             }
             $counts['enrollment_keys_disabled'] = $keys->rowCount();
+
+            if (mp_lifecycle_optional_tables_present($pdo,
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='unifi_connections'",
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='unifi_connections'", 1)) {
+                $unifi = $pdo->prepare('UPDATE unifi_connections SET is_enabled=0,revision=revision+1,next_sync_at=NULL
+                    WHERE tenant_id=? AND is_enabled=1');
+                if (!$unifi instanceof PDOStatement || $unifi->execute([$tenantId]) !== true) {
+                    throw new TenantLifecycleInvalid('tenant UniFi reader shutdown failed');
+                }
+                $counts['unifi_connections_disabled'] = $unifi->rowCount();
+            }
 
             // These outboxes contain frozen tenant data and ordinary cron deliberately ignores
             // non-active tenants. Terminalize their unsent rows now so reactivation cannot release

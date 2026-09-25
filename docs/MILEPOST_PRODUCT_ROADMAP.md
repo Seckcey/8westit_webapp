@@ -12,6 +12,14 @@ here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-09-24 UTC.
 
+### UniFi Network customer connections — implementation in validation
+
+The first read-only integration adds customer-owned UniFi connections, network device and
+connected-client inventory, firmware visibility, encrypted keys and explicit freshness states.
+It supports multiple customers and consoles; RPM is the intended first live pilot. Cameras and
+network-changing controls remain separate work. See the [integration runbook](UNIFI_NETWORK_INTEGRATION.md)
+for scope, isolation tests, rollout and acceptance evidence.
+
 ### Central private device read boundary — live owner canary verified
 
 The dedicated read service shipped through PR #516 and protected release `35830723736`, and

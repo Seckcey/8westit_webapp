@@ -1,0 +1,50 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/../lib/unifi_network.php';
+require_once __DIR__ . '/../lib/unifi_view.php';
+function check(bool $ok, string $name): void { if (!$ok) throw new RuntimeException($name); echo "ok $name\n"; }
+function rejects(callable $call): bool { try { $call(); return false; } catch (Throwable $e) { return true; } }
+function e(string $v): string { return htmlspecialchars($v, ENT_QUOTES, 'UTF-8'); }
+$uuid = '11111111-1111-4111-8111-111111111111';
+$config = ['credential_master_key_b64' => base64_encode(random_bytes(32))];
+$row = ['tenant_id' => 1, 'client_id' => 11, 'console_id' => $uuid, 'public_ref' => str_repeat('a', 32)];
+$key = 'synthetic-test-api-key';
+$row['key_enc'] = unifi_seal($key, $row, $config);
+check(unifi_open($row, $config) === $key && !str_contains($row['key_enc'], $key), 'encrypted key round trip');
+foreach (['tenant_id' => 2, 'client_id' => 12, 'console_id' => str_replace('1', '2', $uuid), 'public_ref' => str_repeat('b', 32)] as $field => $value) {
+    $altered = $row; $altered[$field] = $value;
+    check(rejects(fn() => unifi_open($altered, $config)), 'ciphertext bound to ' . $field);
+}
+$altered = $row; $altered['key_enc'][40] = chr(ord($altered['key_enc'][40]) ^ 1);
+check(rejects(fn() => unifi_open($altered, $config)), 'tampering refused');
+check(unifi_console('https://unifi.ui.com/consoles/' . $uuid . '/network/default/dashboard') === $uuid, 'console URL parsed');
+check(unifi_console('ABCDEFAB-1234-1234-1234-ABCDEFABCDEF') === 'abcdefab-1234-1234-1234-abcdefabcdef', 'console UUID canonicalized for unique site ownership');
+$legacyConsole = str_repeat('a1', 28) . ':1234567890';
+check(unifi_console('https://unifi.ui.com/consoles/' . $legacyConsole . '/network') === strtoupper($legacyConsole), 'older long console IDs accepted and canonicalized');
+check(rejects(fn() => unifi_console(str_repeat('A', 64) . ':' . str_repeat('1', 20))), 'overlong console identifier refused before storage');
+foreach (['https://evil.test/consoles/' . $uuid, 'https://user@unifi.ui.com/consoles/' . $uuid, '../x', 'http://127.0.0.1'] as $bad) check(rejects(fn() => unifi_console($bad)), 'invalid console refused');
+foreach (['/v1/sites/' . $uuid . '/devices/../actions', '/v1/sites/' . $uuid . '/wifi/broadcasts', '/v1/sites?x=y', '//evil.test'] as $bad) check(rejects(fn() => unifi_read_url($uuid, $bad)), 'non-inventory path refused');
+check(rejects(fn() => unifi_api_key("secret-key-secret\r\nInjected: true")), 'header injection refused');
+$page = static fn(array $data, int $offset = 0, ?int $total = null): array => ['offset' => $offset, 'count' => count($data), 'totalCount' => $total ?? count($data), 'data' => $data];
+$one = ['id' => $uuid];
+check(count(unifi_pages(fn() => $page([$one]), '/v1/sites', 200)) === 1, 'single complete page');
+check(rejects(fn() => unifi_pages(fn() => $page([], 0, 2), '/v1/sites', 200)), 'empty partial page refused');
+check(rejects(fn() => unifi_pages(fn() => $page([$one, $one]), '/v1/sites', 200)), 'duplicate IDs refused');
+check(rejects(fn() => unifi_pages(fn() => $page([$one], 0, 201), '/v1/sites', 200)), 'oversized inventory refused');
+$calls = 0;
+check(rejects(function () use (&$calls, $page, $one): void {
+    unifi_pages(function ($path, $offset) use (&$calls, $page, $one) { $calls++; return $page([$one], $offset, $calls === 1 ? 2 : 3); }, '/v1/sites', 200);
+}), 'moving inventory cannot silently replace complete inventory');
+$fakeProviderSecret = bin2hex(random_bytes(16));
+$device = $one + ['name' => '<img src=x onerror=alert(1)>', 'state' => 'ONLINE', 'firmwareUpdatable' => false,
+    'macAddress' => 'AA:BB:CC:DD:EE:FF', 'features' => ['gateway'], 'password' => $fakeProviderSecret, 'psk' => $fakeProviderSecret];
+$snapshot = unifi_snapshot(fn($path) => $page(str_ends_with($path, '/devices') ? [$device] : []), $uuid);
+check(!str_contains(json_encode($snapshot), $fakeProviderSecret) && $snapshot['devices'][0]['mac'] === 'aa:bb:cc:dd:ee:ff', 'allowlist omits provider secrets');
+$viewRow = ['id' => 1, 'label' => '<script>bad()</script>', 'console_id' => $uuid, 'unifi_site_id' => $uuid,
+    'available_sites_json' => '[]', 'snapshot_json' => json_encode($snapshot), 'is_enabled' => 1,
+    'failure_code' => '', 'last_success_at' => '2020-01-01 00:00:00', 'local_site_id' => null, 'revision' => 1];
+check(str_starts_with(unifi_view_status($viewRow), 'Stale'), 'old successful data visibly stale');
+ob_start(); render_unifi_page(['id' => 11, 'name' => 'Customer'], [$viewRow], [], [], 'csrf', true, null); $html = ob_get_clean();
+check(!str_contains($html, '<script>bad') && !str_contains($html, '<img src=x') && str_contains($html, '&lt;img'), 'provider names and labels escaped');
+check(!str_contains($html, $key) && !str_contains($html, 'key_enc'), 'page does not display credentials');
+echo "UniFi unit and rendering checks passed.\n";

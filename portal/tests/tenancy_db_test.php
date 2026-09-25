@@ -194,6 +194,9 @@ $ddl = [
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE native_telemetry_latest (agent_id INT UNSIGNED PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+    "CREATE TABLE unifi_connections (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL, is_enabled TINYINT NOT NULL DEFAULT 0,
+        revision INT NOT NULL DEFAULT 1, next_sync_at DATETIME NULL) ENGINE=InnoDB",
     "CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
         username VARCHAR(64) NOT NULL, email VARCHAR(190) NULL, is_active TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE scripts (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NULL,
@@ -1293,6 +1296,8 @@ t('lifecycle collision: refusal rolls back status, ownership, hierarchy, key, wo
 $pdo->exec('DELETE FROM clients WHERE id=900');
 
 $successAudit = null;
+$pdo->exec("INSERT INTO unifi_connections (id,tenant_id,is_enabled,next_sync_at)
+    VALUES (31,3,1,NOW()),(21,2,1,NOW())");
 $suspendResult = mp_tenant_lifecycle_atomic(
     $pdo,
     3,
@@ -1330,6 +1335,13 @@ t('lifecycle suspend: every changed surface reports an exact nonzero count',
     && $successAudit['action'] === 'suspend'
     && $successAudit['counts']['jobs_expired'] === 3
     && !$pdo->inTransaction());
+
+t('lifecycle suspend: UniFi stops with a new revision while another tenant stays enabled',
+    $suspendResult['unifi_connections_disabled'] === 1
+    && (int)$pdo->query('SELECT is_enabled FROM unifi_connections WHERE id=31')->fetchColumn() === 0
+    && (int)$pdo->query('SELECT revision FROM unifi_connections WHERE id=31')->fetchColumn() === 2
+    && $pdo->query('SELECT next_sync_at FROM unifi_connections WHERE id=31')->fetchColumn() === null
+    && (int)$pdo->query('SELECT is_enabled FROM unifi_connections WHERE id=21')->fetchColumn() === 1);
 
 $houseClient = $pdo->query("SELECT id,tenant_id,name,notes FROM clients
     WHERE tenant_id=1 AND name='8 West Reclaimed Devices'")->fetch();
@@ -1524,6 +1536,10 @@ t('lifecycle reactivate: only status changes; no device, key, or old work is res
     && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE tenant_id=1 AND name='8 West Reclaimed Devices'")->fetchColumn() === 1
     && (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=3 AND action='tenant_reactivate'")->fetchColumn() === 1
     && !$pdo->inTransaction());
+
+t('lifecycle reactivate: UniFi requires deliberate activation again',
+    $reactivateResult['unifi_connections_disabled'] === 0
+    && (int)$pdo->query('SELECT is_enabled FROM unifi_connections WHERE id=31')->fetchColumn() === 0);
 mp_enrollment_key_activate_atomic($pdo, 3, 31);
 t('lifecycle reactivate: an operator may deliberately re-enable one old key afterward',
     (int)$pdo->query('SELECT is_active FROM enrollment_keys WHERE id=31')->fetchColumn() === 1

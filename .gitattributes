@@ -25,3 +25,4 @@ agent-linux/**                            text eol=lf
 tools/native-release/**                   text eol=lf
 portal/db/migrations/2026-09-24_native_agent_operations.sql text eol=lf
 portal/db/migrations/2026-09-24_android_device_operations.sql text eol=lf
+portal/db/migrations/2026-09-25_unifi_network.sql text eol=lf
