@@ -157,7 +157,16 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified from the receiver's canonical state marker).**
-> `ccc8f72c1372afb0607b9a3b992912cfd52371a1` is live as of September 24, 16:42 UTC (PR #539).
+> `1cb227bfe009abbb4dbbb3613d52ccdd5c50d9f3` is live as of September 25, 09:59 UTC.
+> Exact-main CI `36120264116` passed on attempt 2 after one Windows assertion timing failure
+> on attempt 1; protected pre-audit `36121256179`, additive account-sites migration and
+> deployment `36121401928`, and zero-delta post-audit `36121612447` passed. The prior
+> production revision was `144ee6666a936eb1a88459ba3ef7b5eff495fcd0`.
+> [Release and rollback evidence](deployment/UNIFI_ACCOUNT_SITES_RELEASE_2026_09_25.md).
+> **Next `expected_current_sha=1cb227bfe009abbb4dbbb3613d52ccdd5c50d9f3`**, after fresh verification.
+>
+> Historical Linux command release: `ccc8f72c1372afb0607b9a3b992912cfd52371a1`
+> shipped September 24, 16:42 UTC (PR #539).
 > Exact-main CI `36027944020`, pre-audit `36029022584`, deployment `36029119419` and post-audit
 > `36029248110` passed. Linux 0.2.2-1 packages and signatures are verified for both architectures.
 > Real command job 6676 passed; signed upgrade job 6683 advanced Coastline from 0.2.0 to 0.2.2,
@@ -165,7 +174,6 @@ below are retained as historical evidence:
 > The temporary repair override is retired; packaged helper startup is verified without drop-ins.
 > Mac files and trust are preserved. No migration ran; only Linux release/installer configuration changed.
 > [Release and recovery evidence](deployment/LINUX_COMMAND_CAPABILITY_FIX_2026_09_24.md).
-> **Next `expected_current_sha=ccc8f72c1372afb0607b9a3b992912cfd52371a1`**, after fresh verification.
 >
 > The previous helper/trend release `b5f429e5ca7b9b7f88401f21283801c001d49520` (PR #535),
 > exact-main CI `36003837093`, pre-audit `36004850277`, deployment `36004975502` and post-audit
