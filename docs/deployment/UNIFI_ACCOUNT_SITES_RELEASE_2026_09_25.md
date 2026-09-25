@@ -56,12 +56,48 @@ assignment and signed-in verification. The existing RPM Network key returned Sit
 in an earlier probe and was preserved. A Site Manager key supplies discovery and saved summary
 counts; detailed Network device/client inventory still uses per-client credentials.
 
-The friendly-name and responsive-card follow-up is source work pending a combined protected release
-with PR #555. It reads bounded site and host lists, joins only exact canonical host IDs, and retains
-only the console display name from host records. After that release, an ordinary administrator
-discovery refresh is needed to enrich existing saved sites. A failed read preserves the previous
-snapshot and mappings and displays failure. This entry does not claim deployment or changed-page
-desktop/mobile/focus acceptance; the coordinator will record those separately.
+## Provider UX and friendly site names — 2026-09-25 UTC
+
+[PR #555](https://github.com/Seckcey/8westit_webapp/pull/555) added clearer UniFi and Bitdefender
+review states, and [PR #556](https://github.com/Seckcey/8westit_webapp/pull/556) added bounded
+GET-only Site Manager host-name enrichment and responsive site cards. They merged as
+`908c2113c8f3d6f0803d396c845db53cfb0da215` and
+`b671af852a9ee8f529ec561542e7c1d0a92ead65`, respectively. Both PR checks and
+[exact-main CI 36127208160](https://github.com/Seckcey/8westit_webapp/actions/runs/36127208160)
+passed at the combined target.
+
+- [Protected pre-audit 36127430646](https://github.com/Seckcey/8westit_webapp/actions/runs/36127430646)
+  passed. The live deployable tree matched the starting `1cb227bfe009abbb4dbbb3613d52ccdd5c50d9f3`.
+- [Protected application deployment 36127557870](https://github.com/Seckcey/8westit_webapp/actions/runs/36127557870)
+  passed at `b671af852a9ee8f529ec561542e7c1d0a92ead65` with `migration=none`, nine changed
+  portal files, zero deletions and an unchanged production config hash. Apache reloaded. The
+  retained rollback backup is
+  `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260925T110647Z-b671af852a9ee8f529ec561542e7c1d0a92ead65.beJD59`;
+  its `deploy-receipt.json` records this application-only change.
+- [Protected post-audit 36127690541](https://github.com/Seckcey/8westit_webapp/actions/runs/36127690541)
+  passed with zero changed/deleted portal files and the same config hash. The live marker matched
+  the target SHA; Apache and MySQL were active. Public login and versioned provider CSS/JS returned
+  HTTP 200; anonymous account access redirected to login as designed.
+
+In the signed-in production account page, one ordinary **Refresh discovered sites** at
+11:09:25 UTC enriched all 18 previously generic saved sites with readable console names.
+The before/after read-only database receipts showed the encrypted key bytes, account revision,
+sorted site IDs and zero mapping rows unchanged. The discovery timestamp advanced. No client
+assignment, key replacement or provider write was made.
+
+Chrome desktop and 390px checks showed 18 named site cards, search and clear-filter behavior,
+single-column mobile layout without horizontal overflow, and keyboard expansion of **Site
+identity** with visible focus. The signed-in RPM Bitdefender view showed four managed computers,
+one provider computer, three without linked provider reports and a protection-review warning;
+one active license is not protection evidence. Its mobile computer rows stacked without overflow.
+RPM UniFi Network showed recent saved inventory at 11:11:03 UTC, three network devices (three
+reported online), eight connected clients and zero firmware updates; mobile device rows stacked
+without overflow. Browser console error/warning checks were empty on the changed pages.
+The Network counts are provider-reported saved data, not an independent connectivity test.
+
+The original security-rejected synthetic preview was not retried. This accepted production
+release does not establish current Bitdefender protection for every managed computer or complete
+the still-zero UniFi site-to-client mappings.
 
 ## Rollback boundary
 

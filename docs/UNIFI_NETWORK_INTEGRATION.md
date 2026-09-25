@@ -2,11 +2,11 @@
 
 This first release adds an administrator-only UniFi page to every customer's Network monitoring page. Each connection belongs to one MSP tenant and one customer. A customer can have several connections for different consoles or UniFi sites. RPM is the first intended live pilot; no other customer is connected automatically.
 
-## Account-wide Site Manager option — deployed, key pending
+## Account-wide Site Manager option — deployed, owner key connected
 
 The deployed release adds a separate, tenant-owned **UniFi account sites** page linked from each client UniFi page. An administrator can enter one Site Manager key, review its discovered sites, and explicitly assign each site to one Milepost client. Assignments are reversible and cannot silently move a site between clients. Saved Site Manager counts appear on the mapped client's page with their last successful check and stale/error context. The existing per-client Network connections, keys, detailed device/client inventory and RPM monitoring continue unchanged.
 
-The additive `2026-09-25_unifi_account_sites.sql` migration and portal release shipped at `1cb227bfe009abbb4dbbb3613d52ccdd5c50d9f3`; [release evidence](deployment/UNIFI_ACCOUNT_SITES_RELEASE_2026_09_25.md) records the protected backup, audit, migration and signed-in checks. Both new account tables are exact and empty. No account key or site-to-client mapping was created in production. An owner must supply a key with Site Manager list-site permission through the signed-in administrator page to activate discovery. In a read-only production probe, the existing RPM Network-scoped key received HTTP 403 from Site Manager `GET /v1/sites`; it cannot be treated as the account-wide discovery key. Do not copy, widen, or replace that working credential implicitly.
+The additive `2026-09-25_unifi_account_sites.sql` migration and original portal release shipped at `1cb227bfe009abbb4dbbb3613d52ccdd5c50d9f3`. The owner subsequently connected a separate Site Manager account key and discovered 18 sites. The provider UX and friendly-name release shipped at `b671af852a9ee8f529ec561542e7c1d0a92ead65`; an ordinary signed-in refresh enriched all 18 saved sites without changing the encrypted key, revision, site IDs or zero client mappings. [Release evidence](deployment/UNIFI_ACCOUNT_SITES_RELEASE_2026_09_25.md) records both protected deployments and signed-in checks. In an earlier read-only probe, the existing RPM Network-scoped key received HTTP 403 from Site Manager `GET /v1/sites`; it was preserved and is not the account-wide key.
 
 The protected migration ID is `unifi_account_sites`, after the already deployed and verified `unifi_network` schema. Its pinned applier is `tools/deploy/apply_unifi_account_sites_migration.php`; it requires the old Network table's exact schema, a pristine two-table S0 state, a verified backup, and an exact empty postflight. A second apply or partial/unreceipted schema is refused. Sync and hash-check `migration_lib.sh`, `remote_migrate.sh`, `apply_unifi_network_migration.php`, `unifi_migration_invariants.php`, and `apply_unifi_account_sites_migration.php` for the exact release SHA before the protected workflow. Tooling attestation: `SYNCED MILEPOST UNIFI ACCOUNT SITES TOOLS FOR <target SHA>`. Migration confirmation: `APPLY MILEPOST UNIFI ACCOUNT SITES MIGRATION`. Run the protected plan and apply before enabling the new page, then verify the receipt and unchanged existing `unifi_connections` rows. If the app must roll back, disable account reads and restore the prior application release while retaining the additive tables, their encrypted key and the verified backup; do not drop mapped history as a rollback shortcut.
 
@@ -107,7 +107,7 @@ RPM's two existing SNMP records remain unchanged. Both have an empty saved `base
 
 This completes the RPM read-only Network pilot. Other customers remain available for individual connection setup. Camera viewing, network-changing commands and SNMP identity enrichment are not part of this acceptance.
 
-## Provider UX follow-up — source changes, release pending (2026-09-25)
+## Provider UX follow-up — deployed and visually accepted (2026-09-25)
 
 The Astra follow-up keeps the existing Milepost theme and read-only provider transport.
 Account discovery now shows separate discovered, mapped, unassigned and missing-site counts.
@@ -137,13 +137,13 @@ These are source/contract checks, not visual acceptance.
 The signed-in production baseline was inspected in Chrome at desktop and 390px widths.
 At 390px the Network table needed horizontal scrolling (415px content in 305px), and
 expanding saved connected clients worked with no captured console warnings/errors.
-Chrome screenshot capture timed out twice; no screenshots or changed-page browser acceptance
-were obtained. The earlier security-rejected local synthetic preview was not retried through
-another surface. Changed desktop/mobile rendering and focus behavior remain an acceptance gate
-on a permitted preview or a separately authorized release. This follow-up has not been deployed;
-no production account key, mappings, credentials, monitoring setting or tenant data changed.
+That paragraph records the pre-release baseline. After the protected release, signed-in Chrome
+desktop and 390px checks confirmed the changed Network cards and labelled device rows without
+horizontal page overflow or captured application console errors. The earlier security-rejected
+local synthetic preview was not retried. The release changed no account key, mappings,
+monitoring setting or per-client Network credential.
 
-## Site names and card directory — source changes, release pending (2026-09-25)
+## Site names and card directory — deployed and visually accepted (2026-09-25)
 
 Site Manager may return `meta.name=default` even when its console has a useful name. Discovery now
 reads both `/v1/sites` and `/v1/hosts` on the fixed `api.ui.com` HTTPS destination. Each list is bounded
@@ -170,7 +170,8 @@ pagination, transport allowlisting, unavailable names/counts and retained mappin
 lifecycle suite covers enrichment without key/revision/mapping changes and failure after a successful
 site read without snapshot loss. Existing JavaScript contracts cover filters and pending forms.
 
-The user-owned Site Manager reference and populated production baseline were inspected in Chrome;
-screenshot capture now works. The rejected synthetic preview remains unused. Changed-card desktop,
-390px mobile, keyboard focus and signed-in post-refresh acceptance are reserved for the coordinator's
-authorized combined release. See the deployment receipt for owner activation and historical evidence.
+Signed-in production acceptance confirmed readable titles on all 18 cards after one ordinary
+administrator refresh, search and clear-filter behavior, 390px single-column layout without
+horizontal overflow, and keyboard expansion with visible focus. No client mapping was submitted.
+The rejected synthetic preview remains unused. See the deployment receipt for exact release and
+owner-activation evidence.
