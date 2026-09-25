@@ -173,6 +173,7 @@ managed computer counts. Unavailable inventory leaves the link count unavailable
 successful inventory explicitly identifies missing evidence. The warning directs operators to
 check existing installations before redeploying. Active license counts remain separate from
 protection, and the selected-client overview no longer promotes an all-client mapping action.
+Stale or unavailable endpoint detail cannot display security software as current in the computer list.
 Managed-computer rows stack with labels on narrow screens and have visible keyboard focus.
 
 The signed-in RPM baseline showed four managed computers, one provider report with unknown

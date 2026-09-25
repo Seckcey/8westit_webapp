@@ -88,8 +88,8 @@ function render_unifi_page(array $client, array $rows, array $sites, array $matc
           <?php endforeach; ?>
           <?php if (!$devices): ?><tr><td colspan="5">UniFi returned no adopted network devices for this site.</td></tr><?php endif; ?>
           </tbody></table></div>
-          <details class="unifi-secondary"><summary>Connected clients (<?= count($clients) ?>) · saved inventory</summary><div class="unifi-table"><table><thead><tr><th>Name</th><th>Connection</th><th>IP address</th><th>MAC address</th></tr></thead><tbody>
-            <?php foreach ($clients as $connected): ?><tr><td><?= e($connected['name']) ?></td><td><?= e($connected['type']) ?></td><td><?= e($connected['ip']) ?></td><td><?= e($connected['mac']) ?></td></tr><?php endforeach; ?>
+          <details class="unifi-secondary"><summary>Connected clients (<?= count($clients) ?>) · saved inventory</summary><div class="unifi-table unifi-device-table"><table><caption class="sr-only">Connected clients in saved inventory</caption><thead><tr><th scope="col">Name</th><th scope="col">Connection</th><th scope="col">IP address</th><th scope="col">MAC address</th></tr></thead><tbody>
+            <?php foreach ($clients as $connected): ?><tr><td><?= e($connected['name']) ?></td><td data-label="Connection"><?= e($connected['type']) ?></td><td data-label="IP address"><?= e($connected['ip'] ?: 'Not reported') ?></td><td data-label="MAC address"><?= e($connected['mac'] ?: 'Not reported') ?></td></tr><?php endforeach; ?>
             <?php if (!$clients): ?><tr><td colspan="4">No connected clients were returned.</td></tr><?php endif; ?>
           </tbody></table></div></details>
         <?php endif; ?>

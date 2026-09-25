@@ -58,6 +58,10 @@ bd_workspace_check(mp_bd_workspace_license(null) === 'Unavailable', 'no device l
 bd_workspace_check(mp_bd_workspace_license(['detail_state' => 'complete', 'license_state' => 'active']) === 'Active', 'current active device license is displayed');
 bd_workspace_check(str_starts_with(mp_bd_workspace_license(['detail_state' => 'stale', 'license_state' => 'active']), 'Stale'), 'stale active license never displays as current');
 bd_workspace_check(mp_bd_workspace_license(['detail_state' => 'unavailable', 'license_state' => 'active']) === 'Unavailable', 'unavailable evidence cannot preserve a current active claim');
+bd_workspace_check(mp_bd_workspace_protection_text(['detail_state' => 'complete', 'protection_state' => 'agent_current']) === 'Security software current', 'complete protection evidence retains its provider label');
+bd_workspace_check(mp_bd_workspace_protection_text(['detail_state' => 'stale', 'protection_state' => 'agent_current']) === 'Report is out of date', 'stale detail cannot advertise current security software');
+bd_workspace_check(mp_bd_workspace_protection_text(['detail_state' => 'unavailable', 'protection_state' => 'agent_current']) === 'Protection evidence unavailable', 'unavailable detail cannot advertise current security software');
+bd_workspace_check(mp_bd_workspace_protection_text(['detail_state' => 'complete', 'protection_state' => 'unknown']) === 'Status unknown', 'complete detail does not turn an unknown protection state into health');
 
 $now = 1800000000;
 $summary = ['usage_status' => ['state' => 'complete'], 'last_source_mode' => 'live', 'usage_month' => '2027-01',
@@ -129,4 +133,8 @@ $directoryModel['visibleAgents'] = [['id' => 11, 'client_id' => 21, 'display_nam
 ob_start(); mp_bd_workspace_render($directoryModel); $html = (string)ob_get_clean();
 bd_workspace_check(str_contains($html, 'Client report not loaded') && !str_contains($html, 'Not linked'), 'absence from account inventory cannot claim a customer computer is unlinked');
 bd_workspace_check(str_contains($html, 'client_id=21&amp;agent_id=11#client-installation') && str_contains($html, 'Open client report'), 'all-clients computer routes to its own customer evidence before installation');
+$directoryModel['visibleEndpoints'] = [['milepost_linked' => true, 'milepost_agent_id' => 11,
+    'endpoint_ref' => $refA, 'protection_state' => 'agent_current', 'detail_state' => 'stale']];
+ob_start(); mp_bd_workspace_render($directoryModel); $html = (string)ob_get_clean();
+bd_workspace_check(str_contains($html, 'Report is out of date') && !str_contains($html, 'Security software current'), 'computer table cannot relabel stale details as current protection');
 echo "BITDEFENDER WORKSPACE TESTS PASSED ($passed checks)\n";

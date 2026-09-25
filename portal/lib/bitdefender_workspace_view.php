@@ -5,6 +5,15 @@ require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/bitdefender_customer_view.php';
 require_once __DIR__ . '/bitdefender_customer_install_view.php';
 
+function mp_bd_workspace_protection_text(array $endpoint): string
+{
+    return match ($endpoint['detail_state'] ?? '') {
+        'complete' => mp_security_gateway_protection_label($endpoint['protection_state'] ?? 'unknown'),
+        'stale' => 'Report is out of date',
+        default => 'Protection evidence unavailable',
+    };
+}
+
 /** A selected client's report must never inherit account-wide totals. */
 function mp_bd_workspace_client_overview(array $m): array
 {
@@ -161,7 +170,7 @@ function mp_bd_workspace_render(array $m): void
             : 'security.php?endpoint=' . ($endpoint['endpoint_ref'] ?? '') . '#security-computer-detail'; ?>
         <tr><td><a class="bd-device-name" href="agent.php?id=<?= (int)$agent['id'] ?>&amp;tab=actions#bitdefender-deploy"><?= e((string)($agent['display_name'] ?: $agent['hostname'])) ?></a><small><?= e((string)$agent['os_name']) ?> · Agent <?= e((string)$agent['agent_version']) ?></small></td>
           <td><?= e($m['clientNames'][(int)$agent['client_id']] ?? 'Unavailable') ?></td>
-          <td><?php if ($endpoint !== null): ?><a href="<?= e($reportUrl) ?>"><?= e(mp_security_gateway_protection_label($endpoint['protection_state'])) ?></a><small>Linked to this computer</small><?php elseif ($needsClientReport): ?>Client report not loaded<small>Open this client's report to check protection.</small><?php else: ?><?= $m['visibleEndpoints'] === null ? 'Unavailable' : 'Not linked' ?><small>Protection is not inferred from inventory.</small><?php endif; ?></td>
+          <td><?php if ($endpoint !== null): ?><a href="<?= e($reportUrl) ?>"><?= e(mp_bd_workspace_protection_text($endpoint)) ?></a><small>Linked to this computer</small><?php elseif ($needsClientReport): ?>Client report not loaded<small>Open this client's report to check protection.</small><?php else: ?><?= $m['visibleEndpoints'] === null ? 'Unavailable' : 'Not linked' ?><small>Protection is not inferred from inventory.</small><?php endif; ?></td>
           <td><?php if ($endpoint !== null): ?><a href="<?= e($reportUrl) ?>">Review protection</a>
             <?php elseif ($needsClientReport): ?><a href="<?= e(bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])) ?>">Open client report</a>
             <?php elseif (stripos((string)$agent['os_name'], 'windows') === false): ?>Supported installation method needed
@@ -175,7 +184,7 @@ function mp_bd_workspace_render(array $m): void
       <h2 class="bd-secondary-heading">Provider computers needing a link</h2>
       <p class="bd-help">These reports have no unambiguous Milepost computer link. Verify the existing installation before deploying again.</p>
       <div class="bd-table-scroll"><table><thead><tr><th>Provider computer</th><th>Link status</th><th>Report</th></tr></thead><tbody>
-        <?php foreach ($unlinked as $endpoint): ?><tr><td><?= e($endpoint['name']) ?></td><td><?= $endpoint['mapping_state'] === 'needs_review' ? 'Conflicting links — review required' : 'Not linked' ?></td><td><?php if (!empty($m['customerInventory'])): ?><?= e(mp_security_gateway_protection_label($endpoint['protection_state'])) ?> · License: <?= e(mp_bd_workspace_license($endpoint)) ?><?php else: ?><a href="security.php?endpoint=<?= e($endpoint['endpoint_ref']) ?>#security-computer-detail">Review provider evidence</a><?php endif; ?></td></tr><?php endforeach; ?>
+        <?php foreach ($unlinked as $endpoint): ?><tr><td><?= e($endpoint['name']) ?></td><td><?= $endpoint['mapping_state'] === 'needs_review' ? 'Conflicting links — review required' : 'Not linked' ?></td><td><?php if (!empty($m['customerInventory'])): ?><?= e(mp_bd_workspace_protection_text($endpoint)) ?> · License: <?= e(mp_bd_workspace_license($endpoint)) ?><?php else: ?><a href="security.php?endpoint=<?= e($endpoint['endpoint_ref']) ?>#security-computer-detail">Review provider evidence</a><?php endif; ?></td></tr><?php endforeach; ?>
       </tbody></table></div>
     <?php endif; ?>
   <?php elseif ($tab === 'deployments'): ?>
