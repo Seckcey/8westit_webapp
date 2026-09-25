@@ -32,10 +32,11 @@ $calls = 0;
 check(rejects(function () use (&$calls, $page, $one): void {
     unifi_pages(function ($path, $offset) use (&$calls, $page, $one) { $calls++; return $page([$one], $offset, $calls === 1 ? 2 : 3); }, '/v1/sites', 200);
 }), 'moving inventory cannot silently replace complete inventory');
+$fakeProviderSecret = bin2hex(random_bytes(16));
 $device = $one + ['name' => '<img src=x onerror=alert(1)>', 'state' => 'ONLINE', 'firmwareUpdatable' => false,
-    'macAddress' => 'AA:BB:CC:DD:EE:FF', 'features' => ['gateway'], 'password' => 'do-not-store', 'psk' => 'do-not-store'];
+    'macAddress' => 'AA:BB:CC:DD:EE:FF', 'features' => ['gateway'], 'password' => $fakeProviderSecret, 'psk' => $fakeProviderSecret];
 $snapshot = unifi_snapshot(fn($path) => $page(str_ends_with($path, '/devices') ? [$device] : []), $uuid);
-check(!str_contains(json_encode($snapshot), 'do-not-store') && $snapshot['devices'][0]['mac'] === 'aa:bb:cc:dd:ee:ff', 'allowlist omits provider secrets');
+check(!str_contains(json_encode($snapshot), $fakeProviderSecret) && $snapshot['devices'][0]['mac'] === 'aa:bb:cc:dd:ee:ff', 'allowlist omits provider secrets');
 $viewRow = ['id' => 1, 'label' => '<script>bad()</script>', 'console_id' => $uuid, 'unifi_site_id' => $uuid,
     'available_sites_json' => '[]', 'snapshot_json' => json_encode($snapshot), 'is_enabled' => 1,
     'failure_code' => '', 'last_success_at' => '2020-01-01 00:00:00', 'local_site_id' => null, 'revision' => 1];

@@ -16,10 +16,10 @@ function unifi_ready(#[\SensitiveParameter] array $config): bool
     catch (Throwable $e) { return false; }
 }
 
-function unifi_owner(PDO $pdo, int $clientId): void
+function unifi_owner(PDO $pdo, int $clientId, bool $lock = false): void
 {
     $s = tenant_query($pdo, 'SELECT c.id FROM clients c JOIN tenants t ON t.id=c.tenant_id
-        WHERE c.tenant_id=? AND c.id=? AND t.status=?', [tenant_require(), $clientId, 'active']);
+        WHERE c.tenant_id=? AND c.id=? AND t.status=?' . ($lock ? ' FOR UPDATE' : ''), [tenant_require(), $clientId, 'active']);
     if (!$s->fetch()) throw new DomainException('This customer is unavailable.');
 }
 
@@ -91,21 +91,31 @@ function unifi_rotate(PDO $pdo, int $clientId, int $id, #[\SensitiveParameter] s
 
 function unifi_enable(PDO $pdo, int $clientId, int $id, string $site, ?int $localSite, int $revision): void
 {
-    $row = unifi_connection($pdo, $clientId, $id);
-    $sites = json_decode($row['available_sites_json'], true, 8, JSON_THROW_ON_ERROR);
-    if (!unifi_uuid($site) || !in_array($site, array_column($sites, 'id'), true)) throw new DomainException('Choose one of the verified UniFi sites.');
-    if ($localSite !== null && !in_array($localSite, array_map('intval', array_column(unifi_local_sites($pdo, $clientId), 'id')), true)) {
-        throw new DomainException('Choose a location belonging to this customer.');
+    if ($pdo->inTransaction()) throw new LogicException('UniFi activation requires its own transaction.');
+    $pdo->beginTransaction();
+    try {
+        // Serialize activation with suspension/closure on the same tenant registry row.
+        unifi_owner($pdo, $clientId, true);
+        $row = unifi_connection($pdo, $clientId, $id);
+        $sites = json_decode($row['available_sites_json'], true, 8, JSON_THROW_ON_ERROR);
+        if (!unifi_uuid($site) || !in_array($site, array_column($sites, 'id'), true)) throw new DomainException('Choose one of the verified UniFi sites.');
+        if ($localSite !== null && !in_array($localSite, array_map('intval', array_column(unifi_local_sites($pdo, $clientId), 'id')), true)) {
+            throw new DomainException('Choose a location belonging to this customer.');
+        }
+        // A site reassignment discards the old snapshot. Revision fencing rejects a concurrent old read.
+        $changed = $row['unifi_site_id'] !== $site;
+        $s = tenant_query($pdo, 'UPDATE unifi_connections SET unifi_site_id=?,local_site_id=?,is_enabled=1,
+            revision=revision+1,next_sync_at=UTC_TIMESTAMP(),failure_code=?,
+            snapshot_json=CASE WHEN ?=1 THEN NULL ELSE snapshot_json END,
+            last_success_at=CASE WHEN ?=1 THEN NULL ELSE last_success_at END
+            WHERE tenant_id=? AND client_id=? AND id=? AND revision=?',
+            [$site, $localSite, '', (int)$changed, (int)$changed, tenant_require(), $clientId, $id, $revision]);
+        if ($s->rowCount() !== 1) throw new DomainException('The connection changed. Reload and try again.');
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
     }
-    // A site reassignment discards the old snapshot. Revision fencing rejects a concurrent old read.
-    $changed = $row['unifi_site_id'] !== $site;
-    $s = tenant_query($pdo, 'UPDATE unifi_connections SET unifi_site_id=?,local_site_id=?,is_enabled=1,
-        revision=revision+1,next_sync_at=UTC_TIMESTAMP(),failure_code=?,
-        snapshot_json=CASE WHEN ?=1 THEN NULL ELSE snapshot_json END,
-        last_success_at=CASE WHEN ?=1 THEN NULL ELSE last_success_at END
-        WHERE tenant_id=? AND client_id=? AND id=? AND revision=?',
-        [$site, $localSite, '', (int)$changed, (int)$changed, tenant_require(), $clientId, $id, $revision]);
-    if ($s->rowCount() !== 1) throw new DomainException('The connection changed. Reload and try again.');
 }
 
 function unifi_disable(PDO $pdo, int $clientId, int $id): void

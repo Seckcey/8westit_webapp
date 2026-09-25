@@ -33,7 +33,7 @@ Credentials use AES-256-GCM and a dedicated 32-byte master key, with tenant, cus
 
 Complete pagination is required. Duplicate IDs, changing totals, malformed or oversized responses fail without replacing the previous complete inventory. The initial supported per-site size is 500 network devices and 2,000 connected clients. A global worker lock, request/time budget, five-minute rescheduling and rate-limit handling bound the reader. Large deployments may refresh later than five minutes and are explicitly stale after fifteen minutes without success.
 
-Disabling, replacing a key or reassigning a site increments the connection revision. A delayed response cannot overwrite that newer state. Site reassignment clears the former site's cache and successful-read time. No API write operation exists in this transport, even if the supplied UniFi key itself has broader privileges.
+Disabling, replacing a key or reassigning a site increments the connection revision. A delayed response cannot overwrite that newer state. Site reassignment clears the former site's cache and successful-read time. Tenant suspension or closure also pauses its connections and increments their revisions; reactivation does not resume polling automatically. Activation locks the tenant row to serialize with those transitions. No API write operation exists in this transport, even if the supplied UniFi key itself has broader privileges.
 
 ## Release and operations
 

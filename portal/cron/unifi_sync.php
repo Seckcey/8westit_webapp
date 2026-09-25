@@ -1,5 +1,9 @@
 <?php
-/** Run once a minute. A release alone does not install this cron or connect a customer. */
+/**
+ * Run once a minute. A release alone does not install this cron or connect a customer.
+ * /etc/cron.d example:
+ * * * * * * www-data /usr/bin/php /srv/8west/apps/milepost/current/cron/unifi_sync.php 2>&1 | /usr/bin/logger -t milepost-unifi
+ */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/../lib/unifi_store.php';

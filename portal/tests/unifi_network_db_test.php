@@ -51,7 +51,7 @@ try {
     $site2 = '33333333-3333-4333-8333-333333333333'; $device = '44444444-4444-4444-8444-444444444444';
     $page = static fn(array $data): array => ['offset' => 0, 'count' => count($data), 'totalCount' => count($data), 'data' => $data];
     $discover = fn() => $page([['id' => $site, 'name' => 'One', 'internalReference' => 'default'], ['id' => $site2, 'name' => 'Two', 'internalReference' => 'two']]);
-    $input = ['label' => 'Main office', 'console' => $console, 'api_key' => 'synthetic-api-key-for-tests'];
+    $input = ['label' => 'Main office', 'console' => $console, 'api_key' => bin2hex(random_bytes(32))];
     $a = tenant_scope(1, fn() => unifi_create($pdo, 11, 1, $input, $config, $discover));
     $b = tenant_scope(1, fn() => unifi_create($pdo, 12, 1, $input, $config, $discover));
     $c = tenant_scope(2, fn() => unifi_create($pdo, 21, 2, $input, $config, $discover));
