@@ -52,7 +52,7 @@ function unifi_account_save(PDO $pdo, int $userId, #[\SensitiveParameter] string
 {
     if (!unifi_ready($config)) throw new UnifiReadError('storage_not_ready');
     $key = unifi_api_key($key);
-    $sites = unifi_account_sites($read ?? static fn(string $cursor): array => unifi_account_http_get($key, $cursor));
+    $sites = unifi_account_discovery($read ?? static fn(string $cursor, string $resource): array => unifi_account_http_get($key, $cursor, $resource));
     if ($sites === []) throw new DomainException('This key returned no Site Manager sites. Check account permissions.');
     $old = unifi_account_record($pdo, true);
     $row = ['tenant_id' => tenant_require(), 'public_ref' => $old['public_ref'] ?? bin2hex(random_bytes(16))];
@@ -88,9 +88,9 @@ function unifi_account_refresh(PDO $pdo, #[\SensitiveParameter] array $config, ?
     if ($row === null) throw new DomainException('Connect a UniFi account first.');
     $key = unifi_account_open($row, $config);
     try {
-        $sites = unifi_account_sites($read === null
-            ? static fn(string $cursor): array => unifi_account_http_get($key, $cursor)
-            : static fn(string $cursor): array => $read($cursor, $key));
+        $sites = unifi_account_discovery($read === null
+            ? static fn(string $cursor, string $resource): array => unifi_account_http_get($key, $cursor, $resource)
+            : static fn(string $cursor, string $resource): array => $read($cursor, $key, $resource));
         if ($sites === []) throw new UnifiReadError('access_denied');
         tenant_query($pdo, 'UPDATE unifi_accounts SET sites_json=?,last_attempt_at=UTC_TIMESTAMP(),
             last_success_at=UTC_TIMESTAMP(),failure_code=? WHERE tenant_id=? AND revision=?',

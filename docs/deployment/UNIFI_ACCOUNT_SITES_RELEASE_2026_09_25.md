@@ -40,13 +40,30 @@ which is not proof of protection. RPM's existing UniFi Network page remained con
 three-device/eight-client inventory and a 09:56 UTC last-success time. Its manual refresh returned a
 bounded not-due/paused/recent message, so this release does not claim a new provider refresh.
 
-## Remaining activation and rollback boundary
+## Owner activation after the original release
 
-No Site Manager account key or site-to-client mapping was created. An owner must enter a key with
-permission to list account sites, verify discovery, and explicitly map each intended site through
-the signed-in administrator page. The existing RPM Network key returned Site Manager HTTP 403 in a
-prior read-only probe and was preserved. A single Site Manager key supplies discovery and saved
-summary counts only; detailed Network device/client inventory still uses per-client credentials.
+At the original release checkpoint, no Site Manager account key or site-to-client mapping had
+been created. The owner subsequently connected a Site Manager account and imported 18 sites.
+Read-only diagnostics on the same production host and release verified tenant 1 (`8west`),
+18 saved sites, 18 provider sites and 21 provider hosts. Each saved site's host ID matched exactly
+one returned host ID with a reported console name. All 18 site `meta.name` values were `default`;
+some descriptions were also generic. This explains the repeated titles without implying an ID
+or client-assignment failure. Diagnostics left saved inventory, credential bytes and revision
+unchanged; no raw provider payload or key is retained in this receipt.
+
+Client mapping acceptance remains unverified. Each intended site still requires explicit owner
+assignment and signed-in verification. The existing RPM Network key returned Site Manager HTTP 403
+in an earlier probe and was preserved. A Site Manager key supplies discovery and saved summary
+counts; detailed Network device/client inventory still uses per-client credentials.
+
+The friendly-name and responsive-card follow-up is source work pending a combined protected release
+with PR #555. It reads bounded site and host lists, joins only exact canonical host IDs, and retains
+only the console display name from host records. After that release, an ordinary administrator
+discovery refresh is needed to enrich existing saved sites. A failed read preserves the previous
+snapshot and mappings and displays failure. This entry does not claim deployment or changed-page
+desktop/mobile/focus acceptance; the coordinator will record those separately.
+
+## Rollback boundary
 
 For application rollback, use the retained portal backup through the protected recovery procedure
 and disable account reads if necessary. Preserve the additive tables, encryption master and logical
