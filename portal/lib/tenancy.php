@@ -190,9 +190,9 @@ function tenant_scoped_tables(): array
         'svc_outbox',
         'tenant_settings',
         'tool_actions',
-        'unifi_connections',
-        'unifi_accounts',
         'unifi_account_site_maps',
+        'unifi_accounts',
+        'unifi_connections',
         'users',
         /* Phase 6.3: the diagnostics session row is tenant-owned and scoped here.
            westy_diag_probes is deliberately ABSENT: it carries no tenant_id column (the §5 schema,

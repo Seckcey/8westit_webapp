@@ -426,6 +426,11 @@ $ddl = [
     "CREATE TABLE suite_managed_providers (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE central_device_accounts (account_ref CHAR(36) PRIMARY KEY,
         tenant_id INT NOT NULL) ENGINE=InnoDB",
+    // Account-wide UniFi discovery and explicit maps are tenant-stamped owner tables.
+    // Their full production shape is checked by the protected migration test.
+    "CREATE TABLE unifi_accounts (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE unifi_account_site_maps (tenant_id INT NOT NULL,
+        site_id VARCHAR(64) PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE alert_ignores (id BIGINT PRIMARY KEY,tenant_id INT NOT NULL,
         scope VARCHAR(12),agent_id INT,client_id INT,alert_id INT,rule_key VARCHAR(190),
         restored_at DATETIME) ENGINE=InnoDB",
