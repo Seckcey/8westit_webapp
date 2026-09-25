@@ -33,6 +33,15 @@ try {
     verify(unifi_mig_payload_errors($sql) === [], 'migration exact SQL pins');
     verify(unifi_mig_snapshot($pdo, $schema)['recovery_state'] === 'S0', 'migration starts pristine');
     foreach (preg_split('/;\s*(?:\n|$)/', substr($sql, strpos($sql, 'SET NAMES'))) as $statement) if (trim($statement) !== '') $pdo->exec($statement);
+    $accountSql = file_get_contents(__DIR__ . '/../db/migrations/2026-09-25_unifi_account_sites.sql');
+    define('MP_UNIFI_ACCOUNT_MIGRATION_LIBRARY_ONLY', true);
+    require_once dirname(__DIR__, 2) . '/tools/deploy/apply_unifi_account_sites_migration.php';
+    verify(unifi_account_mig_payload_errors($accountSql) === [], 'account migration exact SQL pins');
+    verify(unifi_account_mig_snapshot($pdo, $schema)['recovery_state'] === 'S0', 'account migration starts after exact legacy Network schema');
+    $accountVerified = unifi_account_mig_apply($pdo, $schema, $accountSql);
+    verify($accountVerified['recovery_state'] === 'S2' && $accountVerified['schema_ok'] && $accountVerified['row_count'] === 0,
+        'account migration exact empty postflight: ' . implode(', ', $accountVerified['mismatches']));
+    verify(denied(fn() => unifi_account_mig_apply($pdo, $schema, $accountSql)), 'account migration cannot apply twice');
     $verified = unifi_mig_snapshot($pdo, $schema);
     verify($verified['recovery_state'] === 'S2' && $verified['schema_ok'], 'migration exact postflight: ' . implode(', ', $verified['mismatches']));
     $pdo->exec("ALTER TABLE unifi_connections ALTER COLUMN is_enabled SET DEFAULT 1");
@@ -45,8 +54,8 @@ try {
     $pdo->exec("INSERT INTO network_devices VALUES (1,1,11,111,'aa:bb:cc:dd:ee:ff','reachable'),(2,1,12,121,'aa:bb:cc:dd:ee:ff','reachable'),(3,2,21,211,'aa:bb:cc:dd:ee:ff','reachable')");
     $config = ['enabled' => true, 'credential_master_key_b64' => base64_encode(random_bytes(32))];
     file_put_contents($root . '/config/config.php', '<?php return ' . var_export(['db' => ['host' => $host, 'port' => $port, 'name' => $schema, 'user' => $user, 'pass' => $pass, 'charset' => 'utf8mb4'], 'tenancy' => ['mode' => 'strict'], 'unifi_network' => $config], true) . ';');
-    foreach (['bootstrap.php', 'tenancy.php', 'unifi_network.php', 'unifi_store.php'] as $file) copy(__DIR__ . '/../lib/' . $file, $root . '/lib/' . $file);
-    require $root . '/lib/unifi_store.php';
+    foreach (['bootstrap.php', 'tenancy.php', 'unifi_network.php', 'unifi_store.php', 'unifi_account_store.php'] as $file) copy(__DIR__ . '/../lib/' . $file, $root . '/lib/' . $file);
+    require $root . '/lib/unifi_account_store.php';
     $console = '11111111-1111-4111-8111-111111111111'; $site = '22222222-2222-4222-8222-222222222222';
     $site2 = '33333333-3333-4333-8333-333333333333'; $device = '44444444-4444-4444-8444-444444444444';
     $page = static fn(array $data): array => ['offset' => 0, 'count' => count($data), 'totalCount' => count($data), 'data' => $data];
@@ -96,6 +105,25 @@ try {
         $pdo->exec("UPDATE unifi_connections SET unifi_site_id=NULL,is_enabled=0 WHERE client_id=12");
         unifi_enable($pdo, 11, $a, $site2, 111, (int)$rotated['revision']);
         verify(unifi_connection($pdo, 11, $a)['snapshot_json'] === null, 'site change cannot display former site data');
+        $siteManagerId = str_repeat('a', 32);
+        $accountRead = static fn() => ['data' => [['siteId' => $siteManagerId, 'hostId' => '11111111-1111-4111-8111-111111111111',
+            'meta' => ['name' => 'Main office'], 'statistics' => ['counts' => ['totalDevice' => 3]]]]];
+        unifi_account_save($pdo, 1, 'synthetic-account-key', $config, $accountRead);
+        $account = unifi_account_record($pdo);
+        verify($account !== null && !array_key_exists('key_enc', $account), 'tenant account browser projection excludes credential');
+        unifi_account_map($pdo, $siteManagerId, 11, 1);
+        verify(count(unifi_account_client_sites($pdo, 11)) === 1 && unifi_account_client_sites($pdo, 12) === [], 'site mapping isolates same-MSP customers');
+        verify(denied(fn() => unifi_account_map($pdo, $siteManagerId, 12, 1)), 'one account site cannot silently move clients');
+        verify(denied(fn() => unifi_account_map($pdo, str_repeat('b', 32), 12, 1)), 'unknown site cannot be mapped');
+        verify(denied(fn() => unifi_account_save($pdo, 1, 'another-synthetic-key', $config, static fn() => ['data' => [
+            ['siteId' => str_repeat('b', 32), 'hostId' => '11111111-1111-4111-8111-111111111111']]])), 'key rotation cannot orphan mapped site');
+        verify(unifi_account_open(unifi_account_record($pdo, true), $config) === 'synthetic-account-key', 'rejected rotation preserves account credential');
+        verify(denied(fn() => unifi_account_refresh($pdo, $config, static fn() => throw new UnifiReadError('access_denied'))), 'failed account refresh reported');
+        verify(count(unifi_account_client_sites($pdo, 11)) === 1 && unifi_account_record($pdo)['failure_code'] === 'access_denied', 'failed account refresh retains mapped snapshot');
+        verify(denied(fn() => unifi_account_refresh($pdo, $config, static fn() => ['data' => []])), 'empty account refresh is unavailable');
+        verify(count(unifi_account_client_sites($pdo, 11)) === 1 && unifi_account_record($pdo)['failure_code'] === 'access_denied', 'empty refresh retains mapped snapshot');
+        unifi_account_unmap($pdo, $siteManagerId);
+        verify(unifi_account_client_sites($pdo, 11) === [], 'explicit unmap removes only the assignment');
         $pdo->exec("UPDATE tenants SET status='suspended' WHERE id=1");
         verify(denied(fn() => unifi_connections($pdo, 11)), 'suspended tenant cannot read connection');
     });

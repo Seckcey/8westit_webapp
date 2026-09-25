@@ -93,6 +93,21 @@ ob_start(); mp_bd_workspace_render($model); $html = (string)ob_get_clean();
 bd_workspace_check(str_contains($html, '&lt;script&gt;bad&lt;/script&gt;') && !str_contains($html, '<script>bad</script>'), 'client labels cannot inject markup');
 bd_workspace_check(str_contains($html, 'Client-level license usage is not connected yet.') && !str_contains($html, 'Reported license slots used'), 'selected client never inherits account license counts');
 bd_workspace_check(!str_contains($html, 'method="post"'), 'the initial workspace has no commercial or deployment mutation');
+$overviewModel = $model;
+$overviewModel['customerInventory'] = true;
+$overviewModel['visibleAgents'] = [['id' => 11]];
+$overviewModel['client']['id'] = 21;
+$overviewModel['visibleEndpoints'] = [
+    ['detail_state' => 'complete', 'license_state' => 'active', 'mapping_state' => 'linked', 'protection_state' => 'agent_current'],
+    ['detail_state' => 'stale', 'license_state' => 'active', 'mapping_state' => 'needs_review', 'protection_state' => 'unknown'],
+];
+$overview = mp_bd_workspace_client_overview($overviewModel);
+bd_workspace_check($overview['reported'] === 2 && $overview['active_licenses'] === 1 && $overview['needs_review'] === 1, 'client overview counts only complete active license evidence');
+$overviewModel['summary']['last_source_mode'] = 'mock';
+bd_workspace_check(mp_bd_workspace_client_overview($overviewModel)['reported'] === null, 'mock provider data cannot become client protection evidence');
+$overviewModel['summary']['last_source_mode'] = 'live';
+$overviewModel['customerInventory'] = false;
+bd_workspace_check(mp_bd_workspace_client_overview($overviewModel)['reported'] === null, 'account catalogue cannot become selected client evidence');
 $directoryModel = $model;
 $directoryModel['query'] = ['tab' => 'computers']; $directoryModel['clientId'] = 0;
 $directoryModel['client'] = null; $directoryModel['customerVisible'] = true;

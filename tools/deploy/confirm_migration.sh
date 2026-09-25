@@ -563,6 +563,12 @@ if [[ "$selection" == "unifi_network" ]]; then
     || { echo "REFUSED: sync and hash-check the unifi_network server migration tools for the exact target SHA first"; exit 1; }
 fi
 
+if [[ "$selection" == "unifi_account_sites" ]]; then
+  expected_tooling_phrase="SYNCED MILEPOST UNIFI ACCOUNT SITES TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the unifi_account_sites server migration tools for the exact target SHA first"; exit 1; }
+fi
+
 if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
   case "${MP_MIGRATION_SELECTION:-}" in
     phase4a4_approval_table)
@@ -714,6 +720,10 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
     unifi_network)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST UNIFI NETWORK MIGRATION" ]] \
         || { echo "REFUSED: exact unifi_network migration confirmation required"; exit 1; }
+      ;;
+    unifi_account_sites)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST UNIFI ACCOUNT SITES MIGRATION" ]] \
+        || { echo "REFUSED: exact unifi_account_sites migration confirmation required"; exit 1; }
       ;;
     *)
       echo "REFUSED: unknown migration selection" >&2; exit 1 ;;

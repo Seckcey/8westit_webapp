@@ -25,6 +25,17 @@ check(rejects(fn() => unifi_console(str_repeat('A', 64) . ':' . str_repeat('1', 
 foreach (['https://evil.test/consoles/' . $uuid, 'https://user@unifi.ui.com/consoles/' . $uuid, '../x', 'http://127.0.0.1'] as $bad) check(rejects(fn() => unifi_console($bad)), 'invalid console refused');
 foreach (['/v1/sites/' . $uuid . '/devices/../actions', '/v1/sites/' . $uuid . '/wifi/broadcasts', '/v1/sites?x=y', '//evil.test'] as $bad) check(rejects(fn() => unifi_read_url($uuid, $bad)), 'non-inventory path refused');
 check(rejects(fn() => unifi_api_key("secret-key-secret\r\nInjected: true")), 'header injection refused');
+$accountSite = ['siteId' => str_repeat('a', 32), 'hostId' => $uuid,
+    'meta' => ['name' => '<script>site</script>'],
+    'statistics' => ['counts' => ['totalDevice' => 5, 'offlineDevice' => 1, 'pendingUpdateDevice' => 2]],
+    'permission' => 'admin', 'privateSecret' => 'never-store-me'];
+$accountSites = unifi_account_sites(static fn(string $cursor): array => $cursor === ''
+    ? ['data' => [$accountSite], 'nextToken' => 'page2:1']
+    : ['data' => [['siteId' => str_repeat('b', 32), 'hostId' => $uuid, 'meta' => ['name' => 'Other']]]]);
+check(count($accountSites) === 2 && $accountSites[0]['counts']['offlineDevice'] === 1, 'account discovery paginates and keeps bounded counts');
+check(!str_contains(json_encode($accountSites), 'never-store-me'), 'account discovery omits raw provider fields');
+check(rejects(fn() => unifi_account_sites(static fn() => ['data' => [$accountSite, $accountSite]])), 'duplicate account site refused');
+check(rejects(fn() => unifi_account_sites(static fn() => ['data' => [$accountSite], 'nextToken' => 'repeat'])), 'repeated account cursor refused');
 $page = static fn(array $data, int $offset = 0, ?int $total = null): array => ['offset' => $offset, 'count' => count($data), 'totalCount' => $total ?? count($data), 'data' => $data];
 $one = ['id' => $uuid];
 check(count(unifi_pages(fn() => $page([$one]), '/v1/sites', 200)) === 1, 'single complete page');
@@ -47,4 +58,7 @@ check(str_starts_with(unifi_view_status($viewRow), 'Stale'), 'old successful dat
 ob_start(); render_unifi_page(['id' => 11, 'name' => 'Customer'], [$viewRow], [], [], 'csrf', true, null); $html = ob_get_clean();
 check(!str_contains($html, '<script>bad') && !str_contains($html, '<img src=x') && str_contains($html, '&lt;img'), 'provider names and labels escaped');
 check(!str_contains($html, $key) && !str_contains($html, 'key_enc'), 'page does not display credentials');
+$mapped = [['site' => $accountSites[0], 'last_success_at' => '2020-01-01 00:00:00', 'failure_code' => '']];
+ob_start(); render_unifi_page(['id' => 11, 'name' => 'Customer'], [], [], [], 'csrf', true, null, $mapped); $html = ob_get_clean();
+check(str_contains($html, '&lt;script&gt;site&lt;/script&gt;') && str_contains($html, 'Saved report · refresh needed'), 'mapped account site is escaped and stale status shown');
 echo "UniFi unit and rendering checks passed.\n";

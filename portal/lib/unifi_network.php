@@ -115,6 +115,76 @@ function unifi_http_get(string $console, #[\SensitiveParameter] string $key, str
     return $json;
 }
 
+/** Site Manager has a separate account-wide API and cursor pagination. */
+function unifi_account_http_get(#[\SensitiveParameter] string $key, string $nextToken = ''): array
+{
+    unifi_api_key($key);
+    if ($nextToken !== '' && (strlen($nextToken) > 512 || preg_match('/^[\x21-\x7e]+$/D', $nextToken) !== 1)) {
+        throw new UnifiReadError('invalid_response');
+    }
+    if (!function_exists('curl_init')) throw new UnifiReadError('reader_unavailable');
+    $url = 'https://api.ui.com/v1/sites?pageSize=100' . ($nextToken === '' ? '' : '&nextToken=' . rawurlencode($nextToken));
+    $ch = curl_init($url); $body = ''; $tooLarge = false;
+    curl_setopt_array($ch, [
+        CURLOPT_HTTPGET => true, CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_PROTOCOLS => CURLPROTO_HTTPS, CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 20,
+        CURLOPT_HTTPHEADER => ['Accept: application/json', 'X-API-Key: ' . $key],
+        CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use (&$body, &$tooLarge): int {
+            if (strlen($body) + strlen($chunk) > 2097152) { $tooLarge = true; return 0; }
+            $body .= $chunk; return strlen($chunk);
+        },
+    ]);
+    $ok = curl_exec($ch); $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    curl_close($ch);
+    if ($tooLarge) throw new UnifiReadError('capacity_exceeded');
+    if ($ok === false) throw new UnifiReadError('unreachable');
+    if ($status === 401 || $status === 403) throw new UnifiReadError('access_denied');
+    if ($status === 429) throw new UnifiReadError('rate_limited');
+    if ($status !== 200) throw new UnifiReadError('provider_unavailable');
+    try { $json = json_decode($body, true, 32, JSON_THROW_ON_ERROR); }
+    catch (Throwable $e) { throw new UnifiReadError('invalid_response'); }
+    if (!is_array($json)) throw new UnifiReadError('invalid_response');
+    return $json;
+}
+
+function unifi_account_site_id(mixed $value): bool
+{
+    return is_string($value) && preg_match('/^[A-Za-z0-9_-]{8,64}$/D', $value) === 1;
+}
+
+/** Retain only display-safe site fields; no raw provider payload or private addresses. */
+function unifi_account_sites(callable $read): array
+{
+    $sites = []; $ids = []; $cursors = []; $cursor = '';
+    for ($pageNumber = 0; $pageNumber < 10; $pageNumber++) {
+        $page = $read($cursor);
+        if (!is_array($page) || !is_array($page['data'] ?? null) || !array_is_list($page['data'])) throw new UnifiReadError('invalid_response');
+        foreach ($page['data'] as $item) {
+            if (!is_array($item) || !unifi_account_site_id($item['siteId'] ?? null) || !is_string($item['hostId'] ?? null)) throw new UnifiReadError('invalid_response');
+            try { $host = unifi_console($item['hostId']); }
+            catch (DomainException $e) { throw new UnifiReadError('invalid_response'); }
+            $id = (string)$item['siteId'];
+            if (isset($ids[$id]) || count($sites) >= 1000) throw new UnifiReadError('capacity_exceeded');
+            $ids[$id] = true;
+            $meta = is_array($item['meta'] ?? null) ? $item['meta'] : [];
+            $stats = is_array($item['statistics']['counts'] ?? null) ? $item['statistics']['counts'] : [];
+            $counts = [];
+            foreach (['totalDevice', 'offlineDevice', 'pendingUpdateDevice', 'wifiClient', 'wiredClient', 'guestClient'] as $field) {
+                $value = $stats[$field] ?? null;
+                $counts[$field] = is_int($value) && $value >= 0 ? $value : null;
+            }
+            $sites[] = ['id' => $id, 'host_id' => $host, 'name' => unifi_text($meta['name'] ?? $meta['desc'] ?? '', 120) ?: 'Unnamed site',
+                'permission' => unifi_text($item['permission'] ?? '', 32), 'counts' => $counts];
+        }
+        $next = $page['nextToken'] ?? '';
+        if ($next === null || $next === '') return $sites;
+        if (!is_string($next) || strlen($next) > 512 || preg_match('/^[\x21-\x7e]+$/D', $next) !== 1 || isset($cursors[$next])) throw new UnifiReadError('invalid_response');
+        $cursors[$next] = true; $cursor = $next;
+    }
+    throw new UnifiReadError('capacity_exceeded');
+}
+
 /** Complete pagination or failure. A partial/duplicate page must never erase the last inventory. */
 function unifi_pages(callable $read, string $path, int $cap): array
 {

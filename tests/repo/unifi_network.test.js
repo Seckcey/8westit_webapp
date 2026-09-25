@@ -15,6 +15,17 @@ test('UniFi page authenticates an administrator and protects mutations with CSRF
   assert.match(page, /client_dashboard_requested_id/);
   assert.match(read('portal/lib/snmp_client_presentation.php'), /unifi_network\.php\?id=<\?= \$clientId/);
 });
+test('tenant account mapping stays admin-only, explicit and credential-free in the client view', () => {
+  const page = read('portal/public/unifi_account.php');
+  const store = read('portal/lib/unifi_account_store.php');
+  assert.ok(page.indexOf('require_admin()') < page.indexOf("=== 'POST'"));
+  assert.ok(page.indexOf('csrf_check()') < page.indexOf('unifi_account_map('));
+  assert.match(page, /Choose a client/);
+  assert.match(store, /unifi_owner\(\$pdo, \$clientId, true\)/);
+  assert.match(store, /WHERE tenant_id=\? AND client_id=\?/);
+  assert.match(store, /if \(\$mapped\) throw new DomainException/);
+  assert.match(store, /\$columns = \$credential \? '\*' : 'tenant_id,public_ref,sites_json/);
+});
 test('official reader has TLS validation, no redirect or write transport, and a fixed destination', () => {
   const code = read('portal/lib/unifi_network.php');
   assert.match(code, /https:\/\/api\.ui\.com\/v1\/connector\/consoles\//);
@@ -42,4 +53,25 @@ test('protected migration manifest accepts only the pinned SQL', t => {
   assert.notEqual(run().status, 0);
   assert.match(read('tools/deploy/remote_migrate.sh'), /MPM_ID_UNIFI_NETWORK/);
   assert.match(read('tools/deploy/confirm_migration.sh'), /SYNCED MILEPOST UNIFI NETWORK TOOLS FOR/);
+});
+test('account site migration is pinned, routed, and refuses tampered manifests', t => {
+  if (spawnSync('php', ['-v']).error) { t.skip('PHP unavailable'); return; }
+  const name = '2026-09-25_unifi_account_sites.sql';
+  const sql = read('portal/db/migrations/' + name);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-unifi-account-manifest-'));
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+  const manifest = {kind:'milepost-migration-package',schemaVersion:'1.0.0',migrationId:'unifi_account_sites',
+    targetSha:'a'.repeat(40),repoPath:'portal/db/migrations/' + name,fileName:name,
+    fullSha256:crypto.createHash('sha256').update(sql).digest('hex'),
+    execSha256:crypto.createHash('sha256').update(sql.slice(sql.indexOf('SET NAMES'))).digest('hex'),
+    mode:'100644',sizeBytes:Buffer.byteLength(sql)};
+  const file = path.join(dir, 'manifest.json');
+  const run = () => { fs.writeFileSync(file,JSON.stringify(manifest)); return spawnSync('php',
+    ['tools/deploy/apply_unifi_account_sites_migration.php','validate-manifest','--manifest',file],{cwd:root,encoding:'utf8'}); };
+  assert.equal(run().status, 0);
+  manifest.fullSha256 = '0'.repeat(64);
+  assert.notEqual(run().status, 0);
+  assert.match(read('tools/deploy/migration_lib.sh'), /MPM_ID_UNIFI_ACCOUNT_SITES="unifi_account_sites"/);
+  assert.match(read('tools/deploy/remote_migrate.sh'), /apply_unifi_account_sites_migration\.php/);
+  assert.match(read('tools/deploy/confirm_migration.sh'), /APPLY MILEPOST UNIFI ACCOUNT SITES MIGRATION/);
 });
