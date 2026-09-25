@@ -164,3 +164,27 @@ The role amendment was verified without a new installation or a real technician 
 Both repositories' open PR lists were reviewed; implementation and documentation PRs were merged
 only after their selected checks passed. Historical source-only/pending-installation notes now
 point to the accepted operational workflow.
+
+## Provider UX follow-up — source changes, release pending (2026-09-25)
+
+The client overview now counts managed computers without an explicit linked provider report.
+It does not subtract provider totals from managed totals: only a provider link to that exact
+managed computer counts. Unavailable inventory leaves the link count unavailable; an empty
+successful inventory explicitly identifies missing evidence. The warning directs operators to
+check existing installations before redeploying. Active license counts remain separate from
+protection, and the selected-client overview no longer promotes an all-client mapping action.
+Managed-computer rows stack with labels on narrow screens and have visible keyboard focus.
+
+The signed-in RPM baseline showed four managed computers, one provider report with unknown
+protection, and one active license. The existing overview warned about the provider report but
+did not call out the three managed computers without linked evidence. At 390px, the computer
+table required horizontal scrolling (480px content in 339px). Client selection and Review
+computers navigation worked; no console warnings/errors were captured.
+
+`php portal/tests/bitdefender_workspace_test.php` now also checks exact-link coverage,
+other-computer links, empty/unavailable provider evidence and the rendered missing-report warning.
+These tests do not establish current endpoint protection. Chrome screenshot capture timed out;
+changed desktop/mobile rendering and signed-in visual acceptance remain unverified until a
+permitted preview or separately authorized release. The earlier rejected synthetic preview
+was not retried. This source follow-up has not been deployed and changes no licensing,
+provider configuration, company assignments, installation permissions or endpoint jobs.

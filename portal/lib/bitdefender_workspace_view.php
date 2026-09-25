@@ -15,14 +15,18 @@ function mp_bd_workspace_client_overview(array $m): array
     $inventory = ($m['customerInventory'] ?? false) === true && ($m['summary']['last_source_mode'] ?? '') !== 'mock'
         ? ($m['visibleEndpoints'] ?? null) : null;
     $reported = is_array($inventory) ? count($inventory) : null;
-    $needsReview = 0; $activeLicenses = 0;
+    $needsReview = 0; $activeLicenses = 0; $linkedAgents = [];
     foreach ($inventory ?? [] as $endpoint) {
+        if (($endpoint['mapping_state'] ?? '') === 'linked' && ($endpoint['milepost_linked'] ?? false)
+            && (int)($endpoint['milepost_agent_id'] ?? 0) > 0) $linkedAgents[(int)$endpoint['milepost_agent_id']] = true;
         if (($endpoint['detail_state'] ?? '') === 'complete' && ($endpoint['license_state'] ?? '') === 'active') $activeLicenses++;
         if (($endpoint['detail_state'] ?? '') !== 'complete' || ($endpoint['mapping_state'] ?? '') !== 'linked'
             || ($endpoint['protection_state'] ?? '') !== 'agent_current') $needsReview++;
     }
     return ['connection' => $connection, 'reported' => $reported, 'active_licenses' => $reported === null ? null : $activeLicenses,
-        'needs_review' => $reported === null ? null : $needsReview, 'managed' => count($m['visibleAgents'] ?? [])];
+        'needs_review' => $reported === null ? null : $needsReview, 'managed' => count($m['visibleAgents'] ?? []),
+        'without_report' => $reported === null ? null : count(array_filter($m['visibleAgents'] ?? [],
+            static fn(array $agent): bool => !isset($linkedAgents[(int)$agent['id']])))];
 }
 
 /** The production view also accepts synthetic models for isolated rendering tests. */
@@ -37,7 +41,7 @@ function mp_bd_workspace_render(array $m): void
         if ($endpoint['milepost_linked']) $byAgent[$endpoint['milepost_agent_id']] = $endpoint;
     }
     ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=5">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=6">
 <div class="bd-workspace">
   <div class="bd-heading">
     <div><h1><img class="bd-vendor-logo" src="assets/img/bitdefender-logo.png" alt="Bitdefender" width="192" height="30"></h1>
@@ -61,7 +65,7 @@ function mp_bd_workspace_render(array $m): void
       <a href="<?= e(mp_bd_workspace_url($key, $clientId)) ?>"<?= $tab === $key ? ' aria-current="page"' : '' ?>><?= e($label) ?></a>
     <?php endforeach; ?>
   </nav>
-  <?php if (($m['customerVisible'] ?? false) === true && $tab !== 'computers'): ?>
+  <?php if (($m['customerVisible'] ?? false) === true && $clientId === 0 && $tab !== 'computers'): ?>
     <p class="bd-setup-link"><a class="btn-primary" href="<?= e(mp_bd_workspace_url('computers')) ?>#client-connections">Map clients to Bitdefender</a></p>
   <?php endif; ?>
   <?php if (!$m['connected'] || $summary === null): ?>
@@ -78,11 +82,15 @@ function mp_bd_workspace_render(array $m): void
       <div class="bd-client-metrics">
         <div><span>Company connection</span><strong><?= e($overview['connection']['label']) ?></strong><small>Client assignment, not protection proof</small></div>
         <div><span>Provider computers</span><strong><?= $overview['reported'] === null ? 'Unavailable' : (int)$overview['reported'] ?></strong><small><?= $overview['reported'] === null ? 'Client report could not be verified' : 'Reported for this client' ?></small></div>
-        <div><span>Active licenses reported</span><strong><?= $overview['active_licenses'] === null ? 'Unavailable' : (int)$overview['active_licenses'] ?></strong><small>Only complete device details count</small></div>
-        <div><span>Managed computers</span><strong><?= (int)$overview['managed'] ?></strong><small>Milepost inventory; separate from protection</small></div>
+        <div><span>Active licenses reported</span><strong><?= $overview['active_licenses'] === null ? 'Unavailable' : (int)$overview['active_licenses'] ?></strong><small>A license does not confirm active protection</small></div>
+        <div><span>Managed computers</span><strong><?= (int)$overview['managed'] ?></strong><small><?= $overview['without_report'] === null ? 'Provider links could not be checked' : (int)$overview['without_report'] . ' without a linked provider report' ?></small></div>
       </div>
       <?php if ($overview['reported'] === null): ?><p class="bd-overview-attention">Client provider evidence is unavailable. Review the company connection and refresh this page before judging protection.</p>
-      <?php elseif ($overview['needs_review'] > 0): ?><p class="bd-overview-attention"><?= (int)$overview['needs_review'] ?> provider computer<?= $overview['needs_review'] === 1 ? '' : 's' ?> need a protection, detail, or link review. <a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>#client-computers">Review evidence</a></p>
+      <?php elseif ($overview['needs_review'] > 0 || $overview['without_report'] > 0): ?><div class="bd-overview-attention"><strong>Protection evidence needs review</strong><ul>
+        <?php if ($overview['needs_review'] > 0): ?><li><?= (int)$overview['needs_review'] ?> provider computer<?= $overview['needs_review'] === 1 ? ' needs' : 's need' ?> a protection, detail, or link review.</li><?php endif; ?>
+        <?php if ($overview['without_report'] > 0): ?><li><?= (int)$overview['without_report'] ?> managed computer<?= $overview['without_report'] === 1 ? ' has' : 's have' ?> no linked provider report. Protection is unknown; check existing installations before deploying again.</li><?php endif; ?>
+        </ul><a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>#client-computers">Review computers and evidence</a></div>
+      <?php elseif ($overview['reported'] === 0): ?><p class="bd-help">No provider computers were returned for this client. This is not confirmation of protection.</p>
       <?php endif; ?>
     </section>
   <?php endif; ?>
@@ -146,7 +154,7 @@ function mp_bd_workspace_render(array $m): void
     <h2 class="bd-secondary-heading" id="client-computers">Computers<?= $clientId > 0 ? ' for ' . e((string)$m['client']['name']) : '' ?></h2>
     <?php if (!$m['ledgerAvailable']): ?><p class="bd-notice">Deployment links could not be read. Provider evidence is shown without assuming a new link.</p><?php endif; ?>
     <?php if ($m['agentLimitReached']): ?><p class="bd-notice">This view is limited to the first 1,000 computers. Counts below cover the displayed records.</p><?php endif; ?>
-    <div class="bd-table-scroll"><table><thead><tr><th>Computer</th><th>Client</th><th>Protection report</th><th>Next step</th></tr></thead><tbody>
+    <div class="bd-table-scroll bd-computer-directory"><table><caption class="sr-only">Managed computers and their provider evidence</caption><thead><tr><th scope="col">Computer</th><th scope="col">Client</th><th scope="col">Protection report</th><th scope="col">Next step</th></tr></thead><tbody>
       <?php foreach ($m['visibleAgents'] as $agent): $endpoint = $byAgent[(int)$agent['id']] ?? null;
         $needsClientReport = $clientId === 0 && !empty($m['customerVisible']) && $endpoint === null;
         $reportUrl = !empty($m['customerInventory']) ? bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])

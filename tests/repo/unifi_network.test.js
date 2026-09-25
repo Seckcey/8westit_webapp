@@ -20,7 +20,8 @@ test('tenant account mapping stays admin-only, explicit and credential-free in t
   const store = read('portal/lib/unifi_account_store.php');
   assert.ok(page.indexOf('require_admin()') < page.indexOf("=== 'POST'"));
   assert.ok(page.indexOf('csrf_check()') < page.indexOf('unifi_account_map('));
-  assert.match(page, /Choose a client/);
+  assert.match(page, /render_unifi_account\(\$account, \$maps, \$clients/);
+  assert.match(read('portal/lib/unifi_account_view.php'), /Choose a client/);
   assert.match(store, /unifi_owner\(\$pdo, \$clientId, true\)/);
   assert.match(store, /WHERE tenant_id=\? AND client_id=\?/);
   assert.match(store, /if \(\$mapped\) throw new DomainException/);

@@ -106,3 +106,39 @@ The scheduled worker's first complete read succeeded at **03:11:02 UTC**, report
 RPM's two existing SNMP records remain unchanged. Both have an empty saved `base_mac`, so the integration correctly leaves the SNMP-history link blank rather than guessing by IP or name. The gateway address shown by the API is its reported WAN address; the UniFi device-list UI shows its LAN address. Neither value is rewritten by this reader.
 
 This completes the RPM read-only Network pilot. Other customers remain available for individual connection setup. Camera viewing, network-changing commands and SNMP identity enrichment are not part of this acceptance.
+
+## Provider UX follow-up — source changes, release pending (2026-09-25)
+
+The Astra follow-up keeps the existing Milepost theme and read-only provider transport.
+Account discovery now shows separate discovered, mapped, unassigned and missing-site counts.
+Search and mapping-state filters operate on the saved, tenant-scoped list; missing mappings
+remain reviewable. When no clients exist, the page links to client setup instead of showing
+an empty required selector. Account-key replacement is a collapsed secondary control.
+The extracted `portal/lib/unifi_account_view.php` receives the same scoped projections;
+authentication, CSRF, credential handling and writes remain in `unifi_account.php`.
+
+Client Network views label recent results as **Recent saved inventory**, reject future or
+invalid timestamps as freshness evidence, and explain when no inventory has arrived.
+Refresh and Open in UniFi remain primary review actions. Pause/removal live in connection
+settings, with the existing removal confirmation preserved. Device rows stack with labels
+on narrow screens. Add-connection setup is collapsed when connections already exist.
+
+Optional JavaScript provides site filters and an explicitly unconfirmed pending state for
+POST forms. It prevents repeated submission of the same pending form, respects canceled
+confirmations and restores controls after browser back navigation. It creates no background
+requests; forms still work without JavaScript. Server authorization is unchanged.
+
+Validation: `php portal/tests/unifi_network_test.php` covers rendering, escaped provider/client
+labels, mapping counts, empty states, CSRF preservation and freshness boundaries.
+`node --test tests/repo/provider_views.test.js tests/repo/unifi_network.test.js` covers filters,
+canceled confirmations, pending submissions, restoration and existing controller/transport guards.
+These are source/contract checks, not visual acceptance.
+
+The signed-in production baseline was inspected in Chrome at desktop and 390px widths.
+At 390px the Network table needed horizontal scrolling (415px content in 305px), and
+expanding saved connected clients worked with no captured console warnings/errors.
+Chrome screenshot capture timed out twice; no screenshots or changed-page browser acceptance
+were obtained. The earlier security-rejected local synthetic preview was not retried through
+another surface. Changed desktop/mobile rendering and focus behavior remain an acceptance gate
+on a permitted preview or a separately authorized release. This follow-up has not been deployed;
+no production account key, mappings, credentials, monitoring setting or tenant data changed.
