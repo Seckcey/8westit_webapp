@@ -12,13 +12,18 @@ here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-09-24 UTC.
 
-### UniFi Network customer connections — implementation in validation
+### UniFi Network customer connections — deployed; first provider connection pending
 
 The first read-only integration adds customer-owned UniFi connections, network device and
 connected-client inventory, firmware visibility, encrypted keys and explicit freshness states.
 It supports multiple customers and consoles; RPM is the intended first live pilot. Cameras and
 network-changing controls remain separate work. See the [integration runbook](UNIFI_NETWORK_INTEGRATION.md)
-for scope, isolation tests, rollout and acceptance evidence.
+for scope, isolation tests, rollout and acceptance evidence. PR #545 is live at
+`06e4351d8bfe27230b627ce1998d0c74eeccdb1e` through protected deployment `36086282808`.
+The customer pages, encrypted store and scheduled reader are operational. Signed-in RPM and
+Nexgen setup pages passed acceptance. As of 2026-09-25 02:30 UTC, zero customers are connected:
+RPM's Network-only, RPM-only API key is prepared but awaits action-time credential approval.
+No successful real UniFi API read or customer monitoring activation is claimed yet.
 
 ### Central private device read boundary — live owner canary verified
 
