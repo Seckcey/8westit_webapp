@@ -58,6 +58,19 @@ Run `current/cron/unifi_sync.php` as `www-data` once a minute. Output contains c
 
 Synthetic MySQL 8 tests cover two customers in one MSP plus another MSP, IDOR read/write/removal denial, foreign location denial, duplicate site assignment, ambiguous MAC matches, encrypted credential rotation, stale-data preservation, delayed-response fencing, site reassignment and suspension. Pure tests cover encryption/AAD tampering, URL/header validation, pagination failure and HTML escaping. Repository guards verify admin/CSRF entry, GET-only transport and migration pins.
 
-No synthetic test substitutes for a real RPM API read. Live connection and release evidence must be recorded below after acceptance.
+No synthetic test substitutes for a real RPM API read. Release acceptance and provider acceptance are recorded separately below.
 
 Official references: [Network API 10.6.106](https://developer.ui.com/network/v10.6.106/openapi.json), [UniFi connector](https://developer.ui.com/protect/v7.3.47/connectorget), [Site Manager](https://developer.ui.com/site-manager/v1.0.0/overview).
+
+## Release evidence — 2026-09-25 UTC
+
+- [PR #545](https://github.com/Seckcey/8westit_webapp/pull/545) merged as `06e4351d8bfe27230b627ce1998d0c74eeccdb1e`. [PR CI](https://github.com/Seckcey/8westit_webapp/actions/runs/36085096761) and [main CI](https://github.com/Seckcey/8westit_webapp/actions/runs/36085665985) passed.
+- [Protected deployment 36086282808](https://github.com/Seckcey/8westit_webapp/actions/runs/36086282808) verified the logical backup, applied the additive empty table, verified its exact S2 schema and deployed that same SHA. The verified production host was `milepost-ec2` / `ip-172-31-31-195`; its release-state file matches.
+- Migration receipt: `milepost-migration-receipt-20260925T022718Z-06e4351d8bfe27230b627ce1998d0c74eeccdb1e.json`. Application rollback backup: `milepost-backup-20260925T022726Z-06e4351d8bfe27230b627ce1998d0c74eeccdb1e.4U7N7r`.
+- Runtime setup enabled only the new UniFi section and generated its encryption master directly on the server. All other configuration compared equal. Protected before/after copies are in the existing root-only config-backups directory; the live config remains `mpdeploy:www-data 0640`.
+- `/etc/cron.d/milepost-unifi-network` runs the reader once a minute as `www-data`. Both the manual empty run and scheduled runs returned `checked=0 failed=0 failed_tenants=0`. Apache is active and the public login returned HTTP 200.
+- Signed-in navigation passed for RPM (customer 1) and Nexgen (customer 4): customer profile → Network monitoring → UniFi Network. Each page displayed its own customer and independent empty setup form. No page error overlay or new application console error appeared; older browser-extension message-channel errors predated this deployment.
+- Synthetic desktop, 390px mobile and dark-mode checks verified inventory tables, connected-client disclosure, connection settings and no horizontal page overflow after the mobile fix. Real production rendering was also inspected. MySQL isolation tests include separate customers in one tenant and another tenant; tenant lifecycle tests passed all 146 assertions.
+- Older long-form console IDs observed in other customer sites are accepted as well as RPM's UUID console ID. Console IDs are canonicalized before storage.
+
+**Provider acceptance is pending.** At 02:30 UTC there are zero saved or enabled connections, and RPM's two existing SNMP devices remain present. The browser form is prepared for `8 West IT 365 - RPM Network`, Network application only, RPM site only, with the displayed expiration October 24, 2026. Creation and encrypted storage in RPM's Milepost profile await the browser tool's action-time access/credential confirmation. No key has been created or copied. After approval, save and verify it, explicitly select the returned RPM site, enable that one connection and verify a fresh complete inventory against the console. Do not activate other customers as part of this pilot.
