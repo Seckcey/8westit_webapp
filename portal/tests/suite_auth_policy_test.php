@@ -122,8 +122,8 @@ policy_approved_consumer_source(
 );
 policy_approved_consumer_source(
     __DIR__ . '/../lib/suite_revocation.php',
-    23_573,
-    'ace59516b4b10b670308d0d8f16c0c7f3074728809655b3e4da5d82261e65d69',
+    23995,
+    'bd19420386355b98576554163079f5e8bc60e9e8ee0976b725cf068e48170941',
 );
 
 $deploymentDocPath = dirname(__DIR__, 2) . '/docs/deployment/ID_SSO_HANDOFF_READINESS_2026_08_29.md';
