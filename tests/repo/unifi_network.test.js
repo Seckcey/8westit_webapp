@@ -73,5 +73,9 @@ test('account site migration is pinned, routed, and refuses tampered manifests',
   assert.notEqual(run().status, 0);
   assert.match(read('tools/deploy/migration_lib.sh'), /MPM_ID_UNIFI_ACCOUNT_SITES="unifi_account_sites"/);
   assert.match(read('tools/deploy/remote_migrate.sh'), /apply_unifi_account_sites_migration\.php/);
+  const workflow = read('.github/workflows/deploy-production.yml');
+  const choices = workflow.split('      migration:')[1]?.split('        default: none')[0] ?? '';
+  assert.match(choices, /^\s+- unifi_account_sites$/m, 'protected production workflow must offer the pinned migration');
+  assert.match(workflow, /UniFi account sites → APPLY MILEPOST UNIFI ACCOUNT SITES MIGRATION/);
   assert.match(read('tools/deploy/confirm_migration.sh'), /APPLY MILEPOST UNIFI ACCOUNT SITES MIGRATION/);
 });
