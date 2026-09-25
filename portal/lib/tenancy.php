@@ -190,6 +190,8 @@ function tenant_scoped_tables(): array
         'svc_outbox',
         'tenant_settings',
         'tool_actions',
+        'unifi_account_site_maps',
+        'unifi_accounts',
         'unifi_connections',
         'users',
         /* Phase 6.3: the diagnostics session row is tenant-owned and scoped here.

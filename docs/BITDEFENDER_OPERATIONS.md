@@ -46,6 +46,8 @@ explicit admin/tech decision, a reviewable target list and individual receipts.
 5. Review the selected client's report. The all-clients directory says **Client report not loaded**
    until that report is opened; account-wide endpoint or license totals are not client evidence.
 
+The selected-client dashboard now leads with the client's company connection, provider-computer count, reported active device licenses and Milepost-managed computer count. These are separate evidence types: an active license counts only when that device's detail is complete, and a managed computer is not proof of protection. Unavailable or mock customer evidence is shown as unavailable rather than zero. The attention line links to the existing per-computer review flow when detail, protection or a link needs review. The account refresh timestamp remains explicitly labeled as an account report, not a client verification time.
+
 Tenant integration setup remains default-off and operator-configured: exact partner binding,
 activation proof, dedicated scoped HMAC identities, tenant allowlists and migrations are required.
 The enabled tenant is `8west`; this closeout does not enable every tenant or map the seven clients

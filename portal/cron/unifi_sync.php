@@ -7,6 +7,7 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/../lib/unifi_store.php';
+require_once __DIR__ . '/../lib/unifi_account_store.php';
 $config = unifi_config();
 if (($config['enabled'] ?? false) !== true) { echo "UniFi reader disabled.\n"; exit(0); }
 if (!unifi_ready($config)) { fwrite(STDERR, "UniFi credential store unavailable.\n"); exit(1); }
@@ -16,6 +17,24 @@ if ((int)$lock->fetchColumn() !== 1) { echo "UniFi reader already running.\n"; e
 $checked = 0; $failed = 0; $requests = 0; $deadline = microtime(true) + 45;
 try {
     $run = mp_run_active_tenants($pdo, static function () use ($pdo, $config, &$checked, &$failed, &$requests, $deadline): void {
+        // The account-wide Site Manager snapshot is separate from each client's detailed
+        // Network inventory. A failed read retains the previous complete snapshot.
+        try {
+            $account = tenant_query($pdo, 'SELECT tenant_id FROM unifi_accounts WHERE tenant_id=?
+                AND (last_attempt_at IS NULL OR last_attempt_at<=UTC_TIMESTAMP()-INTERVAL 5 MINUTE)',
+                [tenant_require()])->fetch();
+            if ($account && $requests <= 50 && microtime(true) < $deadline) {
+                $checked++;
+                try {
+                    unifi_account_refresh($pdo, $config, static function (string $cursor, string $key) use (&$requests, $deadline): array {
+                        if (++$requests > 80 || microtime(true) >= $deadline) throw new UnifiReadError('reader_budget');
+                        return unifi_account_http_get($key, $cursor);
+                    });
+                } catch (UnifiReadError $e) { $failed++; }
+            }
+        } catch (PDOException $e) {
+            if (($e->errorInfo[0] ?? '') !== '42S02') throw $e;
+        }
         $rows = tenant_query($pdo, 'SELECT * FROM unifi_connections WHERE tenant_id=? AND is_enabled=1
             AND (next_sync_at IS NULL OR next_sync_at<=UTC_TIMESTAMP()) ORDER BY next_sync_at,id LIMIT 3',
             [tenant_require()])->fetchAll();

@@ -15,7 +15,7 @@ function render_unifi_hidden(string $csrf, int $id, string $action): void
     ?><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="connection_id" value="<?= $id ?>"><input type="hidden" name="action" value="<?= e($action) ?>"><?php
 }
 
-function render_unifi_page(array $client, array $rows, array $sites, array $matches, string $csrf, bool $ready, ?array $flash): void
+function render_unifi_page(array $client, array $rows, array $sites, array $matches, string $csrf, bool $ready, ?array $flash, array $mappedSites = []): void
 {
     $clientId = (int)$client['id'];
     ?>
@@ -26,15 +26,23 @@ function render_unifi_page(array $client, array $rows, array $sites, array $matc
       .unifi-form label{display:grid;gap:7px}.unifi-form input,.unifi-form select{width:100%;padding:10px;box-sizing:border-box}
       .unifi-table{overflow:auto;margin-top:16px}.unifi-table table{width:100%;border-collapse:collapse}.unifi-table th,.unifi-table td{padding:12px;text-align:left;border-bottom:1px solid var(--line)}
       .unifi-status{border-radius:999px;padding:7px 12px;background:var(--surface-2);color:var(--ink);font-size:.85rem}.unifi-note{padding:14px;border-left:3px solid var(--mp-caution-ink);background:var(--mp-caution-bg);color:var(--mp-caution-ink)}
-      .unifi-card summary{cursor:pointer;font-weight:600;padding:14px 0}.unifi-card h3{margin:0}.unifi-counts{display:flex;gap:24px;flex-wrap:wrap;margin:20px 0}
+      .unifi-card summary{cursor:pointer;font-weight:600;padding:14px 0}.unifi-card h3{margin:0}.unifi-counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:18px 0}
       .unifi-counts strong{font-size:1.6rem;display:block}.unifi-counts span{font-size:.9rem}.unifi-card code{overflow-wrap:anywhere}.unifi-key{font-family:inherit}
+      .unifi-counts span{padding:14px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2)}.unifi-section-title{font-size:1.15rem;margin:6px 0 0}.unifi-attention{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:13px 15px;border-left:3px solid var(--mp-caution-ink);background:var(--mp-caution-bg);color:var(--mp-caution-ink);margin:16px 0}.unifi-attention strong{font-size:1rem}.unifi-subhead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:20px 0 4px}.unifi-subhead h4{margin:0}.unifi-site-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin:16px 0}.unifi-site{padding:16px;border:1px solid var(--line);border-radius:9px}.unifi-site h4{margin:0 0 6px}.unifi-site p{margin:7px 0}.unifi-secondary{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}.unifi-table td{vertical-align:top}.unifi-table td:first-child{font-weight:600}.unifi-table td:first-child .unifi-meta{font-weight:400}
+      @media(max-width:600px){.unifi-card{padding:16px}.unifi-table th,.unifi-table td{padding:10px}.unifi-actions>*{max-width:100%}}
     </style>
     <div class="page-head"><div><h2>UniFi Network</h2><p class="page-sub"><?= e((string)$client['name']) ?> · Customer network connections</p></div>
-      <a class="btn-ghost" href="network_integrations.php?id=<?= $clientId ?>">Back to network monitoring</a></div>
+      <div class="unifi-actions"><a class="btn-ghost" href="unifi_account.php">Map account sites</a><a class="btn-ghost" href="network_integrations.php?id=<?= $clientId ?>">Back to network monitoring</a></div></div>
     <div class="unifi-stack">
     <?php if ($flash): ?><p class="unifi-note" role="status"><?= e((string)$flash[1]) ?></p><?php endif; ?>
     <?php if (!$ready): ?><p class="unifi-note">UniFi setup is awaiting server configuration. Saved inventory can still be reviewed.</p><?php endif; ?>
-    <?php if ($rows === []): ?><section class="unifi-card"><h3>Connect this customer’s network</h3><p>See UniFi gateways, switches, access points, firmware updates, and connected clients here. Each connection belongs only to this customer.</p></section><?php endif; ?>
+    <?php if ($mappedSites !== []): ?><section class="unifi-card" aria-label="Mapped Site Manager sites"><div class="unifi-subhead"><h3 class="unifi-section-title">Account sites mapped to this client</h3><a href="unifi_account.php">Manage mappings</a></div>
+      <p class="unifi-meta">Site Manager counts are from the saved account discovery. Detailed Network devices below come from separate client connections.</p>
+      <div class="unifi-site-list"><?php foreach ($mappedSites as $mapped): $site = $mapped['site']; $checked = $mapped['last_success_at']; $fresh = $checked && $mapped['failure_code'] === '' && time() - (strtotime($checked . ' UTC') ?: 0) <= 900; ?>
+        <div class="unifi-site"><h4><?= e($site['name'] ?? 'Previously mapped site unavailable') ?></h4><p class="unifi-meta"><?= $fresh && $site ? 'Recent account report' : 'Saved report · refresh needed' ?> · <?= e($checked ? $checked . ' UTC' : 'Never checked') ?></p>
+          <?php if ($site): ?><p><?= $site['counts']['totalDevice'] === null ? 'Device count unavailable' : (int)$site['counts']['totalDevice'] . ' devices reported' ?> · <?= $site['counts']['offlineDevice'] === null ? 'Offline count unavailable' : (int)$site['counts']['offlineDevice'] . ' reported offline' ?></p><?php else: ?><p>This site is missing from the latest account discovery. Review its mapping.</p><?php endif; ?>
+        </div><?php endforeach; ?></div></section><?php endif; ?>
+    <?php if ($rows === []): ?><section class="unifi-card"><h3>Detailed Network inventory</h3><p>No client Network connection has been set up. Account site mapping can show saved site counts, while gateways, switches, access points and connected clients require a verified Network connection for this client.</p></section><?php endif; ?>
     <?php foreach ($rows as $row):
         $id = (int)$row['id']; $available = json_decode($row['available_sites_json'], true) ?: [];
         $snapshot = json_decode($row['snapshot_json'] ?? 'null', true) ?: [];
@@ -42,12 +50,14 @@ function render_unifi_page(array $client, array $rows, array $sites, array $matc
         $status = unifi_view_status($row); $siteName = '';
         foreach ($available as $site) if ($site['id'] === $row['unifi_site_id']) $siteName = $site['name'];
         $online = count(array_filter($devices, static fn(array $d): bool => $d['state'] === 'ONLINE'));
+        $offline = count(array_filter($devices, static fn(array $d): bool => $d['state'] !== 'ONLINE'));
         $updates = count(array_filter($devices, static fn(array $d): bool => $d['update_available']));
     ?>
       <section class="unifi-card" id="unifi-<?= $id ?>">
         <div class="unifi-head"><div><h3><?= e($row['label']) ?></h3><p class="unifi-meta"><?= e($siteName ?: 'No UniFi site selected') ?></p></div><span class="unifi-status"><?= e($status) ?></span></div>
-        <p class="unifi-meta">Last successful refresh: <?= e($row['last_success_at'] ? $row['last_success_at'] . ' UTC' : 'Not yet verified') ?> · Checks approximately every 5 minutes.</p>
+        <p class="unifi-meta">Last successful inventory: <?= e($row['last_success_at'] ? $row['last_success_at'] . ' UTC' : 'Not yet verified') ?> · Checks approximately every 5 minutes while monitoring is active.</p>
         <?php if ($row['failure_code'] !== ''): ?><p class="unifi-note"><?= e(unifi_error_message($row['failure_code'])) ?></p><?php endif; ?>
+        <?php if ($snapshot && ($offline > 0 || $updates > 0)): ?><div class="unifi-attention"><strong>Review network inventory</strong><span><?= $offline ?> device<?= $offline === 1 ? '' : 's' ?> not reported online · <?= $updates ?> firmware update<?= $updates === 1 ? '' : 's' ?> available<?= $status !== 'Connected' ? ' in the saved inventory' : '' ?></span></div><?php endif; ?>
         <div class="unifi-actions">
           <a class="btn-ghost" href="https://unifi.ui.com/consoles/<?= e(rawurlencode($row['console_id'])) ?>/network" target="_blank" rel="noopener noreferrer">Open in UniFi</a>
           <?php if ((int)$row['is_enabled']): ?>
@@ -58,17 +68,18 @@ function render_unifi_page(array $client, array $rows, array $sites, array $matc
         </div>
         <?php if ($snapshot): ?>
           <div class="unifi-counts"><span><strong><?= count($devices) ?></strong>Network devices</span><span><strong><?= $online ?></strong>Reported online</span><span><strong><?= count($clients) ?></strong>Connected clients</span><span><strong><?= $updates ?></strong>Firmware updates available</span></div>
-          <p class="unifi-meta">All counts reflect the last successful refresh above. Gateway connectivity is reported by UniFi; this is not an independent internet test.</p>
+          <p class="unifi-meta">These are saved counts from the last successful refresh, including when the connection is paused or stale. Gateway connectivity is reported by UniFi; this is not an independent internet test.</p>
+          <div class="unifi-subhead"><h4>Network devices</h4><span class="unifi-meta">Open UniFi for changes</span></div>
           <div class="unifi-table"><table><caption class="sr-only">Network devices</caption><thead><tr><th>Device</th><th>Status</th><th>Address</th><th>Firmware</th><th>Saved history</th></tr></thead><tbody>
           <?php foreach ($devices as $device): $snmpId = $matches[$id][$device['mac']] ?? null; ?>
             <tr><td><?= e($device['name'] ?: $device['model']) ?><br><span class="unifi-meta"><?= e($device['model']) ?></span></td>
-              <td><?= e(str_replace('_', ' ', $device['state'])) ?></td><td><?= e($device['ip']) ?><br><span class="unifi-meta"><?= e($device['mac']) ?></span></td>
+              <td><?= e(str_replace('_', ' ', $device['state'])) ?></td><td><?= e($device['ip'] ?: 'Unavailable') ?><br><span class="unifi-meta"><?= e($device['mac']) ?></span></td>
               <td><?= e($device['firmware'] ?: 'Unavailable') ?><?= $device['update_available'] ? '<br><span class="unifi-meta">Update available</span>' : '' ?></td>
               <td><?php if ($snmpId): ?><a href="network_integrations.php?id=<?= $clientId ?>#network-device-<?= (int)$snmpId ?>">SNMP record</a><?php else: ?>—<?php endif; ?></td></tr>
           <?php endforeach; ?>
           <?php if (!$devices): ?><tr><td colspan="5">UniFi returned no adopted network devices for this site.</td></tr><?php endif; ?>
           </tbody></table></div>
-          <details><summary>Connected clients (<?= count($clients) ?>)</summary><div class="unifi-table"><table><thead><tr><th>Name</th><th>Connection</th><th>IP address</th><th>MAC address</th></tr></thead><tbody>
+          <details class="unifi-secondary"><summary>Connected clients (<?= count($clients) ?>) · saved inventory</summary><div class="unifi-table"><table><thead><tr><th>Name</th><th>Connection</th><th>IP address</th><th>MAC address</th></tr></thead><tbody>
             <?php foreach ($clients as $connected): ?><tr><td><?= e($connected['name']) ?></td><td><?= e($connected['type']) ?></td><td><?= e($connected['ip']) ?></td><td><?= e($connected['mac']) ?></td></tr><?php endforeach; ?>
             <?php if (!$clients): ?><tr><td colspan="4">No connected clients were returned.</td></tr><?php endif; ?>
           </tbody></table></div></details>

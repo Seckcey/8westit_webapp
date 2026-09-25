@@ -477,10 +477,19 @@ MPM_SIZE_BYTES_UNIFI_NETWORK="1881"
 MPM_MAX_BYTES_UNIFI_NETWORK="65536"
 MPM_TABLE_UNIFI_NETWORK="unifi_connections"
 
+MPM_ID_UNIFI_ACCOUNT_SITES="unifi_account_sites"
+MPM_REPO_PATH_UNIFI_ACCOUNT_SITES="portal/db/migrations/2026-09-25_unifi_account_sites.sql"
+MPM_FULL_SHA256_UNIFI_ACCOUNT_SITES="22c3e7fe2f065c7774bef1e3ec3746c4e9596dc2aba0b02d585a69f3ff56d24e"
+MPM_EXEC_SHA256_UNIFI_ACCOUNT_SITES="f0c5034f2e41207f60ac1a88db8f44720ecad1715e008a26d93383e1b5ac2761"
+MPM_MODE_UNIFI_ACCOUNT_SITES="100644"
+MPM_SIZE_BYTES_UNIFI_ACCOUNT_SITES="1825"
+MPM_MAX_BYTES_UNIFI_ACCOUNT_SITES="65536"
+MPM_TABLE_UNIFI_ACCOUNT_SITES="unifi_accounts"
+
 
 # mpm_is_known_id <id> — succeed ONLY for an allow-listed identifier. Never expands or evals input.
 mpm_is_known_id() {
-  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "${1:-}" == "$MPM_ID_SELF_HEALING_V2" || "${1:-}" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" || "${1:-}" == "$MPM_ID_SMARTER_ALERTS" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_PROVIDERS" || "${1:-}" == "$MPM_ID_WESTY_FAILURE_OUTBOX" || "${1:-}" == "$MPM_ID_WESTY_DIAGNOSTICS" || "${1:-}" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" || "${1:-}" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" || "${1:-}" == "$MPM_ID_BITDEFENDER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_BITDEFENDER_CUSTOMER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_REPAIR_EXECUTION" || "${1:-}" == "$MPM_ID_REPAIR_RECONCILIATION" || "${1:-}" == "$MPM_ID_CENTRAL_DEVICES" || "${1:-}" == "$MPM_ID_ALERT_IGNORES" || "${1:-}" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" || "${1:-}" == "$MPM_ID_NATIVE_AGENT_OPERATIONS" || "${1:-}" == "$MPM_ID_ANDROID_DEVICE_OPERATIONS" || "${1:-}" == "$MPM_ID_UNIFI_NETWORK" ]]
+  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "${1:-}" == "$MPM_ID_SELF_HEALING_V2" || "${1:-}" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" || "${1:-}" == "$MPM_ID_SMARTER_ALERTS" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_PROVIDERS" || "${1:-}" == "$MPM_ID_WESTY_FAILURE_OUTBOX" || "${1:-}" == "$MPM_ID_WESTY_DIAGNOSTICS" || "${1:-}" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" || "${1:-}" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" || "${1:-}" == "$MPM_ID_BITDEFENDER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_BITDEFENDER_CUSTOMER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_REPAIR_EXECUTION" || "${1:-}" == "$MPM_ID_REPAIR_RECONCILIATION" || "${1:-}" == "$MPM_ID_CENTRAL_DEVICES" || "${1:-}" == "$MPM_ID_ALERT_IGNORES" || "${1:-}" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" || "${1:-}" == "$MPM_ID_NATIVE_AGENT_OPERATIONS" || "${1:-}" == "$MPM_ID_ANDROID_DEVICE_OPERATIONS" || "${1:-}" == "$MPM_ID_UNIFI_NETWORK" || "${1:-}" == "$MPM_ID_UNIFI_ACCOUNT_SITES" ]]
 }
 
 # mpm_field <id> <field> — echo a pinned value for a KNOWN id. field ∈ {path,full_sha256,exec_sha256,mode,
@@ -606,6 +615,9 @@ mpm_field() {
   elif [[ "$id" == "$MPM_ID_UNIFI_NETWORK" ]]; then
     path="$MPM_REPO_PATH_UNIFI_NETWORK"; full="$MPM_FULL_SHA256_UNIFI_NETWORK"; esha="$MPM_EXEC_SHA256_UNIFI_NETWORK"
     mode="$MPM_MODE_UNIFI_NETWORK"; cap="$MPM_MAX_BYTES_UNIFI_NETWORK"; table="$MPM_TABLE_UNIFI_NETWORK"
+  elif [[ "$id" == "$MPM_ID_UNIFI_ACCOUNT_SITES" ]]; then
+    path="$MPM_REPO_PATH_UNIFI_ACCOUNT_SITES"; full="$MPM_FULL_SHA256_UNIFI_ACCOUNT_SITES"; esha="$MPM_EXEC_SHA256_UNIFI_ACCOUNT_SITES"
+    mode="$MPM_MODE_UNIFI_ACCOUNT_SITES"; cap="$MPM_MAX_BYTES_UNIFI_ACCOUNT_SITES"; table="$MPM_TABLE_UNIFI_ACCOUNT_SITES"
   else
     # Every allow-listed id has an EXPLICIT branch above. A trailing catch-all branch used to resolve to
     # the last entry's pins, so adding an id to mpm_is_known_id while forgetting it here would have
@@ -735,6 +747,7 @@ mpm_id_for_basename() {
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_NATIVE_AGENT_OPERATIONS")" ]]; then printf '%s\n' "$MPM_ID_NATIVE_AGENT_OPERATIONS"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_ANDROID_DEVICE_OPERATIONS")" ]]; then printf '%s\n' "$MPM_ID_ANDROID_DEVICE_OPERATIONS"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_UNIFI_NETWORK")" ]]; then printf '%s\n' "$MPM_ID_UNIFI_NETWORK"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_UNIFI_ACCOUNT_SITES")" ]]; then printf '%s\n' "$MPM_ID_UNIFI_ACCOUNT_SITES"; return 0; fi
 
   return 1
 }
@@ -822,6 +835,9 @@ mpm_verify_file() {
   fi
   if [[ "$id" == "$MPM_ID_UNIFI_NETWORK" && "$size" != "$MPM_SIZE_BYTES_UNIFI_NETWORK" ]]; then
     mp_die "UniFi Network migration payload size mismatch: refused"
+  fi
+  if [[ "$id" == "$MPM_ID_UNIFI_ACCOUNT_SITES" && "$size" != "$MPM_SIZE_BYTES_UNIFI_ACCOUNT_SITES" ]]; then
+    mp_die "UniFi account sites migration payload size mismatch: refused"
   fi
 
   if [[ "$id" == "$MPM_ID_MANAGED_PROVIDERS" && "$size" != "$MPM_SIZE_BYTES_MANAGED_PROVIDERS" ]]; then

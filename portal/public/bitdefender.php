@@ -114,7 +114,7 @@ if (($_SESSION['bd_customer_notice']['tenant_id'] ?? null) === $tenantId
     $customerNotice = true; unset($_SESSION['bd_customer_notice']);
 }
 $customerCatalogue = null;
-if ($customerVisible && in_array($query['tab'],['computers','products'],true)) {
+if ($customerVisible && ($clientId > 0 || in_array($query['tab'],['computers','products'],true))) {
     $result = mp_bd_customer_read($slug, $rawConfig);
     $customerCatalogue = $result['ok'] ? $result['data'] : null;
 }

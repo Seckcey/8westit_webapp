@@ -5,6 +5,26 @@ require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/bitdefender_customer_view.php';
 require_once __DIR__ . '/bitdefender_customer_install_view.php';
 
+/** A selected client's report must never inherit account-wide totals. */
+function mp_bd_workspace_client_overview(array $m): array
+{
+    $client = $m['client'] ?? null;
+    if (!is_array($client)) return [];
+    $directory = mp_bd_customer_directory([$client], $m['customerCatalogue'] ?? null);
+    $connection = $directory['rows'][0] ?? ['state' => 'unavailable', 'label' => 'Connection unavailable'];
+    $inventory = ($m['customerInventory'] ?? false) === true && ($m['summary']['last_source_mode'] ?? '') !== 'mock'
+        ? ($m['visibleEndpoints'] ?? null) : null;
+    $reported = is_array($inventory) ? count($inventory) : null;
+    $needsReview = 0; $activeLicenses = 0;
+    foreach ($inventory ?? [] as $endpoint) {
+        if (($endpoint['detail_state'] ?? '') === 'complete' && ($endpoint['license_state'] ?? '') === 'active') $activeLicenses++;
+        if (($endpoint['detail_state'] ?? '') !== 'complete' || ($endpoint['mapping_state'] ?? '') !== 'linked'
+            || ($endpoint['protection_state'] ?? '') !== 'agent_current') $needsReview++;
+    }
+    return ['connection' => $connection, 'reported' => $reported, 'active_licenses' => $reported === null ? null : $activeLicenses,
+        'needs_review' => $reported === null ? null : $needsReview, 'managed' => count($m['visibleAgents'] ?? [])];
+}
+
 /** The production view also accepts synthetic models for isolated rendering tests. */
 function mp_bd_workspace_render(array $m): void
 {
@@ -17,7 +37,7 @@ function mp_bd_workspace_render(array $m): void
         if ($endpoint['milepost_linked']) $byAgent[$endpoint['milepost_agent_id']] = $endpoint;
     }
     ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=4">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=5">
 <div class="bd-workspace">
   <div class="bd-heading">
     <div><h1><img class="bd-vendor-logo" src="assets/img/bitdefender-logo.png" alt="Bitdefender" width="192" height="30"></h1>
@@ -33,8 +53,8 @@ function mp_bd_workspace_render(array $m): void
       </select><button class="btn-ghost" type="submit">View</button></div>
     </form>
   </div>
-  <p class="bd-connection"><?= e(mp_bd_workspace_connection($summary)) ?>
-    <?php if ($summary !== null): ?> · Last successful refresh <?= e(mp_bd_workspace_time($summary['sync_health']['last_success_at'] ?? null)) ?><?php endif; ?>
+  <p class="bd-connection">Account report: <?= e(mp_bd_workspace_connection($summary)) ?>
+    <?php if ($summary !== null): ?> · Last account refresh <?= e(mp_bd_workspace_time($summary['sync_health']['last_success_at'] ?? null)) ?><?php endif; ?>
   </p>
   <nav class="bd-tabs" aria-label="Bitdefender workspace">
     <?php foreach (MP_BD_WORKSPACE_TABS as $key => $label): ?>
@@ -52,6 +72,19 @@ function mp_bd_workspace_render(array $m): void
   <?php endif; ?>
   <?php if ($clientId > 0): ?>
     <p class="bd-scope">Viewing <?= e((string)$m['client']['name']) ?> · <a href="client.php?id=<?= $clientId ?>">Open client</a></p>
+    <?php $overview = mp_bd_workspace_client_overview($m); ?>
+    <section class="bd-client-overview" aria-label="Client protection overview">
+      <div class="bd-section-head"><h2><?= e((string)$m['client']['name']) ?> at a glance</h2><a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>#client-computers">Review computers</a></div>
+      <div class="bd-client-metrics">
+        <div><span>Company connection</span><strong><?= e($overview['connection']['label']) ?></strong><small>Client assignment, not protection proof</small></div>
+        <div><span>Provider computers</span><strong><?= $overview['reported'] === null ? 'Unavailable' : (int)$overview['reported'] ?></strong><small><?= $overview['reported'] === null ? 'Client report could not be verified' : 'Reported for this client' ?></small></div>
+        <div><span>Active licenses reported</span><strong><?= $overview['active_licenses'] === null ? 'Unavailable' : (int)$overview['active_licenses'] ?></strong><small>Only complete device details count</small></div>
+        <div><span>Managed computers</span><strong><?= (int)$overview['managed'] ?></strong><small>Milepost inventory; separate from protection</small></div>
+      </div>
+      <?php if ($overview['reported'] === null): ?><p class="bd-overview-attention">Client provider evidence is unavailable. Review the company connection and refresh this page before judging protection.</p>
+      <?php elseif ($overview['needs_review'] > 0): ?><p class="bd-overview-attention"><?= (int)$overview['needs_review'] ?> provider computer<?= $overview['needs_review'] === 1 ? '' : 's' ?> need a protection, detail, or link review. <a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>#client-computers">Review evidence</a></p>
+      <?php endif; ?>
+    </section>
   <?php endif; ?>
 
   <?php if (is_string($m['provisionNotice'] ?? null)): ?><p class="bd-notice" role="status"><?= e($m['provisionNotice']) ?></p><?php endif; ?>

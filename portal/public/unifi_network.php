@@ -5,6 +5,7 @@ require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/client_dashboard.php';
 require_once __DIR__ . '/../lib/unifi_store.php';
 require_once __DIR__ . '/../lib/unifi_view.php';
+require_once __DIR__ . '/../lib/unifi_account_store.php';
 enforce_https();
 $clientId = client_dashboard_requested_id($_GET, array_key_exists('QUERY_STRING', $_SERVER) ? (string)$_SERVER['QUERY_STRING'] : null);
 $user = require_admin($clientId === null ? null : 'unifi_network.php?id=' . $clientId);
@@ -53,7 +54,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     unset($_POST['api_key']);
     header('Location: unifi_network.php?id=' . $clientId); exit;
 }
-$rows = []; $sites = []; $matches = []; $schemaReady = true;
+$rows = []; $sites = []; $matches = []; $mappedSites = []; $schemaReady = true;
 try {
     $rows = unifi_connections(db(), $clientId); $sites = unifi_local_sites(db(), $clientId);
     foreach ($rows as $row) $matches[(int)$row['id']] = unifi_snmp_matches(db(), $clientId, $row['local_site_id'] === null ? null : (int)$row['local_site_id']);
@@ -61,6 +62,8 @@ try {
     if (($e->errorInfo[0] ?? '') === '42S02') $schemaReady = false;
     else throw $e;
 }
+try { $mappedSites = unifi_account_client_sites(db(), $clientId); }
+catch (PDOException $e) { if (($e->errorInfo[0] ?? '') !== '42S02') throw $e; }
 layout_header('UniFi Network - ' . (string)$client['name'], $user, false);
-render_unifi_page($client, $rows, $sites, $matches, csrf_token(), $ready && $schemaReady, $flash);
+render_unifi_page($client, $rows, $sites, $matches, csrf_token(), $ready && $schemaReady, $flash, $mappedSites);
 layout_footer();
