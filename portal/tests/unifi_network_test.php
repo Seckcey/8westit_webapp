@@ -37,6 +37,39 @@ check(count($accountSites) === 2 && $accountSites[0]['counts']['offlineDevice'] 
 check(!str_contains(json_encode($accountSites), 'never-store-me'), 'account discovery omits raw provider fields');
 check(rejects(fn() => unifi_account_sites(static fn() => ['data' => [$accountSite, $accountSite]])), 'duplicate account site refused');
 check(rejects(fn() => unifi_account_sites(static fn() => ['data' => [$accountSite], 'nextToken' => 'repeat'])), 'repeated account cursor refused');
+$namedSite = array_replace($accountSite, ['meta' => ['name' => 'default', 'desc' => "  Valley\n Farm  "]]);
+$named = unifi_account_sites(static fn() => ['data' => [$namedSite]])[0];
+check($named['name'] === 'Valley Farm' && $named['id'] === $accountSite['siteId'], 'site description wins without changing mapping identity');
+foreach ([['desc' => '  ', 'name' => 'Office'], ['desc' => "\xff", 'name' => 'Office']] as $meta) {
+    check(unifi_account_sites(static fn() => ['data' => [array_replace($accountSite, ['meta' => $meta])]])[0]['name'] === 'Office', 'empty or invalid description falls back to site name');
+}
+$hostId = 'abcdefab-1234-1234-1234-abcdefabcdef';
+$host = ['id' => strtoupper($hostId), 'reportedState' => ['name' => '  Café <script>console</script>  ', 'ip' => 'omit-address'], 'userData' => ['token' => 'omit-token']];
+$hostPages = [];
+$hostNames = unifi_account_host_names(static function ($cursor) use ($host, $uuid, &$hostPages) {
+    $hostPages[] = $cursor;
+    return $cursor === '' ? ['data' => [$host], 'nextToken' => 'page:2'] : ['data' => [['id' => $uuid, 'reportedState' => null]]];
+});
+check($hostPages === ['', 'page:2'] && $hostNames[$hostId] === 'Café <script>console</script>' && $hostNames[$uuid] === '', 'host pages canonicalize exact identities and sanitize names');
+$joined = unifi_account_discovery(static fn($cursor, $resource) => ['data' => $resource === 'sites'
+    ? [array_replace($accountSite, ['hostId' => $hostId, 'meta' => ['name' => 'default']]), ['siteId' => str_repeat('b', 32), 'hostId' => $uuid, 'meta' => ['name' => 'Café <script>console</script>']]]
+    : [$host]]);
+check($joined[0]['host_name'] === 'Café <script>console</script>' && $joined[1]['host_name'] === '', 'console names join by canonical host ID only, never matching names');
+check(!str_contains(json_encode($joined), 'omit-'), 'raw host addresses and user data never enter saved projection');
+check(unifi_account_site_title($joined[0]) === $joined[0]['host_name'], 'default site uses matched console title');
+check(unifi_account_site_title($named + ['host_name' => 'Short console']) === 'Valley Farm', 'meaningful site description remains the title');
+foreach (['default', 'Default', '12345', 'Unnamed site', ''] as $generic) {
+    check(unifi_account_site_title(['id' => 'site-12345678', 'name' => $generic]) === 'Site · 12345678', 'legacy generic title uses a distinct identity fallback');
+}
+check(rejects(fn() => unifi_account_host_names(static fn() => ['data' => [$host, $host]])), 'duplicate host identity rejected');
+check(rejects(fn() => unifi_account_host_names(static fn() => ['data' => [['id' => '../invalid']]])), 'malformed host identity rejected');
+check(rejects(fn() => unifi_account_host_names(static fn() => ['data' => [], 'nextToken' => 'repeat'])), 'repeated host cursor rejected');
+$hostPageCount = 0;
+check(rejects(function () use (&$hostPageCount): void { unifi_account_host_names(static function () use (&$hostPageCount) { return ['data' => [], 'nextToken' => 'page-' . ++$hostPageCount]; }); }) && $hostPageCount === 10, 'host discovery stops at ten pages');
+check(rejects(fn() => unifi_account_discovery(static fn($cursor, $resource) => $resource === 'sites' ? ['data' => [$accountSite]] : throw new UnifiReadError('provider_unavailable'))), 'failed hosts read cannot return partial enriched discovery');
+check(unifi_account_read_url('hosts', 'cursor&x=y') === 'https://api.ui.com/v1/hosts?pageSize=100&nextToken=cursor%26x%3Dy', 'host cursor is encoded on fixed destination');
+foreach (['../hosts', 'https://other.test', 'hosts/actions'] as $resource) check(rejects(fn() => unifi_account_read_url($resource)), 'account resource outside read allowlist refused');
+check(rejects(fn() => unifi_account_read_url('hosts', "bad\r\ncursor")), 'host cursor control characters refused');
 $page = static fn(array $data, int $offset = 0, ?int $total = null): array => ['offset' => $offset, 'count' => count($data), 'totalCount' => $total ?? count($data), 'data' => $data];
 $one = ['id' => $uuid];
 check(count(unifi_pages(fn() => $page([$one]), '/v1/sites', 200)) === 1, 'single complete page');
@@ -96,4 +129,12 @@ ob_start(); render_unifi_account(null, [], [], false, false, null, 'csrf'); $htm
 check(str_contains($html, 'Not connected') && !str_contains($html, 'type="password"'), 'disabled setup has no credential form');
 ob_start(); render_unifi_account(null, [], $clients, true, true, null, 'csrf'); $html = ob_get_clean();
 check(str_contains($html, 'Verify and connect') && !str_contains($html, 'data-provider-directory'), 'first account setup shows only its actionable connection step');
+$joined[0]['counts'] = [];
+$joined[1]['name'] = 'default';
+ob_start(); render_unifi_account(['sites_json' => json_encode($joined), 'failure_code' => '', 'last_success_at' => null], [], $clients, true, true, null, 'csrf'); $html = ob_get_clean();
+check(substr_count($html, '<article class="unifi-account-site unifi-site-tile"') === 2 && str_contains($html, 'unifi-site-grid'), 'discovered sites render as individual responsive tiles');
+check(str_contains($html, 'Café &lt;script&gt;console&lt;/script&gt;') && !str_contains($html, '<script>console'), 'friendly console titles are escaped in tiles and search attributes');
+check(str_contains($html, 'Site · bbbbbbbb') && str_contains($html, 'Console name unavailable'), 'unmatched console shows explicit title fallback');
+check(substr_count($html, 'class="unifi-count-unknown">Not reported') === 6 && !str_contains($html, '>Online<'), 'absent saved counts never imply zero or live health');
+check(str_contains($html, 'name="site_id" value="' . $accountSite['siteId'] . '"') && str_contains($html, 'for="unifi-client-' . $accountSite['siteId'] . '"'), 'tile mapping retains exact site identity and labelled keyboard control');
 echo "UniFi unit and rendering checks passed.\n";

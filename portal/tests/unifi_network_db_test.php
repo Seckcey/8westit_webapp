@@ -106,8 +106,10 @@ try {
         unifi_enable($pdo, 11, $a, $site2, 111, (int)$rotated['revision']);
         verify(unifi_connection($pdo, 11, $a)['snapshot_json'] === null, 'site change cannot display former site data');
         $siteManagerId = str_repeat('a', 32);
-        $accountRead = static fn() => ['data' => [['siteId' => $siteManagerId, 'hostId' => '11111111-1111-4111-8111-111111111111',
-            'meta' => ['name' => 'Main office'], 'statistics' => ['counts' => ['totalDevice' => 3]]]]];
+        $accountRead = static fn(string $cursor, string $resource) => ['data' => $resource === 'sites'
+            ? [['siteId' => $siteManagerId, 'hostId' => '11111111-1111-4111-8111-111111111111',
+                'meta' => ['name' => 'default'], 'statistics' => ['counts' => ['totalDevice' => 3]]]]
+            : [['id' => '11111111-1111-4111-8111-111111111111', 'reportedState' => ['name' => 'Main office']]]];
         unifi_account_save($pdo, 1, 'synthetic-account-key', $config, $accountRead);
         $account = unifi_account_record($pdo);
         verify($account !== null && !array_key_exists('key_enc', $account), 'tenant account browser projection excludes credential');
@@ -115,9 +117,23 @@ try {
         verify(count(unifi_account_client_sites($pdo, 11)) === 1 && unifi_account_client_sites($pdo, 12) === [], 'site mapping isolates same-MSP customers');
         verify(denied(fn() => unifi_account_map($pdo, $siteManagerId, 12, 1)), 'one account site cannot silently move clients');
         verify(denied(fn() => unifi_account_map($pdo, str_repeat('b', 32), 12, 1)), 'unknown site cannot be mapped');
-        verify(denied(fn() => unifi_account_save($pdo, 1, 'another-synthetic-key', $config, static fn() => ['data' => [
-            ['siteId' => str_repeat('b', 32), 'hostId' => '11111111-1111-4111-8111-111111111111']]])), 'key rotation cannot orphan mapped site');
+        verify(denied(fn() => unifi_account_save($pdo, 1, 'another-synthetic-key', $config, static fn($cursor, $resource) => $resource === 'hosts'
+            ? $accountRead($cursor, $resource) : ['data' => [
+                ['siteId' => str_repeat('b', 32), 'hostId' => '11111111-1111-4111-8111-111111111111']]])), 'key rotation cannot orphan mapped site');
         verify(unifi_account_open(unifi_account_record($pdo, true), $config) === 'synthetic-account-key', 'rejected rotation preserves account credential');
+        $beforeDiscovery = unifi_account_record($pdo, true);
+        $beforeMappings = unifi_account_mappings($pdo);
+        unifi_account_refresh($pdo, $config, static fn($cursor, $key, $resource) => $accountRead($cursor, $resource));
+        $enriched = unifi_account_record($pdo, true);
+        verify(json_decode($enriched['sites_json'], true)[0]['host_name'] === 'Main office', 'complete discovery saves exact matched console name');
+        verify($enriched['key_enc'] === $beforeDiscovery['key_enc'] && $enriched['revision'] === $beforeDiscovery['revision']
+            && unifi_account_mappings($pdo) === $beforeMappings, 'name refresh preserves encrypted key revision and mappings');
+        verify(denied(fn() => unifi_account_refresh($pdo, $config, static fn($cursor, $key, $resource) => $resource === 'sites'
+            ? $accountRead($cursor, $resource) : throw new UnifiReadError('provider_unavailable'))), 'host failure after successful site read fails discovery');
+        $hostFailure = unifi_account_record($pdo, true);
+        verify($hostFailure['sites_json'] === $enriched['sites_json'] && $hostFailure['last_success_at'] === $enriched['last_success_at']
+            && $hostFailure['failure_code'] === 'provider_unavailable' && unifi_account_mappings($pdo) === $beforeMappings,
+            'host failure preserves complete saved inventory timestamp and assignments while exposing failure');
         verify(denied(fn() => unifi_account_refresh($pdo, $config, static fn() => throw new UnifiReadError('access_denied'))), 'failed account refresh reported');
         verify(count(unifi_account_client_sites($pdo, 11)) === 1 && unifi_account_record($pdo)['failure_code'] === 'access_denied', 'failed account refresh retains mapped snapshot');
         verify(denied(fn() => unifi_account_refresh($pdo, $config, static fn() => ['data' => []])), 'empty account refresh is unavailable');

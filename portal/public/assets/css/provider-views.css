@@ -10,6 +10,34 @@
 .provider-settings{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
 .provider-settings summary{cursor:pointer;font-weight:600;padding:8px 0}
 .provider-pending{font-size:13px;color:var(--slate);flex-basis:100%;margin:8px 0}
+.unifi-account{width:100%}
+.unifi-account .unifi-site-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:16px;align-items:stretch}
+.unifi-account .unifi-site-tile{display:flex;flex-direction:column;padding:0;background:var(--surface);overflow:hidden;border-radius:12px}
+.unifi-tile-heading{display:grid;grid-template-columns:1fr auto;gap:10px;padding:18px 18px 14px;border-bottom:1px solid var(--line)}
+.unifi-tile-heading h4,.unifi-tile-heading>p{grid-column:1/-1;margin:0!important}
+.unifi-tile-heading h4{font-size:18px;line-height:1.35;font-weight:650;overflow-wrap:anywhere}
+.unifi-tile-eyebrow{color:var(--slate);font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;margin:0 0 8px}
+.unifi-tile-heading .unifi-tile-eyebrow{align-self:center;margin:0}
+.unifi-tile-heading .provider-status{font-size:11px;padding:4px 8px}
+.unifi-tile-report{padding:16px 18px;background:var(--surface-2)}
+.unifi-tile-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:0}
+.unifi-tile-counts>div{display:flex;flex-direction:column-reverse;justify-content:flex-end;gap:5px;min-width:0}
+.unifi-tile-counts dt{font-size:12px;line-height:1.4;color:var(--slate)}
+.unifi-tile-counts dd{margin:0;font-size:24px;line-height:1.3;font-variant-numeric:tabular-nums}
+.unifi-tile-counts .unifi-count-unknown{display:block;font-size:13px;line-height:1.4;color:var(--slate)}
+.unifi-tile-counts .unifi-tile-attention{color:var(--mp-caution-ink)}
+.unifi-tile-identity{padding:4px 18px;font-size:12px;color:var(--slate)}
+.unifi-tile-identity summary{padding:10px 0;cursor:pointer}
+.unifi-tile-identity dl{margin:0 0 12px}.unifi-tile-identity dl>div{margin:8px 0}
+.unifi-tile-identity dd{margin:3px 0 0;color:var(--ink);overflow-wrap:anywhere}
+.unifi-tile-identity code{font-size:11px}
+.unifi-tile-mapping{margin-top:auto;padding:16px 18px;border-top:1px solid var(--line)}
+.unifi-tile-mapping .unifi-account-form{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:0}
+.unifi-tile-mapping .unifi-account-form label{min-width:0;max-width:100%;font-size:13px}
+.unifi-tile-mapping .unifi-tile-identity{padding:4px 0 0}
+.unifi-tile-client{font-size:15px;font-weight:600;overflow-wrap:anywhere}
+.unifi-account .unifi-site-missing{padding:18px;border-style:dashed}
+.unifi-site-missing>form{margin-top:auto}
 [data-provider-forms] [aria-busy=true]{opacity:.75}
 [data-provider-forms] :is(button,a,input,select,summary):focus-visible{outline:3px solid var(--blue);outline-offset:3px}
 [data-provider-forms] :is(button,input,select){min-height:44px}

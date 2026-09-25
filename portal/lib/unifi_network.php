@@ -116,14 +116,20 @@ function unifi_http_get(string $console, #[\SensitiveParameter] string $key, str
 }
 
 /** Site Manager has a separate account-wide API and cursor pagination. */
-function unifi_account_http_get(#[\SensitiveParameter] string $key, string $nextToken = ''): array
+function unifi_account_read_url(string $resource, string $nextToken = ''): string
 {
-    unifi_api_key($key);
+    if (!in_array($resource, ['sites', 'hosts'], true)) throw new UnifiReadError('invalid_response');
     if ($nextToken !== '' && (strlen($nextToken) > 512 || preg_match('/^[\x21-\x7e]+$/D', $nextToken) !== 1)) {
         throw new UnifiReadError('invalid_response');
     }
+    return 'https://api.ui.com/v1/' . $resource . '?pageSize=100' . ($nextToken === '' ? '' : '&nextToken=' . rawurlencode($nextToken));
+}
+
+function unifi_account_http_get(#[\SensitiveParameter] string $key, string $nextToken = '', string $resource = 'sites'): array
+{
+    unifi_api_key($key);
+    $url = unifi_account_read_url($resource, $nextToken);
     if (!function_exists('curl_init')) throw new UnifiReadError('reader_unavailable');
-    $url = 'https://api.ui.com/v1/sites?pageSize=100' . ($nextToken === '' ? '' : '&nextToken=' . rawurlencode($nextToken));
     $ch = curl_init($url); $body = ''; $tooLarge = false;
     curl_setopt_array($ch, [
         CURLOPT_HTTPGET => true, CURLOPT_FOLLOWLOCATION => false,
@@ -153,6 +159,40 @@ function unifi_account_site_id(mixed $value): bool
     return is_string($value) && preg_match('/^[A-Za-z0-9_-]{8,64}$/D', $value) === 1;
 }
 
+/** Drop all host fields except the canonical identity and friendly console name. */
+function unifi_account_host_names(callable $read): array
+{
+    $names = []; $cursors = []; $cursor = '';
+    for ($pageNumber = 0; $pageNumber < 10; $pageNumber++) {
+        $page = $read($cursor);
+        if (!is_array($page) || !is_array($page['data'] ?? null) || !array_is_list($page['data'])) throw new UnifiReadError('invalid_response');
+        foreach ($page['data'] as $host) {
+            if (!is_array($host) || !is_string($host['id'] ?? null)) throw new UnifiReadError('invalid_response');
+            try { $id = unifi_console($host['id']); }
+            catch (DomainException $e) { throw new UnifiReadError('invalid_response'); }
+            if (array_key_exists($id, $names) || count($names) >= 1000) throw new UnifiReadError('capacity_exceeded');
+            $state = is_array($host['reportedState'] ?? null) ? $host['reportedState'] : [];
+            $names[$id] = trim(unifi_text($state['name'] ?? '', 120));
+        }
+        $next = $page['nextToken'] ?? '';
+        if ($next === null || $next === '') return $names;
+        if (!is_string($next) || strlen($next) > 512 || preg_match('/^[\x21-\x7e]+$/D', $next) !== 1 || isset($cursors[$next])) throw new UnifiReadError('invalid_response');
+        $cursors[$next] = true; $cursor = $next;
+    }
+    throw new UnifiReadError('capacity_exceeded');
+}
+
+/** Read both complete lists before saving; names never participate in site ownership. */
+function unifi_account_discovery(callable $read): array
+{
+    $sites = unifi_account_sites(static fn(string $cursor): array => $read($cursor, 'sites'));
+    if ($sites === []) return [];
+    $names = unifi_account_host_names(static fn(string $cursor): array => $read($cursor, 'hosts'));
+    foreach ($sites as &$site) $site['host_name'] = $names[$site['host_id']] ?? '';
+    unset($site);
+    return $sites;
+}
+
 /** Retain only display-safe site fields; no raw provider payload or private addresses. */
 function unifi_account_sites(callable $read): array
 {
@@ -174,7 +214,9 @@ function unifi_account_sites(callable $read): array
                 $value = $stats[$field] ?? null;
                 $counts[$field] = is_int($value) && $value >= 0 ? $value : null;
             }
-            $sites[] = ['id' => $id, 'host_id' => $host, 'name' => unifi_text($meta['name'] ?? $meta['desc'] ?? '', 120) ?: 'Unnamed site',
+            $description = trim(unifi_text($meta['desc'] ?? '', 120));
+            $name = $description !== '' ? $description : trim(unifi_text($meta['name'] ?? '', 120));
+            $sites[] = ['id' => $id, 'host_id' => $host, 'name' => $name !== '' ? $name : 'Unnamed site',
                 'permission' => unifi_text($item['permission'] ?? '', 32), 'counts' => $counts];
         }
         $next = $page['nextToken'] ?? '';

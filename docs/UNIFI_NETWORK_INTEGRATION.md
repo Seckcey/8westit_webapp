@@ -142,3 +142,35 @@ were obtained. The earlier security-rejected local synthetic preview was not ret
 another surface. Changed desktop/mobile rendering and focus behavior remain an acceptance gate
 on a permitted preview or a separately authorized release. This follow-up has not been deployed;
 no production account key, mappings, credentials, monitoring setting or tenant data changed.
+
+## Site names and card directory — source changes, release pending (2026-09-25)
+
+Site Manager may return `meta.name=default` even when its console has a useful name. Discovery now
+reads both `/v1/sites` and `/v1/hosts` on the fixed `api.ui.com` HTTPS destination. Each list is bounded
+to ten pages and 1,000 records; cursor validation, response-size limits, TLS verification and GET-only
+transport remain enforced. Duplicate or malformed identities and incomplete pagination fail discovery.
+Only the sanitized `reportedState.name` is retained from host records, joined to the site's canonical
+`hostId` by exact equality. No IP/name guessing, raw host payloads or provider writes are involved.
+
+Useful site descriptions take precedence over internal site names. Generic, numeric or unnamed sites
+use the matched console name; unavailable names show a distinct site-ID suffix and an explicit
+unavailable label. Existing JSON snapshots remain readable without migration. A normal **Refresh
+discovered sites** after release populates their new `host_name` field. If either provider list fails,
+refresh preserves the complete saved inventory, successful timestamp and assignments and surfaces
+the error. A missing host match keeps the site with an empty console name instead of inventing one.
+
+The responsive directory presents one card per site, with title, mapping state, three saved counts,
+expandable identity and an explicitly labelled client selector. Missing counts say **Not reported**.
+Saved counts are not live Network health, and mapping state does not imply protection or connectivity.
+Mapped cards link to their client view and keep removal behind **Manage mapping** with confirmation.
+Search includes saved site and console names plus identities; existing filters and CSRF forms remain.
+
+Pure PHP regressions cover title precedence, exact host matching, escaping, projection minimization,
+pagination, transport allowlisting, unavailable names/counts and retained mapping IDs. The MySQL
+lifecycle suite covers enrichment without key/revision/mapping changes and failure after a successful
+site read without snapshot loss. Existing JavaScript contracts cover filters and pending forms.
+
+The user-owned Site Manager reference and populated production baseline were inspected in Chrome;
+screenshot capture now works. The rejected synthetic preview remains unused. Changed-card desktop,
+390px mobile, keyboard focus and signed-in post-refresh acceptance are reserved for the coordinator's
+authorized combined release. See the deployment receipt for owner activation and historical evidence.
