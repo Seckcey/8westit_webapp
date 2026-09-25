@@ -5,6 +5,10 @@ Client connections, customer-specific packages, one-computer installation and pr
 are accepted, including RPM-STEPH. The admin/tech authorization amendment is merged, deployed
 and verified; exact CI, deployment and post-release evidence is recorded below.
 The [roadmap](MILEPOST_PRODUCT_ROADMAP.md) is the authority for the current production revision.
+The selected-client dashboard's updated source/freshness/attention presentation shipped with the
+[September 25 Milepost release](deployment/UNIFI_ACCOUNT_SITES_RELEASE_2026_09_25.md).
+Signed-in product, directory and RPM client views rendered; RPM's provider detail status remained
+unknown, so this UI acceptance does not establish new endpoint protection.
 
 The September 22 [client/package creation contract](ATTENTION_AND_BITDEFENDER_CREATION.md)
 records the new creation controls and their release status. The [API capability inventory](BITDEFENDER_API_CAPABILITIES_2026-09-22.md)

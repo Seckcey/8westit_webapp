@@ -10,7 +10,13 @@ The operational Bitdefender scope includes customer creation and mapping, packag
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-09-24 UTC.
+Last revised: 2026-09-25 UTC.
+
+The [UniFi account-sites and provider dashboard release](deployment/UNIFI_ACCOUNT_SITES_RELEASE_2026_09_25.md)
+is live at `1cb227bfe009abbb4dbbb3613d52ccdd5c50d9f3`. The protected migration is verified
+with both new tables empty; the signed-in UniFi and Bitdefender pages render. Account-wide
+Site Manager discovery still needs a permitted key and explicit site-to-client mappings.
+Detailed UniFi Network inventory continues to use the existing per-client credential.
 
 ### UniFi Network customer connections — deployed; RPM live inventory verified
 
@@ -163,8 +169,12 @@ See the [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md)
 
 ### Current production and Westy MSP workflow
 
-Milepost is deployed at `ccc8f72c1372afb0607b9a3b992912cfd52371a1`.
-Use `expected_current_sha=ccc8f72c1372afb0607b9a3b992912cfd52371a1`, after fresh verification.
+Milepost is deployed at `1cb227bfe009abbb4dbbb3613d52ccdd5c50d9f3`.
+Use `expected_current_sha=1cb227bfe009abbb4dbbb3613d52ccdd5c50d9f3`, after fresh verification.
+The preceding production revision `144ee6666a936eb1a88459ba3ef7b5eff495fcd0` and the
+earlier `ccc8f72c1372afb0607b9a3b992912cfd52371a1` are historical. The current
+release's CI, protected migration/deployment, zero-delta post-audit and live checks are in
+the [release record](deployment/UNIFI_ACCOUNT_SITES_RELEASE_2026_09_25.md).
 The [Linux command correction](deployment/LINUX_COMMAND_CAPABILITY_FIX_2026_09_24.md) shipped in
 PR #539 as Linux 0.2.2-1. Actual isolated command job 6676 passed, and signed upgrade job 6683
 successfully advanced Coastline directly from 0.2.0 to 0.2.2 with its identity preserved.
