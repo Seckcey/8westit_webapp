@@ -1,13 +1,22 @@
-# Milepost — RMM (Remote Monitoring & Management)
+<p align="center">
+  <img src="portal/public/assets/brand/milepost-logo-horizontal-20260907.png" alt="Milepost, part of 8 West IT 365" width="760">
+</p>
+
+# Milepost
+
+**Remote monitoring and management for IT teams, within 8 West IT 365.** Milepost brings managed-device status, alerts, inventory, diagnostics, and technician-led remote support into one workspace. It is built and used by **8 West IT**.
+
+- [Explore 8 West IT 365](https://8westit.com/8-west-it-365/) for the suite and Milepost overview.
+- [Sign in to Milepost](https://support.8westit.com/login.php) if you already have access.
+- [Contact 8 West IT](https://8westit.com/#contact) about the product or managed IT services.
+
+This is proprietary commercial software. The repository is private; access and deployments are managed by 8 West IT. Closed source, all rights reserved.
 
 > **IT 365 checkpoint — September 24, 2026 UTC:** automatic MSP onboarding is enabled.
 > Read the [suite stopping point](docs/IT_365_STOPPING_POINT_2026_09_24.md) for current scope,
 > accepted releases, remaining customer inputs and separate follow-up work.
 
 For Bitdefender client setup, role permissions, installation and verification, use the [operations runbook](docs/BITDEFENDER_OPERATIONS.md). Current release evidence belongs in the [authoritative roadmap](docs/MILEPOST_PRODUCT_ROADMAP.md).
-
-**Milepost** is a proprietary, commercial RMM by **8 West IT** (a DBA of 8 West Ventures, LLC) — a platform to track client
-computers and remote into them for support. *Every endpoint, every mile.* Closed source, all rights reserved.
 
 > **Deploying it? Follow [DEPLOYMENT.md](DEPLOYMENT.md)** — a detailed, step-by-step guide
 > (DNS → relay → portal → agent → remote-in). This README is the architecture overview.
