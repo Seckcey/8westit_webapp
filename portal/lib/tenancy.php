@@ -142,6 +142,7 @@ function tenant_scoped_tables(): array
         'bitdefender_customer_deployments',
         'bitdefender_deployment_events',
         'bitdefender_deployments',
+        'business_customer_signups',
         'central_device_accounts',
         'clients',
         'maintenance_windows',

@@ -68,6 +68,7 @@ on:
           - managed_customer_outbox
           - managed_customer_identity_outbox
           - managed_providers
+          - business_customer_signups
           - westy_failure_outbox
           - westy_diagnostics
           - westy_diag_followups

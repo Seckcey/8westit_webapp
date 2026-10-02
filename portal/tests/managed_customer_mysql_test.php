@@ -257,6 +257,7 @@ try {
     }
     foreach ([
         'bootstrap.php',
+        'customer_signup.php',
         'tenancy.php',
         'managed_customer.php',
         'suite_managed_provider.php', 'managed_customer_identity_v2.php',
