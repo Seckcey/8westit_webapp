@@ -22,7 +22,9 @@ refused mpm_is_known_id 'business_customer_signups;id'
 refused bash tools/deploy/build_migration.sh "$sha" business_customer_signups_typo "$WORK/rejected"
 cp "$payload" "$WORK/tampered.sql"
 printf '\n-- changed\n' >> "$WORK/tampered.sql"
+# shellcheck disable=SC2016 # the child shell expands its positional parameter
 refused bash -c 'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_verify_file business_customer_signups "$1"' _ "$WORK/tampered.sql"
+# shellcheck disable=SC2016 # PHP variables are literal shell arguments
 php -r '$p=$argv[1];$m=json_decode(file_get_contents($p),true);$m["migrationId"]="managed_providers";file_put_contents($argv[2],json_encode($m));' "$manifest" "$WORK/wrong.json"
 refused php tools/deploy/business_customer_signup_migration.php validate-manifest --manifest "$WORK/wrong.json"
 export MP_RELEASE_MODE=migrate MP_MIGRATION_MODE=apply MP_MIGRATION_SELECTION=business_customer_signups
