@@ -45,7 +45,8 @@ SELECT grant. Each application's new signup gate was enabled. Milepost's empty
 database-port setting was normalized to integer `3306` only after proving the
 same server endpoint; unrelated protected config values were preserved.
 
-The reviewed `8west-customer-signups.timer` and root worker are active. The existing
+The reviewed `8west-customer-signups.timer` is active and its root worker completes
+successfully. The existing
 suite onboarding timer remains active. Safeharbor's report scheduler passed its
 active-evidence check after a narrowly scoped config-hash rebind; its customer,
 recipient, schedule, original delivery evidence and cron were preserved. This
@@ -85,6 +86,12 @@ canonicals/sitemap/links and the existing attribution-preserving `/365` redirect
 Four public files matched byte-for-byte. The homepage matched after reversing only
 Cloudflare's existing email-protection transformation; no cache-buster was used.
 
+The coordinator's live browser acceptance passed at desktop `1280x900` and phone
+`390x844`: homepage, chooser, business page, desktop/mobile START HERE navigation
+and exact business/MSP/portal destinations. There was no horizontal overflow or
+console warning/error; the business page's keyboard skip link focused main.
+The viewport override was reset and the existing administrator session preserved.
+
 Retain website rollback
 `/srv/8west/www/8westit.com/releases/app-discovery-20260927T203759Z-c417d6e`.
 For application rollback, disable new signup/its worker, restore the retained
@@ -104,7 +111,9 @@ and additive schema. Website rollback alone does not revoke customer access.
   acceptance/website fields describe that earlier checkpoint, not the final state.
 - `/srv/8west/backups/business-signup-publication-20261002T140903Z`: exact private
   customer/OIDC acceptance, before/after website inventories, overlay archive,
-  publication receipt and public verification. Access is restricted to root.
+  publication receipt, public verification and supplemental final acceptance.
+  Publication-time pending fields remain historical; the supplement records later
+  browser/documentation completion. Access is restricted to root.
 
 Use the [Milepost runbook](../BUSINESS_SUPPORT_ENROLLMENT.md),
 [ID worker/activation runbook](https://github.com/Seckcey/8_west_id/blob/94f6fc3332ebec327a78d49b8a400398fae1d9d6/docs/business-customer-signup.md),
