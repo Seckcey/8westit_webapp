@@ -56,8 +56,10 @@ test('the driver JS speaks only to the diag endpoint, with the closed action voc
   assert.deepEqual([...new Set(fetches)], ['api/assistant_diag.php'],
     'the session JS calls only the diagnostics endpoint');
   const actions = [...JS.matchAll(/post\('([a-z]+)'/g)].map((m) => m[1]).sort();
-  assert.deepEqual(actions, ['abort', 'approve', 'deny', 'followup', 'poll', 'start'],
-    'actions stay inside start/poll/approve/deny/abort/followup');
+  assert.deepEqual(actions, ['abort', 'approve', 'deny', 'followup', 'poll', 'snapshot', 'start'],
+    'actions stay inside start/poll/snapshot/approve/deny/abort/followup');
+  assert.match(JS, /readOnly \? post\('snapshot', params\) : post\('poll', params\)/,
+    'saved queue evidence selects the read-only snapshot action');
 });
 
 test('approval integrity: sha256 rides the approve click, behind a browser confirm', () => {

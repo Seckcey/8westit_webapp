@@ -3,7 +3,7 @@
   'use strict';
   var root = document.getElementById('westy-queue');
   if (!root) return;
-  var current = null, busy = false;
+  var current = null, sequence = 0, reading = null, writing = null;
   var error = document.getElementById('westy-queue-error');
   function node(tag, text, className) {
     var el = document.createElement(tag); el.textContent = text;
@@ -59,15 +59,32 @@
     }
   }
   async function request(action, extra) {
-    if (busy) return; busy = true;
+    var snapshot = action === 'snapshot';
+    var safety = ['pause', 'stop', 'skip', 'deny'].includes(action);
+    if (snapshot && (reading || writing)) return;
+    if (!snapshot && writing && (!safety || writing.action === action)) return;
+    // A safety click must never wait for, or disappear behind, a slow status read.
+    // A later control also supersedes a pending approval response in this browser.
+    if (!snapshot && reading) { reading.abort(); reading = null; }
+    var controller = new AbortController(), id = ++sequence;
+    if (snapshot) reading = controller; else writing = { id: id, action: action };
+    var timeout = setTimeout(function () { controller.abort(); }, 20000);
     var body = new URLSearchParams(Object.assign({ action: action, queue_id: root.dataset.queue, csrf: root.dataset.csrf }, extra || {}));
     try {
-      var response = await fetch('api/assistant_queue.php', { method: 'POST', credentials: 'same-origin', body: body });
+      var response = await fetch('api/assistant_queue.php', { method: 'POST', credentials: 'same-origin', body: body, signal: controller.signal });
       var data = await response.json();
+      if (id !== sequence) return;
       if (!response.ok || !data.ok) throw new Error(data.error || 'Westy could not confirm the request.');
       error.hidden = true; render(data);
-    } catch (e) { error.textContent = e.message; error.hidden = false; }
-    finally { busy = false; }
+    } catch (e) {
+      if (id !== sequence) return;
+      error.textContent = e.name === 'AbortError' ? 'The request timed out. Saved work remains tracked; refresh its status before retrying.' : e.message;
+      error.hidden = false;
+    } finally {
+      clearTimeout(timeout);
+      if (reading === controller) reading = null;
+      if (writing && writing.id === id) writing = null;
+    }
   }
   root.addEventListener('click', function (event) {
     var b = event.target.closest('button[data-command]'); if (!b || !current) return;

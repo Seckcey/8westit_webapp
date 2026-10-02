@@ -279,7 +279,8 @@
 
   function poll() {
     if (stopped || !sessionId) return;
-    post(readOnly ? 'snapshot' : 'poll', { session_id: sessionId }).then(function (res) {
+    var params = { session_id: sessionId };
+    (readOnly ? post('snapshot', params) : post('poll', params)).then(function (res) {
       if (res.http === 200 && res.j && res.j.ok) {
         render(res.j);
         pollSoon();

@@ -16,9 +16,26 @@ const shots=process.env.MP_WESTY_QUEUE_SCREENSHOTS||path.join(os.tmpdir(),'mp-we
 const port=Number(process.env.MP_WESTY_QUEUE_PREVIEW_PORT||(process.argv.includes('--serve')?18975:18976));
 const base='http://127.0.0.1:'+port;
 const serve=process.argv.includes('--serve');
-let server,browser; const errors=[]; let checks=0;
+let server,browser,stderr=''; const errors=[]; let checks=0;
 function check(v,label){assert.ok(v,label);checks++;console.log('PASS '+label);}
 function sourceFunction(source,name){const start=source.indexOf('function '+name+'(');assert.ok(start>=0,name);const end=source.indexOf('\nfunction ',start+1);return source.slice(start,end<0?source.length:end).split('\n/**')[0];}
+async function preemptSnapshot(page, action, label, expected, width) {
+ let release, seen;const held=new Promise(resolve=>{release=resolve;});const arrived=new Promise(resolve=>{seen=resolve;});let intercepted=false, sent=false;
+ const handler=async route=>{
+  const a=new URLSearchParams(route.request().postData()||'').get('action');
+  if(a===action) sent=true;
+  if(a==='snapshot'&&!intercepted){intercepted=true;seen();await held;await route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,queue:{status:'running',message:'STALE RESPONSE'},items:[],approval:null})}).catch(()=>{});return;}
+  await route.continue();
+ };
+ await page.route('**/api/assistant_queue.php',handler);
+ await page.clock.runFor(5100);await arrived;
+ await page.getByRole('button',{name:label,exact:true}).click();
+ await page.getByRole('heading',{name:'Queue '+expected,exact:true}).waitFor();
+ check(sent,'delayed status read cannot drop '+action+' '+width);
+ release();await page.clock.runFor(100);
+ check(await page.locator('#westy-queue-state').textContent()==='Queue '+expected,'stale read cannot overwrite '+action+' '+width);
+ await page.unroute('**/api/assistant_queue.php',handler);
+}
 const shell=`<?php
 session_start();define('MP_ASSET_VER','test');
 function db():PDO {static $db;if(!$db){$db=new PDO('sqlite:'.__DIR__.'/fixture-'.session_id().'.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
@@ -107,14 +124,14 @@ try {
  await writeFile(path.join(root,'lib','csrf.php'),'<?php\n'+['csrf_token','csrf_check'].map(n=>sourceFunction(auth,n)).join('\n'));
  const queue=await readFile(path.join(portal,'lib','westy_alert_queue.php'),'utf8');
  await writeFile(path.join(root,'lib','queue-readers.php'),'<?php\n'+['westy_queue_get','westy_queue_assert_owner','westy_queue_snapshot'].map(n=>sourceFunction(queue,n)).join('\n'));
- for(const name of ['render','auth','tenancy','realtime','patch','westy_workflow','westy_alert_queue','westy_diag_driver']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
+ for(const name of ['render','auth','ai','tenancy','realtime','patch','job_dispatch','westy_failure','westy_diag','westy_workflow','westy_alert_queue','westy_diag_driver']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
  for(const name of ['alert_ignore','work_queue','activity_events','operator_language','westy_queue_policy']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
  for(const name of ['work_queue','westy_queue','westy_diag']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
  await copyFile(path.join(portal,'public','api','assistant_queue.php'),path.join(root,'public','api','assistant_queue.php'));
  await copyFile(path.join(portal,'public','api','assistant_diag.php'),path.join(root,'public','api','assistant_diag.php'));
  await cp(path.join(portal,'public','assets'),path.join(root,'public','assets'),{recursive:true});
  server=spawn(process.env.MP_PHP_BINARY||'php',['-d','session.save_path='+path.join(root,'sessions'),'-S',(serve?'0.0.0.0:':'127.0.0.1:')+port,'-t',path.join(root,'public')],{stdio:['ignore','ignore','pipe']});
- let stderr='';server.stderr.on('data',v=>stderr+=v);
+ server.stderr.on('data',v=>stderr+=v);
  let ready=false;
  for(let i=0;i<50;i++){try{const r=await fetch(base+'/work_queue.php');if(r.ok){ready=true;break;}else stderr+=await r.text();}catch{}await new Promise(r=>setTimeout(r,100));}
  assert.ok(ready,stderr);
@@ -155,14 +172,15 @@ try {
    const before=await (await context.request.post(api,{form:data})).json();
    const after=await (await context.request.post(api,{form:data})).json();
    check(JSON.stringify(before)===JSON.stringify(after),'snapshot polling does not advance queue '+width);
-   await page.getByRole('button',{name:'Pause',exact:true}).click();await page.getByRole('heading',{name:'Queue paused'}).waitFor();
+   await page.clock.install();
+   await preemptSnapshot(page,'pause','Pause','paused',width);
    check(await page.getByRole('button',{name:'Approve this action once'}).isDisabled(),'paused queue cannot approve '+width);
    await page.getByRole('button',{name:'Resume',exact:true}).click();await page.getByRole('heading',{name:'Queue running'}).waitFor();
    await page.getByRole('button',{name:'Approve this action once'}).click();await page.getByRole('heading',{name:'Approved — waiting for revalidation'}).waitFor();
    check(await page.getByRole('button',{name:'Approve this action once'}).isDisabled(),'accepted proposal cannot be clicked again '+width);
    await page.reload();await page.getByRole('heading',{name:'Approved — waiting for revalidation'}).waitFor();
    check(true,'saved queue resumes same approval after reload '+width);
-   await page.getByRole('button',{name:'Stop queue',exact:true}).click();await page.getByRole('heading',{name:'Queue stopped'}).waitFor();
+   await preemptSnapshot(page,'stop','Stop queue','stopped',width);
    await context.setExtraHTTPHeaders({'X-Fixture-Busy':'1'});
    await page.getByRole('link',{name:'View saved session'}).click();
    await page.getByText('Saved synthetic queue evidence. A report alone does not verify recovery.',{exact:true}).waitFor();
@@ -173,4 +191,4 @@ try {
   check(errors.length===0,'no unexpected browser errors: '+JSON.stringify(errors));check(!/PHP (Warning|Fatal|Parse)/.test(stderr),'no PHP errors: '+stderr.slice(-400));
   console.log('Westy queue browser: '+checks+' passed. Screenshots '+shots);
  }
-} finally {await browser?.close();server?.kill();await rm(root,{recursive:true,force:true});}
+} catch(error) { console.error(stderr.slice(-5000)); console.error(errors); const page=browser?.contexts()[0]?.pages()[0]; if(page){console.error(await page.locator('body').innerText());await page.screenshot({path:path.join(shots,'failure.png'),fullPage:true});} throw error; } finally {await browser?.close();server?.kill();await rm(root,{recursive:true,force:true});}

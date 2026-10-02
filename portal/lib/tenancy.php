@@ -633,6 +633,16 @@ function tenant_device_has_execution_fence(PDO $pdo, int $agentId): bool
     return $q->fetchColumn()!==false;
 }
 
+/** Same current-owner boolean exception as execution fences; exposes no former tenant evidence. */
+function tenant_device_has_queue_fence(PDO $pdo, int $agentId): bool
+{
+    $q=$pdo->prepare('SELECT i.id FROM westy_alert_queue_items i JOIN agents a ON a.id=i.agent_id
+        WHERE a.id=? AND a.tenant_id=? AND i.session_id IS NOT NULL LIMIT 1'
+        . ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
+    $q->execute([$agentId,tenant_require()]);
+    return $q->fetchColumn()!==false;
+}
+
 /**
  * THE PREFERRED PUBLIC API: run $fn with $tenantId bound, unbinding in a `finally`.
  *

@@ -64,9 +64,7 @@ function westy_queue_device_fenced(PDO $pdo, int $agentId): bool
     if (!westy_queue_installed($pdo)) return false;
     // Device IDs are globally unique. This boolean reveals no former tenant data and, like
     // tenant_device_has_execution_fence, must not lose a fence after a device changes tenant.
-    $q = $pdo->prepare('SELECT i.id FROM westy_alert_queue_items i JOIN agents a ON a.id=i.agent_id WHERE a.id=? AND a.tenant_id=? AND i.session_id IS NOT NULL LIMIT 1'.westy_queue_lock_suffix($pdo));
-    $q->execute([$agentId,tenant_require()]);
-    return $q->fetchColumn() !== false;
+    return tenant_device_has_queue_fence($pdo,$agentId);
 }
 
 function westy_queue_assert_start_free(PDO $pdo): void

@@ -11,6 +11,7 @@ const MP_WAQ_MIGRATION_EXEC_SHA256 = '9b0688d7fe0f19f1219cf8853ad9dea1007e731737
 const MP_WAQ_MIGRATION_MODE = '100644';
 const MP_WAQ_MIGRATION_SIZE_BYTES = 4036;
 const MP_WAQ_MIGRATION_MAX_BYTES = 65536;
+const MP_WAQ_CATALOG_SHA256 = '58f4758ba61b22b370efb806ee0ee7a0f60deb6dafcb0bc2a19aadb3d1f63fa3';
 const MP_WAQ_MIGRATION_LOCK = 'milepost:migration:westy_alert_queue';
 const MP_WAQ_APPLY_CONFIRMATION = 'APPLY MILEPOST WESTY ALERT QUEUE MIGRATION';
 const MP_WAQ_TOOL_SYNC_CONFIRMATION_PREFIX = 'SYNCED MILEPOST WESTY ALERT QUEUE TOOLS FOR ';
@@ -46,7 +47,7 @@ function waq_payload_errors(string $sql, bool $requireExactBytes = false): array
 function waq_expected_tables(string $schema): array
 {
     $json=file_get_contents(__DIR__.'/westy_alert_queue_migration_catalog.json');
-    if (!is_string($json) || !hash_equals('58f4758ba61b22b370efb806ee0ee7a0f60deb6dafcb0bc2a19aadb3d1f63fa3',hash('sha256',$json))) throw new RuntimeException('Queue schema catalog failed its integrity check');
+    if (!is_string($json) || !hash_equals(MP_WAQ_CATALOG_SHA256,hash('sha256',$json))) throw new RuntimeException('Queue schema catalog failed its integrity check');
     return json_decode(str_replace('@schema@',$schema,$json),true,64,JSON_THROW_ON_ERROR);
 }
 function waq_migration_snapshot(PDO $pdo, string $schema): array
