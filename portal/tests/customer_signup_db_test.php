@@ -33,7 +33,9 @@ for($prefix=0;$prefix<=count($statements);$prefix++) {
 $check(bsc_apply($root,$migration)['resumed_from']==='FINAL','exact final migration replay is inert');
 $root->exec('ALTER TABLE business_customer_signups ADD unexpected_column INT NULL');
 $check($refused(fn()=>bsc_apply($root,$migration)),'migration refuses structural drift');
-$root->exec('ALTER TABLE business_customer_signups DROP unexpected_column');
+// Rebuild only this still-empty disposable fixture. MySQL ALTER rewrites CHECK charset metadata.
+$root->exec('DROP TABLE business_customer_signups');
+bsc_apply($root,$migration);
 $root->query("SELECT GET_LOCK('milepost:business-signup-migration',0)");
 $otherConnection=new PDO($dsn,getenv('CUSTOMER_SIGNUP_TEST_USER')?:'root',getenv('CUSTOMER_SIGNUP_TEST_PASS')?:'root',$options);
 $check($refused(fn()=>bsc_apply($otherConnection,$migration)),'concurrent migration cannot acquire the advisory lock');
