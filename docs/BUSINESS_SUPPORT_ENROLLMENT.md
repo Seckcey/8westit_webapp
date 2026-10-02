@@ -1,36 +1,42 @@
-# Reviewed business support enrollment
+# Automatic business customer signup
 
-The website's business signup requests are reviewed by an administrator of the existing `8west` provider at `/support_enrollments.php`. This is a customer intake workflow, separate from an MSP's paid IT 365 signup. It does not create a new provider, collect payment, send an invitation, enroll devices, or activate a support agreement.
+The public business signup at `https://id.8westit.com/customer-signup.php` verifies an email, automatically creates one client under the existing literal `8west` provider, connects the customer portal and lets the owner choose a password. No staff review, per-customer allowlist edit or manual invitation is required. MSP signup remains the separate subscription/workspace flow.
 
-## Enablement and deployment
+Milepost owns the client UUID and source events; ID owns email proof, identity and customer-only grants; Safeharbor owns the portal binding. Signup does not buy a service agreement, provision devices, schedule reports, create invoices or perform repairs.
 
-This feature defaults off. After the website private library/inbox is deployed on the same host and runtime permissions are verified, add the following to protected Milepost configuration:
+## Trusted bridge
 
-```php
-'support_enrollment' => [
-    'enabled' => true,
-    'library_path' => '/srv/8west/www/8westit.com/current/private/support-enrollment.php',
-],
-```
+ID's root-run worker invokes `portal/cron/customer_signup.php create` with verified signup ID, frozen business/email and verification timestamp on stdin. Public input cannot select provider, UUID, identity slug or role. The adapter uses `milepost_signup_worker` from a root-owned 0600 file outside the application. It locks the active `8west` provider, refuses existing companies/contacts and atomically writes the client, identity binding, v1/v2 outboxes and immutable `business_customer_signups` provenance.
 
-The path is trusted server configuration, never a request parameter. The website library loads its existing protected inquiry configuration and derives the separate `enrollments/` sibling of `queue/`. Both PHP applications and the existing staff-notification worker must use the same authorized Unix identity (`www-data` in the established website deployment): directory 0700, records and lock 0600. Verify this on the actual release host; do not make the directory world-readable to compensate for a mismatch. The library and inbox stay outside every document root. Deploy the website private library before enabling this route, and publish the homepage CTA only when this staff path is ready. No schema migration is introduced.
+The identity slug is `customer-` plus the first 24 characters of the random signup ID. Replays must match frozen facts and return the same client; concurrent callers serialize on the provider lock. Existing clients are never adopted or overwritten.
 
-## Review and handoff
+Dispatchers gain one route for this exact provenance while `customer_signup.enabled` is true. They still prove source lineage. Existing allowlists and historical held records retain their behavior. Receiver acceptance is distinct from portal readiness: ID waits for stored identity evidence and an actual Safeharbor binding.
 
-1. Open **Clients & computers → Review business signup requests**. Only the current active `8west` tenant's administrator may read or mutate the inbox. Other MSP administrators and customer/technician accounts are refused.
-2. Verify the requester's authority and email separately. Check for an existing client; duplicate or conflicting existing customers require operator resolution, not another customer creation. Enter the permanent identity slug and review the frozen business/report/owner contact. The website cannot choose the provider, role, UUID or slug.
-3. Confirm the verified contact and approve. A signed, actor-bound, expiring session plan must still match the request. The existing transaction creates one client, immutable identity binding, Safeharbor outbox event and ID outbox event. Creation does not imply delivery of either event.
-4. Confirm existing worker configuration admits this exact customer and observe successful Safeharbor and ID delivery. At `https://id.8westit.com/customer-setup.php`, select the same business and finish existing ID projection/lifecycle setup. Any disabled gate or customer allowlist requires the established protected operator procedure; do not widen it to all customers for convenience.
-5. Verify the Safeharbor binding and expected customer-only access, then use the separate **Send customer invitation** action in ID after confirming the immutable recipient. Transport acceptance is not inbox delivery or invitation acceptance. The customer must accept their own invitation and verify `https://safeharbor.8westit.com/portal/` shows only their business. Agree service/billing and complete device onboarding separately.
+Partial failures retry from committed evidence. A lost acknowledgment cannot create another client. Dead letters, conflicting facts, removed clients or provider suspension stay held. Never delete provenance or change identifiers to force recovery.
 
-The queue deliberately says **Customer created — access handoff remains** after step 3. It does not infer portal readiness from a database row or email status. Declining a pending request creates no customer or message; follow up separately when appropriate.
+## Configuration and grants
 
-## Interrupted approval and rollback
+Protected config adds `customer_signup.enabled` and `customer_signup.database_config_path`, normally `/srv/8west/apps/milepost/shared/customer-signup-db.php`. That root-owned 0600 file returns exact ordered keys `host,port,name,charset,user,pass`. Host/port/name match the app database; charset is `utf8mb4`; user is `milepost_signup_worker`. Generate and store the password only on the server.
 
-The inbox lock serializes approval and intake. A durable `creating` intent is saved before the database transaction. If a final inbox write fails after commit, use **Recover approval status**. Recovery checks the exact customer slug, request marker, frozen contacts, immutable binding and original v1/v2 event evidence. It adopts only that committed customer. If no binding committed, recovery returns to a fresh review; it never silently creates a customer. Conflicting/missing evidence remains an operator error. Do not manually remove an intent or edit a customer's request marker to force recovery.
+The account receives:
 
-Disable the feature and restore the prior application release for rollback. Preserve the private inbox, committed clients, bindings and outboxes; UI rollback does not undo customer creation or an invitation sent separately by ID. Coordinate website rollback so the public form does not advertise an unavailable review route. Back up the private inbox with the existing protected application backup and verify restore/permissions before activation. Retention is reviewed operator work; this workflow does not automatically delete approvals or pending requests.
+- SELECT on tenants, clients, managed_customer_outbox, managed_customer_identity_bindings, managed_customer_identity_outbox and business_customer_signups.
+- Column SELECT on agents(id,client_id) and enrollment_keys(id,client_id,is_active,expires_at).
+- INSERT on clients, both outboxes, identity bindings, signup provenance and audit_log.
+- UPDATE only clients(suite_customer_id,suite_customer_version), plus database LOCK TABLES for MySQL locking reads.
+
+No general UPDATE, DELETE, DDL, user management or grant authority. Existing dispatch identities remain separate.
+
+## Migration, release and rollback
+
+Install `portal/db/migrations/2026-10-02_business_customer_signups.sql` after the existing customer/identity outbox migrations. It adds one table and three trusted-writer/immutable triggers without changing existing rows. The INSERT guard requires the exact worker session and matching fresh source/binding facts. The base schema historically omits the outbox foundation, so fresh installs must follow that migration chain.
+
+Keep signup disabled. Preflight requires the new table/three triggers absent, healthy existing source guards, exclusive release ownership and a fresh application/config/trigger-inclusive DB/grant backup with scratch restore proof. Apply exact archived reviewed SQL as the established migration owner. Verify its hash, constraints, trigger bodies/definers and unchanged existing counts. Interrupted DDL is a held partial state; inspect before recovery, never blindly replay or drop populated objects.
+
+Deploy reviewed source and restricted credentials before enabling ID signup. Follow the existing release lock and service-only procedure, accounting for every source change since production. ID's business-signup runbook owns worker scheduling and cross-app activation order.
+
+Rollback disables new signup/ID worker and restores prior app/config versions while preserving clients, bindings, outboxes and the additive schema. Website rollback never deletes customer state. Retain historical delivery holds.
 
 ## Validation
 
-`php portal/tests/managed_customer_operator_test.php` includes real SQLite transactions for provider/role denial, changed contact refusal, single v1/v2 event creation, repeated approval, database rollback, lost final-file acknowledgment recovery and decline behavior. Website tests exercise the real file store separately. Test containers belong on isolated Coastline copies with synthetic data, never the desktop or a production queue. Production release acceptance additionally requires exact release identity, permissions, current worker gates, rollback and signed-in customer portal verification.
+`portal/tests/customer_signup_db_test.php` uses a disposable signup_test* MySQL DB and the actual restricted account. It covers strict input, immutable replay, existing-customer conflict, transactional rollback, five concurrent real CLI calls, suspended provider and untouched historical held rows. ID's cross-repository integration test exercises both local CLIs, real receiver validators/stores, projection/lifecycle and the independent portal reader. Container tests run on Coastline. Live acceptance additionally requires owned email proof and signed-in portal access.

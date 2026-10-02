@@ -177,9 +177,6 @@ foreach ($clients as $c) if (is_string($createdRequest) && (string)$c['id'] === 
 $addQuery = 'add=1' . ($fromOnboarding ? '&onboarding=1' : '') . ($returnToDeploy ? '&return=deploy' : '');
 layout_header('Clients & computers', $user);
 ?>
-<?php if ($isAdmin && (cfg('support_enrollment', [])['enabled'] ?? false) === true && mp_managed_customer_active_tenant_slug(db(),tenant_require()) === '8west'): ?>
-<p><a class="btn-sm btn-ghost" href="support_enrollments.php">Review business signup requests →</a></p>
-<?php endif; ?>
 <link rel="stylesheet" href="assets/css/setup.css?v=<?= e(MP_ASSET_VER) ?>">
 <div class="page-head"><div><p class="setup-eyebrow">THE BUSINESSES YOU SUPPORT</p><h2>Clients &amp; computers</h2></div>
   <div class="clients-toolbar"><a class="btn-ghost" href="computers.php">All computers</a><?php if ($isAdmin): ?><a class="btn-primary" href="clients.php?<?= e($addQuery) ?>#add-client">+ Add client</a><?php endif; ?></div>

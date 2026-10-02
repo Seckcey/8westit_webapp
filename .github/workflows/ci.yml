@@ -668,6 +668,15 @@ jobs:
           php -v
           php -r 'exit((version_compare(PHP_VERSION, "8.3", ">=") && version_compare(PHP_VERSION, "8.4", "<")) ? 0 : 1);'
 
+      - name: Test automatic customer signup with restricted database account
+        shell: bash
+        env:
+          CUSTOMER_SIGNUP_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=signup_test_milepost;charset=utf8mb4
+          CUSTOMER_SIGNUP_TEST_PASS: milepost-ci-throwaway
+        run: |
+          mysql --protocol=tcp -h 127.0.0.1 -uroot -pmilepost-ci-throwaway -e 'CREATE DATABASE signup_test_milepost CHARACTER SET utf8mb4 COLLATE utf8mb4_bin'
+          sudo --preserve-env=CUSTOMER_SIGNUP_TEST_DSN,CUSTOMER_SIGNUP_TEST_PASS php portal/tests/customer_signup_db_test.php
+
       - name: Run the two-tenant executed isolation suite (PHP + MySQL 8.0.46)
         shell: bash
         env:

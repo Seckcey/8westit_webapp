@@ -10,6 +10,11 @@
  */
 
 return [
+    // Verified ID signups only; existing dispatch switches/transports remain required.
+    'customer_signup' => [
+        'enabled' => false,
+        'database_config_path' => null, // Root-readable mode 0600, dedicated milepost_signup_worker.
+    ],
     // --- Database (from cPanel > MySQL Databases) ---
     'db' => [
         'host' => 'localhost',

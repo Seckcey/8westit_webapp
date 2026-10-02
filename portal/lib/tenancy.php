@@ -128,6 +128,7 @@ function tenant_scoped_tables(): array
 {
     return [
         'alert_deliveries',
+        'business_customer_signups',
         'alert_ignores',
         'alert_workflows',
         'android_device_operations',

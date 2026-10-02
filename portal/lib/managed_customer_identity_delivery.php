@@ -674,7 +674,9 @@ function mp_managed_customer_identity_dispatch_due(
 
     $tenantAllowed = in_array($tenantSlug, $allowlists['tenant_slugs'], true);
     $tenantWideAllowed = in_array($tenantSlug, $allowlists['tenant_wide_slugs'], true);
-    if (!$tenantAllowed || (!$tenantWideAllowed && $allowlists['customer_ids'] === [])) return $empty;
+    $signupAllowed = $tenantSlug === '8west' && (cfg('customer_signup',[])['enabled'] ?? null) === true;
+    if ($signupAllowed) require_once __DIR__ . '/customer_signup.php';
+    if ((!$tenantAllowed && !$signupAllowed) || (!$tenantWideAllowed && !$signupAllowed && $allowlists['customer_ids'] === [])) return $empty;
 
     $routeSql = [];
     $routeParameters = [];
@@ -685,6 +687,10 @@ function mp_managed_customer_identity_dispatch_due(
     }
     if ($tenantWideAllowed) {
         $routeSql[] = 'o.tenant_id=?';
+        $routeParameters[] = $tenantId;
+    }
+    if ($signupAllowed) {
+        $routeSql[] = 'EXISTS (SELECT 1 FROM business_customer_signups s WHERE s.tenant_id=? AND s.suite_customer_id=o.suite_customer_id)';
         $routeParameters[] = $tenantId;
     }
     $now = gmdate('Y-m-d H:i:s');
@@ -730,7 +736,8 @@ function mp_managed_customer_identity_dispatch_due(
                 $tenantId,
                 $tenantSlug,
                 $now,
-                $sender
+                $sender,
+                $signupAllowed
             ): ?array {
                 if (!hash_equals($tenantSlug, $lockedTenantSlug)) {
                     throw new TenantLifecycleInvalid('managed customer identity tenant route changed');
@@ -796,7 +803,8 @@ function mp_managed_customer_identity_dispatch_due(
                     $lockedAllowlists,
                     $lockedTenantSlug,
                     (string)$row['suite_customer_id']
-                ) === null) {
+                ) === null && !($signupAllowed && $lockedTenantSlug === '8west'
+                    && mp_customer_signup_allowed($transactionPdo,$tenantId,(string)$row['suite_customer_id']))) {
                     return null;
                 }
                 $event = mp_managed_customer_identity_delivery_event_from_row(

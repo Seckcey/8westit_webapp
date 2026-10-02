@@ -1066,7 +1066,9 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
 
     $tenantAllowed = in_array($tenantSlug, $allowlists['tenant_slugs'], true);
     $tenantWideAllowed = in_array($tenantSlug, $allowlists['tenant_wide_slugs'], true);
-    if (!$tenantAllowed || (!$tenantWideAllowed && $allowlists['customer_ids'] === [])) {
+    $signupAllowed = $tenantSlug === '8west' && (cfg('customer_signup',[])['enabled'] ?? null) === true;
+    if ($signupAllowed) require_once __DIR__ . '/customer_signup.php';
+    if ((!$tenantAllowed && !$signupAllowed) || (!$tenantWideAllowed && !$signupAllowed && $allowlists['customer_ids'] === [])) {
         return $empty;
     }
     $now = gmdate('Y-m-d H:i:s');
@@ -1079,6 +1081,10 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
     }
     if ($tenantWideAllowed) {
         $routeSql[] = 'o.tenant_id = ?';
+        $routeParameters[] = $tenantId;
+    }
+    if ($signupAllowed) {
+        $routeSql[] = 'EXISTS (SELECT 1 FROM business_customer_signups s WHERE s.tenant_id=? AND s.suite_customer_id=o.suite_customer_id)';
         $routeParameters[] = $tenantId;
     }
     $statement = tenant_prepare(
@@ -1112,7 +1118,8 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
                 $tenantId,
                 $tenantSlug,
                 $now,
-                $sender
+                $sender,
+                $signupAllowed
             ): ?array {
                 $lock = (string)$transactionPdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
                     ? tenant_prepare(
@@ -1170,11 +1177,13 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
                     $tenantSlug,
                     (string)$row['suite_customer_id']
                 );
+                if ($route === null && $signupAllowed && $tenantSlug === '8west'
+                    && mp_customer_signup_allowed($transactionPdo,$tenantId,(string)$row['suite_customer_id'])) $route = 'self_signup';
                 if ($route === null) {
                     return null;
                 }
                 mp_managed_customer_event_from_outbox_row($row, $tenantId, $tenantSlug);
-                if ($route === 'tenant_wide') {
+                if ($route === 'tenant_wide' || $route === 'self_signup') {
                     mp_managed_customer_prove_tenant_wide_lineage(
                         $transactionPdo,
                         $tenantId,
