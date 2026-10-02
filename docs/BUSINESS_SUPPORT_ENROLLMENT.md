@@ -27,6 +27,8 @@ The account receives:
 
 No general UPDATE, DELETE, DDL, user management or grant authority. Existing dispatch identities remain separate.
 
+Before enabling the new route, grant SELECT on business_customer_signups to the existing dedicated identity dispatcher named by managed_customer_identity_dispatch.db_user. Its existing tenant/binding SELECT and delivery-column UPDATE grants stay unchanged; it receives no signup DML. Verify the ordinary v1 runtime account can also read the new table. The restricted-account test first proves dispatch refuses without this read grant, then succeeds with it.
+
 ## Migration, release and rollback
 
 Install `portal/db/migrations/2026-10-02_business_customer_signups.sql` after the existing customer/identity outbox migrations. It adds one table and three trusted-writer/immutable triggers without changing existing rows. The INSERT guard requires the exact worker session and matching fresh source/binding facts. The base schema historically omits the outbox foundation, so fresh installs must follow that migration chain.

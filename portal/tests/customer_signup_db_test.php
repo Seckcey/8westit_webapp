@@ -62,7 +62,14 @@ $check((int)$root->query('SELECT COUNT(*) FROM clients')->fetchColumn()===1,'ref
 tenant_scope(1,fn()=>mp_active_tenant_write($root,1,fn($tx)=>mp_managed_customer_identity_create_client($tx,1,'Historical Held','historical-held','held@example.invalid','held@example.invalid')));
 $sent=[];$send=static function(string $body,?string &$error,?int &$status)use(&$sent):bool{$sent[]=json_decode($body,true);$status=200;return true;};
 $v1=tenant_scope(1,fn()=>mp_managed_customer_dispatch_due($root,10,$send));
-$v2=tenant_scope(1,fn()=>mp_managed_customer_identity_dispatch_due($root,10,$send));
+$root->exec("CREATE USER IF NOT EXISTS 'signup_identity_dispatch_test'@'%' IDENTIFIED BY 'synthetic-signup-only'");
+$root->exec("REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'signup_identity_dispatch_test'@'%'");
+foreach(['tenants','managed_customer_identity_bindings'] as $table)$root->exec("GRANT SELECT ON `$schema`.`$table` TO 'signup_identity_dispatch_test'@'%'");
+$root->exec("GRANT SELECT, UPDATE(attempts,error_code,http_status,next_attempt_at,delivered_at,dead_lettered_at) ON `$schema`.managed_customer_identity_outbox TO 'signup_identity_dispatch_test'@'%'");
+$dispatch=new PDO($dsn,'signup_identity_dispatch_test','synthetic-signup-only',$options);
+$check($refused(fn()=>tenant_scope(1,fn()=>mp_managed_customer_identity_dispatch_due($dispatch,10,$send))),'existing restricted dispatcher requires explicit provenance read grant');
+$root->exec("GRANT SELECT ON `$schema`.business_customer_signups TO 'signup_identity_dispatch_test'@'%'");
+$v2=tenant_scope(1,fn()=>mp_managed_customer_identity_dispatch_due($dispatch,10,$send));
 $check($v1['sent']===1 && $v2['sent']===1 && count($sent)===2,'only signup customer passes new automatic v1/v2 route');
 $check((int)$root->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE delivered_at IS NULL')->fetchColumn()===1
     && (int)$root->query('SELECT COUNT(*) FROM managed_customer_identity_outbox WHERE delivered_at IS NULL')->fetchColumn()===1,'historical held v1/v2 rows remain untouched');
