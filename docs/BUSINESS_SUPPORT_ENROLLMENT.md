@@ -2,6 +2,8 @@
 
 The public business signup at `https://id.8westit.com/customer-signup.php` verifies an email, automatically creates one client under the existing literal `8west` provider, connects the customer portal and lets the owner choose a password. No staff review, per-customer allowlist edit or manual invitation is required. MSP signup remains the separate subscription/workspace flow.
 
+Production activation and the completed controlled customer journey are recorded in the [2026-10-02 cross-app release acceptance](deployment/BUSINESS_SIGNUP_RELEASE_2026_10_02.md).
+
 Milepost owns the client UUID and source events; ID owns email proof, identity and customer-only grants; Safeharbor owns the portal binding. Signup does not buy a service agreement, provision devices, schedule reports, create invoices or perform repairs.
 
 ## Trusted bridge
