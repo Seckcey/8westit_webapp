@@ -740,6 +740,9 @@ return [
     // Westy alert -> ticket -> approved repair workflow. Separate, reviewed activation required.
     // Store a dedicated Safeharbor workflow key only in protected config, never in source.
     // auto_start entries: enabled, tenant_id, sponsor_user_id, exact rule_keys (max 20).
+    // Persistent staff-selected queues; migrate before enabling. Does not grant client/device scope.
+    // See docs/WESTY_ALERT_QUEUE.md for activation and rollback requirements.
+    'westy_queue' => ['enabled' => false],
     'westy_workflow' => [
         'enabled' => false,
         'hmac_secret' => '',

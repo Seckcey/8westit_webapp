@@ -9,6 +9,15 @@ $schema=$base.'_repair_'.bin2hex(random_bytes(3));
 $root=sys_get_temp_dir().'/mp-repair-'.bin2hex(random_bytes(6));
 mkdir($root.'/lib',0700,true); mkdir($root.'/config',0700,true);
 foreach (glob(__DIR__.'/../lib/*.php') as $file) copy($file,$root.'/lib/'.basename($file));
+if (defined('WESTY_QUEUE_TEST_BOOTSTRAP')) {
+    // External presence/provider seams only; queue, transactions and dispatcher execute unchanged.
+    $rt=file_get_contents($root.'/lib/realtime.php');
+    $rt=str_replace("\$p = rt_presence_one(\$agentId, \$tenantId);", "if (isset(\$GLOBALS['queue_presence_hook'])) { \$hook=\$GLOBALS['queue_presence_hook']; unset(\$GLOBALS['queue_presence_hook']); \$hook(); } return \$GLOBALS['queue_online'] ?? true;\n    \$p = rt_presence_one(\$agentId, \$tenantId);",$rt);
+    file_put_contents($root.'/lib/realtime.php',$rt);
+    $ai=file_get_contents($root.'/lib/ai.php');
+    $ai=str_replace('return ai_stub_complete($schema);',"if (isset(\$GLOBALS['queue_provider_hook'])) { \$hook=\$GLOBALS['queue_provider_hook']; unset(\$GLOBALS['queue_provider_hook']); \$hook(); } return \$GLOBALS['queue_provider_reply'] ?? ai_stub_complete(\$schema);",$ai);
+    file_put_contents($root.'/lib/ai.php',$ai);
+}
 $workflow=file_get_contents($root.'/lib/westy_workflow.php');
 $start=strpos($workflow,'function westy_workflow_send(string $body): array');
 $end=strpos($workflow,'function westy_workflow_receipt_valid',$start);
@@ -53,7 +62,7 @@ $ddl=[
 "CREATE TABLE maintenance_windows (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,scope_type VARCHAR(20),scope_id INT NULL,starts_at DATETIME,ends_at DATETIME,recurrence VARCHAR(100),is_enabled INT)",
 "CREATE TABLE policies (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,doc_json TEXT)",
 "CREATE TABLE policy_assignments (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,policy_id INT,scope_type VARCHAR(20),scope_id INT NULL,priority INT,is_enabled INT)",
-"CREATE TABLE westy_diag_sessions (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,user_id INT UNSIGNED,agent_id INT UNSIGNED,status VARCHAR(20),workflow_key CHAR(36),problem TEXT,report TEXT,permission_snapshot VARCHAR(10),created_at DATETIME DEFAULT CURRENT_TIMESTAMP,closed_at DATETIME NULL)",
+"CREATE TABLE westy_diag_sessions (id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,tenant_id INT UNSIGNED,user_id INT UNSIGNED,agent_id INT UNSIGNED,status VARCHAR(20),workflow_key CHAR(36),problem TEXT,report TEXT,permission_snapshot VARCHAR(10),created_at DATETIME DEFAULT CURRENT_TIMESTAMP,closed_at DATETIME NULL)",
 "CREATE TABLE westy_diag_probes (id INT UNSIGNED PRIMARY KEY,session_id INT UNSIGNED,script TEXT,script_sha256 CHAR(64),decision VARCHAR(20),job_id INT NULL)",
 "CREATE TABLE audit_log (id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,tenant_id INT UNSIGNED,user_id INT NULL,agent_id INT NULL,action VARCHAR(80),detail TEXT,ip VARCHAR(64),created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
 ];
@@ -103,6 +112,10 @@ $p->prepare("INSERT INTO westy_alert_workflows (id,tenant_id,alert_id,agent_id,s
 $remote='working';
 function repair_test_receiver(string $body): array {
     global $remote; $q=json_decode($body,true);
+    if (defined('WESTY_QUEUE_TEST_BOOTSTRAP')) {
+        if ($q['action']==='resolve') $remote='resolved';
+        if ($q['action']==='escalate') $remote='needs_human';
+    }
     return ['ok'=>true]+array_intersect_key($q,array_flip(['event_key','tenant_slug','customer_id','alert_key','workflow_key','action']))+
         ['receipt_id'=>$q['action']==='status'?null:$q['event_key'],'version'=>$q['expected_version']+($q['action']==='status'?0:1),'state'=>$remote,'ticket_id'=>10,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=10'];
 }
@@ -116,6 +129,7 @@ function approve(string $kind,int $id): void {
     $p->prepare("INSERT INTO automation_approval_decisions (tenant_id,subject_type,subject_id,fingerprint,decision) VALUES (1,?,?,?,'approved')")->execute([$kind,$id,$fp]); $p->commit();
 }
 foreach(['script','automation','schedule','assistant'] as $kind) approve($kind,1);
+if (defined('WESTY_QUEUE_TEST_BOOTSTRAP')) return;
 check(repair_execution_required($p),'installed schema enforces shared ownership');
 check(denied(static fn()=>mp_job_insert(db(),2,null,'powershell','test')),'foreign tenant cannot queue');
 $p->beginTransaction(); $id=mp_job_insert($p,1,null,'powershell','test');

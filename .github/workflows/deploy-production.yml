@@ -76,6 +76,7 @@ on:
           - bitdefender_deployments
           - bitdefender_customer_deployments
           - repair_execution
+          - westy_alert_queue
           - repair_reconciliation
           - alert_ignores
           - central_devices

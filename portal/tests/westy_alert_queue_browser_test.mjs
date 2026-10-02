@@ -1,0 +1,176 @@
+/** Actual PHP pages, JavaScript and queue API boundary; synthetic auth/SQLite/UI mutations.
+ * No external provider, endpoint, or production data. Run --serve for a private synthetic preview.
+ * MySQL queue tests separately exercise real worker/dispatch/approval transactions.
+ */
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdtemp,mkdir,copyFile,cp,writeFile,readFile,rm} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+const require=createRequire(import.meta.url);
+const portal=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const root=await mkdtemp(path.join(os.tmpdir(),'mp-westy-queue-browser-'));
+const shots=process.env.MP_WESTY_QUEUE_SCREENSHOTS||path.join(os.tmpdir(),'mp-westy-queue-shots');
+const port=Number(process.env.MP_WESTY_QUEUE_PREVIEW_PORT||(process.argv.includes('--serve')?18975:18976));
+const base='http://127.0.0.1:'+port;
+const serve=process.argv.includes('--serve');
+let server,browser; const errors=[]; let checks=0;
+function check(v,label){assert.ok(v,label);checks++;console.log('PASS '+label);}
+function sourceFunction(source,name){const start=source.indexOf('function '+name+'(');assert.ok(start>=0,name);const end=source.indexOf('\nfunction ',start+1);return source.slice(start,end<0?source.length:end).split('\n/**')[0];}
+const shell=`<?php
+session_start();define('MP_ASSET_VER','test');
+function db():PDO {static $db;if(!$db){$db=new PDO('sqlite:'.__DIR__.'/fixture-'.session_id().'.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+$db->exec("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEXT,is_active INTEGER);CREATE TABLE IF NOT EXISTS clients(id INTEGER PRIMARY KEY,tenant_id INTEGER,name TEXT);CREATE TABLE IF NOT EXISTS agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER,hostname TEXT,display_name TEXT,is_archived INTEGER,os_name TEXT DEFAULT 'Windows 11',capabilities_json TEXT DEFAULT '{}',last_seen_at TEXT,heartbeat_secs INTEGER DEFAULT 60);CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY,agent_id INTEGER,rule_key TEXT,status TEXT,severity TEXT,message TEXT,opened_at TEXT);CREATE TABLE IF NOT EXISTS alert_ignores(id INTEGER PRIMARY KEY AUTOINCREMENT,tenant_id INTEGER,scope TEXT,agent_id INTEGER,client_id INTEGER,alert_id INTEGER,rule_key TEXT,created_by INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP,restored_by INTEGER,restored_at TEXT);INSERT OR IGNORE INTO users VALUES(1,1,'admin',1);INSERT OR IGNORE INTO clients VALUES(1,1,'Example Dental');INSERT OR IGNORE INTO agents(id,tenant_id,client_id,hostname,display_name,is_archived) VALUES(10,1,1,'FRONT-DESK','Front desk',0),(11,1,2,'FRONT-DESK','Front desk',0);INSERT OR IGNORE INTO alerts VALUES(100,10,'disk_pct:C:','open','warning','Storage almost full','2026-09-22 12:00:00'),(101,11,'disk_pct:C:','open','warning','Storage almost full','2026-09-22 12:00:00')");}return $db;}
+function e($v):string{return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
+function enforce_https():void{}
+function current_user():?array {return isset($_SERVER['HTTP_X_FIXTURE_ANON'])?null:['id'=>(int)($_SERVER['HTTP_X_FIXTURE_USER']??1),'role'=>($_SERVER['HTTP_X_FIXTURE_ROLE']??'admin')];}
+function require_login():array{return current_user()??[];}
+function tenant_require():int{return (int)($_SERVER['HTTP_X_FIXTURE_TENANT']??1);}
+function tenant_effective():int{return 1;}
+function tenant_prepare(PDO $db,string $sql,?int $t=null):PDOStatement{return $db->prepare($sql);}
+function tenant_query(PDO $db,string $sql,array $p):PDOStatement{$s=$db->prepare($sql);$s->execute($p);return $s;}
+function mp_active_tenant_write(PDO $db,int $t,callable $fn):mixed{$db->beginTransaction();try{$r=$fn($db);$db->commit();return $r;}catch(Throwable $e){$db->rollBack();throw $e;}}
+function session_start_secure():void{}
+// CSRF functions are copied unchanged from the production auth source at fixture setup.
+require_once __DIR__.'/csrf.php';
+function audit(...$args):void{}
+function rt_enabled():bool{return false;}
+function agent_is_online_with_presence(array $a,array $live):bool{return true;}
+function patch_enabled():bool{return false;}
+function alerts_list(...$args):array{return alert_ignore_attach(db(),1,db()->query('SELECT a.*,g.tenant_id,g.client_id FROM alerts a JOIN agents g ON g.id=a.agent_id')->fetchAll());}
+function layout_header(string $title,array $user):void{echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.e($title).'</title><link rel="stylesheet" href="assets/css/app.css"><link rel="stylesheet" href="assets/css/experience.css"></head><body><main class="container"><p class="alert">Synthetic test preview · No endpoint commands or customer data</p>';}
+function layout_footer():void{echo '</main></body></html>';}
+
+final class WestyQueueRefused extends RuntimeException { public function __construct(public readonly string $reason) { parent::__construct(westy_queue_reason($reason)); } }
+function cfg(string $key,$default=null){return $key==='westy_queue'?['enabled'=>true]:$default;}
+function westy_queue_enabled():bool{return true;}
+function westy_queue_installed(PDO $pdo):bool{return true;}
+function westy_queue_active(PDO $pdo):?array{return null;}
+function westy_queue_lock_suffix(PDO $pdo):string{return '';}
+function westy_workflow_available(PDO $pdo):bool{return true;}
+function westy_workflow_config():array{return ['enabled'=>true,'tenant_slugs'=>['fixture'],'customer_ids'=>['22222222-2222-4222-8222-222222222222'],'agent_ids'=>[10,11]];}
+function westy_workflow_alert(PDO $pdo,int $id):?array{return ['agent_id'=>$id===100?10:11,'tenant_slug'=>'fixture','suite_customer_id'=>'22222222-2222-4222-8222-222222222222'];}
+function westy_workflow_uuid_valid(?string $id):bool{return is_string($id)&&preg_match('/^[a-f0-9-]{36}$/D',$id)===1;}
+function diag_lock(PDO $pdo,string $scope):?string{return isset($_SERVER['HTTP_X_FIXTURE_BUSY'])?null:$scope;}
+function diag_unlock(PDO $pdo,?string $scope):void{}
+function json_out(array $data,int $status=200):never{http_response_code($status);header('Content-Type: application/json');echo json_encode($data);exit;}
+function json_err(string $error,int $status=400):never{json_out(['ok'=>false,'error'=>$error],$status);}
+// Start/controls/approval are a deterministic UI model. Real execution is tested in MySQL.
+function westy_queue_start(PDO $pdo,int $uid,array $ids,string $request):array {
+    $ids=westy_queue_selection($ids);
+    if (!westy_workflow_uuid_valid($request)) throw new InvalidArgumentException();
+    foreach($ids as $pos=>$id) $pdo->prepare('UPDATE westy_alert_queue_items SET position=? WHERE alert_id=?')->execute([$pos+1,$id]);
+    return westy_queue_get($pdo,'11111111-1111-4111-8111-111111111111');
+}
+function westy_queue_control(PDO $pdo,string $id,int $uid,string $role,string $action,?int $item=null):void {
+    if(in_array($action,['pause','resume','stop'])) $pdo->prepare('UPDATE westy_alert_queues SET status=?,message=? WHERE id=?')->execute([['pause'=>'paused','resume'=>'running','stop'=>'stopped'][$action],$action,$id]);
+    else $pdo->prepare('UPDATE westy_alert_queue_items SET status=? WHERE id=?')->execute([$action==='skip'?'skipped':'pending',$item]);
+}
+function westy_queue_decide(PDO $pdo,string $id,int $uid,string $role,int $approval,string $hash,bool $approve):void {
+    $a=$pdo->query('SELECT * FROM westy_queue_approvals')->fetch();
+    if ($a['status']!=='pending'||!hash_equals($a['script_sha256'],$hash)) throw new InvalidArgumentException();
+    $pdo->prepare('UPDATE westy_queue_approvals SET status=? WHERE id=?')->execute([$approve?'approved':'denied',$approval]);
+}
+const WESTY_DIAG_MAX_FOLLOWUPS=3;
+function westy_queue_item_for_session(PDO $pdo,int $sid):?array{return $sid===101?['queue_id'=>'11111111-1111-4111-8111-111111111111']:null;}
+function mp_agent_supports_capability(array $a,string $c):bool{return true;}
+function agent_is_online(array $a):bool{return true;}
+function westy_workflow_for_session(PDO $pdo,int $sid):?array{return ['id'=>'synthetic-workflow','state'=>'working','handoff_pending'=>false,'needs_operator'=>false,'ticket_url'=>null,'approval_policy'=>'Reviewed checks only.'];}
+function westy_workflow_public(?array $w):?array{return $w;}
+function westy_workflow_enabled():bool{return true;}
+function westy_workflow_allowed(array $a):bool{return true;}
+function westy_diag_dependencies_ready():bool{return true;}
+function westy_diag_session_get(PDO $pdo,int $tid,int $sid):?array{return $tid===1&&$sid===101?['id'=>101,'tenant_id'=>1,'user_id'=>1,'agent_id'=>10,'status'=>'done','report'=>'Saved synthetic queue evidence. A report alone does not verify recovery.']:null;}
+function diag_load_agent(PDO $pdo,int $tid,int $aid):?array{return $tid===1?['id'=>10,'display_name'=>'Front desk','hostname'=>'FRONT-DESK']:null;}
+function westy_diag_probes_for(PDO $pdo,int $sid):array{return [];}
+function westy_diag_probe_pending(PDO $pdo,int $sid):?array{return null;}
+function westy_diag_followups_available(PDO $pdo):bool{return false;}
+function westy_diag_fresh_level(PDO $pdo,int $uid):string{return 'auto';}
+require_once __DIR__.'/queue-readers.php';
+require_once __DIR__.'/westy_queue_policy.php';
+$p=db();
+$p->exec("INSERT OR IGNORE INTO users VALUES(2,1,'tech',1),(3,2,'admin',1);INSERT OR IGNORE INTO clients VALUES(2,1,'Example Accounting');
+CREATE TABLE IF NOT EXISTS westy_alert_queues(id TEXT PRIMARY KEY,tenant_id INTEGER,user_id INTEGER,status TEXT,reason TEXT,message TEXT,active_item_id INTEGER,created_at TEXT,updated_at TEXT);
+CREATE TABLE IF NOT EXISTS westy_alert_queue_items(id INTEGER PRIMARY KEY,tenant_id INTEGER,queue_id TEXT,position INTEGER,alert_id INTEGER,agent_id INTEGER,client_id INTEGER,device_name TEXT,alert_message TEXT,status TEXT,reason TEXT,session_id INTEGER,started_at TEXT,finished_at TEXT);
+CREATE TABLE IF NOT EXISTS westy_queue_approvals(id INTEGER PRIMARY KEY,tenant_id INTEGER,item_id INTEGER,kind TEXT,script TEXT,script_sha256 TEXT,reason TEXT,impact TEXT,status TEXT,expires_at TEXT);
+INSERT OR IGNORE INTO westy_alert_queues VALUES('11111111-1111-4111-8111-111111111111',1,1,'running','awaiting_approval','',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+INSERT OR IGNORE INTO westy_alert_queue_items VALUES(1,1,'11111111-1111-4111-8111-111111111111',1,100,10,1,'Front desk','Storage almost full','active','awaiting_approval',101,CURRENT_TIMESTAMP,NULL),(2,1,'11111111-1111-4111-8111-111111111111',2,101,11,2,'Front desk','Storage almost full','deferred','device_offline',NULL,NULL,NULL);");
+$script='Write-Output "Synthetic review <img src=x onerror=alert(1)>"'."\n".str_repeat('# Exact operation; review all bytes. ',25);
+$p->prepare('INSERT OR IGNORE INTO westy_queue_approvals VALUES(1,1,1,?,?,?,?,?,?,?)')->execute(['probe',$script,hash('sha256',$script),'Gather additional evidence',westy_queue_impact('probe','disk_pct:C:'),'pending',gmdate('Y-m-d H:i:s',time()+900)]);
+`;
+try {
+ await mkdir(path.join(root,'lib'));await mkdir(path.join(root,'sessions'));await mkdir(path.join(root,'public','api'),{recursive:true});await mkdir(shots,{recursive:true});
+ await writeFile(path.join(root,'lib','fixture.php'),shell);
+ const auth=await readFile(path.join(portal,'lib','auth.php'),'utf8');
+ await writeFile(path.join(root,'lib','csrf.php'),'<?php\n'+['csrf_token','csrf_check'].map(n=>sourceFunction(auth,n)).join('\n'));
+ const queue=await readFile(path.join(portal,'lib','westy_alert_queue.php'),'utf8');
+ await writeFile(path.join(root,'lib','queue-readers.php'),'<?php\n'+['westy_queue_get','westy_queue_assert_owner','westy_queue_snapshot'].map(n=>sourceFunction(queue,n)).join('\n'));
+ for(const name of ['render','auth','tenancy','realtime','patch','westy_workflow','westy_alert_queue','westy_diag_driver']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
+ for(const name of ['alert_ignore','work_queue','activity_events','operator_language','westy_queue_policy']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
+ for(const name of ['work_queue','westy_queue','westy_diag']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
+ await copyFile(path.join(portal,'public','api','assistant_queue.php'),path.join(root,'public','api','assistant_queue.php'));
+ await copyFile(path.join(portal,'public','api','assistant_diag.php'),path.join(root,'public','api','assistant_diag.php'));
+ await cp(path.join(portal,'public','assets'),path.join(root,'public','assets'),{recursive:true});
+ server=spawn(process.env.MP_PHP_BINARY||'php',['-d','session.save_path='+path.join(root,'sessions'),'-S',(serve?'0.0.0.0:':'127.0.0.1:')+port,'-t',path.join(root,'public')],{stdio:['ignore','ignore','pipe']});
+ let stderr='';server.stderr.on('data',v=>stderr+=v);
+ let ready=false;
+ for(let i=0;i<50;i++){try{const r=await fetch(base+'/work_queue.php');if(r.ok){ready=true;break;}else stderr+=await r.text();}catch{}await new Promise(r=>setTimeout(r,100));}
+ assert.ok(ready,stderr);
+ if(serve){console.log('Synthetic preview '+base+'/work_queue.php and /westy_queue.php?id=11111111-1111-4111-8111-111111111111');await new Promise(resolve=>{process.once('SIGTERM',resolve);process.once('SIGINT',resolve);});}
+ else {
+  const {chromium}=require('playwright');browser=await chromium.launch({headless:true});
+  for(const width of [1440,390]){
+   const context=await browser.newContext({viewport:{width,height:1000}});const page=await context.newPage();
+   page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
+   await page.goto(base+'/work_queue.php');
+   check(await page.title()==='Needs attention','correct rendered attention route '+width);
+   await page.getByLabel('Select alert 101',{exact:true}).check();await page.getByLabel('Select alert 100',{exact:true}).check();
+   check((await page.locator('#westy-selection-list li').allTextContents()).join('|').includes('Example Accounting · Front desk (device #11)'), 'selection identifies duplicate computer names by client and device '+width);
+   check((await page.locator('#westy-selection-list li').first().textContent()).includes('Example Accounting'),'selection follows click order '+width);
+   await page.reload();check(await page.getByLabel('Select alert 101',{exact:true}).isChecked(),'selection survives reload '+width);
+   await page.locator('#wq-search').fill('Dental');await page.getByRole('button',{name:'Clear selection',exact:true}).click();await page.getByRole('button',{name:'Select visible alerts',exact:true}).click();
+   check(await page.locator('#westy-selected-count').textContent()==='1 selected','select visible respects filters '+width);
+   check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'attention fits viewport '+width);
+   await page.screenshot({path:path.join(shots,'selection-'+width+'.png'),fullPage:true});
+   const starts=[];page.on('request',r=>{if(r.url().endsWith('assistant_queue.php')&&r.postData()?.includes('action=start'))starts.push(new URLSearchParams(r.postData()));});
+   await page.getByRole('button',{name:'Start Westy',exact:true}).click();await page.waitForURL('**/westy_queue.php?id=*');
+   await page.locator('#westy-approval-script').waitFor();
+   check(starts.length===1&&starts[0].get('alert_ids')==='[100]'&&!!starts[0].get('request_key'),'one Start carries exact selection and retry key '+width);
+   check((await page.locator('#westy-approval-target').textContent()).includes('Example Dental · Front desk (device #10)'),'approval binds client and stable device '+width);
+   check(await page.locator('#westy-approval-script img').count()===0&&(await page.locator('#westy-approval-script').textContent()).includes('<img'),'script renders only as text '+width);
+   check((await page.locator('#westy-approval-impact').textContent()).includes('not been independently verified'),'unknown effect and reversal are honest '+width);
+   check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'approval fits viewport '+width);
+   await page.screenshot({path:path.join(shots,'approval-'+width+'.png'),fullPage:true});
+   const token=await page.locator('#westy-queue').getAttribute('data-csrf');
+   const data={action:'snapshot',queue_id:'11111111-1111-4111-8111-111111111111',csrf:token};
+   const api=base+'/api/assistant_queue.php';
+   check((await context.request.get(api)).status()===405,'actual API rejects GET '+width);
+   check((await context.request.post(api,{form:{...data,csrf:'wrong'}})).status()===403,'production CSRF check rejects bad token '+width);
+   check((await context.request.post(api,{form:data,headers:{'X-Fixture-Anon':'1'}})).status()===401,'actual API rejects anonymous '+width);
+   check((await context.request.post(api,{form:data,headers:{'X-Fixture-Role':'viewer'}})).status()===403,'actual API rejects customer role '+width);
+   check((await context.request.post(api,{form:data,headers:{'X-Fixture-User':'2','X-Fixture-Role':'tech'}})).status()===409,'actual owner check rejects another technician '+width);
+   check((await context.request.post(api,{form:data,headers:{'X-Fixture-Tenant':'2'}})).status()===404,'actual snapshot reader hides other tenant '+width);
+   const before=await (await context.request.post(api,{form:data})).json();
+   const after=await (await context.request.post(api,{form:data})).json();
+   check(JSON.stringify(before)===JSON.stringify(after),'snapshot polling does not advance queue '+width);
+   await page.getByRole('button',{name:'Pause',exact:true}).click();await page.getByRole('heading',{name:'Queue paused'}).waitFor();
+   check(await page.getByRole('button',{name:'Approve this action once'}).isDisabled(),'paused queue cannot approve '+width);
+   await page.getByRole('button',{name:'Resume',exact:true}).click();await page.getByRole('heading',{name:'Queue running'}).waitFor();
+   await page.getByRole('button',{name:'Approve this action once'}).click();await page.getByRole('heading',{name:'Approved — waiting for revalidation'}).waitFor();
+   check(await page.getByRole('button',{name:'Approve this action once'}).isDisabled(),'accepted proposal cannot be clicked again '+width);
+   await page.reload();await page.getByRole('heading',{name:'Approved — waiting for revalidation'}).waitFor();
+   check(true,'saved queue resumes same approval after reload '+width);
+   await page.getByRole('button',{name:'Stop queue',exact:true}).click();await page.getByRole('heading',{name:'Queue stopped'}).waitFor();
+   await context.setExtraHTTPHeaders({'X-Fixture-Busy':'1'});
+   await page.getByRole('link',{name:'View saved session'}).click();
+   await page.getByText('Saved synthetic queue evidence. A report alone does not verify recovery.',{exact:true}).waitFor();
+   check(await page.title()==='Westy Troubleshooting','linked actual saved session renders during held provider locks '+width);
+   check(!(await page.locator('#wd-abort').isVisible())&&await page.locator('#wd-approval button').count()===0,'linked evidence remains read only '+width);
+   await context.close();
+  }
+  check(errors.length===0,'no unexpected browser errors: '+JSON.stringify(errors));check(!/PHP (Warning|Fatal|Parse)/.test(stderr),'no PHP errors: '+stderr.slice(-400));
+  console.log('Westy queue browser: '+checks+' passed. Screenshots '+shots);
+ }
+} finally {await browser?.close();server?.kill();await rm(root,{recursive:true,force:true});}

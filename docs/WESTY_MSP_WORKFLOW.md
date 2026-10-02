@@ -1,5 +1,7 @@
 # Westy: alert to resolution and billing
 
+For finite staff-selected batches, per-action approvals and rollback requirements, see [Westy alert queues](WESTY_ALERT_QUEUE.md). Queues are separately enabled and preserve the existing customer/device scope.
+
 Status: implemented in [Milepost PR 466](https://github.com/Seckcey/8westit_webapp/pull/466), 2026-09-07. Exact-main and actual cross-app contract checks passed. The first production source release is held for the required protected workflow migration; evidence is recorded in the [release packet](MILEPOST_WESTY_RELEASE_PACKET_2026_09_07.md). No client, command, scheduler, invoice or email is activated by this document.
 
 ## What the operator sees

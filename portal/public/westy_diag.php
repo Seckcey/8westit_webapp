@@ -45,6 +45,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam — mandatory on every tenant-bounded read
 require_once __DIR__ . '/../lib/westy_workflow.php';
+require_once __DIR__ . '/../lib/westy_alert_queue.php';
 enforce_https();
 $user = require_login();
 
@@ -179,6 +180,8 @@ if ($alertId > 0 && !$alertContext) { http_response_code(404); exit('Alert not f
 $selectedAgent = $alertContext ? (int)$alertContext['agent_id'] : (int)($_GET['agent_id'] ?? 0);
 $workflowMode = $alertId > 0 || ($resumeSession > 0 && westy_workflow_for_session($pdo, $resumeSession) !== null);
 $workflowReady = !$alertContext || (westy_workflow_available($pdo) && westy_workflow_allowed($alertContext));
+$workflowReasons = $alertContext ? westy_workflow_readiness($alertContext,westy_workflow_config(),westy_workflow_available($pdo)) : [];
+$queueItem = $resumeSession > 0 ? westy_queue_item_for_session($pdo,$resumeSession) : null;
 $initialProblem = $alertContext ? mb_substr('Troubleshoot this alert: ' . (string)$alertContext['message'], 0, 2000) : '';
 $csrf = csrf_token();
 layout_header('Westy Troubleshooting', $user);
@@ -186,7 +189,7 @@ layout_header('Westy Troubleshooting', $user);
 <div class="page-head"><h2>Westy Troubleshooting</h2><a class="btn-sm btn-ghost" href="work_queue.php">Back to work</a></div>
 <?php if ($workflowMode): ?>
 <p class="page-sub">Westy opens or claims the Safeharbor ticket, checks this computer, and asks you to approve proposed changes. Fresh monitoring must confirm recovery before the ticket closes. Coastmark handles reviewed billing.</p>
-<?php if (!$workflowReady): ?><div class="alert" role="status">The ticket workflow is not enabled for this client yet. Your administrator must connect this client's permanent identity and enable the reviewed integration before Westy can begin. <a href="westy_diag.php?agent_id=<?= $selectedAgent ?>">Open standalone diagnostics</a></div><?php endif; ?>
+<?php if (!$workflowReady): ?><div class="alert" role="status"><strong>Westy needs setup for this alert.</strong><ul><?php foreach ($workflowReasons as $reason): ?><li><?= e(westy_queue_reason($reason)) ?></li><?php endforeach; ?></ul><a href="westy_diag.php?agent_id=<?= $selectedAgent ?>">Open standalone diagnostics</a></div><?php endif; ?>
 <?php else: ?>
 <p class="page-sub">Describe the problem, pick a device, and Westy works the loop with you — form a
   hypothesis, run a probe, read the result, repeat — up to 8 probes, then a plain-English report.
@@ -197,7 +200,8 @@ layout_header('Westy Troubleshooting', $user);
 <?php if ($flash): ?><div class="alert alert-ok"><?= e($flash) ?></div><?php endif; ?>
 <?php if ($err): ?><div class="alert"><?= e($err) ?></div><?php endif; ?>
 
-<div id="westy-diag" data-csrf="<?= e($csrf) ?>" data-session="<?= $resumeSession > 0 ? $resumeSession : '' ?>" data-alert="<?= $alertId ?>" data-workflow="<?= $workflowMode ? '1' : '0' ?>" data-followups="<?= $followupsReady ? '1' : '' ?>">
+<?php if ($queueItem): ?><p class="alert" role="status">This is the saved evidence for a queue item. <a href="westy_queue.php?id=<?= e($queueItem['queue_id']) ?>">Open the alert queue to approve, pause, or stop work</a>.</p><?php endif; ?>
+<div id="westy-diag" data-csrf="<?= e($csrf) ?>" data-session="<?= $resumeSession > 0 ? $resumeSession : '' ?>" data-alert="<?= $alertId ?>" data-workflow="<?= $workflowMode ? '1' : '0' ?>" data-readonly="<?= $queueItem ? '1' : '0' ?>" data-followups="<?= $followupsReady ? '1' : '' ?>">
 
   <section class="card" id="wd-start-card"<?= $resumeSession > 0 ? ' hidden' : '' ?>>
     <h3>Start a diagnostic session</h3>

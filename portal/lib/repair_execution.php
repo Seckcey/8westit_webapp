@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/westy_alert_queue.php';
 
 /** Activation is separate from deployment and requires the additive migration first. */
 function repair_execution_enabled(): bool
@@ -16,6 +17,7 @@ function repair_execution_required(PDO $pdo, ?int $agentId = null): bool
         throw $e;
     }
     if ($agentId === null) return true;
+    if (westy_queue_device_fenced($pdo,$agentId)) return true;
     $scope=cfg('repair_execution',[])['scope']??'all';
     if ($scope==='all') return true;
     if ($scope!=='internal_pilot') throw new RuntimeException('Unknown repair coordination scope');
@@ -75,13 +77,14 @@ function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $pa
     $snapshot=['client_id'=>$client?:null,'customer_id'=>$customer,'script_sha256'=>hash('sha256',$payload),'owner_kind'=>$kind,'subject_id'=>$context['subject_id']??null,'session_id'=>$context['session_id']??null,'approval_fingerprint'=>$context['fingerprint']??null];
     $agentQuery=$pdo->prepare('SELECT * FROM agents WHERE id=? AND tenant_id=? FOR UPDATE');
     $agentQuery->execute([$agentId,tenant_require()]);
-    if (!repair_execution_authorized($pdo,$snapshot,['payload'=>$payload],$agentQuery->fetch(PDO::FETCH_ASSOC))) throw new RuntimeException('Execution authority changed before queueing');
+    if (!repair_execution_authorized($pdo,$snapshot,['id'=>$jobId,'payload'=>$payload],$agentQuery->fetch(PDO::FETCH_ASSOC))) throw new RuntimeException('Execution authority changed before queueing');
     tenant_query($pdo, 'INSERT INTO repair_executions
         (tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,subject_id,session_id,script_sha256,approval_fingerprint,expires_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
         [tenant_require(),$agentId,$client?:null,$customer,$jobId,bin2hex(random_bytes(32)),$kind,
          $context['subject_id']??null,$context['session_id']??null,hash('sha256',$payload),
          $context['fingerprint']??null,gmdate('Y-m-d H:i:s',time()+300)]);
+    westy_queue_bind_execution($pdo,$context,$jobId,$payload);
 }
 
 /** Current locking reads: a repeatable-read snapshot cannot preserve a revoked staff permission. */
@@ -100,6 +103,7 @@ function repair_execution_session_authorized(PDO $pdo, int $sid, int $agentId, b
 /** Current exact approval and scope; the saved body is never replaced by a newer script. */
 function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agent): bool
 {
+    if (!westy_queue_execution_approval($pdo,$r,$job)) return false;
     if ((int)($agent['client_id']??0)!==(int)($r['client_id']??0) || !empty($agent['isolated'])) return false;
     $cq=tenant_query($pdo,'SELECT suite_customer_id FROM clients WHERE id=? AND tenant_id=? FOR UPDATE',[$agent['client_id']??0,tenant_require()]);
     if (($cq->fetchColumn()?:null)!==($r['customer_id']??null)) return false;

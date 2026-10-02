@@ -37,6 +37,7 @@
   var workflowStatus = document.getElementById('wd-workflow-status');
   var alertId = parseInt(root.getAttribute('data-alert') || '0', 10) || 0;
   var workflowMode = root.getAttribute('data-workflow') === '1';
+  var readOnly = root.getAttribute('data-readonly') === '1';
   var followupsWrap = document.getElementById('wd-followups');
   var followupFeed = document.getElementById('wd-followup-feed');
   var followupForm = document.getElementById('wd-followup-form');
@@ -249,7 +250,7 @@
     followupFeed.innerHTML = '';
     for (var fi = 0; fi < fus.length; fi++) followupFeed.appendChild(renderFollowup(fus[fi]));
     var showFollowups = followupsEnabled && j.status === 'done';
-    followupsWrap.hidden = !showFollowups;
+    followupsWrap.hidden = readOnly || !showFollowups;
     if (showFollowups) {
       var left = (typeof j.followups_left === 'number') ? j.followups_left : null;
       var spent = (left !== null && left <= 0);
@@ -260,7 +261,7 @@
                   : 'This session’s follow-up budget is spent — start a new session to keep investigating.');
     }
     var terminal = (j.status === 'done' || j.status === 'aborted' || j.status === 'error');
-    abortBtn.hidden = terminal;
+    abortBtn.hidden = readOnly || terminal;
     if (j.status === 'aborted') {
       feed.appendChild(el('p', 'muted small',
         'Session stopped. A command already sent may finish; Westy will send no new commands.'));
@@ -278,7 +279,7 @@
 
   function poll() {
     if (stopped || !sessionId) return;
-    post('poll', { session_id: sessionId }).then(function (res) {
+    post(readOnly ? 'snapshot' : 'poll', { session_id: sessionId }).then(function (res) {
       if (res.http === 200 && res.j && res.j.ok) {
         render(res.j);
         pollSoon();

@@ -144,6 +144,11 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
         if (!is_array($agentRow)) {
             throw new RuntimeException('mp_job_insert: agent is no longer owned by the active tenant');
         }
+        $execution = $opts['execution'] ?? [];
+        if (in_array($execution['kind'] ?? '', ['automation','schedule','westy'], true)
+            && empty($execution['session_id']) && westy_queue_active($pdo)) {
+            throw new RuntimeException('A staff-selected Westy queue reserves automatic execution for this tenant.');
+        }
         $decision = mp_agent_job_decision($agentRow, $jobType);
         if (!$decision['ok']) {
             if ($jobType === 'rustdesk_refresh') {

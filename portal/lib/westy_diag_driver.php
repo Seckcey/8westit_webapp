@@ -8,6 +8,7 @@ require_once __DIR__ . '/westy_failure.php';
 require_once __DIR__ . '/westy_diag.php';
 require_once __DIR__ . '/westy_workflow.php';
 require_once __DIR__ . '/westy_repair.php';
+require_once __DIR__ . '/westy_alert_queue.php';
 
 /** One driver at a time across browser tabs and workers, without holding a transaction over AI. */
 function diag_lock(PDO $pdo, string $scope): ?string
@@ -28,10 +29,11 @@ function diag_unlock(PDO $pdo, ?string $name): void
 }
 
 /** Shared browser/worker continuation. A completed report is not a verified repair. */
-function diag_poll_step(PDO $pdo, int $tid, int $uid, array $session): ?string
+function diag_poll_step(PDO $pdo, int $tid, int $uid, array $session, bool $queueDriver = false): ?string
 {
     $sid = (int)$session['id'];
     $aid = (int)$session['agent_id'];
+    if (!$queueDriver && westy_queue_item_for_session($pdo,$sid)) return 'Open the alert queue to continue this session.';
     westy_workflow_reconcile($pdo, $session);
     if (westy_repair_step($pdo,$session)) return null;
     if (in_array($session['status'], ['done', 'aborted', 'error', 'awaiting_approval'], true)) return null;
@@ -138,6 +140,7 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
 {
     $sid     = (int)$session['id'];
     $agentId = (int)$session['agent_id'];
+    if (!westy_queue_session_can_dispatch($pdo,$sid)) return 'The alert queue is paused, reserved, or needs a technician. No new command was sent.';
     $workflow = westy_workflow_for_session($pdo, $sid);
     if ($workflow && !westy_workflow_can_work($pdo, $sid)) return 'Ticket handoff is pending or a technician has taken over. No new command was sent.';
     $turn    = westy_diag_user_turn(
@@ -161,6 +164,7 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
         }
 
         $r = ai_provider_complete($workflow ? WESTY_WORKFLOW_PROMPT : westy_diag_system_prompt(), $turn, westy_diag_schema(), ai_resolve_selection([]));
+        if (!westy_queue_session_can_dispatch($pdo,$sid)) return 'The queue stopped or changed while Westy was responding. No command was sent.';
         if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
             return 'This diagnostic session stopped or changed while Westy was responding. The response was discarded.';
         }
@@ -221,6 +225,8 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
         if (($workflow ? westy_workflow_probe_gate($level, (string)$t['probe_script']) : westy_diag_probe_gate($level, $class)) === 'prompt') {
             $p = westy_diag_probe_add($pdo, $sid, $seq, (string)$t['hypothesis'], (string)$t['explanation'], (string)$t['probe_script'], $class, 'pending');
             westy_diag_session_set_open($pdo, $tid, $sid, 'awaiting_approval');
+            $queueItem = westy_queue_item_for_session($pdo,$sid);
+            if ($queueItem) westy_queue_propose($pdo,$queueItem,'probe',(int)$p['id'],(string)$t['probe_script'],(string)$t['explanation']);
             audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' probe=' . $seq . ' pending class=' . $class
                 . ' level=' . $level . ' sha256=' . substr($p['script_sha256'], 0, 12));
             return null;   // the pending card rides the snapshot

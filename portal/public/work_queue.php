@@ -17,6 +17,8 @@ require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/work_queue.php';
 require_once __DIR__ . '/../lib/alert_ignore.php';
+require_once __DIR__ . '/../lib/westy_workflow.php';
+require_once __DIR__ . '/../lib/westy_alert_queue.php';
 
 enforce_https();
 $user = require_login();
@@ -54,6 +56,19 @@ unset($_SESSION['attention_notice']);
 $snap = work_queue_snapshot($alerts, $patchFleet, $agents, $failedJobs, $patchOn);
 $historyView = (string)($_GET['view'] ?? '') === 'history';
 $items = $historyView ? $snap['history_items'] : $snap['items'];
+$queueReady = false; $queueNotice = ''; $activeQueue = null; $queueReadiness = [];
+if (in_array($user['role'] ?? '', ['admin','tech'],true)) {
+    try {
+        $queueReady = westy_queue_enabled() && westy_queue_installed(db());
+        $activeQueue = westy_queue_installed(db()) ? westy_queue_active(db()) : null;
+        if ($queueReady) foreach ($items as $item) {
+            if ($item['kind'] !== 'alert') continue;
+            $context = westy_workflow_alert(db(), (int)$item['alert_id']);
+            $queueReadiness[(int)$item['alert_id']] = $context
+                ? westy_workflow_readiness($context,westy_workflow_config(),westy_workflow_available(db())) : ['device_unavailable'];
+        }
+    } catch (WestyQueueRefused $e) { $queueNotice = $e->getMessage(); }
+}
 $t = $historyView ? array_merge($snap['totals'], ['items' => count($items), 'alerts' => 0, 'offline' => 0, 'patches' => 0, 'jobs' => count($items), 'critical' => 0, 'warning' => count($items)]) : $snap['totals'];
 
 // Presentation maps (reuse the shared severity/status pill classes).
@@ -63,12 +78,26 @@ $kindLabel = ['alert' => 'Alert', 'offline' => 'Computer check-in', 'patch' => '
 layout_header('Needs attention', $user);
 ?>
 <link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-ignore1">
+<link rel="stylesheet" href="assets/css/westy_queue.css?v=20261002">
 <div class="attention-page">
 <div class="page-head attention-head">
   <div><p class="attention-eyebrow">Your next step</p><h2>Needs attention</h2></div>
   <a class="btn-sm btn-ghost" href="alerts.php">View all alerts</a>
 </div>
 <p class="page-sub">A clear place to start. Review an item to see what happened and decide what comes next.</p>
+<?php if ($queueNotice !== ''): ?><p class="alert" role="status"><?= e($queueNotice) ?></p><?php endif; ?>
+<?php if ($activeQueue): ?><p class="alert" role="status">A Westy queue is <?= e($activeQueue['status']) ?> and reserves this team. <a href="westy_queue.php?id=<?= e($activeQueue['id']) ?>">Open queue to review, resume, or stop it</a>.</p><?php endif; ?>
+<?php if ($queueReady && !$historyView && !$ignoredView && !$activeQueue): ?>
+<section class="card westy-selection" id="westy-selection" data-csrf="<?= e(csrf_token()) ?>" data-scope="<?= tenant_require() ?>:<?= (int)$user['id'] ?>" aria-labelledby="westy-selection-title">
+  <h3 id="westy-selection-title">Let Westy work through your alerts</h3>
+  <p>Choose up to 50 alerts below. Westy follows the order shown here, runs reviewed checks, and pauses the whole queue when an action needs your approval.</p>
+  <div class="westy-selection-controls"><button class="btn-sm btn-ghost" type="button" id="westy-select-visible">Select visible alerts</button><button class="btn-sm btn-ghost" type="button" id="westy-clear-selection">Clear selection</button><span id="westy-selected-count" role="status" aria-live="polite">0 selected</span></div>
+  <ol id="westy-selection-list" class="westy-selection-list" aria-label="Selected alerts in execution order"></ol>
+  <button class="btn-sm btn-primary" type="button" id="westy-start-queue" disabled>Start Westy</button>
+  <p class="muted small">Offline or unconfigured items will be deferred with a reason. Existing sessions must finish first. Automatic refresh pauses while you have alerts selected.</p>
+  <p id="westy-selection-error" class="alert" role="alert" hidden></p>
+</section>
+<?php endif; ?>
 <?php if (is_array($notice) && ($notice['tenant_id'] ?? null) === tenant_require()): ?><p role="status"><?= e($notice['message']) ?></p><?php endif; ?>
 <div class="attention-summary">
   <div class="stat-pills">
@@ -156,6 +185,7 @@ layout_header('Needs attention', $user);
           <td data-label="Computer &amp; client"><?php if ($aid > 0): ?><a href="agent.php?id=<?= $aid ?>"><?= e($it['device']) ?></a><?php else: ?><?= e($it['device']) ?><?php endif; ?><span class="attention-client muted small"><?= e($it['client'] !== '' ? $it['client'] : 'No client assigned') ?></span></td>
           <td class="muted small attention-age" data-label="When"><span><?= e($it['age_context']) ?></span><time title="<?= e($it['at'] !== '' ? $it['at'] . ' UTC' : 'Time unavailable') ?>"><?= e($it['age_label']) ?></time></td>
           <td class="attention-action"><a class="btn-sm btn-primary" href="<?= e($it['href']) ?>"><?= e($it['review_label']) ?></a><?php if ($it['kind'] === 'alert' && (int)($it['alert_id'] ?? 0) > 0): ?> <a class="btn-sm btn-ghost" href="westy_diag.php?alert_id=<?= (int)$it['alert_id'] ?>">Troubleshoot with Westy</a>
+          <?php if ($queueReady && !$activeQueue): ?><label class="westy-select-label"><input type="checkbox" class="westy-alert-select" value="<?= (int)$it['alert_id'] ?>" data-summary="<?= e(($it['client'] ?: 'No client assigned').' · '.$it['device'].' (device #'.$aid.') · '.$it['title']) ?>">Select alert <?= (int)$it['alert_id'] ?></label><?php foreach ($queueReadiness[(int)$it['alert_id']] ?? [] as $queueReason): ?><p class="muted small"><?= e(westy_queue_reason($queueReason)) ?></p><?php endforeach; ?><?php endif; ?>
           <?php if ($canIgnore): ?><details class="attention-ignore"><summary class="btn-sm btn-ghost">Ignore</summary><form method="post" action="attention_action.php">
             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="ignore"><input type="hidden" name="id" value="<?= (int)$it['alert_id'] ?>">
             <p class="muted small">Applies only to this alert type.</p>
@@ -194,6 +224,7 @@ layout_header('Needs attention', $user);
     if (refreshBtn) refreshBtn.addEventListener('click', function () { window.location.reload(); });
     setInterval(function () {
       if (document.visibilityState === 'visible' && (search === null || document.activeElement !== search)
+          && !document.querySelector('.westy-alert-select:checked')
           && !document.querySelector('.attention-page details[open]')
           && !(document.activeElement && document.activeElement.closest('.attention-page a, .attention-page button, .attention-page input'))) {
         try { sessionStorage.setItem('wq-scroll', String(window.scrollY)); } catch (e) {}
@@ -267,4 +298,5 @@ layout_header('Needs attention', $user);
     apply();
   })();
 </script>
+<script src="assets/js/westy_queue_selection.js?v=20261002" defer></script>
 <?php layout_footer();

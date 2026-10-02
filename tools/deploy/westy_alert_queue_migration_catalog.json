@@ -1,0 +1,592 @@
+{
+    "westy_alert_queues": {
+        "columns": {
+            "id": {
+                "type": "char(36)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "tenant_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "user_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "request_key": {
+                "type": "char(36)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "selection_sha256": {
+                "type": "char(64)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "status": {
+                "type": "varchar(24)",
+                "nullable": false,
+                "default": "running",
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "active_tenant": {
+                "type": "int unsigned",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "active_item_id": {
+                "type": "int unsigned",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "generation": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": "1",
+                "extra": "",
+                "collation": ""
+            },
+            "reason": {
+                "type": "varchar(64)",
+                "nullable": false,
+                "default": "none",
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "created_at": {
+                "type": "datetime",
+                "nullable": false,
+                "default": "current_timestamp",
+                "extra": "default_generated",
+                "collation": ""
+            },
+            "updated_at": {
+                "type": "datetime",
+                "nullable": false,
+                "default": "current_timestamp",
+                "extra": "default_generated",
+                "collation": ""
+            }
+        },
+        "indexes": {
+            "PRIMARY": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "id"
+                ]
+            },
+            "fk_westy_queue_user": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "user_id"
+                ]
+            },
+            "idx_westy_queue_tenant": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "created_at"
+                ]
+            },
+            "uq_westy_queue_active": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "active_tenant"
+                ]
+            },
+            "uq_westy_queue_request": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "user_id",
+                    "request_key"
+                ]
+            }
+        },
+        "foreign_keys": {
+            "fk_westy_queue_tenant": {
+                "columns": [
+                    "tenant_id"
+                ],
+                "referenced_schema": "@schema@",
+                "referenced_table": "tenants",
+                "referenced_columns": [
+                    "id"
+                ],
+                "update_rule": "NO ACTION",
+                "delete_rule": "RESTRICT"
+            },
+            "fk_westy_queue_user": {
+                "columns": [
+                    "user_id"
+                ],
+                "referenced_schema": "@schema@",
+                "referenced_table": "users",
+                "referenced_columns": [
+                    "id"
+                ],
+                "update_rule": "NO ACTION",
+                "delete_rule": "RESTRICT"
+            }
+        }
+    },
+    "westy_alert_queue_items": {
+        "columns": {
+            "id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "auto_increment",
+                "collation": ""
+            },
+            "tenant_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "queue_id": {
+                "type": "char(36)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "position": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "alert_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "agent_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "client_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "customer_id": {
+                "type": "char(36)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "rule_key": {
+                "type": "varchar(190)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "device_name": {
+                "type": "varchar(255)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "alert_message": {
+                "type": "text",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "status": {
+                "type": "varchar(24)",
+                "nullable": false,
+                "default": "pending",
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "reason": {
+                "type": "varchar(64)",
+                "nullable": false,
+                "default": "none",
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "session_id": {
+                "type": "int unsigned",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "rule_sha256": {
+                "type": "char(64)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "started_at": {
+                "type": "datetime",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "finished_at": {
+                "type": "datetime",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            }
+        },
+        "indexes": {
+            "PRIMARY": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "id"
+                ]
+            },
+            "idx_westy_queue_device": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "agent_id",
+                    "session_id"
+                ]
+            },
+            "idx_westy_queue_item_tenant": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "queue_id"
+                ]
+            },
+            "uq_westy_queue_alert": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "queue_id",
+                    "alert_id"
+                ]
+            },
+            "uq_westy_queue_position": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "queue_id",
+                    "position"
+                ]
+            },
+            "uq_westy_queue_session": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "session_id"
+                ]
+            }
+        },
+        "foreign_keys": {
+            "fk_westy_queue_item_agent": {
+                "columns": [
+                    "agent_id"
+                ],
+                "referenced_schema": "@schema@",
+                "referenced_table": "agents",
+                "referenced_columns": [
+                    "id"
+                ],
+                "update_rule": "NO ACTION",
+                "delete_rule": "RESTRICT"
+            },
+            "fk_westy_queue_item_queue": {
+                "columns": [
+                    "queue_id"
+                ],
+                "referenced_schema": "@schema@",
+                "referenced_table": "westy_alert_queues",
+                "referenced_columns": [
+                    "id"
+                ],
+                "update_rule": "NO ACTION",
+                "delete_rule": "RESTRICT"
+            },
+            "fk_westy_queue_item_session": {
+                "columns": [
+                    "session_id"
+                ],
+                "referenced_schema": "@schema@",
+                "referenced_table": "westy_diag_sessions",
+                "referenced_columns": [
+                    "id"
+                ],
+                "update_rule": "NO ACTION",
+                "delete_rule": "RESTRICT"
+            },
+            "fk_westy_queue_item_tenant": {
+                "columns": [
+                    "tenant_id"
+                ],
+                "referenced_schema": "@schema@",
+                "referenced_table": "tenants",
+                "referenced_columns": [
+                    "id"
+                ],
+                "update_rule": "NO ACTION",
+                "delete_rule": "RESTRICT"
+            }
+        }
+    },
+    "westy_queue_approvals": {
+        "columns": {
+            "id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "auto_increment",
+                "collation": ""
+            },
+            "tenant_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "item_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "session_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "kind": {
+                "type": "varchar(16)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "subject_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "script": {
+                "type": "mediumtext",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "script_sha256": {
+                "type": "char(64)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "policy_sha256": {
+                "type": "char(64)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "approval_fingerprint": {
+                "type": "char(64)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "reason": {
+                "type": "text",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "impact": {
+                "type": "text",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "status": {
+                "type": "varchar(24)",
+                "nullable": false,
+                "default": "pending",
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "expires_at": {
+                "type": "datetime",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "decided_by": {
+                "type": "int unsigned",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "decided_at": {
+                "type": "datetime",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "job_id": {
+                "type": "int unsigned",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "created_at": {
+                "type": "datetime",
+                "nullable": false,
+                "default": "current_timestamp",
+                "extra": "default_generated",
+                "collation": ""
+            }
+        },
+        "indexes": {
+            "PRIMARY": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "id"
+                ]
+            },
+            "fk_westy_queue_approval_item": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "item_id"
+                ]
+            },
+            "idx_westy_queue_approval_item": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "item_id",
+                    "id"
+                ]
+            },
+            "uq_westy_queue_approval_job": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "job_id"
+                ]
+            }
+        },
+        "foreign_keys": {
+            "fk_westy_queue_approval_item": {
+                "columns": [
+                    "item_id"
+                ],
+                "referenced_schema": "@schema@",
+                "referenced_table": "westy_alert_queue_items",
+                "referenced_columns": [
+                    "id"
+                ],
+                "update_rule": "NO ACTION",
+                "delete_rule": "RESTRICT"
+            },
+            "fk_westy_queue_approval_job": {
+                "columns": [
+                    "job_id"
+                ],
+                "referenced_schema": "@schema@",
+                "referenced_table": "jobs",
+                "referenced_columns": [
+                    "id"
+                ],
+                "update_rule": "NO ACTION",
+                "delete_rule": "RESTRICT"
+            },
+            "fk_westy_queue_approval_tenant": {
+                "columns": [
+                    "tenant_id"
+                ],
+                "referenced_schema": "@schema@",
+                "referenced_table": "tenants",
+                "referenced_columns": [
+                    "id"
+                ],
+                "update_rule": "NO ACTION",
+                "delete_rule": "RESTRICT"
+            }
+        }
+    }
+}
