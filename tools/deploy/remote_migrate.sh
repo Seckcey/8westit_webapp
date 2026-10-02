@@ -201,6 +201,7 @@ case "$MIG_ID" in
   "$MPM_ID_SMARTER_ALERTS") APPLIER="$HERE/apply_smarter_alerts_v1_migration.php" ;;
   "$MPM_ID_MANAGED_CUSTOMER_OUTBOX") APPLIER="$HERE/apply_managed_customer_outbox_migration.php" ;;
   "$MPM_ID_MANAGED_PROVIDERS") APPLIER="$HERE/managed_provider_migration.php" ;;
+  "$MPM_ID_BUSINESS_SIGNUPS") APPLIER="$HERE/business_customer_signup_migration.php" ;;
   "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX") APPLIER="$HERE/apply_managed_customer_identity_outbox_migration.php" ;;
   "$MPM_ID_WESTY_FAILURE_OUTBOX") APPLIER="$HERE/apply_westy_failure_outbox_migration.php" ;;
   "$MPM_ID_WESTY_DIAGNOSTICS") APPLIER="$HERE/apply_westy_diagnostics_migration.php" ;;
@@ -847,7 +848,7 @@ elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" ]]; then
   fi
 fi
 
-if [[ "$MIG_ID" == "$MPM_ID_MANAGED_PROVIDERS" ]]; then
+if [[ "$MIG_ID" == "$MPM_ID_MANAGED_PROVIDERS" || "$MIG_ID" == "$MPM_ID_BUSINESS_SIGNUPS" ]]; then
   verify_receipted_prerequisite "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" "managed customer identity foundation" >/dev/null
   [[ "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" ]] \
     || mp_die "REFUSED: provider migration catalog drift"
@@ -1914,6 +1915,7 @@ if [[ ( "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARD
         || "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" \
         || "$MIG_ID" == "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" \
         || "$MIG_ID" == "$MPM_ID_MANAGED_PROVIDERS" \
+        || "$MIG_ID" == "$MPM_ID_BUSINESS_SIGNUPS" \
         || "$MIG_ID" == "$MPM_ID_WESTY_FAILURE_OUTBOX" \
         || "$MIG_ID" == "$MPM_ID_WESTY_DIAGNOSTICS" \
         || "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" \
@@ -2169,7 +2171,7 @@ if [[ "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" ]]; then
      && "$APPLY_ANDROID_DEVICES_ROWS" == "0" && "$APPLY_ROWS_ARE_ANDROID_OBJECTS" == "true" ]] \
     || mp_die "migration verification failed after Android device management apply - the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
-if [[ "$MIG_ID" == "$MPM_ID_MANAGED_PROVIDERS" ]]; then
+if [[ "$MIG_ID" == "$MPM_ID_MANAGED_PROVIDERS" || "$MIG_ID" == "$MPM_ID_BUSINESS_SIGNUPS" ]]; then
   # The app's pre-existing identities/events are retained by the pinned applier.
   # shellcheck disable=SC2016  # single-quoted PHP variables are intentional
   printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '

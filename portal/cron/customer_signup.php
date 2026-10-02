@@ -1,5 +1,9 @@
 <?php
-/** Local-only verified signup adapter. Input on stdin; never accepts public HTTP. */
+/**
+ * Local-only verified signup adapter. Input on stdin; never accepts public HTTP.
+ * Invoked by ID's protected 8west-customer-signups service, not an independent cron:
+ * php /srv/8west/apps/milepost/current/cron/customer_signup.php create
+ */
 declare(strict_types=1);
 if (PHP_SAPI!=='cli') { http_response_code(404); exit; }
 try {

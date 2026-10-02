@@ -38,7 +38,8 @@ function mp_customer_signup_allowed(PDO $pdo,int $tenantId,string $customerId): 
 function mp_customer_signup_create(PDO $pdo,array $input): array {
     if (!mp_customer_signup_enabled()) throw new RuntimeException('signup_disabled');
     $input=mp_customer_signup_manifest($input);
-    $provider=tenant_registry_lookup('8west',$pdo);
+    // Server-owned provider selection; this is not resolution of a browser/token claim.
+    $provider=$pdo->query("SELECT id,slug,status FROM tenants WHERE BINARY slug=BINARY '8west'")->fetch(PDO::FETCH_ASSOC);
     if (!is_array($provider) || $provider['slug']!=='8west' || $provider['status']!=='active') throw new RuntimeException('signup_provider_unavailable');
     $tenantId=(int)$provider['id'];
     return tenant_scope($tenantId,static function() use($pdo,$tenantId,$input): array {

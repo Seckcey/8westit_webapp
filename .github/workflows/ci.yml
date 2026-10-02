@@ -674,6 +674,7 @@ jobs:
           CUSTOMER_SIGNUP_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=signup_test_milepost;charset=utf8mb4
           CUSTOMER_SIGNUP_TEST_PASS: milepost-ci-throwaway
         run: |
+          bash tools/deploy/tests/business_customer_signup_migration_test.sh
           mysql --protocol=tcp -h 127.0.0.1 -uroot -pmilepost-ci-throwaway -e 'CREATE DATABASE signup_test_milepost CHARACTER SET utf8mb4 COLLATE utf8mb4_bin'
           sudo --preserve-env=CUSTOMER_SIGNUP_TEST_DSN,CUSTOMER_SIGNUP_TEST_PASS php portal/tests/customer_signup_db_test.php
 

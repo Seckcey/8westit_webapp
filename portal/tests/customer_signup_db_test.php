@@ -18,13 +18,26 @@ require $repo.'/tools/deploy/managed_customer_outbox_migration_contract.php';
 require $repo.'/tools/deploy/managed_customer_identity_outbox_migration_contract.php';
 mco_apply_statements($root,$schema,mco_split_statements(mco_exec_section(file_get_contents($repo.'/'.MP_MCO_MIGRATION_REPO_PATH))));
 mcio_apply_statements($root,$schema,mcio_split_statements(mcio_exec_section(file_get_contents($repo.'/'.MP_MCIO_MIGRATION_REPO_PATH))));
-$sql=str_replace("\r\n","\n",file_get_contents($repo.'/portal/db/migrations/2026-10-02_business_customer_signups.sql'));$delimiter=';';$buffer='';
-foreach (explode("\n",$sql) as $line) {
-    if (preg_match('/^DELIMITER (.+)$/',trim($line),$m)) {$delimiter=$m[1];continue;}
-    if ($buffer==='' && (trim($line)==='' || str_starts_with(trim($line),'--')))continue;
-    $buffer.=$line."\n";
-    if (str_ends_with(rtrim($buffer),$delimiter)) {$root->exec(substr(rtrim($buffer),0,-strlen($delimiter)));$buffer='';}
+define('BSC_MIGRATION_LIBRARY_ONLY',true);
+require $repo.'/tools/deploy/business_customer_signup_migration.php';
+$checks=0;$check=static function(bool $ok,string $label)use(&$checks):void{if(!$ok)throw new RuntimeException($label);$checks++;echo "PASS $label\n";};
+$refused=static function(callable $f):bool {try{$f();return false;}catch(Throwable){return true;}};
+$migration=$repo.'/'.BSC_MIGRATION_PATH;
+$statements=bsc_sql_statements(file_get_contents($migration));
+for($prefix=0;$prefix<=count($statements);$prefix++) {
+    $root->exec('DROP TABLE IF EXISTS business_customer_signups');
+    foreach(array_slice($statements,0,$prefix) as $statement)$root->exec($statement);
+    $applied=bsc_apply($root,$migration);
+    $check($applied['schema_ok'] && !$applied['drift'],'pinned migration resumes empty DDL prefix '.$prefix);
 }
+$check(bsc_apply($root,$migration)['resumed_from']==='FINAL','exact final migration replay is inert');
+$root->exec('ALTER TABLE business_customer_signups ADD unexpected_column INT NULL');
+$check($refused(fn()=>bsc_apply($root,$migration)),'migration refuses structural drift');
+$root->exec('ALTER TABLE business_customer_signups DROP unexpected_column');
+$root->query("SELECT GET_LOCK('milepost:business-signup-migration',0)");
+$otherConnection=new PDO($dsn,getenv('CUSTOMER_SIGNUP_TEST_USER')?:'root',getenv('CUSTOMER_SIGNUP_TEST_PASS')?:'root',$options);
+$check($refused(fn()=>bsc_apply($otherConnection,$migration)),'concurrent migration cannot acquire the advisory lock');
+$root->query("SELECT RELEASE_LOCK('milepost:business-signup-migration')");
 $root->exec("CREATE USER IF NOT EXISTS 'milepost_signup_worker'@'%' IDENTIFIED BY 'synthetic-signup-only'");
 $root->exec("REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'milepost_signup_worker'@'%'");
 foreach (['tenants','clients','managed_customer_outbox','managed_customer_identity_bindings','managed_customer_identity_outbox','business_customer_signups'] as $table) $root->exec("GRANT SELECT ON `$schema`.`$table` TO 'milepost_signup_worker'@'%'");
@@ -45,8 +58,6 @@ $config=['db'=>$d,'tenancy'=>['mode'=>'pool'],'customer_signup'=>['enabled'=>tru
 file_put_contents($fixture.'/portal/config/config.php','<?php return '.var_export($config,true).';');
 $d['user']='milepost_signup_worker';$d['pass']='synthetic-signup-only';file_put_contents($fixture.'/worker-db.php','<?php return '.var_export($d,true).';');chmod($fixture.'/worker-db.php',0600);
 require $fixture.'/portal/lib/customer_signup.php';require $fixture.'/portal/lib/managed_customer_identity_delivery.php';
-$checks=0;$check=static function(bool $ok,string $label)use(&$checks):void{if(!$ok)throw new RuntimeException($label);$checks++;echo "PASS $label\n";};
-$refused=static function(callable $f):bool {try{$f();return false;}catch(Throwable){return true;}};
 $input=['signup_id'=>str_repeat('a',64),'business'=>'Synthetic Auto Customer','email'=>'auto@example.invalid','verified_at'=>time()-1];
 $created=mp_customer_signup_create($worker,$input);
 $check($created['provider']==='8west' && $created['identity_tenant_slug']==='customer-'.str_repeat('a',24),'provider and customer slug are server pinned');
@@ -81,4 +92,8 @@ $check(count(array_unique($ids))===1 && (int)$root->query('SELECT COUNT(*) FROM 
 $root->exec("UPDATE tenants SET status='suspended' WHERE id=1");
 $check($refused(fn()=>mp_customer_signup_create($worker,$input)),'suspended provider cannot create or resume signup');
 $root->exec("UPDATE tenants SET status='active' WHERE id=1");
+$root->exec('DROP TRIGGER business_signup_no_delete');
+$check($refused(fn()=>bsc_apply($root,$migration)),'populated partial migration is held for inspection');
+$root->exec($statements[count($statements)-1]);
+$check(bsc_apply($root,$migration)['schema_ok'],'populated complete schema replays without changing customers');
 echo "$checks Milepost signup database checks passed\n";
