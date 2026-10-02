@@ -415,6 +415,10 @@ $ddl = [
         state VARCHAR(32) NOT NULL DEFAULT 'requested') ENGINE=InnoDB",
     "CREATE TABLE bitdefender_deployment_events (id BIGINT AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1, deployment_id BIGINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+    // Full owner-table catalog: queue schema is verified by its dedicated MySQL contract.
+    "CREATE TABLE westy_alert_queues (id CHAR(36) PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE westy_alert_queue_items (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE westy_queue_approvals (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     // New repair tables remain tenant-owned in the preflight's full-schema fixture.
     "CREATE TABLE repair_reconciliations (job_id INT PRIMARY KEY, tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE repair_executions (generation BIGINT PRIMARY KEY,
@@ -441,6 +445,13 @@ foreach ($ddl as $stmt) $pdo->exec($stmt);
 
 /* ── Seed: tenant 1 (house) and tenant 2 (drill), with DISTINGUISHABLE sentinel rows. ─────────── */
 $pdo->exec("INSERT INTO tenants (id, slug, name, status) VALUES (1,'8west','8 West','active')");
+foreach (['westy_alert_queues','westy_alert_queue_items','westy_queue_approvals'] as $queueTable) {
+    $pdo->exec("INSERT INTO $queueTable (id,tenant_id) VALUES (1,2)");
+    $queueOwners=mp_pool_preflight_snapshot($pdo);
+    t('pool preflight SQL: retained foreign queue evidence prevents house rollback: '.$queueTable,
+        mp_pool_preflight_decide($queueOwners,'single')['ok']===false && $queueOwners['foreign_owner_rows']>0);
+    $pdo->exec("DELETE FROM $queueTable");
+}
 $houseSnapshot = mp_pool_preflight_snapshot($pdo);
 t('pool preflight SQL: an empty house-only schema is GO before activation',
     mp_pool_preflight_decide($houseSnapshot, 'single')['ok'] === true);

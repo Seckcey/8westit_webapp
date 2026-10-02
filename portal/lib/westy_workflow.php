@@ -4,6 +4,7 @@ require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/westy_workflow_policy.php';
 require_once __DIR__ . '/westy_workflow_learning.php';
+require_once __DIR__ . '/westy_queue_policy.php';
 
 function westy_workflow_config(): array
 {
@@ -54,7 +55,7 @@ function westy_workflow_alert(PDO $pdo, int $alertId): ?array
         FROM alerts al JOIN agents ag ON ag.id=al.agent_id
         JOIN clients c ON c.id=ag.client_id AND c.tenant_id=ag.tenant_id
         JOIN tenants t ON t.id=ag.tenant_id AND t.status='active'
-        WHERE al.id=? AND ag.tenant_id=? AND c.tenant_id=? AND ag.is_archived=0");
+        WHERE al.id=? AND ag.tenant_id=? AND c.tenant_id=? AND ag.is_archived=0" . ($pdo->inTransaction() && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql' ? ' FOR UPDATE' : ''));
     $s->execute([$alertId, $tid, $tid]);
     return $s->fetch(PDO::FETCH_ASSOC) ?: null;
 }

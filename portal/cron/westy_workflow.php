@@ -10,13 +10,18 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/../lib/westy_diag_driver.php';
 
 /* Default-off, bounded worker. Uses the same command/approval driver as the staff UI. */
-if (!westy_workflow_enabled()) { fwrite(STDOUT, "Westy workflow disabled.\n"); exit(0); }
+// Keep reconciliation available after a feature switch is disabled. No switch releases a fence.
 try {
     $pdo = db();
     $startFailures = 0;
     $heldSessions = 0;
     $result = mp_run_active_tenants($pdo, static function () use ($pdo, &$startFailures, &$heldSessions): void {
         $tid = tenant_require();
+        $queueLock = diag_lock($pdo, 'queue');
+        if ($queueLock === null) return;
+        try {
+        if (westy_queue_active($pdo)) { westy_queue_tick($pdo); return; }
+        if (!westy_workflow_enabled()) return;
         if (!westy_workflow_available($pdo)) throw new RuntimeException('Workflow storage unavailable.');
         westy_repair_recurrences($pdo);
         $cfg = westy_workflow_config();
@@ -98,6 +103,7 @@ try {
                 fwrite(STDERR, 'Westy stopped session ' . $sid . '; operator review required.' . PHP_EOL);
             } finally { diag_unlock($pdo, $lock); }
         }
+        } finally { diag_unlock($pdo, $queueLock); }
     });
     fwrite(STDOUT, 'Westy workflow: tenants=' . $result['attempted'] . ' failed=' . $result['failed']
         . ' start_failed=' . $startFailures . ' held=' . $heldSessions . "\n");

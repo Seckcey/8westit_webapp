@@ -74,6 +74,10 @@ function e(mixed $value): string { return htmlspecialchars((string)$value, ENT_Q
 function csrf_token(): string { return 'browser-fixture-csrf'; }
 function westy_workflow_uuid_valid(string $id): bool { return true; }
 function westy_workflow_available(PDO $pdo): bool { return true; }
+function westy_queue_item_for_session(PDO $pdo,int $sid): ?array { return isset($_GET['fixture_queue']) ? ['queue_id'=>'11111111-1111-4111-8111-111111111111'] : null; }
+function westy_workflow_config(): array { return []; }
+function westy_workflow_readiness(array $a,array $c,bool $s): array { return ($_GET['fixture_enabled'] ?? '1')==='1'?[]:['client_not_enabled']; }
+function westy_queue_reason(string $r): string { return 'This client is not in the approved Westy scope.'; }
 function westy_workflow_allowed(array $alert): bool { return ($_GET['fixture_enabled'] ?? '1') === '1'; }
 function westy_workflow_for_session(PDO $pdo, int $session): ?array { return ['id'=>'fixture-workflow']; }
 function westy_workflow_alert(PDO $pdo, int $alert): ?array {
@@ -156,7 +160,7 @@ async function newFixture({ width = 1440, query = 'alert_id=42', initial = snaps
         return route.fulfill({status:404,contentType:'application/json',body:JSON.stringify({ok:false,error:'Session not found.'})});
       }
       if (action === 'approve') current = afterApprove;
-      if (!['start','poll','approve','deny','abort','followup'].includes(action)) unexpectedRequests.push(action);
+      if (!['start','poll','snapshot','approve','deny','abort','followup'].includes(action)) unexpectedRequests.push(action);
       return route.fulfill({contentType:'application/json',body:JSON.stringify(current)});
     }
     if (url.pathname.startsWith('/assets/') && request.method() === 'GET') {
@@ -187,6 +191,7 @@ try {
   await writeFile(path.join(fixtureRoot,'portal','lib','render.php'),phpShell);
   await writeFile(path.join(fixtureRoot,'portal','lib','tenancy.php'),'<?php');
   await writeFile(path.join(fixtureRoot,'portal','lib','westy_workflow.php'),'<?php');
+  await writeFile(path.join(fixtureRoot,'portal','lib','westy_alert_queue.php'),'<?php');
   await writeFile(path.join(fixtureRoot,'portal','public','westy_diag.php'),await readFile(path.join(PUBLIC,'westy_diag.php')));
   await writeFile(path.join(fixtureRoot,'render.php'),"<?php parse_str($argv[1] ?? '', $_GET); $_SERVER['REQUEST_METHOD']='GET'; $_SESSION=[]; require __DIR__.'/portal/public/westy_diag.php';");
 
@@ -197,7 +202,7 @@ try {
 
   browser = await chromium.launch({headless:true});
   const disabled = await newFixture({query:'alert_id=42&fixture_enabled=0'});
-  await disabled.page.getByText(/The ticket workflow is not enabled for this client yet\./).waitFor();
+  await disabled.page.getByText(/This client is not in the approved Westy scope\./).waitFor();
   check('a disabled client integration cannot start a workflow',await disabled.page.locator('#wd-start').isDisabled()&&disabled.requests.length===0);
   check('a disabled client integration offers standalone diagnostics',await disabled.page.getByRole('link',{name:'Open standalone diagnostics'}).getAttribute('href')==='westy_diag.php?agent_id=71');
   await disabled.context.close();
@@ -267,6 +272,11 @@ try {
   check('an untrusted ticket URL is never offered as navigation',await blocked.page.getByRole('link',{name:'Open Safeharbor ticket'}).count()===0);
   await blocked.context.close();
 
+  const saved = await newFixture({query:'session=101&fixture_queue=1',initial:snapshot({read_only:true,status:'done',pending:null,report:'Saved queue evidence'})});
+  await saved.page.getByText('Saved queue evidence',{exact:true}).waitFor();
+  check('queue evidence uses read-only snapshot requests',saved.requests.length>0&&saved.requests.every(r=>r.action==='snapshot'));
+  check('queue evidence hides command and abort controls',!(await saved.page.locator('#wd-abort').isVisible())&&await saved.page.locator('#wd-approval button').count()===0);
+  await saved.context.close();
   const refused = await newFixture({query:'session=101',refusedPoll:true});
   await refused.page.getByText('Session not found.',{exact:true}).waitFor();
   const refusedCount = refused.requests.length;

@@ -202,10 +202,13 @@ function tenant_scoped_tables(): array
            predicate the column cannot satisfy, making the table unwritable through the seam and
            unbuildable raw; probe rows are only ever reached after a tenant-scoped session fetch
            (portal/lib/westy_diag.php). */
+        'westy_alert_queue_items',
+        'westy_alert_queues',
         'westy_alert_workflows',
         'westy_diag_sessions',
         'westy_failure_outbox',
         'westy_provider_health',
+        'westy_queue_approvals',
         'westy_repair_attempts',
     ];
 }
@@ -627,6 +630,16 @@ function tenant_device_has_execution_fence(PDO $pdo, int $agentId): bool
         JOIN agents a ON a.id=r.agent_id
         WHERE a.id=? AND a.tenant_id=? LIMIT 1 FOR UPDATE');
     $q->execute([$agentId,$tenantId]);
+    return $q->fetchColumn()!==false;
+}
+
+/** Same current-owner boolean exception as execution fences; exposes no former tenant evidence. */
+function tenant_device_has_queue_fence(PDO $pdo, int $agentId): bool
+{
+    $q=$pdo->prepare('SELECT i.id FROM westy_alert_queue_items i JOIN agents a ON a.id=i.agent_id
+        WHERE a.id=? AND a.tenant_id=? AND i.session_id IS NOT NULL LIMIT 1'
+        . ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
+    $q->execute([$agentId,tenant_require()]);
     return $q->fetchColumn()!==false;
 }
 

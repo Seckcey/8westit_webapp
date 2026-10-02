@@ -49,14 +49,15 @@ csrf_check();
 
 $uid  = (int)$user['id'];
 $role = (string)($user['role'] ?? '');
+$readOnlySnapshot = ($_POST['action'] ?? '') === 'snapshot';
 
 // Internal-only: deny anything that isn't a known internal role (mirrors assistant_chat.php).
 if (!in_array($role, ['admin', 'tech'], true)) json_err('Your account cannot use Westy.', 403);
-if (($_POST['action'] ?? '') !== 'abort' && !ai_enabled()) json_err('Westy is not set up on this Milepost installation.', 503);
+if (!$readOnlySnapshot && ($_POST['action'] ?? '') !== 'abort' && !ai_enabled()) json_err('Westy is not set up on this Milepost installation.', 503);
 
 // The approval gate runs BEFORE validation/rate-limit/audit: an unapproved assistant must never
 // invoke the provider, consume budget, or write an assistant_diag audit row.
-$gate = ($_POST['action'] ?? '') === 'abort' ? ['ok' => true]
+$gate = $readOnlySnapshot || ($_POST['action'] ?? '') === 'abort' ? ['ok' => true]
     : ai_assistant_gate((string)(ai_assistant_approval_state()['state'] ?? ''));
 if (($_POST['action'] ?? '') !== 'abort' && empty($gate['ok'])) json_err((string)$gate['error'], 403);
 
@@ -68,13 +69,23 @@ if (!westy_diag_dependencies_ready()) {
 
 $pdo = db();
 $tid = tenant_require();
+// Same lock order as the background worker and queue API: tenant queue, then agent/session.
+$queueLock = $readOnlySnapshot ? null : diag_lock($pdo, 'queue');
+if (!$readOnlySnapshot && $queueLock === null) json_err('Westy is updating this team’s queue. Try again in a moment.', 409);
+register_shutdown_function(static function () use ($pdo,$queueLock): void { diag_unlock($pdo,$queueLock); });
+if (($_POST['action'] ?? '') === 'start') {
+    try { westy_queue_assert_start_free($pdo); }
+    catch (WestyQueueRefused $e) { json_err($e->getMessage(),409); }
+} elseif (!$readOnlySnapshot && westy_queue_item_for_session($pdo,(int)($_POST['session_id']??0))) {
+    json_err('This session belongs to an alert queue. Open the queue to approve, skip, pause, or stop it.',409);
+}
 if (($_POST['action'] ?? '') !== 'abort' && westy_workflow_enabled() && !westy_workflow_available($pdo)) {
     json_err('Westy ticket workflow storage is not ready. No command was sent.', 503);
 }
-$actionLock = diag_lock($pdo, (($_POST['action'] ?? '') === 'start')
+$actionLock = $readOnlySnapshot ? null : diag_lock($pdo, (($_POST['action'] ?? '') === 'start')
     ? 'start-agent:' . (int)($_POST['agent_id'] ?? 0)
     : 'session:' . (int)($_POST['session_id'] ?? 0));
-if ($actionLock === null) json_err('Westy is already updating this session. Refresh in a moment.', 409);
+if (!$readOnlySnapshot && $actionLock === null) json_err('Westy is already updating this session. Refresh in a moment.', 409);
 register_shutdown_function(static function () use ($pdo, $actionLock): void { diag_unlock($pdo, $actionLock); });
 
 /* ── Shared helpers ──────────────────────────────────────────────────────────────────────────── */
@@ -111,7 +122,7 @@ function diag_device_reason(string $reason): string
  * The uniform session snapshot (the session-UI contract): every action responds with it, so the
  * browser has ONE render path and a page refresh over ?session=NNN resumes cleanly. Ends the request.
  */
-function diag_snapshot(PDO $pdo, int $tid, int $uid, int $sessionId, ?string $err): void
+function diag_snapshot(PDO $pdo, int $tid, int $uid, int $sessionId, ?string $err, bool $readOnly = false): void
 {
     $session = westy_diag_session_get($pdo, $tid, $sessionId);
     if (!$session) json_err('Session not found.', 404);
@@ -127,7 +138,7 @@ function diag_snapshot(PDO $pdo, int $tid, int $uid, int $sessionId, ?string $er
     $pending = westy_diag_probe_pending($pdo, $sessionId);
     $status  = (string)$session['status'];
     try {
-        $workflow = westy_workflow_public(westy_workflow_reconcile($pdo, $session));
+        $workflow = westy_workflow_public($readOnly ? westy_workflow_for_session($pdo,$sessionId) : westy_workflow_reconcile($pdo, $session));
     } catch (Throwable $e) {
         // A completed local abort must remain usable when the remote integration/storage is down.
         if ($status !== 'aborted') throw $e;
@@ -152,7 +163,8 @@ function diag_snapshot(PDO $pdo, int $tid, int $uid, int $sessionId, ?string $er
         'permission' => westy_diag_fresh_level($pdo, $uid),
         'agent'      => ['id' => $agentId, 'name' => $name],
         'probes'     => $probes,
-        'pending'    => ($status === 'awaiting_approval' && $pending) ? westy_diag_pending_card($pending) : null,
+        'pending'    => (!$readOnly && $status === 'awaiting_approval' && $pending) ? westy_diag_pending_card($pending) : null,
+        'read_only'  => $readOnly,
         'report'     => $status === 'done' ? (string)($session['report'] ?? '') : null,
         'followups'      => $followups,
         'followups_left' => max(0, WESTY_DIAG_MAX_FOLLOWUPS - count($followups)),
@@ -165,6 +177,11 @@ function diag_snapshot(PDO $pdo, int $tid, int $uid, int $sessionId, ?string $er
 $action = (string)($_POST['action'] ?? '');
 
 switch ($action) {
+
+case 'snapshot':
+    $session = diag_owned_session($pdo,$tid,(int)($_POST['session_id']??0),$uid,$role);
+    diag_snapshot($pdo,$tid,$uid,(int)$session['id'],null,true);
+    break;
 
 case 'start':
     $agentId = (int)($_POST['agent_id'] ?? 0);

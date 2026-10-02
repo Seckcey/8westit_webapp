@@ -2,6 +2,8 @@
 /** Execute the real API start transaction and driver locks on two disposable MySQL connections. */
 declare(strict_types=1);
 function westy_repair_step(PDO $pdo, array $session): bool { return false; }
+function westy_queue_item_for_session(PDO $pdo,int $sid): ?array { return null; }
+function westy_queue_session_can_dispatch(PDO $pdo,int $sid): bool { return true; }
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 $host = (string)(getenv('MILEPOST_TEST_DB_HOST') ?: '');
 $port = (int)(getenv('MILEPOST_TEST_DB_PORT') ?: 3306);
@@ -19,7 +21,7 @@ $admin = new PDO($dsn, $user, $password, $options);
 $fixtureRoot = sys_get_temp_dir() . '/mp-westy-lock-' . bin2hex(random_bytes(8));
 mkdir($fixtureRoot, 0700);
 copy(__DIR__ . '/../lib/westy_diag_driver.php', $fixtureRoot . '/westy_diag_driver.php');
-foreach (['ai.php','tenancy.php','realtime.php','job_dispatch.php','westy_failure.php','westy_diag.php','westy_workflow.php', 'westy_repair.php'] as $dependency) {
+foreach (['ai.php','tenancy.php','realtime.php','job_dispatch.php','westy_failure.php','westy_diag.php','westy_workflow.php', 'westy_repair.php','westy_alert_queue.php'] as $dependency) {
     file_put_contents($fixtureRoot . '/' . $dependency, '<?php');
 }
 $created = false;

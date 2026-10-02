@@ -86,6 +86,7 @@ function westy_repair_choices(PDO $pdo, array $w): array
 function westy_repair_step(PDO $pdo, array $session): bool
 {
     if (!westy_repair_enabled()) return false;
+    if (!westy_queue_session_can_dispatch($pdo,(int)$session['id'])) return true;
     $w=westy_workflow_for_session($pdo,(int)$session['id']);
     if (!$w) return false;
     $old=tenant_query($pdo,'SELECT * FROM westy_repair_attempts WHERE workflow_id=? AND tenant_id=?',[$w['id'],tenant_require()])->fetch(PDO::FETCH_ASSOC);
@@ -93,6 +94,7 @@ function westy_repair_step(PDO $pdo, array $session): bool
     if ($session['status']!=='active') return false;
     $choices=westy_repair_choices($pdo,$w);
     if (!$choices) return false;
+    if (westy_queue_recipe_proposal($pdo,$w,$choices)) return true;
     // Deterministic controller selection: the language model cannot supply code or parameters.
     $al=westy_workflow_alert($pdo,(int)$w['alert_id']);
     $r=automation_dispatch_candidate($choices[0]['automation_id'],$al,(int)$session['id']);

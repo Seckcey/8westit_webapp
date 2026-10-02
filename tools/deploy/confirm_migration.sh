@@ -533,6 +533,13 @@ if [[ "$selection" == "repair_execution" ]]; then
   echo "server migration tooling sync attestation accepted"
 fi
 
+if [[ "$selection" == "westy_alert_queue" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]]     || { echo "REFUSED: Westy alert queue migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST WESTY ALERT QUEUE TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]]     || { echo "REFUSED: sync and hash-check the Westy alert queue server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
+
 if [[ "$selection" == "repair_reconciliation" ]]; then
   [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]]     || { echo "REFUSED: Repair reconciliation migration requires the exact target SHA for server-tool verification"; exit 1; }
   expected_tooling_phrase="SYNCED MILEPOST REPAIR RECONCILIATION TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
@@ -717,6 +724,9 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
       ;;
     repair_execution)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST REPAIR EXECUTION MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST REPAIR EXECUTION MIGRATION'"; exit 1; }
+      ;;
+    westy_alert_queue)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST WESTY ALERT QUEUE MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST WESTY ALERT QUEUE MIGRATION'"; exit 1; }
       ;;
     repair_reconciliation)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST REPAIR RECONCILIATION MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST REPAIR RECONCILIATION MIGRATION'"; exit 1; }

@@ -30,6 +30,8 @@ function audit(...$args):void{}
 function rt_enabled():bool{return false;}
 function agent_is_online_with_presence(array $a,array $live):bool{return true;}
 function patch_enabled():bool{return false;}
+function westy_queue_enabled():bool{return false;}
+function westy_queue_installed(PDO $pdo):bool{return false;}
 function alerts_list(...$args):array{return alert_ignore_attach(db(),1,db()->query('SELECT a.*,g.tenant_id,g.client_id FROM alerts a JOIN agents g ON g.id=a.agent_id')->fetchAll());}
 function layout_header(string $title,array $user):void{echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.e($title).'</title><link rel="stylesheet" href="assets/css/app.css"><link rel="stylesheet" href="assets/css/experience.css"></head><body><main class="container">';}
 function layout_footer():void{echo '</main></body></html>';}
@@ -37,7 +39,7 @@ function layout_footer():void{echo '</main></body></html>';}
 try {
  await mkdir(path.join(root,'lib'));await mkdir(path.join(root,'public'));await mkdir(shots,{recursive:true});
  await writeFile(path.join(root,'lib','fixture.php'),shell);
- for(const name of ['render','auth','tenancy','realtime','patch']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
+ for(const name of ['render','auth','tenancy','realtime','patch','westy_workflow','westy_alert_queue']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
  for(const name of ['alert_ignore','work_queue','activity_events','operator_language','bitdefender_provisioning']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
  await writeFile(path.join(root,'lib','bitdefender_customers.php'),'<?php');
  for(const name of ['work_queue','attention_action']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));

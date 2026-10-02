@@ -1,0 +1,21 @@
+.westy-queue { max-width: 1100px; margin: 0 auto; }
+.westy-queue .card, .westy-selection { padding: 20px; margin-bottom: 20px; }
+.westy-queue-controls, .westy-selection-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.westy-queue-items { padding: 0; list-style: none; }
+.westy-queue-items > li { border: 1px solid var(--border, #50657a); border-radius: 12px; padding: 18px; margin: 12px 0; }
+.westy-queue-items h4, .westy-queue-items p { margin: 0 0 10px; overflow-wrap: anywhere; }
+.westy-queue-items .is-active { border-color: #639dff; }
+.westy-queue-approval { border-color: #dcaa54; }
+.westy-queue-approval pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; padding: 14px; border: 1px solid var(--border, #50657a); border-radius: 8px; }
+.westy-queue-approval dt { font-weight: 700; margin-top: 12px; }
+.westy-queue-approval dd { margin: 4px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.westy-selection-list { max-height: 220px; overflow: auto; padding-left: 24px; }
+.westy-selection-list li { padding: 4px; overflow-wrap: anywhere; }
+.westy-select-label { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.westy-select-label input { width: 20px; height: 20px; }
+.westy-queue [hidden], .westy-selection [hidden] { display: none !important; }
+@media (max-width: 600px) {
+  .westy-queue .page-head { align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+  .westy-queue .card, .westy-selection { padding: 14px; }
+  .westy-queue-controls > button { min-height: 44px; flex: 1 1 160px; }
+}

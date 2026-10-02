@@ -1,0 +1,98 @@
+<?php
+/** Closed queue vocabulary. Model output is evidence, never an authorization decision. */
+declare(strict_types=1);
+
+const WESTY_QUEUE_LIMIT = 50;
+const WESTY_QUEUE_APPROVAL_SECONDS = 900;
+const WESTY_QUEUE_ITEM_SECONDS = 7200;
+
+function westy_queue_reason(string $code): string
+{
+    return [
+        'none' => 'Ready for Westy.',
+        'queue_disabled' => 'Your administrator has not enabled alert queues yet.',
+        'storage_unavailable' => 'Queue storage is not ready. Ask your administrator to finish setup.',
+        'workflow_disabled' => 'The Safeharbor ticket integration is not enabled.',
+        'tenant_not_enabled' => 'Westy is not enabled for this support team.',
+        'identity_missing' => 'This client needs a verified permanent identity.',
+        'client_not_enabled' => 'This client is not in the approved Westy scope.',
+        'device_not_enabled' => 'This computer is not in the approved Westy scope.',
+        'device_unavailable' => 'This computer is no longer available to this support team.',
+        'device_offline' => 'This computer is offline or live command connectivity is unavailable. Retry when it reconnects.',
+        'unsupported_device' => 'This computer cannot run the reviewed Windows diagnostics.',
+        'alert_changed' => 'The original alert or its client, computer, or monitoring rule changed. A technician must review it.',
+        'alert_resolved' => 'This alert was already resolved before Westy started. No repair is claimed.',
+        'existing_session' => 'An earlier Westy session still needs attention. Finish or stop it before starting a queue.',
+        'device_busy' => 'An earlier command needs a confirmed result or technician reconciliation.',
+        'queue_reserved' => 'A Westy queue already reserves this team. Open it to resume or stop it.',
+        'permission_changed' => 'The staff account, automatic-check permission, or assistant approval needs review.',
+        'approved' => 'Approved. Westy will recheck the current conditions before sending this action.',
+        'working' => 'Westy is working on the current alert and checking for verified recovery.',
+        'awaiting_approval' => 'Westy needs your approval. The whole queue is waiting.',
+        'approval_expired' => 'This approval expired or its conditions changed. Review a fresh proposal before continuing.',
+        'approval_denied' => 'You declined this action. A technician can review the saved evidence and take over the ticket.',
+        'paused' => 'Paused. No new commands will start; already delivered work remains tracked.',
+        'stopping' => 'Stopping. Westy is waiting for already delivered work to finish.',
+        'skipping' => 'Skipping after already delivered work finishes.',
+        'stopped' => 'Stopped. No further alerts will start.',
+        'skipped' => 'Skipped by a support technician.',
+        'verified' => 'Fresh monitoring verified recovery of the original alert.',
+        'needs_human' => 'A technician needs to continue this item. The saved evidence is available.',
+        'time_limit' => 'The time limit was reached. A technician needs to review the saved evidence.',
+        'handoff_pending' => 'Waiting for Safeharbor to confirm ticket ownership or the final handoff.',
+        'complete' => 'Queue finished. Review any deferred items or technician handoffs below.',
+    ][$code] ?? 'Westy stopped safely. A technician needs to review this item.';
+}
+
+/** Individual reasons replace the old combined missing-identity banner. */
+function westy_workflow_readiness(array $alert, array $config, bool $storage = true): array
+{
+    $reasons = [];
+    if (!$storage) $reasons[] = 'storage_unavailable';
+    if (($config['enabled'] ?? false) !== true) $reasons[] = 'workflow_disabled';
+    if (!in_array($alert['tenant_slug'] ?? null, $config['tenant_slugs'] ?? [], true)) $reasons[] = 'tenant_not_enabled';
+    if (!westy_workflow_uuid_valid($alert['suite_customer_id'] ?? null)) $reasons[] = 'identity_missing';
+    elseif (!in_array($alert['suite_customer_id'], $config['customer_ids'] ?? [], true)) $reasons[] = 'client_not_enabled';
+    $ids = $config['agent_ids'] ?? [];
+    if (!is_array($ids) || !array_is_list($ids) || !$ids || count($ids) > 1000
+        || count(array_filter($ids, static fn($id) => is_int($id) && $id > 0)) !== count($ids)
+        || !in_array((int)($alert['agent_id'] ?? 0), $ids, true)) $reasons[] = 'device_not_enabled';
+    return $reasons;
+}
+
+/** No queue setting or YOLO mode can add an automatically executable command. */
+function westy_queue_script_automatic(string $script): bool
+{
+    return in_array($script, westy_workflow_checks(), true);
+}
+
+/** Reviewed copy is tied to the existing recipe, never supplied by the model. */
+function westy_queue_impact(string $kind, string $rule): string
+{
+    if ($kind === 'recipe') return match ($rule) {
+        'svc_running:Spooler' => 'Restarts the Windows Print Spooler. Printing pauses during the restart. There is no automatic rollback; if printing does not recover, a technician must inspect the service and pending print jobs.',
+        'disk_pct:C:', 'disk_free_gb:C:' => 'Deletes eligible system temporary files on C:. Deleted files cannot be restored by this action. Review the exact paths and age checks below; decline if this cleanup is unsuitable.',
+        'av_signature_age_days:Microsoft Defender Antivirus' => 'Updates Microsoft Defender antivirus signatures and uses network bandwidth. This action does not provide a rollback. A technician must investigate if the update fails or protection remains unhealthy.',
+        default => 'The impact and reversal of this operation have not been independently verified. Decline and request technician review if either is unclear.',
+    };
+    return 'This command is outside the reviewed automatic checks. It may change data or interrupt service; its effects and reversal have not been independently verified. Decline and request technician review if unclear.';
+}
+
+function westy_queue_selection(array $ids): array
+{
+    if (!$ids || count($ids) > WESTY_QUEUE_LIMIT) throw new InvalidArgumentException('Choose between 1 and 50 alerts.');
+    foreach ($ids as $id) if (!is_int($id) || $id < 1) throw new InvalidArgumentException('Choose valid alerts.');
+    if (count(array_unique($ids)) !== count($ids)) throw new InvalidArgumentException('An alert can appear only once in a queue.');
+    return array_values($ids);
+}
+
+function westy_queue_approval_matches(array $approval, string $hash, string $policy, ?int $jobId = null, ?int $now = null): bool
+{
+    $now ??= time();
+    return in_array($approval['status'] ?? '', $jobId === null ? ['pending','approved'] : ['approved','consumed'], true)
+        && strtotime(($approval['expires_at'] ?? '') . ' UTC') > $now
+        && hash_equals((string)$approval['script_sha256'], hash('sha256', (string)$approval['script']))
+        && hash_equals((string)$approval['script_sha256'], $hash)
+        && hash_equals((string)$approval['policy_sha256'], $policy)
+        && (($approval['status'] ?? '') !== 'consumed' || (int)($approval['job_id'] ?? 0) === $jobId);
+}

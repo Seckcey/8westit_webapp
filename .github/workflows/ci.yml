@@ -412,6 +412,7 @@ jobs:
           php portal/tests/computer_setup_test.php
           php portal/tests/customer_monitoring_test.php
           php portal/tests/repair_recipes_test.php
+          php tools/deploy/tests/westy_alert_queue_verifier_test.php
 
       - name: Run macOS Remote In readiness tests (PHP, DB-free)
         shell: bash
@@ -717,6 +718,7 @@ jobs:
           php portal/tests/enrollment_customer_mysql_test.php
           php portal/tests/customer_monitoring_mysql_test.php
           php portal/tests/repair_execution_mysql_test.php
+          php portal/tests/westy_alert_queue_mysql_test.php
           php portal/tests/alert_ignores_migration_mysql_test.php
           php portal/tests/westy_diag_followups_mysql_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
@@ -1041,6 +1043,9 @@ jobs:
           NODE_PATH="$playwright_root/node_modules" \
             PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
             node portal/tests/westy_workflow_browser_test.mjs
+          NODE_PATH="$playwright_root/node_modules" \
+          PLAYWRIGHT_BROWSERS_PATH="$browsers_root" MP_REQUIRE_PLAYWRIGHT=1 \
+            node portal/tests/westy_alert_queue_browser_test.mjs
           NODE_PATH="$playwright_root/node_modules" \
             PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
             node portal/tests/attention_provisioning_browser_test.mjs
