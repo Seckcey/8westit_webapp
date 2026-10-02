@@ -41,7 +41,7 @@ if (!mkdir($libDir, 0700, true) || !mkdir($configDir, 0700, true)) {
 foreach ([
     'bootstrap.php', 'tenancy.php', 'managed_customer.php', 'suite_managed_provider.php', 'managed_customer_identity_v2.php',
     'managed_customer_identity.php', 'installer_delivery.php', 'managed_customer_operator.php',
-    'managed_customer_web_onboarding.php',
+    'managed_customer_web_onboarding.php', 'support_enrollment.php',
 ] as $file) {
     if (!copy($repoRoot . '/portal/lib/' . $file, $libDir . DIRECTORY_SEPARATOR . $file)) {
         fwrite(STDERR, "Could not copy operator fixture library.\n"); exit(2);
@@ -639,6 +639,8 @@ operator_check($invalidShape['exit_code'] === 2 && $invalidShape['payload'] === 
 ], 'duplicate or ambiguous operator options fail closed with one fixed error code');
 
 operator_check(tenant_bound() === null, 'every operator success and refusal structurally clears tenant scope');
+
+require __DIR__ . '/support_enrollment_cases.php';
 
 echo "\n$passes passed, $failures failed\n";
 exit($failures === 0 ? 0 : 1);
