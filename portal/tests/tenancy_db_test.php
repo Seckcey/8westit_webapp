@@ -435,6 +435,8 @@ $ddl = [
     // Full grant shape is verified separately against the protected migration.
     "CREATE TABLE customer_portal_enrollments (id BIGINT PRIMARY KEY,
         tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE customer_device_operations (id BIGINT PRIMARY KEY,
+        tenant_id INT NOT NULL) ENGINE=InnoDB",
     // Account-wide UniFi discovery and explicit maps are tenant-stamped owner tables.
     // Their full production shape is checked by the protected migration test.
     "CREATE TABLE unifi_accounts (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
@@ -461,6 +463,11 @@ $grantOwners=mp_pool_preflight_snapshot($pdo);
 t('pool preflight SQL: foreign customer enrollment authority prevents house rollback',
     mp_pool_preflight_decide($grantOwners,'single')['ok']===false && $grantOwners['foreign_owner_rows']>0);
 $pdo->exec('DELETE FROM customer_portal_enrollments');
+$pdo->exec('INSERT INTO customer_device_operations (id,tenant_id) VALUES (1,2)');
+$operationOwners=mp_pool_preflight_snapshot($pdo);
+t('pool preflight SQL: foreign customer operation authority prevents house rollback',
+    mp_pool_preflight_decide($operationOwners,'single')['ok']===false && $operationOwners['foreign_owner_rows']>0);
+$pdo->exec('DELETE FROM customer_device_operations');
 t('pool preflight SQL: an empty house-only schema is GO before activation',
     mp_pool_preflight_decide($houseSnapshot, 'single')['ok'] === true);
 $pdo->exec('DROP TABLE network_device_metric_rollups');

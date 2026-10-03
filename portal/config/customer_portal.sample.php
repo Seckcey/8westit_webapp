@@ -3,6 +3,8 @@
 // Use a new secret shared only with Safeharbor's portal_devices service client.
 return ['customer_portal' => [
     'enabled' => false,
+    // Requires the operations migration, repair_execution.enabled and the reconciliation cron.
+    'diagnostics_enabled' => false,
     'secret' => '',
     'provider_slugs' => ['8west'],
 ]];

@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../../lib/bootstrap.php';
 require_once __DIR__ . '/../../../lib/tenancy.php';
 require_once __DIR__ . '/../../../lib/customer_portal.php';
+require_once __DIR__ . '/../../../lib/customer_device_operations.php';
 header('Cache-Control: no-store, private');
 header('Referrer-Policy: no-referrer');
 header('Content-Type: application/json');
@@ -21,6 +22,10 @@ try {
             'devices' => mp_cp_devices(db(), $scope, $config['secret'], $request['input']['after'], time()),
             'enrollments' => ['items'=>mp_cp_enrollments(db(), $scope, time())],
             'enrollment_create' => mp_cp_enrollment_create(db(), $config, $request['scope'], $request['input'], time()),
+            'operations' => mp_co_list(db(), $scope, time(), $request['input']['device_reference']),
+            'health_start' => mp_co_start(db(), $config, $request['scope'], $request['input'], 'health', time()),
+            'repair_propose' => mp_co_start(db(), $config, $request['scope'], $request['input'], 'spooler_restart', time()),
+            'repair_approve' => mp_co_approve(db(), $config, $request['scope'], $request['input'], time()),
             default => mp_cp_enrollment_action(db(), $config, $request['scope'], $request['action'], $request['input']['reference'], time()),
         };
     });

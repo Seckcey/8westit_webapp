@@ -38,19 +38,23 @@ function repair_execution_unsettled(array $row): bool
     return !in_array($row['status'] ?? '', ['done','error'], true) || $row['exit_code'] === null;
 }
 
-/** Caller owns tenant then device locks. All PowerShell is conservative: unknown means mutating. */
-function repair_execution_assert_idle(PDO $pdo, int $agentId): void
+/** Caller owns tenant then device locks. Passing false checks eligibility without retiring history. */
+function repair_execution_assert_idle(PDO $pdo, int $agentId, bool $retireExpired = true): void
 {
     if (!$pdo->inTransaction()) throw new LogicException('Repair ownership requires a transaction');
     // Only an unclaimed, expired reservation can be safely retired automatically.
-    tenant_query($pdo, 'UPDATE repair_executions r JOIN jobs j ON j.id=r.job_id SET r.refused_at=UTC_TIMESTAMP(),j.status=\'expired\',j.finished_at=UTC_TIMESTAMP()
+    if ($retireExpired) tenant_query($pdo, 'UPDATE repair_executions r JOIN jobs j ON j.id=r.job_id SET r.refused_at=UTC_TIMESTAMP(),j.status=\'expired\',j.finished_at=UTC_TIMESTAMP()
         WHERE r.tenant_id=? AND r.agent_id=? AND r.delivered_at IS NULL AND r.refused_at IS NULL AND r.expires_at<=UTC_TIMESTAMP() AND j.status=\'queued\'', [tenant_require(),$agentId]);
-    $q = tenant_query($pdo, 'SELECT r.*,j.status,j.exit_code FROM repair_executions r
+    $q = tenant_query($pdo, 'SELECT r.*,j.status,j.exit_code,
+        (r.delivered_at IS NULL AND r.refused_at IS NULL AND r.expires_at<=UTC_TIMESTAMP() AND j.status=\'queued\') AS safely_retireable
+        FROM repair_executions r
         JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
         WHERE r.tenant_id=? AND r.agent_id=?
           AND (r.refused_at IS NULL OR r.delivered_at IS NOT NULL)
           AND (j.status NOT IN (\'done\',\'error\') OR j.exit_code IS NULL) ORDER BY r.generation DESC FOR UPDATE', [tenant_require(),$agentId]);
+    $retireable=[];
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        if (!$retireExpired && (int)$r['safely_retireable']===1) { $retireable[(int)$r['job_id']]=true; continue; }
         if (repair_execution_unsettled($r)) throw new RuntimeException('Device execution requires reconciliation');
     }
     // Pre-activation jobs are equally real. A timed-out delivered job still blocks new work.
@@ -59,6 +63,7 @@ function repair_execution_assert_idle(PDO $pdo, int $agentId): void
     $q->execute([$agentId]);
     require_once __DIR__.'/repair_reconciliation.php';
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $legacy) {
+        if (!$retireExpired && $legacy['status']==='queued' && isset($retireable[(int)$legacy['id']])) continue;
         if ($legacy['status']!=='expired' || !repair_reconciliation_released($pdo,(int)$legacy['id'])) {
             throw new RuntimeException('Earlier device execution is unresolved');
         }
@@ -110,6 +115,13 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
     if (!hash_equals($r['script_sha256'],hash('sha256',(string)$job['payload']))) return false;
     $kind=$r['owner_kind'];
     if (in_array($kind,['automation','schedule','westy'],true) && !repair_execution_enabled()) return false;
+    // A customer receipt uses an impossible legacy automation identity. Older releases refuse it
+    // as automation 0; the existing durable device fence still forces claim-time authorization.
+    if ($kind==='automation' && array_key_exists('subject_id',$r) && $r['subject_id']===null
+        && array_key_exists('session_id',$r) && $r['session_id']===null) {
+        require_once __DIR__.'/customer_device_operations.php';
+        return mp_co_execution_authorized($pdo,$r,$job,$agent);
+    }
     if (in_array($kind,['automation','schedule'],true)) {
         require_once __DIR__.'/automation.php';
         require_once __DIR__.'/automation_approval.php';

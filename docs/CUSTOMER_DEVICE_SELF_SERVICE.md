@@ -50,6 +50,10 @@ delivery and native acceptance requirements are satisfied.
 
 ## Subsequent slices
 
+The [customer-approved computer-check contract](CUSTOMER_DEVICE_DIAGNOSTICS.md)
+describes the separate default-off diagnostics and exact print-service repair
+implementation, release sequence and rollback behavior.
+
 Device troubleshooting must use reviewed diagnostic recipes and the existing
 durable execution/recovery controls. Model text never becomes shell authority.
 Disruptive actions require a review bound to the exact target and script hash.
