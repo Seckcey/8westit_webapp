@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "tenant_id": 1,
+  "agent_id": 4,
+  "agent_uid_sha256": "52e4e5e1c59167b0dd168122ab3cdea4a8e7fe45bb06cd83d61e30bbe27f86f8",
+  "from_client_id": 2,
+  "to_client_id": 12,
+  "to_customer_id": "7951cd1d-e40f-4e50-88d2-6694d72125f2",
+  "audit_id": 179962,
+  "audit_at": "2026-10-03 04:43:29",
+  "audit_action": "customer_device_assignment_corrected",
+  "audit_detail": "v1 operator=Frankie-confirmed from_client=2 to_client=12 worker=01a0ff5c"
+}

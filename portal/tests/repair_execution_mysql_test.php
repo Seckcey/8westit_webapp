@@ -368,6 +368,7 @@ $beforeOutcomes=$p->query('SELECT * FROM automation_run_outcomes')->fetchAll();
 $beforeCases=$p->query('SELECT * FROM westy_alert_workflows')->fetchAll();
 $GLOBALS['CONFIG']['repair_reconciliation']['enabled']=false;
 check(closeout_released(20001),'recorded historical fact remains valid with write switch off');
+require __DIR__.'/repair_assignment_continuity_scenarios.php';
 $GLOBALS['CONFIG']['repair_execution']['enabled']=true;
 $next=mp_job_insert($p,1,1,'powershell','synthetic successor');
 check($next>20010,'all exact closeouts permit the normal guarded queue path');
