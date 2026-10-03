@@ -204,18 +204,36 @@ function alert_level(float $v, array $rule): array
 function alerts_evaluate(PDO $pdo, int $agentId, array $samples, string $now, array $nativeDiskCapacities = []): void
 {
     if (!$samples) return;
+    // Old service collectors can keep forwarding telemetry after a device is archived. Never
+    // reopen the incidents which the retired-device sweep just closed. Hold the device row
+    // through evaluation and enqueue; concurrent callbacks must reload the committed state.
+    $tenantId = tenant_require();
+    mp_active_tenant_write($pdo, $tenantId, static function (PDO $pdo) use ($tenantId, $agentId, $samples, $now, $nativeDiskCapacities): void {
+        $device = $pdo->prepare('SELECT is_archived FROM agents WHERE id=? AND tenant_id=?'
+            . ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite' ? ' FOR UPDATE' : ''));
+        $device->execute([$agentId, $tenantId]);
+        $archived = $device->fetchColumn();
+        if ($archived === false || (int)$archived !== 0) return;
+        alerts_evaluate_active($pdo, $agentId, $samples, $now, $nativeDiskCapacities);
+    });
+}
+
+/** Internal evaluator; callers must hold the active tenant and device locks above. */
+function alerts_evaluate_active(PDO $pdo, int $agentId, array $samples, string $now, array $nativeDiskCapacities): void
+{
     // Maintenance window = full suppression: skip evaluation entirely (no open/escalate/resolve,
     // no notifications) while a matching window is active. Real conditions surface after it ends.
     if (maintenance_active_for_agent($agentId, strtotime($now . ' UTC'))) return;
     $thresholds = alert_thresholds_for_agent($agentId);
 
     // Preload this agent's state + active alerts so the loop is index lookups, not per-sample queries.
-    $stStmt = $pdo->prepare('SELECT rule_key, breach_level, breach_since, clear_since FROM alert_state WHERE agent_id=?');
+    $readLock = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite' ? ' FOR UPDATE' : '';
+    $stStmt = $pdo->prepare('SELECT rule_key, breach_level, breach_since, clear_since FROM alert_state WHERE agent_id=?' . $readLock);
     $stStmt->execute([$agentId]);
     $state = [];
     foreach ($stStmt as $r) $state[$r['rule_key']] = $r;
 
-    $alStmt = $pdo->prepare("SELECT id, rule_key, severity, status FROM alerts WHERE agent_id=? AND status IN('open','acked')");
+    $alStmt = $pdo->prepare("SELECT id, rule_key, severity, status FROM alerts WHERE agent_id=? AND status IN('open','acked')" . $readLock);
     $alStmt->execute([$agentId]);
     $active = [];
     foreach ($alStmt as $r) $active[$r['rule_key']] = $r;
@@ -419,13 +437,15 @@ function alert_enqueue(PDO $pdo, int $alertId, string $event, array $extraEmailT
         $tenantId, $boundTenantId, $alertId, $event, $extraEmailTo, $status, $err, $now
     ): void {
         $lineage = $transactionPdo->prepare(
-            'SELECT ag.tenant_id FROM alerts a JOIN agents ag ON ag.id = a.agent_id WHERE a.id = ?'
+            'SELECT ag.tenant_id, ag.is_archived FROM alerts a JOIN agents ag ON ag.id = a.agent_id WHERE a.id = ?'
+            . ($transactionPdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite' ? ' FOR UPDATE' : '')
         );
         if (!$lineage instanceof PDOStatement || $lineage->execute([$alertId]) !== true
-            || (int)$lineage->fetchColumn() !== $tenantId
+            || !($owner = $lineage->fetch(PDO::FETCH_ASSOC)) || (int)$owner['tenant_id'] !== $tenantId
             || $tenantId !== $boundTenantId) {
             throw new TenantLifecycleInvalid('alert enqueue lineage changed');
         }
+        if ((int)$owner['is_archived'] !== 0) return;
 
         $ins = tenant_prepare($transactionPdo,
             "INSERT INTO alert_deliveries (tenant_id, alert_id, event, channel, target, status, last_error, next_try_at)
@@ -599,6 +619,14 @@ function alert_message(string $mk, string $inst, float $val, ?float $thr, string
  * one active tenant every predicate matches every row — today's sweep, byte-identical.
  */
 function alerts_sweep_offline(PDO $pdo, string $now): array
+{
+    // Share detection's transaction boundary: two cron runs cannot open the same offline
+    // incident, and retired-device cleanup cannot interleave with a telemetry transition.
+    return mp_active_tenant_write($pdo, tenant_require(), static fn (PDO $tx): array => alerts_sweep_offline_locked($tx, $now));
+}
+
+/** Internal sweep, under the active tenant lock. */
+function alerts_sweep_offline_locked(PDO $pdo, string $now): array
 {
     $nowTs  = strtotime($now . ' UTC');
     $opened = 0; $resolved = 0;
