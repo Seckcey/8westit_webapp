@@ -44,5 +44,7 @@ execution receipt; old-customer receipts remain undeliverable. The customer diag
 feature is a separate release and is not made ready by this correction alone.
 
 The actual MySQL repair suite covers these continuity refusals, immutable history, current-owner
-fencing and old-customer claim refusal. Source integration and deployment of this follow-up remain
-pending until their separate release receipt is recorded.
+fencing and old-customer claim refusal. This follow-up was deployed as `9e868e80` at
+05:36:43 UTC. The [release record](CUSTOMER_REINSTALL_CORRECTION_2026_10_03.md) contains exact
+source, CI, deployment, rollback and production verification evidence, including unchanged
+historical receipt bytes and continued Mike Tricker device reporting.

@@ -1,5 +1,9 @@
 # Customer device enrollment release — 2026-10-03 UTC
 
+For the subsequent real-customer reinstall finding, accepted laptop assignment correction and
+deployed installer verification fix, see the [correction release record](CUSTOMER_REINSTALL_CORRECTION_2026_10_03.md).
+The initial release evidence below retains its original scope and acceptance limits.
+
 Customer device status and Windows enrollment are enabled through Safeharbor for currently authorized, explicitly bound customer identities. Owners and admins can create a four-hour, single-use setup link; other customer roles can view status. The immutable signed installer and current identity authorization remain mandatory.
 
 This is the 8 West customer rollout: the production provider allowlist remains `8west`. It does not activate directory, device, repair, or provisioning access for a new independent MSP. End-to-end onboarding of a new MSP remains separate and unproved.
