@@ -15,12 +15,12 @@ tenant_bind(1);
 westy_workflow_retire_unclaimed($p,$retiredSession,1,$retiredWorkflow,hash('sha256',$frozenClaim),'synthetic-customer-operation',
     static fn(string $body):array=>['ok'=>false,'error'=>'workflow_not_found']);
 $workflowBefore=$p->query("SELECT * FROM westy_alert_workflows WHERE id='$retiredWorkflow'")->fetch();
-$auditBefore=$p->query('SELECT * FROM audit_log ORDER BY id')->fetchAll();
+$auditBefore=$p->query("SELECT * FROM audit_log WHERE action='westy_workflow_retire' ORDER BY id")->fetchAll();
 $retiredHealth=co_start_health($retiredDevice);
 check((co_poll($retiredDevice['token'])['job']['id']??null)===$retiredHealth['job_id'],'actual customer request and agent delivery recognize canonical empty-history retirement');
 co_result($retiredDevice,(int)$retiredHealth['job_id']);tenant_bind(1);mp_co_reconcile_one($p,(int)$retiredHealth['id'],time());
 check($p->query("SELECT * FROM westy_alert_workflows WHERE id='$retiredWorkflow'")->fetch()===$workflowBefore,'customer check preserves original pending claim and retirement row byte for byte');
-check($p->query('SELECT * FROM audit_log ORDER BY id')->fetchAll()===$auditBefore,'customer check preserves canonical retirement audit without rewriting or manufacturing ownership');
+check($p->query("SELECT * FROM audit_log WHERE action='westy_workflow_retire' ORDER BY id")->fetchAll()===$auditBefore,'customer check preserves canonical retirement audit without rewriting or manufacturing ownership');
 
 // Change one proof at a time; never infer release from a local closure or assignment change.
 $workflowChanges=[

@@ -24,6 +24,7 @@ function mp_co_scope(array $row): array
 /** Recognize established retirement without rewriting the frozen claim or its audit. */
 function mp_co_workflow_retired(PDO $pdo, array $workflow): bool
 {
+    require_once __DIR__.'/westy_workflow.php';
     if (!westy_workflow_operator_retired($workflow)) return false;
     $session=tenant_query($pdo,'SELECT status,closed_at,workflow_key,agent_id FROM westy_diag_sessions WHERE tenant_id=? AND id=? FOR UPDATE',
         [tenant_require(),$workflow['session_id']])->fetch(PDO::FETCH_ASSOC);
@@ -196,6 +197,7 @@ function mp_co_approve(PDO $pdo, array $config, array $scope, array $input, int 
     return tenant_scope($s['tenant_id'],static fn()=>mp_active_tenant_write($pdo,$s['tenant_id'],static function()use($pdo,$scope,$s,$input,$now):array{
         $r=mp_co_get($pdo,$s,$input['reference']);
         if ($r['issuer_subject']!==$scope['subject'] || $r['issuer_session_version']!==$scope['session_version']
+            || $r['issuer_role']!==$scope['role']
             || $r['recipe']!=='spooler_restart' || !hash_equals($r['approval_fingerprint'],$input['approval_fingerprint'])
             || !hash_equals($r['approval_fingerprint'],mp_co_fingerprint($r))) throw new CustomerPortalRefused('approval_changed',409);
         if ($r['state']!=='awaiting_approval') return mp_co_projection($r,$now,$scope);

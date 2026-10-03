@@ -91,6 +91,8 @@ check($proposal['state']==='awaiting_approval' && $proposal['approval_fingerprin
 tenant_bind(1);$repair=mp_co_get($p,$s,$proposal['reference']);check($repair['job_id']===null,'review screen does not queue a repair');
 $approval=['reference'=>$proposal['reference'],'approval_fingerprint'=>$proposal['approval_fingerprint']];
 $bad=$approval;$bad['approval_fingerprint']=str_repeat('0',64);check(denied(static fn()=>mp_co_approve($p,$config,$scope,$bad,time())),'changed exact approval refused');
+$changedRole=$scope;$changedRole['role']='client_admin';
+check(denied(static fn()=>mp_co_approve($p,$config,$changedRole,$approval,time())),'different eligible customer role cannot reuse the original approval');
 $approved=mp_co_approve($p,$config,$scope,$approval,time());check($approved['state']==='queued','exact customer approval queues fixed repair');
 co_feed(false);$refused=co_poll();check(($refused['job']??null)===null,'actual polling refuses revoked identity after approval');
 tenant_bind(1);$repair=mp_co_get($p,$s,$proposal['reference']);$job=$p->query('SELECT * FROM jobs WHERE id='.(int)$repair['job_id'])->fetch();
