@@ -2,8 +2,18 @@
 declare(strict_types=1);
 if (PHP_SAPI!=='cli') exit(2);
 $config=[];
-function cfg(string $key,mixed $default=null): mixed { return $GLOBALS['config'][$key]??$default; }
-require_once __DIR__.'/../lib/customer_security_order_contract.php';
+$contractRoot=sys_get_temp_dir().'/mp-order-contract-'.bin2hex(random_bytes(6));
+mkdir($contractRoot.'/lib',0700,true);mkdir($contractRoot.'/config',0700,true);
+foreach(glob(__DIR__.'/../lib/*.php') as $file)copy($file,$contractRoot.'/lib/'.basename($file));
+file_put_contents($contractRoot.'/config/config.php','<?php return [];');
+register_shutdown_function(static function()use($contractRoot):void {
+    foreach(['lib','config'] as $folder){foreach(glob($contractRoot.'/'.$folder.'/*') as $file)unlink($file);rmdir($contractRoot.'/'.$folder);}
+    rmdir($contractRoot);
+});
+// Exercise the actual managed-provider/tenancy/bootstrap include graph without
+// loading a workstation configuration or replacing the production cfg helper.
+require_once $contractRoot.'/lib/customer_security_order_contract.php';
+$GLOBALS['CONFIG']=&$config;
 $count=0;
 function check(bool $ok,string $message): void {
     $GLOBALS['count']++;
