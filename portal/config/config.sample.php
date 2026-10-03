@@ -747,6 +747,9 @@ return [
     'westy_queue' => ['enabled' => false],
     'westy_workflow' => [
         'enabled' => false,
+        // Current registered independent providers and acknowledged client/device ownership.
+        // Does not expand unattended auto_start policies or authorize a repair.
+        'managed_providers_enabled' => false,
         'hmac_secret' => '',
         'tenant_slugs' => [],
         'customer_ids' => [],

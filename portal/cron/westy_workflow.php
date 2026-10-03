@@ -47,7 +47,7 @@ try {
                 try {
                     $alert = westy_workflow_alert($pdo, (int)$candidate['id']);
                     $agent = diag_load_agent($pdo, $tid, $aid);
-                    if (!$alert || !westy_workflow_allowed($alert) || !$agent
+                    if (!$alert || !westy_workflow_allowed($alert, $pdo) || !$agent
                         || empty(mp_agent_job_decision($agent, 'powershell')['ok']) || !rt_agent_online($aid, $tid)
                         || !diag_rate_ok($uid)) continue;
                     $created = mp_active_tenant_write($pdo, $tid, static function (PDO $pdo) use ($tid,$uid,$aid,$alert): bool {

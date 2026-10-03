@@ -4,11 +4,19 @@ require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/managed_customer_identity.php';
 require_once __DIR__ . '/../lib/managed_customer_web_onboarding.php';
+require_once __DIR__ . '/../lib/suite_managed_provider.php';
 require_once __DIR__ . '/../lib/onboarding.php';
 enforce_https();
 $user = require_login();
 $isAdmin = ($user['role'] ?? '') === 'admin';
 $actorUserId = (int)($user['id'] ?? 0);
+$providerInvitations = false;
+try {
+    $providerQuery = db()->prepare('SELECT slug FROM tenants WHERE id=?');
+    $providerQuery->execute([tenant_require()]);
+    $providerSlug = $providerQuery->fetchColumn();
+    $providerInvitations = is_string($providerSlug) && suite_managed_provider(db(), $providerSlug) !== null;
+} catch (Throwable) { /* The normal create path still enforces provider authority. */ }
 $fromOnboarding = (string)($_POST['onboarding'] ?? $_GET['onboarding'] ?? '') === '1';
 $returnToDeploy = (string)($_POST['return'] ?? $_GET['return'] ?? '') === 'deploy';
 $createdClientId = 0;
@@ -50,7 +58,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         }
     } elseif ($action === 'apply_identity') {
         $plan = $_SESSION['mp_customer_onboarding_plan'] ?? null;
-        unset($_SESSION['mp_customer_onboarding_plan']);
         try {
             if (!is_array($plan)) {
                 throw new TenantLifecycleInvalid('The customer review expired. Please review it again.');
@@ -62,15 +69,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 $plan
             );
             $createdClientId = (int)($created['client_id'] ?? 0);
-            unset($_SESSION['mp_customer_onboarding_input']);
+            unset($_SESSION['mp_customer_onboarding_input'], $_SESSION['mp_customer_onboarding_plan']);
             $_SESSION['mp_flash'] = [
                 'ok',
                 'Client added. You can now add its first computer.',
             ];
         } catch (InvalidArgumentException | TenantLifecycleInvalid $e) {
-            $_SESSION['mp_flash'] = ['err', $e->getMessage() . ' Nothing was created; please review again.'];
+            $_SESSION['mp_flash'] = ['err', $e->getMessage() . ' Saved client records are retained.'];
         } catch (Throwable $e) {
-            $_SESSION['mp_flash'] = ['err', 'Customer creation was refused. Nothing was created; please review again.'];
+            $_SESSION['mp_flash'] = ['err', 'We could not confirm client setup. Retry this review; an already saved client will be reused.'];
         }
     } elseif ($action === 'cancel_identity') {
         unset($_SESSION['mp_customer_onboarding_plan'], $_SESSION['mp_customer_onboarding_input']);
@@ -184,7 +191,7 @@ layout_header('Clients & computers', $user);
 <p class="page-sub">Choose a client to see its computers, or add a business you support.</p>
 <?php if ($fromOnboarding): ?><p><a class="btn-sm btn-ghost" href="onboarding.php">Back to setup checklist</a></p><?php endif; ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>" role="status"><?= e($flash[1]) ?></div><?php endif; ?>
-<?php if ($createdClient !== null): ?><div class="card client-onboarding"><h3><?= e($createdClient['name']) ?> is ready for its first computer</h3><p>The client is saved. The next step creates a setup link for its computer.</p><a class="btn-primary" href="deploy.php?client_id=<?= (int)$createdClient['id'] ?>">Add first computer →</a></div><?php endif; ?>
+<?php if ($createdClient !== null): ?><div class="card client-onboarding"><h3><?= e($createdClient['name']) ?> is saved</h3><p><?= $providerInvitations ? 'Portal setup continues automatically for an active MSP workspace. You can add its first computer while setup finishes.' : 'The next step creates a setup link for its first computer.' ?></p><a class="btn-primary" href="deploy.php?client_id=<?= (int)$createdClient['id'] ?>">Add first computer →</a><?php if ($providerInvitations): ?> <a class="btn-ghost" href="https://id.8westit.com/managed-clients.php">MSP owner: check client access &amp; invitations</a><?php endif; ?></div><?php endif; ?>
 
 <?php if ($customerOnboardingPlan !== null && !$editReview): ?>
 <section class="card client-onboarding" id="add-client" data-mp-tour="clients-card">
@@ -195,7 +202,7 @@ layout_header('Clients & computers', $user);
     <dt>Business name</dt><dd><?= e($customerOnboardingPlan['display_name']) ?></dd>
     <dt>Permanent client ID name</dt><dd><?= e($customerOnboardingPlan['identity_tenant_slug']) ?></dd>
     <dt>Weekly report email</dt><dd><?= e($customerOnboardingPlan['weekly_report_email']) ?></dd>
-    <dt>Future customer-portal owner</dt><dd><?= $customerOnboardingPlan['owner_invite_email'] === null ? 'Not requested' : e($customerOnboardingPlan['owner_invite_email']) ?></dd>
+    <dt>Customer-portal owner invitation</dt><dd><?= $customerOnboardingPlan['owner_invite_email'] === null ? 'Not requested' : e($customerOnboardingPlan['owner_invite_email']) ?></dd>
   </dl>
   <p class="muted small">The client ID name cannot be renamed later. No invitation email is sent by this step.</p>
   <details class="setup-details"><summary>What else does Add client do?</summary><div class="setup-details-content"><p class="muted small">It creates the client record and records the shared customer setup for Safeharbor and 8 West ID together. Their existing delivery rules still apply. This step does not create billing, post an invoice, or control a computer.</p></div></details>
@@ -223,7 +230,7 @@ layout_header('Clients & computers', $user);
       <label>Weekly report email<input name="weekly_report_email" type="email" required maxlength="190" autocomplete="email" placeholder="admin@example.com" value="<?= e($draft['weekly_report_email'] ?? '') ?>"><span class="muted small">The contact for this client’s reports.</span></label>
       <label>Permanent client ID name<input id="customer-id-slug" name="identity_tenant_slug" required maxlength="63" pattern="[a-z0-9][a-z0-9-]{1,62}" autocomplete="off" placeholder="trueskil" value="<?= e($draft['identity_tenant_slug'] ?? '') ?>"><span class="muted small">Suggested from the business name. Shared with 8 West ID and cannot be renamed later.</span></label>
     </div>
-    <label class="checkbox"><input name="invite_owner" type="checkbox" value="1" <?= ($draft['invite_owner'] ?? true) ? 'checked' : '' ?>><span>Use this contact as the future customer-portal owner<span class="muted small">This records your choice. No invitation email is sent now.</span></span></label>
+    <label class="checkbox"><input name="invite_owner" type="checkbox" value="1" <?= ($draft['invite_owner'] ?? true) ? 'checked' : '' ?>><span><?= $providerInvitations ? 'Invite this contact as the customer-portal owner' : 'Use this contact as the future customer-portal owner' ?><span class="muted small"><?= $providerInvitations ? 'After you confirm, eligible workspace setup prepares the invitation. Your MSP owner can check client access in 8 West ID for its delivery status.' : 'This records your choice. No invitation email is sent now.' ?></span></span></label>
     <p class="muted small">You will review the details before anything is created.</p>
     <div class="setup-actions"><button class="btn-primary" data-mp-tour="clients-submit">Review client →</button><?php if ($editReview): ?><a class="btn-ghost" href="clients.php?<?= e($addQuery) ?>#add-client">Back to review</a><?php endif; ?></div>
   </form>

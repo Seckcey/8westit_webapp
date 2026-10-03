@@ -60,9 +60,31 @@ function westy_workflow_alert(PDO $pdo, int $alertId): ?array
     return $s->fetch(PDO::FETCH_ASSOC) ?: null;
 }
 
-function westy_workflow_allowed(array $alert): bool
+/** Dynamic scope is only for a currently admitted independent MSP and its current computer owner. */
+function westy_workflow_managed_admitted(PDO $pdo, array $alert): bool
+{
+    if ((westy_workflow_config()['managed_providers_enabled'] ?? false) !== true
+        || !is_string($alert['tenant_slug'] ?? null)
+        || !westy_workflow_uuid_valid($alert['suite_customer_id'] ?? null)
+        || (int)($alert['tenant_id'] ?? 0) !== tenant_require()) return false;
+    $lock = $pdo->inTransaction();
+    require_once __DIR__ . '/suite_managed_provider.php';
+    $customer = suite_managed_customer($pdo, $alert['tenant_slug'], $alert['suite_customer_id'], $lock);
+    if ($customer === null) return false;
+    $q = tenant_prepare($pdo, 'SELECT a.id FROM agents a JOIN clients c ON c.id=a.client_id AND c.tenant_id=?
+        WHERE a.tenant_id=? AND a.client_id=? AND a.id=? AND a.is_archived=0'
+        . ($lock && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite' ? ' FOR SHARE' : ''));
+    $q->execute([tenant_require(), tenant_require(), (int)$customer['client_id'], (int)($alert['agent_id'] ?? 0)]);
+    return $q->fetchColumn() !== false;
+}
+
+function westy_workflow_allowed(array $alert, ?PDO $pdo = null): bool
 {
     $c = westy_workflow_config();
+    if ($pdo !== null && ($c['managed_providers_enabled'] ?? false) === true
+        && !in_array($alert['tenant_slug'] ?? '', ['8west', 'internal'], true)) {
+        return westy_workflow_enabled() && westy_workflow_managed_admitted($pdo, $alert);
+    }
     return westy_workflow_enabled()
         && in_array((int)($alert['agent_id'] ?? 0), westy_workflow_agent_ids(), true)
         && in_array($alert['tenant_slug'] ?? null, $c['tenant_slugs'] ?? [], true)
@@ -230,7 +252,7 @@ function westy_workflow_enqueue(PDO $pdo, array $w, string $action, string $summ
 /** Caller holds the tenant/session start lock and owns the surrounding transaction. */
 function westy_workflow_attach(PDO $pdo, int $sid, array $alert): array
 {
-    if (!westy_workflow_allowed($alert) || !in_array($alert['status'] ?? '', ['open', 'acked'], true)) {
+    if (!westy_workflow_allowed($alert, $pdo) || !in_array($alert['status'] ?? '', ['open', 'acked'], true)) {
         throw new RuntimeException('This alert is not enabled for the Westy ticket workflow.');
     }
     $id = westy_workflow_uuid();
@@ -313,7 +335,7 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null): ?
         $w = $s->fetch(PDO::FETCH_ASSOC);
         if (!$w) return null;
         $alert = westy_workflow_alert($pdo, (int)$w['alert_id']);
-        if (!$alert || !westy_workflow_allowed($alert) || $alert['suite_customer_id'] !== $w['customer_id']
+        if (!$alert || !westy_workflow_allowed($alert, $pdo) || $alert['suite_customer_id'] !== $w['customer_id']
             || $alert['tenant_slug'] !== $w['tenant_slug'] || (int)$alert['agent_id'] !== (int)$w['agent_id']) {
             throw new RuntimeException('Workflow ownership or authorization changed.');
         }

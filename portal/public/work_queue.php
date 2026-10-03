@@ -65,7 +65,7 @@ if (in_array($user['role'] ?? '', ['admin','tech'],true)) {
             if ($item['kind'] !== 'alert') continue;
             $context = westy_workflow_alert(db(), (int)$item['alert_id']);
             $queueReadiness[(int)$item['alert_id']] = $context
-                ? westy_workflow_readiness($context,westy_workflow_config(),westy_workflow_available(db())) : ['device_unavailable'];
+                ? westy_workflow_readiness($context,westy_workflow_config(),westy_workflow_available(db()),westy_workflow_managed_admitted(db(),$context)) : ['device_unavailable'];
         }
     } catch (WestyQueueRefused $e) { $queueNotice = $e->getMessage(); }
 }

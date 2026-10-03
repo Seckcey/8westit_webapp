@@ -115,7 +115,7 @@ function westy_queue_alert(PDO $pdo, int $alertId): ?array
 function westy_queue_readiness(PDO $pdo, array $context, bool $live = false, ?callable $online = null): array
 {
     $a = $context['alert']; $agent = $context['agent'];
-    $reasons = westy_workflow_readiness($a, westy_workflow_config(), westy_workflow_available($pdo));
+    $reasons = westy_workflow_readiness($a, westy_workflow_config(), westy_workflow_available($pdo), westy_workflow_managed_admitted($pdo, $a));
     if (!in_array($a['status'], ['open','acked'], true)) $reasons[] = 'alert_resolved';
     if (empty(mp_agent_job_decision($agent, 'powershell')['ok'])) $reasons[] = 'unsupported_device';
     $fresh = !empty($agent['last_seen_at']) && time() - strtotime($agent['last_seen_at'] . ' UTC') <= max(30, (int)($agent['heartbeat_secs'] ?? 60)) * 2.5;
@@ -263,7 +263,7 @@ function westy_queue_policy_hash(PDO $pdo, array $item, string $fingerprint = ''
         'version'=>1,'queue'=>$q['id'],'generation'=>(int)$q['generation'],'tenant'=>tenant_require(),
         'client'=>(int)$item['client_id'],'customer'=>$item['customer_id'],'device'=>(int)$item['agent_id'],
         'alert'=>(int)$item['alert_id'],'rule'=>$item['rule_key'],'rule_hash'=>westy_queue_rule_hash($ctx),
-        'workflow'=>array_intersect_key($c,array_flip(['enabled','tenant_slugs','customer_ids','agent_ids','auto_start'])),
+        'workflow'=>array_intersect_key($c,array_flip(['enabled','tenant_slugs','customer_ids','agent_ids','auto_start','managed_providers_enabled'])),
         'repairs'=>cfg('westy_repairs',[]),'execution'=>cfg('repair_execution',[]),
         'assistant'=>ai_assistant_fingerprint(ai_assistant_material()),'recipe'=>$fingerprint,
         'permission'=>westy_diag_fresh_level($pdo,(int)$q['user_id']),

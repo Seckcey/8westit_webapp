@@ -7,4 +7,6 @@ return ['customer_portal' => [
     'diagnostics_enabled' => false,
     'secret' => '',
     'provider_slugs' => ['8west'],
+    // One global rollout switch; current registered MSP/customer authority is rechecked on every use.
+    'managed_providers_enabled' => false,
 ]];

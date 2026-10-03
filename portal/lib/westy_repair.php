@@ -28,7 +28,7 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
         || !in_array(westy_diag_fresh_level($pdo,(int)$s['user_id']),['auto','yolo'],true)
         || !westy_workflow_can_work($pdo,$sid)) return false;
     $al=westy_workflow_alert($pdo,(int)$w['alert_id']);
-    if (!$al || !westy_workflow_allowed($al) || $al['suite_customer_id']!==$w['customer_id']
+    if (!$al || !westy_workflow_allowed($al, $pdo) || $al['suite_customer_id']!==$w['customer_id']
         || (int)$al['agent_id']!==(int)$s['agent_id']) return false;
     $recipe=westy_repair_recipe((string)$al['rule_key']);
     if (!$recipe || !westy_repair_recipe_enabled($recipe)
