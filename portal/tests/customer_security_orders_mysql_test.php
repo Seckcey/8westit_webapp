@@ -222,4 +222,5 @@ $remote->endpoints[0]['tenant_id']='another';
 check(denied(fn()=>mp_csi_reconcile($p,$s,$review['reference'],$transport)),'other customer provider evidence refused before persistence');
 check(count(array_filter($remote->calls,fn($v)=>$v==='gateway:installation-link'))===1,'all provider reconciliation is read-only with no second link');
 require __DIR__.'/customer_security_order_race_scenarios.php';
+require __DIR__.'/customer_security_order_api_scenarios.php';
 echo "PASS customer security order MySQL authority and commercial progression: $pass assertions\n";

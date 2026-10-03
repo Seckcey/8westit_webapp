@@ -25,16 +25,18 @@ function mp_cso_dispatch(PDO $pdo,array $scope,string $action,array $input,?call
     return mp_cso_order_view($pdo,mp_cso_get($pdo,$scope,$result['reference']),$scope,time());
 }
 
-/** Durable receipts remain enforced after the feature is disabled. This exceptional
- * job/agent lineage lookup also finds a receipt after reassignment, so a moved
- * device cannot fall through to the legacy result writer. No browser uses it. */
+/** Durable receipts remain enforced after the feature is disabled. A reassigned
+ * job is refused using boolean lineage metadata; former tenant receipts are
+ * never returned to the current device owner. No browser uses this helper. */
 function mp_csi_for_job(PDO $pdo,int $agentId,int $jobId,bool $lock=false): ?array
 {
     try {
-        $q=$pdo->prepare('SELECT i.* FROM customer_security_installations i JOIN agents a ON a.id=i.agent_id
-            WHERE i.job_id=? AND a.id=? AND a.tenant_id=?'.($lock?' FOR UPDATE':''));
-        $q->execute([$jobId,$agentId,tenant_require()]);
-        return $q->fetch(PDO::FETCH_ASSOC)?:null;
+        $q=tenant_query($pdo,'SELECT i.* FROM customer_security_installations i JOIN agents a ON a.id=i.agent_id
+            WHERE i.tenant_id=? AND i.job_id=? AND a.id=? AND a.tenant_id=?'.($lock?' FOR UPDATE':''),
+            [tenant_require(),$jobId,$agentId,tenant_require()]);
+        $row=$q->fetch(PDO::FETCH_ASSOC);
+        if (!$row && tenant_device_has_customer_installation($pdo,$agentId,$jobId,$lock)) mp_cso_fail('order_authorization_changed');
+        return $row?:null;
     } catch (PDOException $e) {
         if (($e->errorInfo[1]??null)===1146 && (cfg('customer_security_orders',[])['enabled']??false)!==true) return null;
         throw $e;
@@ -310,10 +312,10 @@ function mp_csi_reconcile(PDO $pdo,array $scope,string $reference,?callable $tra
         $q=$pdo->prepare('SELECT COUNT(*) FROM agents WHERE tenant_id=? AND is_archived=0 AND LOWER(TRIM(hostname))=LOWER(TRIM(?))');
         $q->execute([$scope['tenant_id'],$agent['hostname']]);$ambiguous=(int)$q->fetchColumn()!==1;
         $links=[];
-        foreach(['bitdefender_deployments','customer_security_installations'] as $table) {
-            $rows=tenant_query($pdo,'SELECT agent_id,endpoint_ref FROM '.$table.' WHERE tenant_id=? AND endpoint_ref IS NOT NULL FOR UPDATE',[$scope['tenant_id']])->fetchAll(PDO::FETCH_ASSOC);
-            foreach($rows as $link) $links[]=['agent_id'=>(int)$link['agent_id'],'endpoint_ref'=>$link['endpoint_ref']];
-        }
+        $rows=array_merge(
+            tenant_query($pdo,'SELECT agent_id,endpoint_ref FROM bitdefender_deployments WHERE tenant_id=? AND endpoint_ref IS NOT NULL FOR UPDATE',[$scope['tenant_id']])->fetchAll(PDO::FETCH_ASSOC),
+            tenant_query($pdo,'SELECT agent_id,endpoint_ref FROM customer_security_installations WHERE tenant_id=? AND endpoint_ref IS NOT NULL FOR UPDATE',[$scope['tenant_id']])->fetchAll(PDO::FETCH_ASSOC));
+        foreach($rows as $link) $links[]=['agent_id'=>(int)$link['agent_id'],'endpoint_ref'=>$link['endpoint_ref']];
         $candidates=bd_deploy_apply_ledger_links($endpoints,$links,(int)$agent['id']);
         $owned=array_filter($candidates,static fn(array $d):bool=>($d['milepost_linked']??false)===true);
         $match=count($owned)>1?['confidence'=>'low','endpoint_ref'=>null]:bd_deploy_match_confidence($agent,$candidates,$ambiguous);

@@ -101,6 +101,11 @@ $movePayload=json_decode($moveJob['payload'],true);
 check(denied(fn()=>mp_csi_link($p,$moveInstall,['job_id'=>(int)$moveJob['id'],'action'=>'link','ticket'=>$movePayload['ticket']],$moveTransport)),
     'ownership change while private URL is in flight prevents delivery');
 check(mp_csi_for_job($p,$movedDevice['id'],(int)$moveJob['id'])['link_delivered_at']===null,'refused private response has no delivery receipt');
+$p->prepare('UPDATE agents SET tenant_id=2 WHERE id=?')->execute([$movedDevice['id']]);tenant_bind(2);
+check(denied(fn()=>mp_csi_for_job($p,$movedDevice['id'],(int)$moveJob['id'])),'reassigned tenant cannot read the old receipt or fall through to generic output handling');
+check(tenant_device_has_customer_installation($p,$movedDevice['id'],(int)$moveJob['id']),'current owner sees only existence of a prior installation fence');
+tenant_bind(1);
+check(!tenant_device_has_customer_installation($p,$movedDevice['id'],(int)$moveJob['id']),'former owner cannot probe a device now belonging to another tenant');
 $private='customer-private-never-persist';
 foreach(['customer_security_orders','customer_security_installations','audit_log','jobs'] as $table) {
     check(!str_contains(json_encode($p->query('SELECT * FROM '.$table)->fetchAll(PDO::FETCH_ASSOC)),$private),'private URL absent from '.$table);

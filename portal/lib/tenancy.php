@@ -638,6 +638,17 @@ function tenant_device_has_execution_fence(PDO $pdo, int $agentId): bool
     return $q->fetchColumn()!==false;
 }
 
+/** Current device owner may detect an installation receipt, never read a former
+ * customer's authority/provider facts. Used only to prevent a reassigned job
+ * from falling through to a generic result/link handler. */
+function tenant_device_has_customer_installation(PDO $pdo,int $agentId,int $jobId,bool $lock=false): bool
+{
+    $q=$pdo->prepare('SELECT 1 FROM customer_security_installations i JOIN agents a ON a.id=i.agent_id
+        WHERE a.id=? AND a.tenant_id=? AND i.job_id=? LIMIT 1'.($lock?' FOR UPDATE':''));
+    $q->execute([$agentId,tenant_require(),$jobId]);
+    return $q->fetchColumn()!==false;
+}
+
 /** Same current-owner boolean exception as execution fences; exposes no former tenant evidence. */
 function tenant_device_has_queue_fence(PDO $pdo, int $agentId): bool
 {
