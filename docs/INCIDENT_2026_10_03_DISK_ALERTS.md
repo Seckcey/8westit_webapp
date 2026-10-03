@@ -91,7 +91,19 @@ transports, retry backoff, archive/restore, recovery/rearm, tenant reassignment,
 suspension, enqueue rollback, and a preexisting transaction snapshot. No test
 contacts a customer mailbox. CI runs it in the existing MySQL lane.
 
-Production release remains pending until the integration owner records the merged
-source, deployed file hashes, cron health, current outbox counts, and the live
-alert path. Capacity recovery is an operational result independent of deployment
-of the alert correction.
+The coordinator verified the alert correction live at
+`c4b0dd7664fc3792b94e41761f7e4b74c7f27879` on October 3, 2026. Main CI
+`37146220090`, the protected pre-audit `37146698177`, and deployment
+`37146801126`, and protected post-audit `37146890050` succeeded. The 19:09 UTC scheduled dispatcher completed without
+errors. At that checkpoint, agent 15's historical 2,161 delivery rows and zero
+pending rows were unchanged; its last created delivery was 16:30:10 UTC and
+last accepted send was 16:31:03 UTC. No production test email was sent.
+
+Verified deployed SHA-256 values:
+
+- `lib/alerts.php`: `39731f9a8d02263d3e8b1b41c7113b485535e50466a965ab8945314f708da675`
+- `cron/alerts_dispatch.php`: `75e93b33df02832f3871034a9065ed90a615c1ef59ff599cf3398d18cf9915cd`
+- Unchanged private configuration: `0bf82d442202d75a2e4f5e8495643e535f886e5d8c53a0d4e6e489c67b500181`
+
+The separate backup-helper merge, host installation, and verification must be
+recorded by their integration owner; this application release does not install it.
