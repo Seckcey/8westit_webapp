@@ -1,5 +1,11 @@
 # macOS Jamf and remote-access decision
 
+**October 3, 2026 update:** the owner has signed up for Jamf. Its exact product,
+subscription capabilities and customer pilot must be confirmed before provider
+setup. The default-off Intune implementation remains available for review; the
+October 2 direction below does not establish current pilot activation or claim
+the new Jamf subscription is integrated. No provider configuration has been changed.
+
 **October 2, 2026 clarification:** Intune is the selected integration path for the
 new Apple mobile/customer management slice, following the owner's request to use
 his Microsoft business platform if licensed. Intune supports Mac enrollment and

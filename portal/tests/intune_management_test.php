@@ -48,6 +48,37 @@ im_check($device['platform']==='ios' && $device['ownership']==='personal' && $de
 im_check(!str_contains(json_encode($device),'private-') && !str_contains(json_encode($device),'example.invalid'),'personal inventory omitted');
 im_check(mp_intune_device(['operatingSystem'=>'Windows'])===null,'desktop inventory remains separate');
 im_check(mp_intune_time('2026-02-31T00:00:00Z')===null && mp_intune_time('0001-01-01T00:00:00Z')===null,'invalid/default timestamps unknown');
+foreach ([
+    '2026-10-02T12:00:00Z'=>'2026-10-02T12:00:00Z',
+    '2026-10-02T12:00:00.1234567Z'=>'2026-10-02T12:00:00Z',
+    '2017-01-01T00:02:49.3205976-08:00'=>'2017-01-01T08:02:49Z', // Graph list-managedDevices example.
+    '2026-01-01T01:15:00.1+05:45'=>'2025-12-31T19:30:00Z',
+    '2025-12-31T23:30:00-03:30'=>'2026-01-01T03:00:00Z',
+    '2024-02-29T23:59:59.9999999-00:01'=>'2024-03-01T00:00:59Z',
+    '2026-10-02T12:00:00+14:00'=>'2026-10-01T22:00:00Z',
+    '2026-10-02T12:00:00-14:00'=>'2026-10-03T02:00:00Z',
+    '2026-10-02T12:00:00+00:00'=>'2026-10-02T12:00:00Z',
+    '2026-10-02T12:00:00-00:00'=>'2026-10-02T12:00:00Z',
+    '2000-01-01T14:00:00+14:00'=>'2000-01-01T00:00:00Z',
+    '9999-12-31T09:59:59-14:00'=>'9999-12-31T23:59:59Z',
+] as $input=>$expected) im_check(mp_intune_time($input)===$expected,'DateTimeOffset normalizes '.$input);
+foreach ([
+    '2026-02-29T00:00:00+00:00','2024-02-30T00:00:00-08:00',
+    '2026-13-01T00:00:00Z','2026-10-00T00:00:00+01:00',
+    '2026-10-02T24:00:00-08:00','2026-10-02T12:60:00+01:00','2026-10-02T12:00:60Z',
+    '0001-01-01T00:00:00-08:00','1999-12-31T23:59:59-14:00',
+    '2000-01-01T00:00:00+00:01','9999-12-31T23:59:59-00:01',
+    '2026-10-02T12:00:00+14:01','2026-10-02T12:00:00-14:01',
+    '2026-10-02T12:00:00+15:00','2026-10-02T12:00:00-15:00',
+    '2026-10-02T12:00:00+01:60','2026-10-02T12:00:00-01:60',
+    '2026-10-02T12:00:00+24:00','2026-10-02T12:00:00-24:00',
+    '2026-10-02T12:00:00+0800','2026-10-02T12:00:00+8:00',
+    '2026-10-02T12:00:00.Z','2026-10-02T12:00:00.12345678-08:00',
+    '2026-10-02T12:00:00','2026-10-02T12:00:00 America/Los_Angeles',
+    "2026-10-02T12:00:00Z\n",null,0,[],
+] as $input) im_check(mp_intune_time($input)===null,'invalid DateTimeOffset refused '.json_encode($input));
+$offsetDevice=$raw;$offsetDevice['lastSyncDateTime']='2017-01-01T00:02:49.3205976-08:00';
+im_check(mp_intune_device($offsetDevice)['last_reported_at']==='2017-01-01T08:02:49Z','Graph offset survives customer projection');
 $calls=[];
 $transport=static function(string $method,string $url,array $headers,string $body,int $timeout) use (&$calls,$claims,$jwt,$raw): array {
     $calls[]=[$method,$url,$body];

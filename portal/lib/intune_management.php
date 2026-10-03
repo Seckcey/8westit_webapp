@@ -118,11 +118,16 @@ function mp_intune_page_url(mixed $url): bool
 
 function mp_intune_time(mixed $value): ?string
 {
-    if (!is_string($value) || preg_match('/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,7})?Z$/D', $value, $m) !== 1) return null;
-    $date = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s\Z', $m[1].'Z', new DateTimeZone('UTC'));
+    // Graph DateTimeOffset allows Z or a numeric offset up to +/-14:00.
+    // Validate the offset ourselves: PHP otherwise accepts out-of-range offsets.
+    if (!is_string($value) || preg_match('/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,7})?(Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))$/D', $value, $m) !== 1) return null;
+    $offset = $m[2] === 'Z' ? '+00:00' : $m[2];
+    $date = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:sP', $m[1].$offset);
     $errors = DateTimeImmutable::getLastErrors();
     if (!$date || ($errors !== false && ($errors['warning_count'] || $errors['error_count'])) || $date->format('Y') < '2000') return null;
-    return $date->format('Y-m-d\TH:i:s\Z');
+    $utc = $date->setTimezone(new DateTimeZone('UTC'));
+    if ((int)$utc->format('Y') < 2000 || (int)$utc->format('Y') > 9999) return null;
+    return $utc->format('Y-m-d\TH:i:s\Z');
 }
 
 /** Deliberately excludes user names, emails, phone numbers, serials, apps, and raw provider objects. */

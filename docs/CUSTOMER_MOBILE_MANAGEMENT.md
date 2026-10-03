@@ -5,6 +5,11 @@ reports and Microsoft Intune Apple inventory. Safeharbor supplies the signed-in
 customer experience. Android continues to use the existing AMAPI implementation;
 Apple enrollment is performed by Intune and the device, not a custom iPhone daemon.
 
+**October 3, 2026 provider context:** the owner reports signing up for Jamf.
+The exact Jamf product and customer pilot are unverified. This branch's Intune
+adapter remains a default-off implementation candidate; it does not connect that
+Jamf subscription or establish the provider to activate for the pilot.
+
 **Implementation is not production or physical-device acceptance.** No Microsoft
 tenant consent, license assignment, APNs certificate, Android quota approval,
 customer binding, enrollment profile, or phone enrollment is created by this code.
@@ -69,7 +74,10 @@ this connector does not replace existing Android or Windows inventory.
 The customer projection excludes user names, email addresses, serial/phone numbers,
 IMEI, app inventory, raw provider objects, OAuth values and provider device IDs.
 It exposes a label, OS version, ownership, management/supervision, compliance and
-last report time. A report time is never an online/offline indicator. Intune and
+last report time. Graph DateTimeOffset reports accept `Z` or numeric offsets through
+`+/-14:00`, with optional fractions, and normalize to whole-second UTC. Invalid
+calendar/offset values and dates before 2000 remain unknown; normalization must
+also stay within years 2000-9999. A report time is never an online/offline indicator. Intune and
 Milepost Mac-agent records remain separate; automatic correlation by name is unsafe.
 
 ## Enrollment, privacy and removal
