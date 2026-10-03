@@ -146,6 +146,19 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
         }
         $execution = $opts['execution'] ?? [];
         $customerExecution = array_key_exists('customer_operation', $execution);
+        $customerInstallation = array_key_exists('customer_installation', $execution);
+        if ($jobType==='bitdefender_install' && $createdBy===null && !$customerInstallation) {
+            throw new RuntimeException('Customer installation provenance is required');
+        }
+        if ($customerInstallation && ($createdBy !== null || $jobType !== 'bitdefender_install'
+            || ($opts['status'] ?? 'queued') !== 'queued' || ($opts['delivered_via'] ?? 'poll') !== 'poll'
+            || !is_int($execution['customer_installation']) || $execution['customer_installation']<1)) {
+            throw new RuntimeException('Customer installations require durable polling delivery');
+        }
+        if ($customerInstallation) {
+            require_once __DIR__.'/customer_security_installations.php';
+            mp_csi_mint_guard($pdo,$agentId,$execution['customer_installation'],$payload);
+        }
         if ($customerExecution && ($createdBy !== null || $jobType !== 'powershell'
             || ($opts['status'] ?? 'queued') !== 'queued' || ($opts['delivered_via'] ?? 'poll') !== 'poll')) {
             throw new RuntimeException('Customer operations require durable polling delivery');

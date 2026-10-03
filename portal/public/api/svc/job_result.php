@@ -48,6 +48,13 @@ if (!$gate['ok']) {
 }
 tenant_bind($gate['tenant_id']);
 
+// A customer installation is minted for authenticated polling only. Refuse the
+// realtime channel so its outbox uses the closed native result handler.
+require_once __DIR__.'/../../../lib/customer_security_installations.php';
+try {
+    if (mp_csi_for_job(db(),$agentId,$jobId)!==null) json_err('Polling result required',409);
+} catch (Throwable) { json_err('Installation receipt unavailable',503); }
+
 $stmt = db()->prepare(
     'UPDATE jobs
         SET status=?, exit_code=?, output=?, finished_at=NOW(), delivered_via=\'realtime\'

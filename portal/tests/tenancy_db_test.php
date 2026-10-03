@@ -437,6 +437,14 @@ $ddl = [
         tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE customer_device_operations (id BIGINT PRIMARY KEY,
         tenant_id INT NOT NULL) ENGINE=InnoDB",
+    // Customer security receipts and installation fences participate in the complete owner
+    // sweep. Their full schema is exercised by customer_security_orders_mysql_test.php.
+    "CREATE TABLE customer_security_orders (id BIGINT PRIMARY KEY,
+        tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE customer_security_installations (id BIGINT PRIMARY KEY,
+        tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE customer_security_agent_locks (id BIGINT PRIMARY KEY,
+        tenant_id INT NOT NULL) ENGINE=InnoDB",
     // Account-wide UniFi discovery and explicit maps are tenant-stamped owner tables.
     // Their full production shape is checked by the protected migration test.
     "CREATE TABLE unifi_accounts (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
@@ -468,6 +476,14 @@ $operationOwners=mp_pool_preflight_snapshot($pdo);
 t('pool preflight SQL: foreign customer operation authority prevents house rollback',
     mp_pool_preflight_decide($operationOwners,'single')['ok']===false && $operationOwners['foreign_owner_rows']>0);
 $pdo->exec('DELETE FROM customer_device_operations');
+foreach (['customer_security_orders', 'customer_security_installations', 'customer_security_agent_locks'] as $securityTable) {
+    $pdo->exec("INSERT INTO $securityTable (id,tenant_id) VALUES (1,2)");
+    $securityOwners = mp_pool_preflight_snapshot($pdo);
+    t('pool preflight SQL: retained foreign security authority prevents house rollback: ' . $securityTable,
+        mp_pool_preflight_decide($securityOwners, 'single')['ok'] === false
+        && $securityOwners['foreign_owner_rows'] > 0);
+    $pdo->exec("DELETE FROM $securityTable");
+}
 t('pool preflight SQL: an empty house-only schema is GO before activation',
     mp_pool_preflight_decide($houseSnapshot, 'single')['ok'] === true);
 $pdo->exec('DROP TABLE network_device_metric_rollups');

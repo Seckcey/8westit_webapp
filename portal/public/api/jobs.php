@@ -183,16 +183,22 @@ if ($method === 'GET') {
                     }
                 }
                 if ($claimAllowed && $candidate['job_type'] === 'bitdefender_install') {
-                    require_once __DIR__ . '/../../lib/bitdefender_deploy_store.php';
-                    $receipt = bd_deploy_for_job($pdo, (int)$claimAgent['id'], (int)$candidate['id']);
-                    if ($receipt === null) throw new RuntimeException('Bitdefender receipt unavailable');
-                    $decision = bd_customer_validate_job($pdo, $receipt, cfg('security_gateway', []), true);
-                    if (!$decision['ok']) {
-                        $claimAllowed = false;
-                        if (($decision['retryable'] ?? false) !== true) {
-                            $refuse = $pdo->prepare('UPDATE jobs SET status="error", output="Client installation authorization changed.", finished_at=NOW() WHERE id=? AND agent_id=? AND status="queued"');
-                            $refuse->execute([(int)$candidate['id'], (int)$claimAgent['id']]);
-                            bd_deploy_transition($pdo, (int)$receipt['id'], 'failed', $decision['error'], null, 'portal');
+                    require_once __DIR__ . '/../../lib/customer_security_installations.php';
+                    $customerInstall = mp_csi_for_job($pdo, (int)$claimAgent['id'], (int)$candidate['id'], true);
+                    if ($customerInstall !== null) {
+                        $claimAllowed = mp_csi_claim($pdo, $customerInstall, $candidate);
+                    } else {
+                        require_once __DIR__ . '/../../lib/bitdefender_deploy_store.php';
+                        $receipt = bd_deploy_for_job($pdo, (int)$claimAgent['id'], (int)$candidate['id']);
+                        if ($receipt === null) throw new RuntimeException('Bitdefender receipt unavailable');
+                        $decision = bd_customer_validate_job($pdo, $receipt, cfg('security_gateway', []), true);
+                        if (!$decision['ok']) {
+                            $claimAllowed = false;
+                            if (($decision['retryable'] ?? false) !== true) {
+                                $refuse = $pdo->prepare('UPDATE jobs SET status="error", output="Client installation authorization changed.", finished_at=NOW() WHERE id=? AND agent_id=? AND status="queued"');
+                                $refuse->execute([(int)$candidate['id'], (int)$claimAgent['id']]);
+                                bd_deploy_transition($pdo, (int)$receipt['id'], 'failed', $decision['error'], null, 'portal');
+                            }
                         }
                     }
                 }
@@ -273,6 +279,14 @@ if ($method === 'POST') {
     $exit   = $result['exit_code'];
     $output = (string)($in['output'] ?? '');
     if (strlen($output) > 1_000_000) $output = substr($output, 0, 1_000_000) . "\n...[truncated]";
+
+    // Intercept typed customer jobs before any generic output, audit or script hook.
+    require_once __DIR__ . '/../../lib/customer_security_installations.php';
+    try {
+        $customerInstall = mp_csi_for_job($pdo, (int)$agent['id'], $jobId);
+        if ($customerInstall !== null) json_out(mp_csi_job_result($pdo, $customerInstall, $result, $output));
+    } catch (CustomerPortalRefused $e) { json_err('Customer installation result unavailable', $e->status); }
+    catch (Throwable) { json_err('Customer installation result unavailable', 503); }
 
     if (in_array(mp_agent_platform($agent), ['linux', 'macos'], true)) {
         try {

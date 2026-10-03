@@ -63,6 +63,15 @@ $jobStmt->execute([$jobId, $agentId]);
 $job = $jobStmt->fetch();
 if (!is_array($job)) json_err('Not found', 404);
 
+require_once __DIR__ . '/../../lib/customer_security_installations.php';
+try {
+    $customerInstall = mp_csi_for_job($pdo, $agentId, $jobId);
+    if ($customerInstall !== null) {
+        json_out($action==='link' ? mp_csi_link($pdo,$customerInstall,$in) : mp_csi_report($pdo,$customerInstall,$in));
+    }
+} catch (CustomerPortalRefused $e) { json_err('Customer installation unavailable', $e->status); }
+catch (Throwable) { json_err('Customer installation unavailable', 503); }
+
 $deployment = bd_deploy_for_job($pdo, $agentId, $jobId);
 if ($deployment === null) json_err('Not found', 404);
 $deploymentId = (int)$deployment['id'];

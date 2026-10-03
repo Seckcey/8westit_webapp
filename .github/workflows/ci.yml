@@ -415,6 +415,8 @@ jobs:
           php tools/deploy/tests/westy_alert_queue_verifier_test.php
           php tools/deploy/tests/customer_portal_enrollments_verifier_test.php
           php tools/deploy/tests/customer_device_operations_verifier_test.php
+          php tools/deploy/tests/customer_security_orders_verifier_test.php
+          php portal/tests/customer_security_order_contract_test.php
 
       - name: Run macOS Remote In readiness tests (PHP, DB-free)
         shell: bash
@@ -727,6 +729,7 @@ jobs:
           legacy_root="$(mktemp -d)"
           git archive d72fd0a8ca4bed8868e7ac6c11f075b9b2da944f portal/lib portal/resources portal/public/api/jobs.php | tar -x -C "$legacy_root"
           MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_device_operations_mysql_test.php
+          php portal/tests/customer_security_orders_mysql_test.php
           php portal/tests/customer_monitoring_mysql_test.php
           php portal/tests/repair_execution_mysql_test.php
           php portal/tests/westy_alert_queue_mysql_test.php

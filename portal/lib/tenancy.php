@@ -147,6 +147,9 @@ function tenant_scoped_tables(): array
         'clients',
         'customer_device_operations',
         'customer_portal_enrollments',
+        'customer_security_agent_locks',
+        'customer_security_installations',
+        'customer_security_orders',
         'maintenance_windows',
         'managed_customer_identity_bindings',
         'managed_customer_identity_outbox',
@@ -632,6 +635,17 @@ function tenant_device_has_execution_fence(PDO $pdo, int $agentId): bool
         JOIN agents a ON a.id=r.agent_id
         WHERE a.id=? AND a.tenant_id=? LIMIT 1 FOR UPDATE');
     $q->execute([$agentId,$tenantId]);
+    return $q->fetchColumn()!==false;
+}
+
+/** Current device owner may detect an installation receipt, never read a former
+ * customer's authority/provider facts. Used only to prevent a reassigned job
+ * from falling through to a generic result/link handler. */
+function tenant_device_has_customer_installation(PDO $pdo,int $agentId,int $jobId,bool $lock=false): bool
+{
+    $q=$pdo->prepare('SELECT 1 FROM customer_security_installations i JOIN agents a ON a.id=i.agent_id
+        WHERE a.id=? AND a.tenant_id=? AND i.job_id=? LIMIT 1'.($lock?' FOR UPDATE':''));
+    $q->execute([$agentId,tenant_require(),$jobId]);
     return $q->fetchColumn()!==false;
 }
 

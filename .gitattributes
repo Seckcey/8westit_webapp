@@ -28,3 +28,4 @@ portal/db/migrations/2026-09-24_android_device_operations.sql text eol=lf
 portal/db/migrations/2026-09-25_unifi_network.sql text eol=lf
 portal/db/migrations/2026-10-02_business_customer_signups.sql text eol=lf
 portal/db/migrations/2026-10-03_customer_portal_enrollments.sql text eol=lf
+portal/db/migrations/2026-10-03_customer_security_orders.sql text eol=lf

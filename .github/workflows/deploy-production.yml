@@ -79,6 +79,7 @@ on:
           - westy_alert_queue
           - customer_portal_enrollments
           - customer_device_operations
+          - customer_security_orders
           - repair_reconciliation
           - alert_ignores
           - central_devices
