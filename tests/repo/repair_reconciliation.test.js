@@ -92,3 +92,23 @@ test('closeout migration is separately pinned and cannot authorize job writes', 
   assert.match(read('tools/deploy/confirm_migration.sh'),/SYNCED MILEPOST REPAIR RECONCILIATION TOOLS FOR/);
   assert.match(read('portal/tests/repair_execution_mysql_test.php'),/committed closeout survives a killed worker/);
 });
+
+test('assignment continuity is one audited move and follows actual lifecycle action names', () => {
+  const move=JSON.parse(read('portal/resources/repair_assignment_continuity_20261003.json'));
+  assert.equal(move.tenant_id,1);
+  assert.equal(move.agent_id,4);
+  assert.equal(move.from_client_id,2);
+  assert.equal(move.to_client_id,12);
+  assert.equal(move.audit_id,179962);
+  assert.equal(move.audit_at,'2026-10-03 04:43:29');
+  assert.match(move.agent_uid_sha256,/^[a-f0-9]{64}$/);
+  const helper=read('portal/lib/repair_reconciliation.php');
+  const page=read('portal/public/agent.php');
+  for(const action of ['token_reset','archive']) {
+    assert.ok(page.includes(`'${action}'`),`actual administrator lifecycle ${action} exists`);
+    assert.ok(helper.includes(`'${action}'`),`lifecycle ${action} invalidates continuity`);
+  }
+  assert.match(helper,/repair_reconciliation_context\(\$pdo,\$jobId,false,true\)/);
+  assert.match(helper,/repair_reconciliation_context\(\$pdo,\$jobId,true\)/);
+  assert.match(helper,/!\$historicalRead \|\| \$fresh/);
+});

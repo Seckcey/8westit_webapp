@@ -68,8 +68,44 @@ function repair_reconciliation_proof(array $evidence, array $manifest): array
     return ['boot_at'=>gmdate('Y-m-d H:i:s',$boot),'observed_at'=>gmdate('Y-m-d H:i:s',$observed)];
 }
 
+/** One reviewed same-tenant assignment can preserve a historical fact, never execution authority. */
+function repair_reconciliation_assignment_at(PDO $pdo, array $manifest, array $agent): ?string
+{
+    $path=__DIR__.'/../resources/repair_assignment_continuity_20261003.json';
+    if (!is_file($path)) return null;
+    try { $move=json_decode((string)file_get_contents($path),true,8,JSON_THROW_ON_ERROR); }
+    catch (Throwable) { return null; }
+    if (!is_array($move) || count($move)!==11 || ($move['version']??null)!==1) return null;
+    foreach (['tenant_id','agent_id','from_client_id','to_client_id','audit_id'] as $field) {
+        if (!is_int($move[$field]??null) || $move[$field]<=0) return null;
+    }
+    if ($move['tenant_id']!==tenant_require() || $move['tenant_id']!==(int)$manifest['tenant_id']
+        || $move['agent_id']!==(int)$manifest['agent_id'] || $move['agent_id']!==(int)$agent['id']
+        || $move['from_client_id']!==(int)$manifest['client_id'] || $move['to_client_id']!==(int)$agent['client_id']
+        || $move['from_client_id']===$move['to_client_id']
+        || !is_string($move['agent_uid_sha256']??null) || preg_match('/^[a-f0-9]{64}$/D',$move['agent_uid_sha256'])!==1
+        || !is_string($agent['agent_uid']??null) || $agent['agent_uid']===''
+        || !hash_equals($move['agent_uid_sha256'],hash('sha256',$agent['agent_uid']))
+        || !is_string($move['to_customer_id']??null) || preg_match('/^[a-f0-9-]{36}$/D',$move['to_customer_id'])!==1
+        || !is_string($move['audit_at']??null) || !is_string($move['audit_detail']??null)
+        || ($move['audit_action']??null)!=='customer_device_assignment_corrected') return null;
+    repair_reconciliation_time($move['audit_at']);
+    $q=tenant_query($pdo,'SELECT suite_customer_id FROM clients WHERE tenant_id=? AND id=? FOR UPDATE',
+        [tenant_require(),$move['to_client_id']]);
+    if ($q->fetchColumn()!==$move['to_customer_id']) return null;
+    $q=$pdo->prepare('SELECT created_at FROM audit_log WHERE id=? AND tenant_id=? AND agent_id=?
+        AND user_id IS NULL AND action=? AND detail=? FOR UPDATE');
+    $q->execute([$move['audit_id'],tenant_require(),$move['agent_id'],$move['audit_action'],$move['audit_detail']]);
+    if ($q->fetchColumn()!==$move['audit_at']) return null;
+    // A later enrollment generation requires its own review; the pinned move preserved identity.
+    $q=$pdo->prepare("SELECT id FROM audit_log WHERE tenant_id=? AND agent_id=? AND id>?
+        AND action IN ('enroll','enroll_reattach','enrollment_receipt','token_reset','archive','customer_device_assignment_corrected') LIMIT 1 FOR UPDATE");
+    $q->execute([tenant_require(),$move['agent_id'],$move['audit_id']]);
+    return $q->fetchColumn()===false ? $move['audit_at'] : null;
+}
+
 /** Caller owns tenant then device locks. Does not mint, deliver, cancel, or complete any job. */
-function repair_reconciliation_context(PDO $pdo, int $jobId, bool $fresh): array
+function repair_reconciliation_context(PDO $pdo, int $jobId, bool $fresh, bool $historicalRead = false): array
 {
     if (!$pdo->inTransaction()) throw new LogicException('Reconciliation requires an ownership transaction');
     $m=repair_reconciliation_manifest();
@@ -77,7 +113,13 @@ function repair_reconciliation_context(PDO $pdo, int $jobId, bool $fresh): array
     $t=$pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE'); $t->execute([tenant_require()]);
     if ($t->fetchColumn()!=='active') throw new RuntimeException('Tenant is inactive');
     $q=$pdo->prepare('SELECT * FROM agents WHERE id=? AND tenant_id=? FOR UPDATE'); $q->execute([$m['agent_id'],tenant_require()]); $a=$q->fetch(PDO::FETCH_ASSOC);
-    if (!$a || (int)$a['client_id']!==(int)$m['client_id'] || $a['hostname']!==$m['hostname'] || !empty($a['is_archived']) || !empty($a['isolated'])) throw new RuntimeException('Device ownership or availability changed');
+    if (!$a || $a['hostname']!==$m['hostname'] || !empty($a['is_archived']) || !empty($a['isolated'])) throw new RuntimeException('Device ownership or availability changed');
+    $assignmentAt=null;
+    if ((int)$a['client_id']!==(int)$m['client_id']) {
+        if (!$historicalRead || $fresh || ($assignmentAt=repair_reconciliation_assignment_at($pdo,$m,$a))===null) {
+            throw new RuntimeException('Device ownership or availability changed');
+        }
+    }
     $q=tenant_query($pdo,'SELECT suite_customer_id FROM clients WHERE id=? AND tenant_id=? FOR UPDATE',[$m['client_id'],tenant_require()]);
     if ($q->fetchColumn()!==$m['customer_id']) throw new RuntimeException('Customer binding changed');
     $q=$pdo->prepare('SELECT * FROM jobs WHERE id=? AND agent_id=? FOR UPDATE'); $q->execute([$jobId,$m['agent_id']]); $job=$q->fetch(PDO::FETCH_ASSOC);
@@ -103,7 +145,8 @@ function repair_reconciliation_context(PDO $pdo, int $jobId, bool $fresh): array
             || $sample-(int)$metric['uptime_secs']<repair_reconciliation_time($proof['boot_at'])-120) throw new RuntimeException('Fresh device continuity evidence is required');
     }
     $material=[$m,$job['id'],$job['picked_at'],$job['finished_at'],$e['picked_at'],$e['finished_at'],$proof];
-    return ['manifest'=>$m,'job'=>$job,'proof'=>$proof,'fingerprint'=>hash('sha256',json_encode($material,JSON_THROW_ON_ERROR))];
+    return ['manifest'=>$m,'job'=>$job,'proof'=>$proof,'fingerprint'=>hash('sha256',json_encode($material,JSON_THROW_ON_ERROR)),
+        'assignment_at'=>$assignmentAt];
 }
 
 /** Historical receipts remain facts when the write switch is off; they grant no execution authority. */
@@ -112,9 +155,10 @@ function repair_reconciliation_released(PDO $pdo, int $jobId): bool
     if (!repair_reconciliation_installed($pdo)) return false;
     $q=tenant_query($pdo,'SELECT * FROM repair_reconciliations WHERE tenant_id=? AND job_id=? FOR UPDATE',[tenant_require(),$jobId]);
     $r=$q->fetch(PDO::FETCH_ASSOC); if (!$r) return false;
-    try { $c=repair_reconciliation_context($pdo,$jobId,false); }
+    try { $c=repair_reconciliation_context($pdo,$jobId,false,true); }
     catch (RuntimeException $e) { if ($e instanceof PDOException) throw $e; return false; }
     $m=$c['manifest'];
+    if ($c['assignment_at']!==null && repair_reconciliation_time((string)$r['created_at'])>repair_reconciliation_time($c['assignment_at'])) return false;
     return $r['disposition']==='ended_result_unknown' && (int)$r['actor_id']>0
         && (int)$r['agent_id']===(int)$m['agent_id'] && (int)$r['client_id']===(int)$m['client_id'] && $r['customer_id']===$m['customer_id']
         && (int)$r['evidence_job_id']===(int)$m['evidence_job_id'] && $r['job_picked_at']===$c['job']['picked_at']
