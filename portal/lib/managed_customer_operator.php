@@ -228,7 +228,7 @@ function mp_managed_customer_operator_identity_upgrade_confirmation(
     string $displayName,
     int $sourceVersion,
     string $identityTenantSlug,
-    string $weeklyReportEmail,
+    ?string $weeklyReportEmail,
     ?string $ownerInviteEmail,
     ?callable $signer = null
 ): string {
@@ -579,16 +579,23 @@ function mp_managed_customer_operator_upgrade_identity(
         $options,
         [
             'tenant', 'client-id', 'customer-id', 'expected-name', 'expected-version',
-            'identity-tenant-slug', 'weekly-report-email', 'mode',
+            'identity-tenant-slug', 'mode',
         ],
-        ['owner-invite-email', 'confirm']
+        ['weekly-report-email', 'portal-only', 'owner-invite-email', 'confirm']
     );
+    $portalOnly = array_key_exists('portal-only', $options);
+    if (($portalOnly && ($options['portal-only'] !== 'true'
+            || array_key_exists('weekly-report-email', $options)
+            || array_key_exists('owner-invite-email', $options)))
+        || (!$portalOnly && !array_key_exists('weekly-report-email', $options))) {
+        throw new InvalidArgumentException('choose reporting contact or explicit portal-only identity');
+    }
     $clientId = mp_managed_customer_operator_positive_int((string)$options['client-id']);
     $customerId = (string)$options['customer-id'];
     $displayName = (string)$options['expected-name'];
     $sourceVersion = mp_managed_customer_operator_positive_int((string)$options['expected-version']);
     $identityTenantSlug = (string)$options['identity-tenant-slug'];
-    $weeklyReportEmail = mp_managed_customer_identity_v2_email(
+    $weeklyReportEmail = $portalOnly ? null : mp_managed_customer_identity_v2_email(
         (string)$options['weekly-report-email']
     );
     $ownerInviteSupplied = array_key_exists('owner-invite-email', $options);
@@ -601,7 +608,8 @@ function mp_managed_customer_operator_upgrade_identity(
         || !mp_managed_customer_identity_v2_display_name_valid($displayName)
         || mp_house_reclaim_client_name_reserved($tenantId, $displayName)
         || !mp_managed_customer_identity_v2_slug_valid($identityTenantSlug)
-        || $weeklyReportEmail === null
+        || (!$portalOnly && $weeklyReportEmail === null)
+        || ($portalOnly && $tenantSlug !== '8west')
         || ($ownerInviteSupplied && $ownerInviteEmail === null)) {
         throw new InvalidArgumentException('invalid managed customer identity upgrade facts');
     }

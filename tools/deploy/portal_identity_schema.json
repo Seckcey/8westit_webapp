@@ -1,0 +1,420 @@
+{
+  "before": {
+    "mysql_version": "8.0.46",
+    "tables": {
+      "managed_customer_identity_bindings": {
+        "columns": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA,CHARACTER_SET_NAME,COLLATION_NAME,GENERATION_EXPRESSION) ORDER BY ORDINAL_POSITION SEPARATOR '|'),''),256) AS sha256 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_bindings'",
+          "value": {
+            "count": 7,
+            "sha256": "69e53945fbf7b5c19a5eb8eeab30281163cc1df262ae1b61bbf09344543c3f31"
+          }
+        },
+        "indexes": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(INDEX_NAME,NON_UNIQUE,SEQ_IN_INDEX,COLUMN_NAME,COLLATION,SUB_PART,NULLABLE,INDEX_TYPE,EXPRESSION,IS_VISIBLE) ORDER BY INDEX_NAME,SEQ_IN_INDEX SEPARATOR '|'),''),256) AS sha256 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_bindings'",
+          "value": {
+            "count": 4,
+            "sha256": "4103ccc73590f720eb189724ff74fabb8f9750f5c167989b6ac8825f80076f9b"
+          }
+        },
+        "foreign_keys": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(CONSTRAINT_NAME,COLUMN_NAME,ORDINAL_POSITION,POSITION_IN_UNIQUE_CONSTRAINT,REFERENCED_TABLE_NAME,REFERENCED_COLUMN_NAME) ORDER BY CONSTRAINT_NAME,ORDINAL_POSITION SEPARATOR '|'),''),256) AS sha256 FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_bindings' AND REFERENCED_TABLE_NAME IS NOT NULL",
+          "value": {
+            "count": 1,
+            "sha256": "ae858b12c53fc20ce6548dd01139b323e5102a37d7391daaa7f91a7acf4ba365"
+          }
+        },
+        "checks": [
+          {
+            "CONSTRAINT_NAME": "chk_mci_binding_customer_uuid",
+            "ENFORCED": "YES",
+            "sha256": "dc0c320540f7144204f08f68035cd24b5e57c9838339b0cedf3d26a015a9c622",
+            "ascii_literal_sha256": "dc0c320540f7144204f08f68035cd24b5e57c9838339b0cedf3d26a015a9c622"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_binding_invite_email",
+            "ENFORCED": "YES",
+            "sha256": "e0b19a3dd9f44d48db302373461f831b6dbf22e45ec4f4538307fb7f0e933f75",
+            "ascii_literal_sha256": "e0b19a3dd9f44d48db302373461f831b6dbf22e45ec4f4538307fb7f0e933f75"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_binding_owner_role",
+            "ENFORCED": "YES",
+            "sha256": "a78bc771bc0d4c5d781d7035bdc95c5a1180ffd825b4fc397f5914e544f4d029",
+            "ascii_literal_sha256": "a78bc771bc0d4c5d781d7035bdc95c5a1180ffd825b4fc397f5914e544f4d029"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_binding_report_email",
+            "ENFORCED": "YES",
+            "sha256": "6fe6e3584a3acc5ff6d6e762b426a7258869695ee756879b18f4bd612e106b75",
+            "ascii_literal_sha256": "6fe6e3584a3acc5ff6d6e762b426a7258869695ee756879b18f4bd612e106b75"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_binding_slug",
+            "ENFORCED": "YES",
+            "sha256": "3b21c9da8bbe93cadee594530caa0205df64e7f465d210f81c8a952f62e2e213",
+            "ascii_literal_sha256": "3b21c9da8bbe93cadee594530caa0205df64e7f465d210f81c8a952f62e2e213"
+          }
+        ],
+        "triggers": [
+          {
+            "TRIGGER_NAME": "trg_mci_binding_no_delete",
+            "EVENT_MANIPULATION": "DELETE",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_ORDER": 1,
+            "normalized_sha256": "54780b4d78bef65e176260f55d8f34f0638990a3c14d65735482bc6e1644900a",
+            "sha256": "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+          },
+          {
+            "TRIGGER_NAME": "trg_mci_binding_no_update",
+            "EVENT_MANIPULATION": "UPDATE",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_ORDER": 1,
+            "normalized_sha256": "54780b4d78bef65e176260f55d8f34f0638990a3c14d65735482bc6e1644900a",
+            "sha256": "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+          }
+        ],
+        "foreign_key_rules": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(CONSTRAINT_NAME,UNIQUE_CONSTRAINT_NAME,MATCH_OPTION,UPDATE_RULE,DELETE_RULE,REFERENCED_TABLE_NAME) ORDER BY CONSTRAINT_NAME SEPARATOR '|'),''),256) AS sha256 FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_bindings'",
+          "value": {
+            "count": 1,
+            "sha256": "424a3bd4e90a4538960263e0686a777609e15eec592206e5ed82d0091a0f6725"
+          }
+        },
+        "storage": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(ENGINE,TABLE_COLLATION,ROW_FORMAT,CREATE_OPTIONS) ORDER BY TABLE_NAME SEPARATOR '|'),''),256) AS sha256 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_bindings'",
+          "value": {
+            "count": 1,
+            "sha256": "6072f8f4c21c155d166cdf9998bcfa298a32aa02a1426ed3178280659b5fa701"
+          }
+        }
+      },
+      "managed_customer_identity_outbox": {
+        "columns": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA,CHARACTER_SET_NAME,COLLATION_NAME,GENERATION_EXPRESSION) ORDER BY ORDINAL_POSITION SEPARATOR '|'),''),256) AS sha256 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_outbox'",
+          "value": {
+            "count": 15,
+            "sha256": "a1b9727ba53b440749ca872e047f2aa71138d740d464a470c642d0f430424acc"
+          }
+        },
+        "indexes": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(INDEX_NAME,NON_UNIQUE,SEQ_IN_INDEX,COLUMN_NAME,COLLATION,SUB_PART,NULLABLE,INDEX_TYPE,EXPRESSION,IS_VISIBLE) ORDER BY INDEX_NAME,SEQ_IN_INDEX SEPARATOR '|'),''),256) AS sha256 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_outbox'",
+          "value": {
+            "count": 10,
+            "sha256": "00d8ab7f5ffe8fe4185d42d37413e6955d4f3f3bff790f832213750d8c6a0123"
+          }
+        },
+        "foreign_keys": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(CONSTRAINT_NAME,COLUMN_NAME,ORDINAL_POSITION,POSITION_IN_UNIQUE_CONSTRAINT,REFERENCED_TABLE_NAME,REFERENCED_COLUMN_NAME) ORDER BY CONSTRAINT_NAME,ORDINAL_POSITION SEPARATOR '|'),''),256) AS sha256 FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_outbox' AND REFERENCED_TABLE_NAME IS NOT NULL",
+          "value": {
+            "count": 2,
+            "sha256": "4dfc8e37351fcbac1e587adc26525bd28d96da120b814843c3af6a3d858cd7f2"
+          }
+        },
+        "checks": [
+          {
+            "CONSTRAINT_NAME": "chk_mci_outbox_attempts",
+            "ENFORCED": "YES",
+            "sha256": "0c90aeeeee1ecfb0c2006b0549f0c9814bce440a97a300663d29aaa7097bd788",
+            "ascii_literal_sha256": "0c90aeeeee1ecfb0c2006b0549f0c9814bce440a97a300663d29aaa7097bd788"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_outbox_customer_uuid",
+            "ENFORCED": "YES",
+            "sha256": "dc0c320540f7144204f08f68035cd24b5e57c9838339b0cedf3d26a015a9c622",
+            "ascii_literal_sha256": "dc0c320540f7144204f08f68035cd24b5e57c9838339b0cedf3d26a015a9c622"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_outbox_delivery_terminal",
+            "ENFORCED": "YES",
+            "sha256": "658da81fd574655647cda5d6b44035ac37a1e9b04d80e4cc061b1fab49a113c0",
+            "ascii_literal_sha256": "658da81fd574655647cda5d6b44035ac37a1e9b04d80e4cc061b1fab49a113c0"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_outbox_error_code",
+            "ENFORCED": "YES",
+            "sha256": "1598842c9877031811ac157e99848bbaa8eba2179b6245311f9a4ccbcd348d94",
+            "ascii_literal_sha256": "1598842c9877031811ac157e99848bbaa8eba2179b6245311f9a4ccbcd348d94"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_outbox_event_uuid",
+            "ENFORCED": "YES",
+            "sha256": "76499e567acd998104ff13ba96d1622dc8998c141a1476e94bff749d0df48c5a",
+            "ascii_literal_sha256": "76499e567acd998104ff13ba96d1622dc8998c141a1476e94bff749d0df48c5a"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_outbox_http_status",
+            "ENFORCED": "YES",
+            "sha256": "c8fd1873e6e6103f6eeeece5e824c564200f7e39e724001ea93c33762c845eb4",
+            "ascii_literal_sha256": "c8fd1873e6e6103f6eeeece5e824c564200f7e39e724001ea93c33762c845eb4"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_outbox_payload",
+            "ENFORCED": "YES",
+            "sha256": "7369fa3c79b6c64f887b8619d31ae0517eafffc8469f709c8223d3a771200093",
+            "ascii_literal_sha256": "7369fa3c79b6c64f887b8619d31ae0517eafffc8469f709c8223d3a771200093"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_outbox_version",
+            "ENFORCED": "YES",
+            "sha256": "c343b3d760d88902959853fbbde28dab05597dcb36dd632c736b09b42f7444c2",
+            "ascii_literal_sha256": "c343b3d760d88902959853fbbde28dab05597dcb36dd632c736b09b42f7444c2"
+          }
+        ],
+        "triggers": [
+          {
+            "TRIGGER_NAME": "trg_mci_outbox_business_immutable",
+            "EVENT_MANIPULATION": "UPDATE",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_ORDER": 1,
+            "normalized_sha256": "6d0687895565cab8b021fca9212836a21f9968714560ccb68a437138ad89e316",
+            "sha256": "fc2078c323abd784eddf9e33d2435111f3ad916091dfd8d04e7f532a4581375d"
+          },
+          {
+            "TRIGGER_NAME": "trg_mci_outbox_insert_guard",
+            "EVENT_MANIPULATION": "INSERT",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_ORDER": 1,
+            "normalized_sha256": "b431e4df2e3c70ce49cf3422e597228e892d18a75b8b878f569dfa159f48d1ba",
+            "sha256": "1ee26c7993672bcbbd56fbc200bbe5a0933e11eb164ad64ffc77df404e56e60e"
+          },
+          {
+            "TRIGGER_NAME": "trg_mci_outbox_no_delete",
+            "EVENT_MANIPULATION": "DELETE",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_ORDER": 1,
+            "normalized_sha256": "fbdcdfaf8fd9b53bee9223a95dd62b0cfdacb07035878456958d75c79657e3d6",
+            "sha256": "93f2d394f8e7adc5b4068a8ae5474c77dd6b06f5be25fa15fadad472f36d7337"
+          }
+        ],
+        "foreign_key_rules": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(CONSTRAINT_NAME,UNIQUE_CONSTRAINT_NAME,MATCH_OPTION,UPDATE_RULE,DELETE_RULE,REFERENCED_TABLE_NAME) ORDER BY CONSTRAINT_NAME SEPARATOR '|'),''),256) AS sha256 FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_outbox'",
+          "value": {
+            "count": 1,
+            "sha256": "6aeff470fb23113b52f3285c1e0281ea3a4c64a1ad1cbc774dd5f62add0498ab"
+          }
+        },
+        "storage": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(ENGINE,TABLE_COLLATION,ROW_FORMAT,CREATE_OPTIONS) ORDER BY TABLE_NAME SEPARATOR '|'),''),256) AS sha256 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_outbox'",
+          "value": {
+            "count": 1,
+            "sha256": "6072f8f4c21c155d166cdf9998bcfa298a32aa02a1426ed3178280659b5fa701"
+          }
+        }
+      }
+    }
+  },
+  "after": {
+    "mysql_version": "8.0.46",
+    "tables": {
+      "managed_customer_identity_bindings": {
+        "columns": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA,CHARACTER_SET_NAME,COLLATION_NAME,GENERATION_EXPRESSION) ORDER BY ORDINAL_POSITION SEPARATOR '|'),''),256) AS sha256 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_bindings'",
+          "value": {
+            "count": 7,
+            "sha256": "8d13cbb44267d3ec347eee679a1efd5cb2038c5ab3442066511e29b093356cf5"
+          }
+        },
+        "indexes": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(INDEX_NAME,NON_UNIQUE,SEQ_IN_INDEX,COLUMN_NAME,COLLATION,SUB_PART,NULLABLE,INDEX_TYPE,EXPRESSION,IS_VISIBLE) ORDER BY INDEX_NAME,SEQ_IN_INDEX SEPARATOR '|'),''),256) AS sha256 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_bindings'",
+          "value": {
+            "count": 4,
+            "sha256": "4103ccc73590f720eb189724ff74fabb8f9750f5c167989b6ac8825f80076f9b"
+          }
+        },
+        "foreign_keys": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(CONSTRAINT_NAME,COLUMN_NAME,ORDINAL_POSITION,POSITION_IN_UNIQUE_CONSTRAINT,REFERENCED_TABLE_NAME,REFERENCED_COLUMN_NAME) ORDER BY CONSTRAINT_NAME,ORDINAL_POSITION SEPARATOR '|'),''),256) AS sha256 FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_bindings' AND REFERENCED_TABLE_NAME IS NOT NULL",
+          "value": {
+            "count": 1,
+            "sha256": "ae858b12c53fc20ce6548dd01139b323e5102a37d7391daaa7f91a7acf4ba365"
+          }
+        },
+        "checks": [
+          {
+            "CONSTRAINT_NAME": "chk_mci_binding_customer_uuid",
+            "ENFORCED": "YES",
+            "sha256": "c619219b545cb37043acf1f513bbf56fcf1437e00e4d598c617d3487adaa44f8",
+            "ascii_literal_sha256": "dc0c320540f7144204f08f68035cd24b5e57c9838339b0cedf3d26a015a9c622"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_binding_invite_email",
+            "ENFORCED": "YES",
+            "sha256": "81fa600d42a558cad7ef80bc178671d7f42647bf125a88132fae207bea8cb9b4",
+            "ascii_literal_sha256": "e0b19a3dd9f44d48db302373461f831b6dbf22e45ec4f4538307fb7f0e933f75"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_binding_owner_role",
+            "ENFORCED": "YES",
+            "sha256": "baf5db8c10461d91e629461b73b3895a42b9cc5c10629301694baa16aab20e6a",
+            "ascii_literal_sha256": "a78bc771bc0d4c5d781d7035bdc95c5a1180ffd825b4fc397f5914e544f4d029"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_binding_report_email",
+            "ENFORCED": "YES",
+            "sha256": "ed87432c621de35f5a39c764f6dfbc9df46b17326d4c233e835a7c84cbc2fe42",
+            "ascii_literal_sha256": "ed87432c621de35f5a39c764f6dfbc9df46b17326d4c233e835a7c84cbc2fe42"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_binding_slug",
+            "ENFORCED": "YES",
+            "sha256": "ec82a8702a155488a1e9ee15fc0152c14f82ad98c307d0b53dc9d7dd6d039ecd",
+            "ascii_literal_sha256": "3b21c9da8bbe93cadee594530caa0205df64e7f465d210f81c8a952f62e2e213"
+          }
+        ],
+        "triggers": [
+          {
+            "TRIGGER_NAME": "trg_mci_binding_no_delete",
+            "EVENT_MANIPULATION": "DELETE",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_ORDER": 1,
+            "normalized_sha256": "54780b4d78bef65e176260f55d8f34f0638990a3c14d65735482bc6e1644900a",
+            "sha256": "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+          },
+          {
+            "TRIGGER_NAME": "trg_mci_binding_no_update",
+            "EVENT_MANIPULATION": "UPDATE",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_ORDER": 1,
+            "normalized_sha256": "54780b4d78bef65e176260f55d8f34f0638990a3c14d65735482bc6e1644900a",
+            "sha256": "4aaa954a9b655f5294d9971d999bbe4b4d29b28ed07dbf366e40eea554482cfd"
+          },
+          {
+            "TRIGGER_NAME": "trg_mci_portal_binding_guard",
+            "EVENT_MANIPULATION": "INSERT",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_ORDER": 2,
+            "normalized_sha256": "ab462454904d24d510acd0711ce880ed0f4e6f8a13398d2281f3be0bed60b390",
+            "sha256": "353c30722632aa4762f71a302601e68b59be21a830a704808350ad89bafc1d83"
+          }
+        ],
+        "foreign_key_rules": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(CONSTRAINT_NAME,UNIQUE_CONSTRAINT_NAME,MATCH_OPTION,UPDATE_RULE,DELETE_RULE,REFERENCED_TABLE_NAME) ORDER BY CONSTRAINT_NAME SEPARATOR '|'),''),256) AS sha256 FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_bindings'",
+          "value": {
+            "count": 1,
+            "sha256": "424a3bd4e90a4538960263e0686a777609e15eec592206e5ed82d0091a0f6725"
+          }
+        },
+        "storage": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(ENGINE,TABLE_COLLATION,ROW_FORMAT,CREATE_OPTIONS) ORDER BY TABLE_NAME SEPARATOR '|'),''),256) AS sha256 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_bindings'",
+          "value": {
+            "count": 1,
+            "sha256": "6072f8f4c21c155d166cdf9998bcfa298a32aa02a1426ed3178280659b5fa701"
+          }
+        }
+      },
+      "managed_customer_identity_outbox": {
+        "columns": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA,CHARACTER_SET_NAME,COLLATION_NAME,GENERATION_EXPRESSION) ORDER BY ORDINAL_POSITION SEPARATOR '|'),''),256) AS sha256 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_outbox'",
+          "value": {
+            "count": 15,
+            "sha256": "a1b9727ba53b440749ca872e047f2aa71138d740d464a470c642d0f430424acc"
+          }
+        },
+        "indexes": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(INDEX_NAME,NON_UNIQUE,SEQ_IN_INDEX,COLUMN_NAME,COLLATION,SUB_PART,NULLABLE,INDEX_TYPE,EXPRESSION,IS_VISIBLE) ORDER BY INDEX_NAME,SEQ_IN_INDEX SEPARATOR '|'),''),256) AS sha256 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_outbox'",
+          "value": {
+            "count": 10,
+            "sha256": "00d8ab7f5ffe8fe4185d42d37413e6955d4f3f3bff790f832213750d8c6a0123"
+          }
+        },
+        "foreign_keys": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(CONSTRAINT_NAME,COLUMN_NAME,ORDINAL_POSITION,POSITION_IN_UNIQUE_CONSTRAINT,REFERENCED_TABLE_NAME,REFERENCED_COLUMN_NAME) ORDER BY CONSTRAINT_NAME,ORDINAL_POSITION SEPARATOR '|'),''),256) AS sha256 FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_outbox' AND REFERENCED_TABLE_NAME IS NOT NULL",
+          "value": {
+            "count": 2,
+            "sha256": "4dfc8e37351fcbac1e587adc26525bd28d96da120b814843c3af6a3d858cd7f2"
+          }
+        },
+        "checks": [
+          {
+            "CONSTRAINT_NAME": "chk_mci_outbox_attempts",
+            "ENFORCED": "YES",
+            "sha256": "0c90aeeeee1ecfb0c2006b0549f0c9814bce440a97a300663d29aaa7097bd788",
+            "ascii_literal_sha256": "0c90aeeeee1ecfb0c2006b0549f0c9814bce440a97a300663d29aaa7097bd788"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_outbox_customer_uuid",
+            "ENFORCED": "YES",
+            "sha256": "dc0c320540f7144204f08f68035cd24b5e57c9838339b0cedf3d26a015a9c622",
+            "ascii_literal_sha256": "dc0c320540f7144204f08f68035cd24b5e57c9838339b0cedf3d26a015a9c622"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_outbox_delivery_terminal",
+            "ENFORCED": "YES",
+            "sha256": "658da81fd574655647cda5d6b44035ac37a1e9b04d80e4cc061b1fab49a113c0",
+            "ascii_literal_sha256": "658da81fd574655647cda5d6b44035ac37a1e9b04d80e4cc061b1fab49a113c0"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_outbox_error_code",
+            "ENFORCED": "YES",
+            "sha256": "1598842c9877031811ac157e99848bbaa8eba2179b6245311f9a4ccbcd348d94",
+            "ascii_literal_sha256": "1598842c9877031811ac157e99848bbaa8eba2179b6245311f9a4ccbcd348d94"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_outbox_event_uuid",
+            "ENFORCED": "YES",
+            "sha256": "76499e567acd998104ff13ba96d1622dc8998c141a1476e94bff749d0df48c5a",
+            "ascii_literal_sha256": "76499e567acd998104ff13ba96d1622dc8998c141a1476e94bff749d0df48c5a"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_outbox_http_status",
+            "ENFORCED": "YES",
+            "sha256": "c8fd1873e6e6103f6eeeece5e824c564200f7e39e724001ea93c33762c845eb4",
+            "ascii_literal_sha256": "c8fd1873e6e6103f6eeeece5e824c564200f7e39e724001ea93c33762c845eb4"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_outbox_payload",
+            "ENFORCED": "YES",
+            "sha256": "7369fa3c79b6c64f887b8619d31ae0517eafffc8469f709c8223d3a771200093",
+            "ascii_literal_sha256": "7369fa3c79b6c64f887b8619d31ae0517eafffc8469f709c8223d3a771200093"
+          },
+          {
+            "CONSTRAINT_NAME": "chk_mci_outbox_version",
+            "ENFORCED": "YES",
+            "sha256": "c343b3d760d88902959853fbbde28dab05597dcb36dd632c736b09b42f7444c2",
+            "ascii_literal_sha256": "c343b3d760d88902959853fbbde28dab05597dcb36dd632c736b09b42f7444c2"
+          }
+        ],
+        "triggers": [
+          {
+            "TRIGGER_NAME": "trg_mci_outbox_business_immutable",
+            "EVENT_MANIPULATION": "UPDATE",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_ORDER": 1,
+            "normalized_sha256": "6d0687895565cab8b021fca9212836a21f9968714560ccb68a437138ad89e316",
+            "sha256": "fc2078c323abd784eddf9e33d2435111f3ad916091dfd8d04e7f532a4581375d"
+          },
+          {
+            "TRIGGER_NAME": "trg_mci_outbox_insert_guard",
+            "EVENT_MANIPULATION": "INSERT",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_ORDER": 2,
+            "normalized_sha256": "7256b005980b4b2f3f78eac61eb463015d34de83ff45f601a3debd524440ac61",
+            "sha256": "00005d75c86a44c19d14035520f66f5e7cdafdcfaba95a15efd74945282cb002"
+          },
+          {
+            "TRIGGER_NAME": "trg_mci_outbox_no_delete",
+            "EVENT_MANIPULATION": "DELETE",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_ORDER": 1,
+            "normalized_sha256": "fbdcdfaf8fd9b53bee9223a95dd62b0cfdacb07035878456958d75c79657e3d6",
+            "sha256": "93f2d394f8e7adc5b4068a8ae5474c77dd6b06f5be25fa15fadad472f36d7337"
+          }
+        ],
+        "foreign_key_rules": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(CONSTRAINT_NAME,UNIQUE_CONSTRAINT_NAME,MATCH_OPTION,UPDATE_RULE,DELETE_RULE,REFERENCED_TABLE_NAME) ORDER BY CONSTRAINT_NAME SEPARATOR '|'),''),256) AS sha256 FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_outbox'",
+          "value": {
+            "count": 1,
+            "sha256": "6aeff470fb23113b52f3285c1e0281ea3a4c64a1ad1cbc774dd5f62add0498ab"
+          }
+        },
+        "storage": {
+          "query": "SELECT COUNT(*) AS count,SHA2(COALESCE(GROUP_CONCAT(JSON_ARRAY(ENGINE,TABLE_COLLATION,ROW_FORMAT,CREATE_OPTIONS) ORDER BY TABLE_NAME SEPARATOR '|'),''),256) AS sha256 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='managed_customer_identity_outbox'",
+          "value": {
+            "count": 1,
+            "sha256": "6072f8f4c21c155d166cdf9998bcfa298a32aa02a1426ed3178280659b5fa701"
+          }
+        }
+      }
+    }
+  }
+}

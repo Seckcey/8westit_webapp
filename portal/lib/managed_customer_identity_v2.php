@@ -12,6 +12,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/managed_customer.php';
 
 const MP_MANAGED_CUSTOMER_IDENTITY_V2_SCHEMA_VERSION = 2;
+const MP_MANAGED_CUSTOMER_IDENTITY_PORTAL_SCHEMA_VERSION = 3;
 const MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG = '8west';
 const MP_MANAGED_CUSTOMER_IDENTITY_V2_OWNER_ROLE = 'client_owner';
 const MP_MANAGED_CUSTOMER_IDENTITY_V2_MASTER_CUSTOMER_ID = '4ebaeefa-b101-47f8-ac76-e49ab309d272';
@@ -101,23 +102,26 @@ function mp_managed_customer_identity_v2_payload(
     string $displayName,
     string $status,
     string $identityTenantSlug,
-    string $weeklyReportEmail,
+    ?string $weeklyReportEmail,
     ?string $ownerInviteEmail,
     string $eventId,
     ?int $occurredAt = null,
     string $providerTenantSlug = MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG
 ): array {
     $now = time();
-    $weeklyReportEmail = mp_managed_customer_identity_v2_email($weeklyReportEmail) ?? '';
+    // Null is the explicit portal-only contract. Existing v2 bytes stay identical.
+    $portalOnly = $weeklyReportEmail === null;
+    $weeklyReportEmail = $portalOnly ? null : (mp_managed_customer_identity_v2_email($weeklyReportEmail) ?? '');
     $normalizedOwnerInviteEmail = $ownerInviteEmail === null
         ? null
         : mp_managed_customer_identity_v2_email($ownerInviteEmail);
-    if ($weeklyReportEmail === '' || ($ownerInviteEmail !== null && $normalizedOwnerInviteEmail === null)) {
+    if ($weeklyReportEmail === '' || ($ownerInviteEmail !== null && $normalizedOwnerInviteEmail === null)
+        || ($portalOnly && ($ownerInviteEmail !== null || $providerTenantSlug !== '8west'))) {
         throw new InvalidArgumentException('invalid managed customer identity email');
     }
 
     $payload = [
-        'schema_version' => MP_MANAGED_CUSTOMER_IDENTITY_V2_SCHEMA_VERSION,
+        'schema_version' => $portalOnly ? MP_MANAGED_CUSTOMER_IDENTITY_PORTAL_SCHEMA_VERSION : MP_MANAGED_CUSTOMER_IDENTITY_V2_SCHEMA_VERSION,
         'provider_tenant_slug' => $providerTenantSlug,
         'customer_id' => $customerId,
         'source_version' => $sourceVersion,
@@ -139,19 +143,22 @@ function mp_managed_customer_identity_v2_payload(
 /** Exact, strictly typed validator for a frozen v2 ID projection. */
 function mp_managed_customer_identity_v2_payload_valid(array $event, ?int $now = null): bool
 {
+    $portalOnly = ($event['schema_version'] ?? null) === MP_MANAGED_CUSTOMER_IDENTITY_PORTAL_SCHEMA_VERSION;
     $keys = array_keys($event);
     $expectedKeys = MP_MANAGED_CUSTOMER_IDENTITY_V2_KEYS;
     sort($keys, SORT_STRING);
     sort($expectedKeys, SORT_STRING);
     if ($keys !== $expectedKeys
-        || ($event['schema_version'] ?? null) !== MP_MANAGED_CUSTOMER_IDENTITY_V2_SCHEMA_VERSION
+        || !in_array($event['schema_version'] ?? null, [MP_MANAGED_CUSTOMER_IDENTITY_V2_SCHEMA_VERSION, MP_MANAGED_CUSTOMER_IDENTITY_PORTAL_SCHEMA_VERSION], true)
         || !is_string($event['provider_tenant_slug'] ?? null)
         || !is_string($event['customer_id'] ?? null)
         || !is_int($event['source_version'] ?? null)
         || !is_string($event['display_name'] ?? null)
         || !is_string($event['status'] ?? null)
         || !is_string($event['identity_tenant_slug'] ?? null)
-        || !is_string($event['weekly_report_email'] ?? null)
+        || ($portalOnly
+            ? ($event['weekly_report_email'] !== null || $event['owner_invite_email'] !== null || $event['provider_tenant_slug'] !== '8west')
+            : !is_string($event['weekly_report_email'] ?? null))
         || !(is_string($event['owner_invite_email'] ?? null) || ($event['owner_invite_email'] ?? null) === null)
         || ($event['owner_role'] ?? null) !== MP_MANAGED_CUSTOMER_IDENTITY_V2_OWNER_ROLE
         || !is_string($event['event_id'] ?? null)
@@ -159,7 +166,7 @@ function mp_managed_customer_identity_v2_payload_valid(array $event, ?int $now =
         return false;
     }
 
-    $weeklyReportEmail = mp_managed_customer_identity_v2_email($event['weekly_report_email']);
+    $weeklyReportEmail = $portalOnly ? null : mp_managed_customer_identity_v2_email($event['weekly_report_email']);
     $ownerInviteEmail = $event['owner_invite_email'];
     if (!mp_managed_customer_identity_provider_slug_valid($event['provider_tenant_slug'])
         || hash_equals($event['provider_tenant_slug'], $event['identity_tenant_slug'])
@@ -169,7 +176,7 @@ function mp_managed_customer_identity_v2_payload_valid(array $event, ?int $now =
         || !mp_managed_customer_identity_v2_display_name_valid($event['display_name'])
         || !in_array($event['status'], ['active', 'inactive'], true)
         || !mp_managed_customer_identity_v2_slug_valid($event['identity_tenant_slug'])
-        || $weeklyReportEmail === null
+        || (!$portalOnly && $weeklyReportEmail === null)
         || $weeklyReportEmail !== $event['weekly_report_email']
         || ($ownerInviteEmail !== null
             && mp_managed_customer_identity_v2_email($ownerInviteEmail) !== $ownerInviteEmail)

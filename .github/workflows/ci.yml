@@ -711,6 +711,7 @@ jobs:
           php portal/tests/managed_customer_mysql_test.php
           php tools/deploy/tests/managed_customer_identity_migration_db_test.php
           php portal/tests/managed_customer_identity_lifecycle_mysql_test.php
+          python3 tools/deploy/build_portal_identity_migration.py --check
           php portal/tests/westy_failure_mysql_test.php
           php portal/tests/westy_diagnostics_mysql_test.php
           php portal/tests/westy_alert_workflows_migration_mysql_test.php

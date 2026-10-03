@@ -196,5 +196,26 @@ mci_check(!str_contains($v1Source, 'managed_customer_identity')
     && !str_contains($v1Source, 'schema_version\' => 2'),
     'existing Safeharbor v1 library bytes and behavior remain separate');
 
+$portalPayload = mp_managed_customer_identity_v2_payload(
+    $customerId, 1, 'Example Customer', 'active', 'approved-customer-slug', null, null, $eventId, 1609459200
+);
+mci_check($portalPayload['schema_version'] === 3 && $portalPayload['weekly_report_email'] === null
+    && $portalPayload['owner_invite_email'] === null && mp_managed_customer_identity_v2_payload_valid($portalPayload),
+    'explicit portal-only identity preserves null contact and invitation in version three');
+$portalBinding = ['suite_customer_id'=>$customerId, ...mp_managed_customer_identity_frozen_facts($portalPayload)];
+mci_check(mp_managed_customer_identity_binding_matches($portalBinding, $portalPayload)
+    && !mp_managed_customer_identity_binding_matches($portalBinding, $payload),
+    'portal-only binding cannot acquire the old reporting contract or a fabricated recipient');
+foreach ([['schema_version'=>2], ['weekly_report_email'=>''], ['weekly_report_email'=>'reports@example.com'],
+    ['owner_invite_email'=>'owner@example.com'], ['provider_tenant_slug'=>'other-provider']] as $change) {
+    mci_check(!mp_managed_customer_identity_v2_payload_valid(array_replace($portalPayload, $change)),
+        'portal-only contract refuses incompatible field '.array_key_first($change));
+}
+$missingContact = $portalPayload; unset($missingContact['weekly_report_email']);
+mci_check(!mp_managed_customer_identity_v2_payload_valid($missingContact), 'missing contact is not explicit null');
+$laterPortal = $portalPayload; $laterPortal['status']='inactive'; $laterPortal['source_version']=2;
+mci_check(mp_managed_customer_identity_binding_matches($portalBinding, $laterPortal),
+    'later inactive lifecycle retains the exact portal-only onboarding choices');
+
 echo "\n$passes passed, $failures failed\n";
 exit($failures === 0 ? 0 : 1);

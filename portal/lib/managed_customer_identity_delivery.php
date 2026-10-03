@@ -305,7 +305,7 @@ function mp_managed_customer_identity_validate_response(
     }
     $expectedReceipt = mp_managed_customer_identity_expected_receipt_id($rawBody, $event);
     if (($receipt['ok'] ?? null) !== true
-        || ($receipt['schema_version'] ?? null) !== MP_MANAGED_CUSTOMER_IDENTITY_V2_SCHEMA_VERSION
+        || ($receipt['schema_version'] ?? null) !== $event['schema_version']
         || !is_string($receipt['provider_tenant_slug'] ?? null)
         || !is_string($receipt['customer_id'] ?? null)
         || !is_int($receipt['source_version'] ?? null)
@@ -528,7 +528,7 @@ function mp_managed_customer_identity_prove_delivery_lineage(
             throw new TenantLifecycleInvalid('managed customer identity lineage lacks active version one');
         }
         if (!hash_equals((string)$first['identity_tenant_slug'], (string)$event['identity_tenant_slug'])
-            || !hash_equals((string)$first['weekly_report_email'], (string)$event['weekly_report_email'])
+            || $first['weekly_report_email'] !== $event['weekly_report_email']
             || $first['owner_invite_email'] !== $event['owner_invite_email']
             || !hash_equals((string)$first['owner_role'], (string)$event['owner_role'])
             || ($lastOccurredAt !== null && strcmp((string)$event['occurred_at'], $lastOccurredAt) < 0)) {

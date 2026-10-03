@@ -89,7 +89,7 @@ $pdo->exec('CREATE TABLE managed_customer_outbox (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(suite_customer_id,source_version))');
 $pdo->exec('CREATE TABLE managed_customer_identity_bindings (
     tenant_id INTEGER NOT NULL,suite_customer_id TEXT NOT NULL,identity_tenant_slug TEXT NOT NULL UNIQUE,
-    weekly_report_email TEXT NOT NULL,owner_invite_email TEXT NULL,owner_role TEXT NOT NULL,
+    weekly_report_email TEXT NULL,owner_invite_email TEXT NULL,owner_role TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(tenant_id,suite_customer_id),
     UNIQUE(suite_customer_id))');
 $pdo->exec('CREATE TABLE managed_customer_identity_outbox (
@@ -356,6 +356,34 @@ $staleName = $run($staleNameArgs, 'plan');
 mciu_check($staleVersion['exit_code'] === 1 && $staleName['exit_code'] === 1,
     'stale source version and changed display name refuse under the locked customer row');
 
+$portalId = $write(1, static fn(PDO $tx): int => mp_managed_customer_create_client($tx, 1, 'Portal Only'));
+$portalCustomer = (string)$pdo->query("SELECT suite_customer_id FROM clients WHERE id=$portalId")->fetchColumn();
+$portalArgs = array_values(array_filter(
+    $args($portalId, $portalCustomer, 'Portal Only', 1, 'portal-only', 'unused@example.test'),
+    static fn(string $arg): bool => !str_starts_with($arg, '--weekly-report-email=')
+));
+mciu_check($run($portalArgs, 'plan')['exit_code'] === 2, 'omitting report email does not silently select portal mode');
+$portalArgs[] = '--portal-only=true';
+$portalPlan = $run($portalArgs, 'plan');
+$portalConfirmation = (string)($portalPlan['payload']['confirmation_required'] ?? '');
+mciu_check($portalPlan['exit_code'] === 0 && $portalConfirmation !== '', 'explicit portal-only plan retains exact operator confirmation');
+foreach (['--weekly-report-email=real@example.test', '--owner-invite-email=owner@example.test'] as $conflictingOption) {
+    mciu_check($run(array_merge($portalArgs, [$conflictingOption]), 'plan')['exit_code'] === 2,
+        'portal-only mode refuses conflicting contact option');
+}
+$portalApplied = $run($portalArgs, 'apply', $portalConfirmation);
+$portalBinding = $pdo->query('SELECT * FROM managed_customer_identity_bindings WHERE suite_customer_id='.$pdo->quote($portalCustomer))->fetch();
+$portalEvent = json_decode((string)$pdo->query('SELECT payload_json FROM managed_customer_identity_outbox WHERE suite_customer_id='.$pdo->quote($portalCustomer))->fetchColumn(), true, 16, JSON_THROW_ON_ERROR);
+mciu_check($portalApplied['exit_code'] === 0 && $portalBinding['weekly_report_email'] === null
+    && $portalBinding['owner_invite_email'] === null && $portalEvent['schema_version'] === 3
+    && $portalEvent['weekly_report_email'] === null && $portalEvent['owner_invite_email'] === null,
+    'portal-only upgrade freezes explicit null facts and schema 3 bytes');
+mciu_check($run($portalArgs, 'apply', $portalConfirmation)['exit_code'] === 0,
+    'portal-only exact operator replay succeeds');
+$write(1, static fn(PDO $tx): array => mp_managed_customer_identity_rename_client($tx, 1, $portalId, 'Portal Only', 1, 'Portal Renamed'));
+$portalNext = json_decode((string)$pdo->query('SELECT payload_json FROM managed_customer_identity_outbox WHERE suite_customer_id='.$pdo->quote($portalCustomer).' AND source_version=2')->fetchColumn(), true, 16, JSON_THROW_ON_ERROR);
+mciu_check($portalNext['schema_version'] === 3 && $portalNext['weekly_report_email'] === null
+    && $portalNext['display_name'] === 'Portal Renamed', 'later rename preserves portal-only immutable mode');
 mciu_check(tenant_bound() === null, 'identity-upgrade tests clear the structural tenant scope');
 echo "\n$passes passed, $failures failed\n";
 exit($failures === 0 ? 0 : 1);

@@ -170,6 +170,10 @@ purpose-separated HMAC over the complete normalized plan and emits only that opa
 or per-address hash. Run it under the same unprivileged account as the portal only after the owner has approved
 the exact semantic customer identity.
 
+The [portal-only extension](PORTAL_ONLY_CUSTOMER_IDENTITY.md) adds an explicit null-contact
+upgrade mode after the matching Milepost and ID migrations. Its release/grant/rollback
+requirements apply before using `--portal-only=true`.
+
 `upgrade-identity` is the separate path for a customer that already has a stable v1 directory identity. It is
 active-only and requires the exact client id, customer UUID, current display name, and current source version,
 plus the permanent ID slug, weekly report address, and optional owner invite. Plan and apply lock and recheck

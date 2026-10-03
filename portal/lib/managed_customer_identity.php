@@ -62,12 +62,12 @@ function mp_managed_customer_identity_binding_matches(array $binding, array $pay
     $invite = array_key_exists('owner_invite_email', $binding)
         ? $binding['owner_invite_email']
         : null;
-    return isset($binding['suite_customer_id'], $binding['identity_tenant_slug'],
-            $binding['weekly_report_email'], $binding['owner_role'])
+    return isset($binding['suite_customer_id'], $binding['identity_tenant_slug'], $binding['owner_role'])
+        && array_key_exists('weekly_report_email', $binding)
         && is_string($binding['suite_customer_id'])
         && hash_equals($binding['suite_customer_id'], (string)$payload['customer_id'])
         && hash_equals((string)$binding['identity_tenant_slug'], $facts['identity_tenant_slug'])
-        && hash_equals((string)$binding['weekly_report_email'], $facts['weekly_report_email'])
+        && $binding['weekly_report_email'] === $facts['weekly_report_email']
         && (($invite === null && $facts['owner_invite_email'] === null)
             || (is_string($invite) && is_string($facts['owner_invite_email'])
                 && hash_equals($invite, $facts['owner_invite_email'])))
@@ -347,7 +347,7 @@ function mp_managed_customer_identity_v1_event(
 function mp_managed_customer_identity_payload_from_v1(
     array $v1Event,
     string $identityTenantSlug,
-    string $weeklyReportEmail,
+    ?string $weeklyReportEmail,
     ?string $ownerInviteEmail
 ): array {
     if (!mp_managed_customer_event_valid($v1Event)
@@ -396,7 +396,7 @@ function mp_managed_customer_identity_assert_bound_event(
     $payload = mp_managed_customer_identity_payload_from_v1(
         $v1Event,
         (string)($binding['identity_tenant_slug'] ?? ''),
-        (string)($binding['weekly_report_email'] ?? ''),
+        $binding['weekly_report_email'],
         array_key_exists('owner_invite_email', $binding)
             && $binding['owner_invite_email'] !== null
                 ? (string)$binding['owner_invite_email']
@@ -777,12 +777,13 @@ function mp_managed_customer_identity_upgrade_client(
     string $expectedDisplayName,
     int $expectedSourceVersion,
     string $identityTenantSlug,
-    string $weeklyReportEmail,
+    ?string $weeklyReportEmail,
     ?string $ownerInviteEmail,
     bool $apply
 ): array {
     $tenantSlug = mp_managed_customer_identity_provider_tenant_slug($pdo, $tenantId);
-    $weeklyReportEmail = mp_managed_customer_identity_v2_email($weeklyReportEmail) ?? '';
+    $portalOnly = $weeklyReportEmail === null;
+    $weeklyReportEmail = $portalOnly ? null : (mp_managed_customer_identity_v2_email($weeklyReportEmail) ?? '');
     $normalizedOwnerInviteEmail = $ownerInviteEmail === null
         ? null
         : mp_managed_customer_identity_v2_email($ownerInviteEmail);
@@ -793,6 +794,7 @@ function mp_managed_customer_identity_upgrade_client(
         || $expectedSourceVersion < 1
         || !mp_managed_customer_identity_v2_slug_valid($identityTenantSlug)
         || $weeklyReportEmail === ''
+        || ($portalOnly && ($ownerInviteEmail !== null || $tenantSlug !== '8west'))
         || ($ownerInviteEmail !== null && $normalizedOwnerInviteEmail === null)) {
         throw new TenantLifecycleInvalid('managed customer identity upgrade facts are invalid');
     }
@@ -995,7 +997,7 @@ function mp_managed_customer_identity_rename_client(
     $payload = mp_managed_customer_identity_payload_from_v1(
         $nextV1,
         (string)$binding['identity_tenant_slug'],
-        (string)$binding['weekly_report_email'],
+        $binding['weekly_report_email'],
         $binding['owner_invite_email'] === null ? null : (string)$binding['owner_invite_email']
     );
     $stored = mp_managed_customer_identity_store($pdo, $tenantId, $payload);
@@ -1045,7 +1047,7 @@ function mp_managed_customer_identity_delete_client(PDO $pdo, int $tenantId, int
     $payload = mp_managed_customer_identity_payload_from_v1(
         $inactiveV1,
         (string)$binding['identity_tenant_slug'],
-        (string)$binding['weekly_report_email'],
+        $binding['weekly_report_email'],
         $binding['owner_invite_email'] === null ? null : (string)$binding['owner_invite_email']
     );
     $stored = mp_managed_customer_identity_store($pdo, $tenantId, $payload);
