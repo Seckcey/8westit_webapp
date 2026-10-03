@@ -74,22 +74,26 @@ try {
     await page.getByLabel('Service names, one per line').fill('Spooler\nExampleService');
     await page.getByLabel('CPU usage (%) warning').fill('85'); await page.getByLabel('CPU usage (%) critical').fill('95');
     await page.getByRole('button',{name:'Save monitoring'}).click();
-    await page.waitForURL('**/customer_monitoring.php?id=10');
+    // Same-URL navigation can commit before its response body has rendered.
+    await page.getByRole('status').filter({hasText:'Monitoring settings saved'}).waitFor({state:'visible',timeout:5000});
     assert.ok(await page.getByRole('status').filter({hasText:'Monitoring settings saved'}).isVisible());
     assert.match(await page.locator('body').innerText(),/Spooler, ExampleService/);
     await page.screenshot({path:path.join(shots,'monitoring-'+width+'.png'),fullPage:true});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'monitoring page overflow');
     await page.getByLabel('Service names, one per line').fill('Spooler; restart');
     await page.getByRole('button',{name:'Save monitoring'}).click();
+    await page.getByRole('alert').filter({hasText:'Use service names'}).waitFor({state:'visible',timeout:5000});
     assert.ok(await page.getByRole('alert').filter({hasText:'Use service names'}).isVisible());
     assert.equal(await page.getByLabel('Service names, one per line').inputValue(),'Spooler; restart');
     await page.locator('input[name="revision"]').evaluate(input=>input.name='revision[]');
     await page.getByRole('button',{name:'Save monitoring'}).click();
+    await page.getByRole('alert').filter({hasText:'Monitoring form unavailable'}).waitFor({state:'visible',timeout:5000});
     assert.ok(await page.getByRole('alert').filter({hasText:'Monitoring form unavailable'}).isVisible());
     await page.goto(base+'/deploy.php?resume=101');
     assert.equal(await page.title(),'Add a computer');
     assert.ok(await page.getByText('Connected and reporting',{exact:false}).isVisible());
     await page.getByRole('link',{name:'Refresh status',exact:true}).click();
+    await page.getByRole('link',{name:'Front desk',exact:true}).waitFor({state:'visible',timeout:5000});
     assert.ok(await page.getByRole('link',{name:'Front desk',exact:true}).isVisible());
     await page.screenshot({path:path.join(shots,'enrollment-'+width+'.png'),fullPage:true});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'enrollment page overflow');
