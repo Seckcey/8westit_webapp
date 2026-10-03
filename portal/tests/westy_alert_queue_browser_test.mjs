@@ -67,6 +67,7 @@ function westy_queue_installed(PDO $pdo):bool{return true;}
 function westy_queue_active(PDO $pdo):?array{return null;}
 function westy_queue_lock_suffix(PDO $pdo):string{return '';}
 function westy_workflow_available(PDO $pdo):bool{return true;}
+function westy_workflow_managed_admitted(PDO $pdo,array $alert):bool{return false;}
 function westy_workflow_config():array{return ['enabled'=>true,'tenant_slugs'=>['fixture'],'customer_ids'=>['22222222-2222-4222-8222-222222222222'],'agent_ids'=>[10,11]];}
 function westy_workflow_alert(PDO $pdo,int $id):?array{return ['agent_id'=>$id===100?10:11,'tenant_slug'=>'fixture','suite_customer_id'=>'22222222-2222-4222-8222-222222222222'];}
 function westy_workflow_uuid_valid(?string $id):bool{return is_string($id)&&preg_match('/^[a-f0-9-]{36}$/D',$id)===1;}
@@ -97,7 +98,7 @@ function agent_is_online(array $a):bool{return true;}
 function westy_workflow_for_session(PDO $pdo,int $sid):?array{return ['id'=>'synthetic-workflow','state'=>'working','handoff_pending'=>false,'needs_operator'=>false,'ticket_url'=>null,'approval_policy'=>'Reviewed checks only.'];}
 function westy_workflow_public(?array $w):?array{return $w;}
 function westy_workflow_enabled():bool{return true;}
-function westy_workflow_allowed(array $a):bool{return true;}
+function westy_workflow_allowed(array $a,?PDO $pdo=null):bool{return true;}
 function westy_diag_dependencies_ready():bool{return true;}
 function westy_diag_session_get(PDO $pdo,int $tid,int $sid):?array{return $tid===1&&$sid===101?['id'=>101,'tenant_id'=>1,'user_id'=>1,'agent_id'=>10,'status'=>'done','report'=>'Saved synthetic queue evidence. A report alone does not verify recovery.']:null;}
 function diag_load_agent(PDO $pdo,int $tid,int $aid):?array{return $tid===1?['id'=>10,'display_name'=>'Front desk','hostname'=>'FRONT-DESK']:null;}
