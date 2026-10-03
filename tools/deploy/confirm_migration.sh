@@ -551,6 +551,12 @@ if [[ "$selection" == "customer_device_operations" ]]; then
   [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]]     || { echo "REFUSED: sync and hash-check the Customer device operations server migration tools for the exact target SHA first"; exit 1; }
   echo "server migration tooling sync attestation accepted"
 fi
+if [[ "$selection" == "customer_security_orders" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]]     || { echo "REFUSED: Customer security orders migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST CUSTOMER SECURITY ORDERS TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]]     || { echo "REFUSED: sync and hash-check the Customer security orders server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
 
 if [[ "$selection" == "repair_reconciliation" ]]; then
   [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]]     || { echo "REFUSED: Repair reconciliation migration requires the exact target SHA for server-tool verification"; exit 1; }
@@ -745,6 +751,9 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
       ;;
     customer_device_operations)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST CUSTOMER DEVICE OPERATIONS MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST CUSTOMER DEVICE OPERATIONS MIGRATION'"; exit 1; }
+      ;;
+    customer_security_orders)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST CUSTOMER SECURITY ORDERS MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST CUSTOMER SECURITY ORDERS MIGRATION'"; exit 1; }
       ;;
     repair_reconciliation)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST REPAIR RECONCILIATION MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST REPAIR RECONCILIATION MIGRATION'"; exit 1; }

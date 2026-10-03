@@ -59,6 +59,9 @@ CREATE TABLE IF NOT EXISTS customer_security_installations (
   installer_exit_code INT NULL,
   reboot_pending TINYINT(1) NOT NULL DEFAULT 0,
   endpoint_ref VARCHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  provider_observed_at DATETIME NULL,
+  protection_state VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'unknown',
+  mdr_state VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'unknown',
   claimed_at DATETIME NULL,
   link_delivered_at DATETIME NULL,
   result_at DATETIME NULL,
@@ -78,7 +81,9 @@ CREATE TABLE IF NOT EXISTS customer_security_installations (
   CONSTRAINT fk_csi_job FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE RESTRICT,
   CONSTRAINT ck_csi_state CHECK (state IN (_ascii'queued',_ascii'claimed',_ascii'link_delivered',_ascii'downloading',_ascii'verified',_ascii'installing',_ascii'awaiting_verification',_ascii'installed',_ascii'unknown',_ascii'refused')),
   CONSTRAINT ck_csi_refused CHECK (state<>_ascii'refused' OR link_delivered_at IS NULL),
-  CONSTRAINT ck_csi_reboot CHECK (reboot_pending IN (0,1))
+  CONSTRAINT ck_csi_reboot CHECK (reboot_pending IN (0,1)),
+  CONSTRAINT ck_csi_protection CHECK (protection_state IN (_ascii'current',_ascii'attention',_ascii'unknown')),
+  CONSTRAINT ck_csi_mdr CHECK (mdr_state IN (_ascii'active',_ascii'inactive',_ascii'enrolling',_ascii'disabling',_ascii'unknown'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS customer_security_agent_locks (
@@ -88,6 +93,63 @@ CREATE TABLE IF NOT EXISTS customer_security_agent_locks (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 DELIMITER $$
+CREATE TRIGGER IF NOT EXISTS cso_guard_customer_install_insert BEFORE INSERT ON customer_security_installations FOR EACH ROW
+BEGIN
+  DECLARE locked_agent INT UNSIGNED;
+  INSERT INTO customer_security_agent_locks (tenant_id,agent_id) VALUES (NEW.tenant_id,NEW.agent_id)
+    ON DUPLICATE KEY UPDATE agent_id=agent_id;
+  SELECT agent_id INTO locked_agent FROM customer_security_agent_locks
+    WHERE tenant_id=NEW.tenant_id AND agent_id=NEW.agent_id FOR UPDATE;
+  IF NEW.state<>'queued' OR NEW.job_id IS NOT NULL OR NEW.claimed_at IS NOT NULL OR NEW.link_delivered_at IS NOT NULL
+    OR EXISTS (SELECT 1 FROM bitdefender_deployments WHERE tenant_id=NEW.tenant_id AND agent_id=NEW.agent_id
+      AND (state NOT IN ('succeeded','failed','canceled') OR (link_delivered_at IS NOT NULL AND installer_exit_code IS NULL))) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Prior installation requires review';
+  END IF;
+END$$
+CREATE TRIGGER IF NOT EXISTS cso_guard_customer_job_insert BEFORE INSERT ON jobs FOR EACH ROW
+BEGIN
+  DECLARE current_tenant INT UNSIGNED;
+  DECLARE locked_agent INT UNSIGNED;
+  IF NEW.job_type IN ('powershell','cmd','bitdefender_install') THEN
+    SELECT tenant_id INTO current_tenant FROM agents WHERE id=NEW.agent_id;
+    INSERT INTO customer_security_agent_locks (tenant_id,agent_id) VALUES (current_tenant,NEW.agent_id)
+      ON DUPLICATE KEY UPDATE agent_id=agent_id;
+    SELECT agent_id INTO locked_agent FROM customer_security_agent_locks
+      WHERE tenant_id=current_tenant AND agent_id=NEW.agent_id FOR UPDATE;
+  END IF;
+  IF NEW.job_type IN ('powershell','cmd','bitdefender_install') AND EXISTS (
+      SELECT 1 FROM customer_security_installations WHERE agent_id=NEW.agent_id AND state NOT IN ('installed','refused')) THEN
+    IF NEW.job_type<>'bitdefender_install' OR NEW.created_by IS NOT NULL OR JSON_VALID(NEW.payload)<>1 THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Customer installation reserves device execution';
+    ELSEIF JSON_LENGTH(NEW.payload)<>3 OR NOT EXISTS (SELECT 1 FROM customer_security_installations WHERE agent_id=NEW.agent_id AND state='queued'
+      AND job_id IS NULL AND id=JSON_EXTRACT(NEW.payload,'$.deployment_id')
+      AND package_ref=JSON_UNQUOTE(JSON_EXTRACT(NEW.payload,'$.package_ref'))
+      AND ticket_hash=SHA2(JSON_UNQUOTE(JSON_EXTRACT(NEW.payload,'$.ticket')),256)) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Customer installation job does not match its receipt';
+    END IF;
+  END IF;
+END$$
+CREATE TRIGGER IF NOT EXISTS cso_guard_installation_facts BEFORE UPDATE ON customer_security_installations FOR EACH ROW
+BEGIN
+  IF NEW.tenant_id<>OLD.tenant_id OR NEW.order_id<>OLD.order_id OR NEW.agent_id<>OLD.agent_id
+    OR NEW.package_ref<>OLD.package_ref OR NEW.package_facts_hash<>OLD.package_facts_hash
+    OR NEW.ticket_hash<>OLD.ticket_hash OR NEW.created_at<>OLD.created_at
+    OR (OLD.job_id IS NOT NULL AND NOT (NEW.job_id<=>OLD.job_id))
+    OR (OLD.claimed_at IS NOT NULL AND NOT (NEW.claimed_at<=>OLD.claimed_at))
+    OR (OLD.link_delivered_at IS NOT NULL AND NOT (NEW.link_delivered_at<=>OLD.link_delivered_at))
+    OR (OLD.result_at IS NOT NULL AND NOT (NEW.result_at<=>OLD.result_at))
+    OR (OLD.result_at IS NOT NULL AND (NEW.outcome<>OLD.outcome OR NOT (NEW.installer_exit_code<=>OLD.installer_exit_code)))
+    OR (OLD.endpoint_ref IS NOT NULL AND NOT (NEW.endpoint_ref<=>OLD.endpoint_ref))
+    OR (OLD.state IN ('installed','refused') AND NEW.state<>OLD.state)
+    OR (OLD.state='unknown' AND NEW.state NOT IN ('unknown','installed'))
+    OR (NEW.state='queued' AND OLD.state<>'queued')
+    OR (NEW.state='claimed' AND OLD.state NOT IN ('queued','claimed'))
+    OR (NEW.state='link_delivered' AND OLD.state NOT IN ('claimed','link_delivered'))
+    OR (NEW.state='installed' AND (NEW.endpoint_ref IS NULL OR NEW.provider_observed_at IS NULL OR NEW.result_at IS NULL
+      OR NEW.outcome NOT IN ('ok','already_installed','reboot_required'))) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Customer installation evidence is immutable';
+  END IF;
+END$$
 CREATE TRIGGER IF NOT EXISTS cso_guard_order_facts BEFORE UPDATE ON customer_security_orders FOR EACH ROW
 BEGIN
   IF NEW.tenant_id<>OLD.tenant_id OR NEW.client_id<>OLD.client_id OR NEW.agent_id<>OLD.agent_id
@@ -131,8 +193,8 @@ END$$
 CREATE TRIGGER IF NOT EXISTS cso_guard_customer_job_update BEFORE UPDATE ON jobs FOR EACH ROW
 BEGIN
   IF EXISTS (SELECT 1 FROM customer_security_installations WHERE job_id=OLD.id AND agent_id=OLD.agent_id) THEN
-    IF NEW.agent_id<>OLD.agent_id OR NEW.job_type<>OLD.job_type OR NEW.created_by IS NOT NULL
-      OR BINARY NEW.payload<>BINARY OLD.payload THEN
+    IF NOT (NEW.agent_id<=>OLD.agent_id) OR NOT (NEW.job_type<=>OLD.job_type) OR NEW.created_by IS NOT NULL
+      OR NOT (BINARY NEW.payload<=>BINARY OLD.payload) THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Customer installation job facts are immutable';
     END IF;
     IF NEW.output IS NOT NULL THEN

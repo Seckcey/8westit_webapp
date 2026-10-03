@@ -100,7 +100,7 @@ function mp_cso_request(array $config,string $service,string $action,array $scop
         $headers=['X-Order-Timestamp: '.$stamp,'X-Order-Nonce: '.$nonce,
             'X-Order-Signature: '.hash_hmac('sha256',$preimage,$config[$service]['secret'])];
         $limit=4096;
-    } elseif ($service==='gateway' && in_array($action,['plan','fulfill','status','validate-installation','installation-link'],true)) {
+    } elseif ($service==='gateway' && in_array($action,['plan','fulfill','status','validate-installation','installation-evidence','installation-link'],true)) {
         if (!suite_revocation_exact_keys($input,$action==='plan'?[]:['plan_reference','receipt'])) mp_cso_fail('invalid_request',400);
         $path='/v1/tenants/8west/customers/'.$scope['customer_id'].'/security-orders/'.$action;
         $body=json_encode(['scope'=>$scope]+$input,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
@@ -110,11 +110,12 @@ function mp_cso_request(array $config,string $service,string $action,array $scop
     } else mp_cso_fail('invalid_request',400);
     if (strlen($body)>$limit) mp_cso_fail('invalid_request',400);
     $headers[]='Content-Type: application/json'; $headers[]='Accept: application/json';
-    $timeout=$service==='gateway' && in_array($action,['plan','fulfill','installation-link'],true)?65:15;
-    try { $r=($transport??'mp_security_gateway_transport')($config[$service]['origin'].$path,$headers,$timeout,32768,'POST',$body); }
+    $timeout=$service==='gateway' && in_array($action,['plan','fulfill','installation-evidence','installation-link'],true)?65:15;
+    $maxBytes=$action==='installation-evidence'?1048576:32768;
+    try { $r=($transport??'mp_security_gateway_transport')($config[$service]['origin'].$path,$headers,$timeout,$maxBytes,'POST',$body); }
     catch (Throwable) { mp_cso_fail('order_service_unavailable',503); }
     if (!is_array($r) || ($r['error']??null)!=='' || ($r['status']??null)!==200
-        || !is_string($r['body']??null) || strlen($r['body'])>32768) mp_cso_fail('order_service_unavailable',503);
+        || !is_string($r['body']??null) || strlen($r['body'])>$maxBytes) mp_cso_fail('order_service_unavailable',503);
     try { $data=json_decode($r['body'],true,16,JSON_THROW_ON_ERROR); }
     catch (JsonException) { mp_cso_fail(); }
     if (!is_array($data) || array_is_list($data)) mp_cso_fail();

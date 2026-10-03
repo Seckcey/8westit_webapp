@@ -67,6 +67,10 @@ record, terms and customer confirmation. Enrollment itself creates no charge.
 The managed-computer count is not protection usage. Package installation,
 licensed bundle, applied policy and observed protection remain distinct facts.
 
+The separate default-off [Secure Plus order and installation
+contract](CUSTOMER_SECURITY_ORDERS.md) implements review, commercial acceptance,
+provider preparation and explicitly confirmed native installation.
+
 ## Validation and rollout
 
 Use synthetic Coastline tests for cross-customer/provider access, role denial,

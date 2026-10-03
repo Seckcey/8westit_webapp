@@ -65,14 +65,14 @@ function mp_cso_authority(PDO $pdo,array $row,array $agent,int $now,bool $requir
     foreach($work->fetchAll(PDO::FETCH_ASSOC) as $workflow) if (!mp_co_workflow_retired($pdo,$workflow)) mp_cso_fail('support_busy');
 }
 
-function mp_cso_current(PDO $pdo,array $scope,string $reference,bool $unexpired=true): array
+function mp_cso_current(PDO $pdo,array $scope,string $reference,bool $unexpired=true,bool $online=true): array
 {
-    return mp_active_tenant_write($pdo,(int)$scope['tenant_id'],static function()use($pdo,$scope,$reference,$unexpired):array {
+    return mp_active_tenant_write($pdo,(int)$scope['tenant_id'],static function()use($pdo,$scope,$reference,$unexpired,$online):array {
         $row=mp_cso_get($pdo,$scope,$reference,true);
         if (!mp_cso_same_actor($row,$scope)) mp_cso_fail('order_authorization_changed');
         $q=$pdo->prepare('SELECT * FROM agents WHERE tenant_id=? AND id=? FOR UPDATE'); $q->execute([$scope['tenant_id'],$row['agent_id']]);
         $agent=$q->fetch(PDO::FETCH_ASSOC); if (!$agent) mp_cso_fail('device_unavailable');
-        mp_cso_authority($pdo,$row,$agent,time(),$unexpired);
+        mp_cso_authority($pdo,$row,$agent,time(),$unexpired,$online);
         return $row;
     });
 }
@@ -96,15 +96,56 @@ function mp_cso_projection(array $row,array $scope,int $now): array
     $quote=$row['quote_json']===null?null:mp_cso_stored_quote($row);
     $expired=$row['expires_at']<=gmdate('Y-m-d H:i:s',$now);
     $canApprove=$row['state']==='review' && !$expired && mp_cso_same_actor($row,$scope);
+    $canInstall=$row['state']==='accepted' && $row['gateway_stage']==='ready' && !$expired && mp_cso_same_actor($row,$scope);
     return ['reference'=>$row['reference'],'state'=>$row['state'],'expired'=>$expired,
         'device_reference'=>$row['agent_id'].':'.hash_hmac('sha256','device:'.$row['tenant_id'].':'.$row['customer_id'].':'.$row['agent_id'],mp_cp_config(cfg('customer_portal',[]))['secret']),
         'offer'=>$quote['offer']??null,'gateway_stage'=>$row['gateway_stage'],
         'created_at'=>gmdate('Y-m-d\TH:i:s\Z',strtotime($row['created_at'].' UTC')),
         'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',strtotime($row['expires_at'].' UTC')),
-        'can_approve'=>$canApprove,'approval_fingerprint'=>$canApprove?$row['approval_fingerprint']:null,
-        'can_continue'=>!$expired && mp_cso_same_actor($row,$scope) && in_array($row['state'],['accepting','accepted'],true)
+        'can_approve'=>$canApprove,'can_install'=>$canInstall,'approval_fingerprint'=>($canApprove||$canInstall)?$row['approval_fingerprint']:null,
+        'can_continue'=>(!$expired || $row['state']==='accepting') && mp_cso_same_actor($row,$scope) && in_array($row['state'],['accepting','accepted'],true)
             && !in_array($row['gateway_stage'],['ready','unknown','rejected','needs_review'],true),
+        'can_refresh'=>$row['state']==='accepted' && mp_cso_same_actor($row,$scope),
         'error_code'=>$row['error_code']];
+}
+
+function mp_cso_order_view(PDO $pdo,array $row,array $scope,int $now): array
+{
+    $view=mp_cso_projection($row,$scope,$now);
+    $installation=tenant_query($pdo,'SELECT state,outcome,reboot_pending,created_at,updated_at,result_at,link_delivered_at,
+        provider_observed_at,protection_state,mdr_state FROM customer_security_installations WHERE tenant_id=? AND order_id=?',
+        [$scope['tenant_id'],$row['id']])->fetch(PDO::FETCH_ASSOC);
+    $view['installation']=null;
+    if ($installation) {
+        $view['can_install']=false;$view['approval_fingerprint']=null;
+        $view['installation']=['state'=>$installation['state'],'outcome'=>$installation['outcome'],'reboot_pending'=>(bool)$installation['reboot_pending'],
+            'updated_at'=>gmdate('Y-m-d\TH:i:s\Z',strtotime($installation['updated_at'].' UTC')),
+            'protection'=>$installation['protection_state'],'mdr'=>$installation['mdr_state'],
+            'observed_at'=>$installation['provider_observed_at']===null?null:gmdate('Y-m-d\TH:i:s\Z',strtotime($installation['provider_observed_at'].' UTC'))];
+        if ($installation['provider_observed_at']===null || strtotime($installation['provider_observed_at'].' UTC')<$now-900) {
+            $view['installation']['protection']='unknown';$view['installation']['mdr']='unknown';
+        }
+    }
+    return $view;
+}
+
+/** Historical customer-visible receipt. No remote request or new execution. */
+function mp_cso_list(PDO $pdo,array $scope,string $reference): array
+{
+    mp_cso_config();
+    $agent=mp_co_agent($pdo,$scope,$reference,mp_cp_config(cfg('customer_portal',[]))['secret'],false);
+    $rows=tenant_query($pdo,'SELECT o.* FROM customer_security_orders o JOIN agents a ON a.id=o.agent_id AND a.tenant_id=o.tenant_id
+        AND a.client_id=o.client_id AND a.is_archived=0 WHERE o.tenant_id=? AND o.client_id=? AND o.customer_id=?
+        AND o.agent_id=? AND o.device_identity_sha256=SHA2(LOWER(a.agent_uid),256) ORDER BY o.id DESC LIMIT 50',
+        [$scope['tenant_id'],$scope['client_id'],$scope['customer_id'],$agent['id']])->fetchAll(PDO::FETCH_ASSOC);
+    return ['items'=>array_map(static fn(array $row):array=>mp_cso_order_view($pdo,$row,$scope,time()),$rows)];
+}
+
+function mp_cso_continue(PDO $pdo,array $scope,string $reference,?callable $transport=null): array
+{
+    $row=mp_cso_current($pdo,$scope,$reference,false,false);
+    if ($row['state']==='accepting') return mp_cso_accept($pdo,$scope,['reference'=>$reference,'approval_fingerprint'=>$row['approval_fingerprint']],$transport);
+    return mp_cso_fulfill($pdo,$scope,$reference,$transport);
 }
 
 function mp_cso_review(PDO $pdo,array $scope,array $input,?callable $transport=null): array
@@ -172,11 +213,12 @@ function mp_cso_accept(PDO $pdo,array $scope,array $input,?callable $transport=n
         || !mp_cso_hex($input['approval_fingerprint'])) mp_cso_fail('invalid_request',400);
     $config=mp_cso_config();
     $row=mp_active_tenant_write($pdo,(int)$scope['tenant_id'],static function()use($pdo,$scope,$input):array {
-        $r=mp_cso_current($pdo,$scope,$input['reference']); $q=mp_cso_stored_quote($r);
+        $r=mp_cso_current($pdo,$scope,$input['reference'],false,false); $q=mp_cso_stored_quote($r);
         if (!is_string($r['approval_fingerprint']) || !hash_equals($r['approval_fingerprint'],$input['approval_fingerprint'])
             || !hash_equals($r['approval_fingerprint'],mp_cso_approval($r,$q))) mp_cso_fail('approval_changed');
         if (!in_array($r['state'],['review','accepting','accepted'],true)) mp_cso_fail('order_unavailable');
         if ($r['state']==='review') {
+            $r=mp_cso_current($pdo,$scope,$input['reference']);
             tenant_query($pdo,"UPDATE customer_security_orders SET state='accepting' WHERE tenant_id=? AND id=? AND state='review'",[$scope['tenant_id'],$r['id']]);
             mp_cp_audit($pdo,$scope,'security_order_approved',$r['reference']);
             $r['state']='accepting';
@@ -193,7 +235,7 @@ function mp_cso_accept(PDO $pdo,array $scope,array $input,?callable $transport=n
     tenant_query($pdo,"UPDATE customer_security_orders SET state='accepted',commercial_reference=?,commercial_receipt_hash=?,accepted_at=?
         WHERE tenant_id=? AND id=? AND state='accepting' AND commercial_reference IS NULL",
         [$receipt['reference'],$receipt['receipt_sha256'],gmdate('Y-m-d H:i:s',mp_cso_time($receipt['accepted_at'])),$scope['tenant_id'],$row['id']]);
-    $current=mp_cso_current($pdo,$scope,$row['reference']);
+    $current=mp_cso_current($pdo,$scope,$row['reference'],false,false);
     if ($current['commercial_reference']!==$receipt['reference'] || $current['commercial_receipt_hash']!==$receipt['receipt_sha256']) mp_cso_fail();
     return mp_cso_projection($current,$scope,time());
 }
@@ -228,4 +270,23 @@ function mp_cso_fulfill(PDO $pdo,array $scope,string $reference,?callable $trans
         WHERE tenant_id=? AND id=? AND (gateway_clock IS NULL OR gateway_clock<?)',
         [$operation['stage'],json_encode($operation,JSON_THROW_ON_ERROR),$clock,$scope['tenant_id'],$row['id'],$clock]);
     return mp_cso_projection(mp_cso_current($pdo,$scope,$reference),$scope,time());
+}
+
+/** Reconcile an uncertain/expired provider response with status only. This never
+ * calls fulfill and never extends the reviewed ten-minute authority. */
+function mp_cso_refresh(PDO $pdo,array $scope,string $reference,?callable $transport=null): array
+{
+    $config=mp_cso_config();$row=mp_cso_current($pdo,$scope,$reference,false,false);
+    if ($row['state']!=='accepted') mp_cso_fail('order_unavailable');
+    $response=mp_cso_request($config,'coastmark','status',mp_cso_order_scope($row),['reference'=>$row['commercial_reference']],$transport);
+    $receipt=mp_cso_receipt($response,mp_cso_stored_quote($row),$row['commercial_reference']);
+    if (!hash_equals($row['commercial_receipt_hash'],$receipt['receipt_sha256'])) mp_cso_fail();
+    mp_cso_current($pdo,$scope,$reference,false,false);
+    $operation=mp_cso_operation(mp_cso_request($config,'gateway','status',mp_cso_order_scope($row),
+        ['plan_reference'=>$row['plan_reference'],'receipt'=>$receipt],$transport),$row['commercial_reference']);
+    $clock=mp_cso_gateway_clock($operation['updated_at']);
+    tenant_query($pdo,'UPDATE customer_security_orders SET gateway_stage=?,gateway_json=?,gateway_clock=?
+        WHERE tenant_id=? AND id=? AND (gateway_clock IS NULL OR gateway_clock<?)',
+        [$operation['stage'],json_encode($operation,JSON_THROW_ON_ERROR),$clock,$scope['tenant_id'],$row['id'],$clock]);
+    return mp_cso_order_view($pdo,mp_cso_current($pdo,$scope,$reference,false,false),$scope,time());
 }

@@ -4,6 +4,7 @@ require_once __DIR__ . '/../../../lib/bootstrap.php';
 require_once __DIR__ . '/../../../lib/tenancy.php';
 require_once __DIR__ . '/../../../lib/customer_portal.php';
 require_once __DIR__ . '/../../../lib/customer_device_operations.php';
+require_once __DIR__ . '/../../../lib/customer_security_installations.php';
 header('Cache-Control: no-store, private');
 header('Referrer-Policy: no-referrer');
 header('Content-Type: application/json');
@@ -26,6 +27,8 @@ try {
             'health_start' => mp_co_start(db(), $config, $request['scope'], $request['input'], 'health', time()),
             'repair_propose' => mp_co_start(db(), $config, $request['scope'], $request['input'], 'spooler_restart', time()),
             'repair_approve' => mp_co_approve(db(), $config, $request['scope'], $request['input'], time()),
+            'security_orders','security_review','security_accept','security_continue','security_install','security_refresh'
+                => mp_cso_dispatch(db(),$scope,$request['action'],$request['input']),
             default => mp_cp_enrollment_action(db(), $config, $request['scope'], $request['action'], $request['input']['reference'], time()),
         };
     });

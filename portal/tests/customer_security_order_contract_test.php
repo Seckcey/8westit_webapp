@@ -68,7 +68,7 @@ foreach (['tenant','gate','url','key','reuse','prior'] as $change) {
 $calls=0;
 $transport=static function(string $url,array $headers,int $timeout,int $maxBytes,string $method,string $body) use (&$calls,$valid,$scope): array {
     $calls++; $h=[]; foreach($headers as $header) { [$key,$value]=explode(': ',$header,2); $h[$key]=$value; }
-    check($method==='POST' && $timeout===65 && $maxBytes===32768,'bounded one-attempt transport');
+    check($method==='POST' && $timeout===(str_contains($url,'gateway.')?65:15) && $maxBytes===32768,'bounded one-attempt transport');
     $data=json_decode($body,true,16,JSON_THROW_ON_ERROR); check($data['scope']===$scope,'actual customer scope sent');
     $path=parse_url($url,PHP_URL_PATH);
     if (str_contains($url,'gateway.')) {
@@ -89,4 +89,19 @@ refused(fn()=>mp_cso_request($valid,'gateway','plan',$scope,[],static function()
     $failures->count++; return ['status'=>0,'body'=>'','error'=>'timeout'];
 }),'unknown outcome refused');
 check($failures->count===1,'unknown transport never retried');
+$portalScope=['provider_slug'=>'8west','customer_id'=>$scope['customer_id'],'identity_tenant_slug'=>$scope['identity_tenant_slug'],
+    'subject'=>$scope['subject'],'session_version'=>$scope['session_version'],'role'=>$scope['role']];
+foreach([
+    'security_orders'=>['device_reference'=>'1:'.str_repeat('a',64)],
+    'security_review'=>['request_key'=>str_repeat('b',32),'device_reference'=>'1:'.str_repeat('a',64)],
+    'security_accept'=>['reference'=>str_repeat('c',32),'approval_fingerprint'=>str_repeat('d',64)],
+    'security_continue'=>['reference'=>str_repeat('c',32)],
+    'security_install'=>['reference'=>str_repeat('c',32),'approval_fingerprint'=>str_repeat('d',64)],
+    'security_refresh'=>['reference'=>str_repeat('c',32)],
+] as $action=>$input) {
+    $request=['action'=>$action,'scope'=>$portalScope,'input'=>$input];
+    check(mp_cp_request(json_encode($request))===$request,'closed portal action '.$action);
+    $request['input']['customer_id']=$scope['customer_id'];
+    refused(fn()=>mp_cp_request(json_encode($request)),'browser scope field refused for '.$action);
+}
 echo $count." customer order contract assertions passed.\n";
