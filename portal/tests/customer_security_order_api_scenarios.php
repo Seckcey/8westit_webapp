@@ -46,10 +46,12 @@ check(($result['ok']??false) && ($result['job']??null)===null
     && mp_csi_for_job($p,$apiDevice['id'],(int)$apiJob['id'])['state']==='refused',
     'actual polling refuses revoked approval before dispatch');order_feed();
 
+$remote->expires=gmdate('Y-m-d\TH:i:s\Z',time()+10);
 [$expiredDevice,$expiredApproval]=order_ready_fixture();mp_csi_install($p,$s,$expiredApproval,$transport);
 $expiredJob=$p->query('SELECT * FROM jobs WHERE agent_id='.$expiredDevice['id'])->fetch(PDO::FETCH_ASSOC);
-$p->prepare('UPDATE customer_security_orders SET expires_at=created_at+INTERVAL 1 SECOND WHERE reference=?')->execute([$expiredApproval['reference']]);
-sleep(2);
+// Let the original signed short lease expire; never rewrite immutable authority
+// or relax a production trigger to manufacture this scenario.
+$wait=max(0,strtotime($remote->expires)-time()+1);unset($remote->expires);sleep($wait);
 $result=order_api('jobs.php',order_agent_token($expiredDevice['id']));
 check(($result['ok']??false) && ($result['job']??null)===null
     && mp_csi_for_job($p,$expiredDevice['id'],(int)$expiredJob['id'])['state']==='refused',

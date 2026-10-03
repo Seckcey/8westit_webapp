@@ -73,14 +73,14 @@ $transport=static function(string $url,array $headers,int $timeout,int $max,stri
             'package'=>['name'=>'8 West Secure Plus '.$scope['customer_id'],'description'=>'Customer-approved Secure Plus for managed Windows computers',
                 'modules'=>$modules,'remove_competitors'=>false,'scan_before_install'=>true],
             'package_ref'=>'','package_facts_hash'=>'','create_package'=>true,'provider_fingerprint'=>str_repeat('a',64),
-            'observed_at'=>$now,'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',time()+600),'hash'=>str_repeat('f',64)]];
+            'observed_at'=>$now,'expires_at'=>$remote->expires??gmdate('Y-m-d\TH:i:s\Z',time()+600),'hash'=>str_repeat('f',64)]];
     } elseif ($service==='coastmark' && $action==='quote') {
         if (!$remote->billing) $out=['ok'=>true,'state'=>'billing_setup_required','fulfillment_authorized'=>false];
         else {
             $key=$r['input']['request_key'];
             if(!isset($remote->quotes[$key])) {
                 $q=['version'=>1,'reference'=>bin2hex(random_bytes(16)),'scope'=>$scope,'offer'=>$fixture['quote']['offer'],
-                    'fulfillment_spec_sha256'=>$r['input']['fulfillment_spec_sha256'],'created_at'=>$now,'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',time()+600)];
+                    'fulfillment_spec_sha256'=>$r['input']['fulfillment_spec_sha256'],'created_at'=>$now,'expires_at'=>$remote->expires??gmdate('Y-m-d\TH:i:s\Z',time()+600)];
                 $q['quote_hash']=mp_cso_digest($q);$remote->quotes[$key]=$q;
             }
             $out=['ok'=>true,'state'=>'review_required','quote'=>$remote->quotes[$key],'fulfillment_authorized'=>false];
