@@ -38,12 +38,12 @@ function repair_execution_unsettled(array $row): bool
     return !in_array($row['status'] ?? '', ['done','error'], true) || $row['exit_code'] === null;
 }
 
-/** Caller owns tenant then device locks. All PowerShell is conservative: unknown means mutating. */
-function repair_execution_assert_idle(PDO $pdo, int $agentId): void
+/** Caller owns tenant then device locks. Passing false checks eligibility without retiring history. */
+function repair_execution_assert_idle(PDO $pdo, int $agentId, bool $retireExpired = true): void
 {
     if (!$pdo->inTransaction()) throw new LogicException('Repair ownership requires a transaction');
     // Only an unclaimed, expired reservation can be safely retired automatically.
-    tenant_query($pdo, 'UPDATE repair_executions r JOIN jobs j ON j.id=r.job_id SET r.refused_at=UTC_TIMESTAMP(),j.status=\'expired\',j.finished_at=UTC_TIMESTAMP()
+    if ($retireExpired) tenant_query($pdo, 'UPDATE repair_executions r JOIN jobs j ON j.id=r.job_id SET r.refused_at=UTC_TIMESTAMP(),j.status=\'expired\',j.finished_at=UTC_TIMESTAMP()
         WHERE r.tenant_id=? AND r.agent_id=? AND r.delivered_at IS NULL AND r.refused_at IS NULL AND r.expires_at<=UTC_TIMESTAMP() AND j.status=\'queued\'', [tenant_require(),$agentId]);
     $q = tenant_query($pdo, 'SELECT r.*,j.status,j.exit_code FROM repair_executions r
         JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id

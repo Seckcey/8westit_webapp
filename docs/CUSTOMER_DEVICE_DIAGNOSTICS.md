@@ -60,7 +60,7 @@ The existing signed `POST /api/svc/customer_portal.php` adds four closed actions
 
 | Action | Input | Result |
 | --- | --- | --- |
-| `operations` | `device_reference` | Feature availability and the latest 25 top-level operations for that exact customer/device |
+| `operations` | `device_reference` | Feature availability, current action eligibility, and the latest 25 top-level operations for that exact customer/device |
 | `health_start` | `request_key`, `device_reference` | Durable health request |
 | `repair_propose` | `request_key`, `device_reference`, `health_reference` | Exact proposal; no command |
 | `repair_approve` | `reference`, `approval_fingerprint` | The original request's durable repair |
@@ -68,6 +68,16 @@ The existing signed `POST /api/svc/customer_portal.php` adds four closed actions
 Opaque device references are customer-bound HMACs. Approval controls and the
 fingerprint are returned only to the original current requester. The existing
 nonce, fixed service path, bounded payload, identity and response rechecks apply.
+
+`operations.eligibility` contains `can_check`, `can_propose_repair` and a closed
+reason (`ready`, `repair_cooldown`, `read_only`, `not_available`, `in_progress`,
+or `support_review`). The listing locks the current device and checks current
+authority and canonical unresolved execution without retiring jobs or changing
+receipts. Historical `needs_help` alone is not a fence: genuine late completion
+can make a new check available while preserving that historical outcome. The
+portal uses the newest completed observation, including verified repair results,
+instead of presenting an older stopped-service result as current. Every action
+still rechecks authority and execution state at submission and delivery.
 
 `cron/customer_device_operations.php` runs once per minute as `www-data` at
 `/srv/8west/apps/milepost/current/cron/customer_device_operations.php`. It advances

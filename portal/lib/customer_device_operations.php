@@ -301,10 +301,37 @@ function mp_co_reconcile_one(PDO $pdo, int $id, int $now): void
 
 function mp_co_list(PDO $pdo, array $scope, int $now, string $reference): array
 {
-    if (!mp_co_available($pdo)) return ['available'=>false,'items'=>[]];
-    $agent=mp_co_agent($pdo,$scope,$reference,mp_cp_config(cfg('customer_portal',[]))['secret'],false);
+    $closed=['can_check'=>false,'can_propose_repair'=>false,'reason'=>'not_available'];
+    if (!mp_co_available($pdo)) return ['available'=>false,'eligibility'=>$closed,'items'=>[]];
+    return mp_active_tenant_write($pdo,$scope['tenant_id'],static function()use($pdo,$scope,$now,$reference):array{
+    $agent=mp_co_agent($pdo,$scope,$reference,mp_cp_config(cfg('customer_portal',[]))['secret']);
     $q=tenant_query($pdo,'SELECT o.* FROM customer_device_operations o JOIN agents a ON a.id=o.agent_id AND a.tenant_id=o.tenant_id AND a.client_id=o.client_id
         WHERE o.tenant_id=? AND o.client_id=? AND o.customer_id=? AND o.agent_id=? AND o.parent_id IS NULL AND a.is_archived=0 ORDER BY o.id DESC LIMIT 25',
         [$scope['tenant_id'],$scope['client_id'],$scope['customer_id'],$agent['id']]);
-    return ['available'=>true,'items'=>array_map(static fn(array $r):array=>mp_co_projection($r,$now,$scope),$q->fetchAll(PDO::FETCH_ASSOC))];
+    $items=array_map(static fn(array $r):array=>mp_co_projection($r,$now,$scope),$q->fetchAll(PDO::FETCH_ASSOC));
+    return ['available'=>true,'eligibility'=>mp_co_eligibility($pdo,$scope,$agent,$items,$now),'items'=>$items];
+    });
+}
+
+/** A current read-only authority/fence check, never a permanent block from old history. */
+function mp_co_eligibility(PDO $pdo,array $scope,array $agent,array $items,int $now):array
+{
+    $closed=static fn(string $reason):array=>['can_check'=>false,'can_propose_repair'=>false,'reason'=>$reason];
+    if (!in_array($scope['role'],MP_CP_WRITE_ROLES,true)) return $closed('read_only');
+    if (strtotime((string)$agent['last_seen_at'].' UTC')<$now-300 || !empty($agent['isolated'])) return $closed('not_available');
+    foreach ($items as $item) if(in_array($item['state'],['queued','authorized','verifying'],true)) return $closed('in_progress');
+    $authority=['tenant_id'=>$scope['tenant_id'],'client_id'=>$scope['client_id'],'agent_id'=>$agent['id'],
+        'provider_slug'=>$scope['provider_slug'],'customer_id'=>$scope['customer_id'],'identity_tenant_slug'=>$scope['identity_tenant_slug'],
+        'issuer_subject'=>$scope['subject'],'issuer_session_version'=>$scope['session_version'],'issuer_role'=>$scope['role'],
+        'expires_at'=>gmdate('Y-m-d H:i:s',$now+600)];
+    try {
+        mp_co_authority($pdo,$authority,$agent,$now);
+        // Unlike command creation, listing must not retire reservations or change job history.
+        repair_execution_assert_idle($pdo,(int)$agent['id'],false);
+    } catch (PDOException $e) { throw $e; }
+    catch (CustomerPortalRefused $e) { return $closed($e->reason==='support_busy'?'support_review':'not_available'); }
+    catch (RuntimeException) { return $closed('support_review'); }
+    $recent=tenant_query($pdo,"SELECT id FROM customer_device_operations WHERE tenant_id=? AND agent_id=? AND recipe='spooler_restart' AND approved_at>? LIMIT 1 FOR UPDATE",
+        [$scope['tenant_id'],$agent['id'],gmdate('Y-m-d H:i:s',$now-3600)])->fetchColumn();
+    return ['can_check'=>true,'can_propose_repair'=>$recent===false,'reason'=>$recent===false?'ready':'repair_cooldown'];
 }
