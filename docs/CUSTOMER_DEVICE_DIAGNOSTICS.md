@@ -73,7 +73,10 @@ nonce, fixed service path, bounded payload, identity and response rechecks apply
 reason (`ready`, `repair_cooldown`, `read_only`, `not_available`, `in_progress`,
 or `support_review`). The listing locks the current device and checks current
 authority and canonical unresolved execution without retiring jobs or changing
-receipts. Historical `needs_help` alone is not a fence: genuine late completion
+receipts. An expired, never-delivered queued reservation is displayed as expired
+and does not block a fresh explicit request; submission performs its normal safe
+retirement. The read predicts that exception in both receipt and legacy-job scans.
+Historical `needs_help` alone is not a fence: genuine late completion
 can make a new check available while preserving that historical outcome. The
 portal uses the newest completed observation, including verified repair results,
 instead of presenting an older stopped-service result as current. Every action

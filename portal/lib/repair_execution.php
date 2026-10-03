@@ -45,12 +45,16 @@ function repair_execution_assert_idle(PDO $pdo, int $agentId, bool $retireExpire
     // Only an unclaimed, expired reservation can be safely retired automatically.
     if ($retireExpired) tenant_query($pdo, 'UPDATE repair_executions r JOIN jobs j ON j.id=r.job_id SET r.refused_at=UTC_TIMESTAMP(),j.status=\'expired\',j.finished_at=UTC_TIMESTAMP()
         WHERE r.tenant_id=? AND r.agent_id=? AND r.delivered_at IS NULL AND r.refused_at IS NULL AND r.expires_at<=UTC_TIMESTAMP() AND j.status=\'queued\'', [tenant_require(),$agentId]);
-    $q = tenant_query($pdo, 'SELECT r.*,j.status,j.exit_code FROM repair_executions r
+    $q = tenant_query($pdo, 'SELECT r.*,j.status,j.exit_code,
+        (r.delivered_at IS NULL AND r.refused_at IS NULL AND r.expires_at<=UTC_TIMESTAMP() AND j.status=\'queued\') AS safely_retireable
+        FROM repair_executions r
         JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
         WHERE r.tenant_id=? AND r.agent_id=?
           AND (r.refused_at IS NULL OR r.delivered_at IS NOT NULL)
           AND (j.status NOT IN (\'done\',\'error\') OR j.exit_code IS NULL) ORDER BY r.generation DESC FOR UPDATE', [tenant_require(),$agentId]);
+    $retireable=[];
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        if (!$retireExpired && (int)$r['safely_retireable']===1) { $retireable[(int)$r['job_id']]=true; continue; }
         if (repair_execution_unsettled($r)) throw new RuntimeException('Device execution requires reconciliation');
     }
     // Pre-activation jobs are equally real. A timed-out delivered job still blocks new work.
@@ -59,6 +63,7 @@ function repair_execution_assert_idle(PDO $pdo, int $agentId, bool $retireExpire
     $q->execute([$agentId]);
     require_once __DIR__.'/repair_reconciliation.php';
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $legacy) {
+        if (!$retireExpired && $legacy['status']==='queued' && isset($retireable[(int)$legacy['id']])) continue;
         if ($legacy['status']!=='expired' || !repair_reconciliation_released($pdo,(int)$legacy['id'])) {
             throw new RuntimeException('Earlier device execution is unresolved');
         }

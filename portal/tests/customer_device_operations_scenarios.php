@@ -35,6 +35,22 @@ co_result($unknown,(int)$operation['job_id'],'running');tenant_bind(1);
 $resolved=mp_co_list($p,$s,time(),$unknown['reference']);
 check($resolved['items'][0]['state']==='needs_help'&&$resolved['eligibility']['can_check'],'genuine late agent completion releases current hold without rewriting historical needs-help outcome');
 
+// Read-only eligibility predicts ordinary safe retirement without doing it itself.
+$neverDelivered=co_device();$waiting=co_start_health($neverDelivered);
+$p->prepare('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE job_id=?')->execute([$waiting['job_id']]);
+$waitingJob=$p->query('SELECT * FROM jobs WHERE id='.(int)$waiting['job_id'])->fetch();
+$waitingReceipt=$p->query('SELECT * FROM repair_executions WHERE job_id='.(int)$waiting['job_id'])->fetch();
+tenant_bind(1);$canRetry=mp_co_list($p,$s,time(),$neverDelivered['reference']);
+check($canRetry['items'][0]['state']==='expired'&&$canRetry['eligibility']['can_check'],'expired never-delivered reservation permits another check in the current projection');
+check($p->query('SELECT * FROM jobs WHERE id='.(int)$waiting['job_id'])->fetch()===$waitingJob
+    &&$p->query('SELECT * FROM repair_executions WHERE job_id='.(int)$waiting['job_id'])->fetch()===$waitingReceipt,'safe-retirement prediction preserves original job and receipt');
+$retry=co_start_health($neverDelivered);
+check((int)$retry['job_id']!==(int)$waiting['job_id']&&$p->query('SELECT status FROM jobs WHERE id='.(int)$waiting['job_id'])->fetchColumn()==='expired','normal explicit submission retires only the never-delivered reservation and queues a new check');
+tenant_bind(1);$afterRetry=mp_co_list($p,$s,time(),$neverDelivered['reference']);
+check($afterRetry['items'][1]['state']==='expired'&&$afterRetry['eligibility']['reason']==='in_progress','already safely retired request remains expired while the new request is in progress');
+// These two extra fixture requests must not consume the business rate window of later independent scenarios.
+$p->prepare('UPDATE customer_device_operations SET created_at=created_at-INTERVAL 2 HOUR,expires_at=expires_at-INTERVAL 2 HOUR WHERE id IN (?,?)')->execute([$waiting['id'],$retry['id']]);
+
 // Rollback proof uses the actual pre-feature runtime, not a rewritten authorization double.
 $legacySource=getenv('MILEPOST_TEST_LEGACY_PORTAL');
 if(!is_string($legacySource)||$legacySource==='')throw new RuntimeException('Pinned legacy runtime is required for customer execution rollback proof');

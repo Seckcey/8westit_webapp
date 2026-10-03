@@ -216,6 +216,7 @@ function mp_co_projection(array $r, int $now, array $scope): array
 {
     $recipe=mp_co_recipe($r['recipe']); $state=$r['state'];
     if ($state==='awaiting_approval' && $r['expires_at']<=gmdate('Y-m-d H:i:s',$now)) $state='expired';
+    if ($state==='queued' && !empty($r['dispatch_expired'])) $state='expired';
     $canApprove=$state==='awaiting_approval' && $r['issuer_subject']===$scope['subject']
         && $r['issuer_session_version']===$scope['session_version'] && $r['issuer_role']===$scope['role'];
     return ['reference'=>$r['reference'],'recipe'=>$r['recipe'],'title'=>$recipe['title'],'impact'=>$recipe['impact'],
@@ -305,8 +306,13 @@ function mp_co_list(PDO $pdo, array $scope, int $now, string $reference): array
     if (!mp_co_available($pdo)) return ['available'=>false,'eligibility'=>$closed,'items'=>[]];
     return mp_active_tenant_write($pdo,$scope['tenant_id'],static function()use($pdo,$scope,$now,$reference):array{
     $agent=mp_co_agent($pdo,$scope,$reference,mp_cp_config(cfg('customer_portal',[]))['secret']);
-    $q=tenant_query($pdo,'SELECT o.* FROM customer_device_operations o JOIN agents a ON a.id=o.agent_id AND a.tenant_id=o.tenant_id AND a.client_id=o.client_id
-        WHERE o.tenant_id=? AND o.client_id=? AND o.customer_id=? AND o.agent_id=? AND o.parent_id IS NULL AND a.is_archived=0 ORDER BY o.id DESC LIMIT 25',
+    $q=tenant_query($pdo,"SELECT o.*,
+        (r.delivered_at IS NULL AND ((j.status='queued' AND r.refused_at IS NULL AND r.expires_at<=UTC_TIMESTAMP())
+            OR (j.status='expired' AND r.refused_at IS NOT NULL))) AS dispatch_expired
+        FROM customer_device_operations o JOIN agents a ON a.id=o.agent_id AND a.tenant_id=o.tenant_id AND a.client_id=o.client_id
+        LEFT JOIN jobs j ON j.id=o.job_id AND j.agent_id=o.agent_id
+        LEFT JOIN repair_executions r ON r.tenant_id=o.tenant_id AND r.job_id=o.job_id AND r.agent_id=o.agent_id
+        WHERE o.tenant_id=? AND o.client_id=? AND o.customer_id=? AND o.agent_id=? AND o.parent_id IS NULL AND a.is_archived=0 ORDER BY o.id DESC LIMIT 25",
         [$scope['tenant_id'],$scope['client_id'],$scope['customer_id'],$agent['id']]);
     $items=array_map(static fn(array $r):array=>mp_co_projection($r,$now,$scope),$q->fetchAll(PDO::FETCH_ASSOC));
     return ['available'=>true,'eligibility'=>mp_co_eligibility($pdo,$scope,$agent,$items,$now),'items'=>$items];
