@@ -77,8 +77,15 @@ function westy_queue_assert_no_sessions(PDO $pdo): void
 {
     $q = tenant_query($pdo, "SELECT id FROM westy_diag_sessions WHERE tenant_id=? AND status IN ('active','awaiting_approval') LIMIT 1", [tenant_require()]);
     if ($q->fetchColumn() !== false) throw new WestyQueueRefused('existing_session');
-    $q = tenant_query($pdo, "SELECT id FROM westy_alert_workflows WHERE tenant_id=? AND (remote_state IN ('unclaimed','working') OR pending_payload IS NOT NULL) LIMIT 1", [tenant_require()]);
-    if ($q->fetchColumn() !== false) throw new WestyQueueRefused('existing_session');
+    $q = tenant_query($pdo, "SELECT * FROM westy_alert_workflows WHERE tenant_id=? AND (remote_state IN ('unclaimed','working') OR pending_payload IS NOT NULL)", [tenant_require()]);
+    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $w) {
+        $s=tenant_query($pdo,'SELECT status,closed_at,workflow_key,agent_id FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[tenant_require(),$w['session_id']])->fetch(PDO::FETCH_ASSOC);
+        if (!westy_workflow_operator_retired($w) || !$s || $s['status']!=='aborted' || $s['closed_at']===null
+            || $s['workflow_key']!==$w['id'] || (int)$s['agent_id']!==(int)$w['agent_id']) throw new WestyQueueRefused('existing_session');
+        $p=$pdo->prepare('SELECT id FROM westy_diag_probes WHERE session_id=? LIMIT 1');$p->execute([$w['session_id']]);
+        $r=tenant_query($pdo,'SELECT workflow_id FROM westy_repair_attempts WHERE tenant_id=? AND workflow_id=? LIMIT 1',[tenant_require(),$w['id']]);
+        if ($p->fetchColumn()!==false || $r->fetchColumn()!==false) throw new WestyQueueRefused('device_busy');
+    }
     $q = tenant_query($pdo, "SELECT s.id FROM westy_diag_sessions s JOIN westy_diag_probes p ON p.session_id=s.id
         JOIN jobs j ON j.id=p.job_id WHERE s.tenant_id=? AND
         (j.status IN ('queued','running') OR (j.picked_at IS NOT NULL AND j.exit_code IS NULL)) LIMIT 1", [tenant_require()]);

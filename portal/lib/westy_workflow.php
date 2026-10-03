@@ -80,12 +80,24 @@ function westy_workflow_agent_ids(): array
 }
 
 /** Filter customer and device authority before bounding the automatic-start queue. */
-function westy_workflow_auto_candidates(PDO $pdo, array $rules): array
+function westy_workflow_auto_candidates(PDO $pdo, array $rules, ?array $policy = null): array
 {
     $cfg = westy_workflow_config();
     $customers = $cfg['customer_ids'] ?? [];
     $slugs = $cfg['tenant_slugs'] ?? [];
     $agents = westy_workflow_agent_ids();
+    if (!is_array($customers) || !is_array($slugs)) return [];
+    // A cron policy has its own scope. Broad staff queue access cannot expand unattended starts.
+    if ($policy !== null) {
+        $policyCustomers = $policy['customer_ids'] ?? [];
+        $policyAgents = $policy['agent_ids'] ?? [];
+        if (!is_array($policyCustomers) || !array_is_list($policyCustomers) || count($policyCustomers)>1000
+            || !is_array($policyAgents) || !array_is_list($policyAgents) || count($policyAgents)>1000) return [];
+        foreach ($policyCustomers as $id) if (!westy_workflow_uuid_valid($id)) return [];
+        foreach ($policyAgents as $id) if (!is_int($id) || $id<1) return [];
+        $customers = array_values(array_intersect($customers, $policyCustomers));
+        $agents = array_values(array_intersect($agents, $policyAgents));
+    }
     if (!westy_workflow_enabled() || !is_array($customers) || !is_array($slugs)
         || !$customers || count($customers) > 1000 || !$slugs || count($slugs) > 1000
         || !$agents || !$rules || count($rules) > 20) return [];
@@ -112,8 +124,71 @@ function westy_workflow_hold(PDO $pdo, int $sid): void
 {
     $tid = tenant_require();
     mp_active_tenant_write($pdo, $tid, static function (PDO $pdo) use ($tid,$sid): void {
-        tenant_query($pdo, 'UPDATE westy_alert_workflows SET attempts=10,last_error=?,updated_at=? WHERE tenant_id=? AND session_id=?',
+        tenant_query($pdo, "UPDATE westy_alert_workflows SET attempts=10,last_error=?,updated_at=? WHERE tenant_id=? AND session_id=? AND (last_error IS NULL OR last_error NOT LIKE 'operator_retired:%')",
             ['workflow_needs_operator',gmdate('Y-m-d H:i:s'),$tid,$sid]);
+    });
+}
+
+/** Local retirement is separate from remote state. The original undelivered body stays frozen. */
+function westy_workflow_operator_retired(array $w): bool
+{
+    $body = $w['pending_payload'] ?? null;
+    if (!is_string($body) || $body === '' || (int)($w['attempts'] ?? 0)<10
+        || ($w['remote_state'] ?? '')!=='unclaimed' || (int)($w['remote_version'] ?? -1)!==0
+        || ($w['ticket_id'] ?? null)!==null || ($w['ticket_url'] ?? null)!==null
+        || !hash_equals('operator_retired:'.hash('sha256',$body),(string)($w['last_error'] ?? ''))) return false;
+    $request=json_decode($body,true);
+    return is_array($request) && ($request['action']??null)==='claim' && ($request['expected_version']??null)===0
+        && ($request['workflow_key']??null)===$w['id'] && ($request['tenant_slug']??null)===$w['tenant_slug']
+        && ($request['customer_id']??null)===$w['customer_id'] && ($request['alert_key']??null)==='alert:'.(int)$w['alert_id'];
+}
+
+/**
+ * Explicit CLI administrator operation, under the existing queue/session named locks.
+ * Only an exhausted first claim with no command history can retire after an authoritative
+ * Safeharbor absence response. This does not delete a ticket or manufacture a recovery receipt.
+ */
+function westy_workflow_retire_unclaimed(PDO $pdo, int $sid, int $uid, string $workflowId,
+    string $pendingSha, string $authorization, ?callable $sender = null): array
+{
+    if (PHP_SAPI!=='cli' || !westy_workflow_uuid_valid($workflowId)
+        || preg_match('/^[a-f0-9]{64}$/D',$pendingSha)!==1
+        || preg_match('/^[a-zA-Z0-9:_-]{1,100}$/D',$authorization)!==1) throw new InvalidArgumentException('Invalid retirement request.');
+    $tid=tenant_require();$sender??='westy_workflow_send';
+    return mp_active_tenant_write($pdo,$tid,static function(PDO $pdo) use($tid,$sid,$uid,$workflowId,$pendingSha,$authorization,$sender):array {
+        $lock=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+        $actor=tenant_query($pdo,"SELECT id FROM users WHERE tenant_id=? AND id=? AND is_active=1 AND role='admin'".$lock,[$tid,$uid])->fetchColumn();
+        if (!$actor) throw new RuntimeException('An active administrator is required.');
+        $session=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=?'.$lock,[$tid,$sid])->fetch(PDO::FETCH_ASSOC);
+        $w=westy_workflow_for_session($pdo,$sid);
+        if (!$session || !$w || $w['id']!==$workflowId || !is_string($w['pending_payload'])
+            || !hash_equals($pendingSha,hash('sha256',$w['pending_payload']))) throw new RuntimeException('The frozen handoff changed.');
+        if (westy_workflow_operator_retired($w) && $session['status']==='aborted' && $session['closed_at']!==null) return $w;
+        if (!in_array($session['status'],['active','awaiting_approval','aborted'],true)
+            || $w['remote_state']!=='unclaimed' || (int)$w['remote_version']!==0 || (int)$w['attempts']<10
+            || $w['ticket_id']!==null || $w['ticket_url']!==null) throw new RuntimeException('Only an exhausted unclaimed handoff can retire.');
+        $candidate=array_replace($w,['last_error'=>'operator_retired:'.$pendingSha]);
+        if (!westy_workflow_operator_retired($candidate)) throw new RuntimeException('The pending request is not the original claim.');
+        $probes=$pdo->prepare('SELECT id FROM westy_diag_probes WHERE session_id=? LIMIT 1'.$lock);$probes->execute([$sid]);
+        $repair=tenant_query($pdo,'SELECT workflow_id FROM westy_repair_attempts WHERE tenant_id=? AND workflow_id=? LIMIT 1'.$lock,[$tid,$workflowId]);
+        if ($probes->fetchColumn()!==false || $repair->fetchColumn()!==false || westy_queue_item_for_session($pdo,$sid)!==null) {
+            throw new RuntimeException('Command or queue history requires separate reconciliation.');
+        }
+        $status=westy_workflow_payload($w,'status','An administrator is checking an exhausted unclaimed handoff before retiring it.');
+        $raw=json_encode($status,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+        $response=$sender($raw);
+        if (!is_array($response) || ($response['ok']??null)!==false || ($response['error']??null)!=='workflow_not_found') {
+            throw new RuntimeException('Safeharbor did not confirm that this workflow is absent.');
+        }
+        if ($session['status']!=='aborted') {
+            if (!westy_diag_session_close($pdo,$tid,$sid,'aborted',null)) throw new RuntimeException('The session changed before retirement.');
+        } elseif ($session['closed_at']===null) throw new RuntimeException('The aborted session lacks a terminal timestamp.');
+        tenant_query($pdo,'UPDATE westy_alert_workflows SET last_error=?,updated_at=? WHERE tenant_id=? AND id=?',
+            ['operator_retired:'.$pendingSha,gmdate('Y-m-d H:i:s'),$tid,$workflowId]);
+        mp_audit_write($pdo,$tid,$uid,(int)$w['agent_id'],'westy_workflow_retire',
+            'session='.$sid.' workflow='.$workflowId.' pending_sha256='.$pendingSha.' absence_request_sha256='.hash('sha256',$raw)
+            .' authorization='.$authorization,'',true);
+        return westy_workflow_for_session($pdo,$sid);
     });
 }
 
@@ -197,6 +272,10 @@ function westy_workflow_send(string $body): array
     $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
     $data = is_string($response) && strlen($response) <= 32768 ? json_decode($response, true) : null;
+    // Preserve only this fixed authoritative refusal for the CLI retirement operation.
+    if ($code===409 && is_array($data) && ($data['ok']??null)===false && ($data['error']??null)==='workflow_not_found') {
+        return ['ok'=>false,'error'=>'workflow_not_found'];
+    }
     return $code >= 200 && $code < 300 && is_array($data) ? $data : ['ok' => false, 'error' => 'handoff_http_' . $code];
 }
 
@@ -326,7 +405,8 @@ function westy_workflow_reconcile(PDO $pdo, array $session): ?array
 function westy_workflow_public(?array $w): ?array
 {
     if (!$w) return null;
+    $retired=westy_workflow_operator_retired($w);
     return ['id' => $w['id'], 'ticket_id' => $w['ticket_id'], 'ticket_url' => $w['ticket_url'],
-        'state' => $w['remote_state'], 'handoff_pending' => $w['pending_payload'] !== null,
-        'needs_operator' => (int)$w['attempts'] >= 10, 'approval_policy' => 'Exact approval for every command outside the reviewed checks.'];
+        'state' => $retired?'retired':$w['remote_state'], 'handoff_pending' => !$retired && $w['pending_payload'] !== null,
+        'needs_operator' => !$retired && (int)$w['attempts'] >= 10, 'approval_policy' => 'Exact approval for every command outside the reviewed checks.'];
 }

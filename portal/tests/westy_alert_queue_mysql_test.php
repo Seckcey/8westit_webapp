@@ -69,6 +69,39 @@ function queue_start_one(): array {
 function queue_finish_job(int $job): void { db()->prepare("UPDATE jobs SET status='done',exit_code=0,finished_at=UTC_TIMESTAMP(),output='Synthetic successful result' WHERE id=?")->execute([$job]); }
 
 queue_reset();
+$retireSid=westy_diag_session_create($p,1,1,3,'Synthetic exhausted claim','auto');
+westy_workflow_attach($p,$retireSid,westy_workflow_alert($p,100));
+$p->prepare("UPDATE westy_alert_workflows SET attempts=10,last_error='handoff_needs_operator' WHERE session_id=?")->execute([$retireSid]);
+$retireW=westy_workflow_for_session($p,$retireSid);$retireHash=hash('sha256',$retireW['pending_payload']);$absenceCalls=0;
+$absent=static function(string $raw) use(&$absenceCalls,$retireW):array {
+    $absenceCalls++;$request=json_decode($raw,true);
+    check($request['action']==='status' && $request['workflow_key']===$retireW['id'] && $request['expected_version']===0,'retirement queries the exact workflow without sending its old claim');
+    return ['ok'=>false,'error'=>'workflow_not_found'];
+};
+check(denied(static fn()=>westy_workflow_retire_unclaimed(db(),$retireSid,3,$retireW['id'],$retireHash,'fixture',$absent)),'another tenant administrator cannot retire the session');
+check(denied(static fn()=>westy_workflow_retire_unclaimed(db(),$retireSid,1,$retireW['id'],str_repeat('0',64),'fixture',$absent)),'changed original request refuses retirement');
+check(denied(static fn()=>westy_workflow_retire_unclaimed(db(),$retireSid,1,$retireW['id'],$retireHash,'fixture',static fn()=>['ok'=>false,'error'=>'handoff_http_503'])),'transport failure is not evidence of remote absence');
+check(westy_diag_session_get($p,1,$retireSid)['status']==='active','failed absence check changes no session state');
+$probe=westy_diag_probe_add($p,$retireSid,1,'Synthetic','Synthetic','Get-Process','read_only','pending');
+check(denied(static fn()=>westy_workflow_retire_unclaimed(db(),$retireSid,1,$retireW['id'],$retireHash,'fixture',$absent)),'even an unexecuted proposed command requires separate reconciliation');
+$p->prepare('DELETE FROM westy_diag_probes WHERE id=?')->execute([$probe['id']]);
+$retired=westy_workflow_retire_unclaimed($p,$retireSid,1,$retireW['id'],$retireHash,'fixture',$absent);
+check(westy_workflow_operator_retired($retired) && $retired['pending_payload']===$retireW['pending_payload']
+    && $retired['remote_state']==='unclaimed' && (int)$retired['remote_version']===0 && (int)$retired['attempts']===10,'retirement preserves original payload attempts and remote facts');
+check(westy_diag_session_get($p,1,$retireSid)['status']==='aborted' && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'retirement closes only the local session and creates no job');
+check((int)$p->query("SELECT COUNT(*) FROM audit_log WHERE action='westy_workflow_retire'")->fetchColumn()===1,'retirement records one attributable operator audit');
+westy_queue_assert_no_sessions($p);
+check(true,'verified retired handoff no longer blocks a new queue');
+westy_workflow_retire_unclaimed($p,$retireSid,1,$retireW['id'],$retireHash,'fixture',$absent);
+check($absenceCalls===1,'retirement retry does not contact Safeharbor or rewrite evidence');
+westy_workflow_hold($p,$retireSid);
+check(westy_workflow_operator_retired(westy_workflow_for_session($p,$retireSid)),'routine hold cannot erase operator retirement');
+$replayed=false;westy_workflow_deliver($p,$retireSid,static function()use(&$replayed):array{$replayed=true;return [];});
+check(!$replayed && !westy_workflow_can_work($p,$retireSid),'retired original claim cannot replay or authorize a command');
+$p->prepare('UPDATE westy_alert_workflows SET pending_payload=CONCAT(pending_payload,?) WHERE session_id=?')->execute([' ',$retireSid]);
+check(denied(static fn()=>westy_queue_assert_no_sessions(db())),'modified retired evidence restores the queue fence');
+
+queue_reset();
 $key=westy_workflow_uuid(); $q=westy_queue_start($p,1,[101,102,100,103],$key);
 check(westy_queue_start($p,1,[101,102,100,103],$key)['id']===$q['id'],'duplicate Start reconciles the same durable queue');
 check(denied(static fn()=>westy_queue_start(db(),1,[100],$key)),'same idempotency key cannot change its selection');
