@@ -19,6 +19,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/bootstrap.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
+require_once __DIR__ . '/../lib/customer_portal.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // T-4: the enrollment-key resolvers
 enforce_https();
 
@@ -67,6 +68,7 @@ if ($deliveryCfg['mode'] === 'immutable') {
     // checked by id_row_is_valid() after the fetch, exactly as before.
     $dep = tenant_resolve_by('enrollment_key_id', $rowId);
     if (!id_row_is_valid($dep, time())) { $genericFail(); }
+    if (!mp_cp_enrollment_guard(db(), $dep, time())) { $genericFail(); }
 
     // Issue a fresh bounded install ticket ONLY after all deployment checks pass. The Windows
     // bootstrap may be transferred to another laptop, so retain the four-hour transfer floor even
@@ -110,6 +112,7 @@ if (!empty($dep['expires_at']) && strtotime($dep['expires_at'] . ' UTC') < time(
     exit('This download link has expired. Ask your IT provider for a new one.');
 }
 
+if (!mp_cp_enrollment_guard(db(), $dep, time())) { http_response_code(404); exit('This download link is not available.'); }
 $variant  = ((int)($dep['bundle_rustdesk'] ?? 1) === 1) ? 'full' : 'lite';
 $template  = APP_ROOT . '/installers/agent-template-' . $variant . '.msi';
 if (!is_file($template)) {

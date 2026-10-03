@@ -78,6 +78,8 @@ const RESOLVER_CALLERS = new Set([
   'portal/public/download.php',
   'portal/public/mac-install.php',
   'portal/public/linux-install.php',
+  // Public customer installer tokens must resolve their key before a tenant is known.
+  'portal/lib/customer_portal.php',
 ]);
 
 /** Files allowed to call tenant_registry_lookup() (the tenants-table reader). */

@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../lib/bootstrap.php';
 require_once __DIR__ . '/../lib/mac_installer.php';
+require_once __DIR__ . '/../lib/customer_portal.php';
 require_once __DIR__ . '/../lib/tenancy.php';
 enforce_https();
 
@@ -58,6 +59,7 @@ if ($wantBin || $wantKey) {
     // The registered resolver is tenant-aware; validity remains re-checked after the fetch.
     $dep = tenant_resolve_by('enrollment_key_id', $rowId);
     if (!id_row_is_valid($dep, time())) { mac_fail(404); }
+    if (!mp_cp_enrollment_guard(db(), $dep, time(), null, 'mac')) { mac_fail(404); }
     if (!$pinsReady) {
         http_response_code(503);
         exit('Mac agent delivery is not configured with reviewed binary digests.');
@@ -118,6 +120,7 @@ if ($rowId === null) { mac_fail(404); }
 
 $dep = tenant_resolve_by('enrollment_key_id', $rowId);
 if (!id_row_is_valid($dep, time())) { mac_fail(404); }
+if (!mp_cp_enrollment_guard(db(), $dep, time(), null, 'mac')) { mac_fail(404); }
 if (!$pinsReady) {
     http_response_code(503);
     exit('Mac agent delivery is not configured with reviewed binary digests.');

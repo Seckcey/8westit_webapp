@@ -13,6 +13,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
+require_once __DIR__ . '/../lib/customer_portal.php';
 enforce_https();
 
 /**
@@ -53,6 +54,7 @@ $stmt->execute([$rowId]);
 $row = $stmt->fetch() ?: null;
 if (!id_row_is_valid($row, time())) { $fail('enrollment key row missing, inactive, or expired'); }              // recheck active + expiry EVERY request
 
+if (!mp_cp_enrollment_guard(db(), $row, time())) { $fail('customer enrollment authority unavailable'); }
 $variant = id_variant_for_row($row);
 
 // Classification: the signing manifest authorizes this variant's filename as a first-party installer.

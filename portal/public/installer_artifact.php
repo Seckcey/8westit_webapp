@@ -13,6 +13,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
+require_once __DIR__ . '/../lib/customer_portal.php';
 enforce_https();
 
 /** Generic failure; no body detail, no path/signing disclosure, no ticket/key leakage. */
@@ -40,6 +41,7 @@ $stmt = db()->prepare('SELECT * FROM enrollment_keys WHERE id = ?');
 $stmt->execute([$rowId]);
 $row = $stmt->fetch() ?: null;
 if (!id_row_is_valid($row, time())) { $fail(); }
+if (!mp_cp_enrollment_guard(db(), $row, time())) { $fail(); }
 
 // Artifact selection comes ONLY from the row's variant + the signing manifest, never the request.
 $variant  = id_variant_for_row($row);

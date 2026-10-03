@@ -413,6 +413,7 @@ jobs:
           php portal/tests/customer_monitoring_test.php
           php portal/tests/repair_recipes_test.php
           php tools/deploy/tests/westy_alert_queue_verifier_test.php
+          php tools/deploy/tests/customer_portal_enrollments_verifier_test.php
 
       - name: Run macOS Remote In readiness tests (PHP, DB-free)
         shell: bash
@@ -716,6 +717,7 @@ jobs:
           php portal/tests/westy_alert_workflows_migration_mysql_test.php
           php portal/tests/westy_workflow_start_lock_mysql_test.php
           php portal/tests/enrollment_customer_mysql_test.php
+          php portal/tests/customer_portal_mysql_test.php
           php portal/tests/customer_monitoring_mysql_test.php
           php portal/tests/repair_execution_mysql_test.php
           php portal/tests/westy_alert_queue_mysql_test.php
