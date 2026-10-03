@@ -1,9 +1,13 @@
 # Customer Secure Plus orders and installation
 
-Status: default-off source capability. Disposable tests do not establish a
-production release. First-release commercial authorization is restricted to
-verified **8west** customer owners/admins, independently of generic MSP portal
-eligibility.
+Status, October 3, 2026: deployed and enabled in the verified four-service
+production release. The shipped sample configuration remains default off.
+Signed-in customer navigation and the offer page passed; a genuine commercial
+order, provider fulfillment, installation and protection acceptance remain
+unproven. See the [production receipt](CUSTOMER_SECURITY_ORDERS_RELEASE_2026_10_03.md)
+for exact source, CI, runtime, recovery and readiness evidence. Commercial
+authorization remains restricted to verified **8west** customer owners/admins,
+independently of generic MSP portal eligibility.
 
 ## Customer flow
 
