@@ -427,6 +427,14 @@ operator_check(($webCreated['created'] ?? null) === true
         . $pdo->quote($webCustomerId))->fetchColumn() === 1,
     'browser apply atomically creates the customer plus Safeharbor and ID events from the reviewed plan');
 
+$replayedWeb = mp_managed_customer_web_onboarding_apply($pdo, 1, 44, $webPlan, $identitySigner, 1_800_000_100);
+operator_check(($replayedWeb['replayed'] ?? false) === true
+    && $replayedWeb['customer_id'] === $webCreated['customer_id']
+    && $replayedWeb['client_id'] === $webCreated['client_id']
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_outbox WHERE suite_customer_id='
+        . $pdo->quote($webCustomerId))->fetchColumn() === 1,
+    'retry after committed create reuses the exact immutable client without a duplicate event');
+
 $noInvitePlan = mp_managed_customer_web_onboarding_plan(
     $pdo,
     1,

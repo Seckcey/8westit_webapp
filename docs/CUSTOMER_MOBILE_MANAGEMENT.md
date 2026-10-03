@@ -5,12 +5,18 @@ reports and Microsoft Intune Apple inventory. Safeharbor supplies the signed-in
 customer experience. Android continues to use the existing AMAPI implementation;
 Apple enrollment is performed by Intune and the device, not a custom iPhone daemon.
 
-**October 3, 2026 provider context:** the owner tentatively identified the signup
-as Jamf Now. The exact subscription and customer pilot are unverified. This branch's Intune
-adapter remains a default-off implementation candidate; it does not connect that
-Jamf subscription or establish the provider to activate for the pilot.
+**Production checkpoint — October 3, 2026, 5:07 AM Pacific:** the mobile source
+and both application gates are deployed. The protected Intune binding list and
+Android mappings/device inventory are empty, so provider setup and a physical
+pilot remain pending. Defaults for new installations remain off. See the
+[release, verification and recovery record](CUSTOMER_MOBILE_RELEASE_2026_10_03.md).
 
-**Implementation is not production or physical-device acceptance.** No Microsoft
+**Provider context:** the owner tentatively identified the signup as Jamf Now.
+The exact subscription and customer pilot are unverified. The implemented Intune
+adapter does not connect that Jamf subscription or establish the provider to
+activate for the pilot.
+
+**This deployment does not establish customer or physical-device acceptance.** No Microsoft
 tenant consent, license assignment, APNs certificate, Android quota approval,
 customer binding, enrollment profile, or phone enrollment is created by this code.
 The release coordinator owns integration and release order. Existing Windows

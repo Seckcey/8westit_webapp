@@ -179,8 +179,8 @@ $alertContext = $alertId > 0 ? westy_workflow_alert($pdo, $alertId) : null;
 if ($alertId > 0 && !$alertContext) { http_response_code(404); exit('Alert not found.'); }
 $selectedAgent = $alertContext ? (int)$alertContext['agent_id'] : (int)($_GET['agent_id'] ?? 0);
 $workflowMode = $alertId > 0 || ($resumeSession > 0 && westy_workflow_for_session($pdo, $resumeSession) !== null);
-$workflowReady = !$alertContext || (westy_workflow_available($pdo) && westy_workflow_allowed($alertContext));
-$workflowReasons = $alertContext ? westy_workflow_readiness($alertContext,westy_workflow_config(),westy_workflow_available($pdo)) : [];
+$workflowReady = !$alertContext || (westy_workflow_available($pdo) && westy_workflow_allowed($alertContext, $pdo));
+$workflowReasons = $alertContext ? westy_workflow_readiness($alertContext,westy_workflow_config(),westy_workflow_available($pdo),westy_workflow_managed_admitted($pdo,$alertContext)) : [];
 $queueItem = $resumeSession > 0 ? westy_queue_item_for_session($pdo,$resumeSession) : null;
 $initialProblem = $alertContext ? mb_substr('Troubleshoot this alert: ' . (string)$alertContext['message'], 0, 2000) : '';
 $csrf = csrf_token();

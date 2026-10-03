@@ -213,7 +213,7 @@ case 'start':
     if ($alertId > 0) {
         $alert = westy_workflow_alert($pdo, $alertId);
         if (!$alert || (int)$alert['agent_id'] !== $agentId) json_err('Alert not found for this computer.', 404);
-        if (!westy_workflow_available($pdo) || !westy_workflow_allowed($alert)) {
+        if (!westy_workflow_available($pdo) || !westy_workflow_allowed($alert, $pdo)) {
             json_err('The ticket workflow is not enabled for this client yet. Your administrator can finish its setup.', 409);
         }
         $existing = tenant_prepare($pdo, 'SELECT session_id FROM westy_alert_workflows WHERE tenant_id=? AND alert_id=?');

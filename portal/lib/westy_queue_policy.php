@@ -13,6 +13,7 @@ function westy_queue_reason(string $code): string
         'queue_disabled' => 'Your administrator has not enabled alert queues yet.',
         'storage_unavailable' => 'Queue storage is not ready. Ask your administrator to finish setup.',
         'workflow_disabled' => 'The Safeharbor ticket integration is not enabled.',
+        'managed_access_unavailable' => 'Workspace or client access needs attention. Check the MSP account and client setup before retrying.',
         'tenant_not_enabled' => 'Westy is not enabled for this support team.',
         'identity_missing' => 'This client needs a verified permanent identity.',
         'client_not_enabled' => 'This client is not in the approved Westy scope.',
@@ -45,11 +46,16 @@ function westy_queue_reason(string $code): string
 }
 
 /** Individual reasons replace the old combined missing-identity banner. */
-function westy_workflow_readiness(array $alert, array $config, bool $storage = true): array
+function westy_workflow_readiness(array $alert, array $config, bool $storage = true, bool $managedAdmitted = false): array
 {
     $reasons = [];
     if (!$storage) $reasons[] = 'storage_unavailable';
     if (($config['enabled'] ?? false) !== true) $reasons[] = 'workflow_disabled';
+    if (($config['managed_providers_enabled'] ?? false) === true
+        && !in_array($alert['tenant_slug'] ?? '', ['8west', 'internal'], true)) {
+        if (!$managedAdmitted) $reasons[] = 'managed_access_unavailable';
+        return $reasons;
+    }
     if (!in_array($alert['tenant_slug'] ?? null, $config['tenant_slugs'] ?? [], true)) $reasons[] = 'tenant_not_enabled';
     if (!westy_workflow_uuid_valid($alert['suite_customer_id'] ?? null)) $reasons[] = 'identity_missing';
     elseif (!in_array($alert['suite_customer_id'], $config['customer_ids'] ?? [], true)) $reasons[] = 'client_not_enabled';

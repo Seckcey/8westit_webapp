@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/suite_revocation.php';
 require_once __DIR__ . '/installer_delivery.php';
 require_once __DIR__ . '/enrollment_evidence.php';
+require_once __DIR__ . '/suite_managed_provider.php';
 
 const MP_CP_PATH = '/api/svc/customer_portal.php';
 const MP_CP_CONTEXT = 'safeharbor-customer-devices-v1';
@@ -22,7 +23,9 @@ function mp_cp_config(mixed $raw): array
         || !is_string($raw['secret'] ?? null) || preg_match('/^[a-f0-9]{64}$/D', $raw['secret']) !== 1
         || $raw['secret'] === str_repeat('0', 64)
         || !is_array($raw['provider_slugs'] ?? null) || !array_is_list($raw['provider_slugs'])
-        || count($raw['provider_slugs']) < 1 || count($raw['provider_slugs']) > 256) {
+        || !is_bool($raw['managed_providers_enabled'] ?? false)
+        || (count($raw['provider_slugs']) < 1 && ($raw['managed_providers_enabled'] ?? false) !== true)
+        || count($raw['provider_slugs']) > 256) {
         throw new CustomerPortalRefused('connection_unavailable', 503);
     }
     foreach ($raw['provider_slugs'] as $slug) {
@@ -204,12 +207,23 @@ function mp_cp_authorized(array $scope, ?array $feed = null, ?int $now = null): 
 /** Resolve only verified stable identities; numeric IDs never cross the service boundary. */
 function mp_cp_binding(PDO $pdo, array $config, array $scope, bool $lock = false): array
 {
-    if (!in_array($scope['provider_slug'], $config['provider_slugs'], true)) throw new CustomerPortalRefused('customer_unavailable');
+    $managed = ($config['managed_providers_enabled'] ?? false) === true
+        && !in_array($scope['provider_slug'], ['8west', 'internal'], true);
+    if (!$managed && !in_array($scope['provider_slug'], $config['provider_slugs'], true)) throw new CustomerPortalRefused('customer_unavailable');
     $q = $pdo->prepare("SELECT id FROM tenants WHERE slug=? AND status='active'" . ($lock ? ' FOR UPDATE' : ''));
     $q->execute([$scope['provider_slug']]);
     $tenant = (int)$q->fetchColumn();
     if ($tenant < 1) throw new CustomerPortalRefused('customer_unavailable');
-    return tenant_scope($tenant, static function () use ($pdo, $scope, $tenant, $lock): array {
+    return tenant_scope($tenant, static function () use ($pdo, $scope, $tenant, $lock, $managed): array {
+        if ($managed) {
+            $admission = suite_managed_customer($pdo, $scope['provider_slug'], $scope['customer_id'], $lock);
+            if ($admission === null || $admission['identity_tenant_slug'] !== $scope['identity_tenant_slug']) {
+                throw new CustomerPortalRefused('customer_unavailable');
+            }
+        } elseif (suite_managed_provider_enrolled($pdo, $tenant)
+            && suite_managed_provider($pdo, $scope['provider_slug'], $lock) === null) {
+            throw new CustomerPortalRefused('customer_unavailable');
+        }
         $q = tenant_prepare($pdo, 'SELECT c.id, c.tenant_id, c.name, c.notes, c.suite_customer_id
             FROM clients c JOIN managed_customer_identity_bindings b ON b.tenant_id=? AND b.suite_customer_id=c.suite_customer_id
             WHERE c.tenant_id=? AND c.suite_customer_id=? AND b.identity_tenant_slug=?' . ($lock ? ' FOR UPDATE' : ''), $tenant);
