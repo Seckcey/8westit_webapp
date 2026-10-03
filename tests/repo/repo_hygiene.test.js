@@ -18,6 +18,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 
 const { REPO_ROOT, changedFiles } = require('./_helpers');
@@ -171,6 +172,35 @@ const SECRET_PATTERNS = [
 /** Files whose whole purpose is to describe secret patterns — this test itself. */
 const CONTENT_SCAN_SKIP = [/(^|\/)tests\/repo\/repo_hygiene\.test\.js$/];
 
+// This shared PHP/Go contract fixture contains a public SHA-256 quote digest, not a
+// credential. Admit only its exact field after recomputing it from the public quote;
+// every other line and every secret pattern in that fixture is still scanned.
+function verifiedPublicQuoteDigest(rel, line, text, pattern) {
+  if (rel !== 'portal/tests/fixtures/customer_orders/coastmark_secure_plus_v1.json'
+      || pattern !== '64-hex secret near a secret keyword'
+      || !/^\s*"quote_hash": "[a-f0-9]{64}"\s*$/.test(line)) return false;
+  try {
+    const quote = JSON.parse(text).quote;
+    const { quote_hash: digest, ...publicQuote } = quote;
+    // The cross-language fixture stores the contract's explicit field order.
+    return line.trim() === '"quote_hash": "' + digest + '"'
+      && createHash('sha256').update(JSON.stringify(publicQuote)).digest('hex') === digest;
+  } catch { return false; }
+}
+
+test('only the reproducible public quote digest is admitted by the secret guard', () => {
+  const rel = 'portal/tests/fixtures/customer_orders/coastmark_secure_plus_v1.json';
+  const text = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+  const line = text.split(/\r?\n/).find(value => value.includes('"quote_hash"'));
+  const pattern = '64-hex secret near a secret keyword';
+  assert.equal(verifiedPublicQuoteDigest(rel, line, text, pattern), true);
+  assert.equal(verifiedPublicQuoteDigest('portal/config/config.php', line, text, pattern), false);
+  assert.equal(verifiedPublicQuoteDigest(rel, line, text.replace('1500', '1501'), pattern), false);
+  assert.equal(verifiedPublicQuoteDigest(rel, line.replace('quote_hash', 'api_key'), text, pattern), false);
+  assert.equal(verifiedPublicQuoteDigest(rel, line + ', "secret": "unrelated-value"', text, pattern), false);
+  assert.equal(verifiedPublicQuoteDigest(rel, line, text, 'another secret pattern'), false);
+});
+
 const TEXT_EXT = new Set([
   '.md', '.js', '.mjs', '.cjs', '.json', '.php', '.sql', '.cs', '.ps1', '.yml', '.yaml',
   '.txt', '.css', '.html', '.xml', '.wxs', '.sample', '.csproj', '.gitignore',
@@ -254,6 +284,7 @@ test('no secret-shaped literal is introduced in the files changed on this branch
       for (const p of SECRET_PATTERNS) {
         const m = p.re.exec(line);
         if (!m) continue;
+        if (verifiedPublicQuoteDigest(rel, line, text, p.name)) continue;
 
         // A sample/doc is allowed to show the SHAPE of a credential (CHANGE_ME_64_HEX, <token>, ...).
         // Only a value that does not look like a placeholder counts as a leak.

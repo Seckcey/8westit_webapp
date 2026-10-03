@@ -169,7 +169,17 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // Native ownership tests seed an already-running Windows job in a scratch MySQL schema
   // to prove the generic result path stays usable while native job types remain fenced.
   'portal/tests/native_operations_mysql_test.php',
+  // The security-order suite deliberately attempts a competing raw job to prove the DB
+  // installation fence rejects it, inside the guarded repair suite's disposable database.
+  'portal/tests/customer_security_orders_mysql_test.php',
 ]);
+
+test('security-order raw job refusal uses the guarded disposable repair fixture', () => {
+  const source = readN('portal/tests/customer_security_orders_mysql_test.php');
+  assert.match(source, /^<\?php\s*\/\*\*[^]*?\*\/\s*declare\(strict_types=1\);\s*define\('WESTY_QUEUE_TEST_BOOTSTRAP',true\);\s*require __DIR__\.'\/repair_execution_mysql_test.php';/);
+  assert.match(source, /check\(denied\(fn\(\)=>\$p->prepare\("INSERT INTO jobs/);
+  assert.equal((stripPhpComments(source).match(/INSERT INTO jobs/gi) || []).length, 1);
+});
 
 test('native result fixtures require explicit disposable MySQL configuration', () => {
   const source = readN('portal/tests/native_operations_mysql_test.php');
