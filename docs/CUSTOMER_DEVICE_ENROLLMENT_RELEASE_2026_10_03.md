@@ -2,6 +2,8 @@
 
 Customer device status and Windows enrollment are enabled through Safeharbor for currently authorized, explicitly bound customer identities. Owners and admins can create a four-hour, single-use setup link; other customer roles can view status. The immutable signed installer and current identity authorization remain mandatory.
 
+This is the 8 West customer rollout: the production provider allowlist remains `8west`. It does not activate directory, device, repair, or provisioning access for a new independent MSP. End-to-end onboarding of a new MSP remains separate and unproved.
+
 This release does not enable customer-triggered diagnostics, repairs, or add-on orders. Those are follow-on work. No customer announcement, invitation, setup link, endpoint command, purchase, or installation was performed to validate this release. A real customer installation and first heartbeat remain acceptance evidence to obtain separately.
 
 ## Exact production release
