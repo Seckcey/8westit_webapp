@@ -76,9 +76,10 @@ function westy_workflow_uuid_valid(string $id): bool { return true; }
 function westy_workflow_available(PDO $pdo): bool { return true; }
 function westy_queue_item_for_session(PDO $pdo,int $sid): ?array { return isset($_GET['fixture_queue']) ? ['queue_id'=>'11111111-1111-4111-8111-111111111111'] : null; }
 function westy_workflow_config(): array { return []; }
-function westy_workflow_readiness(array $a,array $c,bool $s): array { return ($_GET['fixture_enabled'] ?? '1')==='1'?[]:['client_not_enabled']; }
+function westy_workflow_managed_admitted(PDO $pdo,array $alert): bool { return false; }
+function westy_workflow_readiness(array $a,array $c,bool $s,bool $managedAdmitted=false): array { return ($_GET['fixture_enabled'] ?? '1')==='1'?[]:['client_not_enabled']; }
 function westy_queue_reason(string $r): string { return 'This client is not in the approved Westy scope.'; }
-function westy_workflow_allowed(array $alert): bool { return ($_GET['fixture_enabled'] ?? '1') === '1'; }
+function westy_workflow_allowed(array $alert,?PDO $pdo=null): bool { return ($_GET['fixture_enabled'] ?? '1') === '1'; }
 function westy_workflow_for_session(PDO $pdo, int $session): ?array { return ['id'=>'fixture-workflow']; }
 function westy_workflow_alert(PDO $pdo, int $alert): ?array {
     return $alert === 42 ? ['agent_id'=>71,'message'=>'Storage usage is above the warning threshold.'] : null;
