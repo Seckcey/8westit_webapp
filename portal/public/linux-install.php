@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../lib/bootstrap.php';
 require_once __DIR__ . '/../lib/linux_installer.php';
+require_once __DIR__ . '/../lib/customer_portal.php';
 require_once __DIR__ . '/../lib/tenancy.php';
 enforce_https();
 
@@ -52,6 +53,7 @@ if ($wantPackage || $wantKey) {
 
     $deployment = tenant_resolve_by('enrollment_key_id', $rowId);
     if (!id_row_is_valid($deployment, time())) linux_install_fail();
+    if (!mp_cp_enrollment_guard(db(), $deployment, time(), null, 'linux')) linux_install_fail();
     if (!$releaseReady) {
         http_response_code(503);
         exit('Linux agent delivery is not configured with reviewed package evidence.');
@@ -109,6 +111,7 @@ $rowId = id_verify_share_token($subkey, (string)($_GET['t'] ?? ''));
 if ($rowId === null) linux_install_fail();
 $deployment = tenant_resolve_by('enrollment_key_id', $rowId);
 if (!id_row_is_valid($deployment, time())) linux_install_fail();
+if (!mp_cp_enrollment_guard(db(), $deployment, time(), null, 'linux')) linux_install_fail();
 if (!$releaseReady) {
     http_response_code(503);
     exit('Linux agent delivery is not configured with reviewed package evidence.');
