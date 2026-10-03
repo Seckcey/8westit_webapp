@@ -167,6 +167,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `api/svc/tenant_provision.php` | provisioning-service | Default-off 8 West ID MSP registry admission. Exact `{correlation_id,slug,name}` contract; 201 create, 200 exact active retry, fixed 400/401/409/503 refusals. Reserved slugs refuse; retries never reactivate suspended/closed tenants. |
 | `api/svc/verify_agent.php` | service | Agent credential verification for RT connects. |
 | `api/svc/customer_portal.php` | customer-portal-service | Customer-scoped device status, single-use Windows enrollment grants and separately gated [customer-approved computer checks](../CUSTOMER_DEVICE_DIAGNOSTICS.md). Closed actions and projections; independent identity/binding checks before and after each operation. See [customer device self-service](../CUSTOMER_DEVICE_SELF_SERVICE.md). |
+| `api/svc/customer_mobile.php` | customer-mobile-service | Read-only mobile status, enrollment guidance and support. `mp_mobile_auth()` uses the customer portal credential with a separate `safeharbor-customer-mobile-v1` POST/path/body signature, timestamp and durable nonce; `mp_mobile_handle()` rechecks current identity and immutable customer binding before and after reads. No device commands or customer/provider writes. See [mobile management](../CUSTOMER_MOBILE_MANAGEMENT.md). |
 
 > **Retired 2026-08-09 (founder decision, T-5 doc §8):** `api/svc/agent_policy.php` and
 > `api/svc/job_create.php` were removed — both were caller-less (measured in T-5; the RT backend

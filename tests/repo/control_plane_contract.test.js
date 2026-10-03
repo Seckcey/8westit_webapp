@@ -32,7 +32,7 @@ const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
 
 const CLASSES = new Set([
   'session-page', 'session-page-admin', 'session-json-read', 'session-json-action',
-  'agent', 'service', 'provisioning-service', 'export-service', 'billing-export-service', 'central-read-service', 'customer-portal-service', 'public-special',
+  'agent', 'service', 'provisioning-service', 'export-service', 'billing-export-service', 'central-read-service', 'customer-portal-service', 'customer-mobile-service', 'public-special',
 ]);
 
 /** Parse the doc's inventory rows: | `endpoint.php` | class | ... */
@@ -136,6 +136,16 @@ test('each documented class matches the auth markers actually present in the cod
           bad.push(`${endpoint}: customer portal must not reuse another consumer's authentication`);
         }
         break;
+      case 'customer-mobile-service':
+        if (endpoint !== 'api/svc/customer_mobile.php' || !has(/mp_mobile_auth\(/)
+            || !has(/mp_mobile_handle\(/) || !has(/mp_cp_config\(cfg\('customer_portal'/)) {
+          bad.push(`${endpoint}: mobile requires its dedicated signature and current customer handler`);
+        }
+        if (has(/require_service\(|mp_cp_auth\(|central_devices_auth\(/)
+            || has(/\b(?:INSERT INTO|DELETE FROM|UPDATE \w+ SET)\b/i)) {
+          bad.push(`${endpoint}: mobile cannot inherit another authenticator or write domain state`);
+        }
+        break;
       case 'export-service':
         if (!has(/mp_logbook_export_authenticate\(/)) {
           bad.push(`${endpoint}: export-service without its dedicated authenticator`);
@@ -210,8 +220,11 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
     if (/mp_cp_auth\(/.test(src) && endpoint !== 'api/svc/customer_portal.php') {
       bad.push(`${endpoint}: customer portal authenticator outside its one closed endpoint`);
     }
+    if (/mp_mobile_auth\(/.test(src) && endpoint !== 'api/svc/customer_mobile.php') {
+      bad.push(`${endpoint}: mobile authenticator outside its one closed endpoint`);
+    }
     // Fail-closed: no recognized auth marker => must be a documented public-special endpoint.
-    const authed = /require_login\(|require_admin\(|current_user\(|require_agent\(|require_service\(|mp_tenant_provision_authenticate\(|mp_logbook_export_authenticate\(|mp_coastmark_billing_authenticate\(|central_devices_auth\(|mp_cp_auth\(/.test(src);
+    const authed = /require_login\(|require_admin\(|current_user\(|require_agent\(|require_service\(|mp_tenant_provision_authenticate\(|mp_logbook_export_authenticate\(|mp_coastmark_billing_authenticate\(|central_devices_auth\(|mp_cp_auth\(|mp_mobile_auth\(/.test(src);
     if (!authed && map.get(endpoint) !== 'public-special') {
       bad.push(`${endpoint}: no auth marker and not on the closed public-special list`);
     }

@@ -1,5 +1,21 @@
 # macOS Jamf and remote-access decision
 
+**October 3, 2026 update:** the owner has signed up for Jamf. Its exact product,
+subscription capabilities and customer pilot must be confirmed before provider
+setup. The default-off Intune implementation remains available for review; the
+October 2 direction below does not establish current pilot activation or claim
+the new Jamf subscription is integrated. No provider configuration has been changed.
+
+**October 2, 2026 clarification:** Intune is the selected integration path for the
+new Apple mobile/customer management slice, following the owner's request to use
+his Microsoft business platform if licensed. Intune supports Mac enrollment and
+management as well as iPhone/iPad; Jamf is not mandatory. Exact licensing,
+customer-specific tenant consent and Apple setup remain unverified. This updates
+the provider direction below without replacing the existing Milepost Mac agent,
+claiming remote-access acceptance or authorizing a purchase. See
+[customer mobile management](CUSTOMER_MOBILE_MANAGEMENT.md). The earlier Jamf
+evaluation and Mac privacy findings below remain historical decision evidence.
+
 **Status (2026-08-14): M1 implementation authorized on an isolated development branch; no Jamf purchase,
 partner application, customer enrollment, database migration, merge, or production deployment.** It
 refines the Mac portion of `MACOS_LINUX_AGENT_GAMEPLAN.md`; the implemented M1 contract is recorded in
