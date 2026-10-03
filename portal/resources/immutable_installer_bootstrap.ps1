@@ -90,6 +90,83 @@ function Invoke-MpArtifactDownload {
         -MaximumRedirection 0 -OutFile $OutFile -UseBasicParsing -TimeoutSec 600 -ErrorAction Stop
 }
 
+# Customer setup checks never modify state.json, its backup, registry identity, or the service.
+function Get-MpCustomerLocalIdentity {
+    $paths = Get-MpInstallerCachePaths
+    $null = Assert-MpInstallerCacheChain -CacheRoot $paths.Cache
+    $directory = Join-Path $paths.Vendor 'Agent'
+    if (-not (Test-Path -LiteralPath $directory)) { return @{ agent_uid = ''; auth_token = '' } }
+    Assert-MpRegularPath -Path $directory -ExpectedType Directory
+    Assert-MpTrustedInstallerOwner -Path $directory
+    Assert-MpSafeExistingInstallerCacheAcl -Path $directory
+    $found = $false
+    foreach ($name in @('state.json', 'state.json.bak')) {
+        $path = Join-Path $directory $name
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        $found = $true
+        Assert-MpRegularPath -Path $path -ExpectedType File
+        Assert-MpTrustedInstallerOwner -Path $path
+        Assert-MpNoUnsafeUntrustedDirectoryAce -Path $path -RelevantChildInheritance None `
+            -DangerousRights (Get-MpMutationRightsMask) -Description 'Agent identity'
+        if ((Get-MpFileLength -Path $path) -gt 2097152) { throw 'Existing agent identity could not be verified.' }
+        $text = [IO.File]::ReadAllText($path)
+        try { $state = ConvertFrom-Json -InputObject $text -ErrorAction Stop } catch { continue }
+        if ($null -eq $state -or $state -isnot [pscustomobject]) { continue }
+        $uid = ''; $token = ''
+        if ($state.PSObject.Properties.Name -contains 'AgentUid') { $uid = $state.AgentUid }
+        if ($state.PSObject.Properties.Name -contains 'AuthToken') { $token = $state.AuthToken }
+        if ($null -eq $uid) { $uid = '' }; if ($null -eq $token) { $token = '' }
+        if ($uid -isnot [string] -or $token -isnot [string]) { throw 'Existing agent identity could not be verified.' }
+        if ($uid -eq '' -and $token -eq '') { return @{ agent_uid = ''; auth_token = '' } }
+        if ($uid -notmatch '^[0-9a-fA-F-]{36}$' -or $token -cnotmatch '^[a-f0-9]{64}$') {
+            throw 'Existing agent identity could not be verified.'
+        }
+        return @{ agent_uid = $uid; auth_token = $token }
+    }
+    if ($found) { throw 'Existing agent identity could not be verified.' }
+    return @{ agent_uid = ''; auth_token = '' }
+}
+
+function Invoke-MpEnrollmentCheck {
+    param([string]$PortalBaseUrl, [string]$Ticket, [hashtable]$Identity,
+        [ValidateSet('preflight','verify')][string]$Phase, [string]$Proof = '')
+    $body = @{ phase = $Phase; agent_uid = $Identity.agent_uid; auth_token = $Identity.auth_token; proof = $Proof } | ConvertTo-Json -Compress
+    try {
+        $response = Invoke-RestMethod -Method Post -Uri ($PortalBaseUrl.TrimEnd('/') + '/installer_enrollment.php') `
+            -Headers (Get-MpAuthHeaders $Ticket) -ContentType 'application/json' -Body $body `
+            -MaximumRedirection 0 -TimeoutSec 10 -ErrorAction Stop
+    } catch {
+        $Script:LAST_HTTP_STATUS = 0
+        try { $Script:LAST_HTTP_STATUS = [int]$_.Exception.Response.StatusCode } catch { }
+        throw 'Customer enrollment verification was refused or unavailable.'
+    } finally { $body = $null }
+    if ($null -eq $response -or $response.PSObject.Properties.Name -notcontains 'ok' -or
+        $response.ok -isnot [bool] -or -not $response.ok -or
+        $response.PSObject.Properties.Name -notcontains 'contract' -or
+        $response.contract -cne 'customer-installer-ownership-v1' -or
+        $response.PSObject.Properties.Name -notcontains 'state') { throw 'Invalid enrollment verification response.' }
+    if ($Phase -eq 'preflight') {
+        if (@($response.PSObject.Properties).Count -ne 4 -or @('fresh','existing') -cnotcontains $response.state -or
+            $response.PSObject.Properties.Name -notcontains 'proof' -or $response.proof -isnot [string] -or
+            $response.proof -cnotmatch '^[A-Za-z0-9_-]{1,1024}\.[a-f0-9]{64}$') { throw 'Invalid enrollment verification response.' }
+    } elseif (@($response.PSObject.Properties).Count -ne 3 -or
+        @('pending','connected_new','connected_existing') -cnotcontains $response.state) { throw 'Invalid enrollment verification response.' }
+    return $response
+}
+
+function Wait-MpCustomerEnrollment {
+    param([string]$PortalBaseUrl, [string]$Ticket, [string]$Proof)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $identity = Get-MpCustomerLocalIdentity
+        $response = Invoke-MpEnrollmentCheck -PortalBaseUrl $PortalBaseUrl -Ticket $Ticket -Identity $identity -Phase verify -Proof $Proof
+        if ($response.state -ne 'pending') { return [string]$response.state }
+        if ($timer.Elapsed.TotalSeconds -ge 117) { break }
+        Start-Sleep -Seconds 3
+    } while ($timer.Elapsed.TotalSeconds -lt 120)
+    return 'pending'
+}
+
 # --- Verification seams (mocked by Pester) ----------------------------------------------------------
 function Get-MpFileSha256 {
     param([Parameter(Mandatory)][string]$Path)
@@ -840,8 +917,8 @@ function Write-MpInstallerResult {
             'protected_cache', 'security_preflight', 'manifest_request', 'manifest_validation',
             'artifact_download', 'artifact_verification', 'cache_promotion', 'installer_launch',
             'artifact_size', 'artifact_hash', 'artifact_signature', 'artifact_publisher', 'artifact_signer_pin',
-            'complete')][string]$Stage,
-        [Parameter(Mandatory)][ValidateSet('started', 'completed', 'failed', 'restart_required')][string]$Status,
+            'customer_scope', 'enrollment_verification', 'complete')][string]$Stage,
+        [Parameter(Mandatory)][ValidateSet('started', 'completed', 'failed', 'restart_required', 'pending')][string]$Status,
         [Parameter(Mandatory)][int]$ExitCode
     )
     Assert-MpRegularPath -Path $Path -ExpectedType File
@@ -870,6 +947,9 @@ function Test-MpManifest {
     if (-not ($Manifest.bytes -is [int] -or $Manifest.bytes -is [long])) { return $false }  # strict integer type
     if ([int64]$Manifest.bytes -le 0) { return $false }
     if (@('lite', 'full') -notcontains [string]$Manifest.variant) { return $false }
+    if ($Manifest.PSObject.Properties.Name -contains 'customer_enrollment_verification') {
+        if ($Manifest.customer_enrollment_verification -isnot [bool] -or -not $Manifest.customer_enrollment_verification) { return $false }
+    }
 
     # Trust anchor: the base the CMD supplied. The manifest cannot redirect us to another origin/path.
     $trustedBase = ([string]$PortalBaseUrl).TrimEnd('/')
@@ -963,6 +1043,9 @@ function Invoke-MilepostImmutableInstall {
     $resultLog = $null
     $stage = 'protected_cache'
     $failureCode = 1
+    $customerVerification = $false
+    $ownership = $null
+    $initialIdentity = $null
 
     try {
         # Protected storage is established before the first network request. The result file has a
@@ -997,6 +1080,16 @@ function Invoke-MilepostImmutableInstall {
         }
         Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
 
+        $customerVerification = $manifest.PSObject.Properties.Name -contains 'customer_enrollment_verification'
+        if ($customerVerification) {
+            $stage = 'customer_scope'
+            $Script:LAST_INSTALL_STAGE = $stage
+            Write-MpInstallerResult -Path $resultLog -Stage $stage -Status started -ExitCode 0
+            $initialIdentity = Get-MpCustomerLocalIdentity
+            $ownership = Invoke-MpEnrollmentCheck -PortalBaseUrl $base -Ticket $Ticket -Identity $initialIdentity -Phase preflight
+            Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
+        }
+
         # Download directly into an atomically protected staging directory on the same volume as the
         # retained repair source. The final hash-plus-random filename contains no identity or secret.
         $work = Join-Path $cacheRoot ('.staging-' + [guid]::NewGuid().ToString('N'))
@@ -1010,9 +1103,8 @@ function Invoke-MilepostImmutableInstall {
         Write-MpInstallerResult -Path $resultLog -Stage $stage -Status started -ExitCode 0
         Write-Host 'Milepost: downloading the signed installer...'
         $null = Invoke-MpArtifactDownload -Url ([string]$manifest.artifact_url) -Ticket $Ticket -OutFile $downloadedMsi
-        # Both ticket-authenticated requests are complete. Drop the short-lived credential from the
-        # PowerShell parameter and this child process's inherited environment before verification/install.
-        $Ticket = $null
+        # Customer setup retains the ticket only in this process for scope/evidence checks.
+        if (-not $customerVerification) { $Ticket = $null }
         $env:MP_TICKET = ''
         Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
 
@@ -1047,6 +1139,13 @@ function Invoke-MilepostImmutableInstall {
             -Sha256 $sha -Bytes $len
         Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
 
+        if ($customerVerification) {
+            $stage = 'customer_scope'
+            $Script:LAST_INSTALL_STAGE = $stage
+            $currentIdentity = Get-MpCustomerLocalIdentity
+            if ($currentIdentity.agent_uid -cne $initialIdentity.agent_uid) { throw 'Local enrollment identity changed during setup.' }
+            $ownership = Invoke-MpEnrollmentCheck -PortalBaseUrl $base -Ticket $Ticket -Identity $currentIdentity -Phase preflight
+        }
         $stage = 'installer_launch'
         $Script:LAST_INSTALL_STAGE = $stage
         Write-MpInstallerResult -Path $resultLog -Stage $stage -Status started -ExitCode 0
@@ -1056,22 +1155,36 @@ function Invoke-MilepostImmutableInstall {
         Assert-MpCachedInstallerReady -MsiPath $cachedMsi -CacheRoot $cacheRoot -Sha256 $sha `
             -Bytes $len -Authenticode $manifest.authenticode
         $code = Invoke-MpInstaller -MsiPath $cachedMsi -EnrollKey ([string]$manifest.enrollment_key) -PortalUrl ([string]$manifest.portal_url)
+        $manifest.enrollment_key = $null
         $failureCode = [int]$code
         $Script:LAST_INSTALLER_EXIT_CODE = [int]$code
         if ($code -eq 0) {
-            Write-Host 'Milepost: installation completed.'
+            Write-Host 'Milepost: Windows Installer completed.'
             Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
         } elseif ($code -eq 3010) {
-            Write-Host 'Milepost: installation completed; a restart is required to finish.'
+            Write-Host 'Milepost: Windows Installer completed; a restart is required to finish.'
             Write-MpInstallerResult -Path $resultLog -Stage $stage -Status restart_required -ExitCode 3010
         } else {
             throw ('Windows Installer returned exit code ' + $code + '.')
         }
 
-        $stage = 'complete'
-        $Script:LAST_INSTALL_STAGE = $stage
         $completeStatus = 'completed'
         if ($code -eq 3010) { $completeStatus = 'restart_required' }
+        if ($customerVerification) {
+            $stage = 'enrollment_verification'
+            $Script:LAST_INSTALL_STAGE = $stage
+            $connection = 'pending'
+            if ($code -eq 0) { $connection = Wait-MpCustomerEnrollment -PortalBaseUrl $base -Ticket $Ticket -Proof $ownership.proof }
+            if ($connection -eq 'connected_new') { Write-Host 'Milepost: this computer enrolled in the selected business and checked in.' }
+            elseif ($connection -eq 'connected_existing') { Write-Host 'Milepost: the existing computer identity belongs to the selected business and checked in. Its history was preserved.' }
+            else {
+                $completeStatus = 'pending'
+                Write-Host 'Milepost: installation finished, but business enrollment and check-in are not yet verified. Restart if requested, then check Your devices in the customer portal or contact support.'
+            }
+            Write-MpInstallerResult -Path $resultLog -Stage $stage -Status $completeStatus -ExitCode ([int]$code)
+        }
+        $stage = 'complete'
+        $Script:LAST_INSTALL_STAGE = $stage
         Write-MpInstallerResult -Path $resultLog -Stage $stage -Status $completeStatus -ExitCode ([int]$code)
         return [int]$code
     }
@@ -1088,6 +1201,7 @@ function Invoke-MilepostImmutableInstall {
         throw $failure
     }
     finally {
+        $Ticket = $null; $env:MP_TICKET = ''; $ownership = $null; $initialIdentity = $null; $currentIdentity = $null
         # Remove only unverified/transient staging. The exact verified MSI remains in the ACL-restricted,
         # protected cache so Windows Installer repair/reconfiguration has a stable source later.
         # Every promoted hash-plus-random source is deliberately retained: deleting one without first
@@ -1114,6 +1228,8 @@ function Get-MpSafeFailureGuidance {
             return 'The laptop could not retrieve the Milepost install instructions. Check its internet connection, then download a fresh installer and retry.'
         }
         'manifest_validation' { return 'The Milepost install instructions did not pass validation.' }
+        'customer_scope' { return 'Existing Milepost identity could not be verified for the selected business. No identity or history was reset. Contact 8 West IT to review the business assignment before reinstalling.' }
+        'enrollment_verification' { return 'Windows Installer completed, but enrollment in the selected business could not be verified. Check Your devices or contact 8 West IT. Do not reset or delete existing agent data.' }
         'artifact_download' { return 'The signed Milepost installer could not be downloaded.' }
         'artifact_verification' { return 'The downloaded installer did not pass integrity or signing checks.' }
         'artifact_size' { return 'The installer download has the wrong size or could not be read. Download a fresh installer and retry.' }

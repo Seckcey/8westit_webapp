@@ -1084,6 +1084,77 @@ Describe 'Secret-safe durable installer result' {
     }
 }
 
+Describe 'Read-only retained customer identity' {
+    BeforeEach {
+        $script:StateVendor = Join-Path $TestDrive 'Vendor'
+        $script:StateDirectory = Join-Path $script:StateVendor 'Agent'
+        $null = New-Item -ItemType Directory -Path $script:StateDirectory -Force
+        Mock Get-MpInstallerCachePaths { @{ Vendor=$script:StateVendor; Cache=(Join-Path $script:StateVendor 'Cache') } }
+        Mock Assert-MpInstallerCacheChain { }
+        Mock Assert-MpRegularPath { }
+        Mock Assert-MpTrustedInstallerOwner { }
+        Mock Assert-MpSafeExistingInstallerCacheAcl { }
+        Mock Assert-MpNoUnsafeUntrustedDirectoryAce { }
+        $script:StateUid = '11111111-1111-4111-8111-111111111111'
+        $script:StateToken = 'c' * 64
+        $script:StateJson = @{ AgentUid=$script:StateUid; AuthToken=$script:StateToken; SeenJobIds=@(4,8); ResultOutbox=@() } | ConvertTo-Json
+    }
+    It 'treats missing primary and backup as a fresh identity' {
+        $identity=Get-MpCustomerLocalIdentity
+        $identity.agent_uid | Should -Be ''
+        $identity.auth_token | Should -Be ''
+    }
+    It 'reads primary identity without changing persisted history' {
+        $path=Join-Path $script:StateDirectory 'state.json'
+        [IO.File]::WriteAllText($path,$script:StateJson)
+        $identity=Get-MpCustomerLocalIdentity
+        $identity.agent_uid | Should -Be $script:StateUid
+        $identity.auth_token | Should -Be $script:StateToken
+        [IO.File]::ReadAllText($path) | Should -BeExactly $script:StateJson
+    }
+    It 'uses backup when primary is missing or unreadable JSON' -ForEach @(@{Primary=$false},@{Primary=$true}) {
+        if($Primary){[IO.File]::WriteAllText((Join-Path $script:StateDirectory 'state.json'),'{corrupt')}
+        [IO.File]::WriteAllText((Join-Path $script:StateDirectory 'state.json.bak'),$script:StateJson)
+        (Get-MpCustomerLocalIdentity).agent_uid | Should -Be $script:StateUid
+    }
+    It 'refuses two corrupt files without resetting either' {
+        foreach($name in @('state.json','state.json.bak')){[IO.File]::WriteAllText((Join-Path $script:StateDirectory $name),'{corrupt')}
+        {Get-MpCustomerLocalIdentity} | Should -Throw '*could not be verified*'
+        [IO.File]::ReadAllText((Join-Path $script:StateDirectory 'state.json')) | Should -BeExactly '{corrupt'
+    }
+    It 'refuses partial credentials and unsafe ACLs' {
+        [IO.File]::WriteAllText((Join-Path $script:StateDirectory 'state.json'),('{"AgentUid":"'+$script:StateUid+'"}'))
+        {Get-MpCustomerLocalIdentity} | Should -Throw '*could not be verified*'
+        Mock Assert-MpTrustedInstallerOwner { throw 'unsafe owner' }
+        {Get-MpCustomerLocalIdentity} | Should -Throw '*unsafe owner*'
+    }
+}
+
+Describe 'Customer verification transport' {
+    It 'uses only a fixed POST with header ticket and private body' {
+        Mock Invoke-RestMethod { [pscustomobject]@{ok=$true;contract='customer-installer-ownership-v1';state='fresh';proof=('A.'+('b'*64))} }
+        $identity=@{agent_uid='';auth_token=''}
+        $reply=Invoke-MpEnrollmentCheck -PortalBaseUrl $script:Portal -Ticket $script:Ticket -Identity $identity -Phase preflight
+        $reply.state | Should -Be 'fresh'
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'Post' -and $Uri -eq ($script:Portal+'/installer_enrollment.php') -and $MaximumRedirection -eq 0 -and
+            $TimeoutSec -eq 10 -and $Headers.Authorization -eq ('Milepost-Install '+$script:Ticket)
+        }
+    }
+    It 'never propagates transport error bodies containing credentials' {
+        Mock Invoke-RestMethod { throw ('synthetic leaked body '+$script:Key) }
+        {Invoke-MpEnrollmentCheck -PortalBaseUrl $script:Portal -Ticket $script:Ticket -Identity @{agent_uid='';auth_token=''} -Phase preflight} |
+            Should -Throw -ExpectedMessage 'Customer enrollment verification was refused or unavailable.'
+    }
+    It 'refuses extra response fields' {
+        Mock Invoke-RestMethod { [pscustomobject]@{ok=$true;contract='customer-installer-ownership-v1';state='pending';customer='unexpected'} }
+        {Invoke-MpEnrollmentCheck -PortalBaseUrl $script:Portal -Ticket $script:Ticket -Identity @{agent_uid='';auth_token=''} -Phase verify -Proof 'test'} | Should -Throw '*Invalid enrollment*'
+    }
+    It 'does not accept a false or string verification marker' -ForEach @(@{Marker=$false},@{Marker='true'}) {
+        Test-MpManifest -Manifest (New-Manifest @{customer_enrollment_verification=$Marker}) -PortalBaseUrl $script:Portal | Should -BeFalse
+    }
+}
+
 Describe 'End-to-end install flow (all seams mocked)' {
     BeforeEach {
         Mock Assert-MpAdministrator { }
@@ -1103,6 +1174,54 @@ Describe 'End-to-end install flow (all seams mocked)' {
         Mock Assert-MpCachedInstallerReady { }
         Mock Invoke-MpInstaller { 0 }
         Mock Remove-MpPath { }
+        Mock Get-MpCustomerLocalIdentity { @{agent_uid='';auth_token=''} }
+        Mock Invoke-MpEnrollmentCheck { [pscustomobject]@{state='fresh';proof='synthetic-proof'} }
+        Mock Wait-MpCustomerEnrollment { 'connected_new' }
+    }
+
+    It 'blocks a mismatched retained customer before downloading or installing' {
+        Mock Invoke-MpManifestRequest { New-Manifest @{customer_enrollment_verification=$true} }
+        Mock Invoke-MpEnrollmentCheck { throw 'Customer enrollment verification was refused or unavailable.' }
+        {Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket} | Should -Throw
+        Should -Invoke Invoke-MpArtifactDownload -Times 0 -Exactly
+        Should -Invoke Invoke-MpInstaller -Times 0 -Exactly
+    }
+    It 'rechecks current customer authority immediately before installation' {
+        Mock Invoke-MpManifestRequest { New-Manifest @{customer_enrollment_verification=$true} }
+        $script:ScopeCalls=0
+        Mock Invoke-MpEnrollmentCheck { $script:ScopeCalls++; if($script:ScopeCalls -eq 2){throw 'revoked during download'}; [pscustomobject]@{state='fresh';proof='synthetic-proof'} }
+        {Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket} | Should -Throw '*revoked during download*'
+        Should -Invoke Invoke-MpInstaller -Times 0 -Exactly
+    }
+    It 'reports verified new or existing connection only after checking evidence' -ForEach @(
+        @{Connection='connected_new';Message='enrolled in the selected business and checked in'}
+        @{Connection='connected_existing';Message='existing computer identity belongs to the selected business and checked in'}
+    ) {
+        Mock Invoke-MpManifestRequest { New-Manifest @{customer_enrollment_verification=$true} }
+        $script:VerifiedConnection=$Connection
+        Mock Wait-MpCustomerEnrollment { $script:VerifiedConnection }
+        $out=Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket *>&1 | Out-String
+        $out | Should -Match $Message
+        Should -Invoke Invoke-MpEnrollmentCheck -Times 2 -Exactly
+        Should -Invoke Wait-MpCustomerEnrollment -Times 1 -Exactly -ParameterFilter { $Ticket -eq $script:Ticket -and $Proof -eq 'synthetic-proof' }
+        Should -Invoke Write-MpInstallerResult -ParameterFilter { $Stage -eq 'complete' -and $Status -eq 'completed' }
+        $out | Should -Not -Match ([regex]::Escape($script:Ticket))
+        $out | Should -Not -Match ([regex]::Escape($script:Key))
+    }
+    It 'keeps no-check-in installation pending without claiming enrollment' {
+        Mock Invoke-MpManifestRequest { New-Manifest @{customer_enrollment_verification=$true} }
+        Mock Wait-MpCustomerEnrollment { 'pending' }
+        $out=Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket *>&1 | Out-String
+        $out | Should -Match 'not yet verified'
+        $out | Should -Not -Match 'computer enrolled'
+        Should -Invoke Write-MpInstallerResult -ParameterFilter { $Stage -eq 'complete' -and $Status -eq 'pending' -and $ExitCode -eq 0 }
+    }
+    It 'keeps restart-required customer setup pending and preserves MSI 3010' {
+        Mock Invoke-MpManifestRequest { New-Manifest @{customer_enrollment_verification=$true} }
+        Mock Invoke-MpInstaller { 3010 }
+        Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket | Should -Be 3010
+        Should -Invoke Wait-MpCustomerEnrollment -Times 0 -Exactly
+        Should -Invoke Write-MpInstallerResult -ParameterFilter { $Stage -eq 'complete' -and $Status -eq 'pending' -and $ExitCode -eq 3010 }
     }
 
     It 'stops before ProgramData initialization or network access when administrator access is absent' {

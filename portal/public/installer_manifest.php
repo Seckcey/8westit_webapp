@@ -88,5 +88,13 @@ $resp = id_manifest_response(
 );
 if ($resp === null) { $fail('manifest response failed field/policy validation'); }                              // validate every field (+ policy completeness)
 
+// Customer setup requires an ownership preflight and evidence after MSI completion. Staff links
+// retain their established installer behavior; this marker grants no extra enrollment authority.
+if (mp_cp_storage_ready(db())) {
+    $q=db()->prepare('SELECT 1 FROM customer_portal_enrollments WHERE enrollment_key_id=?');
+    $q->execute([$rowId]);
+    if($q->fetchColumn()!==false)$resp['customer_enrollment_verification']=true;
+}
+
 foreach (id_no_store_headers() as $h) { header($h); }
 json_out($resp, 200);

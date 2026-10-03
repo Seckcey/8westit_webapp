@@ -219,6 +219,8 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
     if (map.get(endpoint) === 'public-special') {
       const KNOWN = ['login.php', 'logout.php', 'setup.php', 'download.php',
         'installer_manifest.php', 'installer_artifact.php', 'api/enroll.php',
+        // Customer-only read-only ownership/evidence POST, scoped by install ticket and live grant.
+        'installer_enrollment.php',
         // Slice 7.1b (reviewed): macOS one-liner — share token + install ticket, behind the
         // DEFAULT-OFF mac_agent.enabled switch; pinned by tests/repo/mac_install.test.js.
         'mac-install.php',

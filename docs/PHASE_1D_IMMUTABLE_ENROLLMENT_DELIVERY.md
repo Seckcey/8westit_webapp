@@ -7,6 +7,11 @@ never inferred from the live delivery mechanism. The 2026-08-21 transfer-window 
 protected production configuration still carries the former 30-minute sample value. See the
 [`production incident record`](deployment/WINDOWS_INSTALLER_TICKET_EXPIRY_HOTFIX_2026_08_21.md).
 
+Customer portal setup also checks retained identity and verifies enrollment/check-in as described in
+[customer installer ownership verification](CUSTOMER_INSTALLER_OWNERSHIP.md). A Windows Installer
+success code alone does not establish that the device joined the selected business. Download a new
+setup file after this fix is deployed: previously downloaded CMD files embed the previous bootstrap.
+
 Phase 1D replaces the byte-patched enrollment-delivery architecture with an **immutable** MSI
 installation path, so that a signed MSI can be delivered without altering a single byte. It ships
 disabled: `installer_delivery.mode` defaults to `legacy`, and legacy remains available as the
