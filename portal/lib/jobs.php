@@ -145,6 +145,11 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
             throw new RuntimeException('mp_job_insert: agent is no longer owned by the active tenant');
         }
         $execution = $opts['execution'] ?? [];
+        $customerExecution = array_key_exists('customer_operation', $execution);
+        if ($customerExecution && ($createdBy !== null || $jobType !== 'powershell'
+            || ($opts['status'] ?? 'queued') !== 'queued' || ($opts['delivered_via'] ?? 'poll') !== 'poll')) {
+            throw new RuntimeException('Customer operations require durable polling delivery');
+        }
         if (in_array($execution['kind'] ?? '', ['automation','schedule','westy'], true)
             && empty($execution['session_id']) && westy_queue_active($pdo)) {
             throw new RuntimeException('A staff-selected Westy queue reserves automatic execution for this tenant.');
@@ -193,7 +198,9 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
             }
         }
 
-        if (in_array($jobType, ['powershell','cmd'], true) && repair_execution_required($pdo,$agentId)) {
+        $coordinateExecution = in_array($jobType, ['powershell','cmd'], true)
+            && ($customerExecution || repair_execution_required($pdo,$agentId));
+        if ($coordinateExecution) {
             if (($opts['status']??'queued')==='running') throw new RuntimeException('Guarded execution requires durable polling delivery');
             if (!empty($opts['execution']['probe_id'])) {
                 $existing=$pdo->prepare('SELECT j.id,j.payload FROM westy_diag_probes p JOIN jobs j ON j.id=p.job_id AND j.agent_id=? WHERE p.id=? AND p.session_id=? FOR UPDATE');
@@ -215,7 +222,11 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
         }
         $jobId = (int)$pdo->lastInsertId();
         if ($jobId <= 0) throw new RuntimeException('mp_job_insert: no job id');
-        if (in_array($jobType, ['powershell','cmd'], true) && repair_execution_required($pdo,$agentId)) {
+        if ($coordinateExecution) {
+            if ($customerExecution) {
+                require_once __DIR__.'/customer_device_operations.php';
+                mp_co_bind_execution($pdo,$execution,$agentId,$jobId,$payload);
+            }
             repair_execution_reserve($pdo,$agentId,$jobId,$payload,$opts['execution']??[]);
             if (!empty($opts['execution']['probe_id'])) {
                 $link=$pdo->prepare('UPDATE westy_diag_probes SET job_id=? WHERE id=? AND session_id=? AND job_id IS NULL');

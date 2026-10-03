@@ -62,7 +62,8 @@ function mp_cp_request(string $body): array
     try { $r = json_decode($body, true, 12, JSON_THROW_ON_ERROR); }
     catch (JsonException) { throw new CustomerPortalRefused('invalid_request', 400); }
     if (!is_array($r) || !suite_revocation_exact_keys($r, ['action', 'scope', 'input'])
-        || !in_array($r['action'], ['devices', 'enrollments', 'enrollment_create', 'enrollment_download', 'enrollment_revoke'], true)
+        || !in_array($r['action'], ['devices', 'enrollments', 'enrollment_create', 'enrollment_download', 'enrollment_revoke',
+            'operations','health_start','repair_propose','repair_approve'], true)
         || !is_array($r['scope']) || !suite_revocation_exact_keys($r['scope'],
             ['provider_slug', 'customer_id', 'identity_tenant_slug', 'subject', 'session_version', 'role'])
         || !is_array($r['input'])) throw new CustomerPortalRefused('invalid_request', 400);
@@ -79,6 +80,10 @@ function mp_cp_request(string $body): array
         'enrollment_create' => ['request_key', 'platform'],
         'enrollment_download', 'enrollment_revoke' => ['reference'],
         'devices' => ['after'],
+        'operations' => ['device_reference'],
+        'health_start' => ['request_key','device_reference'],
+        'repair_propose' => ['request_key','device_reference','health_reference'],
+        'repair_approve' => ['reference','approval_fingerprint'],
         default => [],
     };
     if (!suite_revocation_exact_keys($r['input'], $keys)) throw new CustomerPortalRefused('invalid_request', 400);
@@ -86,6 +91,13 @@ function mp_cp_request(string $body): array
         || $r['input']['platform'] !== 'windows')) throw new CustomerPortalRefused('unsupported_platform', 422);
     if (array_key_exists('reference', $r['input']) && !mp_cp_reference($r['input']['reference'])) throw new CustomerPortalRefused('invalid_request', 400);
     if ($r['action'] === 'devices' && (!is_int($r['input']['after']) || $r['input']['after'] < 0)) throw new CustomerPortalRefused('invalid_request', 400);
+    foreach (['request_key','health_reference'] as $key) {
+        if (array_key_exists($key,$r['input']) && !mp_cp_reference($r['input'][$key])) throw new CustomerPortalRefused('invalid_request',400);
+    }
+    if (array_key_exists('device_reference',$r['input']) && (!is_string($r['input']['device_reference'])
+        || !preg_match('/^[1-9][0-9]{0,9}:[a-f0-9]{64}$/D',$r['input']['device_reference']))) throw new CustomerPortalRefused('invalid_request',400);
+    if (array_key_exists('approval_fingerprint',$r['input']) && (!is_string($r['input']['approval_fingerprint'])
+        || !preg_match('/^[a-f0-9]{64}$/D',$r['input']['approval_fingerprint']))) throw new CustomerPortalRefused('invalid_request',400);
     return $r;
 }
 

@@ -110,6 +110,13 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
     if (!hash_equals($r['script_sha256'],hash('sha256',(string)$job['payload']))) return false;
     $kind=$r['owner_kind'];
     if (in_array($kind,['automation','schedule','westy'],true) && !repair_execution_enabled()) return false;
+    // A customer receipt uses an impossible legacy automation identity. Older releases refuse it
+    // as automation 0; the existing durable device fence still forces claim-time authorization.
+    if ($kind==='automation' && array_key_exists('subject_id',$r) && $r['subject_id']===null
+        && array_key_exists('session_id',$r) && $r['session_id']===null) {
+        require_once __DIR__.'/customer_device_operations.php';
+        return mp_co_execution_authorized($pdo,$r,$job,$agent);
+    }
     if (in_array($kind,['automation','schedule'],true)) {
         require_once __DIR__.'/automation.php';
         require_once __DIR__.'/automation_approval.php';
