@@ -32,7 +32,7 @@ An exhausted legacy first claim can be retired with `portal/cron/westy_retire_ha
 
 When rolling back to a version that predates separate automatic-start scope, disable automatic-start policies or restore the prior global customer/device allowlists before switching source. Older versions ignore per-policy lists. Retired handoffs retain ten exhausted attempts and therefore remain unable to replay under the older runtime, although its queue may still display them as blocking operator holds.
 
-The original E: alert inspection found a valid client identity but excluded client/device scope. Activation requires a fresh check of the exact binding, connectivity and Safeharbor contract plus narrowly authorized scope. No reviewed E: cleanup recipe exists. This implementation does not start that alert or authorize a new scope grant.
+Historical context: the original E: inspection concerned Trueskil client 10 / endpoint 15 (`DESKTOP-FB8I8FE`). On October 2, 2026, the owner authorized removing that client and archiving the endpoint. The supported lifecycle completed at 01:53:14 UTC on October 3: endpoint history was retained under reserved client 13, two setup keys were invalidated, 52 LAN-discovery rows were preserved, and both original undelivered directory/identity events were retained alongside inactive version-2 events. Trueskil is no longer an activation target; its retired identity must stay outside broad dispatch lists. No E: repair or recovery is claimed. The verified root-only rollback and receipt are under `/srv/8west/apps/milepost/deploy-state/backups/westy-cleanup-20261003-01a0fd64/trueskil-apply-01/`. Ticket 488 was preserved.
 
 ## Rollback
 
