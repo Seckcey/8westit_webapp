@@ -34,6 +34,10 @@ MAX_FILES = 10
 NAME = re.compile(r'milepost-dbbackup-(\d{8}T\d{6}Z)-([0-9a-f]{40})\.sql(\.gz)?\Z')
 
 
+class LockBusy(RuntimeError):
+    """Expected cooperative contention, not permission to remove the other owner's lock."""
+
+
 def secure_directory(path):
     """Approved roots must be real directories all the way to /, never redirected links."""
     for item in [path, *path.parents]:
@@ -87,13 +91,36 @@ def sync_directory(path):
 @contextlib.contextmanager
 def locks():
     """Use the release flock and the receiver's mkdir+owner protocol; never clear stale locks."""
-    regular(RELEASE_LOCK)
+    expected = regular(RELEASE_LOCK)
     fd = os.open(RELEASE_LOCK, os.O_RDWR | os.O_NOFOLLOW)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if os.fstat(fd).st_ino != RELEASE_LOCK.stat().st_ino:
+        if (os.fstat(fd).st_dev, os.fstat(fd).st_ino) != (expected.st_dev, expected.st_ino):
             raise RuntimeError('release lock changed')
-        DEPLOY_LOCK.mkdir(mode=0o700)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            present = regular(RELEASE_LOCK)
+            if (present.st_dev, present.st_ino) != (expected.st_dev, expected.st_ino):
+                raise RuntimeError('release lock changed') from error
+            raise LockBusy('release lock occupied; no compression') from error
+        if RELEASE_LOCK.is_symlink() or RELEASE_LOCK.stat().st_ino != expected.st_ino:
+            raise RuntimeError('release lock changed')
+        try:
+            DEPLOY_LOCK.mkdir(mode=0o700)
+        except FileExistsError as error:
+            occupied = secure_directory(DEPLOY_LOCK)
+            marker = DEPLOY_LOCK / 'owner'
+            info = regular(marker)
+            if info.st_size > 256:
+                raise RuntimeError('unexpected deployment lock owner')
+            with os.fdopen(os.open(marker, os.O_RDONLY | os.O_NOFOLLOW), 'r') as source:
+                token = source.read(257).strip()
+            if not re.fullmatch(r'(lock-\d+-[0-9a-f]+|backup-compress-[0-9a-f]{32})', token):
+                raise RuntimeError('unexpected deployment lock owner')
+            present = secure_directory(DEPLOY_LOCK)
+            if (present.st_dev, present.st_ino) != (occupied.st_dev, occupied.st_ino):
+                raise RuntimeError('deployment lock changed')
+            raise LockBusy('deployment lock occupied; no compression') from error
         lock_identity = DEPLOY_LOCK.stat()
         token = 'backup-compress-' + uuid.uuid4().hex
         owner = DEPLOY_LOCK / 'owner'
@@ -136,6 +163,8 @@ def recovery_references():
 
 
 def plan(now, release):
+    if next(BACKUPS.glob('.compress-*'), None) is not None:
+        raise RuntimeError('orphan compression temporary file requires manual review')
     referenced = recovery_references()
     rows = []
     for path in BACKUPS.iterdir():
@@ -251,24 +280,33 @@ def compress_one(candidate, release):
 
 def run(apply=False):
     verify_host()
-    with locks():
-        release = current_sha()
-        candidates = plan(time.time(), release)
-        result = {'apply': apply, 'current_sha': release, 'candidates': candidates, 'compressed': []}
-        print(json.dumps({'apply': apply, 'current_sha': release,
-                          'candidates': [{'name': c['name'], 'bytes': c['bytes']} for c in candidates]}), flush=True)
-        if not apply:
-            return result
-        AUDIT.mkdir(mode=0o700, exist_ok=True)
-        secure_directory(AUDIT)
-        receipt = AUDIT / (dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex)
-        write_exclusive_json(Path(str(receipt) + '.plan.json'), result)
-        for candidate in candidates:
-            manifest = compress_one(candidate, release)
-            result['compressed'].append(manifest)
-            print(json.dumps({'compressed': manifest['original_name'], 'saved_bytes': manifest['original_bytes'] - manifest['compressed_bytes']}), flush=True)
-        write_exclusive_json(Path(str(receipt) + '.complete.json'), result)
+    try:
+        with locks():
+            return run_locked(apply)
+    except LockBusy as error:
+        result = {'apply': apply, 'skipped': str(error), 'compressed': []}
+        print(json.dumps(result), flush=True)
         return result
+
+
+def run_locked(apply):
+    release = current_sha()
+    candidates = plan(time.time(), release)
+    result = {'apply': apply, 'current_sha': release, 'candidates': candidates, 'compressed': []}
+    print(json.dumps({'apply': apply, 'current_sha': release,
+                      'candidates': [{'name': c['name'], 'bytes': c['bytes']} for c in candidates]}), flush=True)
+    if not apply:
+        return result
+    AUDIT.mkdir(mode=0o700, exist_ok=True)
+    secure_directory(AUDIT)
+    receipt = AUDIT / (dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex)
+    write_exclusive_json(Path(str(receipt) + '.plan.json'), result)
+    for candidate in candidates:
+        manifest = compress_one(candidate, release)
+        result['compressed'].append(manifest)
+        print(json.dumps({'compressed': manifest['original_name'], 'saved_bytes': manifest['original_bytes'] - manifest['compressed_bytes']}), flush=True)
+    write_exclusive_json(Path(str(receipt) + '.complete.json'), result)
+    return result
 
 
 if __name__ == '__main__':

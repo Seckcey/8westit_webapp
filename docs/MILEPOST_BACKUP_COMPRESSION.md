@@ -30,7 +30,10 @@ copies and refuses an automatic retry that would overwrite either.
 The production host name and data-volume UUID are fixed in the script. It takes
 the existing customer-orders release flock without replacing that file, then
 the deployment receiver's `.mp-deploy.lock` directory with a unique owner token.
-Contention fails without stealing or clearing a lock. Dry-run also takes these
+Expected contention on the verified release file or a well-formed deployment
+owner token logs a clean skip without stealing or clearing a lock. Unexpected
+lock identity, malformed owner state, or orphan `.compress-*` files fail for manual
+review. Dry-run also takes these
 short-lived locks so it reports a consistent plan. Only its own unchanged token
 can release the deployment lock.
 
@@ -53,8 +56,9 @@ ExecStartPost=/usr/local/sbin/milepost-backup-compress --apply
 
 Keep the existing daily timer, image-retention command, execution identity, and
 scheduling limits. Validate the unit and record the installed file hash, dry-run
-result, service exit status, and capacity. Contention or refusal should be visible
-as a failed service step; do not prefix the command with `-` to hide failures.
+result, service exit status, and capacity. Expected lock contention is a logged
+skip; other refusals remain visible as a failed service step. Do not prefix the
+command with `-` to hide failures.
 An empty candidate list is a successful, truthful no-op. Receipt-bound SQL is
 expected to dominate the current inventory, so this helper is not a promise of
 large additional reclamation.

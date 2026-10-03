@@ -128,15 +128,40 @@ class BackupCompressionTests(unittest.TestCase):
     def test_deployment_and_release_contention_preserve_foreign_locks(self):
         module.DEPLOY_LOCK.mkdir()
         marker = module.DEPLOY_LOCK / 'owner'
-        marker.write_text('another-deployment')
-        with self.assertRaises(FileExistsError):
+        marker.write_text('lock-1234-abcdef')
+        with self.assertRaises(module.LockBusy):
             with module.locks(): self.fail('must not acquire busy deployment lock')
-        self.assertEqual(marker.read_text(), 'another-deployment')
+        with mock.patch.object(module, 'verify_host'), contextlib.redirect_stdout(io.StringIO()):
+            result = module.run(True)
+        self.assertIn('deployment lock occupied', result['skipped'])
+        self.assertEqual(marker.read_text(), 'lock-1234-abcdef')
+        self.assertFalse(module.AUDIT.exists())
+        self.assertTrue(self.old.is_file())
         marker.unlink(); module.DEPLOY_LOCK.rmdir()
         with self.release_lock.open('r+') as held:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            with self.assertRaises(BlockingIOError):
+            with self.assertRaises(module.LockBusy):
                 with module.locks(): self.fail('must not acquire busy release lock')
+            with mock.patch.object(module, 'verify_host'), contextlib.redirect_stdout(io.StringIO()):
+                result = module.run(True)
+            self.assertIn('release lock occupied', result['skipped'])
+            self.assertTrue(self.old.is_file())
+            self.assertFalse(module.DEPLOY_LOCK.exists())
+            self.assertFalse(module.AUDIT.exists())
+
+    def test_unrecognized_lock_and_orphan_temp_remain_failures(self):
+        module.DEPLOY_LOCK.mkdir()
+        marker = module.DEPLOY_LOCK / 'owner'
+        marker.write_text('unexpected-owner')
+        with mock.patch.object(module, 'verify_host'), self.assertRaisesRegex(RuntimeError, 'unexpected'):
+            module.run(True)
+        self.assertEqual(marker.read_text(), 'unexpected-owner')
+        marker.unlink(); module.DEPLOY_LOCK.rmdir()
+        orphan = self.backups / '.compress-interrupted'
+        orphan.write_bytes(b'partial output')
+        with self.assertRaisesRegex(RuntimeError, 'orphan'):
+            module.plan(NOW, CURRENT_SHA)
+        self.assertEqual(orphan.read_bytes(), b'partial output')
 
     def test_changed_owner_is_not_released(self):
         with module.locks():
