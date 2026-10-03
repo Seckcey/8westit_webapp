@@ -47,28 +47,40 @@ the process dies between provider acceptance and the database commit.
 
 ## Capacity recovery and retention boundary
 
-The coordinator's reviewed operations recovered approximately 5.3 GiB: usage
-fell to 81%, with about 9.2 GiB available. Four redundant restore-check
+The coordinator's final reviewed operations recovered approximately 3.7 GiB:
+usage fell from 92% to 84%, with about 7.6 GiB available. Four redundant restore-check
 extraction trees were removed only after a complete comparison against their
 retained, hash-pinned archives. Twenty-five historical Milepost SQL dumps from
 August 22 through September 25 were compressed losslessly, with original byte
 hashes, decompressed-byte verification, ownership, mode, and modification times.
-Current October 2–3 rollback backups, customer databases, binlogs, application
-archives, containers, and images were preserved.
+An intermediate result was 81% usage and 9.2 GiB available. Subsequent inspection
+found that 24 compressed backups were referenced by migration receipts or recovery
+intents whose existing verifier requires an uncompressed SQL path. Those 24 originals
+were restored and their exact hashes, ownership, modes, sizes, and modification times
+verified; only their redundant gzip copies were removed. One unreferenced historical
+SQL dump remains compressed. No migration verifier was weakened.
+
+The coordinator then removed unused BuildKit cache under the release and retention
+locks. Docker reported 1.174 GB reclaimed; all 57 image IDs and 26 container IDs
+remained unchanged. Current October 2–3 rollback backups, customer databases,
+binlogs, application archives, containers, and images were preserved.
 
 The host's incident evidence is under
 `/srv/8west/ops/disk-alert-incident-20261003/`:
 `historical-dumps-before.tsv`, `historical-dumps-verified.tsv`,
-`RESTORE-NOTES.txt`, and `restore-copy-cleanup.log`.
+`RESTORE-NOTES.txt`, `restore-copy-cleanup.log`,
+`referenced-historical-restored.tsv`, and `disk-after-cache-clean.txt`.
 Follow the restore notes and verify the original byte hash when decompressing
 historical SQL. Never use a file deletion or blanket Docker prune as a substitute
 for the host identity, release ownership, rollback, and backup checks.
 
 For future releases, remove task-owned restore-test extractions after the retained
-archive passes a full comparison. Keep historical SQL compressed with a restore
-hash manifest; preserve current rollback material and verify capacity before
-creating another backup. Automated compression is a separate reviewed operations
-change and is not installed by this alert patch.
+archive passes a full comparison. Keep only eligible, unreferenced historical SQL
+compressed with a restore hash manifest; preserve all receipt/intent references,
+current rollback material, and the newest backups. Verify capacity before creating
+another backup. The separately reviewed [backup compression helper](MILEPOST_BACKUP_COMPRESSION.md)
+uses these boundaries and may correctly find no candidates. It is not installed by
+an application deployment or by the alert patch.
 
 ## Validation and release
 
