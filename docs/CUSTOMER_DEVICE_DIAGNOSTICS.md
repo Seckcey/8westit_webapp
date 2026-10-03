@@ -1,6 +1,9 @@
 # Customer-approved computer checks
 
-Implementation and release contract; production activation is not established by this document.
+Implementation and release contract. The [October 3 production receipt](deployment/CUSTOMER_DEVICE_DIAGNOSTICS_2026_10_03.md)
+records the installed migration/source and enabled diagnostics gates. Genuine
+customer page acceptance and an explicitly approved physical repair remain
+separate, pending checks; deployment did not issue a device command.
 
 Safeharbor's **Your devices → Computer checks** page uses the existing dedicated
 customer service channel. Customer owners and admins explicitly authorize a
