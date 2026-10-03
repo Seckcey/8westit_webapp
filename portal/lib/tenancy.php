@@ -145,6 +145,7 @@ function tenant_scoped_tables(): array
         'business_customer_signups',
         'central_device_accounts',
         'clients',
+        'customer_portal_enrollments',
         'maintenance_windows',
         'managed_customer_identity_bindings',
         'managed_customer_identity_outbox',

@@ -13,6 +13,7 @@ require_once __DIR__ . '/../../lib/auth.php';
 require_once __DIR__ . '/../../lib/realtime.php';
 require_once __DIR__ . '/../../lib/update.php';
 require_once __DIR__ . '/../../lib/enrollment_evidence.php';
+require_once __DIR__ . '/../../lib/customer_portal.php';
 enforce_https();
 
 // Brute-force backstop: enrollment keys are 256-bit (unguessable), but failure floods still
@@ -138,6 +139,11 @@ try {
         throw new TenantLifecycleInvalid('enrollment key expired');
     }
 
+    if (!mp_cp_enrollment_guard($pdo, $ek, time(), null, stripos($osName, 'windows') !== false ? 'windows' : 'unsupported')) {
+        $transactionRefusal = 'customer_enrollment_authority';
+        throw new TenantLifecycleInvalid('customer enrollment authority unavailable');
+    }
+
     $kSite   = (string)($ek['site'] ?? '');
     $kTags   = (string)($ek['tags'] ?? '');
     $kPrefix = (string)($ek['name_prefix'] ?? '');
@@ -195,6 +201,7 @@ try {
         audit(null, $agentId, $existing ? 'enroll_reattach' : 'enroll', 'host=' . $hostname);
         mp_audit_write($pdo, $tenantId, null, $agentId, 'enrollment_receipt',
             mp_enrollment_receipt_detail((int)$ek['id'], (int)$ek['client_id']), null, true);
+        mp_cp_enrollment_consume($pdo, $tenantId, (int)$ek['id'], time());
         return $agentId;
     });
 

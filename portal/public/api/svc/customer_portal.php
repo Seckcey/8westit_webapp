@@ -1,0 +1,36 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/../../../lib/bootstrap.php';
+require_once __DIR__ . '/../../../lib/tenancy.php';
+require_once __DIR__ . '/../../../lib/customer_portal.php';
+header('Cache-Control: no-store, private');
+header('Referrer-Policy: no-referrer');
+header('Content-Type: application/json');
+header('X-Content-Type-Options: nosniff');
+try {
+    enforce_https();
+    $config = mp_cp_config(cfg('customer_portal', []));
+    $body = file_get_contents('php://input', false, null, 0, 4097);
+    if (!is_string($body)) throw new CustomerPortalRefused('invalid_request', 400);
+    mp_cp_auth(db(), $config, $body, $_SERVER, time());
+    $request = mp_cp_request($body);
+    mp_cp_authorized($request['scope']);
+    $scope = mp_cp_binding(db(), $config, $request['scope']);
+    $result = tenant_scope($scope['tenant_id'], static function () use ($config, $request, $scope): array {
+        return match ($request['action']) {
+            'devices' => mp_cp_devices(db(), $scope, $config['secret'], $request['input']['after'], time()),
+            'enrollments' => ['items'=>mp_cp_enrollments(db(), $scope, time())],
+            'enrollment_create' => mp_cp_enrollment_create(db(), $config, $request['scope'], $request['input'], time()),
+            default => mp_cp_enrollment_action(db(), $config, $request['scope'], $request['action'], $request['input']['reference'], time()),
+        };
+    });
+    if (mp_cp_binding(db(), $config, $request['scope']) !== $scope) throw new CustomerPortalRefused('customer_unavailable');
+    mp_cp_authorized($request['scope']);
+    echo json_encode(['contract'=>MP_CP_CONTEXT,'ok'=>true,'result'=>$result], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+} catch (CustomerPortalRefused $e) {
+    http_response_code($e->status);
+    echo json_encode(['ok'=>false,'reason'=>$e->reason], JSON_THROW_ON_ERROR);
+} catch (Throwable) {
+    http_response_code(503);
+    echo '{"ok":false,"reason":"service_unavailable"}';
+}
