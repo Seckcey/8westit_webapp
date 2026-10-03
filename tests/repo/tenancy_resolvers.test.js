@@ -80,6 +80,9 @@ const RESOLVER_CALLERS = new Set([
   'portal/public/linux-install.php',
   // Public customer installer tokens must resolve their key before a tenant is known.
   'portal/lib/customer_portal.php',
+  // Read-only customer setup verification; only the existing verified-ticket key-id resolver.
+  'portal/lib/installer_enrollment.php',
+  'portal/public/installer_manifest.php',
 ]);
 
 /** Files allowed to call tenant_registry_lookup() (the tenants-table reader). */
@@ -174,6 +177,25 @@ test('tenant_resolve_by() enforces the single-row rule and refuses unknown resol
 });
 
 /* ── 2) The call sites: a pinned allowlist, literal names only. ────────────────────────────────── */
+
+test('customer installer resolver sites remain exact and downstream of verified tickets', () => {
+  for (const file of ['portal/lib/installer_enrollment.php', 'portal/public/installer_manifest.php']) {
+    const code = stripComments(readN(file));
+    const calls = [...code.matchAll(/tenant_resolve_by\s*\(\s*([^),]*)/g)].map(m => m[1].trim());
+    assert.deepEqual(calls, ["'enrollment_key_id'"], `${file}: exactly one literal key-id resolver`);
+  }
+  const endpoint = stripComments(readN('portal/public/installer_enrollment.php'));
+  assert.ok(endpoint.indexOf('id_verify_install_ticket(') < endpoint.indexOf('mp_ie_check('));
+  assert.match(endpoint, /if\(\$keyId===null\)throw new CustomerPortalRefused/);
+  const manifest = stripComments(readN('portal/public/installer_manifest.php'));
+  assert.ok(manifest.indexOf('id_verify_install_ticket(') < manifest.indexOf('tenant_resolve_by('));
+  assert.match(manifest, /if \(\$rowId === null\) \{ \$fail\(/);
+  const callers = [];
+  for (const root of SCAN_ROOTS) for (const file of phpFilesUnder(root)) {
+    if (file !== 'portal/lib/installer_enrollment.php' && /mp_ie_check\s*\(/.test(stripComments(readN(file)))) callers.push(file);
+  }
+  assert.deepEqual(callers, ['portal/public/installer_enrollment.php']);
+});
 
 test('tenant_resolve_by is called only from the allowlisted files, with literal registry names', () => {
   const offenders = [];

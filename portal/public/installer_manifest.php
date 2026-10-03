@@ -88,5 +88,17 @@ $resp = id_manifest_response(
 );
 if ($resp === null) { $fail('manifest response failed field/policy validation'); }                              // validate every field (+ policy completeness)
 
+// Customer setup requires an ownership preflight and evidence after MSI completion. Staff links
+// retain their established installer behavior; this marker grants no extra enrollment authority.
+if (mp_cp_storage_ready(db())) {
+    $tenant=mp_enroll_tenant_gate(tenant_resolve_by('enrollment_key_id',$rowId,db()));
+    if(!$tenant['ok'])$fail('customer enrollment tenant unavailable');
+    $isCustomer=tenant_scope($tenant['tenant_id'],static function()use($tenant,$rowId):bool{
+        return tenant_query(db(),'SELECT 1 FROM customer_portal_enrollments WHERE tenant_id=? AND enrollment_key_id=?',
+            [$tenant['tenant_id'],$rowId])->fetchColumn()!==false;
+    });
+    if($isCustomer)$resp['customer_enrollment_verification']=true;
+}
+
 foreach (id_no_store_headers() as $h) { header($h); }
 json_out($resp, 200);

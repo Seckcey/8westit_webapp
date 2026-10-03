@@ -183,6 +183,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `setup.php` | public-special | First-run admin creation; **self-disables** (403) once any user exists. |
 | `download.php` | public-special | Legacy installer download via enrollment-key token (byte-patch path; see Phase 1D). |
 | `installer_manifest.php` | public-special | Immutable-delivery manifest via short-lived install ticket (Phase 1D, DEFAULT-OFF mode). |
+| `installer_enrollment.php` | public-special | Read-only POST with a header-only install ticket, current customer grant/issuer/binding, and exact existing device credential when present. Preflight checks ownership; verification requires a signed preflight proof and fresh check-in. Generic errors; no assignment or identity mutations. |
 | `installer_patched.php` | public-special | LAN push-deploy (PR 2): per-client patched MSI via short-lived install ticket; template verified against the release pin. Behind DEFAULT-OFF `lan_deploy.enabled` (404 while off). |
 | `installer_artifact.php` | public-special | Immutable-delivery verbatim artifact stream via install ticket (Phase 1D). |
 | `mac-install.php` | public-special | macOS installer one-liner (Slice 7.1b): share-token → bash script; binary/key only via short-lived install ticket. Behind DEFAULT-OFF `mac_agent.enabled` (404 while off). |

@@ -113,6 +113,8 @@ foreach(['enrollment_download','enrollment_revoke'] as $action) {
     cp_check(cp_denied(static fn()=>mp_cp_request(json_encode(['action'=>$action,'scope'=>$scope,'input'=>['reference'=>null]]))),'null reference refused as invalid input');
 }
 
+if(defined('MP_INSTALLER_ENROLLMENT_TEST_BOOTSTRAP'))return;
+
 // Exercise the real signed HTTP service route and PHP request parsing, not a substitute dispatcher.
 $listener=stream_socket_server('tcp://127.0.0.1:0',$errno,$errstr);
 if($listener===false)throw new RuntimeException('fixture listen');
