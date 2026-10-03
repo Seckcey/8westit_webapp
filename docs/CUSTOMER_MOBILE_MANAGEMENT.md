@@ -5,8 +5,8 @@ reports and Microsoft Intune Apple inventory. Safeharbor supplies the signed-in
 customer experience. Android continues to use the existing AMAPI implementation;
 Apple enrollment is performed by Intune and the device, not a custom iPhone daemon.
 
-**October 3, 2026 provider context:** the owner reports signing up for Jamf.
-The exact Jamf product and customer pilot are unverified. This branch's Intune
+**October 3, 2026 provider context:** the owner tentatively identified the signup
+as Jamf Now. The exact subscription and customer pilot are unverified. This branch's Intune
 adapter remains a default-off implementation candidate; it does not connect that
 Jamf subscription or establish the provider to activate for the pilot.
 
@@ -50,18 +50,41 @@ closed; names, hostnames and email domains never establish ownership.
 
 The customer-specific Entra application needs only the application permission
 `DeviceManagementManagedDevices.Read.All`, with administrator consent in that
-exact Microsoft tenant. Use a dedicated application for this connector: tokens
-with delegated scopes or additional application roles are rejected. The protected
+exact Microsoft tenant. Use a dedicated application for this connector. The protected
 credential JSON contains the required `tenant_id`, `client_id`, and
 `client_secret` values. Store it outside all source and web directories, mode 0600
 and readable by the application account. Never put it in this repository, browser,
 database, diagnostics, or chat.
 
-OAuth is requested only from the configured tenant's Microsoft TLS endpoint.
-The returned token is additionally checked for tenant, application, Graph audience,
-least-privilege role, activation, and expiry. This claim check is not a standalone
-JWT authentication mechanism; the only token input is the pinned token endpoint.
-Opaque/encrypted tokens are conservatively refused. No bearer is cached or returned.
+Before any provider request, a protected `permission_review` must match the
+credential's exact `tenant_id` and `client_id`, contain only
+`application_permissions => ['DeviceManagementManagedDevices.Read.All']`, and
+name a nonsecret `evidence_reference` for the operator's protected receipt.
+`checked_at` must be current and `expires_at` must be later than now and no more
+than 30 days after that check. Missing, expired, mismatched or broader review
+data fails closed before the token exchange; expiry is rechecked before returning
+inventory. The reference is a 1–128 character identifier using letters, numbers,
+periods, underscores, colons or hyphens, starting with a letter or number.
+
+The operator independently reviews the dedicated application's configured API
+permissions and the consented grants on its enterprise application in the exact
+customer tenant, including absence of unrelated application/delegated grants.
+Record tenant/application identity, grant type/resource/permission, administrator
+consent, reviewer and time in that protected receipt. Refresh it at activation,
+application/grant changes and before expiry. This is operator evidence, not a
+runtime guarantee that permissions have not changed since review. A changed or
+uncertain grant requires disabling the connection until reviewed. No additional
+directory permissions are requested to automate this check.
+
+OAuth uses only the configured tenant's pinned Microsoft TLS endpoint, the exact
+protected application credentials, `client_credentials`, and the fixed Graph
+`.default` scope. Graph access tokens remain opaque: no JWT decoding, claims,
+audience or role inspection. The response must carry a safe nonempty ASCII bearer
+of at most 16 KiB, a Bearer token type and integer `expires_in` between 31 and
+86,400 seconds; elapsed exchange time must leave more than 30 seconds. These are
+local response/expiry limits, not a claim about token internals. No bearer is
+cached, logged or returned. Microsoft Graph authorizes the read at runtime;
+provider refusal is distinct from the operator's permission review.
 
 Graph requests use the stable v1.0 managedDevices collection, GET only, and a
 minimal `$select`. Pagination is confined to that exact Graph origin/path and a
@@ -88,7 +111,15 @@ Milepost Mac-agent records remain separate; automatic correlation by name is uns
 | Company Android | Existing fully managed provisioning | Approved policy and new-device setup; no automated reset |
 | Personal iPhone/iPad | Intune account-driven Apple User Enrollment | Licensed user, APNs, Managed Apple Account, discovery, JIT registration and assigned enrollment policy |
 | Company iPhone/iPad | Apple Automated Device Enrollment into Intune | Correct Apple Business device assignment and Intune enrollment profile; new/erased-device setup |
-| Mac | Intune Company Portal/user-approved profile | Customer Intune setup, APNs and licensed user; Milepost agent stays independent |
+| Personal Mac | Intune Company Portal/user-approved profile | Customer Intune setup, APNs and licensed user; Milepost agent stays independent |
+| Company Mac | Intune Automated Device Enrollment guidance | Apple Business/School Manager assignment, ADE token, Mac profile, chosen authentication and reviewed new/existing-device route |
+
+Personal Macs use `macos_company_portal`; company Macs use
+`macos_automated_device`. A review of one cannot mark the other ready. Corporate
+guidance permits support to choose an appropriate existing-device route and
+authentication method, including Company Portal where required. It does not
+assert every company Mac needs an erase, but discloses that one may be required
+and directs the user to support before any reset or management removal.
 
 Personal iPhone enrollment uses account-driven **User Enrollment**. Do not replace
 it with broader Device Enrollment merely to obtain more control. Intune's older
@@ -102,7 +133,7 @@ Setup guidance defaults to `administrator_setup_required`. An Apple method can
 become `ready_for_device_consent` only when a protected, customer-bound
 `enrollment_review` names the method and approved account domain, carries current
 operator checks no older than 30 days with an explicit expiry, and current read-only
-Graph access succeeds. Record license eligibility and assignment for this customer's
+Graph access (including the independent permission review) succeeds. Record license eligibility and assignment for this customer's
 users/devices, APNs expiry/renewal ownership, exact domain/discovery proof, enrollment
 profile assignment, privacy/offboarding policy and pilot identity in the protected
 operator receipt before configuring that review. Its expiry must not exceed APNs
@@ -138,7 +169,8 @@ automatically removes management or uninstalls the Milepost Mac agent.
 ## Verification and release
 
 - `php portal/tests/intune_management_test.php`: provider boundary, secret-file
-  handling, token fences, personal-data projection, pagination and capability tests.
+  handling, opaque tokens, metadata/permission-review gates, personal-data projection,
+  pagination and ownership-specific capability tests.
 - `php portal/tests/customer_mobile_test.php`: SQLite customer/MSP isolation,
   signed-request separation/replay, stale identity and mid-call revocation tests.
   The same file runs against a disposable MySQL server with the existing
@@ -151,14 +183,19 @@ Release both components under the coordinator's sequence. No DDL is needed.
 Validate current source gap, protected configuration, rollback and signed-in
 customer path before enabling the gates. Disable only these two gates for a
 bounded rollback; preserve existing Windows workflows and provider enrollments.
+The gates expose the page broadly to authorized customers; provider data remains
+customer-bound. Broad guidance availability and a named real-device pilot are
+separate rollout milestones. There is no per-customer mobile visibility switch.
 Provider setup, browser fixture tests, real customer sign-in, real phone enrollment,
 management reporting and eventual approved actions are separate acceptance levels.
 
-## Primary references checked October 2, 2026
+## Primary references checked October 3, 2026
 
 - [Intune in Microsoft 365 Business Premium](https://learn.microsoft.com/en-us/microsoft-365/admin/security-and-compliance/m365bp-devices-enrollment?view=o365-worldwide)
 - [Intune licensing requirements](https://learn.microsoft.com/en-us/intune/fundamentals/licensing)
 - [Graph managedDevices list and permissions](https://learn.microsoft.com/en-us/graph/api/intune-devices-manageddevice-list?view=graph-rest-1.0)
+- [Opaque Microsoft access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens)
+- [Client credentials and token-response metadata](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow)
 - [Account-driven Apple User Enrollment and discovery](https://learn.microsoft.com/en-us/intune/device-enrollment/apple/setup-account-driven-user)
 - [User Enrollment capabilities and limits](https://learn.microsoft.com/en-us/intune/device-enrollment/apple/user-enrollment-methods-ios)
 - [Apple push certificate for Intune](https://learn.microsoft.com/en-us/intune/intune-service/enrollment/apple-mdm-push-certificate-get)

@@ -148,22 +148,35 @@ function mp_intune_device(array $raw): ?array
         'supervised'=>($raw['isSupervised'] ?? null) === true];
 }
 
-/** Tokens come only from the pinned TLS token endpoint, never from a request or saved bearer file.
- * Claims are an additional tenant/audience/permission fence, not standalone JWT authentication.
- */
-function mp_intune_token_matches(string $token, array $credentials, int $now): bool
+/** Protected operator evidence, not a runtime assertion about Microsoft's opaque token. */
+function mp_intune_permission_review(array $binding, array $credentials, int $now): bool
 {
-    $parts = explode('.', $token);
-    if (count($parts) !== 3 || preg_match('/^[A-Za-z0-9_-]+$/D', $parts[1]) !== 1) return false;
-    $decoded = base64_decode(strtr($parts[1], '-_', '+/'), true);
-    try { $claims = is_string($decoded) ? json_decode($decoded, true, 8, JSON_THROW_ON_ERROR) : null; }
-    catch (JsonException) { return false; }
-    return is_array($claims) && ($claims['tid'] ?? null) === $credentials['tenant_id']
-        && ($claims['appid'] ?? $claims['azp'] ?? null) === $credentials['client_id']
-        && in_array($claims['aud'] ?? null, ['00000003-0000-0000-c000-000000000000','https://graph.microsoft.com','https://graph.microsoft.com/'], true)
-        && !isset($claims['scp']) && ($claims['roles'] ?? null) === ['DeviceManagementManagedDevices.Read.All']
-        && is_int($claims['exp'] ?? null) && $claims['exp'] > $now + 30
-        && is_int($claims['nbf'] ?? null) && $claims['nbf'] <= $now;
+    $review = $binding['permission_review'] ?? null;
+    if (!is_array($review) || ($review['tenant_id'] ?? null) !== $binding['entra_tenant_id']
+        || ($review['tenant_id'] ?? null) !== $credentials['tenant_id']
+        || ($review['client_id'] ?? null) !== $credentials['client_id']
+        || ($review['application_permissions'] ?? null) !== ['DeviceManagementManagedDevices.Read.All']
+        || !is_string($review['evidence_reference'] ?? null)
+        || preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/D', $review['evidence_reference']) !== 1) return false;
+    $checked = mp_intune_time($review['checked_at'] ?? null);
+    $expires = mp_intune_time($review['expires_at'] ?? null);
+    return $checked !== null && $expires !== null && strtotime($checked) <= $now
+        && strtotime($checked) >= $now - 2592000 && strtotime($expires) > $now
+        && strtotime($expires) <= strtotime($checked) + 2592000;
+}
+
+/** Validate documented OAuth response metadata and header safety, never token internals. */
+function mp_intune_bearer(array $response, float $requestedAt, float $now): string
+{
+    $bearer = $response['access_token'] ?? null;
+    $lifetime = $response['expires_in'] ?? null;
+    if (array_key_exists('error', $response) || !is_string($bearer) || $bearer === '' || strlen($bearer) > 16384
+        || preg_match('/[^\x21-\x7e]/', $bearer) || !is_string($response['token_type'] ?? null)
+        || strcasecmp($response['token_type'], 'Bearer') !== 0 || !is_int($lifetime)
+        || $lifetime <= 30 || $lifetime > 86400 || $requestedAt + $lifetime <= $now + 30) {
+        throw new IntuneUnavailable('provider_access_required');
+    }
+    return $bearer;
 }
 
 /** Complete bounded inventory or an explicit error. Partial scans never imply a device was removed. */
@@ -171,14 +184,13 @@ function mp_intune_devices(array $binding, string $sourceRoot, ?callable $transp
 {
     $transport ??= 'mp_intune_http'; $deadline = microtime(true) + 9;
     $credentials = mp_intune_credentials($binding, $sourceRoot);
+    if (!mp_intune_permission_review($binding, $credentials, time())) throw new IntuneUnavailable('provider_access_required');
+    $requestedAt = microtime(true);
     $token = mp_intune_json($transport('POST', 'https://login.microsoftonline.com/'.$binding['entra_tenant_id'].'/oauth2/v2.0/token',
         ['Content-Type: application/x-www-form-urlencoded', 'Accept: application/json'],
         http_build_query(['client_id'=>$credentials['client_id'], 'client_secret'=>$credentials['client_secret'],
             'grant_type'=>'client_credentials', 'scope'=>'https://graph.microsoft.com/.default'], '', '&', PHP_QUERY_RFC3986), 3000));
-    $bearer = $token['access_token'] ?? null;
-    if (!is_string($bearer) || strlen($bearer) < 20 || strlen($bearer) > 16384
-        || preg_match('/[\x00-\x20\x7f]/', $bearer) || strcasecmp((string)($token['token_type'] ?? ''), 'Bearer') !== 0) throw new IntuneUnavailable();
-    if (!mp_intune_token_matches($bearer, $credentials, time())) throw new IntuneUnavailable('provider_access_required');
+    $bearer = mp_intune_bearer($token, $requestedAt, microtime(true));
     $fields = 'id,deviceName,operatingSystem,osVersion,managedDeviceOwnerType,complianceState,lastSyncDateTime,deviceEnrollmentType,isSupervised';
     $url = 'https://graph.microsoft.com/v1.0/deviceManagement/managedDevices?'.http_build_query(['$select'=>$fields,'$top'=>100], '', '&', PHP_QUERY_RFC3986);
     $seen = []; $devices = []; $count = 0;
@@ -195,7 +207,10 @@ function mp_intune_devices(array $binding, string $sourceRoot, ?callable $transp
             if (isset($devices[$device['id']])) throw new IntuneUnavailable();
             $devices[$device['id']] = $device;
         }
-        if (!array_key_exists('@odata.nextLink', $data)) return array_values($devices);
+        if (!array_key_exists('@odata.nextLink', $data)) {
+            if (!mp_intune_permission_review($binding, $credentials, time())) throw new IntuneUnavailable('provider_access_required');
+            return array_values($devices);
+        }
         $url = $data['@odata.nextLink'];
     }
     throw new IntuneUnavailable('inventory_limit');
@@ -216,7 +231,7 @@ function mp_intune_enrollment_review(array $binding, string $method, int $now): 
     if(!is_array($review)||!is_array($review['methods']??null)||!array_is_list($review['methods'])
         ||!in_array($method,$review['methods'],true)||!is_string($review['account_domain']??null)
         ||preg_match('/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/D',$review['account_domain'])!==1)return null;
-    foreach($review['methods']as$value)if(!in_array($value,['apple_account_driven_user','apple_automated_device','macos_company_portal'],true))return null;
+    foreach($review['methods']as$value)if(!in_array($value,['apple_account_driven_user','apple_automated_device','macos_company_portal','macos_automated_device'],true))return null;
     $checked=mp_intune_time($review['checked_at']??null);$expires=mp_intune_time($review['expires_at']??null);
     if($checked===null||$expires===null||strtotime($checked)>$now||strtotime($checked)<$now-2592000
         ||strtotime($expires)<=$now||strtotime($expires)>strtotime($checked)+2592000)return null;

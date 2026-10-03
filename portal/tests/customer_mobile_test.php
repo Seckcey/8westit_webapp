@@ -12,7 +12,9 @@ file_put_contents($credential,json_encode($secrets)); chmod($credential,0600);
 file_put_contents($androidCredential,'synthetic credential seam'); chmod($androidCredential,0600);
 $config=['db'=>['host'=>'unused','name'=>'unused','user'=>'unused','pass'=>'','charset'=>'utf8mb4'],
     'tenancy'=>['mode'=>'pool'],'app_secret'=>str_repeat('d',64),'customer_portal'=>['enabled'=>true,'secret'=>str_repeat('e',64),'provider_slugs'=>['8west','other']],
-    'intune_management'=>['bindings'=>[['provider_slug'=>'8west','suite_customer_id'=>$uuid(10),'entra_tenant_id'=>$uuid(30),'credential_file'=>$credential]]],
+    'intune_management'=>['bindings'=>[['provider_slug'=>'8west','suite_customer_id'=>$uuid(10),'entra_tenant_id'=>$uuid(30),'credential_file'=>$credential,
+        'permission_review'=>['tenant_id'=>$uuid(30),'client_id'=>$uuid(31),'application_permissions'=>['DeviceManagementManagedDevices.Read.All'],
+            'evidence_reference'=>'synthetic-permission-review','checked_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-60),'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',time()+3600)]]]],
     'android_management'=>['connections'=>['test'=>['project_id'=>'milepost-test-project','credential_file'=>$androidCredential]],
         'enterprise_bindings'=>['alpha'=>['connection_ref'=>'test','enterprise_name'=>'enterprises/ALPHA','suite_customer_id'=>$uuid(10)]]],
     'suite_sso'=>['issuer'=>'https://identity.invalid','authorization_feed_secret'=>str_repeat('f',64),
@@ -79,12 +81,11 @@ $bad=$server;$bad['HTTP_X_PORTAL_NONCE']=bin2hex(random_bytes(16));$bad['HTTP_X_
 cm_check(cm_denied(fn()=>mp_mobile_auth($pdo,$cfg,$body,$bad,time())),'desktop signature cannot authorize mobile route');
 $bad=$server;$bad['REQUEST_URI']=MP_MOBILE_PATH.'?anything=1';
 cm_check(cm_denied(fn()=>mp_mobile_auth($pdo,$cfg,$body,$bad,time())),'alternate URI refused');
-$claims=['tid'=>$uuid(30),'appid'=>$uuid(31),'aud'=>'https://graph.microsoft.com','roles'=>['DeviceManagementManagedDevices.Read.All'],'exp'=>time()+3600,'nbf'=>time()-60];
-$jwt='e30.'.rtrim(strtr(base64_encode(json_encode($claims)),'+/','-_'),'=').'.synthetic';
+$opaque='synthetic-opaque-token-without-jwt-segments';
 $calls=0;
-$transport=static function($method,$url,$headers,$body,$timeout) use (&$calls,$jwt,$uuid): array {
+$transport=static function($method,$url,$headers,$body,$timeout) use (&$calls,$opaque,$uuid): array {
     $calls++;
-    return ['status'=>200,'body'=>json_encode($method==='POST'?['token_type'=>'Bearer','access_token'=>$jwt]:['value'=>[
+    return ['status'=>200,'body'=>json_encode($method==='POST'?['token_type'=>'Bearer','access_token'=>$opaque,'expires_in'=>3600]:['value'=>[
         ['id'=>$uuid(40),'operatingSystem'=>'iOS','deviceName'=>'Test iPhone','managedDeviceOwnerType'=>'personal','complianceState'=>'compliant','isSupervised'=>false],
         ['id'=>$uuid(41),'operatingSystem'=>'MacOS','deviceName'=>'Test Mac','managedDeviceOwnerType'=>'company','isSupervised'=>true],
     ]])];
@@ -119,6 +120,24 @@ $CONFIG['intune_management']['bindings'][0]['enrollment_review']=['methods'=>['a
     'checked_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-60),'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',time()+3600)];
 cm_check(mp_mobile_handle($pdo,$cfg,$plan,$transport)['state']==='ready_for_device_consent','review plus current Graph grants device-consent guidance');
 cm_check(mp_mobile_handle($pdo,$cfg,$plan,$failure)['state']==='administrator_setup_required','provider failure suppresses enrollment readiness');
+$permissionReview=$CONFIG['intune_management']['bindings'][0]['permission_review'];
+unset($CONFIG['intune_management']['bindings'][0]['permission_review']);$before=$calls;
+cm_check(mp_mobile_handle($pdo,$cfg,$plan,$transport)['state']==='administrator_setup_required'&&$calls===$before,'enrollment review without permission evidence cannot claim readiness or call provider');
+$withoutReview=mp_mobile_handle($pdo,$cfg,$request,$transport);
+cm_check($withoutReview['providers']['intune']==='provider_access_required'&&count($withoutReview['items'])===1&&$calls===$before,'missing application review preserves Android and refuses Apple inventory');
+$CONFIG['intune_management']['bindings'][0]['permission_review']=$permissionReview;
+$plan['input']=['platform'=>'macos','ownership'=>'personal'];
+$CONFIG['intune_management']['bindings'][0]['enrollment_review']['methods']=['macos_company_portal'];
+$personalMac=mp_mobile_handle($pdo,$cfg,$plan,$transport);
+cm_check($personalMac['state']==='ready_for_device_consent'&&$personalMac['method']==='macos_company_portal'&&!$personalMac['may_require_erase'],'reviewed personal Mac enrollment stays available');
+$plan['input']['ownership']='company';$before=$calls;
+$companyMac=mp_mobile_handle($pdo,$cfg,$plan,$transport);
+cm_check($companyMac['state']==='administrator_setup_required'&&$companyMac['method']==='macos_automated_device'&&$companyMac['may_require_erase']&&$calls===$before,'personal Mac review cannot mark company Mac ready');
+$CONFIG['intune_management']['bindings'][0]['enrollment_review']['methods']=['macos_automated_device'];
+cm_check(mp_mobile_handle($pdo,$cfg,$plan,$transport)['state']==='ready_for_device_consent','specific corporate Mac review plus Graph permits device approval guidance');
+cm_check(mp_mobile_handle($pdo,$cfg,$plan,$failure)['state']==='administrator_setup_required','corporate Mac provider failure remains setup required');
+$CONFIG['intune_management']['bindings'][0]['enrollment_review']['expires_at']=gmdate('Y-m-d\TH:i:s\Z',time()-1);$before=$calls;
+cm_check(mp_mobile_handle($pdo,$cfg,$plan,$transport)['state']==='administrator_setup_required'&&$calls===$before,'expired corporate Mac review cannot call provider or claim readiness');
 $changedDevice=static function(...$args)use($transport,$pdo):array{$r=$transport(...$args);$pdo->exec('UPDATE android_devices SET client_id=11 WHERE id=1');return $r;};
 cm_check(cm_denied(fn()=>mp_mobile_handle($pdo,$cfg,$request,$changedDevice)),'Android reassigned during Intune call suppresses stale disclosure');
 $pdo->exec('UPDATE android_devices SET client_id=10 WHERE id=1');

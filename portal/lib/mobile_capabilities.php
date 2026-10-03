@@ -38,17 +38,24 @@ function mp_mobile_plan(string $platform, string $ownership): array
         $offboard = $personal
             ? 'Retiring User Enrollment removes managed work data. Personal data remains on the phone; support must confirm the enrollment type first.'
             : 'Company-device retirement and full erase are different actions. A full erase requires explicit approval for the exact device.';
-    } else {
+    } elseif ($personal) {
         $method = 'macos_company_portal';
         $steps = ['Your administrator must prepare Intune and Apple push notifications for your business.',
             'Install Microsoft Intune Company Portal for Mac from Microsoft and sign in with your business account.',
             'Follow the macOS profile approval prompts. Intune management and the Milepost Mac support agent have separate status.'];
         $privacy = 'Mac device enrollment permits broader device management than iPhone User Enrollment. Review the management profile and business policy before approving.';
         $offboard = 'Contact support to remove the management profile and work data safely. Removing Intune does not automatically uninstall the Milepost agent.';
+    } else {
+        $method = 'macos_automated_device';
+        $steps = ['Your administrator must prepare Apple Business or Apple School Manager, the Intune enrollment token, Apple push notifications, and a Mac enrollment profile.',
+            'Support must confirm this company Mac is assigned to the correct Intune tenant and choose the approved setup or existing-device enrollment steps. Do not erase it or remove management yourself.',
+            'Follow the approved organization enrollment steps. Company Portal may be required for your chosen authentication method; Milepost Mac-agent status remains separate.'];
+        $privacy = 'Company Mac enrollment allows organization-wide device policies. Review the assigned management profile and business policy with support before enrollment.';
+        $offboard = 'Contact support before retiring management or erasing a company Mac. An erase needs separate approval for this exact device; removing Intune does not uninstall the Milepost agent.';
     }
     return ['platform'=>$platform, 'ownership'=>$ownership, 'method'=>$method, 'steps'=>$steps,
         'privacy'=>$privacy, 'offboarding'=>$offboard, 'requires_device_consent'=>true,
-        'may_require_erase'=>$ownership === 'company' && $platform !== 'macos',
+        'may_require_erase'=>$ownership === 'company',
         'automatic_enrollment'=>false, 'portal_commands'=>[],
         'support'=>'Westy can explain reported status and guide safe steps. Your support team must ask for approval before locking, restarting, retiring, erasing, or changing management on a device.'];
 }

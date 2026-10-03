@@ -16,6 +16,10 @@ register_shutdown_function(static function () use ($credential,$root): void {
     unlink($credential); rmdir($root);
 });
 $binding = ['provider_slug'=>'8west','suite_customer_id'=>$uuid(1),'entra_tenant_id'=>$uuid(2),'credential_file'=>$credential];
+$permissionReview = ['tenant_id'=>$uuid(2),'client_id'=>$uuid(3),
+    'application_permissions'=>['DeviceManagementManagedDevices.Read.All'],'evidence_reference'=>'synthetic-permission-review',
+    'checked_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-60),'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',time()+3600)];
+$binding['permission_review'] = $permissionReview;
 $config = ['bindings'=>['test'=>$binding]];
 im_check(mp_intune_binding($scope,$config)===$binding,'exact triple binding');
 im_check(mp_intune_binding(['provider_slug'=>'other','customer_id'=>$uuid(1)],$config)===null,'foreign MSP refused');
@@ -34,12 +38,32 @@ if (DIRECTORY_SEPARATOR==='/') {
     symlink($credential,$root.'/link.json'); $bad=$binding; $bad['credential_file']=$root.'/link.json';
     im_check(im_refused(fn()=>mp_intune_credentials($bad,$root)),'symlink refused');
 }
-$claims=['tid'=>$uuid(2),'appid'=>$uuid(3),'aud'=>'https://graph.microsoft.com','roles'=>['DeviceManagementManagedDevices.Read.All'],'exp'=>time()+3600,'nbf'=>time()-60];
-$jwt=static fn(array $c): string => 'eyJhbGciOiJSUzI1NiJ9.'.rtrim(strtr(base64_encode(json_encode($c)),'+/','-_'),'=').'.synthetic';
-im_check(mp_intune_token_matches($jwt($claims),$values,time()),'returned token exact claims');
-foreach (['tid'=>$uuid(8),'appid'=>$uuid(8),'aud'=>'https://untrusted.invalid','roles'=>['DeviceManagementManagedDevices.ReadWrite.All'],'exp'=>time(),'nbf'=>time()+1,'scp'=>'DeviceManagementManagedDevices.Read.All'] as $key=>$value) {
-    $bad=$claims; $bad[$key]=$value; im_check(!mp_intune_token_matches($jwt($bad),$values,time()),'token fence '.$key);
+$opaque='synthetic-opaque-token-without-jwt-segments';
+$tokenResponse=['access_token'=>$opaque,'token_type'=>'Bearer','expires_in'=>3600];
+im_check(mp_intune_permission_review($binding,$values,time()),'exact reviewed dedicated application');
+$unreviewed=$binding;unset($unreviewed['permission_review']);$reviewCalls=0;
+$noCall=static function(...$args)use(&$reviewCalls):array{$reviewCalls++;throw new RuntimeException('Unreviewed provider called');};
+im_check(im_refused(fn()=>mp_intune_devices($unreviewed,$root,$noCall))&&$reviewCalls===0,'missing permission review stops before token exchange');
+foreach ([
+    ['tenant_id',$uuid(8)],['client_id',$uuid(8)],['application_permissions',[]],
+    ['application_permissions',['DeviceManagementManagedDevices.ReadWrite.All']],
+    ['application_permissions',['DeviceManagementManagedDevices.Read.All','User.Read.All']],
+    ['application_permissions','DeviceManagementManagedDevices.Read.All'],
+    ['evidence_reference',''],['evidence_reference',"receipt\nunsafe"],
+    ['checked_at',gmdate('Y-m-d\TH:i:s\Z',time()+60)],
+    ['checked_at',gmdate('Y-m-d\TH:i:s\Z',time()-2592060)],
+    ['expires_at',gmdate('Y-m-d\TH:i:s\Z',time()-1)],
+    ['expires_at',gmdate('Y-m-d\TH:i:s\Z',time()+2592001)],
+    ['expires_at','invalid'],
+] as [$key,$value]) {
+    $bad=$binding;$bad['permission_review'][$key]=$value;
+    im_check(im_refused(fn()=>mp_intune_devices($bad,$root,$noCall))&&$reviewCalls===0,'invalid permission evidence stops exchange '.$key);
 }
+$bad=$binding;$bad['entra_tenant_id']=$uuid(8);
+im_check(im_refused(fn()=>mp_intune_devices($bad,$root,$noCall))&&$reviewCalls===0,'credential tenant mismatch stops exchange');
+$changedCredentials=$values;$changedCredentials['client_id']=$uuid(8);
+im_check(!mp_intune_permission_review($binding,$changedCredentials,time()),'credential app rotation requires matching reviewed application');
+im_check(im_refused(fn()=>mp_intune_bearer($tokenResponse,1000,4571)),'expired metadata cannot authorize a delayed request');
 $raw=['id'=>$uuid(4),'deviceName'=>'Personal phone','operatingSystem'=>'iOS','osVersion'=>'18.0','managedDeviceOwnerType'=>'personal',
     'complianceState'=>'compliant','lastSyncDateTime'=>'2026-10-02T12:00:00.0000000Z','isSupervised'=>false,'deviceEnrollmentType'=>'appleUserEnrollment',
     'userPrincipalName'=>'private@example.invalid','serialNumber'=>'private-serial','phoneNumber'=>'private-number'];
@@ -80,36 +104,78 @@ foreach ([
 $offsetDevice=$raw;$offsetDevice['lastSyncDateTime']='2017-01-01T00:02:49.3205976-08:00';
 im_check(mp_intune_device($offsetDevice)['last_reported_at']==='2017-01-01T08:02:49Z','Graph offset survives customer projection');
 $calls=[];
-$transport=static function(string $method,string $url,array $headers,string $body,int $timeout) use (&$calls,$claims,$jwt,$raw): array {
-    $calls[]=[$method,$url,$body];
-    return ['status'=>200,'body'=>json_encode($method==='POST' ? ['access_token'=>$jwt($claims),'token_type'=>'Bearer'] : ['value'=>[$raw]])];
+$transport=static function(string $method,string $url,array $headers,string $body,int $timeout) use (&$calls,$tokenResponse,$raw): array {
+    $calls[]=[$method,$url,$body,$headers,$timeout];
+    return ['status'=>200,'body'=>json_encode($method==='POST' ? $tokenResponse : ['value'=>[$raw]])];
 };
-im_check(count(mp_intune_devices($binding,$root,$transport))===1,'complete fake Graph inventory');
-im_check(count($calls)===2 && str_starts_with($calls[0][1],'https://login.microsoftonline.com/'.$uuid(2).'/') && $calls[1][0]==='GET','tenant-pinned OAuth and read-only Graph');
+im_check(count(mp_intune_devices($binding,$root,$transport))===1,'opaque non-JWT token completes Graph inventory');
+im_check(count($calls)===2 && $calls[0][0]==='POST' && $calls[0][1]==='https://login.microsoftonline.com/'.$uuid(2).'/oauth2/v2.0/token' && $calls[1][0]==='GET','tenant-pinned OAuth and read-only Graph');
+parse_str($calls[0][2],$tokenRequest);
+im_check($tokenRequest===['client_id'=>$values['client_id'],'client_secret'=>$values['client_secret'],'grant_type'=>'client_credentials','scope'=>'https://graph.microsoft.com/.default'],'only dedicated application and fixed Graph resource requested');
+im_check($calls[1][2]===''&&$calls[1][3]===['Authorization: Bearer '.$opaque,'Accept: application/json']&&mp_intune_page_url($calls[1][1]),'opaque bearer forwarded only to pinned read collection');
+im_check($calls[0][4]===3000&&$calls[1][4]>0&&$calls[1][4]<=3000,'token and Graph timeouts remain bounded');
 im_check(!str_contains($calls[1][1],'serialNumber') && !str_contains($calls[1][1],'userPrincipalName'),'minimal Graph select');
+foreach(['not-a-jwt','opaque.encrypted.token.in.five-parts','header.not_base64!.signature']as$bearer){
+    $forwarded=false;
+    $opaqueTransport=static function($m,$u,$h,$b,$t)use($bearer,$raw,&$forwarded):array{
+        if($m==='GET')$forwarded=in_array('Authorization: Bearer '.$bearer,$h,true);
+        return ['status'=>200,'body'=>json_encode($m==='POST'?['access_token'=>$bearer,'token_type'=>'bearer','expires_in'=>3600]:['value'=>[$raw]])];
+    };
+    im_check(count(mp_intune_devices($binding,$root,$opaqueTransport))===1&&$forwarded,'token contents are opaque '.$bearer);
+}
+foreach([
+    ['access_token',''],['access_token',[]],['access_token',"opaque\r\nInjected: yes"],['access_token',"opaque\tvalue"],
+    ['access_token','opaque value'],['access_token',"opaque\x7fvalue"],['access_token',"opaque\x80value"],['access_token',str_repeat('a',16385)],
+    ['token_type',null],['token_type',[]],['token_type','Basic'],['expires_in',null],['expires_in','3600'],
+    ['expires_in',3600.5],['expires_in',true],['expires_in',-1],['expires_in',0],['expires_in',30],['expires_in',86401],
+    ['error','invalid_client'],
+]as[$key,$value]){
+    $badToken=$tokenResponse;$badToken[$key]=$value;$tokenCalls=0;
+    $invalid=static function($m,$u,$h,$b,$t)use($badToken,&$tokenCalls):array{$tokenCalls++;return ['status'=>200,'body'=>json_encode($badToken,JSON_INVALID_UTF8_SUBSTITUTE)];};
+    im_check(im_refused(fn()=>mp_intune_devices($binding,$root,$invalid))&&$tokenCalls===1,'malformed token metadata stops Graph '.$key);
+}
+foreach([['status'=>400,'body'=>'private error'],['status'=>302,'body'=>'redirect'],['status'=>500,'body'=>'private error'],
+    ['status'=>200,'body'=>'invalid-json'],['status'=>200,'body'=>'[]']]as$failedResponse){
+    $tokenCalls=0;$failed=static function(...$args)use($failedResponse,&$tokenCalls):array{$tokenCalls++;return $failedResponse;};
+    im_check(im_refused(fn()=>mp_intune_devices($binding,$root,$failed))&&$tokenCalls===1,'failed exchange never reaches Graph');
+}
+foreach([401,403,429,302,500]as$status){
+    $graphCalls=0;$denied=static function($m,$u,$h,$b,$t)use($tokenResponse,$status,&$graphCalls):array{
+        $graphCalls++;return $m==='POST'?['status'=>200,'body'=>json_encode($tokenResponse)]:['status'=>$status,'body'=>'private Graph diagnostics'];
+    };
+    im_check(im_refused(fn()=>mp_intune_devices($binding,$root,$denied))&&$graphCalls===2,'runtime Graph authorization remains separate '.$status);
+}
 foreach (['https://evil.invalid/v1.0/deviceManagement/managedDevices','https://graph.microsoft.com.evil.invalid/v1.0/deviceManagement/managedDevices',
     'https://graph.microsoft.com:443/v1.0/deviceManagement/managedDevices','https://user@graph.microsoft.com/v1.0/deviceManagement/managedDevices',
     'https://graph.microsoft.com/beta/deviceManagement/managedDevices','https://graph.microsoft.com/v1.0/users',
     'https://graph.microsoft.com/v1.0/deviceManagement/managedDevices?$expand=users'] as $url) {
     im_check(!mp_intune_page_url($url),'unsafe page URL refused');
-    $badTransport=static fn($m,$u,$h,$b,$t)=>['status'=>200,'body'=>json_encode($m==='POST'?['access_token'=>$jwt($claims),'token_type'=>'Bearer']:['value'=>[$raw],'@odata.nextLink'=>$url])];
-    im_check(im_refused(fn()=>mp_intune_devices($binding,$root,$badTransport)),'no unsafe next-page request');
+    $pageCalls=0;$badTransport=static function($m,$u,$h,$b,$t)use($tokenResponse,$raw,$url,&$pageCalls):array{$pageCalls++;return ['status'=>200,'body'=>json_encode($m==='POST'?$tokenResponse:['value'=>[$raw],'@odata.nextLink'=>$url])];};
+    im_check(im_refused(fn()=>mp_intune_devices($binding,$root,$badTransport))&&$pageCalls===2,'no unsafe next-page request');
 }
 $pageUrl='https://graph.microsoft.com/v1.0/deviceManagement/managedDevices?$skiptoken=opaque';
-$loop=static fn($m,$u,$h,$b,$t)=>['status'=>200,'body'=>json_encode($m==='POST'?['access_token'=>$jwt($claims),'token_type'=>'Bearer']:['value'=>[],'@odata.nextLink'=>$pageUrl])];
+$loop=static fn($m,$u,$h,$b,$t)=>['status'=>200,'body'=>json_encode($m==='POST'?$tokenResponse:['value'=>[],'@odata.nextLink'=>$pageUrl])];
 im_check(im_refused(fn()=>mp_intune_devices($binding,$root,$loop)),'pagination cycle refused');
-$duplicatePage=static fn($m,$u,$h,$b,$t)=>['status'=>200,'body'=>json_encode($m==='POST'?['access_token'=>$jwt($claims),'token_type'=>'Bearer']:['value'=>[$raw,$raw]])];
+$duplicatePage=static fn($m,$u,$h,$b,$t)=>['status'=>200,'body'=>json_encode($m==='POST'?$tokenResponse:['value'=>[$raw,$raw]])];
 im_check(im_refused(fn()=>mp_intune_devices($binding,$root,$duplicatePage)),'duplicate device identity refused');
 foreach ([401,403,429,500,302] as $status) im_check(im_refused(fn()=>mp_intune_json(['status'=>$status,'body'=>'sensitive provider diagnostics'])),'provider refusal redacted');
 $plan=mp_mobile_plan('ios','personal');
 im_check($plan['method']==='apple_account_driven_user' && !$plan['may_require_erase'] && $plan['portal_commands']===[],'BYOD Apple privacy contract');
 im_check(mp_mobile_plan('ios','company')['may_require_erase'] && mp_mobile_plan('android','personal')['method']==='android_work_profile','ownership changes guidance');
 im_check(mp_mobile_plan('macos','personal')['method']==='macos_company_portal','Mac supports Intune without Jamf');
+$companyMac=mp_mobile_plan('macos','company');
+im_check($companyMac['method']==='macos_automated_device'&&$companyMac['may_require_erase']&&$companyMac['portal_commands']===[]&&!$companyMac['automatic_enrollment'],'company Mac uses reviewed corporate enrollment without automatic erase');
+im_check(str_contains(implode(' ',$companyMac['steps']),'existing-device')&&str_contains(implode(' ',$companyMac['steps']),'Company Portal may be required'),'corporate Mac preserves supported existing-device and authentication alternatives');
+im_check(!mp_mobile_plan('macos','personal')['may_require_erase'],'personal Mac retains user-approved enrollment');
 im_check(mp_intune_discovery($uuid(2))['Servers'][0]['BaseURL']==='https://manage.microsoft.com/EnrollmentServer/PostReportDeviceInfoForUEV2?aadTenantId='.$uuid(2),'exact Microsoft discovery artifact');
 $review=['methods'=>['apple_account_driven_user'],'account_domain'=>'example.test','checked_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-60),'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',time()+3600)];
 $reviewed=$binding+['enrollment_review'=>$review];
 im_check(mp_intune_enrollment_review($reviewed,'apple_account_driven_user',time())===['account_domain'=>'example.test'],'current owner evidence accepted');
 im_check(mp_intune_enrollment_review($reviewed,'apple_automated_device',time())===null,'BYOD review cannot authorize company enrollment');
+$macReviewed=$binding+['enrollment_review'=>array_replace($review,['methods'=>['macos_company_portal']])];
+im_check(mp_intune_enrollment_review($macReviewed,'macos_automated_device',time())===null,'personal Mac review cannot authorize corporate enrollment');
+$macReviewed['enrollment_review']['methods']=['macos_automated_device'];
+im_check(mp_intune_enrollment_review($macReviewed,'macos_automated_device',time())!==null&&mp_intune_enrollment_review($macReviewed,'macos_company_portal',time())===null,'corporate Mac review is method specific');
 foreach(['account_domain'=>'example.test@evil.invalid','checked_at'=>gmdate('Y-m-d\TH:i:s\Z',time()+60),'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-1),'methods'=>['unknown']]as$key=>$value){
     $bad=$reviewed;$bad['enrollment_review'][$key]=$value;im_check(mp_intune_enrollment_review($bad,'apple_account_driven_user',time())===null,'bad enrollment evidence '.$key);
 }
