@@ -85,6 +85,22 @@ function mp_alert_dispatch_candidate(
             $current = $lock->fetch();
             if (!is_array($current)) return null;
 
+            // A queued candidate can outlive archiving or a tenant/device reassignment. Read
+            // current ownership under lock, before invoking either external transport.
+            $device = tenant_prepare($transactionPdo,
+                'SELECT ag.is_archived FROM alert_deliveries d JOIN alerts a ON a.id=d.alert_id
+                   JOIN agents ag ON ag.id=a.agent_id
+                  WHERE d.id=? AND d.tenant_id=? AND ag.tenant_id=? FOR UPDATE', $tenantId
+            );
+            $device->execute([(int)$candidate['id'], $tenantId, $tenantId]);
+            $archived = $device->fetchColumn();
+            if ($archived === false || (int)$archived !== 0) {
+                $skip = tenant_prepare($transactionPdo,
+                    "UPDATE alert_deliveries SET status='skipped',last_error=? WHERE id=? AND tenant_id=? AND status='pending'", $tenantId);
+                $skip->execute(['Device retired or ownership changed', (int)$candidate['id'], $tenantId]);
+                return 'skipped';
+            }
+
             $muteReason = alert_workflow_mute_reason($transactionPdo, $tenantId, 'endpoint', (int)$candidate['alert_id'], $now);
             if ($muteReason !== null) {
                 $skip = tenant_prepare($transactionPdo,
@@ -319,6 +335,29 @@ function mp_network_rule_dispatch_disabled_sweep(PDO$pdo,int$tenantId): int
     );
 }
 
+/** Recheck due-ness after acquiring the same lock as enqueue; overlapping cron runs remind once. */
+function mp_alert_remind_candidate(PDO $pdo, int $tenantId, int $alertId, array $rcfg, int $nowTs): bool
+{
+    return mp_active_tenant_write($pdo, $tenantId, static function (PDO $tx) use ($tenantId, $alertId, $rcfg, $nowTs): bool {
+        $st = $tx->prepare("SELECT a.id,a.agent_id,a.severity,UNIX_TIMESTAMP(a.opened_at) AS opened_ts
+            FROM alerts a JOIN agents ag ON ag.id=a.agent_id
+            WHERE a.id=? AND a.status='open' AND ag.tenant_id=? AND ag.is_archived=0 FOR UPDATE");
+        $st->execute([$alertId, $tenantId]);
+        $alert = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$alert || !mp_reminder_severity_match((string)$alert['severity'], $rcfg)) return false;
+        if (maintenance_active_for_agent((int)$alert['agent_id'], $nowTs)
+            || alert_dependency_reason($tx, (int)$alert['agent_id']) !== null) return false;
+        $last = tenant_prepare($tx, "SELECT UNIX_TIMESTAMP(MAX(d.created_at)) FROM alert_deliveries d
+            JOIN alerts a ON a.id=d.alert_id WHERE d.alert_id=? AND d.tenant_id=? AND d.event='open'
+              AND d.created_at > DATE_ADD(a.opened_at, INTERVAL 2 MINUTE)", $tenantId);
+        $last->execute([$alertId, $tenantId]);
+        $lastTs = $last->fetchColumn();
+        if (!mp_reminder_due((int)$alert['opened_ts'], $lastTs === null || $lastTs === false ? null : (int)$lastTs, $rcfg, $nowTs)) return false;
+        alert_enqueue($tx, $alertId, 'open', mp_reminder_tier_recipients((int)$alert['opened_ts'], $nowTs, $rcfg));
+        return true;
+    });
+}
+
 if (defined('MP_ALERTS_DISPATCH_SEAM_ONLY') && MP_ALERTS_DISPATCH_SEAM_ONLY === true) return;
 
 require_once __DIR__ . '/../lib/alerts.php';
@@ -415,7 +454,7 @@ try {
                FROM alerts a
                JOIN agents ag ON ag.id = a.agent_id AND ag.tenant_id = ?
                LEFT JOIN alert_deliveries d ON d.alert_id = a.id AND d.tenant_id = ?
-              WHERE a.status='open' AND a.opened_at <= ? {$reminderPredicate}
+              WHERE a.status='open' AND ag.is_archived=0 AND a.opened_at <= ? {$reminderPredicate}
            GROUP BY a.id, a.agent_id, a.severity, a.opened_at
            ORDER BY a.opened_at
               LIMIT 200"
@@ -433,9 +472,7 @@ try {
             if (!mp_reminder_due((int)$al['opened_ts'], $lastTs, $rcfg, $nowTs)) continue;
             // Escalation tiers (v2): an aged unacked alert ADDS the reached tiers' recipients to
             // this reminder — the audience only ever widens, the base recipients stay included.
-            alert_enqueue($pdo, (int)$al['id'], 'open',
-                mp_reminder_tier_recipients((int)$al['opened_ts'], $nowTs, $rcfg));
-            $reminded++;
+            if (mp_alert_remind_candidate($pdo, tenant_require(), (int)$al['id'], $rcfg, $nowTs)) $reminded++;
         }
         $line("reminders: enqueued={$reminded} (after={$rcfg['after_min']}m repeat={$rcfg['repeat_min']}m sev={$rcfg['severity']})");
     }

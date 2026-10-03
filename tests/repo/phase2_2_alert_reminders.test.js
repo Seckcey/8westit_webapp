@@ -55,9 +55,11 @@ test('lib/alert_reminders.php is pure and fails closed to OFF', () => {
 test('the cron section is default-off, outbox-only, ack-respecting, and maintenance-symmetric', () => {
   assert.match(CRON, /\$rcfg = mp_reminder_config\(/, 'the cron must parse config through the pure lib');
   assert.match(CRON, /if \(\$rcfg !== null && \$reminderClients !== \[\]\) \{/, 'the entire reminder section must require a parsed config and admitted clients');
-  assert.match(CRON, /a\.status='open' AND a\.opened_at <= \?/, "candidates must be status='open' only — acknowledging stops reminders");
+  assert.match(CRON, /a\.status='open' AND ag\.is_archived=0 AND a\.opened_at <= \?/, "candidates must be open and active — acknowledging or archiving stops reminders");
   assert.match(CRON, /maintenance_active_for_agent\(\(int\)\$al\['agent_id'\], \$nowTs\)/, 'the maintenance hold must stay symmetric with detection');
-  assert.match(CRON, /alert_enqueue\(\$pdo, \(int\)\$al\['id'\], 'open',\s*mp_reminder_tier_recipients\(/,
+  assert.match(CRON, /mp_alert_remind_candidate\(\$pdo, tenant_require\(\), \(int\)\$al\['id'\]/,
+    'each candidate must recheck due-ness under the transaction lock');
+  assert.match(CRON, /alert_enqueue\(\$tx, \$alertId, 'open', mp_reminder_tier_recipients\(/,
     'reminders must flow through the EXISTING outbox enqueue, widening recipients via the tier fn — no new sender');
   assert.match(CRON, /LIMIT 200/, 'the candidate sweep must stay bounded');
   // No new channel/sender/schema anywhere in the slice.

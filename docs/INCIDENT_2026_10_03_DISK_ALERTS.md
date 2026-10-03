@@ -1,0 +1,85 @@
+# October 3, 2026: disk capacity and repeated alert email
+
+## Findings
+
+The EC2 data volume on `milepost-ec2` (`ip-172-31-31-195`, instance
+`i-0aca036629e5f6ea5`) reached 92% usage, with about 3.9 GiB available.
+The existing daily image-retention service had succeeded earlier that day;
+release backups and temporary restore-check extractions accounted for the new pressure.
+
+The Milepost alert outbox independently established a notification defect:
+archived agent 15 continued reporting telemetry. On October 3 between
+01:54:02 and 16:30:10 UTC, each of its `disk_pct:E:` and `disk_free_gb:E:`
+rules created 873 separate alerts and accepted email deliveries. The minute's
+retired-device cleanup resolved each incident, then the next telemetry sample
+opened it again. This was not 873 retries of the same email. The same archived
+device also generated 345 memory-alert opens over the two-day inspection window.
+Its last telemetry preceded the investigation; no pending storm backlog remained.
+
+The coordinator independently inspected the mailbox read-only and found the
+matching alternating critical free-space and warning disk-usage messages from
+`milepost@8westit.com`, including the final 16:31:04 UTC arrival for the
+16:30:10 UTC incident. This corroborates actual inbox delivery. The computer
+generating the storm and the EC2 server with genuine capacity pressure are
+different machines.
+
+## Alert lifecycle correction
+
+- Evaluation locks the active tenant and current device before reading incident
+  state. Archived, missing, or foreign devices cannot create an incident.
+- State and active incidents are current locking reads, including when a caller
+  already has a repeatable-read transaction snapshot. Parallel callbacks reuse
+  the same incident; an enqueue failure rolls back its creation.
+- Enqueue rechecks device ownership and archive status. Dispatch checks again
+  under lock and terminalizes already-pending retired or moved-device deliveries
+  as `skipped`, with a reason, before invoking a transport.
+- Offline sweeps share the detection transaction boundary. Reminder candidates
+  exclude archived devices and recheck status, severity, maintenance, dependency
+  suppression, and the previous reminder after acquiring the enqueue lock.
+- Archiving remains quiet. Restoring a device permits a new incident. Normal
+  recovery, escalation, acknowledgement, reminder cadence, and retry backoff
+  remain in effect. No mail channel, configuration, or schema migration is added.
+
+The transport still uses the existing delivery protocol. These changes prevent
+concurrent duplicate sends and retries after a committed success; they do not
+claim atomic exactly-once delivery across an external mail service and MySQL if
+the process dies between provider acceptance and the database commit.
+
+## Capacity recovery and retention boundary
+
+The coordinator's reviewed operations recovered approximately 5.3 GiB: usage
+fell to 81%, with about 9.2 GiB available. Four redundant restore-check
+extraction trees were removed only after a complete comparison against their
+retained, hash-pinned archives. Twenty-five historical Milepost SQL dumps from
+August 22 through September 25 were compressed losslessly, with original byte
+hashes, decompressed-byte verification, ownership, mode, and modification times.
+Current October 2–3 rollback backups, customer databases, binlogs, application
+archives, containers, and images were preserved.
+
+The host's incident evidence is under
+`/srv/8west/ops/disk-alert-incident-20261003/`:
+`historical-dumps-before.tsv`, `historical-dumps-verified.tsv`,
+`RESTORE-NOTES.txt`, and `restore-copy-cleanup.log`.
+Follow the restore notes and verify the original byte hash when decompressing
+historical SQL. Never use a file deletion or blanket Docker prune as a substitute
+for the host identity, release ownership, rollback, and backup checks.
+
+For future releases, remove task-owned restore-test extractions after the retained
+archive passes a full comparison. Keep historical SQL compressed with a restore
+hash manifest; preserve current rollback material and verify capacity before
+creating another backup. Automated compression is a separate reviewed operations
+change and is not installed by this alert patch.
+
+## Validation and release
+
+`portal/tests/alert_lifecycle_mysql_test.php` executes real InnoDB transactions
+and concurrent PHP workers in a disposable database. It covers the archived
+telemetry/cleanup cycle, single-incident creation, concurrent reminders and fake
+transports, retry backoff, archive/restore, recovery/rearm, tenant reassignment,
+suspension, enqueue rollback, and a preexisting transaction snapshot. No test
+contacts a customer mailbox. CI runs it in the existing MySQL lane.
+
+Production release remains pending until the integration owner records the merged
+source, deployed file hashes, cron health, current outbox counts, and the live
+alert path. Capacity recovery is an operational result independent of deployment
+of the alert correction.
