@@ -375,6 +375,27 @@ $pdo->exec("CREATE TABLE users (id INT UNSIGNED NOT NULL PRIMARY KEY,tenant_id I
     is_active TINYINT NOT NULL,role VARCHAR(32) NOT NULL,suite_subject VARCHAR(64) NULL) ENGINE=InnoDB");
 $applySql((string)file_get_contents($repoRoot.'/portal/db/migrations/2026-09-23_managed_providers.sql'));
 $portalSql = (string)file_get_contents($repoRoot.'/portal/db/migrations/2026-10-03_portal_only_customer_identity.sql');
+// Production retains four guards from the original migration principal and a
+// later provider guard owned by the privileged migration principal.
+$legacyAccount="'qygiabte_8westit_admin'@'localhost'";
+$admin->exec("CREATE USER $legacyAccount ACCOUNT LOCK");
+$admin->exec("GRANT SELECT,TRIGGER ON $quotedSchema.* TO $legacyAccount");
+register_shutdown_function(static function () use (&$admin,$legacyAccount): void {
+    if($admin instanceof PDO) $admin->exec("DROP USER IF EXISTS $legacyAccount");
+});
+foreach(['trg_mci_binding_no_delete','trg_mci_binding_no_update','trg_mci_outbox_business_immutable','trg_mci_outbox_no_delete'] as $legacyIndex=>$legacyGuard) {
+    $definition=$pdo->query('SHOW CREATE TRIGGER '.$legacyGuard)->fetch()['SQL Original Statement'];
+    $definition=preg_replace('/DEFINER=`[^`]+`@`[^`]+`/', 'DEFINER=`qygiabte_8westit_admin`@`localhost`', $definition, 1, $changed);
+    if($changed!==1) throw new RuntimeException('Legacy definer fixture unavailable');
+    $pdo->exec('DROP TRIGGER '.$legacyGuard); $pdo->exec($definition);
+    if($legacyIndex===0) {
+        $partialRefused=false;
+        try {$applySql($portalSql);} catch(PDOException $error) {
+            $partialRefused=str_contains($error->getMessage(),'portal_identity_legacy_definer_drift');
+        }
+        mcil_mysql_check($partialRefused,'migration rejects a partially mixed immutable-guard ownership group');
+    }
+}
 $ddlOffset=strpos($portalSql,"\nALTER TABLE ");
 if($ddlOffset===false) throw new RuntimeException('Migration DDL boundary missing');
 $applySql(substr($portalSql,0,$ddlOffset));

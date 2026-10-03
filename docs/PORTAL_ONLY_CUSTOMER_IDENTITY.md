@@ -47,6 +47,13 @@ states while exact blockers remain installed. Do not run with `mysql --force` or
 blockers manually to work around an error. Historical outbox migration verifiers describe
 the old NOT NULL schema, so use the new migration's checks after this upgrade.
 
+The 2026-10-03 production inventory found the four original immutable guards owned by
+`qygiabte_8westit_admin@localhost`, with the later provider insert guard owned by root.
+The preflight accepts that exact uniform legacy group or an entirely current-principal
+group from a fresh install. It rejects arbitrary or partially mixed owners, preserves the
+four existing definers/bodies, and requires the newer insert guard to match the migration
+principal. This ownership distinction is reproduced by the MySQL upgrade test.
+
 No additional runtime grant or scheduler is installed by this migration. Preserve separate
 dispatcher credentials, current allowlists, HTTPS endpoint and dedicated HMAC secret. Verify
 the real worker can send and acknowledge both schemas before resuming it. Review the six

@@ -40,7 +40,14 @@ def digest(sql):
     return hashlib.sha256(body.encode()).hexdigest()
 metadata=json.loads((ROOT/'tools/deploy/portal_identity_schema.json').read_text(encoding='utf-8'))
 assert metadata.get('before') and metadata.get('after'), 'Both reviewed metadata states are required'
-pre=[];post=[]
+legacy_guards=['trg_mci_binding_no_delete','trg_mci_binding_no_update','trg_mci_outbox_business_immutable','trg_mci_outbox_no_delete']
+legacy_definer='qygiabte_8westit_admin@localhost'
+legacy_names=','.join("'"+name+"'" for name in legacy_guards)
+# The original production migration used the old app principal; the later
+# provider insert guard used root. Preserve that exact uniform legacy group.
+pre=["SELECT COUNT(*) INTO object_count FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME IN ("+legacy_names+") AND DEFINER=CURRENT_USER();",
+     "IF object_count<>4 THEN SELECT COUNT(*) INTO object_count FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME IN ("+legacy_names+") AND DEFINER='"+legacy_definer+"'; IF object_count<>4 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='portal_identity_legacy_definer_drift'; END IF; END IF;"]
+post=[]
 for table,facts in metadata['before']['tables'].items():
     for kind in ['columns','indexes','foreign_keys','foreign_key_rules','storage']:
         spec=facts[kind]; hashes=[spec['value']['sha256']]
@@ -62,7 +69,8 @@ for table,facts in metadata['before']['tables'].items():
         if t['TRIGGER_NAME']=='trg_mci_outbox_insert_guard':
             block_hash=hashlib.sha256("SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='portal identity migration incomplete'".encode()).hexdigest()
             refusal+=" AND NOT (object_count=0 AND NOT EXISTS (SELECT 1 FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='trg_mci_outbox_insert_guard') AND EXISTS (SELECT 1 FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='trg_mci_portal_install_block_outbox' AND EVENT_OBJECT_TABLE='managed_customer_identity_outbox' AND EVENT_MANIPULATION='INSERT' AND ACTION_TIMING='BEFORE' AND DEFINER=CURRENT_USER() AND SHA2(ACTION_STATEMENT,256)='"+block_hash+"'))"
-        pre += ["SELECT COUNT(*) INTO object_count FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND EVENT_OBJECT_TABLE='"+table+"' AND TRIGGER_NAME='"+t['TRIGGER_NAME']+"' AND EVENT_MANIPULATION='"+t['EVENT_MANIPULATION']+"' AND ACTION_TIMING='BEFORE' AND ACTION_ORIENTATION='ROW' AND DEFINER=CURRENT_USER() AND SHA2(ACTION_STATEMENT,256) IN ("+','.join("'"+h+"'" for h in sorted(set(hashes)))+");","IF "+refusal+" THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='portal_identity_guard_drift'; END IF;"]
+        definer="(DEFINER=CURRENT_USER() OR DEFINER='"+legacy_definer+"')" if t['TRIGGER_NAME'] in legacy_guards else 'DEFINER=CURRENT_USER()'
+        pre += ["SELECT COUNT(*) INTO object_count FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND EVENT_OBJECT_TABLE='"+table+"' AND TRIGGER_NAME='"+t['TRIGGER_NAME']+"' AND EVENT_MANIPULATION='"+t['EVENT_MANIPULATION']+"' AND ACTION_TIMING='BEFORE' AND ACTION_ORIENTATION='ROW' AND "+definer+" AND SHA2(ACTION_STATEMENT,256) IN ("+','.join("'"+h+"'" for h in sorted(set(hashes)))+");","IF "+refusal+" THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='portal_identity_guard_drift'; END IF;"]
     allowed=[t['TRIGGER_NAME'] for t in facts['triggers']]+['trg_mci_portal_install_block_'+('binding' if table.endswith('bindings') else 'outbox')]
     pre += ["SELECT COUNT(*) INTO object_count FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='"+table+"' AND REFERENCED_TABLE_SCHEMA IS NOT NULL AND REFERENCED_TABLE_SCHEMA<>DATABASE();", "IF object_count<>0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='portal_identity_cross_schema_fk'; END IF;", "SELECT COUNT(*) INTO object_count FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='"+table+"' AND CONSTRAINT_TYPE='CHECK';", "IF object_count<>"+str(len(facts['checks']))+" THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='portal_identity_check_inventory'; END IF;"]
     if table.endswith('bindings'): allowed.append('trg_mci_portal_binding_guard')
