@@ -1,0 +1,40 @@
+name: Customer mobile isolation
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mobile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        env:
+          MYSQL_ROOT_PASSWORD: mobile-synthetic-only
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pmobile-synthetic-only"
+          --health-interval=5s --health-timeout=3s --health-retries=24
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Pure and SQLite boundaries
+        run: |
+          php portal/tests/intune_management_test.php
+          php portal/tests/customer_mobile_test.php
+      - name: Real MySQL customer isolation
+        env:
+          MILEPOST_TEST_DB_HOST: 127.0.0.1
+          MILEPOST_TEST_DB_PORT: '3306'
+          MILEPOST_TEST_DB_USER: root
+          MILEPOST_TEST_DB_PASS: mobile-synthetic-only
+          MILEPOST_TEST_DB_NAME: milepost_mobile_test
+          MILEPOST_TEST_DB_ALLOW_DROP: 'YES'
+        run: php portal/tests/customer_mobile_test.php

@@ -4,6 +4,10 @@ Milepost manages Android through Google's Android Management API (AMAPI) and Goo
 
 The implementation covers the customer enterprise signup callback, enrollment tokens and locally rendered QR codes, validated policy revisions, managed Play app install/configuration, device policy assignment, read-only inventory, normalized compliance/security findings, and a closed list of administrator-confirmed device commands. It does not provide remote screen control, shell access, an arbitrary provider JSON proxy, or a way to enter an enterprise resource name from the browser.
 
+The separate [customer mobile channel](CUSTOMER_MOBILE_MANAGEMENT.md) reuses this
+inventory for customer status and enrollment guidance. It does not impersonate an
+administrator or turn guidance into a customer-issued token or command.
+
 Google's current primary references for these contracts are:
 
 - [Enterprise signup URL creation](https://developers.google.com/android/management/reference/rest/v1/signupUrls/create) and [enterprise creation](https://developers.google.com/android/management/reference/rest/v1/enterprises/create)

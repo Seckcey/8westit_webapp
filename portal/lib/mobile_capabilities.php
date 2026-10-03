@@ -1,0 +1,54 @@
+<?php
+/** Product capabilities, not an assertion that a particular phone supports an action. */
+declare(strict_types=1);
+
+function mp_mobile_plan(string $platform, string $ownership): array
+{
+    if (!in_array($platform, ['android','ios','macos'], true) || !in_array($ownership, ['personal','company'], true)) {
+        throw new InvalidArgumentException('Choose a supported platform and ownership.');
+    }
+    $personal = $ownership === 'personal';
+    if ($platform === 'android') {
+        $method = $personal ? 'android_work_profile' : 'android_fully_managed';
+        $steps = $personal
+            ? ['Ask your business administrator to approve a work-profile policy and a short-lived enrollment code.',
+                'On this Android phone, install Google Android Device Policy and follow the work-profile enrollment instructions.',
+                'Review the management notice before accepting. Return here after the phone reports to Google.']
+            : ['Have your business administrator confirm this is a company-owned phone and approve its enrollment policy.',
+                'Fully managed enrollment normally starts during new-device setup. Contact support before resetting an existing phone.',
+                'Use the approved Android enrollment code during setup, then return here after the phone reports to Google.'];
+        $privacy = $personal
+            ? 'Management applies to the work profile. Personal apps and personal data stay separate.'
+            : 'The organization manages the whole device, including work apps and device-wide restrictions.';
+        $offboard = $personal
+            ? 'Removing the work profile removes work apps and work data. Ask support before removing anything you need to keep.'
+            : 'Company-device offboarding can erase the phone. Support must confirm the exact device and obtain explicit approval first.';
+    } elseif ($platform === 'ios') {
+        $method = $personal ? 'apple_account_driven_user' : 'apple_automated_device';
+        $steps = $personal
+            ? ['Your administrator must prepare Intune, Apple push notifications, your Managed Apple Account, and account-driven User Enrollment.',
+                'On your iPhone or iPad, open Settings, General, VPN & Device Management, then sign in to your work or school account.',
+                'Use the account supplied by your business. Review and approve management on the phone, then return here after Intune reports it.']
+            : ['Ask your administrator to assign this company-owned device to the correct Intune tenant through Apple Business.',
+                'Automated Device Enrollment runs during Setup Assistant on a new or erased device. Contact support before erasing a phone already in use.',
+                'Complete the organization enrollment steps on the device, then return here after Intune reports it.'];
+        $privacy = $personal
+            ? 'Apple User Enrollment separates work data from personal data. Personal photos, messages, and unmanaged app inventory are not available to this portal.'
+            : 'Supervised company devices allow broader restrictions and device management. Review your organization policy before enrolling.';
+        $offboard = $personal
+            ? 'Retiring User Enrollment removes managed work data. Personal data remains on the phone; support must confirm the enrollment type first.'
+            : 'Company-device retirement and full erase are different actions. A full erase requires explicit approval for the exact device.';
+    } else {
+        $method = 'macos_company_portal';
+        $steps = ['Your administrator must prepare Intune and Apple push notifications for your business.',
+            'Install Microsoft Intune Company Portal for Mac from Microsoft and sign in with your business account.',
+            'Follow the macOS profile approval prompts. Intune management and the Milepost Mac support agent have separate status.'];
+        $privacy = 'Mac device enrollment permits broader device management than iPhone User Enrollment. Review the management profile and business policy before approving.';
+        $offboard = 'Contact support to remove the management profile and work data safely. Removing Intune does not automatically uninstall the Milepost agent.';
+    }
+    return ['platform'=>$platform, 'ownership'=>$ownership, 'method'=>$method, 'steps'=>$steps,
+        'privacy'=>$privacy, 'offboarding'=>$offboard, 'requires_device_consent'=>true,
+        'may_require_erase'=>$ownership === 'company' && $platform !== 'macos',
+        'automatic_enrollment'=>false, 'portal_commands'=>[],
+        'support'=>'Westy can explain reported status and guide safe steps. Your support team must ask for approval before locking, restarting, retiring, erasing, or changing management on a device.'];
+}
