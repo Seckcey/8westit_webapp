@@ -67,9 +67,12 @@ record, terms and customer confirmation. Enrollment itself creates no charge.
 The managed-computer count is not protection usage. Package installation,
 licensed bundle, applied policy and observed protection remain distinct facts.
 
-The separate default-off [Secure Plus order and installation
+The separate [Secure Plus order and installation
 contract](CUSTOMER_SECURITY_ORDERS.md) implements review, commercial acceptance,
-provider preparation and explicitly confirmed native installation.
+provider preparation and explicitly confirmed native installation. Its shipped
+defaults remain off; the October 3 production deployment is enabled, with
+[runtime and customer-view acceptance recorded separately from a real purchase
+or installation](CUSTOMER_SECURITY_ORDERS_RELEASE_2026_10_03.md).
 
 ## Validation and rollout
 
