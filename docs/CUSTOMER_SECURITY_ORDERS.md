@@ -35,7 +35,7 @@ than fifteen minutes render as unknown.
   offer. Execution rechecks current bindings, issuer authorization, ownership,
   capability/version, online status and maintenance/support/diagnostic exclusions.
 - Approval, provider progression, job creation, claim and URL handoff require the
-  original current authorization window. Local authority is checked again after
+  current generation's authorization window. Local authority is checked again after
   remote responses.
 - Uncertain commercial acceptance recovers the same durable Coastmark request,
   including after expiry. It cannot create a second order or renew installation
@@ -53,6 +53,28 @@ than fifteen minutes render as unknown.
   cannot clear it. Provider reconciliation requires a recorded successful terminal
   result; preexisting provider enrollment cannot release a running/timed-out
   installer. Uncertain work needs support review.
+
+An accepted order can outlive its execution approval. After expiry, a new sign-in
+or a safe refusal before link delivery, **Review setup for existing order** creates
+a fresh ten-minute plan under the actual current customer owner/admin. A separate
+**Approve setup for existing order** checkbox confirms it. Installation still
+requires its own click. This never purchases another order or changes the original
+commercial quote, receipt hash, accepted time, price or terms.
+
+The local ledger retains commercial-root, predecessor and successor IDs. Confirming
+one successor atomically supersedes the prior intent and terminalizes only a queued
+or claimed job whose link and result were never delivered. Competing confirmations
+cannot replace the winner. Old tickets/jobs remain fenced, including through source
+rollback; history is retained. Consumed links, uncertain provider writes and unknown
+installation outcomes cannot be reset or renewed by this flow.
+
+Coastmark's read-only `resolve` action recovers a lost original commercial response
+by its original request key. Gateway's locked `activation-status` resolves a lost
+execution-confirmation response without provider creation or authorization replay.
+If it was never activated, that generation must expire before another review.
+Current identity/device/billing authority is checked on both sides of remote reads.
+Gateway retains the exact original provider execution and permits only safe-stage
+supersession, using an exact predecessor comparison and fresh post-lock expiry.
 
 ## Service actions and configuration
 
@@ -101,6 +123,12 @@ bypassing unresolved installations, modifying bound job payloads or storing raw
 output. Disabling the gate preserves enforcement of existing receipts. Runtime
 rollback must retain these additive tables/guards; never delete uncertain
 receipts to unblock execution.
+
+The commercial owner key remains unique to the original local intent; successor
+rows refer to that same commercial order. Self-referencing keys and immutable
+lineage/supersession guards preserve the complete consent chain. These definitions
+are part of the protected SQL and exact schema catalogue, not a follow-up runtime
+migration or a cleanup of prior receipts.
 
 The release owner reviews all four exact candidates, source drift, configuration
 prerequisites and migration receipts before assigning a production window.

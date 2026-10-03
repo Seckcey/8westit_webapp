@@ -44,10 +44,10 @@ $GLOBALS['CONFIG']['customer_security_orders']=['enabled'=>true,'tenant_key'=>'8
 $GLOBALS['CONFIG']['suite_sso']=['issuer'=>'https://identity.invalid','authorization_feed_secret'=>str_repeat('f',64),
     'revocation_url'=>'https://identity.invalid/suite-revocations.php','revocation_cache_path'=>$root.'/feed.json','session_version_mode'=>'strict'];
 require $root.'/lib/customer_security_installations.php';
-function order_feed(bool $allow=true):void {
+function order_feed(bool $allow=true,string $session='1.1',string $subject='t10u12'):void {
     global $root;
     $body=json_encode(['generated_at'=>gmdate('Y-m-d\TH:i:s\Z'),'count'=>0,'revoked'=>[],
-        'authorization_count'=>$allow?1:0,'authorizations'=>$allow?[['sub'=>'t10u12','session_version'=>'1.1']]:[]]);
+        'authorization_count'=>$allow?1:0,'authorizations'=>$allow?[['sub'=>$subject,'session_version'=>$session]]:[]]);
     if(!suite_revocation_write_cache($root.'/feed.json',time(),$body,hash_hmac('sha256',$body,str_repeat('f',64))))throw new RuntimeException('Feed fixture');
 }
 function order_device():array {
@@ -223,4 +223,5 @@ check(denied(fn()=>mp_csi_reconcile($p,$s,$review['reference'],$transport)),'oth
 check(count(array_filter($remote->calls,fn($v)=>$v==='gateway:installation-link'))===1,'all provider reconciliation is read-only with no second link');
 require __DIR__.'/customer_security_order_race_scenarios.php';
 require __DIR__.'/customer_security_order_api_scenarios.php';
+require __DIR__.'/customer_security_order_recovery_scenarios.php';
 echo "PASS customer security order MySQL authority and commercial progression: $pass assertions\n";

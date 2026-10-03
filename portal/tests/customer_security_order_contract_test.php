@@ -68,7 +68,7 @@ foreach (['tenant','gate','url','key','reuse','prior'] as $change) {
 $calls=0;
 $transport=static function(string $url,array $headers,int $timeout,int $maxBytes,string $method,string $body) use (&$calls,$valid,$scope): array {
     $calls++; $h=[]; foreach($headers as $header) { [$key,$value]=explode(': ',$header,2); $h[$key]=$value; }
-    check($method==='POST' && $timeout===(str_contains($url,'gateway.')?65:15) && $maxBytes===32768,'bounded one-attempt transport');
+    check($method==='POST' && $timeout===(str_contains($url,'gateway.')&&!str_ends_with($url,'activation-status')?65:15) && $maxBytes===32768,'bounded one-attempt transport');
     $data=json_decode($body,true,16,JSON_THROW_ON_ERROR); check($data['scope']===$scope,'actual customer scope sent');
     $path=parse_url($url,PHP_URL_PATH);
     if (str_contains($url,'gateway.')) {
@@ -81,9 +81,14 @@ $transport=static function(string $url,array $headers,int $timeout,int $maxBytes
 };
 mp_cso_request($valid,'gateway','plan',$scope,[],$transport);
 mp_cso_request($valid,'coastmark','status',$scope,['reference'=>$receipt['reference']],$transport);
+mp_cso_request($valid,'coastmark','resolve',$scope,['request_key'=>str_repeat('a',32)],$transport);
+foreach(['replan','authorize-existing','activation-status'] as $action) {
+    mp_cso_request($valid,'gateway',$action,$scope,['plan_reference'=>str_repeat('a',32),'receipt'=>$receipt],$transport);
+    refused(fn()=>mp_cso_request($valid,'gateway',$action,$scope,['plan_reference'=>str_repeat('a',32),'receipt'=>$receipt,'force'=>true],$transport),'recovery action refuses authority override');
+}
 refused(fn()=>mp_cso_request($valid,'gateway','delete-company',$scope,[],$transport),'closed route');
 refused(fn()=>mp_cso_request($valid,'gateway','plan',$scope,['command'=>'x'],$transport),'closed request keys');
-check($calls===2,'refused requests never reached transport');
+check($calls===6,'refused requests never reached transport');
 $failures=(object)['count'=>0];
 refused(fn()=>mp_cso_request($valid,'gateway','plan',$scope,[],static function()use($failures):array {
     $failures->count++; return ['status'=>0,'body'=>'','error'=>'timeout'];

@@ -39,6 +39,7 @@ function mp_cso_authority(PDO $pdo,array $row,array $agent,int $now,bool $requir
 {
     mp_cso_config();
     if (!$pdo->inTransaction() || !in_array($row['issuer_role'],MP_CP_WRITE_ROLES,true)
+        || !empty($row['superseded_by_id'])
         || ($requireUnexpired && $row['expires_at']<=gmdate('Y-m-d H:i:s',$now))
         || (int)$row['tenant_id']!==(int)$agent['tenant_id'] || (int)$row['agent_id']!==(int)$agent['id']
         || (int)$row['client_id']!==(int)$agent['client_id'] || !empty($agent['is_archived']) || !empty($agent['isolated'])
@@ -82,6 +83,11 @@ function mp_cso_stored_quote(array $row): array
     $plan=json_decode((string)$row['plan_json'],true,16,JSON_THROW_ON_ERROR);
     $quote=json_decode((string)$row['quote_json'],true,16,JSON_THROW_ON_ERROR);
     if (!is_array($plan) || !is_array($quote) || !mp_cso_hex($row['plan_hash'])) mp_cso_fail();
+    if (!empty($row['commercial_root_id'])) {
+        $scope=mp_cso_order_scope($row);
+        foreach (['subject','session_version','role'] as $key) $scope[$key]=$quote['scope'][$key]??null;
+        return mp_cso_quote($quote,$scope,$quote['fulfillment_spec_sha256']??'',mp_cso_time($quote['created_at']),mp_cso_time($quote['expires_at']));
+    }
     return mp_cso_quote($quote,mp_cso_order_scope($row),$row['plan_hash'],mp_cso_time($plan['observed_at']),mp_cso_time($plan['expires_at']));
 }
 
@@ -95,17 +101,20 @@ function mp_cso_projection(array $row,array $scope,int $now): array
 {
     $quote=$row['quote_json']===null?null:mp_cso_stored_quote($row);
     $expired=$row['expires_at']<=gmdate('Y-m-d H:i:s',$now);
-    $canApprove=$row['state']==='review' && !$expired && mp_cso_same_actor($row,$scope);
-    $canInstall=$row['state']==='accepted' && $row['gateway_stage']==='ready' && !$expired && mp_cso_same_actor($row,$scope);
+    $current=empty($row['superseded_by_id']);
+    $canApprove=$current && $row['state']==='review' && !$expired && mp_cso_same_actor($row,$scope);
+    $canInstall=$current && $row['state']==='accepted' && $row['gateway_stage']==='ready' && !$expired && mp_cso_same_actor($row,$scope);
     return ['reference'=>$row['reference'],'state'=>$row['state'],'expired'=>$expired,
         'device_reference'=>$row['agent_id'].':'.hash_hmac('sha256','device:'.$row['tenant_id'].':'.$row['customer_id'].':'.$row['agent_id'],mp_cp_config(cfg('customer_portal',[]))['secret']),
         'offer'=>$quote['offer']??null,'gateway_stage'=>$row['gateway_stage'],
         'created_at'=>gmdate('Y-m-d\TH:i:s\Z',strtotime($row['created_at'].' UTC')),
         'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',strtotime($row['expires_at'].' UTC')),
         'can_approve'=>$canApprove,'can_install'=>$canInstall,'approval_fingerprint'=>($canApprove||$canInstall)?$row['approval_fingerprint']:null,
-        'can_continue'=>(!$expired || $row['state']==='accepting') && mp_cso_same_actor($row,$scope) && in_array($row['state'],['accepting','accepted'],true)
+        'can_continue'=>$current && (!$expired || $row['state']==='accepting') && mp_cso_same_actor($row,$scope) && in_array($row['state'],['accepting','accepted'],true)
             && !in_array($row['gateway_stage'],['ready','unknown','rejected','needs_review'],true),
-        'can_refresh'=>$row['state']==='accepted' && mp_cso_same_actor($row,$scope),
+        'can_refresh'=>$current && $row['state']==='accepted' && mp_cso_same_actor($row,$scope),
+        'existing_order'=>!empty($row['commercial_root_id']), 'superseded'=>!$current,
+        'can_review_setup'=>false,
         'error_code'=>$row['error_code']];
 }
 
@@ -125,6 +134,16 @@ function mp_cso_order_view(PDO $pdo,array $row,array $scope,int $now): array
         if ($installation['provider_observed_at']===null || strtotime($installation['provider_observed_at'].' UTC')<$now-900) {
             $view['installation']['protection']='unknown';$view['installation']['mdr']='unknown';
         }
+    }
+    $view['can_review_setup']=empty($row['superseded_by_id']) && in_array($scope['role'],MP_CP_WRITE_ROLES,true)
+        && in_array($row['state'],['accepted','accepting','needs_review'],true)
+        && ($row['state']!=='needs_review' || !empty($row['commercial_root_id']))
+        && !in_array($row['gateway_stage'],['unknown','needs_review','company_creating','package_creating'],true)
+        && ($view['expired'] || !mp_cso_same_actor($row,$scope) || $row['state']==='needs_review' || ($installation['state']??null)==='refused')
+        && (!$installation || ($installation['link_delivered_at']===null && $installation['result_at']===null && in_array($installation['state'],['queued','claimed','refused'],true)));
+    if (!empty($row['predecessor_id']) && $row['state']==='review') {
+        $successor=tenant_query($pdo,'SELECT superseded_by_id FROM customer_security_orders WHERE tenant_id=? AND id=?',[$scope['tenant_id'],$row['predecessor_id']])->fetch(PDO::FETCH_ASSOC);
+        if (!$successor || $successor['superseded_by_id']!==null) {$view['can_approve']=false;$view['approval_fingerprint']=null;}
     }
     return $view;
 }
@@ -153,6 +172,8 @@ function mp_cso_review(PDO $pdo,array $scope,array $input,?callable $transport=n
     $config=mp_cso_config();
     if (!suite_revocation_exact_keys($input,['request_key','device_reference']) || !mp_cso_hex($input['request_key'],32)
         || !is_string($input['device_reference'])) mp_cso_fail('invalid_request',400);
+    $existing=mp_cso_recovery_review($pdo,$scope,$input,$transport);
+    if ($existing!==null) return $existing;
     $row=mp_active_tenant_write($pdo,(int)$scope['tenant_id'],static function()use($pdo,$scope,$input):array {
         $agent=mp_co_agent($pdo,$scope,$input['device_reference'],mp_cp_config(cfg('customer_portal',[]))['secret']);
         $remoteScope=mp_cso_scope($scope,$agent); $now=time();
@@ -211,6 +232,8 @@ function mp_cso_accept(PDO $pdo,array $scope,array $input,?callable $transport=n
 {
     if (!suite_revocation_exact_keys($input,['reference','approval_fingerprint']) || !mp_cso_hex($input['reference'],32)
         || !mp_cso_hex($input['approval_fingerprint'])) mp_cso_fail('invalid_request',400);
+    $candidate=mp_cso_get($pdo,$scope,$input['reference']);
+    if (!empty($candidate['commercial_root_id'])) return mp_cso_recovery_accept($pdo,$scope,$input,$transport);
     $config=mp_cso_config();
     $row=mp_active_tenant_write($pdo,(int)$scope['tenant_id'],static function()use($pdo,$scope,$input):array {
         $r=mp_cso_current($pdo,$scope,$input['reference'],false,false); $q=mp_cso_stored_quote($r);
@@ -245,7 +268,7 @@ function mp_cso_commercial_receipt(array $config,array $row,?callable $transport
     if ($row['state']!=='accepted' || !mp_cso_hex($row['commercial_reference'],32)) mp_cso_fail('order_unavailable');
     $response=mp_cso_request($config,'coastmark','status',mp_cso_order_scope($row),['reference'=>$row['commercial_reference']],$transport);
     $receipt=mp_cso_receipt($response,mp_cso_stored_quote($row),$row['commercial_reference']);
-    if ($response['fulfillment_authorized']!==true || !hash_equals($row['commercial_receipt_hash'],$receipt['receipt_sha256'])) mp_cso_fail('approval_expired');
+    if (($response['fulfillment_authorized']!==true && empty($row['commercial_root_id'])) || !hash_equals($row['commercial_receipt_hash'],$receipt['receipt_sha256'])) mp_cso_fail('approval_expired');
     return $receipt;
 }
 

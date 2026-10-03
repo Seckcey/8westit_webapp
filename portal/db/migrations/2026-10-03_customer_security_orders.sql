@@ -16,6 +16,9 @@ CREATE TABLE IF NOT EXISTS customer_security_orders (
   device_identity_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   reference CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   request_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  commercial_root_id BIGINT UNSIGNED NULL,
+  predecessor_id BIGINT UNSIGNED NULL,
+  superseded_by_id BIGINT UNSIGNED NULL,
   plan_reference CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,
   plan_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
   plan_json JSON NULL,
@@ -31,14 +34,21 @@ CREATE TABLE IF NOT EXISTS customer_security_orders (
   created_at DATETIME NOT NULL,
   expires_at DATETIME NOT NULL,
   accepted_at DATETIME NULL,
+  commercial_owner_reference CHAR(32) CHARACTER SET ascii COLLATE ascii_bin GENERATED ALWAYS AS (
+    CASE WHEN commercial_root_id IS NULL THEN commercial_reference ELSE NULL END
+  ) STORED,
   PRIMARY KEY (id),
   UNIQUE KEY uq_cso_reference (reference),
   UNIQUE KEY uq_cso_request (tenant_id,client_id,request_hash),
-  UNIQUE KEY uq_cso_commercial (tenant_id,commercial_reference),
+  UNIQUE KEY uq_cso_commercial (tenant_id,commercial_owner_reference),
   KEY ix_cso_device (tenant_id,client_id,agent_id,id),
   CONSTRAINT fk_cso_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT,
   CONSTRAINT fk_cso_client FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE RESTRICT,
   CONSTRAINT fk_cso_agent FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE RESTRICT,
+  CONSTRAINT fk_cso_root FOREIGN KEY (commercial_root_id) REFERENCES customer_security_orders(id) ON DELETE RESTRICT,
+  CONSTRAINT fk_cso_predecessor FOREIGN KEY (predecessor_id) REFERENCES customer_security_orders(id) ON DELETE RESTRICT,
+  CONSTRAINT fk_cso_successor FOREIGN KEY (superseded_by_id) REFERENCES customer_security_orders(id) ON DELETE RESTRICT,
+  CONSTRAINT ck_cso_lineage CHECK ((commercial_root_id IS NULL AND predecessor_id IS NULL) OR (commercial_root_id IS NOT NULL AND predecessor_id IS NOT NULL)),
   CONSTRAINT ck_cso_role CHECK (issuer_role IN (_ascii'client_owner',_ascii'client_admin')),
   CONSTRAINT ck_cso_state CHECK (state IN (_ascii'planning',_ascii'review',_ascii'accepting',_ascii'accepted',_ascii'needs_review')),
   CONSTRAINT ck_cso_expiry CHECK (expires_at>created_at AND TIMESTAMPDIFF(SECOND,created_at,expires_at)<=600),
@@ -101,6 +111,8 @@ BEGIN
   SELECT agent_id INTO locked_agent FROM customer_security_agent_locks
     WHERE tenant_id=NEW.tenant_id AND agent_id=NEW.agent_id FOR UPDATE;
   IF NEW.state<>'queued' OR NEW.job_id IS NOT NULL OR NEW.claimed_at IS NOT NULL OR NEW.link_delivered_at IS NOT NULL
+    OR NOT EXISTS (SELECT 1 FROM customer_security_orders WHERE id=NEW.order_id AND tenant_id=NEW.tenant_id
+      AND agent_id=NEW.agent_id AND state='accepted' AND superseded_by_id IS NULL)
     OR EXISTS (SELECT 1 FROM bitdefender_deployments WHERE tenant_id=NEW.tenant_id AND agent_id=NEW.agent_id
       AND (state NOT IN ('succeeded','failed','canceled') OR (link_delivered_at IS NOT NULL AND installer_exit_code IS NULL))) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Prior installation requires review';
@@ -157,6 +169,14 @@ BEGIN
     OR NEW.issuer_subject<>OLD.issuer_subject OR NEW.issuer_session_version<>OLD.issuer_session_version
     OR NEW.issuer_role<>OLD.issuer_role OR NEW.device_identity_sha256<>OLD.device_identity_sha256
     OR NEW.reference<>OLD.reference OR NEW.request_hash<>OLD.request_hash OR NEW.created_at<>OLD.created_at
+    OR NOT (NEW.commercial_root_id<=>OLD.commercial_root_id) OR NOT (NEW.predecessor_id<=>OLD.predecessor_id)
+    OR (OLD.superseded_by_id IS NOT NULL AND NOT (NEW.superseded_by_id<=>OLD.superseded_by_id))
+    OR (NEW.superseded_by_id IS NOT NULL AND OLD.superseded_by_id IS NULL AND NOT EXISTS (
+      SELECT 1 FROM customer_security_orders successor WHERE successor.id=NEW.superseded_by_id
+        AND successor.predecessor_id=OLD.id AND successor.tenant_id=OLD.tenant_id AND successor.client_id=OLD.client_id
+        AND successor.agent_id=OLD.agent_id AND successor.customer_id=OLD.customer_id
+        AND successor.device_identity_sha256=OLD.device_identity_sha256
+        AND successor.commercial_root_id=COALESCE(OLD.commercial_root_id,OLD.id)))
     OR NEW.expires_at>OLD.expires_at
     OR (OLD.plan_json IS NOT NULL AND (NOT (NEW.plan_json<=>OLD.plan_json) OR NOT (NEW.plan_reference<=>OLD.plan_reference) OR NOT (NEW.plan_hash<=>OLD.plan_hash)))
     OR (OLD.quote_json IS NOT NULL AND (NOT (NEW.quote_json<=>OLD.quote_json) OR NOT (NEW.approval_fingerprint<=>OLD.approval_fingerprint) OR NEW.expires_at<>OLD.expires_at))

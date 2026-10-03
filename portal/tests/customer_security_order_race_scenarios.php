@@ -9,7 +9,7 @@ function order_ready_fixture():array {
     mp_cso_accept($p,$s,$approval,$transport);mp_cso_fulfill($p,$s,$review['reference'],$transport);mp_cso_fulfill($p,$s,$review['reference'],$transport);
     return [$device,$approval];
 }
-function order_race(array $device,array $approval,string $action):array {
+function order_race(array $device,array $approval,string $action,?array $competing=null):array {
     global $p,$s,$remote,$root;
     $row=mp_cso_get($p,$s,$approval['reference']);$receipt=null;
     foreach($remote->receipts as $candidate)if($candidate['reference']===$row['commercial_reference'])$receipt=$candidate;
@@ -17,6 +17,12 @@ function order_race(array $device,array $approval,string $action):array {
         'status'=>['ok'=>true,'state'=>'accepted','order'=>$receipt,'fulfillment_authorized'=>true],
         'validate-installation'=>['operation'=>json_decode($row['gateway_json'],true)],
         'installation-link'=>['installation_url'=>'https://download.invalid/customer-private-never-persist']]];
+    if($action==='renew') {
+        $fixture['approvals']=['1'=>$approval,'2'=>$competing];
+        $prior=tenant_query($p,'SELECT gateway_json FROM customer_security_orders WHERE tenant_id=? AND id=?',[$s['tenant_id'],$row['predecessor_id']])->fetchColumn();
+        $fixture['responses']['activation-status']=['state'=>'not_activated','operation'=>null];
+        $fixture['responses']['authorize-existing']=['operation'=>json_decode($prior,true)];
+    }
     if($action==='link') {
         $job=$p->query('SELECT * FROM jobs WHERE agent_id='.(int)$device['id'])->fetch(PDO::FETCH_ASSOC);
         $fixture['job_id']=(int)$job['id'];$payload=json_decode($job['payload'],true);

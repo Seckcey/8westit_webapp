@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/customer_security_orders.php';
 require_once __DIR__.'/jobs.php';
+require_once __DIR__.'/customer_security_order_recovery.php';
 
 function mp_cso_dispatch(PDO $pdo,array $scope,string $action,array $input,?callable $transport=null): array
 {

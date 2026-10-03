@@ -91,6 +91,27 @@
                     "extra": "",
                     "collation": "ascii_bin"
                 },
+                "commercial_root_id": {
+                    "type": "bigint unsigned",
+                    "nullable": true,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "predecessor_id": {
+                    "type": "bigint unsigned",
+                    "nullable": true,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "superseded_by_id": {
+                    "type": "bigint unsigned",
+                    "nullable": true,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
                 "plan_reference": {
                     "type": "char(32)",
                     "nullable": true,
@@ -195,6 +216,13 @@
                     "default": null,
                     "extra": "",
                     "collation": ""
+                },
+                "commercial_owner_reference": {
+                    "type": "char(32)",
+                    "nullable": true,
+                    "default": null,
+                    "extra": "stored generated",
+                    "collation": "ascii_bin"
                 }
             },
             "indexes": {
@@ -222,6 +250,30 @@
                         "client_id"
                     ]
                 },
+                "fk_cso_predecessor": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "predecessor_id"
+                    ]
+                },
+                "fk_cso_root": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "commercial_root_id"
+                    ]
+                },
+                "fk_cso_successor": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "superseded_by_id"
+                    ]
+                },
                 "ix_cso_device": {
                     "unique": false,
                     "type": "BTREE",
@@ -239,7 +291,7 @@
                     "visible": true,
                     "columns": [
                         "tenant_id",
-                        "commercial_reference"
+                        "commercial_owner_reference"
                     ]
                 },
                 "uq_cso_reference": {
@@ -286,6 +338,42 @@
                     "update_rule": "NO ACTION",
                     "delete_rule": "RESTRICT"
                 },
+                "fk_cso_predecessor": {
+                    "columns": [
+                        "predecessor_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "customer_security_orders",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                },
+                "fk_cso_root": {
+                    "columns": [
+                        "commercial_root_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "customer_security_orders",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                },
+                "fk_cso_successor": {
+                    "columns": [
+                        "superseded_by_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "customer_security_orders",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                },
                 "fk_cso_tenant": {
                     "columns": [
                         "tenant_id"
@@ -308,6 +396,10 @@
                     "enforced": true,
                     "clause": "((`expires_at` > `created_at`) and (timestampdiff(SECOND,`created_at`,`expires_at`) <= 600))"
                 },
+                "ck_cso_lineage": {
+                    "enforced": true,
+                    "clause": "(((`commercial_root_id` is null) and (`predecessor_id` is null)) or ((`commercial_root_id` is not null) and (`predecessor_id` is not null)))"
+                },
                 "ck_cso_role": {
                     "enforced": true,
                     "clause": "(`issuer_role` in (_ascii\\'client_owner\\',_ascii\\'client_admin\\'))"
@@ -320,7 +412,9 @@
             "triggers": [
                 "cso_guard_order_facts"
             ],
-            "generated": []
+            "generated": {
+                "commercial_owner_reference": "(case when (`commercial_root_id` is null) then `commercial_reference` else NULL end)"
+            }
         },
         "customer_security_installations": {
             "exists": true,
@@ -670,7 +764,7 @@
             "EVENT_MANIPULATION": "INSERT",
             "EVENT_OBJECT_TABLE": "customer_security_installations",
             "ACTION_TIMING": "BEFORE",
-            "ACTION_STATEMENT": "BEGIN\n  DECLARE locked_agent INT UNSIGNED;\n  INSERT INTO customer_security_agent_locks (tenant_id,agent_id) VALUES (NEW.tenant_id,NEW.agent_id)\n    ON DUPLICATE KEY UPDATE agent_id=agent_id;\n  SELECT agent_id INTO locked_agent FROM customer_security_agent_locks\n    WHERE tenant_id=NEW.tenant_id AND agent_id=NEW.agent_id FOR UPDATE;\n  IF NEW.state<>'queued' OR NEW.job_id IS NOT NULL OR NEW.claimed_at IS NOT NULL OR NEW.link_delivered_at IS NOT NULL\n    OR EXISTS (SELECT 1 FROM bitdefender_deployments WHERE tenant_id=NEW.tenant_id AND agent_id=NEW.agent_id\n      AND (state NOT IN ('succeeded','failed','canceled') OR (link_delivered_at IS NOT NULL AND installer_exit_code IS NULL))) THEN\n    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Prior installation requires review';\n  END IF;\nEND"
+            "ACTION_STATEMENT": "BEGIN\n  DECLARE locked_agent INT UNSIGNED;\n  INSERT INTO customer_security_agent_locks (tenant_id,agent_id) VALUES (NEW.tenant_id,NEW.agent_id)\n    ON DUPLICATE KEY UPDATE agent_id=agent_id;\n  SELECT agent_id INTO locked_agent FROM customer_security_agent_locks\n    WHERE tenant_id=NEW.tenant_id AND agent_id=NEW.agent_id FOR UPDATE;\n  IF NEW.state<>'queued' OR NEW.job_id IS NOT NULL OR NEW.claimed_at IS NOT NULL OR NEW.link_delivered_at IS NOT NULL\n    OR NOT EXISTS (SELECT 1 FROM customer_security_orders WHERE id=NEW.order_id AND tenant_id=NEW.tenant_id\n      AND agent_id=NEW.agent_id AND state='accepted' AND superseded_by_id IS NULL)\n    OR EXISTS (SELECT 1 FROM bitdefender_deployments WHERE tenant_id=NEW.tenant_id AND agent_id=NEW.agent_id\n      AND (state NOT IN ('succeeded','failed','canceled') OR (link_delivered_at IS NOT NULL AND installer_exit_code IS NULL))) THEN\n    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Prior installation requires review';\n  END IF;\nEND"
         },
         "cso_guard_customer_job_insert": {
             "EVENT_MANIPULATION": "INSERT",
@@ -706,7 +800,7 @@
             "EVENT_MANIPULATION": "UPDATE",
             "EVENT_OBJECT_TABLE": "customer_security_orders",
             "ACTION_TIMING": "BEFORE",
-            "ACTION_STATEMENT": "BEGIN\n  IF NEW.tenant_id<>OLD.tenant_id OR NEW.client_id<>OLD.client_id OR NEW.agent_id<>OLD.agent_id\n    OR NEW.customer_id<>OLD.customer_id OR NEW.identity_tenant_slug<>OLD.identity_tenant_slug\n    OR NEW.issuer_subject<>OLD.issuer_subject OR NEW.issuer_session_version<>OLD.issuer_session_version\n    OR NEW.issuer_role<>OLD.issuer_role OR NEW.device_identity_sha256<>OLD.device_identity_sha256\n    OR NEW.reference<>OLD.reference OR NEW.request_hash<>OLD.request_hash OR NEW.created_at<>OLD.created_at\n    OR NEW.expires_at>OLD.expires_at\n    OR (OLD.plan_json IS NOT NULL AND (NOT (NEW.plan_json<=>OLD.plan_json) OR NOT (NEW.plan_reference<=>OLD.plan_reference) OR NOT (NEW.plan_hash<=>OLD.plan_hash)))\n    OR (OLD.quote_json IS NOT NULL AND (NOT (NEW.quote_json<=>OLD.quote_json) OR NOT (NEW.approval_fingerprint<=>OLD.approval_fingerprint) OR NEW.expires_at<>OLD.expires_at))\n    OR (OLD.commercial_reference IS NOT NULL AND (NOT (NEW.commercial_reference<=>OLD.commercial_reference) OR NOT (NEW.commercial_receipt_hash<=>OLD.commercial_receipt_hash) OR NOT (NEW.accepted_at<=>OLD.accepted_at)))\n    OR (OLD.state='accepted' AND NEW.state<>'accepted') THEN\n    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Customer order approval facts are immutable';\n  END IF;\nEND"
+            "ACTION_STATEMENT": "BEGIN\n  IF NEW.tenant_id<>OLD.tenant_id OR NEW.client_id<>OLD.client_id OR NEW.agent_id<>OLD.agent_id\n    OR NEW.customer_id<>OLD.customer_id OR NEW.identity_tenant_slug<>OLD.identity_tenant_slug\n    OR NEW.issuer_subject<>OLD.issuer_subject OR NEW.issuer_session_version<>OLD.issuer_session_version\n    OR NEW.issuer_role<>OLD.issuer_role OR NEW.device_identity_sha256<>OLD.device_identity_sha256\n    OR NEW.reference<>OLD.reference OR NEW.request_hash<>OLD.request_hash OR NEW.created_at<>OLD.created_at\n    OR NOT (NEW.commercial_root_id<=>OLD.commercial_root_id) OR NOT (NEW.predecessor_id<=>OLD.predecessor_id)\n    OR (OLD.superseded_by_id IS NOT NULL AND NOT (NEW.superseded_by_id<=>OLD.superseded_by_id))\n    OR (NEW.superseded_by_id IS NOT NULL AND OLD.superseded_by_id IS NULL AND NOT EXISTS (\n      SELECT 1 FROM customer_security_orders successor WHERE successor.id=NEW.superseded_by_id\n        AND successor.predecessor_id=OLD.id AND successor.tenant_id=OLD.tenant_id AND successor.client_id=OLD.client_id\n        AND successor.agent_id=OLD.agent_id AND successor.customer_id=OLD.customer_id\n        AND successor.device_identity_sha256=OLD.device_identity_sha256\n        AND successor.commercial_root_id=COALESCE(OLD.commercial_root_id,OLD.id)))\n    OR NEW.expires_at>OLD.expires_at\n    OR (OLD.plan_json IS NOT NULL AND (NOT (NEW.plan_json<=>OLD.plan_json) OR NOT (NEW.plan_reference<=>OLD.plan_reference) OR NOT (NEW.plan_hash<=>OLD.plan_hash)))\n    OR (OLD.quote_json IS NOT NULL AND (NOT (NEW.quote_json<=>OLD.quote_json) OR NOT (NEW.approval_fingerprint<=>OLD.approval_fingerprint) OR NEW.expires_at<>OLD.expires_at))\n    OR (OLD.commercial_reference IS NOT NULL AND (NOT (NEW.commercial_reference<=>OLD.commercial_reference) OR NOT (NEW.commercial_receipt_hash<=>OLD.commercial_receipt_hash) OR NOT (NEW.accepted_at<=>OLD.accepted_at)))\n    OR (OLD.state='accepted' AND NEW.state<>'accepted') THEN\n    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Customer order approval facts are immutable';\n  END IF;\nEND"
         }
     }
 }

@@ -91,8 +91,8 @@ function mp_cso_request(array $config,string $service,string $action,array $scop
 {
     if (($scope['tenant_key']??'')!=='8west' || !mp_security_gateway_reference_valid($scope['customer_id']??null,'customer')) mp_cso_fail();
     $stamp=(string)time(); $nonce=bin2hex(random_bytes(16));
-    if ($service==='coastmark' && in_array($action,['quote','accept','status'],true)) {
-        $keys=match($action) {'quote'=>['request_key','offer_code','fulfillment_spec_sha256'],'accept'=>['request_key','reference','quote_hash'],'status'=>['reference']};
+    if ($service==='coastmark' && in_array($action,['quote','accept','status','resolve'],true)) {
+        $keys=match($action) {'quote'=>['request_key','offer_code','fulfillment_spec_sha256'],'accept'=>['request_key','reference','quote_hash'],'status'=>['reference'],'resolve'=>['request_key']};
         if (!suite_revocation_exact_keys($input,$keys)) mp_cso_fail('invalid_request',400);
         $path=MP_CSO_CM_PATH;
         $body=json_encode(['version'=>1,'action'=>$action,'scope'=>$scope,'input'=>$input],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
@@ -100,7 +100,7 @@ function mp_cso_request(array $config,string $service,string $action,array $scop
         $headers=['X-Order-Timestamp: '.$stamp,'X-Order-Nonce: '.$nonce,
             'X-Order-Signature: '.hash_hmac('sha256',$preimage,$config[$service]['secret'])];
         $limit=4096;
-    } elseif ($service==='gateway' && in_array($action,['plan','fulfill','status','validate-installation','installation-evidence','installation-link'],true)) {
+    } elseif ($service==='gateway' && in_array($action,['plan','fulfill','status','validate-installation','installation-evidence','installation-link','replan','authorize-existing','activation-status'],true)) {
         if (!suite_revocation_exact_keys($input,$action==='plan'?[]:['plan_reference','receipt'])) mp_cso_fail('invalid_request',400);
         $path='/v1/tenants/8west/customers/'.$scope['customer_id'].'/security-orders/'.$action;
         $body=json_encode(['scope'=>$scope]+$input,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
@@ -110,7 +110,7 @@ function mp_cso_request(array $config,string $service,string $action,array $scop
     } else mp_cso_fail('invalid_request',400);
     if (strlen($body)>$limit) mp_cso_fail('invalid_request',400);
     $headers[]='Content-Type: application/json'; $headers[]='Accept: application/json';
-    $timeout=$service==='gateway' && in_array($action,['plan','fulfill','installation-evidence','installation-link'],true)?65:15;
+    $timeout=$service==='gateway' && in_array($action,['plan','fulfill','installation-evidence','installation-link','replan','authorize-existing'],true)?65:15;
     $maxBytes=$action==='installation-evidence'?1048576:32768;
     try { $r=($transport??'mp_security_gateway_transport')($config[$service]['origin'].$path,$headers,$timeout,$maxBytes,'POST',$body); }
     catch (Throwable) { mp_cso_fail('order_service_unavailable',503); }
@@ -122,17 +122,24 @@ function mp_cso_request(array $config,string $service,string $action,array $scop
     return $data;
 }
 
-function mp_cso_plan(array $r,array $scope,int $now): array
+function mp_cso_plan(array $r,array $scope,int $now,?array $recovery=null): array
 {
     $p=$r['plan']??null;
     if (!suite_revocation_exact_keys($r,['plan']) || !is_array($p)
-        || !suite_revocation_exact_keys($p,['version','reference','scope','profile','company_name','company_ref','mapping_revision',
-            'create_company','package','package_ref','package_facts_hash','create_package','provider_fingerprint','observed_at','expires_at','hash'])
+        || !suite_revocation_exact_keys($p,array_merge(['version','reference','scope','profile','company_name','company_ref','mapping_revision',
+            'create_company','package','package_ref','package_facts_hash','create_package','provider_fingerprint','observed_at','expires_at','hash'],$recovery===null?[]:['recovery']))
         || $p['version']!==1 || !mp_cso_hex($p['reference'],32) || $p['scope']!==$scope || $p['profile']!=='secure-plus-windows-v1'
         || $p['company_name']!=='8 West '.$scope['customer_id'] || !mp_cso_hex($p['hash']) || !mp_cso_hex($p['provider_fingerprint'])
         || !is_bool($p['create_company']) || !is_bool($p['create_package'])
         || ($observed=mp_cso_time($p['observed_at']))===null || ($expires=mp_cso_time($p['expires_at']))===null
         || $observed>$now || $expires<=$now || $expires-$observed>600 || $expires<=$observed) mp_cso_fail();
+    if ($recovery!==null) {
+        $lineage=$p['recovery'];
+        if (!is_array($lineage) || !suite_revocation_exact_keys($lineage,['version','order_reference','receipt_sha256','original_plan_reference','previous_plan_reference'])
+            || $lineage['version']!==1 || !mp_cso_hex($lineage['previous_plan_reference'],32)
+            || $lineage['order_reference']!==$recovery['commercial_reference'] || $lineage['receipt_sha256']!==$recovery['commercial_receipt_hash']
+            || $lineage['original_plan_reference']!==$recovery['plan_reference']) mp_cso_fail();
+    }
     if ($p['create_company'] ? ($p['company_ref']!=='' || $p['mapping_revision']!==0 || !$p['create_package'])
         : (!mp_security_gateway_reference_valid($p['company_ref'],'company') || $p['mapping_revision']!==1)) mp_cso_fail();
     if ($p['create_package'] ? ($p['package_ref']!=='' || $p['package_facts_hash']!=='')
