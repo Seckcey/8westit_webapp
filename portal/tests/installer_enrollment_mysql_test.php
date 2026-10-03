@@ -5,6 +5,18 @@ define('MP_INSTALLER_ENROLLMENT_TEST_BOOTSTRAP',true);
 require __DIR__.'/customer_portal_mysql_test.php';
 require $root.'/lib/installer_enrollment.php';
 copy(__DIR__.'/../public/installer_enrollment.php',$root.'/public/installer_enrollment.php');
+copy(__DIR__.'/../public/installer_manifest.php',$root.'/public/installer_manifest.php');
+mkdir($root.'/installers',0700);
+copy(__DIR__.'/../../agent/signing/signing-manifest.json',$root.'/installers/signing-manifest.json');
+$fakeMsi='SYNTHETIC-TEST-ONLY-NOT-AN-INSTALLER';$records=[];
+foreach(['lite','full'] as $variant){
+ file_put_contents($root.'/installers/agent-template-'.$variant.'.msi',$fakeMsi);
+ $records[]=['variant'=>$variant,'filename'=>'agent-template-'.$variant.'.msi','sizeBytes'=>strlen($fakeMsi),'sha256'=>hash('sha256',$fakeMsi),
+  'signature'=>['status'=>'Valid','signerSubject'=>'CN=Synthetic test','thumbprint'=>str_repeat('A',40),'digestAlgorithm'=>'SHA256','timestamp'=>null]];
+}
+file_put_contents($root.'/installers/immutable-artifact-evidence.json',json_encode(['kind'=>'milepost-immutable-artifact-evidence','schemaVersion'=>'1.0.0','artifacts'=>$records]));
+$config['installer_delivery']['allowed_thumbprints']=[str_repeat('A',40)];
+file_put_contents($root.'/config/config.php','<?php return '.var_export($config,true).';');
 $grant=mp_cp_enrollment_create($p,$cfg,$scope,['request_key'=>str_repeat('1',32),'platform'=>'windows'],$now);
 $key=$p->query('SELECT * FROM enrollment_keys')->fetch();$keyId=(int)$key['id'];
 $fresh=['phase'=>'preflight','agent_uid'=>'','auth_token'=>'','proof'=>''];
@@ -50,13 +62,19 @@ $listener=stream_socket_server('tcp://127.0.0.1:0',$errno,$errstr);$address=stre
 $process=proc_open([PHP_BINARY,'-S',$address,'-t',$root.'/public'],[0=>['pipe','r'],1=>['file',$root.'/http.log','a'],2=>['file',$root.'/http.log','a']],$pipes);fclose($pipes[0]);
 try{
  for($i=0;$i<50;$i++){$sock=@stream_socket_client('tcp://'.$address,$errno,$errstr,0.1);if($sock){fclose($sock);break;}usleep(20000);}
- $call=static function(array $request,?string $ticket,string $method='POST',string $query='')use($address):array{
+ $call=static function(array $request,?string $ticket,string $method='POST',string $query='',string $route='installer_enrollment.php')use($address):array{
   $headers="Content-Type: application/json\r\n".($ticket!==null?'Authorization: Milepost-Install '.$ticket:'');
   $context=stream_context_create(['http'=>['method'=>$method,'header'=>$headers,'content'=>json_encode($request),'ignore_errors'=>true,'timeout'=>5,'follow_location'=>0]]);
-  $out=file_get_contents('http://'.$address.'/installer_enrollment.php'.$query,false,$context);preg_match('~HTTP/\S+ ([0-9]+)~',$http_response_header[0]??'',$m);
+  $out=file_get_contents('http://'.$address.'/'.$route.$query,false,$context);preg_match('~HTTP/\S+ ([0-9]+)~',$http_response_header[0]??'',$m);
   return [(int)($m[1]??0),json_decode($out,true,16,JSON_THROW_ON_ERROR),$http_response_header];
  };
  $ticket=id_make_install_ticket(id_derive_subkey($config['app_secret']),$key2,3600,time());
+ [$status,$manifestReply]=$call([],$ticket,'GET','','installer_manifest.php');
+ cp_check($status===200&&($manifestReply['customer_enrollment_verification']??null)===true,'actual customer manifest requires ownership verification through tenant boundary');
+ $p->prepare('INSERT INTO enrollment_keys(client_id,key_value) VALUES(10,?)')->execute([str_repeat('9',64)]);$staffId=(int)$p->lastInsertId();
+ $staffTicket=id_make_install_ticket(id_derive_subkey($config['app_secret']),$staffId,3600,time());
+ [$status,$staffManifest]=$call([],$staffTicket,'GET','','installer_manifest.php');
+ cp_check($status===200&&!array_key_exists('customer_enrollment_verification',$staffManifest),'actual technician manifest retains established flow');
  [$status,$reply,$headers]=$call($fresh,$ticket);cp_check($status===200&&$reply['state']==='fresh','real HTTP valid ticket preflight');
  cp_check(str_contains(strtolower(implode('\n',$headers)),'no-store'),'HTTP verification cannot be cached');
  cp_check($call($fresh,null)[0]===401,'missing header ticket refuses');cp_check($call($fresh,null,'POST','?ticket='.urlencode($ticket))[0]===401,'query ticket refuses');

@@ -67,8 +67,9 @@ function mp_ie_check(PDO $pdo,int $keyId,array $request,int $now):array
         $empty=$request['agent_uid']===''&&$request['auth_token']==='';
         $agent=null;
         if(!$empty){
-            $q=tenant_query($pdo,'SELECT id,agent_uid,last_seen_at FROM agents WHERE tenant_id=? AND client_id=? AND agent_uid=? AND auth_token_hash=? AND is_archived=0 FOR UPDATE',
-                [$tenant,$g['client_id'],$request['agent_uid'],hash('sha256',$request['auth_token'])]);$agent=$q->fetch(PDO::FETCH_ASSOC);
+            // Agents use explicit authenticated ownership predicates, outside the scoped-table seam.
+            $q=$pdo->prepare('SELECT id,agent_uid,last_seen_at FROM agents WHERE tenant_id=? AND client_id=? AND agent_uid=? AND auth_token_hash=? AND is_archived=0 FOR UPDATE');
+            $q->execute([$tenant,$g['client_id'],$request['agent_uid'],hash('sha256',$request['auth_token'])]);$agent=$q->fetch(PDO::FETCH_ASSOC);
             if(!$agent||$request['agent_uid']===''||$request['auth_token']==='')throw new CustomerPortalRefused('existing_identity',409);
         }
         if($request['phase']==='preflight'){
