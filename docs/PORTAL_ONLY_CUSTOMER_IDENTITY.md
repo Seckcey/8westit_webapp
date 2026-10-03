@@ -6,6 +6,10 @@ mode. It does not create an owner account, send email, activate reports or creat
 Production coverage still requires reviewed ID projection, lifecycle admission and Safeharbor
 binding evidence for each immutable customer UUID.
 
+The [producer release record](PORTAL_ONLY_MILEPOST_RELEASE_2026_10_03.md) documents
+the verified October 3 migration/source deployment and restored customer writers.
+Its six-customer activation phase remains separate from release completion.
+
 Use `portal/cron/managed_customer_operator.php upgrade-identity` with the existing exact
 tenant, client ID, customer UUID, expected name/version and identity slug, plus
 `--portal-only=true`. Start with `--mode=plan`; apply only the returned exact confirmation
@@ -59,12 +63,16 @@ dispatcher credentials, current allowlists, HTTPS endpoint and dedicated HMAC se
 the real worker can send and acknowledge both schemas before resuming it. Review the six
 target businesses separately; never choose a slug or tenant by a display-name/email guess.
 
-During the closed write window, restore the complete verified old state if the upgrade
-cannot be completed. After new events are accepted, preserve immutable history and repair
-forward. Reverting the producer alone leaves schema 3 outbox rows that the old sender cannot
-deliver. Pause it while recovering; do not rewrite events, fabricate a contact, or restore an
-old snapshot over later writes. ID has its own v4 guard/routine rollback boundary documented
-in its `docs/portal-only-customer-identity.md`.
+During the closed write window, use only the reviewed recovery for that exact release.
+The October 3 producer packet permits its rehearsed metadata-only inverse solely with
+original source, complete protected snapshot evidence and unchanged target/ID rows and
+dependencies; it keeps customer writers closed for review. A full preparation backup is
+disaster evidence, not permission to replace newer telemetry. Once reopening begins or
+new events are accepted, preserve immutable history and repair forward. Reverting the
+producer alone leaves schema 3 outbox rows that the old sender cannot deliver. Do not
+rewrite events, fabricate a contact, or restore an old snapshot over later writes. ID has
+its own v4 guard/routine rollback boundary documented in
+`docs/portal-only-customer-identity.md`.
 
 ## Checks
 
