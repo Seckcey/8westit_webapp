@@ -355,6 +355,123 @@ mcil_mysql_check($restrictedResult === ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0
     'runtime MySQL worker connection succeeds only with tenant/binding reads and delivery-column updates');
 $restricted = null;
 
+// Upgrade the exact legacy schema and prove explicit portal-only history on MySQL.
+$legacyRows = $pdo->query('SELECT * FROM managed_customer_identity_outbox ORDER BY id')->fetchAll();
+$applySql = static function (string $source) use ($pdo): void {
+    $delimiter = ';'; $buffer = '';
+    foreach (preg_split('/\R/', $source) ?: [] as $line) {
+        if (preg_match('/^\s*DELIMITER\s+(\S+)\s*$/i', $line, $match)) {
+            if (trim($buffer) !== '') throw new RuntimeException('SQL delimiter boundary');
+            $delimiter = $match[1]; continue;
+        }
+        $buffer .= $line . "\n";
+        if (str_ends_with(rtrim($buffer), $delimiter)) {
+            $pdo->exec(substr(rtrim($buffer), 0, -strlen($delimiter))); $buffer = '';
+        }
+    }
+    if (trim($buffer) !== '') throw new RuntimeException('SQL unterminated');
+};
+$pdo->exec("CREATE TABLE users (id INT UNSIGNED NOT NULL PRIMARY KEY,tenant_id INT UNSIGNED NOT NULL,
+    is_active TINYINT NOT NULL,role VARCHAR(32) NOT NULL,suite_subject VARCHAR(64) NULL) ENGINE=InnoDB");
+$applySql((string)file_get_contents($repoRoot.'/portal/db/migrations/2026-09-23_managed_providers.sql'));
+$portalSql = (string)file_get_contents($repoRoot.'/portal/db/migrations/2026-10-03_portal_only_customer_identity.sql');
+// Production retains four guards from the original migration principal and a
+// later provider guard owned by the privileged migration principal.
+$legacyAccount="'qygiabte_8westit_admin'@'localhost'";
+$admin->exec("CREATE USER $legacyAccount ACCOUNT LOCK");
+$admin->exec("GRANT SELECT,TRIGGER ON $quotedSchema.* TO $legacyAccount");
+register_shutdown_function(static function () use (&$admin,$legacyAccount): void {
+    if($admin instanceof PDO) $admin->exec("DROP USER IF EXISTS $legacyAccount");
+});
+$legacyDefinitions=[];
+foreach(['trg_mci_binding_no_delete','trg_mci_binding_no_update','trg_mci_outbox_business_immutable','trg_mci_outbox_no_delete'] as $legacyIndex=>$legacyGuard) {
+    $definition=$pdo->query('SHOW CREATE TRIGGER '.$legacyGuard)->fetch()['SQL Original Statement'];
+    $definition=preg_replace('/DEFINER=`[^`]+`@`[^`]+`/', 'DEFINER=`qygiabte_8westit_admin`@`localhost`', $definition, 1, $changed);
+    if($changed!==1) throw new RuntimeException('Legacy definer fixture unavailable');
+    $legacyDefinitions[$legacyGuard]=$definition;
+    $pdo->exec('DROP TRIGGER '.$legacyGuard); $pdo->exec($definition);
+    if($legacyIndex===0) {
+        $partialRefused=false;
+        try {$applySql($portalSql);} catch(PDOException $error) {
+            $partialRefused=str_contains($error->getMessage(),'portal_identity_legacy_definer_drift');
+        }
+        mcil_mysql_check($partialRefused,'migration rejects a partially mixed immutable-guard ownership group');
+    }
+}
+$changedGuard=str_replace('SIGNAL SQLSTATE','/* unexpected body */ SIGNAL SQLSTATE',$definition);
+if($changedGuard===$definition) throw new RuntimeException('Guard drift fixture unavailable');
+$pdo->exec('DROP TRIGGER '.$legacyGuard); $pdo->exec($changedGuard);
+$bodyRefused=false;
+try {$applySql($portalSql);} catch(PDOException $error) {
+    $bodyRefused=str_contains($error->getMessage(),'portal_identity_guard_drift');
+}
+mcil_mysql_check($bodyRefused,'migration refuses a changed guard even with the verified legacy definer');
+$pdo->exec('DROP TRIGGER '.$legacyGuard); $pdo->exec($definition);
+$unexpectedAccount="'portal_unexpected_guard'@'localhost'";
+$admin->exec("CREATE USER $unexpectedAccount ACCOUNT LOCK");
+$admin->exec("GRANT SELECT,TRIGGER ON $quotedSchema.* TO $unexpectedAccount");
+register_shutdown_function(static function () use (&$admin,$unexpectedAccount): void {
+    if($admin instanceof PDO) $admin->exec("DROP USER IF EXISTS $unexpectedAccount");
+});
+foreach($legacyDefinitions as $guardName=>$guardDefinition) {
+    $pdo->exec('DROP TRIGGER '.$guardName);
+    $pdo->exec(str_replace('DEFINER=`qygiabte_8westit_admin`@`localhost`','DEFINER=`portal_unexpected_guard`@`localhost`',$guardDefinition));
+}
+$unexpectedRefused=false;
+try {$applySql($portalSql);} catch(PDOException $error) {
+    $unexpectedRefused=str_contains($error->getMessage(),'portal_identity_legacy_definer_drift');
+}
+mcil_mysql_check($unexpectedRefused,'migration rejects a uniform but unrecognized guard principal');
+foreach($legacyDefinitions as $guardName=>$guardDefinition) {
+    $pdo->exec('DROP TRIGGER '.$guardName); $pdo->exec($guardDefinition);
+}
+$ddlOffset=strpos($portalSql,"\nALTER TABLE ");
+if($ddlOffset===false) throw new RuntimeException('Migration DDL boundary missing');
+$applySql(substr($portalSql,0,$ddlOffset));
+$pdo->exec('DROP TRIGGER trg_mci_outbox_insert_guard');
+$applySql($portalSql); $applySql($portalSql);
+mcil_mysql_check($legacyRows === $pdo->query('SELECT * FROM managed_customer_identity_outbox ORDER BY id')->fetchAll(),
+    'portal-only migration replays without changing previous immutable events or delivery evidence');
+$portalClient = $write(1, static fn(PDO $tx): int => mp_managed_customer_create_client($tx,1,'Portal SQL Fixture'));
+$portalCustomer = (string)$pdo->query("SELECT suite_customer_id FROM clients WHERE id=$portalClient")->fetchColumn();
+$upgradePortal = static fn(PDO $tx, bool $apply): array => mp_managed_customer_identity_upgrade_client(
+    $tx,1,$portalClient,$portalCustomer,'Portal SQL Fixture',1,'portal-sql-fixture',null,null,$apply
+);
+$write(1, static fn(PDO $tx): array => $upgradePortal($tx,false));
+$write(1, static fn(PDO $tx): array => $upgradePortal($tx,true));
+$write(1, static fn(PDO $tx): array => $upgradePortal($tx,true));
+$write(1, static fn(PDO $tx): array => mp_managed_customer_identity_rename_client($tx,1,$portalClient,'Portal SQL Fixture',1,'Portal SQL Renamed'));
+$write(1, static fn(PDO $tx): array => mp_managed_customer_identity_delete_client($tx,1,$portalClient));
+$portalBodies = $pdo->query('SELECT payload_json FROM managed_customer_identity_outbox WHERE suite_customer_id='.$pdo->quote($portalCustomer).' ORDER BY source_version')->fetchAll(PDO::FETCH_COLUMN);
+$portalEvents = array_map(static fn(string $raw): array => json_decode($raw,true,16,JSON_THROW_ON_ERROR),$portalBodies);
+mcil_mysql_check(count($portalEvents)===3 && array_column($portalEvents,'schema_version')===[3,3,3]
+    && array_column($portalEvents,'weekly_report_email')===[null,null,null]
+    && array_column($portalEvents,'owner_invite_email')===[null,null,null]
+    && array_column($portalEvents,'status')===['active','active','inactive'],
+    'MySQL upgrade, exact replay, rename and delete retain null-contact history');
+$portalSender = static function (string $raw, ?string &$error, ?int &$status): bool {
+    $event=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
+    $ack=['ok'=>true,'schema_version'=>$event['schema_version'],'provider_tenant_slug'=>$event['provider_tenant_slug'],
+        'customer_id'=>$event['customer_id'],'source_version'=>$event['source_version'],'event_id'=>$event['event_id'],
+        'status'=>$event['status'],'identity_tenant_slug'=>$event['identity_tenant_slug'],
+        'receipt_id'=>mp_managed_customer_identity_expected_receipt_id($raw,$event)];
+    $status=200; $error=mp_managed_customer_identity_validate_response(json_encode($ack,JSON_THROW_ON_ERROR),200,$raw,$event);
+    return $error===null;
+};
+$restricted = mp_managed_customer_identity_dispatch_database();
+$deliveries=[$dispatch($restricted,$portalSender),$dispatch($restricted,$portalSender),$dispatch($restricted,$portalSender)];
+mcil_mysql_check(array_column($deliveries,'sent')===[1,1,1], 'restricted sender delivers all three portal-only events in order');
+$restricted=null;
+$wrongMode=$portalEvents[0]; $wrongMode['schema_version']=2;
+mcil_mysql_check(!mp_managed_customer_identity_v2_payload_valid($wrongMode), 'null-contact event cannot downgrade to schema 2');
+$export = getenv('MILEPOST_PORTAL_TEST_WIRE_EXPORT') ?: '';
+if ($export !== '') {
+    $packet=[];
+    foreach($portalBodies as $raw) $packet[]=['body'=>$raw,'signature'=>mp_managed_customer_identity_sign_request($raw,str_repeat('a',64)),
+        'expected_receipt_id'=>mp_managed_customer_identity_expected_receipt_id($raw,json_decode($raw,true,16,JSON_THROW_ON_ERROR))];
+    if(file_put_contents($export,json_encode($packet,JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT)."\n")===false) throw new RuntimeException('Could not export synthetic wire proof');
+}
+
 mcil_mysql_check(tenant_bound() === null, 'MySQL lifecycle test clears tenant scope');
 
 echo "\n$passes passed, $failures failed\n";
