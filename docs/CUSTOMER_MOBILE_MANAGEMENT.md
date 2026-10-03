@@ -56,24 +56,25 @@ credential JSON contains the required `tenant_id`, `client_id`, and
 and readable by the application account. Never put it in this repository, browser,
 database, diagnostics, or chat.
 
-Before any provider request, a protected `permission_review` must match the
+Before any provider request, a protected `permission_review` with `status=approved` must match the
 credential's exact `tenant_id` and `client_id`, contain only
 `application_permissions => ['DeviceManagementManagedDevices.Read.All']`, and
 name a nonsecret `evidence_reference` for the operator's protected receipt.
-`checked_at` must be current and `expires_at` must be later than now and no more
-than 30 days after that check. Missing, expired, mismatched or broader review
-data fails closed before the token exchange; expiry is rechecked before returning
-inventory. The reference is a 1–128 character identifier using letters, numbers,
+`checked_at` records a valid historical check, never a future one. Missing,
+mismatched, explicitly revoked or contradictory evidence fails closed before
+the token exchange. An optional `review_due_at` is an operator reminder only;
+the runtime does not interpret it or expire inventory because the date passes.
+No scheduler is added. The reference is a 1–128 character identifier using letters, numbers,
 periods, underscores, colons or hyphens, starting with a letter or number.
 
 The operator independently reviews the dedicated application's configured API
 permissions and the consented grants on its enterprise application in the exact
 customer tenant, including absence of unrelated application/delegated grants.
 Record tenant/application identity, grant type/resource/permission, administrator
-consent, reviewer and time in that protected receipt. Refresh it at activation,
-application/grant changes and before expiry. This is operator evidence, not a
+consent, reviewer and time in that protected receipt. Review it at activation
+and application/grant changes. This is historical operator evidence, not a
 runtime guarantee that permissions have not changed since review. A changed or
-uncertain grant requires disabling the connection until reviewed. No additional
+uncertain grant requires setting the evidence `status` to `revoked` until reviewed. No additional
 directory permissions are requested to automate this check.
 
 OAuth uses only the configured tenant's pinned Microsoft TLS endpoint, the exact
@@ -85,6 +86,11 @@ of at most 16 KiB, a Bearer token type and integer `expires_in` between 31 and
 local response/expiry limits, not a claim about token internals. No bearer is
 cached, logged or returned. Microsoft Graph authorizes the read at runtime;
 provider refusal is distinct from the operator's permission review.
+
+This supersedes the initial proposal to hard-expire inventory permission evidence
+after 30 days. Actual credential/provider refusal and current customer revocation
+still stop access. Enrollment-method prerequisite reviews below retain their
+separate expiry rules; they control setup readiness, not inventory authorization.
 
 Graph requests use the stable v1.0 managedDevices collection, GET only, and a
 minimal `$select`. Pagination is confined to that exact Graph origin/path and a

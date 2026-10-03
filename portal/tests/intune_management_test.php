@@ -16,9 +16,9 @@ register_shutdown_function(static function () use ($credential,$root): void {
     unlink($credential); rmdir($root);
 });
 $binding = ['provider_slug'=>'8west','suite_customer_id'=>$uuid(1),'entra_tenant_id'=>$uuid(2),'credential_file'=>$credential];
-$permissionReview = ['tenant_id'=>$uuid(2),'client_id'=>$uuid(3),
+$permissionReview = ['status'=>'approved','tenant_id'=>$uuid(2),'client_id'=>$uuid(3),
     'application_permissions'=>['DeviceManagementManagedDevices.Read.All'],'evidence_reference'=>'synthetic-permission-review',
-    'checked_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-60),'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',time()+3600)];
+    'checked_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-60),'review_due_at'=>gmdate('Y-m-d\TH:i:s\Z',time()+3600)];
 $binding['permission_review'] = $permissionReview;
 $config = ['bindings'=>['test'=>$binding]];
 im_check(mp_intune_binding($scope,$config)===$binding,'exact triple binding');
@@ -46,15 +46,13 @@ $noCall=static function(...$args)use(&$reviewCalls):array{$reviewCalls++;throw n
 im_check(im_refused(fn()=>mp_intune_devices($unreviewed,$root,$noCall))&&$reviewCalls===0,'missing permission review stops before token exchange');
 foreach ([
     ['tenant_id',$uuid(8)],['client_id',$uuid(8)],['application_permissions',[]],
+    ['status',null],['status','revoked'],['status','contradicted'],
     ['application_permissions',['DeviceManagementManagedDevices.ReadWrite.All']],
     ['application_permissions',['DeviceManagementManagedDevices.Read.All','User.Read.All']],
     ['application_permissions','DeviceManagementManagedDevices.Read.All'],
     ['evidence_reference',''],['evidence_reference',"receipt\nunsafe"],
     ['checked_at',gmdate('Y-m-d\TH:i:s\Z',time()+60)],
-    ['checked_at',gmdate('Y-m-d\TH:i:s\Z',time()-2592060)],
-    ['expires_at',gmdate('Y-m-d\TH:i:s\Z',time()-1)],
-    ['expires_at',gmdate('Y-m-d\TH:i:s\Z',time()+2592001)],
-    ['expires_at','invalid'],
+    ['checked_at','invalid'],
 ] as [$key,$value]) {
     $bad=$binding;$bad['permission_review'][$key]=$value;
     im_check(im_refused(fn()=>mp_intune_devices($bad,$root,$noCall))&&$reviewCalls===0,'invalid permission evidence stops exchange '.$key);
@@ -115,6 +113,11 @@ im_check($tokenRequest===['client_id'=>$values['client_id'],'client_secret'=>$va
 im_check($calls[1][2]===''&&$calls[1][3]===['Authorization: Bearer '.$opaque,'Accept: application/json']&&mp_intune_page_url($calls[1][1]),'opaque bearer forwarded only to pinned read collection');
 im_check($calls[0][4]===3000&&$calls[1][4]>0&&$calls[1][4]<=3000,'token and Graph timeouts remain bounded');
 im_check(!str_contains($calls[1][1],'serialNumber') && !str_contains($calls[1][1],'userPrincipalName'),'minimal Graph select');
+$reviewDue=$binding;$reviewDue['permission_review']['checked_at']='2020-01-01T00:00:00Z';
+$reviewDue['permission_review']['review_due_at']='2020-02-01T00:00:00Z';$before=count($calls);
+im_check(count(mp_intune_devices($reviewDue,$root,$transport))===1&&count($calls)===$before+2,'past review-due reminder does not disable otherwise authorized inventory');
+unset($reviewDue['permission_review']['review_due_at']);
+im_check(count(mp_intune_devices($reviewDue,$root,$transport))===1,'historical approved evidence does not require a review scheduler');
 foreach(['not-a-jwt','opaque.encrypted.token.in.five-parts','header.not_base64!.signature']as$bearer){
     $forwarded=false;
     $opaqueTransport=static function($m,$u,$h,$b,$t)use($bearer,$raw,&$forwarded):array{

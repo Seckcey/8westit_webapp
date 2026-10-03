@@ -13,8 +13,8 @@ file_put_contents($androidCredential,'synthetic credential seam'); chmod($androi
 $config=['db'=>['host'=>'unused','name'=>'unused','user'=>'unused','pass'=>'','charset'=>'utf8mb4'],
     'tenancy'=>['mode'=>'pool'],'app_secret'=>str_repeat('d',64),'customer_portal'=>['enabled'=>true,'secret'=>str_repeat('e',64),'provider_slugs'=>['8west','other']],
     'intune_management'=>['bindings'=>[['provider_slug'=>'8west','suite_customer_id'=>$uuid(10),'entra_tenant_id'=>$uuid(30),'credential_file'=>$credential,
-        'permission_review'=>['tenant_id'=>$uuid(30),'client_id'=>$uuid(31),'application_permissions'=>['DeviceManagementManagedDevices.Read.All'],
-            'evidence_reference'=>'synthetic-permission-review','checked_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-60),'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',time()+3600)]]]],
+        'permission_review'=>['status'=>'approved','tenant_id'=>$uuid(30),'client_id'=>$uuid(31),'application_permissions'=>['DeviceManagementManagedDevices.Read.All'],
+            'evidence_reference'=>'synthetic-permission-review','checked_at'=>'2020-01-01T00:00:00Z','review_due_at'=>'2020-02-01T00:00:00Z']]]],
     'android_management'=>['connections'=>['test'=>['project_id'=>'milepost-test-project','credential_file'=>$androidCredential]],
         'enterprise_bindings'=>['alpha'=>['connection_ref'=>'test','enterprise_name'=>'enterprises/ALPHA','suite_customer_id'=>$uuid(10)]]],
     'suite_sso'=>['issuer'=>'https://identity.invalid','authorization_feed_secret'=>str_repeat('f',64),
@@ -92,6 +92,7 @@ $transport=static function($method,$url,$headers,$body,$timeout) use (&$calls,$o
 };
 $result=mp_mobile_handle($pdo,$cfg,$request,$transport);
 cm_check(count($result['items'])===3 && $result['providers']===['android'=>'connected','intune'=>'connected'],'owned Android and Apple inventory');
+cm_check($result['providers']['intune']==='connected','review-due reminder does not expire customer inventory');
 cm_check(!str_contains(json_encode($result),'BETA') && !str_contains(json_encode($result),'GAMMA'),'other customers and MSP omitted');
 cm_check(!str_contains(json_encode($result),'enterprises/') && !str_contains(json_encode($result),$uuid(40)),'provider identities remain opaque');
 cm_check($result['items'][0]['ownership']==='unknown','work profile is not proof of personal ownership');
@@ -125,6 +126,10 @@ unset($CONFIG['intune_management']['bindings'][0]['permission_review']);$before=
 cm_check(mp_mobile_handle($pdo,$cfg,$plan,$transport)['state']==='administrator_setup_required'&&$calls===$before,'enrollment review without permission evidence cannot claim readiness or call provider');
 $withoutReview=mp_mobile_handle($pdo,$cfg,$request,$transport);
 cm_check($withoutReview['providers']['intune']==='provider_access_required'&&count($withoutReview['items'])===1&&$calls===$before,'missing application review preserves Android and refuses Apple inventory');
+$CONFIG['intune_management']['bindings'][0]['permission_review']=$permissionReview;
+$CONFIG['intune_management']['bindings'][0]['permission_review']['status']='revoked';$before=$calls;
+$revokedReview=mp_mobile_handle($pdo,$cfg,$request,$transport);
+cm_check($revokedReview['providers']['intune']==='provider_access_required'&&$calls===$before,'explicitly revoked application evidence prevents provider access');
 $CONFIG['intune_management']['bindings'][0]['permission_review']=$permissionReview;
 $plan['input']=['platform'=>'macos','ownership'=>'personal'];
 $CONFIG['intune_management']['bindings'][0]['enrollment_review']['methods']=['macos_company_portal'];

@@ -152,17 +152,16 @@ function mp_intune_device(array $raw): ?array
 function mp_intune_permission_review(array $binding, array $credentials, int $now): bool
 {
     $review = $binding['permission_review'] ?? null;
-    if (!is_array($review) || ($review['tenant_id'] ?? null) !== $binding['entra_tenant_id']
+    if (!is_array($review) || ($review['status'] ?? null) !== 'approved'
+        || ($review['tenant_id'] ?? null) !== $binding['entra_tenant_id']
         || ($review['tenant_id'] ?? null) !== $credentials['tenant_id']
         || ($review['client_id'] ?? null) !== $credentials['client_id']
         || ($review['application_permissions'] ?? null) !== ['DeviceManagementManagedDevices.Read.All']
         || !is_string($review['evidence_reference'] ?? null)
         || preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/D', $review['evidence_reference']) !== 1) return false;
     $checked = mp_intune_time($review['checked_at'] ?? null);
-    $expires = mp_intune_time($review['expires_at'] ?? null);
-    return $checked !== null && $expires !== null && strtotime($checked) <= $now
-        && strtotime($checked) >= $now - 2592000 && strtotime($expires) > $now
-        && strtotime($expires) <= strtotime($checked) + 2592000;
+    // A review-due reminder is not credential expiry or current provider authorization.
+    return $checked !== null && strtotime($checked) <= $now;
 }
 
 /** Validate documented OAuth response metadata and header safety, never token internals. */

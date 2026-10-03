@@ -11,12 +11,13 @@ return [
             //     'entra_tenant_id'=>'APPROVED_MICROSOFT_TENANT_UUID',
             //     'credential_file'=>'/srv/8west/secrets/intune/APPROVED_REFERENCE.json',
             //     'permission_review'=>[
+            //         'status'=>'approved', // Set revoked when setup evidence is withdrawn or contradicted.
             //         'tenant_id'=>'APPROVED_MICROSOFT_TENANT_UUID',
             //         'client_id'=>'APPROVED_DEDICATED_APPLICATION_UUID',
             //         'application_permissions'=>['DeviceManagementManagedDevices.Read.All'],
             //         'evidence_reference'=>'APPROVED_PROTECTED_RECEIPT_ID',
             //         'checked_at'=>'UTC_RFC3339_AFTER_ADMIN_CONSENT_AND_PERMISSION_REVIEW',
-            //         'expires_at'=>'UTC_RFC3339_NO_MORE_THAN_30_DAYS_LATER',
+            //         'review_due_at'=>'OPTIONAL_OPERATOR_REMINDER_ONLY_NOT_AUTHORIZATION_EXPIRY',
             //     ],
             //     'enrollment_review'=>[
             //         // Review only appropriate methods: apple_account_driven_user,
