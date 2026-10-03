@@ -111,7 +111,8 @@ cron on disposable Coastline MySQL. It covers role/customer substitution, replay
 exact approval, stale observations, revocation, maintenance/isolation, unknown
 delivery, same-device fencing, two separated observations and rollback using the
 actual pinned legacy source. `MILEPOST_TEST_LEGACY_PORTAL` points at its archived
-`portal` tree; CI fetches the exact commit and the test pins the critical file hashes.
+`portal` tree; CI archives the exact commit from checkout history and the test pins
+the critical file hashes.
 Safeharbor separately tests current bindings, projections, CSRF-bearing consent
 forms, owner/viewer differences and desktop/mobile browser behavior. These are
 synthetic tests, not live endpoint or human printing acceptance.

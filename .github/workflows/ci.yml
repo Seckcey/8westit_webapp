@@ -663,7 +663,8 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-          fetch-depth: 1
+          # The rollback proof needs pinned historical source without retaining credentials.
+          fetch-depth: 0
 
       - name: Verify the runner's PHP is 8.3
         shell: bash
@@ -722,7 +723,7 @@ jobs:
           php portal/tests/customer_portal_mysql_test.php
           php portal/tests/installer_enrollment_mysql_test.php
           # Exercise customer authority against the actual pre-feature rollback runtime.
-          git fetch --no-tags --depth=1 origin d72fd0a8ca4bed8868e7ac6c11f075b9b2da944f
+          git cat-file -e d72fd0a8ca4bed8868e7ac6c11f075b9b2da944f^{commit}
           legacy_root="$(mktemp -d)"
           git archive d72fd0a8ca4bed8868e7ac6c11f075b9b2da944f portal/lib portal/resources portal/public/api/jobs.php | tar -x -C "$legacy_root"
           MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_device_operations_mysql_test.php

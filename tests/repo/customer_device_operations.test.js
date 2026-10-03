@@ -8,7 +8,7 @@ const {execFileSync} = require('node:child_process');
 test('customer-operation migration travels through the real protected package and audit boundary', {skip:process.platform==='win32'}, () => {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'mp-customer-operation-package-'));
   try {
-    const portal=path.join(root,'portal'), backups=path.join(root,'backups'), output=path.join(root,'package'), extracted=path.join(root,'extracted');
+    const portal=path.join(root,'apps','portal'), backups=path.join(root,'backups'), output=path.join(root,'package'), extracted=path.join(root,'extracted');
     for (const directory of [path.join(portal,'public'),path.join(portal,'config'),backups,extracted]) fs.mkdirSync(directory,{recursive:true});
     fs.writeFileSync(path.join(portal,'config','config.php'),"<?php throw new RuntimeException('Package audit must not connect to a database');");
     const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
