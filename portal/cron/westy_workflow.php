@@ -39,7 +39,7 @@ try {
             $u->execute([$uid, $tid]);
             if (!$u->fetchColumn()) continue;
             $started = 0;
-            foreach (westy_workflow_auto_candidates($pdo, $rules) as $candidate) {
+            foreach (westy_workflow_auto_candidates($pdo, $rules, $policy) as $candidate) {
                 if ($started >= 2) break;
                 $aid = (int)$candidate['agent_id'];
                 $lock = diag_lock($pdo, 'start-agent:' . $aid);

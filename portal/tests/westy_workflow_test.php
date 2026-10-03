@@ -74,6 +74,14 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
     $candidates=westy_workflow_auto_candidates($pdo,['disk']);
     wf_check(count($candidates)===1 && (int)$candidates[0]['id']===6,'customer and computer authority are filtered before candidate limit so other work cannot starve the pilot');
     wf_check(westy_workflow_auto_candidates($pdo,['unknown'])===[],'automatic starts respect exact rule scope');
+    global $CONFIG;
+    $CONFIG['westy_workflow']['agent_ids']=[4,7];
+    $policy=['customer_ids'=>[$customer],'agent_ids'=>[4]];
+    wf_check(array_column(westy_workflow_auto_candidates($pdo,['disk'],$policy),'id')===[6], 'broad manual scope cannot widen the separate automatic-start policy');
+    foreach ([[],['customer_ids'=>[$customer]],['customer_ids'=>[$customer],'agent_ids'=>['4']],['customer_ids'=>[westy_workflow_uuid()],'agent_ids'=>[4]]] as $badPolicy) {
+        wf_check(westy_workflow_auto_candidates($pdo,['disk'],$badPolicy)===[], 'missing malformed or mismatched automatic scope grants no unattended starts');
+    }
+    $CONFIG['westy_workflow']['agent_ids']=[4];
     $w=westy_workflow_attach($pdo,10,$alert);
     $w=westy_workflow_for_session($pdo,10);
     wf_check($w['pending_payload']!==null,'claim durably queued');
