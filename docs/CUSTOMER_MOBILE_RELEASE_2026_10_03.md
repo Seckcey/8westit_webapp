@@ -55,7 +55,8 @@ Seven customer identity/enrollment/synchronization table fingerprints were
 unchanged. All 4,695 jobs, including 32 historical queued jobs and one historical
 running job, retained their state; there was no recent creation or dispatch.
 Customer command receipts remained zero after the HTTP smoke checks. No device,
-provider, financial, customer-binding or schema operation was performed.
+provider, financial or customer-binding operation was performed, and the
+production schema was unchanged.
 
 All 69 pre-existing cron files retained their paths, bytes, owners and modes.
 The directory now contains 70 files solely because the reviewed report manager
