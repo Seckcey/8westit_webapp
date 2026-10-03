@@ -383,10 +383,12 @@ $admin->exec("GRANT SELECT,TRIGGER ON $quotedSchema.* TO $legacyAccount");
 register_shutdown_function(static function () use (&$admin,$legacyAccount): void {
     if($admin instanceof PDO) $admin->exec("DROP USER IF EXISTS $legacyAccount");
 });
+$legacyDefinitions=[];
 foreach(['trg_mci_binding_no_delete','trg_mci_binding_no_update','trg_mci_outbox_business_immutable','trg_mci_outbox_no_delete'] as $legacyIndex=>$legacyGuard) {
     $definition=$pdo->query('SHOW CREATE TRIGGER '.$legacyGuard)->fetch()['SQL Original Statement'];
     $definition=preg_replace('/DEFINER=`[^`]+`@`[^`]+`/', 'DEFINER=`qygiabte_8westit_admin`@`localhost`', $definition, 1, $changed);
     if($changed!==1) throw new RuntimeException('Legacy definer fixture unavailable');
+    $legacyDefinitions[$legacyGuard]=$definition;
     $pdo->exec('DROP TRIGGER '.$legacyGuard); $pdo->exec($definition);
     if($legacyIndex===0) {
         $partialRefused=false;
@@ -395,6 +397,33 @@ foreach(['trg_mci_binding_no_delete','trg_mci_binding_no_update','trg_mci_outbox
         }
         mcil_mysql_check($partialRefused,'migration rejects a partially mixed immutable-guard ownership group');
     }
+}
+$changedGuard=str_replace('SIGNAL SQLSTATE','/* unexpected body */ SIGNAL SQLSTATE',$definition);
+if($changedGuard===$definition) throw new RuntimeException('Guard drift fixture unavailable');
+$pdo->exec('DROP TRIGGER '.$legacyGuard); $pdo->exec($changedGuard);
+$bodyRefused=false;
+try {$applySql($portalSql);} catch(PDOException $error) {
+    $bodyRefused=str_contains($error->getMessage(),'portal_identity_guard_drift');
+}
+mcil_mysql_check($bodyRefused,'migration refuses a changed guard even with the verified legacy definer');
+$pdo->exec('DROP TRIGGER '.$legacyGuard); $pdo->exec($definition);
+$unexpectedAccount="'portal_unexpected_guard'@'localhost'";
+$admin->exec("CREATE USER $unexpectedAccount ACCOUNT LOCK");
+$admin->exec("GRANT SELECT,TRIGGER ON $quotedSchema.* TO $unexpectedAccount");
+register_shutdown_function(static function () use (&$admin,$unexpectedAccount): void {
+    if($admin instanceof PDO) $admin->exec("DROP USER IF EXISTS $unexpectedAccount");
+});
+foreach($legacyDefinitions as $guardName=>$guardDefinition) {
+    $pdo->exec('DROP TRIGGER '.$guardName);
+    $pdo->exec(str_replace('DEFINER=`qygiabte_8westit_admin`@`localhost`','DEFINER=`portal_unexpected_guard`@`localhost`',$guardDefinition));
+}
+$unexpectedRefused=false;
+try {$applySql($portalSql);} catch(PDOException $error) {
+    $unexpectedRefused=str_contains($error->getMessage(),'portal_identity_legacy_definer_drift');
+}
+mcil_mysql_check($unexpectedRefused,'migration rejects a uniform but unrecognized guard principal');
+foreach($legacyDefinitions as $guardName=>$guardDefinition) {
+    $pdo->exec('DROP TRIGGER '.$guardName); $pdo->exec($guardDefinition);
 }
 $ddlOffset=strpos($portalSql,"\nALTER TABLE ");
 if($ddlOffset===false) throw new RuntimeException('Migration DDL boundary missing');
