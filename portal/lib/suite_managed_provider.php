@@ -87,6 +87,26 @@ function suite_managed_provider_owner_matches(array $row, array $owner): bool
     return $owner['suite_subject'] === $row['owner_subject'];
 }
 
+/** Current provider authority plus this customer's acknowledged immutable directory/ID history. */
+function suite_managed_customer(PDO $pdo, string $slug, string $customerId, bool $lock = false): ?array
+{
+    $provider = suite_managed_provider($pdo, $slug, $lock);
+    if ($provider === null) return null;
+    $tid = (int)$provider['tenant_id'];
+    $suffix = $lock && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite' ? ' FOR SHARE' : '';
+    $q = tenant_prepare($pdo, "SELECT c.id AS client_id,c.tenant_id,c.suite_customer_id,b.identity_tenant_slug
+        FROM clients c JOIN managed_customer_identity_bindings b
+          ON b.tenant_id=c.tenant_id AND b.suite_customer_id=c.suite_customer_id
+        JOIN managed_customer_outbox d ON d.tenant_id=c.tenant_id AND d.suite_customer_id=c.suite_customer_id
+          AND d.source_version=c.suite_customer_version AND d.status='active' AND d.delivered_at IS NOT NULL
+        JOIN managed_customer_identity_outbox i ON i.tenant_id=c.tenant_id AND i.suite_customer_id=c.suite_customer_id
+          AND i.source_version=c.suite_customer_version AND i.status='active' AND i.delivered_at IS NOT NULL
+        WHERE c.tenant_id=? AND c.suite_customer_id=?" . $suffix, $tid);
+    $q->execute([$tid, $customerId]);
+    $rows = $q->fetchAll(PDO::FETCH_ASSOC);
+    return count($rows) === 1 ? $rows[0] : null;
+}
+
 function suite_managed_provider_enrolled(PDO $pdo, int $tenantId): bool
 {
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'

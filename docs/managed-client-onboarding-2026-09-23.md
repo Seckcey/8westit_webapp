@@ -1,5 +1,8 @@
 # Automatic managed-client onboarding — September 23, 2026
 
+See the [independent MSP portal extension](independent-msp-customer-portals.md)
+for dynamic customer access, manual Westy admission and retry behavior.
+
 **Activation update:** this implementation contract is deployed; [September 24 closeout](IT_365_STOPPING_POINT_2026_09_24.md) supersedes the earlier future-enrollment-off gate. Conservative code defaults remain documented below.
 
 This slice connects Milepost client entry to ID identity and Safeharbor client,

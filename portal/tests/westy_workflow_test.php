@@ -138,4 +138,9 @@ tenant_scope(1,static function () use($pdo):void {
     try {westy_workflow_can_work($pdo,10);} catch(RuntimeException $e) {$refused=true;}
     wf_check($refused,'missing ledger plus kill switch retains workflow command refusal');
 });
+$dynamic = ['enabled'=>true,'managed_providers_enabled'=>true,'tenant_slugs'=>['msp'],'customer_ids'=>[$customer],'agent_ids'=>[7]];
+$dynamicAlert = ['tenant_slug'=>'msp','suite_customer_id'=>$customer,'agent_id'=>7];
+wf_check(westy_workflow_readiness($dynamicAlert,$dynamic,true,true)===[],'current managed-provider authority grants readiness without per-device scope');
+wf_check(westy_workflow_readiness($dynamicAlert,$dynamic,true,false)===['managed_access_unavailable'],'failed dynamic authority cannot fall back to old allowlist readiness');
+wf_check(in_array('storage_unavailable',westy_workflow_readiness($dynamicAlert,$dynamic,false,true),true),'managed scope never bypasses missing storage');
 echo "Westy workflow: $passed passed.\n";

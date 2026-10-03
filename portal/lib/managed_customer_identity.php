@@ -439,6 +439,40 @@ function mp_managed_customer_identity_binding_for_client(
  *
  * @return array{client_id:int,customer_id:string,source_version:int,event_id:string,identity_outbox_id:int,identity_tenant_slug:string}
  */
+function mp_managed_customer_identity_creation_replay(
+    PDO $pdo, int $tenantId, string $name, string $slug, string $email, ?string $invite
+): ?array {
+    $provider = mp_managed_customer_identity_provider_tenant_slug($pdo, $tenantId);
+    $q = tenant_prepare($pdo, 'SELECT c.id,c.name,c.suite_customer_id,c.suite_customer_version,
+            b.identity_tenant_slug,b.weekly_report_email,b.owner_invite_email,b.owner_role,
+            i.id AS outbox_id,i.event_id,i.payload_json
+        FROM clients c JOIN managed_customer_identity_bindings b
+          ON b.tenant_id=c.tenant_id AND b.suite_customer_id=c.suite_customer_id
+        JOIN managed_customer_identity_outbox i
+          ON i.tenant_id=c.tenant_id AND i.suite_customer_id=c.suite_customer_id AND i.source_version=1
+        WHERE c.tenant_id=? AND b.identity_tenant_slug=?'
+        . ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE'), $tenantId);
+    $q->execute([$tenantId, $slug]);
+    $rows = $q->fetchAll(PDO::FETCH_ASSOC);
+    if ($rows === []) return null;
+    $r = $rows[0];
+    $event = json_decode((string)$r['payload_json'], true);
+    if (count($rows) !== 1 || $r['name'] !== $name || (int)$r['suite_customer_version'] !== 1
+        || $r['weekly_report_email'] !== $email || $r['owner_invite_email'] !== $invite
+        || !is_array($event) || !mp_managed_customer_identity_v2_payload_valid($event)
+        || !mp_managed_customer_identity_binding_matches($r, $event)
+        || $event['display_name'] !== $name || $event['status'] !== 'active'
+        || $event['provider_tenant_slug'] !== $provider || $event['event_id'] !== $r['event_id']) {
+        throw new TenantLifecycleInvalid('The saved client differs from this review. Open the existing client to check its setup.');
+    }
+    $directory = mp_managed_customer_identity_v1_event($pdo, $tenantId, $provider,
+        $r['suite_customer_id'], 1, $name, 'active');
+    if ($directory['event_id'] !== $event['event_id']) throw new TenantLifecycleInvalid('Client setup history needs review.');
+    return ['client_id'=>(int)$r['id'], 'customer_id'=>$r['suite_customer_id'], 'source_version'=>1,
+        'event_id'=>$r['event_id'], 'identity_outbox_id'=>(int)$r['outbox_id'], 'identity_tenant_slug'=>$slug,
+        'replayed'=>true];
+}
+
 function mp_managed_customer_identity_create_client(
     PDO $pdo,
     int $tenantId,

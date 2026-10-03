@@ -521,9 +521,6 @@ function mp_managed_customer_operator_create_identity(
             'confirmation_required' => $confirmation,
         ];
     }
-    if ($nameExists || $slugExists) {
-        throw new TenantLifecycleInvalid('managed customer identity onboarding target exists');
-    }
     $result = mp_active_tenant_write(
         $pdo,
         $tenantId,
@@ -534,6 +531,11 @@ function mp_managed_customer_operator_create_identity(
             $weeklyReportEmail,
             $ownerInviteEmail
         ): array {
+            // A lost browser response may follow a committed create. Reuse only the exact
+            // immutable initial facts; never infer identity from a matching business name.
+            $replay = mp_managed_customer_identity_creation_replay($transactionPdo, $tenantId,
+                $displayName, $identityTenantSlug, $weeklyReportEmail, $ownerInviteEmail);
+            if ($replay !== null) return $replay;
             if (mp_managed_customer_operator_clients_by_name(
                 $transactionPdo,
                 $tenantId,
