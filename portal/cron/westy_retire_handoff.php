@@ -1,5 +1,9 @@
 <?php
-/** Explicit administrator operation; never scheduled and never a browser endpoint. */
+/**
+ * Explicit administrator operation; never scheduled and never a browser endpoint.
+ * Operator invocation: php /srv/8west/apps/milepost/current/cron/westy_retire_handoff.php
+ * Supply the exact reviewed options from docs/WESTY_ALERT_QUEUE.md. Do not add a cron entry.
+ */
 declare(strict_types=1);
 if (PHP_SAPI!=='cli') { http_response_code(404); exit; }
 require_once __DIR__.'/../lib/westy_diag_driver.php';
