@@ -22,8 +22,8 @@
  * westy_permission_set() in lib/westy_perm.php (permission slice), and the level is re-read from
  * the DB on the very next probe — flipping yolo→ask mid-session takes effect immediately.
  *
- * yolo honesty (spec §3): the red label is deliberate and must never be softened, and a yolo
- * session always starts behind the red risk banner below.
+ * The legacy yolo value keeps a visible explanation: reviewed checks may run automatically,
+ * while changing and unknown commands require exact approval.
  *
  * JS API CONTRACT (what assets/js/westy_diag.js speaks to api/assistant_diag.php — form POST +
  * CSRF; every response is the same session snapshot so one render path serves all actions):

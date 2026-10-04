@@ -44,6 +44,11 @@ try{
     fresh_ai(['status'=>'active','revision'=>1,'bad_signature'=>true]);
     check(westy_automatic_queue_start($p)===null,'invalid signed activation cannot create work');
     fresh_ai(['status'=>'active','revision'=>1]);
+    $p->exec('RENAME TABLE automation_approval_decisions TO fixture_hidden_decisions');
+    try{
+        check(ai_assistant_approval_state()['state']===MP_APPROVAL_STORAGE,'failed decision storage read never becomes empty-history activation');
+        check(denied(static fn()=>westy_automatic_queue_start(db()))&&westy_queue_active($p)===null,'unavailable approval storage refuses actual automatic intake');
+    }finally{$p->exec('RENAME TABLE fixture_hidden_decisions TO automation_approval_decisions');}
     $activation=ai_assistant_approval_state();
     check($activation['state']===MP_APPROVAL_APPROVED&&$activation['source']==='tenant_ai_activation'&&$activation['ai_revision']===1,'actual TLS signed own-MSP activation supplies the effective basic approval');
     check(westy_workflow_allowed(westy_workflow_alert($p,100),$p),'fresh current external provider and customer binding replaces pilot arrays');
@@ -66,7 +71,19 @@ try{
     $p->prepare("INSERT INTO automation_approval_decisions(tenant_id,subject_type,subject_id,fingerprint,decision) VALUES(1,'assistant',1,?,'rejected')")->execute([$fp]);
     $p->beginTransaction();check(!repair_execution_claim($p,$job,3),'explicit assistant rejection defeats enabled defaults at delivery');$p->rollBack();
     $p->prepare("INSERT INTO automation_approval_decisions(tenant_id,subject_type,subject_id,fingerprint,decision) VALUES(1,'assistant',1,?,'approved')")->execute([$fp]);
-    fresh_ai(['status'=>'active','revision'=>4,'effort'=>'medium']);
+    fresh_ai(['status'=>'active','revision'=>4,'credential_version'=>2]);
+    $rotated=ai_assistant_approval_state();
+    check($rotated['state']===MP_APPROVAL_APPROVED&&$rotated['fingerprint']===$fp,'signed key-only rotation preserves explicit review for the same provider model and effort');
+    $p->beginTransaction();check(repair_execution_claim($p,$job,3),'current key-only rotation permits the reviewed fixed probe at actual delivery');$p->rollBack();
+    foreach([
+        ['status'=>'active','revision'=>5,'model'=>'gpt-6-astra'],
+        ['status'=>'active','revision'=>6,'provider'=>'anthropic','model'=>'claude-sonnet-5-5'],
+    ] as $changed){
+        fresh_ai($changed);
+        check(ai_assistant_approval_state()['state']!==MP_APPROVAL_APPROVED,'changed provider or model preserves the explicit-review gate');
+        $p->beginTransaction();check(!repair_execution_claim($p,$job,3),'changed provider or model refuses actual delivery');$p->rollBack();
+    }
+    fresh_ai(['status'=>'active','revision'=>7,'effort'=>'medium']);
     check(ai_assistant_approval_state()['state']!==MP_APPROVAL_APPROVED,'changed tenant-owned reasoning effort preserves stale explicit-review gate');
     $p->beginTransaction();check(!repair_execution_claim($p,$job,3),'stale explicit assistant review prevents actual delivery');$p->rollBack();
 }finally{diag_unlock($p,$lock);}
