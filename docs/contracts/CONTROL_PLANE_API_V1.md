@@ -19,6 +19,8 @@ new endpoint file that is not added here — or that matches no known auth class
 | `session-json-read` | Session (`current_user()` else `json_err('Unauthorized', 401)`) | GET JSON endpoints for the UI. 404 (never 403) for missing/archived ids. No CSRF (no state change). |
 | `session-json-action` | Session + `csrf_check()` | POST JSON endpoints that change state. Same 401/404 discipline. |
 | `agent` | Per-device credential via `require_agent()` | The Windows agent's own endpoints (`api/*.php`). Never session-authed, never service-signed. |
+| `desktop-native-capability` | Expiring hashed native capability via `desktop_native_dispatch()` | Only `api/desktop_native.php`; exact paired Windows session, fresh device/customer authority, task and epoch checks. The companion never receives an agent credential. |
+| `desktop-session-service` | Dedicated desktop HMAC via `desktop_service_auth()` | Only `api/svc/desktop_sessions.php`; purpose/path/body signature, 60-second timestamp and durable replay nonce, then fresh customer identity, binding and device-policy checks. No generic service credential. |
 | `service` | HMAC service signature via `require_service()` | Backend-only (`api/svc/*.php`); the real-time backend's ONLY persistence path. Timestamped, signed with `service_secret`. |
 | `provisioning-service` | Dedicated provisioning HMAC via `mp_tenant_provision_authenticate()` | 8 West ID only; separate secret, timestamp, UUID nonce, signed exact body, durable correlation receipt, DEFAULT-OFF and pool-only. Never accepts the RT service secret. |
 | `billing-export-service` | Dedicated Coastmark HMAC via `mp_coastmark_billing_authenticate()` | Read-only current device-count evidence; own credential-bound local and permanent suite tenant IDs, exact customer UUID, timestamp and replay nonce. DEFAULT-OFF and pool-only; no historical usage, price or invoice mutation. |
@@ -141,6 +143,8 @@ new endpoint file that is not added here — or that matches no known auth class
 | Endpoint | Class | Purpose |
 |---|---|---|
 | `api/agent_update.php` | agent | Self-update check/download directives. |
+| `api/desktop_pair.php` | agent | Pair a verified ordinary-user companion through the agent's local identity broker. Rechecks Windows device eligibility and policy; returns a short-lived native capability, never the agent credential. |
+| `api/desktop_native.php` | desktop-native-capability | Bounded native consent, observation, action claim/result and Stop channel. Hashed capability resolves the exact Windows session; server rechecks current authority and task/epoch. One-use observations stay in private transient memory. See [desktop contract](../WESTY_DESKTOP_CONTRACT_V1.md). |
 | `api/heartbeat.php` | agent | Heartbeat + directives. |
 | `api/inventory.php` | agent | Inventory report. |
 | `api/jobs.php` | agent | Job poll/claim (claims `status='queued'` only). |
@@ -168,6 +172,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `api/svc/verify_agent.php` | service | Agent credential verification for RT connects. |
 | `api/svc/customer_portal.php` | customer-portal-service | Customer-scoped device status, single-use Windows enrollment grants and separately gated [customer-approved computer checks](../CUSTOMER_DEVICE_DIAGNOSTICS.md). Closed actions and projections; independent identity/binding checks before and after each operation. See [customer device self-service](../CUSTOMER_DEVICE_SELF_SERVICE.md). |
 | `api/svc/customer_mobile.php` | customer-mobile-service | Read-only mobile status, enrollment guidance and support. `mp_mobile_auth()` uses the customer portal credential with a separate `safeharbor-customer-mobile-v1` POST/path/body signature, timestamp and durable nonce; `mp_mobile_handle()` rechecks current identity and immutable customer binding before and after reads. No device commands or customer/provider writes. See [mobile management](../CUSTOMER_MOBILE_MANAGEMENT.md). |
+| `api/svc/desktop_sessions.php` | desktop-session-service | Customer-scoped desktop bind, state, start, observe, action/result and Stop. Dedicated signed desktop context and replay guard; task authority requires local consent and remains bound to the original conversation, operation, actor and origin. See [desktop contract](../WESTY_DESKTOP_CONTRACT_V1.md). |
 
 > **Retired 2026-08-09 (founder decision, T-5 doc §8):** `api/svc/agent_policy.php` and
 > `api/svc/job_create.php` were removed — both were caller-less (measured in T-5; the RT backend

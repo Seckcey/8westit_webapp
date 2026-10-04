@@ -4,7 +4,7 @@ require_once __DIR__.'/../../../lib/bootstrap.php';
 require_once __DIR__.'/../../../lib/tenancy.php';
 require_once __DIR__.'/../../../lib/desktop_service.php';
 require_once __DIR__.'/../../../lib/desktop_http.php';
-desktop_http_headers();
+enforce_https();desktop_http_headers();
 try{
     $body=desktop_http_body(16384);desktop_service_auth(db(),$body,$_SERVER,time());
     desktop_transient_prune();

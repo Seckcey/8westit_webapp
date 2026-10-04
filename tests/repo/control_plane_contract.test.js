@@ -32,8 +32,37 @@ const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
 
 const CLASSES = new Set([
   'session-page', 'session-page-admin', 'session-json-read', 'session-json-action',
-  'agent', 'service', 'provisioning-service', 'export-service', 'billing-export-service', 'central-read-service', 'customer-portal-service', 'customer-mobile-service', 'public-special',
+  'agent', 'service', 'provisioning-service', 'export-service', 'billing-export-service', 'central-read-service', 'customer-portal-service', 'customer-mobile-service', 'desktop-native-capability', 'desktop-session-service', 'public-special',
 ]);
+
+// These credentials are reviewed only for these exact routes. Merely naming a
+// desktop helper cannot make another endpoint authenticated.
+function desktopAuthClass(endpoint, src) {
+  if (/require_agent\(|require_service\(|mp_cp_auth\(|mp_mobile_auth\(/.test(src)) return null;
+  if (endpoint === 'api/desktop_native.php' && /HTTP_AUTHORIZATION/.test(src)
+      && /desktop_http_body\(4000000\)/.test(src)
+      && /desktop_native_dispatch\(db\(\),\$matches\[1\],desktop_http_request\(\$body\)\)/.test(src)) {
+    return 'desktop-native-capability';
+  }
+  if (endpoint === 'api/svc/desktop_sessions.php'
+      && /desktop_http_body\(16384\)/.test(src)
+      && /desktop_service_auth\(db\(\),\$body,\$_SERVER,time\(\)\)/.test(src)
+      && /desktop_service_dispatch\(db\(\),desktop_http_request\(\$body\)\)/.test(src)) {
+    return 'desktop-session-service';
+  }
+  return null;
+}
+
+test('desktop auth recognition is closed to its reviewed routes and complete boundary', () => {
+  for (const endpoint of ['api/desktop_native.php', 'api/svc/desktop_sessions.php']) {
+    const src = readN(`portal/public/${endpoint}`);
+    assert.ok(desktopAuthClass(endpoint, src));
+    assert.equal(desktopAuthClass('api/unreviewed.php', src), null);
+    assert.equal(desktopAuthClass(endpoint, src + '\nrequire_service();'), null);
+    assert.equal(desktopAuthClass(endpoint, src.replace(/desktop_http_body/g, 'unchecked_body')), null);
+    assert.equal(desktopAuthClass(endpoint, src.replace(/desktop_(native|service)_dispatch/g, 'unchecked_dispatch')), null);
+  }
+});
 
 /** Parse the doc's inventory rows: | `endpoint.php` | class | ... */
 function docInventory() {
@@ -146,6 +175,12 @@ test('each documented class matches the auth markers actually present in the cod
           bad.push(`${endpoint}: mobile cannot inherit another authenticator or write domain state`);
         }
         break;
+      case 'desktop-native-capability':
+      case 'desktop-session-service':
+        if (desktopAuthClass(endpoint, src) !== cls) {
+          bad.push(`${endpoint}: desktop requires its exact closed credential and dispatch boundary`);
+        }
+        break;
       case 'export-service':
         if (!has(/mp_logbook_export_authenticate\(/)) {
           bad.push(`${endpoint}: export-service without its dedicated authenticator`);
@@ -223,9 +258,15 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
     if (/mp_mobile_auth\(/.test(src) && endpoint !== 'api/svc/customer_mobile.php') {
       bad.push(`${endpoint}: mobile authenticator outside its one closed endpoint`);
     }
+    if (/desktop_native_dispatch\(/.test(src) && endpoint !== 'api/desktop_native.php') {
+      bad.push(`${endpoint}: native desktop capability outside its one closed endpoint`);
+    }
+    if (/desktop_service_auth\(|desktop_service_dispatch\(/.test(src) && endpoint !== 'api/svc/desktop_sessions.php') {
+      bad.push(`${endpoint}: desktop service authenticator outside its one closed endpoint`);
+    }
     // Fail-closed: no recognized auth marker => must be a documented public-special endpoint.
     const authed = /require_login\(|require_admin\(|current_user\(|require_agent\(|require_service\(|mp_tenant_provision_authenticate\(|mp_logbook_export_authenticate\(|mp_coastmark_billing_authenticate\(|central_devices_auth\(|mp_cp_auth\(|mp_mobile_auth\(/.test(src);
-    if (!authed && map.get(endpoint) !== 'public-special') {
+    if (!authed && desktopAuthClass(endpoint, src) === null && map.get(endpoint) !== 'public-special') {
       bad.push(`${endpoint}: no auth marker and not on the closed public-special list`);
     }
     // And the closed list is CLOSED: a public-special row must be one of the known mechanisms below.

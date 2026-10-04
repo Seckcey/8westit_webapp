@@ -4,7 +4,7 @@ require_once __DIR__.'/../../lib/bootstrap.php';
 require_once __DIR__.'/../../lib/tenancy.php';
 require_once __DIR__.'/../../lib/desktop_native.php';
 require_once __DIR__.'/../../lib/desktop_http.php';
-desktop_http_headers();
+enforce_https();desktop_http_headers();
 try{
     $body=desktop_http_body(4000000);
     $header=$_SERVER['HTTP_AUTHORIZATION']??'';

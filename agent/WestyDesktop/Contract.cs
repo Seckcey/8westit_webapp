@@ -48,6 +48,33 @@ namespace EightWest.Desktop
                 return BitConverter.ToString(hash.ComputeHash(new UTF8Encoding(false, true).GetBytes(value)))
                     .Replace("-", "").ToLowerInvariant();
         }
+        // Local controller inventory, never a page-provided label or model effect.
+        // Other pages on these domains remain ordinary browser targets.
+        public static bool IsControllerUrl(string value)
+        {
+            if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)) return false;
+            var host = uri.IdnHost.ToLowerInvariant();
+            if (host != "safeharbor.8westit.com" && host != "support.8westit.com") return false;
+            var path = uri.AbsolutePath;
+            for (var i = 0; i < 3; i++) path = Uri.UnescapeDataString(path);
+            path = path.Replace('\\', '/').ToLowerInvariant();
+            var segments = new List<string>();
+            foreach (var segment in path.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (segment == ".") continue;
+                if (segment == "..") { if (segments.Count > 0) segments.RemoveAt(segments.Count - 1); }
+                else segments.Add(segment);
+            }
+            path = "/" + string.Join("/", segments) + (segments.Count > 0 && path.EndsWith("/", StringComparison.Ordinal) ? "/" : "");
+            if (host == "safeharbor.8westit.com")
+                return new[] { "/portal", "/portal/", "/portal/index.php", "/portal/westy.php",
+                    "/portal/device_help.php", "/portal/desktop.php", "/portal/desktop_authorize.php",
+                    "/portal/desktop_sessions.php", "/portal/devices.php", "/portal/mobile.php",
+                    "/portal/new.php", "/portal/reports.php", "/portal/requests.php", "/portal/security.php",
+                    "/portal/ticket.php", "/portal/guide.php" }.Any(p => path == p || (p.EndsWith(".php", StringComparison.Ordinal) && path.StartsWith(p + "/", StringComparison.Ordinal)));
+            return new[] { "/westy_diag.php", "/westy_queue.php", "/automation_approvals.php", "/agent.php" }
+                .Any(p => path == p || path.StartsWith(p + "/", StringComparison.Ordinal));
+        }
     }
 
     public sealed class DesktopGrant

@@ -53,7 +53,15 @@ function desktop_native_dispatch(PDO $pdo,string $capability,array $request): ar
         }
         $pdo->prepare('UPDATE desktop_interactive_sessions SET last_native_at=UTC_TIMESTAMP() WHERE tenant_id=? AND session_id=?')
             ->execute([$row['tenant_id'],$row['session_id']]);
-        if($op==='lease')return ['ok'=>true,'state'=>$row['state'],'task_id'=>$row['task_id'],'epoch'=>$row['epoch']];
+        if($op==='lease'){
+            $claimed=$pdo->prepare("SELECT action_json FROM desktop_interactive_actions WHERE tenant_id=? AND session_id=? AND task_id=? AND state='claimed' LIMIT 1 FOR UPDATE");
+            $claimed->execute([$row['tenant_id'],$row['session_id'],$row['task_id']]);$pending=$claimed->fetchColumn();
+            if(is_string($pending)){
+                try{desktop_execution_clear($pdo,$row,json_decode($pending,true,8,JSON_THROW_ON_ERROR));}
+                catch(DesktopRefused|CustomerPortalRefused $error){desktop_stop($pdo,$row,$error->reason);return ['ok'=>true,'state'=>'stopped'];}
+            }
+            return ['ok'=>true,'state'=>$row['state'],'task_id'=>$row['task_id'],'epoch'=>$row['epoch']];
+        }
         if($op==='poll')return desktop_native_poll($pdo,$row,$agent);
         if(!isset($data['task_id'],$data['epoch'])||$data['task_id']!==$row['task_id']||$data['epoch']!==$row['epoch'])
             throw new DesktopRefused('task_changed');
@@ -120,6 +128,14 @@ function desktop_native_poll(PDO $pdo,array $row,array $agent): array
             desktop_stop($pdo,$row,'action_expired');return ['ok'=>true,'state'=>'stopped'];
         }
         if($action['state']==='queued'){
+            try{desktop_execution_clear($pdo,$row,json_decode($action['action_json'],true,8,JSON_THROW_ON_ERROR));}
+            catch(DesktopRefused|CustomerPortalRefused $error){
+                desktop_transient_forget($action['action_payload']);
+                $pdo->prepare("UPDATE desktop_interactive_actions SET state='refused',action_payload=NULL,result_json=?,finished_at=UTC_TIMESTAMP() WHERE tenant_id=? AND action_id=? AND state='queued'")
+                    ->execute([json_encode(['state'=>'refused','reason'=>$error->reason],JSON_THROW_ON_ERROR),$row['tenant_id'],$action['action_id']]);
+                desktop_event($pdo,$row,'action_refused',['reason'=>$error->reason],$action['action_id']);
+                return ['ok'=>true,'state'=>'active'];
+            }
             try{$payload=desktop_transient_take((string)$action['action_payload']);}
             catch(DesktopRefused){desktop_stop($pdo,$row,'payload_unavailable');return ['ok'=>true,'state'=>'stopped'];}
             $pdo->prepare("UPDATE desktop_interactive_actions SET state='claimed',action_payload=NULL,claimed_at=UTC_TIMESTAMP() WHERE tenant_id=? AND action_id=? AND state='queued'")

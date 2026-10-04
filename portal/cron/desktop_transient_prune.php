@@ -1,7 +1,27 @@
 <?php
-/** Run every minute using the app user. No screenshot/typed-payload backups. */
+/** Run every minute using the app user. No screenshot/typed-payload backups.
+ * After reviewed installation only:
+ * * * * * * php /srv/8west/apps/milepost/current/cron/desktop_transient_prune.php
+ */
 declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 require_once __DIR__.'/../lib/bootstrap.php';
-require_once __DIR__.'/../lib/desktop_transient.php';
-try{desktop_transient_prune();}catch(Throwable){fwrite(STDERR,"desktop transient cleanup unavailable\n");exit(1);}
+require_once __DIR__.'/../lib/desktop_cleanup.php';
+$failed=false;
+try{desktop_transient_prune();}catch(Throwable){$failed=true;}
+// Expiry applies to inactive tenants too. Only the registry enumeration is
+// global; every content/authority mutation below carries its tenant predicate.
+try{
+    $pdo=db();$tenants=$pdo->query('SELECT id FROM tenants ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
+    foreach($tenants as $tenant){
+        try{tenant_scope((int)$tenant,static function()use($pdo,$tenant,&$failed):void{
+            $authority=desktop_prune_tenant($pdo,(int)$tenant);
+            $metadata=desktop_prune_metadata($pdo,(int)$tenant);
+            // A full bounded batch may leave a backlog. Surface it for the
+            // operator instead of claiming the retention sweep is complete.
+            if(array_sum($authority)>=100||max($metadata)>=100)$failed=true;
+        });}
+        catch(Throwable){$failed=true;}
+    }
+}catch(Throwable){$failed=true;}
+if($failed){fwrite(STDERR,"desktop expiry cleanup incomplete\n");exit(1);}

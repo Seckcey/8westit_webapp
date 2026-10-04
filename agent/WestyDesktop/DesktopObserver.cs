@@ -95,6 +95,19 @@ namespace EightWest.Desktop
 
         internal static bool IsBrowser(string app) => app == "msedge" || app == "chrome";
 
+        private static bool IsBrowserChromeAddress(AutomationElement node, AutomationElement root)
+        {
+            // Web content can imitate an automation ID. A real address control is
+            // outside every page Document and belongs to this selected top-level UI.
+            for (var depth = 0; node != null && depth < 24; depth++)
+            {
+                if (node.Current.ControlType == ControlType.Document) return false;
+                if (node.Equals(root)) return true;
+                node = TreeWalker.ControlViewWalker.GetParent(node);
+            }
+            return false;
+        }
+
         private DesktopObservation Observe(WindowChoice target, bool pixels, Func<bool> allowed)
         {
             var observation = new DesktopObservation { observation_id = DesktopContract.NewId(),
@@ -144,8 +157,13 @@ namespace EightWest.Desktop
                         }
                         if (IsBrowser(target.Application) && current.ControlType == ControlType.Edit
                             && (current.AutomationId == "addressEditBox" || current.AutomationId == "view_1022")
+                            && IsBrowserChromeAddress(node, root)
                             && node.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern))
-                            observation.browser_origin = DesktopContract.Origin(((ValuePattern)pattern).Current.Value);
+                        {
+                            var address = ((ValuePattern)pattern).Current.Value;
+                            if (DesktopContract.IsControllerUrl(address)) return Refuse(observation, "controller_surface");
+                            observation.browser_origin = DesktopContract.Origin(address);
+                        }
                     }
                     for (var child = TreeWalker.ControlViewWalker.GetFirstChild(node); child != null;
                         child = TreeWalker.ControlViewWalker.GetNextSibling(child))

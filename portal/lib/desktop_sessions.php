@@ -5,6 +5,7 @@ require_once __DIR__.'/desktop_contract.php';
 require_once __DIR__.'/desktop_transient.php';
 require_once __DIR__.'/customer_portal.php';
 require_once __DIR__.'/customer_device_operations.php';
+require_once __DIR__.'/desktop_execution_guard.php';
 
 function desktop_config(): array
 {
@@ -121,7 +122,8 @@ function desktop_stop(PDO $pdo,array $session,string $reason): void
     foreach($pending->fetchAll(PDO::FETCH_COLUMN) as $payload)
         try{desktop_transient_forget($payload);}catch(Throwable){$cleanupFailed=true;}
     $pdo->prepare("UPDATE desktop_interactive_sessions SET state='stopped',observation_payload=NULL,
-        observation_request_id=NULL,observation_expires_at=NULL WHERE tenant_id=? AND session_id=?")
+        observation_request_id=NULL,observation_expires_at=NULL,last_observation_json=NULL,
+        intent='',display_name='',target_json=NULL,allowed_origins_json=NULL WHERE tenant_id=? AND session_id=?")
         ->execute([$session['tenant_id'],$session['session_id']]);
     $pdo->prepare("UPDATE desktop_interactive_actions SET state=CASE WHEN state='claimed' THEN 'unknown' ELSE 'cancelled' END,
         action_payload=NULL,finished_at=UTC_TIMESTAMP() WHERE tenant_id=? AND session_id=? AND task_id=? AND state IN ('queued','claimed')")

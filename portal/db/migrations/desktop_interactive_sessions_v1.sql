@@ -1,5 +1,7 @@
 -- Additive only. Protected deployment/rollback review is required before application.
 -- Windows companion capabilities are hashed at rest. No agent/provider key lives here.
+SET NAMES utf8mb4;
+SET time_zone = '+00:00';
 CREATE TABLE desktop_interactive_sessions (
     session_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     tenant_id INT UNSIGNED NOT NULL,
@@ -34,6 +36,8 @@ CREATE TABLE desktop_interactive_sessions (
     UNIQUE KEY desktop_native_capability (native_capability_hash),
     KEY desktop_agent_session (tenant_id,agent_id,windows_session,state),
     KEY desktop_customer_session (tenant_id,client_id,state,expires_at),
+    KEY desktop_pair_expiry (tenant_id,expires_at),
+    KEY desktop_task_expiry (tenant_id,state,task_expires_at),
     CONSTRAINT desktop_session_state CHECK (state IN ('pairing','paired','consent_pending','active','stopped','revoked','expired')),
     CONSTRAINT desktop_origin_channel CHECK (origin_channel IS NULL OR origin_channel IN ('portal','companion'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -63,6 +67,7 @@ CREATE TABLE desktop_interactive_actions (
     PRIMARY KEY (action_id),
     UNIQUE KEY desktop_task_request (tenant_id,task_id,request_key),
     KEY desktop_pending_action (tenant_id,session_id,state),
+    KEY desktop_action_retention (tenant_id,finished_at),
     CONSTRAINT desktop_action_state CHECK (state IN ('queued','claimed','executed','refused','unknown','cancelled'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
@@ -82,5 +87,5 @@ CREATE TABLE desktop_interactive_events (
     created_at DATETIME NOT NULL,
     PRIMARY KEY (id),
     KEY desktop_private_event (tenant_id,client_id,subject,task_id,id),
-    KEY desktop_event_retention (created_at)
+    KEY desktop_event_retention (tenant_id,created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

@@ -150,6 +150,9 @@ function tenant_scoped_tables(): array
         'customer_security_agent_locks',
         'customer_security_installations',
         'customer_security_orders',
+        'desktop_interactive_actions',
+        'desktop_interactive_events',
+        'desktop_interactive_sessions',
         'maintenance_windows',
         'managed_customer_identity_bindings',
         'managed_customer_identity_outbox',
@@ -210,11 +213,14 @@ function tenant_scoped_tables(): array
         'westy_alert_queue_items',
         'westy_alert_queues',
         'westy_alert_workflows',
+        'westy_automatic_intake',
+        'westy_automatic_queue_origins',
         'westy_diag_sessions',
         'westy_failure_outbox',
         'westy_provider_health',
         'westy_queue_approvals',
         'westy_repair_attempts',
+        'westy_tenant_policies',
     ];
 }
 

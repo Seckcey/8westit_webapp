@@ -507,7 +507,9 @@ jobs:
 
       - name: Run desktop wire contract tests (PHP, DB-free)
         shell: bash
-        run: php tests/desktop_contract.php
+        run: |
+          set -euo pipefail
+          php tests/desktop_contract.php
 
       - name: Run Westy diagnostics tests (PHP, DB-free)
         shell: bash
@@ -740,6 +742,9 @@ jobs:
           php portal/tests/alert_lifecycle_mysql_test.php
           php portal/tests/repair_execution_mysql_test.php
           php portal/tests/westy_alert_queue_mysql_test.php
+          php portal/tests/westy_capability_policy_mysql_test.php
+          php portal/tests/westy_capability_migration_mysql_test.php
+          php portal/tests/desktop_migration_mysql_test.php
           php portal/tests/alert_ignores_migration_mysql_test.php
           php portal/tests/westy_diag_followups_mysql_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php

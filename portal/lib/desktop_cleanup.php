@@ -1,0 +1,59 @@
+<?php
+/** Bounded expiry of temporary desktop authority, including inactive customers. */
+declare(strict_types=1);
+require_once __DIR__.'/desktop_sessions.php';
+
+function desktop_prune_tenant(PDO $pdo,int $tenant,int $limit=100):array
+{
+    if($tenant<1||$limit<1||$limit>100)throw new InvalidArgumentException('cleanup_scope');
+    $q=$pdo->prepare("SELECT session_id,agent_id FROM desktop_interactive_sessions WHERE tenant_id=?
+        AND (expires_at<=UTC_TIMESTAMP() OR state IN ('revoked','expired')
+        OR (state IN ('active','consent_pending') AND task_expires_at<=UTC_TIMESTAMP()))
+        ORDER BY expires_at LIMIT ".$limit);
+    $q->execute([$tenant]);$counts=['stopped'=>0,'deleted'=>0];
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $candidate){
+        $out=desktop_transaction($pdo,static function()use($pdo,$tenant,$candidate):string{
+            // Match request lock order. Cleanup must work after device/tenant
+            // deactivation, so this lock deliberately grants no runtime authority.
+            $agent=$pdo->prepare('SELECT id FROM agents WHERE tenant_id=? AND id=? FOR UPDATE');
+            $agent->execute([$tenant,$candidate['agent_id']]);$agent->fetchColumn();
+            $select=$pdo->prepare('SELECT * FROM desktop_interactive_sessions WHERE tenant_id=? AND session_id=? FOR UPDATE');
+            $select->execute([$tenant,$candidate['session_id']]);$row=$select->fetch(PDO::FETCH_ASSOC);
+            if(!$row)return 'unchanged';
+            $terminal=in_array($row['state'],['revoked','expired'],true)||strtotime($row['expires_at'].' UTC')<=time();
+            $taskExpired=in_array($row['state'],['active','consent_pending'],true)
+                &&$row['task_expires_at']!==null&&strtotime($row['task_expires_at'].' UTC')<=time();
+            if(!$terminal&&!$taskExpired)return 'unchanged';
+            desktop_stop($pdo,$row,$terminal?'session_expired':'task_expired');
+            if(!$terminal)return 'stopped';
+            // Capability digest, OS identity and copied prompt have no continuing
+            // authority after pairing expiry. Content-free receipts are separate.
+            $pdo->prepare('DELETE FROM desktop_interactive_sessions WHERE tenant_id=? AND session_id=?')
+                ->execute([$tenant,$row['session_id']]);
+            return 'deleted';
+        });
+        if(isset($counts[$out]))$counts[$out]++;
+    }
+    return $counts;
+}
+
+/** New desktop metadata only: fixed 90 days, no change to legacy audit policy. */
+function desktop_prune_metadata(PDO $pdo,int $tenant,int $limit=100):array
+{
+    if($tenant<1||$limit<1||$limit>100)throw new InvalidArgumentException('cleanup_scope');
+    $cutoff=gmdate('Y-m-d H:i:s',time()-90*86400);
+    $actions=$pdo->prepare("DELETE FROM desktop_interactive_actions WHERE tenant_id=?
+        AND created_at<=? AND finished_at<=? AND state IN ('executed','refused','unknown','cancelled')
+        AND NOT EXISTS (SELECT 1 FROM desktop_interactive_sessions s
+            WHERE s.tenant_id=? AND s.session_id=desktop_interactive_actions.session_id)
+        ORDER BY finished_at LIMIT ".$limit);
+    $actions->execute([$tenant,$cutoff,$cutoff,$tenant]);
+    $events=$pdo->prepare("DELETE FROM desktop_interactive_events WHERE tenant_id=? AND created_at<=?
+        AND NOT EXISTS (SELECT 1 FROM desktop_interactive_sessions s
+            WHERE s.tenant_id=? AND s.session_id=desktop_interactive_events.session_id)
+        AND NOT EXISTS (SELECT 1 FROM desktop_interactive_actions a
+            WHERE a.tenant_id=? AND a.session_id=desktop_interactive_events.session_id AND a.state IN ('queued','claimed'))
+        ORDER BY id LIMIT ".$limit);
+    $events->execute([$tenant,$cutoff,$tenant,$tenant]);
+    return ['actions'=>$actions->rowCount(),'events'=>$events->rowCount()];
+}

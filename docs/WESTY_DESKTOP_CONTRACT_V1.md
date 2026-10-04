@@ -166,6 +166,24 @@ SQL stores opaque payload references and minimal observation dimensions/IDs;
 it never stores raw typing, screenshot bytes or accessibility labels. Failed
 cleanup cannot prevent Stop; its safe audit event requires operator attention.
 
+Stop erases the duplicated intent, display name, target and observation metadata
+immediately. The minute cleanup also closes abandoned tasks at their 15-minute
+expiry and deletes expired/revoked pairing rows, including the capability digest
+and Windows identity. A stopped but unexpired pair may report readiness for a new
+separately consented task; its maximum lifetime remains 30 minutes. This is not
+permission to revive a previous task or action. The same cleanup visits inactive
+tenants as well as active tenants and processes at most 100 session rows per
+tenant per run.
+
+The new desktop action/event metadata has a fixed 90-day retention default chosen
+for this feature. This is not a statement about Milepost's legacy audit policy.
+Only terminal actions with erased pairing authority and events without live
+authority or unresolved actions are eligible. Each metadata table is purged in
+batches of at most 100 per tenant; a full batch or cleanup failure returns a
+nonzero cron status so an operator can resolve backlog. Legacy agent and repair
+ledgers are unaffected. Cleanup must be installed and its exit status monitored
+before enabling desktop control; an overdue sweep is not successful erasure.
+
 Safeharbor adapter return values are deliberately separate: `public_result`
 may be persisted and shown, while `private_observation` and `image_png` are
 provider-only transient input. Never pass the entire return value to a generic
@@ -187,3 +205,35 @@ install/upgrade/rollback/uninstall/reboot. Container fixtures run only on
 Coastline under the agreed heavy-test flock; stop and remove owned containers
 and volumes before releasing that lock. No real endpoint acceptance is implied
 by a successful build or synthetic test.
+
+Desktop input also respects current SYSTEM execution and support ownership.
+Typing, arbitrary keys and clicks check the existing read-only execution fence
+and current same-device support authority at admission and native claim. The
+lease rechecks an already claimed mutation; a new conflict stops it and retains
+an unknown receipt rather than replaying it. Queued conflicts produce terminal
+refusal and leave the observation session available. Focus, scroll, origin-bound
+navigation and screen observation remain readable. Completed execution receipts
+and closed support history alone do not block input; current reopened/human-owned
+cases do. Support status uncertainty does not clear a previously known hold.
+These checks grant no SYSTEM command capability and never retire repair history.
+
+The native executor refuses its own process and the exact browser controller
+routes listed in `DesktopContract.IsControllerUrl`. Safeharbor authenticated
+portal pages share the same Westy consent/Stop widget, so each is included;
+Milepost device console and Westy/automation approval pages are included.
+Other paths on those hosts remain eligible. URL/path normalization and browser
+chrome ancestry prevent encoded route spelling or page-supplied automation IDs
+from bypassing this boundary. A manual action approval cannot override it.
+Ordinary navigation currently uses the origin-bound `navigate` primitive; an
+unclassified link/button still requires review. Useful routine navigation and
+the 15-second observation/30-second action approval timing remain explicit
+Windows usability acceptance gates, not a satisfactory released default.
+
+The post-prerequisite canonical module is `portal/db/modules/desktop_sessions.json`.
+It pins the sole additive payload and catalog after the exact receipted capability
+policy migration. The historical pre-tenancy `portal/db/schema.sql` remains intact.
+The protected runner accepts only pristine S0 or an original-receipted exact S2.
+Every partial boundary requires operator recovery with the original backup and
+intent preserved; no automatic table completion, backfill or data reconciliation
+is allowed. Source rollback keeps additive schema; database restore is separate
+disaster recovery because it would discard subsequent writes.

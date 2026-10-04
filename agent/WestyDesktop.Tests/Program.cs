@@ -40,6 +40,23 @@ internal static class Program
             "http://example.com", "https://localhost", "https://127.0.0.1", "https://example.com:8443", "javascript:alert(1)" })
             Check(!DesktopContract.IsHttpsOrigin(origin), "origin rejection");
         var grant = Grant(); grant.subject += "\n"; Check(!grant.Valid(Now), "strict subject");
+        foreach (var url in new[] { "https://safeharbor.8westit.com/portal/desktop_authorize.php?id=1",
+            "https://safeharbor.8westit.com/portal/", "https://safeharbor.8westit.com/portal/device_help.php",
+            "https://safeharbor.8westit.com/docs/../portal/desktop.php", "https://safeharbor.8westit.com/portal%2Fdesktop.php",
+            "https://safeharbor.8westit.com//portal//desktop.php", "https://support.8westit.com/automation_approvals.php",
+            "https://safeharbor.8westit.com/portal/ticket.php?id=5",
+            "https://support.8westit.com/westy_diag.php/extra", "https://support.8westit.com/%77esty_queue.php" })
+            Check(DesktopContract.IsControllerUrl(url), "controller route protected");
+        foreach (var url in new[] { "https://example.com/portal/desktop.php", "https://safeharbor.8westit.com/docs/help",
+            "https://support.8westit.com/download.php", "https://support.8westit.com/docs/westy_diag.php" })
+            Check(!DesktopContract.IsControllerUrl(url), "other browser routes remain usable");
+        var controllerAction = Action(); controllerAction.kind = "navigate"; controllerAction.x = controllerAction.y = 0;
+        controllerAction.url = "https://safeharbor.8westit.com/portal/desktop_authorize.php";
+        var controllerGate = Started();
+        Check(controllerGate.Claim(controllerAction, Observation(), Now, false) == "controller_surface", "controller navigation cannot claim input");
+        controllerGate.ApproveFromHuman(controllerAction);
+        Check(controllerGate.Claim(controllerAction, Observation(), Now, true) == "controller_surface", "human review cannot delegate controller authority to model");
+        Check(controllerGate.Claim(controllerAction, Observation(), Now, false) == "controller_surface", "replayed controller request remains refused");
         grant = Grant(); grant.expires_at = Now + 901; Check(!grant.Valid(Now), "bounded session");
         var dormant = new SessionGate(); Check(!dormant.CanObserve(Now), "no passive capture");
         Check(dormant.Validate(Action(), Observation(), Now, false) == "inactive", "remote action cannot activate");

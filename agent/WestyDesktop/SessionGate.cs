@@ -111,6 +111,7 @@ namespace EightWest.Desktop
             }
             if (a.kind == "navigate")
             {
+                if (DesktopContract.IsControllerUrl(a.url)) return "controller_surface";
                 if (o.browser_origin == null || string.IsNullOrEmpty(a.url) || a.url.Length > 2048
                     || !grant.allowed_origins.Contains(DesktopContract.Origin(a.url), StringComparer.OrdinalIgnoreCase))
                     return "navigation_not_allowed";

@@ -135,6 +135,7 @@ function desktop_queue_action(PDO $pdo,array $session,array $input): array
     $old=$pdo->prepare('SELECT action_id,state,request_hash FROM desktop_interactive_actions WHERE tenant_id=? AND task_id=? AND request_key=?');
     $old->execute([$session['tenant_id'],$session['task_id'],$input['request_key']]);$existing=$old->fetch(PDO::FETCH_ASSOC);
     if($existing){if(!hash_equals($existing['request_hash'],$hash))throw new DesktopRefused('request_changed');return ['action_id'=>$existing['action_id'],'state'=>$existing['state']];}
+    desktop_execution_clear($pdo,$session,$parameters);
     $observed=json_decode((string)$session['last_observation_json'],true);
     if(!is_array($observed)||($observed['observation_id']??null)!==$parameters['observation_id']||($observed['available']??false)!==true
         ||($observed['observed_at']??0)<time()-15||($observed['observed_at']??0)>time())throw new DesktopRefused('observation_stale');

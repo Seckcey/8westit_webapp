@@ -1,0 +1,622 @@
+{
+    "desktop_interactive_sessions": {
+        "exists": true,
+        "meta": {
+            "engine": "innodb",
+            "collation": "utf8mb4_bin"
+        },
+        "columns": {
+            "session_id": {
+                "type": "char(32)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "tenant_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "client_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "agent_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "native_capability_hash": {
+                "type": "char(64)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "windows_sid": {
+                "type": "varchar(184)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "logon_sid": {
+                "type": "varchar(184)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "windows_session": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "state": {
+                "type": "varchar(24)",
+                "nullable": false,
+                "default": "pairing",
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "actor_scope_json": {
+                "type": "json",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "task_id": {
+                "type": "char(32)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "task_request_key": {
+                "type": "char(32)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "task_request_hash": {
+                "type": "char(64)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "conversation_id": {
+                "type": "char(32)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "origin_channel": {
+                "type": "varchar(16)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "epoch": {
+                "type": "char(32)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "intent": {
+                "type": "varchar(2000)",
+                "nullable": false,
+                "default": "",
+                "extra": "",
+                "collation": "utf8mb4_bin"
+            },
+            "display_name": {
+                "type": "varchar(200)",
+                "nullable": false,
+                "default": "",
+                "extra": "",
+                "collation": "utf8mb4_bin"
+            },
+            "allowed_origins_json": {
+                "type": "json",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "target_json": {
+                "type": "json",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "task_expires_at": {
+                "type": "datetime",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "consented_at": {
+                "type": "datetime",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "last_native_at": {
+                "type": "datetime",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "created_at": {
+                "type": "datetime",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "expires_at": {
+                "type": "datetime",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "observation_request_id": {
+                "type": "char(32)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "observation_payload": {
+                "type": "char(32)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "last_observation_json": {
+                "type": "json",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "observation_expires_at": {
+                "type": "datetime",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            }
+        },
+        "indexes": {
+            "PRIMARY": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "session_id"
+                ]
+            },
+            "desktop_agent_session": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "agent_id",
+                    "windows_session",
+                    "state"
+                ]
+            },
+            "desktop_customer_session": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "client_id",
+                    "state",
+                    "expires_at"
+                ]
+            },
+            "desktop_native_capability": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "native_capability_hash"
+                ]
+            },
+            "desktop_pair_expiry": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "expires_at"
+                ]
+            },
+            "desktop_task_expiry": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "state",
+                    "task_expires_at"
+                ]
+            }
+        },
+        "foreign_keys": [],
+        "checks": {
+            "desktop_origin_channel": {
+                "enforced": true
+            },
+            "desktop_session_state": {
+                "enforced": true
+            }
+        },
+        "triggers": [],
+        "definition_sha256": "53f3c3a53028eafba654c167943ef4a7f98b261bc11c9d54473b160b5a174a46"
+    },
+    "desktop_interactive_actions": {
+        "exists": true,
+        "meta": {
+            "engine": "innodb",
+            "collation": "utf8mb4_bin"
+        },
+        "columns": {
+            "action_id": {
+                "type": "char(32)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "session_id": {
+                "type": "char(32)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "tenant_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "client_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "agent_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "task_id": {
+                "type": "char(32)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "subject": {
+                "type": "varchar(64)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "conversation_id": {
+                "type": "char(32)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "origin_channel": {
+                "type": "varchar(16)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "request_key": {
+                "type": "char(32)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "request_hash": {
+                "type": "char(64)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "state": {
+                "type": "varchar(24)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "action_json": {
+                "type": "json",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "action_payload": {
+                "type": "char(32)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "approval_fingerprint": {
+                "type": "char(64)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "approval_at": {
+                "type": "datetime",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "result_json": {
+                "type": "json",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "created_at": {
+                "type": "datetime",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "expires_at": {
+                "type": "datetime",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "claimed_at": {
+                "type": "datetime",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "finished_at": {
+                "type": "datetime",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            }
+        },
+        "indexes": {
+            "PRIMARY": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "action_id"
+                ]
+            },
+            "desktop_action_retention": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "finished_at"
+                ]
+            },
+            "desktop_pending_action": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "session_id",
+                    "state"
+                ]
+            },
+            "desktop_task_request": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "task_id",
+                    "request_key"
+                ]
+            }
+        },
+        "foreign_keys": [],
+        "checks": {
+            "desktop_action_state": {
+                "enforced": true
+            }
+        },
+        "triggers": [],
+        "definition_sha256": "05591f8a88552c4f3dcaa1c18e022df2552b7a6e1818b0cdfd391b729a89450e"
+    },
+    "desktop_interactive_events": {
+        "exists": true,
+        "meta": {
+            "engine": "innodb",
+            "collation": "utf8mb4_bin"
+        },
+        "columns": {
+            "id": {
+                "type": "bigint unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "auto_increment",
+                "collation": ""
+            },
+            "tenant_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "client_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "agent_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "session_id": {
+                "type": "char(32)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "task_id": {
+                "type": "char(32)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "conversation_id": {
+                "type": "char(32)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "origin_channel": {
+                "type": "varchar(16)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "subject": {
+                "type": "varchar(64)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "action_id": {
+                "type": "char(32)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "event": {
+                "type": "varchar(40)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "details_json": {
+                "type": "json",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "created_at": {
+                "type": "datetime",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            }
+        },
+        "indexes": {
+            "PRIMARY": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "id"
+                ]
+            },
+            "desktop_event_retention": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "created_at"
+                ]
+            },
+            "desktop_private_event": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "client_id",
+                    "subject",
+                    "task_id",
+                    "id"
+                ]
+            }
+        },
+        "foreign_keys": [],
+        "checks": [],
+        "triggers": [],
+        "definition_sha256": "cddab7af522d0315c770e02dc18ee0375b9d0c5e668708a93918e3116b55b06b"
+    }
+}
