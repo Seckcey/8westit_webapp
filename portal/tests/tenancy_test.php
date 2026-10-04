@@ -551,8 +551,8 @@ class TenancyResolverStubPdo extends PDO
 }
 
 $reg = tenant_resolvers();
-t('the registry holds exactly the five designed resolvers',
-    array_keys($reg) === ['login_email', 'user_id', 'suite_subject', 'enrollment_key', 'enrollment_key_id']);
+t('the registry holds exactly the six designed resolvers',
+    array_keys($reg) === ['login_email', 'user_id', 'suite_subject', 'enrollment_key', 'enrollment_key_id', 'desktop_native_capability']);
 $oneEach = true;
 foreach ($reg as $sql) { if (substr_count($sql, '?') !== 1) $oneEach = false; }
 t('every resolver takes exactly one credential placeholder', $oneEach === true);
@@ -569,6 +569,22 @@ $threwMulti = false;
 try { tenant_resolve_by('login_email', 'dup@b.c', new TenancyResolverStubPdo([['id' => 1], ['id' => 2]])); }
 catch (RuntimeException $e) { $threwMulti = true; }
 t('two rows through a resolver is a hard error', $threwMulti === true);
+
+$desktopDigest = hash('sha256', 'synthetic-desktop-native-capability');
+$desktopRow = ['id' => 7, 'tenant_id' => 4, 'state' => 'active'];
+$desktopPdo = new TenancyResolverStubPdo([$desktopRow]);
+t('the desktop capability resolver returns the single session row',
+    tenant_resolve_by('desktop_native_capability', $desktopDigest, $desktopPdo) === $desktopRow);
+t('the desktop capability digest is bound as the sole credential',
+    $desktopPdo->stmt->bound === [$desktopDigest]);
+t('the desktop resolver executes only the pinned current-session lookup',
+    $desktopPdo->lastSql === "SELECT * FROM desktop_interactive_sessions WHERE native_capability_hash = ? AND expires_at > UTC_TIMESTAMP() AND state NOT IN ('revoked','expired')");
+t('an unmatched desktop capability resolves to null',
+    tenant_resolve_by('desktop_native_capability', $desktopDigest, new TenancyResolverStubPdo([])) === null);
+$threwDesktopMulti = false;
+try { tenant_resolve_by('desktop_native_capability', $desktopDigest, new TenancyResolverStubPdo([$desktopRow, $desktopRow])); }
+catch (RuntimeException $e) { $threwDesktopMulti = true; }
+t('duplicate desktop capability matches are a hard error', $threwDesktopMulti === true);
 
 $threwUnknown = false;
 try { tenant_resolve_by('by_favourite_colour', 'blue', new TenancyExplodingPdo()); }
