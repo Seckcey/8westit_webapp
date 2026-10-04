@@ -211,8 +211,12 @@ function westy_tenant_ai_provider_http(array $selection,array $body,bool $countO
     if($countOnly)$endpoint.=$openai?'/input_tokens':'/count_tokens';
     $curl=curl_init($endpoint);
     $headers=['Content-Type: application/json'];
-    if($openai)$headers[]='Authorization: Bearer '.$selection['api_key'];
-    else{$headers[]='x-api-key: '.$selection['api_key'];$headers[]='anthropic-version: 2023-06-01';}
+    if ($openai) {
+        $headers[] = 'Authorization: Bearer ' . $selection['api_key'];
+    } else {
+        $headers[] = 'x-api-key: ' . $selection['api_key'];
+        $headers[] = 'anthropic-version: 2023-06-01';
+    }
     curl_setopt_array($curl,[CURLOPT_POST=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
         CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>$countOnly?15:90,
         CURLOPT_HTTPHEADER=>$headers,CURLOPT_POSTFIELDS=>json_encode($body,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),

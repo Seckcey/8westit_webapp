@@ -1,11 +1,11 @@
 {
   "upstream": "Seckcey/8_west_westy",
-  "commit": "d8165e2d9f97292988b8ec607913c460607b8d72",
+  "commit": "3003a3c897edace2140de00f02e9279914ea1638",
   "contract": 1,
   "catalog": "2026-10-04.1",
   "files": {
     "portal/lib/tenant_ai/tenant_ai_contract.php": "3fb920e2358c0342f3dcd215c65443d25f8ec1fc2226b9b7f4122ed3ff4d96e9",
     "portal/lib/tenant_ai/tenant_ai_client.php": "d3a0b40da042eff0812932cfecc208f2e6f2fbe5782fd6673c3ce4f8123d54a3",
-    "portal/lib/tenant_ai/tenant_ai_provider.php": "f4b861dd767adf297bdefa98abe9b361bc61a45eef25beb8f69d5f2dc03cb07c"
+    "portal/lib/tenant_ai/tenant_ai_provider.php": "db55a1fdd400698b709c498ff5e497189ca609e9e3c88f011afc396925083268"
   }
 }
