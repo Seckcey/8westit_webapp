@@ -25,8 +25,10 @@ try {
             'enrollment_create' => mp_cp_enrollment_create(db(), $config, $request['scope'], $request['input'], time()),
             'operations' => mp_co_list(db(), $scope, time(), $request['input']['device_reference']),
             'health_start' => mp_co_start(db(), $config, $request['scope'], $request['input'], 'health', time()),
+            'temp_start' => mp_co_start(db(), $config, $request['scope'], $request['input'], 'temp_preview', time()),
             'repair_propose' => mp_co_start(db(), $config, $request['scope'], $request['input'], 'spooler_restart', time()),
             'repair_approve' => mp_co_approve(db(), $config, $request['scope'], $request['input'], time()),
+            'operation_cancel' => mp_co_cancel(db(), $config, $request['scope'], $request['input'], time()),
             'security_orders','security_review','security_accept','security_continue','security_install','security_refresh'
                 => mp_cso_dispatch(db(),$scope,$request['action'],$request['input']),
             default => mp_cp_enrollment_action(db(), $config, $request['scope'], $request['action'], $request['input']['reference'], time()),

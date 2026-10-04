@@ -66,7 +66,7 @@ function mp_cp_request(string $body): array
     catch (JsonException) { throw new CustomerPortalRefused('invalid_request', 400); }
     if (!is_array($r) || !suite_revocation_exact_keys($r, ['action', 'scope', 'input'])
         || !in_array($r['action'], ['devices', 'enrollments', 'enrollment_create', 'enrollment_download', 'enrollment_revoke',
-            'operations','health_start','repair_propose','repair_approve',
+            'operations','health_start','temp_start','repair_propose','repair_approve','operation_cancel',
             'security_orders','security_review','security_accept','security_continue','security_install','security_refresh'], true)
         || !is_array($r['scope']) || !suite_revocation_exact_keys($r['scope'],
             ['provider_slug', 'customer_id', 'identity_tenant_slug', 'subject', 'session_version', 'role'])
@@ -85,10 +85,10 @@ function mp_cp_request(string $body): array
         'enrollment_download', 'enrollment_revoke' => ['reference'],
         'devices' => ['after'],
         'operations','security_orders' => ['device_reference'],
-        'health_start','security_review' => ['request_key','device_reference'],
+        'health_start','temp_start','security_review' => ['request_key','device_reference'],
         'repair_propose' => ['request_key','device_reference','health_reference'],
         'repair_approve','security_accept','security_install' => ['reference','approval_fingerprint'],
-        'security_continue','security_refresh' => ['reference'],
+        'security_continue','security_refresh','operation_cancel' => ['reference'],
         default => [],
     };
     if (!suite_revocation_exact_keys($r['input'], $keys)) throw new CustomerPortalRefused('invalid_request', 400);

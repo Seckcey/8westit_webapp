@@ -4,6 +4,10 @@
 
 # Milepost
 
+The [customer workspace candidate](docs/customer-workspace.md) documents the
+reviewed Safeharbor device-tool boundary, exact temporary-file preview/approval,
+cancellation, additive constraint migration and separate activation/acceptance gates.
+
 **Remote monitoring and management for IT teams, within 8 West IT 365.** Milepost brings managed-device status, alerts, inventory, diagnostics, and technician-led remote support into one workspace. It is built and used by **8 West IT**.
 
 - [Explore 8 West IT 365](https://8westit.com/8-west-it-365/) for the suite and Milepost overview.
