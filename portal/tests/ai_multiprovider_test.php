@@ -1,6 +1,6 @@
 <?php
 /**
- * Multi-provider AI assistant — hermetic unit tests (Claude / ChatGPT / Grok). CLI only.
+ * Legacy provider helpers and public tenant-authority refusals — hermetic tests. CLI only.
  *
  *   php portal/tests/ai_multiprovider_test.php
  *
@@ -55,8 +55,20 @@ function t(string $name, bool $cond): void
     else { $FAIL++; echo "FAIL  $name\n"; }
 }
 
-/* ── 1. Catalog ───────────────────────────────────────────────────────────────────────────────── */
-$cat = ai_provider_catalog();
+/* The public entrypoints never infer tenant authority from configured house keys. */
+t('unbound public catalog contains no provider or credential', ai_provider_catalog() === []);
+t('unbound public selection ignores browser-supplied provider/model/effort',
+    ai_resolve_selection(['provider'=>'openai','model'=>'gpt-5','effort'=>'high']) === [
+        'provider'=>'','model'=>'','effort'=>'','_tenant_ai_revision'=>null,'_tenant_ai_status'=>'unavailable']);
+t('unbound public readiness never falls back to a configured house key',
+    !ai_enabled() && !ai_provider_ready('anthropic') && !ai_provider_ready('openai'));
+$denied=ai_provider_complete('Synthetic system','Synthetic prompt',['type'=>'object'],
+    ['provider'=>'openai','model'=>'gpt-5','effort'=>'high']);
+t('unbound public dispatch refuses before legacy provider invocation',
+    ($denied['ok']??true)===false && !isset($denied['data']));
+
+/* ── 1. Explicit legacy catalog ───────────────────────────────────────────────────────────────────────────────── */
+$cat = ai_legacy_catalog();
 t('catalog has the three providers', array_keys($cat) === ['anthropic', 'openai', 'xai']);
 t('anthropic default is opus 4.8', $cat['anthropic']['default_model'] === 'claude-opus-4-8');
 t('openai default is gpt-5', $cat['openai']['default_model'] === 'gpt-5');
@@ -75,27 +87,27 @@ t('grok-3-mini exposes low/high effort', (function () use ($cat) {
 })());
 
 /* ── 2. Selection resolution + validation ─────────────────────────────────────────────────────── */
-$s = ai_resolve_selection(['provider' => 'openai', 'model' => 'gpt-5', 'effort' => 'high']);
+$s = ai_legacy_selection(['provider' => 'openai', 'model' => 'gpt-5', 'effort' => 'high']);
 t('a fully valid selection passes through', $s === ['provider' => 'openai', 'model' => 'gpt-5', 'effort' => 'high']);
 t('unknown provider falls back to config default (anthropic)',
-    ai_resolve_selection(['provider' => 'bogus'])['provider'] === 'anthropic');
+    ai_legacy_selection(['provider' => 'bogus'])['provider'] === 'anthropic');
 t('unknown model falls back to the provider default',
-    ai_resolve_selection(['provider' => 'openai', 'model' => 'nope'])['model'] === 'gpt-5');
+    ai_legacy_selection(['provider' => 'openai', 'model' => 'nope'])['model'] === 'gpt-5');
 t('effort not valid for the model is dropped (grok-4 → "")',
-    ai_resolve_selection(['provider' => 'xai', 'model' => 'grok-4', 'effort' => 'high'])['effort'] === '');
+    ai_legacy_selection(['provider' => 'xai', 'model' => 'grok-4', 'effort' => 'high'])['effort'] === '');
 t('effort dropped for haiku (no effort control)',
-    ai_resolve_selection(['provider' => 'anthropic', 'model' => 'claude-haiku-4-5', 'effort' => 'max'])['effort'] === '');
+    ai_legacy_selection(['provider' => 'anthropic', 'model' => 'claude-haiku-4-5', 'effort' => 'max'])['effort'] === '');
 t('invalid effort falls back to config medium when the model supports it',
-    ai_resolve_selection(['provider' => 'anthropic', 'model' => 'claude-opus-4-8', 'effort' => 'ultra'])['effort'] === 'medium');
-t('a request can never select an unknown provider', isset($cat[ai_resolve_selection(['provider' => 'evil'])['provider']]));
-t('grok-3-mini accepts low', ai_resolve_selection(['provider' => 'xai', 'model' => 'grok-3-mini', 'effort' => 'low'])['effort'] === 'low');
+    ai_legacy_selection(['provider' => 'anthropic', 'model' => 'claude-opus-4-8', 'effort' => 'ultra'])['effort'] === 'medium');
+t('a request can never select an unknown provider', isset($cat[ai_legacy_selection(['provider' => 'evil'])['provider']]));
+t('grok-3-mini accepts low', ai_legacy_selection(['provider' => 'xai', 'model' => 'grok-3-mini', 'effort' => 'low'])['effort'] === 'low');
 t('an empty selection freezes the configured real default',
-    ai_resolve_selection([]) === ['provider' => 'anthropic', 'model' => 'claude-opus-4-8', 'effort' => 'medium']);
+    ai_legacy_selection([]) === ['provider' => 'anthropic', 'model' => 'claude-opus-4-8', 'effort' => 'medium']);
 
 // Passing that frozen selection into complete() must not bypass the pre-existing dev/test stub branch.
 $GLOBALS['CONFIG']['ai']['provider'] = 'stub';
 $GLOBALS['CONFIG']['ai']['allow_stub'] = true;
-$stubWithSelection = ai_provider_complete(
+$stubWithSelection = ai_legacy_complete(
     'sys', 'usr', ['type' => 'object'],
     ['provider' => 'anthropic', 'model' => 'claude-opus-4-8', 'effort' => 'medium']
 );
@@ -107,10 +119,10 @@ unset($GLOBALS['CONFIG']['ai']['allow_stub']);
 /* ── 3. Keys / readiness / enabled ────────────────────────────────────────────────────────────── */
 t('each provider reports its key', ai_provider_key('anthropic') === 'sk-ant-TEST'
     && ai_provider_key('openai') === 'sk-oai-TEST' && ai_provider_key('xai') === 'sk-xai-TEST');
-t('all three providers are ready', ai_provider_ready('anthropic') && ai_provider_ready('openai') && ai_provider_ready('xai'));
+t('all three providers are ready', ai_legacy_provider_ready('anthropic') && ai_legacy_provider_ready('openai') && ai_legacy_provider_ready('xai'));
 t('endpoints default correctly', ai_provider_endpoint('openai') === 'https://api.openai.com/v1/chat/completions'
     && ai_provider_endpoint('xai') === 'https://api.x.ai/v1/chat/completions');
-t('ai_enabled is true when a provider has a key', ai_enabled() === true);
+t('ai_enabled is true when a provider has a key', ai_legacy_enabled() === true);
 
 // Anthropic back-compat: with providers.anthropic.api_key empty, the top-level api_key is used.
 $GLOBALS['CONFIG']['ai']['providers']['anthropic']['api_key'] = '';
@@ -119,9 +131,9 @@ t('anthropic key falls back to the top-level api_key', ai_provider_key('anthropi
 // With NO keys anywhere, the Assistant is disabled even though enabled=true.
 $GLOBALS['CONFIG']['ai']['api_key'] = '';
 $GLOBALS['CONFIG']['ai']['providers'] = ['anthropic' => ['api_key' => ''], 'openai' => ['api_key' => ''], 'xai' => ['api_key' => '']];
-t('ai_enabled is false when no provider has a key', ai_enabled() === false);
+t('ai_enabled is false when no provider has a key', ai_legacy_enabled() === false);
 t('a provider with no key is refused by complete()',
-    (ai_provider_complete('sys', 'usr', ['type' => 'object'], ['provider' => 'openai', 'model' => 'gpt-5', 'effort' => 'high'])['ok'] ?? true) === false);
+    (ai_legacy_complete('sys', 'usr', ['type' => 'object'], ['provider' => 'openai', 'model' => 'gpt-5', 'effort' => 'high'])['ok'] ?? true) === false);
 // restore keys for the remaining tests
 $credentialPath = tempnam(sys_get_temp_dir(), 'milepost-wif-');
 $savedAi = $GLOBALS['CONFIG']['ai'];
@@ -130,13 +142,13 @@ try {
     $document = ['version'=>1, 'app'=>'milepost', 'environment'=>'testing', 'token_type'=>'Bearer', 'access_token'=>$token, 'expires_at'=>time()+600];
     file_put_contents($credentialPath, json_encode($document)); chmod($credentialPath, 0640);
     $GLOBALS['CONFIG']['ai'] = array_replace($savedAi, ['auth_mode'=>'federation', 'credential_file'=>$credentialPath, 'credential_app'=>'milepost', 'credential_environment'=>'testing']);
-    t('keyless federation is ready', ai_provider_ready('anthropic') && ai_enabled());
+    t('keyless federation is ready', ai_legacy_provider_ready('anthropic') && ai_legacy_enabled());
     t('federation emits Bearer only', ai_provider_auth_header('anthropic') === 'Authorization: Bearer '.$token);
     $GLOBALS['CONFIG']['ai']['providers']['openai']['api_key'] = 'old-static-key';
-    t('federation prevents provider fallback', !ai_provider_ready('openai'));
+    t('federation prevents provider fallback', !ai_legacy_provider_ready('openai'));
     $document['expires_at'] = time()-1;
     file_put_contents($credentialPath, json_encode($document));
-    t('expired federation is unavailable', !ai_enabled());
+    t('expired federation is unavailable', !ai_legacy_enabled());
     t('Anthropic errors cannot echo credentials', !str_contains(ai_parse_anthropic(401, ['error'=>['message'=>$token]])['error'], $token));
 } finally {
     unlink($credentialPath);
@@ -148,7 +160,7 @@ $GLOBALS['CONFIG']['ai']['providers'] = ['anthropic' => ['api_key' => 'sk-ant-TE
 $GLOBALS['CONFIG']['ai']['providers']['openai']['models'] = [['id' => 'gpt-6-custom', 'label' => 'Custom', 'efforts' => ['high']]];
 $GLOBALS['CONFIG']['ai']['providers']['openai']['default_model'] = 'gpt-6-custom';
 t('a config models[] list replaces the built-in catalog', array_column(ai_provider_models('openai'), 'id') === ['gpt-6-custom']);
-t('resolve uses the overridden default model', ai_resolve_selection(['provider' => 'openai'])['model'] === 'gpt-6-custom');
+t('resolve uses the overridden default model', ai_legacy_selection(['provider' => 'openai'])['model'] === 'gpt-6-custom');
 unset($GLOBALS['CONFIG']['ai']['providers']['openai']['models'], $GLOBALS['CONFIG']['ai']['providers']['openai']['default_model']);
 
 /* ── 5. Request-body builders (pure) ──────────────────────────────────────────────────────────── */
@@ -191,7 +203,7 @@ t('parse_openai surfaces an API error', (ai_parse_openai(401, ['error' => ['mess
 t('parse_openai rejects non-JSON content', (ai_parse_openai(200, ['choices' => [['message' => ['content' => 'nope']]]])['ok'] ?? true) === false);
 
 /* ── 7. Keys are never echoed by the pure builders ────────────────────────────────────────────── */
-$dump = json_encode([$ab, $ob, $xb, ai_provider_catalog()]);
+$dump = json_encode([$ab, $ob, $xb, ai_legacy_catalog()]);
 t('no API key material appears in any request body / catalog', strpos((string)$dump, 'sk-ant-TEST') === false
     && strpos((string)$dump, 'sk-oai-TEST') === false && strpos((string)$dump, 'sk-xai-TEST') === false);
 

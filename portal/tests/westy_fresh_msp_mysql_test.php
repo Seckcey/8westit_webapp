@@ -39,11 +39,30 @@ $lock=diag_lock($p,'queue');check($lock!==null,'fresh fixture holds shared queue
 try{
     foreach(['unconfigured','skipped','disabled'] as $status){
         fresh_ai(['status'=>$status,'revision'=>0]);
+        check(ai_provider_catalog()===[]&&!ai_enabled()&&!ai_provider_ready('anthropic'),
+            'signed '.$status.' public catalog and readiness never use house credentials');
         check(westy_automatic_queue_start($p)===null&&westy_queue_active($p)===null,'signed '.$status.' setup cannot create automatic work');
     }
     fresh_ai(['status'=>'active','revision'=>1,'bad_signature'=>true]);
     check(westy_automatic_queue_start($p)===null,'invalid signed activation cannot create work');
     fresh_ai(['status'=>'active','revision'=>1]);
+    $publicCatalog=ai_provider_catalog();
+    $expectedCatalog=['openai'=>['label'=>'OpenAI','default_model'=>'gpt-6-luna',
+        'models'=>[['id'=>'gpt-6-luna','label'=>'gpt-6-luna','efforts'=>['low']]]]];
+    check($publicCatalog===$expectedCatalog,'signed external catalog offers only the centrally selected model and effort');
+    $selected=ai_resolve_selection(['provider'=>'xai','model'=>'grok-4','effort'=>'high']);
+    check($selected===['provider'=>'openai','model'=>'gpt-6-luna','effort'=>'low',
+        '_tenant_ai_revision'=>1,'_tenant_ai_status'=>'active'],'external public selection ignores forged browser provider and effort');
+    check(ai_enabled()&&ai_provider_ready('openai')&&!ai_provider_ready('anthropic')&&!ai_provider_ready('xai'),
+        'external public readiness admits only its signed provider');
+    $catalogSafe=static function(array $catalog):bool{
+        $wire=json_encode($catalog,JSON_THROW_ON_ERROR);
+        return !str_contains($wire,'api_key')&&!str_contains($wire,'PUBLIC_CATALOG_PRIVATE_CANARY');
+    };
+    $privateCanary='PUBLIC_CATALOG_PRIVATE_CANARY';
+    check($catalogSafe($publicCatalog)&&!$catalogSafe($publicCatalog+['api_key'=>$privateCanary])
+        &&!$catalogSafe(['openai'=>['label'=>'PUBLIC_CATALOG_PRIVATE_CANARY']]),
+        'public catalog privacy proof rejects synthetic credentials and nested secret material');
     $p->exec('RENAME TABLE automation_approval_decisions TO fixture_hidden_decisions');
     try{
         check(ai_assistant_approval_state()['state']===MP_APPROVAL_STORAGE,'failed decision storage read never becomes empty-history activation');
