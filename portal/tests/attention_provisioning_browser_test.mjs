@@ -46,6 +46,8 @@ try {
  await writeFile(path.join(root,'lib','bitdefender_customers.php'),'<?php');
  for(const name of ['work_queue','attention_action']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
  await cp(path.join(portal,'public','assets','css'),path.join(root,'public','assets','css'),{recursive:true});
+ await mkdir(path.join(root,'public','assets','js'));
+ await copyFile(path.join(portal,'public','assets','js','westy_queue_selection.js'),path.join(root,'public','assets','js','westy_queue_selection.js'));
  await writeFile(path.join(root,'public','provision_fixture.php'),`<?php require_once __DIR__.'/../lib/fixture.php';require_once __DIR__.'/../lib/bitdefender_provisioning.php';layout_header('Bitdefender creation',['role'=>'admin']);echo '<link rel="stylesheet" href="assets/css/bitdefender.css"><div class="bd-workspace">';mp_bd_provision_render(['canProvision'=>true,'client'=>['id'=>1,'name'=>'Example Dental']],($_GET['kind']??'company'));echo '</div>';layout_footer();`);
  await writeFile(path.join(root,'public','bitdefender_provision.php'),`<?php require_once __DIR__.'/../lib/fixture.php';require_once __DIR__.'/../lib/bitdefender_provisioning.php';csrf_check();$p=mp_bd_provision_payload($_POST,require_login());if(!$p){http_response_code(400);exit('Invalid form');}header('Content-Type: application/json');echo json_encode($p);`);
  server=spawn(process.env.MP_PHP_BINARY||'php',['-S','127.0.0.1:18974','-t',path.join(root,'public')],{stdio:['ignore','ignore','pipe']});
@@ -55,6 +57,7 @@ try {
  browser=await chromium.launch({headless:true});
  for(const width of [1440,390]){
   const page=await browser.newPage({viewport:{width,height:1000}});page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
   await page.goto(base+'/work_queue.php');
   assert.equal(await page.locator('#westy-selection').count(),0,'unavailable policy does not expose queue controls');
   assert.equal(await page.getByText(/^Automatic alert investigation is/).count(),0,'unavailable policy does not claim automatic investigation');
