@@ -77,6 +77,7 @@ on:
           - bitdefender_customer_deployments
           - repair_execution
           - westy_alert_queue
+          - westy_capability_policy
           - customer_portal_enrollments
           - customer_device_operations
           - customer_workspace_recipes
