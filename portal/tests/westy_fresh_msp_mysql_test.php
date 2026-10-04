@@ -80,11 +80,45 @@ try{
         ['status'=>'active','revision'=>6,'provider'=>'anthropic','model'=>'claude-sonnet-5-5'],
     ] as $changed){
         fresh_ai($changed);
-        check(ai_assistant_approval_state()['state']!==MP_APPROVAL_APPROVED,'changed provider or model preserves the explicit-review gate');
-        $p->beginTransaction();check(!repair_execution_claim($p,$job,3),'changed provider or model refuses actual delivery');$p->rollBack();
+        $activation=ai_assistant_approval_state();
+        check($activation['state']===MP_APPROVAL_APPROVED&&$activation['source']==='tenant_ai_activation'&&$activation['ai_revision']===$changed['revision'],'explicit signed provider or model activation carries forward only the same approved behavior');
+        $p->beginTransaction();check(repair_execution_claim($p,$job,3),'current model activation permits the still-approved fixed probe at actual delivery');$p->rollBack();
     }
     fresh_ai(['status'=>'active','revision'=>7,'effort'=>'medium']);
-    check(ai_assistant_approval_state()['state']!==MP_APPROVAL_APPROVED,'changed tenant-owned reasoning effort preserves stale explicit-review gate');
-    $p->beginTransaction();check(!repair_execution_claim($p,$job,3),'stale explicit assistant review prevents actual delivery');$p->rollBack();
+    check(ai_assistant_approval_state()['state']===MP_APPROVAL_APPROVED,'explicit signed effort activation carries forward approved behavior');
+    $p->beginTransaction();check(repair_execution_claim($p,$job,3),'signed effort activation permits the still-approved fixed probe at actual delivery');$p->rollBack();
+    check((int)$p->query("SELECT COUNT(*) FROM automation_approval_decisions WHERE subject_type='assistant'")->fetchColumn()===2,'model and effort activation fabricate no decision rows');
+    $append=static function(string $fingerprint,string $decision)use($p):void{
+        $p->prepare("INSERT INTO automation_approval_decisions(tenant_id,subject_type,subject_id,fingerprint,decision) VALUES(1,'assistant',1,?,?)")->execute([$fingerprint,$decision]);
+    };
+    $append($fp,'rejected');
+    check(ai_assistant_approval_state()['state']!==MP_APPROVAL_APPROVED,'newest historical rejection is never superseded by model activation');
+    $p->beginTransaction();check(!repair_execution_claim($p,$job,3),'historical rejection still refuses actual delivery');$p->rollBack();
+    $current=ai_assistant_material();
+    $unknown=array_replace($current,['model'=>'unknown-custom-model']);
+    $append(ai_assistant_fingerprint($unknown),'approved');
+    check(ai_assistant_approval_state()['state']!==MP_APPROVAL_APPROVED,'unknown prior custom model cannot inherit approval');
+    $p->beginTransaction();check(!repair_execution_claim($p,$job,3),'unknown provenance refuses actual delivery');$p->rollBack();
+    foreach(['system_prompt','diag_prompt','script_types'] as $field){
+        $prior=array_replace($current,['model'=>'gpt-6-astra']);
+        if($field==='script_types')$prior[$field][]='unknown-prior-script-type';else $prior[$field].=' Different approved behavior.';
+        $append(ai_assistant_fingerprint($prior),'approved');
+        check(ai_assistant_approval_state()['state']!==MP_APPROVAL_APPROVED,'changed '.$field.' cannot inherit model-only activation');
+        $p->beginTransaction();check(!repair_execution_claim($p,$job,3),'changed '.$field.' refuses actual delivery');$p->rollBack();
+    }
+    foreach([
+        [['id'=>0,'fingerprint'=>$fp,'decision'=>'approved']],
+        [['id'=>1,'fingerprint'=>'malformed','decision'=>'approved']],
+        [['id'=>1,'fingerprint'=>$fp,'decision'=>'unknown']],
+        [['id'=>1,'fingerprint'=>$fp,'decision'=>'approved'],['id'=>1,'fingerprint'=>$fp,'decision'=>'approved']],
+    ] as $malformed)check(!ai_assistant_prior_approval_same_behavior($malformed,$current),'malformed or ambiguous history never establishes activation provenance');
+    $legacy=array_replace($current,['provider'=>'anthropic','model'=>'claude-opus-4-8']);unset($legacy['tenant_ai_effort']);
+    $append(ai_assistant_fingerprint($legacy),'approved');
+    check(ai_assistant_approval_state()['state']===MP_APPROVAL_APPROVED,'exact known legacy fingerprint can transition to explicitly activated tenant AI');
+    $p->beginTransaction();check(repair_execution_claim($p,$job,3),'known legacy transition permits the still-approved fixed probe');$p->rollBack();
+    foreach(['skipped','disabled','unavailable','internal_legacy'] as $status){
+        fresh_ai(['status'=>$status,'revision'=>8]);
+        check(ai_assistant_approval_state()['state']!==MP_APPROVAL_APPROVED,'a stale positive review never derives approval from '.$status);
+    }
 }finally{diag_unlock($p,$lock);}
 echo "$pass fresh signed MSP activation, intake and delivery checks passed\n";
