@@ -49,7 +49,7 @@ function desktop_service_dispatch(PDO $pdo,array $request): array
                 if(!is_array($old)||!desktop_actor_matches($old,$scope))throw new DesktopRefused('pairing_already_used',403);
                 return desktop_projection($session);
             }
-            $pdo->prepare("UPDATE desktop_interactive_sessions SET actor_scope_json=?,state='paired' WHERE tenant_id=? AND session_id=? AND state='pairing'")
+            tenant_prepare($pdo,"UPDATE desktop_interactive_sessions SET actor_scope_json=?,state='paired' WHERE tenant_id=? AND session_id=? AND state='pairing'")
                 ->execute([json_encode($scope,JSON_THROW_ON_ERROR),$binding['tenant_id'],$session['session_id']]);
             $session['actor_scope_json']=json_encode($scope,JSON_THROW_ON_ERROR);$session['state']='paired';
             desktop_event($pdo,$session,'paired');return desktop_projection($session);
@@ -76,7 +76,7 @@ function desktop_service_dispatch(PDO $pdo,array $request): array
             if($session['observation_request_id']!==null && $session['observation_request_id']!==$input['request_key'])
                 throw new DesktopRefused('observation_busy');
             if($session['observation_request_id']===null){
-                $pdo->prepare('UPDATE desktop_interactive_sessions SET observation_request_id=?,observation_payload=NULL,observation_expires_at=? WHERE tenant_id=? AND session_id=?')
+                tenant_prepare($pdo,'UPDATE desktop_interactive_sessions SET observation_request_id=?,observation_payload=NULL,observation_expires_at=? WHERE tenant_id=? AND session_id=?')
                     ->execute([$input['request_key'],gmdate('Y-m-d H:i:s',time()+30),$session['tenant_id'],$session['session_id']]);
                 desktop_event($pdo,$session,'observation_requested',['request_key'=>$input['request_key']]);
             }
@@ -89,7 +89,7 @@ function desktop_service_dispatch(PDO $pdo,array $request): array
             $observation=desktop_transient_take($session['observation_payload']);
             // One delivery only. Pixels are erased immediately after the provider-side
             // consumer claims them; audit never contains them.
-            $pdo->prepare('UPDATE desktop_interactive_sessions SET observation_payload=NULL,observation_request_id=NULL,observation_expires_at=NULL WHERE tenant_id=? AND session_id=?')
+            tenant_prepare($pdo,'UPDATE desktop_interactive_sessions SET observation_payload=NULL,observation_request_id=NULL,observation_expires_at=NULL WHERE tenant_id=? AND session_id=?')
                 ->execute([$session['tenant_id'],$session['session_id']]);
             return ['state'=>'completed','observation'=>$observation];
         }
@@ -100,7 +100,7 @@ function desktop_service_dispatch(PDO $pdo,array $request): array
 function desktop_result_receipt(PDO $pdo,array $session,array $input): array
 {
         if(!desktop_id($input['action_id']))throw new DesktopRefused('invalid_request',400);
-        $query=$pdo->prepare('SELECT action_id,state,result_json FROM desktop_interactive_actions WHERE tenant_id=? AND session_id=? AND task_id=? AND action_id=?');
+        $query=tenant_prepare($pdo,'SELECT action_id,state,result_json FROM desktop_interactive_actions WHERE tenant_id=? AND session_id=? AND task_id=? AND action_id=?');
         $query->execute([$session['tenant_id'],$session['session_id'],$session['task_id'],$input['action_id']]);$row=$query->fetch(PDO::FETCH_ASSOC);
         if(!$row)throw new DesktopRefused('action_unavailable',404);
         return ['action_id'=>$row['action_id'],'state'=>$row['state'],'result'=>$row['result_json']===null?null:json_decode($row['result_json'],true,32,JSON_THROW_ON_ERROR)];
@@ -119,7 +119,7 @@ function desktop_start(PDO $pdo,array $session,array $input): array
     if(strtotime($session['last_native_at'].' UTC')<time()-15)throw new DesktopRefused('desktop_offline');
     $task=bin2hex(random_bytes(16));$epoch=bin2hex(random_bytes(16));
     $expires=min(time()+900,strtotime($session['expires_at'].' UTC'));
-    $pdo->prepare("UPDATE desktop_interactive_sessions SET state='consent_pending',task_id=?,task_request_key=?,task_request_hash=?,
+    tenant_prepare($pdo,"UPDATE desktop_interactive_sessions SET state='consent_pending',task_id=?,task_request_key=?,task_request_hash=?,
         conversation_id=?,origin_channel=?,epoch=?,intent=?,display_name=?,allowed_origins_json=?,target_json=NULL,task_expires_at=?,
         consented_at=NULL,observation_payload=NULL,last_observation_json=NULL,observation_request_id=NULL,observation_expires_at=NULL WHERE tenant_id=? AND session_id=?")
         ->execute([$task,$input['request_key'],$requestHash,$input['conversation_id'],$input['origin_channel'],$epoch,
@@ -132,7 +132,7 @@ function desktop_queue_action(PDO $pdo,array $session,array $input): array
 {
     if(!desktop_id($input['request_key'])||!is_array($input['action']))throw new DesktopRefused('invalid_request',400);
     $parameters=desktop_tool_action($input['action']);$hash=hash('sha256',json_encode($parameters,JSON_THROW_ON_ERROR));
-    $old=$pdo->prepare('SELECT action_id,state,request_hash FROM desktop_interactive_actions WHERE tenant_id=? AND task_id=? AND request_key=?');
+    $old=tenant_prepare($pdo,'SELECT action_id,state,request_hash FROM desktop_interactive_actions WHERE tenant_id=? AND task_id=? AND request_key=?');
     $old->execute([$session['tenant_id'],$session['task_id'],$input['request_key']]);$existing=$old->fetch(PDO::FETCH_ASSOC);
     if($existing){if(!hash_equals($existing['request_hash'],$hash))throw new DesktopRefused('request_changed');return ['action_id'=>$existing['action_id'],'state'=>$existing['state']];}
     desktop_execution_clear($pdo,$session,$parameters);
@@ -141,9 +141,9 @@ function desktop_queue_action(PDO $pdo,array $session,array $input): array
         ||($observed['observed_at']??0)<time()-15||($observed['observed_at']??0)>time())throw new DesktopRefused('observation_stale');
     if(in_array($parameters['kind'],['click','double_click','scroll'],true)
         &&($parameters['x']>=$observed['width']||$parameters['y']>=$observed['height']))throw new DesktopRefused('outside_target');
-    $query=$pdo->prepare("SELECT COUNT(*) FROM desktop_interactive_actions WHERE tenant_id=? AND task_id=? AND state IN ('queued','claimed')");
+    $query=tenant_prepare($pdo,"SELECT COUNT(*) FROM desktop_interactive_actions WHERE tenant_id=? AND task_id=? AND state IN ('queued','claimed')");
     $query->execute([$session['tenant_id'],$session['task_id']]);if((int)$query->fetchColumn()>0)throw new DesktopRefused('action_busy');
-    $query=$pdo->prepare('SELECT COUNT(*) FROM desktop_interactive_actions WHERE tenant_id=? AND task_id=?');
+    $query=tenant_prepare($pdo,'SELECT COUNT(*) FROM desktop_interactive_actions WHERE tenant_id=? AND task_id=?');
     $query->execute([$session['tenant_id'],$session['task_id']]);if((int)$query->fetchColumn()>=120)throw new DesktopRefused('step_limit');
     $target=json_decode((string)$session['target_json'],true,8,JSON_THROW_ON_ERROR);
     $action=['contract'=>MP_DESKTOP_CONTRACT,'action_id'=>bin2hex(random_bytes(16)),'session_id'=>$session['session_id'],
@@ -154,7 +154,7 @@ function desktop_queue_action(PDO $pdo,array $session,array $input): array
     $actor=json_decode($session['actor_scope_json'],true);
     $payload=desktop_transient_put($action);
     $redacted=['kind'=>$action['kind'],'fingerprint'=>desktop_action_fingerprint($action)];
-    $pdo->prepare("INSERT INTO desktop_interactive_actions(action_id,session_id,tenant_id,client_id,agent_id,task_id,subject,
+    tenant_prepare($pdo,"INSERT INTO desktop_interactive_actions(action_id,session_id,tenant_id,client_id,agent_id,task_id,subject,
         conversation_id,origin_channel,request_key,request_hash,state,action_json,action_payload,created_at,expires_at)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,UTC_TIMESTAMP(),?)")
         ->execute([$action['action_id'],$session['session_id'],$session['tenant_id'],$session['client_id'],$session['agent_id'],

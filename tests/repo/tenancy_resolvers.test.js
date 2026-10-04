@@ -56,6 +56,7 @@ const EXPECTED_RESOLVERS = {
   suite_subject: 'SELECT * FROM users WHERE suite_subject = ?',
   enrollment_key: 'SELECT k.*, c.name AS client_name, c.tenant_id AS client_tenant_id, t.status AS tenant_status FROM enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id LEFT JOIN tenants t ON t.id = c.tenant_id WHERE k.key_value = ? AND k.is_active = 1',
   enrollment_key_id: 'SELECT k.*, c.name AS client_name, c.tenant_id AS client_tenant_id, t.status AS tenant_status FROM enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id LEFT JOIN tenants t ON t.id = c.tenant_id WHERE k.id = ?',
+  desktop_native_capability: 'SELECT * FROM desktop_interactive_sessions WHERE native_capability_hash = ? AND expires_at > UTC_TIMESTAMP() AND state NOT IN (\'revoked\',\'expired\')',
 };
 
 /**
@@ -68,10 +69,12 @@ const EXPECTED_TABLES = {
   suite_subject: ['users'],
   enrollment_key: ['clients', 'enrollment_keys', 'tenants'],
   enrollment_key_id: ['clients', 'enrollment_keys', 'tenants'],
+  desktop_native_capability: ['desktop_interactive_sessions'],
 };
 
 /** Files allowed to CALL tenant_resolve_by(). The definition site is separate and always allowed. */
 const RESOLVER_CALLERS = new Set([
+  'portal/lib/desktop_native.php',
   'portal/lib/auth.php',
   'portal/public/password_reset.php',
   'portal/public/api/enroll.php',
@@ -195,6 +198,15 @@ test('customer installer resolver sites remain exact and downstream of verified 
     if (file !== 'portal/lib/installer_enrollment.php' && /mp_ie_check\s*\(/.test(stripComments(readN(file)))) callers.push(file);
   }
   assert.deepEqual(callers, ['portal/public/installer_enrollment.php']);
+});
+
+test('native desktop discovery is one capability digest and verifies pairing before binding', () => {
+  const code = stripComments(readN('portal/lib/desktop_native.php'));
+  const calls = [...code.matchAll(/tenant_resolve_by\s*\(\s*([^),]*)/g)].map(m => m[1].trim());
+  assert.deepEqual(calls, ["'desktop_native_capability'"]);
+  assert.match(code, /tenant_resolve_by\('desktop_native_capability',hash\('sha256',\$capability\),\$pdo\)/);
+  assert.match(code, /hash_equals\(\$row\['session_id'\],\$pairing\)/);
+  assert.ok(code.indexOf("hash_equals($row['session_id'],$pairing)") < code.indexOf('tenant_bind('));
 });
 
 test('tenant_resolve_by is called only from the allowlisted files, with literal registry names', () => {

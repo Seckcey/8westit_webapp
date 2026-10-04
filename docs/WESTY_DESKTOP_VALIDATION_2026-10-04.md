@@ -190,3 +190,59 @@ including metadata-only cleanup evidence and later abandoned-payload pruning.
 
 The [desktop contract](WESTY_DESKTOP_CONTRACT_V1.md) defines privacy and authority.
 Successful input dispatch does not prove the user's requested task succeeded.
+
+## Combined device/desktop integration follow-up
+
+Merge commit `870999ecaf53f83020a3479d7be12bf76cc5fb1e` preserves both
+`59b89d5ae261aeda4f343e3976bf54532268e91f` and
+`de3a0dcb133e6925239d49314498dbf13b43973f` as parents. All seven conflicted
+files resolve to the already combined desktop versions: CI/deploy workflows,
+tenancy DB fixture, closed migration catalog, and the three shared deployment
+scripts. The policy guard remains pinned and desktop deliberately adds the 48th
+catalog entry. Both prerequisite receipts and target-commit checks remain.
+
+Source comparison found 46 device-only paths byte-identical to de3 and 53
+desktop-only paths byte-identical to59b89d5. Of the ten shared paths, only
+.gitattributes and the endpoint contract differ from59b89d5, adding the device
+SQL line-ending rule and staff settings endpoint. The native/installer tree is
+unchanged from the successful hosted e1b5773 native/signing jobs.
+
+The combined guards exposed desktop raw scoped SQL. The follow-up routes all
+scoped desktop table access through tenant_prepare, adds explicit predicates
+for joins and cleanup subqueries, and requires cleanup to match its bound tenant.
+The native capability lookup is the one pre-tenant read: a new closed registry
+entry pins its digest/current-lifetime/unrevoked query and only its desktop
+caller. It rejects duplicate matches and mismatched pairing IDs before binding;
+current customer/device/actor checks remain. No frozen tenancy-ledger exemption
+or generic raw SQL escape was added. The existing separate agent identity path
+remains explicitly tenant-predicated and requires matching scope.
+
+All 76 tenancy repository guards pass. The earlier combined focused set passed
+72 checks across endpoint/CI, both migration guards, tenancy seam and resolver;
+the final resolver lifetime changes are covered by the full76 run. The fixed
+48-entry catalog and distinct confirmations also pass. Hosted e1b5773's other
+repository failure was the synthetic delivered-job INSERT in the desktop DB
+fixture; that exact test is now listed alongside the existing scratch job
+fixtures, with a guard requiring CLI, disposable-name/opt-in, scratch creation,
+cleanup and copied config. No production job-mint allowance changed.
+All 12 job-mint behavioural/repository checks pass after that exact fixture entry.
+
+Actual merged-source Coastline v20 proof: desktop authority77, tenancy160,
+protected policy34 and desktop27 all pass. The authority suite includes missing
+scope, forged pairing, duplicate capability across tenants, expired/revoked
+capability, wrong bound scope, changed device customer, stale actor version and
+cleanup-error no replay. V19 first failed because the test tried to enter tenant2
+while tenant1 was still bound; the fixture now unbinds between synthetic scopes
+without changing the production binding guard.
+
+Exact archives: merged-base-870999e.tgz SHA-256
+`7583d02eb97c11460c407beb254f6bc5813d5be09677e9a8415c79eab52a1e8f`,
+plus tenant-seam-overlay-v20.tgz SHA-256
+`746ef25d92ac1bc45234ce4478f236105f890d47233b27434a7835aef6669164`.
+Final v20 in-lock MemAvailable was1,751,460 KiB under the unchanged resource
+limits. Cleanup verified no owned containers/network and a free shared lock.
+The full log is server-v20.log in the task's retained evidence directory.
+
+This resolves the device/desktop source dependency in this branch; final AI
+integration and aggregate full CI remain coordinator-owned. No Windows machine
+has been assigned and no live operation or actual interactive acceptance occurred.

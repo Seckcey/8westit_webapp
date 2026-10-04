@@ -6,7 +6,8 @@ require_once __DIR__.'/desktop_sessions.php';
 function desktop_prune_tenant(PDO $pdo,int $tenant,int $limit=100):array
 {
     if($tenant<1||$limit<1||$limit>100)throw new InvalidArgumentException('cleanup_scope');
-    $q=$pdo->prepare("SELECT session_id,agent_id FROM desktop_interactive_sessions WHERE tenant_id=?
+    if(tenant_require()!==$tenant)throw new DesktopRefused('tenant_mismatch',403);
+    $q=tenant_prepare($pdo,"SELECT session_id,agent_id FROM desktop_interactive_sessions WHERE tenant_id=?
         AND (expires_at<=UTC_TIMESTAMP() OR state IN ('revoked','expired')
         OR (state IN ('active','consent_pending') AND task_expires_at<=UTC_TIMESTAMP()))
         ORDER BY expires_at LIMIT ".$limit);
@@ -17,7 +18,7 @@ function desktop_prune_tenant(PDO $pdo,int $tenant,int $limit=100):array
             // deactivation, so this lock deliberately grants no runtime authority.
             $agent=$pdo->prepare('SELECT id FROM agents WHERE tenant_id=? AND id=? FOR UPDATE');
             $agent->execute([$tenant,$candidate['agent_id']]);$agent->fetchColumn();
-            $select=$pdo->prepare('SELECT * FROM desktop_interactive_sessions WHERE tenant_id=? AND session_id=? FOR UPDATE');
+            $select=tenant_prepare($pdo,'SELECT * FROM desktop_interactive_sessions WHERE tenant_id=? AND session_id=? FOR UPDATE');
             $select->execute([$tenant,$candidate['session_id']]);$row=$select->fetch(PDO::FETCH_ASSOC);
             if(!$row)return 'unchanged';
             $terminal=in_array($row['state'],['revoked','expired'],true)||strtotime($row['expires_at'].' UTC')<=time();
@@ -28,7 +29,7 @@ function desktop_prune_tenant(PDO $pdo,int $tenant,int $limit=100):array
             if(!$terminal)return 'stopped';
             // Capability digest, OS identity and copied prompt have no continuing
             // authority after pairing expiry. Content-free receipts are separate.
-            $pdo->prepare('DELETE FROM desktop_interactive_sessions WHERE tenant_id=? AND session_id=?')
+            tenant_prepare($pdo,'DELETE FROM desktop_interactive_sessions WHERE tenant_id=? AND session_id=?')
                 ->execute([$tenant,$row['session_id']]);
             return 'deleted';
         });
@@ -41,14 +42,15 @@ function desktop_prune_tenant(PDO $pdo,int $tenant,int $limit=100):array
 function desktop_prune_metadata(PDO $pdo,int $tenant,int $limit=100):array
 {
     if($tenant<1||$limit<1||$limit>100)throw new InvalidArgumentException('cleanup_scope');
+    if(tenant_require()!==$tenant)throw new DesktopRefused('tenant_mismatch',403);
     $cutoff=gmdate('Y-m-d H:i:s',time()-90*86400);
-    $actions=$pdo->prepare("DELETE FROM desktop_interactive_actions WHERE tenant_id=?
+    $actions=tenant_prepare($pdo,"DELETE FROM desktop_interactive_actions WHERE desktop_interactive_actions.tenant_id=?
         AND created_at<=? AND finished_at<=? AND state IN ('executed','refused','unknown','cancelled')
         AND NOT EXISTS (SELECT 1 FROM desktop_interactive_sessions s
             WHERE s.tenant_id=? AND s.session_id=desktop_interactive_actions.session_id)
         ORDER BY finished_at LIMIT ".$limit);
     $actions->execute([$tenant,$cutoff,$cutoff,$tenant]);
-    $events=$pdo->prepare("DELETE FROM desktop_interactive_events WHERE tenant_id=? AND created_at<=?
+    $events=tenant_prepare($pdo,"DELETE FROM desktop_interactive_events WHERE desktop_interactive_events.tenant_id=? AND created_at<=?
         AND NOT EXISTS (SELECT 1 FROM desktop_interactive_sessions s
             WHERE s.tenant_id=? AND s.session_id=desktop_interactive_events.session_id)
         AND NOT EXISTS (SELECT 1 FROM desktop_interactive_actions a

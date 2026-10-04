@@ -28,7 +28,7 @@ function desktop_event(PDO $pdo,array $session,string $event,array $details=[],?
 {
     // Do not pass screen pixels, raw typed text, credentials or whole tool bodies here.
     $actor = json_decode((string)($session['actor_scope_json'] ?? 'null'),true);
-    $pdo->prepare('INSERT INTO desktop_interactive_events
+    tenant_prepare($pdo,'INSERT INTO desktop_interactive_events
         (tenant_id,client_id,agent_id,session_id,task_id,conversation_id,origin_channel,subject,action_id,event,details_json,created_at)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())')->execute([$session['tenant_id'],$session['client_id'],$session['agent_id'],
         $session['session_id'],$session['task_id']??null,$session['conversation_id']??null,$session['origin_channel']??null,
@@ -46,6 +46,7 @@ function desktop_policy(PDO $pdo,bool $control): void
 }
 function desktop_agent(PDO $pdo,int $tenant,int $agent,bool $lock=true): array
 {
+    if(tenant_require()!==$tenant)throw new DesktopRefused('tenant_mismatch',403);
     $query=$pdo->prepare("SELECT a.*,t.status AS tenant_status FROM agents a JOIN tenants t ON t.id=a.tenant_id
         WHERE a.tenant_id=? AND a.id=?".($lock?' FOR UPDATE':''));
     $query->execute([$tenant,$agent]);$row=$query->fetch(PDO::FETCH_ASSOC);
@@ -74,11 +75,12 @@ function desktop_authority(PDO $pdo,array $session,bool $control=false): array
 }
 function desktop_session(PDO $pdo,string $id,int $tenant,int $client,bool $lock=true): array
 {
+    if(tenant_require()!==$tenant)throw new DesktopRefused('tenant_mismatch',403);
     if(!desktop_id($id))throw new DesktopRefused('invalid_session',400);
-    $q=$pdo->prepare("SELECT s.*,COALESCE(NULLIF(a.display_name,''),a.hostname) AS device_name
+    $q=tenant_prepare($pdo,"SELECT s.*,COALESCE(NULLIF(a.display_name,''),a.hostname) AS device_name
         FROM desktop_interactive_sessions s JOIN agents a ON a.tenant_id=s.tenant_id AND a.id=s.agent_id
-        WHERE s.session_id=? AND s.tenant_id=? AND s.client_id=?".($lock?' FOR UPDATE':''));
-    $q->execute([$id,$tenant,$client]);$row=$q->fetch(PDO::FETCH_ASSOC);
+        WHERE s.session_id=? AND s.tenant_id=? AND a.tenant_id=? AND s.client_id=?".($lock?' FOR UPDATE':''));
+    $q->execute([$id,$tenant,$tenant,$client]);$row=$q->fetch(PDO::FETCH_ASSOC);
     if(!$row)throw new DesktopRefused('session_unavailable',404);return $row;
 }
 function desktop_pair(PDO $pdo,array $authenticatedAgent,array $input): array
@@ -91,18 +93,18 @@ function desktop_pair(PDO $pdo,array $authenticatedAgent,array $input): array
         ||$input['companion_version']!=='0.1.0')throw new DesktopRefused('invalid_request',400);
     $config=desktop_config();$tenant=(int)$authenticatedAgent['tenant_id'];
     return desktop_transaction($pdo,static function()use($pdo,$authenticatedAgent,$input,$config,$tenant):array{
-        $agent=desktop_agent($pdo,$tenant,(int)$authenticatedAgent['id']);
         tenant_bind($tenant);
-        $active=$pdo->prepare("SELECT COUNT(*) FROM desktop_interactive_sessions WHERE tenant_id=? AND agent_id=? AND created_at>UTC_TIMESTAMP()-INTERVAL 1 MINUTE");
+        $agent=desktop_agent($pdo,$tenant,(int)$authenticatedAgent['id']);
+        $active=tenant_prepare($pdo,"SELECT COUNT(*) FROM desktop_interactive_sessions WHERE tenant_id=? AND agent_id=? AND created_at>UTC_TIMESTAMP()-INTERVAL 1 MINUTE");
         $active->execute([$tenant,$agent['id']]);if((int)$active->fetchColumn()>=12)throw new DesktopRefused('rate_limit',429);
-        $prior=$pdo->prepare("SELECT * FROM desktop_interactive_sessions WHERE tenant_id=? AND agent_id=? AND windows_session=? AND logon_sid=? AND state NOT IN ('revoked','expired') FOR UPDATE");
+        $prior=tenant_prepare($pdo,"SELECT * FROM desktop_interactive_sessions WHERE tenant_id=? AND agent_id=? AND windows_session=? AND logon_sid=? AND state NOT IN ('revoked','expired') FOR UPDATE");
         $prior->execute([$tenant,$agent['id'],$input['windows_session'],$input['logon_sid']]);
         foreach($prior->fetchAll(PDO::FETCH_ASSOC) as $old){
             desktop_stop($pdo,$old,'pairing_replaced');
-            $pdo->prepare("UPDATE desktop_interactive_sessions SET state='revoked' WHERE tenant_id=? AND session_id=?")->execute([$tenant,$old['session_id']]);
+            tenant_prepare($pdo,"UPDATE desktop_interactive_sessions SET state='revoked' WHERE tenant_id=? AND session_id=?")->execute([$tenant,$old['session_id']]);
         }
         $id=bin2hex(random_bytes(16));$capability=bin2hex(random_bytes(32));$expires=time()+1800;
-        $pdo->prepare("INSERT INTO desktop_interactive_sessions(session_id,tenant_id,client_id,agent_id,native_capability_hash,
+        tenant_prepare($pdo,"INSERT INTO desktop_interactive_sessions(session_id,tenant_id,client_id,agent_id,native_capability_hash,
             windows_sid,logon_sid,windows_session,state,last_native_at,created_at,expires_at)
             VALUES(?,?,?,?,?,?,?,?,'pairing',UTC_TIMESTAMP(),UTC_TIMESTAMP(),?)")
             ->execute([$id,$tenant,$agent['client_id'],$agent['id'],hash('sha256',$capability),$input['windows_sid'],
@@ -117,15 +119,15 @@ function desktop_stop(PDO $pdo,array $session,string $reason): void
 {
     $cleanupFailed=false;
     try{desktop_transient_forget($session['observation_payload']??null);}catch(Throwable){$cleanupFailed=true;}
-    $pending=$pdo->prepare("SELECT action_payload FROM desktop_interactive_actions WHERE tenant_id=? AND session_id=? AND task_id=? AND state IN ('queued','claimed') FOR UPDATE");
+    $pending=tenant_prepare($pdo,"SELECT action_payload FROM desktop_interactive_actions WHERE tenant_id=? AND session_id=? AND task_id=? AND state IN ('queued','claimed') FOR UPDATE");
     $pending->execute([$session['tenant_id'],$session['session_id'],$session['task_id']]);
     foreach($pending->fetchAll(PDO::FETCH_COLUMN) as $payload)
         try{desktop_transient_forget($payload);}catch(Throwable){$cleanupFailed=true;}
-    $pdo->prepare("UPDATE desktop_interactive_sessions SET state='stopped',observation_payload=NULL,
+    tenant_prepare($pdo,"UPDATE desktop_interactive_sessions SET state='stopped',observation_payload=NULL,
         observation_request_id=NULL,observation_expires_at=NULL,last_observation_json=NULL,
         intent='',display_name='',target_json=NULL,allowed_origins_json=NULL WHERE tenant_id=? AND session_id=?")
         ->execute([$session['tenant_id'],$session['session_id']]);
-    $pdo->prepare("UPDATE desktop_interactive_actions SET state=CASE WHEN state='claimed' THEN 'unknown' ELSE 'cancelled' END,
+    tenant_prepare($pdo,"UPDATE desktop_interactive_actions SET state=CASE WHEN state='claimed' THEN 'unknown' ELSE 'cancelled' END,
         action_payload=NULL,finished_at=UTC_TIMESTAMP() WHERE tenant_id=? AND session_id=? AND task_id=? AND state IN ('queued','claimed')")
         ->execute([$session['tenant_id'],$session['session_id'],$session['task_id']]);
     if(!in_array($session['state'],['stopped','revoked','expired'],true))desktop_event($pdo,$session,'stopped',['reason'=>$reason]);

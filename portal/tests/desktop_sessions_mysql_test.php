@@ -80,9 +80,36 @@ $GLOBALS['CONFIG']['desktop_companion']['volatile_directory']=$original;
 $scope=['provider_slug'=>'8west','customer_id'=>$uuid(10),'identity_tenant_slug'=>'alpha','subject'=>'t10u12','session_version'=>'1.1','role'=>'client_owner'];
 $pair=desktop_pair($p,['id'=>1,'tenant_id'=>1],['contract'=>MP_DESKTOP_CONTRACT,'windows_sid'=>'S-1-5-21-1-2-3-1001','logon_sid'=>'S-1-5-5-1-2','windows_session'=>1,'companion_version'=>'0.1.0']);
 $sid=$pair['pairing_id'];$cap=$pair['native_capability'];
+tenant_unbind();
+dx_check(desktop_native_session($p,$cap,$sid)['tenant_id']===1&&tenant_bound()===null,'credential resolver discovers one tenant without ambient binding');
+dx_check(dx_denied(fn()=>desktop_native_session($p,$cap,str_repeat('0',32))),'valid capability cannot select a different pairing');
+$p->prepare("UPDATE desktop_interactive_sessions SET state='revoked' WHERE session_id=?")->execute([$sid]);
+dx_check(dx_denied(fn()=>desktop_native_session($p,$cap,$sid)),'revoked capability cannot resolve a tenant');
+$p->prepare("UPDATE desktop_interactive_sessions SET state='pairing',expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE session_id=?")->execute([$sid]);
+dx_check(dx_denied(fn()=>desktop_native_session($p,$cap,$sid)),'expired capability cannot resolve a tenant');
+$p->prepare('UPDATE desktop_interactive_sessions SET expires_at=UTC_TIMESTAMP()+INTERVAL 30 MINUTE WHERE session_id=?')->execute([$sid]);
+$scopeMissing=false;
+try{desktop_agent($p,1,1);}catch(TenantScopeMissing){$scopeMissing=true;}
+dx_check($scopeMissing,'ordinary desktop query refuses before native tenant binding');
+// Simulate a damaged uniqueness constraint: discovery must never take the first
+// credential match across tenants, even when the database constraint is absent.
+$duplicate=$p->query('SELECT * FROM desktop_interactive_sessions')->fetch();$duplicate['session_id']=str_repeat('9',32);$duplicate['tenant_id']=2;
+$p->exec('ALTER TABLE desktop_interactive_sessions DROP INDEX desktop_native_capability');
+try{
+    $p->prepare('INSERT INTO desktop_interactive_sessions (`'.implode('`,`',array_keys($duplicate)).'`) VALUES('.implode(',',array_fill(0,count($duplicate),'?')).')')->execute(array_values($duplicate));
+    dx_check(dx_denied(fn()=>desktop_native_session($p,$cap,$sid)),'ambiguous cross-tenant capability refuses without choosing a row');
+}finally{
+    $p->prepare('DELETE FROM desktop_interactive_sessions WHERE session_id=?')->execute([$duplicate['session_id']]);
+    $p->exec('ALTER TABLE desktop_interactive_sessions ADD UNIQUE KEY desktop_native_capability (native_capability_hash)');
+}
+tenant_bind(1);
+dx_check(dx_denied(fn()=>desktop_session($p,$sid,2,10)),'bound tenant cannot select a foreign desktop scope');
 $svc=static fn(string $action,array $input,array $actor=[])=>desktop_service_dispatch($p,['action'=>$action,'scope'=>$actor?:$scope,'input'=>$input]);
 $native=static fn(string $op,array $data=[])=>desktop_native_dispatch($p,$cap,['contract'=>MP_DESKTOP_CONTRACT,'pairing_id'=>$sid,'operation'=>$op,'data'=>$data]);
 dx_check($native('poll')['state']==='pairing','no capture before binding');
+$p->exec('UPDATE agents SET client_id=11 WHERE id=1');
+dx_check(dx_denied(fn()=>$native('poll')),'native capability cannot survive device reassignment');
+$p->exec('UPDATE agents SET client_id=10 WHERE id=1');
 dx_check(dx_denied(fn()=>desktop_native_session($p,str_repeat('0',64),$sid)),'wrong native capability denied');
 $body=json_encode(['action'=>'state','scope'=>$scope,'input'=>['session_id'=>$sid]],JSON_THROW_ON_ERROR);
 $timestamp=(string)time();$nonce=bin2hex(random_bytes(16));
@@ -108,6 +135,9 @@ dx_check(dx_denied(fn()=>$svc('observe',$identity+['request_key'=>str_repeat('3'
 $native('consent',$local+['window'=>'123','process_id'=>45,'application'=>'notepad']);
 $lease=$native('lease');
 dx_check($lease['state']==='active'&&$lease['task_id']===$local['task_id']&&$lease['epoch']===$local['epoch'],'lease bound to exact consented task and epoch');
+dx_feed(['t10u12'=>'2.1','t10u13'=>'1.1']);
+dx_check(dx_denied(fn()=>$native('poll')),'native input refuses stale actor session binding');
+dx_feed();
 $request=str_repeat('3',32);$svc('observe',$identity+['request_key'=>$request]);
 dx_check($native('poll')['observe']===true,'observe delivered only after consent');
 $observation=['observation_id'=>str_repeat('4',32),'observed_at'=>time(),'window'=>'123','process_id'=>45,'application'=>'notepad',
@@ -214,7 +244,10 @@ dx_check(desktop_prune_tenant($p,1)['stopped']===1,'abandoned consent expires wi
 $expired=$p->query('SELECT state,intent,display_name FROM desktop_interactive_sessions')->fetch();
 dx_check($expired['state']==='stopped'&&$expired['intent']===''&&$expired['display_name']==='','task expiry erases duplicate prompt');
 $p->prepare("UPDATE desktop_interactive_sessions SET state='revoked' WHERE session_id=?")->execute([$sid]);
-dx_check(desktop_prune_tenant($p,2)['deleted']===0,'tenant cleanup cannot erase another tenant authority');
+dx_check(dx_denied(fn()=>desktop_prune_tenant($p,2)),'cleanup refuses a mismatched bound tenant');
+tenant_unbind();
+dx_check(tenant_scope(2,fn()=>desktop_prune_tenant($p,2))['deleted']===0,'tenant cleanup cannot erase another tenant authority');
+tenant_bind(1);
 dx_check(desktop_prune_tenant($p,1)['deleted']===1,'revoked authority erased before natural expiry');
 dx_check(desktop_prune_tenant($p,1)===['stopped'=>0,'deleted'=>0],'repeated cleanup is inert');
 $p->exec('UPDATE desktop_interactive_actions SET created_at=UTC_TIMESTAMP()-INTERVAL 90 DAY,finished_at=UTC_TIMESTAMP()-INTERVAL 90 DAY');

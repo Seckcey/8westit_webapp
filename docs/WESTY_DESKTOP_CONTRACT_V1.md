@@ -14,6 +14,15 @@ tenant, subject, or model authority. The server intersects the current customer
 binding, canonical MSP/client, enrolled device, subject/session version, Windows
 logon SID/session, installed capability policy and current local consent.
 
+Native authentication uses the closed tenancy resolver registry: the SHA-256
+digest of its random capability resolves at most one unexpired, unrevoked
+session. Duplicate matches refuse. The supplied pairing ID must match that row
+before tenant binding; current device/customer and actor checks still run before
+input authority. Ordinary desktop table access uses the existing tenant query
+wrapper with explicit predicates, including each joined or cleanup table.
+Cleanup must run inside its matching tenant scope; no generic SQL exemption or
+caller-supplied tenant can replace credential resolution.
+
 The cloud orchestrator is the sole provider loop. A portal request can use the
 connected native executor with its response staying in the portal. A companion
 request gets the same server conversation and response in the companion. A

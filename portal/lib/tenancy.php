@@ -898,6 +898,9 @@ function tenant_resolvers(): array
         'suite_subject'     => 'SELECT * FROM users WHERE suite_subject = ?',
         'enrollment_key'    => 'SELECT k.*, c.name AS client_name, c.tenant_id AS client_tenant_id, t.status AS tenant_status FROM enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id LEFT JOIN tenants t ON t.id = c.tenant_id WHERE k.key_value = ? AND k.is_active = 1',
         'enrollment_key_id' => 'SELECT k.*, c.name AS client_name, c.tenant_id AS client_tenant_id, t.status AS tenant_status FROM enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id LEFT JOIN tenants t ON t.id = c.tenant_id WHERE k.id = ?',
+        // Native companion bootstrap: digest of a random 256-bit capability,
+        // never a caller-supplied tenant; duplicate matches are a hard refusal.
+        'desktop_native_capability' => "SELECT * FROM desktop_interactive_sessions WHERE native_capability_hash = ? AND expires_at > UTC_TIMESTAMP() AND state NOT IN ('revoked','expired')",
     ];
 }
 

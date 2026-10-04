@@ -169,6 +169,9 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // Native ownership tests seed an already-running Windows job in a scratch MySQL schema
   // to prove the generic result path stays usable while native job types remain fenced.
   'portal/tests/native_operations_mysql_test.php',
+  // Desktop conflict proof seeds a delivered SYSTEM job only in its guarded
+  // disposable database; the native input protocol never mints real jobs.
+  'portal/tests/desktop_sessions_mysql_test.php',
   // The security-order suite deliberately attempts a competing raw job to prove the DB
   // installation fence rejects it, inside the guarded repair suite's disposable database.
   'portal/tests/customer_security_orders_mysql_test.php',
@@ -190,6 +193,17 @@ test('native result fixtures require explicit disposable MySQL configuration', (
   assert.match(source, /CREATE DATABASE/);
   assert.match(source, /DROP DATABASE IF EXISTS/);
   assert.match(source, /\$root\.'\/config\/config.php'/);
+});
+
+test('desktop conflict job seed is confined to its disposable CLI database', () => {
+  const source = readN('portal/tests/desktop_sessions_mysql_test.php');
+  assert.match(source, /PHP_SAPI!=='cli'/);
+  assert.ok(source.includes("getenv('MILEPOST_TEST_DB_ALLOW_DROP')!=='YES'"));
+  assert.ok(source.includes("preg_match('/\\Amilepost_[a-z0-9_]*test[a-z0-9_]*\\z/D'"));
+  assert.match(source, /CREATE DATABASE/);
+  assert.match(source, /DROP DATABASE IF EXISTS/);
+  assert.match(source, /\$root\.'\/config\/config.php'/);
+  assert.equal((stripPhpComments(source).match(/INSERT INTO jobs/gi) || []).length, 1);
 });
 
 test('repair closeout fixtures are confined to an explicitly allowed synthetic database', () => {
