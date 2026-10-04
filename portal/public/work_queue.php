@@ -56,16 +56,20 @@ unset($_SESSION['attention_notice']);
 $snap = work_queue_snapshot($alerts, $patchFleet, $agents, $failedJobs, $patchOn);
 $historyView = (string)($_GET['view'] ?? '') === 'history';
 $items = $historyView ? $snap['history_items'] : $snap['items'];
-$queueReady = false; $queueNotice = ''; $activeQueue = null; $queueReadiness = [];
+$queueReady = false; $queueNotice = ''; $activeQueue = null; $queueReadiness = []; $automaticStatus=null;
 if (in_array($user['role'] ?? '', ['admin','tech'],true)) {
     try {
+        $policy=westy_policy_read(db());
+        if($policy!==null)$automaticStatus=westy_intake_state(db())['stopped']?'stopped':
+            ($policy['capabilities']['diagnostics']&&$policy['capabilities']['automatic_diagnostics']&&$policy['capabilities']['alert_automation']?'enabled':'restricted');
+        if($automaticStatus==='enabled'&&(!function_exists('ai_tenant_readiness')||(ai_tenant_readiness(tenant_require())['ready']??false)!==true))$automaticStatus='waiting for AI setup';
         $queueReady = westy_queue_enabled() && westy_queue_installed(db());
         $activeQueue = westy_queue_installed(db()) ? westy_queue_active(db()) : null;
         if ($queueReady) foreach ($items as $item) {
             if ($item['kind'] !== 'alert') continue;
             $context = westy_workflow_alert(db(), (int)$item['alert_id']);
             $queueReadiness[(int)$item['alert_id']] = $context
-                ? westy_workflow_readiness($context,westy_workflow_config(),westy_workflow_available(db()),westy_workflow_managed_admitted(db(),$context)) : ['device_unavailable'];
+                ? westy_workflow_current_readiness(db(),$context) : ['device_unavailable'];
         }
     } catch (WestyQueueRefused $e) { $queueNotice = $e->getMessage(); }
 }
@@ -86,11 +90,12 @@ layout_header('Needs attention', $user);
 </div>
 <p class="page-sub">A clear place to start. Review an item to see what happened and decide what comes next.</p>
 <?php if ($queueNotice !== ''): ?><p class="alert" role="status"><?= e($queueNotice) ?></p><?php endif; ?>
+<?php if($automaticStatus!==null):?><p class="alert alert-info" role="status">Automatic alert investigation is <?= e($automaticStatus) ?>. Supported Windows alerts enter a bounded queue when access, connectivity and service setup are ready. Changes outside the reviewed low-risk catalog wait for exact approval. <?php if($automaticStatus==='waiting for AI setup'):?><a href="https://id.8westit.com/ai-settings.php">Set up your workspace AI connection</a>.<?php endif;?> <?php if(($user['role']??'')==='admin'):?><a href="westy_settings.php">Manage Westy settings</a>.<?php endif;?></p><?php endif;?>
 <?php if ($activeQueue): ?><p class="alert" role="status">A Westy queue is <?= e($activeQueue['status']) ?> and reserves this team. <a href="westy_queue.php?id=<?= e($activeQueue['id']) ?>">Open queue to review, resume, or stop it</a>.</p><?php endif; ?>
 <?php if ($queueReady && !$historyView && !$ignoredView && !$activeQueue): ?>
 <section class="card westy-selection" id="westy-selection" data-csrf="<?= e(csrf_token()) ?>" data-scope="<?= tenant_require() ?>:<?= (int)$user['id'] ?>" aria-labelledby="westy-selection-title">
   <h3 id="westy-selection-title">Let Westy work through your alerts</h3>
-  <p>Choose up to 50 alerts below. Westy follows the order shown here, runs reviewed checks, and pauses the whole queue when an action needs your approval.</p>
+  <p>Choose one or more alerts below to start a manual queue, up to 50. The Start button becomes available after you select an alert. Westy follows the order shown here, runs reviewed checks, and pauses the whole queue when an action needs your approval.</p>
   <div class="westy-selection-controls"><button class="btn-sm btn-ghost" type="button" id="westy-select-visible">Select visible alerts</button><button class="btn-sm btn-ghost" type="button" id="westy-clear-selection">Clear selection</button><span id="westy-selected-count" role="status" aria-live="polite">0 selected</span></div>
   <ol id="westy-selection-list" class="westy-selection-list" aria-label="Selected alerts in execution order"></ol>
   <button class="btn-sm btn-primary" type="button" id="westy-start-queue" disabled>Start Westy</button>

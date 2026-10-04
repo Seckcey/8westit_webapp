@@ -113,7 +113,9 @@ test('manual workflow, exact confirmations, first-release gate, and CI are wired
 test('runtime re-reads the live level per probe, caps the loop, and binds approval to the script hash', () => {
   assert.match(PERM, /SELECT westy_permission FROM users WHERE id=\? AND tenant_id=\?/,
     'the level read must be fresh and tenant-scoped');
-  assert.match(PERM, /in_array\(\$raw, \['ask', 'auto', 'yolo'\], true\) \? \$raw : 'ask'/,
+  assert.match(PERM, /return westy_policy_user_level\(\$pdo,\$userId,\$raw\)/,
+    'fresh permission is resolved through the current capability policy');
+  assert.match(read('portal/lib/westy_capability_policy.php'), /if\(!in_array\(\$raw,\['ask','auto','yolo'\],true\)\)return 'ask'/,
     'an unrecognized stored level must fail closed to ask');
   assert.match(RUNTIME, /const WESTY_DIAG_MAX_PROBES = 8;/, 'the bounded probe cap must stay at eight');
   assert.match(RUNTIME, /if \(!function_exists\('westy_permission_level'\)\) return 'ask';/,

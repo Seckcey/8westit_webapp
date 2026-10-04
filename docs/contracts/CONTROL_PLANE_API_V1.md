@@ -60,6 +60,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `software.php` | session-page | Software inventory + script library. |
 | `terminal.php` | session-page | Phase 6.4 real-time interactive terminal page (admin/tech, tenant-scoped device picker; RT-presence-honest; vendored xterm.js; states sessions are not recorded). |
 | `westy_diag.php` | session-page | Phase 6.3 Westy remote diagnostics console (admin/tech, tenant-scoped device picker; per-user permission level ask/auto/yolo; read-only probes run by level, mutations always prompt). |
+| `westy_settings.php` | session-page | Tenant administrator capability restrictions and explicit intake Resume. Current role and tenant are rechecked on writes; CSRF, queue mutex and optimistic revision protect POSTs. Enabled defaults never grant credentials, desktop consent or dangerous-action approval. |
 | `westy_queue.php` | session-page | Persistent selected-alert queue and exact-action approval console; active admin/tech, tenant-scoped owner or administrator. Saved sessions are read-only. |
 | `work_queue.php` | session-page | Needs attention reader, older-command history, and restore management. Admin/tech Ignore forms post to attention_action.php. |
 | `attention_action.php` | session-page | POST-only, CSRF-protected admin/tech Ignore or Restore. Active tenant and actor are checked again under the tenant write lock. |

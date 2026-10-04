@@ -27,7 +27,7 @@ check(mp_co_get($p,$s,$operation['reference'])['state']==='needs_help','unknown 
 check(denied(static fn()=>co_start_health($unknown)),'expired delivered work still fences a new customer request');
 check(denied(static fn()=>mp_active_tenant_write($p,1,static fn()=>mp_job_insert($p,$unknown['id'],1,'powershell','Write-Output new'))),'expired customer delivery also fences staff dispatch');
 tenant_bind(1);$fenced=mp_co_list($p,$s,time(),$unknown['reference']);
-check($fenced['eligibility']===['can_check'=>false,'can_propose_repair'=>false,'reason'=>'support_review'],'current unsettled execution disables health and repair actions in customer projection');
+check($fenced['eligibility']===['can_check'=>false,'can_propose_repair'=>false,'reason'=>'execution_unresolved'],'current unsettled execution disables health and repair actions with an exact reason');
 $preserved=$p->query('SELECT * FROM jobs WHERE id='.(int)$operation['job_id'])->fetch();
 mp_co_list($p,$s,time(),$unknown['reference']);
 check($p->query('SELECT * FROM jobs WHERE id='.(int)$operation['job_id'])->fetch()===$preserved,'eligibility read does not alter expired execution evidence');
@@ -97,7 +97,7 @@ co_poll($verifiedDevice['token']);co_result($verifiedDevice,(int)$second['job_id
 tenant_bind(1);mp_co_reconcile_one($p,(int)$repair['id'],time());
 check(mp_co_get($p,$s,$repair['reference'])['state']==='service_verified','two fresh separated observations establish service recovery only');
 $verifiedProjection=mp_co_list($p,$s,time(),$verifiedDevice['reference']);
-check($verifiedProjection['items'][0]['result']['spooler']==='running'&&$verifiedProjection['eligibility']===['can_check'=>true,'can_propose_repair'=>false,'reason'=>'repair_cooldown'],'verified service exposes latest running observation and only currently eligible actions');
+check($verifiedProjection['items'][0]['result']['spooler']==='running'&&$verifiedProjection['eligibility']===['can_check'=>true,'can_propose_repair'=>false,'reason'=>'ready','repair_reason'=>'repair_cooldown'],'verified service exposes latest running observation and only currently eligible actions');
 $jobsBefore=(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn();mp_co_reconcile_one($p,(int)$repair['id'],time());
 mp_co_approve($p,$config,$scope,$approval,time());
 check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===$jobsBefore,'duplicate approval and reconciliation never repeat repair or verification');
@@ -141,6 +141,11 @@ check((co_poll($staleDevice['token'])['job']??null)===null,'diagnosis that becom
 
 $valid=['status'=>'done','exit_code'=>0,'picked_at'=>gmdate('Y-m-d H:i:s'),'output'=>json_encode($probe)];
 check(mp_co_probe_result($valid,time())!==null,'closed health projection accepts the bounded current result');
+$capacity=array_replace($probe,['version'=>2,'memory_total_bytes'=>17179869184,'memory_available_bytes'=>8589934592]);
+check(mp_co_probe_result(array_replace($valid,['output'=>json_encode($capacity)]),time())===$capacity,'version two reports usable and available RAM with the health observation');
+foreach([['memory_total_bytes'=>0],['memory_available_bytes'=>17179869185],['memory_total_bytes'=>'17179869184'],['memory_available_bytes'=>-1]] as $invalid){
+    check(mp_co_probe_result(array_replace($valid,['output'=>json_encode(array_replace($capacity,$invalid))]),time())===null,'invalid RAM capacity cannot become a device fact');
+}
 foreach(['extra','stale','future','numeric_string','out_of_range','oversize','exit_failure'] as $kind){
     $bad=$probe;$job=$valid;
     if($kind==='extra')$bad['files']=['private'];

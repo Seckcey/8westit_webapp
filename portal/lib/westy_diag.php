@@ -229,7 +229,7 @@ function westy_diag_followup_normalize($data): array
 
 /**
  * THE §3 permission matrix, PURE and fail-closed: ask prompts for EVERY probe (read-only
- * included); auto runs read-only and prompts for the rest; yolo runs everything. `unknown`
+ * included); auto and legacy yolo run read-only and prompt for the rest. `unknown`
  * classifies exactly like `mutating` (spec §2), and any level/class outside the closed vocabulary
  * PROMPTS — absence of a rule is never permission to run. The $level argument is always the FRESH
  * DB read (westy_diag_fresh_level), never the session's snapshot.
@@ -239,7 +239,7 @@ function westy_diag_followup_normalize($data): array
 function westy_diag_probe_gate(string $level, string $class): string
 {
     if ($class === 'read_only' && in_array($level, ['auto', 'yolo'], true)) return 'run';
-    if (in_array($class, ['mutating', 'unknown'], true) && $level === 'yolo') return 'run';
+    // Legacy YOLO never bypasses the exact approval boundary for a changing or unknown action.
     return 'prompt';
 }
 
@@ -427,6 +427,8 @@ function westy_diag_fresh_level(PDO $pdo, int $uid): string
  */
 function westy_diag_session_create(PDO $pdo, int $tenantId, int $uid, int $agentId, string $problem, string $permSnapshot): int
 {
+    require_once __DIR__.'/westy_capability_policy.php';
+    if(tenant_require()!==$tenantId||!westy_policy_allows($pdo,'diagnostics'))throw new RuntimeException('Computer checks are restricted by the current tenant policy');
     if (!in_array($permSnapshot, ['ask', 'auto', 'yolo'], true)) $permSnapshot = 'ask';
     $st = tenant_prepare($pdo,
         "INSERT INTO westy_diag_sessions (tenant_id, user_id, agent_id, problem, status, permission_snapshot)

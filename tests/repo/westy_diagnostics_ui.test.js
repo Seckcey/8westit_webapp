@@ -14,8 +14,8 @@
  *      script must be unapprovable, spec §4 step 4) and passes through a browser confirm
  *      (spec §0); script bodies render via textContent — never innerHTML; nothing persists in
  *      browser storage (a stored approval card could approve a stale script);
- *   3. yolo honesty: the red label and the mandatory pre-session banner exist in both the page
- *      and the stylesheet, and the red is the brand --red, not a softened neutral;
+ *   3. legacy yolo is labeled honestly: reviewed checks may run, changing/unknown commands
+ *      require exact approval, and the existing banner remains visible;
  *   4. the settings control on My Account validates the closed level vocabulary, persists ONLY
  *      through westy_permission_set() (actor == self), and adds no second audit row — the setter's
  *      own tenant-stamped row is the record;
@@ -79,14 +79,11 @@ test('script bodies never become markup, and nothing persists in the browser', (
   assert.match(PAGE, /data-session/, 'the page exposes the resume id to the JS');
 });
 
-test('yolo honesty: red label + mandatory pre-session banner, in page and stylesheet', () => {
+test('legacy automatic mode explains exact approval for changing and unknown commands', () => {
   assert.match(PAGE, /westy-yolo-banner/, 'the pre-session yolo banner renders');
-  assert.match(PAGE, /Mandatory pre-session banner \(spec §3\)/, 'the banner documents WHY');
-  assert.match(PAGE, /westy-perm-yolo/, 'the yolo option carries the red label class');
-  assert.match(PAGE, /YOLO — Westy runs mutating fixes without asking/, 'the label says what yolo means');
-  const rule = CSS.match(/\.westy-perm-yolo\{([^}]+)\}/);
-  assert.ok(rule, 'the red label rule exists in app.css');
-  assert.match(rule[1], /color:var\(--red\)/, 'the red is the brand red, not a softened neutral');
+  assert.match(PAGE, /Legacy automatic mode/, 'the legacy stored value has an accurate label');
+  assert.match(PAGE, /Changing or unknown commands\s+require exact approval/, 'the approval boundary is visible before a session');
+  assert.doesNotMatch(PAGE, /runs mutating fixes without asking/, 'no dangerous automatic promise survives');
   assert.match(CSS, /\.westy-yolo-banner\{[^}]*var\(--alert-bg\)/, 'the banner uses the alert treatment');
 });
 

@@ -41,7 +41,7 @@ foreach ([
         capabilities_json JSON NULL,rustdesk_status_json JSON NULL,is_archived INT DEFAULT 0,last_seen_at DATETIME,heartbeat_secs INT DEFAULT 60)',
     'CREATE TABLE audit_log (id INT PRIMARY KEY AUTO_INCREMENT,tenant_id INT NULL,user_id INT NULL,agent_id INT NULL,
         action VARCHAR(64),detail TEXT,ip VARCHAR(45),created_at DATETIME DEFAULT CURRENT_TIMESTAMP)',
-    'CREATE TABLE inventory (agent_id INT PRIMARY KEY,updated_at DATETIME)',
+    'CREATE TABLE inventory (agent_id INT PRIMARY KEY,updated_at DATETIME,data_json JSON)',
     'CREATE TABLE service_nonces (nonce CHAR(32) PRIMARY KEY)',
 ] as $sql) $p->exec($sql.' ENGINE=InnoDB');
 $uuid = static fn(int $n): string => sprintf('00000000-0000-4000-8000-%012d',$n);
@@ -213,6 +213,14 @@ cp_check((int)$p->query('SELECT COUNT(*) FROM customer_portal_enrollments')->fet
 $s=mp_cp_binding($p,$cfg,$scope); $devices=mp_cp_devices($p,$s,$cfg['secret'],0,$now);
 cp_check(count($devices['items'])===1 && $devices['items'][0]['connection']==='waiting','enrollment is not mistaken for a later heartbeat');
 cp_check(!str_contains(json_encode($devices),'auth_token') && !str_contains(json_encode($devices),'public_ip'),'device projection excludes private internals');
+$deviceId=(int)explode(':',$devices['items'][0]['reference'])[0];
+$inventoryAt=gmdate('Y-m-d H:i:s',$now-3600);
+$p->prepare('INSERT INTO inventory(agent_id,updated_at,data_json) VALUES(?,?,?)')->execute([$deviceId,$inventoryAt,json_encode(['system'=>['ram_gb'=>15.8],'private'=>'not projected'])]);
+$facts=mp_cp_devices($p,$s,$cfg['secret'],0,$now);
+cp_check($facts['items'][0]['hardware']===['ram_gb'=>15.8,'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$now-3600),'source'=>'agent_inventory'],'recorded RAM has its actual capture time and provenance');
+cp_check(!str_contains(json_encode($facts),'not projected'),'hardware projection never returns unrelated inventory fields');
+$p->prepare('UPDATE inventory SET updated_at=? WHERE agent_id=?')->execute([gmdate('Y-m-d H:i:s',$now+3600),$deviceId]);
+cp_check(mp_cp_devices($p,$s,$cfg['secret'],0,$now)['items'][0]['hardware']===null,'future inventory is not presented as a known hardware fact');
 $beta=$scope;$beta['customer_id']=$uuid(11);$beta['identity_tenant_slug']='beta';
 $betaGrant=mp_cp_enrollment_create($p,$cfg,$beta,['request_key'=>str_repeat('5',32),'platform'=>'windows'],$now);
 $betaKey=$p->query('SELECT * FROM enrollment_keys WHERE client_id=11')->fetch();

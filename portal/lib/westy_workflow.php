@@ -5,6 +5,7 @@ require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/westy_workflow_policy.php';
 require_once __DIR__ . '/westy_workflow_learning.php';
 require_once __DIR__ . '/westy_queue_policy.php';
+require_once __DIR__ . '/westy_capability_policy.php';
 
 function westy_workflow_config(): array
 {
@@ -81,6 +82,8 @@ function westy_workflow_managed_admitted(PDO $pdo, array $alert): bool
 function westy_workflow_allowed(array $alert, ?PDO $pdo = null): bool
 {
     $c = westy_workflow_config();
+    if($pdo!==null&&westy_policy_read($pdo)!==null)return westy_workflow_enabled()
+        &&westy_policy_allows($pdo,'diagnostics')&&westy_policy_workflow_admitted($pdo,$alert);
     if ($pdo !== null && ($c['managed_providers_enabled'] ?? false) === true
         && !in_array($alert['tenant_slug'] ?? '', ['8west', 'internal'], true)) {
         return westy_workflow_enabled() && westy_workflow_managed_admitted($pdo, $alert);
@@ -90,6 +93,35 @@ function westy_workflow_allowed(array $alert, ?PDO $pdo = null): bool
         && in_array($alert['tenant_slug'] ?? null, $c['tenant_slugs'] ?? [], true)
         && westy_workflow_uuid_valid($alert['suite_customer_id'] ?? null)
         && in_array($alert['suite_customer_id'], $c['customer_ids'] ?? [], true);
+}
+
+/** Admission follows current tenant/customer/device ownership, not historical pilot lists. */
+function westy_policy_workflow_admitted(PDO $pdo,array $alert): bool
+{
+    if((int)($alert['tenant_id']??0)!==tenant_require()||!westy_workflow_uuid_valid($alert['suite_customer_id']??null))return false;
+    if(!in_array($alert['tenant_slug']??'', ['8west','internal'],true))return westy_workflow_managed_admitted($pdo,$alert);
+    $suffix=$pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite'?' FOR SHARE':'';
+    $q=tenant_query($pdo,"SELECT a.id FROM agents a JOIN clients c ON c.id=a.client_id AND c.tenant_id=a.tenant_id
+        JOIN managed_customer_identity_bindings b ON b.tenant_id=c.tenant_id AND b.suite_customer_id=c.suite_customer_id
+        JOIN managed_customer_outbox d ON d.tenant_id=c.tenant_id AND d.suite_customer_id=c.suite_customer_id
+            AND d.source_version=c.suite_customer_version AND d.status='active' AND d.delivered_at IS NOT NULL
+        JOIN managed_customer_identity_outbox i ON i.tenant_id=c.tenant_id AND i.suite_customer_id=c.suite_customer_id
+            AND i.source_version=c.suite_customer_version AND i.status='active' AND i.delivered_at IS NOT NULL
+        WHERE a.tenant_id=? AND c.tenant_id=? AND a.id=? AND c.suite_customer_id=? AND a.is_archived=0".$suffix,
+        [tenant_require(),tenant_require(),$alert['agent_id'],$alert['suite_customer_id']]);
+    return $q->fetchColumn()!==false;
+}
+
+function westy_workflow_current_readiness(PDO $pdo,array $alert): array
+{
+    $config=westy_workflow_config();
+    if(westy_policy_read($pdo)===null)return westy_workflow_readiness($alert,$config,westy_workflow_available($pdo),westy_workflow_managed_admitted($pdo,$alert));
+    $reasons=[];
+    if(!westy_workflow_available($pdo))$reasons[]='storage_unavailable';
+    if(!westy_workflow_enabled())$reasons[]='workflow_disabled';
+    if(!westy_policy_allows($pdo,'diagnostics'))$reasons[]='policy_restricted';
+    if(!westy_policy_workflow_admitted($pdo,$alert))$reasons[]='managed_access_unavailable';
+    return $reasons;
 }
 
 /** Missing, malformed or empty device scope grants no workflow authority. */

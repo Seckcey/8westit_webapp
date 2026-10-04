@@ -59,7 +59,7 @@ if (!@mkdir($root, 0700, true) || !@mkdir($root . '/portal/lib', 0700, true) || 
 echo "MP_TEMP_ROOT=$root\n";
 
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'tenancy.php', 'westy_perm.php'] as $f) {
+foreach (['bootstrap.php', 'tenancy.php', 'westy_perm.php','westy_capability_policy.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 // No db block on purpose: tenant_mode() stays the config parser (single mode), db() is never called

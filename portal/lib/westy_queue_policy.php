@@ -10,6 +10,7 @@ function westy_queue_reason(string $code): string
 {
     return [
         'none' => 'Ready for Westy.',
+        'policy_restricted' => 'This action is disabled in your Westy settings.',
         'queue_disabled' => 'Your administrator has not enabled alert queues yet.',
         'storage_unavailable' => 'Queue storage is not ready. Ask your administrator to finish setup.',
         'workflow_disabled' => 'The Safeharbor ticket integration is not enabled.',

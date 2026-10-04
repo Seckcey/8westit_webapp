@@ -5,8 +5,8 @@
  * WHY THIS EXISTS. Westy may now EXECUTE read-only diagnostic probes on managed devices — the
  * 2026-09-02 founder directive that supersedes "Westy ADVISES, it never ACTS". What any probe may
  * do is governed by the acting user's level: 'ask' (prompt before EVERY probe, read-only included),
- * 'auto' (read-only probes run; mutations still prompt), 'yolo' (mutations run too, with the §3
- * banner + per-run audit). This file is the single read/write path for that level.
+ * 'auto' (reviewed read-only probes run; mutations still prompt), and legacy 'yolo' (the same
+ * exact-approval boundary). This file is the single read/write path for that level.
  *
  * THE TWO RULES THAT MAKE IT SAFE:
  *   1. FRESH READ EVERY CALL. The level is re-selected from users on EVERY probe execution (§3) —
@@ -34,6 +34,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/tenancy.php';   // the scoping seam: users is a tenant-scoped table
+require_once __DIR__ . '/westy_capability_policy.php';
 
 /**
  * The acting user's CURRENT Westy permission level: 'ask', 'auto', or 'yolo'.
@@ -47,7 +48,7 @@ function westy_permission_level(PDO $pdo, int $userId): string
     $st->execute([$userId, $tenantId]);
     $raw = $st->fetchColumn();
     if (!is_string($raw)) return 'ask';                       // no such user in this tenant
-    return in_array($raw, ['ask', 'auto', 'yolo'], true) ? $raw : 'ask';
+    return westy_policy_user_level($pdo,$userId,$raw);
 }
 
 /**
