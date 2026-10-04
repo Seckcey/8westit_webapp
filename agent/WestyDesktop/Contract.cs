@@ -1,0 +1,169 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace EightWest.Desktop
+{
+    // These are data contracts, never code or scripts. The server owns the user/task
+    // binding; the native consent gate independently owns permission to inject input.
+    public static class DesktopContract
+    {
+        public const string Version = "westy-desktop-v1";
+        public const int MaxActions = 120;
+        public const int MaxSessionSeconds = 900;
+        public const int MaxObservationAgeSeconds = 15;
+        public const int MaxTextLength = 2000;
+        public const int MaxImageBytes = 2 * 1024 * 1024;
+        private static readonly Regex IdPattern = new Regex(@"\A[a-f0-9]{32}\z", RegexOptions.CultureInvariant);
+        public static bool IsId(string value) => value != null && IdPattern.IsMatch(value);
+        public static string NewId()
+        {
+            var bytes = new byte[16];
+            using (var random = RandomNumberGenerator.Create()) random.GetBytes(bytes);
+            return BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
+        }
+        public static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        public static bool IsHttpsOrigin(string value)
+        {
+            return Uri.TryCreate(value, UriKind.Absolute, out var uri)
+                && uri.Scheme == "https" && uri.IsDefaultPort && uri.UserInfo == ""
+                && uri.AbsolutePath == "/" && uri.Query == "" && uri.Fragment == ""
+                && !uri.IsLoopback && uri.HostNameType == UriHostNameType.Dns && uri.Host.Contains(".")
+                && value == Origin(value);
+        }
+        public static string Origin(string url)
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "https"
+                || !uri.IsDefaultPort || uri.UserInfo != "" || uri.IsLoopback
+                || uri.HostNameType != UriHostNameType.Dns || !uri.Host.Contains(".")) return "";
+            return uri.GetLeftPart(UriPartial.Authority).ToLowerInvariant();
+        }
+        public static string Hash(string value)
+        {
+            using (var hash = SHA256.Create())
+                return BitConverter.ToString(hash.ComputeHash(new UTF8Encoding(false, true).GetBytes(value)))
+                    .Replace("-", "").ToLowerInvariant();
+        }
+    }
+
+    public sealed class DesktopGrant
+    {
+        public DesktopGrant Snapshot()
+        {
+            var copy = (DesktopGrant)MemberwiseClone();
+            copy.allowed_origins = allowed_origins == null ? null : (string[])allowed_origins.Clone();
+            return copy;
+        }
+        public string contract { get; set; }
+        public string session_id { get; set; }
+        public string task_id { get; set; }
+        public string conversation_id { get; set; }
+        public string origin_channel { get; set; }
+        public string subject { get; set; }
+        public string display_name { get; set; }
+        public string device_name { get; set; }
+        public string intent { get; set; }
+        public string epoch { get; set; }
+        public long expires_at { get; set; }
+        public string[] allowed_origins { get; set; }
+        public bool Valid(long now)
+        {
+            return contract == DesktopContract.Version && DesktopContract.IsId(session_id)
+                && DesktopContract.IsId(task_id) && DesktopContract.IsId(conversation_id)
+                && DesktopContract.IsId(epoch) && (origin_channel == "portal" || origin_channel == "companion")
+                && Regex.IsMatch(subject ?? "", @"\At[1-9][0-9]*u[1-9][0-9]*\z")
+                && !string.IsNullOrWhiteSpace(intent) && intent.Length <= 2000
+                && !string.IsNullOrWhiteSpace(display_name) && display_name.Length <= 200
+                && !string.IsNullOrWhiteSpace(device_name) && device_name.Length <= 200
+                && expires_at > now && expires_at <= now + DesktopContract.MaxSessionSeconds
+                && allowed_origins != null && allowed_origins.Length <= 16
+                && allowed_origins.All(DesktopContract.IsHttpsOrigin);
+        }
+    }
+
+    public sealed class DesktopObservation
+    {
+        public string observation_id { get; set; }
+        public long observed_at { get; set; }
+        public string window { get; set; }
+        public int process_id { get; set; }
+        public string application { get; set; }
+        public int left { get; set; }
+        public int top { get; set; }
+        public int width { get; set; }
+        public int height { get; set; }
+        public int dpi { get; set; }
+        public string browser_origin { get; set; }
+        public bool sensitive { get; set; }
+        public bool available { get; set; }
+        public string reason { get; set; }
+        public DesktopElement[] elements { get; set; }
+        public string image_png { get; set; }
+    }
+
+    public sealed class DesktopElement
+    {
+        public string reference { get; set; }
+        public string role { get; set; }
+        public string name { get; set; }
+        public bool password { get; set; }
+        public int left { get; set; }
+        public int top { get; set; }
+        public int width { get; set; }
+        public int height { get; set; }
+    }
+
+    public sealed class DesktopAction
+    {
+        public string contract { get; set; }
+        public string action_id { get; set; }
+        public string session_id { get; set; }
+        public string task_id { get; set; }
+        public string epoch { get; set; }
+        public string observation_id { get; set; }
+        public long expires_at { get; set; }
+        public string kind { get; set; }
+        public string window { get; set; }
+        public int process_id { get; set; }
+        public int x { get; set; }
+        public int y { get; set; }
+        public int amount { get; set; }
+        public string text { get; set; }
+        public string key { get; set; }
+        public string url { get; set; }
+        // effect is evidence supplied by the policy adapter, not an authorization.
+        // Native checks the actual UI target; an unrecognized target needs review.
+        public string effect { get; set; }
+        public string approval_fingerprint { get; set; }
+        public string Fingerprint()
+        {
+            var parts = new[] { contract, action_id, session_id, task_id, epoch, observation_id,
+                expires_at.ToString(CultureInfo.InvariantCulture), kind, window,
+                process_id.ToString(CultureInfo.InvariantCulture), x.ToString(CultureInfo.InvariantCulture),
+                y.ToString(CultureInfo.InvariantCulture), amount.ToString(CultureInfo.InvariantCulture), text, key, url, effect };
+            // Canonical v1: SHA256(UTF8("wd1|" + concatenated frames)). A null is
+            // "-1:"; other values are invariant-decimal UTF8-BYTE-LENGTH + ":" +
+            // exact value. No Unicode normalization; reject invalid surrogates.
+            var utf8 = new UTF8Encoding(false, true);
+            return DesktopContract.Hash("wd1|" + string.Concat(parts.Select(v => v == null ? "-1:"
+                : utf8.GetByteCount(v).ToString(CultureInfo.InvariantCulture) + ":" + v)));
+        }
+    }
+
+    public sealed class DesktopResult
+    {
+        public string contract { get; set; } = DesktopContract.Version;
+        public string session_id { get; set; }
+        public string task_id { get; set; }
+        public string epoch { get; set; }
+        public string action_id { get; set; }
+        public string state { get; set; }
+        public string reason { get; set; }
+        public long finished_at { get; set; }
+        public DesktopObservation observation { get; set; }
+    }
+}

@@ -1,0 +1,143 @@
+<?php
+/** Interactive-user tools never enter the privileged agent job queue. */
+declare(strict_types=1);
+require_once __DIR__.'/desktop_contract.php';
+require_once __DIR__.'/desktop_transient.php';
+require_once __DIR__.'/customer_portal.php';
+require_once __DIR__.'/customer_device_operations.php';
+
+function desktop_config(): array
+{
+    $config = cfg('desktop_companion',[]);
+    if (!is_array($config) || !is_string($config['service_secret'] ?? null)
+        || preg_match('/\A[a-f0-9]{64}\z/D',$config['service_secret']) !== 1
+        || $config['service_secret'] === str_repeat('0',64)
+        || ($config['native_origin']??null)!=='https://support.8westit.com'
+        || desktop_origin($config['portal_origin'] ?? null) !== ($config['portal_origin'] ?? ''))
+        throw new DesktopRefused('connection_unavailable',503);
+    return $config;
+}
+function desktop_transaction(PDO $pdo, callable $run): mixed
+{
+    if ($pdo->inTransaction() || !$pdo->beginTransaction()) throw new DesktopRefused('service_unavailable',503);
+    try { $result = $run(); $pdo->commit(); return $result; }
+    catch (Throwable $error) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $error; }
+}
+function desktop_event(PDO $pdo,array $session,string $event,array $details=[],?string $action=null): void
+{
+    // Do not pass screen pixels, raw typed text, credentials or whole tool bodies here.
+    $actor = json_decode((string)($session['actor_scope_json'] ?? 'null'),true);
+    $pdo->prepare('INSERT INTO desktop_interactive_events
+        (tenant_id,client_id,agent_id,session_id,task_id,conversation_id,origin_channel,subject,action_id,event,details_json,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())')->execute([$session['tenant_id'],$session['client_id'],$session['agent_id'],
+        $session['session_id'],$session['task_id']??null,$session['conversation_id']??null,$session['origin_channel']??null,
+        $actor['subject']??null,$action,$event,json_encode($details,JSON_THROW_ON_ERROR)]);
+}
+function desktop_policy(PDO $pdo,bool $control): void
+{
+    $path=__DIR__.'/westy_capability_policy.php';
+    if (!is_file($path)) throw new DesktopRefused('policy_unavailable',503);
+    require_once $path;
+    $policy=westy_policy_read($pdo,true);
+    if ($policy===null || ($policy['capabilities']['screen_read']??null)!==true
+        || ($control && ($policy['capabilities']['computer_use']??null)!==true))
+        throw new DesktopRefused('capability_disabled',403);
+}
+function desktop_agent(PDO $pdo,int $tenant,int $agent,bool $lock=true): array
+{
+    $query=$pdo->prepare("SELECT a.*,t.status AS tenant_status FROM agents a JOIN tenants t ON t.id=a.tenant_id
+        WHERE a.tenant_id=? AND a.id=?".($lock?' FOR UPDATE':''));
+    $query->execute([$tenant,$agent]);$row=$query->fetch(PDO::FETCH_ASSOC);
+    if (!$row || $row['tenant_status']!=='active' || !empty($row['is_archived']) || !empty($row['isolated'])
+        || (int)($row['client_id']??0)<1 || stripos((string)($row['os_name']??''),'windows')===false)
+        throw new DesktopRefused('device_unavailable',403);
+    return $row;
+}
+function desktop_scope(array $scope): array
+{
+    // Reuse the established exact customer identity schema and current revocation check.
+    $checked=mp_cp_request(json_encode(['action'=>'devices','scope'=>$scope,'input'=>['after'=>0]],JSON_THROW_ON_ERROR));
+    mp_cp_authorized($checked['scope']);return $checked['scope'];
+}
+function desktop_authority(PDO $pdo,array $session,bool $control=false): array
+{
+    if (!$pdo->inTransaction() || strtotime($session['expires_at'].' UTC')<=time()) throw new DesktopRefused('session_expired',403);
+    $agent=desktop_agent($pdo,(int)$session['tenant_id'],(int)$session['agent_id']);
+    if ((int)$agent['client_id']!==(int)$session['client_id']) throw new DesktopRefused('device_reassigned',403);
+    $scope=desktop_scope(json_decode((string)$session['actor_scope_json'],true,12,JSON_THROW_ON_ERROR));
+    try { $binding=mp_cp_binding($pdo,mp_cp_config(cfg('customer_portal',[])),$scope,true); }
+    finally { tenant_bind((int)$session['tenant_id']); }
+    if ($binding['tenant_id']!==(int)$session['tenant_id'] || $binding['client_id']!==(int)$session['client_id']
+        || !in_array($scope['role'],MP_CP_WRITE_ROLES,true)) throw new DesktopRefused('actor_unavailable',403);
+    desktop_policy($pdo,$control);return $agent;
+}
+function desktop_session(PDO $pdo,string $id,int $tenant,int $client,bool $lock=true): array
+{
+    if(!desktop_id($id))throw new DesktopRefused('invalid_session',400);
+    $q=$pdo->prepare("SELECT s.*,COALESCE(NULLIF(a.display_name,''),a.hostname) AS device_name
+        FROM desktop_interactive_sessions s JOIN agents a ON a.tenant_id=s.tenant_id AND a.id=s.agent_id
+        WHERE s.session_id=? AND s.tenant_id=? AND s.client_id=?".($lock?' FOR UPDATE':''));
+    $q->execute([$id,$tenant,$client]);$row=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$row)throw new DesktopRefused('session_unavailable',404);return $row;
+}
+function desktop_pair(PDO $pdo,array $authenticatedAgent,array $input): array
+{
+    if(!desktop_keys($input,['contract','windows_sid','logon_sid','windows_session','companion_version'])
+        ||$input['contract']!==MP_DESKTOP_CONTRACT || !is_string($input['windows_sid'])
+        ||preg_match('/\AS-1-(?:[0-9]+-){1,15}[0-9]+\z/D',$input['windows_sid'])!==1
+        ||!is_string($input['logon_sid'])||preg_match('/\AS-1-5-5-[0-9]+-[0-9]+\z/D',$input['logon_sid'])!==1
+        ||!is_int($input['windows_session'])||$input['windows_session']<1||$input['windows_session']>65535
+        ||$input['companion_version']!=='0.1.0')throw new DesktopRefused('invalid_request',400);
+    $config=desktop_config();$tenant=(int)$authenticatedAgent['tenant_id'];
+    return desktop_transaction($pdo,static function()use($pdo,$authenticatedAgent,$input,$config,$tenant):array{
+        $agent=desktop_agent($pdo,$tenant,(int)$authenticatedAgent['id']);
+        tenant_bind($tenant);
+        $active=$pdo->prepare("SELECT COUNT(*) FROM desktop_interactive_sessions WHERE tenant_id=? AND agent_id=? AND created_at>UTC_TIMESTAMP()-INTERVAL 1 MINUTE");
+        $active->execute([$tenant,$agent['id']]);if((int)$active->fetchColumn()>=12)throw new DesktopRefused('rate_limit',429);
+        $prior=$pdo->prepare("SELECT * FROM desktop_interactive_sessions WHERE tenant_id=? AND agent_id=? AND windows_session=? AND logon_sid=? AND state NOT IN ('revoked','expired') FOR UPDATE");
+        $prior->execute([$tenant,$agent['id'],$input['windows_session'],$input['logon_sid']]);
+        foreach($prior->fetchAll(PDO::FETCH_ASSOC) as $old){
+            desktop_stop($pdo,$old,'pairing_replaced');
+            $pdo->prepare("UPDATE desktop_interactive_sessions SET state='revoked' WHERE tenant_id=? AND session_id=?")->execute([$tenant,$old['session_id']]);
+        }
+        $id=bin2hex(random_bytes(16));$capability=bin2hex(random_bytes(32));$expires=time()+1800;
+        $pdo->prepare("INSERT INTO desktop_interactive_sessions(session_id,tenant_id,client_id,agent_id,native_capability_hash,
+            windows_sid,logon_sid,windows_session,state,last_native_at,created_at,expires_at)
+            VALUES(?,?,?,?,?,?,?,?,'pairing',UTC_TIMESTAMP(),UTC_TIMESTAMP(),?)")
+            ->execute([$id,$tenant,$agent['client_id'],$agent['id'],hash('sha256',$capability),$input['windows_sid'],
+                $input['logon_sid'],$input['windows_session'],gmdate('Y-m-d H:i:s',$expires)]);
+        $row=desktop_session($pdo,$id,$tenant,(int)$agent['client_id']);desktop_event($pdo,$row,'pairing_created');
+        return ['ok'=>true,'contract'=>MP_DESKTOP_CONTRACT,'pairing_id'=>$id,'native_capability'=>$capability,
+            'native_url'=>$config['native_origin'].'/api/desktop_native.php',
+            'portal_url'=>$config['portal_origin'].'/portal/desktop.php?pair='.$id,'expires_at'=>$expires];
+    });
+}
+function desktop_stop(PDO $pdo,array $session,string $reason): void
+{
+    $cleanupFailed=false;
+    try{desktop_transient_forget($session['observation_payload']??null);}catch(Throwable){$cleanupFailed=true;}
+    $pending=$pdo->prepare("SELECT action_payload FROM desktop_interactive_actions WHERE tenant_id=? AND session_id=? AND task_id=? AND state IN ('queued','claimed') FOR UPDATE");
+    $pending->execute([$session['tenant_id'],$session['session_id'],$session['task_id']]);
+    foreach($pending->fetchAll(PDO::FETCH_COLUMN) as $payload)
+        try{desktop_transient_forget($payload);}catch(Throwable){$cleanupFailed=true;}
+    $pdo->prepare("UPDATE desktop_interactive_sessions SET state='stopped',observation_payload=NULL,
+        observation_request_id=NULL,observation_expires_at=NULL WHERE tenant_id=? AND session_id=?")
+        ->execute([$session['tenant_id'],$session['session_id']]);
+    $pdo->prepare("UPDATE desktop_interactive_actions SET state=CASE WHEN state='claimed' THEN 'unknown' ELSE 'cancelled' END,
+        action_payload=NULL,finished_at=UTC_TIMESTAMP() WHERE tenant_id=? AND session_id=? AND task_id=? AND state IN ('queued','claimed')")
+        ->execute([$session['tenant_id'],$session['session_id'],$session['task_id']]);
+    if(!in_array($session['state'],['stopped','revoked','expired'],true))desktop_event($pdo,$session,'stopped',['reason'=>$reason]);
+    if($cleanupFailed)desktop_event($pdo,$session,'transient_cleanup_required');
+}
+function desktop_service_auth(PDO $pdo,string $body,array $server,int $now): void
+{
+    $config=desktop_config();$ts=$server['HTTP_X_PORTAL_TIMESTAMP']??null;$nonce=$server['HTTP_X_PORTAL_NONCE']??null;
+    $signature=$server['HTTP_X_PORTAL_SIGNATURE']??null;
+    if(($server['REQUEST_METHOD']??'')!=='POST'||($server['REQUEST_URI']??'')!==MP_DESKTOP_SERVICE_PATH
+        ||strlen($body)>16384||!is_string($ts)||preg_match('/\A[0-9]{10}\z/D',$ts)!==1||abs($now-(int)$ts)>60
+        ||!desktop_id($nonce)||!is_string($signature)||preg_match('/\A[a-f0-9]{64}\z/D',$signature)!==1
+        ||!hash_equals(hash_hmac('sha256',desktop_service_preimage($ts,$nonce,$body),$config['service_secret']),$signature))
+        throw new DesktopRefused('service_authentication',401);
+    try{$pdo->prepare('INSERT INTO service_nonces(nonce) VALUES(?)')->execute([$nonce]);}
+    catch(PDOException $error){if($error->getCode()==='23000')throw new DesktopRefused('service_replay',401);throw $error;}
+}

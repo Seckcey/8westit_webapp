@@ -267,6 +267,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           ./agent/signing/Invoke-MilepostAuthenticode.ps1 -Mode Verify -Artifact @(
             'agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe',
+            'agent/WestyDesktop/bin/Release/net48/WestyDesktop.exe',
             'agent/dist/templates/agent-template-lite.msi',
             'agent/dist/templates/agent-template-full.msi'
           )
@@ -285,6 +286,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           foreach ($f in @('agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe',
+                           'agent/WestyDesktop/bin/Release/net48/WestyDesktop.exe',
                            'agent/dist/templates/agent-template-lite.msi',
                            'agent/dist/templates/agent-template-full.msi')) {
             $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -302,6 +304,7 @@ jobs:
           retention-days: 30
           path: |
             agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe
+            agent/WestyDesktop/bin/Release/net48/WestyDesktop.exe
             agent/dist/templates/agent-template-lite.msi
             agent/dist/templates/agent-template-full.msi
             agent/dist/templates/immutable-artifact-evidence.json

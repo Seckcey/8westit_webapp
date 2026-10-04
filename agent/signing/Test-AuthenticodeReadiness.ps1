@@ -29,6 +29,7 @@ $invoke     = Join-Path $signingDir 'Invoke-MilepostAuthenticode.ps1'
 $proj       = Join-Path $agentDir 'EightWestAgent\EightWestAgent.csproj'
 $wxs        = Join-Path $agentDir 'installer\Product.wxs'
 $binDir     = Join-Path $agentDir "EightWestAgent\bin\$Configuration\net48"
+$westyBin   = Join-Path $agentDir "WestyDesktop\bin\$Configuration\net48"
 $instDir    = Join-Path $agentDir 'installer'
 
 $work       = Join-Path ([System.IO.Path]::GetTempPath()) ("mp-authenticode-readiness-" + [guid]::NewGuid().ToString('N'))
@@ -96,18 +97,24 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "dotnet build failed (exit $LASTEXITCODE)" }
   $exe = Join-Path $binDir 'EightWestAgent.exe'
   if (-not (Test-Path $exe)) { throw 'EightWestAgent.exe not produced' }
+  & dotnet build (Join-Path $agentDir 'WestyDesktop\WestyDesktop.csproj') -c $Configuration --nologo
+  if ($LASTEXITCODE -ne 0) { throw 'Westy companion build failed' }
+  $westyExe = Join-Path $westyBin 'WestyDesktop.exe'
 
   # 4. Sign + verify the actual service executable (BEFORE packaging).
   Step 'Signing + verifying EightWestAgent.exe'
   & $invoke -Mode Test -Provider CertificateStore -CertificateThumbprint $tp -Artifact $exe
   if ($LASTEXITCODE -ne 0) { throw 'exe signing/verification failed' }
   $signedExeHash = (Get-FileHash $exe -Algorithm SHA256).Hash
+  & $invoke -Mode Test -Provider CertificateStore -CertificateThumbprint $tp -Artifact $westyExe
+  if ($LASTEXITCODE -ne 0) { throw 'Westy companion signing failed' }
+  $signedWestyHash = (Get-FileHash $westyExe -Algorithm SHA256).Hash
   Ok "exe signed + verified (SHA-256 $signedExeHash)"
 
   # 5. Build the Lite MSI ONLY (no RustDesk download) from the bin dir containing the SIGNED exe.
   Step 'Building Lite MSI (packages the signed exe)'
   $liteMsi = Join-Path $work 'agent-template-lite.msi'
-  & wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" -b "$binDir" -b "$instDir" -o $liteMsi
+  & wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" "-d" "WestyBin=$westyBin" -b "$binDir" -b "$instDir" -o $liteMsi
   if ($LASTEXITCODE -ne 0) { throw "wix build (lite) failed (exit $LASTEXITCODE)" }
   if (-not (Test-Path $liteMsi)) { throw 'lite MSI not produced' }
   & (Join-Path $agentDir 'Test-MilepostMsi.ps1') -MsiPath $liteMsi
@@ -122,6 +129,10 @@ try {
   $packagedHash = (Get-FileHash $packagedExe.FullName -Algorithm SHA256).Hash
   if ($packagedHash -ne $signedExeHash) { throw "packaged exe hash ($packagedHash) != signed exe hash ($signedExeHash)" }
   Ok 'packaged exe == signed exe'
+  $packagedWesty = Get-ChildItem $extract -Recurse -Filter 'WestyDesktop.exe' | Select-Object -First 1
+  if (-not $packagedWesty -or (Get-FileHash $packagedWesty.FullName -Algorithm SHA256).Hash -ne $signedWestyHash) {
+    throw 'Packaged Westy companion does not match its signed executable'
+  }
 
   # 7. Sign + verify the Lite MSI and write a receipt.
   Step 'Signing + verifying the Lite MSI, writing a receipt'
@@ -132,7 +143,7 @@ try {
 
   # 8. Confirm both signatures verify. Pass the two artifacts as ONE array (comma), otherwise the second
   #    bare value spills onto the next positional parameter (-Provider) and fails ValidateSet.
-  $null = & $invoke -Mode Verify -Artifact $exe, $liteMsi 2>&1 | Out-String
+  $null = & $invoke -Mode Verify -Artifact $exe, $westyExe, $liteMsi 2>&1 | Out-String
   Ok 'exe + MSI both verify'
 
   # 8b. Assert the ACTUAL digest evidence is SHA256, parsed from REAL signtool output by the SAME parser the

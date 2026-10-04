@@ -101,6 +101,8 @@ $root = 'D:/repo'
 function Allowed($path) { (Get-ManifestSigningDecision -Manifest $manifest -RepoRoot $root -ArtifactPath $path).Allowed }
 
 Check 'first-party EXE (pre-package) is ALLOWED'     { Allowed 'D:/repo/agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe' }
+Check 'Westy companion EXE is ALLOWED'              { Allowed 'D:/repo/agent/WestyDesktop/bin/Release/net48/WestyDesktop.exe' }
+Check 'WebView2 vendor DLL is REJECTED'             { -not (Allowed 'D:/repo/agent/WestyDesktop/bin/Release/net48/Microsoft.Web.WebView2.Core.dll') }
 Check 'Lite MSI (post-package) is ALLOWED'           { Allowed 'D:/repo/agent/dist/templates/agent-template-lite.msi' }
 Check 'Full MSI (post-package) is ALLOWED'           { Allowed 'D:/repo/agent/dist/templates/agent-template-full.msi' }
 Check 'relative first-party EXE path is ALLOWED'     { Allowed 'agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe' }

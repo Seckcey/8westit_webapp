@@ -50,6 +50,10 @@ $null = Assert-MilepostHttpsDownloadUri -Url $RustDeskUrl
 
 Write-Host "==> Building agent ($Configuration)" -ForegroundColor Cyan
 dotnet build $proj -c $Configuration --nologo
+if ($LASTEXITCODE -ne 0) { throw 'Agent build failed.' }
+$westyBin = Join-Path $root "WestyDesktop\bin\$Configuration\net48"
+dotnet build (Join-Path $root 'WestyDesktop\WestyDesktop.csproj') -c $Configuration --nologo
+if ($LASTEXITCODE -ne 0) { throw 'Westy desktop build failed.' }
 
 if (-not (Test-Path (Join-Path $binDir "EightWestAgent.exe"))) {
   throw "Build output not found at $binDir\EightWestAgent.exe"
@@ -100,7 +104,7 @@ $msi = Join-Path $distDir "EightWestAgent.msi"
 # resolves (agent exe + bundled installer).
 # -d BundleRustDesk=1 includes the bundled client (direct builds are always self-contained).
 wix build -arch x64 $wxs -ext WixToolset.Util.wixext -d BundleRustDesk=1 `
-  "-d" "AgentVersion=$msiVer" -b "$binDir" -b "$root\installer" -o $msi
+  "-d" "AgentVersion=$msiVer" "-d" "WestyBin=$westyBin" -b "$binDir" -b "$root\installer" -o $msi
 if ($LASTEXITCODE -ne 0) { throw "wix build failed (exit $LASTEXITCODE) — see the WiX error above." }
 
 & $validator -MsiPath $msi -ExpectedVersion $msiVer

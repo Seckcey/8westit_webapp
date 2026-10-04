@@ -1,0 +1,285 @@
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+using Microsoft.Win32;
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace EightWest.Desktop
+{
+    internal sealed class CompanionContext : ApplicationContext
+    {
+        private readonly SessionGate gate = new SessionGate();
+        private readonly DesktopObserver observer = new DesktopObserver();
+        private readonly NativeTransport transport = new NativeTransport();
+        private readonly CancellationTokenSource shutdown = new CancellationTokenSource();
+        private readonly NotifyIcon tray;
+        private readonly Form chat = new Form { Text = "Westy", Size = new Size(440, 680), MinimumSize = new Size(360, 450) };
+        private readonly Label status = new Label { Dock = DockStyle.Top, Height = 38, Text = "Connect Westy to your customer account.", Padding = new Padding(8) };
+        private readonly Button connect = new Button { Dock = DockStyle.Top, Height = 36, Text = "Connect Westy" };
+        private readonly ControlBar bar;
+        private readonly DesktopInputExecutor executor;
+        private readonly UserTakeoverMonitor takeover;
+        private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1000 };
+        private readonly System.Windows.Forms.Timer leaseTimer = new System.Windows.Forms.Timer { Interval = 500 };
+        private WebView2 web;
+        private WindowChoice target;
+        private DesktopObservation lastObservation;
+        private bool connected, polling, exiting, checkingLease;
+        private string declinedTask;
+
+        public CompanionContext()
+        {
+            executor = new DesktopInputExecutor(gate, observer);
+            bar = new ControlBar(() => Stop("native_stop"));
+            takeover = new UserTakeoverMonitor(gate);
+            tray = new NotifyIcon { Icon = SystemIcons.Application, Text = "Milepost — Westy", Visible = true };
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("Open Westy", null, (s, e) => ShowChat());
+            menu.Items.Add("Stop computer control", null, (s, e) => Stop("native_stop"));
+            menu.Items.Add("Exit companion", null, (s, e) => ExitThread());
+            tray.ContextMenuStrip = menu; tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowChat(); };
+            chat.Controls.Add(connect); chat.Controls.Add(status);
+            chat.FormClosing += (s, e) => { if (!exiting) { e.Cancel = true; chat.Hide(); } };
+            connect.Click += async (s, e) => await Connect();
+            SystemEvents.SessionSwitch += SessionSwitch;
+            gate.Stopped += (previous, reason) =>
+            {
+                lastObservation = null; bar.Hide(); status.Text = "Computer control stopped.";
+                if (previous != null)
+                {
+                    declinedTask = previous.task_id;
+                    if (connected && !shutdown.IsCancellationRequested) _ = ReportStop(previous, reason);
+                }
+            };
+            timer.Tick += async (s, e) => await Poll(); timer.Start();
+            leaseTimer.Tick += async (s, e) => await CheckLease(); leaseTimer.Start();
+        }
+        private async Task CheckLease()
+        {
+            if (!connected || !gate.Active || checkingLease || shutdown.IsCancellationRequested) return;
+            checkingLease = true;
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token))
+            {
+                timeout.CancelAfter(2000);
+                try
+                {
+                    var reply = await transport.Send("lease", new { }, timeout.Token);
+                    if (reply.state != "active") Stop("session_unavailable");
+                }
+                catch { Stop("connection_lost"); }
+                finally { checkingLease = false; }
+            }
+        }
+
+        private void ShowChat() { chat.Show(); chat.Activate(); }
+        private async Task Connect()
+        {
+            connect.Enabled = false; status.Text = "Connecting…";
+            try
+            {
+                await transport.Connect(shutdown.Token);
+                await OpenChat(); connected = true; connect.Visible = false;
+                status.Text = "Sign in to connect this computer. Screen access is off.";
+            }
+            catch { status.Text = "Westy could not connect. The Milepost agent continues running."; }
+            finally { connect.Enabled = true; }
+        }
+
+        private async Task OpenChat()
+        {
+            if (web != null) { chat.Controls.Remove(web); web.Dispose(); }
+            var portal = new Uri(transport.PortalUrl);
+            var origin = DesktopContract.Origin(portal.AbsoluteUri);
+            var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "8WestIT", "Westy", "WebView", Process.GetCurrentProcess().SessionId.ToString());
+            Directory.CreateDirectory(profile);
+            web = new WebView2 { Dock = DockStyle.Fill };
+            chat.Controls.Add(web); web.BringToFront();
+            var environment = await CoreWebView2Environment.CreateAsync(null, profile);
+            await web.EnsureCoreWebView2Async(environment);
+            web.CoreWebView2.Settings.AreHostObjectsAllowed = false;
+            web.CoreWebView2.Settings.IsWebMessageEnabled = false;
+            web.CoreWebView2.Settings.AreDevToolsEnabled = false;
+            web.CoreWebView2.Settings.AreDefaultScriptDialogsEnabled = false;
+            web.CoreWebView2.Settings.IsPasswordAutosaveEnabled = false;
+            web.CoreWebView2.Settings.IsGeneralAutofillEnabled = false;
+            web.CoreWebView2.PermissionRequested += (s, e) => e.State = CoreWebView2PermissionState.Deny;
+            web.CoreWebView2.DownloadStarting += (s, e) => e.Cancel = true;
+            web.CoreWebView2.NewWindowRequested += (s, e) =>
+            {
+                e.Handled = true;
+                // Explicit user gestures can open safe HTTPS links in the system
+                // browser. Page scripts cannot silently launch arbitrary protocols.
+                if (e.IsUserInitiated && DesktopContract.Origin(e.Uri) != "")
+                    Process.Start(new ProcessStartInfo(e.Uri) { UseShellExecute = true });
+            };
+            web.CoreWebView2.NavigationStarting += (s, e) =>
+            {
+                if (DesktopContract.Origin(e.Uri) != origin) e.Cancel = true;
+            };
+            web.CoreWebView2.FrameNavigationStarting += (s, e) => e.Cancel = true;
+            web.CoreWebView2.ProcessFailed += (s, e) => { Stop("chat_unavailable"); status.Text = "Chat closed unexpectedly. Reconnect Westy."; };
+            web.CoreWebView2.Navigate(portal.AbsoluteUri);
+        }
+
+        private async Task Poll()
+        {
+            if (!connected || polling || shutdown.IsCancellationRequested) return;
+            polling = true;
+            try
+            {
+                if (gate.Active && (!gate.CanObserve(DesktopContract.Now) || !DesktopObserver.IsDefaultDesktop()))
+                    Stop("session_unavailable");
+                var reply = await transport.Send("poll", new { }, shutdown.Token);
+                if (reply.state == "stopped" || reply.state == "revoked" || reply.state == "expired")
+                { Stop(reply.state); return; }
+                if (reply.grant != null && !gate.Active && reply.grant.task_id != declinedTask)
+                    await Consent(reply.grant);
+                if (!gate.CanObserve(DesktopContract.Now)) return;
+                if (reply.observe)
+                {
+                    lastObservation = await observer.ObserveAsync(target, true, gate);
+                    await transport.Send("observation", new { task_id = gate.Grant.task_id, epoch = gate.Grant.epoch,
+                        request_id = reply.observation_request_id, observation = lastObservation }, shutdown.Token);
+                }
+                if (reply.action != null && gate.CanObserve(DesktopContract.Now))
+                {
+                    var action = reply.action;
+                    var reason = gate.Validate(action, lastObservation, DesktopContract.Now, false);
+                    if (reason == null && await executor.ReviewRequired(action, lastObservation))
+                    {
+                        gate.BeginHumanReview();
+                        var accepted = MessageBox.Show(bar, "Westy's description: " + action.effect + "\n\nApplication: " + target.Application
+                            + "\nAction: " + action.kind + "\nCoordinates: " + action.x + ", " + action.y
+                            + "\nKey: " + action.key + "\nURL: " + action.url + "\nText: " + action.text
+                            + "\n\nApprove this exact action once?", "Westy needs your approval",
+                            MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+                        if (accepted && gate.Active)
+                        {
+                            gate.ApproveFromHuman(action);
+                            await transport.Send("approval", new { task_id = action.task_id, action_id = action.action_id,
+                                epoch = action.epoch, fingerprint = action.Fingerprint() }, shutdown.Token);
+                        }
+                        else { reason = "approval_declined"; }
+                        // Let the user's button-up finish before re-enabling takeover monitoring.
+                        await Task.Delay(200, shutdown.Token);
+                        if (gate.Active) NativeMethods.SetForegroundWindow(target.Handle);
+                        gate.EndHumanReview();
+                    }
+                    var result = reason == null ? await executor.Execute(target, action, lastObservation)
+                        : new DesktopResult { session_id = action.session_id, task_id = action.task_id,
+                            epoch = action.epoch, action_id = action.action_id, state = "refused", reason = reason, finished_at = DesktopContract.Now };
+                    lastObservation = result.observation;
+                    await transport.Send("result", result, shutdown.Token);
+                    if (result.state == "unknown") Stop("result_unknown");
+                }
+            }
+            catch (OperationCanceledException) { Stop("connection_lost"); }
+            catch { Stop("connection_lost"); connected = false; connect.Visible = true;
+                status.Text = "Connection lost. Control stopped; uncertain actions will not be repeated."; }
+            finally { polling = false; }
+        }
+
+        private async Task Consent(DesktopGrant grant)
+        {
+            if (!grant.Valid(DesktopContract.Now)) throw new InvalidOperationException("invalid_grant");
+            using (var dialog = new ConsentDialog(grant))
+            {
+                if (dialog.ShowDialog() != DialogResult.OK || dialog.Selected == null)
+                {
+                    declinedTask = grant.task_id;
+                    await transport.Send("decline", new { task_id = grant.task_id, epoch = grant.epoch }, shutdown.Token);
+                    return;
+                }
+                target = dialog.Selected;
+            }
+            await transport.Send("consent", new { task_id = grant.task_id, epoch = grant.epoch,
+                window = target.Handle.ToInt64().ToString(), process_id = target.ProcessId,
+                application = target.Application }, shutdown.Token);
+            await Task.Delay(250, shutdown.Token);
+            if (!NativeMethods.SetForegroundWindow(target.Handle)) throw new InvalidOperationException("target_unavailable");
+            gate.StartFromHumanConsent(grant, target.Handle.ToInt64().ToString(), target.ProcessId, DesktopContract.Now);
+            bar.Text = "Westy is controlling " + target.Application; bar.Show();
+            status.Text = "Computer control active. Stop here or in the portal.";
+        }
+
+        private void Stop(string reason)
+        {
+            gate.Stop(reason);
+        }
+        private async Task ReportStop(DesktopGrant previous, string reason)
+        {
+            try { await transport.Send("stop", new { task_id = previous.task_id, epoch = previous.epoch, reason }, shutdown.Token); }
+            catch { /* Local Stop already took effect. The server lease expires independently. */ }
+        }
+        private void SessionSwitch(object sender, SessionSwitchEventArgs e)
+        {
+            if (e.Reason == SessionSwitchReason.SessionLock || e.Reason == SessionSwitchReason.SessionLogoff
+                || e.Reason == SessionSwitchReason.ConsoleDisconnect || e.Reason == SessionSwitchReason.RemoteDisconnect)
+            {
+                if (!bar.IsDisposed && bar.IsHandleCreated)
+                    try { bar.BeginInvoke(new Action(() => Stop("desktop_locked"))); }
+                    catch (InvalidOperationException) { gate.Stop("desktop_locked"); }
+            }
+        }
+        protected override void ExitThreadCore()
+        {
+            exiting = true; Stop("companion_closed"); shutdown.Cancel(); timer.Stop(); timer.Dispose();
+            leaseTimer.Stop(); leaseTimer.Dispose();
+            SystemEvents.SessionSwitch -= SessionSwitch; takeover.Dispose(); tray.Visible = false; tray.Dispose();
+            bar.Dispose(); chat.Close(); web?.Dispose(); transport.Dispose(); shutdown.Dispose(); base.ExitThreadCore();
+        }
+    }
+
+    internal sealed class ControlBar : Form
+    {
+        private readonly Action stop;
+        protected override bool ShowWithoutActivation => true;
+        protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000; return p; } }
+        public ControlBar(Action stop)
+        {
+            this.stop = stop; Text = "Westy computer control"; Size = new Size(370, 80); TopMost = true;
+            FormBorderStyle = FormBorderStyle.FixedToolWindow; ShowInTaskbar = false;
+            var button = new Button { Text = "Stop control · Ctrl+Alt+F12", Dock = DockStyle.Fill };
+            button.Click += (s, e) => stop(); Controls.Add(button);
+            var ignored = Handle; NativeMethods.RegisterHotKey(Handle, 1, 0x0001 | 0x0002 | 0x4000, 0x7B);
+            FormClosing += (s, e) =>
+            {
+                stop();
+                // The user can close the bar repeatedly across consented tasks.
+                // Keep its Stop/hotkey handle alive until the companion disposes it.
+                if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
+            };
+        }
+        protected override void WndProc(ref Message message)
+        { if (message.Msg == 0x0312) stop(); base.WndProc(ref message); }
+        protected override void Dispose(bool disposing)
+        { if (IsHandleCreated) NativeMethods.UnregisterHotKey(Handle, 1); base.Dispose(disposing); }
+    }
+
+    internal sealed class ConsentDialog : Form
+    {
+        private readonly ComboBox windows = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
+        public WindowChoice Selected => windows.SelectedItem as WindowChoice;
+        public ConsentDialog(DesktopGrant grant)
+        {
+            Text = "Allow Westy to use this computer"; Width = 520; Height = 330;
+            FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterScreen;
+            var text = new Label { Dock = DockStyle.Top, Height = 195, Padding = new Padding(12), Text =
+                grant.display_name + " · " + grant.device_name + "\n\n" + grant.intent
+                + "\n\nChoose the window Westy may observe and control. Its visible pixels and controls will be sent to your organization's AI provider. Hide sensitive content first. You handle passwords, MFA and administrator prompts. Move the mouse or press a key to take over." };
+            windows.Items.AddRange(DesktopObserver.Windows().ToArray());
+            if (windows.Items.Count > 0) windows.SelectedIndex = 0;
+            var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, FlowDirection = FlowDirection.RightToLeft };
+            var allow = new Button { Text = "Allow this task", Width = 130, DialogResult = DialogResult.OK, Enabled = windows.Items.Count > 0 };
+            var cancel = new Button { Text = "Not now", DialogResult = DialogResult.Cancel };
+            buttons.Controls.Add(allow); buttons.Controls.Add(cancel); Controls.Add(windows); Controls.Add(text); Controls.Add(buttons);
+            CancelButton = cancel;
+        }
+    }
+}

@@ -524,6 +524,9 @@ try {
 
     & dotnet build $agentProject -c Release --nologo
     if ($LASTEXITCODE -ne 0) { throw "Current agent build failed with exit code $LASTEXITCODE." }
+    $westyBin = Join-Path $repoRoot 'agent\WestyDesktop\bin\Release\net48'
+    & dotnet build (Join-Path $repoRoot 'agent\WestyDesktop\WestyDesktop.csproj') -c Release --nologo
+    if ($LASTEXITCODE -ne 0) { throw 'Westy companion build failed.' }
     $agentBin = Join-Path $repoRoot 'agent\EightWestAgent\bin\Release\net48'
     foreach ($name in @('EightWestAgent.exe', 'SharpSnmpLib.dll')) {
         $source = Join-Path $agentBin $name
@@ -537,7 +540,7 @@ try {
     Copy-Item -LiteralPath $legacyExe -Destination (Join-Path $newBind 'rustdesk-setup.exe')
 
     & $wix.Source build -arch x64 $productWxs -ext WixToolset.Util.wixext `
-        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" -b $newBind -o $newStagingMsi
+        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" -b $newBind -o $newStagingMsi
     if ($LASTEXITCODE -ne 0) { throw "Current x64 MSI build failed with exit code $LASTEXITCODE." }
     & $validator -MsiPath $newStagingMsi -ExpectedVersion $msiVersion
 
@@ -547,7 +550,7 @@ try {
         throw 'The CI rollback seam modified production Product.wxs.'
     }
     & $wix.Source build -arch x64 $rollbackWxs -ext WixToolset.Util.wixext `
-        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" -b $newBind -o $rollbackMsi
+        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" -b $newBind -o $rollbackMsi
     if ($LASTEXITCODE -ne 0) { throw "Forced-rollback x64 MSI build failed with exit code $LASTEXITCODE." }
     & $validator -MsiPath $rollbackMsi -ExpectedVersion $msiVersion
 

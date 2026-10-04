@@ -35,6 +35,9 @@
   <?ifndef AgentVersion ?>
   <?define AgentVersion = "1.25.2.0" ?>
   <?endif?>
+  <?ifndef WestyBin ?>
+  <?define WestyBin = "$(sys.SOURCEFILEDIR)..\WestyDesktop\bin\Release\net48" ?>
+  <?endif?>
 
   <!-- Fail before WiX emits any package when a caller omits or changes -arch x64.
        The post-build MSI database validator remains a second, artifact-level guard. -->
@@ -139,11 +142,14 @@
 
     <Feature Id="MainFeature" Title="Agent">
       <ComponentGroupRef Id="AgentComponents" />
+      <ComponentGroupRef Id="WestyComponents" />
     </Feature>
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="CompanyDir" Name="8 West IT">
-        <Directory Id="INSTALLFOLDER" Name="Agent" />
+        <Directory Id="INSTALLFOLDER" Name="Agent">
+          <Directory Id="WESTYFOLDER" Name="Westy" />
+        </Directory>
       </Directory>
     </StandardDirectory>
 
@@ -205,6 +211,28 @@
       </Component>
       <?endif?>
 
+    </ComponentGroup>
+    <!-- The Run entry is launched by Explorer with the signed-in user's token.
+         No service/UIAccess/custom-action launch is permitted. Closing Westy does
+         not stop the independent SYSTEM agent. Existing WebView2 runtime required. -->
+    <ComponentGroup Id="WestyComponents" Directory="WESTYFOLDER">
+      <Component Id="cmpWestyDesktop" Guid="B8E3D541-540A-4BFB-B549-586B79BC5833" Bitness="always64">
+        <File Id="WestyDesktopExe" Source="$(var.WestyBin)\WestyDesktop.exe" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="8WestWesty"
+                       Type="string" Value="&quot;[#WestyDesktopExe]&quot;" />
+      </Component>
+      <Component Id="cmpWestyConfig" Guid="A7DABFA6-B3B4-42DD-BDAA-72C5DD54614A" Bitness="always64">
+        <File Id="WestyDesktopConfig" Source="$(var.WestyBin)\WestyDesktop.exe.config" KeyPath="yes" />
+      </Component>
+      <Component Id="cmpWestyWebViewCore" Guid="0A05B4A7-7FC4-42B3-8FE9-23A6ECCCB9FC" Bitness="always64">
+        <File Id="WestyWebViewCore" Source="$(var.WestyBin)\Microsoft.Web.WebView2.Core.dll" KeyPath="yes" />
+      </Component>
+      <Component Id="cmpWestyWebViewForms" Guid="FD99B345-09F1-435E-B5A4-7267EC10C7A0" Bitness="always64">
+        <File Id="WestyWebViewForms" Source="$(var.WestyBin)\Microsoft.Web.WebView2.WinForms.dll" KeyPath="yes" />
+      </Component>
+      <Component Id="cmpWestyWebViewLoader" Guid="5D8285F6-3D25-49C3-B540-928C21680DB6" Bitness="always64">
+        <File Id="WestyWebViewLoader" Source="$(var.WestyBin)\runtimes\win-x64\native\WebView2Loader.dll" KeyPath="yes" />
+      </Component>
     </ComponentGroup>
   </Package>
 </Wix>
