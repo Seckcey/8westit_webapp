@@ -1,0 +1,291 @@
+{
+    "westy_tenant_policies": {
+        "exists": true,
+        "meta": {
+            "engine": "innodb",
+            "collation": "utf8mb4_0900_ai_ci"
+        },
+        "columns": {
+            "tenant_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "revision": {
+                "type": "bigint unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "capabilities_json": {
+                "type": "json",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "updated_by": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "updated_at": {
+                "type": "datetime",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            }
+        },
+        "indexes": {
+            "PRIMARY": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id"
+                ]
+            },
+            "fk_westy_policy_actor": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "updated_by"
+                ]
+            }
+        },
+        "foreign_keys": {
+            "fk_westy_policy_actor": {
+                "columns": [
+                    "updated_by"
+                ],
+                "referenced_schema": "@schema@",
+                "referenced_table": "users",
+                "referenced_columns": [
+                    "id"
+                ],
+                "update_rule": "NO ACTION",
+                "delete_rule": "RESTRICT"
+            },
+            "fk_westy_policy_tenant": {
+                "columns": [
+                    "tenant_id"
+                ],
+                "referenced_schema": "@schema@",
+                "referenced_table": "tenants",
+                "referenced_columns": [
+                    "id"
+                ],
+                "update_rule": "NO ACTION",
+                "delete_rule": "RESTRICT"
+            }
+        },
+        "checks": {
+            "ck_westy_policy_object": {
+                "clause": "!invalid-check:2c9100a63104327f408a3f7da91b703a166f4753217684a09faf0327f708e0cd",
+                "enforced": true
+            },
+            "ck_westy_policy_revision": {
+                "clause": "[\"compare\",\">=\",[\"identifier\",\"revision\"],[\"number\",\"1\"]]",
+                "enforced": true
+            }
+        },
+        "triggers": []
+    },
+    "westy_automatic_intake": {
+        "exists": true,
+        "meta": {
+            "engine": "innodb",
+            "collation": "utf8mb4_0900_ai_ci"
+        },
+        "columns": {
+            "tenant_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "revision": {
+                "type": "bigint unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "after_alert_id": {
+                "type": "bigint unsigned",
+                "nullable": false,
+                "default": "0",
+                "extra": "",
+                "collation": ""
+            },
+            "stopped": {
+                "type": "tinyint unsigned",
+                "nullable": false,
+                "default": "0",
+                "extra": "",
+                "collation": ""
+            },
+            "changed_by": {
+                "type": "int unsigned",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "updated_at": {
+                "type": "datetime",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            }
+        },
+        "indexes": {
+            "PRIMARY": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id"
+                ]
+            },
+            "fk_westy_intake_actor": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "changed_by"
+                ]
+            }
+        },
+        "foreign_keys": {
+            "fk_westy_intake_actor": {
+                "columns": [
+                    "changed_by"
+                ],
+                "referenced_schema": "@schema@",
+                "referenced_table": "users",
+                "referenced_columns": [
+                    "id"
+                ],
+                "update_rule": "NO ACTION",
+                "delete_rule": "RESTRICT"
+            },
+            "fk_westy_intake_tenant": {
+                "columns": [
+                    "tenant_id"
+                ],
+                "referenced_schema": "@schema@",
+                "referenced_table": "tenants",
+                "referenced_columns": [
+                    "id"
+                ],
+                "update_rule": "NO ACTION",
+                "delete_rule": "RESTRICT"
+            }
+        },
+        "checks": {
+            "ck_westy_intake_revision": {
+                "clause": "[\"compare\",\">=\",[\"identifier\",\"revision\"],[\"number\",\"1\"]]",
+                "enforced": true
+            },
+            "ck_westy_intake_stopped": {
+                "clause": "!invalid-check:5485ffa79461de0dcec0c8620265e5972d652b60cd4f3a37fba4e606a9444d96",
+                "enforced": true
+            }
+        },
+        "triggers": []
+    },
+    "westy_automatic_queue_origins": {
+        "exists": true,
+        "meta": {
+            "engine": "innodb",
+            "collation": "utf8mb4_0900_ai_ci"
+        },
+        "columns": {
+            "tenant_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "queue_id": {
+                "type": "char(36)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "policy_revision": {
+                "type": "bigint unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "created_at": {
+                "type": "datetime",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            }
+        },
+        "indexes": {
+            "PRIMARY": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "queue_id"
+                ]
+            },
+            "fk_westy_origin_queue": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "queue_id"
+                ]
+            }
+        },
+        "foreign_keys": {
+            "fk_westy_origin_queue": {
+                "columns": [
+                    "queue_id"
+                ],
+                "referenced_schema": "@schema@",
+                "referenced_table": "westy_alert_queues",
+                "referenced_columns": [
+                    "id"
+                ],
+                "update_rule": "NO ACTION",
+                "delete_rule": "RESTRICT"
+            },
+            "fk_westy_origin_tenant": {
+                "columns": [
+                    "tenant_id"
+                ],
+                "referenced_schema": "@schema@",
+                "referenced_table": "tenants",
+                "referenced_columns": [
+                    "id"
+                ],
+                "update_rule": "NO ACTION",
+                "delete_rule": "RESTRICT"
+            }
+        },
+        "checks": [],
+        "triggers": []
+    }
+}

@@ -1,0 +1,47 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../lib/render.php';
+require_once __DIR__.'/../lib/westy_capability_policy.php';
+require_once __DIR__.'/../lib/westy_diag_driver.php';
+enforce_https();$user=require_login();
+if(($user['role']??'')!=='admin'){http_response_code(403);exit('A workspace administrator manages these settings.');}
+$error=null;$saved=false;$resumed=false;$policy=westy_policy_read(db());
+if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
+    csrf_check();
+    $lock=diag_lock(db(),'queue');
+    try{
+        if($lock===null)throw new RuntimeException('Westy is updating its queue. Try again shortly.');
+        $revision=$_POST['revision']??'';
+        if(!is_string($revision)||!preg_match('/^[0-9]{1,12}$/D',$revision))throw new InvalidArgumentException('Reload the current settings before saving.');
+        if(($_POST['action']??'save')==='resume'){
+            westy_intake_resume(db(),(int)$user['id'],(int)$revision);$resumed=true;
+        }elseif(($_POST['action']??'save')==='save'){
+        $selected=$_POST['capabilities']??[];
+        if(!is_array($selected)||!array_is_list($selected)||count(array_filter($selected,'is_string'))!==count($selected)
+            ||array_diff($selected,array_keys(westy_capability_catalog()))||count($selected)!==count(array_unique($selected)))throw new InvalidArgumentException('Choose only the listed capabilities.');
+        $values=array_fill_keys(array_keys(westy_capability_catalog()),false);
+        foreach($selected as $key)$values[$key]=true;
+        $policy=westy_policy_save(db(),(int)$user['id'],(int)$revision,$values);$saved=true;
+        }else throw new InvalidArgumentException('Choose a listed action.');
+    }catch(InvalidArgumentException|RuntimeException $e){$error=$e instanceof PDOException?'Settings could not be saved. Reload and try again.':$e->getMessage();$policy=westy_policy_read(db());}
+    finally{diag_unlock(db(),$lock);}
+}
+$intake=$policy===null?null:westy_intake_state(db());
+$assistantApproval=function_exists('ai_assistant_approval_state')?ai_assistant_approval_state():null;
+layout_header('Westy settings',$user);
+?>
+<div class="page-head"><div><h1>Westy settings</h1><p class="muted">Set what Westy may do for this workspace.</p></div><a class="btn-sm" href="work_queue.php">View work queue</a></div>
+<?php if($saved):?><p class="alert alert-ok" role="status">Westy settings saved. New work and command delivery use these restrictions.</p><?php endif;?>
+<?php if($resumed):?><p class="alert alert-ok" role="status">Automatic alert investigation resumed. New eligible alerts can enter the queue.</p><?php endif;?>
+<?php if($error!==null):?><p class="alert" role="alert"><?= e($error) ?></p><?php endif;?>
+<section class="card"><h2>Supported capabilities are enabled by default</h2><p>Westy can read device facts, investigate supported alerts and run reviewed checks automatically. Restrict any capability below. A feature also needs a supported connected device, current access and its required service setup.</p><p><strong>Deletion, disruptive restarts and other dangerous or unknown actions always need exact approval.</strong> Enabling a capability does not grant that approval. Desktop control also requires an active user-authorized session, and Stop ends that session.</p><p>Existing personal “Ask first” choices remain in effect. <a href="account.php">Manage your personal diagnostic preference</a>.</p></section>
+<?php if($policy===null):?><p class="alert">The capability settings migration has not been installed. Existing settings remain active.</p><?php else:?>
+<?php if($intake['stopped']):?><section class="card"><h2>Alert investigation is stopped</h2><p>Saving capability settings leaves this Stop decision in place. Resume when the current queue has finished stopping. Stopped, deferred and previously attempted items will not restart automatically.</p><form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="resume"><input type="hidden" name="revision" value="<?= (int)$intake['revision'] ?>"><button class="btn-primary" type="submit">Resume alert investigation</button></form></section><?php endif;?>
+<form method="post" class="card"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="revision" value="<?= (int)$policy['revision'] ?>">
+<?php foreach(westy_capability_catalog() as $key=>$description):?><label class="check"><input type="checkbox" name="capabilities[]" value="<?= e($key) ?>"<?= $policy['capabilities'][$key]?' checked':'' ?> aria-label="<?= e($description['label']) ?>"><span><strong><?= e($description['label']) ?></strong><br><span class="muted small"><?= e($description['help']) ?></span></span></label><?php endforeach;?>
+<p class="muted">Restrictions take effect before new commands are delivered. A command already delivered may still be running; its outcome must be reconciled before conflicting work.</p>
+<button class="btn-primary" type="submit">Save Westy settings</button></form>
+<?php endif;?>
+<section class="card"><h2>AI provider and model</h2><p>Manage your workspace’s AI connection in 8 West ID.</p><a class="btn-sm" href="https://id.8westit.com/ai-settings.php">Open AI settings</a>
+<?php if($assistantApproval!==null&&($assistantApproval['state']??'')!=='approved'):?><p>Your recorded assistant review does not currently permit this configuration. If you changed its provider, model or reasoning effort, review the current configuration. Existing restrictions remain in place until that review.</p><a class="btn-sm" href="automation_approvals.php?focus=assistant#assistant">Review current assistant configuration</a><?php endif;?></section>
+<?php layout_footer(); ?>

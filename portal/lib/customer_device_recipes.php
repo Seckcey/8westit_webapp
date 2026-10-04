@@ -25,7 +25,7 @@ try {
   if ($null -ne $spooler) { $serviceState = $spooler.Status.ToString().ToLowerInvariant() }
   $memory = [math]::Round(100 * (1 - ($os.FreePhysicalMemory / $os.TotalVisibleMemorySize)), 1)
   $diskFree = [math]::Round(100 * $disk.FreeSpace / $disk.Size, 1)
-  [ordered]@{version=1; observed_at=[DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); memory_used_percent=$memory; system_disk_free_percent=$diskFree; spooler=$serviceState} | ConvertTo-Json -Compress
+  [ordered]@{version=2; observed_at=[DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); memory_used_percent=$memory; memory_total_bytes=[long]$os.TotalVisibleMemorySize * 1024; memory_available_bytes=[long]$os.FreePhysicalMemory * 1024; system_disk_free_percent=$diskFree; spooler=$serviceState} | ConvertTo-Json -Compress
   exit 0
 } catch { 'Health checks could not complete.'; exit 1 }
 PS;
@@ -67,8 +67,10 @@ function mp_co_probe_result(array $job, int $now): ?array
     if (($job['status'] ?? '') !== 'done' || (string)($job['exit_code'] ?? '') !== '0'
         || !is_string($job['output'] ?? null) || strlen($job['output']) > 2048) return null;
     try { $r=json_decode(trim($job['output']),true,4,JSON_THROW_ON_ERROR); } catch (JsonException) { return null; }
-    if (!is_array($r) || !suite_revocation_exact_keys($r,['version','observed_at','memory_used_percent','system_disk_free_percent','spooler'])
-        || $r['version'] !== 1 || !is_string($r['observed_at'])
+    $keys=['version','observed_at','memory_used_percent','system_disk_free_percent','spooler'];
+    if(($r['version']??null)===2)$keys=array_merge($keys,['memory_total_bytes','memory_available_bytes']);
+    if (!is_array($r) || !suite_revocation_exact_keys($r,$keys)
+        || !in_array($r['version'],[1,2],true) || !is_string($r['observed_at'])
         || !preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/D',$r['observed_at'])
         || !in_array($r['spooler'],['running','stopped','startpending','stoppending','paused','pausepending','continuepending','missing'],true)) return null;
     $observed=strtotime($r['observed_at']); $picked=strtotime((string)($job['picked_at'] ?? '').' UTC');
@@ -76,5 +78,8 @@ function mp_co_probe_result(array $job, int $now): ?array
     foreach (['memory_used_percent','system_disk_free_percent'] as $key) {
         if ((!is_int($r[$key]) && !is_float($r[$key])) || !is_finite((float)$r[$key]) || $r[$key]<0 || $r[$key]>100) return null;
     }
+    if($r['version']===2&&(!is_int($r['memory_total_bytes'])||!is_int($r['memory_available_bytes'])
+        ||$r['memory_total_bytes']<=0||$r['memory_total_bytes']>1125899906842624
+        ||$r['memory_available_bytes']<0||$r['memory_available_bytes']>$r['memory_total_bytes']))return null;
     return $r;
 }

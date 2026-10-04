@@ -60,7 +60,7 @@ if (!@mkdir($root, 0700, true) || !@mkdir($root . '/portal/lib', 0700, true) || 
 echo "MP_TEMP_ROOT=$root\n";
 
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'tenancy.php', 'capabilities.php', 'westy_probe_policy.php', 'westy_diag.php'] as $f) {
+foreach (['bootstrap.php', 'tenancy.php', 'capabilities.php', 'westy_probe_policy.php', 'westy_diag.php','westy_capability_policy.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 $fixture = "<?php\nreturn " . var_export([
@@ -135,11 +135,15 @@ class WdStubPdo extends PDO
     }
     public function query($query, $fetchMode = null, ...$fetchModeArgs): PDOStatement|false
     {
+        if(preg_match('/FROM westy_(tenant_policies|automatic_intake|automatic_queue_origins) /',$query)){
+            $missing=new PDOException('Fixture has no capability tables');$missing->errorInfo=['42S02',1146,'missing fixture table'];throw $missing;
+        }
         if ($this->failOnQuery) throw new RuntimeException('no such table');
         $this->sql = (string)$query;
         return new WdStubStatement($this);
     }
     public function lastInsertId($name = null): string|false { return $this->insertId; }
+    public function inTransaction(): bool { return false; }
     /** Whitespace-normalized last SQL, for shape assertions. */
     public function norm(): string { return trim((string)preg_replace('/\s+/', ' ', (string)$this->sql)); }
 }
@@ -154,8 +158,8 @@ t('auto runs a read-only probe',            westy_diag_probe_gate('auto', 'read_
 t('auto still prompts for mutating',        westy_diag_probe_gate('auto', 'mutating') === 'prompt');
 t('auto treats unknown like mutating',      westy_diag_probe_gate('auto', 'unknown') === 'prompt');
 t('yolo runs a read-only probe',            westy_diag_probe_gate('yolo', 'read_only') === 'run');
-t('yolo runs a mutating probe',             westy_diag_probe_gate('yolo', 'mutating') === 'run');
-t('yolo runs an unknown probe',             westy_diag_probe_gate('yolo', 'unknown') === 'run');
+t('legacy yolo prompts for a mutating probe', westy_diag_probe_gate('yolo', 'mutating') === 'prompt');
+t('legacy yolo prompts for an unknown probe', westy_diag_probe_gate('yolo', 'unknown') === 'prompt');
 t('an unknown LEVEL fails closed to prompt', westy_diag_probe_gate('everything', 'read_only') === 'prompt');
 t('an unknown CLASS fails closed to prompt', westy_diag_probe_gate('yolo', 'scary') === 'prompt');
 t('both unknown still prompts',             westy_diag_probe_gate('', '') === 'prompt');
@@ -169,14 +173,14 @@ t('classifier: a PTSERVER-style probe is read_only', $roClass === 'read_only');
 t('classifier: Set-Service is mutating', $mutClass === 'mutating');
 t('auto + real read_only probe runs',  westy_diag_probe_gate('auto', $roClass) === 'run');
 t('auto + real mutating probe prompts', westy_diag_probe_gate('auto', $mutClass) === 'prompt');
-t('yolo + real mutating probe runs',   westy_diag_probe_gate('yolo', $mutClass) === 'run');
+t('legacy yolo + real mutating probe prompts', westy_diag_probe_gate('yolo', $mutClass) === 'prompt');
 
 /* ── Fresh level, never cached (the mid-session flip, spec §3) ───────────────────────────────── */
 $WESTY_LEVELS = ['yolo', 'ask'];
 $pdo = new WdStubPdo();
 t('level is re-read at every call (yolo then ask)', westy_diag_fresh_level($pdo, 9) === 'yolo' && westy_diag_fresh_level($pdo, 9) === 'ask');
 t('the gate follows the FRESH level, not a snapshot',
-    westy_diag_probe_gate('ask', 'mutating') === 'prompt' && westy_diag_probe_gate('yolo', 'mutating') === 'run');
+    westy_diag_probe_gate('ask', 'read_only') === 'prompt' && westy_diag_probe_gate('yolo', 'read_only') === 'run');
 $WESTY_LEVELS = ['nonsense'];
 t('an unrecognized stored level fails closed to ask', westy_diag_fresh_level($pdo, 9) === 'ask');
 
@@ -275,6 +279,7 @@ foreach ($schema['properties'] as $p) { if (is_array($p['type']) && isset($p['en
 t('no union-nullable field carries an enum (provider-compat, field-found 2026-07-31)', !$unionEnum);
 
 /* ── Session persistence THROUGH THE REAL SEAM (a predicate regression throws here) ──────────── */
+tenant_bind(1);
 $pdo = new WdStubPdo();
 $sid = westy_diag_session_create($pdo, 1, 9, 7, 'SQL feels stuck', 'auto');
 t('session mint names tenant_id and returns the id',

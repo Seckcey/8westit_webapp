@@ -17,7 +17,7 @@ const fixture=`<?php
 session_start(); define('MP_ASSET_VER','fixture'); define('MP_SINGLE_TENANT_ID',1);
 function e($v):string{return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
 function enforce_https():void{}
-function require_login():array{return ['id'=>1,'role'=>'admin'];}
+function require_login():array{return ['id'=>1,'role'=>$_SERVER['HTTP_X_FIXTURE_ROLE']??'admin'];}
 function require_admin():array{if(($_GET['role']??'')==='tech'){http_response_code(403);exit('Admins only');}return require_login();}
 function tenant_require():int{return 1;}
 function cfg($key,$default=null){return ['base_url'=>'https://example.test','app_secret'=>str_repeat('x',64),'installer_delivery'=>['mode'=>'immutable']][$key]??$default;}
@@ -25,11 +25,17 @@ function mp_house_reclaim_client_row_reserved(array $r):bool{return false;}
 function mp_onboarding_tutorial_default_state():array{return [];}
 function csrf_token():string{return $_SESSION['csrf']='fixture-token';}
 function csrf_check():void{if(($_POST['csrf']??'')!==($_SESSION['csrf']??'')){http_response_code(403);exit('CSRF');}}
+function diag_lock(PDO $p,string $scope):?string{return 'fixture';}
+function diag_unlock(PDO $p,?string $name):void{}
+function westy_queue_active(PDO $p):?array{return null;}
 function db():PDO{static $p;if($p)return $p;
 $p=new PDO('sqlite:'.__DIR__.'/fixture.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 $p->sqliteCreateFunction('UTC_TIMESTAMP',fn()=>gmdate('Y-m-d H:i:s'));
 $p->exec("CREATE TABLE IF NOT EXISTS tenants (id INTEGER PRIMARY KEY,status TEXT);
 CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEXT,is_active INTEGER);
+CREATE TABLE IF NOT EXISTS westy_tenant_policies (tenant_id INTEGER PRIMARY KEY,revision INTEGER,capabilities_json TEXT,updated_by INTEGER,updated_at TEXT);
+CREATE TABLE IF NOT EXISTS westy_automatic_intake (tenant_id INTEGER PRIMARY KEY,revision INTEGER,after_alert_id INTEGER,stopped INTEGER,changed_by INTEGER,updated_at TEXT);
+CREATE TABLE IF NOT EXISTS westy_automatic_queue_origins (tenant_id INTEGER,queue_id TEXT,policy_revision INTEGER);
 CREATE TABLE IF NOT EXISTS clients (id INTEGER PRIMARY KEY,tenant_id INTEGER,name TEXT,notes TEXT);
 CREATE TABLE IF NOT EXISTS agents (id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER,site_id INTEGER,group_id INTEGER,hostname TEXT,display_name TEXT,os_name TEXT,agent_version TEXT,site TEXT,last_seen_at TEXT,heartbeat_secs INTEGER,is_archived INTEGER,policy_etag TEXT);
 CREATE TABLE IF NOT EXISTS inventory (agent_id INTEGER PRIMARY KEY,updated_at TEXT);
@@ -39,6 +45,7 @@ CREATE TABLE IF NOT EXISTS policy_assignments (id INTEGER PRIMARY KEY AUTOINCREM
 CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT,tenant_id INTEGER,agent_id INTEGER,action TEXT,detail TEXT,created_at TEXT);
 CREATE TABLE IF NOT EXISTS enrollment_keys (id INTEGER PRIMARY KEY,client_id INTEGER,site TEXT,name_prefix TEXT,bundle_rustdesk INTEGER,created_at TEXT,use_count INTEGER,expires_at TEXT,is_active INTEGER);
 INSERT OR IGNORE INTO tenants VALUES (1,'active'); INSERT OR IGNORE INTO users VALUES (1,1,'admin',1);
+INSERT OR IGNORE INTO westy_automatic_intake VALUES (1,1,100,1,1,UTC_TIMESTAMP());
 INSERT OR IGNORE INTO clients VALUES (10,1,'Example Dental',''),(20,2,'Other MSP customer','');
 INSERT OR IGNORE INTO agents VALUES (1,1,10,NULL,NULL,'FRONT-DESK','Front desk','Windows 11','1.24.0','Office',UTC_TIMESTAMP(),60,0,NULL);
 INSERT OR IGNORE INTO inventory VALUES (1,datetime(UTC_TIMESTAMP(),'-5 hours'));
@@ -48,15 +55,16 @@ function tenant_prepare(PDO $p,string $sql,?int $tid=null):PDOStatement{return $
 function tenant_query(PDO $p,string $sql,array $args=[]):PDOStatement{$q=tenant_prepare($p,$sql);$q->execute($args);return $q;}
 function mp_active_tenant_write(PDO $p,int $tid,callable $f){$own=!$p->inTransaction();if($own)$p->beginTransaction();try{$result=$f($p);if($own)$p->commit();return $result;}catch(Throwable $e){if($own)$p->rollBack();throw $e;}}
 function mp_audit_write(PDO $p,?int $tid,?int $uid,?int $aid,string $action,string $detail='',?string $ip=null,bool $required=false):void{$p->prepare('INSERT INTO audit_log (tenant_id,agent_id,action,detail,created_at) VALUES (?,?,?,?,UTC_TIMESTAMP())')->execute([$tid,$aid,$action,$detail]);}
-function layout_header($title,$user=null,...$rest):void{echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'.e($title).'</title><link rel="stylesheet" href="assets/w365/w365.css"><link rel="stylesheet" href="assets/css/app.css"><link rel="stylesheet" href="assets/css/experience.css"></head><body><main style="max-width:1200px;margin:auto;padding:24px">';}
+function layout_header($title,$user=null,...$rest):void{echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'.e($title).'</title><link rel="stylesheet" href="assets/w365/w365.css"><link rel="stylesheet" href="assets/css/app.css"><link rel="stylesheet" href="assets/css/experience.css"></head><body style="display:block"><main class="container" style="width:100%;max-width:1200px;margin:auto;padding:24px">';}
 function layout_footer():void{echo '</main></body></html>';}
+function ai_assistant_approval_state():array{return ['state'=>'stale','source'=>'approval_history'];}
 `;
 try {
   await mkdir(path.join(root,'lib')); await mkdir(path.join(root,'public')); await mkdir(shots,{recursive:true});
   await cp(path.join(portal,'lib'),path.join(root,'lib'),{recursive:true});
   await writeFile(path.join(root,'lib','fixture.php'),fixture);
-  for(const name of ['render','bootstrap','tenancy','managed_customer','onboarding']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
-  for(const name of ['customer_monitoring','deploy']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
+  for(const name of ['render','bootstrap','tenancy','managed_customer','onboarding','westy_diag_driver']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
+  for(const name of ['customer_monitoring','deploy','westy_settings']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
   await cp(path.join(portal,'public','assets'),path.join(root,'public','assets'),{recursive:true});
   server=spawn(process.env.MP_PHP_BINARY||'php',['-S','127.0.0.1:18984','-t',path.join(root,'public')],{stdio:['ignore','ignore','pipe']});
   let stderr=''; server.stderr.on('data',v=>stderr+=v);
@@ -66,6 +74,30 @@ try {
   for(const width of [1440,390]) {
     const context=await browser.newContext({viewport:{width,height:1000}}); const page=await context.newPage();
     page.on('pageerror',e=>errors.push(e.message));
+    await page.goto(base+'/westy_settings.php');
+    if(width===1440){
+      assert.equal(await page.locator('input[name="capabilities[]"]:checked').count(),8,'supported defaults enabled');
+      assert.ok(await page.getByRole('heading',{name:'Alert investigation is stopped'}).isVisible());
+    }
+    for(const box of await page.locator('input[name="capabilities[]"]').all())await box.check();
+    await page.getByLabel('Print-service repair',{exact:true}).uncheck();
+    await page.getByRole('button',{name:'Save Westy settings',exact:true}).click();
+    await page.getByRole('status').filter({hasText:'Westy settings saved'}).waitFor();
+    assert.equal(await page.getByLabel('Print-service repair',{exact:true}).isChecked(),false,'restriction persists');
+    assert.match(await page.locator('body').innerText(),/dangerous or unknown actions always need exact approval/);
+    assert.equal(await page.getByRole('link',{name:'Open AI settings'}).getAttribute('href'),'https://id.8westit.com/ai-settings.php');
+    assert.equal(await page.getByRole('link',{name:'Review current assistant configuration'}).getAttribute('href'),'automation_approvals.php?focus=assistant#assistant','stale explicit review has an actionable current configuration path');
+    if(width===1440){
+      assert.ok(await page.getByRole('heading',{name:'Alert investigation is stopped'}).isVisible(),'unrelated save preserves Stop');
+      await page.getByRole('button',{name:'Resume alert investigation',exact:true}).click();
+      await page.getByRole('status').filter({hasText:'Automatic alert investigation resumed'}).waitFor();
+      assert.equal(await page.getByRole('button',{name:'Resume alert investigation',exact:true}).count(),0);
+    }
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Westy settings fit viewport');
+    assert.ok(await page.locator('main').evaluate(el=>el.getBoundingClientRect().width)>width*.65,'settings use the available content width');
+    await page.screenshot({path:path.join(shots,'westy-settings-'+width+'.png'),fullPage:true});
+    assert.equal((await context.request.get(base+'/westy_settings.php',{headers:{'X-Fixture-Role':'tech'}})).status(),403,'settings refuse nonadmin');
+    assert.equal((await context.request.post(base+'/westy_settings.php',{form:{csrf:'wrong',revision:'1'}})).status(),403,'settings refuse invalid CSRF');
     await page.goto(base+'/customer_monitoring.php?id=10');
     assert.equal(await page.title(),'Customer monitoring');
     assert.ok(await page.getByRole('heading',{name:'Example Dental — monitoring'}).isVisible());

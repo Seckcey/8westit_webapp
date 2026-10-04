@@ -138,6 +138,7 @@ function diag_session_still_active(PDO $pdo, int $tid, int $sid, int $agentId): 
 
 function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agentRow, ?string $note): ?string
 {
+    if(!westy_policy_allows($pdo,'diagnostics'))return 'Computer checks are disabled in your Westy settings. No new command was sent.';
     $sid     = (int)$session['id'];
     $agentId = (int)$session['agent_id'];
     if (!westy_queue_session_can_dispatch($pdo,$sid)) return 'The alert queue is paused, reserved, or needs a technician. No new command was sent.';
@@ -148,11 +149,14 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
         westy_diag_device_context($agentRow, diag_agent_alerts($pdo, $agentId)), $note
     );
 
-    if ($workflow) {
+    if ($workflow||westy_policy_read($pdo)!==null) {
         $turn .= "\nReviewed diagnostic scripts (use exact bytes for automatic checks):\n" . json_encode(westy_workflow_checks(), JSON_UNESCAPED_SLASHES);
+    }
+    if ($workflow) {
         $turn .= westy_workflow_learning_context($pdo,$workflow);
     }
 
+    $aiSelection = ai_resolve_selection([]);
     for ($attempt = 0; $attempt < 2; $attempt++) {
         if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
             return 'This diagnostic session stopped or changed. No new command was sent.';
@@ -163,7 +167,7 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
             return 'Westy reached the assistant rate limit. The session will resume after the budget resets.';
         }
 
-        $r = ai_provider_complete($workflow ? WESTY_WORKFLOW_PROMPT : westy_diag_system_prompt(), $turn, westy_diag_schema(), ai_resolve_selection([]));
+        $r = ai_provider_complete($workflow ? WESTY_WORKFLOW_PROMPT : westy_diag_system_prompt(), $turn, westy_diag_schema(), $aiSelection, $tid, $aiSelection['_tenant_ai_revision'] ?? null);
         if (!westy_queue_session_can_dispatch($pdo,$sid)) return 'The queue stopped or changed while Westy was responding. No command was sent.';
         if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
             return 'This diagnostic session stopped or changed while Westy was responding. The response was discarded.';
@@ -222,7 +226,8 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
         }
         $level = westy_diag_fresh_level($pdo, $uid);
 
-        if (($workflow ? westy_workflow_probe_gate($level, (string)$t['probe_script']) : westy_diag_probe_gate($level, $class)) === 'prompt') {
+        if(!westy_policy_allows($pdo,'diagnostics'))return 'Computer checks were disabled while Westy was responding. No new command was sent.';
+        if (($workflow||westy_policy_read($pdo)!==null ? westy_workflow_probe_gate($level, (string)$t['probe_script']) : westy_diag_probe_gate($level, $class)) === 'prompt') {
             $p = westy_diag_probe_add($pdo, $sid, $seq, (string)$t['hypothesis'], (string)$t['explanation'], (string)$t['probe_script'], $class, 'pending');
             westy_diag_session_set_open($pdo, $tid, $sid, 'awaiting_approval');
             $queueItem = westy_queue_item_for_session($pdo,$sid);
@@ -232,7 +237,7 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
             return null;   // the pending card rides the snapshot
         }
 
-        // Run immediately (read-only under auto/yolo, anything under yolo). The probe row exists
+        // Run only the permitted read-only check. The probe row exists
         // BEFORE dispatch, so a dispatch refusal still leaves the full §1 audit trail.
         $p = westy_diag_probe_add($pdo, $sid, $seq, (string)$t['hypothesis'], (string)$t['explanation'], (string)$t['probe_script'], $class, 'auto');
         try {

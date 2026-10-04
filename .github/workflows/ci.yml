@@ -736,6 +736,7 @@ jobs:
           php portal/tests/alert_lifecycle_mysql_test.php
           php portal/tests/repair_execution_mysql_test.php
           php portal/tests/westy_alert_queue_mysql_test.php
+          php portal/tests/westy_capability_policy_mysql_test.php
           php portal/tests/alert_ignores_migration_mysql_test.php
           php portal/tests/westy_diag_followups_mysql_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php

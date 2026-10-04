@@ -118,12 +118,23 @@ function mp_cp_device_projection(array $row, array $s, string $secret, int $now)
         'platform'=>mb_substr((string)$row['os_name'], 0, 128), 'connection'=>$state['state'],
         'connection_label'=>$state['label'], 'connection_help'=>$state['help'],
         'last_seen_at'=>empty($row['last_seen_at']) ? null : gmdate('Y-m-d\\TH:i:s\\Z', strtotime($row['last_seen_at'] . ' UTC')),
-        'troubleshooting'=>'support_request'];
+        'troubleshooting'=>'support_request','hardware'=>mp_cp_device_hardware($row,$now)];
+}
+
+/** Persisted inventory is evidence, not a live measurement or arbitrary endpoint data. */
+function mp_cp_device_hardware(array $row,int $now): ?array
+{
+    $observed=is_string($row['inventory_at']??null)?strtotime($row['inventory_at'].' UTC'):false;
+    $ram=$row['inventory_ram_gb']??null;
+    if($observed===false||$observed>$now+30||!is_numeric($ram)||!is_finite((float)$ram)
+        ||(float)$ram<=0||(float)$ram>1048576)return null;
+    return ['ram_gb'=>(float)$ram,'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$observed),'source'=>'agent_inventory'];
 }
 
 function mp_cp_devices(PDO $pdo, array $s, string $secret, int $after, int $now): array
 {
-    $q = tenant_prepare($pdo, 'SELECT a.id,a.hostname,a.display_name,a.os_name,a.enrolled_at,a.last_seen_at,a.heartbeat_secs,i.updated_at AS inventory_at
+    $q = tenant_prepare($pdo, 'SELECT a.id,a.hostname,a.display_name,a.os_name,a.enrolled_at,a.last_seen_at,a.heartbeat_secs,i.updated_at AS inventory_at,
+        CASE WHEN JSON_VALID(i.data_json) THEN JSON_UNQUOTE(JSON_EXTRACT(i.data_json,\'$.system.ram_gb\')) END AS inventory_ram_gb
         FROM agents a JOIN clients c ON c.id=a.client_id AND c.tenant_id=?
         LEFT JOIN inventory i ON i.agent_id=a.id
         WHERE a.tenant_id=? AND a.client_id=? AND c.suite_customer_id=? AND a.is_archived=0 AND a.id>? ORDER BY a.id LIMIT 51', $s['tenant_id']);

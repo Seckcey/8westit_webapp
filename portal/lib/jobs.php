@@ -163,7 +163,9 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
             || ($opts['status'] ?? 'queued') !== 'queued' || ($opts['delivered_via'] ?? 'poll') !== 'poll')) {
             throw new RuntimeException('Customer operations require durable polling delivery');
         }
-        if (in_array($execution['kind'] ?? '', ['automation','schedule','westy'], true)
+        // Customer operations bind their separate signed ledger below in this same
+        // transaction; they still reserve the shared same-device execution fence.
+        if (!$customerExecution && in_array($execution['kind'] ?? '', ['automation','schedule','westy'], true)
             && empty($execution['session_id']) && westy_queue_active($pdo)) {
             throw new RuntimeException('A staff-selected Westy queue reserves automatic execution for this tenant.');
         }

@@ -29,3 +29,4 @@ portal/db/migrations/2026-09-25_unifi_network.sql text eol=lf
 portal/db/migrations/2026-10-02_business_customer_signups.sql text eol=lf
 portal/db/migrations/2026-10-03_customer_portal_enrollments.sql text eol=lf
 portal/db/migrations/2026-10-03_customer_security_orders.sql text eol=lf
+portal/db/migrations/2026-10-04_westy_tenant_policies.sql text eol=lf

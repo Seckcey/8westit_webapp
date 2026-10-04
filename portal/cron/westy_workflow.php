@@ -1,15 +1,16 @@
 <?php
 /**
- * Default-off alert troubleshooting worker. Install only for an explicitly approved pilot,
- * after schema, signed integrations, tenant/customer/rule/sponsor policy and assistant approval.
+ * Bounded alert troubleshooting worker. Installed capability policy enables supported intake
+ * by default; current access, signed integrations, sponsor and assistant approval still apply.
  * Suggested cadence (not installed by an application release):
  *   * * * * * php /srv/8west/apps/milepost/current/cron/westy_workflow.php
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/../lib/westy_diag_driver.php';
+require_once __DIR__ . '/../lib/westy_automatic_queue.php';
 
-/* Default-off, bounded worker. Uses the same command/approval driver as the staff UI. */
+/* Uses the same durable command/approval driver and Stop controls as the staff UI. */
 // Keep reconciliation available after a feature switch is disabled. No switch releases a fence.
 try {
     $pdo = db();
@@ -26,9 +27,11 @@ try {
         westy_repair_recurrences($pdo);
         $cfg = westy_workflow_config();
         if (!ai_enabled() || empty(ai_assistant_gate((string)(ai_assistant_approval_state()['state'] ?? ''))['ok'])) return;
-        /* Automatic starts require a separate tenant policy, exact rule allowlist and staff sponsor.
-         * Enabling the UI integration alone never starts an unattended session. */
-        $policies = $cfg['auto_start'] ?? [];
+        /* Installed policies use current admission and supported rules. Before migration,
+         * only the existing explicit pilot configuration may start unattended sessions. */
+        $tenantPolicy=westy_policy_read($pdo);
+        if($tenantPolicy!==null&&westy_automatic_queue_start($pdo)!==null)return;
+        $policies = $tenantPolicy===null ? ($cfg['auto_start'] ?? []) : [];
         if (is_array($policies)) foreach ($policies as $policy) {
             if (!is_array($policy) || ($policy['enabled'] ?? false) !== true || (int)($policy['tenant_id'] ?? 0) !== $tid) continue;
             $uid = (int)($policy['sponsor_user_id'] ?? 0);

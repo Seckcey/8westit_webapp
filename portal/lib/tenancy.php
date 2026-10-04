@@ -195,6 +195,7 @@ function tenant_scoped_tables(): array
         'suite_managed_providers',
         'svc_outbox',
         'tenant_settings',
+        'westy_tenant_policies','westy_automatic_intake','westy_automatic_queue_origins',
         'tool_actions',
         'unifi_account_site_maps',
         'unifi_accounts',

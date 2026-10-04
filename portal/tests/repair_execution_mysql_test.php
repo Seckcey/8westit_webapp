@@ -9,6 +9,18 @@ $schema=$base.'_repair_'.bin2hex(random_bytes(3));
 $root=sys_get_temp_dir().'/mp-repair-'.bin2hex(random_bytes(6));
 mkdir($root.'/lib',0700,true); mkdir($root.'/config',0700,true);
 foreach (glob(__DIR__.'/../lib/*.php') as $file) copy($file,$root.'/lib/'.basename($file));
+if(is_dir(__DIR__.'/../lib/tenant_ai')){
+    mkdir($root.'/lib/tenant_ai',0700);
+    foreach(glob(__DIR__.'/../lib/tenant_ai/*.php') as $file)copy($file,$root.'/lib/tenant_ai/'.basename($file));
+}
+if(!defined('WESTY_REAL_TENANT_AI_TEST')){
+    $ai=file_get_contents($root.'/lib/ai.php');
+    if(str_contains($ai,'function ai_tenant_context(')){
+        $ai=str_replace('function ai_tenant_context(', 'function fixture_unused_ai_tenant_context(', $ai);
+        $ai.="\nfunction ai_tenant_context(?int \$tenantId=null,?int \$revision=null,string \$action='status'):array{return ['status'=>'internal_legacy','revision'=>0];}\n";
+        file_put_contents($root.'/lib/ai.php',$ai);
+    }
+}
 if (defined('WESTY_QUEUE_TEST_BOOTSTRAP')) {
     // External presence/provider seams only; queue, transactions and dispatcher execute unchanged.
     $rt=file_get_contents($root.'/lib/realtime.php');
@@ -18,6 +30,35 @@ if (defined('WESTY_QUEUE_TEST_BOOTSTRAP')) {
     $ai=str_replace('return ai_stub_complete($schema);',"if (isset(\$GLOBALS['queue_provider_hook'])) { \$hook=\$GLOBALS['queue_provider_hook']; unset(\$GLOBALS['queue_provider_hook']); \$hook(); } return \$GLOBALS['queue_provider_reply'] ?? ai_stub_complete(\$schema);",$ai);
     file_put_contents($root.'/lib/ai.php',$ai);
 }
+// Only signed remote availability is synthetic; the intake and all policy/queue
+// transactions remain real. Missing/skipped/changed setup is exercised below.
+if(defined('WESTY_POLICY_TEST_BOOTSTRAP')&&!defined('WESTY_REAL_TENANT_AI_TEST')){
+    $ai=file_get_contents($root.'/lib/ai.php');
+    $ai=str_replace('function ai_tenant_readiness(', 'function fixture_unused_ai_tenant_readiness(', $ai);
+    $ai.="\nfunction ai_tenant_readiness(int \$tenantId): array { if(\$tenantId!==tenant_require())throw new RuntimeException('tenant mismatch'); return \$GLOBALS['policy_ai_readiness']??['ready'=>true,'status'=>'active','revision'=>1]; }\n";
+    file_put_contents($root.'/lib/ai.php',$ai);
+}
+// Agent polling runs in another PHP process; its synthetic status is a fixture
+// file, never a live support request. Production validates the same response.
+$ownership=file_get_contents($root.'/lib/customer_device_ownership.php');
+$start=strpos($ownership,'function mp_co_ownership_send(string $body): array');
+$end=strpos($ownership,'function mp_co_ownership_clear',$start);
+$ownership=substr($ownership,0,$start).<<<'PHP'
+function mp_co_ownership_send(string $body): array {
+    $fixture=json_decode((string)@file_get_contents(__DIR__.'/../ownership.json'),true);
+    if(!is_array($fixture))return ['ok'=>false];
+    $request=json_decode($body,true);$states=[];
+    foreach($request['workflows'] as $w){
+        $state=['workflow_key'=>$w['workflow_key'],'customer_id'=>$w['customer_id'],'alert_key'=>$w['alert_key'],
+            'ticket_id'=>$w['ticket_id'],'version'=>$w['expected_version'],'state'=>'needs_human','ticket_status'=>'open'];
+        $states[]=array_replace($state,$fixture['override']??[]);
+    }
+    return ['ok'=>true,'contract'=>'westy-device-ownership-v1','request_key'=>$request['request_key'],'states'=>$states];
+}
+
+PHP
+.substr($ownership,$end);
+file_put_contents($root.'/lib/customer_device_ownership.php',$ownership);
 $workflow=file_get_contents($root.'/lib/westy_workflow.php');
 $start=strpos($workflow,'function westy_workflow_send(string $body): array');
 $end=strpos($workflow,'function westy_workflow_receipt_valid',$start);
@@ -34,6 +75,7 @@ $config=['db'=>['host'=>$host,'port'=>(int)(getenv('MILEPOST_TEST_DB_PORT')?:330
     'automation'=>['enabled'=>true,'scheduled_enabled'=>true],'ai'=>['enabled'=>true,'provider'=>'stub','allow_stub'=>true],
     'westy_workflow'=>['enabled'=>true,'tenant_slugs'=>['test'],'customer_ids'=>[$customer],'agent_ids'=>[1],
         'escalation_assignees'=>['test'=>1],'auto_start'=>[['enabled'=>true,'tenant_id'=>1,'sponsor_user_id'=>1,'rule_keys'=>['svc_running:Spooler']]]]];
+if(defined('WESTY_REAL_TENANT_AI_TEST'))$config['tenant_ai']=['enabled'=>true,'service_secret'=>str_repeat('a',64)];
 file_put_contents($root.'/config/config.php',"<?php\nreturn ".var_export($config,true).';');
 $options=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false];
 $dsn='mysql:host='.$host.';port='.$config['db']['port'];
@@ -128,7 +170,10 @@ function approve(string $kind,int $id): void {
     else { $subject=mp_lock_row($p,$kind==='script'?'scripts':($kind==='automation'?'automations':'script_schedules'),$id); $script=$kind==='script'?null:mp_lock_row($p,'scripts',(int)$subject['script_id']); $fp=mp_locked_fingerprint($kind,$subject,$script); }
     $p->prepare("INSERT INTO automation_approval_decisions (tenant_id,subject_type,subject_id,fingerprint,decision) VALUES (1,?,?,?,'approved')")->execute([$kind,$id,$fp]); $p->commit();
 }
-foreach(['script','automation','schedule','assistant'] as $kind) approve($kind,1);
+foreach(['script','automation','schedule','assistant'] as $kind){
+    if($kind==='assistant'&&defined('WESTY_REAL_TENANT_AI_TEST'))continue;
+    approve($kind,1);
+}
 if (defined('WESTY_QUEUE_TEST_BOOTSTRAP')) return;
 check(repair_execution_required($p),'installed schema enforces shared ownership');
 check(denied(static fn()=>mp_job_insert(db(),2,null,'powershell','test')),'foreign tenant cannot queue');

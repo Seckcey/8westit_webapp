@@ -18,9 +18,19 @@ function westy_repair_recipes(): array
 
 function westy_repair_recipe(string $rule): ?array { return westy_repair_recipes()[$rule] ?? null; }
 
-/** New recipes stay off until explicitly selected; existing Spooler behavior is preserved. */
-function westy_repair_recipe_enabled(array $recipe): bool
+/** Installed defaults enable supported recipes while preserving explicit restrictions. */
+function westy_repair_recipe_enabled(array $recipe,?PDO $pdo=null): bool
 {
+    if($pdo!==null&&westy_policy_read($pdo)!==null){
+        $configured=cfg('westy_repairs',[])['recipes']??[];
+        if(!is_array($configured))return false;
+        if(array_key_exists($recipe['catalog_key'],$configured)&&$configured[$recipe['catalog_key']]!==true)return false;
+        return match($recipe['catalog_key']){
+            'fix_restart_spooler'=>westy_policy_allows($pdo,'print_repair'),
+            'sec_defender_update_sigs'=>westy_policy_allows($pdo,'low_risk_actions'),
+            default=>false,
+        };
+    }
     return $recipe['catalog_key'] === 'fix_restart_spooler'
         || (cfg('westy_repairs', [])['recipes'][$recipe['catalog_key']] ?? false) === true;
 }

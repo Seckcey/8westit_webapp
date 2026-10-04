@@ -79,16 +79,17 @@ layout_header('My Account', $user);
 <?php
 // Phase 6.3 §3: Westy permission level. Display reflects the user's CURRENT level — the users row
 // is SELECT *, so westy_permission rides it post-migration; unknown/absent fails closed to 'ask'.
-$westyLevel = (string)($user['westy_permission'] ?? '');
+$westyLevel = function_exists('westy_permission_level')?westy_permission_level(db(),(int)$user['id']):(string)($user['westy_permission'] ?? '');
 if (!in_array($westyLevel, ['ask', 'auto', 'yolo'], true)) $westyLevel = 'ask';
 $westyLevels = [
     'ask'  => ['Ask first', 'Westy asks before EVERY probe, even read-only ones.', false],
     'auto' => ['Auto', 'Read-only diagnostic probes run right away; anything that changes the device still asks for approval.', false],
-    'yolo' => ['YOLO — Westy runs mutating fixes without asking', 'Mutating scripts run immediately inside a diagnostic session you started. Every session start and every mutating run is audit-logged with this level recorded.', true],
+    'yolo' => ['Legacy automatic mode', 'Reviewed read-only checks can run automatically. Changing or unknown commands require exact approval.', false],
 ];
 ?>
 <section class="card" style="max-width:520px">
   <h3>Westy permission level</h3>
+  <?php if(($user['role']??'')==='admin'):?><p><a href="westy_settings.php">Manage workspace capabilities and alert automation</a></p><?php endif;?>
   <p class="muted small">How much Westy may do during a remote diagnostics session you start
     (<a href="westy_diag.php">Westy Diagnostics</a>). The level is re-read at every probe, so a
     change applies from the very next one.</p>
