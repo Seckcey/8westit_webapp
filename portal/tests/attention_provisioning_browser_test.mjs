@@ -32,6 +32,8 @@ function agent_is_online_with_presence(array $a,array $live):bool{return true;}
 function patch_enabled():bool{return false;}
 function westy_queue_enabled():bool{return false;}
 function westy_queue_installed(PDO $pdo):bool{return false;}
+// This attention/provisioning fixture has no installed Westy policy or queue schema.
+function westy_policy_read(PDO $pdo):?array{return null;}
 function alerts_list(...$args):array{return alert_ignore_attach(db(),1,db()->query('SELECT a.*,g.tenant_id,g.client_id FROM alerts a JOIN agents g ON g.id=a.agent_id')->fetchAll());}
 function layout_header(string $title,array $user):void{echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.e($title).'</title><link rel="stylesheet" href="assets/css/app.css"><link rel="stylesheet" href="assets/css/experience.css"></head><body><main class="container">';}
 function layout_footer():void{echo '</main></body></html>';}
@@ -54,6 +56,8 @@ try {
  for(const width of [1440,390]){
   const page=await browser.newPage({viewport:{width,height:1000}});page.on('pageerror',e=>errors.push(e.message));
   await page.goto(base+'/work_queue.php');
+  assert.equal(await page.locator('#westy-selection').count(),0,'unavailable policy does not expose queue controls');
+  assert.equal(await page.getByText(/^Automatic alert investigation is/).count(),0,'unavailable policy does not claim automatic investigation');
   assert.equal(await page.locator('tr[data-kind="alert"]').count(),2);
   await page.locator('.attention-ignore summary').first().click();
   for(const name of ['Ignore Once','Ignore for this Device','Ignore for this Client']) assert.ok(await page.getByRole('button',{name,exact:true}).first().isVisible());
