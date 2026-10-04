@@ -1,0 +1,144 @@
+name: Milepost private companion acceptance signing
+
+# Manual coordinator-reviewed authorization, not an enforced GitHub reviewer gate.
+# The main-controlled receipt starts DISABLED. This lane never installs or releases.
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Exact root-reviewed private candidate SHA
+        type: string
+        required: true
+      expected_main_sha:
+        description: Exact main workflow/authorization commit
+        type: string
+        required: true
+      confirmation:
+        description: Type SIGN PRIVATE 8WV-FRANKIE ONLY
+        type: string
+        required: true
+
+permissions: {}
+concurrency:
+  group: milepost-release-signing
+  cancel-in-progress: false
+
+env:
+  PRIVATE_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+  PRIVATE_MAIN_SHA: ${{ inputs.expected_main_sha }}
+  PRIVATE_CONFIRMATION: ${{ inputs.confirmation }}
+
+jobs:
+  preflight:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact trusted workflow main
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Checkout only the reviewed candidate
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: a0b53d50bee6450daa2bfcff7fd6652f7114b202
+          path: candidate
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Admit exact source without signing identity
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./trusted/agent/signing/Test-PrivateAcceptanceCandidate.ps1 -MainRoot "$env:GITHUB_WORKSPACE/trusted" -CandidateRoot "$env:GITHUB_WORKSPACE/candidate"
+
+  sign:
+    needs: preflight
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    environment: milepost-signing
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout exact trusted workflow main
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Checkout only the reviewed candidate
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: a0b53d50bee6450daa2bfcff7fd6652f7114b202
+          path: candidate
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Prepare pinned signing tools without credentials
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet tool install --global wix --version 5.0.2
+          if ($LASTEXITCODE -ne 0) { throw 'WiX installation failed.' }
+          wix extension add -g WixToolset.Util.wixext/5.0.2
+          if ($LASTEXITCODE -ne 0) { throw 'WiX extension installation failed.' }
+          $package = Join-Path $env:RUNNER_TEMP 'trusted-signing-1.0.60.zip'
+          Invoke-WebRequest 'https://www.nuget.org/api/v2/package/Microsoft.Trusted.Signing.Client/1.0.60' -OutFile $package
+          $toolRoot = Join-Path $env:RUNNER_TEMP 'trusted-signing-client'
+          Expand-Archive -LiteralPath $package -DestinationPath $toolRoot
+          $dlib = Join-Path $toolRoot 'bin/x64/Azure.CodeSigning.Dlib.dll'
+          if (!(Test-Path -LiteralPath $dlib)) { throw 'Pinned signing client missing.' }
+          "MP_PRIVATE_DLIB=$dlib" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Revalidate immediately before OIDC
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./trusted/agent/signing/Test-PrivateAcceptanceCandidate.ps1 -MainRoot "$env:GITHUB_WORKSPACE/trusted" -CandidateRoot "$env:GITHUB_WORKSPACE/candidate"
+      - name: Existing approved ArtifactSigning identity
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Revalidate and build signed FULL private candidate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TS_ENDPOINT: ${{ vars.TRUSTED_SIGNING_ENDPOINT }}
+          TS_ACCOUNT: ${{ vars.TRUSTED_SIGNING_ACCOUNT }}
+          TS_PROFILE: ${{ vars.TRUSTED_SIGNING_PROFILE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./trusted/agent/signing/Test-PrivateAcceptanceCandidate.ps1 -MainRoot "$env:GITHUB_WORKSPACE/trusted" -CandidateRoot "$env:GITHUB_WORKSPACE/candidate"
+          foreach ($value in @($env:TS_ENDPOINT,$env:TS_ACCOUNT,$env:TS_PROFILE)) {
+            if ([string]::IsNullOrWhiteSpace($value)) { throw 'Approved signing identifiers are unavailable.' }
+          }
+          $metadata = Join-Path $env:RUNNER_TEMP 'private-signing-metadata.json'
+          [ordered]@{Endpoint=$env:TS_ENDPOINT;CodeSigningAccountName=$env:TS_ACCOUNT;CertificateProfileName=$env:TS_PROFILE;CorrelationId="private-8WV-FRANKIE-$env:GITHUB_RUN_ID"} | ConvertTo-Json | Set-Content -LiteralPath $metadata -Encoding utf8
+          Set-Location "$env:GITHUB_WORKSPACE/candidate"
+          ./agent/build-templates.ps1 -Variant Full -SigningMode Production -Provider ArtifactSigning `
+            -ArtifactSigningMetadataPath $metadata -TrustedSigningDlibPath $env:MP_PRIVATE_DLIB `
+            -TimestampUrl 'http://timestamp.acs.microsoft.com' -ReceiptDir agent/dist/receipts `
+            -BuildCommitSha $env:PRIVATE_CANDIDATE_SHA
+      - name: Independent source signature and extracted payload receipt
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./trusted/agent/signing/New-PrivateAcceptanceReceipt.ps1 -MainRoot "$env:GITHUB_WORKSPACE/trusted" -CandidateRoot "$env:GITHUB_WORKSPACE/candidate" -OutputDirectory "$env:RUNNER_TEMP/private-acceptance-output"
+      - name: Retain verified private artifact only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: westy-private-8WV-FRANKIE-1.26.0-a0b53d50bee6450daa2bfcff7fd6652f7114b202-${{ github.run_id }}
+          path: ${{ runner.temp }}/private-acceptance-output/
+          if-no-files-found: error
+          retention-days: 7
+          include-hidden-files: false

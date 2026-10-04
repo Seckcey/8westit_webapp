@@ -1,7 +1,7 @@
 # Milepost agent — Authenticode signing (Phase 1C readiness)
 
 This directory is the signing pipeline. **Historical scope:** Phase 1C originally delivered readiness only.
-**Current posture:** production signing has been live since 2026-07-19 through the protected manual
+**Current posture:** production signing has been live since 2026-07-19 through the manual
 Artifact Signing workflow, while ordinary CI still uses only a disposable self-signed certificate. CI test
 signing creates **no public trust** and is not production signing. The wider-rollout gate is **OPEN
 client-by-client only** under Frankie's 2026-08-10 ruling: Frankie must explicitly approve each named
@@ -45,7 +45,7 @@ Requirements and the current client-by-client ruling:
   password, no key export.**
 - **ArtifactSigning** — Microsoft Artifact Signing (formerly *Trusted Signing*). Historical Phase 1C
   built the SignTool `/dlib /dmdf` argument plan only; the approved 2026-07-19 signing sprint added the
-  fail-closed Production execution used by the protected workflow. Its metadata JSON holds only
+  fail-closed Production execution used by the manual workflow. Its metadata JSON holds only
   `Endpoint` / `CodeSigningAccountName` / `CertificateProfileName` / `CorrelationId` and **must contain
   no credentials**; authentication stays outside the repository.
 
@@ -92,13 +92,62 @@ the signed MSI**. RustDesk is third-party/vendor-signed and is **never** re-sign
   -ArtifactSigningMetadataPath <sample.json> -TimestampUrl http://timestamp.acme/rfc3161 -Artifact <file>
 ```
 
-`-SigningMode Production` on the templates is **refused** — the templates feed the byte-patched portal path
-and cannot be production-signed until the enrollment-delivery migration lands.
+`-SigningMode Production` requires the approved signing identity, timestamping and receipts.
+Its output is exclusively for immutable delivery; placing it behind the legacy byte-patched
+portal path invalidates the signature. A signing run does not authorize delivery or installation.
+
+## Private companion acceptance lane (disabled)
+
+`sign-private-acceptance.yml` is a separate manual, main-only supply lane for
+**8WV-FRANKIE**, not a release or installation workflow. The main-controlled
+`private-acceptance-allowlist.json` starts with `signingAuthorized: false`.
+It admits only candidate `a0b53d50bee6450daa2bfcff7fd6652f7114b202`, directly
+over `e68b28abfd0214a70d356af0dd9f1d43c1a7f427`, with fourteen exact file/blob/mode
+records and a canonical LF source archive digest. The candidate version branch
+is not merged into shipping main. Public targets, pins and delivery remain unchanged.
+
+As inspected on October 4, GitHub reports no required-reviewer/environment branch
+policy on `milepost-signing`, no main branch protection, and no repository rulesets.
+The coordinator explicitly retains reviewed, main-committed authorization plus
+manual dispatch as the available control. This is **not an enforced GitHub reviewer
+gate**. Do not bypass a configured rule if one is later added. This lane changes no
+environment policy, Azure federation, account, certificate profile or trust store.
+
+Before any execution, the coordinator must separately review the workflow and
+exact candidate, confirm backend readiness and the laptop recovery procedure, and
+approve a main-committed execution receipt. Activation requires an explicit boolean,
+reviewer/reference/time, backend-ready receipt and an expiry at most 24 hours after
+approval. Dispatch requires the exact current main SHA, exact candidate SHA, and
+`SIGN PRIVATE 8WV-FRANKIE ONLY`. Preparing or merging the disabled lane grants none
+of that authority. Never enable it merely to exercise CI.
+
+The preflight job has only read access. The signing job revalidates the receipt,
+live main head and candidate before requesting the unchanged environment's OIDC
+identity, again before building, and before retaining output. The shared
+`milepost-release-signing` mutex serializes both lanes. The existing builder uses
+**Full only**, Production/ArtifactSigning, and the exact candidate commit. Both
+native peers must have valid timestamped signatures and the same actual certificate.
+The full MSI is read/extracted without running Windows Installer, and every payload
+must equal its build input. Vendor files are not re-signed.
+
+One seven-day Actions artifact contains the verified full MSI, exact native payload,
+signature receipts, source archive and private provenance receipt. Repository-private
+access is not a cryptographic device lock. It supplies no release, tag, target, pin,
+server transfer, installation, trust change or reboot. Root retains the separate
+unchanged-byte delivery and installation gate. Preserve the verified **full 1.24.0**
+rollback MSI and protected laptop-local identity/configuration. Failed MSI transaction
+rollback does not authorize post-commit removal/reinstall or automatic downgrade.
+
+`PrivateAcceptancePolicy.Tests.ps1` and the Node workflow tests exercise denial of
+wrong/expired authorization, main drift, changed parents/blobs/modes/path inventory,
+untrusted signatures, missing timestamps and mismatched native signers. They create
+no certificate and perform no build, login, signing or installation.
 
 ## Never
 
 - Never commit a certificate, private key, `.pfx`/`.p12`/`.snk`/`.key`, signed MSI/EXE, receipt, or signing
   log. `.gitignore` covers the key material and build output.
 - Never re-sign a third-party binary (RustDesk keeps its vendor signature).
-- Never upload or publish a signing output from CI.
-- Never claim the gate is open.
+- Never upload or publish a signing output from ordinary test-only CI. Authorized manual signing
+  workflows may retain their explicitly verified private Actions artifacts.
+- Never claim signing opens a delivery or installation gate.

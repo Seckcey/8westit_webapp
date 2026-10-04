@@ -1,0 +1,130 @@
+{
+  "schemaVersion": 1,
+  "kind": "milepost-private-acceptance-authorization",
+  "targetComputer": "8WV-FRANKIE",
+  "variant": "Full",
+  "signingAuthorized": false,
+  "executionApproval": null,
+  "backendReadyReceipt": null,
+  "expiresAtUtc": null,
+  "baseCommit": "e68b28abfd0214a70d356af0dd9f1d43c1a7f427",
+  "candidateCommit": "a0b53d50bee6450daa2bfcff7fd6652f7114b202",
+  "agentVersion": "1.26.0",
+  "msiVersion": "1.26.0.0",
+  "companionVersion": "0.1.0",
+  "nativeSourceArchiveSha256": "5adb43098dd0e6d8a9006d29499c6fbb54f305798043879d2427dc4cac186b8b",
+  "files": [
+    {
+      "path": "agent/EightWestAgent.Tests/Program.cs",
+      "status": "M",
+      "oldMode": "100644",
+      "newMode": "100644",
+      "oldBlob": "aafbb3485e24c5e423afbc5abbf0ce1b60b9a0a1",
+      "newBlob": "d9050256d0521eac483fd3031ff8fd0601bcaf16"
+    },
+    {
+      "path": "agent/EightWestAgent/EightWestAgent.csproj",
+      "status": "M",
+      "oldMode": "100644",
+      "newMode": "100644",
+      "oldBlob": "b8b359637f184984954d8c07a9d45a452e71fd38",
+      "newBlob": "97f66e838ebb956e97ee1c3fd360cb679a197f1c"
+    },
+    {
+      "path": "agent/EightWestAgent/Worker.cs",
+      "status": "M",
+      "oldMode": "100644",
+      "newMode": "100644",
+      "oldBlob": "7ca6767e2a37507ea09a37ffaf75f4866d9be2cb",
+      "newBlob": "c130665756e983dd0e1d60294405288192bd51f9"
+    },
+    {
+      "path": "agent/acceptance/westy-1.26.0-8wv-frankie.json",
+      "status": "A",
+      "oldMode": "000000",
+      "newMode": "100644",
+      "oldBlob": "0000000000000000000000000000000000000000",
+      "newBlob": "291c6d782ffb8df613085c047dff99e0369a92d6"
+    },
+    {
+      "path": "agent/installer/Product.wxs",
+      "status": "M",
+      "oldMode": "100644",
+      "newMode": "100644",
+      "oldBlob": "25027142c8ae8ea06fdff2bb0a79e56f0dbfb473",
+      "newBlob": "46da2994617e1fe790f2d351848a50bce3605c74"
+    },
+    {
+      "path": "tests/repo/f6_update_stall.test.js",
+      "status": "M",
+      "oldMode": "100644",
+      "newMode": "100644",
+      "oldBlob": "6c08a106a510738dee41c160ec5e1b41daf143c6",
+      "newBlob": "083f26f41c0b62d474fccc8a0410ea175c0efdbf"
+    },
+    {
+      "path": "tests/repo/phase3_patching_safety.test.js",
+      "status": "M",
+      "oldMode": "100644",
+      "newMode": "100644",
+      "oldBlob": "72f96aeaf36f41fb7a57f47a23b98dd2f669b40a",
+      "newBlob": "1ffd366a4e9ac5e241de00ac075d4b91331b6bc3"
+    },
+    {
+      "path": "tests/repo/phase6_1a_av_posture.test.js",
+      "status": "M",
+      "oldMode": "100644",
+      "newMode": "100644",
+      "oldBlob": "11e186b8755c075145decee31fa3695d5593d4f1",
+      "newBlob": "6cb483d9994d070e9428f01d89e8975f36dc6879"
+    },
+    {
+      "path": "tests/repo/phase6_1b_b4_agent_fixes.test.js",
+      "status": "M",
+      "oldMode": "100644",
+      "newMode": "100644",
+      "oldBlob": "6d4c1b2c0bd76435e9d32cbefce28d867abf0b03",
+      "newBlob": "34ba0566558453e00fef2ea87c888f1fd3a47e72"
+    },
+    {
+      "path": "tests/repo/phase6_1c_isolation.test.js",
+      "status": "M",
+      "oldMode": "100644",
+      "newMode": "100644",
+      "oldBlob": "d890b61da1f725aebe0d4811028a62051aaf6bed",
+      "newBlob": "da342a197bdfe1d3806e94be69aab0c884ba3d8e"
+    },
+    {
+      "path": "tests/repo/phase6_1f_bitdefender_deployment.test.js",
+      "status": "M",
+      "oldMode": "100644",
+      "newMode": "100644",
+      "oldBlob": "d3426bf135e09c4e75566643795e1ac566a4aced",
+      "newBlob": "f565701a0314a0d0810efc64caefad04a1217fb3"
+    },
+    {
+      "path": "tests/repo/phase6_r3_capabilities.test.js",
+      "status": "M",
+      "oldMode": "100644",
+      "newMode": "100644",
+      "oldBlob": "815759ad2653aff7092020c573041828ef5b4b4c",
+      "newBlob": "a487b1620602a3922d00cf4545036d75f7453877"
+    },
+    {
+      "path": "tests/repo/snmp_foundation.test.js",
+      "status": "M",
+      "oldMode": "100644",
+      "newMode": "100644",
+      "oldBlob": "a62a00e0f60cffefdf705ead5daaf63fff7e3beb",
+      "newBlob": "40e6786443ab4be82269a191a4dfe1f64938afe9"
+    },
+    {
+      "path": "tests/repo/windows_agent_hotfix.test.js",
+      "status": "M",
+      "oldMode": "100644",
+      "newMode": "100644",
+      "oldBlob": "507f1264d3044ef1e3cab0cb2d90dce53516a79c",
+      "newBlob": "c2a57c590c5f13278605e5131dcf5f1295aa80b0"
+    }
+  ]
+}
