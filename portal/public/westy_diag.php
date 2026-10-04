@@ -22,8 +22,8 @@
  * westy_permission_set() in lib/westy_perm.php (permission slice), and the level is re-read from
  * the DB on the very next probe — flipping yolo→ask mid-session takes effect immediately.
  *
- * yolo honesty (spec §3): the red label is deliberate and must never be softened, and a yolo
- * session always starts behind the red risk banner below.
+ * The legacy yolo value keeps a visible explanation: reviewed checks may run automatically,
+ * while changing and unknown commands require exact approval.
  *
  * JS API CONTRACT (what assets/js/westy_diag.js speaks to api/assistant_diag.php — form POST +
  * CSRF; every response is the same session snapshot so one render path serves all actions):
@@ -90,8 +90,8 @@ function westy_diag_level_meta(string $level): array
                    'desc' => 'Westy asks before EVERY probe, even read-only ones.'],
         'auto' => ['label' => 'Auto', 'red' => false,
                    'desc' => 'Read-only probes run right away; anything that changes the device still asks.'],
-        'yolo' => ['label' => 'YOLO — Westy runs mutating fixes without asking', 'red' => true,
-                   'desc' => 'Mutating scripts run immediately inside a session you started. Every run is audit-logged with this level recorded.'],
+        'yolo' => ['label' => 'Legacy automatic mode', 'red' => false,
+                   'desc' => 'Reviewed checks run automatically. Changing or unknown commands still need exact approval.'],
     ];
     return $meta[$level] ?? $meta['ask'];
 }
@@ -194,7 +194,7 @@ layout_header('Westy Troubleshooting', $user);
 <p class="page-sub">Describe the problem, pick a device, and Westy works the loop with you — form a
   hypothesis, run a probe, read the result, repeat — up to 8 probes, then a plain-English report.
   Read-only checks run under your permission level; anything that would change the device shows its
-  exact script here for your approval first<?= $level === 'yolo' ? ' (except under YOLO)' : '' ?>.</p>
+  exact script here for your approval first.</p>
 <?php endif; ?>
 
 <?php if ($flash): ?><div class="alert alert-ok"><?= e($flash) ?></div><?php endif; ?>
@@ -206,11 +206,9 @@ layout_header('Westy Troubleshooting', $user);
   <section class="card" id="wd-start-card"<?= $resumeSession > 0 ? ' hidden' : '' ?>>
     <h3>Start a diagnostic session</h3>
     <?php if ($level === 'yolo' && !$workflowMode): ?>
-      <?php /* Mandatory pre-session banner (spec §3) — yolo relaxes the per-action prompt INSIDE a
-               session the user started; it never lets Westy start anything unprompted (§9). */ ?>
       <div class="westy-yolo-banner">
-        YOLO is on: Westy will run MUTATING scripts on this device without asking each time.
-        Every run is audit-logged with the level recorded. Switch back to Ask first or Auto anytime below.
+        Your legacy automatic preference runs reviewed checks. Changing or unknown commands
+        require exact approval. Every run is audit-logged. You can choose Ask first below.
       </div>
     <?php endif; ?>
     <form id="wd-start-form">
@@ -276,7 +274,7 @@ layout_header('Westy Troubleshooting', $user);
       </div>
     </div>
     <div class="westy-yolo-banner" id="wd-yolo-banner"<?= $level === 'yolo' && !$workflowMode ? '' : ' hidden' ?>>
-      YOLO is on for this session: mutating scripts run without a per-action prompt. Every run is audit-logged.
+      Reviewed checks can run automatically. Changing or unknown commands require exact approval. Every run is audit-logged.
     </div>
     <p class="muted small" id="wd-agent-line"></p>
     <div id="wd-workflow-status" role="status" aria-live="polite"></div>

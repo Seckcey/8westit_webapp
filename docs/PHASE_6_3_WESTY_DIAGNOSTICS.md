@@ -76,15 +76,16 @@ following the protected-migration mechanism; the jobs/users ENUM-and-column prec
 
 | Level | Read-only probes | Mutating scripts |
 | --- | --- | --- |
-| `ask` (default) | run immediately | per-action approval card (§4) |
+| `ask` (explicit personal choice) | per-action approval card (§4) | per-action approval card (§4) |
 | `auto` | run immediately | per-action approval card (§4) |
-| `yolo` | run immediately | run immediately, with a mandatory pre-session banner acknowledging risk + per-run audit |
+| `yolo` (legacy value) | run immediately | per-action approval card (§4) |
 
-The distinction between `ask` and `auto` is the *session start* friction, not script policy:
+The current capability policy narrows these levels; automatic probes use the exact reviewed script catalog after that policy is installed:
 - `ask`: Westy asks before EVERY probe, including read-only ones ("May I check the disk health?").
 - `auto`: read-only probes run without asking; mutations still prompt.
-- `yolo`: mutations run too. Shown with a red, explicit label in the picker. Every `yolo` session
-  start and every mutating execution is audit-logged with the level recorded.
+- `yolo`: legacy automatic preference with the same exact-approval boundary as `auto`. Changing or unknown scripts never run on that preference alone.
+
+With the capability migration installed, an unaudited seeded `ask` value resolves to automatic reviewed checks. A real personal `Ask first` audit remains effective. See [Westy capability policy](westy-capability-policy.md).
 
 Level is settable in the user's Settings page and inline in the session header; only the user
 themselves (or an admin) can change it. The level is read **fresh from the DB at every probe

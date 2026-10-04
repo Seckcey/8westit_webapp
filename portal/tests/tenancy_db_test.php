@@ -419,6 +419,14 @@ $ddl = [
     "CREATE TABLE westy_alert_queues (id CHAR(36) PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_alert_queue_items (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_queue_approvals (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
+    // Capability policy has a separate exact-schema contract; all three owners must
+    // still participate in the preflight's complete retained-tenant evidence sweep.
+    "CREATE TABLE westy_tenant_policies (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE westy_automatic_intake (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE westy_automatic_queue_origins (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE desktop_interactive_actions (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE desktop_interactive_events (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE desktop_interactive_sessions (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     // New repair tables remain tenant-owned in the preflight's full-schema fixture.
     "CREATE TABLE repair_reconciliations (job_id INT PRIMARY KEY, tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE repair_executions (generation BIGINT PRIMARY KEY,
@@ -466,6 +474,20 @@ foreach (['westy_alert_queues','westy_alert_queue_items','westy_queue_approvals'
     $pdo->exec("DELETE FROM $queueTable");
 }
 $houseSnapshot = mp_pool_preflight_snapshot($pdo);
+foreach (['westy_tenant_policies','westy_automatic_intake','westy_automatic_queue_origins'] as $policyTable) {
+    $pdo->exec("INSERT INTO $policyTable (tenant_id) VALUES (2)");
+    $policyOwners=mp_pool_preflight_snapshot($pdo);
+    t('pool preflight SQL: foreign Westy capability authority prevents house rollback: '.$policyTable,
+        mp_pool_preflight_decide($policyOwners,'single')['ok']===false && $policyOwners['foreign_owner_rows']>0);
+    $pdo->exec("DELETE FROM $policyTable");
+}
+foreach (['desktop_interactive_actions','desktop_interactive_events','desktop_interactive_sessions'] as $desktopTable) {
+    $pdo->exec("INSERT INTO $desktopTable (tenant_id) VALUES (2)");
+    $desktopOwners=mp_pool_preflight_snapshot($pdo);
+    t('pool preflight SQL: foreign desktop authority/evidence prevents house rollback: '.$desktopTable,
+        mp_pool_preflight_decide($desktopOwners,'single')['ok']===false && $desktopOwners['foreign_owner_rows']>0);
+    $pdo->exec("DELETE FROM $desktopTable");
+}
 $pdo->exec('INSERT INTO customer_portal_enrollments (id,tenant_id) VALUES (1,2)');
 $grantOwners=mp_pool_preflight_snapshot($pdo);
 t('pool preflight SQL: foreign customer enrollment authority prevents house rollback',

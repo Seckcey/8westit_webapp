@@ -27,7 +27,7 @@
   },
   "buildOrder": [
     "dotnet build EightWestAgent.csproj -c Release (produces EightWestAgent.exe)",
-    "sign first-party executables (EightWestAgent.exe) BEFORE packaging",
+    "sign first-party executables (EightWestAgent.exe and WestyDesktop.exe) BEFORE packaging",
     "verify each signed executable",
     "wix build (packages the ALREADY-SIGNED EightWestAgent.exe into the MSI)",
     "sanity: confirm the enroll placeholder is present in the built MSI (before signing the MSI)",
@@ -49,7 +49,58 @@
       "expectedPublisher": "8 West Ventures, LLC",
       "timestampMandatory": true,
       "redistributableUnchanged": false,
-      "notes": "The ONLY first-party signable executable the Release build produces. There are no first-party DLLs (all references are .NET Framework BCL assemblies; the only NuGet reference, Microsoft.NETFramework.ReferenceAssemblies, is build-time only and ships nothing). EightWestAgent.exe.config is XML configuration, not a PE binary, and is not signed."
+      "notes": "Privileged service executable. Its optional broker pairs the separate ordinary-user Westy companion. Configuration XML is not a PE binary and is not signed."
+    },
+    {
+      "logicalName": "westy-desktop-exe",
+      "pathTemplate": "agent/WestyDesktop/bin/{Configuration}/net48/WestyDesktop.exe",
+      "type": "exe",
+      "producer": "8 West IT (dotnet build, net48 x64)",
+      "party": "first-party",
+      "signBeforePackaging": true,
+      "signAfterPackaging": false,
+      "requiredForRelease": true,
+      "expectedVerificationPolicy": "signtool verify /pa /all /v",
+      "expectedPublisher": "8 West Ventures, LLC",
+      "timestampMandatory": true,
+      "redistributableUnchanged": false,
+      "notes": "Ordinary-user asInvoker desktop companion. Sign with the same certificate as the service; the named-pipe peers verify both installed files. Microsoft WebView2 dependencies remain unchanged vendor files and must not be re-signed."
+    },
+    {
+      "logicalName": "westy-webview-core",
+      "pathTemplate": "agent/WestyDesktop/bin/{Configuration}/net48/Microsoft.Web.WebView2.Core.dll",
+      "type": "dll",
+      "producer": "Microsoft.Web.WebView2 1.0.4258.31",
+      "party": "third-party",
+      "signBeforePackaging": false,
+      "signAfterPackaging": false,
+      "requiredForRelease": true,
+      "neverResign": true,
+      "redistributableUnchanged": true
+    },
+    {
+      "logicalName": "westy-webview-forms",
+      "pathTemplate": "agent/WestyDesktop/bin/{Configuration}/net48/Microsoft.Web.WebView2.WinForms.dll",
+      "type": "dll",
+      "producer": "Microsoft.Web.WebView2 1.0.4258.31",
+      "party": "third-party",
+      "signBeforePackaging": false,
+      "signAfterPackaging": false,
+      "requiredForRelease": true,
+      "neverResign": true,
+      "redistributableUnchanged": true
+    },
+    {
+      "logicalName": "westy-webview-loader",
+      "pathTemplate": "agent/WestyDesktop/bin/{Configuration}/net48/runtimes/win-x64/native/WebView2Loader.dll",
+      "type": "dll",
+      "producer": "Microsoft.Web.WebView2 1.0.4258.31",
+      "party": "third-party",
+      "signBeforePackaging": false,
+      "signAfterPackaging": false,
+      "requiredForRelease": true,
+      "neverResign": true,
+      "redistributableUnchanged": true
     },
     {
       "logicalName": "installer-lite-msi",

@@ -1,0 +1,203 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/desktop_sessions.php';
+
+function desktop_native_session(PDO $pdo,string $capability,string $pairing): array
+{
+    if(preg_match('/\A[a-f0-9]{64}\z/D',$capability)!==1||!desktop_id($pairing))throw new DesktopRefused('unauthorized',401);
+    // Resolve only the presented random capability before a tenant is known.
+    // The closed registry refuses ambiguous matches; pairing is then checked
+    // independently before any tenant is bound or native authority is granted.
+    try{$row=tenant_resolve_by('desktop_native_capability',hash('sha256',$capability),$pdo);}
+    catch(RuntimeException){throw new DesktopRefused('unauthorized',401);}
+    if(!$row||!hash_equals($row['session_id'],$pairing))throw new DesktopRefused('unauthorized',401);return $row;
+}
+function desktop_native_dispatch(PDO $pdo,string $capability,array $request): array
+{
+    if(!desktop_keys($request,['contract','pairing_id','operation','data'])||$request['contract']!==MP_DESKTOP_CONTRACT
+        ||!is_string($request['pairing_id'])||!is_string($request['operation'])||!is_array($request['data']))throw new DesktopRefused('invalid_request',400);
+    $initial=desktop_native_session($pdo,$capability,$request['pairing_id']);tenant_bind((int)$initial['tenant_id']);
+    return desktop_transaction($pdo,static function()use($pdo,$initial,$request):array{
+        $agent=desktop_agent($pdo,(int)$initial['tenant_id'],(int)$initial['agent_id']);
+        $row=desktop_session($pdo,$initial['session_id'],(int)$initial['tenant_id'],(int)$initial['client_id']);
+        if(!hash_equals($initial['native_capability_hash'],$row['native_capability_hash']))throw new DesktopRefused('unauthorized',401);
+        if((int)$agent['client_id']!==(int)$row['client_id'])throw new DesktopRefused('device_reassigned',403);
+        if(strtotime($row['expires_at'].' UTC')<=time()||in_array($row['state'],['revoked','expired'],true))
+            return ['ok'=>true,'state'=>'revoked'];
+        $op=$request['operation'];$data=$request['data'];
+        if(in_array($op,['poll','lease'],true)&&!desktop_keys($data,[]))throw new DesktopRefused('invalid_request',400);
+        if($op==='stop'){
+            if(!desktop_keys($data,['task_id','epoch','reason'])||$data['task_id']!==$row['task_id']||$data['epoch']!==$row['epoch'])
+                throw new DesktopRefused('task_changed');
+            $reason=in_array($data['reason'],['native_stop','user_took_over','desktop_locked','connection_lost','result_unknown',
+                'companion_closed','session_unavailable','chat_unavailable'],true)?$data['reason']:'native_stop';
+            desktop_stop($pdo,$row,$reason);return ['ok'=>true,'state'=>'stopped'];
+        }
+        // A paired-but-idle tray can report readiness with no AI setup. Screen
+        // authority is checked only for an actual task, never inferred from presence.
+        if($row['state']==='pairing')return ['ok'=>true,'state'=>'pairing'];
+        if($row['state']==='paired'&&in_array($op,['poll','lease'],true)){
+            tenant_prepare($pdo,'UPDATE desktop_interactive_sessions SET last_native_at=UTC_TIMESTAMP() WHERE tenant_id=? AND session_id=?')
+                ->execute([$row['tenant_id'],$row['session_id']]);return ['ok'=>true,'state'=>'paired'];
+        }
+        if($row['state']==='stopped'){
+            if(in_array($op,['poll','lease'],true))tenant_prepare($pdo,'UPDATE desktop_interactive_sessions SET last_native_at=UTC_TIMESTAMP() WHERE tenant_id=? AND session_id=?')
+                ->execute([$row['tenant_id'],$row['session_id']]);
+            return ['ok'=>true,'state'=>'stopped'];
+        }
+        desktop_authority($pdo,$row,$op!=='observation');
+        if($row['task_expires_at']===null||strtotime($row['task_expires_at'].' UTC')<=time()){
+            desktop_stop($pdo,$row,'task_expired');return ['ok'=>true,'state'=>'expired'];
+        }
+        if($row['observation_expires_at']!==null&&strtotime($row['observation_expires_at'].' UTC')<=time()){
+            desktop_transient_forget($row['observation_payload']);
+            tenant_prepare($pdo,'UPDATE desktop_interactive_sessions SET observation_payload=NULL,observation_request_id=NULL,observation_expires_at=NULL WHERE tenant_id=? AND session_id=?')
+                ->execute([$row['tenant_id'],$row['session_id']]);
+            $row['observation_payload']=null;$row['observation_request_id']=null;$row['observation_expires_at']=null;
+        }
+        tenant_prepare($pdo,'UPDATE desktop_interactive_sessions SET last_native_at=UTC_TIMESTAMP() WHERE tenant_id=? AND session_id=?')
+            ->execute([$row['tenant_id'],$row['session_id']]);
+        if($op==='lease'){
+            $claimed=tenant_prepare($pdo,"SELECT action_json FROM desktop_interactive_actions WHERE tenant_id=? AND session_id=? AND task_id=? AND state='claimed' LIMIT 1 FOR UPDATE");
+            $claimed->execute([$row['tenant_id'],$row['session_id'],$row['task_id']]);$pending=$claimed->fetchColumn();
+            if(is_string($pending)){
+                try{desktop_execution_clear($pdo,$row,json_decode($pending,true,8,JSON_THROW_ON_ERROR));}
+                catch(DesktopRefused|CustomerPortalRefused $error){desktop_stop($pdo,$row,$error->reason);return ['ok'=>true,'state'=>'stopped'];}
+            }
+            return ['ok'=>true,'state'=>$row['state'],'task_id'=>$row['task_id'],'epoch'=>$row['epoch']];
+        }
+        if($op==='poll')return desktop_native_poll($pdo,$row,$agent);
+        if(!isset($data['task_id'],$data['epoch'])||$data['task_id']!==$row['task_id']||$data['epoch']!==$row['epoch'])
+            throw new DesktopRefused('task_changed');
+        if($op==='decline'){
+            if(!desktop_keys($data,['task_id','epoch']))throw new DesktopRefused('invalid_request',400);
+            desktop_stop($pdo,$row,'consent_declined');return ['ok'=>true,'state'=>'stopped'];
+        }
+        if($op==='consent'){
+            if(!desktop_keys($data,['task_id','epoch','window','process_id','application'])||$row['state']!=='consent_pending'
+                ||!is_string($data['window'])||preg_match('/\A[1-9][0-9]{0,18}\z/D',$data['window'])!==1
+                ||!is_int($data['process_id'])||$data['process_id']<1||!desktop_text($data['application'],80))throw new DesktopRefused('invalid_consent',400);
+            $target=['window'=>$data['window'],'process_id'=>$data['process_id'],'application'=>$data['application']];
+            tenant_prepare($pdo,"UPDATE desktop_interactive_sessions SET state='active',consented_at=UTC_TIMESTAMP(),target_json=? WHERE tenant_id=? AND session_id=?")
+                ->execute([json_encode($target,JSON_THROW_ON_ERROR),$row['tenant_id'],$row['session_id']]);
+            desktop_event($pdo,$row,'local_consent',['application'=>$data['application']]);return ['ok'=>true,'state'=>'active'];
+        }
+        if($row['state']!=='active')throw new DesktopRefused('inactive');
+        if($op==='observation'){
+            if(!desktop_keys($data,['task_id','epoch','request_id','observation'])||!is_array($data['observation'])
+                ||$data['request_id']!==$row['observation_request_id']||$row['observation_payload']!==null
+                ||strtotime((string)$row['observation_expires_at'].' UTC')<=time())throw new DesktopRefused('observation_unavailable');
+            $observation=desktop_observation($data['observation'],time());desktop_observation_target($row,$observation);
+            desktop_store_observation($pdo,$row,$observation,$data['request_id']);
+            desktop_event($pdo,$row,'observation_returned',['available'=>$observation['available'],'reason'=>$observation['reason']]);
+            return ['ok'=>true,'state'=>'active'];
+        }
+        if($op==='approval'){
+            if(!desktop_keys($data,['task_id','epoch','action_id','fingerprint'])||!desktop_id($data['action_id'])
+                ||!is_string($data['fingerprint']))throw new DesktopRefused('invalid_approval',400);
+            $q=tenant_prepare($pdo,"SELECT * FROM desktop_interactive_actions WHERE tenant_id=? AND session_id=? AND task_id=? AND action_id=? AND state='claimed' FOR UPDATE");
+            $q->execute([$row['tenant_id'],$row['session_id'],$row['task_id'],$data['action_id']]);$action=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$action||strtotime($action['expires_at'].' UTC')<=time()
+                ||!hash_equals(json_decode($action['action_json'],true,16,JSON_THROW_ON_ERROR)['fingerprint'],$data['fingerprint']))
+                throw new DesktopRefused('approval_changed');
+            if($action['approval_fingerprint']===null){
+                tenant_prepare($pdo,'UPDATE desktop_interactive_actions SET approval_fingerprint=?,approval_at=UTC_TIMESTAMP() WHERE tenant_id=? AND action_id=?')
+                    ->execute([$data['fingerprint'],$row['tenant_id'],$data['action_id']]);
+                desktop_event($pdo,$row,'local_approval',['fingerprint'=>$data['fingerprint']],$data['action_id']);
+            }
+            return ['ok'=>true,'state'=>'active'];
+        }
+        if($op==='result')return desktop_native_result($pdo,$row,$data);
+        throw new DesktopRefused('unsupported_action',400);
+    });
+}
+function desktop_native_poll(PDO $pdo,array $row,array $agent): array
+{
+    if($row['state']==='consent_pending'){
+        $scope=json_decode($row['actor_scope_json'],true);
+        return ['ok'=>true,'state'=>'consent_pending','grant'=>['contract'=>MP_DESKTOP_CONTRACT,'session_id'=>$row['session_id'],
+            'task_id'=>$row['task_id'],'conversation_id'=>$row['conversation_id'],'origin_channel'=>$row['origin_channel'],
+            'subject'=>$scope['subject'],'display_name'=>$row['display_name'],
+            'device_name'=>$agent['display_name']?:$agent['hostname'],'intent'=>$row['intent'],'epoch'=>$row['epoch'],
+            'expires_at'=>strtotime($row['task_expires_at'].' UTC'),'allowed_origins'=>json_decode($row['allowed_origins_json'],true)]];
+    }
+    $q=tenant_prepare($pdo,"SELECT * FROM desktop_interactive_actions WHERE tenant_id=? AND session_id=? AND task_id=? AND state IN ('queued','claimed') ORDER BY created_at,action_id LIMIT 1 FOR UPDATE");
+    $q->execute([$row['tenant_id'],$row['session_id'],$row['task_id']]);$action=$q->fetch(PDO::FETCH_ASSOC);
+    if($action){
+        if(strtotime($action['expires_at'].' UTC')<=time()){
+            $state=$action['state']==='claimed'?'unknown':'cancelled';
+            desktop_transient_forget($action['action_payload']);
+            tenant_prepare($pdo,'UPDATE desktop_interactive_actions SET state=?,finished_at=UTC_TIMESTAMP() WHERE tenant_id=? AND action_id=?')->execute([$state,$row['tenant_id'],$action['action_id']]);
+            desktop_event($pdo,$row,'action_expired',['state'=>$state],$action['action_id']);
+            desktop_stop($pdo,$row,'action_expired');return ['ok'=>true,'state'=>'stopped'];
+        }
+        if($action['state']==='queued'){
+            try{desktop_execution_clear($pdo,$row,json_decode($action['action_json'],true,8,JSON_THROW_ON_ERROR));}
+            catch(DesktopRefused|CustomerPortalRefused $error){
+                // Cleanup failure must not roll the refusal back into a queued
+                // command that could dispatch after the conflict clears.
+                $cleanupFailed=false;
+                try{desktop_transient_forget($action['action_payload']);}catch(Throwable){$cleanupFailed=true;}
+                tenant_prepare($pdo,"UPDATE desktop_interactive_actions SET state='refused',action_payload=NULL,result_json=?,finished_at=UTC_TIMESTAMP() WHERE tenant_id=? AND action_id=? AND state='queued'")
+                    ->execute([json_encode(['state'=>'refused','reason'=>$error->reason],JSON_THROW_ON_ERROR),$row['tenant_id'],$action['action_id']]);
+                desktop_event($pdo,$row,'action_refused',['reason'=>$error->reason],$action['action_id']);
+                if($cleanupFailed)desktop_event($pdo,$row,'transient_cleanup_required',[],$action['action_id']);
+                return ['ok'=>true,'state'=>'active'];
+            }
+            try{$payload=desktop_transient_take((string)$action['action_payload']);}
+            catch(DesktopRefused){desktop_stop($pdo,$row,'payload_unavailable');return ['ok'=>true,'state'=>'stopped'];}
+            tenant_prepare($pdo,"UPDATE desktop_interactive_actions SET state='claimed',action_payload=NULL,claimed_at=UTC_TIMESTAMP() WHERE tenant_id=? AND action_id=? AND state='queued'")
+                ->execute([$row['tenant_id'],$action['action_id']]);
+            desktop_event($pdo,$row,'action_claimed',[],$action['action_id']);
+            return ['ok'=>true,'state'=>'active','action'=>$payload];
+        }
+        // A claimed action is never redelivered, including after a lost HTTP response.
+        return ['ok'=>true,'state'=>'active'];
+    }
+    return ['ok'=>true,'state'=>'active','observe'=>$row['observation_request_id']!==null&&$row['observation_payload']===null
+        &&strtotime((string)$row['observation_expires_at'].' UTC')>time(),'observation_request_id'=>$row['observation_request_id']];
+}
+function desktop_observation_target(array $session,array $observation): void
+{
+    $target=json_decode((string)$session['target_json'],true);
+    if($observation['window']!==($target['window']??null)||$observation['process_id']!==($target['process_id']??null)
+        ||$observation['application']!==($target['application']??null))throw new DesktopRefused('target_changed');
+    if($observation['available']&&$observation['browser_origin']!==null
+        &&!in_array($observation['browser_origin'],json_decode($session['allowed_origins_json'],true),true))throw new DesktopRefused('origin_changed');
+}
+function desktop_native_result(PDO $pdo,array $session,array $data): array
+{
+    if(!desktop_keys($data,['contract','session_id','task_id','epoch','action_id','state','reason','finished_at','observation'])
+        ||$data['contract']!==MP_DESKTOP_CONTRACT||$data['session_id']!==$session['session_id']||!desktop_id($data['action_id'])
+        ||!in_array($data['state'],['executed','refused','unknown'],true)||!is_int($data['finished_at'])
+        ||$data['finished_at']>time()+5||$data['finished_at']<time()-60
+        ||($data['reason']!==null&&!desktop_text($data['reason'],80)))throw new DesktopRefused('invalid_result',400);
+    $q=tenant_prepare($pdo,'SELECT * FROM desktop_interactive_actions WHERE tenant_id=? AND session_id=? AND task_id=? AND action_id=? FOR UPDATE');
+    $q->execute([$session['tenant_id'],$session['session_id'],$session['task_id'],$data['action_id']]);$action=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$action)throw new DesktopRefused('action_unavailable');
+    if($action['state']!=='claimed')throw new DesktopRefused('result_already_recorded');
+    $observation=null;
+    if($data['observation']!==null){
+        if(!is_array($data['observation']))throw new DesktopRefused('invalid_observation',400);
+        $observation=desktop_observation($data['observation'],time());desktop_observation_target($session,$observation);
+    }
+    $receipt=$data;$receipt['observation']=null;$receipt['observation_available']=$observation!==null;
+    // Dispatch text is needed only until the receipt. Retain the command's
+    // fingerprint/description rather than raw typed values in the durable ledger.
+    tenant_prepare($pdo,'UPDATE desktop_interactive_actions SET state=?,result_json=?,finished_at=UTC_TIMESTAMP() WHERE tenant_id=? AND action_id=?')
+        ->execute([$data['state'],json_encode($receipt,JSON_THROW_ON_ERROR),$session['tenant_id'],$data['action_id']]);
+    if($observation!==null){
+        desktop_store_observation($pdo,$session,$observation,$data['action_id']);
+    }
+    desktop_event($pdo,$session,'action_result',['state'=>$data['state'],'reason'=>$data['reason']],$data['action_id']);
+    if($data['state']==='unknown')desktop_stop($pdo,$session,'result_unknown');
+    return ['ok'=>true,'state'=>$data['state']==='unknown'?'stopped':'active'];
+}
+function desktop_store_observation(PDO $pdo,array $session,array $observation,string $request): void
+{
+    desktop_transient_forget($session['observation_payload']);
+    $payload=desktop_transient_put($observation);
+    $metadata=array_intersect_key($observation,array_flip(['observation_id','observed_at','available','width','height']));
+    tenant_prepare($pdo,'UPDATE desktop_interactive_sessions SET observation_payload=?,last_observation_json=?,observation_request_id=?,observation_expires_at=? WHERE tenant_id=? AND session_id=?')
+        ->execute([$payload,json_encode($metadata,JSON_THROW_ON_ERROR),$request,gmdate('Y-m-d H:i:s',time()+30),$session['tenant_id'],$session['session_id']]);
+}

@@ -67,6 +67,7 @@ function queue_start_one(): array {
     $q=westy_queue_start(db(),1,[100],westy_workflow_uuid()); westy_queue_tick(db()); return $q;
 }
 function queue_finish_job(int $job): void { db()->prepare("UPDATE jobs SET status='done',exit_code=0,finished_at=UTC_TIMESTAMP(),output='Synthetic successful result' WHERE id=?")->execute([$job]); }
+if(defined('WESTY_POLICY_TEST_BOOTSTRAP'))return;
 
 queue_reset();
 $retireSid=westy_diag_session_create($p,1,1,3,'Synthetic exhausted claim','auto');

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/customer_portal.php';
 require_once __DIR__.'/customer_device_recipes.php';
+require_once __DIR__.'/westy_capability_policy.php';
 
 function mp_co_enabled(): bool
 { return (cfg('customer_portal',[])['diagnostics_enabled'] ?? false) === true; }
@@ -59,7 +60,10 @@ function mp_co_workflow_retired(PDO $pdo, array $workflow): bool
 }
 
 /** Current locking reads and signed authorization, including at actual agent delivery. */
-function mp_co_authority(PDO $pdo, array $row, array $agent, int $now): void
+function mp_co_read_recipe(string $recipe): bool
+{ return in_array($recipe,['health','temp_preview','spooler_verify','temp_verify'],true); }
+
+function mp_co_authority(PDO $pdo, array $row, array $agent, int $now, bool $execution=false): void
 {
     require_once __DIR__.'/repair_execution.php';
     if (!$pdo->inTransaction() || !mp_co_enabled() || !repair_execution_enabled()
@@ -71,20 +75,45 @@ function mp_co_authority(PDO $pdo, array $row, array $agent, int $now): void
     try { $bound=mp_cp_binding($pdo,mp_cp_config(cfg('customer_portal',[])),$scope,true); }
     finally { tenant_bind((int)$row['tenant_id']); }
     if ($bound['tenant_id']!==(int)$row['tenant_id'] || $bound['client_id']!==(int)$row['client_id']) throw new CustomerPortalRefused('customer_unavailable');
+    $capability=match($row['recipe']??'health') {
+        'temp_preview','temp_cleanup'=>'temporary_cleanup','spooler_restart'=>'print_repair',default=>'diagnostics',
+    };
+    if(!westy_policy_allows($pdo,'diagnostics')||!westy_policy_allows($pdo,$capability))throw new CustomerPortalRefused('policy_restricted',409);
     require_once __DIR__.'/self_healing.php';
     $windows=tenant_query($pdo,'SELECT * FROM maintenance_windows WHERE tenant_id=? AND is_enabled=1 FOR UPDATE',[tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
     $matching=array_values(array_filter($windows,static fn(array $window):bool=>self_healing_v2_scope_matches($window,$agent)));
     try { $maintenance=self_healing_v2_matching_windows_active($matching,$now); }
     catch (UnexpectedValueException) { throw new CustomerPortalRefused('maintenance_unavailable',409); }
     if ($maintenance) throw new CustomerPortalRefused('maintenance_active',409);
-    if (westy_queue_active($pdo)) throw new CustomerPortalRefused('support_busy',409);
+    // Historical case ownership is not execution ownership. Fixed diagnostics still
+    // pass the shared device execution fence when queued and delivered. They never
+    // claim, close, cancel, or change a technician's case or pending approval.
+    if (mp_co_read_recipe((string)($row['recipe']??''))) return;
+    $queue=westy_queue_active($pdo);
+    if ($queue) {
+        $item=tenant_query($pdo,"SELECT id FROM westy_alert_queue_items WHERE tenant_id=? AND queue_id=? AND agent_id=? AND status='active' LIMIT 1 FOR UPDATE",
+            [tenant_require(),$queue['id'],$agent['id']]);
+        if($item->fetchColumn()!==false)throw new CustomerPortalRefused('support_busy',409);
+    }
     $sessions=tenant_query($pdo,"SELECT id FROM westy_diag_sessions WHERE tenant_id=? AND agent_id=? AND status IN ('active','awaiting_approval') LIMIT 1 FOR UPDATE",[tenant_require(),$agent['id']]);
     if ($sessions->fetchColumn()!==false) throw new CustomerPortalRefused('support_busy',409);
-    $work=tenant_query($pdo,"SELECT * FROM westy_alert_workflows WHERE tenant_id=? AND agent_id=?
-        AND (remote_state IN ('unclaimed','working','human_owned','needs_human') OR pending_payload IS NOT NULL) FOR UPDATE",[tenant_require(),$agent['id']]);
-    foreach ($work->fetchAll(PDO::FETCH_ASSOC) as $workflow) {
-        if (!mp_co_workflow_retired($pdo,$workflow)) throw new CustomerPortalRefused('support_busy',409);
+    // Include previously resolved cases: a later human takeover must be observed.
+    // A bounded, incomplete history cannot establish mutation authority.
+    $work=tenant_query($pdo,'SELECT * FROM westy_alert_workflows WHERE tenant_id=? AND agent_id=? ORDER BY id LIMIT 51 FOR UPDATE',[tenant_require(),$agent['id']]);
+    $ownership=[];$history=$work->fetchAll(PDO::FETCH_ASSOC);
+    if(count($history)>50)throw new CustomerPortalRefused('support_status_unavailable',409);
+    foreach ($history as $workflow) {
+        if (mp_co_workflow_retired($pdo,$workflow)) continue;
+        $session=tenant_query($pdo,'SELECT status,closed_at,workflow_key,agent_id FROM westy_diag_sessions WHERE tenant_id=? AND id=? FOR UPDATE',
+            [tenant_require(),$workflow['session_id']])->fetch(PDO::FETCH_ASSOC);
+        if(!$session||!in_array($session['status'],['done','aborted','error'],true)||$session['closed_at']===null
+            ||$session['workflow_key']!==$workflow['id']||(int)$session['agent_id']!==(int)$agent['id']
+            ||$workflow['pending_payload']!==null||$workflow['remote_state']==='unclaimed'
+            ||$workflow['tenant_slug']!==$row['provider_slug']||$workflow['customer_id']!==$row['customer_id']
+            ||(int)$workflow['ticket_id']<1||(int)$workflow['remote_version']<1)throw new CustomerPortalRefused('support_busy',409);
+        $ownership[]=$workflow;
     }
+    if($execution){require_once __DIR__.'/customer_device_ownership.php';mp_co_ownership_clear($ownership);}
 }
 
 function mp_co_agent(PDO $pdo, array $scope, string $reference, string $secret, bool $lock=true): array
@@ -167,7 +196,7 @@ function mp_co_execution_authorized(PDO $pdo, array $receipt, array $job, array 
         $q=$pdo->prepare('SELECT * FROM agents WHERE tenant_id=? AND id=? FOR UPDATE');
         $q->execute([tenant_require(),$agent['id']]);$fresh=$q->fetch(PDO::FETCH_ASSOC);
         if (!$fresh) return false;
-        mp_co_authority($pdo,$r,$fresh,time());
+        mp_co_authority($pdo,$r,$fresh,time(),true);
         if (in_array($r['recipe'],['spooler_restart','temp_cleanup'],true) && !mp_co_basis_current($pdo,$r,(int)$r['agent_id'],(string)$r['basis_reference'],time(),$r['recipe'])) return false;
         return true;
     } catch (Throwable) { return false; }
@@ -179,7 +208,7 @@ function mp_co_queue(PDO $pdo, array $r): void
     $q=$pdo->prepare('SELECT * FROM agents WHERE tenant_id=? AND id=? FOR UPDATE');
     $q->execute([tenant_require(),$r['agent_id']]);$agent=$q->fetch(PDO::FETCH_ASSOC);
     if (!$agent || strtotime((string)$agent['last_seen_at'].' UTC')<time()-300) throw new CustomerPortalRefused('device_offline',409);
-    mp_co_authority($pdo,$r,$agent,time());
+    mp_co_authority($pdo,$r,$agent,time(),true);
     $script=mp_co_script($pdo,$r);
     if (!hash_equals($r['script_sha256'],hash('sha256',$script))) throw new CustomerPortalRefused('operation_changed',409);
     mp_job_insert($pdo,(int)$r['agent_id'],null,'powershell',$script,['status'=>'queued','delivered_via'=>'poll','execution'=>[
@@ -420,15 +449,20 @@ function mp_co_eligibility(PDO $pdo,array $scope,array $agent,array $items,int $
     $authority=['tenant_id'=>$scope['tenant_id'],'client_id'=>$scope['client_id'],'agent_id'=>$agent['id'],
         'provider_slug'=>$scope['provider_slug'],'customer_id'=>$scope['customer_id'],'identity_tenant_slug'=>$scope['identity_tenant_slug'],
         'issuer_subject'=>$scope['subject'],'issuer_session_version'=>$scope['session_version'],'issuer_role'=>$scope['role'],
-        'expires_at'=>gmdate('Y-m-d H:i:s',$now+600)];
+        'expires_at'=>gmdate('Y-m-d H:i:s',$now+600),'recipe'=>'health'];
     try {
         mp_co_authority($pdo,$authority,$agent,$now);
         // Unlike command creation, listing must not retire reservations or change job history.
         repair_execution_assert_idle($pdo,(int)$agent['id'],false);
     } catch (PDOException $e) { throw $e; }
-    catch (CustomerPortalRefused $e) { return $closed($e->reason==='support_busy'?'support_review':'not_available'); }
-    catch (RuntimeException) { return $closed('support_review'); }
+    catch (CustomerPortalRefused $e) { return $closed(match($e->reason){'support_busy'=>'support_review','policy_restricted'=>'policy_restricted',default=>'not_available'}); }
+    catch (RuntimeException) { return $closed('execution_unresolved'); }
+    $repairReason='ready';
+    try { mp_co_authority($pdo,array_replace($authority,['recipe'=>'spooler_restart']),$agent,$now); }
+    catch (PDOException $e) { throw $e; }
+    catch (CustomerPortalRefused $e) { $repairReason=match($e->reason){'support_busy'=>'support_review','policy_restricted'=>'policy_restricted',default=>'not_available'}; }
     $recent=tenant_query($pdo,"SELECT id FROM customer_device_operations WHERE tenant_id=? AND agent_id=? AND recipe='spooler_restart' AND approved_at>? LIMIT 1 FOR UPDATE",
         [$scope['tenant_id'],$agent['id'],gmdate('Y-m-d H:i:s',$now-3600)])->fetchColumn();
-    return ['can_check'=>true,'can_propose_repair'=>$recent===false,'reason'=>$recent===false?'ready':'repair_cooldown'];
+    if($repairReason==='ready'&&$recent!==false)$repairReason='repair_cooldown';
+    return ['can_check'=>true,'can_propose_repair'=>$repairReason==='ready','reason'=>'ready','repair_reason'=>$repairReason];
 }

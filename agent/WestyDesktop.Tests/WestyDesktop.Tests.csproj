@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><LangVersion>latest</LangVersion></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../WestyDesktop/Contract.cs" Link="Contract.cs" />
+    <Compile Include="../WestyDesktop/WireValidation.cs" Link="WireValidation.cs" />
+    <Compile Include="../WestyDesktop/SessionGate.cs" Link="SessionGate.cs" />
+  </ItemGroup>
+</Project>

@@ -30,6 +30,35 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 selection="${MP_MIGRATION_SELECTION:-}"
 
+# The first completed release must prove the policy foundation through the protected runner.
+policy_marker="portal/db/migrations/2026-10-04_westy_tenant_policies.sql"
+if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$policy_marker" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ && "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: capability migration prerequisite requires exact target and current SHA"; exit 1; }
+  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}^{commit}" 2>/dev/null \
+    || { echo "REFUSED: accepted production SHA is not a local commit"; exit 1; }
+  if ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$policy_marker" 2>/dev/null; then
+    [[ "$MP_RELEASE_MODE" != "adopt" ]] || { echo "REFUSED: first capability release cannot use source adoption as schema proof"; exit 1; }
+    { [[ "$selection" == "westy_capability_policy" ]] || { [[ "$selection" == "desktop_sessions" ]] \
+      && git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_TARGET_SHA}:portal/db/migrations/desktop_interactive_sessions_v1.sql" 2>/dev/null; }; } \
+      || { echo "REFUSED: westy_capability_policy must be verified before its first completed portal release"; exit 1; }
+  fi
+fi
+
+# Desktop is the tail of the receipted policy-to-desktop first-release chain.
+desktop_marker="portal/db/migrations/desktop_interactive_sessions_v1.sql"
+if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$desktop_marker" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ && "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: desktop migration requires exact release identities"; exit 1; }
+  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}^{commit}" 2>/dev/null \
+    || { echo "REFUSED: accepted production commit is unavailable"; exit 1; }
+  if ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$desktop_marker" 2>/dev/null; then
+    [[ "$MP_RELEASE_MODE" != "adopt" ]] || { echo "REFUSED: first desktop release cannot use source adoption as schema proof"; exit 1; }
+    [[ "$selection" == "desktop_sessions" ]] \
+      || { echo "REFUSED: desktop_sessions must be verified before its first completed portal release"; exit 1; }
+  fi
+fi
+
 # Expanded customer recipes require their protected constraint proof before first source release.
 workspace_marker="portal/db/migrations/2026-10-04_customer_workspace_recipes.sql"
 if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$workspace_marker" ]]; then
@@ -552,6 +581,18 @@ if [[ "$selection" == "westy_alert_queue" ]]; then
   [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]]     || { echo "REFUSED: sync and hash-check the Westy alert queue server migration tools for the exact target SHA first"; exit 1; }
   echo "server migration tooling sync attestation accepted"
 fi
+if [[ "$selection" == "desktop_sessions" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "REFUSED: desktop migration requires exact target SHA"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST DESKTOP SESSIONS TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] || { echo "REFUSED: sync and hash-check the desktop server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
+if [[ "$selection" == "westy_capability_policy" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]]     || { echo "REFUSED: Westy capability policy migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST WESTY CAPABILITY POLICY TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]]     || { echo "REFUSED: sync and hash-check the Westy capability policy server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
 if [[ "$selection" == "customer_portal_enrollments" ]]; then
   [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]]     || { echo "REFUSED: Customer portal enrollments migration requires the exact target SHA for server-tool verification"; exit 1; }
   expected_tooling_phrase="SYNCED MILEPOST CUSTOMER PORTAL ENROLLMENTS TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
@@ -766,6 +807,12 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
       ;;
     westy_alert_queue)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST WESTY ALERT QUEUE MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST WESTY ALERT QUEUE MIGRATION'"; exit 1; }
+      ;;
+    westy_capability_policy)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST WESTY CAPABILITY POLICY MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST WESTY CAPABILITY POLICY MIGRATION'"; exit 1; }
+      ;;
+    desktop_sessions)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST DESKTOP SESSIONS MIGRATION" ]] || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST DESKTOP SESSIONS MIGRATION'"; exit 1; }
       ;;
     customer_portal_enrollments)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST CUSTOMER PORTAL ENROLLMENTS MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST CUSTOMER PORTAL ENROLLMENTS MIGRATION'"; exit 1; }

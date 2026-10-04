@@ -578,6 +578,12 @@ return [
     // Assistant page shows a plain "not set up" notice and the action endpoint refuses every request —
     // NOTHING is ever sent to a provider. The API key lives here (server-side, gitignored config.php) and
     // is NEVER sent to the browser; all AI calls are made server-side. Generated scripts never auto-run.
+    // Provisioning receipts must be verified in ID before enabling this consumer.
+    // Distinct 32-byte hex service secret; no tenant provider key belongs here.
+    'tenant_ai' => [
+        'enabled'=>false, 'service_secret'=>'',
+        'internal_tenant_id'=>null, 'internal_local_tenant_key'=>null,
+    ],
     'ai' => [
         // See docs/anthropic-federation.md before enabling this mode.
         'auth_mode' => 'api_key',

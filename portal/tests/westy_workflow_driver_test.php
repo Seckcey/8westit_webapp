@@ -4,6 +4,9 @@ declare(strict_types=1);
 function westy_repair_step(PDO $pdo, array $session): bool { return false; }
 function westy_queue_item_for_session(PDO $pdo,int $sid): ?array { return null; }
 function westy_queue_session_can_dispatch(PDO $pdo,int $sid): bool { return true; }
+// Policy persistence/revocation is exercised by the real MySQL suite; this
+// transport/provider fixture models the pre-policy permission boundary.
+function westy_policy_allows(PDO $pdo,string $capability):bool{return true;}
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/../lib/westy_workflow_policy.php';
 $root = sys_get_temp_dir() . '/mp-westy-driver-' . bin2hex(random_bytes(8));
@@ -38,8 +41,9 @@ function ai_config(): array { return ['rate_limit'=>20]; }
 function ai_enabled(): bool { global $fixture; return $fixture['enabled']; }
 function ai_assistant_approval_state(): array { global $fixture; return ['state'=>$fixture['approval'] ? 'approved' : 'stale']; }
 function ai_assistant_gate(string $state): array { return ['ok'=>$state === 'approved']; }
-function ai_resolve_selection(array $args): array { return []; }
-function ai_provider_complete(string $prompt, string $turn, array $schema, array $selection): array {
+function ai_resolve_selection(array $args): array { return ['_tenant_ai_revision'=>42]; }
+function ai_provider_complete(string $prompt, string $turn, array $schema, array $selection,?int $tenantId=null,?int $expectedRevision=null): array {
+    if($tenantId!==7||$expectedRevision!==42)throw new RuntimeException('Driver must pin tenant and AI revision');
     global $fixture;
     $fixture['provider_calls']++;
     $fixture['prompt'] = $prompt;

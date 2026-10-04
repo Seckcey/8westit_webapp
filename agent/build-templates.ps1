@@ -113,6 +113,10 @@ function Invoke-MilepostSigner([string]$ArtifactPath, [string]$ReceiptName) {
 
 Write-Host "==> Building agent ($Configuration)" -ForegroundColor Cyan
 dotnet build $proj -c $Configuration --nologo
+if ($LASTEXITCODE -ne 0) { throw 'Agent build failed.' }
+$westyBin = Join-Path $root "WestyDesktop\bin\$Configuration\net48"
+dotnet build (Join-Path $root 'WestyDesktop\WestyDesktop.csproj') -c $Configuration --nologo
+if ($LASTEXITCODE -ne 0) { throw 'Westy desktop build failed.' }
 $agentExe = Join-Path $binDir "EightWestAgent.exe"
 if (-not (Test-Path $agentExe)) { throw "Agent build output missing." }
 
@@ -132,6 +136,7 @@ New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 if ($signing) {
   Write-Host "==> [$SigningMode] Signing EightWestAgent.exe before packaging" -ForegroundColor Cyan
   Invoke-MilepostSigner -ArtifactPath $agentExe -ReceiptName 'receipt-agent-exe.json'
+  Invoke-MilepostSigner -ArtifactPath (Join-Path $westyBin 'WestyDesktop.exe') -ReceiptName 'receipt-westy-exe.json'
 }
 
 # -- RustDesk bundle - ONLY for full/both. A Lite-only build must NOT download RustDesk. --
@@ -169,9 +174,9 @@ foreach ($v in $variants) {
   $msi = Join-Path $outDir "agent-template-$v.msi"
   Write-Host "==> Building $v template" -ForegroundColor Cyan
   if ($v -eq 'full') {
-    wix build -arch x64 $wxs -ext WixToolset.Util.wixext -d BundleRustDesk=1 "-d" "EnrollDefault=$placeholder" "-d" "AgentVersion=$msiVer" -b "$binDir" -b "$instDir" -o $msi
+    wix build -arch x64 $wxs -ext WixToolset.Util.wixext -d BundleRustDesk=1 "-d" "EnrollDefault=$placeholder" "-d" "AgentVersion=$msiVer" "-d" "WestyBin=$westyBin" -b "$binDir" -b "$instDir" -o $msi
   } else {
-    wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" "-d" "AgentVersion=$msiVer" -b "$binDir" -b "$instDir" -o $msi
+    wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" "-d" "AgentVersion=$msiVer" "-d" "WestyBin=$westyBin" -b "$binDir" -b "$instDir" -o $msi
   }
   if ($LASTEXITCODE -ne 0) { throw "wix build ($v template) failed (exit $LASTEXITCODE)." }
   & $validator -MsiPath $msi -ExpectedVersion $msiVer

@@ -108,8 +108,7 @@ test('the signing manifest exists and parses', () => {
 
 test('the real manifest classifies the known artifacts with no violations', () => {
   const m = JSON.parse(read(MANIFEST_REL));
-  // The build is known to produce exactly one first-party executable.
-  const v = classifyManifest(m, ['EightWestAgent.exe']);
+  const v = classifyManifest(m, ['EightWestAgent.exe', 'WestyDesktop.exe']);
   assert.deepEqual(v, [], 'the committed manifest must have zero classification violations:\n  ' + v.join('\n  '));
 
   // Explicit spot checks the task calls out.

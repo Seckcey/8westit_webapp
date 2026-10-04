@@ -505,6 +505,12 @@ jobs:
           set -euo pipefail
           php portal/tests/westy_drafts_test.php
 
+      - name: Run desktop wire contract tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php tests/desktop_contract.php
+
       - name: Run Westy diagnostics tests (PHP, DB-free)
         shell: bash
         run: |
@@ -736,6 +742,9 @@ jobs:
           php portal/tests/alert_lifecycle_mysql_test.php
           php portal/tests/repair_execution_mysql_test.php
           php portal/tests/westy_alert_queue_mysql_test.php
+          php portal/tests/westy_capability_policy_mysql_test.php
+          php portal/tests/westy_capability_migration_mysql_test.php
+          php portal/tests/desktop_migration_mysql_test.php
           php portal/tests/alert_ignores_migration_mysql_test.php
           php portal/tests/westy_diag_followups_mysql_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
@@ -885,6 +894,15 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           dotnet build agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj -c Release --nologo
+
+      - name: Build ordinary-user Westy and verify its consent contract
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet build agent/WestyDesktop/WestyDesktop.csproj -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'Westy build failed' }
+          dotnet run --project agent/WestyDesktop.Tests/WestyDesktop.Tests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw 'Westy consent tests failed' }
 
       - name: Run the assertion harness (all 919 must pass)
         shell: pwsh

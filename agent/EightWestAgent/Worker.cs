@@ -157,6 +157,7 @@ namespace EightWest.Agent
         // or null when absent. Consumed once per MainLoop iteration by Updater.MaybeUpdate
         // and then cleared, so a no-update heartbeat clears any prior directive.
         private Dictionary<string, object> _pendingUpdate;
+        private DesktopPairingBroker _desktopPairing;
 
         public void Start()
         {
@@ -165,6 +166,7 @@ namespace EightWest.Agent
 
         public void Stop()
         {
+            try { _desktopPairing?.Dispose(); } catch { }
             try { _stop.Set(); }
             catch (Exception ex)
             {
@@ -262,6 +264,16 @@ namespace EightWest.Agent
                         if (!Enroll()) { ScheduleRetry(); return; }
                     }
 
+                    // Optional identity-only broker. It never runs UI or returns the
+                    // agent token, and startup failure cannot impair core monitoring.
+                    try
+                    {
+                        _desktopPairing?.Dispose();
+                        _desktopPairing = new DesktopPairingBroker(() => _api);
+                        _desktopPairing.Start();
+                    }
+                    catch { _desktopPairing = null; }
+
                     // MainLoop performs the first heartbeat before it starts realtime or queues
                     // either AV preflight or RustDesk optional work.
                     MainLoop();
@@ -270,6 +282,8 @@ namespace EightWest.Agent
                 catch (Exception ex)
                 {
                     RuntimeDiagnostics.Phase("worker_supervisor_failure", RuntimeDiagnostics.DescribeException(ex));
+                    try { _desktopPairing?.Dispose(); } catch { }
+                    _desktopPairing = null;
                     try { _rt?.Stop(); } catch { }
                     _rt = null;
                     if (_stop.WaitOne(TimeSpan.FromSeconds(30))) return;

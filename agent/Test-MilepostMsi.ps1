@@ -131,6 +131,26 @@ function Test-MilepostMsi {
             }
         }
 
+        if ($parents['WESTYFOLDER'] -ne 'INSTALLFOLDER') {
+            throw 'REFUSED: Westy must be installed below the protected agent directory.'
+        }
+        $westyComponents = @(Get-MpMsiRows -Database $database `
+            -Query "SELECT ``Component``,``Attributes`` FROM ``Component`` WHERE ``Directory_``='WESTYFOLDER'")
+        if ($westyComponents.Count -ne 5) { throw 'REFUSED: incomplete Westy executable/runtime components.' }
+        foreach ($row in $westyComponents) {
+            if (([int]$row.Values[1] -band 256) -eq 0) { throw 'REFUSED: a Westy component is not 64-bit.' }
+        }
+        $run = @(Get-MpMsiRows -Database $database `
+            -Query "SELECT ``Root``,``Key``,``Name``,``Value`` FROM ``Registry`` WHERE ``Component_``='cmpWestyDesktop'")
+        if ($run.Count -ne 1 -or $run[0].Values[0] -ne '2' -or
+            $run[0].Values[1] -ne 'Software\Microsoft\Windows\CurrentVersion\Run' -or
+            $run[0].Values[2] -ne '8WestWesty' -or $run[0].Values[3] -ne '"[#WestyDesktopExe]"') {
+            throw 'REFUSED: Westy logon startup must use the ordinary Explorer Run entry.'
+        }
+        $westyServices = @(Get-MpMsiRows -Database $database `
+            -Query "SELECT ``Name`` FROM ``ServiceInstall`` WHERE ``Component_``='cmpWestyDesktop'")
+        if ($westyServices.Count -ne 0) { throw 'REFUSED: Westy must not be a Windows service.' }
+
         $customActions = @(Get-MpMsiRows -Database $database `
             -Query 'SELECT `Action`,`Source`,`Target` FROM `CustomAction`')
         $flatActions = (($customActions | ForEach-Object { $_.Values -join '|' }) -join "`n")

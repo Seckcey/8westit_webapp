@@ -17,6 +17,8 @@ function repair_execution_required(PDO $pdo, ?int $agentId = null): bool
         throw $e;
     }
     if ($agentId === null) return true;
+    require_once __DIR__.'/westy_capability_policy.php';
+    if(westy_policy_read($pdo)!==null)return true;
     if (westy_queue_device_fenced($pdo,$agentId)) return true;
     $scope=cfg('repair_execution',[])['scope']??'all';
     if ($scope==='all') return true;
@@ -99,8 +101,9 @@ function repair_execution_session_authorized(PDO $pdo, int $sid, int $agentId, b
     $s=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE id=? AND tenant_id=? FOR UPDATE',[$sid,tenant_require()])->fetch(PDO::FETCH_ASSOC);
     if (!$s || (int)$s['agent_id']!==$agentId || !in_array($s['status'],['active','awaiting_approval'],true)) return false;
     $actor=tenant_query($pdo,"SELECT * FROM users WHERE id=? AND tenant_id=? AND is_active=1 AND role IN ('admin','tech') FOR UPDATE",[$s['user_id'],tenant_require()])->fetch(PDO::FETCH_ASSOC);
-    if (!$actor || !ai_enabled() || ($automatic && !in_array($actor['westy_permission'],['auto','yolo'],true))) return false;
-    $state=automation_approval_resolve(mp_lock_decisions($pdo,'assistant',MP_ASSISTANT_SUBJECT_ID),ai_assistant_fingerprint(ai_assistant_material()));
+    if (!$actor || !westy_policy_allows($pdo,'diagnostics')||!ai_enabled() || ($automatic && !in_array(westy_policy_user_level($pdo,(int)$s['user_id'],$actor['westy_permission']),['auto','yolo'],true))) return false;
+    $decisions=mp_lock_decisions($pdo,'assistant',MP_ASSISTANT_SUBJECT_ID);$fingerprint=ai_assistant_fingerprint(ai_assistant_material());
+    $state=function_exists('ai_assistant_resolve_decisions')?ai_assistant_resolve_decisions($decisions,$fingerprint):automation_approval_resolve($decisions,$fingerprint);
     if ($state!==MP_APPROVAL_APPROVED) return false;
     return westy_workflow_can_work($pdo,$sid);
 }

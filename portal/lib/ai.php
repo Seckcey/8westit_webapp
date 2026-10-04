@@ -19,6 +19,70 @@ require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/westy_credentials.php';
 require_once __DIR__ . '/tenancy.php';               // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/automation_approval.php';   // Phase 4A.8 — the assistant's activation is approval-bound
+require_once __DIR__ . '/tenant_ai/tenant_ai_client.php';
+require_once __DIR__ . '/tenant_ai/tenant_ai_provider.php';
+
+/** Every paid call resolves the authenticated/bound MSP, never an input tenant ID. */
+function ai_tenant_context(?int $tenantId = null, ?int $revision = null, string $action = 'status'): array
+{
+    try {
+        $scope = tenant_bound();
+        if ($scope === null) {
+            $actor = function_exists('current_user') ? current_user() : null;
+            if (!is_array($actor) || (int)($actor['id']??0)<1) return ['status'=>'unavailable'];
+            $scope = tenant_current();
+        }
+        if ($scope === null || $scope < 1 || ($tenantId !== null && $tenantId !== $scope)) return ['status'=>'unavailable'];
+        $config = cfg('tenant_ai', []);
+        return westy_tenant_ai_resolve(is_array($config) ? $config : [], 'milepost', (string)$scope, $action, $revision);
+    } catch (Throwable) { return ['status'=>'unavailable']; }
+}
+
+/** Only the centrally selected model is offered to an external MSP. */
+function ai_provider_catalog(): array
+{
+    $context = ai_tenant_context();
+    if (($context['status'] ?? '') === 'internal_legacy') return ai_legacy_catalog();
+    if (($context['status'] ?? '') !== 'active') return [];
+    return [$context['provider']=>['label'=>$context['provider']==='openai'?'OpenAI':'Anthropic',
+        'default_model'=>$context['model'], 'models'=>[['id'=>$context['model'],'label'=>$context['model'],
+            'efforts'=>$context['effort']===''?[]:[$context['effort']]]]]];
+}
+
+/** Browser choices cannot override the MSP owner's central selection. No credential in this value. */
+function ai_resolve_selection(array $in): array
+{
+    $context = ai_tenant_context();
+    $selection = ($context['status'] ?? '') === 'internal_legacy' ? ai_legacy_selection($in)
+        : ['provider'=>$context['provider']??'', 'model'=>$context['model']??'', 'effort'=>$context['effort']??''];
+    return $selection + ['_tenant_ai_revision'=>$context['revision']??null,
+        '_tenant_ai_status'=>$context['status']??'unavailable'];
+}
+
+function ai_enabled(): bool
+{
+    if (empty(ai_config()['enabled'])) return false;
+    $context = ai_tenant_context();
+    return ($context['status']??'') === 'active'
+        || (($context['status']??'') === 'internal_legacy' && ai_legacy_enabled());
+}
+
+/** Admission hint only. Dispatch still re-resolves; this result never carries a key. */
+function ai_tenant_readiness(int $tenantId): array
+{
+    $context = empty(ai_config()['enabled']) ? ['status'=>'disabled'] : ai_tenant_context($tenantId);
+    $public = westy_tenant_ai_public_status($context);
+    $public['ready'] = ($context['status']??'') === 'active'
+        || (($context['status']??'') === 'internal_legacy' && ai_legacy_enabled());
+    return $public;
+}
+
+function ai_provider_ready(string $provider): bool
+{
+    $context = ai_tenant_context();
+    return (($context['status']??'') === 'active' && ($context['provider']??'') === $provider)
+        || (($context['status']??'') === 'internal_legacy' && ai_legacy_provider_ready($provider));
+}
 
 /** Effective `ai` config merged over safe defaults. User-set keys win. */
 function ai_config(): array
@@ -53,7 +117,7 @@ function ai_config(): array
  * and the server-side validation of a request's selection. A config `providers.<p>.models` list REPLACES the
  * models here for that provider; `providers.<p>.default_model` overrides the default. PURE (config read only).
  */
-function ai_provider_catalog(): array
+function ai_legacy_catalog(bool $includeConfigured = true): array
 {
     $cfg  = ai_config();
     $pcfg = is_array($cfg['providers'] ?? null) ? $cfg['providers'] : [];
@@ -80,6 +144,9 @@ function ai_provider_catalog(): array
         ]],
     ];
 
+    // Approval provenance may enumerate only reviewed built-ins, never a newly
+    // injected custom model from unsigned deployment configuration.
+    if (!$includeConfigured) return $builtin;
     foreach ($builtin as $p => &$def) {
         $o = is_array($pcfg[$p] ?? null) ? $pcfg[$p] : [];
         if (isset($o['default_model']) && is_string($o['default_model']) && $o['default_model'] !== '') {
@@ -107,7 +174,7 @@ function ai_provider_catalog(): array
 /** The effective model list for a provider (config override or built-in). [] for an unknown provider. */
 function ai_provider_models(string $provider): array
 {
-    $cat = ai_provider_catalog();
+    $cat = ai_legacy_catalog();
     return isset($cat[$provider]) ? $cat[$provider]['models'] : [];
 }
 
@@ -152,9 +219,9 @@ function ai_provider_endpoint(string $provider): string
 }
 
 /** Does a provider have a usable API key configured? */
-function ai_provider_ready(string $provider): bool
+function ai_legacy_provider_ready(string $provider): bool
 {
-    return isset(ai_provider_catalog()[$provider]) && ai_provider_auth_header($provider) !== null;
+    return isset(ai_legacy_catalog()[$provider]) && ai_provider_auth_header($provider) !== null;
 }
 
 /**
@@ -163,10 +230,10 @@ function ai_provider_ready(string $provider): bool
  * effort the model doesn't accept — anything invalid falls back deterministically. PURE. Returns
  * ['provider'=>, 'model'=>, 'effort'=>] where effort '' means "send no effort parameter".
  */
-function ai_resolve_selection(array $in): array
+function ai_legacy_selection(array $in): array
 {
     $cfg = ai_config();
-    $cat = ai_provider_catalog();
+    $cat = ai_legacy_catalog();
 
     $provider = (string)($in['provider'] ?? '');
     if (!isset($cat[$provider])) $provider = (string)($cfg['provider'] ?? 'anthropic');
@@ -197,12 +264,12 @@ function ai_resolve_selection(array $in): array
  * production config that (mis)sets provider=stub without the flag falls through to "not configured".
  * With multi-provider config, the Assistant is enabled when ANY provider has a key.
  */
-function ai_enabled(): bool
+function ai_legacy_enabled(): bool
 {
     $c = ai_config();
     if (empty($c['enabled'])) return false;
     if (($c['provider'] ?? '') === 'stub') return !empty($c['allow_stub']);   // dev/test only
-    foreach (array_keys(ai_provider_catalog()) as $p) if (ai_provider_ready($p)) return true;
+    foreach (array_keys(ai_legacy_catalog()) as $p) if (ai_legacy_provider_ready($p)) return true;
     return false;
 }
 
@@ -406,7 +473,44 @@ function ai_analyze(array $in): array
  * Route to the selected provider. $sel is a validated selection from ai_resolve_selection() (null =
  * resolve from config defaults). Returns ['ok'=>bool,'data'=>array] | ['ok'=>false,'error','refusal'?].
  */
-function ai_provider_complete(string $system, string $user, array $schema, ?array $sel = null): array
+function ai_provider_complete(string $system, string $user, array $schema, ?array $sel = null,
+    ?int $tenantId = null, ?int $expectedRevision = null): array
+{
+    if (empty(ai_config()['enabled'])) return ['ok'=>false,'error'=>'AI is disabled on this application.'];
+    $sel = $sel ?? ai_resolve_selection([]);
+    $expectedRevision = $expectedRevision ?? ($sel['_tenant_ai_revision'] ?? null);
+    $context = ai_tenant_context($tenantId, $expectedRevision, 'resolve');
+    $state = $context['status'] ?? '';
+    if ($state !== 'active' && $state !== 'internal_legacy') {
+        return ['ok'=>false,'error'=>'Your MSP’s AI connection needs setup or changed. Your other tools still work.'];
+    }
+    if ($state === 'active') {
+        foreach (['provider','model','effort'] as $field) {
+            if (($sel[$field]??null) !== $context[$field]) return ['ok'=>false,'error'=>'The AI selection changed. Start a new request.'];
+        }
+        $result = westy_tenant_ai_complete($context,$system,
+            [['role'=>'user','content'=>[['type'=>'text','text'=>$user]]]],
+            ['schema'=>$schema,'max_output_tokens'=>min(16000,max(1024,(int)(ai_config()['max_tokens']??8000)))]);
+        $data = ($result['ok']??false) ? json_decode($result['text'],true) : null;
+        $receipt = ['usage'=>$result['usage']??null,'cost_micro_usd'=>$result['cost_micro_usd']??null,
+            'provider'=>$context['provider'],'model'=>$context['model'],'ai_revision'=>$context['revision']];
+        $result = is_array($data) ? ['ok'=>true,'data'=>$data]+$receipt
+            : ['ok'=>false,'error'=>'Your selected AI provider could not complete this request.']+$receipt;
+    } else {
+        $result = ai_legacy_complete($system,$user,$schema,$sel);
+    }
+    // A removal, suspension or selection change during inference cannot authorize an action.
+    $fresh = ai_tenant_context($tenantId,$context['revision'],'status');
+    if (($fresh['status']??'') !== $state || ($fresh['revision']??null) !== $context['revision']) {
+        unset($result['data']);
+        return ['ok'=>false,'error'=>'The AI connection changed while responding. Start a new request.']
+            + array_intersect_key($result,array_flip(['usage','cost_micro_usd','provider','model','ai_revision']));
+    }
+    return $result;
+}
+
+/** Existing internal provider path, entered only after exact signed ID/local binding. */
+function ai_legacy_complete(string $system, string $user, array $schema, ?array $sel = null): array
 {
     $c = ai_config();
 
@@ -418,9 +522,9 @@ function ai_provider_complete(string $system, string $user, array $schema, ?arra
         return ai_stub_complete($schema);
     }
 
-    $sel      = $sel ?: ai_resolve_selection([]);
+    $sel      = $sel ?: ai_legacy_selection([]);
     $provider = (string)$sel['provider'];
-    if (!ai_provider_ready($provider)) {
+    if (!ai_legacy_provider_ready($provider)) {
         return ['ok' => false, 'error' => 'The selected AI provider (' . $provider . ') does not have usable credentials.'];
     }
     switch ($provider) {
@@ -621,7 +725,7 @@ function ai_stub_complete(array $schema): array
 const MP_ASSISTANT_SUBJECT_ID = 1;
 
 /**
- * The assistant's non-secret material revision (config read only — no DB, no network). Contains ONLY
+ * The assistant's non-secret material revision, using the current signed tenant selection. Contains ONLY
  * provider key, resolved model id, the system prompt text, and the script-type catalog keys. Never an API
  * key, endpoint, or any other secret.
  */
@@ -641,13 +745,15 @@ function ai_assistant_material(): array
         require_once __DIR__ . '/westy_workflow_policy.php';
         $workflowPrompt = "\n" . WESTY_WORKFLOW_PROMPT . "\n" . json_encode(westy_workflow_checks(), JSON_THROW_ON_ERROR);
     }
-    return [
+    $material = [
         'provider'      => (string)$sel['provider'],
         'model'         => (string)$sel['model'],
         'system_prompt' => ai_system_prompt(),
         'diag_prompt'   => (defined('WESTY_DIAG_SYSTEM_PROMPT') ? (string)WESTY_DIAG_SYSTEM_PROMPT : '') . $workflowPrompt,
         'script_types'  => array_map(static fn ($t) => (string)$t['key'], ai_script_types()),
     ];
+    if (($sel['_tenant_ai_status'] ?? '') === 'active') $material['tenant_ai_effort'] = (string)$sel['effort'];
+    return $material;
 }
 
 /**
@@ -661,14 +767,16 @@ function ai_assistant_fingerprint(array $m): string
 {
     $types = $m['script_types'] ?? [];
     if (!is_array($types)) $types = [];
-    return mp_approval_canon([
+    $fields = [
         ['t', 'assistant'],
         ['provider', (string)($m['provider'] ?? '')],
         ['model', (string)($m['model'] ?? '')],
         ['system_prompt_sha256', hash('sha256', (string)($m['system_prompt'] ?? ''))],
         ['diag_prompt_sha256', hash('sha256', (string)($m['diag_prompt'] ?? ''))],
         ['script_types', implode(',', array_map('strval', $types))],
-    ]);
+    ];
+    if (array_key_exists('tenant_ai_effort', $m)) $fields[] = ['tenant_ai_effort', (string)$m['tenant_ai_effort']];
+    return mp_approval_canon($fields);
 }
 
 /**
@@ -702,15 +810,89 @@ function ai_assistant_gate(string $approvalState): array
 }
 
 /**
- * Current approval STATE + canonical fingerprint of the assistant subject ('assistant', sentinel id 1),
- * resolved through the Phase 4A.4 decision layer. Fail closed: unreachable/absent approval storage →
- * storage_unavailable; no decisions → unreviewed; neither is ever 'approved'. Read-only.
+ * Prove that the latest positive review differs only in a known provider/model/effort.
+ * Legacy rows contain hashes, not material snapshots. Reconstructing their exact hash
+ * with CURRENT prompts/workflows/types preserves those approvals without guessing
+ * unknown custom models or treating arbitrary stale history as consent.
  */
+function ai_assistant_prior_approval_same_behavior(array $decisions, array $material): bool
+{
+    $latest = null; $ids = [];
+    foreach ($decisions as $decision) {
+        if (!is_array($decision)
+            || !(is_int($decision['id'] ?? null) || (is_string($decision['id'] ?? null) && ctype_digit($decision['id'])))
+            || (int)$decision['id'] < 1 || isset($ids[(int)$decision['id']])
+            || !is_string($decision['fingerprint'] ?? null) || preg_match('/\A[0-9a-f]{64}\z/D', $decision['fingerprint']) !== 1
+            || !in_array($decision['decision'] ?? null, ['approved','rejected'], true)) return false;
+        $ids[(int)$decision['id']] = true;
+        if ($latest === null || (int)$decision['id'] > (int)$latest['id']) $latest = $decision;
+    }
+    if ($latest === null || $latest['decision'] !== 'approved') return false;
+    $matches = static fn(array $candidate): bool => hash_equals($latest['fingerprint'], ai_assistant_fingerprint($candidate));
+    foreach (westy_tenant_ai_catalog() as $provider => $entry) {
+        foreach ($entry['models'] as $model => $details) {
+            foreach ($details['efforts'] as $effort) {
+                $candidate = array_replace($material, ['provider'=>$provider, 'model'=>$model, 'tenant_ai_effort'=>$effort]);
+                if ($matches($candidate)) return true;
+            }
+            // The original legacy fingerprint did not contain an effort field.
+            $candidate = array_replace($material, ['provider'=>$provider, 'model'=>$model]);
+            unset($candidate['tenant_ai_effort']);
+            if ($matches($candidate)) return true;
+        }
+    }
+    foreach (ai_legacy_catalog(false) as $provider => $entry) {
+        foreach ($entry['models'] as $model) {
+            $candidate = array_replace($material, ['provider'=>$provider, 'model'=>$model['id']]);
+            unset($candidate['tenant_ai_effort']);
+            if ($matches($candidate)) return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Explicit central activation supplies initial basic approval with no history, or
+ * carries forward a proven positive review across only a known model/effort change.
+ * Current and latest historical denials, malformed/unreadable history and changed
+ * non-provider behavior retain their gate. No approval/audit rows are fabricated.
+ */
+function ai_assistant_resolve_decisions(?array $decisions, string $fingerprint, ?array &$activation = null): string
+{
+    $activation = null;
+    $state = automation_approval_resolve($decisions, $fingerprint);
+    $initial = $decisions === [] && $state === MP_APPROVAL_UNREVIEWED;
+    if (!$initial && ($state !== MP_APPROVAL_STALE || !is_array($decisions))) return $state;
+    if (preg_match('/^[0-9a-f]{64}$/D', $fingerprint) !== 1) return MP_APPROVAL_MALFORMED;
+    try {
+        $policyFile = __DIR__ . '/westy_capability_policy.php';
+        if (!function_exists('westy_policy_read') && is_file($policyFile)) require_once $policyFile;
+        if (!function_exists('westy_policy_read') || westy_policy_read(db()) === null) return $state;
+        $context = ai_tenant_context();
+        if (($context['status'] ?? '') !== 'active' || !is_int($context['revision'] ?? null) || $context['revision'] < 1) return $state;
+        if (!$initial) {
+            $material = ai_assistant_material();
+            if (!hash_equals($fingerprint, ai_assistant_fingerprint($material))
+                || !ai_assistant_prior_approval_same_behavior($decisions, $material)) return $state;
+            // A concurrent central edit during the material comparison never
+            // receives provenance for a different routing revision.
+            $fresh = ai_tenant_context(null, $context['revision']);
+            foreach (['status','revision','provider','model','effort','catalog','credential_version'] as $key)
+                if (($fresh[$key] ?? null) !== ($context[$key] ?? null)) return $state;
+        }
+        $activation = ['source' => 'tenant_ai_activation', 'revision' => $context['revision']];
+        return MP_APPROVAL_APPROVED;
+    } catch (Throwable) { return MP_APPROVAL_STORAGE; }
+}
+
+/** Read-only current activation state; unavailable storage and explicit decisions fail closed. */
 function ai_assistant_approval_state(): array
 {
     $fp = ai_assistant_fingerprint(ai_assistant_material());
-    return ['state' => automation_approval_resolve(automation_approval_decisions_for('assistant', MP_ASSISTANT_SUBJECT_ID), $fp),
-            'fingerprint' => $fp];
+    $decisions = automation_approval_decisions_for('assistant', MP_ASSISTANT_SUBJECT_ID);
+    $state = ai_assistant_resolve_decisions($decisions, $fp, $activation);
+    return ['state' => $state, 'fingerprint' => $fp,
+            'source' => $activation['source'] ?? 'approval_history', 'ai_revision' => $activation['revision'] ?? null];
 }
 
 /**
@@ -724,10 +906,12 @@ function ai_assistant_review_context(): array
     $material = ai_assistant_material();
     $fp       = ai_assistant_fingerprint($material);
     $dec      = automation_approval_decisions_for('assistant', MP_ASSISTANT_SUBJECT_ID);
-    $state    = automation_approval_resolve($dec, $fp);
+    $state    = ai_assistant_resolve_decisions($dec, $fp, $activation);
     return ['ok' => ($fp !== ''), 'kind' => 'assistant', 'id' => MP_ASSISTANT_SUBJECT_ID,
             'subject' => $material, 'script' => null, 'fingerprint' => $fp,
-            'subject_state' => $state, 'script_state' => '', 'effective_state' => $state, 'history' => $dec];
+            'subject_state' => $state, 'script_state' => '', 'effective_state' => $state, 'history' => $dec,
+            'source' => $activation['source'] ?? 'approval_history', 'ai_revision' => $activation['revision'] ?? null,
+            'explanation' => $activation ? 'Enabled by your MSP’s active AI connection. Your Westy restrictions and action approval requirements still apply.' : 'Uses the recorded approval history for this configuration.'];
 }
 
 /**

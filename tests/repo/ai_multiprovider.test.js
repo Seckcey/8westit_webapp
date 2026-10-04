@@ -104,7 +104,10 @@ test('the assistant page renders the catalog but never an API key', () => {
   assert.match(stripPhp(LIB), /function ai_provider_key\(/, 'keys must be read through the server-side helper');
   // The catalog builder must not carry api_key into its output rows.
   const code = stripPhp(LIB);
-  const cat = code.slice(code.indexOf('function ai_provider_catalog'), code.indexOf('function ai_provider_models'));
+  const start = code.indexOf('function ai_provider_catalog(');
+  const end = code.indexOf('\nfunction ', start + 1);
+  assert.ok(start >= 0 && end > start, 'locate the actual public catalog function');
+  const cat = code.slice(start, end);
   assert.ok(!cat.includes('api_key'), 'the catalog must not include api_key');
 });
 

@@ -21,7 +21,7 @@ $temp=sys_get_temp_dir().'/mp-westy-queue-'.bin2hex(random_bytes(8));
 mkdir($temp.'/lib',0700,true); mkdir($temp.'/cron',0700,true);
 $pdo=null;
 try {
-    foreach (['tenancy.php','westy_workflow.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php'] as $file) copy(__DIR__.'/../lib/'.$file,$temp.'/lib/'.$file);
+    foreach (['tenancy.php','westy_workflow.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_capability_policy.php','westy_automatic_queue.php'] as $file) copy(__DIR__.'/../lib/'.$file,$temp.'/lib/'.$file);
     copy(__DIR__.'/../cron/westy_workflow.php',$temp.'/cron/westy_workflow.php');
     queue_check(hash_file('sha256',$temp.'/cron/westy_workflow.php')===hash_file('sha256',__DIR__.'/../cron/westy_workflow.php'),'cron source runs byte-for-byte');
     file_put_contents($temp.'/lib/bootstrap.php', <<<'PHP'

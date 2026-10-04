@@ -145,6 +145,9 @@ try {
 
     & dotnet build $agentProject -c Release --nologo
     if ($LASTEXITCODE -ne 0) { throw "Agent build failed with exit code $LASTEXITCODE." }
+    $westyBin = Join-Path $repoRoot 'agent\WestyDesktop\bin\Release\net48'
+    & dotnet build (Join-Path $repoRoot 'agent\WestyDesktop\WestyDesktop.csproj') -c Release --nologo
+    if ($LASTEXITCODE -ne 0) { throw 'Westy companion build failed.' }
 
     foreach ($name in @('EightWestAgent.exe', 'SharpSnmpLib.dll')) {
         $source = Join-Path $agentBin $name
@@ -158,7 +161,7 @@ try {
         -Destination (Join-Path $bindDir 'rustdesk-setup.exe')
 
     & $wix.Source build -arch x64 $productWxs -ext WixToolset.Util.wixext `
-        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" -b $bindDir -o $x64Msi
+        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" -b $bindDir -o $x64Msi
     if ($LASTEXITCODE -ne 0) { throw "Production x64 MSI build failed with exit code $LASTEXITCODE." }
 
     & $validator -MsiPath $x64Msi -ExpectedVersion $msiVersion
@@ -206,7 +209,7 @@ try {
     # post-build validator below remains a separate negative control over a real
     # Intel MSI reconstructed from the field package.
     $guardOutput = (& $wix.Source build -arch x86 $productWxs -ext WixToolset.Util.wixext `
-        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" -b $bindDir -o $guardedX86Msi 2>&1 |
+        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" -b $bindDir -o $guardedX86Msi 2>&1 |
         Out-String)
     $guardExit = $LASTEXITCODE
     if ($guardExit -eq 0 -or (Test-Path -LiteralPath $guardedX86Msi)) {
@@ -247,7 +250,7 @@ try {
     }
     & $wix.Source build -arch x64 $rollbackWxs `
         -ext WixToolset.Util.wixext -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" `
-        -b $bindDir -o $rollbackMsi
+        '-d' "WestyBin=$westyBin" -b $bindDir -o $rollbackMsi
     if ($LASTEXITCODE -ne 0) { throw "Rollback-probe MSI build failed with exit code $LASTEXITCODE." }
     & $validator -MsiPath $rollbackMsi -ExpectedVersion $msiVersion
 

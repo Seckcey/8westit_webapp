@@ -31,10 +31,20 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
     if (!$al || !westy_workflow_allowed($al, $pdo) || $al['suite_customer_id']!==$w['customer_id']
         || (int)$al['agent_id']!==(int)$s['agent_id']) return false;
     $recipe=westy_repair_recipe((string)$al['rule_key']);
-    if (!$recipe || !westy_repair_recipe_enabled($recipe)
+    if(westy_policy_read($pdo)!==null){
+        // Legacy recursive cleanup is not the bounded customer preview recipe.
+        if(!$recipe||$recipe['catalog_key']==='maint_clear_temp')return false;
+        if($recipe['catalog_key']==='fix_restart_spooler'&&!westy_policy_allows($pdo,'print_repair'))return false;
+        if($recipe['catalog_key']==='sec_defender_update_sigs'&&!westy_policy_allows($pdo,'low_risk_actions'))return false;
+        // Per-action approval is supplied by the durable queue, never a legacy
+        // standing approval on an unattended session without a queue.
+        if(!westy_queue_item_for_session($pdo,$sid))return false;
+    }
+    if (!$recipe || !westy_repair_recipe_enabled($recipe,$pdo)
         || ($script['catalog_key']??'')!==$recipe['catalog_key']
         || ($recipe['restart'] && !westy_repair_window_open())) return false;
-    // An alert must be explicitly in this sponsor's current approved automatic-start scope.
+    if(westy_policy_read($pdo)!==null)return true;
+    // Legacy pre-policy releases retain the scoped pilot.
     foreach (westy_workflow_config()['auto_start']??[] as $policy) {
         if (($policy['enabled']??false)===true && (int)($policy['tenant_id']??0)===tenant_require()
             && (int)($policy['sponsor_user_id']??0)===(int)$s['user_id']
@@ -70,7 +80,7 @@ function westy_repair_choices(PDO $pdo, array $w): array
     if (!westy_repair_enabled()) return [];
     $al=westy_workflow_alert($pdo,(int)$w['alert_id']);
     $recipe=$al ? westy_repair_recipe((string)$al['rule_key']) : null;
-    if (!$recipe || !westy_repair_recipe_enabled($recipe)) return [];
+    if (!$recipe || !westy_repair_recipe_enabled($recipe,$pdo)) return [];
     $rows=tenant_query($pdo,"SELECT a.id FROM automations a JOIN scripts s ON s.id=a.script_id AND s.tenant_id=a.tenant_id
         WHERE a.tenant_id=? AND a.is_enabled=1 AND s.catalog_key=? ORDER BY a.id",[tenant_require(),$recipe['catalog_key']])->fetchAll(PDO::FETCH_COLUMN);
     $choices=[];
