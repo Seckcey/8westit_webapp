@@ -30,6 +30,19 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 selection="${MP_MIGRATION_SELECTION:-}"
 
+# Expanded customer recipes require their protected constraint proof before first source release.
+workspace_marker="portal/db/migrations/2026-10-04_customer_workspace_recipes.sql"
+if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$workspace_marker" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ && "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: workspace migration requires exact release identities"; exit 1; }
+  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}^{commit}" 2>/dev/null \
+    || { echo "REFUSED: accepted production commit is unavailable"; exit 1; }
+  if ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$workspace_marker" 2>/dev/null; then
+    [[ "$selection" == "customer_workspace_recipes" ]] \
+      || { echo "REFUSED: customer_workspace_recipes must be applied before the first workspace portal release"; exit 1; }
+  fi
+fi
+
 # The signup-aware dispatchers require provenance before their first code release.
 signup_marker="portal/db/migrations/2026-10-02_business_customer_signups.sql"
 if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$signup_marker" ]]; then
@@ -551,6 +564,14 @@ if [[ "$selection" == "customer_device_operations" ]]; then
   [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]]     || { echo "REFUSED: sync and hash-check the Customer device operations server migration tools for the exact target SHA first"; exit 1; }
   echo "server migration tooling sync attestation accepted"
 fi
+if [[ "$selection" == "customer_workspace_recipes" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: workspace migration requires exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST CUSTOMER WORKSPACE RECIPES TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check customer workspace server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
 if [[ "$selection" == "customer_security_orders" ]]; then
   [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]]     || { echo "REFUSED: Customer security orders migration requires the exact target SHA for server-tool verification"; exit 1; }
   expected_tooling_phrase="SYNCED MILEPOST CUSTOMER SECURITY ORDERS TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
@@ -751,6 +772,10 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
       ;;
     customer_device_operations)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST CUSTOMER DEVICE OPERATIONS MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST CUSTOMER DEVICE OPERATIONS MIGRATION'"; exit 1; }
+      ;;
+    customer_workspace_recipes)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST CUSTOMER WORKSPACE RECIPES MIGRATION" ]] \
+        || { echo "REFUSED: exact customer workspace migration confirmation required"; exit 1; }
       ;;
     customer_security_orders)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST CUSTOMER SECURITY ORDERS MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST CUSTOMER SECURITY ORDERS MIGRATION'"; exit 1; }
