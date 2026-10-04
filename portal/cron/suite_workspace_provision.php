@@ -34,7 +34,7 @@ try {
             ], $tenantId);
     }
     $pdo->commit();
-    suite_workspace_receipt($manifest, $hash, 'milepost', ['add_clients', 'install_agents', 'add_network_credentials']);
+    suite_workspace_receipt($manifest, $hash, 'milepost', ['add_clients', 'install_agents', 'add_network_credentials'], (string)$tenantId);
 } catch (Throwable $error) {
     if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack();
     fwrite(STDERR, "workspace provisioning refused\n");
