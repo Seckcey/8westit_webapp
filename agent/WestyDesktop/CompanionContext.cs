@@ -62,6 +62,7 @@ namespace EightWest.Desktop
         private async Task CheckLease()
         {
             if (!connected || !gate.Active || checkingLease || shutdown.IsCancellationRequested) return;
+            var expected = gate.Grant;
             checkingLease = true;
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token))
             {
@@ -69,7 +70,9 @@ namespace EightWest.Desktop
                 try
                 {
                     var reply = await transport.Send("lease", new { }, timeout.Token);
-                    if (reply.state != "active") Stop("session_unavailable");
+                    if (reply.state != "active" || expected == null
+                        || reply.task_id != expected.task_id || reply.epoch != expected.epoch)
+                        Stop("session_unavailable");
                 }
                 catch { Stop("connection_lost"); }
                 finally { checkingLease = false; }

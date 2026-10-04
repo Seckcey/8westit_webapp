@@ -123,6 +123,9 @@ internal static class Program
         wire["x"] = "20"; Check(!WireValidation.Action(wire), "numeric wire string refused");
         wire["x"] = 20.0; Check(!WireValidation.Action(wire), "wire float refused");
         wire["x"] = 20; wire["tenant_id"] = 7; Check(!WireValidation.Action(wire), "extra wire scope refused");
+        var lease = new Dictionary<string, object> { ["ok"] = true, ["state"] = "active", ["task_id"] = Id('b'), ["epoch"] = Id('d') };
+        Check(WireValidation.Reply(lease), "lease carries exact task and epoch");
+        lease["epoch"] = 12; Check(!WireValidation.Reply(lease), "numeric lease epoch refused");
         // A Stop waits only for the current individual OS injection, then every
         // subsequent event must be refused even if the caller holds its old epoch.
         gate = Started(); var entered = new ManualResetEventSlim(); var release = new ManualResetEventSlim();

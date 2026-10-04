@@ -100,6 +100,8 @@ dx_check(dx_denied(fn()=>$svc('start',array_replace($start,['intent'=>'different
 $identity=['session_id'=>$sid,'task_id'=>$task];$local=['task_id'=>$task,'epoch'=>$epoch];
 dx_check(dx_denied(fn()=>$svc('observe',$identity+['request_key'=>str_repeat('3',32)])),'no observe before local consent');
 $native('consent',$local+['window'=>'123','process_id'=>45,'application'=>'notepad']);
+$lease=$native('lease');
+dx_check($lease['state']==='active'&&$lease['task_id']===$local['task_id']&&$lease['epoch']===$local['epoch'],'lease bound to exact consented task and epoch');
 $request=str_repeat('3',32);$svc('observe',$identity+['request_key'=>$request]);
 dx_check($native('poll')['observe']===true,'observe delivered only after consent');
 $observation=['observation_id'=>str_repeat('4',32),'observed_at'=>time(),'window'=>'123','process_id'=>45,'application'=>'notepad',

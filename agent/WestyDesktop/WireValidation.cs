@@ -18,12 +18,12 @@ namespace EightWest.Desktop
         }
         public static bool Reply(IDictionary<string, object> value)
         {
-            var keys = new[] { "ok", "reason", "state", "grant", "action", "observe", "observation_request_id" };
+            var keys = new[] { "ok", "reason", "state", "grant", "action", "observe", "observation_request_id", "task_id", "epoch" };
             if (value == null || value.Keys.Except(keys).Any() || !value.TryGetValue("ok", out var ok) || !(ok is bool)) return false;
             if (value.TryGetValue("action", out var action) && action != null && !Action(action as IDictionary<string, object>)) return false;
             if (value.TryGetValue("grant", out var grant) && grant != null && !Grant(grant as IDictionary<string, object>)) return false;
             if (value.TryGetValue("observe", out var observe) && !(observe is bool)) return false;
-            foreach (var key in new[] { "state", "reason", "observation_request_id" })
+            foreach (var key in new[] { "state", "reason", "observation_request_id", "task_id", "epoch" })
                 if (value.TryGetValue(key, out var text) && text != null && !(text is string)) return false;
             return true;
         }

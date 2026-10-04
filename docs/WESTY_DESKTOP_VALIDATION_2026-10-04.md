@@ -9,31 +9,33 @@ The coordinator owns integration and release; the source remains a draft.
 
 | Archive | SHA-256 |
 | --- | --- |
-| server-source-v7.tgz | c0d80c73817556d13933a088f93edd8e9a5a78dbdd6d11a93bda6872ac2a4016 |
+| server-source-v8.tgz | c05e7f023d1e3cfb269e06c80a31986a8aa2052eda3ca365bc752c59ee49b099 |
 | sh-source-v7.tgz | f8e9fbdadc86e6d01e7c7e39e9ba3331884a172a3f86dec779e67648639383f9 |
-| native-source-v4.tgz | fd7354cd08a95a1fad1225eb83215c13f8be8196375ed1ff3531877745e4568c |
+| native-source-v5.tgz | 304a9d75f3eecdc723957f59e8b6807420b22ca6fa3d50944e42ebfed689e235 |
 | actual device-policy/tenancy dependency archive | 98f294d96fad7d92b8f12447b78f8fedb0c2eb339ad665f8ab229b947740d02b |
 
 Sources, command scripts and complete output are retained under
 `/tmp/westy-desktop-01a106e7` on Coastline and the task's Windows temporary
-directory. Principal outputs are `server-v7.log` and `sdk-v4.log`.
+directory. Principal outputs are `server-v8.log` and `sdk-v5.log`.
 
 ## Results
 
 * PHP wire contract: 31 assertions passed.
-* Milepost actual MySQL authority/one-use/Stop: 33 assertions passed, including
+* Milepost actual MySQL authority/one-use/Stop: 34 assertions passed, including
   cross-client/private-actor refusal, signed nonce replay, wrong native
   capability, local consent, one dispatch, exact approval, revocation, payload
-  consumption, expired-payload cleanup, capacity exhaustion and no disk fallback.
+  consumption, expired-payload cleanup, capacity exhaustion, no disk fallback,
+  and lease identity bound to the exact consented task and epoch.
 * Safeharbor return-path assertions: 9 passed; existing OIDC regression: 65 passed.
 * Safeharbor actual MySQL handoff/private binding: 19 assertions passed, including
   browser-session isolation, one-use consume, session rotation, identity erasure,
   current session-version/customer revocation, expiry and original-operation scope.
-* Native portable contract: 80 assertions passed. Both net48 projects compiled;
+* Native portable contract: 82 assertions passed. Both net48 projects compiled;
   companion had zero warnings/errors; agent had zero errors and two existing
   SNMP SHA-1 deprecation warnings. No native UI was executed by these tests.
 * Signing policy: 42 assertions passed without a certificate or signing tool.
-  Authenticode repository guards: 24 passed. Selected CI/signing/installer/delivery
+  Authenticode repository guards: 24 passed; final selected repository set: 86
+  passed. Selected CI/signing/installer/delivery
   guards passed; the historical Phase 1D-only change-set check correctly skipped.
   PowerShell parser, WiX XML and signing JSON checks passed. These do not prove
   MSI generation, actual signatures, or Windows installation behavior.
@@ -43,8 +45,8 @@ directory. Principal outputs are `server-v7.log` and `sdk-v4.log`.
 All containers ran on verified `ssh coastline`, never Docker Desktop. The task
 acquired `/tmp/8west-coastline-heavy-tests.lock` with nonblocking `flock` and
 checked MemAvailable inside the lock immediately before starting containers.
-The floor was 1,152 MiB; final DB and SDK runs reported 1,710,776 KiB and
-1,595,704 KiB respectively. Test DB used 512 MiB, PHP 256 MiB, SDK 768 MiB,
+The floor was 1,152 MiB; final DB and SDK runs reported 1,712,620 KiB and
+1,738,196 KiB respectively. Test DB used 512 MiB, PHP 256 MiB, SDK 768 MiB,
 one CPU each and memory-swap equal to memory; DB/PHP and SDK ran sequentially.
 
 The DB used a task-private internal bridge `10.204.234.0/28`, no published ports,
@@ -78,6 +80,19 @@ authentication was not bypassed or weakened. The repository secret scanner
 flagged the public cross-language digest next to a variable named `hash`; the
 test now names it `digest`, retains the exact public value, and passes unchanged
 scanner rules. Full prior output remains in the task temporary directory.
+
+Safeharbor PR 167's first PHP CI run failed the existing portal boundary guard
+because its public desktop list endpoint issued a read-only SQL query. The
+unchanged scoped query moved into the private helper in follow-up b5148c7; the
+guard remained unchanged. `sh-ci-first-failure.txt` retains the failure output.
+The handoff snapshot above predates that query-location-only change.
+
+Milepost manual test-only CI run 37208160703 at initial draft 2d177d71 passed
+the Windows agent/companion build, existing 919 assertions and real MSI
+architecture step. Lifecycle/signing and the final lease follow-up require
+their own completed exact-source CI evidence; this interim result is not a
+release claim. PR events intentionally skip native lanes in the existing CI
+policy, so a normal manual branch run is required for native package proof.
 
 ## Open integration and acceptance gates
 

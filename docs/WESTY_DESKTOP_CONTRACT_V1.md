@@ -115,6 +115,8 @@ input, Stop, lock/logout, target changes, lost authorization or network failure
 stop further input. Pausing for human review also pauses capture. Password/MFA,
 elevated and secure desktops hand control to the user; the package does not set
 UIAccess, weaken UAC, inject into SYSTEM applications, or impersonate the agent.
+The background lease carries the exact task and consent epoch; a replacement
+task cannot keep an older local grant alive merely by reporting an active state.
 
 ## Service and server seams
 

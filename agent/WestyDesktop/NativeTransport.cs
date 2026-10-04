@@ -29,6 +29,8 @@ namespace EightWest.Desktop
         public bool ok { get; set; }
         public string reason { get; set; }
         public string state { get; set; }
+        public string task_id { get; set; }
+        public string epoch { get; set; }
         public DesktopGrant grant { get; set; }
         public DesktopAction action { get; set; }
         public bool observe { get; set; }

@@ -53,7 +53,7 @@ function desktop_native_dispatch(PDO $pdo,string $capability,array $request): ar
         }
         $pdo->prepare('UPDATE desktop_interactive_sessions SET last_native_at=UTC_TIMESTAMP() WHERE tenant_id=? AND session_id=?')
             ->execute([$row['tenant_id'],$row['session_id']]);
-        if($op==='lease')return ['ok'=>true,'state'=>$row['state']];
+        if($op==='lease')return ['ok'=>true,'state'=>$row['state'],'task_id'=>$row['task_id'],'epoch'=>$row['epoch']];
         if($op==='poll')return desktop_native_poll($pdo,$row,$agent);
         if(!isset($data['task_id'],$data['epoch'])||$data['task_id']!==$row['task_id']||$data['epoch']!==$row['epoch'])
             throw new DesktopRefused('task_changed');
