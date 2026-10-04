@@ -729,6 +729,8 @@ jobs:
           legacy_root="$(mktemp -d)"
           git archive d72fd0a8ca4bed8868e7ac6c11f075b9b2da944f portal/lib portal/resources portal/public/api/jobs.php | tar -x -C "$legacy_root"
           MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_device_operations_mysql_test.php
+          MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_workspace_mysql_test.php
+          MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_workspace_restore_test.php
           php portal/tests/customer_security_orders_mysql_test.php
           php portal/tests/customer_monitoring_mysql_test.php
           php portal/tests/alert_lifecycle_mysql_test.php
@@ -903,6 +905,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           ./portal/tests/system_temp_recipe_test.ps1
+          ./portal/tests/customer_system_temp_test.ps1
 
   authenticode-readiness:
     name: Authenticode readiness

@@ -213,6 +213,7 @@ case "$MIG_ID" in
   "$MPM_ID_WESTY_ALERT_QUEUE") APPLIER="$HERE/apply_westy_alert_queue_migration.php" ;;
   "$MPM_ID_CUSTOMER_PORTAL_ENROLLMENTS") APPLIER="$HERE/apply_customer_portal_enrollments_migration.php" ;;
   "$MPM_ID_CUSTOMER_DEVICE_OPERATIONS") APPLIER="$HERE/apply_customer_device_operations_migration.php" ;;
+  "$MPM_ID_CUSTOMER_WORKSPACE") APPLIER="$HERE/apply_customer_workspace_migration.php" ;;
   "$MPM_ID_CUSTOMER_SECURITY_ORDERS") APPLIER="$HERE/apply_customer_security_orders_migration.php" ;;
   "$MPM_ID_REPAIR_RECONCILIATION") APPLIER="$HERE/apply_repair_reconciliation_migration.php" ;;
   "$MPM_ID_ALERT_IGNORES") APPLIER="$HERE/apply_alert_ignores_migration.php" ;;
@@ -248,6 +249,14 @@ fi
 if [[ "$MIG_ID" == "$MPM_ID_ALERT_IGNORES" ]]; then
   [[ -f "$APPLIER" && -f "$HERE/alert_ignores_migration_contract.php" ]] \
     || mp_die "alert ignore migration tools are absent: refused"
+fi
+
+if [[ "$MIG_ID" == "$MPM_ID_CUSTOMER_WORKSPACE" ]]; then
+  for dependency in apply_customer_workspace_migration.php customer_workspace_migration_contract.php customer_workspace_checks.json \
+      apply_customer_device_operations_migration.php customer_device_operations_migration_contract.php customer_device_operations_migration_catalog.json \
+      westy_diagnostics_migration_contract.php; do
+    [[ -f "$HERE/$dependency" && ! -L "$HERE/$dependency" ]] || mp_die "workspace migration tools are absent: refused"
+  done
 fi
 
 mpm_verify_file "$MIG_ID" "$PAYLOAD"
@@ -364,6 +373,9 @@ if [[ "$MODE" == "audit" ]]; then
     mp_log "  scope        : all six tables, columns, indexes, composite foreign keys and check constraints are verified by the checksum-pinned applier; $TABLE is the pinned anchor only"
   elif [[ "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ]]; then
     mp_log "  action       : would add the nullable diagnostic workflow marker and exact workflow ledger after verified backup; no work, approval, ticket, or invoice created"
+  elif [[ "$MIG_ID" == "$MPM_ID_CUSTOMER_WORKSPACE" ]]; then
+    mp_log "  action       : would atomically expand four customer-operation CHECKs, preserving every row; requires exact receipted predecessor, external write freeze/restore proof, verified backup and pre-DDL intent"
+    mp_log "  scope        : no command, cleanup, activation or application deployment; unreceipted post-DDL state refuses automatic replay"
   elif [[ "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" ]]; then
     mp_log "  action       : would CREATE the two additive tenant-owned Android enterprise mapping and device tables after a verified backup"
     mp_log "  scope        : both tables, every column/index/foreign key, and the empty S0/S2 transition are checksum-pinned; no enterprise, device, enrollment token, command, job, or activation is created"
@@ -386,6 +398,7 @@ pre_field() { printf '%s' "$PRE_JSON" | "$MP_PHP" -r '$j=json_decode(stream_get_
 PRE_EXISTS="$(pre_field table_exists)"
 PRE_SCHEMA_OK="$(pre_field schema_ok)"
 PRE_ROWS="$(pre_field row_count)"
+PRE_DATA_SHA256="$(pre_field data_sha256)"
 PRE_COLUMN="$(pre_field column_exists)"
 PRE_COLUMN_OK="$(pre_field column_ok)"
 PRE_PARTIAL_CREATE_OK="$(pre_field partial_create_ok)"
@@ -1723,6 +1736,20 @@ elif [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" ]]; then
   else
     mp_die "REFUSED: Westy diagnostics follow-ups recovery state is not an admitted S0 state without a receipt - manual review required"
   fi
+elif [[ "$MIG_ID" == "$MPM_ID_CUSTOMER_WORKSPACE" ]]; then
+  if (find_strong_migration_receipt "$MIG_ID" >/dev/null); then
+    [[ "$PRE_RECOVERY_STATE" == "W1" && "$PRE_EXISTS" == "true" && "$PRE_SCHEMA_OK" == "true" \
+       && "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+       && "$PRE_ROWS" =~ ^[0-9]+$ && "$PRE_DATA_SHA256" =~ ^[0-9a-f]{64}$ ]] \
+      || mp_die "REFUSED: receipted workspace schema drift; retain receipts and backup"
+    mp_log "MIGRATION ALREADY APPLIED: exact workspace schema and matching protected receipt; customer history preserved."
+    exit 0
+  fi
+  [[ "$PRE_RECOVERY_STATE" == "W0" && "$PRE_EXISTS" == "true" && "$PRE_SCHEMA_OK" == "false" \
+     && "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+     && "$PRE_ROWS" =~ ^[0-9]+$ && "$PRE_DATA_SHA256" =~ ^[0-9a-f]{64}$ ]] \
+    || mp_die "REFUSED: workspace migration requires exact predecessor; unreceipted post-DDL state needs manual review, never replay"
+  verify_receipted_prerequisite "$MPM_ID_CUSTOMER_DEVICE_OPERATIONS" "Customer device operations" >/dev/null
 elif [[ "$MIG_ID" == "$MPM_ID_CUSTOMER_DEVICE_OPERATIONS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_SECURITY_ORDERS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_PORTAL_ENROLLMENTS" || "$MIG_ID" == "$MPM_ID_WESTY_ALERT_QUEUE" || "$MIG_ID" == "$MPM_ID_NATIVE_AGENT_OPERATIONS" || "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_OPERATIONS" || "$MIG_ID" == "$MPM_ID_UNIFI_NETWORK" || "$MIG_ID" == "$MPM_ID_UNIFI_ACCOUNT_SITES" ]]; then
   if (find_strong_migration_receipt "$MIG_ID" >/dev/null); then
     [[ "$PRE_RECOVERY_STATE" == "S2" && "$PRE_EXISTS" == "true" && "$PRE_SCHEMA_OK" == "true" \
@@ -1907,7 +1934,7 @@ fi
 # retain their frozen rules. The marker is evidence, not authority: recovery also requires the migration's
 # exact safe live state (the Mine-index I1 path may be populated because its ALTER preserves rows). A partial
 # resumable migration reuses its already-verified original marker/backup.
-if [[ ( "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" \
+if [[ ( "$MIG_ID" == "$MPM_ID_CUSTOMER_WORKSPACE" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" \
         || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" \
         || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" \
         || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" \
@@ -1973,7 +2000,14 @@ JSON
 fi
 
 # ── Apply the pinned additive DDL, then verify its exact migration-specific post-state. ─────────────────
-APPLY_JSON="$("$MP_PHP" "$APPLIER" apply --portal-root "$CONFIG_PORTAL" --migration-file "$PAYLOAD")" \
+APPLIER_EXTRA_ARGS=()
+if [[ "$MIG_ID" == "$MPM_ID_CUSTOMER_WORKSPACE" ]]; then
+  # Recheck the pre-backup content under the advisory lock; external writer freeze remains required.
+  APPLIER_EXTRA_ARGS=(--receipt "$MP_BACKUP_ROOT/milepost-workspace-apply-$TS-$TARGET_SHA.jsonl"
+    --expect-rows "$PRE_ROWS" --expect-data-sha256 "$PRE_DATA_SHA256"
+    --confirm 'APPLY REVIEWED WORKSPACE CONSTRAINTS UNDER WRITE FREEZE')
+fi
+APPLY_JSON="$("$MP_PHP" "$APPLIER" apply --portal-root "$CONFIG_PORTAL" --migration-file "$PAYLOAD" "${APPLIER_EXTRA_ARGS[@]}")" \
   || mp_die "migration apply failed — the verified backup is preserved at $(basename "$BACKUP_FILE")"
 # shellcheck disable=SC2016  # single-quoted PHP code (PHP variables, not shell) passed to php -r
 apply_ok="$(printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '$j=json_decode(stream_get_contents(STDIN),true);echo ($j["ok"]??false)?"true":"false";')"
@@ -1981,6 +2015,17 @@ apply_ok="$(printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '$j=json_decode(stream_get_
 apply_rows="$(printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '$j=json_decode(stream_get_contents(STDIN),true);echo (string)($j["row_count"]??"");')"
 if [[ "$apply_ok" != "true" ]]; then
   mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
+fi
+if [[ "$MIG_ID" == "$MPM_ID_CUSTOMER_WORKSPACE" ]]; then
+  # shellcheck disable=SC2016
+  printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '
+    $j=json_decode(stream_get_contents(STDIN),true);
+    exit(($j["recovery_state"]??"")==="W1" && ($j["schema_ok"]??false)===true
+      && ($j["drift"]??true)===false && ($j["prerequisites_ok"]??false)===true
+      && ($j["table_exists"]??false)===true && ($j["partial_create_ok"]??true)===false
+      && (string)($j["row_count"]??-1)===$argv[1] && ($j["data_sha256"]??"")===$argv[2] ? 0 : 1);
+  ' "$PRE_ROWS" "$PRE_DATA_SHA256" \
+    || mp_die "workspace migration postflight failed; retain write freeze, intent and verified backup"
 fi
 if [[ "$MIG_ID" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" ]]; then
   # Do not reduce this populated, row-preserving ALTER to the legacy zero-row check below. Require the full
@@ -2208,7 +2253,9 @@ fi
 RECEIPT_FILE="$(write_migration_receipt "$TS" "$(basename "$BACKUP_FILE")" "$BACKUP_SHA" "${RECOVERY_INTENT_TARGET:-$TARGET_SHA}")" \
   || mp_die "could not write the migration receipt"
 
-if [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
+if [[ "$MIG_ID" == "$MPM_ID_CUSTOMER_WORKSPACE" ]]; then
+  mp_log "MIGRATION APPLIED: exact workspace CHECKs verified; $apply_rows customer-operation rows and content digest preserved; activation remains separate."
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
   mp_log "MIGRATION APPLIED: $TABLE subject_type widened with 'assistant' (schema verified exact; ${apply_rows:-0} existing rows preserved)."
 elif [[ "$MIG_ID" == "$MPM_ID_PHASE6_1C" ]]; then
   mp_log "MIGRATION APPLIED: $TABLE.isolated added and tool_actions seeded disabled (schema verified exact; all existing rows preserved)."

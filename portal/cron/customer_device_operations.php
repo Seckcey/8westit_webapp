@@ -11,7 +11,7 @@ $failed=0;
 try {
     $p=db();
     $run=mp_run_active_tenants($p,static function()use($p,&$failed):void{
-        $ids=tenant_query($p,"SELECT id FROM customer_device_operations WHERE tenant_id=? AND parent_id IS NULL AND state IN ('queued','verifying') ORDER BY id LIMIT 50",[tenant_require()])->fetchAll(PDO::FETCH_COLUMN);
+        $ids=tenant_query($p,"SELECT id FROM customer_device_operations WHERE tenant_id=? AND parent_id IS NULL AND state IN ('queued','verifying','cancel_requested') ORDER BY id LIMIT 50",[tenant_require()])->fetchAll(PDO::FETCH_COLUMN);
         foreach ($ids as $id) {
             try { mp_co_reconcile_one($p,(int)$id,time()); } catch (Throwable) { $failed++; }
         }
