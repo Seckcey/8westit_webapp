@@ -130,10 +130,14 @@ function desktop_native_poll(PDO $pdo,array $row,array $agent): array
         if($action['state']==='queued'){
             try{desktop_execution_clear($pdo,$row,json_decode($action['action_json'],true,8,JSON_THROW_ON_ERROR));}
             catch(DesktopRefused|CustomerPortalRefused $error){
-                desktop_transient_forget($action['action_payload']);
+                // Cleanup failure must not roll the refusal back into a queued
+                // command that could dispatch after the conflict clears.
+                $cleanupFailed=false;
+                try{desktop_transient_forget($action['action_payload']);}catch(Throwable){$cleanupFailed=true;}
                 $pdo->prepare("UPDATE desktop_interactive_actions SET state='refused',action_payload=NULL,result_json=?,finished_at=UTC_TIMESTAMP() WHERE tenant_id=? AND action_id=? AND state='queued'")
                     ->execute([json_encode(['state'=>'refused','reason'=>$error->reason],JSON_THROW_ON_ERROR),$row['tenant_id'],$action['action_id']]);
                 desktop_event($pdo,$row,'action_refused',['reason'=>$error->reason],$action['action_id']);
+                if($cleanupFailed)desktop_event($pdo,$row,'transient_cleanup_required',[],$action['action_id']);
                 return ['ok'=>true,'state'=>'active'];
             }
             try{$payload=desktop_transient_take((string)$action['action_payload']);}

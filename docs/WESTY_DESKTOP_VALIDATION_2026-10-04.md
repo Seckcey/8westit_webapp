@@ -17,11 +17,13 @@ remain drafts. No Windows test machine has been assigned by Frankie.
 | sh-overlay-v9.tgz (handoff27 and protected20) | c55d3b2b046ea76b6e6160c77cf6cb0e0961a265ec1ce902f01181198ef19754 |
 | sh-overlay-v10.tgz (final orphan-receipt refusal) | 820557f889c59edfb77559f40cc2898101630961b9753b00a99640b28af99856 |
 | native-source-v7.tgz | 2dec190e69f5a9763c54ac69247c063d97f5f857b8b7e071c9c92c64490caf20 |
+| desktop-refusal-v17.tgz (two-file follow-up over v16) | 0621b0174e04df892af32cb8c1cdff9fc3e39ac08c442d1d9730e4334cdca61e |
+| desktop-complete-overlay-v18.tgz (all desktop changes from original base) | d01771dea996254c3149867b6e485b84c8759ff9029b780dd2995b76dbf3d4be |
 
 Sources, command scripts and full outputs are retained under
 `/tmp/westy-desktop-01a106e7` on Coastline and the corresponding task directory
 on Windows. Principal outputs: `server-v13.log`, `server-v15.log`,
-`server-v16.log`, and `sdk-v7.log`. Text archives use LF bytes explicitly;
+`server-v16.log`, `server-v18.log`, and `sdk-v7.log`. Text archives use LF bytes explicitly;
 Windows Git archives require `git -c core.autocrlf=false archive` so pinned SQL
 bytes match the committed payload. Overlays contain only this worker's changes
 and explicitly handed-off spans, applied over the named dependency snapshot.
@@ -29,7 +31,7 @@ and explicitly handed-off spans, applied over the named dependency snapshot.
 ## Results
 
 * PHP wire contract: 31 assertions passed.
-* Milepost actual MySQL authority: 63 passed. Includes tenant/private actor,
+* Milepost actual MySQL authority: 67 passed at v18. Includes tenant/private actor,
   one-use pairing, consent/lease identity, exact approval, revoked/expired
   authority, immediate Stop erasure, claimed outcome uncertainty, 90-day new
   metadata cleanup, private volatile payload consumption/capacity/no disk
@@ -72,7 +74,7 @@ All containers ran on verified `ssh coastline`, never Docker Desktop. Each
 packet acquired `/tmp/8west-coastline-heavy-tests.lock` with nonblocking flock
 and checked MemAvailable immediately before starting containers. Floor:
 1,152 MiB; protected v15 reported 1,742,500 KiB, final SDK v7 1,462,428 KiB,
-and final DB v16 reported 1,604,308 KiB.
+and final DB v16 reported 1,604,308 KiB; authority v18 reported 1,649,296 KiB.
 DB was limited to 512 MiB, PHP to 256 MiB, SDK to 768 MiB; one CPU each and
 memory-swap equal to memory. DB/PHP and SDK ran sequentially. Windows remained
 an editor and browser host.
@@ -125,6 +127,10 @@ file is retained. Source archives and logs remain for review.
   before /bin/bash existed. No Docker command/container ran locally and no
   WSL/Docker settings changed. Subsequent shell tests explicitly used Git Bash;
   heavy tests remained on Coastline.
+* Authority v17 used a dependency base plus an incremental desktop overlay that
+  omitted the previously committed desktop contract helper. The complete v18
+  desktop delta from original base 5c7ffc over device af096ec corrected the
+  fixture assembly; all 67 authority checks then passed.
 
 Milepost manual test-only CI run 37208160703 at initial draft 2d177d71 passed
 native agent/companion builds, 919 existing and 80 desktop assertions, actual
@@ -132,6 +138,21 @@ MSI architecture and ephemeral signing/package/upgrade/repair/rollback lanes.
 Overall CI was red on repository guards, subsequently repaired in source.
 This old-head native evidence is not final-head approval. PR events intentionally
 skip native lanes; a manual branch run is required for current package proof.
+
+Manual run 37211858650 at e1b5773 passed Windows agent/companion assertions and
+Authenticode readiness, including real MSI architecture, ephemeral signatures,
+packaged executable comparison and cross-architecture lifecycle. Linux/macOS,
+browser, PHP lint and ShellCheck also passed. The component DB job refused the
+absent device dependency `westy_capability_policy_mysql_test.php`; aggregate
+integration must supply the frozen device files and run the full suite. The
+subsequent refusal-cleanup repair changes PHP only; native/installer bytes are
+unchanged. This package evidence still does not establish interactive usability.
+
+Read-only device review found that a temporary-store cleanup error could roll a
+conflict refusal back to queued. The follow-up catches cleanup errors, retains
+terminal refusal with a metadata-only cleanup-needed event, and tests recovered
+storage plus cleared conflict without replay. All 67 actual-DB checks passed,
+including metadata-only cleanup evidence and later abandoned-payload pruning.
 
 ## Open integration and acceptance gates
 
@@ -147,8 +168,9 @@ skip native lanes; a manual branch run is required for current package proof.
 * Agent 1.26.0 is provisionally reserved after integration. Current source still
   uses 1.25.2; never publish a different same-version MSI. No target-version or
   production delivery artifact changed.
-* Exact final-head hosted Windows package/signing lifecycle proof is pending.
-  Ephemeral CI signing is separate from production signing and real installation.
+* Aggregate final-head hosted Windows package/signing lifecycle proof is pending.
+  Component native evidence above must be matched to that integrated tree;
+  ephemeral signing is separate from production signing and real installation.
 * Frankie must name an isolated Windows machine for genuine standard-user
   companion/SSO/browser navigation, screenshot/input/Stop, delayed approval,
   target refresh, multiuser/lock/UAC, restart and uninstall acceptance. No VM

@@ -140,10 +140,19 @@ dx_check($svc('result',$identity+['action_id'=>$delivered['action_id']])['state'
 dx_check(dx_denied(fn()=>$native('result',$result)),'result cannot replay');
 $conflictKey=str_repeat('c',32);$blocked=$svc('action',$identity+['request_key'=>$conflictKey,'action'=>$parameters]);
 $p->exec("UPDATE jobs SET status='running',exit_code=NULL,finished_at=NULL WHERE id=1");
-dx_check(!isset($native('poll')['action']),'conflict appearing after queue prevents native claim');
+$blockedPayload=$p->query("SELECT action_payload FROM desktop_interactive_actions WHERE state='queued'")->fetchColumn();
+$GLOBALS['CONFIG']['desktop_companion']['volatile_directory']=$root;
+try{
+    dx_check(dx_denied(fn()=>desktop_transient_forget($blockedPayload)),'invalid volatile directory really prevents cleanup');
+    dx_check(!isset($native('poll')['action']),'conflict appearing after queue prevents native claim even when cleanup fails');
+}finally{$GLOBALS['CONFIG']['desktop_companion']['volatile_directory']=$original;}
 dx_check($svc('result',$identity+['action_id'=>$blocked['action_id']])['state']==='refused','queued conflict has a terminal refusal receipt');
+dx_check((int)$p->query("SELECT COUNT(*) FROM desktop_interactive_events WHERE event='transient_cleanup_required'")->fetchColumn()===1,'cleanup failure records content-free recovery evidence');
 $p->exec("UPDATE jobs SET status='done',exit_code=0,finished_at=UTC_TIMESTAMP() WHERE id=1");
 dx_check($svc('action',$identity+['request_key'=>$conflictKey,'action'=>$parameters])['state']==='refused','cleared conflict cannot replay refused request');
+dx_check(!isset($native('poll')['action']),'recovered storage and cleared conflict never dispatch the original request');
+touch(desktop_transient_directory().'/'.$blockedPayload,time()-31);
+dx_check(desktop_transient_prune()===1,'recovered volatile cleanup removes the abandoned payload');
 $p->exec("INSERT INTO westy_diag_sessions VALUES(7,1,1,'active',NULL,NULL)");
 dx_check(dx_denied(fn()=>$svc('action',$identity+['request_key'=>str_repeat('d',32),'action'=>$parameters])),'active same-device support session prevents mutation');
 $read=$svc('action',$identity+['request_key'=>str_repeat('f',32),'action'=>$readAction]);
