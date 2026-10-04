@@ -1,0 +1,61 @@
+{
+  "kind": "milepost-private-companion-acceptance-plan",
+  "schemaVersion": 1,
+  "status": "preparation-only",
+  "targetComputer": "8WV-FRANKIE",
+  "sourceBaseCommit": "e68b28abfd0214a70d356af0dd9f1d43c1a7f427",
+  "sourceBranch": "codex/westy-private-1260-01a106e7",
+  "nativeOwnerThread": "01a106e7-14e7-7bb2-b784-6f1b72ea2120",
+  "releaseOwnerThread": "01a0d6b7-18cb-7741-bc4c-5189ff6a2b24",
+  "authorization": {
+    "sourcePreparation": true,
+    "build": false,
+    "sign": false,
+    "install": false,
+    "publish": false,
+    "mergeToShippingMain": false,
+    "changeAcceptedTargets": false,
+    "changeTrustStores": false
+  },
+  "candidate": {
+    "agentVersion": "1.26.0",
+    "msiVersion": "1.26.0.0",
+    "companionVersion": "0.1.0",
+    "architecture": "x64",
+    "variant": "Full",
+    "artifactSha256": null,
+    "signingProvider": "ArtifactSigning",
+    "signingMode": "Production",
+    "requireSameNativeSigner": true,
+    "requireValidWindowsTrust": true,
+    "requireRfc3161Timestamp": true,
+    "preserveVendorSignatures": true,
+    "usePublicReleaseWorkflow": false
+  },
+  "rollback": {
+    "agentVersion": "1.24.0",
+    "sourceCommit": "23e64baecd3714a6013c77668ac459774f075973",
+    "variant": "Full",
+    "productCode": "{1F78E437-9E42-4E4B-BA32-7F570866D763}",
+    "upgradeCode": "{7B3F2A14-9C6E-4D2B-AE51-8F0C2D6A1E90}",
+    "msiSha256": "7650753f59cc357d27cb70dbb4eaa426e7d1e4bfa1205829641025f1f5a309a3",
+    "msiBytes": 24653824,
+    "agentExeSha256": "43a15b5e173a73d44f1a790f9880c5919cf18b590516eae919be00f43cf3a7b7",
+    "signerThumbprint": "1D1AA624A7778862FEDE65BB038994308AE0A41C",
+    "cachedMsi": "C:\\WINDOWS\\Installer\\1d28039.msi",
+    "retainedServerMsi": "/srv/8west/apps/milepost/current/installers/agent-template-full.msi",
+    "failedUpgrade": "Use Windows Installer transaction rollback; verify original service, files, registration and identity afterward.",
+    "postCommitRecovery": "A successful newer install cannot be reversed by an automatic downgrade. Removal, reinstall, protected local identity restoration and service impact require a separate approved recovery procedure.",
+    "automaticUninstallOrReboot": false
+  },
+  "requiredExecutionHandoff": [
+    "Coordinator reviews the exact candidate commit, raw diff and SHA-256 source archive; version preparation does not authorize shipping-main integration.",
+    "Coordinator establishes a supported protected signing session using the existing approved ArtifactSigning identity. This access is unresolved: the existing sign-release.yml accepts only shipping main and builds Both. Do not bypass its guards, alter federation or assume ambient access; credentials and private keys never enter this plan or task outputs.",
+    "After explicit build/sign authorization, build from the clean reviewed commit with agent/build-templates.ps1, Variant Full, SigningMode Production, Provider ArtifactSigning, exact BuildCommitSha and private ReceiptDir. Do not invoke sign-release.yml or Variant Both.",
+    "Sign both native executables before packaging, then the full MSI. Verify SHA-256 signatures, timestamps, actual identical signer thumbprints on both native peers, x64 MSI version and extracted executable equality. Preserve vendor signatures.",
+    "Capture the candidate commit and source archive digest, tool/dependency versions, agent and companion product versions, signed file sizes and SHA-256 digests, signer and timestamp receipts. BuildCommitSha in a receipt alone does not prove binary provenance.",
+    "Keep all candidate output private. Do not overwrite accepted 1.25.2 targets, pins, installer delivery files, evidence or configuration. Transfer unchanged approved bytes directly to the assigned laptop with independent hash/signature verification.",
+    "Before installation, receive backend-ready confirmation and preserve the exact verified full 1.24 recovery MSI plus protected laptop-local identity, configuration, ACL and service recovery material without exposing secret values.",
+    "Laptop operations owner follows the separately approved install and recovery window, preserves client 12 and existing support work, and leaves all consent, password, MFA and UAC decisions to Frankie."
+  ]
+}
