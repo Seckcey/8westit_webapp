@@ -39,15 +39,18 @@ const CLASSES = new Set([
 // desktop helper cannot make another endpoint authenticated.
 function desktopAuthClass(endpoint, src) {
   if (/require_agent\(|require_service\(|mp_cp_auth\(|mp_mobile_auth\(/.test(src)) return null;
+  const parsed = src.indexOf('$request=desktop_http_request($body);');
+  const gate = src.indexOf('desktop_http_cleanup_gate(');
+  if (parsed < 0 || gate <= parsed) return null;
   if (endpoint === 'api/desktop_native.php' && /HTTP_AUTHORIZATION/.test(src)
       && /desktop_http_body\(4000000\)/.test(src)
-      && /desktop_native_dispatch\(db\(\),\$matches\[1\],desktop_http_request\(\$body\)\)/.test(src)) {
+      && src.indexOf('desktop_native_dispatch(db(),$matches[1],$request)') > gate) {
     return 'desktop-native-capability';
   }
   if (endpoint === 'api/svc/desktop_sessions.php'
       && /desktop_http_body\(16384\)/.test(src)
       && /desktop_service_auth\(db\(\),\$body,\$_SERVER,time\(\)\)/.test(src)
-      && /desktop_service_dispatch\(db\(\),desktop_http_request\(\$body\)\)/.test(src)) {
+      && src.indexOf('desktop_service_dispatch(db(),$request)') > gate) {
     return 'desktop-session-service';
   }
   return null;
@@ -60,6 +63,9 @@ test('desktop auth recognition is closed to its reviewed routes and complete bou
     assert.equal(desktopAuthClass('api/unreviewed.php', src), null);
     assert.equal(desktopAuthClass(endpoint, src + '\nrequire_service();'), null);
     assert.equal(desktopAuthClass(endpoint, src.replace(/desktop_http_body/g, 'unchecked_body')), null);
+    assert.equal(desktopAuthClass(endpoint, src.replace(/desktop_http_request/g, 'unchecked_request')), null);
+    assert.equal(desktopAuthClass(endpoint, src.replace(/desktop_http_cleanup_gate/g, 'unchecked_readiness')), null);
+    assert.equal(desktopAuthClass(endpoint, src.replace(/HTTP_AUTHORIZATION|desktop_service_auth/g, 'unchecked_auth')), null);
     assert.equal(desktopAuthClass(endpoint, src.replace(/desktop_(native|service)_dispatch/g, 'unchecked_dispatch')), null);
   }
 });

@@ -1,5 +1,6 @@
 <?php
 /** Run every minute through the deployment-owned app-user cleanup service.
+ * Fixed target: /srv/8west/apps/milepost/current/cron/desktop_transient_prune.php
  * See docs/WESTY_DESKTOP_CLEANUP_OPERATIONS.md; direct cron invocation alone
  * does not produce the required readiness receipt. No payload backups.
  */
