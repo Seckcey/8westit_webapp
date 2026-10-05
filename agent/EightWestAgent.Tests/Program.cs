@@ -2484,7 +2484,7 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.25.2", "the agent reports version 1.25.2 (Bitdefender 2D installer: downloader switch + kept file name)");
+            Assert(Worker.Version == "1.26.1", "the agent reports private acceptance version 1.26.1 (Westy companion launch update)");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
