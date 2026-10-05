@@ -91,9 +91,7 @@ namespace EightWest.Agent
                 if (count == buffer.Length || buffer[count-1] != 10) return;
                 var json = new JavaScriptSerializer { MaxJsonLength = 8192, RecursionLimit = 8 };
                 var request = json.Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(buffer, 0, count));
-                if (request.Count != 2 || !request.TryGetValue("contract", out var contract)
-                    || !(contract is string) || (string)contract != "westy-desktop-v1"
-                    || !request.TryGetValue("action", out var action) || !(action is string) || (string)action != "pair") return;
+                if (!DesktopPairingProtocol.Allows(request)) return;
                 var watch = Stopwatch.StartNew();
                 var api = client();
                 if (api == null || !api.TryPostBounded("/api/desktop_pair.php", new Dictionary<string, object> {

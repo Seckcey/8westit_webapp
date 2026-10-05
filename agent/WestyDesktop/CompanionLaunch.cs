@@ -26,7 +26,7 @@ namespace EightWest.Desktop
                 case "broker_unavailable":
                     return "The Milepost service is unavailable. Ask your support team to check the agent, then try again.";
                 case "peer_signature": case "peer_publisher": case "peer_path": case "peer_session":
-                case "peer_unreadable": case "peer_file": case "peer_reparse": case "broker_unverified":
+                case "peer_unreadable": case "peer_file": case "peer_reparse": case "broker_unverified": case "peer_service":
                 case "pairing_invalid": case "invalid_response":
                     return "Westy could not verify this computer connection. Contact your support team.";
                 case "capability_disabled": case "policy_unavailable": case "needs_setup":
