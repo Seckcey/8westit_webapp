@@ -193,6 +193,15 @@ nonzero cron status so an operator can resolve backlog. Legacy agent and repair
 ledgers are unaffected. Cleanup must be installed and its exit status monitored
 before enabling desktop control; an overdue sweep is not successful erasure.
 
+The [local cleanup runbook](WESTY_DESKTOP_CLEANUP_OPERATIONS.md) owns the fixed
+app-user systemd jobs, persistent exact 16 MiB `noswap` mount and bounded metadata
+receipts. Both applications refuse new desktop activity unless both jobs have
+two consecutive successful completions and receipts at most 90 seconds old from
+this boot. Failure, full batches and stale completion evidence close admission;
+real successful cleanup restores it. Stop, state and completed execution receipts
+remain available under their existing authorization, without fresh observations
+during cleanup failure. Source inclusion does not prove these jobs are installed.
+
 Safeharbor adapter return values are deliberately separate: `public_result`
 may be persisted and shown, while `private_observation` and `image_png` are
 provider-only transient input. Never pass the entire return value to a generic

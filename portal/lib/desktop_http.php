@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/desktop_contract.php';
+require_once __DIR__.'/desktop_cleanup_readiness.php';
+function desktop_http_cleanup_gate(string $operation):void
+{
+    if(!in_array($operation,['stop','state','result'],true)&&!desktop_cleanup_available())
+        throw new DesktopRefused('cleanup_unavailable',503);
+}
 function desktop_http_headers(): void
 {
     header('Cache-Control: no-store, private');header('Pragma: no-cache');

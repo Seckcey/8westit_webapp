@@ -1,7 +1,7 @@
 <?php
-/** Run every minute using the app user. No screenshot/typed-payload backups.
- * After reviewed installation only:
- * * * * * * php /srv/8west/apps/milepost/current/cron/desktop_transient_prune.php
+/** Run every minute through the deployment-owned app-user cleanup service.
+ * See docs/WESTY_DESKTOP_CLEANUP_OPERATIONS.md; direct cron invocation alone
+ * does not produce the required readiness receipt. No payload backups.
  */
 declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
