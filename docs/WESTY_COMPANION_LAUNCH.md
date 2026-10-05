@@ -97,8 +97,18 @@ Windows workflow. No native companion test runs on the user's laptop.
 
 ## Remaining release and human acceptance
 
-A later signed replacement needs a coordinator-selected version above private
-1.26.0. This PR does not reissue a version, enable signing or authorize installation.
+The agent project and runtime fallback now declare **1.26.1**, with MSI version
+**1.26.1.0**, for a private acceptance update above the installed private 1.26.0
+on **8WV-FRANKIE**. It includes the companion launch correction merged in PR #595
+at `f9f56b4aa9a6d627a631c588fa18f9ee615a27e9`. The companion's separate assembly
+version remains 0.1.0. The official release-signing workflow requires its requested
+agent version to match all three committed source declarations exactly.
+
+This version preparation does not sign artifacts, publish public installers,
+authorize installation or establish endpoint acceptance. The coordinator retains
+integration, release and human acceptance ownership; the prior private 1.26.0
+signing authorization remains closed and unchanged.
+
 On a separately authorized endpoint, verify the actual hostname, MSI identity,
 Westy subtree and Run entry first. Then check ordinary-user Start/tray/taskbar
 launch, close/reopen and a second shortcut click without UAC.
