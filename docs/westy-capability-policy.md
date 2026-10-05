@@ -38,6 +38,14 @@ The fixed protected migration selection is `westy_capability_policy`. Its contra
 
 The first completed release requires this selection. The exact migration phrase is `APPLY MILEPOST WESTY CAPABILITY POLICY MIGRATION`; the tooling attestation is `SYNCED MILEPOST WESTY CAPABILITY POLICY TOOLS FOR <target SHA>`. Install the target's receiver tooling outside the application root before invoking its fixed package. Database-only staging uses the existing `migrate` release mode. Existing migration identities, checksums, receipts and gates remain unchanged. The release owner must retain the established lock, write freeze, verified backup and rollback, exact candidate verification, and ordering with tenant-AI and desktop prerequisites.
 
+For the first capability/desktop migration-only window from exact old `5c7ffc0`,
+the [affected-writer acceptance procedure](WESTY_MIGRATION_WRITER_BOUNDARY.md)
+defines that freeze as proven, maintained closure of all six-table writers.
+It requires complete runtime/scheduler/database writer inventories and a real
+scratch restore, not table absence alone or a blanket app outage. Normal polling
+and result delivery remain available. Its proof ends before new-source exposure;
+the later source transition needs a separately reviewed writer/reopening plan.
+
 `portal/db/modules/westy_capability_policy.json` is the canonical post-prerequisite module manifest. It references that same authoritative SQL and catalog, with no duplicate table definitions. Its fresh-namespace check obtains complete prerequisite definitions from the existing canonical base/tenancy/diagnostics sources, applies the workflow and queue payloads, and compares every policy column, index, foreign key, check, trigger and table property with the additive installation. The fixture makes one declared compatibility adaptation: the historical `jobs.payload` empty-text default uses MySQL 8's parenthesized expression syntax. No policy definition is adapted. The historical pre-tenancy `schema.sql` remains unchanged; importing it alone is not a complete modern application installer. Live upgrades use the protected receipted prerequisite chain, never the test namespace builder.
 
 Relevant checks are the capability-policy MySQL suite, customer-operation/workspace MySQL and actual agent-poll suites, workflow/queue suites, Safeharbor ownership/lifecycle tests, and desktop/mobile settings browser checks. A passing synthetic test does not claim that the migration, customer repair or desktop session ran in production.
