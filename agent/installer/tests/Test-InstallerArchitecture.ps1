@@ -167,6 +167,43 @@ try {
     & $validator -MsiPath $x64Msi -ExpectedVersion $msiVersion
     if ($LASTEXITCODE -ne 0) { throw "The actual x64 MSI validator exited $LASTEXITCODE." }
 
+    # Mutate only test-owned copies of the compiled MSI. Each used to be possible
+    # despite the old component-count check. These tests never install a package.
+    $mutations = @(
+        @("DELETE FROM ``FeatureComponents`` WHERE ``Component_``='cmpWestyDesktop'", 'exact file, unconditional keypath'),
+        @("DELETE FROM ``File`` WHERE ``File``='WestyWebViewLoader'", 'exact file, unconditional keypath'),
+        @("UPDATE ``Component`` SET ``Condition``='0' WHERE ``Component``='cmpWestyDesktop'", 'exact file, unconditional keypath'),
+        @("UPDATE ``Feature`` SET ``Level``=0 WHERE ``Feature``='MainFeature'", 'selected for a local default install'),
+        @("UPDATE ``Shortcut`` SET ``Arguments``='--background' WHERE ``Shortcut``='WestyStartMenu'", 'Start menu shortcut'),
+        @("DELETE FROM ``Registry`` WHERE ``Name``='8WestWesty'", 'ordinary Explorer Run entry')
+    )
+    for ($mutationIndex = 0; $mutationIndex -lt $mutations.Count; $mutationIndex++) {
+        $mutant = Join-Path $testRoot "missing-companion-$mutationIndex.msi"
+        Copy-Item -LiteralPath $x64Msi -Destination $mutant
+        $mutationInstaller = New-Object -ComObject WindowsInstaller.Installer
+        $mutationDb = $null; $mutationView = $null
+        try {
+            $mutationDb = $mutationInstaller.OpenDatabase($mutant, 1)
+            $mutationView = $mutationDb.OpenView($mutations[$mutationIndex][0])
+            $null = $mutationView.Execute(); $mutationDb.Commit()
+        } finally {
+            if ($null -ne $mutationView) { $mutationView.Close() }
+            foreach ($item in @($mutationView, $mutationDb, $mutationInstaller)) {
+                if ($null -ne $item -and [Runtime.InteropServices.Marshal]::IsComObject($item)) {
+                    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($item)
+                }
+            }
+        }
+        $rejected = $false
+        try { & $validator -MsiPath $mutant -ExpectedVersion $msiVersion }
+        catch {
+            if ($_.Exception.Message -notmatch [regex]::Escape($mutations[$mutationIndex][1])) { throw }
+            $rejected = $true
+        }
+        if (-not $rejected) { throw "Companion package negative control $mutationIndex was accepted." }
+    }
+    Write-Host 'PASS: six compiled-MSI negative controls refuse missing, disabled or undiscoverable Westy components.'
+
     # Inspect the compiled tables, not just Product.wxs: destructive legacy cleanup
     # is authorized only by an elevated commit custom action. The MSI-owned pending
     # value is invalid as a version and is therefore fail-closed before commit.

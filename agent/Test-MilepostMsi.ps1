@@ -140,12 +140,47 @@ function Test-MilepostMsi {
         foreach ($row in $westyComponents) {
             if (([int]$row.Values[1] -band 256) -eq 0) { throw 'REFUSED: a Westy component is not 64-bit.' }
         }
+        $westyFiles = [ordered]@{
+            cmpWestyDesktop = @('WestyDesktopExe', 'WestyDesktop.exe')
+            cmpWestyConfig = @('WestyDesktopConfig', 'WestyDesktop.exe.config')
+            cmpWestyWebViewCore = @('WestyWebViewCore', 'Microsoft.Web.WebView2.Core.dll')
+            cmpWestyWebViewForms = @('WestyWebViewForms', 'Microsoft.Web.WebView2.WinForms.dll')
+            cmpWestyWebViewLoader = @('WestyWebViewLoader', 'WebView2Loader.dll')
+        }
+        # Component count alone does not prove that the installable feature owns
+        # each file. Check the real keypaths, conditions and feature membership.
+        $feature = @(Get-MpMsiRows -Database $database `
+            -Query "SELECT ``Level``,``Attributes`` FROM ``Feature`` WHERE ``Feature``='MainFeature'")
+        if ($feature.Count -ne 1 -or $feature[0].Values[0] -ne '1' -or $feature[0].Values[1] -ne '0') {
+            throw 'REFUSED: the Agent and Westy feature must be selected for a local default install.'
+        }
+        foreach ($component in $westyFiles.Keys) {
+            $expected = $westyFiles[$component]
+            $file = @(Get-MpMsiRows -Database $database `
+                -Query "SELECT ``File``,``FileName`` FROM ``File`` WHERE ``Component_``='$component'")
+            $member = @(Get-MpMsiRows -Database $database `
+                -Query "SELECT ``Feature_`` FROM ``FeatureComponents`` WHERE ``Component_``='$component'")
+            $keypath = @(Get-MpMsiRows -Database $database `
+                -Query "SELECT ``Condition``,``KeyPath`` FROM ``Component`` WHERE ``Component``='$component'")
+            if ($file.Count -ne 1 -or $file[0].Values[0] -cne $expected[0] -or
+                ($file[0].Values[1] -split '\|')[-1] -cne $expected[1] -or
+                $member.Count -ne 1 -or $member[0].Values[0] -cne 'MainFeature' -or
+                $keypath.Count -ne 1 -or $keypath[0].Values[0] -ne '' -or $keypath[0].Values[1] -cne $expected[0]) {
+                throw "REFUSED: Westy payload $component must have its exact file, unconditional keypath and MainFeature membership."
+            }
+        }
         $run = @(Get-MpMsiRows -Database $database `
             -Query "SELECT ``Root``,``Key``,``Name``,``Value`` FROM ``Registry`` WHERE ``Component_``='cmpWestyDesktop'")
         if ($run.Count -ne 1 -or $run[0].Values[0] -ne '2' -or
             $run[0].Values[1] -ne 'Software\Microsoft\Windows\CurrentVersion\Run' -or
-            $run[0].Values[2] -ne '8WestWesty' -or $run[0].Values[3] -ne '"[#WestyDesktopExe]"') {
+            $run[0].Values[2] -ne '8WestWesty' -or $run[0].Values[3] -ne '"[#WestyDesktopExe]" --background') {
             throw 'REFUSED: Westy logon startup must use the ordinary Explorer Run entry.'
+        }
+        $shortcut = @(Get-MpMsiRows -Database $database `
+            -Query "SELECT ``Directory_``,``Component_``,``Target``,``Arguments``,``WkDir`` FROM ``Shortcut`` WHERE ``Shortcut``='WestyStartMenu'")
+        if ($shortcut.Count -ne 1 -or ($shortcut[0].Values -join '|') -cne
+            'ProgramMenuFolder|cmpWestyDesktop|MainFeature|--show|WESTYFOLDER') {
+            throw 'REFUSED: the Westy Start menu shortcut must visibly open the packaged companion.'
         }
         $westyServices = @(Get-MpMsiRows -Database $database `
             -Query "SELECT ``Name`` FROM ``ServiceInstall`` WHERE ``Component_``='cmpWestyDesktop'")
