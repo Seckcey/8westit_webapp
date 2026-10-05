@@ -33,16 +33,28 @@ namespace EightWest.DesktopSecurity
             try
             {
                 var path = new System.Text.StringBuilder(32768); uint size = (uint)path.Capacity;
-                if (!QueryFullProcessImageName(processHandle, 0, path, ref size)
-                    || !string.Equals(Path.GetFullPath(path.ToString()), Path.GetFullPath(expectedPath), StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("peer_path");
+                if (!QueryFullProcessImageName(processHandle, 0, path, ref size)) throw new InvalidOperationException("peer_path");
+                RequirePath(path.ToString(), expectedPath);
             }
             finally { CloseHandle(processHandle); }
+            RequireSignedFiles(expectedPath, ownPath);
+        }
+        internal static void RequirePath(string actual, string expected)
+        {
+            if (string.IsNullOrEmpty(actual) || !string.Equals(Path.GetFullPath(actual), Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("peer_path");
+        }
+        internal static void RequireSignedFiles(string expectedPath, string ownPath)
+        {
             VerifyFile(expectedPath); VerifyFile(ownPath);
             using (var peer = new X509Certificate2(X509Certificate.CreateFromSignedFile(expectedPath)))
             using (var own = new X509Certificate2(X509Certificate.CreateFromSignedFile(ownPath)))
-                if (!string.Equals(peer.Thumbprint, own.Thumbprint, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("peer_publisher");
+                RequirePublisher(peer.Thumbprint, own.Thumbprint);
+        }
+        internal static void RequirePublisher(string peer, string own)
+        {
+            if (string.IsNullOrEmpty(peer) || string.IsNullOrEmpty(own) || !string.Equals(peer, own, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("peer_publisher");
         }
         private static void VerifyFile(string path)
         {

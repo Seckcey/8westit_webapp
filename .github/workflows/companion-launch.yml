@@ -1,12 +1,17 @@
 name: Windows companion launch
 
-# Synthetic tests only: no agent installation, signing, secrets or deployment.
+# Synthetic tests only: an unsigned service fixture on a disposable hosted runner;
+# no application installation, signing, secrets or deployment.
 on:
   pull_request:
     paths:
       - 'agent/WestyDesktop/**'
       - 'agent/WestyDesktop.Tests/**'
       - 'agent/WestyDesktop.Windows.Tests/**'
+      - 'agent/WestyDesktop.Peer.Tests/**'
+      - 'agent/EightWestAgent/DesktopCompanionTrust.cs'
+      - 'agent/EightWestAgent/DesktopPairingBroker.cs'
+      - 'agent/EightWestAgent/DesktopPairingProtocol.cs'
       - 'agent/installer/**'
       - 'agent/Test-MilepostMsi.ps1'
       - '.github/workflows/companion-launch.yml'
@@ -16,6 +21,10 @@ on:
       - 'agent/WestyDesktop/**'
       - 'agent/WestyDesktop.Tests/**'
       - 'agent/WestyDesktop.Windows.Tests/**'
+      - 'agent/WestyDesktop.Peer.Tests/**'
+      - 'agent/EightWestAgent/DesktopCompanionTrust.cs'
+      - 'agent/EightWestAgent/DesktopPairingBroker.cs'
+      - 'agent/EightWestAgent/DesktopPairingProtocol.cs'
       - 'agent/installer/**'
       - 'agent/Test-MilepostMsi.ps1'
       - '.github/workflows/companion-launch.yml'
@@ -53,6 +62,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Westy Windows fixture build failed' }
           & ./agent/WestyDesktop.Windows.Tests/bin/Release/net48/WestyDesktop.Windows.Tests.exe "$env:RUNNER_TEMP/westy-launch"
           if ($LASTEXITCODE -ne 0) { throw 'Westy Windows launch tests failed' }
+      - name: Verify standard-user service peer trust without signing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet build agent/EightWestAgent/EightWestAgent.csproj -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'Agent build failed' }
+          dotnet build agent/WestyDesktop.Peer.Tests/WestyDesktop.Peer.Tests.csproj -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'Peer fixture build failed' }
+          ./agent/WestyDesktop.Peer.Tests/Test-ServicePeer.ps1
       - name: Retain synthetic companion window previews
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

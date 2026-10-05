@@ -30,6 +30,10 @@ The signed companion still pairs through `DesktopPairingBroker`, which verifies
 its path, publisher, Windows SID/logon and session. Agent bearer tokens and AI
 keys never enter the UI. WebView host objects/messages remain disabled.
 
+The ordinary-user connection fix and its SCM/pipe identity checks, threat model,
+disposable Windows tests and separate endpoint gate are documented in
+[service peer verification](WESTY_SERVICE_PEER_TRUST.md).
+
 Safeharbor `/portal/desktop.php` retains genuine browser sign-in, the one-use
 handoff and the existing server-side tenant AI/streaming/Stop/tool flow. Portal
 questions retain portal replies; companion questions retain companion replies.

@@ -1,0 +1,233 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.ServiceProcess;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using EightWest.Desktop;
+using EightWest.DesktopSecurity;
+
+internal static class Program
+{
+    private static int assertions;
+    private static void Check(bool value, string name)
+    { assertions++; if (!value) throw new Exception(name); }
+    private static void Refuses(Action action, params string[] reasons)
+    {
+        try { action(); }
+        catch (InvalidOperationException error)
+        { Check(Array.IndexOf(reasons, error.Message) >= 0, "expected safe refusal code"); return; }
+        throw new Exception("expected refusal");
+    }
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint pid);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetTokenInformation(IntPtr token, int kind, out int value, int size, out int needed);
+
+    private static int Main(string[] args)
+    {
+        try
+        {
+            if (args.Length == 0 || args[0] == "--other-service")
+            {
+                // The CI script is the only installer. No application code is run
+                // as a service, and these unsigned fixtures never contact a backend.
+                ServiceBase.Run(new Fixture(args.Length == 0 ? "EightWestAgent" : "WestyPeerOther"));
+                return 0;
+            }
+            switch (args[0])
+            {
+                case "--policy": Policy(); break;
+                case "--files": Files(args[1], args[2], args[3]); break;
+                case "--identity": ClientIdentity(); break;
+                case "--wrong-service":
+                case "--bad-config":
+                    OrdinaryUser();
+                    using (var pipe = Connect())
+                        Refuses(() => { using (ServicePeerIdentity.Open(pipe.SafePipeHandle)) { } },
+                            args[0] == "--bad-config" ? "peer_path" : "peer_service");
+                    break;
+                case "--restart":
+                    OrdinaryUser();
+                    using (var pipe = Connect())
+                    using (var identity = ServicePeerIdentity.Open(pipe.SafePipeHandle))
+                    {
+                        File.WriteAllText(args[1] + ".ready", "ready");
+                        var watch = Stopwatch.StartNew();
+                        while (!File.Exists(args[1] + ".continue") && watch.ElapsedMilliseconds < 30000) Thread.Sleep(100);
+                        Check(File.Exists(args[1] + ".continue"), "restart test synchronization");
+                        Refuses(identity.Recheck, "peer_service", "broker_unverified");
+                    }
+                    break;
+                default: throw new Exception("unknown fixture mode");
+            }
+            Console.WriteLine("PASS " + assertions + " peer assertions " + args[0]);
+            return 0;
+        }
+        catch (Exception error)
+        {
+            // Do not print input, serialized responses, paths or exception bodies.
+            Console.Error.WriteLine("FAIL peer fixture " + error.GetType().Name + " after assertion " + assertions);
+            return 1;
+        }
+    }
+
+    private static void Policy()
+    {
+        var status = new ServicePeerIdentity.Status { Type = 0x10, State = 4, ProcessId = 123 };
+        var command = "\"" + DesktopCompanionTrust.AgentPath + "\"";
+        ServicePeerIdentity.RequireExpected(123, 0, status, 0x10, command, "LocalSystem"); assertions++;
+        Refuses(() => ServicePeerIdentity.RequireExpected(999, 0, status, 0x10, command, "LocalSystem"), "peer_service");
+        Refuses(() => ServicePeerIdentity.RequireExpected(0, 0, status, 0x10, command, "LocalSystem"), "peer_service");
+        Refuses(() => ServicePeerIdentity.RequireExpected(123, 2, status, 0x10, command, "LocalSystem"), "peer_session");
+        foreach (uint state in new uint[] { 0, 1, 2, 3, 5, 6, 7 })
+        { var bad = status; bad.State = state; Refuses(() => ServicePeerIdentity.RequireExpected(123, 0, bad, 0x10, command, "LocalSystem"), "peer_service"); }
+        foreach (uint type in new uint[] { 0, 0x20, 0x110, 1, 2 })
+        {
+            var bad = status; bad.Type = type;
+            Refuses(() => ServicePeerIdentity.RequireExpected(123, 0, bad, 0x10, command, "LocalSystem"), "peer_service");
+            Refuses(() => ServicePeerIdentity.RequireExpected(123, 0, status, type, command, "LocalSystem"), "peer_service");
+        }
+        foreach (var account in new[] { "LocalService", "NetworkService", "Administrator", "", null })
+            Refuses(() => ServicePeerIdentity.RequireExpected(123, 0, status, 0x10, command, account), "peer_service");
+        foreach (var path in new[] { command + " --other", DesktopCompanionTrust.AgentPath, "\"C:\\Temp\\EightWestAgent.exe\"",
+            "\"%ProgramFiles%\\8 West IT\\Agent\\EightWestAgent.exe\"", "" , null, command + "\n", " " + command })
+            Refuses(() => ServicePeerIdentity.RequireExpected(123, 0, status, 0x10, path, "LocalSystem"), "peer_path");
+        DesktopCompanionTrust.RequirePublisher("aabb", "AABB"); assertions++;
+        foreach (var publisher in new[] { "ccdd", "", null })
+            Refuses(() => DesktopCompanionTrust.RequirePublisher("aabb", publisher), "peer_publisher");
+        Refuses(() => DesktopCompanionTrust.RequirePath(Path.Combine(Path.GetTempPath(), "WestyDesktop.exe"), DesktopCompanionTrust.CompanionPath), "peer_path");
+
+        Check(DesktopPairingProtocol.Allows(Request("pair")), "the exact pair request remains supported");
+        foreach (var operation in new[] { "observe", "input", "shell", "file", "approve", "token", "http", "identity", "Pair", "pair\n", "", null })
+            Check(!DesktopPairingProtocol.Allows(Request(operation)), "no additional pipe operation");
+        var request = Request("pair"); request["url"] = "https://example.com";
+        Check(!DesktopPairingProtocol.Allows(request), "extra request keys refused");
+        request = Request("pair"); request["contract"] = "westy-desktop-v2";
+        Check(!DesktopPairingProtocol.Allows(request), "wrong contract refused");
+        request = Request("pair"); request["action"] = new[] { "pair" };
+        Check(!DesktopPairingProtocol.Allows(request), "non-string action refused");
+        Check(!DesktopPairingProtocol.Allows(null), "null request refused");
+
+        var json = new JavaScriptSerializer();
+        const long now = 1800000000;
+        Check(PairingResponse.Parse(json.Serialize(Response(now)), now).ok, "valid synthetic response");
+        foreach (var key in new[] { "ok", "contract", "pairing_id", "native_capability", "native_url", "portal_url", "expires_at" })
+        {
+            var response = Response(now); response.Remove(key);
+            Refuses(() => PairingResponse.Parse(json.Serialize(response), now), "pairing_invalid");
+            response = Response(now); response[key] = new[] { "wrong type" };
+            Refuses(() => PairingResponse.Parse(json.Serialize(response), now), "pairing_invalid");
+        }
+        foreach (object expiry in new object[] { now - 1, now, now + 3601, (now + 30).ToString(), (decimal)now + 0.5m })
+        { var response = Response(now); response["expires_at"] = expiry; Refuses(() => PairingResponse.Parse(json.Serialize(response), now), "pairing_invalid"); }
+        foreach (var key in new[] { "pairing_id", "native_capability", "contract" })
+        { var response = Response(now); response[key] += "\n"; Refuses(() => PairingResponse.Parse(json.Serialize(response), now), "pairing_invalid"); }
+        foreach (var url in new[] { "http://example.com/api/desktop_native.php", "https://example.com/api/desktop_native.php?token=x", "https://example.com/api/desktop_native.php#x", "https://example.com/other.php" })
+        { var response = Response(now); response["native_url"] = url; Refuses(() => PairingResponse.Parse(json.Serialize(response), now), "pairing_invalid"); }
+        var extra = Response(now); extra["agent_token"] = "synthetic-unexpected-field";
+        Refuses(() => PairingResponse.Parse(json.Serialize(extra), now), "pairing_invalid");
+        foreach (var wire in new[] { "{}", "null", "[]", "{", "{\"ok\":\"true\"}", "{\"ok\":true,\"reason\":{}}" })
+            Refuses(() => PairingResponse.Parse(wire, now), "pairing_invalid");
+    }
+    private static Dictionary<string, object> Request(string action) => new Dictionary<string, object> { ["contract"] = "westy-desktop-v1", ["action"] = action };
+    private static Dictionary<string, object> Response(long now) => new Dictionary<string, object>
+    {
+        ["ok"] = true, ["contract"] = "westy-desktop-v1", ["pairing_id"] = new string('a', 32),
+        ["native_capability"] = new string('b', 64), ["native_url"] = "https://example.com/api/desktop_native.php",
+        ["portal_url"] = "https://example.com/portal/desktop.php", ["expires_at"] = now + 60
+    };
+    private static void Files(string trustedA, string trustedB, string reparse)
+    {
+        var own = Assembly.GetExecutingAssembly().Location;
+        DesktopCompanionTrust.RequireSignedFiles(trustedA, trustedA); assertions++;
+        DesktopCompanionTrust.RequireSignedFiles(trustedB, trustedB); assertions++;
+        Refuses(() => DesktopCompanionTrust.RequireSignedFiles(trustedA, trustedB), "peer_publisher");
+        Refuses(() => DesktopCompanionTrust.RequireSignedFiles(own, trustedA), "peer_signature");
+        Refuses(() => DesktopCompanionTrust.RequireSignedFiles(trustedA, own), "peer_signature");
+        Refuses(() => DesktopCompanionTrust.RequireSignedFiles(reparse, trustedA), "peer_reparse");
+        using (var process = Process.GetCurrentProcess())
+        {
+            Refuses(() => DesktopCompanionTrust.RequirePeer((uint)process.Id, own, own, process.SessionId + 1), "peer_session");
+            Refuses(() => DesktopCompanionTrust.RequirePeer((uint)process.Id, trustedA, own, process.SessionId), "peer_path");
+            Refuses(() => DesktopCompanionTrust.RequirePeer((uint)process.Id, own, own, process.SessionId), "peer_signature");
+        }
+    }
+    private static void OrdinaryUser()
+    {
+        using (var identity = WindowsIdentity.GetCurrent())
+        {
+            Check(!identity.IsSystem && !new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator), "actual standard user");
+            Check(GetTokenInformation(identity.Token, 20, out var elevated, sizeof(int), out _) && elevated == 0, "non-elevated token");
+        }
+    }
+    private static void ClientIdentity()
+    {
+        OrdinaryUser();
+        using (var pipe = Connect())
+        {
+            Check(GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var pid), "real pipe PID available");
+            var oldHandle = OpenProcess(0x1000, false, pid);
+            var error = Marshal.GetLastWin32Error();
+            if (oldHandle != IntPtr.Zero) CloseHandle(oldHandle);
+            Check(oldHandle == IntPtr.Zero && error == 5, "old process query must reproduce ACCESS_DENIED");
+            Console.WriteLine("OpenProcess denied (5); token is non-elevated and non-administrator.");
+            using (var identity = ServicePeerIdentity.Open(pipe.SafePipeHandle)) { identity.Recheck(); assertions++; }
+            // The real production entry point gets past identity/path and refuses
+            // our unsigned service fixture. There is no runtime signature bypass.
+            Refuses(() => { using (BrokerIdentity.RequireAgent(pipe)) { } }, "peer_signature");
+        }
+    }
+    private static NamedPipeClientStream Connect()
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try { return BrokerPipe.Connect(CancellationToken.None).GetAwaiter().GetResult(); }
+            catch (InvalidOperationException error) when (error.Message == "broker_unavailable" && attempt < 30) { Thread.Sleep(100); }
+        }
+    }
+
+    private sealed class Fixture : ServiceBase
+    {
+        private readonly CancellationTokenSource stop = new CancellationTokenSource();
+        private NamedPipeServerStream pipe;
+        internal Fixture(string name) { ServiceName = name; }
+        protected override void OnStart(string[] args)
+        {
+            Task.Run(async () =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    var acl = new PipeSecurity(); acl.SetAccessRuleProtection(true, false);
+                    acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), PipeAccessRights.FullControl, AccessControlType.Allow));
+                    acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+                        PipeAccessRights.ReadData | PipeAccessRights.WriteData | PipeAccessRights.ReadAttributes | PipeAccessRights.WriteAttributes | PipeAccessRights.Synchronize, AccessControlType.Allow));
+                    try
+                    {
+                        using (var server = new NamedPipeServerStream("8WestIT.Westy.Pair.v1", PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+                            PipeOptions.Asynchronous, 4096, 8192, acl))
+                        {
+                            pipe = server; await server.WaitForConnectionAsync(stop.Token);
+                            // Identity tests never send a request or pairing material.
+                            if (await server.ReadAsync(new byte[1], 0, 1, stop.Token) != 0) Environment.Exit(4);
+                        }
+                    }
+                    catch (IOException) { }
+                    catch (ObjectDisposedException) { }
+                    catch (OperationCanceledException) { }
+                    finally { pipe = null; }
+                }
+            });
+        }
+        protected override void OnStop() { stop.Cancel(); pipe?.Dispose(); }
+    }
+}

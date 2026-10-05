@@ -23,6 +23,36 @@ namespace EightWest.Desktop
         public string native_url { get; set; }
         public string portal_url { get; set; }
         public long expires_at { get; set; }
+
+        internal static PairingResponse Parse(string wire, long now)
+        {
+            var json = new JavaScriptSerializer { MaxJsonLength = 8192, RecursionLimit = 8 };
+            Dictionary<string, object> value;
+            try { value = json.DeserializeObject(wire) as Dictionary<string, object>; }
+            catch (ArgumentException) { throw new InvalidOperationException("pairing_invalid"); }
+            if (value == null || !value.TryGetValue("ok", out var ok) || !(ok is bool))
+                throw new InvalidOperationException("pairing_invalid");
+            foreach (var key in value.Keys)
+                if (key != "ok" && key != "reason" && key != "contract" && key != "pairing_id" && key != "native_capability"
+                    && key != "native_url" && key != "portal_url" && key != "expires_at")
+                    throw new InvalidOperationException("pairing_invalid");
+            if (value.TryGetValue("reason", out var reason) && !(reason is string)) throw new InvalidOperationException("pairing_invalid");
+            if (!(bool)ok) throw new InvalidOperationException(reason as string ?? "pairing_unavailable");
+            foreach (var key in new[] { "contract", "pairing_id", "native_capability", "native_url", "portal_url" })
+                if (!value.TryGetValue(key, out var item) || !(item is string)) throw new InvalidOperationException("pairing_invalid");
+            if (!value.TryGetValue("expires_at", out var expiry) || (!(expiry is int) && !(expiry is long)))
+                throw new InvalidOperationException("pairing_invalid");
+            var response = json.ConvertToType<PairingResponse>(value);
+            if (response.contract != DesktopContract.Version || !DesktopContract.IsId(response.pairing_id)
+                || !System.Text.RegularExpressions.Regex.IsMatch(response.native_capability, @"\A[a-f0-9]{64}\z")
+                || DesktopContract.Origin(response.native_url) == "" || DesktopContract.Origin(response.portal_url) == ""
+                || !Uri.TryCreate(response.native_url, UriKind.Absolute, out var native)
+                || !native.AbsolutePath.EndsWith("/api/desktop_native.php", StringComparison.Ordinal)
+                || native.Query != "" || native.Fragment != "" || response.expires_at <= now
+                || response.expires_at > now + 3600)
+                throw new InvalidOperationException("pairing_invalid");
+            return response;
+        }
     }
     internal sealed class NativeReply
     {
@@ -50,11 +80,10 @@ namespace EightWest.Desktop
         }
         public async Task Connect(CancellationToken cancellation)
         {
-            // The pipe peer is additionally checked against the SCM-owned agent
-            // process before any response is trusted (no local HTTP listener).
+            // Keep the same pipe and fixed SCM service handle through the exchange.
             using (var pipe = await BrokerPipe.Connect(cancellation))
+            using (var identity = BrokerIdentity.RequireAgent(pipe))
             {
-                BrokerIdentity.RequireAgent(pipe);
                 var request = Encoding.UTF8.GetBytes("{\"contract\":\"westy-desktop-v1\",\"action\":\"pair\"}\n");
                 await pipe.WriteAsync(request, 0, request.Length, cancellation);
                 await pipe.FlushAsync(cancellation);
@@ -71,17 +100,8 @@ namespace EightWest.Desktop
                 }
                 if (count == 0 || count == buffer.Length || buffer[count - 1] != 10)
                     throw new InvalidOperationException("pairing_unavailable");
-                var response = json.Deserialize<PairingResponse>(Encoding.UTF8.GetString(buffer, 0, count));
-                if (response == null || !response.ok) throw new InvalidOperationException(response?.reason ?? "pairing_unavailable");
-                if (response.contract != DesktopContract.Version || !DesktopContract.IsId(response.pairing_id)
-                    || response.native_capability == null || !System.Text.RegularExpressions.Regex.IsMatch(response.native_capability, @"\A[a-f0-9]{64}\z")
-                    || DesktopContract.Origin(response.native_url) == "" || DesktopContract.Origin(response.portal_url) == ""
-                    || !Uri.TryCreate(response.native_url, UriKind.Absolute, out var native)
-                    || !native.AbsolutePath.EndsWith("/api/desktop_native.php", StringComparison.Ordinal)
-                    || native.Query != "" || native.Fragment != "" || response.expires_at <= DesktopContract.Now
-                    || response.expires_at > DesktopContract.Now + 3600)
-                    throw new InvalidOperationException("pairing_invalid");
-                pairing = response;
+                identity.Recheck();
+                pairing = PairingResponse.Parse(new UTF8Encoding(false, true).GetString(buffer, 0, count), DesktopContract.Now);
             }
         }
         public async Task<NativeReply> Send(string operation, object data, CancellationToken cancellation)
@@ -143,15 +163,4 @@ namespace EightWest.Desktop
         }
     }
 
-    internal static class BrokerIdentity
-    {
-        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle handle, out uint process);
-        public static void RequireAgent(NamedPipeClientStream pipe)
-        {
-            if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var pid)) throw new InvalidOperationException("broker_unverified");
-            EightWest.DesktopSecurity.DesktopCompanionTrust.RequirePeer(pid,
-                EightWest.DesktopSecurity.DesktopCompanionTrust.AgentPath, typeof(BrokerIdentity).Assembly.Location, 0);
-        }
-    }
 }
