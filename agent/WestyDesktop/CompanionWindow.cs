@@ -40,6 +40,7 @@ namespace EightWest.Desktop
                 }
             }
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -48,16 +49,18 @@ namespace EightWest.Desktop
             header.Controls.Add(new Label { Text = "Westy", AutoSize = true, Font = new Font("Segoe UI Semibold", 17), Margin = new Padding(0, 2, 10, 0) });
             header.Controls.Add(new Label { Text = "Milepost support", AutoSize = true, ForeColor = Color.FromArgb(160, 178, 196), Margin = new Padding(0, 12, 0, 0) });
             var welcome = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(26), ColumnCount = 1, RowCount = 4 };
+            welcome.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             welcome.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
             welcome.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             welcome.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             welcome.RowStyles.Add(new RowStyle(SizeType.Percent, 60));
             welcome.Controls.Add(new Label { Text = "How can I help?", AutoSize = true, Dock = DockStyle.Fill,
                 Font = new Font("Segoe UI Semibold", 22), Margin = new Padding(0, 0, 0, 14) }, 0, 1);
-            welcome.Controls.Add(new Label { Text = "Ask a question about your computer. Your replies stay in this Westy window.\n\nYou review repairs and choose when Westy can use your screen.",
+            welcome.Controls.Add(new Label { Name = "welcome-description", Text = "Ask a question about your computer. Your replies stay in this Westy window.\n\nYou review repairs and choose when Westy can use your screen.",
                 AutoSize = true, Dock = DockStyle.Fill, ForeColor = Color.FromArgb(181, 196, 210), Margin = Padding.Empty }, 0, 2);
             Content.Controls.Add(welcome);
             var footer = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, Padding = new Padding(16) };
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             Connect.BackColor = Color.FromArgb(140, 218, 195); Connect.ForeColor = Color.FromArgb(14, 35, 34);
             Connect.FlatAppearance.BorderSize = 0;
             StopControl.BackColor = Color.FromArgb(75, 38, 40);

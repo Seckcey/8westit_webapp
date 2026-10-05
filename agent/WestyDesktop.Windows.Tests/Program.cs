@@ -64,6 +64,7 @@ internal static class Program
             var original = window.Handle;
             window.Hide(); window.Present(); Application.DoEvents();
             Check(window.Visible && window.Handle == original, "manual reopen preserves the same window");
+            CheckLayout(window);
             if (args.Length == 1)
             {
                 Directory.CreateDirectory(args[0]);
@@ -71,8 +72,7 @@ internal static class Program
                 window.ClientSize = new Size(350, 470);
                 window.Status.Text = CompanionLaunch.ConnectionMessage("revoked");
                 window.Connect.Text = "Reconnect Westy"; Application.DoEvents();
-                var buttonBottom = window.PointToClient(window.Connect.PointToScreen(new Point(0, window.Connect.Height))).Y;
-                Check(buttonBottom <= window.ClientSize.Height, "reconnect control fits at the minimum window size");
+                CheckLayout(window);
                 Capture(window, Path.Combine(args[0], "westy-reconnect.png"));
             }
         }
@@ -93,5 +93,18 @@ internal static class Program
     {
         using (var bitmap = new Bitmap(window.Width, window.Height))
         { window.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size)); bitmap.Save(path); }
+    }
+    private static void CheckLayout(CompanionWindow window)
+    {
+        foreach (var control in new Control[] { window.Connect, window.Status,
+            window.Controls.Find("welcome-description", true)[0] })
+        {
+            var corner = window.PointToClient(control.PointToScreen(new Point(control.Width, control.Height)));
+            Check(corner.X <= window.ClientSize.Width && corner.Y <= window.ClientSize.Height,
+                "welcome and reconnect controls fit inside the visible window");
+        }
+        var description = (Label)window.Controls.Find("welcome-description", true)[0];
+        Check(description.Height >= description.GetPreferredSize(new Size(description.Width, 0)).Height,
+            "welcome text is fully wrapped");
     }
 }
