@@ -28,10 +28,102 @@ function Context {
         Repository='Seckcey/8westit_webapp';Confirmation='SIGN PRIVATE 8WV-FRANKIE ONLY';Now=[DateTimeOffset]'2026-10-04T01:00:00Z'}
 }
 Check 'synthetic exact reviewed policy passes' { $c=Context; Assert-PrivateAcceptancePolicy (Policy) @c }
-Check 'committed policy starts disabled' {
+Check 'committed policy has a supported authorization lifecycle state' {
     $p=Get-Content (Join-Path $PSScriptRoot 'private-acceptance-allowlist.json') -Raw | ConvertFrom-Json
-    if ($p.signingAuthorized -isnot [bool] -or $p.signingAuthorized) { throw 'Committed gate was enabled.' }
+    if ($p.signingAuthorized -isnot [bool]) { throw 'Authorization must be a boolean.' }
+    $c=Context
+    if (!$p.signingAuthorized) {
+        foreach ($field in @('executionApproval','backendReadyReceipt','expiresAtUtc')) {
+            if ($null -ne $p.$field) { throw 'Disabled authorization must clear its execution fields.' }
+        }
+        Refuses { Assert-PrivateAcceptancePolicy $p @c }
+    } else {
+        # Validate the committed structure without making historical CI expire.
+        # Only this fixture supplies Now; actual dispatch retains genuine UtcNow.
+        $c.Now = ConvertTo-PrivateUtcTimestamp $p.executionApproval.approvedAtUtc
+        Assert-PrivateAcceptancePolicy $p @c
+    }
+}
+Check 'disabled authorization refuses even with valid receipts' {
+    $p=Policy; $p.signingAuthorized=$false; $c=Context
+    Refuses { Assert-PrivateAcceptancePolicy $p @c }
+}
+Check 'default disabled authorization refuses with null execution fields' {
+    $p=Policy; $p.signingAuthorized=$false
+    $p.executionApproval=$null; $p.backendReadyReceipt=$null; $p.expiresAtUtc=$null
     $c=Context; Refuses { Assert-PrivateAcceptancePolicy $p @c }
+}
+Check 'partially enabled authorization refuses without receipts' {
+    $p=Policy; $p.executionApproval=$null; $p.backendReadyReceipt=$null; $p.expiresAtUtc=$null
+    $c=Context; Refuses { Assert-PrivateAcceptancePolicy $p @c }
+}
+Check 'future approval refuses' {
+    $p=Policy; $p.executionApproval.approvedAtUtc='2026-10-04T01:00:01Z'
+    $c=Context; Refuses { Assert-PrivateAcceptancePolicy $p @c }
+}
+Check 'authorization refuses at exact expiry' {
+    $c=Context; $c.Now=[DateTimeOffset]'2026-10-04T02:00:00Z'
+    Refuses { Assert-PrivateAcceptancePolicy (Policy) @c }
+}
+Check 'authorization longer than twenty-four hours refuses while otherwise current' {
+    $p=Policy; $p.expiresAtUtc='2026-10-05T00:00:01Z'
+    $c=Context; Refuses { Assert-PrivateAcceptancePolicy $p @c }
+}
+foreach ($field in @('approvedBy','approvedAtUtc','reference')) {
+    Check "missing approval field $field refuses" {
+        $p=Policy; $p.executionApproval.PSObject.Properties.Remove($field)
+        $c=Context; Refuses { Assert-PrivateAcceptancePolicy $p @c }
+    }
+}
+Check 'missing backend receipt refuses' {
+    $p=Policy; $p.backendReadyReceipt=$null; $c=Context
+    Refuses { Assert-PrivateAcceptancePolicy $p @c }
+}
+Check 'missing expiry refuses' {
+    $p=Policy; $p.expiresAtUtc=$null; $c=Context
+    Refuses { Assert-PrivateAcceptancePolicy $p @c }
+}
+foreach ($representation in @('ISO string','UTC DateTime','UTC DateTimeOffset')) {
+    Check "$representation preserves UTC and exact authorization boundaries" {
+        $p=Policy
+        $approved=[DateTimeOffset]'2026-10-04T00:00:00Z'
+        $expires=[DateTimeOffset]'2026-10-04T02:00:00Z'
+        if ($representation -eq 'UTC DateTime') {
+            $p.executionApproval.approvedAtUtc=$approved.UtcDateTime; $p.expiresAtUtc=$expires.UtcDateTime
+        } elseif ($representation -eq 'UTC DateTimeOffset') {
+            $p.executionApproval.approvedAtUtc=$approved; $p.expiresAtUtc=$expires
+        }
+        $actual=ConvertTo-PrivateUtcTimestamp $p.executionApproval.approvedAtUtc
+        if ($actual.UtcTicks -ne $approved.UtcTicks -or $actual.Offset -ne [TimeSpan]::Zero) {
+            throw 'UTC approval instant shifted.'
+        }
+        $c=Context; $c.Now=$approved.AddTicks(-1); Refuses { Assert-PrivateAcceptancePolicy $p @c }
+        $c.Now=$approved; Assert-PrivateAcceptancePolicy $p @c
+        $c.Now=$expires.AddTicks(-1); Assert-PrivateAcceptancePolicy $p @c
+        $c.Now=$expires; Refuses { Assert-PrivateAcceptancePolicy $p @c }
+        $p.expiresAtUtc=$approved.AddHours(24).AddTicks(1).UtcDateTime
+        $c.Now=$approved; Refuses { Assert-PrivateAcceptancePolicy $p @c }
+    }
+}
+Check 'actual JSON deserialization preserves UTC in this PowerShell runtime' {
+    $dates='{"approved":"2026-10-04T00:00:00Z","expires":"2026-10-04T02:00:00Z"}' | ConvertFrom-Json
+    $p=Policy; $p.executionApproval.approvedAtUtc=$dates.approved; $p.expiresAtUtc=$dates.expires
+    $c=Context; Assert-PrivateAcceptancePolicy $p @c
+    if ((ConvertTo-PrivateUtcTimestamp $dates.approved).UtcTicks -ne ([DateTimeOffset]'2026-10-04T00:00:00Z').UtcTicks) {
+        throw 'JSON approval instant shifted.'
+    }
+}
+foreach ($badDate in @($null,'','not-a-date','2026-02-30T00:00:00Z','10/04/2026 00:00:00',
+    '2026-10-04T00:00:00','2026-10-04T00:00:00-07:00','2026-10-04T00:00:00Z ',42,
+    [pscustomobject]@{utc='2026-10-04T00:00:00Z'},
+    [DateTime]::SpecifyKind([DateTime]'2026-10-04T00:00:00',[DateTimeKind]::Unspecified),
+    [DateTime]::SpecifyKind([DateTime]'2026-10-04T00:00:00',[DateTimeKind]::Local))) {
+    Check 'malformed or non-UTC approval and expiry refuse' {
+        $p=Policy; $p.executionApproval.approvedAtUtc=$badDate; $c=Context
+        Refuses { Assert-PrivateAcceptancePolicy $p @c }
+        $p=Policy; $p.expiresAtUtc=$badDate
+        Refuses { Assert-PrivateAcceptancePolicy $p @c }
+    }
 }
 foreach ($case in @(
     @('CandidateSha',('2'*40)),@('ExpectedMainSha',('2'*40)),@('RunSha',('2'*40)),@('CurrentMainSha',('2'*40)),

@@ -96,7 +96,7 @@ the signed MSI**. RustDesk is third-party/vendor-signed and is **never** re-sign
 Its output is exclusively for immutable delivery; placing it behind the legacy byte-patched
 portal path invalidates the signature. A signing run does not authorize delivery or installation.
 
-## Private companion acceptance lane (disabled)
+## Private companion acceptance lane
 
 `sign-private-acceptance.yml` is a separate manual, main-only supply lane for
 **8WV-FRANKIE**, not a release or installation workflow. The main-controlled
@@ -142,6 +142,18 @@ rollback does not authorize post-commit removal/reinstall or automatic downgrade
 wrong/expired authorization, main drift, changed parents/blobs/modes/path inventory,
 untrusted signatures, missing timestamps and mismatched native signers. They create
 no certificate and perform no build, login, signing or installation.
+
+The committed authorization can be disabled with null execution fields or enabled
+with a reviewed receipt and a positive window of at most 24 hours. CI validates
+that structure and calls the real policy helper at a synthetic time inside the
+recorded window so historical checks do not expire. Separate refusal fixtures cover
+disabled, incomplete, future, expired and overlong authorizations. Actual dispatch
+continues to use genuine UTC time; passing CI does not authorize signing or extend
+the recorded window. The coordinator closes the authorization after the reviewed run.
+Authorization timestamps use explicit ISO UTC instants. The checker preserves UTC
+when PowerShell deserializes them as typed dates, rejects ambiguous local dates,
+and parses strings with invariant culture. Both PowerShell 5.1 and 7 fixtures cover
+the exact approval/expiry boundaries without changing the host timezone or culture.
 
 ## Never
 

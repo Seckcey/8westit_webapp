@@ -12,10 +12,26 @@ const checker = read('agent/signing/Test-PrivateAcceptanceCandidate.ps1');
 const receipt = read('agent/signing/New-PrivateAcceptanceReceipt.ps1');
 const policy = JSON.parse(read('agent/signing/private-acceptance-allowlist.json'));
 
-test('private authorization is disabled and pins the exact reviewed fourteen-file candidate', () => {
-  assert.equal(policy.signingAuthorized, false);
-  assert.equal(policy.executionApproval, null);
-  assert.equal(policy.backendReadyReceipt, null);
+test('private authorization has a bounded lifecycle and pins the exact reviewed fourteen-file candidate', () => {
+  assert.equal(typeof policy.signingAuthorized, 'boolean');
+  if (!policy.signingAuthorized) {
+    assert.equal(policy.executionApproval, null);
+    assert.equal(policy.backendReadyReceipt, null);
+    assert.equal(policy.expiresAtUtc, null);
+  } else {
+    assert.deepEqual(Object.keys(policy.executionApproval).sort(), ['approvedAtUtc', 'approvedBy', 'reference']);
+    for (const value of [policy.executionApproval.approvedBy, policy.executionApproval.reference, policy.backendReadyReceipt]) {
+      assert.equal(typeof value, 'string');
+      assert.ok(value.trim().length > 0 && value.length <= 512);
+    }
+    for (const value of [policy.executionApproval.approvedAtUtc, policy.expiresAtUtc]) {
+      assert.equal(typeof value, 'string');
+      assert.match(value, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+      assert.equal(new Date(value).toISOString(), value.replace('Z', '.000Z'));
+    }
+    const duration = Date.parse(policy.expiresAtUtc) - Date.parse(policy.executionApproval.approvedAtUtc);
+    assert.ok(duration > 0 && duration <= 24 * 60 * 60 * 1000);
+  }
   assert.equal(policy.candidateCommit, 'a0b53d50bee6450daa2bfcff7fd6652f7114b202');
   assert.equal(policy.baseCommit, 'e68b28abfd0214a70d356af0dd9f1d43c1a7f427');
   assert.equal(policy.files.length, 14);
@@ -66,6 +82,8 @@ test('artifact output follows independent source, signature and extraction verif
   assert.doesNotMatch(receipt, /&\s+msiexec|New-SelfSignedCertificate|Import-Certificate|Cert:\\/);
   assert.match(checker, /Compare-Object[\s\S]*RawLines/);
   assert.match(checker, /Canonical source archive does not match review/);
+  assert.match(checker, /\[DateTimeOffset\]\$Now = \[DateTimeOffset\]::UtcNow/);
+  assert.doesNotMatch(executable, /-Now\b/);
 });
 
 test('real policy helpers reject hostile source, authorization and signature cases without side effects', () => {
