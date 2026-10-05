@@ -80,6 +80,16 @@ an agent/backend. MSI tests inspect unsigned packages without installing them.
 Six altered copies verify refusal of missing payload/feature links, conditional
 components, disabled features, hidden manual launch and absent logon registration.
 
+For PR #595 at `7439b4131b58535315eb4267ad31795e902735d5`, the hosted Windows
+launch run `37379371221` passed 110 portable assertions, 25 Windows process,
+event-ACL and window assertions, and the unsigned MSI checks including all six
+negative controls. The final welcome and reconnect images were visually checked
+at default and minimum window sizes. Milepost CI `37379371200` and mobile
+isolation `37379371275` also passed. Coastline cross-builds of both .NET
+Framework 4.8 projects succeeded with zero warnings or errors; the 110 portable
+assertions and 68 focused repository guards passed locally. These results do not
+replace the actual endpoint and provider acceptance below.
+
 Local containers belong on `ssh coastline`, under the shared test lock in a
 task directory, and are removed after use. Coastline can cross-build net48 and
 run the portable suite; Windows synchronization/UI and MSI COM proofs need the
