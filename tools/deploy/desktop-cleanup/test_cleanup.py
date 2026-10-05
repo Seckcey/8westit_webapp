@@ -69,6 +69,17 @@ class CleanupTests(unittest.TestCase):
             self.assertEqual(self.run_job(), 75)
         self.assertEqual(self.status(), before)
 
+    def test_rotation_never_removes_current_from_readers(self):
+        self.run_job()
+        self.run_job()
+        replace = c.os.replace
+        def inspect_replace(source,destination):
+            self.assertTrue(self.status()['healthy'])
+            replace(source,destination)
+            self.assertTrue(self.status()['healthy'])
+        with patch.object(c.os,'replace',side_effect=inspect_replace):
+            self.assertEqual(self.run_job(),0)
+
     def test_in_progress_preserves_completed_evidence_then_records_failure(self):
         self.run_job()
         self.run_job()

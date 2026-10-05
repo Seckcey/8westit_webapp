@@ -51,6 +51,15 @@ def record(job, boot, started, completed, code, previous):
 
 def publish(directory, value):
     """Atomic current/previous rotation; fixed bounded metadata, no append log."""
+    previous = read_previous(directory / 'status.json')
+    if previous is not None:
+        write_receipt(directory, previous, 'previous.json')
+    write_receipt(directory, value, 'status.json')
+
+
+def write_receipt(directory, value, destination):
+    # Copy the previous receipt first; never rename current out of existence.
+    # Readers must see either complete current version without a missing-file gap.
     wire = json.dumps(value, separators=(',', ':')) + '\n'
     if len(wire) > 1024:
         raise ValueError('oversized status')
@@ -67,10 +76,7 @@ def publish(directory, value):
             stream.write(wire)
             stream.flush()
             os.fsync(stream.fileno())
-        current = directory / 'status.json'
-        if current.exists() or current.is_symlink():
-            os.replace(current, directory / 'previous.json')
-        os.replace(name, current)
+        os.replace(name, directory / destination)
         directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
         try:
             os.fsync(directory_fd)
