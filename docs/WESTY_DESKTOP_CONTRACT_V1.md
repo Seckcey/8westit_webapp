@@ -255,3 +255,11 @@ Every partial boundary requires operator recovery with the original backup and
 intent preserved; no automatic table completion, backfill or data reconciliation
 is allowed. Source rollback keeps additive schema; database restore is separate
 disaster recovery because it would discard subsequent writes.
+
+The first capability-to-desktop migration-only window follows the
+[affected-writer acceptance procedure](WESTY_MIGRATION_WRITER_BOUNDARY.md).
+It proves closure of the six new-table writers while exact old source remains
+in place, preserving ordinary polling/results and existing work. S0 alone,
+cooperative locks and a successful backup do not prove that boundary. Missing
+runtime inventory or scratch-restore evidence holds the migrations without
+inventing a full-app outage. This proof ends before any new-source exposure.
