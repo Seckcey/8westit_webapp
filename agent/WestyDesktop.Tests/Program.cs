@@ -31,6 +31,17 @@ internal static class Program
 
     private static async Task Main()
     {
+        Check(CompanionLaunch.TryParse(Array.Empty<string>(), out var show) && show, "manual EXE launch opens chat");
+        Check(CompanionLaunch.TryParse(new[] { "--show" }, out show) && show, "Start menu opens chat");
+        Check(CompanionLaunch.TryParse(new[] { "--background" }, out show) && !show, "logon stays in tray");
+        Check(!CompanionLaunch.TryParse(new[] { "--show", "https://evil.example" }, out show), "launch cannot carry an external target");
+        Check(!CompanionLaunch.TryParse(new[] { "--approve" }, out show), "launch cannot carry approval");
+        Check(!CompanionLaunch.TryParse(new[] { "--background", "--show" }, out show), "ambiguous launch refused");
+        Check(!CompanionLaunch.TryParse(null, out show), "invalid launch refused");
+        Check(CompanionLaunch.ConnectionMessage("revoked").Contains("no longer authorized"), "revocation stays explicit");
+        Check(CompanionLaunch.ConnectionMessage("pairing_expired").Contains("expired"), "expired pairing is reconnectable");
+        Check(CompanionLaunch.ConnectionMessage("peer_signature").Contains("could not verify"), "failed local trust never suggests proceeding");
+        Check(!CompanionLaunch.ConnectionMessage("private bearer-value").Contains("bearer-value"), "untrusted transport exception is not displayed");
         Check(DesktopContract.IsId(Id('a')), "canonical id");
         foreach (var bad in new[] { Id('a') + "\n", "\n" + Id('a'), Id('a').ToUpperInvariant(), Id('a') + "0", "", null })
             Check(!DesktopContract.IsId(bad), "strict id rejection");

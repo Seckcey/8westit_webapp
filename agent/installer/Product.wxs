@@ -145,6 +145,8 @@
       <ComponentGroupRef Id="WestyComponents" />
     </Feature>
 
+    <StandardDirectory Id="ProgramMenuFolder" />
+
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="CompanyDir" Name="8 West IT">
         <Directory Id="INSTALLFOLDER" Name="Agent">
@@ -217,9 +219,15 @@
          not stop the independent SYSTEM agent. Existing WebView2 runtime required. -->
     <ComponentGroup Id="WestyComponents" Directory="WESTYFOLDER">
       <Component Id="cmpWestyDesktop" Guid="B8E3D541-540A-4BFB-B549-586B79BC5833" Bitness="always64">
-        <File Id="WestyDesktopExe" Source="$(var.WestyBin)\WestyDesktop.exe" KeyPath="yes" />
+        <File Id="WestyDesktopExe" Source="$(var.WestyBin)\WestyDesktop.exe" KeyPath="yes">
+          <!-- A deliberate Explorer launch uses the ordinary user's token.
+               No elevated install custom action starts the companion. -->
+          <Shortcut Id="WestyStartMenu" Directory="ProgramMenuFolder" Name="Milepost - Westy"
+                    Description="Chat with Westy about this computer" Advertise="yes"
+                    Arguments="--show" WorkingDirectory="WESTYFOLDER" />
+        </File>
         <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="8WestWesty"
-                       Type="string" Value="&quot;[#WestyDesktopExe]&quot;" />
+                       Type="string" Value="&quot;[#WestyDesktopExe]&quot; --background" />
       </Component>
       <Component Id="cmpWestyConfig" Guid="A7DABFA6-B3B4-42DD-BDAA-72C5DD54614A" Bitness="always64">
         <File Id="WestyDesktopConfig" Source="$(var.WestyBin)\WestyDesktop.exe.config" KeyPath="yes" />

@@ -1,0 +1,111 @@
+# Windows companion launch and acceptance
+
+This is a companion launch correction for review, not a signed release or an
+installed endpoint update. The 8 West IT 365 coordinator owns integration/release.
+
+## User behavior
+
+The MSI adds **Milepost - Westy** to the Windows Start menu. It opens the chat
+window as the ordinary signed-in user, without restarting the service or logging
+out. Opening it again reveals the same window and conversation. The tray's
+**Open Westy** does the same. Close hides the window; **Exit companion** exits it.
+At Windows logon, the existing `8WestWesty` Run entry uses `--background` so the
+tray appears without opening a window. The manual shortcut uses `--show`.
+
+The native welcome, connection status and reconnect button remain usable before
+the chat loads. Revoked/expired pairings and failed WebView navigation expose
+Reconnect. Reconnection waits for preceding native polls/leases to settle and
+does not retry an action, renew consent or resume a previous task. Both the
+native chat and existing control bar provide Stop. Previously dispatched
+privileged jobs still need their existing outcome checks; Stop does not undo them.
+
+No installer custom action launches the companion. SYSTEM, session 0 and elevated
+processes remain refused. The activation event is private to the current Windows
+user/session and carries only a show-window signal, never commands, URLs, tokens
+or approvals. Native artwork reuses the existing Westy avatar.
+
+## Existing integration
+
+The signed companion still pairs through `DesktopPairingBroker`, which verifies
+its path, publisher, Windows SID/logon and session. Agent bearer tokens and AI
+keys never enter the UI. WebView host objects/messages remain disabled.
+
+Safeharbor `/portal/desktop.php` retains genuine browser sign-in, the one-use
+handoff and the existing server-side tenant AI/streaming/Stop/tool flow. Portal
+questions retain portal replies; companion questions retain companion replies.
+Diagnostic scopes, exact repair approval, category policies and central audit
+association are unchanged. See the [desktop contract](WESTY_DESKTOP_CONTRACT_V1.md)
+and [integration map](WESTY_INTEGRATION_2026-10-04.md). The combined base already
+contains that provider integration; PR #588 and all tenant-AI files are untouched.
+
+## Evidence correction
+
+The actual signed 1.26 MSI from run `37354644683`, artifact `11363589131`, is
+24,940,544 bytes, SHA-256
+`dd0626525adc1d504bbb8c57209018d0554e6914ef9524d4e9c5e2f345210924`.
+Candidate source is `a0b53d50bee6450daa2bfcff7fd6652f7114b202`; workflow source is
+`2cbbb2d41447f50cc3253b551e910cbd8dc31d8d`.
+
+Read-only MSI database inspection verified WestyDesktop.exe, its config and all
+three WebView2 DLLs. All five unconditional components belong to MainFeature at
+level 1 and resolve under ProgramFiles64Folder/8 West IT/Agent/Westy. The package
+also contains the HKLM Run entry. No authored INSTALLLEVEL/ADDLOCAL/REMOVE
+override or component condition explains omitting only Westy. The old package
+has no Start menu shortcut.
+
+These are package facts, not laptop acceptance. The conflicting recent file and
+registry probes ran locally on Frankie_DESKTOP, so they cannot establish what is
+installed on 8WV-FRANKIE. A reported 1.26 agent heartbeat likewise does not prove
+that Westy has launched or passed sign-in/consent. Do not rerun an installer based
+on either inference.
+
+## Checks
+
+The dedicated `Windows companion launch` CI uses a disposable Windows runner.
+It has no signing, MSI installation, customer credentials or deployment:
+
+```powershell
+dotnet build agent/WestyDesktop/WestyDesktop.csproj -c Release
+dotnet run --project agent/WestyDesktop.Tests/WestyDesktop.Tests.csproj -c Release
+dotnet build agent/WestyDesktop.Windows.Tests/WestyDesktop.Windows.Tests.csproj -c Release
+& ./agent/WestyDesktop.Windows.Tests/bin/Release/net48/WestyDesktop.Windows.Tests.exe
+./agent/installer/tests/Test-InstallerArchitecture.ps1
+```
+
+The portable suite covers launcher arguments, safe messages, existing identity,
+approval, expiry, cancellation and no-replay behavior. The Windows fixture tests
+two real processes, one-use activation, independent instances, the event ACL,
+window reopening and synthetic welcome/reconnect images. It never connects to
+an agent/backend. MSI tests inspect unsigned packages without installing them.
+Six altered copies verify refusal of missing payload/feature links, conditional
+components, disabled features, hidden manual launch and absent logon registration.
+
+For PR #595 at `7439b4131b58535315eb4267ad31795e902735d5`, the hosted Windows
+launch run `37379371221` passed 110 portable assertions, 25 Windows process,
+event-ACL and window assertions, and the unsigned MSI checks including all six
+negative controls. The final welcome and reconnect images were visually checked
+at default and minimum window sizes. Milepost CI `37379371200` and mobile
+isolation `37379371275` also passed. Coastline cross-builds of both .NET
+Framework 4.8 projects succeeded with zero warnings or errors; the 110 portable
+assertions and 68 focused repository guards passed locally. These results do not
+replace the actual endpoint and provider acceptance below.
+
+Local containers belong on `ssh coastline`, under the shared test lock in a
+task directory, and are removed after use. Coastline can cross-build net48 and
+run the portable suite; Windows synchronization/UI and MSI COM proofs need the
+Windows workflow. No native companion test runs on the user's laptop.
+
+## Remaining release and human acceptance
+
+A later signed replacement needs a coordinator-selected version above private
+1.26.0. This PR does not reissue a version, enable signing or authorize installation.
+On a separately authorized endpoint, verify the actual hostname, MSI identity,
+Westy subtree and Run entry first. Then check ordinary-user Start/tray/taskbar
+launch, close/reopen and a second shortcut click without UAC.
+
+Genuine browser sign-in, correct client/device/user association, streamed replies
+on the originating surface, Stop, provider-disabled/offline/revoked states and
+no replay after reconnect still require human acceptance. Separately authorized
+read-only checks and an exact-approved safe repair must retain category limits
+and matching central audit receipts. Human login/MFA stays with the user.
+Synthetic launch checks do not establish these provider/endpoint outcomes.

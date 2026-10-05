@@ -1,0 +1,74 @@
+name: Windows companion launch
+
+# Synthetic tests only: no agent installation, signing, secrets or deployment.
+on:
+  pull_request:
+    paths:
+      - 'agent/WestyDesktop/**'
+      - 'agent/WestyDesktop.Tests/**'
+      - 'agent/WestyDesktop.Windows.Tests/**'
+      - 'agent/installer/**'
+      - 'agent/Test-MilepostMsi.ps1'
+      - '.github/workflows/companion-launch.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'agent/WestyDesktop/**'
+      - 'agent/WestyDesktop.Tests/**'
+      - 'agent/WestyDesktop.Windows.Tests/**'
+      - 'agent/installer/**'
+      - 'agent/Test-MilepostMsi.ps1'
+      - '.github/workflows/companion-launch.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: companion-launch-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  launch:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build and test the ordinary-user companion
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet build agent/WestyDesktop/WestyDesktop.csproj -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'Westy build failed' }
+          dotnet run --project agent/WestyDesktop.Tests/WestyDesktop.Tests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw 'Westy consent tests failed' }
+          dotnet build agent/WestyDesktop.Windows.Tests/WestyDesktop.Windows.Tests.csproj -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'Westy Windows fixture build failed' }
+          & ./agent/WestyDesktop.Windows.Tests/bin/Release/net48/WestyDesktop.Windows.Tests.exe "$env:RUNNER_TEMP/westy-launch"
+          if ($LASTEXITCODE -ne 0) { throw 'Westy Windows launch tests failed' }
+      - name: Retain synthetic companion window previews
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: westy-launch-fixtures
+          path: ${{ runner.temp }}/westy-launch/*.png
+          if-no-files-found: error
+          retention-days: 7
+      - name: Install test-only WiX toolchain
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          if ($LASTEXITCODE -ne 0) { throw 'WiX setup failed' }
+          wix extension add -g WixToolset.Util.wixext/5.0.2
+          if ($LASTEXITCODE -ne 0) { throw 'WiX extension setup failed' }
+      - name: Inspect unsigned MSI launch and payload wiring
+        shell: pwsh
+        run: |
+          ./agent/installer/tests/Test-InstallerArchitecture.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'MSI inspection failed' }

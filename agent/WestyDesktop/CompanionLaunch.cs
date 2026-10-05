@@ -1,0 +1,41 @@
+using System;
+
+namespace EightWest.Desktop
+{
+    // Launching or revealing a window never pairs a device or consents to a task.
+    public static class CompanionLaunch
+    {
+        public static bool TryParse(string[] args, out bool show)
+        {
+            show = false;
+            if (args == null) return false;
+            if (args.Length == 0) { show = true; return true; }
+            if (args.Length != 1) return false;
+            if (args[0] == "--show") { show = true; return true; }
+            return args[0] == "--background";
+        }
+
+        public static string ConnectionMessage(string reason)
+        {
+            switch (reason)
+            {
+                case "pairing_expired": case "session_expired": case "expired":
+                    return "Your computer connection expired. Reconnect Westy to continue. Computer control is off.";
+                case "revoked": case "unauthorized": case "actor_unavailable": case "device_reassigned":
+                    return "This computer connection is no longer authorized. Reconnect and sign in again. Computer control is off.";
+                case "broker_unavailable":
+                    return "The Milepost service is unavailable. Ask your support team to check the agent, then try again.";
+                case "peer_signature": case "peer_publisher": case "peer_path": case "peer_session":
+                case "peer_unreadable": case "peer_file": case "peer_reparse": case "broker_unverified":
+                case "pairing_invalid": case "invalid_response":
+                    return "Westy could not verify this computer connection. Contact your support team.";
+                case "capability_disabled": case "policy_unavailable": case "needs_setup":
+                    return "Your organization has not enabled this connection. Contact your support team.";
+                case "webview_unavailable":
+                    return "Westy's chat could not open. Ask your support team to check Microsoft Edge WebView2, then reconnect.";
+                default:
+                    return "Westy could not connect. Check your internet connection, then reconnect. Computer control is off; interrupted actions will not repeat.";
+            }
+        }
+    }
+}

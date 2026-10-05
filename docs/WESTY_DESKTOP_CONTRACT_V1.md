@@ -211,6 +211,9 @@ to the completed original user turn, with a distinct provider-attempt receipt.
 
 Windows x64 first. Same signed MSI/delivery/update chain; separate non-elevated
 per-logon companion, profile under LocalAppData, lazy WebView2 initialization.
+The [companion launch guide](WESTY_COMPANION_LAUNCH.md) covers the ordinary-user
+Start menu shortcut, background logon, window reopening, reconnect states and
+the remaining signed-package/human acceptance checks.
 Core agent health must survive missing WebView2 or a companion crash. Upgrade
 preserves agent identity; uninstall removes installer-owned resources. The
 current candidate leaves the user's WebView profile for explicit user removal;
