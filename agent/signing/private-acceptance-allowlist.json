@@ -3,10 +3,14 @@
   "kind": "milepost-private-acceptance-authorization",
   "targetComputer": "8WV-FRANKIE",
   "variant": "Full",
-  "signingAuthorized": false,
-  "executionApproval": null,
-  "backendReadyReceipt": null,
-  "expiresAtUtc": null,
+  "signingAuthorized": true,
+  "executionApproval": {
+    "approvedBy": "coordinator:01a0d6b7-18cb-7741-bc4c-5189ff6a2b24",
+    "approvedAtUtc": "2026-10-05T18:00:00Z",
+    "reference": "westy-private-8WV-FRANKIE-signing-20261005-root"
+  },
+  "backendReadyReceipt": "/root/westy-backend-activation-20261005-p1/backend-activation-complete.json sha256:b151d87eca96fddeb8a56cd9cd5433b304cabd52f5b15e98045e7217b3a80361",
+  "expiresAtUtc": "2026-10-05T22:00:00Z",
   "baseCommit": "e68b28abfd0214a70d356af0dd9f1d43c1a7f427",
   "candidateCommit": "a0b53d50bee6450daa2bfcff7fd6652f7114b202",
   "agentVersion": "1.26.0",

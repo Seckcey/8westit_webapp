@@ -9,6 +9,24 @@ function Assert-PrivateKeys($Object, [string[]]$Keys) {
     }
 }
 
+function ConvertTo-PrivateUtcTimestamp($Value) {
+    # PowerShell 5.1 leaves JSON dates as strings; PowerShell 7 can emit UTC
+    # DateTime values. Never stringify a typed date through the local culture.
+    if ($Value -is [DateTime] -and $Value.Kind -eq [DateTimeKind]::Utc) {
+        return [DateTimeOffset]::new($Value)
+    }
+    if ($Value -is [DateTimeOffset] -and $Value.Offset -eq [TimeSpan]::Zero) {
+        return $Value
+    }
+    if ($Value -isnot [string] -or $Value -cnotmatch '\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?Z\z') {
+        throw 'Authorization timestamps must be explicit ISO UTC instants.'
+    }
+    return [DateTimeOffset]::ParseExact($Value,
+        [string[]]@("yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'"),
+        [Globalization.CultureInfo]::InvariantCulture,
+        ([Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal))
+}
+
 function Assert-PrivateAcceptancePolicy($Policy, [string]$CandidateSha, [string]$ExpectedMainSha,
     [string]$RunSha, [string]$CurrentMainSha, [string]$EventName, [string]$Ref,
     [string]$Repository, [string]$Confirmation, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow) {
@@ -41,8 +59,8 @@ function Assert-PrivateAcceptancePolicy($Policy, [string]$CandidateSha, [string]
             throw 'Exact execution approval and backend readiness receipts are required.'
         }
     }
-    $approved = [DateTimeOffset]::Parse($Policy.executionApproval.approvedAtUtc)
-    $expires = [DateTimeOffset]::Parse($Policy.expiresAtUtc)
+    $approved = ConvertTo-PrivateUtcTimestamp $Policy.executionApproval.approvedAtUtc
+    $expires = ConvertTo-PrivateUtcTimestamp $Policy.expiresAtUtc
     if ($approved -gt $Now -or $expires -le $Now -or $expires -le $approved -or
         ($expires - $approved).TotalHours -gt 24) { throw 'Execution authorization is expired or outside its 24-hour window.' }
 }
