@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using EightWest.DesktopSecurity;
@@ -11,8 +10,7 @@ namespace EightWest.Desktop
     internal sealed class ServicePeerIdentity : IDisposable
     {
         private readonly SafeServiceHandle service;
-        private readonly SafePipeHandle pipe; // borrowed; caller keeps the connection open
-        private uint processId;
+        private readonly uint processId, sessionId;
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct Status
@@ -47,19 +45,25 @@ namespace EightWest.Desktop
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool GetNamedPipeServerSessionId(SafePipeHandle pipe, out uint session);
 
-        private ServicePeerIdentity(SafeServiceHandle service, SafePipeHandle pipe)
-        { this.service = service; this.pipe = pipe; }
+        private ServicePeerIdentity(SafeServiceHandle service, uint pid, uint session)
+        { this.service = service; processId = pid; sessionId = session; }
 
         // This is also exercised by an unsigned SCM fixture in hosted Windows CI.
         // It verifies identity only; BrokerIdentity additionally requires signed files.
         internal static ServicePeerIdentity Open(SafePipeHandle pipe)
         {
+            // Pin the kernel identity while connected. The broker normally closes
+            // its end after writing one reply; that must not invalidate a reply
+            // already read from this same client handle. The client never reconnects it.
+            if (!GetNamedPipeServerProcessId(pipe, out var pid)
+                || !GetNamedPipeServerSessionId(pipe, out var session))
+                throw new InvalidOperationException("broker_unverified");
             using (var manager = OpenSCManager(null, null, 0x0001)) // SC_MANAGER_CONNECT, local only
             {
                 if (manager.IsInvalid) throw new InvalidOperationException("peer_service");
                 var service = OpenService(manager, "EightWestAgent", 0x0001 | 0x0004); // QUERY_CONFIG | QUERY_STATUS
                 if (service.IsInvalid) { service.Dispose(); throw new InvalidOperationException("peer_service"); }
-                var identity = new ServicePeerIdentity(service, pipe);
+                var identity = new ServicePeerIdentity(service, pid, session);
                 try { identity.Recheck(); return identity; }
                 catch { identity.Dispose(); throw; }
             }
@@ -67,10 +71,6 @@ namespace EightWest.Desktop
 
         internal void Recheck()
         {
-            if (!GetNamedPipeServerProcessId(pipe, out var pid)
-                || !GetNamedPipeServerSessionId(pipe, out var session))
-                throw new InvalidOperationException("broker_unverified");
-            if (processId != 0 && processId != pid) throw new InvalidOperationException("peer_service");
             var before = ReadStatus();
             if (QueryServiceConfig(service, IntPtr.Zero, 0, out var needed)
                 || Marshal.GetLastWin32Error() != 122 || needed < Marshal.SizeOf(typeof(Config)) || needed > 8192)
@@ -82,10 +82,9 @@ namespace EightWest.Desktop
                 var config = (Config)Marshal.PtrToStructure(buffer, typeof(Config));
                 var command = Marshal.PtrToStringUni(config.Command);
                 var account = Marshal.PtrToStringUni(config.Account);
-                RequireExpected(pid, session, before, config.Type, command, account);
+                RequireExpected(processId, sessionId, before, config.Type, command, account);
                 // Reject a stopped/restarted service or PID change during the config query.
-                RequireExpected(pid, session, ReadStatus(), config.Type, command, account);
-                processId = pid;
+                RequireExpected(processId, sessionId, ReadStatus(), config.Type, command, account);
             }
             finally { Marshal.FreeHGlobal(buffer); }
         }

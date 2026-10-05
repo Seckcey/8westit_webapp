@@ -46,8 +46,11 @@ Status is checked on either side of the configuration query. The same SCM
 handle, connected pipe and original server PID are retained. Identity is
 rechecked after signature verification and again after the bounded pipe read,
 before parsing or retaining the pairing response. A stopped service, changed
-PID, changed configuration or unreadable pipe is refused. A restart requires a
-new connection and the complete trust decision.
+PID or changed configuration is refused. A restart requires a new connection
+and the complete trust decision. The kernel identity is captured once while
+connected: an orderly broker close after its one complete reply does not
+invalidate those bytes. The same client handle cannot reconnect to another
+server. Incomplete replies and read failures are still refused.
 
 The service still checks the companion's actual process image with
 `OpenProcess`/`QueryFullProcessImageName`, its interactive session, exact path,
@@ -63,7 +66,7 @@ existing identification-only SQOS; the client supplies neither SID.
 | Different service creates a pipe, including another SYSTEM service | Its PID does not match `EightWestAgent`; querying the actual service by fixed name is mandatory. |
 | Expected service stopped, restarting, shared-process or misconfigured | State, PID, service type, account or exact command check fails. |
 | Wrong or relocated companion; unsigned/tampered binary; different signer; reparse ancestor | Existing path/file/Authenticode/publisher checks refuse it. |
-| Service changes while signatures or reply are being read | Recheck uses the same handles and original PID; stale status/config cannot authorize a response. Pipe disconnects also fail closed. |
+| Service changes while signatures or reply are being read | SCM recheck uses the same service handle and original kernel PID; stale status/config cannot authorize a response. An incomplete reply is refused; normal close after a complete reply is allowed. |
 | Caller sends observation, shell, input, file, approval, token or HTTP operation | `DesktopPairingProtocol.Allows` accepts only the existing two-key `westy-desktop-v1` / `pair` request. No new operation exists. |
 | Malformed reply | Size/newline, strict UTF-8, object/key/type, contract, ID, capability, HTTPS URL and expiry validation precede retention. Unknown fields are refused. No raw reply is logged. |
 
@@ -100,6 +103,8 @@ non-elevated/non-administrator, the old process-open call fails with error 5,
 and the new SCM/pipe identity calls succeed. The complete production verifier
 must then reject the unsigned fixture. Additional real calls refuse config
 drift, another service and a service restart while a connection is held.
+An orderly write-then-close fixture also verifies that rechecking the fixed
+service accepts a complete reply even after the broker closes its pipe end.
 
 Real Windows file checks use two already signed runner binaries with distinct
 certificate thumbprints. Both pass individually; cross-publisher, unsigned

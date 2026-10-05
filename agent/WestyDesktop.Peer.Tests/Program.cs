@@ -49,6 +49,20 @@ internal static class Program
                 case "--policy": Policy(); break;
                 case "--files": Files(args[1], args[2], args[3]); break;
                 case "--identity": ClientIdentity(); break;
+                case "--reply-close":
+                    OrdinaryUser();
+                    using (var pipe = Connect())
+                    using (var identity = ServicePeerIdentity.Open(pipe.SafePipeHandle))
+                    {
+                        var request = System.Text.Encoding.UTF8.GetBytes("{\"contract\":\"westy-desktop-v1\",\"action\":\"pair\"}\n");
+                        pipe.Write(request, 0, request.Length); pipe.Flush();
+                        var reply = new byte[128]; var count = 0; int read;
+                        while ((read = pipe.Read(reply, count, reply.Length - count)) > 0)
+                        { count += read; Check(count < reply.Length, "bounded fixture reply"); }
+                        Check(count > 0, "reply received before orderly broker close");
+                        identity.Recheck(); assertions++;
+                    }
+                    break;
                 case "--wrong-service":
                 case "--bad-config":
                     OrdinaryUser();
@@ -217,8 +231,21 @@ internal static class Program
                             PipeOptions.Asynchronous, 4096, 8192, acl))
                         {
                             pipe = server; await server.WaitForConnectionAsync(stop.Token);
-                            // Identity tests never send a request or pairing material.
-                            if (await server.ReadAsync(new byte[1], 0, 1, stop.Token) != 0) Environment.Exit(4);
+                            // Most tests disconnect without a request. One exercises
+                            // the production broker's write-then-close lifecycle;
+                            // no successful pairing or capability is returned.
+                            var buffer = new byte[256]; var count = 0;
+                            while (count < buffer.Length && await server.ReadAsync(buffer, count, 1, stop.Token) != 0)
+                            { if (buffer[count++] == 10) break; }
+                            if (count != 0)
+                            {
+                                if (count == buffer.Length || buffer[count - 1] != 10
+                                    || !DesktopPairingProtocol.Allows(new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(System.Text.Encoding.UTF8.GetString(buffer, 0, count))))
+                                    Environment.Exit(4);
+                                var response = System.Text.Encoding.UTF8.GetBytes("{\"ok\":false,\"reason\":\"fixture\"}\n");
+                                await server.WriteAsync(response, 0, response.Length, stop.Token);
+                                await server.FlushAsync(stop.Token);
+                            }
                         }
                     }
                     catch (IOException) { }

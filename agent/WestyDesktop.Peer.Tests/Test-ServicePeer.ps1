@@ -102,6 +102,7 @@ try {
     $createdServices.Add('EightWestAgent')
     Start-Service -Name EightWestAgent
     Run-Client '--identity'
+    Run-Client '--reply-close'
 
     # Configuration drift is rejected even while the old process remains running.
     Invoke-Sc -ScArguments @('config', 'EightWestAgent', 'binPath=', ('"' + $agentExe + '" --unexpected'))
