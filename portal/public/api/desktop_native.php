@@ -9,5 +9,10 @@ try{
     $body=desktop_http_body(4000000);
     $header=$_SERVER['HTTP_AUTHORIZATION']??'';
     if(!is_string($header)||preg_match('/\ABearer ([a-f0-9]{64})\z/D',$header,$matches)!==1)throw new DesktopRefused('unauthorized',401);
-    echo json_encode(desktop_native_dispatch(db(),$matches[1],desktop_http_request($body)),JSON_THROW_ON_ERROR);
+    $request=desktop_http_request($body);
+    desktop_http_cleanup_gate(is_string($request['operation']??null)?$request['operation']:'');
+    // Preserve an in-flight execution receipt, but never retain fresh pixels while cleanup is unhealthy.
+    if(($request['operation']??null)==='result'&&!desktop_cleanup_available()
+        &&is_array($request['data']??null)&&array_key_exists('observation',$request['data']))$request['data']['observation']=null;
+    echo json_encode(desktop_native_dispatch(db(),$matches[1],$request),JSON_THROW_ON_ERROR);
 }catch(Throwable $error){desktop_http_fail($error);}
