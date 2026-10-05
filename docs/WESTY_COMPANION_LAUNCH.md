@@ -101,12 +101,15 @@ Windows workflow. No native companion test runs on the user's laptop.
 
 ## Remaining release and human acceptance
 
-The agent project and runtime fallback now declare **1.26.1**, with MSI version
-**1.26.1.0**, for a private acceptance update above the installed private 1.26.0
-on **8WV-FRANKIE**. It includes the companion launch correction merged in PR #595
-at `f9f56b4aa9a6d627a631c588fa18f9ee615a27e9`. The companion's separate assembly
-version remains 0.1.0. The official release-signing workflow requires its requested
-agent version to match all three committed source declarations exactly.
+The agent project and runtime fallback now declare candidate **1.26.2**, with
+MSI version **1.26.2.0**, above the installed **1.26.1** on **8WV-FRANKIE**.
+This is the smallest patch increment that makes the service-peer fix eligible
+for the installer's strict older-version major upgrade. It retains the companion
+launch correction merged in PR #595 at `f9f56b4aa9a6d627a631c588fa18f9ee615a27e9`.
+The companion's separate assembly version remains 0.1.0; the existing major
+upgrade removes the old product inside the transaction before installing files.
+The official release-signing workflow requires its requested agent version to
+match all three committed source declarations exactly.
 
 This version preparation does not sign artifacts, publish public installers,
 authorize installation or establish endpoint acceptance. The coordinator retains

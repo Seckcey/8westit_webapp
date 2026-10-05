@@ -123,8 +123,12 @@ Windows launch/MSI tests and repository CI remain applicable.
 
 Keep this PR open for review and ordinary CI. Do not use it to trigger signing,
 installation or endpoint settings changes. After integration, the coordinator
-must select an exact candidate SHA and a separately reviewed version/signing
-sequence; this change leaves the version declarations unchanged.
+must select an exact candidate SHA and a separately reviewed signing sequence.
+The candidate advances the agent project and runtime fallback to **1.26.2** and
+the MSI to **1.26.2.0**. This is the smallest patch increment above the installed
+1.26.1 that permits the existing MSI major upgrade. The matching version guards
+are aligned; no capability minimum, signing policy or old authorization receipt
+changes. The companion's independent assembly remains 0.1.0.
 
 On the authorized endpoint, verify hostname, candidate hashes/signatures and
 same publisher, installed paths, actual running service PID/session and reviewed
