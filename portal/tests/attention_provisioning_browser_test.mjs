@@ -1,7 +1,7 @@
 /** Real attention page, action handler and provisioning forms. Synthetic auth/SQLite; no external calls. */
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtemp,mkdir,copyFile,cp,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,copyFile,cp,writeFile,readFile,rm} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,19 +12,20 @@ const portal=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const root=await mkdtemp(path.join(os.tmpdir(),'mp-attention-browser-'));
 const shots=process.env.MP_ATTENTION_SCREENSHOTS||path.join(os.tmpdir(),'mp-attention-shots');
 let server,browser;const errors=[];
+const port=Number(process.env.MP_ATTENTION_PORT||18974);assert.ok(Number.isInteger(port)&&port>=1024&&port<=65535);
 const shell=`<?php
 session_start();define('MP_ASSET_VER','test');
 function db():PDO {static $db;if(!$db){$db=new PDO('sqlite:'.__DIR__.'/fixture.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 $db->exec("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEXT,is_active INTEGER);CREATE TABLE IF NOT EXISTS clients(id INTEGER PRIMARY KEY,tenant_id INTEGER,name TEXT);CREATE TABLE IF NOT EXISTS agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER,hostname TEXT,display_name TEXT,is_archived INTEGER);CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY,agent_id INTEGER,rule_key TEXT,status TEXT,severity TEXT,message TEXT,opened_at TEXT);CREATE TABLE IF NOT EXISTS alert_ignores(id INTEGER PRIMARY KEY AUTOINCREMENT,tenant_id INTEGER,scope TEXT,agent_id INTEGER,client_id INTEGER,alert_id INTEGER,rule_key TEXT,created_by INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP,restored_by INTEGER,restored_at TEXT);INSERT OR IGNORE INTO users VALUES(1,1,'admin',1);INSERT OR IGNORE INTO clients VALUES(1,1,'Example Dental');INSERT OR IGNORE INTO agents VALUES(10,1,1,'FRONT-DESK','Front desk',0),(11,1,1,'BACK-OFFICE','Back office',0);INSERT OR IGNORE INTO alerts VALUES(100,10,'disk_pct:C:','open','warning','Storage almost full','2026-09-22 12:00:00'),(101,11,'disk_pct:C:','open','warning','Storage almost full','2026-09-22 12:00:00')");}return $db;}
 function e($v):string{return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
 function enforce_https():void{}
-function require_login():array{return ['id'=>1,'role'=>'admin'];}
+function require_login():array{return ['id'=>1,'role'=>$_SESSION['fixture_role']??'admin'];}
 function tenant_require():int{return 1;}
 function tenant_effective():int{return 1;}
 function tenant_prepare(PDO $db,string $sql,?int $t=null):PDOStatement{return $db->prepare($sql);}
 function tenant_query(PDO $db,string $sql,array $p):PDOStatement{$s=$db->prepare($sql);$s->execute($p);return $s;}
 function mp_active_tenant_write(PDO $db,int $t,callable $fn):mixed{$db->beginTransaction();try{$r=$fn($db);$db->commit();return $r;}catch(Throwable $e){$db->rollBack();throw $e;}}
-function csrf_token():string{return 'synthetic-csrf';}
+function csrf_token():string{return $_SESSION['csrf']??=str_repeat('e',64);}
 function csrf_check():void{if(($_POST['csrf']??'')!==csrf_token()){http_response_code(403);exit('CSRF required');}}
 function audit(...$args):void{}
 function rt_enabled():bool{return false;}
@@ -42,17 +43,45 @@ try {
  await mkdir(path.join(root,'lib'));await mkdir(path.join(root,'public'));await mkdir(shots,{recursive:true});
  await writeFile(path.join(root,'lib','fixture.php'),shell);
  for(const name of ['render','auth','tenancy','realtime','patch','westy_workflow','westy_alert_queue']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
- for(const name of ['alert_ignore','work_queue','activity_events','operator_language','bitdefender_provisioning']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
- await writeFile(path.join(root,'lib','bitdefender_customers.php'),'<?php');
+ for(const name of ['alert_ignore','work_queue','activity_events','operator_language','bitdefender_provisioning','bitdefender_customers','bitdefender_customer_deployment']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
+ // The real route/response validators run; only the network boundary is replaced.
+ const gateway=(await readFile(path.join(portal,'lib','security_gateway.php'),'utf8')).replace('function mp_security_gateway_request(','function unused_fixture_network_request(');
+ await writeFile(path.join(root,'lib','security_gateway.php'),gateway+`\nrequire_once __DIR__.'/fixture_gateway.php';\n`);
+ await writeFile(path.join(root,'lib','fixture_gateway.php'),`<?php
+function cfg(...$args):array{return ['enabled'=>true,'base_url'=>'https://gateway.example.test','key_id'=>'reader','hmac_secret'=>str_repeat('r',32),'tenant_slugs'=>['tenant-a'],'customer_companies_enabled'=>true,'customer_tenant_slugs'=>['tenant-a'],'customer_provisioning_enabled'=>true,'customer_provisioning_key_id'=>'creator','customer_provisioning_hmac_secret'=>str_repeat('p',32)];}
+function mp_bd_workspace_clients(PDO $db):array{return [['id'=>1,'tenant_id'=>1,'name'=>'Example Dental','suite_customer_id'=>'01234567-89ab-4def-8123-456789abcdef']];}
+function bd_deploy_tenant_slug(PDO $db,int $tenant):?string{return $tenant===1?'tenant-a':null;}
+function mp_bd_workspace_url(string $tab,int $client):string{return 'bitdefender.php?client_id='.$client.'&tab='.$tab;}
+function mp_security_gateway_request($tenant,$route,$config,$transport=null,$time=null,$nonce=null,$reference=null,$payload=null):array{
+ if($tenant!=='tenant-a'||$reference!=='01234567-89ab-4def-8123-456789abcdef/op_'.str_repeat('a',32))throw new RuntimeException('foreign fixture request');
+ if($route==='customer_provision_review'){
+  $modules=array_fill_keys(array_keys(MP_BD_PROVISION_MODULES),false);$modules['antimalware']=true;$modules['edrSensor']=null;
+  return ['ok'=>true,'data'=>['review'=>['operation_ref'=>'op_'.str_repeat('a',32),'binding'=>['tenant'=>'tenant-a','customer_id'=>'01234567-89ab-4def-8123-456789abcdef','company_ref'=>'cmp_'.str_repeat('b',32),'mapping_revision'=>1],'package_ref'=>'pkg_'.str_repeat('c',32),'evidence'=>['name'=>'Example Dental - Windows','description'=>'','product_type'=>0,'modules'=>$modules,'remove_competitors'=>true,'scan_before_install'=>false],'unknown_modules'=>['edrSensor'],'facts_hash'=>str_repeat('d',64),'reviewed_at'=>gmdate('Y-m-d\\TH:i:s\\Z'),'expires_at'=>gmdate('Y-m-d\\TH:i:s\\Z',time()+300)]]];
+ }
+ if($route==='customer_provision_adopt'){
+  if(($payload['unknown_modules']??null)!==['edrSensor']||($payload['actor']['role']??'')!=='admin')throw new RuntimeException('unsafe fixture adoption');
+  $_SESSION['fixture_adoptions']=($_SESSION['fixture_adoptions']??0)+1;
+  return ['ok'=>true,'data'=>['operation'=>['operation_ref'=>'op_'.str_repeat('a',32),'customer_id'=>'01234567-89ab-4def-8123-456789abcdef','kind'=>'package','name'=>'Example Dental - Windows','state'=>'created','error_code'=>'package_verification_pending','object_ref'=>'pkg_'.str_repeat('c',32),'created_at'=>gmdate('Y-m-d\\TH:i:s\\Z'),'updated_at'=>gmdate('Y-m-d\\TH:i:s\\Z')]]];
+ }
+ throw new RuntimeException('Unexpected provider/network/mutation route in fixture');
+}
+`);
+ await writeFile(path.join(root,'lib','bitdefender_workspace_store.php'),"<?php require_once __DIR__.'/fixture.php';require_once __DIR__.'/bitdefender_customers.php';");
+ await copyFile(path.join(portal,'public','bitdefender_provision_review.php'),path.join(root,'public','bitdefender_provision_review.php'));
+ await copyFile(path.join(portal,'public','bitdefender_provision.php'),path.join(root,'public','bitdefender_provision.php'));
+ await writeFile(path.join(root,'public','fixture_control.php'),`<?php require_once __DIR__.'/../lib/fixture.php';$action=$_GET['action']??'';if($action==='expire')$_SESSION['bd_provision_review']['expires']=time()-1;if($action==='tech')$_SESSION['fixture_role']='tech';if($action==='admin')$_SESSION['fixture_role']='admin';header('Content-Type: application/json');echo json_encode(['adoptions'=>$_SESSION['fixture_adoptions']??0]);`);
+ await writeFile(path.join(root,'public','bitdefender.php'),`<?php require_once __DIR__.'/../lib/fixture.php';layout_header('Products',require_login());echo '<p>'.e($_SESSION['bd_provision_notice']['message']??'').'</p>';layout_footer();`);
  for(const name of ['work_queue','attention_action']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
  await cp(path.join(portal,'public','assets','css'),path.join(root,'public','assets','css'),{recursive:true});
  await mkdir(path.join(root,'public','assets','js'));
  await copyFile(path.join(portal,'public','assets','js','westy_queue_selection.js'),path.join(root,'public','assets','js','westy_queue_selection.js'));
- await writeFile(path.join(root,'public','provision_fixture.php'),`<?php require_once __DIR__.'/../lib/fixture.php';require_once __DIR__.'/../lib/bitdefender_provisioning.php';layout_header('Bitdefender creation',['role'=>'admin']);echo '<link rel="stylesheet" href="assets/css/bitdefender.css"><div class="bd-workspace">';mp_bd_provision_render(['canProvision'=>true,'client'=>['id'=>1,'name'=>'Example Dental']],($_GET['kind']??'company'));echo '</div>';layout_footer();`);
- await writeFile(path.join(root,'public','bitdefender_provision.php'),`<?php require_once __DIR__.'/../lib/fixture.php';require_once __DIR__.'/../lib/bitdefender_provisioning.php';csrf_check();$p=mp_bd_provision_payload($_POST,require_login());if(!$p){http_response_code(400);exit('Invalid form');}header('Content-Type: application/json');echo json_encode($p);`);
- server=spawn(process.env.MP_PHP_BINARY||'php',['-S','127.0.0.1:18974','-t',path.join(root,'public')],{stdio:['ignore','ignore','pipe']});
+ await writeFile(path.join(root,'public','provision_fixture.php'),`<?php require_once __DIR__.'/../lib/fixture.php';require_once __DIR__.'/../lib/bitdefender_provisioning.php';layout_header('Bitdefender creation',['role'=>'admin']);echo '<link rel="stylesheet" href="assets/css/bitdefender.css"><div class="bd-workspace">';ob_start();mp_bd_provision_render(['canProvision'=>true,'client'=>['id'=>1,'name'=>'Example Dental']],($_GET['kind']??'company'));echo str_replace('action="bitdefender_provision.php"','action="creation_payload_fixture.php"',ob_get_clean());echo '</div>';layout_footer();`);
+ // Keep the payload-only creation seam on a distinct URL. Replacing a served
+ // PHP file can leave the old script cached and bypass the real recovery handler.
+ await writeFile(path.join(root,'public','creation_payload_fixture.php'),`<?php require_once __DIR__.'/../lib/fixture.php';require_once __DIR__.'/../lib/bitdefender_provisioning.php';csrf_check();$p=mp_bd_provision_payload($_POST,require_login());if(!$p){http_response_code(400);exit('Invalid form');}header('Content-Type: application/json');echo json_encode($p);`);
+ server=spawn(process.env.MP_PHP_BINARY||'php',['-S','127.0.0.1:'+port,'-t',path.join(root,'public')],{stdio:['ignore','ignore','pipe']});
  let stderr='';server.stderr.on('data',v=>stderr+=v);
- const base='http://127.0.0.1:18974';
+ const base='http://127.0.0.1:'+port;
  for(let i=0;i<50;i++){try{if((await fetch(base+'/work_queue.php')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));if(i===49)throw Error(stderr);}
  browser=await chromium.launch({headless:true});
  for(const width of [1440,390]){
@@ -76,6 +105,7 @@ try {
   assert.equal(await page.locator('tr[data-kind="alert"]').count(),2);
   for(const kind of ['company','package']){
    await page.goto(base+'/provision_fixture.php?kind='+kind);await page.locator('summary').click();
+   assert.equal(await page.locator('form').getAttribute('action'),'creation_payload_fixture.php');
    assert.equal(await page.locator('[name="client_id"]').inputValue(),'1');
    const phrase=kind==='company'?'CREATE BITDEFENDER CLIENT':'CREATE BITDEFENDER PACKAGE';
    await page.locator('[name="confirmation"]').fill(phrase);
@@ -87,6 +117,36 @@ try {
   }
   await page.close();
  }
+ // Now exercise the actual review page and actual POST handler, with only auth,
+ // owned-client lookup and Gateway transport supplied by synthetic seams.
+ for(const width of [1440,390]){
+  const page=await browser.newPage({viewport:{width,height:1000}});page.on('pageerror',e=>errors.push(e.message));
+  const reviewUrl=base+'/bitdefender_provision_review.php?client_id=1&operation_ref=op_'+'a'.repeat(32);
+  await page.goto(reviewUrl);
+  assert.equal(await page.getByRole('row',{name:'EDR Sensor Unknown',exact:true}).count(),1);
+  assert.ok(await page.getByText(/original creation outcome is unknown/).isVisible());
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'recovery horizontal overflow');
+  await page.screenshot({path:path.join(shots,'recovery-'+width+'.png'),fullPage:true});
+  const form=await page.locator('form').evaluate(el=>Object.fromEntries(new FormData(el)));
+  const target=base+'/bitdefender_provision.php';
+  const withoutAck={...form,confirmation:'LINK EXISTING BITDEFENDER PACKAGE'};
+  assert.equal((await page.request.post(target,{form:withoutAck})).status(),409,'unknown acknowledgement required');
+  assert.equal((await page.request.post(target,{form:{...withoutAck,csrf:'wrong',acknowledge_unknown:'1'}})).status(),403,'CSRF refused');
+  await page.locator('[name="acknowledge_unknown"]').check();
+  await page.locator('[name="confirmation"]').fill('LINK EXISTING BITDEFENDER PACKAGE');
+  await page.getByRole('button',{name:'Link this existing package'}).click();
+  assert.ok(await page.getByText(/full settings verification is still pending/).isVisible());
+  assert.equal((await page.request.get(base+'/fixture_control.php')).status(),200);
+  assert.equal((await (await page.request.get(base+'/fixture_control.php')).json()).adoptions,1);
+  assert.equal((await page.request.post(target,{form:{...withoutAck,acknowledge_unknown:'1'}})).status(),409,'token replay refused');
+  await page.goto(reviewUrl);const expiring=await page.locator('form').evaluate(el=>Object.fromEntries(new FormData(el)));
+  await page.request.get(base+'/fixture_control.php?action=expire');
+  assert.equal((await page.request.post(target,{form:{...expiring,confirmation:'LINK EXISTING BITDEFENDER PACKAGE',acknowledge_unknown:'1'}})).status(),409,'expired review refused');
+  assert.equal((await page.request.get(reviewUrl.replace('client_id=1','client_id=2'))).status(),404,'foreign client refused');
+  await page.request.get(base+'/fixture_control.php?action=tech');assert.equal((await page.request.get(reviewUrl)).status(),403,'technician review refused');
+  assert.equal((await (await page.request.get(base+'/fixture_control.php')).json()).adoptions,1,'denials did not reach adoption transport');
+  await page.close();
+ }
  assert.deepEqual(errors,[]);assert.ok(!/PHP (Warning|Fatal|Parse)/.test(stderr),stderr);
- console.log('PASS: desktop/mobile dropdown, durable client ignore, restore, creation forms and submitted payloads; no browser/PHP errors.');
+ console.log('PASS: desktop/mobile attention, creation and actual recovery page/handler; unknown EDR, acknowledgement, CSRF, one-use/session/expiry/tenant/role fences; no provider calls or PHP/browser errors.');
 } finally {await browser?.close();server?.kill();await rm(root,{recursive:true,force:true});}

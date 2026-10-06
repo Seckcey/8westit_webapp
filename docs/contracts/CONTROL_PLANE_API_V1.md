@@ -64,7 +64,8 @@ new endpoint file that is not added here — or that matches no known auth class
 | `westy_queue.php` | session-page | Persistent selected-alert queue and exact-action approval console; active admin/tech, tenant-scoped owner or administrator. Saved sessions are read-only. |
 | `work_queue.php` | session-page | Needs attention reader, older-command history, and restore management. Admin/tech Ignore forms post to attention_action.php. |
 | `attention_action.php` | session-page | POST-only, CSRF-protected admin/tech Ignore or Restore. Active tenant and actor are checked again under the tenant write lock. |
-| `bitdefender_provision.php` | session-page | POST-only, CSRF-protected admin company/package creation and result reconciliation. Owned client, tenant allowlist, separate provisioning identity and explicit confirmation required. |
+| `bitdefender_provision.php` | session-page | POST-only, CSRF-protected current-admin company/package creation, result reconciliation and explicit linking of a reviewed existing package. Tenant-owned client, tenant allowlist, separate provisioning identity and explicit confirmation required; linking consumes a five-minute user/client/operation-bound session token and keeps full settings verification pending. |
+| `bitdefender_provision_review.php` | session-page | GET-only existing-package review for the current administrator and tenant-owned client. Reads fresh scoped facts and holds a five-minute user/client/operation-bound review token in the session; does not create or install a package. |
 
 ### Admin-only pages (session, admin)
 

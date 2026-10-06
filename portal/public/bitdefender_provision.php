@@ -16,15 +16,22 @@ if ($config===null || $slug===null || !mp_security_gateway_tenant_allowed($slug,
 $payload=mp_bd_provision_payload($_POST,$user);
 $kind=($_POST['kind'] ?? '')==='company'?'company':'package';
 $message='Check the form fields and type the exact confirmation.';
-if (isset($_POST['operation_ref']) && is_string($_POST['operation_ref']) && preg_match('/^op_[a-f0-9]{32}$/D',$_POST['operation_ref'])===1) {
+if (isset($_POST['review_token'])) {
+    $owner=['tenant_id'=>$tid,'tenant_slug'=>$slug,'client_id'=>$clientId,'customer_id'=>$client['suite_customer_id'],'user_id'=>(int)$user['id'],'operation_ref'=>$_POST['operation_ref'] ?? null];
+    $adoption=mp_bd_provision_adoption_payload($_SESSION,$_POST,$owner,$user);
+    if ($adoption===null) { http_response_code(409); exit('This review is unavailable or expired. Open a fresh package review.'); }
+    $result=mp_security_gateway_request($slug,'customer_provision_adopt',$config,null,null,null,$client['suite_customer_id'].'/'.$owner['operation_ref'],$adoption);
+    $operation=$result['ok']?mp_bd_provision_operation($result['data']['operation'] ?? null,$client['suite_customer_id']):null;
+    $message=$operation!==null?mp_bd_provision_status($operation['state'],$operation['error_code'] ?? ''):'The link could not be confirmed. Check the existing result before opening another review. No package creation or installation was requested.';
+} elseif (isset($_POST['operation_ref']) && is_string($_POST['operation_ref']) && preg_match('/^op_[a-f0-9]{32}$/D',$_POST['operation_ref'])===1) {
     $result=mp_security_gateway_request($slug,'customer_provision_reconcile',$config,null,null,null,$client['suite_customer_id'].'/'.$_POST['operation_ref'],
         ['actor'=>['type'=>'milepost_user','id'=>(string)(int)$user['id'],'role'=>'admin'],'correlation_id'=>'mp-recheck-'.bin2hex(random_bytes(12))]);
     $operation=$result['ok']?mp_bd_provision_operation($result['data']['operation'] ?? null,$client['suite_customer_id']):null;
-    $message=$operation!==null?mp_bd_provision_status($operation['state']):'The result could not be checked. No new creation was requested.';
+    $message=$operation!==null?mp_bd_provision_status($operation['state'],$operation['error_code'] ?? ''):'The result could not be checked. No new creation was requested.';
 } elseif ($payload!==null) {
     $result=mp_security_gateway_request($slug,$kind==='company'?'customer_create':'customer_package_create',$config,null,null,null,$client['suite_customer_id'],$payload);
     $operation=$result['ok']?mp_bd_provision_operation($result['data']['operation'] ?? null,$client['suite_customer_id']):null;
-    $message=$operation!==null?mp_bd_provision_status($operation['state']):(($result['error'] ?? '')==='conflict'?'A company, package, or previous creation already exists with this identity. Review the existing result.':'Creation could not be confirmed. Refresh the operation status before trying the same request again.');
+    $message=$operation!==null?mp_bd_provision_status($operation['state'],$operation['error_code'] ?? ''):(($result['error'] ?? '')==='conflict'?'A company, package, or previous creation already exists with this identity. Review the existing result.':'Creation could not be confirmed. Refresh the operation status before trying the same request again.');
     if ($operation!==null) audit((int)$user['id'],null,'bitdefender_'.$kind.'_create',$operation['operation_ref'].' '.$operation['state']);
 }
 $_SESSION['bd_provision_notice']=['tenant_id'=>$tid,'client_id'=>$clientId,'message'=>$message];

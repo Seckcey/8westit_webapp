@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/bitdefender_customers.php';
+require_once __DIR__ . '/bitdefender_customer_deployment.php';
 
 const MP_BD_PROVISION_MODULES = ['antimalware'=>'Antimalware','advancedThreatControl'=>'Advanced Threat Control','advancedAntiExploit'=>'Advanced Anti-Exploit','networkAttackDefense'=>'Network Attack Defense','firewall'=>'Firewall','contentControl'=>'Web protection','deviceControl'=>'Device Control','edrSensor'=>'EDR Sensor'];
 
@@ -17,7 +18,7 @@ function mp_bd_provision_config(array $raw): ?array
     }
     $config['key_id']=$key; $config['hmac_secret']=$secret;
     $config['can_mutate']=false;
-    $config['post_routes']=['customer_create','customer_package_create','customer_provision_reconcile'];
+    $config['post_routes']=['customer_create','customer_package_create','customer_provision_reconcile','customer_provision_review','customer_provision_adopt'];
     $config['timeout_seconds']=90;
     return $config;
 }
@@ -63,12 +64,14 @@ function mp_bd_provision_operation(mixed $raw,string $customer): ?array
         || !is_string($raw['name']) || strlen($raw['name'])>255
         || mp_security_gateway_timestamp($raw['created_at'])===null || mp_security_gateway_timestamp($raw['updated_at'])===null) return null;
     if (isset($raw['object_ref']) && !mp_security_gateway_reference_valid($raw['object_ref'],$raw['kind']==='company'?'company':'package')) return null;
-    if (isset($raw['error_code']) && !in_array($raw['error_code'],['creation_outcome_unknown','provider_rejected_creation','audit_unavailable'],true)) return null;
+    if (isset($raw['error_code']) && !in_array($raw['error_code'],['creation_outcome_unknown','provider_rejected_creation','audit_unavailable','package_verification_pending'],true)) return null;
+    if (($raw['error_code'] ?? '')==='package_verification_pending' && ($raw['kind']!=='package' || $raw['state']!=='created' || !isset($raw['object_ref']))) return null;
     return $raw;
 }
 
-function mp_bd_provision_status(string $state): string
+function mp_bd_provision_status(string $state, string $errorCode = ''): string
 {
+    if ($state==='created' && $errorCode==='package_verification_pending') return 'Existing package linked by an administrator; full settings verification is still pending. Unreported modules remain unknown.';
     return match($state) {
         'succeeded'=>'Verified and ready',
         'created'=>'Created in Bitdefender; verification or connection still pending',
@@ -76,6 +79,65 @@ function mp_bd_provision_status(string $state): string
         'failed'=>'Creation was not accepted. Review the connection and product, then submit the form again to retry',
         default=>'Outcome unknown; review existing companies or packages before any further creation',
     };
+}
+
+function mp_bd_provision_review(mixed $raw, string $tenant, string $customer, string $operation, ?int $now = null): ?array
+{
+    $now ??= time();
+    if (!is_array($raw) || !mp_security_gateway_keys_exact($raw,['operation_ref','binding','package_ref','evidence','unknown_modules','facts_hash','reviewed_at','expires_at'])
+        || $raw['operation_ref']!==$operation || !bd_customer_binding_valid($raw['binding'])
+        || $raw['binding']['tenant']!==$tenant || $raw['binding']['customer_id']!==$customer
+        || !mp_security_gateway_reference_valid($raw['package_ref'],'package')
+        || !is_string($raw['facts_hash']) || preg_match('/^[a-f0-9]{64}$/D',$raw['facts_hash'])!==1) return null;
+    $atText=mp_security_gateway_timestamp($raw['reviewed_at']); $expiresText=mp_security_gateway_timestamp($raw['expires_at']);
+    if ($atText===null || $expiresText===null) return null;
+    $at=strtotime($atText); $expires=strtotime($expiresText);
+    if ($at>$now+5 || $expires<=$now || $expires-$at!==300) return null;
+    $e=$raw['evidence'];
+    if (!is_array($e) || !mp_security_gateway_keys_exact($e,['name','description','product_type','modules','remove_competitors','scan_before_install'])
+        || !is_string($e['name']) || $e['name']==='' || strlen($e['name'])>255 || preg_match('/[\x00-\x1F\x7F]/',$e['name'])
+        || !is_string($e['description']) || strlen($e['description'])>255 || preg_match('/[\x00-\x1F\x7F]/',$e['description'])
+        || $e['product_type']!==0 || !is_bool($e['remove_competitors']) || !is_bool($e['scan_before_install'])
+        || !is_array($e['modules']) || !mp_security_gateway_keys_exact($e['modules'],array_keys(MP_BD_PROVISION_MODULES))
+        || !is_array($raw['unknown_modules']) || !array_is_list($raw['unknown_modules'])) return null;
+    $unknown=[];
+    foreach (MP_BD_PROVISION_MODULES as $module=>$label) {
+        $value=$e['modules'][$module];
+        if ($value===null) $unknown[]=$module;
+        elseif (!is_bool($value)) return null;
+    }
+    if ($unknown!==$raw['unknown_modules'] || $e['modules']['antimalware']!==true) return null;
+    return $raw;
+}
+
+function mp_bd_provision_review_token(array &$session, array $review, array $owner, ?int $now = null): string
+{
+    $now ??= time();
+    $token=bin2hex(random_bytes(32));
+    // One active review per session; switching client/user invalidates the old form.
+    $session['bd_provision_review']=['token'=>$token,'review'=>$review,'owner'=>$owner,'expires'=>min($now+300,strtotime($review['expires_at']))];
+    return $token;
+}
+
+function mp_bd_provision_adoption_payload(array &$session, array $post, array $owner, array $user, ?int $now = null): ?array
+{
+    $now ??= time();
+    $saved=$session['bd_provision_review'] ?? null;
+    if (($user['role'] ?? '')!=='admin' || (int)($user['id'] ?? 0)<=0 || ($owner['user_id'] ?? null)!==(int)$user['id']
+        || !is_array($saved) || ($saved['owner'] ?? null)!==$owner || !is_int($saved['expires'] ?? null) || $saved['expires']<=$now
+        || !mp_security_gateway_keys_exact($post,['csrf','client_id','kind','operation_ref','review_token','confirmation'],['acknowledge_unknown'])
+        || !is_string($post['csrf']) || !is_string($session['csrf'] ?? null) || !hash_equals($session['csrf'],$post['csrf'])
+        || !is_string($post['review_token']) || !hash_equals($saved['token'],$post['review_token'])
+        || !is_string($post['client_id']) || $post['client_id']!==(string)($owner['client_id'] ?? '')
+        || $post['kind']!=='package' || $post['operation_ref']!==($owner['operation_ref'] ?? '')
+        || $post['confirmation']!=='LINK EXISTING BITDEFENDER PACKAGE') return null;
+    $r=mp_bd_provision_review($saved['review'],$owner['tenant_slug'],$owner['customer_id'],$owner['operation_ref'],$now);
+    if ($r===null || ($r['unknown_modules']!==[] && ($post['acknowledge_unknown'] ?? '')!=='1')
+        || (isset($post['acknowledge_unknown']) && $post['acknowledge_unknown']!=='1')) return null;
+    unset($session['bd_provision_review']); // A lost HTTP response cannot replay this form.
+    return ['binding'=>$r['binding'],'package_ref'=>$r['package_ref'],'facts_hash'=>$r['facts_hash'],'reviewed_at'=>$r['reviewed_at'],
+        'unknown_modules'=>$r['unknown_modules'],'actor'=>['type'=>'milepost_user','id'=>(string)(int)$user['id'],'role'=>'admin'],
+        'correlation_id'=>'mp-adopt-'.bin2hex(random_bytes(12)),'confirmation'=>$post['confirmation']];
 }
 
 function mp_bd_provision_render(array $m,string $kind): void
