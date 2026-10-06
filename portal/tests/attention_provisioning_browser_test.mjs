@@ -68,14 +68,17 @@ function mp_security_gateway_request($tenant,$route,$config,$transport=null,$tim
 `);
  await writeFile(path.join(root,'lib','bitdefender_workspace_store.php'),"<?php require_once __DIR__.'/fixture.php';require_once __DIR__.'/bitdefender_customers.php';");
  await copyFile(path.join(portal,'public','bitdefender_provision_review.php'),path.join(root,'public','bitdefender_provision_review.php'));
+ await copyFile(path.join(portal,'public','bitdefender_provision.php'),path.join(root,'public','bitdefender_provision.php'));
  await writeFile(path.join(root,'public','fixture_control.php'),`<?php require_once __DIR__.'/../lib/fixture.php';$action=$_GET['action']??'';if($action==='expire')$_SESSION['bd_provision_review']['expires']=time()-1;if($action==='tech')$_SESSION['fixture_role']='tech';if($action==='admin')$_SESSION['fixture_role']='admin';header('Content-Type: application/json');echo json_encode(['adoptions'=>$_SESSION['fixture_adoptions']??0]);`);
  await writeFile(path.join(root,'public','bitdefender.php'),`<?php require_once __DIR__.'/../lib/fixture.php';layout_header('Products',require_login());echo '<p>'.e($_SESSION['bd_provision_notice']['message']??'').'</p>';layout_footer();`);
  for(const name of ['work_queue','attention_action']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
  await cp(path.join(portal,'public','assets','css'),path.join(root,'public','assets','css'),{recursive:true});
  await mkdir(path.join(root,'public','assets','js'));
  await copyFile(path.join(portal,'public','assets','js','westy_queue_selection.js'),path.join(root,'public','assets','js','westy_queue_selection.js'));
- await writeFile(path.join(root,'public','provision_fixture.php'),`<?php require_once __DIR__.'/../lib/fixture.php';require_once __DIR__.'/../lib/bitdefender_provisioning.php';layout_header('Bitdefender creation',['role'=>'admin']);echo '<link rel="stylesheet" href="assets/css/bitdefender.css"><div class="bd-workspace">';mp_bd_provision_render(['canProvision'=>true,'client'=>['id'=>1,'name'=>'Example Dental']],($_GET['kind']??'company'));echo '</div>';layout_footer();`);
- await writeFile(path.join(root,'public','bitdefender_provision.php'),`<?php require_once __DIR__.'/../lib/fixture.php';require_once __DIR__.'/../lib/bitdefender_provisioning.php';csrf_check();$p=mp_bd_provision_payload($_POST,require_login());if(!$p){http_response_code(400);exit('Invalid form');}header('Content-Type: application/json');echo json_encode($p);`);
+ await writeFile(path.join(root,'public','provision_fixture.php'),`<?php require_once __DIR__.'/../lib/fixture.php';require_once __DIR__.'/../lib/bitdefender_provisioning.php';layout_header('Bitdefender creation',['role'=>'admin']);echo '<link rel="stylesheet" href="assets/css/bitdefender.css"><div class="bd-workspace">';ob_start();mp_bd_provision_render(['canProvision'=>true,'client'=>['id'=>1,'name'=>'Example Dental']],($_GET['kind']??'company'));echo str_replace('action="bitdefender_provision.php"','action="creation_payload_fixture.php"',ob_get_clean());echo '</div>';layout_footer();`);
+ // Keep the payload-only creation seam on a distinct URL. Replacing a served
+ // PHP file can leave the old script cached and bypass the real recovery handler.
+ await writeFile(path.join(root,'public','creation_payload_fixture.php'),`<?php require_once __DIR__.'/../lib/fixture.php';require_once __DIR__.'/../lib/bitdefender_provisioning.php';csrf_check();$p=mp_bd_provision_payload($_POST,require_login());if(!$p){http_response_code(400);exit('Invalid form');}header('Content-Type: application/json');echo json_encode($p);`);
  server=spawn(process.env.MP_PHP_BINARY||'php',['-S','127.0.0.1:'+port,'-t',path.join(root,'public')],{stdio:['ignore','ignore','pipe']});
  let stderr='';server.stderr.on('data',v=>stderr+=v);
  const base='http://127.0.0.1:'+port;
@@ -102,6 +105,7 @@ function mp_security_gateway_request($tenant,$route,$config,$transport=null,$tim
   assert.equal(await page.locator('tr[data-kind="alert"]').count(),2);
   for(const kind of ['company','package']){
    await page.goto(base+'/provision_fixture.php?kind='+kind);await page.locator('summary').click();
+   assert.equal(await page.locator('form').getAttribute('action'),'creation_payload_fixture.php');
    assert.equal(await page.locator('[name="client_id"]').inputValue(),'1');
    const phrase=kind==='company'?'CREATE BITDEFENDER CLIENT':'CREATE BITDEFENDER PACKAGE';
    await page.locator('[name="confirmation"]').fill(phrase);
@@ -115,7 +119,6 @@ function mp_security_gateway_request($tenant,$route,$config,$transport=null,$tim
  }
  // Now exercise the actual review page and actual POST handler, with only auth,
  // owned-client lookup and Gateway transport supplied by synthetic seams.
- await copyFile(path.join(portal,'public','bitdefender_provision.php'),path.join(root,'public','bitdefender_provision.php'));
  for(const width of [1440,390]){
   const page=await browser.newPage({viewport:{width,height:1000}});page.on('pageerror',e=>errors.push(e.message));
   const reviewUrl=base+'/bitdefender_provision_review.php?client_id=1&operation_ref=op_'+'a'.repeat(32);
