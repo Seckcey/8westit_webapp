@@ -90,6 +90,7 @@ still needing setup in the September 14 nine-client directory.
 | --- | --- |
 | Client/company missing or unavailable | Verify onboarding, exact parent/customer and mapping; refresh verified catalogue |
 | No compatible package | Review the client's Windows package in GravityZone; confirm modules and removal behavior |
+| Update Milepost agent link | Opens that computer's Device details tab at Monitoring software version in Advanced device details. The destination remains available when the existing update button is unavailable; update eligibility is unchanged. |
 | Job remains queued | Check agent presence/version/capability and requester authority; provider outages remain retryable |
 | Ownership, mapping or package changed | Resolve the assignment and review a new request; do not replay an old confirmation |
 | Awaiting enrollment or ambiguous match | Check the exact company in GravityZone; review only offered matches; wait for fresh provider evidence |
