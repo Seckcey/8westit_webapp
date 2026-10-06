@@ -17,9 +17,9 @@ using EightWest.DesktopSecurity;
 internal static class Program
 {
     private static int assertions;
-    private static void Check(bool value, string name)
+    internal static void Check(bool value, string name)
     { assertions++; if (!value) throw new Exception(name); }
-    private static void Refuses(Action action, params string[] reasons)
+    internal static void Refuses(Action action, params string[] reasons)
     {
         try { action(); }
         catch (InvalidOperationException error)
@@ -46,6 +46,7 @@ internal static class Program
             }
             switch (args[0])
             {
+                case "--pairing-identity": PairingIdentityTests.Run(); break;
                 case "--policy": Policy(); break;
                 case "--files": Files(args[1], args[2], args[3]); break;
                 case "--identity": ClientIdentity(); break;
@@ -59,7 +60,7 @@ internal static class Program
                         var reply = new byte[128]; var count = 0; int read;
                         while ((read = pipe.Read(reply, count, reply.Length - count)) > 0)
                         { count += read; Check(count < reply.Length, "bounded fixture reply"); }
-                        Check(count > 0, "reply received before orderly broker close");
+                        Check(System.Text.Encoding.UTF8.GetString(reply, 0, count) == "{\"ok\":false,\"reason\":\"fixture_identity_verified\"}\n", "SYSTEM verified actual standard-user token without exporting identity");
                         identity.Recheck(); assertions++;
                     }
                     break;
@@ -242,7 +243,12 @@ internal static class Program
                                 if (count == buffer.Length || buffer[count - 1] != 10
                                     || !DesktopPairingProtocol.Allows(new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(System.Text.Encoding.UTF8.GetString(buffer, 0, count))))
                                     Environment.Exit(4);
-                                var response = System.Text.Encoding.UTF8.GetBytes("{\"ok\":false,\"reason\":\"fixture\"}\n");
+                                // Exercise the real token helper as SYSTEM with
+                                // BrokerPipe's production identification SQOS.
+                                // Assertions compare values in memory only.
+                                PairingIdentityTests.VerifyClient(server);
+                                Console.WriteLine("PASS " + assertions + " SYSTEM token assertions");
+                                var response = System.Text.Encoding.UTF8.GetBytes("{\"ok\":false,\"reason\":\"fixture_identity_verified\"}\n");
                                 await server.WriteAsync(response, 0, response.Length, stop.Token);
                                 await server.FlushAsync(stop.Token);
                             }
@@ -251,6 +257,7 @@ internal static class Program
                     catch (IOException) { }
                     catch (ObjectDisposedException) { }
                     catch (OperationCanceledException) { }
+                    catch (Exception) { Environment.Exit(5); }
                     finally { pipe = null; }
                 }
             });

@@ -24,7 +24,16 @@ namespace EightWest.Desktop
                 case "revoked": case "unauthorized": case "actor_unavailable": case "device_reassigned":
                     return "This computer connection is no longer authorized. Reconnect and sign in again. Computer control is off.";
                 case "broker_unavailable":
+                case "pairing_agent_unavailable":
                     return "The Milepost service is unavailable. Ask your support team to check the agent, then try again.";
+                case "pairing_identity_unavailable":
+                    return "Westy could not verify your Windows sign-in. Contact your support team. Computer control is off.";
+                case "pairing_unavailable":
+                    return "The Milepost service did not complete this computer connection. Reconnect, or ask your support team to check the agent. Computer control is off.";
+                case "pairing_backend_unavailable":
+                    return "The Milepost service could not connect Westy to the server. Reconnect, or contact your support team. Computer control is off.";
+                case "pairing_timeout":
+                    return "This computer connection timed out. Reconnect Westy to try again. Computer control is off; interrupted actions will not repeat.";
                 case "peer_signature": case "peer_publisher": case "peer_path": case "peer_session":
                 case "peer_unreadable": case "peer_file": case "peer_reparse": case "broker_unverified": case "peer_service":
                 case "pairing_invalid": case "invalid_response":

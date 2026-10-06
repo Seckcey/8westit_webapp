@@ -11,6 +11,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using EightWest.DesktopSecurity;
+using Stage = EightWest.Agent.DesktopPairingDiagnostics.Stage;
+using Outcome = EightWest.Agent.DesktopPairingDiagnostics.Outcome;
 
 namespace EightWest.Agent
 {
@@ -50,8 +52,12 @@ namespace EightWest.Agent
                         await Serve(server);
                     }
                 }
-                catch (OperationCanceledException) { return; }
-                catch { /* Optional companion failures never interrupt the agent worker. */ }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
+                catch (Exception error)
+                {
+                    // Optional companion failures never interrupt the agent worker.
+                    DesktopPairingDiagnostics.Record(Stage.Listen, Outcome.Failed, 0, error);
+                }
                 finally { pipe = null; }
                 try { await Task.Delay(1000, stop.Token); } catch (OperationCanceledException) { return; }
             }
@@ -63,49 +69,95 @@ namespace EightWest.Agent
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
             {
                 timeout.CancelAfter(15000);
-                if (!GetNamedPipeClientProcessId(server.SafePipeHandle, out var pid)) return;
-                int session;
-                using (var process = Process.GetProcessById((int)pid)) session = process.SessionId;
-                if (session < 1) return;
-                DesktopCompanionTrust.RequirePeer(pid, DesktopCompanionTrust.CompanionPath,
-                    typeof(DesktopPairingBroker).Assembly.Location, session);
-                string sid = null, logonSid = null;
-                server.RunAsClient(() =>
-                {
-                    using (var identity = WindowsIdentity.GetCurrent(true))
-                    {
-                        if (identity == null || identity.IsSystem || identity.IsAnonymous) return;
-                        sid = identity.User.Value;
-                        foreach (var group in identity.Groups)
-                            if (group.Value.StartsWith("S-1-5-5-", StringComparison.Ordinal)) logonSid = group.Value;
-                    }
-                });
-                if (sid == null || logonSid == null) return;
-                var buffer = new byte[256]; int count = 0;
-                while (count < buffer.Length)
-                {
-                    var read = await server.ReadAsync(buffer, count, 1, timeout.Token);
-                    if (read == 0) return;
-                    if (buffer[count++] == 10) break;
-                }
-                if (count == buffer.Length || buffer[count-1] != 10) return;
-                var json = new JavaScriptSerializer { MaxJsonLength = 8192, RecursionLimit = 8 };
-                var request = json.Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(buffer, 0, count));
-                if (!DesktopPairingProtocol.Allows(request)) return;
                 var watch = Stopwatch.StartNew();
-                var api = client();
-                if (api == null || !api.TryPostBounded("/api/desktop_pair.php", new Dictionary<string, object> {
-                    ["contract"] = "westy-desktop-v1", ["windows_sid"] = sid, ["logon_sid"] = logonSid,
-                    ["windows_session"] = session, ["companion_version"] = "0.1.0" },
-                    () => timeout.IsCancellationRequested, () => Math.Max(0, 10000 - (int)watch.ElapsedMilliseconds), out var response)) return;
-                // Exact response allowlist: never forward an agent API body wholesale.
-                var safe = new Dictionary<string, object>();
-                foreach (var key in new[] { "ok", "reason", "contract", "pairing_id", "native_capability", "native_url", "portal_url", "expires_at" })
-                    if (response.TryGetValue(key, out var value)) safe[key] = value;
-                var bytes = Encoding.UTF8.GetBytes(json.Serialize(safe) + "\n");
-                if (bytes.Length > 8192) return;
-                await server.WriteAsync(bytes, 0, bytes.Length, timeout.Token);
-                await server.FlushAsync(timeout.Token);
+                var stage = Stage.Peer;
+                var outcome = Outcome.Rejected;
+                var requestVerified = false;
+                var replyStarted = false;
+                var failure = "pairing_unavailable";
+                Exception failureError = null;
+                var httpStatus = 0;
+                var json = new JavaScriptSerializer { MaxJsonLength = 8192, RecursionLimit = 8 };
+                try
+                {
+                    DesktopPairingDiagnostics.Record(stage, Outcome.Started, watch.ElapsedMilliseconds);
+                    if (!GetNamedPipeClientProcessId(server.SafePipeHandle, out var pid)) return;
+                    int session;
+                    using (var process = Process.GetProcessById((int)pid)) session = process.SessionId;
+                    if (session < 1) return;
+                    DesktopCompanionTrust.RequirePeer(pid, DesktopCompanionTrust.CompanionPath,
+                        typeof(DesktopPairingBroker).Assembly.Location, session);
+
+                    stage = Stage.Request;
+                    DesktopPairingDiagnostics.Record(stage, Outcome.Started, watch.ElapsedMilliseconds);
+                    var buffer = new byte[256]; int count = 0;
+                    while (count < buffer.Length)
+                    {
+                        var read = await server.ReadAsync(buffer, count, 1, timeout.Token);
+                        if (read == 0) return;
+                        if (buffer[count++] == 10) break;
+                    }
+                    if (count == buffer.Length || buffer[count - 1] != 10) return;
+                    var request = json.Deserialize<Dictionary<string, object>>(new UTF8Encoding(false, true).GetString(buffer, 0, count));
+                    if (!DesktopPairingProtocol.Allows(request)) return;
+                    requestVerified = true;
+
+                    stage = Stage.Identity; failure = "pairing_identity_unavailable";
+                    DesktopPairingDiagnostics.Record(stage, Outcome.Started, watch.ElapsedMilliseconds);
+                    // Query the actual pipe token after reading the exact pair request.
+                    // WindowsIdentity.Groups filters out the required logon SID.
+                    var identity = DesktopPairingIdentity.Read(server, session);
+                    timeout.Token.ThrowIfCancellationRequested();
+
+                    stage = Stage.Api; failure = "pairing_agent_unavailable";
+                    DesktopPairingDiagnostics.Record(stage, Outcome.Started, watch.ElapsedMilliseconds);
+                    var api = client();
+                    if (api == null) throw new InvalidOperationException();
+                    failure = "pairing_backend_unavailable";
+                    var apiWatch = Stopwatch.StartNew();
+                    if (!api.TryPostBounded("/api/desktop_pair.php", new Dictionary<string, object> {
+                        ["contract"] = "westy-desktop-v1", ["windows_sid"] = identity.UserSid, ["logon_sid"] = identity.LogonSid,
+                        ["windows_session"] = session, ["companion_version"] = "0.1.0" },
+                        () => timeout.IsCancellationRequested, () => Math.Max(0, 10000 - (int)apiWatch.ElapsedMilliseconds), out var response))
+                        throw new OperationCanceledException();
+
+                    stage = Stage.Reply; failure = "pairing_invalid";
+                    DesktopPairingDiagnostics.Record(stage, Outcome.Started, watch.ElapsedMilliseconds);
+                    // Exact response allowlist: never forward an agent API body wholesale.
+                    if (response == null || !response.TryGetValue("ok", out var ok) || !(ok is bool))
+                        throw new InvalidOperationException();
+                    var safe = new Dictionary<string, object>();
+                    foreach (var key in new[] { "ok", "reason", "contract", "pairing_id", "native_capability", "native_url", "portal_url", "expires_at" })
+                        if (response.TryGetValue(key, out var value)) safe[key] = value;
+                    var bytes = Encoding.UTF8.GetBytes(json.Serialize(safe) + "\n");
+                    if (bytes.Length > 8192) throw new InvalidOperationException();
+                    replyStarted = true;
+                    await server.WriteAsync(bytes, 0, bytes.Length, timeout.Token);
+                    await server.FlushAsync(timeout.Token);
+                    outcome = Outcome.Sent; // Sent is not successful pairing or human consent.
+                }
+                catch (Exception error)
+                {
+                    failureError = error;
+                    httpStatus = (error as ApiException)?.StatusCode ?? 0;
+                    outcome = stop.IsCancellationRequested ? Outcome.Cancelled
+                        : timeout.IsCancellationRequested || error is OperationCanceledException ? Outcome.TimedOut : Outcome.Failed;
+                    if (outcome == Outcome.TimedOut) failure = "pairing_timeout";
+                    // Only a verified companion's exact pair request may receive a
+                    // fixed refusal code. Never append a second/partial reply or
+                    // extend the existing overall deadline to report an error.
+                    if (requestVerified && !replyStarted && !timeout.IsCancellationRequested)
+                    {
+                        var bytes = Encoding.UTF8.GetBytes(json.Serialize(new { ok = false, reason = failure }) + "\n");
+                        try
+                        {
+                            await server.WriteAsync(bytes, 0, bytes.Length, timeout.Token);
+                            await server.FlushAsync(timeout.Token);
+                        }
+                        catch { /* The stage receipt still explains the original failure. */ }
+                    }
+                }
+                finally { DesktopPairingDiagnostics.Record(stage, outcome, watch.ElapsedMilliseconds, failureError, httpStatus); }
             }
         }
         public void Dispose()

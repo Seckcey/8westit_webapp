@@ -30,7 +30,8 @@ The signed companion still pairs through `DesktopPairingBroker`, which verifies
 its path, publisher, Windows SID/logon and session. Agent bearer tokens and AI
 keys never enter the UI. WebView host objects/messages remain disabled.
 
-The ordinary-user connection fix and its SCM/pipe identity checks, threat model,
+The ordinary-user connection fix, native logon SID correction, safe failure
+diagnostics, SCM/pipe identity checks, threat model,
 disposable Windows tests and separate endpoint gate are documented in
 [service peer verification](WESTY_SERVICE_PEER_TRUST.md).
 
@@ -101,11 +102,15 @@ Windows workflow. No native companion test runs on the user's laptop.
 
 ## Remaining release and human acceptance
 
-The agent project and runtime fallback now declare candidate **1.26.2**, with
-MSI version **1.26.2.0**, above the installed **1.26.1** on **8WV-FRANKIE**.
-This is the smallest patch increment that makes the service-peer fix eligible
+The agent project and runtime fallback now declare candidate **1.26.3**, with
+MSI version **1.26.3.0**, above the installed **1.26.2** on **8WV-FRANKIE**.
+This is the smallest patch increment that makes the pipe logon identity fix eligible
 for the installer's strict older-version major upgrade. It retains the companion
 launch correction merged in PR #595 at `f9f56b4aa9a6d627a631c588fa18f9ee615a27e9`.
+It also retains the service peer correction merged in PR #597 at
+`3e0bed2a01621d4f1b8725d70b5e8aaa5569b939`. A real Windows regression proves
+the old managed-group lookup drops the required logon SID; candidate 1.26.3 uses
+the dedicated native token query while keeping the user/session binding.
 The companion's separate assembly version remains 0.1.0; the existing major
 upgrade removes the old product inside the transaction before installing files.
 The official release-signing workflow requires its requested agent version to

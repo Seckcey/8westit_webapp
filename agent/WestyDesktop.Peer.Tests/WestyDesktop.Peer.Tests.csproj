@@ -7,6 +7,10 @@
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
     <Compile Include="../EightWestAgent/DesktopCompanionTrust.cs" Link="DesktopCompanionTrust.cs" />
     <Compile Include="../EightWestAgent/DesktopPairingProtocol.cs" Link="DesktopPairingProtocol.cs" />
+    <Compile Include="../EightWestAgent/DesktopPairingIdentity.cs" Link="DesktopPairingIdentity.cs" />
+    <Compile Include="../EightWestAgent/DesktopPairingDiagnostics.cs" Link="DesktopPairingDiagnostics.cs" />
+    <Compile Include="../EightWestAgent/RuntimeDiagnostics.cs" Link="RuntimeDiagnostics.cs" />
+    <Compile Include="../EightWestAgent/Log.cs" Link="Log.cs" />
     <Compile Include="../WestyDesktop/ServicePeerIdentity.cs" Link="ServicePeerIdentity.cs" />
     <Compile Include="../WestyDesktop/NativeTransport.cs" Link="NativeTransport.cs" />
     <Compile Include="../WestyDesktop/Contract.cs" Link="Contract.cs" />

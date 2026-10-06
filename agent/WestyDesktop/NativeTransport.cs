@@ -91,12 +91,17 @@ namespace EightWest.Desktop
                 using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
                 {
                     timeout.CancelAfter(10000);
-                    while (count < buffer.Length)
+                    try
                     {
-                        var read = await pipe.ReadAsync(buffer, count, 1, timeout.Token);
-                        if (read == 0) break;
-                        if (buffer[count++] == 10) break;
+                        while (count < buffer.Length)
+                        {
+                            var read = await pipe.ReadAsync(buffer, count, 1, timeout.Token);
+                            if (read == 0) break;
+                            if (buffer[count++] == 10) break;
+                        }
                     }
+                    catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
+                    { throw new InvalidOperationException("pairing_timeout"); }
                 }
                 if (count == 0 || count == buffer.Length || buffer[count - 1] != 10)
                     throw new InvalidOperationException("pairing_unavailable");

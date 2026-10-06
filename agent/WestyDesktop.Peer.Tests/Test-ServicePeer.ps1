@@ -81,6 +81,8 @@ try {
 
     & $fixtureExe --policy
     if ($LASTEXITCODE -ne 0) { throw 'Peer policy tests failed.' }
+    & $fixtureExe --pairing-identity
+    if ($LASTEXITCODE -ne 0) { throw 'Pipe token identity regression tests failed.' }
     & $fixtureExe --files (Join-Path $work 'trusted-a.bin') (Join-Path $work 'trusted-b.bin') (Join-Path $work 'linked/WestyDesktop.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Real Windows file trust tests failed.' }
 
@@ -103,6 +105,7 @@ try {
     Start-Service -Name EightWestAgent
     Run-Client '--identity'
     Run-Client '--reply-close'
+    Write-Output 'PASS 9 SYSTEM pipe-token checks: managed logon SID absent, dedicated logon SID and user match actual client, wrong session refused, Identification level preserved, impersonation reverted.'
 
     # Configuration drift is rejected even while the old process remains running.
     Invoke-Sc -ScArguments @('config', 'EightWestAgent', 'binPath=', ('"' + $agentExe + '" --unexpected'))

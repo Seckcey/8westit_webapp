@@ -9,10 +9,12 @@ LocalSystem agent. Both installed executables had valid, matching signatures;
 the expected companion path and absence of reparse points were separately
 checked. This receipt identifies a local trust failure, not a provider outage.
 
-The fix changes only how the ordinary companion authenticates the service end
-of its existing local pairing pipe. It does not install anything, change service
-or process ACLs, request elevation, add a service command, transfer handles,
-expose agent credentials, change consent, or enable another pipe operation.
+The 1.26.2 fix changes how the ordinary companion authenticates the service end
+of its existing local pairing pipe. The 1.26.3 continuation below repairs the
+broker's logon SID lookup after that check. Neither change installs anything,
+changes service or process ACLs, requests elevation, adds a service command,
+transfers handles, exposes agent credentials, changes consent, or enables
+another pipe operation.
 The 8 West IT 365 coordinator owns review, signing, release and endpoint acceptance.
 
 ## Trust decision
@@ -57,6 +59,51 @@ The service still checks the companion's actual process image with
 signature and publisher. LocalSystem can perform that direction of inspection.
 Its pipe impersonation obtains the Windows user and logon SIDs with the
 existing identification-only SQOS; the client supplies neither SID.
+
+## Logon identity correction (1.26.3)
+
+After signed 1.26.2 was installed, the reported failure changed to the generic
+connection message. The coordinator found no pairing/native requests in the
+current and previous private support access logs and verified backend readiness
+without creating a pairing. That narrowed investigation to the handshake; the
+message change alone did not prove successful peer verification or connection.
+
+The broker searched `WindowsIdentity.Groups` for a logon SID, then returned
+silently when absent. The .NET Framework implementation deliberately excludes
+groups marked `SE_GROUP_LOGON_ID`, so this collection cannot supply that SID.
+A real net48 named-pipe regression reproduces the missing managed-group value
+and a present dedicated native logon value for the same Identification token.
+The earlier hypothesis that reading the pipe first was required to make
+`RunAsClient` work did not reproduce and is not the diagnosed cause.
+
+`DesktopPairingIdentity` now queries `GetTokenInformation(TokenLogonSid)` on
+the actual impersonated pipe token, alongside its user SID. The token's
+`TokenSessionId` must match the verified client process session. SYSTEM,
+anonymous, missing identities, missing/malformed logon records, disabled or
+deny-only records and session mismatches fail closed. Native buffers are bounded
+and freed; the SID pointer, revision, subauthority count, logon shape and flags
+are checked before use. The helper neither opens a substitute process token nor
+accepts a caller-supplied identity. Identification SQOS and all path/signature
+checks remain unchanged; impersonation is reverted before the authenticated HTTP
+call. The exact, bounded pair request is read before token inspection, following
+the documented pipe sequence.
+
+Admitted attempts now write `phase=desktop_pairing` checkpoints to the existing
+protected agent log. `stage` is one of `listen`, `peer`, `request`, `identity`,
+`api`, `reply`; `outcome` is a fixed result with elapsed milliseconds and, on
+error, exception type/HRESULT, optional native code and numeric HTTP status.
+No SID, username, pairing value, credential, URL, request/response, exception
+message, stack or inner message is logged. The existing log location and ACL
+are unchanged. Rate-limited attempts are still dropped before work begins.
+
+`api/started` means the broker reached its API stage; only backend evidence
+establishes receipt. `reply/sent` means a bounded response was written, including
+backend refusals; it is not successful pairing, sign-in or consent. A known
+local failure can return only `{ok:false,reason:<fixed code>}` after companion
+trust and the exact request passed. No reply is appended after a write starts,
+and reporting never extends the deadline. The UI distinguishes Windows identity,
+agent readiness, incomplete local exchange, backend failure and timeout. Existing
+15-second overall, 10-second API and companion read limits remain unchanged.
 
 ## Threat analysis and limits
 
@@ -105,6 +152,13 @@ must then reject the unsigned fixture. Additional real calls refuse config
 drift, another service and a service restart while a connection is held.
 An orderly write-then-close fixture also verifies that rechecking the fixed
 service accepts a complete reply even after the broker closes its pipe end.
+That fixture now invokes the production identity helper as SYSTEM and compares
+the resulting user/logon identities with the actual client's process token,
+entirely in memory. It proves the old managed-group lookup omits the logon SID,
+Identification SQOS persists, a wrong session is refused and impersonation is
+reverted. Only a fixed fixture refusal result leaves the service; no identity or
+successful pairing material is exported. Independent local pipe tests cover
+anonymous clients, malformed native records and diagnostics privacy.
 
 Real Windows file checks use two already signed runner binaries with distinct
 certificate thumbprints. Both pass individually; cross-publisher, unsigned
@@ -116,7 +170,7 @@ and task directories are cleaned up; the runner itself is disposable.
 The hosted client is a standard user created by the test harness, not Frankie's
 AzureAD interactive session. These tests do not establish successful pairing of
 a signed production candidate, browser sign-in, correct tenant binding, provider
-responses or endpoint consent. Existing 110 portable consent/contract checks,
+responses or endpoint consent. The 115 portable consent/contract/message checks,
 Windows launch/MSI tests and repository CI remain applicable.
 
 ## Coordinator acceptance
@@ -124,9 +178,9 @@ Windows launch/MSI tests and repository CI remain applicable.
 Keep this PR open for review and ordinary CI. Do not use it to trigger signing,
 installation or endpoint settings changes. After integration, the coordinator
 must select an exact candidate SHA and a separately reviewed signing sequence.
-The candidate advances the agent project and runtime fallback to **1.26.2** and
-the MSI to **1.26.2.0**. This is the smallest patch increment above the installed
-1.26.1 that permits the existing MSI major upgrade. The matching version guards
+The candidate advances the agent project and runtime fallback to **1.26.3** and
+the MSI to **1.26.3.0**. This is the smallest patch increment above the installed
+1.26.2 that permits the existing MSI major upgrade. The matching version guards
 are aligned; no capability minimum, signing policy or old authorization receipt
 changes. The companion's independent assembly remains 0.1.0.
 
@@ -139,11 +193,15 @@ pipe responses, pairing capabilities, agent tokens or protected configuration.
 
 Then perform the genuine user sign-in, association, originating-surface replies,
 Stop/reconnect and no-replay checks in the
-[companion acceptance guide](WESTY_COMPANION_LAUNCH.md). The installed 1.26.1
+[companion acceptance guide](WESTY_COMPANION_LAUNCH.md). The installed 1.26.2
 laptop remains unchanged by this implementation task.
 
 ## Windows API references
 
+- [.NET Framework WindowsIdentity.Groups filtering](https://github.com/Microsoft/referencesource/blob/main/mscorlib/system/security/principal/windowsidentity.cs)
+- [TokenLogonSid and TokenSessionId](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ne-winnt-token_information_class)
+- [GetTokenInformation buffer and access contract](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-gettokeninformation)
+- [Named-pipe client impersonation](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-impersonatenamedpipeclient)
 - [Service security and access rights](https://learn.microsoft.com/en-us/windows/win32/services/service-security-and-access-rights)
 - [QueryServiceStatusEx and PID validity](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/nf-winsvc-queryservicestatusex)
 - [QueryServiceConfigW and running-service configuration semantics](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/nf-winsvc-queryserviceconfigw)
