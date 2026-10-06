@@ -95,7 +95,7 @@ function desktop_pair(PDO $pdo,array $authenticatedAgent,array $input): array
         ||preg_match('/\AS-1-(?:[0-9]+-){1,15}[0-9]+\z/D',$input['windows_sid'])!==1
         ||!is_string($input['logon_sid'])||preg_match('/\AS-1-5-5-[0-9]+-[0-9]+\z/D',$input['logon_sid'])!==1
         ||!is_int($input['windows_session'])||$input['windows_session']<1||$input['windows_session']>65535
-        ||$input['companion_version']!=='0.1.0')throw new DesktopRefused('invalid_request',400);
+        ||!in_array($input['companion_version'],['0.1.0','0.1.1'],true))throw new DesktopRefused('invalid_request',400);
     $config=desktop_config();$tenant=(int)$authenticatedAgent['tenant_id'];
     return desktop_transaction($pdo,static function()use($pdo,$authenticatedAgent,$input,$config,$tenant):array{
         tenant_bind($tenant);

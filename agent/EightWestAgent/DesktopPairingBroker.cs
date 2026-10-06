@@ -117,7 +117,7 @@ namespace EightWest.Agent
                     var apiWatch = Stopwatch.StartNew();
                     if (!api.TryPostBounded("/api/desktop_pair.php", new Dictionary<string, object> {
                         ["contract"] = "westy-desktop-v1", ["windows_sid"] = identity.UserSid, ["logon_sid"] = identity.LogonSid,
-                        ["windows_session"] = session, ["companion_version"] = "0.1.0" },
+                        ["windows_session"] = session, ["companion_version"] = "0.1.1" },
                         () => timeout.IsCancellationRequested, () => Math.Max(0, 10000 - (int)apiWatch.ElapsedMilliseconds), out var response))
                         throw new OperationCanceledException();
 

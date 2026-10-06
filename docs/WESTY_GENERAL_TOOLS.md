@@ -37,6 +37,10 @@ The existing desktop cleanup schedule prunes these records. Cleanup failure bloc
 
 Production deployment, signing, installation and actual endpoint acceptance remain separate release-owner gates. This document describes source behavior, not a live deployment claim.
 
+The reserved upgrade versions are agent **1.26.4**, MSI **1.26.4.0** and companion **0.1.1**. The existing private agent/MSI 1.26.3 release must not be reused for changed native binaries. The MSI retains its existing UpgradeCode, component identities and major-upgrade sequencing. The coordinator owns signing, the versioned release and live acceptance; green source/package tests do not establish a signed or installed upgrade.
+
+Deploy the compatible pairing receiver before installing companion 0.1.1. Its explicit supported-version list is 0.1.0 and 0.1.1; unknown versions remain refused, with all existing identity and consent checks intact. The hosted upgrade test rebuilds predecessor commit `c1b94cd5735182393255ce013fdab60f93200b0b`, installs its agent 1.26.3 / companion 0.1.0, and checks transactional rollback and the current upgrade with exact payload hashes and retained synthetic configuration/identity. That unsigned source rebuild is not the previously published signed MSI. Actual signed-artifact and live-PC acceptance remain separate release-owner checks.
+
 1. Validate the exact candidate and both schema catalogs. Keep the existing desktop/capability/queue receipts and verified rollback.
 2. Under the established write freeze, apply the new Milepost `endpoint_shell` migration with the protected package runner. It requires the original verified desktop, capability-policy and queue receipts, a new backup and pre-DDL intent. Partial or unreceipted final schemas require operator recovery, never replay. The canonical module is `portal/db/modules/endpoint_shell.json`.
 3. Apply Safeharbor's `deploy/endpoint_tool_runs_migration.php` through its root-only protected CLI, using a private external evidence directory and the exact target/database confirmation. Its canonical schema includes the same table and immutable identity triggers.
