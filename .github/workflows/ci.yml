@@ -740,6 +740,14 @@ jobs:
           export MILEPOST_TEST_ACCESS_LEGACY_PORTAL="$access_legacy_root/portal"
           MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_access_mysql_test.php
           MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_access_migration_mysql_test.php
+          access_migration_legacy_root="$(mktemp -d)"
+          git -c core.autocrlf=false archive 54c95f3aacea41f077ba81cfabac1c059ac47c79 tools/deploy portal/db/migrations/2026-10-06_customer_subject_access.sql | tar -x -C "$access_migration_legacy_root"
+          for access_resume_collation in utf8mb4_unicode_ci utf8mb4_0900_ai_ci; do
+            MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" \
+              MILEPOST_TEST_ACCESS_MIGRATION_LEGACY="$access_migration_legacy_root" \
+              MILEPOST_TEST_ACCESS_RESUME_COLLATION="$access_resume_collation" \
+              php portal/tests/customer_access_collation_mysql_test.php
+          done
           MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_workspace_mysql_test.php
           MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_workspace_restore_test.php
           php portal/tests/customer_security_orders_mysql_test.php
