@@ -132,7 +132,7 @@ internal static class PairingIdentityTests
 
     private static void Diagnostics()
     {
-        const string secret = "synthetic-sensitive-message";
+        const string secret = "<diagnostic-redaction-fixture>";
         var lines = new List<string>();
         var previous = RuntimeDiagnostics.DiagnosticSinkForTests;
         try
