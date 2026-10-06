@@ -120,8 +120,15 @@ namespace EightWest.Desktop
             value = Regex.Replace(value, @"-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|$)", "[redacted private key]", RegexOptions.Singleline);
             value = Regex.Replace(value, @"\b(?:sk-(?:ant-)?[A-Za-z0-9_-]{12,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b", "[redacted credential]");
             value = Regex.Replace(value, @"\b(password|passwd|api[_ -]?key|access[_ -]?token|authorization|client[_ -]?secret)\s*[:=]\s*[^\r\n]+", "$1=[redacted]", RegexOptions.IgnoreCase);
-            while (Encoding.UTF8.GetByteCount(value) > OutputLimit) value = value.Substring(0, value.Length - 1);
-            return value;
+            // Bound UTF-8 bytes without quadratic copying or a split surrogate pair.
+            var low = 0; var high = value.Length;
+            while (low < high) {
+                var middle = low + (high - low + 1) / 2;
+                if (Encoding.UTF8.GetByteCount(value.Substring(0, middle)) <= OutputLimit) low = middle;
+                else high = middle - 1;
+            }
+            if (low > 0 && char.IsHighSurrogate(value[low - 1])) low--;
+            return value.Substring(0, low);
         }
     }
 }

@@ -26,6 +26,8 @@ internal static class Program
             try { policy.Validate(command,DesktopContract.Now);Check(false,"modified inspection accepted"); } catch(InvalidOperationException) { checks++; }
         }
         var arbitrary=Command("'synthetic'");arbitrary.approval_required=false;
+        var unicode=ShellPolicy.Scrub(new string('x',16380)+"😀😀");
+        Check(System.Text.Encoding.UTF8.GetByteCount(unicode)<=16384&&!char.IsHighSurrogate(unicode.Last()),"UTF-8 truncation retains whole characters");
         try { policy.Validate(arbitrary,DesktopContract.Now);Check(false,"arbitrary script auto-approved"); } catch(InvalidOperationException) { checks++; }
         try { policy.Compile(new[] { new ShellStage { command="Get-Service",parameters=new[] { new ShellParameter { name="Name",values=new[] { "x’; Stop-Process -Name *; ‘" } } } } });Check(false,"smart quote accepted"); } catch(InvalidOperationException) { checks++; }
         var root=Path.Combine(Path.GetTempPath(),"westy-shell-test-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);

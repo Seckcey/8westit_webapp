@@ -13,13 +13,15 @@ This source adds composable diagnostic pipelines and exact, locally approved Pow
 | Staff model-proposed repair beyond recipes | Existing exact-script staff approval and service execution. This release does not automatically authorize arbitrary repairs or turn a participant's customer grant into staff authority. |
 | Linux, macOS, headless Windows, absent/ambiguous companion | No new customer shell executor. Staff work retains the existing service route when selected before dispatch. |
 
-PowerShell inspection accepts one source plus at most five typed transforms. It does not accept arbitrary syntax, remote execution parameters, calculated properties, script blocks, unknown modules, or PowerShell smart-quote delimiters. Values are encoded as literals and the receiver independently verifies the exact script hash. Each command has a 30-second deadline, a 100-row terminal cap and 16 KiB per output stream; truncation and errors are explicit. Timeouts and interrupted execution report uncertainty.
+PowerShell inspection accepts one source plus at most five typed transforms. It does not accept arbitrary syntax, remote execution parameters, calculated properties, script blocks, unknown modules, or PowerShell smart-quote delimiters. Values are encoded as literals and the receiver independently verifies the exact script hash. Each command has a 30-second deadline and 16 KiB per output stream; typed diagnostics also have a 100-row terminal cap; truncation and errors are explicit. Timeouts and interrupted execution report uncertainty.
 
 ## Delivery and continuing work
 
 Queueing, claiming and starting are distinct states. A claimed payload is never redelivered. The companion records command IDs and hashes before starting, launches a no-profile PowerShell child inside a Windows kill-on-close job, and kills descendants on Stop or timeout. Native leases recheck current identity, customer membership, pairing, diagnostics policy and staff ownership where applicable. A late actual receipt can reconcile a stopped command; it cannot authorize another execution.
 
-Staff native execution retains the original `jobs.id`, repair generation, diagnostic session, probe hash and staff issuer. The native participant's current customer identity is an additional restriction. Reservation sets an opaque `repair_executions.owner_token` with the `native:` route prefix before commit. Service claim and both polling/realtime result paths reject that route even when the optional shell ledger is missing. Route checks and writes take the same tenant/device/job locks. There is no fallback after native reservation or claim. Rollback to software unaware of this marker requires a writer freeze and reconciliation of every native reservation first.
+Staff native execution retains the original `jobs.id`, repair generation, diagnostic session, probe hash and staff issuer. The native participant's current customer identity is an additional restriction. Reservation sets `repair_executions.owner_token` to exactly 64 ASCII characters: `native:` plus 57 random hexadecimal characters, before commit. The existing CHAR(64) column and unique index remain unchanged. Current consumers use opaque equality or the explicit route-prefix guard; they do not parse a hexadecimal integer. Start and result binding also verify the original probe ID, probe-to-job link, script hash, session, issuer and execution generation. Service claim and both polling/realtime result paths reject that route even when the optional shell ledger is missing. Route checks and writes take the same tenant/device/job locks. There is no fallback after native reservation or claim. Rollback to software unaware of this marker requires a writer freeze and reconciliation of every native reservation first.
+
+The local Stop button withdraws companion check presence and cancels queued work. Future native checks remain paused until the person chooses **Resume computer checks** or reconnects. A desktop session marked `stopped` means screen control ended; fresh check presence is separate and does not grant screen access. No eligible native presence means a new staff job can select unattended service execution before dispatch. A previously native-bound job never changes route.
 
 The Safeharbor continuation is private to its original customer, conversation and browser/companion session. Only a terminal execution receipt can advance its sequence. Concurrent or repeated resumes cannot spend for the same step twice. Provider replay items preserve native provider object shapes. Images and UI Automation observations are not retained in durable replay; a resumed model must observe again. Current model, credential revision, provider availability, budgets and admission checks still apply. A run expires after 30 minutes, admits at most five asynchronous waits within the existing six paid-attempt bound, and stops when its origin stops.
 
@@ -41,6 +43,32 @@ Production deployment, signing, installation and actual endpoint acceptance rema
 4. Release compatible server and signed companion versions, then verify the complete user path on an explicitly authorized test endpoint. An older companion reports no new policy presence and cannot receive shell commands.
 5. Before rollback, stop new intake, cancel unstarted work, collect actual receipts and reconcile unknown/delivered native jobs. Preserve ledgers and receipts. Do not drop tables or restart background delivery for a native reservation.
 
+### Rollback to a release without native routing
+
+The release owner must retain the new writer code until reconciliation is complete. An old writer does not recognize the `native:` marker. Disabling the optional shell tables alone is unsafe.
+
+1. Acquire the established release lock and record the exact running/candidate heads. Put new command submissions behind maintenance, stop alert/automation/repair intake workers, and prevent staff/customer command creation through HTTP and realtime. Keep the new native result receiver available only while gathering outstanding results.
+2. Use the new Stop/cancel paths to retire every queued or claimed-but-unstarted native action. Keep collecting real receipts for delivered commands. Unknown delivered commands remain blocked; a timeout, expired lease, or missing companion is not reconciliation.
+3. With writers frozen, verify there are no active shell actions and no unresolved native jobs. Record the following read-only inventory with the release evidence (use the actual tenant selection as required):
+
+```sql
+SELECT r.tenant_id, r.agent_id, r.generation, r.job_id,
+       r.subject_id AS probe_id, r.delivered_at, r.refused_at,
+       j.status, j.exit_code
+FROM repair_executions r JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
+WHERE r.owner_token LIKE 'native:%'
+  AND (j.status IN ('queued','running')
+       OR (r.delivered_at IS NOT NULL AND j.exit_code IS NULL));
+SELECT tenant_id, agent_id, action_id, job_id, state
+FROM endpoint_shell_actions
+WHERE state IN ('queued','claimed','running','unknown');
+```
+
+4. Both inventories must be empty, or the release owner must hold rollback for separately reviewed, attributable reconciliation covering both ledgers. Never erase a marker, replace it with a background token, fabricate an exit code, or delete an unknown row to satisfy this gate.
+5. Freeze all remaining result writers, including `/api/jobs.php`, `/api/svc/job_result.php`, `/api/desktop_native.php` and the signed desktop service endpoint. Recheck under that freeze, preserve backups/ledgers/receipts, and only then replace the application. Restore command intake after the rollback release passes its own health and authority checks. No migration reversal or table drop is part of this procedure.
+
+A reservation rollback can leave a private volatile payload without a SQL action. It cannot be polled by either route and is removed by the existing thirty-second transient pruner. A committed route survives process loss; a lost claim/start response never causes redelivery.
+
 ## Validation status
 
-Focused policy, cross-language compiler parity and customer multi-step continuation tests pass in local/isolated environments. Hosted CI is required for the actual Windows executor, native noswap transport and protected migration chain. End-to-end browser acceptance, signed installation and live endpoint acceptance are pending. No performance improvement is claimed without a measured comparison.
+Hosted Windows execution passes 20 shell checks, 115 existing desktop contracts and 25 launch assertions, including the downstream service-peer trust fixture. Real MySQL shell authority passes 111 checks. Isolated Safeharbor continuation passes 111 checks including actual background-health receipt continuation. The actual rendered portal passed desktop (1440 px) and mobile (390 px) wait/resume-once, Stop, preference, private-state reset, layout and console checks with synthetic service responses. Full hosted migration/alert suites and release-owner signed installation/live endpoint acceptance remain required. No performance improvement is claimed without a measured comparison.
