@@ -8,8 +8,12 @@ function endpoint_shell_installed(PDO $pdo): bool
 {
     // No cached false/true: a partial migration must fail closed.
     $count=0;
-    foreach(['endpoint_shell_presence','endpoint_shell_actions','endpoint_shell_preferences'] as $table){
-        try{tenant_query($pdo,'SELECT tenant_id FROM '.$table.' WHERE tenant_id=? LIMIT 0',[tenant_require()]);$count++;}
+    foreach([
+        static fn()=>tenant_query($pdo,'SELECT tenant_id FROM endpoint_shell_presence WHERE tenant_id=? LIMIT 0',[tenant_require()]),
+        static fn()=>tenant_query($pdo,'SELECT tenant_id FROM endpoint_shell_actions WHERE tenant_id=? LIMIT 0',[tenant_require()]),
+        static fn()=>tenant_query($pdo,'SELECT tenant_id FROM endpoint_shell_preferences WHERE tenant_id=? LIMIT 0',[tenant_require()]),
+    ] as $probe){
+        try{$probe();$count++;}
         catch(PDOException $e){if(($e->errorInfo[1]??null)!==1146)throw $e;}
     }
     if($count!==0&&$count!==3)throw new DesktopRefused('shell_unavailable',503);
@@ -168,7 +172,12 @@ function endpoint_shell_service(PDO $pdo,array $scope,array $binding,string $act
             'timeout_seconds'=>30,'output_limit'=>ENDPOINT_SHELL_LIMIT,'expires_at'=>strtotime($row['expires_at'].' UTC'),
             'approval_required'=>$row['mode']==='script'||!westy_policy_allows($pdo,'automatic_diagnostics')||!endpoint_shell_preference($pdo,$binding,$scope)];
         $row['payload_id']=desktop_transient_put($payload);
-        $columns=array_keys($row);tenant_query($pdo,'INSERT INTO endpoint_shell_actions('.implode(',',$columns).') VALUES('.implode(',',array_fill(0,count($columns),'?')).')',array_values($row));
+        tenant_query($pdo,'INSERT INTO endpoint_shell_actions(action_id,tenant_id,client_id,agent_id,session_id,subject,actor_scope_json,
+            conversation_id,run_id,origin_channel,request_key,request_hash,script_sha256,mode,effect,state,
+            created_at,expires_at,result_json,finished_at,approval_fingerprint,payload_id)
+            VALUES(:action_id,:tenant_id,:client_id,:agent_id,:session_id,:subject,:actor_scope_json,
+            :conversation_id,:run_id,:origin_channel,:request_key,:request_hash,:script_sha256,:mode,:effect,:state,
+            :created_at,:expires_at,:result_json,:finished_at,:approval_fingerprint,:payload_id)',$row);
         endpoint_shell_event($pdo,$row,'shell_queued',['mode'=>$row['mode'],'script_sha256'=>$row['script_sha256'],'policy'=>ENDPOINT_SHELL_POLICY]);
         return endpoint_shell_receipt($row);
     });

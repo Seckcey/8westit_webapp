@@ -48,8 +48,12 @@ function endpoint_shell_alert_reserve(PDO $pdo,int $agent,int $job,string $scrip
     // Volatile storage availability is decided BEFORE the native route is committed.
     try{$row['payload_id']=desktop_transient_put($payload);}
     catch(DesktopRefused){return;}
-    $columns=array_keys($row);
-    tenant_query($pdo,'INSERT INTO endpoint_shell_actions('.implode(',',$columns).') VALUES('.implode(',',array_fill(0,count($columns),'?')).')',array_values($row));
+    tenant_query($pdo,'INSERT INTO endpoint_shell_actions(action_id,tenant_id,client_id,agent_id,session_id,subject,actor_scope_json,
+        conversation_id,run_id,origin_channel,request_key,request_hash,script_sha256,mode,effect,state,
+        job_id,execution_generation,staff_session_id,staff_user_id,created_at,expires_at,result_json,finished_at,approval_fingerprint,payload_id)
+        VALUES(:action_id,:tenant_id,:client_id,:agent_id,:session_id,:subject,:actor_scope_json,
+        :conversation_id,:run_id,:origin_channel,:request_key,:request_hash,:script_sha256,:mode,:effect,:state,
+        :job_id,:execution_generation,:staff_session_id,:staff_user_id,:created_at,:expires_at,:result_json,:finished_at,:approval_fingerprint,:payload_id)',$row);
     // The core execution fence remembers the route even if the optional shell
     // tables become unavailable. This is still a random, opaque 64-byte owner
     // token, minted before commit; neither endpoint can supply or change it.
