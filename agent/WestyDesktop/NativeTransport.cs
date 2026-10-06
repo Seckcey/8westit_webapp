@@ -66,6 +66,25 @@ namespace EightWest.Desktop
         public bool observe { get; set; }
         public string observation_request_id { get; set; }
         public ShellCommand shell { get; set; }
+        public ShellClock shell_clock { get; set; }
+    }
+
+    // Only exact authenticated response correlation may acknowledge a refusal.
+    // No raw payload, script, capability or exception text is retained here.
+    internal sealed class NativeShellRefusalException : InvalidOperationException
+    {
+        internal readonly string ActionId, Fingerprint, Reason;
+        private NativeShellRefusalException(string action,string fingerprint,string reason) : base(reason)
+        { ActionId=action;Fingerprint=fingerprint;Reason=reason; }
+        internal static NativeShellRefusalException Correlate(string action,string fingerprint,string session,string pairing,string reason)
+        {
+            if(!DesktopContract.IsId(action)||!DesktopContract.IsId(session)||session!=pairing
+                ||fingerprint==null||!System.Text.RegularExpressions.Regex.IsMatch(fingerprint,@"\A[a-f0-9]{64}\z"))return null;
+            return new NativeShellRefusalException(action,fingerprint,reason);
+        }
+        internal static string SafeReason(Exception error)
+            => error is InvalidOperationException && (error.Message=="native_clock_invalid"||error.Message=="native_deadline_expired")
+                ? error.Message : "native_invalid_command";
     }
 
     internal sealed class NativeTransport : IDisposable
@@ -119,6 +138,7 @@ namespace EightWest.Desktop
                 request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", pairing.native_capability);
                 request.Content = new StringContent(json.Serialize(new { contract = DesktopContract.Version,
                     pairing_id = pairing.pairing_id, operation, data }), Encoding.UTF8, "application/json");
+                var requestStarted=Stopwatch.GetTimestamp();var expectedPairing=pairing.pairing_id;
                 using (var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation))
                 {
                     if ((int)response.StatusCode >= 300 && (int)response.StatusCode < 400) throw new InvalidOperationException("redirect_refused");
@@ -133,15 +153,45 @@ namespace EightWest.Desktop
                             memory.Write(buffer, 0, read);
                         }
                         var wire = new UTF8Encoding(false, true).GetString(memory.ToArray());
-                        if (!WireValidation.Reply(json.DeserializeObject(wire) as Dictionary<string, object>))
-                            throw new InvalidOperationException("invalid_response");
-                        var result = json.Deserialize<NativeReply>(wire);
-                        if (result == null || !result.ok || !response.IsSuccessStatusCode)
-                            throw new InvalidOperationException(result?.reason ?? "connection_unavailable");
-                        return result;
+                        return ParseReply(wire,response.IsSuccessStatusCode,operation,expectedPairing,requestStarted,Stopwatch.GetTimestamp());
                     }
                 }
             }
+        }
+        internal static NativeReply ParseReply(string wire,bool success,string operation,string pairing,long started,long received,
+            Func<long> clock=null,long? frequency=null)
+        {
+            var serializer=new JavaScriptSerializer { MaxJsonLength=4*1024*1024,RecursionLimit=32 };
+            Dictionary<string,object> value;
+            try { value=serializer.DeserializeObject(wire) as Dictionary<string,object>; }
+            catch(ArgumentException){throw new InvalidOperationException("invalid_response");}
+            NativeShellRefusalException refusal=null;
+            if(success&&operation=="shell_poll"&&value!=null&&value.TryGetValue("ok",out var ok)&&ok is bool&&(bool)ok
+                &&value.TryGetValue("state",out var state)&&state as string=="claimed"
+                &&value.TryGetValue("shell",out var raw)&&raw is Dictionary<string,object> fields)
+            {
+                fields.TryGetValue("action_id",out var action);fields.TryGetValue("fingerprint",out var fingerprint);fields.TryGetValue("session_id",out var session);
+                refusal=NativeShellRefusalException.Correlate(action as string,fingerprint as string,session as string,pairing,"native_invalid_wire");
+            }
+            if(!WireValidation.Reply(value))throw (Exception)refusal??new InvalidOperationException("invalid_response");
+            var result=serializer.Deserialize<NativeReply>(wire);
+            if(result==null||!result.ok||!success)throw new InvalidOperationException(result?.reason??"connection_unavailable");
+            if(operation=="shell_poll"&&result.shell!=null)
+            {
+                if(result.state!="claimed")throw new InvalidOperationException("invalid_response");
+                try
+                {
+                    if(result.shell.session_id!=pairing||result.shell_clock==null)
+                        throw new InvalidOperationException("native_clock_invalid");
+                    result.shell.Deadline=ShellDeadline.FromResponse(result.shell.expires_at,result.shell_clock.server_unix_ms,started,received,clock,frequency);
+                }
+                catch(InvalidOperationException error)
+                {
+                    throw (Exception)NativeShellRefusalException.Correlate(result.shell.action_id,result.shell.fingerprint,result.shell.session_id,pairing,
+                        NativeShellRefusalException.SafeReason(error))??error;
+                }
+            }
+            return result;
         }
         public void Dispose() { pairing = null; client.Dispose(); }
     }

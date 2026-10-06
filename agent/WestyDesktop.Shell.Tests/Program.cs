@@ -18,6 +18,27 @@ internal static class Program
     private static async Task<int> Main(string[] args)
     {
         var policy=ShellPolicy.Load();var json=new JavaScriptSerializer();
+        // No process or endpoint execution: reproduce the measured six-second
+        // clock skew, then use authenticated timing and a synthetic monotonic clock.
+        var serverNow=1800000000L;var ticks=2000L;
+        var skewed=Command("'synthetic'");skewed.expires_at=serverNow+180;
+        try { policy.Validate(skewed,serverNow-5);Check(false,"old wall-clock path accepted measured skew"); } catch(InvalidOperationException) { checks++; }
+        skewed.Deadline=ShellDeadline.FromResponse(skewed.expires_at,(serverNow+1)*1000,1000,2000,()=>ticks,1000);
+        policy.Validate(skewed,serverNow-5);Check(skewed.Deadline.RemainingMilliseconds==178000,"six-second behind laptop accepted without extending server expiry");
+        policy.Validate(skewed,serverNow-86400);policy.Validate(skewed,serverNow+86400);
+        Check(skewed.Deadline.RemainingMilliseconds==178000,"wall-clock jumps do not affect monotonic authority");
+        ticks=2017;Check(skewed.Deadline.RemainingMilliseconds==177983,"monotonic elapsed consumes authority");
+        var asymmetric=ShellDeadline.FromResponse(serverNow+180,serverNow*1000+100,1000,2017,()=>ticks,1000);
+        Check(asymmetric.RemainingMilliseconds==178883,"entire asymmetric RTT is charged, never a midpoint estimate");
+        var originalExpiry=skewed.expires_at;skewed.expires_at++;
+        try { policy.Validate(skewed,serverNow);Check(false,"expiry mutation accepted"); } catch(InvalidOperationException) { checks++; }
+        skewed.expires_at=originalExpiry;ticks=180000;
+        try { policy.Validate(skewed,serverNow-86400);Check(false,"expired monotonic authority accepted"); } catch(InvalidOperationException) { checks++; }
+        foreach(var serverMs in new[]{(serverNow-1)*1000,(serverNow+180)*1000,0L,long.MaxValue}){
+            try { ShellDeadline.FromResponse(serverNow+180,serverMs,1000,2000,()=>2000,1000);Check(false,"invalid timing accepted"); } catch(InvalidOperationException) { checks++; }
+        }
+        try { ShellDeadline.FromResponse(serverNow+180,serverNow*1000,1000,181000,()=>181000,1000);Check(false,"delayed expired reply accepted"); } catch(InvalidOperationException) { checks++; }
+        try { ShellDeadline.FromResponse(serverNow+180,serverNow*1000,1000,2000,()=>1999,1000);Check(false,"backward monotonic sample accepted"); } catch(InvalidOperationException) { checks++; }
         if(args.Length<1)throw new Exception("PHP compiler fixture path required");
         foreach(var fixture in json.Deserialize<Fixture[]>(File.ReadAllText(args[0]))) {
             Check(policy.Compile(fixture.plan)==fixture.script,"PHP and Windows compiler agree byte for byte");

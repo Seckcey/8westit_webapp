@@ -7,6 +7,13 @@ control a real endpoint, call a paid provider, or apply a production migration.
 
 ## One conversation, one task, either interface
 
+The shell-specific authenticated response clock, conservative monotonic expiry,
+and bounded pre-start refusal protocol are defined in
+[General computer tools](WESTY_GENERAL_TOOLS.md#shell-timing-and-validation-refusals).
+Its compatible backend must deploy before the updated companion. Screen grants,
+ordinary-user permissions, exact approvals and uncertain-execution fences retain
+their existing contracts.
+
 The authenticated server creates `session_id`, `task_id`, `conversation_id`,
 `origin_channel` (`portal` or `companion`) and `epoch`. IDs are random 32-character
 lowercase hexadecimal strings. The native process never supplies a customer,

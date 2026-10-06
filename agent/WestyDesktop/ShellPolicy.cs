@@ -25,6 +25,7 @@ namespace EightWest.Desktop
         public int output_limit { get; set; }
         public long expires_at { get; set; }
         public bool approval_required { get; set; }
+        internal ShellDeadline Deadline { get; set; }
     }
     public sealed class ShellResult
     {
@@ -106,10 +107,12 @@ namespace EightWest.Desktop
         {
             if (command == null || command.policy_version != Version || !DesktopContract.IsId(command.action_id)
                 || !DesktopContract.IsId(command.run_id) || !DesktopContract.IsId(command.session_id)
-                || command.timeout_seconds != 30 || command.output_limit != OutputLimit || command.expires_at <= now || command.expires_at > now + 180
+                || command.timeout_seconds != 30 || command.output_limit != OutputLimit
                 || string.IsNullOrWhiteSpace(command.effect) || Encoding.UTF8.GetByteCount(command.effect) > 600
                 || string.IsNullOrWhiteSpace(command.script) || Encoding.UTF8.GetByteCount(command.script) > 8192
                 || command.fingerprint != DesktopContract.Hash(command.script)) throw new InvalidOperationException("invalid_shell");
+            if(command.Deadline!=null)command.Deadline.Require(command.expires_at);
+            else if(command.expires_at<=now || command.expires_at>now+180)throw new InvalidOperationException("invalid_shell");
             if (command.mode == "inspect")
             { if (Compile(command.plan) != command.script) throw new InvalidOperationException("invalid_pipeline"); }
             else if (command.mode != "script" || command.plan != null || !command.approval_required || Encoding.UTF8.GetByteCount(command.script) > 6000)

@@ -28,7 +28,8 @@ $foreign=$shellScope;$foreign['subject']='t10u13';
 dx_check(dx_denied(fn()=>$shellSvc('shell_result',$common($intent),$foreign)),'foreign subject cannot read receipt');
 dx_check(dx_denied(fn()=>$shellSvc('shell_queue',$newInput())),'competing request cannot acquire device');
 dx_check(dx_denied(fn()=>desktop_transaction($p,static function()use($p):void{desktop_agent($p,1,1);repair_execution_assert_idle($p,1,false);})),'background execution shares companion fence');
-$claimed=$shellNative('shell_poll',['policy_version'=>1])['shell'];
+$legacyReply=$shellNative('shell_poll',['policy_version'=>1]);$claimed=$legacyReply['shell'];
+dx_check(array_keys($legacyReply)===['ok','state','shell'],'old companion receives unchanged response shape without timing fields');
 dx_check(!$claimed['approval_required']&&$claimed['mode']==='inspect','validated routine check is automatic by default');
 dx_check(!isset($shellNative('shell_poll',['policy_version'=>1])['shell']),'lost delivery cannot redeliver script');
 $command=['action_id'=>$claimed['action_id'],'fingerprint'=>$claimed['fingerprint']];
@@ -61,8 +62,31 @@ $payload=$p->query("SELECT payload_id FROM endpoint_shell_actions WHERE state='q
 dx_check(!isset($shellNative('shell_poll',['policy_version'=>1])['shell'])&&$shellSvc('shell_result',$common($intent))['state']==='refused','lost volatile payload commits final refusal');
 $audit=json_encode($p->query('SELECT * FROM desktop_interactive_events')->fetchAll());
 dx_check(!str_contains($audit,'synthetic observed result')&&!str_contains($audit,'synthetic approved script'),'audit contains metadata only');
+// Clock negotiation is opt-in and never changes the original server expiry.
+dx_check(dx_denied(fn()=>$shellNative('shell_poll',['policy_version'=>1,'clock_version'=>2])),'unknown native clock version refused');
+$intent=$newInput();$clockQueue=$shellSvc('shell_queue',$intent);$before=(int)floor(microtime(true)*1000);
+$clockReply=$shellNative('shell_poll',['policy_version'=>1,'clock_version'=>1]);$after=(int)ceil(microtime(true)*1000);
+$sample=$clockReply['shell_clock'];$claimed=$clockReply['shell'];$command=['action_id'=>$claimed['action_id'],'fingerprint'=>$claimed['fingerprint']];
+dx_check($sample['version']===1&&is_int($sample['server_unix_ms'])&&$sample['server_unix_ms']>=$before&&$sample['server_unix_ms']<=$after,'clock sample comes from this authenticated native dispatch');
+$storedExpiry=$p->query("SELECT expires_at FROM endpoint_shell_actions WHERE action_id='".$claimed['action_id']."'")->fetchColumn();
+dx_check($claimed['expires_at']===strtotime($storedExpiry.' UTC')&&$claimed['expires_at']*1000-$sample['server_unix_ms']<=180000,'clock negotiation does not extend recorded expiry');
+dx_check(!isset($shellNative('shell_poll',['policy_version'=>1,'clock_version'=>1])['shell']),'clock negotiation never redelivers a claimed command');
+dx_check(dx_denied(fn()=>$shellNative('shell_refuse',array_replace($command,['fingerprint'=>str_repeat('0',64),'reason'=>'native_invalid_wire']))),'wrong fingerprint cannot refuse a claim');
+dx_check(dx_denied(fn()=>$shellNative('shell_refuse',$command+['reason'=>'PRIVATE_RAW_EXCEPTION'])),'raw exception text cannot become refusal metadata');
+dx_check($shellNative('shell_refuse',$command+['reason'=>'native_clock_invalid'])['state']==='refused','exact unstarted native claim gets a named refusal');
+$refusedReceipt=$shellSvc('shell_result',$common($intent));
+dx_check($refusedReceipt['result']['stderr']==='native_clock_invalid'&&$refusedReceipt['result']['stdout']===''&&$refusedReceipt['retry_allowed']===false,'origin receives only fixed refusal reason and no replay permission');
+dx_check($shellNative('shell_refuse',$command+['reason'=>'native_deadline_expired'])['state']==='refused'
+    &&$shellSvc('shell_result',$common($intent))['result']===$refusedReceipt['result'],'later refusal cannot rewrite terminal evidence');
+$intent=$newInput();$shellSvc('shell_queue',$intent);$claimed=$shellNative('shell_poll',['policy_version'=>1,'clock_version'=>1])['shell'];
+$command=['action_id'=>$claimed['action_id'],'fingerprint'=>$claimed['fingerprint']];$shellNative('shell_start',$command+['approved'=>false]);
+dx_check($shellNative('shell_refuse',$command+['reason'=>'native_invalid_command'])['state']==='running','refusal cannot mark dispatched work unexecuted');
+$shellSvc('shell_cancel',$common($intent));
+dx_check($shellNative('shell_refuse',$command+['reason'=>'native_invalid_command'])['state']==='unknown','refusal preserves unknown outcome and execution fence');
+$shellNative('shell_finish',$command+['result'=>$result]);
+dx_check($shellNative('shell_refuse',$command+['reason'=>'native_invalid_command'])['state']==='completed','refusal preserves completed execution evidence');
 // HTTP cleanup gate: reading and cancellation remain available; new execution never does.
 require_once $root.'/lib/desktop_http.php';
 foreach(['shell_queue','shell_poll','shell_start'] as $op)dx_check(dx_denied(fn()=>desktop_http_cleanup_gate($op)),'cleanup failure blocks '.$op);
-foreach(['shell_result','shell_cancel','shell_finish','shell_stop','shell_lease'] as $op){desktop_http_cleanup_gate($op);dx_check(true,'cleanup failure preserves '.$op);}
+foreach(['shell_result','shell_cancel','shell_finish','shell_refuse','shell_stop','shell_lease'] as $op){desktop_http_cleanup_gate($op);dx_check(true,'cleanup failure preserves '.$op);}
 echo "PASS $checks endpoint shell authority assertions\n";

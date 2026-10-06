@@ -40,7 +40,8 @@ namespace EightWest.Desktop
                 pipeSecurity.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User,PipeAccessRights.FullControl,AccessControlType.Allow));
                 using(var scriptPipe=new NamedPipeServerStream(pipeName,PipeDirection.Out,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,4096,4096,pipeSecurity))
                 {
-                timeout.CancelAfter(command.timeout_seconds * 1000);
+                timeout.CancelAfter(command.Deadline==null?command.timeout_seconds*1000
+                    :Math.Min(command.timeout_seconds*1000,command.Deadline.RemainingMilliseconds));
                 var executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
                 // The child waits before parsing/executing the approved script. Assign it to a kill-on-close
                 // Windows job first, then release it. Descendants cannot escape the job or outlive Stop.

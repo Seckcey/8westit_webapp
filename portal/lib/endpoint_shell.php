@@ -195,7 +195,9 @@ function endpoint_shell_native(PDO $pdo,array $session,string $op,array $data): 
         return ['ok'=>true,'state'=>'stopped'];
     }
     if($op==='shell_poll'){
-        if(!desktop_keys($data,['policy_version'])||$data['policy_version']!==ENDPOINT_SHELL_POLICY)throw new DesktopRefused('invalid_request',400);
+        $clock=array_key_exists('clock_version',$data);
+        if(!desktop_keys($data,$clock?['policy_version','clock_version']:['policy_version'])||$data['policy_version']!==ENDPOINT_SHELL_POLICY
+            ||($clock&&$data['clock_version']!==1))throw new DesktopRefused('invalid_request',400);
         if($session['state']==='pairing')return ['ok'=>true,'state'=>'pairing'];
         desktop_authority($pdo,$session,false,false);
         tenant_query($pdo,'INSERT INTO endpoint_shell_presence(session_id,tenant_id,agent_id,policy_version,last_seen_at) VALUES(?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE policy_version=VALUES(policy_version),last_seen_at=UTC_TIMESTAMP()',[$session['session_id'],$session['tenant_id'],$session['agent_id'],ENDPOINT_SHELL_POLICY]);
@@ -213,12 +215,27 @@ function endpoint_shell_native(PDO $pdo,array $session,string $op,array $data): 
         }
         tenant_query($pdo,"UPDATE endpoint_shell_actions SET state='claimed',claimed_at=UTC_TIMESTAMP(),payload_id=NULL WHERE tenant_id=? AND action_id=?",[$row['tenant_id'],$row['action_id']]);
         endpoint_shell_event($pdo,$row,'shell_claimed');
-        return ['ok'=>true,'state'=>'claimed','shell'=>$payload];
+        $reply=['ok'=>true,'state'=>'claimed','shell'=>$payload];
+        // Round upward so sub-millisecond quantization cannot lengthen authority.
+        // Old companions receive the exact old response shape until they opt in.
+        if($clock)$reply['shell_clock']=['version'=>1,'server_unix_ms'=>(int)ceil(microtime(true)*1000)];
+        return $reply;
     }
-    $expected=$op==='shell_finish'?['action_id','fingerprint','result']:($op==='shell_start'?['action_id','fingerprint','approved']:['action_id','fingerprint']);
+    $expected=$op==='shell_finish'?['action_id','fingerprint','result']:($op==='shell_start'?['action_id','fingerprint','approved']:
+        ($op==='shell_refuse'?['action_id','fingerprint','reason']:['action_id','fingerprint']));
     if(!desktop_keys($data,$expected)||!desktop_id($data['action_id'])||!is_string($data['fingerprint']))throw new DesktopRefused('invalid_request',400);
     $row=tenant_query($pdo,'SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND session_id=? AND action_id=? FOR UPDATE',[$session['tenant_id'],$session['session_id'],$data['action_id']])->fetch(PDO::FETCH_ASSOC);
     if(!$row||!hash_equals($row['script_sha256'],$data['fingerprint']))throw new DesktopRefused('action_unavailable');
+    if($op==='shell_refuse'){
+        if(!in_array($data['reason'],['native_invalid_wire','native_clock_invalid','native_deadline_expired','native_invalid_command'],true))
+            throw new DesktopRefused('invalid_request',400);
+        // A refusal proves only this exact delivered-but-unstarted command.
+        // It cannot rewrite a running/unknown/completed/cancelled outcome.
+        if($row['state']!=='claimed'||$row['started_at']!==null)return ['ok'=>true,'state'=>$row['state']];
+        $reply=endpoint_shell_finish($pdo,$row,['state'=>'refused','stdout'=>'','stderr'=>$data['reason'],'exit_code'=>null,'duration_ms'=>0,'truncated'=>false]);
+        endpoint_shell_event($pdo,$row,'shell_validation_refused',['reason'=>$data['reason']]);
+        return $reply;
+    }
     if($op==='shell_finish')return endpoint_shell_finish($pdo,$row,$data['result']);
     if($op==='shell_stop'){
         if(in_array($row['state'],['queued','claimed','running'],true)){

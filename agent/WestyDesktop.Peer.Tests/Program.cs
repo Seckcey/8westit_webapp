@@ -98,6 +98,7 @@ internal static class Program
 
     private static void Policy()
     {
+        ShellWire();
         var status = new ServicePeerIdentity.Status { Type = 0x10, State = 4, ProcessId = 123 };
         var command = "\"" + DesktopCompanionTrust.AgentPath + "\"";
         ServicePeerIdentity.RequireExpected(123, 0, status, 0x10, command, "LocalSystem"); assertions++;
@@ -153,6 +154,45 @@ internal static class Program
         Refuses(() => PairingResponse.Parse(json.Serialize(extra), now), "pairing_invalid");
         foreach (var wire in new[] { "{}", "null", "[]", "{", "{\"ok\":\"true\"}", "{\"ok\":true,\"reason\":{}}" })
             Refuses(() => PairingResponse.Parse(wire, now), "pairing_invalid");
+    }
+    private static void ShellWire()
+    {
+        var json=new JavaScriptSerializer();var now=1800000000L;var tick=2000L;
+        var plan=new[]{new ShellStage { command="Get-Process",parameters=new ShellParameter[0] }};
+        var policy=ShellPolicy.Load();var script=policy.Compile(plan);var pairing=new string('c',32);
+        Func<Dictionary<string,object>> payload=()=>new Dictionary<string,object> {
+            ["ok"]=true,["state"]="claimed",["shell_clock"]=new Dictionary<string,object>{{"version",1},{"server_unix_ms",(now+1)*1000}},
+            ["shell"]=new Dictionary<string,object> {
+                ["policy_version"]=1,["action_id"]=new string('a',32),["run_id"]=new string('b',32),["session_id"]=pairing,
+                ["mode"]="inspect",["plan"]=plan,["script"]=script,["effect"]="Synthetic no-execution check",
+                ["fingerprint"]=DesktopContract.Hash(script),["timeout_seconds"]=30,["output_limit"]=16384,["expires_at"]=now+180,["approval_required"]=false }
+        };
+        Func<Dictionary<string,object>,NativeReply> parse=value=>NativeTransport.ParseReply(json.Serialize(value),true,"shell_poll",pairing,1000,2000,()=>tick,1000);
+        var reply=parse(payload());policy.Validate(reply.shell,now-5);
+        Check(reply.shell.Deadline.RemainingMilliseconds==178000,"actual typed transport accepts six-second skew and charges full RTT without execution");
+        tick=180000;Refuses(()=>policy.Validate(reply.shell,now-86400),"native_deadline_expired");tick=2000;
+        var missing=payload();missing.Remove("shell_clock");
+        try {parse(missing);throw new Exception("missing clock accepted");}
+        catch(NativeShellRefusalException error){Check(error.Reason=="native_clock_invalid"&&error.ActionId==new string('a',32)&&error.Fingerprint==DesktopContract.Hash(script),"missing timing produces exact bounded refusal correlation");}
+        var malformed=payload();((Dictionary<string,object>)malformed["shell_clock"])["server_unix_ms"]="1800000001000";
+        try {parse(malformed);throw new Exception("string clock accepted");}
+        catch(NativeShellRefusalException error){Check(error.Reason=="native_invalid_wire","wire clock types are not coerced");}
+        var wrongSession=payload();((Dictionary<string,object>)wrongSession["shell"])["session_id"]=new string('d',32);
+        try {parse(wrongSession);throw new Exception("foreign session accepted");}
+        catch(NativeShellRefusalException){throw new Exception("foreign action gained refusal authority");}
+        catch(InvalidOperationException){assertions++;}
+        var badFingerprint=payload();((Dictionary<string,object>)badFingerprint["shell"])["fingerprint"]="untrusted";badFingerprint.Remove("shell_clock");
+        try {parse(badFingerprint);throw new Exception("bad fingerprint accepted");}
+        catch(NativeShellRefusalException){throw new Exception("invalid fingerprint gained refusal authority");}
+        catch(InvalidOperationException){assertions++;}
+        var injected=payload();((Dictionary<string,object>)injected["shell"])["extra"]="PRIVATE_SYNTHETIC_PAYLOAD";
+        try {parse(injected);throw new Exception("extra wire field accepted");}
+        catch(NativeShellRefusalException error){Check(error.Message=="native_invalid_wire"&&!error.ToString().Contains("PRIVATE_SYNTHETIC_PAYLOAD"),"malformed correlated wire exposes only fixed refusal metadata");}
+        var old=json.DeserializeObject("{\"ok\":true,\"state\":\"idle\"}") as Dictionary<string,object>;
+        Check(parse(old).shell==null,"idle reply needs no clock and grants no command");
+        Refuses(()=>NativeTransport.ParseReply(json.Serialize(payload()),false,"shell_poll",pairing,1000,2000,()=>tick,1000),"connection_unavailable");
+        Refuses(()=>NativeTransport.ParseReply("{",true,"shell_poll",pairing,1000,2000,()=>tick,1000),"invalid_response");
+        Check(NativeShellRefusalException.Correlate(new string('a',32),DesktopContract.Hash(script),pairing,pairing,"native_invalid_command")!=null,"valid exact correlation can acknowledge a refusal");
     }
     private static Dictionary<string, object> Request(string action) => new Dictionary<string, object> { ["contract"] = "westy-desktop-v1", ["action"] = action };
     private static Dictionary<string, object> Response(long now) => new Dictionary<string, object>

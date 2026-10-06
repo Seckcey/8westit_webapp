@@ -268,6 +268,18 @@ namespace EightWest.Desktop
         { try { await transport.Send("shell_pause",new { },shutdown.Token); } catch { } }
         private async Task StopShell(ShellCommand command)
         { try { await transport.Send("shell_stop", new { action_id=command.action_id, fingerprint=command.fingerprint }, shutdown.Token); } catch { } }
+        private async Task RefuseShell(NativeShellRefusalException refusal)
+        {
+            var confirmed=false;
+            try
+            {
+                var reply=await transport.Send("shell_refuse",new { action_id=refusal.ActionId,fingerprint=refusal.Fingerprint,reason=refusal.Reason },shutdown.Token);
+                confirmed=reply.state=="refused"||reply.state=="cancelled";
+            }
+            catch { /* Receipt loss never repeats the command or the refusal request. */ }
+            if(!exiting)status.Text=confirmed?"The computer check was not executed because its request could not be validated. Westy has the saved refusal."
+                :"The computer check could not be validated. Check its saved status; it has not been retried.";
+        }
         private async Task CheckShellLease()
         {
             if(shellCheckingLease || shellCommand == null || shutdown.IsCancellationRequested)return;
@@ -289,11 +301,14 @@ namespace EightWest.Desktop
         {
             if(!connected || checksPaused || shellPolling || polling || checkingLease || shutdown.IsCancellationRequested||!DesktopObserver.IsDefaultDesktop())return;
             shellPolling=true;
+            ShellCommand candidate=null;var journalAttempted=false;
             try
             {
-                var reply=await transport.Send("shell_poll",new { policy_version=ShellPolicy.Version },shutdown.Token);
+                var reply=await transport.Send("shell_poll",new { policy_version=ShellPolicy.Version,clock_version=1 },shutdown.Token);
                 if(reply.shell==null || exiting || !connected)return;
-                var command=reply.shell;shellPolicy.Validate(command,DesktopContract.Now);
+                var command=reply.shell;candidate=command;
+                if(command.Deadline==null)throw new InvalidOperationException("native_clock_invalid");
+                shellPolicy.Validate(command,DesktopContract.Now);
                 if(command.session_id!=transport.PairingId)throw new InvalidOperationException("shell_pairing_changed");
                 if(checksPaused||!DesktopObserver.IsDefaultDesktop()){await StopShell(command);return;}
                 shellCommand=command;
@@ -301,7 +316,8 @@ namespace EightWest.Desktop
                 {
                     shellCancellation=cancellation;
                     try {
-                    cancellation.CancelAfter((int)Math.Max(1,Math.Min(180,command.expires_at-DesktopContract.Now))*1000);
+                    command.Deadline.Require(command.expires_at);
+                    cancellation.CancelAfter(command.Deadline.RemainingMilliseconds);
                     bar.Text="Westy is investigating this computer";bar.Show();chat.StopControl.Visible=true;
                     status.Text="Westy is running computer checks. You can stop at any time.";
                     var approved=false;
@@ -314,6 +330,7 @@ namespace EightWest.Desktop
                     }
                     cancellation.Token.ThrowIfCancellationRequested();
                     shellPolicy.Validate(command,DesktopContract.Now);
+                    journalAttempted=true;
                     if(!shellJournal.Claim(command))throw new InvalidOperationException("shell_already_claimed");
                     // Never repeat this start after a lost response. The durable local claim already exists.
                     var start=await transport.Send("shell_start",new { action_id=command.action_id,fingerprint=command.fingerprint,approved },cancellation.Token);
@@ -326,10 +343,18 @@ namespace EightWest.Desktop
                     } finally { shellCancellation=null; }
                 }
             }
-            catch(Exception)
+            catch(NativeShellRefusalException refusal)
+            { await RefuseShell(refusal); }
+            catch(Exception error)
             {
-                if(shellCommand!=null)await StopShell(shellCommand);
-                if(!exiting && shellCommand!=null)status.Text="Computer work stopped. Check its saved status; it will not repeat.";
+                var refusal=!journalAttempted&&candidate!=null?NativeShellRefusalException.Correlate(candidate.action_id,candidate.fingerprint,
+                    candidate.session_id,transport.PairingId,NativeShellRefusalException.SafeReason(error)):null;
+                if(refusal!=null)await RefuseShell(refusal);
+                else
+                {
+                    if(shellCommand!=null)await StopShell(shellCommand);
+                    if(!exiting)status.Text="Computer work could not be confirmed. Check its saved status; it has not been retried.";
+                }
             }
             finally
             {
