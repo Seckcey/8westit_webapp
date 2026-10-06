@@ -61,7 +61,7 @@ function desktop_scope(array $scope): array
     $checked=mp_cp_request(json_encode(['action'=>'devices','scope'=>$scope,'input'=>['after'=>0]],JSON_THROW_ON_ERROR));
     mp_cp_authorized($checked['scope']);return $checked['scope'];
 }
-function desktop_authority(PDO $pdo,array $session,bool $control=false): array
+function desktop_authority(PDO $pdo,array $session,bool $control=false,?bool $screen=true): array
 {
     if (!$pdo->inTransaction() || strtotime($session['expires_at'].' UTC')<=time()) throw new DesktopRefused('session_expired',403);
     $agent=desktop_agent($pdo,(int)$session['tenant_id'],(int)$session['agent_id']);
@@ -71,7 +71,12 @@ function desktop_authority(PDO $pdo,array $session,bool $control=false): array
     finally { tenant_bind((int)$session['tenant_id']); }
     if ($binding['tenant_id']!==(int)$session['tenant_id'] || $binding['client_id']!==(int)$session['client_id']
         || !in_array($scope['role'],MP_CP_WRITE_ROLES,true)) throw new DesktopRefused('actor_unavailable',403);
-    desktop_policy($pdo,$control);return $agent;
+    if($screen===true)desktop_policy($pdo,$control);
+    elseif($screen===false) {
+        require_once __DIR__.'/westy_capability_policy.php';
+        if(!westy_policy_allows($pdo,'diagnostics'))throw new DesktopRefused('capability_disabled',403);
+    }
+    return $agent;
 }
 function desktop_session(PDO $pdo,string $id,int $tenant,int $client,bool $lock=true): array
 {
@@ -117,6 +122,14 @@ function desktop_pair(PDO $pdo,array $authenticatedAgent,array $input): array
 }
 function desktop_stop(PDO $pdo,array $session,string $reason): void
 {
+    require_once __DIR__.'/endpoint_shell.php';
+    if(endpoint_shell_installed($pdo)){
+        $shells=tenant_query($pdo,"SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND session_id=? AND state IN ('queued','claimed','running') FOR UPDATE",[$session['tenant_id'],$session['session_id']]);
+        foreach($shells->fetchAll(PDO::FETCH_ASSOC) as $shell){
+            $state=$shell['state']==='running'?'unknown':'cancelled';
+            endpoint_shell_terminate($pdo,$shell,$state,'shell_stopped',['reason'=>$reason]);
+        }
+    }
     $cleanupFailed=false;
     try{desktop_transient_forget($session['observation_payload']??null);}catch(Throwable){$cleanupFailed=true;}
     $pending=tenant_prepare($pdo,"SELECT action_payload FROM desktop_interactive_actions WHERE tenant_id=? AND session_id=? AND task_id=? AND state IN ('queued','claimed') FOR UPDATE");

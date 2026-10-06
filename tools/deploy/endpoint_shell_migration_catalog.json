@@ -1,0 +1,421 @@
+{
+    "endpoint_shell_presence": {
+        "exists": true,
+        "meta": {
+            "engine": "innodb",
+            "collation": "utf8mb4_bin"
+        },
+        "columns": {
+            "session_id": {
+                "type": "char(32)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "tenant_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "agent_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "policy_version": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "last_seen_at": {
+                "type": "datetime",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            }
+        },
+        "indexes": {
+            "PRIMARY": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "session_id"
+                ]
+            },
+            "endpoint_shell_present": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "agent_id",
+                    "last_seen_at"
+                ]
+            }
+        },
+        "foreign_keys": [],
+        "checks": [],
+        "triggers": [],
+        "definition_sha256": "0394e18508ac24e28afe8a0768a03d95a9859202521da51516677f79dc3ee7a3"
+    },
+    "endpoint_shell_actions": {
+        "exists": true,
+        "meta": {
+            "engine": "innodb",
+            "collation": "utf8mb4_bin"
+        },
+        "columns": {
+            "action_id": {
+                "type": "char(32)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "tenant_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "client_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "agent_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "session_id": {
+                "type": "char(32)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "subject": {
+                "type": "varchar(64)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "actor_scope_json": {
+                "type": "json",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "conversation_id": {
+                "type": "char(32)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "run_id": {
+                "type": "char(32)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "origin_channel": {
+                "type": "varchar(16)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "request_key": {
+                "type": "char(32)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "request_hash": {
+                "type": "char(64)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "script_sha256": {
+                "type": "char(64)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "mode": {
+                "type": "varchar(16)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "effect": {
+                "type": "varchar(600)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "utf8mb4_bin"
+            },
+            "state": {
+                "type": "varchar(24)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "payload_id": {
+                "type": "char(32)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "result_json": {
+                "type": "json",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "result_hash": {
+                "type": "char(64)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "approval_fingerprint": {
+                "type": "char(64)",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "job_id": {
+                "type": "int unsigned",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "execution_generation": {
+                "type": "bigint unsigned",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "staff_session_id": {
+                "type": "int unsigned",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "staff_user_id": {
+                "type": "int unsigned",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "created_at": {
+                "type": "datetime",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "expires_at": {
+                "type": "datetime",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "claimed_at": {
+                "type": "datetime",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "started_at": {
+                "type": "datetime",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "finished_at": {
+                "type": "datetime",
+                "nullable": true,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            }
+        },
+        "indexes": {
+            "PRIMARY": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "action_id"
+                ]
+            },
+            "endpoint_shell_device": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "agent_id",
+                    "state"
+                ]
+            },
+            "endpoint_shell_job": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "job_id"
+                ]
+            },
+            "endpoint_shell_pairing": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "session_id",
+                    "state"
+                ]
+            },
+            "endpoint_shell_request": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "subject",
+                    "run_id",
+                    "request_key"
+                ]
+            },
+            "endpoint_shell_retention": {
+                "unique": false,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "finished_at"
+                ]
+            }
+        },
+        "foreign_keys": [],
+        "checks": {
+            "endpoint_shell_mode": {
+                "enforced": true
+            },
+            "endpoint_shell_origin": {
+                "enforced": true
+            },
+            "endpoint_shell_staff_binding": {
+                "enforced": true
+            },
+            "endpoint_shell_state": {
+                "enforced": true
+            }
+        },
+        "triggers": [],
+        "definition_sha256": "d4a5b5591df8366a6d646bbf0930a13697b19e22ffa9e4ff5c93593fccbdb555"
+    },
+    "endpoint_shell_preferences": {
+        "exists": true,
+        "meta": {
+            "engine": "innodb",
+            "collation": "utf8mb4_bin"
+        },
+        "columns": {
+            "tenant_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "client_id": {
+                "type": "int unsigned",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            },
+            "subject": {
+                "type": "varchar(64)",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": "ascii_bin"
+            },
+            "automatic_diagnostics": {
+                "type": "tinyint(1)",
+                "nullable": false,
+                "default": "1",
+                "extra": "",
+                "collation": ""
+            },
+            "updated_at": {
+                "type": "datetime",
+                "nullable": false,
+                "default": null,
+                "extra": "",
+                "collation": ""
+            }
+        },
+        "indexes": {
+            "PRIMARY": {
+                "unique": true,
+                "type": "BTREE",
+                "visible": true,
+                "columns": [
+                    "tenant_id",
+                    "client_id",
+                    "subject"
+                ]
+            }
+        },
+        "foreign_keys": [],
+        "checks": {
+            "endpoint_shell_preference": {
+                "enforced": true
+            }
+        },
+        "triggers": [],
+        "definition_sha256": "9acef4e79b4fd104cc8b2903d5c6c464843611ab6ee1d36c3a9dbc90702c9721"
+    }
+}

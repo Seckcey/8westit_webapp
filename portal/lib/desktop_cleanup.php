@@ -43,6 +43,8 @@ function desktop_prune_metadata(PDO $pdo,int $tenant,int $limit=100):array
 {
     if($tenant<1||$limit<1||$limit>100)throw new InvalidArgumentException('cleanup_scope');
     if(tenant_require()!==$tenant)throw new DesktopRefused('tenant_mismatch',403);
+    require_once __DIR__.'/endpoint_shell.php';
+    endpoint_shell_prune($pdo,$tenant,$limit);
     $cutoff=gmdate('Y-m-d H:i:s',time()-90*86400);
     $actions=tenant_prepare($pdo,"DELETE FROM desktop_interactive_actions WHERE desktop_interactive_actions.tenant_id=?
         AND created_at<=? AND finished_at<=? AND state IN ('executed','refused','unknown','cancelled')

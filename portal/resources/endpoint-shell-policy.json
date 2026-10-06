@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "commands": {
+    "Get-Process": {"module":"Microsoft.PowerShell.Management","source":true,"parameters":{"Name":"names","Id":"ids"}},
+    "Get-Service": {"module":"Microsoft.PowerShell.Management","source":true,"parameters":{"Name":"names","DisplayName":"names"}},
+    "Get-CimInstance": {"module":"CimCmdlets","source":true,"required":["ClassName"],"parameters":{"ClassName":"cim_class","Filter":"literal","Property":"properties"}},
+    "Get-WinEvent": {"module":"Microsoft.PowerShell.Diagnostics","source":true,"required":["LogName","MaxEvents"],"parameters":{"LogName":"event_log","MaxEvents":"count","FilterXPath":"literal"}},
+    "Get-HotFix": {"module":"Microsoft.PowerShell.Management","source":true,"parameters":{"Id":"names"}},
+    "Get-NetAdapter": {"module":"NetAdapter","source":true,"parameters":{"Name":"names"}},
+    "Get-NetIPConfiguration": {"module":"NetTCPIP","source":true,"parameters":{}},
+    "Get-NetTCPConnection": {"module":"NetTCPIP","source":true,"parameters":{"State":"tcp_state","OwningProcess":"ids"}},
+    "Get-Volume": {"module":"Storage","source":true,"parameters":{"DriveLetter":"drive"}},
+    "Get-Disk": {"module":"Storage","source":true,"parameters":{"Number":"ids"}},
+    "Select-Object": {"module":"Microsoft.PowerShell.Utility","source":false,"parameters":{"Property":"properties","First":"count","Skip":"count"}},
+    "Sort-Object": {"module":"Microsoft.PowerShell.Utility","source":false,"required":["Property"],"parameters":{"Property":"properties","Descending":"switch"}},
+    "Where-Object": {"module":"Microsoft.PowerShell.Core","source":false,"required":["Property","Value"],"parameters":{"Property":"property","Value":"literal","EQ":"switch","NE":"switch","GT":"switch","GE":"switch","LT":"switch","LE":"switch","Like":"switch","NotLike":"switch"}}
+  },
+  "cim_classes": ["Win32_OperatingSystem","Win32_ComputerSystem","Win32_Processor","Win32_LogicalDisk","Win32_PhysicalMemory","Win32_VideoController","Win32_PnPEntity","Win32_NetworkAdapter","Win32_NetworkAdapterConfiguration","Win32_Battery","Win32_PerfFormattedData_PerfOS_Processor","Win32_PerfFormattedData_PerfOS_Memory","Win32_PerfFormattedData_PerfDisk_LogicalDisk","Win32_PerfFormattedData_PerfProc_Process"],
+  "event_logs": ["System","Application","Setup","Microsoft-Windows-WindowsUpdateClient/Operational","Microsoft-Windows-DriverFrameworks-UserMode/Operational","Microsoft-Windows-Diagnostics-Performance/Operational"],
+  "tcp_states": ["Listen","Established","SynSent","SynReceived","FinWait1","FinWait2","CloseWait","Closing","LastAck","TimeWait","Closed","Bound","DeleteTCB"]
+}

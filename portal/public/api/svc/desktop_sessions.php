@@ -11,7 +11,7 @@ try{
     $action=is_string($request['action']??null)?$request['action']:'';
     desktop_http_cleanup_gate($action);
     // Stop/read-only receipts must survive a missing or failed volatile mount.
-    if(!in_array($action,['stop','state','result'],true))desktop_transient_prune();
+    if(!in_array($action,['stop','state','result','shell_result','shell_cancel','shell_preferences'],true))desktop_transient_prune();
     $result=desktop_service_dispatch(db(),$request);
     echo json_encode(['contract'=>MP_DESKTOP_SERVICE_CONTEXT,'ok'=>true,'result'=>$result],JSON_THROW_ON_ERROR);
 }catch(Throwable $error){desktop_http_fail($error);}

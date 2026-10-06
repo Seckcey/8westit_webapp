@@ -305,7 +305,12 @@ if ($method === 'POST') {
          WHERE id=? AND agent_id=? AND status IN ("running","expired")
            AND job_type NOT IN ("linux_operation","macos_operation")'
     );
-    $stmt->execute([$status, $exit, $output, $jobId, $agent['id']]);
+    require_once __DIR__.'/../../lib/endpoint_shell_alert.php';
+    try {
+        endpoint_shell_background_result($pdo,(int)$agent['id'],$jobId,
+            static fn()=>$stmt->execute([$status,$exit,$output,$jobId,$agent['id']]));
+    } catch (DesktopRefused $error) { json_err('Job receipt route refused',$error->status); }
+    catch (Throwable) { json_err('Job receipt authority unavailable',503); }
     if ($stmt->rowCount() === 0) json_err('Job not found or not running', 404);
 
     audit(null, (int)$agent['id'], 'job_result', "job=$jobId status=$status exit=$exit");

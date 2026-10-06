@@ -7,6 +7,9 @@ on:
     paths:
       - 'agent/WestyDesktop/**'
       - 'agent/WestyDesktop.Tests/**'
+      - 'agent/WestyDesktop.Shell.Tests/**'
+      - 'portal/resources/endpoint-shell-policy.json'
+      - 'portal/tests/fixtures/endpoint_shell_policy.json'
       - 'agent/WestyDesktop.Windows.Tests/**'
       - 'agent/WestyDesktop.Peer.Tests/**'
       - 'agent/EightWestAgent/DesktopCompanionTrust.cs'
@@ -22,6 +25,9 @@ on:
     paths:
       - 'agent/WestyDesktop/**'
       - 'agent/WestyDesktop.Tests/**'
+      - 'agent/WestyDesktop.Shell.Tests/**'
+      - 'portal/resources/endpoint-shell-policy.json'
+      - 'portal/tests/fixtures/endpoint_shell_policy.json'
       - 'agent/WestyDesktop.Windows.Tests/**'
       - 'agent/WestyDesktop.Peer.Tests/**'
       - 'agent/EightWestAgent/DesktopCompanionTrust.cs'
@@ -62,6 +68,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Westy build failed' }
           dotnet run --project agent/WestyDesktop.Tests/WestyDesktop.Tests.csproj -c Release
           if ($LASTEXITCODE -ne 0) { throw 'Westy consent tests failed' }
+          dotnet build agent/WestyDesktop.Shell.Tests/WestyDesktop.Shell.Tests.csproj -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'Westy shell fixture build failed' }
+          & ./agent/WestyDesktop.Shell.Tests/bin/Release/net48/WestyDesktop.Shell.Tests.exe portal/tests/fixtures/endpoint_shell_policy.json --execute
+          if ($LASTEXITCODE -ne 0) { throw 'Westy actual shell execution tests failed' }
           dotnet build agent/WestyDesktop.Windows.Tests/WestyDesktop.Windows.Tests.csproj -c Release --nologo
           if ($LASTEXITCODE -ne 0) { throw 'Westy Windows fixture build failed' }
           & ./agent/WestyDesktop.Windows.Tests/bin/Release/net48/WestyDesktop.Windows.Tests.exe "$env:RUNNER_TEMP/westy-launch"

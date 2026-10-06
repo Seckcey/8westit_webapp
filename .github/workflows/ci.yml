@@ -757,6 +757,9 @@ jobs:
           sudo mount -t tmpfs -o rw,nosuid,nodev,noexec,noswap,mode=0700,size=16m tmpfs /run/8west-westy-test
           sudo chown "$(id -u):$(id -g)" /run/8west-westy-test
           php portal/tests/customer_access_desktop_mysql_test.php
+          php portal/tests/endpoint_shell_policy_test.php
+          php portal/tests/endpoint_shell_mysql_test.php
+          php portal/tests/endpoint_shell_alert_mysql_test.php
           sudo umount /run/8west-westy-test
           php portal/tests/customer_monitoring_mysql_test.php
           php portal/tests/alert_lifecycle_mysql_test.php
@@ -765,6 +768,7 @@ jobs:
           php portal/tests/westy_capability_policy_mysql_test.php
           php portal/tests/westy_capability_migration_mysql_test.php
           php portal/tests/desktop_migration_mysql_test.php
+          php portal/tests/endpoint_shell_migration_mysql_test.php
           php portal/tests/alert_ignores_migration_mysql_test.php
           php portal/tests/westy_diag_followups_mysql_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php

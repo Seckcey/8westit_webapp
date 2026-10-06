@@ -12,6 +12,7 @@
     <Product>Westy Desktop Companion</Product>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../portal/resources/endpoint-shell-policy.json" LogicalName="EightWest.Desktop.ShellPolicy.json" />
     <EmbeddedResource Include="../../portal/public/assets/img/westy-avatar.png" LogicalName="EightWest.Desktop.WestyAvatar.png" />
     <Compile Include="../EightWestAgent/DesktopCompanionTrust.cs" Link="DesktopCompanionTrust.cs" />
     <Reference Include="System.Windows.Forms" />

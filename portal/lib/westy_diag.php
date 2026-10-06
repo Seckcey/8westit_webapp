@@ -143,7 +143,7 @@ function westy_diag_schema(): array
         'type' => 'object', 'additionalProperties' => false,
         'properties' => [
             'hypothesis'   => ['type' => 'string'],
-            'probe_script' => ['type' => ['string', 'null']],
+            'probe_script' => ['type' => ['string', 'null'],'description'=>'For automatic general diagnostics, a JSON-encoded array of command/parameters stages from the provided endpoint command catalog. Otherwise exact PowerShell requiring the current approval policy.'],
             'explanation'  => ['type' => 'string'],
             'done'         => ['type' => 'boolean'],
             'report'       => ['type' => ['string', 'null']],
@@ -188,6 +188,12 @@ function westy_diag_turn_normalize($data): array
     $script = $script === null ? '' : trim($script);
     if ($script === '') return ['ok' => false, 'error' => 'done=false without a probe_script', 'turn' => null];
     if (mb_strlen($script) > 8192) return ['ok' => false, 'error' => 'probe_script exceeded 8192 characters', 'turn' => null];
+    if(str_starts_with($script,'[')){
+        require_once __DIR__.'/endpoint_shell_policy.php';
+        try{$script=endpoint_shell_compile(json_decode($script,true,16,JSON_THROW_ON_ERROR));}
+        catch(Throwable){return ['ok'=>false,'error'=>'invalid diagnostic command pipeline','turn'=>null];}
+        if(strlen($script)>8192)return ['ok'=>false,'error'=>'compiled diagnostic pipeline exceeded the limit','turn'=>null];
+    }
     if ($hyp === '') return ['ok' => false, 'error' => 'a probe without a stated hypothesis is never run (spec §1 audit trail)', 'turn' => null];
     return ['ok' => true, 'error' => null, 'turn' => [
         'hypothesis' => $hyp, 'probe_script' => $script, 'explanation' => $expl, 'done' => false, 'report' => null,

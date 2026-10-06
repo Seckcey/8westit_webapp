@@ -1,0 +1,129 @@
+<?php
+/** A native participant executes one existing staff-owned job, never a second workflow. */
+declare(strict_types=1);
+require_once __DIR__.'/endpoint_shell.php';
+
+function endpoint_shell_alert_for_job(PDO $pdo,int $agent,int $job,bool $lock=false):?array
+{
+    if(!endpoint_shell_installed($pdo))return null;
+    $row=tenant_query($pdo,'SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND agent_id=? AND job_id=?'.($lock?' FOR UPDATE':''),[tenant_require(),$agent,$job])->fetch(PDO::FETCH_ASSOC);
+    return $row?:null;
+}
+
+/** Called inside job reservation, before either route has received a payload. */
+function endpoint_shell_alert_reserve(PDO $pdo,int $agent,int $job,string $script,array $context):void
+{
+    if(($context['kind']??null)!=='westy'||empty($context['probe_id'])||empty($context['session_id'])||!endpoint_shell_installed($pdo))return;
+    $plan=endpoint_shell_script_plan($script);
+    // Exact approved arbitrary scripts retain the existing staff service route.
+    if($plan===null)return;
+    if(!$pdo->inTransaction())throw new LogicException('Native routing requires the job reservation transaction');
+    $q=tenant_query($pdo,"SELECT s.* FROM desktop_interactive_sessions s JOIN endpoint_shell_presence p ON p.tenant_id=s.tenant_id AND p.session_id=s.session_id AND p.agent_id=s.agent_id
+        WHERE s.tenant_id=? AND s.agent_id=? AND s.state IN ('paired','stopped') AND s.expires_at>UTC_TIMESTAMP()
+        AND p.policy_version=? AND p.last_seen_at>UTC_TIMESTAMP()-INTERVAL 15 SECOND FOR UPDATE",[tenant_require(),$agent,ENDPOINT_SHELL_POLICY]);
+    $sessions=$q->fetchAll(PDO::FETCH_ASSOC);
+    // No first-user choice on a shared workstation. Background remains the existing route.
+    if(count($sessions)!==1)return;
+    $session=$sessions[0];
+    try{desktop_authority($pdo,$session,false,false);endpoint_shell_desktop_idle($pdo,$session);}
+    catch(DesktopRefused|CustomerPortalRefused){return;}
+    $r=tenant_query($pdo,'SELECT * FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=? FOR UPDATE',[tenant_require(),$agent,$job])->fetch(PDO::FETCH_ASSOC);
+    $staff=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=? FOR UPDATE',[tenant_require(),$context['session_id']])->fetch(PDO::FETCH_ASSOC);
+    if(!$r||!$staff||$r['owner_kind']!=='westy'||(int)$r['session_id']!==(int)$staff['id']
+        ||(int)$r['subject_id']!==(int)$context['probe_id']||!hash_equals($r['script_sha256'],hash('sha256',$script)))throw new DesktopRefused('staff_authority_changed');
+    $scope=json_decode($session['actor_scope_json'],true,16,JSON_THROW_ON_ERROR);
+    $row=['action_id'=>bin2hex(random_bytes(16)),'tenant_id'=>tenant_require(),'client_id'=>(int)$session['client_id'],'agent_id'=>$agent,
+        'session_id'=>$session['session_id'],'subject'=>$scope['subject'],'actor_scope_json'=>$session['actor_scope_json'],
+        'conversation_id'=>substr(hash('sha256','staff-session:'.$staff['id']),0,32),'run_id'=>substr(hash('sha256','staff-session:'.$staff['id']),0,32),
+        'origin_channel'=>'alert','request_key'=>substr(hash('sha256','staff-probe:'.$context['probe_id']),0,32),
+        'request_hash'=>hash('sha256',$job.':'.$r['generation'].':'.$r['script_sha256']),'script_sha256'=>$r['script_sha256'],
+        'mode'=>'inspect','effect'=>'Run a read-only computer check for your support team.','state'=>'queued',
+        'job_id'=>$job,'execution_generation'=>$r['generation'],'staff_session_id'=>$staff['id'],'staff_user_id'=>$staff['user_id'],
+        'created_at'=>gmdate('Y-m-d H:i:s'),'expires_at'=>gmdate('Y-m-d H:i:s',min(time()+180,strtotime($session['expires_at'].' UTC'))),
+        'result_json'=>null,'finished_at'=>null,'approval_fingerprint'=>null];
+    $payload=['policy_version'=>ENDPOINT_SHELL_POLICY,'action_id'=>$row['action_id'],'run_id'=>$row['run_id'],'session_id'=>$row['session_id'],
+        'script'=>$script,'plan'=>$plan,'mode'=>'inspect','effect'=>$row['effect'],'fingerprint'=>$row['script_sha256'],
+        'timeout_seconds'=>30,'output_limit'=>ENDPOINT_SHELL_LIMIT,'expires_at'=>strtotime($row['expires_at'].' UTC'),
+        'approval_required'=>!westy_policy_allows($pdo,'automatic_diagnostics')||!endpoint_shell_preference($pdo,$row,$scope)];
+    // Volatile storage availability is decided BEFORE the native route is committed.
+    try{$row['payload_id']=desktop_transient_put($payload);}
+    catch(DesktopRefused){return;}
+    $columns=array_keys($row);
+    tenant_query($pdo,'INSERT INTO endpoint_shell_actions('.implode(',',$columns).') VALUES('.implode(',',array_fill(0,count($columns),'?')).')',array_values($row));
+    // The core execution fence remembers the route even if the optional shell
+    // tables become unavailable. This is still a random, opaque 64-byte owner
+    // token, minted before commit; neither endpoint can supply or change it.
+    tenant_query($pdo,'UPDATE repair_executions SET owner_token=? WHERE tenant_id=? AND generation=? AND delivered_at IS NULL AND refused_at IS NULL',
+        ['native:'.substr(bin2hex(random_bytes(29)),0,57),$row['tenant_id'],$r['generation']]);
+    endpoint_shell_event($pdo,$row,'shell_alert_routed',['route'=>'companion']);
+}
+
+/** Immutable job/generation/issuer binding, also used for late evidence after authority is lost. */
+function endpoint_shell_alert_binding(PDO $pdo,array $row):array
+{
+    $r=tenant_query($pdo,'SELECT * FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=? FOR UPDATE',[$row['tenant_id'],$row['agent_id'],$row['job_id']])->fetch(PDO::FETCH_ASSOC);
+    $q=$pdo->prepare('SELECT * FROM jobs WHERE id=? AND agent_id=? FOR UPDATE');$q->execute([$row['job_id'],$row['agent_id']]);$job=$q->fetch(PDO::FETCH_ASSOC);
+    $staff=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=? FOR UPDATE',[$row['tenant_id'],$row['staff_session_id']])->fetch(PDO::FETCH_ASSOC);
+    if(!$r||!$job||!$staff||$r['owner_kind']!=='westy'||!str_starts_with($r['owner_token'],'native:')||(string)$r['generation']!==(string)$row['execution_generation']
+        ||(int)$r['session_id']!==(int)$row['staff_session_id']||(int)$staff['user_id']!==(int)$row['staff_user_id']
+        ||(int)$r['client_id']!==(int)$row['client_id']||!hash_equals($r['script_sha256'],$row['script_sha256'])
+        ||!hash_equals($row['script_sha256'],hash('sha256',$job['payload'])))throw new DesktopRefused('staff_authority_changed');
+    return [$r,$job];
+}
+
+/** A missing optional ledger never reopens the route recorded by the core fence. */
+function endpoint_shell_job_is_native(PDO $pdo,int $agent,int $job):bool
+{
+    try{$q=tenant_query($pdo,'SELECT owner_token FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=? FOR UPDATE',[tenant_require(),$agent,$job]);$token=$q->fetchColumn();}
+    catch(PDOException $error){
+        if(($error->errorInfo[1]??null)!==1146||repair_execution_enabled()||endpoint_shell_installed($pdo))throw $error;
+        return false;
+    }
+    if(is_string($token)&&str_starts_with($token,'native:'))return true;
+    return endpoint_shell_alert_for_job($pdo,$agent,$job,true)!==null;
+}
+
+/** Route check and generic result write share reservation/native settlement locks. */
+function endpoint_shell_background_result(PDO $pdo,int $agent,int $job,callable $write):mixed
+{
+    return desktop_transaction($pdo,static function()use($pdo,$agent,$job,$write):mixed{
+        $q=$pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE');$q->execute([tenant_require()]);
+        if($q->fetchColumn()!=='active')throw new DesktopRefused('tenant_unavailable');
+        $q=$pdo->prepare('SELECT id FROM agents WHERE tenant_id=? AND id=? FOR UPDATE');$q->execute([tenant_require(),$agent]);
+        if($q->fetchColumn()===false)throw new DesktopRefused('device_unavailable');
+        $q=$pdo->prepare('SELECT id FROM jobs WHERE agent_id=? AND id=? FOR UPDATE');$q->execute([$agent,$job]);
+        if($q->fetchColumn()===false)throw new DesktopRefused('job_unavailable',404);
+        if(endpoint_shell_job_is_native($pdo,$agent,$job))throw new DesktopRefused('native_receipt_required');
+        return $write();
+    });
+}
+function endpoint_shell_alert_authority(PDO $pdo,array $row):void
+{
+    [$r,$job]=endpoint_shell_alert_binding($pdo,$row);
+    $agent=desktop_agent($pdo,(int)$row['tenant_id'],(int)$row['agent_id']);
+    if($r['refused_at']!==null||!repair_execution_authorized($pdo,$r,$job,$agent))throw new DesktopRefused('staff_authority_changed');
+}
+function endpoint_shell_alert_start(PDO $pdo,array $row):void
+{
+    endpoint_shell_alert_authority($pdo,$row);
+    if(!repair_execution_claim($pdo,(int)$row['job_id'],(int)$row['agent_id'],null,$row['action_id']))throw new DesktopRefused('staff_authority_changed');
+    $q=$pdo->prepare("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status='queued'");
+    $q->execute([$row['job_id'],$row['agent_id']]);
+    if($q->rowCount()!==1)throw new DesktopRefused('staff_authority_changed');
+}
+/** No synthetic success or reroute on Stop, offline, expiry, decline or ambiguous delivery. */
+function endpoint_shell_alert_settle(PDO $pdo,array $row,?array $result=null):void
+{
+    if(empty($row['job_id']))return;
+    [$r,$job]=endpoint_shell_alert_binding($pdo,$row);
+    if($result!==null&&$result['state']==='completed'&&$row['started_at']!==null){
+        $q=$pdo->prepare("UPDATE jobs SET status=?,exit_code=?,output=?,finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status IN ('running','expired') AND exit_code IS NULL");
+        $q->execute([$result['exit_code']===0?'done':'error',$result['exit_code'],$result['stdout']."\n".$result['stderr'],$row['job_id'],$row['agent_id']]);
+        if($q->rowCount()!==1)throw new DesktopRefused('job_result_already_recorded');
+        return;
+    }
+    if($r['delivered_at']===null){
+        tenant_query($pdo,'UPDATE repair_executions SET refused_at=COALESCE(refused_at,UTC_TIMESTAMP()) WHERE tenant_id=? AND generation=?',[$row['tenant_id'],$row['execution_generation']]);
+    }
+    $pdo->prepare("UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status IN ('queued','running') AND exit_code IS NULL")->execute([$row['job_id'],$row['agent_id']]);
+}
