@@ -49,7 +49,8 @@ check(denied(fn()=>mp_co_scope($stripped)),'missing receipt metadata fails close
 check(denied(fn()=>$p->prepare('UPDATE customer_device_operations SET customer_access_json=NULL WHERE id=?')->execute([$operation['id']])),'database preserves original receipt permission');
 $GLOBALS['CONFIG']['installer_delivery']=['mode'=>'immutable','require_authenticode'=>true];
 $GLOBALS['CONFIG']['app_secret']=str_repeat('a',64);
-$enrollment=mp_cp_enrollment_create($p,$config,$scope,['request_key'=>bin2hex(random_bytes(16)),'platform'=>'windows'],time());
+$enrollmentInput=['request_key'=>bin2hex(random_bytes(16)),'platform'=>'windows'];
+$enrollment=mp_cp_enrollment_create($p,$config,$scope,$enrollmentInput,time());
 $key=$p->query('SELECT * FROM enrollment_keys ORDER BY id DESC LIMIT 1')->fetch();
 check(mp_cp_enrollment_guard($p,$key,time()),'current membership authorizes its enrollment link');
 $accessLegacy=getenv('MILEPOST_TEST_ACCESS_LEGACY_PORTAL');
@@ -78,6 +79,8 @@ check((co_poll($device['token'])['job']??null)===null,'real agent polling refuse
 $regrant=ca_change($p,$request);$newScope=$scope;$newScope['access']=ca_access($regrant,$request);
 check($regrant['generation']===3 && !mp_ca_same_receipt($operation,$newScope),'regrant cannot revive old diagnostic approval');
 check(!mp_cp_enrollment_guard($p,$key,time()),'regrant cannot revive an old enrollment link');
+check(mp_cp_enrollments($p,['tenant_id'=>1,'client_id'=>1]+$newScope,time())[0]['state']==='revoked','revoked enrollment card cannot look ready after regrant');
+check(denied(fn()=>mp_cp_enrollment_create($p,$config,$newScope,$enrollmentInput,time())),'reused old request cannot acquire the new grant');
 check(denied(fn()=>mp_cp_enrollment_action($p,$config,$newScope,'enrollment_download',$enrollment['reference'],time())),'old installer download remains refused after regrant');
 check(mp_cp_binding($p,$config,array_diff_key($scope,['access'=>true]))['client_id']===1,'existing customer identity path retains its original behavior');
 $newScope['role']='client_staff';

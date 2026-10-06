@@ -284,7 +284,21 @@ function mp_cp_enrollments(PDO $pdo, array $s, int $now): array
         JOIN enrollment_keys k ON k.id=g.enrollment_key_id AND k.client_id=g.client_id
         WHERE g.tenant_id=? AND g.client_id=? AND g.customer_id=? ORDER BY g.id DESC LIMIT 50', $s['tenant_id']);
     $q->execute([$s['tenant_id'], $s['client_id'], $s['customer_id']]);
-    return array_map(static fn(array $r): array => mp_cp_enrollment_projection($r, $now), $q->fetchAll(PDO::FETCH_ASSOC));
+    $items=[];
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){
+        $view=mp_cp_enrollment_projection($r,$now);
+        if($view['state']==='ready' && ($r['customer_access_json']??null)!==null){
+            try {
+                $saved=['provider_slug'=>$s['provider_slug'],'customer_id'=>$r['customer_id'],
+                    'identity_tenant_slug'=>mp_ca_receipt_identity($r),'subject'=>$r['issuer_subject'],
+                    'session_version'=>$r['issuer_session_version'],'role'=>$r['issuer_role']]+mp_ca_receipt_scope($r);
+                mp_cp_binding($pdo,mp_cp_config(cfg('customer_portal',[])),$saved);
+            } catch(CustomerPortalRefused) {$view['state']='revoked';}
+            finally {tenant_bind($s['tenant_id']);}
+        }
+        $items[]=$view;
+    }
+    return $items;
 }
 
 /** The tenant lock serializes issuance, rate limiting, revocation and consumption. */
@@ -305,7 +319,10 @@ function mp_cp_enrollment_create(PDO $pdo, array $config, array $scope, array $i
             WHERE g.tenant_id=? AND g.client_id=? AND g.request_hash=? FOR UPDATE', $s['tenant_id']);
         $q->execute([$s['tenant_id'], $s['client_id'], $requestHash]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
-        if (is_array($row)) { $pdo->commit(); return mp_cp_enrollment_projection($row, $now); }
+        if (is_array($row)) {
+            if(!mp_ca_same_receipt($row,$s))throw new CustomerPortalRefused('enrollment_unavailable',403);
+            $pdo->commit(); return mp_cp_enrollment_projection($row, $now);
+        }
         $q = tenant_prepare($pdo, 'SELECT COUNT(*) FROM customer_portal_enrollments WHERE tenant_id=? AND client_id=? AND created_at>=?', $s['tenant_id']);
         $q->execute([$s['tenant_id'], $s['client_id'], gmdate('Y-m-d H:i:s', $now - 86400)]);
         if ((int)$q->fetchColumn() >= 20) throw new CustomerPortalRefused('enrollment_limit', 429);
