@@ -12,13 +12,20 @@ function ca_sql(PDO $pdo,string $file): void {
     }
     if(trim($buffer)!=='')throw new RuntimeException('Unterminated migration');
 }
-function ca_prerequisites(PDO $pdo): void {
+function ca_prerequisites(PDO $pdo,bool $includeWorkspace=true): void {
     $exists=static fn(string $table):bool=>(bool)$pdo->query("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=".$pdo->quote($table))->fetchColumn();
     if(!$exists('enrollment_keys'))$pdo->exec('CREATE TABLE enrollment_keys (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,client_id INT UNSIGNED,label VARCHAR(128),key_value CHAR(64),bundle_rustdesk INT DEFAULT 1,expires_at DATETIME,is_active INT DEFAULT 1,use_count INT DEFAULT 0) ENGINE=InnoDB');
     if(!$exists('customer_portal_enrollments'))ca_sql($pdo,__DIR__.'/../db/migrations/2026-10-03_customer_portal_enrollments.sql');
     if(!$exists('customer_device_operations')){
         require_once __DIR__.'/../../tools/deploy/customer_device_operations_migration_contract.php';
         foreach(cdo_split_statements(cdo_exec_section(file_get_contents(__DIR__.'/../db/migrations/2026-10-03_customer_device_operations.sql'))) as $sql)$pdo->exec($sql);
+    }
+    if($includeWorkspace){
+        require_once __DIR__.'/../../tools/deploy/customer_workspace_migration_contract.php';
+        $schema=(string)$pdo->query('SELECT DATABASE()')->fetchColumn();
+        if(cw_snapshot($pdo,$schema)['state']==='ready')
+            cw_apply($pdo,$schema,file_get_contents(__DIR__.'/../db/migrations/2026-10-04_customer_workspace_recipes.sql'));
+        if(cw_snapshot($pdo,$schema)['state']!=='applied')throw new RuntimeException('Exact workspace prerequisite required');
     }
     if(!$exists('customer_security_orders')){
         $pdo->exec(file_get_contents(__DIR__.'/../db/migrations/2026-09-11_bitdefender_deployments.sql'));

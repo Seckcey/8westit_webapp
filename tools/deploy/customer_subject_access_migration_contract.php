@@ -8,7 +8,7 @@ const CSA_TRIGGERS=['cdo_customer_access_immutable','cpe_customer_access_immutab
     'customer_subject_access_update','customer_subject_access_no_delete','customer_subject_access_insert_event',
     'customer_subject_access_update_event','customer_subject_access_events_no_update','customer_subject_access_events_no_delete'];
 const CSA_SQL_SHA256='0f4678466e1200c10c6958134b69c9db5044cde2ee5565cc5720e82e1b65d430';
-const CSA_CATALOG_SHA256='66d262e7223a2b009a0ee599b75832cc9325a5e828298781c9e4b9a4ffbcae3e';
+const CSA_CATALOG_SHA256='0455724aae08cbcf4ed5504a446e464c5f059e459f51c74793449c5b1c19fce8';
 function csa_actual(PDO $pdo,string $schema):array {
     $tables=[];foreach(CSA_TABLES as $table)$tables[$table]=cso_table_signature($pdo,$schema,$table);
     $q=$pdo->prepare('SELECT TRIGGER_NAME,EVENT_MANIPULATION,EVENT_OBJECT_TABLE,ACTION_TIMING,ACTION_STATEMENT FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=? AND EVENT_OBJECT_TABLE IN (?,?,?,?,?) ORDER BY TRIGGER_NAME');

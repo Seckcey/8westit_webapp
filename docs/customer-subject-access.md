@@ -19,6 +19,10 @@ and customer-admin screens remain future work.
 Portal/tools, enrollment links, queued diagnostic delivery, native desktop
 authority and security approval/install paths recheck the exact permission.
 Existing tenant policies and repair, desktop and commercial approvals still apply.
+Existing customer device diagnostics, repairs, enrollment and native control
+require the effective client_owner or client_admin role. Supporting individual
+employee subjects does not grant those capabilities to client_staff or
+client_viewer, and this release does not redesign employee permissions.
 Private conversation keys include subject and permission reference/generation.
 Restoring access cannot revive earlier chats, tool intents, handoffs or approvals.
 
@@ -38,6 +42,11 @@ indexes, foreign keys, CHECK expressions and trigger bodies, including the exist
 commercial fact guard. It takes the MySQL named lock
 milepost:migration:customer_subject_access and refuses schema drift. Its payload
 is additive DDL only. It grants no access and rewrites no existing receipt data.
+The prerequisite is the exact existing workspace successor from
+2026-10-04_customer_workspace_recipes.sql, including its temporary-file recipes
+and cancellation CHECK clauses. The access executor refuses the older schema
+and any other drift; it does not apply that prerequisite itself. Migration tests
+preserve both original operation history and an existing temporary-file receipt.
 
 The release owner first holds the established release lock, reconciles the running
 and proposed source, verifies a restorable backup and quiet application window,
@@ -137,6 +146,13 @@ Source inspected: c1b94cd5735182393255ce013fdab60f93200b0b.
 - An install during an existing Windows session may need the Start menu shortcut
   or next sign-in before the tray appears. WebView2 is a prerequisite; the source
   does not bootstrap its runtime installer.
+
+The release owner's October 5 read-only inventory found agent_update enabled
+with target_version 1.24.0 and immutable/AuthentiCode-required delivery. Published
+lite/full templates were 675840/24653824 bytes; the separately tested 1.26.3 full
+MSI was 25022464 bytes. These different artifacts do not establish current
+enrollment or fleet delivery of the tested companion. Publication remains with
+the release owner after regular-account acceptance.
 
 Remaining rollout proof: every active enrollment/update template and release
 manifest must select the signed companion-bearing version; full/lite fresh
