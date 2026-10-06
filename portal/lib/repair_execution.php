@@ -41,9 +41,11 @@ function repair_execution_unsettled(array $row): bool
 }
 
 /** Caller owns tenant then device locks. Passing false checks eligibility without retiring history. */
-function repair_execution_assert_idle(PDO $pdo, int $agentId, bool $retireExpired = true): void
+function repair_execution_assert_idle(PDO $pdo, int $agentId, bool $retireExpired = true, ?string $shellAction = null, ?int $shellJob = null): void
 {
     if (!$pdo->inTransaction()) throw new LogicException('Repair ownership requires a transaction');
+    require_once __DIR__.'/endpoint_shell.php';
+    endpoint_shell_assert_idle($pdo,$agentId,$shellAction);
     // Only an unclaimed, expired reservation can be safely retired automatically.
     if ($retireExpired) tenant_query($pdo, 'UPDATE repair_executions r JOIN jobs j ON j.id=r.job_id SET r.refused_at=UTC_TIMESTAMP(),j.status=\'expired\',j.finished_at=UTC_TIMESTAMP()
         WHERE r.tenant_id=? AND r.agent_id=? AND r.delivered_at IS NULL AND r.refused_at IS NULL AND r.expires_at<=UTC_TIMESTAMP() AND j.status=\'queued\'', [tenant_require(),$agentId]);
@@ -56,6 +58,7 @@ function repair_execution_assert_idle(PDO $pdo, int $agentId, bool $retireExpire
           AND (j.status NOT IN (\'done\',\'error\') OR j.exit_code IS NULL) ORDER BY r.generation DESC FOR UPDATE', [tenant_require(),$agentId]);
     $retireable=[];
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        if ($shellJob!==null && (int)$r['job_id']===$shellJob) continue;
         if (!$retireExpired && (int)$r['safely_retireable']===1) { $retireable[(int)$r['job_id']]=true; continue; }
         if (repair_execution_unsettled($r)) throw new RuntimeException('Device execution requires reconciliation');
     }
@@ -65,6 +68,7 @@ function repair_execution_assert_idle(PDO $pdo, int $agentId, bool $retireExpire
     $q->execute([$agentId]);
     require_once __DIR__.'/repair_reconciliation.php';
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $legacy) {
+        if ($shellJob!==null && (int)$legacy['id']===$shellJob) continue;
         if (!$retireExpired && $legacy['status']==='queued' && isset($retireable[(int)$legacy['id']])) continue;
         if ($legacy['status']!=='expired' || !repair_reconciliation_released($pdo,(int)$legacy['id'])) {
             throw new RuntimeException('Earlier device execution is unresolved');
@@ -159,7 +163,7 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
 }
 
 /** Fence the immutable generation/token AND expiry before delivery. Never renew an old owner. */
-function repair_execution_claim(PDO $pdo, int $jobId, int $agentId, ?array $owner = null): bool
+function repair_execution_claim(PDO $pdo, int $jobId, int $agentId, ?array $owner = null, ?string $nativeAction = null): bool
 {
     if (!$pdo->inTransaction()) throw new LogicException('Repair claim requires a transaction');
     $q=$pdo->prepare('SELECT j.*,a.client_id,a.site_id,a.group_id,a.isolated FROM jobs j JOIN agents a ON a.id=j.agent_id
@@ -167,6 +171,13 @@ function repair_execution_claim(PDO $pdo, int $jobId, int $agentId, ?array $owne
     $q->execute([$jobId,$agentId,tenant_require()]); $job=$q->fetch(PDO::FETCH_ASSOC);
     if (!$job || !in_array($job['job_type'],['powershell','cmd'],true)) return (bool)$job;
     $r=tenant_query($pdo,'SELECT * FROM repair_executions WHERE job_id=? AND tenant_id=? FOR UPDATE',[$jobId,tenant_require()])->fetch(PDO::FETCH_ASSOC);
+    require_once __DIR__.'/endpoint_shell_alert.php';
+    $native=endpoint_shell_alert_for_job($pdo,$agentId,$jobId,true);
+    if (($r && str_starts_with($r['owner_token'],'native:')) || $native!==null || $nativeAction!==null) {
+        // Service polling may observe the job, but cannot cancel, claim or reroute it.
+        if (!$native || $nativeAction===null || !hash_equals($native['action_id'],$nativeAction)
+            || $native['state']!=='claimed' || !$r || (string)$native['execution_generation']!==(string)$r['generation']) return false;
+    }
     // Unreceipted queued jobs must be reviewed after activation, never silently grandfathered.
     $ok=$r && $job['status']==='queued' && $r['refused_at']===null && $r['delivered_at']===null && $r['expires_at']>gmdate('Y-m-d H:i:s');
     if ($owner!==null && (!$r || (string)($owner['generation']??'')!==(string)$r['generation'] || !hash_equals($r['owner_token'],(string)($owner['owner_token']??'')))) return false;

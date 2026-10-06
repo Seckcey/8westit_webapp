@@ -4,7 +4,7 @@ require_once __DIR__.'/desktop_contract.php';
 require_once __DIR__.'/desktop_cleanup_readiness.php';
 function desktop_http_cleanup_gate(string $operation):void
 {
-    if(!in_array($operation,['stop','state','result'],true)&&!desktop_cleanup_available())
+    if(!in_array($operation,['stop','state','result','shell_result','shell_cancel','shell_finish','shell_stop','shell_pause','shell_lease','shell_preferences'],true)&&!desktop_cleanup_available())
         throw new DesktopRefused('cleanup_unavailable',503);
 }
 function desktop_http_headers(): void

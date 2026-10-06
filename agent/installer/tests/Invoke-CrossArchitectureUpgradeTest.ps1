@@ -8,7 +8,9 @@
   reconstructed 1.21.0 x86 fixture, proves a forced post-removal x64 failure
   rolls 1.21.0 back intact, then upgrades with the current production x64
   Product.wxs. It also proves legacy-config migration, retained-source repair,
-  and exact cleanup.
+  and exact cleanup. A second executed scenario installs the pinned 1.26.3
+  predecessor source, then proves rollback and upgrade to the current version.
+  These unsigned CI builds are not the published signed MSI or live-PC acceptance.
 #>
 [CmdletBinding()]
 param(
@@ -179,6 +181,20 @@ function Get-MsiProperty {
                 [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($comObject)
             }
         }
+    }
+}
+
+function Assert-InstalledPayload {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Source,
+        [Parameter(Mandatory)][string]$ExpectedVersion
+    )
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf) -or
+        [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion -cne $ExpectedVersion -or
+        (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -cne
+            (Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash) {
+        throw "Installed payload does not match the exact expected version $ExpectedVersion."
     }
 }
 
@@ -487,6 +503,7 @@ $rollbackLog = Join-Path $testRoot 'forced-rollback.log'
 $legacyProductCode = ''
 $newProductCode = ''
 $rollbackProductCode = ''
+$predecessorProductCode = ''
 $cachedMsi = ''
 $firewallRuleName = 'MilepostHotfixUpgradeProof-' + [guid]::NewGuid().ToString('N')
 $firewallRuleCreated = $false
@@ -880,9 +897,137 @@ try {
     Write-Host 'PASS: Registry64 configuration and ProgramData identity state were preserved; Registry32 was removed.'
     Write-Host 'PASS: the service remained Automatic + Running beyond the field failure window.'
     Write-Host 'PASS: repair succeeded from the protected retained MSI after staging was removed.'
+
+    # Build the exact source used for the prior 1.26.3 signing run. Never retag
+    # today's code as the predecessor. Full checkout history is read-only, and
+    # only its agent tree is archived into this test's owned temporary root.
+    $predecessorCommit = 'c1b94cd5735182393255ce013fdab60f93200b0b'
+    $resolvedPredecessor = (& git -C $repoRoot rev-parse ($predecessorCommit + '^{commit}') | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $resolvedPredecessor -cne $predecessorCommit) {
+        throw 'The exact 1.26.3 predecessor commit is unavailable.'
+    }
+    if ([version]$msiVersion -le [version]'1.26.3.0') {
+        throw 'The new MSI must be newer than the installed 1.26.3 predecessor.'
+    }
+    $predecessorRoot = Join-Path $testRoot 'predecessor-source'
+    $predecessorArchive = Join-Path $testRoot 'predecessor-agent.zip'
+    & git -C $repoRoot archive --format=zip ('--output=' + $predecessorArchive) $predecessorCommit -- agent
+    if ($LASTEXITCODE -ne 0) { throw 'The pinned predecessor agent archive could not be created.' }
+    Expand-Archive -LiteralPath $predecessorArchive -DestinationPath $predecessorRoot
+
+    # The historical companion embeds this unchanged image outside agent/.
+    # Copy it only after proving the current bytes equal the pinned Git blob.
+    $avatarRelative = 'portal/public/assets/img/westy-avatar.png'
+    $pinnedAvatar = (& git -C $repoRoot rev-parse ($predecessorCommit + ':' + $avatarRelative) | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) { throw 'The predecessor avatar blob is unavailable.' }
+    $currentAvatar = (& git -C $repoRoot hash-object -- $avatarRelative | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $currentAvatar -cne $pinnedAvatar) {
+        throw 'The companion resource differs from the pinned predecessor.'
+    }
+    $predecessorAvatar = Join-Path $predecessorRoot $avatarRelative
+    New-Item -ItemType Directory -Path (Split-Path -Parent $predecessorAvatar) -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repoRoot $avatarRelative) -Destination $predecessorAvatar
+    $predecessorAgentProject = Join-Path $predecessorRoot 'agent\EightWestAgent\EightWestAgent.csproj'
+    $predecessorCompanionProject = Join-Path $predecessorRoot 'agent\WestyDesktop\WestyDesktop.csproj'
+    $predecessorAgentVersion = (Select-Xml -LiteralPath $predecessorAgentProject -XPath '/Project/PropertyGroup/Version').Node.InnerText
+    $predecessorCompanionVersion = (Select-Xml -LiteralPath $predecessorCompanionProject -XPath '/Project/PropertyGroup/Version').Node.InnerText
+    if ($predecessorAgentVersion -cne '1.26.3' -or $predecessorCompanionVersion -cne '0.1.0') {
+        throw 'The pinned predecessor source versions do not match 1.26.3 / 0.1.0.'
+    }
+    & dotnet build $predecessorAgentProject -c Release --nologo
+    if ($LASTEXITCODE -ne 0) { throw 'The pinned predecessor agent build failed.' }
+    & dotnet build $predecessorCompanionProject -c Release --nologo
+    if ($LASTEXITCODE -ne 0) { throw 'The pinned predecessor companion build failed.' }
+    $predecessorBin = Join-Path $predecessorRoot 'agent\EightWestAgent\bin\Release\net48'
+    $predecessorWestyBin = Join-Path $predecessorRoot 'agent\WestyDesktop\bin\Release\net48'
+    Copy-Item -LiteralPath $legacyExe -Destination (Join-Path $predecessorBin 'rustdesk-setup.exe')
+    $predecessorMsi = Join-Path $packageDir 'milepost-1.26.3-predecessor-x64.msi'
+    & $wix.Source build -arch x64 (Join-Path $predecessorRoot 'agent\installer\Product.wxs') `
+        -ext WixToolset.Util.wixext -d BundleRustDesk=1 '-d' 'AgentVersion=1.26.3.0' `
+        '-d' "WestyBin=$predecessorWestyBin" -b $predecessorBin -o $predecessorMsi
+    if ($LASTEXITCODE -ne 0) { throw 'The pinned predecessor MSI build failed.' }
+    & $validator -MsiPath $predecessorMsi -ExpectedVersion '1.26.3.0'
+    if ((Get-MsiProperty -Path $predecessorMsi -Name 'UpgradeCode') -cne
+        (Get-MsiProperty -Path $cachedMsi -Name 'UpgradeCode')) {
+        throw 'The new MSI changed the predecessor upgrade identity.'
+    }
+    $predecessorProductCode = Get-MsiProperty -Path $predecessorMsi -Name 'ProductCode'
+    if ($predecessorProductCode -notmatch '^\{[0-9A-Fa-f-]{36}\}$' -or
+        $predecessorProductCode -eq $newProductCode) {
+        throw 'The predecessor and new MSI must have distinct valid product codes.'
+    }
+
+    # The first scenario is complete. Remove only its exact product, retain
+    # synthetic identity/config and the effective outbound block, then install
+    # the real predecessor binaries at the same canonical x64 paths.
+    Invoke-MsiProductAction -Action Uninstall -ProductCode $newProductCode
+    if (@(Get-MilepostRegistrations).Count -ne 0 -or @(Get-EightWestService).Count -ne 0) {
+        throw 'The first scenario did not release its exact product/service.'
+    }
+    Remove-ExactOwnedTree -Path $newInstallDir -AllowedPaths $ownedTrees
+    $predecessorConfig = @{}
+    foreach ($pair in $expectedCanonicalConfig) { $predecessorConfig[$pair[0]] = $pair[1] }
+    Set-RegistryStrings -View ([Microsoft.Win32.RegistryView]::Registry64) -Values $predecessorConfig
+    Assert-EffectiveOutboundProgramBlock -RuleName $firewallRuleName -Program $newExe
+    Invoke-MsiInstall -Path $predecessorMsi
+    $null = Wait-EightWestServiceRunning
+    Assert-OneAutomaticRunningService -ExpectedExe $newExe
+    $installedCompanion = Join-Path $newInstallDir 'Westy\WestyDesktop.exe'
+    $predecessorAgent = Join-Path $predecessorBin 'EightWestAgent.exe'
+    $predecessorCompanion = Join-Path $predecessorWestyBin 'WestyDesktop.exe'
+    Assert-InstalledPayload -Path $newExe -Source $predecessorAgent -ExpectedVersion '1.26.3.0'
+    Assert-InstalledPayload -Path $installedCompanion -Source $predecessorCompanion -ExpectedVersion '0.1.0.0'
+    $installedPredecessors = @(Get-MilepostRegistrations)
+    if ($installedPredecessors.Count -ne 1 -or
+        $installedPredecessors[0].ProductCode -ine $predecessorProductCode -or
+        $installedPredecessors[0].Version -cne '1.26.3.0') {
+        throw 'The pinned 1.26.3 predecessor was not the single installed product.'
+    }
+
+    Invoke-MsiInstallExpectingFailure -Path $rollbackMsi -LogPath $rollbackLog `
+        -SensitiveValues @($fakeEnrollKey, $fakeAuthToken)
+    $null = Wait-EightWestServiceRunning
+    Assert-OneAutomaticRunningService -ExpectedExe $newExe
+    Assert-InstalledPayload -Path $newExe -Source $predecessorAgent -ExpectedVersion '1.26.3.0'
+    Assert-InstalledPayload -Path $installedCompanion -Source $predecessorCompanion -ExpectedVersion '0.1.0.0'
+    $restoredPredecessors = @(Get-MilepostRegistrations)
+    if ($restoredPredecessors.Count -ne 1 -or
+        $restoredPredecessors[0].ProductCode -ine $predecessorProductCode -or
+        $restoredPredecessors[0].Version -cne '1.26.3.0' -or
+        (Get-RegistryString -View ([Microsoft.Win32.RegistryView]::Registry64) -Name 'InstallCommitVersion') -cne '1.26.3') {
+        throw 'Forced upgrade failure did not restore the 1.26.3 registration and commit marker.'
+    }
+    Write-Host 'PASS: forced post-removal failure restored the installed 1.26.3 agent and 0.1.0 companion byte-for-byte.'
+
+    Invoke-MsiInstall -Path $cachedMsi
+    $null = Wait-EightWestServiceRunning
+    Start-Sleep -Seconds 15
+    Assert-OneAutomaticRunningService -ExpectedExe $newExe
+    Assert-InstalledPayload -Path $newExe -Source (Join-Path $agentBin 'EightWestAgent.exe') -ExpectedVersion $msiVersion
+    $currentCompanionVersion = (Select-Xml -LiteralPath (Join-Path $repoRoot 'agent\WestyDesktop\WestyDesktop.csproj') -XPath '/Project/PropertyGroup/Version').Node.InnerText + '.0'
+    Assert-InstalledPayload -Path $installedCompanion -Source (Join-Path $westyBin 'WestyDesktop.exe') -ExpectedVersion $currentCompanionVersion
+    $upgradedProducts = @(Get-MilepostRegistrations)
+    if ($upgradedProducts.Count -ne 1 -or $upgradedProducts[0].ProductCode -ine $newProductCode -or
+        $upgradedProducts[0].Version -cne $msiVersion -or
+        (Get-RegistryString -View ([Microsoft.Win32.RegistryView]::Registry64) -Name 'InstallCommitVersion') -cne $agentVersion) {
+        throw 'The executed predecessor upgrade did not leave one current product and commit marker.'
+    }
+    foreach ($pair in $expectedCanonicalConfig) {
+        if ((Get-RegistryString -View ([Microsoft.Win32.RegistryView]::Registry64) -Name $pair[0]) -cne $pair[1]) {
+            throw "The predecessor upgrade changed synthetic configuration '$($pair[0])'."
+        }
+    }
+    $upgradedIdentity = Read-AgentStateJson -Path $statePath
+    if ($upgradedIdentity.AgentUid -cne $fakeAgentUid -or $upgradedIdentity.AuthToken -cne $fakeAuthToken -or
+        $upgradedIdentity.RustDeskRelayHost -cne 'relay.invalid' -or
+        $upgradedIdentity.RustDeskRelayKey -cne ('ci-' + 'public-key') -or 42 -notin @($upgradedIdentity.SeenJobIds)) {
+        throw 'The predecessor upgrade changed synthetic ProgramData identity.'
+    }
+    Write-Host "PASS: installed pinned-source 1.26.3/0.1.0 upgraded to $agentVersion/$currentCompanionVersion with one product/service and exact payload hashes."
+    Write-Host 'PASS: executed predecessor upgrade preserved synthetic configuration and identity; unsigned CI rebuild only, not signed-artifact acceptance.'
 }
 finally {
-    foreach ($productCode in @($newProductCode, $rollbackProductCode, $legacyProductCode) | Where-Object {
+    foreach ($productCode in @($newProductCode, $rollbackProductCode, $legacyProductCode, $predecessorProductCode) | Where-Object {
         -not [string]::IsNullOrWhiteSpace($_)
     } | Select-Object -Unique) {
         try {

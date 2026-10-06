@@ -65,6 +65,7 @@ namespace EightWest.Desktop
         public DesktopAction action { get; set; }
         public bool observe { get; set; }
         public string observation_request_id { get; set; }
+        public ShellCommand shell { get; set; }
     }
 
     internal sealed class NativeTransport : IDisposable
@@ -72,6 +73,7 @@ namespace EightWest.Desktop
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024, RecursionLimit = 32 };
         private readonly HttpClient client;
         private PairingResponse pairing;
+        internal string PairingId => pairing?.pairing_id;
         public string PortalUrl => pairing?.portal_url;
         public NativeTransport()
         {

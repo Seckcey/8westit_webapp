@@ -18,13 +18,37 @@ namespace EightWest.Desktop
         }
         public static bool Reply(IDictionary<string, object> value)
         {
-            var keys = new[] { "ok", "reason", "state", "grant", "action", "observe", "observation_request_id", "task_id", "epoch" };
+            var keys = new[] { "ok", "reason", "state", "grant", "action", "observe", "observation_request_id", "task_id", "epoch", "shell" };
             if (value == null || value.Keys.Except(keys).Any() || !value.TryGetValue("ok", out var ok) || !(ok is bool)) return false;
             if (value.TryGetValue("action", out var action) && action != null && !Action(action as IDictionary<string, object>)) return false;
             if (value.TryGetValue("grant", out var grant) && grant != null && !Grant(grant as IDictionary<string, object>)) return false;
+            if (value.TryGetValue("shell", out var shell) && shell != null && !Shell(shell as IDictionary<string, object>)) return false;
             if (value.TryGetValue("observe", out var observe) && !(observe is bool)) return false;
             foreach (var key in new[] { "state", "reason", "observation_request_id", "task_id", "epoch" })
                 if (value.TryGetValue(key, out var text) && text != null && !(text is string)) return false;
+            return true;
+        }
+        public static bool Shell(IDictionary<string, object> value)
+        {
+            var strings = new[] { "action_id", "run_id", "session_id", "mode", "script", "effect", "fingerprint" };
+            var keys = strings.Concat(new[] { "policy_version", "plan", "timeout_seconds", "output_limit", "expires_at", "approval_required" }).ToArray();
+            if (value == null || value.Count != keys.Length || !keys.All(value.ContainsKey) || !strings.All(k => value[k] is string)
+                || !(value["policy_version"] is int) || !(value["timeout_seconds"] is int) || !(value["output_limit"] is int)
+                || !(value["expires_at"] is int || value["expires_at"] is long) || !(value["approval_required"] is bool)) return false;
+            if (value["plan"] == null) return true;
+            if (!(value["plan"] is object[] stages)) return false;
+            foreach (var item in stages)
+            {
+                var stage = item as IDictionary<string, object>;
+                if (stage == null || stage.Count != 2 || !stage.TryGetValue("command", out var name) || !(name is string)
+                    || !stage.TryGetValue("parameters", out var args) || !(args is object[] parameters)) return false;
+                foreach (var parameter in parameters)
+                {
+                    var p = parameter as IDictionary<string, object>;
+                    if (p == null || p.Count != 2 || !p.TryGetValue("name", out var n) || !(n is string)
+                        || !p.TryGetValue("values", out var v) || !(v is object[] values) || !values.All(s => s is string)) return false;
+                }
+            }
             return true;
         }
         public static bool Grant(IDictionary<string, object> value)

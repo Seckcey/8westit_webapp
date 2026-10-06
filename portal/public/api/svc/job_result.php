@@ -60,7 +60,12 @@ $stmt = db()->prepare(
         SET status=?, exit_code=?, output=?, finished_at=NOW(), delivered_via=\'realtime\'
       WHERE id=? AND agent_id=? AND status IN (\'queued\',\'running\')'
 );
-$stmt->execute([$status, $exit, $output, $jobId, $agentId]);
+require_once __DIR__.'/../../../lib/endpoint_shell_alert.php';
+try {
+    endpoint_shell_background_result(db(),$agentId,$jobId,
+        static fn()=>$stmt->execute([$status,$exit,$output,$jobId,$agentId]));
+} catch (DesktopRefused $error) { json_err('Job receipt route refused',$error->status); }
+catch (Throwable) { json_err('Job receipt authority unavailable',503); }
 $already = $stmt->rowCount() === 0; // 0 rows => already terminal (idempotent no-op)
 
 if (!$already) {

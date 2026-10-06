@@ -248,6 +248,10 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
                 $link->execute([$jobId,$opts['execution']['probe_id'],$opts['execution']['session_id']]);
                 if ($link->rowCount()!==1) throw new RuntimeException('Probe already has a job');
             }
+            if (!$customerExecution && ($execution['kind']??null)==='westy') {
+                require_once __DIR__.'/endpoint_shell_alert.php';
+                endpoint_shell_alert_reserve($pdo,$agentId,$jobId,$payload,$execution);
+            }
         }
         if ($ownTransaction && !$pdo->commit()) {
             throw new RuntimeException('mp_job_insert: commit failed');

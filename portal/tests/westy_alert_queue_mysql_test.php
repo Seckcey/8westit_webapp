@@ -33,7 +33,7 @@ $p->exec("INSERT INTO agents (id,tenant_id,client_id,os_name,capabilities_json,a
  (4,1,1,'Windows 11','[\"powershell_jobs\"]','1.24.0','2026-01-01 00:00:00','offline'),
  (5,1,2,'Windows 11','[\"powershell_jobs\"]','1.24.0',UTC_TIMESTAMP(),'online')");
 $p->exec("ALTER TABLE clients ADD name VARCHAR(255) NOT NULL DEFAULT 'Synthetic client'");
-mkdir($root.'/resources',0700,true);
+if(!is_dir($root.'/resources'))mkdir($root.'/resources',0700,true);
 copy(__DIR__.'/../resources/repair_reconciliation_20260917.json',$root.'/resources/repair_reconciliation_20260917.json');
 
 function queue_reset(): void {

@@ -12,11 +12,11 @@ function desktop_action_mutates(array $action):bool
     return !in_array($action['kind']??null,['focus','scroll','navigate'],true);
 }
 
-function desktop_execution_clear(PDO $pdo,array $session,array $action,?callable $ownershipSender=null):void
+function desktop_execution_clear(PDO $pdo,array $session,array $action,?callable $ownershipSender=null,?string $shellAction=null):void
 {
     if(!desktop_action_mutates($action))return;
     if(!$pdo->inTransaction()||tenant_require()!==(int)$session['tenant_id'])throw new DesktopRefused('execution_unavailable',409);
-    try{repair_execution_assert_idle($pdo,(int)$session['agent_id'],false);}
+    try{repair_execution_assert_idle($pdo,(int)$session['agent_id'],false,$shellAction);}
     catch(Throwable){throw new DesktopRefused('execution_busy',409);}
     $queue=westy_queue_active($pdo);
     if($queue){

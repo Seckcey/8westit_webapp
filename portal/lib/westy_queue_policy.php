@@ -70,7 +70,7 @@ function westy_workflow_readiness(array $alert, array $config, bool $storage = t
 /** No queue setting or YOLO mode can add an automatically executable command. */
 function westy_queue_script_automatic(string $script): bool
 {
-    return in_array($script, westy_workflow_checks(), true);
+    return in_array($script, westy_workflow_checks(), true)||endpoint_shell_script_plan($script)!==null;
 }
 
 /** Reviewed copy is tied to the existing recipe, never supplied by the model. */

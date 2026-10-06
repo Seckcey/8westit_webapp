@@ -78,7 +78,18 @@ $GLOBALS['CONFIG']['desktop_companion']['volatile_directory']=$root;
 dx_check(dx_denied(fn()=>desktop_transient_put(['private'=>'must not touch disk'])),'disk fallback forbidden');
 $GLOBALS['CONFIG']['desktop_companion']['volatile_directory']=$original;
 $scope=['provider_slug'=>'8west','customer_id'=>$uuid(10),'identity_tenant_slug'=>'alpha','subject'=>'t10u12','session_version'=>'1.1','role'=>'client_owner'];
-$pair=desktop_pair($p,['id'=>1,'tenant_id'=>1],['contract'=>MP_DESKTOP_CONTRACT,'windows_sid'=>'S-1-5-21-1-2-3-1001','logon_sid'=>'S-1-5-5-1-2','windows_session'=>1,'companion_version'=>'0.1.0']);
+$pairInput=['contract'=>MP_DESKTOP_CONTRACT,'windows_sid'=>'S-1-5-21-1-2-3-1001','logon_sid'=>'S-1-5-5-1-2','windows_session'=>1,'companion_version'=>'0.1.0'];
+$priorPair=desktop_pair($p,['id'=>1,'tenant_id'=>1],$pairInput);
+dx_check(is_string($priorPair['pairing_id'])&&strlen($priorPair['pairing_id'])===32,'existing companion 0.1.0 can still pair');
+$p->prepare('DELETE FROM desktop_interactive_sessions WHERE session_id=?')->execute([$priorPair['pairing_id']]);
+foreach(['0.1.2','0.2.0','0.1.1-preview','',null,1] as $unsupportedVersion){
+    $before=(int)$p->query('SELECT COUNT(*) FROM desktop_interactive_sessions')->fetchColumn();
+    dx_check(dx_denied(fn()=>desktop_pair($p,['id'=>1,'tenant_id'=>1],array_replace($pairInput,['companion_version'=>$unsupportedVersion])))
+        &&(int)$p->query('SELECT COUNT(*) FROM desktop_interactive_sessions')->fetchColumn()===$before,
+        'unknown or malformed companion version cannot create a pairing: '.json_encode($unsupportedVersion));
+}
+$pair=desktop_pair($p,['id'=>1,'tenant_id'=>1],array_replace($pairInput,['companion_version'=>'0.1.1']));
+dx_check(is_string($pair['pairing_id'])&&strlen($pair['pairing_id'])===32,'reserved companion 0.1.1 pairs through unchanged identity authority');
 $sid=$pair['pairing_id'];$cap=$pair['native_capability'];
 tenant_unbind();
 dx_check(desktop_native_session($p,$cap,$sid)['tenant_id']===1&&tenant_bound()===null,'credential resolver discovers one tenant without ambient binding');

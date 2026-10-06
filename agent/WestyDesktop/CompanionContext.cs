@@ -32,6 +32,12 @@ namespace EightWest.Desktop
         private DesktopObservation lastObservation;
         private bool connected, polling, exiting, checkingLease, connecting, chatFailed;
         private string declinedTask;
+        private readonly ShellPolicy shellPolicy = ShellPolicy.Load();
+        private readonly ShellJournal shellJournal = new ShellJournal(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "8WestIT", "Westy", "ShellReceipts"));
+        private readonly System.Windows.Forms.Timer shellTimer = new System.Windows.Forms.Timer { Interval = 1200 };
+        private ShellCommand shellCommand;
+        private CancellationTokenSource shellCancellation;
+        private bool shellPolling, shellCheckingLease, checksPaused;
 
         public CompanionContext(CompanionInstance instance, bool show)
         {
@@ -42,6 +48,7 @@ namespace EightWest.Desktop
             var menu = new ContextMenuStrip();
             menu.Items.Add("Open Westy", null, (s, e) => ShowChat());
             menu.Items.Add("Stop computer control", null, (s, e) => Stop("native_stop"));
+            menu.Items.Add("Resume computer checks", null, (s,e)=> { checksPaused=false;status.Text="Computer checks can resume under your approval preference."; });
             menu.Items.Add("Exit companion", null, (s, e) => ExitThread());
             tray.ContextMenuStrip = menu; tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowChat(); };
             chat.FormClosing += (s, e) => { if (!exiting) { e.Cancel = true; chat.Hide(); } };
@@ -60,11 +67,13 @@ namespace EightWest.Desktop
             };
             timer.Tick += async (s, e) => await Poll(); timer.Start();
             leaseTimer.Tick += async (s, e) => await CheckLease(); leaseTimer.Start();
+            shellTimer.Tick += async (s, e) => await PollShell(); shellTimer.Start();
             launchTimer.Tick += (s, e) => { if (instance.TakeShowRequest()) ShowChat(); }; launchTimer.Start();
             if (show) ShowChat();
         }
         private async Task CheckLease()
         {
+            if (shellCommand != null) { await CheckShellLease(); return; }
             if (!connected || !gate.Active || checkingLease || shutdown.IsCancellationRequested) return;
             var expected = gate.Grant;
             checkingLease = true;
@@ -85,7 +94,7 @@ namespace EightWest.Desktop
         }
 
         private void ShowChat() { chat.Present(); }
-        private void UpdateConnect() { connect.Enabled = !connecting && !polling && !checkingLease && !exiting; }
+        private void UpdateConnect() { connect.Enabled = !connecting && !polling && !checkingLease && !shellPolling && !exiting; }
         private void Disconnect(string reason)
         {
             connected = false; Stop("connection_lost");
@@ -97,7 +106,7 @@ namespace EightWest.Desktop
         {
             // Old poll/lease responses must settle before a fresh pairing can
             // replace the transport. Reconnect never retries an action or grant.
-            if (connecting || polling || checkingLease || exiting) return;
+            if (connecting || polling || checkingLease || shellPolling || exiting) return;
             connecting = true;
             connect.Enabled = false; status.Text = "Connecting…";
             try
@@ -107,7 +116,7 @@ namespace EightWest.Desktop
                 try { await OpenChat(); if (chatFailed) throw new InvalidOperationException("chat_unavailable"); }
                 catch { throw new InvalidOperationException("webview_unavailable"); }
                 if (exiting) return;
-                connected = true; connect.Visible = false;
+                connected = true; checksPaused=false;connect.Visible = false;
                 status.Text = "Sign in to connect this computer. Screen access is off.";
             }
             catch (Exception error) { if (!exiting) Disconnect(error.Message); }
@@ -161,7 +170,7 @@ namespace EightWest.Desktop
 
         private async Task Poll()
         {
-            if (!connected || polling || shutdown.IsCancellationRequested) return;
+            if (!connected || polling || shellPolling || shutdown.IsCancellationRequested) return;
             polling = true;
             try
             {
@@ -172,7 +181,7 @@ namespace EightWest.Desktop
                 if (reply.state == "revoked" || reply.state == "expired")
                 { Disconnect(reply.state); return; }
                 if (reply.state == "stopped") { if (gate.Active) Stop(reply.state); return; }
-                if (reply.state == "paired") status.Text = "Connected to your support account. Computer control is off.";
+                if (reply.state == "paired"&&!checksPaused) status.Text = "Connected to your support account. Computer control is off.";
                 if (reply.grant != null && !gate.Active && reply.grant.task_id != declinedTask)
                     await Consent(reply.grant);
                 if (!gate.CanObserve(DesktopContract.Now)) return;
@@ -246,7 +255,88 @@ namespace EightWest.Desktop
 
         private void Stop(string reason)
         {
+            checksPaused=true;
             gate.Stop(reason);
+            if(connected)_=PauseChecks();
+            if(shellCommand != null)
+            {
+                shellCancellation?.Cancel();
+                _ = StopShell(shellCommand);
+            }
+        }
+        private async Task PauseChecks()
+        { try { await transport.Send("shell_pause",new { },shutdown.Token); } catch { } }
+        private async Task StopShell(ShellCommand command)
+        { try { await transport.Send("shell_stop", new { action_id=command.action_id, fingerprint=command.fingerprint }, shutdown.Token); } catch { } }
+        private async Task CheckShellLease()
+        {
+            if(shellCheckingLease || shellCommand == null || shutdown.IsCancellationRequested)return;
+            if(!DesktopObserver.IsDefaultDesktop()){Stop("session_unavailable");return;}
+            var current=shellCommand; shellCheckingLease=true;
+            using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token))
+            {
+                deadline.CancelAfter(2000);
+                try
+                {
+                    var lease=await transport.Send("shell_lease",new { action_id=current.action_id,fingerprint=current.fingerprint },deadline.Token);
+                    if(ReferenceEquals(current,shellCommand) && lease.state!="claimed" && lease.state!="running")shellCancellation?.Cancel();
+                }
+                catch { if(ReferenceEquals(current,shellCommand))shellCancellation?.Cancel(); }
+                finally { shellCheckingLease=false; }
+            }
+        }
+        private async Task PollShell()
+        {
+            if(!connected || checksPaused || shellPolling || polling || checkingLease || shutdown.IsCancellationRequested||!DesktopObserver.IsDefaultDesktop())return;
+            shellPolling=true;
+            try
+            {
+                var reply=await transport.Send("shell_poll",new { policy_version=ShellPolicy.Version },shutdown.Token);
+                if(reply.shell==null || exiting || !connected)return;
+                var command=reply.shell;shellPolicy.Validate(command,DesktopContract.Now);
+                if(command.session_id!=transport.PairingId)throw new InvalidOperationException("shell_pairing_changed");
+                if(checksPaused||!DesktopObserver.IsDefaultDesktop()){await StopShell(command);return;}
+                shellCommand=command;
+                using(var cancellation=CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token))
+                {
+                    shellCancellation=cancellation;
+                    try {
+                    cancellation.CancelAfter((int)Math.Max(1,Math.Min(180,command.expires_at-DesktopContract.Now))*1000);
+                    bar.Text="Westy is investigating this computer";bar.Show();chat.StopControl.Visible=true;
+                    status.Text="Westy is running computer checks. You can stop at any time.";
+                    var approved=false;
+                    if(command.approval_required)
+                    {
+                        if(gate.Active)gate.BeginHumanReview();
+                        try { approved=ShellApprovalDialog.Review(chat,command); }
+                        finally { if(gate.Active)gate.EndHumanReview(); }
+                        if(!approved){await StopShell(command);return;}
+                    }
+                    cancellation.Token.ThrowIfCancellationRequested();
+                    shellPolicy.Validate(command,DesktopContract.Now);
+                    if(!shellJournal.Claim(command))throw new InvalidOperationException("shell_already_claimed");
+                    // Never repeat this start after a lost response. The durable local claim already exists.
+                    var start=await transport.Send("shell_start",new { action_id=command.action_id,fingerprint=command.fingerprint,approved },cancellation.Token);
+                    if(start.state!="running")throw new InvalidOperationException("shell_start_refused");
+                    lastObservation=null;
+                    var result=await new ShellExecutor(shellPolicy).Execute(command,cancellation.Token);
+                    // Only the result is sent here. No retry can execute the script again.
+                    await transport.Send("shell_finish",new { action_id=command.action_id,fingerprint=command.fingerprint,result },shutdown.Token);
+                    status.Text=result.state=="completed"?"Computer check returned. Westy is reviewing the result.":"The command stopped; its outcome needs review.";
+                    } finally { shellCancellation=null; }
+                }
+            }
+            catch(Exception)
+            {
+                if(shellCommand!=null)await StopShell(shellCommand);
+                if(!exiting && shellCommand!=null)status.Text="Computer work stopped. Check its saved status; it will not repeat.";
+            }
+            finally
+            {
+                shellCommand=null;shellCancellation=null;shellPolling=false;
+                if(!exiting && !gate.Active){bar.Hide();chat.StopControl.Visible=false;UpdateConnect();}
+                else if(!exiting){bar.Text="Westy is controlling "+target.Application;UpdateConnect();}
+            }
         }
         private async Task ReportStop(DesktopGrant previous, string reason)
         {
@@ -267,6 +357,7 @@ namespace EightWest.Desktop
         {
             exiting = true; Stop("companion_closed"); shutdown.Cancel(); timer.Stop(); timer.Dispose();
             leaseTimer.Stop(); leaseTimer.Dispose();
+            shellTimer.Stop(); shellTimer.Dispose();
             launchTimer.Stop(); launchTimer.Dispose();
             SystemEvents.SessionSwitch -= SessionSwitch; takeover.Dispose(); tray.Visible = false; tray.Dispose();
             bar.Dispose(); chat.Close(); web?.Dispose(); transport.Dispose(); shutdown.Dispose(); base.ExitThreadCore();

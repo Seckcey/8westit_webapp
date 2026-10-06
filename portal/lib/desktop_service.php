@@ -22,6 +22,10 @@ function desktop_service_dispatch(PDO $pdo,array $request): array
     $scope=desktop_scope($request['scope']);$config=mp_cp_config(cfg('customer_portal',[]));
     $binding=mp_cp_binding($pdo,$config,$scope);tenant_bind($binding['tenant_id']);
     $action=$request['action'];$input=$request['input'];
+    if(str_starts_with($action,'shell_')){
+        require_once __DIR__.'/endpoint_shell.php';
+        return endpoint_shell_service($pdo,$scope,$binding,$action,$input);
+    }
     $keys=match($action){
         'bind','state'=>['session_id'],
         'start'=>['session_id','request_key','conversation_id','origin_channel','intent','display_name','allowed_origins'],
@@ -41,7 +45,7 @@ function desktop_service_dispatch(PDO $pdo,array $request): array
         if($action==='bind'){
             // Pairing also checks the current actor, customer assignment and policy
             // inside the transaction before attaching identity to native authority.
-            desktop_authority($pdo,array_replace($session,['actor_scope_json'=>json_encode($scope,JSON_THROW_ON_ERROR)]));
+            desktop_authority($pdo,array_replace($session,['actor_scope_json'=>json_encode($scope,JSON_THROW_ON_ERROR)]),false,null);
             if(!in_array($scope['role'],MP_CP_WRITE_ROLES,true))throw new DesktopRefused('read_only',403);
             if(strtotime($session['expires_at'].' UTC')<=time())throw new DesktopRefused('session_expired',403);
             if($session['state']!=='pairing'){
@@ -60,7 +64,7 @@ function desktop_service_dispatch(PDO $pdo,array $request): array
             if($input['task_id']!==$session['task_id'])throw new DesktopRefused('task_changed');
             desktop_stop($pdo,$session,'origin_stop');$session['state']='stopped';return desktop_projection($session);
         }
-        desktop_authority($pdo,$session,in_array($action,['action','start'],true));
+        desktop_authority($pdo,$session,in_array($action,['action','start'],true),$action==='state'?null:true);
         if($action==='state')return desktop_projection($session);
         if($action==='start')return desktop_start($pdo,$session,$input);
         if($input['task_id']!==$session['task_id'])throw new DesktopRefused('task_changed');
@@ -69,6 +73,8 @@ function desktop_service_dispatch(PDO $pdo,array $request): array
             ||strtotime((string)$session['task_expires_at'].' UTC')<=time()
             ||strtotime($session['last_native_at'].' UTC')<time()-15)throw new DesktopRefused('desktop_unavailable');
         if($action==='observe'){
+            require_once __DIR__.'/endpoint_shell.php';
+            endpoint_shell_assert_idle($pdo,(int)$session['agent_id']);
             if(!desktop_id($input['request_key']))throw new DesktopRefused('invalid_request',400);
             if($session['observation_request_id']!==null && strtotime((string)$session['observation_expires_at'].' UTC')<=time()){
                 desktop_transient_forget($session['observation_payload']);$session['observation_request_id']=null;
@@ -107,6 +113,8 @@ function desktop_result_receipt(PDO $pdo,array $session,array $input): array
 }
 function desktop_start(PDO $pdo,array $session,array $input): array
 {
+    require_once __DIR__.'/endpoint_shell.php';
+    endpoint_shell_assert_idle($pdo,(int)$session['agent_id']);
     if(!desktop_id($input['request_key'])||!desktop_id($input['conversation_id'])
         ||!in_array($input['origin_channel'],['portal','companion'],true)||!desktop_text($input['intent'],2000)
         ||!desktop_text($input['display_name'],200))throw new DesktopRefused('invalid_request',400);
@@ -130,6 +138,8 @@ function desktop_start(PDO $pdo,array $session,array $input): array
 }
 function desktop_queue_action(PDO $pdo,array $session,array $input): array
 {
+    require_once __DIR__.'/endpoint_shell.php';
+    endpoint_shell_assert_idle($pdo,(int)$session['agent_id']);
     if(!desktop_id($input['request_key'])||!is_array($input['action']))throw new DesktopRefused('invalid_request',400);
     $parameters=desktop_tool_action($input['action']);$hash=hash('sha256',json_encode($parameters,JSON_THROW_ON_ERROR));
     $old=tenant_prepare($pdo,'SELECT action_id,state,request_hash FROM desktop_interactive_actions WHERE tenant_id=? AND task_id=? AND request_key=?');

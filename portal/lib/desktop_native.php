@@ -25,6 +25,10 @@ function desktop_native_dispatch(PDO $pdo,string $capability,array $request): ar
         if(strtotime($row['expires_at'].' UTC')<=time()||in_array($row['state'],['revoked','expired'],true))
             return ['ok'=>true,'state'=>'revoked'];
         $op=$request['operation'];$data=$request['data'];
+        if(str_starts_with($op,'shell_')){
+            require_once __DIR__.'/endpoint_shell.php';
+            return endpoint_shell_native($pdo,$row,$op,$data);
+        }
         if(in_array($op,['poll','lease'],true)&&!desktop_keys($data,[]))throw new DesktopRefused('invalid_request',400);
         if($op==='stop'){
             if(!desktop_keys($data,['task_id','epoch','reason'])||$data['task_id']!==$row['task_id']||$data['epoch']!==$row['epoch'])

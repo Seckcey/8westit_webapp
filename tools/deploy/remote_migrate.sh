@@ -213,6 +213,7 @@ case "$MIG_ID" in
   "$MPM_ID_WESTY_ALERT_QUEUE") APPLIER="$HERE/apply_westy_alert_queue_migration.php" ;;
   "$MPM_ID_WESTY_CAPABILITY_POLICY") APPLIER="$HERE/apply_westy_capability_policy_migration.php" ;;
   "$MPM_ID_DESKTOP_SESSIONS") APPLIER="$HERE/apply_desktop_sessions_migration.php" ;;
+  "$MPM_ID_ENDPOINT_SHELL") APPLIER="$HERE/apply_endpoint_shell_migration.php" ;;
   "$MPM_ID_CUSTOMER_PORTAL_ENROLLMENTS") APPLIER="$HERE/apply_customer_portal_enrollments_migration.php" ;;
   "$MPM_ID_CUSTOMER_DEVICE_OPERATIONS") APPLIER="$HERE/apply_customer_device_operations_migration.php" ;;
   "$MPM_ID_CUSTOMER_WORKSPACE") APPLIER="$HERE/apply_customer_workspace_migration.php" ;;
@@ -230,6 +231,11 @@ esac
 
 if [[ "$MIG_ID" == "$MPM_ID_DESKTOP_SESSIONS" ]]; then
   for dependency in apply_desktop_sessions_migration.php desktop_sessions_migration_contract.php desktop_sessions_migration_catalog.json apply_westy_capability_policy_migration.php westy_capability_policy_migration_contract.php westy_capability_policy_migration_catalog.json apply_westy_alert_queue_migration.php westy_alert_queue_migration_contract.php westy_alert_queue_migration_catalog.json westy_diagnostics_migration_contract.php westy_failure_outbox_migration_contract.php; do
+    [[ -f "$HERE/$dependency" ]] || mp_die "desktop migration dependency missing: $dependency"
+  done
+fi
+if [[ "$MIG_ID" == "$MPM_ID_ENDPOINT_SHELL" ]]; then
+  for dependency in apply_endpoint_shell_migration.php endpoint_shell_migration_contract.php endpoint_shell_migration_catalog.json apply_desktop_sessions_migration.php desktop_sessions_migration_contract.php desktop_sessions_migration_catalog.json apply_westy_capability_policy_migration.php westy_capability_policy_migration_contract.php westy_capability_policy_migration_catalog.json apply_westy_alert_queue_migration.php westy_alert_queue_migration_contract.php westy_alert_queue_migration_catalog.json westy_diagnostics_migration_contract.php westy_failure_outbox_migration_contract.php; do
     [[ -f "$HERE/$dependency" ]] || mp_die "desktop migration dependency missing: $dependency"
   done
 fi
@@ -316,7 +322,10 @@ if [[ "$MODE" == "audit" ]]; then
   mp_log "  target commit: $TARGET_SHA"
   mp_log "  table        : $TABLE"
   mp_log "  payload      : $BASENAME (verified against pinned full + executable checksums)"
-  if [[ "$MIG_ID" == "$MPM_ID_DESKTOP_SESSIONS" ]]; then
+  if [[ "$MIG_ID" == "$MPM_ID_ENDPOINT_SHELL" ]]; then
+    mp_log "  action       : would create three exact endpoint execution/receipt tables after verified backup and pre-DDL intent"
+    mp_log "  scope        : exact receipted desktop schema required; no rows, consent, backfill or endpoint action created"
+  elif [[ "$MIG_ID" == "$MPM_ID_DESKTOP_SESSIONS" ]]; then
     mp_log "  action       : would create three exact desktop authority/receipt tables after verified backup and pre-DDL intent"
     mp_log "  scope        : exact receipted capability policy required; no rows, consent, backfill or endpoint action created"
   elif [[ "$MIG_ID" == "$MPM_ID_WESTY_CAPABILITY_POLICY" ]]; then
@@ -1769,6 +1778,20 @@ elif [[ "$MIG_ID" == "$MPM_ID_CUSTOMER_WORKSPACE" ]]; then
      && "$PRE_ROWS" =~ ^[0-9]+$ && "$PRE_DATA_SHA256" =~ ^[0-9a-f]{64}$ ]] \
     || mp_die "REFUSED: workspace migration requires exact predecessor; unreceipted post-DDL state needs manual review, never replay"
   verify_receipted_prerequisite "$MPM_ID_CUSTOMER_DEVICE_OPERATIONS" "Customer device operations" >/dev/null
+elif [[ "$MIG_ID" == "$MPM_ID_ENDPOINT_SHELL" ]]; then
+  verify_exact_receipted_prerequisite "$MPM_ID_DESKTOP_SESSIONS" "$HERE/apply_desktop_sessions_migration.php" "Desktop sessions"
+  verify_exact_receipted_prerequisite "$MPM_ID_WESTY_ALERT_QUEUE" "$HERE/apply_westy_alert_queue_migration.php" "Westy alert queue"
+  verify_exact_receipted_prerequisite "$MPM_ID_WESTY_CAPABILITY_POLICY" "$HERE/apply_westy_capability_policy_migration.php" "Westy capability policy"
+  if (find_strong_migration_receipt "$MIG_ID" >/dev/null); then
+    [[ "$PRE_RECOVERY_STATE" == "S2" && "$PRE_EXISTS" == "true" && "$PRE_SCHEMA_OK" == "true" \
+       && "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+       && "$PRE_ROWS" =~ ^[0-9]+$ ]] || mp_die "REFUSED: receipted endpoint shell schema drift; retain original evidence"
+    mp_log "MIGRATION ALREADY APPLIED: exact endpoint shell schema and original verified receipt; private history preserved."
+    exit 0
+  fi
+  [[ "$PRE_RECOVERY_STATE" == "S0" && "$PRE_EXISTS" == "false" && "$PRE_SCHEMA_OK" == "false" \
+     && "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+     && "$PRE_ROWS" == "0" ]] || mp_die "REFUSED: endpoint shell migration requires pristine S0; partial or unreceipted DDL requires operator recovery, never replay"
 elif [[ "$MIG_ID" == "$MPM_ID_DESKTOP_SESSIONS" ]]; then
   verify_exact_receipted_prerequisite "$MPM_ID_WESTY_ALERT_QUEUE" "$HERE/apply_westy_alert_queue_migration.php" "Westy alert queue"
   verify_exact_receipted_prerequisite "$MPM_ID_WESTY_CAPABILITY_POLICY" "$HERE/apply_westy_capability_policy_migration.php" "Westy capability policy"
@@ -1978,7 +2001,7 @@ fi
 # retain their frozen rules. The marker is evidence, not authority: recovery also requires the migration's
 # exact safe live state (the Mine-index I1 path may be populated because its ALTER preserves rows). A partial
 # resumable migration reuses its already-verified original marker/backup.
-if [[ ( "$MIG_ID" == "$MPM_ID_DESKTOP_SESSIONS" || "$MIG_ID" == "$MPM_ID_WESTY_CAPABILITY_POLICY" || "$MIG_ID" == "$MPM_ID_CUSTOMER_WORKSPACE" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" \
+if [[ ( "$MIG_ID" == "$MPM_ID_ENDPOINT_SHELL" || "$MIG_ID" == "$MPM_ID_DESKTOP_SESSIONS" || "$MIG_ID" == "$MPM_ID_WESTY_CAPABILITY_POLICY" || "$MIG_ID" == "$MPM_ID_CUSTOMER_WORKSPACE" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" \
         || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" \
         || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" \
         || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" \
@@ -2234,7 +2257,7 @@ if [[ "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ]]; then
      && "$APPLY_ROWS_ARE_WESTY_ALERT_WORKFLOWS_OBJECTS" == "true" ]] \
     || mp_die "migration verification failed after apply - the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
-if [[ "$MIG_ID" == "$MPM_ID_DESKTOP_SESSIONS" || "$MIG_ID" == "$MPM_ID_WESTY_CAPABILITY_POLICY" || "$MIG_ID" == "$MPM_ID_CUSTOMER_DEVICE_OPERATIONS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_SECURITY_ORDERS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_PORTAL_ENROLLMENTS" || "$MIG_ID" == "$MPM_ID_WESTY_ALERT_QUEUE" || "$MIG_ID" == "$MPM_ID_NATIVE_AGENT_OPERATIONS" || "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_OPERATIONS" || "$MIG_ID" == "$MPM_ID_UNIFI_NETWORK" || "$MIG_ID" == "$MPM_ID_UNIFI_ACCOUNT_SITES" ]]; then
+if [[ "$MIG_ID" == "$MPM_ID_ENDPOINT_SHELL" || "$MIG_ID" == "$MPM_ID_DESKTOP_SESSIONS" || "$MIG_ID" == "$MPM_ID_WESTY_CAPABILITY_POLICY" || "$MIG_ID" == "$MPM_ID_CUSTOMER_DEVICE_OPERATIONS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_SECURITY_ORDERS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_PORTAL_ENROLLMENTS" || "$MIG_ID" == "$MPM_ID_WESTY_ALERT_QUEUE" || "$MIG_ID" == "$MPM_ID_NATIVE_AGENT_OPERATIONS" || "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_OPERATIONS" || "$MIG_ID" == "$MPM_ID_UNIFI_NETWORK" || "$MIG_ID" == "$MPM_ID_UNIFI_ACCOUNT_SITES" ]]; then
   # shellcheck disable=SC2016
   printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '
     $j=json_decode(stream_get_contents(STDIN),true);

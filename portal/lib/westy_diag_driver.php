@@ -151,6 +151,7 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
 
     if ($workflow||westy_policy_read($pdo)!==null) {
         $turn .= "\nReviewed diagnostic scripts (use exact bytes for automatic checks):\n" . json_encode(westy_workflow_checks(), JSON_UNESCAPED_SLASHES);
+        $turn .= "\nYou can also compose novel automatic diagnostics using this command catalog. Put a JSON-encoded pipeline array in probe_script: each stage has command and parameters; each parameter has name and values (an array of literal strings; switches use []). Exactly one source command first, then up to five filters/sorts/projections. No arbitrary expressions. The server compiles and validates the plan. Example: [{\"command\":\"Get-WinEvent\",\"parameters\":[{\"name\":\"LogName\",\"values\":[\"System\"]},{\"name\":\"MaxEvents\",\"values\":[\"30\"]}]},{\"command\":\"Where-Object\",\"parameters\":[{\"name\":\"Property\",\"values\":[\"Level\"]},{\"name\":\"LE\",\"values\":[]},{\"name\":\"Value\",\"values\":[\"3\"]}]}]. Catalog: ".json_encode(endpoint_shell_catalog(),JSON_UNESCAPED_SLASHES);
     }
     if ($workflow) {
         $turn .= westy_workflow_learning_context($pdo,$workflow);
@@ -212,6 +213,7 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
         // §4 step 3/4: classify, then gate against the FRESH level (never the session snapshot).
         $cls   = westy_probe_classify((string)$t['probe_script']);
         $class = (string)($cls['class'] ?? 'unknown');
+        if(endpoint_shell_script_plan((string)$t['probe_script'])!==null)$class='read_only';
         if (!in_array($class, ['read_only', 'mutating', 'unknown'], true)) $class = 'unknown';   // fail closed
         $seq   = $count + 1;
         // A provider request can take seconds. Recheck current ticket ownership after it returns.

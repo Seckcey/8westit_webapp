@@ -1,0 +1,68 @@
+<?php
+/** Actual native/service authority, competing execution and immutable receipts on disposable MySQL. */
+declare(strict_types=1);
+require __DIR__.'/desktop_sessions_mysql_test.php';
+mkdir($root.'/resources',0700);copy(__DIR__.'/../resources/endpoint-shell-policy.json',$root.'/resources/endpoint-shell-policy.json');
+$p->exec(file_get_contents(__DIR__.'/../db/migrations/endpoint_shell_v1.sql'));
+$p->exec('DELETE FROM jobs');$p->exec('DELETE FROM repair_executions');$p->exec('DELETE FROM westy_diag_sessions');$p->exec('DELETE FROM westy_alert_workflows');
+$shellScope=['provider_slug'=>'8west','customer_id'=>$uuid(10),'identity_tenant_slug'=>'alpha','subject'=>'t10u12','session_version'=>'1.1','role'=>'client_owner'];
+dx_feed();tenant_bind(1);
+$pair=desktop_pair($p,['id'=>1,'tenant_id'=>1],['contract'=>MP_DESKTOP_CONTRACT,'windows_sid'=>'S-1-5-21-1-2-3-1001','logon_sid'=>'S-1-5-5-1-2','windows_session'=>1,'companion_version'=>'0.1.0']);
+$shellSvc=static fn(string $action,array $input,?array $actor=null):array=>desktop_service_dispatch($p,['action'=>$action,'scope'=>$actor??$shellScope,'input'=>$input]);
+$shellNative=static fn(string $op,array $data=[]):array=>desktop_native_dispatch($p,$pair['native_capability'],['contract'=>MP_DESKTOP_CONTRACT,'pairing_id'=>$pair['pairing_id'],'operation'=>$op,'data'=>$data]);
+$shellSvc('bind',['session_id'=>$pair['pairing_id']]);
+$policy=westy_policy_defaults();$policy['screen_read']=false;$policy['computer_use']=false;
+$p->prepare('INSERT INTO westy_tenant_policies VALUES(1,1,?)')->execute([json_encode($policy)]);
+dx_check($shellNative('shell_poll',['policy_version'=>1])['state']==='idle','diagnostic presence does not require screen policy or consent');
+$newInput=static fn(string $mode='inspect'):array=>['run_id'=>bin2hex(random_bytes(16)),'request_key'=>bin2hex(random_bytes(16)),
+    'conversation_id'=>bin2hex(random_bytes(16)),'origin_channel'=>'portal','device_reference'=>'1:'.hash_hmac('sha256','device:1:'.$uuid(10).':1',str_repeat('e',64)),
+    'mode'=>$mode,'plan'=>$mode==='inspect'?[['command'=>'Get-Process','parameters'=>[]]]:null,
+    'script'=>$mode==='script'?"'synthetic approved script'":null,'effect'=>'Inspect synthetic processes','session_id'=>null];
+$common=static fn(array $input):array=>array_intersect_key($input,array_flip(['run_id','request_key','conversation_id','origin_channel']));
+$intent=$newInput();$queued=$shellSvc('shell_queue',$intent);
+dx_check($shellSvc('shell_queue',$intent)['action_id']===$queued['action_id'],'same request returns one immutable command');
+dx_check(dx_denied(fn()=>$shellSvc('shell_queue',array_replace($intent,['effect'=>'Changed effect']))),'same request cannot change approved effect');
+$foreign=$shellScope;$foreign['customer_id']=$uuid(11);$foreign['identity_tenant_slug']='beta';
+dx_check(dx_denied(fn()=>$shellSvc('shell_result',$common($intent),$foreign)),'foreign customer cannot read receipt');
+$foreign=$shellScope;$foreign['subject']='t10u13';
+dx_check(dx_denied(fn()=>$shellSvc('shell_result',$common($intent),$foreign)),'foreign subject cannot read receipt');
+dx_check(dx_denied(fn()=>$shellSvc('shell_queue',$newInput())),'competing request cannot acquire device');
+dx_check(dx_denied(fn()=>desktop_transaction($p,static function()use($p):void{desktop_agent($p,1,1);repair_execution_assert_idle($p,1,false);})),'background execution shares companion fence');
+$claimed=$shellNative('shell_poll',['policy_version'=>1])['shell'];
+dx_check(!$claimed['approval_required']&&$claimed['mode']==='inspect','validated routine check is automatic by default');
+dx_check(!isset($shellNative('shell_poll',['policy_version'=>1])['shell']),'lost delivery cannot redeliver script');
+$command=['action_id'=>$claimed['action_id'],'fingerprint'=>$claimed['fingerprint']];
+dx_feed(['t10u12'=>'2.1','t10u13'=>'1.1']);
+dx_check(dx_denied(fn()=>$shellNative('shell_start',$command+['approved'=>false])),'stale sign-in prevents actual execution');dx_feed();
+$p->exec('UPDATE agents SET client_id=11 WHERE id=1');
+dx_check(dx_denied(fn()=>$shellNative('shell_start',$command+['approved'=>false])),'device reassignment prevents actual execution');$p->exec('UPDATE agents SET client_id=10 WHERE id=1');
+dx_check($shellNative('shell_start',$command+['approved'=>false])['state']==='running','current diagnostic authority starts exact claim');
+dx_check(dx_denied(fn()=>$shellNative('shell_start',$command+['approved'=>false])),'start cannot replay after lost acknowledgement');
+$result=['state'=>'completed','stdout'=>'synthetic observed result','stderr'=>'','exit_code'=>0,'duration_ms'=>40,'truncated'=>false];
+dx_check($shellNative('shell_finish',$command+['result'=>$result])['state']==='completed','actual endpoint result settles command');
+dx_check($shellNative('shell_finish',$command+['result'=>$result])['state']==='completed','identical receipt can be acknowledged without rerun');
+dx_check(dx_denied(fn()=>$shellNative('shell_finish',$command+['result'=>array_replace($result,['stdout'=>'changed'])])),'result cannot be rewritten');
+dx_check($shellSvc('shell_result',$common($intent))['result']['stdout']==='synthetic observed result','origin receives real bounded evidence');
+$script=$newInput('script');$shellSvc('shell_queue',$script);$claimed=$shellNative('shell_poll',['policy_version'=>1])['shell'];$command=['action_id'=>$claimed['action_id'],'fingerprint'=>$claimed['fingerprint']];
+dx_check($claimed['approval_required'],'arbitrary script always requires local approval');
+dx_check(dx_denied(fn()=>$shellNative('shell_start',$command+['approved'=>false])),'model request cannot approve arbitrary script');
+$shellNative('shell_start',$command+['approved'=>true]);$cancelled=$shellSvc('shell_cancel',$common($script));
+dx_check($cancelled['state']==='unknown'&&$shellNative('shell_lease',$command)['state']==='unknown','Stop preserves ambiguous mutation and revokes lease');
+dx_check(dx_denied(fn()=>$shellSvc('shell_queue',$newInput())),'unknown mutation prevents follow-up execution');
+$shellNative('shell_finish',$command+['result'=>$result]);
+dx_check($shellSvc('shell_result',$common($script))['state']==='completed','late real result may reconcile without authorizing new work');
+$intent=$newInput();$shellSvc('shell_queue',$intent);$cancelled=$shellSvc('shell_cancel',$common($intent));
+dx_check($cancelled['state']==='cancelled'&&!isset($shellNative('shell_poll',['policy_version'=>1])['shell']),'queued cancellation prevents delivery');
+$intent=$newInput();$shellSvc('shell_queue',$intent);
+$p->exec("UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE state='queued'");
+dx_check(!isset($shellNative('shell_poll',['policy_version'=>1])['shell'])&&$shellSvc('shell_result',$common($intent))['state']==='cancelled','expired intent cannot execute');
+$intent=$newInput();$shellSvc('shell_queue',$intent);
+$payload=$p->query("SELECT payload_id FROM endpoint_shell_actions WHERE state='queued'")->fetchColumn();desktop_transient_forget($payload);
+dx_check(!isset($shellNative('shell_poll',['policy_version'=>1])['shell'])&&$shellSvc('shell_result',$common($intent))['state']==='refused','lost volatile payload commits final refusal');
+$audit=json_encode($p->query('SELECT * FROM desktop_interactive_events')->fetchAll());
+dx_check(!str_contains($audit,'synthetic observed result')&&!str_contains($audit,'synthetic approved script'),'audit contains metadata only');
+// HTTP cleanup gate: reading and cancellation remain available; new execution never does.
+require_once $root.'/lib/desktop_http.php';
+foreach(['shell_queue','shell_poll','shell_start'] as $op)dx_check(dx_denied(fn()=>desktop_http_cleanup_gate($op)),'cleanup failure blocks '.$op);
+foreach(['shell_result','shell_cancel','shell_finish','shell_stop','shell_lease'] as $op){desktop_http_cleanup_gate($op);dx_check(true,'cleanup failure preserves '.$op);}
+echo "PASS $checks endpoint shell authority assertions\n";
