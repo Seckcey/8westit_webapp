@@ -3,12 +3,13 @@
 declare(strict_types=1);
 require_once __DIR__.'/../lib/suite_revocation.php';
 require_once __DIR__.'/../lib/customer_device_recipes.php';
+const CUSTOMER_HEALTH_PROGRESS_SHA256='47012566a35fb65a9547fd00ee5d9d52c0a41abc80b08dad7db280a6a0de3345';
 function health_check(bool $ok,string $message):void {
     if(!$ok)throw new RuntimeException($message);
     echo "PASS $message\n";
 }
 $wire=base64_decode(trim(file_get_contents(__DIR__.'/fixtures/customer_health_progress_wire.b64')),true);
-health_check(is_string($wire)&&strlen($wire)===1040&&hash('sha256',$wire)==='47012566a35fb65a9547fd00ee5d9d52c0a41abc80b08dad7db280a6a0de3345','captured first-use progress wire retains its exact 1040 bytes and hash');
+health_check(is_string($wire)&&strlen($wire)===1040&&hash('sha256',$wire)===CUSTOMER_HEALTH_PROGRESS_SHA256,'captured first-use progress wire retains its exact 1040 bytes and hash');
 $lines=explode("\r\n",$wire);
 $probe=json_decode($lines[1],true,4,JSON_THROW_ON_ERROR);
 $observed=strtotime($probe['observed_at']);$now=$observed+6;
