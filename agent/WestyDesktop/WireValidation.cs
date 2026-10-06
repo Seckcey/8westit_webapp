@@ -18,11 +18,17 @@ namespace EightWest.Desktop
         }
         public static bool Reply(IDictionary<string, object> value)
         {
-            var keys = new[] { "ok", "reason", "state", "grant", "action", "observe", "observation_request_id", "task_id", "epoch", "shell" };
+            var keys = new[] { "ok", "reason", "state", "grant", "action", "observe", "observation_request_id", "task_id", "epoch", "shell", "shell_clock" };
             if (value == null || value.Keys.Except(keys).Any() || !value.TryGetValue("ok", out var ok) || !(ok is bool)) return false;
             if (value.TryGetValue("action", out var action) && action != null && !Action(action as IDictionary<string, object>)) return false;
             if (value.TryGetValue("grant", out var grant) && grant != null && !Grant(grant as IDictionary<string, object>)) return false;
             if (value.TryGetValue("shell", out var shell) && shell != null && !Shell(shell as IDictionary<string, object>)) return false;
+            if (value.TryGetValue("shell_clock", out var clock))
+            {
+                var sample=clock as IDictionary<string,object>;
+                if(sample==null || sample.Count!=2 || !sample.TryGetValue("version",out var version) || !(version is int) || (int)version!=1
+                    || !sample.TryGetValue("server_unix_ms",out var time) || !(time is long || time is int))return false;
+            }
             if (value.TryGetValue("observe", out var observe) && !(observe is bool)) return false;
             foreach (var key in new[] { "state", "reason", "observation_request_id", "task_id", "epoch" })
                 if (value.TryGetValue(key, out var text) && text != null && !(text is string)) return false;
