@@ -64,7 +64,11 @@ function endpoint_shell_alert_binding(PDO $pdo,array $row):array
     $r=tenant_query($pdo,'SELECT * FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=? FOR UPDATE',[$row['tenant_id'],$row['agent_id'],$row['job_id']])->fetch(PDO::FETCH_ASSOC);
     $q=$pdo->prepare('SELECT * FROM jobs WHERE id=? AND agent_id=? FOR UPDATE');$q->execute([$row['job_id'],$row['agent_id']]);$job=$q->fetch(PDO::FETCH_ASSOC);
     $staff=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=? FOR UPDATE',[$row['tenant_id'],$row['staff_session_id']])->fetch(PDO::FETCH_ASSOC);
+    $q=$pdo->prepare('SELECT * FROM westy_diag_probes WHERE id=? AND session_id=? AND job_id=? FOR UPDATE');
+    $q->execute([$r['subject_id']??0,$row['staff_session_id'],$row['job_id']]);$probe=$q->fetch(PDO::FETCH_ASSOC);
     if(!$r||!$job||!$staff||$r['owner_kind']!=='westy'||!str_starts_with($r['owner_token'],'native:')||(string)$r['generation']!==(string)$row['execution_generation']
+        ||!$probe||!hash_equals($row['request_key'],substr(hash('sha256','staff-probe:'.$probe['id']),0,32))
+        ||!hash_equals($row['script_sha256'],hash('sha256',$probe['script']))
         ||(int)$r['session_id']!==(int)$row['staff_session_id']||(int)$staff['user_id']!==(int)$row['staff_user_id']
         ||(int)$r['client_id']!==(int)$row['client_id']||!hash_equals($r['script_sha256'],$row['script_sha256'])
         ||!hash_equals($row['script_sha256'],hash('sha256',$job['payload'])))throw new DesktopRefused('staff_authority_changed');

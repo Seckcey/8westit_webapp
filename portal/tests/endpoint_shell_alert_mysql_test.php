@@ -46,7 +46,7 @@ $reset=static function()use($p,$native):void{
 };
 $reset();[$q,$job,$action]=$issue();check($action!==null,'eligible companion chosen before job commit');
 $r=$p->query('SELECT * FROM repair_executions WHERE job_id='.$job)->fetch();
-check(str_starts_with($r['owner_token'],'native:')&&(int)$r['generation']===(int)$action['execution_generation'],'core fence retains immutable route and generation');
+check(preg_match('/\Anative:[a-f0-9]{57}\z/D',$r['owner_token'])===1&&(int)$r['generation']===(int)$action['execution_generation'],'core fence retains immutable route and generation');
 $p->beginTransaction();check(!repair_execution_claim($p,$job,3),'background cannot claim companion-bound job');$p->commit();
 check($p->query('SELECT refused_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()===null,'competing service poll does not retire native route');
 $written=false;
@@ -56,9 +56,17 @@ check(!isset($native('shell_poll',['policy_version'=>1])['shell']),'lost deliver
 $p->exec('UPDATE endpoint_shell_actions SET execution_generation=execution_generation+1');
 check(denied(fn()=>$native('shell_start',$request+['approved'=>false])),'stale repair generation prevents native start');
 $p->exec('UPDATE endpoint_shell_actions SET execution_generation=execution_generation-1');
+$p->exec('UPDATE repair_executions SET subject_id=subject_id+1000 WHERE job_id='.$job);
+check(denied(fn()=>$native('shell_start',$request+['approved'=>false])),'changed probe subject cannot authorize the same script or job');
+$p->exec('UPDATE repair_executions SET subject_id=subject_id-1000 WHERE job_id='.$job);
+$p->exec('UPDATE westy_diag_probes SET job_id=NULL WHERE job_id='.$job);
+check(denied(fn()=>$native('shell_start',$request+['approved'=>false])),'missing canonical probe job binding prevents start');
+$p->exec('UPDATE westy_diag_probes SET job_id='.$job.' WHERE id='.(int)$r['subject_id']);
+check(denied(fn()=>endpoint_shell_background_result($p,2,$job,static fn()=>true)),'foreign tenant agent cannot write a native job result');
+check(denied(fn()=>endpoint_shell_background_result($p,5,$job,static fn()=>true)),'same tenant different client agent cannot write a native job result');
 alert_feed('2.1');check(denied(fn()=>$native('shell_start',$request+['approved'=>false])),'revoked native participant prevents start');alert_feed();
-$p->exec("UPDATE users SET westy_permission='ask' WHERE id=1");
-check(denied(fn()=>$native('shell_start',$request+['approved'=>false])),'downgraded staff issuer prevents start');$p->exec("UPDATE users SET westy_permission='auto' WHERE id=1");
+westy_permission_set($p,1,'ask',1);
+check(denied(fn()=>$native('shell_start',$request+['approved'=>false])),'downgraded staff issuer prevents start');westy_permission_set($p,1,'auto',1);
 check($native('shell_start',$request+['approved'=>false])['state']==='running','current dual authority claims same staff job once');
 check(denied(fn()=>$native('shell_start',$request+['approved'=>false])),'lost start acknowledgement cannot execute twice');
 $result=['state'=>'completed','stdout'=>'{"DriveLetter":"E","SizeRemaining":10000000000}','stderr'=>'','exit_code'=>0,'duration_ms'=>30,'truncated'=>false];
@@ -104,4 +112,46 @@ check($command['approval_required']&&denied(fn()=>$native('shell_start',$request
 check($native('shell_start',$request+['approved'=>true])['state']==='running','concrete local approval permits exact staff check');
 westy_queue_control($p,$q['id'],1,'admin','pause');
 check($native('shell_lease',$request)['state']==='unknown','staff pause revokes live native lease and preserves uncertainty');
+
+$reset();$native('shell_pause');
+[$q,$job,$action]=$issue();check($action===null,'explicit local Stop withdraws native presence before unattended service selection');
+$reset();$p->exec("UPDATE desktop_interactive_sessions SET state='stopped'");
+[$q,$job,$action]=$issue();check($action!==null,'stopped screen control with fresh resumed check presence permits diagnostics only');
+$reset();$p->exec('UPDATE desktop_interactive_sessions SET client_id=2');
+[$q,$job,$action]=$issue();check($action===null,'wrong-client pairing cannot become a native participant');
+$p->exec('UPDATE desktop_interactive_sessions SET client_id=1');
+
+// General exact-approved repairs keep unattended service execution and canonical audit.
+$reset();$q=queue_start_one();$repair="Restart-Service -Name 'SyntheticService' -ErrorAction Stop";
+$approval=queue_probe($q,$repair);$item=queue_item($q);
+check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'general repair outside recipes awaits exact dangerous-action approval');
+westy_queue_decide($p,$q['id'],1,'admin',(int)$approval['id'],$approval['script_sha256'],true);westy_queue_approval_step($p,$item);
+$job=(int)$p->query('SELECT job_id FROM westy_queue_approvals')->fetchColumn();
+check($job>0&&endpoint_shell_alert_for_job($p,3,$job)===null,'general approved repair remains one canonical unattended service job');
+$p->beginTransaction();check(repair_execution_claim($p,$job,3),'fresh exact general repair approval permits background delivery');$p->commit();
+endpoint_shell_background_result($p,3,$job,static function()use($p,$job):void{$p->exec("UPDATE jobs SET status='error',exit_code=7,output='Synthetic repair failed',finished_at=UTC_TIMESTAMP() WHERE id=".$job);});
+check((int)$p->query('SELECT exit_code FROM jobs WHERE id='.$job)->fetchColumn()===7,'general repair records actual nonzero result without fabricated success');
+
+// A rollback may leave only a private expiring file. Neither delivery route can see a job.
+$reset();$q=queue_start_one();$sid=(int)queue_item($q)['session_id'];$script=endpoint_shell_compile($plan);
+$probe=westy_diag_probe_add($p,$sid,1,'Synthetic','Synthetic',$script,'read_only','auto');
+$p->beginTransaction();
+$job=mp_job_insert($p,3,1,'powershell',$script,['execution'=>['kind'=>'westy','subject_id'=>(int)$probe['id'],'probe_id'=>(int)$probe['id'],'session_id'=>$sid]]);
+$action=endpoint_shell_alert_for_job($p,3,$job);$payload=desktop_transient_directory().'/'.$action['payload_id'];
+$p->rollBack();
+check((int)$p->query('SELECT COUNT(*) FROM jobs WHERE id='.$job)->fetchColumn()===0&&endpoint_shell_alert_for_job($p,3,$job)===null,'failed reservation exposes neither background job nor native action');
+check(is_file($payload)&&(fileperms($payload)&0777)===0600,'rollback orphan remains private on the verified volatile mount');
+touch($payload,time()-31);desktop_transient_prune();check(!is_file($payload),'normal thirty-second pruning removes orphan payload after rollback');
+
+// Competing generic result waits on the same transaction, then sees the committed native marker.
+$p->beginTransaction();
+$job=mp_job_insert($p,3,1,'powershell',$script,['execution'=>['kind'=>'westy','subject_id'=>(int)$probe['id'],'probe_id'=>(int)$probe['id'],'session_id'=>$sid]]);
+$childCode='require '.var_export($root.'/lib/westy_diag_driver.php',true).'; require '.var_export($root.'/lib/endpoint_shell_alert.php',true).'; tenant_bind(1); echo "ready\n"; flush(); try { endpoint_shell_background_result(db(),3,'.(int)$job.',static function(){echo "WROTE";}); } catch (DesktopRefused $e) {echo $e->getMessage();}';
+$child=proc_open([PHP_BINARY,'-r',$childCode],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+check(trim(fgets($pipes[1]))==='ready','independent generic-result writer starts during uncommitted reservation');
+stream_set_blocking($pipes[1],false);usleep(100000);check(stream_get_contents($pipes[1])==='','generic-result writer cannot cross the uncommitted reservation fence');
+$p->commit();stream_set_blocking($pipes[1],true);$output=stream_get_contents($pipes[1]);$errors=stream_get_contents($pipes[2]);foreach($pipes as $pipe)fclose($pipe);$exit=proc_close($child);
+check($exit===0&&$errors===''&&!str_contains($output,'WROTE')&&str_contains($output,'native_receipt_required'),'writer resumes after commit and refuses the native result route');
+check($p->query('SELECT status FROM jobs WHERE id='.$job)->fetchColumn()==='queued','simultaneous generic result did not change original queued job');
+
 echo "PASS $pass alert companion route assertions\n";

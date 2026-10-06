@@ -17,7 +17,7 @@ test('all desktop HTTP admission paths gate cleanup while Stop bypasses volatile
     assert.ok(source.indexOf('desktop_http_cleanup_gate(')<source.indexOf(`${name==='desktop_pair'?'desktop_pair':'desktop_native_dispatch'}(db()`));
   }
   const source=read('portal/public/api/svc/desktop_sessions.php');
-  assert.match(source,/if\(!in_array\(\$action,\['stop','state','result'\],true\)\)desktop_transient_prune\(\)/);
+  assert.match(source,/if\(!in_array\(\$action,\['stop','state','result','shell_result','shell_cancel','shell_preferences'\],true\)\)desktop_transient_prune\(\)/);
   assert.ok(source.indexOf('desktop_http_cleanup_gate(')<source.indexOf('desktop_service_dispatch('));
   assert.match(read('portal/public/api/desktop_native.php'),/\$request\['data'\]\['observation'\]=null/);
 });
