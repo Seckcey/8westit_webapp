@@ -325,10 +325,6 @@ if [[ "$MODE" == "audit" ]]; then
   if [[ "$MIG_ID" == "$MPM_ID_ENDPOINT_SHELL" ]]; then
     mp_log "  action       : would create three exact endpoint execution/receipt tables after verified backup and pre-DDL intent"
     mp_log "  scope        : exact receipted desktop schema required; no rows, consent, backfill or endpoint action created"
-  elif [[ "$MIG_ID" == "$MPM_ID_ENDPOINT_SHELL" ]]; then
-  verify_exact_receipted_prerequisite "$MPM_ID_DESKTOP_SESSIONS" "$HERE/apply_desktop_sessions_migration.php" "Desktop sessions"
-    mp_log "  action       : would create three exact desktop authority/receipt tables after verified backup and pre-DDL intent"
-    mp_log "  scope        : exact receipted capability policy required; no rows, consent, backfill or endpoint action created"
   elif [[ "$MIG_ID" == "$MPM_ID_DESKTOP_SESSIONS" ]]; then
     mp_log "  action       : would create three exact desktop authority/receipt tables after verified backup and pre-DDL intent"
     mp_log "  scope        : exact receipted capability policy required; no rows, consent, backfill or endpoint action created"
@@ -1782,6 +1778,20 @@ elif [[ "$MIG_ID" == "$MPM_ID_CUSTOMER_WORKSPACE" ]]; then
      && "$PRE_ROWS" =~ ^[0-9]+$ && "$PRE_DATA_SHA256" =~ ^[0-9a-f]{64}$ ]] \
     || mp_die "REFUSED: workspace migration requires exact predecessor; unreceipted post-DDL state needs manual review, never replay"
   verify_receipted_prerequisite "$MPM_ID_CUSTOMER_DEVICE_OPERATIONS" "Customer device operations" >/dev/null
+elif [[ "$MIG_ID" == "$MPM_ID_ENDPOINT_SHELL" ]]; then
+  verify_exact_receipted_prerequisite "$MPM_ID_DESKTOP_SESSIONS" "$HERE/apply_desktop_sessions_migration.php" "Desktop sessions"
+  verify_exact_receipted_prerequisite "$MPM_ID_WESTY_ALERT_QUEUE" "$HERE/apply_westy_alert_queue_migration.php" "Westy alert queue"
+  verify_exact_receipted_prerequisite "$MPM_ID_WESTY_CAPABILITY_POLICY" "$HERE/apply_westy_capability_policy_migration.php" "Westy capability policy"
+  if (find_strong_migration_receipt "$MIG_ID" >/dev/null); then
+    [[ "$PRE_RECOVERY_STATE" == "S2" && "$PRE_EXISTS" == "true" && "$PRE_SCHEMA_OK" == "true" \
+       && "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+       && "$PRE_ROWS" =~ ^[0-9]+$ ]] || mp_die "REFUSED: receipted endpoint shell schema drift; retain original evidence"
+    mp_log "MIGRATION ALREADY APPLIED: exact endpoint shell schema and original verified receipt; private history preserved."
+    exit 0
+  fi
+  [[ "$PRE_RECOVERY_STATE" == "S0" && "$PRE_EXISTS" == "false" && "$PRE_SCHEMA_OK" == "false" \
+     && "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+     && "$PRE_ROWS" == "0" ]] || mp_die "REFUSED: endpoint shell migration requires pristine S0; partial or unreceipted DDL requires operator recovery, never replay"
 elif [[ "$MIG_ID" == "$MPM_ID_DESKTOP_SESSIONS" ]]; then
   verify_exact_receipted_prerequisite "$MPM_ID_WESTY_ALERT_QUEUE" "$HERE/apply_westy_alert_queue_migration.php" "Westy alert queue"
   verify_exact_receipted_prerequisite "$MPM_ID_WESTY_CAPABILITY_POLICY" "$HERE/apply_westy_capability_policy_migration.php" "Westy capability policy"
