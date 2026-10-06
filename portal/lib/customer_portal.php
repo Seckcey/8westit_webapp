@@ -5,6 +5,7 @@ require_once __DIR__ . '/suite_revocation.php';
 require_once __DIR__ . '/installer_delivery.php';
 require_once __DIR__ . '/enrollment_evidence.php';
 require_once __DIR__ . '/suite_managed_provider.php';
+require_once __DIR__ . '/customer_access.php';
 
 const MP_CP_PATH = '/api/svc/customer_portal.php';
 const MP_CP_CONTEXT = 'safeharbor-customer-devices-v1';
@@ -64,14 +65,23 @@ function mp_cp_request(string $body): array
 {
     try { $r = json_decode($body, true, 12, JSON_THROW_ON_ERROR); }
     catch (JsonException) { throw new CustomerPortalRefused('invalid_request', 400); }
+    if (is_array($r) && ($r['action']??null)==='access_list') {
+        if(!suite_revocation_exact_keys($r,['action','scope','input']) || !is_array($r['scope']) || $r['input']!==[])
+            throw new CustomerPortalRefused('invalid_request',400);
+        $r['scope']=mp_ca_actor($r['scope']);
+        return $r;
+    }
     if (!is_array($r) || !suite_revocation_exact_keys($r, ['action', 'scope', 'input'])
         || !in_array($r['action'], ['devices', 'enrollments', 'enrollment_create', 'enrollment_download', 'enrollment_revoke',
             'operations','health_start','temp_start','repair_propose','repair_approve','operation_cancel',
             'security_orders','security_review','security_accept','security_continue','security_install','security_refresh'], true)
         || !is_array($r['scope']) || !suite_revocation_exact_keys($r['scope'],
-            ['provider_slug', 'customer_id', 'identity_tenant_slug', 'subject', 'session_version', 'role'])
+            array_key_exists('access',$r['scope'])
+                ? ['provider_slug','customer_id','identity_tenant_slug','subject','session_version','role','access']
+                : ['provider_slug', 'customer_id', 'identity_tenant_slug', 'subject', 'session_version', 'role'])
         || !is_array($r['input'])) throw new CustomerPortalRefused('invalid_request', 400);
     $s = $r['scope'];
+    if(array_key_exists('access',$s)) $r['scope']['access']=mp_ca_access($s['access']);
     foreach (['provider_slug', 'identity_tenant_slug'] as $field) {
         if (!is_string($s[$field]) || preg_match('/^[a-z0-9][a-z0-9-]{0,62}$/D', $s[$field]) !== 1) {
             throw new CustomerPortalRefused('invalid_request', 400);
@@ -179,8 +189,8 @@ function mp_cp_enrollment_guard(PDO $pdo, array $key, int $now, ?array $feed = n
         $config = mp_cp_config(cfg('customer_portal', []));
         $q = $pdo->prepare('SELECT slug FROM tenants WHERE id=?'); $q->execute([$tenant]);
         $scope = ['provider_slug'=>(string)$q->fetchColumn(), 'customer_id'=>$g['customer_id'],
-            'identity_tenant_slug'=>$g['identity_tenant_slug'], 'subject'=>$g['issuer_subject'],
-            'session_version'=>$g['issuer_session_version'], 'role'=>$g['issuer_role']];
+            'identity_tenant_slug'=>mp_ca_receipt_identity($g), 'subject'=>$g['issuer_subject'],
+            'session_version'=>$g['issuer_session_version'], 'role'=>$g['issuer_role']]+mp_ca_receipt_scope($g);
         mp_cp_binding($pdo, $config, $scope);
         mp_cp_authorized($scope, $feed, $now);
         return true;
@@ -241,6 +251,7 @@ function mp_cp_binding(PDO $pdo, array $config, array $scope, bool $lock = false
         $q->execute([$tenant, $tenant, $scope['customer_id'], $scope['identity_tenant_slug']]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
         if (!is_array($row) || mp_house_reclaim_client_row_reserved($row)) throw new CustomerPortalRefused('customer_unavailable');
+        mp_ca_recheck($pdo,$scope,$tenant,(int)$row['id'],$lock);
         return ['tenant_id' => $tenant, 'client_id' => (int)$row['id']] + $scope;
     });
 }
@@ -305,8 +316,9 @@ function mp_cp_enrollment_create(PDO $pdo, array $config, array $scope, array $i
         $q = tenant_prepare($pdo, 'INSERT INTO customer_portal_enrollments
             (tenant_id,client_id,enrollment_key_id,customer_id,identity_tenant_slug,issuer_subject,issuer_session_version,issuer_role,reference,request_hash,created_at,expires_at)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', $s['tenant_id']);
-        $q->execute([$s['tenant_id'], $s['client_id'], $key, $s['customer_id'], $s['identity_tenant_slug'],
+        $q->execute([$s['tenant_id'], $s['client_id'], $key, $s['customer_id'], mp_ca_receipt_identity_for_scope($s),
             $s['subject'], $s['session_version'], $s['role'], $ref, $requestHash, $created, $expiry]);
+        mp_ca_bind_receipt($pdo,'customer_portal_enrollments',(int)$pdo->lastInsertId(),$s);
         mp_cp_audit($pdo, $s, 'enrollment_created', $ref);
         $pdo->commit();
         return mp_cp_enrollment_projection(['reference'=>$ref,'created_at'=>$created,'expires_at'=>$expiry,
@@ -338,6 +350,10 @@ function mp_cp_enrollment_action(PDO $pdo, array $config, array $scope, string $
             $result = mp_cp_enrollment_projection($row, $now);
         } else {
             if (mp_cp_enrollment_state($row, $now) !== 'ready') throw new CustomerPortalRefused('enrollment_unavailable', 409);
+            $receiptScope=['provider_slug'=>$scope['provider_slug'],'customer_id'=>$row['customer_id'],
+                'identity_tenant_slug'=>mp_ca_receipt_identity($row),'subject'=>$row['issuer_subject'],
+                'session_version'=>$row['issuer_session_version'],'role'=>$row['issuer_role']]+mp_ca_receipt_scope($row);
+            mp_cp_binding($pdo,$config,$receiptScope,true);
             mp_cp_authorized(['subject'=>$row['issuer_subject'], 'session_version'=>$row['issuer_session_version']]);
             $base = rtrim((string)cfg('base_url', ''), '/');
             if (!id_portal_url_is_cmd_safe($base) || !id_app_secret_ok(cfg('app_secret', ''))) throw new CustomerPortalRefused('installer_unavailable', 503);
