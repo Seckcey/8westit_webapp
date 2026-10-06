@@ -178,6 +178,13 @@ function endpoint_shell_service(PDO $pdo,array $scope,array $binding,string $act
 function endpoint_shell_native(PDO $pdo,array $session,string $op,array $data): array
 {
     if(!endpoint_shell_installed($pdo))return ['ok'=>true,'state'=>'unsupported'];
+    if($op==='shell_pause'){
+        if(!desktop_keys($data,[]))throw new DesktopRefused('invalid_request',400);
+        tenant_query($pdo,'DELETE FROM endpoint_shell_presence WHERE tenant_id=? AND session_id=?',[$session['tenant_id'],$session['session_id']]);
+        $q=tenant_query($pdo,"SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND session_id=? AND state IN ('queued','claimed','running') FOR UPDATE",[$session['tenant_id'],$session['session_id']]);
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row)endpoint_shell_terminate($pdo,$row,$row['state']==='running'?'unknown':'cancelled','shell_stopped');
+        return ['ok'=>true,'state'=>'stopped'];
+    }
     if($op==='shell_poll'){
         if(!desktop_keys($data,['policy_version'])||$data['policy_version']!==ENDPOINT_SHELL_POLICY)throw new DesktopRefused('invalid_request',400);
         if($session['state']==='pairing')return ['ok'=>true,'state'=>'pairing'];

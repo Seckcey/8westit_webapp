@@ -1,7 +1,10 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Pipes;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -31,16 +34,25 @@ namespace EightWest.Desktop
             using (var job = new ShellProcessJob())
             using (var process = new Process())
             {
+                var pipeName="8West-Westy-Shell-"+Guid.NewGuid().ToString("N");
+                var pipeSecurity=new PipeSecurity();
+                pipeSecurity.SetAccessRuleProtection(true,false);
+                pipeSecurity.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User,PipeAccessRights.FullControl,AccessControlType.Allow));
+                using(var scriptPipe=new NamedPipeServerStream(pipeName,PipeDirection.Out,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,4096,4096,pipeSecurity))
+                {
                 timeout.CancelAfter(command.timeout_seconds * 1000);
                 var executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
                 // The child waits before parsing/executing the approved script. Assign it to a kill-on-close
                 // Windows job first, then release it. Descendants cannot escape the job or outlive Stop.
                 var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(command.script));
-                var wrapper = "if ([Console]::ReadLine() -ne 'go') { exit 125 }; $commandBytes=[Console]::ReadLine(); $ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; "
+                // PowerShell consumes redirected standard input during startup. Use a private
+                // byte pipe instead; the command never appears in process arguments or on disk.
+                var wrapper = "$pipe=[IO.Pipes.NamedPipeClientStream]::new('.','"+pipeName+"',[IO.Pipes.PipeDirection]::In); $pipe.Connect(30000); $reader=[IO.StreamReader]::new($pipe,[Text.Encoding]::UTF8); "
+                    + "if ($reader.ReadLine() -ne 'go') { exit 125 }; $commandBytes=$reader.ReadLine(); $reader.Dispose(); $pipe.Dispose(); $ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; "
                     + "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); try { & ([ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($commandBytes)))); if (-not $?) { exit 1 } } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
                 process.StartInfo = new ProcessStartInfo(executable, "-NoLogo -NoProfile -NonInteractive -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(wrapper)))
                 {
-                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
+                    UseShellExecute = false, CreateNoWindow = true,
                     RedirectStandardOutput = true, RedirectStandardError = true,
                     StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
                     WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
@@ -58,8 +70,9 @@ namespace EightWest.Desktop
                     using (timeout.Token.Register(job.Stop))
                     {
                         timeout.Token.ThrowIfCancellationRequested();
-                        await process.StandardInput.WriteLineAsync("go");
-                        await process.StandardInput.WriteLineAsync(encoded); process.StandardInput.Close();
+                        await scriptPipe.WaitForConnectionAsync(timeout.Token);
+                        using(var writer=new StreamWriter(scriptPipe,new UTF8Encoding(false),4096,true))
+                        { await writer.WriteLineAsync("go");await writer.WriteLineAsync(encoded);await writer.FlushAsync(); }
                         await Task.Run(() => process.WaitForExit());
                         // Kill child processes even when the parent exits normally; close inherited stdout handles.
                         job.Stop(); await drains;
@@ -78,6 +91,7 @@ namespace EightWest.Desktop
                     lock(outputLock) return new ShellResult { state = "unknown", stdout = ShellPolicy.Scrub(stdout.ToString()),
                         stderr = timeout.IsCancellationRequested ? "Execution stopped or timed out. Effects before Stop may remain." : "Execution could not be confirmed ("+error.GetType().Name+(error is System.ComponentModel.Win32Exception native?":"+native.NativeErrorCode:"")+").",
                         duration_ms = (int)Math.Min(180000, watch.ElapsedMilliseconds), truncated = truncated };
+                }
                 }
             }
         }
