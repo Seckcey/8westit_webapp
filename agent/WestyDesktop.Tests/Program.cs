@@ -42,6 +42,11 @@ internal static class Program
         Check(CompanionLaunch.ConnectionMessage("pairing_expired").Contains("expired"), "expired pairing is reconnectable");
         Check(CompanionLaunch.ConnectionMessage("peer_signature").Contains("could not verify"), "failed local trust never suggests proceeding");
         Check(!CompanionLaunch.ConnectionMessage("private bearer-value").Contains("bearer-value"), "untrusted transport exception is not displayed");
+        Check(CompanionLaunch.ConnectionMessage("pairing_identity_unavailable").Contains("Windows sign-in"), "local identity failure is distinct from network advice");
+        Check(CompanionLaunch.ConnectionMessage("pairing_agent_unavailable").Contains("service is unavailable"), "agent readiness failure is explicit");
+        Check(CompanionLaunch.ConnectionMessage("pairing_unavailable").Contains("did not complete"), "silent broker close identifies incomplete local exchange");
+        Check(CompanionLaunch.ConnectionMessage("pairing_backend_unavailable").Contains("server"), "backend failure identifies service-to-server connection");
+        Check(CompanionLaunch.ConnectionMessage("pairing_timeout").Contains("will not repeat"), "timed out pairing does not imply replay");
         Check(DesktopContract.IsId(Id('a')), "canonical id");
         foreach (var bad in new[] { Id('a') + "\n", "\n" + Id('a'), Id('a').ToUpperInvariant(), Id('a') + "0", "", null })
             Check(!DesktopContract.IsId(bad), "strict id rejection");
