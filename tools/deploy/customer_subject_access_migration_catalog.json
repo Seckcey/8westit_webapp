@@ -4,7 +4,7 @@
             "exists": true,
             "meta": {
                 "engine": "innodb",
-                "collation": "utf8mb4_0900_ai_ci"
+                "collation": "utf8mb4_unicode_ci"
             },
             "columns": {
                 "reference": {
@@ -75,7 +75,7 @@
                     "nullable": false,
                     "default": null,
                     "extra": "",
-                    "collation": "utf8mb4_0900_ai_ci"
+                    "collation": "utf8mb4_unicode_ci"
                 },
                 "changed_by_user_id": {
                     "type": "int unsigned",
@@ -89,7 +89,7 @@
                     "nullable": false,
                     "default": null,
                     "extra": "",
-                    "collation": "utf8mb4_0900_ai_ci"
+                    "collation": "utf8mb4_unicode_ci"
                 },
                 "created_at": {
                     "type": "datetime",
@@ -199,7 +199,7 @@
             "exists": true,
             "meta": {
                 "engine": "innodb",
-                "collation": "utf8mb4_0900_ai_ci"
+                "collation": "utf8mb4_unicode_ci"
             },
             "columns": {
                 "id": {

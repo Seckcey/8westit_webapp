@@ -24,7 +24,7 @@ CREATE TABLE customer_subject_access (
   CONSTRAINT ck_csa_reference CHECK (reference REGEXP '^[a-f0-9]{32}$'),
   CONSTRAINT ck_csa_subject CHECK (issuer_subject REGEXP '^t[1-9][0-9]*u[1-9][0-9]*$'),
   CONSTRAINT ck_csa_role CHECK (customer_role IN ('client_owner','client_admin','client_staff','client_viewer'))
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE customer_subject_access_events (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   reference CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -34,7 +34,7 @@ CREATE TABLE customer_subject_access_events (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_csa_event (reference,generation),
   CONSTRAINT fk_csa_event FOREIGN KEY (reference) REFERENCES customer_subject_access(reference)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 ALTER TABLE customer_device_operations ADD COLUMN customer_access_json JSON NULL;
 ALTER TABLE customer_portal_enrollments ADD COLUMN customer_access_json JSON NULL;
 ALTER TABLE customer_security_orders ADD COLUMN customer_access_json JSON NULL;

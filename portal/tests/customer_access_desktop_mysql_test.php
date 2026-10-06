@@ -3,7 +3,7 @@
 declare(strict_types=1);
 require __DIR__.'/desktop_sessions_mysql_test.php';
 $sql=file_get_contents(__DIR__.'/../db/migrations/2026-10-06_customer_subject_access.sql');
-if(!preg_match('/CREATE TABLE customer_subject_access \([\s\S]*?\) ENGINE=InnoDB;/',$sql,$match))throw new RuntimeException('Missing real grant schema');
+if(!preg_match('/CREATE TABLE customer_subject_access \([\s\S]*?\) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;/',$sql,$match))throw new RuntimeException('Missing real grant schema');
 $p->exec($match[0]);
 $reference=str_repeat('a',32);
 $p->prepare("INSERT INTO customer_subject_access(reference,tenant_id,client_id,customer_id,issuer_subject,identity_tenant_slug,identity_role,customer_role,status,changed_by_user_id,reason) VALUES(?,1,10,?,'t10u12','8west','owner','client_owner','active',1,'Synthetic desktop permission')")
