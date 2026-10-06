@@ -41,3 +41,37 @@ Automated coverage includes all three scopes, recurrence after recovery, future-
 The browser fixture serves the actual Needs attention page/action handler and actual Bitdefender creation forms with synthetic auth/data. It tests desktop and 390px layouts, persistent Ignore/Restore, form payloads and browser/PHP errors. It makes no live Bitdefender request.
 
 See [the API capability inventory and proposed sequence](BITDEFENDER_API_CAPABILITIES_2026-09-22.md) for future coverage.
+# Existing-package recovery after an unknown creation result
+
+An administrator can choose **Review existing package** on an unknown package
+receipt. The review shows fresh facts from one package in that client's connected
+company. The Gateway requires the original requested name, description, product,
+settings and reported modules to match; duplicate names, contradictions and
+unreported requested-enabled modules block the action.
+
+Unreported requested-disabled modules remain **Unknown**. The administrator must
+acknowledge that uncertainty and type `LINK EXISTING BITDEFENDER PACKAGE` to link
+the existing identity. This does not claim that the uncertain request created the
+package. The receipt reads **Existing package linked by an administrator; full
+settings verification is still pending** until the Gateway can verify every
+requested field. An omitted EDR Sensor is never inferred disabled.
+
+The review uses the current authenticated administrator and tenant-owned client,
+CSRF protection, and a one-use session token bound to user, tenant, client,
+operation and reviewed facts. It expires after five minutes. Submitted package
+IDs/facts are taken from the server-held review, and the Gateway independently
+refetches provider evidence before its atomic receipt/audit update. An expired,
+changed or lost-response review requires checking the existing result, never
+automatically resubmitting creation.
+
+Unknown creation and **Check result** refresh the catalogue without adopting a
+package. Existing catalogue packages remain usable through the separate normal
+computer/package installation review; recovery does not install anything or
+relax the current administrator/technician installation gates.
+
+Release ordering: the companion Gateway adds scoped `review`/`adopt` routes and
+the safe `package_verification_pending` code. Ship this portal decoder before any
+operator adoption. Old Gateway versions safely reject the new routes; old portal
+versions cannot decode an adopted pending receipt. No schema, provider write,
+license, agent-update, configuration or grant change is part of this repair.
+Actual production adoption is a separate, explicit administrator decision.

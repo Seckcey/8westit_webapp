@@ -1,0 +1,60 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../lib/render.php';
+require_once __DIR__.'/../lib/bitdefender_workspace_store.php';
+require_once __DIR__.'/../lib/bitdefender_provisioning.php';
+enforce_https(); $user=require_login();
+if (($_SERVER['REQUEST_METHOD'] ?? '')!=='GET') { header('Allow: GET'); http_response_code(405); exit('GET required'); }
+if (($user['role'] ?? '')!=='admin') { http_response_code(403); exit('Administrator access required'); }
+header('Cache-Control: no-store, private');
+$tid=tenant_require();
+$clientText=$_GET['client_id'] ?? null; $ref=$_GET['operation_ref'] ?? null;
+if (!is_string($clientText) || preg_match('/^[1-9][0-9]{0,9}$/D',$clientText)!==1 || !is_string($ref) || preg_match('/^op_[a-f0-9]{32}$/D',$ref)!==1) { http_response_code(404); exit('Review unavailable'); }
+$clientId=(int)$clientText; $client=null;
+foreach (mp_bd_workspace_clients(db()) as $candidate) if ((int)$candidate['id']===$clientId) $client=$candidate;
+if ($client===null || !mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null)) { http_response_code(404); exit('Client unavailable'); }
+$raw=cfg('security_gateway',[]); $config=is_array($raw)?mp_bd_provision_config($raw):null;
+$slug=bd_deploy_tenant_slug(db(),$tid);
+if ($config===null || $slug===null || !mp_security_gateway_tenant_allowed($slug,$config)) { http_response_code(403); exit('Package recovery is unavailable'); }
+$result=mp_security_gateway_request($slug,'customer_provision_review',$config,null,null,null,$client['suite_customer_id'].'/'.$ref,
+    ['actor'=>['type'=>'milepost_user','id'=>(string)(int)$user['id'],'role'=>'admin'],'correlation_id'=>'mp-review-'.bin2hex(random_bytes(12))]);
+$review=$result['ok']?mp_bd_provision_review($result['data']['review'] ?? null,$slug,$client['suite_customer_id'],$ref):null;
+$token=null;
+if ($review!==null) {
+    $owner=['tenant_id'=>$tid,'tenant_slug'=>$slug,'client_id'=>$clientId,'customer_id'=>$client['suite_customer_id'],'user_id'=>(int)$user['id'],'operation_ref'=>$ref];
+    $token=mp_bd_provision_review_token($_SESSION,$review,$owner);
+}
+layout_header('Review existing Bitdefender package',$user,false);
+?>
+<section class="card">
+  <h1>Review existing package for <?= e($client['name']) ?></h1>
+  <p><a href="<?= e(mp_bd_workspace_url('products',$clientId)) ?>">Back to client products</a></p>
+  <?php if ($review===null): ?>
+    <p role="status">A single matching package could not be verified for this request. It may have changed, required settings may be unreported, or this result may already have been linked. Check the creation result and existing packages.</p>
+  <?php else: $evidence=$review['evidence']; ?>
+    <h2><?= e($evidence['name']) ?></h2>
+    <p>The original creation outcome is unknown. These are fresh facts from an existing package in this client's connected company. Linking it records your choice; it does not prove which request created it.</p>
+    <p>Description: <?= e($evidence['description']===''?'None':$evidence['description']) ?></p>
+    <p>Product: Detection and prevention</p>
+    <table class="grid"><thead><tr><th>Module</th><th>Provider reports</th></tr></thead><tbody>
+      <?php foreach (MP_BD_PROVISION_MODULES as $module=>$label): $value=$evidence['modules'][$module]; ?>
+      <tr><td><?= e($label) ?></td><td><?= $value===null?'Unknown':($value?'Enabled':'Disabled') ?></td></tr>
+      <?php endforeach; ?>
+    </tbody></table>
+    <p>Remove competing antivirus during installation: <strong><?= $evidence['remove_competitors']?'Yes':'No' ?></strong></p>
+    <p>Scan before installation: <strong><?= $evidence['scan_before_install']?'Yes':'No' ?></strong></p>
+    <p>All reported settings match the original request. Requested enabled modules must be reported as enabled. Any module shown as unknown was requested disabled, but the provider has not confirmed that setting.</p>
+    <p>The package will remain pending full verification while any requested setting is unreported. Installation remains a separate action for a selected computer with its own package review.</p>
+    <form method="post" action="bitdefender_provision.php">
+      <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+      <input type="hidden" name="client_id" value="<?= $clientId ?>">
+      <input type="hidden" name="kind" value="package">
+      <input type="hidden" name="operation_ref" value="<?= e($ref) ?>">
+      <input type="hidden" name="review_token" value="<?= e($token) ?>">
+      <?php if ($review['unknown_modules']!==[]): ?><label class="check"><input type="checkbox" name="acknowledge_unknown" value="1" required> I understand that the unreported modules remain unknown, not confirmed disabled.</label><?php endif; ?>
+      <label>Type LINK EXISTING BITDEFENDER PACKAGE to confirm<input name="confirmation" required autocomplete="off"></label>
+      <button class="btn-primary" type="submit">Link this existing package</button>
+    </form>
+  <?php endif; ?>
+</section>
+<?php layout_footer(); ?>

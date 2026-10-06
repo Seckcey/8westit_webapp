@@ -109,7 +109,8 @@ function mp_bd_workspace_render(array $m): void
     <?php if (($m['provisionOperations'] ?? null)===null): ?><p class="bd-notice">Creation status could not be refreshed. Check again before submitting another creation.</p>
     <?php elseif ($m['provisionOperations']!==[]): ?>
     <details class="bd-provision-history" open><summary>Creation results</summary>
-      <?php foreach($m['provisionOperations'] as $op): ?><div class="bd-provision-result"><strong><?= e($op['name']) ?></strong><span><?= e(mp_bd_provision_status($op['state'])) ?></span>
+      <?php foreach($m['provisionOperations'] as $op): ?><div class="bd-provision-result"><strong><?= e($op['name']) ?></strong><span><?= e(mp_bd_provision_status($op['state'],$op['error_code'] ?? '')) ?></span>
+      <?php if ($op['kind']==='package' && $op['state']==='unknown'): ?><a class="btn-ghost" href="bitdefender_provision_review.php?client_id=<?= $clientId ?>&amp;operation_ref=<?= e($op['operation_ref']) ?>">Review existing package</a><?php endif; ?>
       <?php if ($op['state']!=='succeeded'): ?><form method="post" action="bitdefender_provision.php"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="client_id" value="<?= $clientId ?>"><input type="hidden" name="kind" value="<?= e($op['kind']) ?>"><input type="hidden" name="operation_ref" value="<?= e($op['operation_ref']) ?>"><button class="btn-ghost" type="submit">Check result</button></form><?php endif; ?></div><?php endforeach; ?>
     </details>
     <?php endif; ?>
