@@ -175,7 +175,7 @@ function mp_bd_workspace_render(array $m): void
           <td><?php if ($endpoint !== null): ?><a href="<?= e($reportUrl) ?>">Review protection</a>
             <?php elseif ($needsClientReport): ?><a href="<?= e(bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])) ?>">Open client report</a>
             <?php elseif (stripos((string)$agent['os_name'], 'windows') === false): ?>Supported installation method needed
-            <?php elseif (!mp_agent_supports_capability($agent, 'bitdefender_install')): ?><a href="agent.php?id=<?= (int)$agent['id'] ?>&amp;tab=actions">Update Milepost agent</a>
+            <?php elseif (!mp_agent_supports_capability($agent, 'bitdefender_install')): ?><a href="agent.php?id=<?= (int)$agent['id'] ?>&amp;tab=details#agent-update">Update Milepost agent</a>
             <?php else: ?><a href="<?= e(bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])) ?>">Review installation</a><?php endif; ?></td></tr>
       <?php endforeach; ?>
       <?php if ($m['visibleAgents'] === []): ?><tr><td colspan="4">No managed computers in this view.</td></tr><?php endif; ?>

@@ -997,7 +997,7 @@ $render_system = function () use ($online, $agent, $id, $curVer, $auEnabled, $gl
         <dt>Hostname</dt><dd><?= e($agent['hostname']) ?></dd>
         <dt>Public IP</dt><dd><?= e($agent['public_ip'] ?: '—') ?></dd>
         <dt>Local IP</dt><dd><?= e($agent['local_ip'] ?: '—') ?></dd>
-        <dt>Monitoring software version</dt><dd>
+        <dt id="agent-update">Monitoring software version</dt><dd>
           <?= e($curVer ?: '—') ?>
           <?php if ($isWindows && $auEnabled && $globalTarget !== ''): // MSI auto-update annotations are Windows-only ?>
             <?php if ($updatePending): ?>
