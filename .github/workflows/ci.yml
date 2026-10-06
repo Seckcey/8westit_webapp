@@ -412,6 +412,7 @@ jobs:
           php portal/tests/computer_setup_test.php
           php portal/tests/customer_monitoring_test.php
           php portal/tests/repair_recipes_test.php
+          php portal/tests/customer_health_result_test.php
           php tools/deploy/tests/westy_alert_queue_verifier_test.php
           php tools/deploy/tests/customer_portal_enrollments_verifier_test.php
           php tools/deploy/tests/customer_device_operations_verifier_test.php
@@ -943,6 +944,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           ./portal/tests/system_temp_recipe_test.ps1
           ./portal/tests/customer_system_temp_test.ps1
+
+      - name: Prove customer health output through the unchanged Windows runner
+        shell: powershell
+        run: ./portal/tests/customer_health_wire_test.ps1
 
   authenticode-readiness:
     name: Authenticode readiness

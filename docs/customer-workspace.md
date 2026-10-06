@@ -49,6 +49,28 @@ inventing successful cancellation or releasing an ambiguous execution fence.
 
 ## Compatibility and activation
 
+The shared `health`, `spooler_verify` and `temp_verify` recipe suppresses PowerShell
+progress before its first CIM lookup. The existing Windows agent merges stdout
+and stderr, and first-use module progress otherwise adds CLIXML to the JSON result
+even when the script exits successfully. This server-owned recipe change requires
+no new agent or signed MSI. Errors remain visible; the result parser still requires
+one complete JSON document within 2,048 bytes, exact versioned fields, successful
+job completion and a fresh observation tied to delivery. Mixed CLIXML, extra text,
+multiple documents and stale output remain invalid.
+
+The recipe hash changes for all three health variants. Before release, inventory
+pending diagnostics and repair verification children. Existing pending approvals
+or jobs retain their original hash and receipts; the normal delivery checks refuse
+an old-hash recipe instead of silently replacing or replaying it. Preserve failed
+or completed operations as historical evidence. Validate deployment with a new,
+separately authorized health request; never rewrite an old result as success.
+
+`customer_health_wire_test.ps1` runs the actual recipe through the unchanged
+Windows PowerShell 5.1 `JobRunner` with synthetic first-use progress, checks the
+old-recipe failure as a negative control, and preserves genuine error output.
+`customer_health_result_test.php` exercises the unchanged parser against the
+captured progress wire, ambiguous/error output and freshness boundaries.
+
 These are existing Windows `powershell_jobs` polling commands; no agent binary or
 protocol change is introduced. The existing capability catalog records no numeric
 minimum agent version for this capability. The integration fixture uses agent

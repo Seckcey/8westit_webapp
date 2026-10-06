@@ -23,8 +23,8 @@ function classify(paths, sha = '') {
     if (file.startsWith('realtime/')) { plan.realtime = true; continue; }
     if (file.startsWith('portal/')) {
       plan.portal = true;
-      // Catalog PowerShell must execute in the Windows cleanup fixture, even without agent edits.
-      if (['portal/lib/script_catalog.php','portal/tests/system_temp_recipe_test.ps1','portal/resources/customer_system_temp.ps1','portal/tests/customer_system_temp_test.ps1'].includes(file)) plan.windows = true;
+      // Server-owned PowerShell recipes retain their actual Windows execution proofs.
+      if (['portal/lib/script_catalog.php','portal/tests/system_temp_recipe_test.ps1','portal/resources/customer_system_temp.ps1','portal/tests/customer_system_temp_test.ps1','portal/lib/customer_device_recipes.php','portal/tests/customer_health_wire_test.ps1'].includes(file)) plan.windows = true;
       // Installer/bootstrap and shared agent endpoints can change a native agent's contract.
       if (/^portal\/(?:resources\/|lib\/(?:.*(?:agent|enroll|inventory|capabilit|installer|rustdesk|remote|heartbeat|job)|svc_auth)|public\/(?:api\/|[^/]*(?:install|download))|tests\/.*(?:Installer|installer|agent|inventory|enroll|capabilit|remote|heartbeat|job))/.test(file)) {
         plan.windows = plan.mac = plan.linux = true;
