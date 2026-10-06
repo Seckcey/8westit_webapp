@@ -23,7 +23,7 @@ test('each native agent and realtime have separate scopes', () => {
 });
 
 test('catalog recipes retain the actual Windows cleanup boundary proof', () => {
-  for (const file of ['portal/lib/script_catalog.php', 'portal/tests/system_temp_recipe_test.ps1']) {
+  for (const file of ['portal/lib/script_catalog.php', 'portal/tests/system_temp_recipe_test.ps1', 'portal/lib/customer_device_recipes.php', 'portal/tests/customer_health_wire_test.ps1']) {
     only([file], ['portal', 'windows']);
   }
 });

@@ -15,6 +15,7 @@ function mp_co_recipe(string $recipe, ?array $preview=null): array
     }
     $probe = <<<'PS'
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 try {
   $os = Get-CimInstance -ClassName Win32_OperatingSystem
   $systemDrive = [string]$os.SystemDrive
