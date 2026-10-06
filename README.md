@@ -4,6 +4,9 @@
 
 # Milepost
 
+The [independent customer access guide](docs/customer-subject-access.md) describes
+existing ID accounts in Westy, the executable schema/grant packet and rollback.
+
 The [customer workspace candidate](docs/customer-workspace.md) documents the
 reviewed Safeharbor device-tool boundary, exact temporary-file preview/approval,
 cancellation, additive constraint migration and separate activation/acceptance gates.

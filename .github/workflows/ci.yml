@@ -735,9 +735,20 @@ jobs:
           legacy_root="$(mktemp -d)"
           git archive d72fd0a8ca4bed8868e7ac6c11f075b9b2da944f portal/lib portal/resources portal/public/api/jobs.php | tar -x -C "$legacy_root"
           MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_device_operations_mysql_test.php
+          access_legacy_root="$(mktemp -d)"
+          git archive c1b94cd5735182393255ce013fdab60f93200b0b portal/lib portal/resources portal/public/api/jobs.php | tar -x -C "$access_legacy_root"
+          export MILEPOST_TEST_ACCESS_LEGACY_PORTAL="$access_legacy_root/portal"
+          MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_access_mysql_test.php
+          MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_access_migration_mysql_test.php
           MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_workspace_mysql_test.php
           MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_workspace_restore_test.php
           php portal/tests/customer_security_orders_mysql_test.php
+          php portal/tests/customer_access_security_mysql_test.php
+          sudo install -d -m 0700 /run/8west-westy-test
+          sudo mount -t tmpfs -o rw,nosuid,nodev,noexec,noswap,mode=0700,size=16m tmpfs /run/8west-westy-test
+          sudo chown "$(id -u):$(id -g)" /run/8west-westy-test
+          php portal/tests/customer_access_desktop_mysql_test.php
+          sudo umount /run/8west-westy-test
           php portal/tests/customer_monitoring_mysql_test.php
           php portal/tests/alert_lifecycle_mysql_test.php
           php portal/tests/repair_execution_mysql_test.php

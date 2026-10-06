@@ -6,7 +6,7 @@ function desktop_actor_matches(array $stored,array $current): bool
 {
     foreach(['provider_slug','customer_id','identity_tenant_slug','subject','session_version','role'] as $field)
         if(($stored[$field]??null)!==($current[$field]??null))return false;
-    return true;
+    return mp_ca_json($stored)===mp_ca_json($current);
 }
 function desktop_projection(array $row): array
 {

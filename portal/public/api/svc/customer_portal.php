@@ -17,6 +17,11 @@ try {
     mp_cp_auth(db(), $config, $body, $_SERVER, time());
     $request = mp_cp_request($body);
     mp_cp_authorized($request['scope']);
+    if($request['action']==='access_list') {
+        $result=mp_ca_list(db(),$config,$request['scope']);
+        echo json_encode(['contract'=>MP_CP_CONTEXT,'ok'=>true,'result'=>$result],JSON_THROW_ON_ERROR);
+        exit;
+    }
     $scope = mp_cp_binding(db(), $config, $request['scope']);
     $result = tenant_scope($scope['tenant_id'], static function () use ($config, $request, $scope): array {
         return match ($request['action']) {

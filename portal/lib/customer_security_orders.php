@@ -7,13 +7,13 @@ require_once __DIR__.'/bitdefender_deploy.php';
 
 function mp_cso_customer_scope(array $row): array
 {
-    return ['provider_slug'=>'8west','customer_id'=>$row['customer_id'],'identity_tenant_slug'=>$row['identity_tenant_slug'],
-        'subject'=>$row['issuer_subject'],'session_version'=>$row['issuer_session_version'],'role'=>$row['issuer_role']];
+    return ['provider_slug'=>'8west','customer_id'=>$row['customer_id'],'identity_tenant_slug'=>mp_ca_receipt_identity($row),
+        'subject'=>$row['issuer_subject'],'session_version'=>$row['issuer_session_version'],'role'=>$row['issuer_role']]+mp_ca_receipt_scope($row);
 }
 
 function mp_cso_order_scope(array $row): array
 {
-    return ['tenant_key'=>'8west','customer_id'=>$row['customer_id'],'identity_tenant_slug'=>$row['identity_tenant_slug'],
+    return ['tenant_key'=>'8west','customer_id'=>$row['customer_id'],'identity_tenant_slug'=>mp_ca_receipt_identity($row),
         'subject'=>$row['issuer_subject'],'session_version'=>$row['issuer_session_version'],'role'=>$row['issuer_role'],
         'agent_id'=>(int)$row['agent_id'],'device_identity_sha256'=>$row['device_identity_sha256']];
 }
@@ -30,8 +30,8 @@ function mp_cso_get(PDO $pdo,array $scope,string $reference,bool $lock=false): a
 function mp_cso_same_actor(array $row,array $scope): bool
 {
     return ($scope['provider_slug']??'')==='8west' && $row['customer_id']===$scope['customer_id']
-        && $row['identity_tenant_slug']===$scope['identity_tenant_slug'] && $row['issuer_subject']===$scope['subject']
-        && $row['issuer_session_version']===$scope['session_version'] && $row['issuer_role']===$scope['role'];
+        && mp_ca_receipt_identity($row)===$scope['identity_tenant_slug'] && $row['issuer_subject']===$scope['subject']
+        && $row['issuer_session_version']===$scope['session_version'] && $row['issuer_role']===$scope['role'] && mp_ca_same_receipt($row,$scope);
 }
 
 /** Tenant and device locks are held. No provider mutation occurs in this transaction. */
@@ -93,8 +93,10 @@ function mp_cso_stored_quote(array $row): array
 
 function mp_cso_approval(array $row,array $quote): string
 {
-    return mp_cso_digest(['context'=>'customer-security-order-approval-v1','reference'=>$row['reference'],
-        'scope'=>mp_cso_order_scope($row),'quote_hash'=>$quote['quote_hash'],'plan_hash'=>$row['plan_hash'],'expires_at'=>$row['expires_at']]);
+    $approval=['context'=>'customer-security-order-approval-v1','reference'=>$row['reference'],
+        'scope'=>mp_cso_order_scope($row),'quote_hash'=>$quote['quote_hash'],'plan_hash'=>$row['plan_hash'],'expires_at'=>$row['expires_at']];
+    if(mp_ca_saved_access($row)!==null)$approval['customer_access']=mp_ca_saved_access($row);
+    return mp_cso_digest($approval);
 }
 
 function mp_cso_projection(array $row,array $scope,int $now): array
@@ -178,10 +180,11 @@ function mp_cso_review(PDO $pdo,array $scope,array $input,?callable $transport=n
         $agent=mp_co_agent($pdo,$scope,$input['device_reference'],mp_cp_config(cfg('customer_portal',[]))['secret']);
         $remoteScope=mp_cso_scope($scope,$agent); $now=time();
         $row=['tenant_id'=>$scope['tenant_id'],'client_id'=>$scope['client_id'],'agent_id'=>$agent['id'],'customer_id'=>$scope['customer_id'],
-            'identity_tenant_slug'=>$scope['identity_tenant_slug'],'issuer_subject'=>$scope['subject'],'issuer_session_version'=>$scope['session_version'],
+            'identity_tenant_slug'=>mp_ca_receipt_identity_for_scope($scope),'issuer_subject'=>$scope['subject'],'issuer_session_version'=>$scope['session_version'],
             'issuer_role'=>$scope['role'],'device_identity_sha256'=>$remoteScope['device_identity_sha256'],'reference'=>bin2hex(random_bytes(16)),
             'request_hash'=>hash('sha256',$scope['subject'].':'.$input['request_key']),
             'created_at'=>gmdate('Y-m-d H:i:s',$now),'expires_at'=>gmdate('Y-m-d H:i:s',$now+600)];
+        $row['customer_access_json']=mp_ca_receipt_json($scope);
         mp_cso_authority($pdo,$row,$agent,$now);
         $prior=tenant_query($pdo,'SELECT * FROM customer_security_orders WHERE tenant_id=? AND client_id=? AND request_hash=? FOR UPDATE',
             [$scope['tenant_id'],$scope['client_id'],$row['request_hash']])->fetch(PDO::FETCH_ASSOC);
@@ -191,8 +194,10 @@ function mp_cso_review(PDO $pdo,array $scope,array $input,?callable $transport=n
         }
         if ((int)tenant_query($pdo,'SELECT COUNT(*) FROM customer_security_orders WHERE tenant_id=? AND client_id=? AND created_at>=?',
             [$scope['tenant_id'],$scope['client_id'],gmdate('Y-m-d H:i:s',$now-3600)])->fetchColumn()>=20) mp_cso_fail('rate_limited',429);
+        $values=$row;unset($values['customer_access_json']);
         tenant_query($pdo,"INSERT INTO customer_security_orders (tenant_id,client_id,agent_id,customer_id,identity_tenant_slug,issuer_subject,issuer_session_version,issuer_role,
-            device_identity_sha256,reference,request_hash,created_at,expires_at,state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'planning')",array_values($row));
+            device_identity_sha256,reference,request_hash,created_at,expires_at,state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'planning')",array_values($values));
+        mp_ca_bind_receipt($pdo,'customer_security_orders',(int)$pdo->lastInsertId(),$scope);
         return mp_cso_get($pdo,$scope,$row['reference'],true);
     });
     if ($row['state']!=='planning') return mp_cso_projection($row,$scope,time());

@@ -38,8 +38,8 @@ function mp_co_available(PDO $pdo): bool
 function mp_co_scope(array $row): array
 {
     return ['provider_slug'=>$row['provider_slug'],'customer_id'=>$row['customer_id'],
-        'identity_tenant_slug'=>$row['identity_tenant_slug'],'subject'=>$row['issuer_subject'],
-        'session_version'=>$row['issuer_session_version'],'role'=>$row['issuer_role']];
+        'identity_tenant_slug'=>mp_ca_receipt_identity($row),'subject'=>$row['issuer_subject'],
+        'session_version'=>$row['issuer_session_version'],'role'=>$row['issuer_role']]+mp_ca_receipt_scope($row);
 }
 
 /** Recognize established retirement without rewriting the frozen claim or its audit. */
@@ -137,9 +137,11 @@ function mp_co_get(PDO $pdo, array $scope, string $reference): array
 
 function mp_co_fingerprint(array $row): string
 {
-    return hash('sha256',implode("\n",['customer-operation-v1',$row['tenant_id'],$row['client_id'],$row['agent_id'],$row['customer_id'],
+    $parts=['customer-operation-v1',$row['tenant_id'],$row['client_id'],$row['agent_id'],$row['customer_id'],
         $row['identity_tenant_slug'],$row['issuer_subject'],$row['issuer_session_version'],$row['issuer_role'],$row['reference'],
-        $row['recipe'],$row['script_sha256'],$row['expires_at'],$row['parent_id']??'', $row['step'],$row['basis_reference']??'']));
+        $row['recipe'],$row['script_sha256'],$row['expires_at'],$row['parent_id']??'', $row['step'],$row['basis_reference']??''];
+    if(mp_ca_saved_access($row)!==null)array_push($parts,'customer-access-v1',json_encode(mp_ca_saved_access($row),JSON_THROW_ON_ERROR));
+    return hash('sha256',implode("\n",$parts));
 }
 
 /** A recent receipt cannot make an old observation fresh enough to justify a repair. */
@@ -156,18 +158,24 @@ function mp_co_basis_current(PDO $pdo,array $scope,int $agentId,string $referenc
 function mp_co_insert(PDO $pdo, array $scope, int $agentId, string $recipe, string $requestHash, int $now, ?array $parent=null, int $step=0, ?string $basis=null): array
 {
     $r=['tenant_id'=>$scope['tenant_id'],'client_id'=>$scope['client_id'],'agent_id'=>$agentId,'customer_id'=>$scope['customer_id'],
-        'identity_tenant_slug'=>$scope['identity_tenant_slug'],'issuer_subject'=>$scope['subject'],'issuer_session_version'=>$scope['session_version'],
+        'identity_tenant_slug'=>mp_ca_receipt_identity_for_scope($scope),'issuer_subject'=>$scope['subject'],'issuer_session_version'=>$scope['session_version'],
         'issuer_role'=>$scope['role'],'reference'=>bin2hex(random_bytes(16)),'request_hash'=>$requestHash,'recipe'=>$recipe,
         'script_sha256'=>'','state'=>in_array($recipe,['spooler_restart','temp_cleanup'],true)?'awaiting_approval':'authorized',
         'parent_id'=>$parent['id']??null,'basis_reference'=>$basis,'step'=>$step,'created_at'=>gmdate('Y-m-d H:i:s',$now),
         'expires_at'=>$parent['expires_at']??gmdate('Y-m-d H:i:s',$now+600),'approved_at'=>$parent['approved_at']??(in_array($recipe,['health','temp_preview'],true)?gmdate('Y-m-d H:i:s',$now):null)];
     $r['script_sha256']=hash('sha256',mp_co_script($pdo,$r));
+    $access=mp_ca_receipt_json($scope);
+    if($access!==null)$r['customer_access_json']=$access;
     $r['approval_fingerprint']=mp_co_fingerprint($r);
+    // The nullable column is required only for explicit subject membership receipts.
+    $values=$r;unset($values['customer_access_json']);
     tenant_query($pdo,'INSERT INTO customer_device_operations
         (tenant_id,client_id,agent_id,customer_id,identity_tenant_slug,issuer_subject,issuer_session_version,issuer_role,
          reference,request_hash,recipe,script_sha256,state,parent_id,basis_reference,step,created_at,expires_at,approved_at,approval_fingerprint)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',array_values($r));
-    return $r+['id'=>(int)$pdo->lastInsertId(),'provider_slug'=>$scope['provider_slug'],'job_id'=>null,'result_json'=>null,'completed_at'=>null];
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',array_values($values));
+    $id=(int)$pdo->lastInsertId();
+    mp_ca_bind_receipt($pdo,'customer_device_operations',$id,$scope);
+    return $r+['id'=>$id,'provider_slug'=>$scope['provider_slug'],'job_id'=>null,'result_json'=>null,'completed_at'=>null];
 }
 
 /** Force receipt creation for customer operations even outside the historical internal pilot. */
@@ -254,6 +262,7 @@ function mp_co_approve(PDO $pdo, array $config, array $scope, array $input, int 
         $r=mp_co_get($pdo,$s,$input['reference']);
         if ($r['issuer_subject']!==$scope['subject'] || $r['issuer_session_version']!==$scope['session_version']
             || $r['issuer_role']!==$scope['role']
+            || !mp_ca_same_receipt($r,$scope)
             || !in_array($r['recipe'],['spooler_restart','temp_cleanup'],true) || !hash_equals($r['approval_fingerprint'],$input['approval_fingerprint'])
             || !hash_equals($r['approval_fingerprint'],mp_co_fingerprint($r))) throw new CustomerPortalRefused('approval_changed',409);
         if ($r['state']!=='awaiting_approval') return mp_co_projection($r,$now,$scope);
@@ -280,14 +289,14 @@ function mp_co_projection(array $r, int $now, array $scope): array
     if($state==='awaiting_approval'&&$r['recipe']==='temp_cleanup'&&(!is_array($preview)||strtotime((string)($preview['observed_at']??''))<$now-300))$state='expired';
     if ($state==='queued' && !empty($r['dispatch_expired'])) $state='expired';
     $canApprove=$state==='awaiting_approval' && $r['issuer_subject']===$scope['subject']
-        && $r['issuer_session_version']===$scope['session_version'] && $r['issuer_role']===$scope['role'];
+        && $r['issuer_session_version']===$scope['session_version'] && $r['issuer_role']===$scope['role'] && mp_ca_same_receipt($r,$scope);
     return ['reference'=>$r['reference'],'recipe'=>$r['recipe'],'title'=>$recipe['title'],'impact'=>$recipe['impact'],
         'basis_reference'=>$r['basis_reference']??null,'preview'=>$preview,
         'device_reference'=>$r['agent_id'].':'.hash_hmac('sha256','device:'.$r['tenant_id'].':'.$r['customer_id'].':'.$r['agent_id'],mp_cp_config(cfg('customer_portal',[]))['secret']),
         'state'=>$state,'created_at'=>gmdate('Y-m-d\TH:i:s\Z',strtotime($r['created_at'].' UTC')),
         'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',strtotime($r['expires_at'].' UTC')),
         'can_approve'=>$canApprove,'approval_fingerprint'=>$canApprove?$r['approval_fingerprint']:null,
-        'can_cancel'=>mp_co_workspace_enabled()&&in_array($state,['awaiting_approval','authorized','queued','verifying'],true)&&$r['issuer_subject']===$scope['subject']&&$r['issuer_session_version']===$scope['session_version']&&$r['issuer_role']===$scope['role'],
+        'can_cancel'=>mp_co_workspace_enabled()&&in_array($state,['awaiting_approval','authorized','queued','verifying'],true)&&$r['issuer_subject']===$scope['subject']&&$r['issuer_session_version']===$scope['session_version']&&$r['issuer_role']===$scope['role']&&mp_ca_same_receipt($r,$scope),
         'result'=>$r['result_json']===null?null:json_decode($r['result_json'],true)];
 }
 
@@ -314,7 +323,7 @@ function mp_co_cancel(PDO $pdo,array $config,array $scope,array $input,int $now)
     $s=mp_cp_binding($pdo,$config,$scope);
     return tenant_scope($s['tenant_id'],static fn()=>mp_active_tenant_write($pdo,$s['tenant_id'],static function()use($pdo,$s,$scope,$input,$now):array{
         $r=mp_co_get($pdo,$s,$input['reference']);
-        if($r['parent_id']!==null||$r['issuer_subject']!==$scope['subject']||$r['issuer_session_version']!==$scope['session_version']||$r['issuer_role']!==$scope['role'])throw new CustomerPortalRefused('approval_changed',409);
+        if($r['parent_id']!==null||$r['issuer_subject']!==$scope['subject']||$r['issuer_session_version']!==$scope['session_version']||$r['issuer_role']!==$scope['role']||!mp_ca_same_receipt($r,$scope))throw new CustomerPortalRefused('approval_changed',409);
         if(!in_array($r['state'],['awaiting_approval','authorized','queued','verifying'],true))return mp_co_projection($r,$now,$scope);
         $rows=tenant_query($pdo,'SELECT * FROM customer_device_operations WHERE tenant_id=? AND (id=? OR parent_id=?) FOR UPDATE',[$s['tenant_id'],$r['id'],$r['id']])->fetchAll(PDO::FETCH_ASSOC);
         $delivered=false;
@@ -447,9 +456,9 @@ function mp_co_eligibility(PDO $pdo,array $scope,array $agent,array $items,int $
     if (strtotime((string)$agent['last_seen_at'].' UTC')<$now-300 || !empty($agent['isolated'])) return $closed('not_available');
     foreach ($items as $item) if(in_array($item['state'],['queued','authorized','verifying','cancel_requested'],true)) return $closed('in_progress');
     $authority=['tenant_id'=>$scope['tenant_id'],'client_id'=>$scope['client_id'],'agent_id'=>$agent['id'],
-        'provider_slug'=>$scope['provider_slug'],'customer_id'=>$scope['customer_id'],'identity_tenant_slug'=>$scope['identity_tenant_slug'],
+        'provider_slug'=>$scope['provider_slug'],'customer_id'=>$scope['customer_id'],'identity_tenant_slug'=>mp_ca_receipt_identity_for_scope($scope),
         'issuer_subject'=>$scope['subject'],'issuer_session_version'=>$scope['session_version'],'issuer_role'=>$scope['role'],
-        'expires_at'=>gmdate('Y-m-d H:i:s',$now+600),'recipe'=>'health'];
+        'expires_at'=>gmdate('Y-m-d H:i:s',$now+600),'recipe'=>'health','customer_access_json'=>mp_ca_receipt_json($scope)];
     try {
         mp_co_authority($pdo,$authority,$agent,$now);
         // Unlike command creation, listing must not retire reservations or change job history.

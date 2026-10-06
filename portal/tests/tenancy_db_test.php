@@ -453,6 +453,12 @@ $ddl = [
         tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE customer_security_agent_locks (id BIGINT PRIMARY KEY,
         tenant_id INT NOT NULL) ENGINE=InnoDB",
+    // Memberships and immutable access history retain independent tenant ownership.
+    // Their exact columns and guards are verified by the access migration suite.
+    "CREATE TABLE customer_subject_access (id BIGINT PRIMARY KEY,
+        tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE customer_subject_access_events (id BIGINT PRIMARY KEY,
+        tenant_id INT NOT NULL) ENGINE=InnoDB",
     // Account-wide UniFi discovery and explicit maps are tenant-stamped owner tables.
     // Their full production shape is checked by the protected migration test.
     "CREATE TABLE unifi_accounts (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
@@ -505,6 +511,14 @@ foreach (['customer_security_orders', 'customer_security_installations', 'custom
         mp_pool_preflight_decide($securityOwners, 'single')['ok'] === false
         && $securityOwners['foreign_owner_rows'] > 0);
     $pdo->exec("DELETE FROM $securityTable");
+}
+foreach (['customer_subject_access', 'customer_subject_access_events'] as $accessTable) {
+    $pdo->exec("INSERT INTO $accessTable (id,tenant_id) VALUES (1,2)");
+    $accessOwners = mp_pool_preflight_snapshot($pdo);
+    t('pool preflight SQL: retained foreign membership or audit prevents house rollback: ' . $accessTable,
+        mp_pool_preflight_decide($accessOwners, 'single')['ok'] === false
+        && $accessOwners['foreign_owner_rows'] > 0);
+    $pdo->exec("DELETE FROM $accessTable");
 }
 t('pool preflight SQL: an empty house-only schema is GO before activation',
     mp_pool_preflight_decide($houseSnapshot, 'single')['ok'] === true);

@@ -8,11 +8,13 @@ function mp_cso_recovery_observe(PDO $pdo,array $scope,array $row): array
         $current=mp_cso_get($pdo,$scope,$row['reference'],true);
         $q=$pdo->prepare('SELECT * FROM agents WHERE tenant_id=? AND id=? FOR UPDATE');
         $q->execute([$scope['tenant_id'],$current['agent_id']]);$agent=$q->fetch(PDO::FETCH_ASSOC);
-        if (!$agent || $current['identity_tenant_slug']!==$scope['identity_tenant_slug']) mp_cso_fail('order_authorization_changed');
+        if (!$agent || mp_ca_receipt_identity($current)!==$scope['identity_tenant_slug']) mp_cso_fail('order_authorization_changed');
         // Historical observation uses the actual current actor. It grants no old
         // actor/session or expired plan permission to execute.
         $authority=$current;$authority['issuer_subject']=$scope['subject'];$authority['issuer_session_version']=$scope['session_version'];
         $authority['issuer_role']=$scope['role'];$authority['superseded_by_id']=null;
+        $authority['identity_tenant_slug']=mp_ca_receipt_identity_for_scope($scope);
+        $authority['customer_access_json']=mp_ca_receipt_json($scope);
         mp_cso_authority($pdo,$authority,$agent,time(),false,false);
         return $current;
     });
@@ -136,9 +138,10 @@ function mp_cso_recovery_review(PDO $pdo,array $scope,array $input,?callable $tr
         tenant_query($pdo,"INSERT INTO customer_security_orders (tenant_id,client_id,agent_id,customer_id,identity_tenant_slug,issuer_subject,issuer_session_version,issuer_role,
             device_identity_sha256,reference,request_hash,commercial_root_id,predecessor_id,commercial_reference,commercial_receipt_hash,accepted_at,created_at,expires_at,state)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'planning')",
-            [$scope['tenant_id'],$scope['client_id'],$root['agent_id'],$scope['customer_id'],$scope['identity_tenant_slug'],$scope['subject'],$scope['session_version'],$scope['role'],
+            [$scope['tenant_id'],$scope['client_id'],$root['agent_id'],$scope['customer_id'],mp_ca_receipt_identity_for_scope($scope),$scope['subject'],$scope['session_version'],$scope['role'],
                 $root['device_identity_sha256'],$reference,$requestHash,$root['id'],$current['id'],$root['commercial_reference'],$root['commercial_receipt_hash'],$root['accepted_at'],
                 gmdate('Y-m-d H:i:s',$now),gmdate('Y-m-d H:i:s',$now+600)]);
+        mp_ca_bind_receipt($pdo,'customer_security_orders',(int)$pdo->lastInsertId(),$scope);
         return mp_cso_get($pdo,$scope,$reference,true);
     });
     if ($row['state']!=='planning') return mp_cso_projection($row,$scope,time());
