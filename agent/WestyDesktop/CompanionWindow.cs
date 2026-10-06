@@ -1,6 +1,5 @@
 using System;
 using System.Drawing;
-using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace EightWest.Desktop
@@ -18,7 +17,6 @@ namespace EightWest.Desktop
             Dock = DockStyle.Fill, Padding = new Padding(8), Visible = false, FlatStyle = FlatStyle.Flat };
         private readonly Image avatar;
         private bool placed;
-        [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
 
         internal CompanionWindow()
         {
@@ -30,15 +28,8 @@ namespace EightWest.Desktop
             BackColor = Color.FromArgb(18, 29, 43); ForeColor = Color.FromArgb(235, 240, 245);
             using (var source = typeof(CompanionWindow).Assembly.GetManifestResourceStream("EightWest.Desktop.WestyAvatar.png"))
                 if (source != null) { using (var image = Image.FromStream(source)) avatar = new Bitmap(image); }
-            if (avatar != null)
-            {
-                using (var bitmap = new Bitmap(avatar, new Size(32, 32)))
-                {
-                    var handle = bitmap.GetHicon();
-                    try { using (var borrowed = System.Drawing.Icon.FromHandle(handle)) Icon = (Icon)borrowed.Clone(); }
-                    finally { DestroyIcon(handle); }
-                }
-            }
+            using (var source = typeof(CompanionWindow).Assembly.GetManifestResourceStream("EightWest.Desktop.Westy.ico"))
+                if (source != null) { using (var icon = new Icon(source)) Icon = (Icon)icon.Clone(); }
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));

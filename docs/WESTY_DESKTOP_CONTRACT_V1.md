@@ -219,6 +219,42 @@ preserves agent identity; uninstall removes installer-owned resources. The
 current candidate leaves the user's WebView profile for explicit user removal;
 it does not delete another user's profile. Server/headless sessions do not start UI.
 
+### Windows application icon
+
+`agent/WestyDesktop/westy.ico` contains the approved
+`portal/public/assets/img/westy-avatar.png` mascot at 16, 20, 24, 32, 40, 48,
+64, 128 and 256 pixels with 32-bit color and transparency. The 256-pixel frame
+preserves the original pixels. The companion embeds this asset both as its
+Windows executable icon and as the managed window icon resource; the tray
+continues to use the window's icon. The header avatar remains the original PNG.
+
+The existing advertised Start-menu shortcut explicitly selects icon group zero
+from the MSI's `WestyDesktop.exe` Icon-table entry, sourced from the built
+companion executable. The identifier's `.exe` extension matches the shortcut
+target as required by the [WiX shortcut contract](https://docs.firegiant.com/wix/schema/wxs/shortcut/).
+Its ordinary-user `--show` launch and background logon behavior are unchanged.
+
+To regenerate the ICO after an approved mascot change, use Python with Pillow
+from the repository root; no image generator or build-time image dependency is
+needed:
+
+```python
+from PIL import Image
+with Image.open("portal/public/assets/img/westy-avatar.png") as image:
+    image.save("agent/WestyDesktop/westy.ico", format="ICO",
+               sizes=[(n, n) for n in (16, 20, 24, 32, 40, 48, 64, 128, 256)])
+```
+
+The normal Windows companion CI runs
+`agent/installer/tests/Test-InstallerArchitecture.ps1`. Its icon inspection
+verifies every actual PE icon frame, the embedded runtime ICO, dimensions and
+alpha, preservation of the approved mascot, and the compiled MSI shortcut's
+icon reference, index and complete resource payload. It builds unsigned test
+packages and does not install them. Explorer, taskbar and tray visual acceptance
+on an installed signed update remains a separate Windows acceptance check.
+This packaging correction travels in the next signed agent update; it does not
+publish a fleet target or change the installed companion by itself.
+
 Release evidence must include pure state/authorization/replay tests, actual
 Windows input and screenshot tests in a consented isolated VM, standard-user
 and multiuser/lock/UAC cases, source and artifact signature checks, and clean

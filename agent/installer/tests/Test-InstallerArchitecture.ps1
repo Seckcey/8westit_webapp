@@ -166,6 +166,8 @@ try {
 
     & $validator -MsiPath $x64Msi -ExpectedVersion $msiVersion
     if ($LASTEXITCODE -ne 0) { throw "The actual x64 MSI validator exited $LASTEXITCODE." }
+    & (Join-Path $PSScriptRoot 'Test-WestyIcon.ps1') -MsiPath $x64Msi `
+        -ExePath (Join-Path $westyBin 'WestyDesktop.exe')
 
     # Mutate only test-owned copies of the compiled MSI. Each used to be possible
     # despite the old component-count check. These tests never install a package.
