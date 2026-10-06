@@ -9,5 +9,6 @@
     <Compile Include="../WestyDesktop/CompanionWindow.cs" Link="CompanionWindow.cs" />
     <Compile Include="../WestyDesktop/CompanionLaunch.cs" Link="CompanionLaunch.cs" />
     <EmbeddedResource Include="../../portal/public/assets/img/westy-avatar.png" LogicalName="EightWest.Desktop.WestyAvatar.png" />
+    <EmbeddedResource Include="../WestyDesktop/westy.ico" LogicalName="EightWest.Desktop.Westy.ico" />
   </ItemGroup>
 </Project>

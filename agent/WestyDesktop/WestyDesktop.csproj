@@ -6,6 +6,7 @@
     <AssemblyName>WestyDesktop</AssemblyName>
     <RootNamespace>EightWest.Desktop</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>westy.ico</ApplicationIcon>
     <PlatformTarget>x64</PlatformTarget>
     <Version>0.1.1</Version>
     <Company>8 West Ventures, LLC</Company>
@@ -14,6 +15,7 @@
   <ItemGroup>
     <EmbeddedResource Include="../../portal/resources/endpoint-shell-policy.json" LogicalName="EightWest.Desktop.ShellPolicy.json" />
     <EmbeddedResource Include="../../portal/public/assets/img/westy-avatar.png" LogicalName="EightWest.Desktop.WestyAvatar.png" />
+    <EmbeddedResource Include="westy.ico" LogicalName="EightWest.Desktop.Westy.ico" />
     <Compile Include="../EightWestAgent/DesktopCompanionTrust.cs" Link="DesktopCompanionTrust.cs" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
