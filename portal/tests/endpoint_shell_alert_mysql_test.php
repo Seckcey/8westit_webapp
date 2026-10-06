@@ -9,11 +9,17 @@ $p->exec(file_get_contents(__DIR__.'/../db/migrations/2026-10-04_westy_tenant_po
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/desktop_interactive_sessions_v1.sql'));
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/endpoint_shell_v1.sql'));
 $p->exec('ALTER TABLE clients ADD notes TEXT NULL');
+$p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
 $p->exec('CREATE TABLE managed_customer_identity_bindings(tenant_id INT UNSIGNED,suite_customer_id CHAR(36),identity_tenant_slug VARCHAR(63))');
 $p->prepare('INSERT INTO managed_customer_identity_bindings VALUES(1,?,?)')->execute([$customer,'client-one']);
+$p->exec('ALTER TABLE clients ADD suite_customer_version INT UNSIGNED NOT NULL DEFAULT 1');
+foreach(['managed_customer_outbox','managed_customer_identity_outbox'] as $table){
+ $p->exec('CREATE TABLE '.$table.'(tenant_id INT UNSIGNED,suite_customer_id CHAR(36),source_version INT UNSIGNED,status VARCHAR(16),delivered_at DATETIME)');
+ $p->prepare('INSERT INTO '.$table." VALUES(1,?,1,'active',UTC_TIMESTAMP())")->execute([$customer]);
+}
 $GLOBALS['CONFIG']['app_secret']=str_repeat('d',64);
 $GLOBALS['CONFIG']['desktop_companion']=['service_secret'=>str_repeat('a',64),'portal_origin'=>'https://safeharbor.8westit.com','native_origin'=>'https://support.8westit.com','volatile_directory'=>'/run/8west-westy-test'];
-$GLOBALS['CONFIG']['customer_portal']=['enabled'=>true,'secret'=>str_repeat('e',64),'provider_slugs'=>['test']];
+$GLOBALS['CONFIG']['customer_portal']=['enabled'=>true,'secret'=>str_repeat('e',64),'provider_slugs'=>['8west']];
 $GLOBALS['CONFIG']['suite_sso']=['issuer'=>'https://identity.invalid','authorization_feed_secret'=>str_repeat('f',64),'revocation_url'=>'https://identity.invalid/suite-revocations.php','revocation_cache_path'=>$root.'/feed.json','session_version_mode'=>'strict'];
 function alert_feed(string $version='1.1'):void{
  global $root;$body=json_encode(['generated_at'=>gmdate('Y-m-d\TH:i:s\Z'),'count'=>0,'revoked'=>[],
@@ -21,7 +27,7 @@ function alert_feed(string $version='1.1'):void{
  if(!suite_revocation_write_cache($root.'/feed.json',time(),$body,hash_hmac('sha256',$body,str_repeat('f',64))))throw new RuntimeException('fixture feed failed');
 }
 alert_feed();queue_reset();
-$nativeScope=['provider_slug'=>'test','customer_id'=>$customer,'identity_tenant_slug'=>'client-one','subject'=>'t10u12','session_version'=>'1.1','role'=>'client_owner'];
+$nativeScope=['provider_slug'=>'8west','customer_id'=>$customer,'identity_tenant_slug'=>'client-one','subject'=>'t10u12','session_version'=>'1.1','role'=>'client_owner'];
 $pair=desktop_pair($p,['id'=>3,'tenant_id'=>1],['contract'=>MP_DESKTOP_CONTRACT,'windows_sid'=>'S-1-5-21-1-2-3-1001','logon_sid'=>'S-1-5-5-1-2','windows_session'=>1,'companion_version'=>'0.1.0']);
 desktop_service_dispatch($p,['action'=>'bind','scope'=>$nativeScope,'input'=>['session_id'=>$pair['pairing_id']]]);
 $native=static fn(string $op,array $data=[]):array=>desktop_native_dispatch($p,$pair['native_capability'],['contract'=>MP_DESKTOP_CONTRACT,'pairing_id'=>$pair['pairing_id'],'operation'=>$op,'data'=>$data]);
