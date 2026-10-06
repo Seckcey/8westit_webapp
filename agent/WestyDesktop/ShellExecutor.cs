@@ -76,7 +76,7 @@ namespace EightWest.Desktop
                     job.Stop();
                     try { if(await Task.WhenAny(drains,Task.Delay(2000))==drains)await drains; } catch { }
                     lock(outputLock) return new ShellResult { state = "unknown", stdout = ShellPolicy.Scrub(stdout.ToString()),
-                        stderr = timeout.IsCancellationRequested ? "Execution stopped or timed out. Effects before Stop may remain." : "Execution could not be confirmed.",
+                        stderr = timeout.IsCancellationRequested ? "Execution stopped or timed out. Effects before Stop may remain." : "Execution could not be confirmed ("+error.GetType().Name+(error is System.ComponentModel.Win32Exception native?":"+native.NativeErrorCode:"")+").",
                         duration_ms = (int)Math.Min(180000, watch.ElapsedMilliseconds), truncated = truncated };
                 }
             }
@@ -90,24 +90,24 @@ namespace EightWest.Desktop
         public ShellProcessJob()
         {
             handle = CreateJobObject(IntPtr.Zero, null);
-            if (handle == IntPtr.Zero) throw new InvalidOperationException("shell_job_unavailable");
+            if (handle == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),"shell_job_unavailable");
             var limits = new ExtendedLimit { BasicLimitInformation = new BasicLimit { LimitFlags = 0x2000 } };
             if (!SetInformationJobObject(handle, 9, ref limits, (uint)Marshal.SizeOf(typeof(ExtendedLimit))))
-            { Dispose(); throw new InvalidOperationException("shell_job_unavailable"); }
+            { var code=Marshal.GetLastWin32Error();Dispose(); throw new System.ComponentModel.Win32Exception(code,"shell_job_unavailable"); }
         }
         public void Assign(Process process)
         {
             lock (sync) if (handle == IntPtr.Zero || !AssignProcessToJobObject(handle, process.Handle))
-            { try { process.Kill(); } catch { } throw new InvalidOperationException("shell_job_unavailable"); }
+            { var code=Marshal.GetLastWin32Error();try { process.Kill(); } catch { } throw new System.ComponentModel.Win32Exception(code,"shell_job_unavailable"); }
         }
         public void Stop() { lock (sync) if (handle != IntPtr.Zero) TerminateJobObject(handle, 125); }
         public void Dispose() { lock (sync) { if (handle != IntPtr.Zero) CloseHandle(handle); handle = IntPtr.Zero; } }
         [StructLayout(LayoutKind.Sequential)] private struct BasicLimit { public long PerProcessUserTimeLimit, PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass, SchedulingClass; }
         [StructLayout(LayoutKind.Sequential)] private struct IoCounters { public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount, ReadTransferCount, WriteTransferCount, OtherTransferCount; }
         [StructLayout(LayoutKind.Sequential)] private struct ExtendedLimit { public BasicLimit BasicLimitInformation; public IoCounters IoInfo; public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed; }
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CreateJobObject(IntPtr attributes, string name);
-        [DllImport("kernel32.dll")] private static extern bool SetInformationJobObject(IntPtr job, int type, ref ExtendedLimit info, uint length);
-        [DllImport("kernel32.dll")] private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr CreateJobObject(IntPtr attributes, string name);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetInformationJobObject(IntPtr job, int type, ref ExtendedLimit info, uint length);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
         [DllImport("kernel32.dll")] private static extern bool TerminateJobObject(IntPtr job, uint code);
         [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
     }

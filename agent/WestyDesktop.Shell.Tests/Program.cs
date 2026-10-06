@@ -38,7 +38,7 @@ internal static class Program
                 var executor=new ShellExecutor(policy);
                 var diagnostic=json.Deserialize<Fixture[]>(File.ReadAllText(args[0]))[0];
                 var observed=await executor.Execute(Command(diagnostic.script,diagnostic.plan),CancellationToken.None);
-                Check(observed.state=="completed"&&observed.exit_code==0&&observed.stdout.Contains("WorkingSet64"),"actual compiled diagnostic runs with expected bounded fields");
+                Check(observed.state=="completed"&&observed.exit_code==0&&observed.stdout.Contains("WorkingSet64"),"actual compiled diagnostic runs with expected bounded fields: "+json.Serialize(observed));
                 var result=await executor.Execute(Command("'synthetic output'; [Console]::Error.WriteLine('synthetic stderr')"),CancellationToken.None);
                 Check(result.state=="completed"&&result.exit_code==0&&result.stdout.Contains("synthetic output")&&result.stderr.Contains("synthetic stderr"),"actual streams and exit code");
                 result=await executor.Execute(Command("throw 'expected failure'"),CancellationToken.None);

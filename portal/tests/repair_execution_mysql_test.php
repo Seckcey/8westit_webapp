@@ -8,6 +8,7 @@ if (!$host || !preg_match('/^milepost_[a-z0-9_]*test[a-z0-9_]*$/',(string)$base)
 $schema=$base.'_repair_'.bin2hex(random_bytes(3));
 $root=sys_get_temp_dir().'/mp-repair-'.bin2hex(random_bytes(6));
 mkdir($root.'/lib',0700,true); mkdir($root.'/config',0700,true);
+mkdir($root.'/resources',0700);copy(__DIR__.'/../resources/endpoint-shell-policy.json',$root.'/resources/endpoint-shell-policy.json');
 foreach (glob(__DIR__.'/../lib/*.php') as $file) copy($file,$root.'/lib/'.basename($file));
 if(is_dir(__DIR__.'/../lib/tenant_ai')){
     mkdir($root.'/lib/tenant_ai',0700);
@@ -343,7 +344,7 @@ for($i=20001;$i<=20004;$i++) {
  $p->prepare("INSERT INTO jobs (id,agent_id,job_type,payload,status,picked_at,finished_at) VALUES (?,1,'powershell',?,'expired',?,?)")->execute([$i,$payload,$picked,$picked]);
  $m['jobs'][$i]=['sha256'=>hash('sha256',$payload),'picked_at'=>$picked,'description'=>'Synthetic reviewed task'];
 }
-mkdir($root.'/resources',0700,true);
+if(!is_dir($root.'/resources'))mkdir($root.'/resources',0700,true);
 file_put_contents($root.'/resources/repair_reconciliation_20260917.json',json_encode($m));
 $GLOBALS['CONFIG']['repair_reconciliation']=['enabled'=>true];
 function closeout_review(int $id): string {

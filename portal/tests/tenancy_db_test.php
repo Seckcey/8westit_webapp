@@ -427,6 +427,9 @@ $ddl = [
     "CREATE TABLE desktop_interactive_actions (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE desktop_interactive_events (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE desktop_interactive_sessions (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE endpoint_shell_actions (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE endpoint_shell_preferences (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE endpoint_shell_presence (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     // New repair tables remain tenant-owned in the preflight's full-schema fixture.
     "CREATE TABLE repair_reconciliations (job_id INT PRIMARY KEY, tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE repair_executions (generation BIGINT PRIMARY KEY,
@@ -487,7 +490,7 @@ foreach (['westy_tenant_policies','westy_automatic_intake','westy_automatic_queu
         mp_pool_preflight_decide($policyOwners,'single')['ok']===false && $policyOwners['foreign_owner_rows']>0);
     $pdo->exec("DELETE FROM $policyTable");
 }
-foreach (['desktop_interactive_actions','desktop_interactive_events','desktop_interactive_sessions'] as $desktopTable) {
+foreach (['desktop_interactive_actions','desktop_interactive_events','desktop_interactive_sessions','endpoint_shell_actions','endpoint_shell_preferences','endpoint_shell_presence'] as $desktopTable) {
     $pdo->exec("INSERT INTO $desktopTable (tenant_id) VALUES (2)");
     $desktopOwners=mp_pool_preflight_snapshot($pdo);
     t('pool preflight SQL: foreign desktop authority/evidence prevents house rollback: '.$desktopTable,
