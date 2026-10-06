@@ -1,5 +1,9 @@
 <?php
-/** CLI only; plan by default. Applying requires the hash of the reviewed current plan. */
+/**
+ * Manual operator CLI; never install a recurring schedule for access changes.
+ * EC2 usage: php /srv/8west/apps/milepost/current/cron/customer_subject_access.php --action=...
+ * Plan by default. Applying requires the hash of the reviewed current plan.
+ */
 declare(strict_types=1);
 if(PHP_SAPI!=='cli')exit(2);
 require_once __DIR__.'/../lib/bootstrap.php';

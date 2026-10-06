@@ -19,20 +19,24 @@ function mp_ca_plan(PDO $pdo,array $request,bool $lock=false): array
     $q=$pdo->prepare("SELECT id,slug FROM tenants WHERE slug=? AND status='active'".$suffix);
     $q->execute([$request['provider_slug']]);$tenant=$q->fetch(PDO::FETCH_ASSOC);
     if(!$tenant)throw new RuntimeException('Active provider unavailable');
-    $q=$pdo->prepare("SELECT id FROM users WHERE tenant_id=? AND id=? AND role='admin' AND is_active=1".$suffix);
+    $q=tenant_prepare($pdo,"SELECT id FROM users WHERE tenant_id=? AND id=? AND role='admin' AND is_active=1".$suffix,(int)$tenant['id']);
     $q->execute([$tenant['id'],$request['actor_user_id']]);
     if(!$q->fetchColumn())throw new RuntimeException('Active provider administrator required');
-    $q=$pdo->prepare('SELECT c.*,b.identity_tenant_slug AS customer_identity_tenant_slug FROM clients c
-        JOIN managed_customer_identity_bindings b ON b.tenant_id=c.tenant_id AND b.suite_customer_id=c.suite_customer_id
-        WHERE c.tenant_id=? AND c.suite_customer_id=?'.$suffix);
-    $q->execute([$tenant['id'],$request['customer_id']]);$clients=$q->fetchAll(PDO::FETCH_ASSOC);
+    $q=tenant_prepare($pdo,'SELECT c.*,b.identity_tenant_slug AS customer_identity_tenant_slug FROM clients c
+        JOIN managed_customer_identity_bindings b ON b.tenant_id=? AND b.suite_customer_id=c.suite_customer_id
+        WHERE c.tenant_id=? AND c.suite_customer_id=?'.$suffix,(int)$tenant['id']);
+    $q->execute([$tenant['id'],$tenant['id'],$request['customer_id']]);$clients=$q->fetchAll(PDO::FETCH_ASSOC);
     if(count($clients)!==1 || mp_house_reclaim_client_row_reserved($clients[0]))throw new RuntimeException('Exact active customer binding required');
     $client=$clients[0];
-    if($request['action']==='grant')mp_cp_binding($pdo,mp_cp_config(cfg('customer_portal',[])),
-        ['provider_slug'=>$request['provider_slug'],'customer_id'=>$request['customer_id'],
-            'identity_tenant_slug'=>$client['customer_identity_tenant_slug'],'role'=>$request['customer_role'],
-            'subject'=>$request['subject'],'session_version'=>$request['session_version']],$lock);
-    $q=$pdo->prepare('SELECT * FROM customer_subject_access WHERE tenant_id=? AND customer_id=? AND issuer_subject=?'.$suffix);
+    if($request['action']==='grant'){
+        $bound=tenant_bound();
+        try{tenant_unbind();mp_cp_binding($pdo,mp_cp_config(cfg('customer_portal',[])),
+            ['provider_slug'=>$request['provider_slug'],'customer_id'=>$request['customer_id'],
+                'identity_tenant_slug'=>$client['customer_identity_tenant_slug'],'role'=>$request['customer_role'],
+                'subject'=>$request['subject'],'session_version'=>$request['session_version']],$lock);}
+        finally{if($bound!==null)tenant_bind($bound);else tenant_unbind();}
+    }
+    $q=tenant_prepare($pdo,'SELECT * FROM customer_subject_access WHERE tenant_id=? AND customer_id=? AND issuer_subject=?'.$suffix,(int)$tenant['id']);
     $q->execute([$tenant['id'],$request['customer_id'],$request['subject']]);$before=$q->fetch(PDO::FETCH_ASSOC);
     if($request['action']==='revoke' && !$before)throw new RuntimeException('No customer access to revoke');
     if($before && (int)$before['client_id']!==(int)$client['id'])throw new RuntimeException('Customer access binding changed');
@@ -56,20 +60,20 @@ function mp_ca_apply(PDO $pdo,array $request,string $expected): array
         $plan=mp_ca_plan($pdo,$request,true);
         if(!hash_equals($plan['sha256'],$expected))throw new RuntimeException('Customer access plan changed; review a fresh plan');
         if($plan['previous_generation']===0) {
-            $q=$pdo->prepare('INSERT INTO customer_subject_access(reference,tenant_id,client_id,customer_id,issuer_subject,
+            $q=tenant_prepare($pdo,'INSERT INTO customer_subject_access(reference,tenant_id,client_id,customer_id,issuer_subject,
                 identity_tenant_slug,identity_role,customer_role,generation,status,changed_by_user_id,reason)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',$plan['tenant_id']);
             $q->execute([$plan['reference'],$plan['tenant_id'],$plan['client_id'],$request['customer_id'],$request['subject'],
                 $request['identity_tenant_slug'],$request['identity_role'],$request['customer_role'],$plan['generation'],$plan['status'],$request['actor_user_id'],$request['reason']]);
         } else {
-            $q=$pdo->prepare('UPDATE customer_subject_access SET identity_tenant_slug=?,identity_role=?,customer_role=?,generation=?,status=?,
-                changed_by_user_id=?,reason=?,updated_at=UTC_TIMESTAMP() WHERE reference=? AND tenant_id=? AND generation=?');
+            $q=tenant_prepare($pdo,'UPDATE customer_subject_access SET identity_tenant_slug=?,identity_role=?,customer_role=?,generation=?,status=?,
+                changed_by_user_id=?,reason=?,updated_at=UTC_TIMESTAMP() WHERE reference=? AND tenant_id=? AND generation=?',$plan['tenant_id']);
             $q->execute([$request['identity_tenant_slug'],$request['identity_role'],$request['customer_role'],$plan['generation'],$plan['status'],
                 $request['actor_user_id'],$request['reason'],$plan['reference'],$plan['tenant_id'],$plan['previous_generation']]);
             if($q->rowCount()!==1)throw new RuntimeException('Customer access changed during update');
         }
         // The schema writes one immutable event as part of the same transaction.
-        $q=$pdo->prepare('SELECT COUNT(*) FROM customer_subject_access_events WHERE reference=? AND tenant_id=? AND generation=?');
+        $q=tenant_prepare($pdo,'SELECT COUNT(*) FROM customer_subject_access_events WHERE reference=? AND tenant_id=? AND generation=?',$plan['tenant_id']);
         $q->execute([$plan['reference'],$plan['tenant_id'],$plan['generation']]);
         if((int)$q->fetchColumn()!==1)throw new RuntimeException('Customer access audit unavailable');
         $pdo->commit();return ['reference'=>$plan['reference'],'generation'=>$plan['generation'],'status'=>$plan['status'],'plan_sha256'=>$plan['sha256']];

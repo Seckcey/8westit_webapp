@@ -78,38 +78,51 @@ function mp_ca_provider_allowed(PDO $pdo,array $config,array $row): bool
 function mp_ca_list(PDO $pdo,array $config,array $actor): array
 {
     mp_ca_actor($actor); mp_cp_authorized($actor);
-    $q=$pdo->prepare("SELECT g.*,t.slug AS provider_slug,b.identity_tenant_slug AS customer_identity_tenant_slug
-        FROM customer_subject_access g JOIN tenants t ON t.id=g.tenant_id AND t.status='active'
-        JOIN clients c ON c.tenant_id=g.tenant_id AND c.id=g.client_id AND c.suite_customer_id=g.customer_id
-        JOIN managed_customer_identity_bindings b ON b.tenant_id=g.tenant_id AND b.suite_customer_id=g.customer_id
-        WHERE g.issuer_subject=? AND g.identity_tenant_slug=? AND g.identity_role=? AND g.status='active'
-        ORDER BY g.reference LIMIT 51");
-    $q->execute([$actor['subject'],$actor['identity_tenant_slug'],$actor['role']]);
-    $rows=$q->fetchAll(PDO::FETCH_ASSOC);
-    if(count($rows)>50)throw new CustomerPortalRefused('customer_access_unavailable',503);
-    $items=[];
-    foreach($rows as $row) {
-        if(!mp_ca_provider_allowed($pdo,$config,$row))continue;
-        $scope=['provider_slug'=>$row['provider_slug'],'customer_id'=>$row['customer_id'],
-            'identity_tenant_slug'=>$row['customer_identity_tenant_slug'],'role'=>$row['customer_role'],
-            'subject'=>$actor['subject'],'session_version'=>$actor['session_version'],
-            'access'=>['reference'=>$row['reference'],'generation'=>(int)$row['generation'],
-                'identity_tenant_slug'=>$actor['identity_tenant_slug'],'identity_role'=>$actor['role']]];
-        // Includes managed-provider/customer lifecycle and exact business binding checks.
-        try { mp_cp_binding($pdo,$config,$scope); }
-        catch(CustomerPortalRefused) { continue; }
-        unset($scope['subject'],$scope['session_version']);
-        $items[]=$scope;
-    }
-    mp_cp_authorized($actor);
-    return ['items'=>$items];
+    // The global provider registry supplies candidates only. Every membership
+    // read still uses one explicit tenant and the verified subject/original role.
+    $providers=$pdo->query("SELECT id,slug AS provider_slug FROM tenants WHERE status='active' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+    $bound=tenant_bound();
+    try {
+        tenant_unbind();
+        $rows=[];
+        foreach($providers as $provider){
+            $tenant=(int)$provider['id'];
+            $found=tenant_scope($tenant,static function()use($pdo,$config,$actor,$provider,$tenant):array{
+                if(!mp_ca_provider_allowed($pdo,$config,$provider))return [];
+                return tenant_query($pdo,"SELECT g.*,b.identity_tenant_slug AS customer_identity_tenant_slug
+                    FROM customer_subject_access g
+                    JOIN clients c ON c.tenant_id=? AND c.id=g.client_id AND c.suite_customer_id=g.customer_id
+                    JOIN managed_customer_identity_bindings b ON b.tenant_id=? AND b.suite_customer_id=g.customer_id
+                    WHERE g.tenant_id=? AND g.issuer_subject=? AND g.identity_tenant_slug=? AND g.identity_role=? AND g.status='active'
+                    ORDER BY g.reference LIMIT 51",[$tenant,$tenant,$tenant,$actor['subject'],$actor['identity_tenant_slug'],$actor['role']],$tenant)->fetchAll(PDO::FETCH_ASSOC);
+            });
+            foreach($found as $row)$rows[]=$row+['provider_slug'=>$provider['provider_slug']];
+            if(count($rows)>50)throw new CustomerPortalRefused('customer_access_unavailable',503);
+        }
+        usort($rows,static fn(array $a,array $b):int=>strcmp($a['reference'],$b['reference']));
+        $items=[];
+        foreach($rows as $row) {
+            $scope=['provider_slug'=>$row['provider_slug'],'customer_id'=>$row['customer_id'],
+                'identity_tenant_slug'=>$row['customer_identity_tenant_slug'],'role'=>$row['customer_role'],
+                'subject'=>$actor['subject'],'session_version'=>$actor['session_version'],
+                'access'=>['reference'=>$row['reference'],'generation'=>(int)$row['generation'],
+                    'identity_tenant_slug'=>$actor['identity_tenant_slug'],'identity_role'=>$actor['role']]];
+            // Includes managed-provider/customer lifecycle and exact business binding checks.
+            try { mp_cp_binding($pdo,$config,$scope); }
+            catch(CustomerPortalRefused) { continue; }
+            unset($scope['subject'],$scope['session_version']);
+            $items[]=$scope;
+        }
+        mp_cp_authorized($actor);
+        return ['items'=>$items];
+    } finally {if($bound!==null)tenant_bind($bound);else tenant_unbind();}
 }
 
 function mp_ca_recheck(PDO $pdo,array $scope,int $tenant,int $client,bool $lock=false): void
 {
     if(!array_key_exists('access',$scope))return;
     $access=mp_ca_access($scope['access']);
-    $q=$pdo->prepare('SELECT * FROM customer_subject_access WHERE tenant_id=? AND client_id=? AND customer_id=? AND reference=?'.($lock?' FOR UPDATE':''));
+    $q=tenant_prepare($pdo,'SELECT * FROM customer_subject_access WHERE tenant_id=? AND client_id=? AND customer_id=? AND reference=?'.($lock?' FOR UPDATE':''),$tenant);
     $q->execute([$tenant,$client,$scope['customer_id'],$access['reference']]);
     $row=$q->fetch(PDO::FETCH_ASSOC);
     if(!$row || $row['status']!=='active' || (int)$row['generation']!==$access['generation']
@@ -124,7 +137,11 @@ function mp_ca_bind_receipt(PDO $pdo,string $table,int $id,array $scope): void
     if(!array_key_exists('access',$scope))return;
     if(!$pdo->inTransaction() || !in_array($table,['customer_device_operations','customer_portal_enrollments','customer_security_orders'],true))
         throw new LogicException('Customer access receipt requires its original transaction');
-    $q=$pdo->prepare('UPDATE '.$table.' SET customer_access_json=? WHERE tenant_id=? AND id=? AND customer_access_json IS NULL');
+    $q=match($table){
+        'customer_device_operations'=>tenant_prepare($pdo,'UPDATE customer_device_operations SET customer_access_json=? WHERE tenant_id=? AND id=? AND customer_access_json IS NULL',$scope['tenant_id']),
+        'customer_portal_enrollments'=>tenant_prepare($pdo,'UPDATE customer_portal_enrollments SET customer_access_json=? WHERE tenant_id=? AND id=? AND customer_access_json IS NULL',$scope['tenant_id']),
+        'customer_security_orders'=>tenant_prepare($pdo,'UPDATE customer_security_orders SET customer_access_json=? WHERE tenant_id=? AND id=? AND customer_access_json IS NULL',$scope['tenant_id']),
+    };
     $q->execute([mp_ca_receipt_json($scope),$scope['tenant_id'],$id]);
     if($q->rowCount()!==1)throw new CustomerPortalRefused('customer_access_changed',403);
 }
