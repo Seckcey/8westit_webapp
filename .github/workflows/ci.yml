@@ -1010,6 +1010,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Required ConPTY runtime lifecycle failed' }
           } finally { Write-EndpointProcessSnapshot 'after-runtime-tests' }
       - name: Prove private storage under actual SYSTEM on this disposable runner
+        if: ${{ !cancelled() }}
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'

@@ -624,8 +624,10 @@ internal static class Program
                 var quote = pidFile.Replace("'", "''");
                 var childStartedAt = DateTime.UtcNow;
                 await runtime.StartProcess("tree", Command("[Console]::WriteLine('synthetic-before-child-launch'); " + StartSyntheticChild(root)
-                    + "[IO.File]::WriteAllText('" + quote + "',[string]$child.Id); [Threading.Thread]::Sleep(90000)"), root, false, false, CancellationToken.None);
-                await Until(runtime, "tree", r => File.Exists(pidFile));
+                    + "[IO.File]::WriteAllText('" + quote + "',[string]$child.Id); [Console]::WriteLine('synthetic-descendant-published'); [Threading.Thread]::Sleep(90000)"), root, false, false, CancellationToken.None);
+                // Existence is visible before WriteAllText closes its handle.
+                // Publish only after that synchronous write has completed.
+                await Until(runtime, "tree", r => Output(r).Contains("synthetic-descendant-published"));
                 Check(File.Exists(pidFile), "synthetic descendant started");
                 var childPid = int.Parse(File.ReadAllText(pidFile));
                 using (var child = Process.GetProcessById(childPid))
