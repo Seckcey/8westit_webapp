@@ -6,24 +6,32 @@ candidate, authorize installation, publish a release, or change a fleet target.
 Historical private acceptance records and their original source identities remain
 unchanged.
 
-The ordinary-session launch repair is a separate candidate: agent **1.26.7**,
-MSI **1.26.7.0**, companion **0.1.3**. Its implementation intentionally leaves the
-closed policy and trusted checker below pinned to the old **1.26.6** source.
-They cannot sign the repair as-is. After the functional head is frozen, a separate
-review must regenerate the complete ordered raw delta, ancestry, per-file
-inventory and full/native archive digests, then update the independently reviewed
-checker constants and candidate versions together. The unchanged Safeharbor
-source must still be verified, and the coordinator must supply a truthful current
-readiness record bound to the newly reviewed pair. Genuine standing human and AI
+The ordinary-session launch repair is frozen at
+`8b3799ff1a46871908ca4876652a34253209bd08`: agent **1.26.7**,
+MSI **1.26.7.0**, companion **0.1.3**. This separate admission updates the complete
+ordered raw delta, ancestry, per-file inventory and full/native archive digests,
+the independently reviewed checker constants and the literal workflow checkouts
+together. It includes every intervening signing-policy change; it does not reuse
+the earlier 105-path inventory. The unchanged Safeharbor source was independently
+remeasured. The coordinator must supply a truthful current readiness record bound
+to the newly reviewed pair. Genuine standing human and AI
 material approvals retain their original provenance and times when their scope
 and material fingerprint are unchanged. New coordinator source, execution and
 readiness timestamps must record actual reviews; never rewrite an old receipt or
 invent a fresh human decision. Signing activation remains a distinct
-release-owner action under the existing authorization; this implementation
-performs none of those admission or activation changes.
+release-owner action under the existing authorization. This admission was prepared
+and independently reviewed with activation closed before the execution review below.
 
-The committed policy starts with `signingAuthorized: false` and
-`executionApproval`, `backendReadyReceipt` and `expiresAtUtc` all null. CI uses
+The default closed policy has `signingAuthorized: false` and
+`executionApproval`, `backendReadyReceipt` and `expiresAtUtc` all null. The current
+reviewed window enables only this frozen pair from **2026-10-07 20:06:01 UTC** to
+**2026-10-08 00:06:01 UTC**. The approval is the coordinator's actual exact-source
+and execution review under Frankie's standing release/repair authorization;
+it is not a new human approval timestamp. Its backend attestation records actual
+verification at **2026-10-07 19:58:42 UTC** and the exact candidate pair. Dispatch
+still requires the normal review, CI, merge, live-main and private-lane checks.
+The release owner closes the four activation fields after the reviewed operation.
+CI uses
 synthetic approvals only inside refusal tests. No test enables the committed policy,
 obtains an OIDC signing identity, installs certificates, or dispatches signing.
 
@@ -31,11 +39,25 @@ obtains an OIDC signing identity, installs certificates, or dispatches signing.
 
 | Source | Reviewed baseline | Frozen candidate | Changed paths |
 |---|---|---|---:|
-| Milepost | `054210ee23b012eebfc807793c1643bba8faf363` | `ae18462e885dd60f3c90b4bcf59b1f42eda27017` | 105 |
+| Milepost | `054210ee23b012eebfc807793c1643bba8faf363` | `8b3799ff1a46871908ca4876652a34253209bd08` | 120 |
 | Safeharbor | `e8009b62e9807296670f38727d4778f9d442bb51` | `c7c87f2a59e29cdd76e0a2c63a0bdd95c6bdbd26` | 28 |
 
-The installer contains agent **1.26.6**, MSI **1.26.6.0**, and companion **0.1.2**.
+The candidate declares agent **1.26.7**, MSI **1.26.7.0**, and companion **0.1.3**.
 Actual executable ProductVersion must also include the exact Milepost commit.
+
+The complete Milepost ancestry contains forty ordered records and nine merges.
+Its canonical evidence uses these exact SHA-256 values:
+
+| Evidence | SHA-256 |
+|---|---|
+| Raw delta | `6f2f414c4fc8873d0ae44b590cc8328e051895a6abb49800ee19741744ec6f12` |
+| Ancestry | `a43ebb0eb9a465538b7816fb76f6e6b6297b700920d65ddb75b69f39e406d9aa` |
+| Per-file inventory | `71fba9c689522c4761bfe0a0ddf4fee03017960b08034be2c5498926d52e63f5` |
+| Full source archive | `759fdda3a7e006e57caffe24a908afa1dd7038502dad45060949d2f0a1e7f29f` |
+| Native source archive | `729eaa5b19db3c26387d8cae1bd7fe7b6e326680c2b083f25de40cb95bbfe5f2` |
+
+Safeharbor retains all 28 records and full source archive
+`744ab0c9821aa8a133b551bfe741e4429a7840f5eb936aa608699115a99f7ca1`.
 
 `Test-PrivateAcceptanceCandidate.ps1` contains trusted constants independent of
 the mutable JSON policy: repository, base/head, counts, complete raw Git delta,
@@ -72,7 +94,10 @@ material approval and authenticated server/service probes before enabling signin
 The previous material approval is not inherited by a changed prompt/provider
 fingerprint. An installed v2 endpoint is not required to attest server readiness:
 signed installation and real user/SYSTEM/browser/native/background-alert acceptance
-follow signing and remain separate gates.
+follow signing and remain separate acceptance outcomes. Frankie took ownership of
+installation and later live command, browser, desktop, Stop and alert-repair checks.
+He accepted the successful 1.26.5 backup capture and expressly waived separate
+backup verification. This admission does not reinstate those assistant gates.
 
 `backendReadyReceipt` is a closed object with exactly:
 
@@ -192,7 +217,23 @@ checks still run after the payload comparison.
 
 ## Validation
 
-The frozen product passed full manual CI
+The 1.26.7 admission passed 181 policy refusal checks, 47 payload checks and
+47 runtime checks on both Windows PowerShell 5.1 and PowerShell 7. Runtime checks
+included the retained signed executable and both exact notice forms. Eight Node
+workflow tests and nineteen documentation/hygiene checks passed. Actual clean
+frozen-source checks regenerated and matched both Milepost archives in both
+PowerShell runtimes, with activation disabled; they also validated the genuine
+source-bound backend attestation's structure and current age without fetching or
+claiming new live backend proof. Source inventories independently matched the
+coordinator's review.
+
+The refusal fixtures explicitly reject the previous candidate, its old versions
+or backend binding, and omission of an intervening signing-policy path even when
+the mutable inventory digests are recomputed. The expanded ancestry changes the
+position of merge records; the missing-parent fixture now removes a parent from
+each of the nine actual merges and requires refusal for every case.
+
+The historical 1.26.6 frozen product passed full manual CI
 [37594991505](https://github.com/Seckcey/8westit_webapp/actions/runs/37594991505):
 Windows2025 native128 and actualSYSTEM60, Windows2022 native124 and agent919,
 database isolation, repository guards and unsigned installer upgrade/rollback and
@@ -258,7 +299,7 @@ and47payload checks. Eight Node workflow tests passed. These checks do not downl
 build, sign, install, change frozen source/policy/workflow bytes, or establish
 hosted signed-artifact acceptance.
 
-## Verified private artifact and closed signing window
+## Historical 1.26.6 verified artifact and closed signing window
 
 Private signing run [37665152606](https://github.com/Seckcey/8westit_webapp/actions/runs/37665152606)
 completed successfully from trusted main `0608aaaf22b3fab96341ef4276ef4b0d1153fc6f`
@@ -276,14 +317,15 @@ the MSI hash stayed unchanged. Both source archives matched their reviewed
 hashes. The actual upstream runtime retained its pinned bytes and valid OpenAI
 signature; the retained notices are exactly the CRLF pair documented above.
 
-The temporary signing authorization is returned to its existing disabled state:
+After that historical run, its temporary signing authorization was returned to the disabled state:
 `signingAuthorized=false` and the three execution fields are null. Source
 inventories, workflow and trust checks are unchanged. Genuine authorization and
 readiness timestamps remain in the signed-run receipt and Git history; closure
 does not renew them.
 
 This is a verified private artifact, not fleet publication or laptop acceptance.
-The current-installation recovery backup's independent verification, human-visible
-installation and real user/service/browser/native/Stop/background-repair acceptance
-remain separate gates. The artifact receipt retains `shippingRelease=false` and
+Separate recovery-backup verification was later waived by Frankie; successful
+backup capture was accepted. Installation and real user/service/browser/native/
+Stop/background-repair acceptance are now user-owned. This historical artifact
+does not establish acceptance of the 1.26.7 repair. The artifact receipt retains `shippingRelease=false` and
 `installationAuthorized=false`.
