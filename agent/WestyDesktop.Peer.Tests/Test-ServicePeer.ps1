@@ -48,6 +48,9 @@ function Run-Client([string] $Mode, [string[]] $Extra = @(), [switch] $Async) {
     $child = Start-Process -FilePath $companionExe -ArgumentList $arguments -Credential $credential -LoadUserProfile `
         -WorkingDirectory $work -WindowStyle Hidden -PassThru -RedirectStandardOutput $outPath -RedirectStandardError $errPath
     $children.Add($child)
+    # Windows PowerShell's redirected Start-Process object needs its native
+    # handle retained before exit for a reliable ExitCode after WaitForExit.
+    $null = $child.Handle
     if ($Async) { return $child }
     Complete-Client $child $tag
 }
@@ -56,7 +59,8 @@ function Complete-Client([System.Diagnostics.Process] $Child, [string] $Tag) {
     $Child.Refresh()
     Get-Content -LiteralPath (Join-Path $work ($Tag + '.out'))
     Get-Content -LiteralPath (Join-Path $work ($Tag + '.err'))
-    if ($Child.ExitCode -ne 0) { throw "Standard-user $Tag test failed." }
+    if ($null -eq $Child.ExitCode) { throw "Standard-user $Tag exit code unavailable." }
+    if ($Child.ExitCode -ne 0) { throw "Standard-user $Tag test failed (exit code $($Child.ExitCode))." }
 }
 
 try {
