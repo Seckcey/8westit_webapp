@@ -56,7 +56,7 @@ test('emergency block is limited to the retired operations namespace', () => {
 
 test('release policy refuses public operational artifacts while retaining ordinary files', { skip: !bash }, () => {
   const script = 'source tools/deploy/lib.sh; if mp_ext_is_forbidden "$1"; then printf denied; else printf allowed; fi';
-  for (const file of [...retired, 'PUBLIC/MC-TUNNEL-KIT/again.txt', 'public/backup.service', 'public/nested/backup.service']) {
+  for (const file of [...retired, 'public/mc-tunnel-kit', 'PUBLIC/MC-TUNNEL-KIT/again.txt', 'public/backup.service', 'public/nested/backup.service']) {
     assert.equal(checked(bash, ['-c', script, 'policy-test', file], REPO_ROOT), 'denied', file);
   }
   for (const file of ['public/login.php', 'public/api/jobs.php', 'public/assets/site.css', 'public/assets/vendor/README.md', 'resources/ordinary.ps1']) {

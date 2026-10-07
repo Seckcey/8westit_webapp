@@ -41,7 +41,7 @@ mp_ext_is_forbidden() { # <path> [baseline]
     # Retired operational namespace and service units must never be added to a
     # public tree again. Keep these valid as baseline/deletion paths so the
     # canonical release can remove old files and preserve rollback evidence.
-    public/mc-tunnel-kit/*|public/*.service) [[ "${2:-}" != baseline ]]; return ;;
+    public/mc-tunnel-kit|public/mc-tunnel-kit/*|public/*.service) [[ "${2:-}" != baseline ]]; return ;;
     *) return 1 ;;
   esac
 }
