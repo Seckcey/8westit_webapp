@@ -61,13 +61,19 @@ follow signing and remain separate gates.
 `backendReadyReceipt` is a closed object with exactly:
 
 - `kind`: `westy-private-backend-readiness`.
-- `verifiedBy`: `codex:local:01a0d6b7-18cb-7741-bc4c-5189ff6a2b24`.
+- `verifiedBy`: `codex:local:01a11706-186d-7ed3-a321-f68b628eef03`.
 - `verifiedAtUtc`: the root coordinator's actual verification instant in explicit
   UTC, no future value and strictly less than24hours old at each admission.
 - `evidenceSha256`: lowercase64hex digest of the private readiness evidence.
 - `evidenceReference`: exactly `sha256:` followed by that same digest. No URL,
   configuration, backup path, credential or customer data belongs here.
 - `milepostSourceCommit` and `safeharborSourceCommit`: exactly the frozen pair above.
+
+Frankie designated this coordinator on October 7, 2026, and the former coordinator
+recorded the ownership handoff. Only the new identity can attest readiness;
+the retired `codex:local:01a0d6b7-18cb-7741-bc4c-5189ff6a2b24` identity is rejected.
+The handoff does not renew an approval, establish backend readiness or enable
+signing. Fresh evidence and the separate execution authorization remain required.
 
 This is the coordinator's attestation, not a new human approval time and not proof
 independently fetched by the checker. The checker enforces structure, freshness

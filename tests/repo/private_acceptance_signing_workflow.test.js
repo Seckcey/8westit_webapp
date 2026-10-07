@@ -20,7 +20,7 @@ test('private authorization pins the complete reviewed source pair and defaults 
   } else {
     assert.deepEqual(Object.keys(policy.executionApproval).sort(), ['approvedAtUtc', 'approvedBy', 'reference']);
     assert.deepEqual(Object.keys(policy.backendReadyReceipt).sort(), ['evidenceReference', 'evidenceSha256', 'kind', 'milepostSourceCommit', 'safeharborSourceCommit', 'verifiedAtUtc', 'verifiedBy']);
-    assert.equal(policy.backendReadyReceipt.verifiedBy, 'codex:local:01a0d6b7-18cb-7741-bc4c-5189ff6a2b24');
+    assert.equal(policy.backendReadyReceipt.verifiedBy, 'codex:local:01a11706-186d-7ed3-a321-f68b628eef03');
     assert.equal(policy.backendReadyReceipt.evidenceReference, 'sha256:' + policy.backendReadyReceipt.evidenceSha256);
     const duration = Date.parse(policy.expiresAtUtc) - Date.parse(policy.executionApproval.approvedAtUtc);
     assert.ok(duration > 0 && duration <= 86400000);
@@ -97,7 +97,7 @@ test('artifact output follows independent source, signature and extraction verif
 test('real policy helpers reject hostile source, authorization and signature cases without side effects', () => {
   const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
   const output = execFileSync(shell, ['-NoProfile', '-File', path.join(REPO_ROOT, 'agent/signing/PrivateAcceptancePolicy.Tests.ps1')], { encoding: 'utf8' });
-  assert.match(output, /174 private acceptance policy checks passed/);
+  assert.match(output, /175 private acceptance policy checks passed/);
 });
 
 test('trusted main independently pins actual runtime notices and icon inputs', () => {
