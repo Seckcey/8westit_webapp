@@ -101,10 +101,18 @@ portal path invalidates the signature. A signing run does not authorize delivery
 `sign-private-acceptance.yml` is a separate manual, main-only supply lane for
 **8WV-FRANKIE**, not a release or installation workflow. The main-controlled
 `private-acceptance-allowlist.json` starts with `signingAuthorized: false`.
-It admits only candidate `a0b53d50bee6450daa2bfcff7fd6652f7114b202`, directly
-over `e68b28abfd0214a70d356af0dd9f1d43c1a7f427`, with fourteen exact file/blob/mode
-records and a canonical LF source archive digest. The candidate version branch
-is not merged into shipping main. Public targets, pins and delivery remain unchanged.
+Schema 2 admits only Milepost `ae18462e885dd60f3c90b4bcf59b1f42eda27017`
+against baseline `054210ee23b012eebfc807793c1643bba8faf363`, paired with Safeharbor
+`c7c87f2a59e29cdd76e0a2c63a0bdd95c6bdbd26` against
+`e8009b62e9807296670f38727d4778f9d442bb51`. Trusted checker constants pin all 105
+and 28 path/blob/mode/size/digest records, the complete reviewed multi-commit and
+merge ancestry, raw deltas and full archives. The actual Milepost native archive
+is separately measured. Exact review archive bytes use explicit
+`core.autocrlf=true` and `core.eol=crlf`; Git blob hashes retain original bytes.
+The earlier `a0b53d50` over `e68b28ab` fourteen-file candidate is historical;
+its receipts are not rewritten or reused as this candidate's acceptance.
+See [the complete general-runtime private contract](../../docs/WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
+Public targets, pins and delivery remain unchanged by this lane.
 
 As inspected on October 4, GitHub reports no required-reviewer/environment branch
 policy on `milepost-signing`, no main branch protection, and no repository rulesets.
@@ -116,8 +124,15 @@ environment policy, Azure federation, account, certificate profile or trust stor
 Before any execution, the coordinator must separately review the workflow and
 exact candidate, confirm backend readiness and the laptop recovery procedure, and
 approve a main-committed execution receipt. Activation requires an explicit boolean,
-reviewer/reference/time, backend-ready receipt and an expiry at most 24 hours after
-approval. Dispatch requires the exact current main SHA, exact candidate SHA, and
+reviewer/reference/time, a closed root backend attestation and an expiry at most
+24 hours after approval. Backend attestation pins the exact pair, root task identity,
+actual UTC verification less than 24 hours old, and an opaque matching SHA-256
+evidence reference. It is a server-readiness attestation, not a fabricated human
+approval or independently fetched live proof. Actual backend source/schema,
+provider/cleanup/service health and new staff AI-material activation precede
+signing; installed signed endpoint execution acceptance follows it. No circular
+installed-v2 prerequisite or separate command-response signer is introduced.
+Dispatch requires the exact current main SHA, exact candidate SHA, and
 `SIGN PRIVATE 8WV-FRANKIE ONLY`. Preparing or merging the disabled lane grants none
 of that authority. Never enable it merely to exercise CI.
 
@@ -128,19 +143,23 @@ identity, again before building, and before retaining output. The shared
 **Full only**, Production/ArtifactSigning, and the exact candidate commit. Both
 native peers must have valid timestamped signatures and the same actual certificate.
 The full MSI is read/extracted without running Windows Installer, and every payload
-must equal its build input. Vendor files are not re-signed.
+must equal its build input. Trusted main independently measures the actual pinned
+OpenAI executable signature/digest/size and LICENSE/NOTICE hashes, as well as the
+reviewed icon inputs and pinned PE/MSI inspection. Vendor files are not re-signed.
 
 One seven-day Actions artifact contains the verified full MSI, exact native payload,
-signature receipts, source archive and private provenance receipt. Repository-private
+signature receipts, full/native source archives and private provenance receipt. Repository-private
 access is not a cryptographic device lock. It supplies no release, tag, target, pin,
 server transfer, installation, trust change or reboot. Root retains the separate
-unchanged-byte delivery and installation gate. Preserve the verified **full 1.24.0**
-rollback MSI and protected laptop-local identity/configuration. Failed MSI transaction
+unchanged-byte delivery and installation gate. Preserve the root-verified signed
+Full rollback MSI for the actual installed predecessor and protected laptop-local
+identity/configuration. Failed MSI transaction
 rollback does not authorize post-commit removal/reinstall or automatic downgrade.
 
 `PrivateAcceptancePolicy.Tests.ps1` and the Node workflow tests exercise denial of
 wrong/expired authorization, main drift, changed parents/blobs/modes/path inventory,
-untrusted signatures, missing timestamps and mismatched native signers. They create
+mutually changed policy/delta, stale or foreign backend attestations, untrusted
+signatures, missing timestamps, mismatched native signers and altered runtime/notices/icons. They create
 no certificate and perform no build, login, signing or installation.
 
 The committed authorization can be disabled with null execution fields or enabled
