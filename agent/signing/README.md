@@ -100,19 +100,28 @@ portal path invalidates the signature. A signing run does not authorize delivery
 
 `sign-private-acceptance.yml` is a separate manual, main-only supply lane for
 **8WV-FRANKIE**, not a release or installation workflow. The main-controlled
-`private-acceptance-allowlist.json` starts with `signingAuthorized: false`.
-Schema 2 admits only Milepost `ae18462e885dd60f3c90b4bcf59b1f42eda27017`
+`private-acceptance-allowlist.json` defaults to `signingAuthorized: false`.
+Schema 2 admits only Milepost `8b3799ff1a46871908ca4876652a34253209bd08`
 against baseline `054210ee23b012eebfc807793c1643bba8faf363`, paired with Safeharbor
 `c7c87f2a59e29cdd76e0a2c63a0bdd95c6bdbd26` against
-`e8009b62e9807296670f38727d4778f9d442bb51`. Trusted checker constants pin all 105
+`e8009b62e9807296670f38727d4778f9d442bb51`. Trusted checker constants pin all 120
 and 28 path/blob/mode/size/digest records, the complete reviewed multi-commit and
 merge ancestry, raw deltas and full archives. The actual Milepost native archive
 is separately measured. Exact review archive bytes use explicit
 `core.autocrlf=true` and `core.eol=crlf`; Git blob hashes retain original bytes.
-The earlier `a0b53d50` over `e68b28ab` fourteen-file candidate is historical;
-its receipts are not rewritten or reused as this candidate's acceptance.
+The admitted versions are agent 1.26.7, MSI 1.26.7.0 and companion 0.1.3.
+All forty Milepost ancestry records, including nine merges and intervening signing
+policy repairs, are retained. The earlier 1.26.6 candidate `ae18462e` and
+`a0b53d50` over `e68b28ab` fourteen-file candidate are historical;
+their receipts are not rewritten or reused as this candidate's acceptance.
 See [the complete general-runtime private contract](../../docs/WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
 Public targets, pins and delivery remain unchanged by this lane.
+
+The current coordinator-reviewed window for this pair runs from
+2026-10-07 20:06:01 UTC to 2026-10-08 00:06:01 UTC. It records an actual coordinator
+execution review under the existing human authorization and backend verification
+at 19:58:42 UTC. Normal CI, integration and exact-main checks still precede manual
+dispatch; the release owner closes the window after the reviewed operation.
 
 As inspected on October 4, GitHub reports no required-reviewer/environment branch
 policy on `milepost-signing`, no main branch protection, and no repository rulesets.
@@ -122,7 +131,7 @@ gate**. Do not bypass a configured rule if one is later added. This lane changes
 environment policy, Azure federation, account, certificate profile or trust store.
 
 Before any execution, the coordinator must separately review the workflow and
-exact candidate, confirm backend readiness and the laptop recovery procedure, and
+exact candidate, confirm backend readiness and the owner-approved recovery scope, and
 approve a main-committed execution receipt. Activation requires an explicit boolean,
 reviewer/reference/time, a closed root backend attestation and an expiry at most
 24 hours after approval. Backend attestation pins the exact pair, root task identity,
@@ -130,7 +139,10 @@ actual UTC verification less than 24 hours old, and an opaque matching SHA-256
 evidence reference. It is a server-readiness attestation, not a fabricated human
 approval or independently fetched live proof. Actual backend source/schema,
 provider/cleanup/service health and new staff AI-material activation precede
-signing; installed signed endpoint execution acceptance follows it. No circular
+signing; installed signed endpoint execution acceptance follows it. On October 7,
+Frankie accepted the successful 1.26.5 backup capture, waived separate backup
+verification, and took ownership of installation and the later live checks.
+Those remain user-owned outcomes and are not additional assistant signing gates. No circular
 installed-v2 prerequisite or separate command-response signer is introduced.
 Dispatch requires the exact current main SHA, exact candidate SHA, and
 `SIGN PRIVATE 8WV-FRANKIE ONLY`. Preparing or merging the disabled lane grants none

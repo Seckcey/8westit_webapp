@@ -43,11 +43,12 @@ Separate credential process launches can share a desktop logon SID and are not
 used as evidence of different logons. These are regression checks,
 not installed UI, provider or customer acceptance.
 
-The previously frozen 1.26.6 signing policy remains closed and unchanged. This
-implementation does not admit its own source or authorize signing. After the
-implementation head is frozen, the release owner must separately review the
-new source inventory, independent trusted constants, archives and actual backend
-readiness attestation before using the private lane. See
+The functional source is frozen at `8b3799ff1a46871908ca4876652a34253209bd08`.
+A separate main-controlled admission updates the complete source inventory,
+independent trusted constants, archives and candidate versions for that exact
+head. The functional source does not admit itself. The release owner must review
+the admission and bind actual backend readiness and execution authorization before
+using the private lane. See
 [private admission](WESTY_PRIVATE_GENERAL_ACCEPTANCE.md). Historical release
 evidence below remains tied to its original versions.
 
