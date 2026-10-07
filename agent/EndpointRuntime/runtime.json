@@ -1,0 +1,12 @@
+{
+  "product": "OpenAI Codex",
+  "release": "0.160.1",
+  "source_commit": "d27764b82f7118f674371e6d6e76271d9d606edb",
+  "license": "Apache-2.0",
+  "target": "x86_64-pc-windows-msvc",
+  "filename": "codex.exe",
+  "url": "https://github.com/openai/codex/releases/download/rust-v0.160.1/codex-x86_64-pc-windows-msvc.exe",
+  "sha256": "9e7c59c05cc1ce5677b1f94e835b2ac038ca3be14504e78d558eacdb0ea3f55d",
+  "size": 326875440,
+  "provider_id": "sha256:07de09877567c1c1e3a1dd490a32530d4d34e3366dad44a0223650aa439e9605"
+}

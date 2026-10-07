@@ -1,0 +1,114 @@
+<?php
+/** Real database prepare/activate/Stop, same-actor window discovery and one-use selection. */
+declare(strict_types=1);
+require __DIR__.'/endpoint_terminal_mysql_test.php';
+$policy['screen_read']=true;$policy['computer_use']=true;
+$p->prepare('UPDATE westy_tenant_policies SET capabilities_json=? WHERE tenant_id=1')->execute([json_encode($policy)]);
+$controlInput=static function()use($terminalInput):array{
+    $i=$terminalInput();return array_intersect_key($i,array_flip(['run_id','request_key','conversation_id','origin_channel','device_reference','session_id']))
+        +['intent'=>'Read the synthetic existing browser and native application.','display_name'=>'Synthetic User'];
+};
+$i=$controlInput();$prepared=$shellSvc('control_start',$i);
+dx_check($prepared['state']==='paired'&&$prepared['control_version']===2,'control prepare remains idle until origin saves binding');
+$legacy=$shellNative('poll');dx_check(array_keys($legacy)===['ok','state']&&!isset($legacy['grant']),'lost prepare cannot expose native grant and legacy wire stays unchanged');
+$sample=$shellNative('poll',['clock_version'=>1]);dx_check($sample['desktop_clock']['version']===1&&is_int($sample['desktop_clock']['server_unix_ms']),'opt-in desktop time comes from authenticated pairing response');
+dx_check(dx_denied(fn()=>$shellNative('poll',['clock_version'=>99])),'unsupported clock negotiation refused');
+$shellSvc('control_cancel',$i);
+dx_check($shellSvc('control_activate',$i)['state']==='stopped'&&!isset($shellNative('poll')['grant']),'late activation cannot revive cancelled prepare');
+dx_check($shellSvc('control_start',$i)['state']==='stopped','repeated prepare cannot replay a stopped task');
+$i=$controlInput();$prepared=$shellSvc('control_start',$i);$changed=$i;$changed['run_id']=str_repeat('0',32);
+dx_check(dx_denied(fn()=>$shellSvc('control_activate',$changed)),'different run cannot activate known request key');
+$foreign=$shellScope;$foreign['subject']='t10u13';dx_check(dx_denied(fn()=>$shellSvc('control_activate',$i,$foreign)),'wrong actor cannot activate another pairing');
+dx_check($shellSvc('control_activate',$i)['state']==='consent_pending','second phase releases exactly one task grant');
+$grant=$shellNative('poll',['clock_version'=>1])['grant'];$local=['task_id'=>$grant['task_id'],'epoch'=>$grant['epoch']];
+dx_check($grant['contract']===MP_DESKTOP_CONTROL_V2&&$grant['session_id']===$pair['pairing_id'],'general native grant binds exact current pairing');
+dx_check($shellNative('activate',$local)['state']==='active','ordinary authorized task needs no manual window-start consent');
+$identity=['session_id'=>$pair['pairing_id'],'task_id'=>$grant['task_id']];$request=bin2hex(random_bytes(16));
+$shellSvc('windows',$identity+['request_key'=>$request]);
+dx_check($shellNative('poll')['windows']===true,'native peer receives fresh inventory request');
+$inventory=['inventory_id'=>bin2hex(random_bytes(16)),'observed_at'=>time(),'windows'=>[
+    ['window'=>'123','process_id'=>45,'application'=>'notepad','title'=>'PRIVATE_NATIVE_TITLE'],
+    ['window'=>'456','process_id'=>67,'application'=>'msedge','title'=>'PRIVATE_BROWSER_TITLE']]];
+$shellNative('windows',$local+['request_id'=>$request,'inventory'=>$inventory]);
+$delivered=$shellSvc('observation',$identity+['request_key'=>$request]);
+dx_check($delivered['observation']===$inventory,'exact UIA window inventory delivered once to original task');
+dx_check(!str_contains(json_encode($p->query('SELECT last_observation_json FROM desktop_interactive_sessions')->fetchAll()),'PRIVATE_'),'window titles remain out of durable database');
+dx_check(dx_denied(fn()=>$shellSvc('observation',$identity+['request_key'=>$request])),'inventory receipt cannot replay');
+$choose=$identity+['request_key'=>bin2hex(random_bytes(16)),'inventory_id'=>$inventory['inventory_id'],'window'=>'123','process_id'=>999];
+dx_check(dx_denied(fn()=>$shellSvc('select',$choose)),'invented process ID cannot select observed window');
+$choose['process_id']=45;$queued=$shellSvc('select',$choose);
+$action=$shellNative('poll',['clock_version'=>1])['action'];
+dx_check($action['kind']==='select'&&$action['review_decision']==='ordinary'&&$action['approval_fingerprint']===null,'ordinary window selection is automatic with exact PID and fresh inventory');
+dx_check(!isset($shellNative('poll')['action']),'lost selection response cannot redeliver OS input');
+$observation=['observation_id'=>bin2hex(random_bytes(16)),'observed_at'=>time(),'window'=>'123','process_id'=>45,'application'=>'notepad',
+    'left'=>0,'top'=>0,'width'=>100,'height'=>100,'dpi'=>96,'browser_origin'=>null,'sensitive'=>false,'available'=>true,'reason'=>null,'elements'=>[],
+    'image_png'=>null,'focused_reference'=>null,'complete'=>false];
+$result=['contract'=>MP_DESKTOP_CONTROL_V2,'session_id'=>$pair['pairing_id']]+$local+['action_id'=>$queued['action_id'],
+    'state'=>'executed','reason'=>null,'finished_at'=>time(),'observation'=>$observation];
+$wrong=$result;$wrong['observation']['process_id']=67;dx_check(dx_denied(fn()=>$shellNative('result',$wrong)),'different process cannot provide selection evidence');
+$shellNative('result',$result);$observed=$shellSvc('observation',$identity+['request_key'=>$queued['action_id']]);
+dx_check($observed['observation']['complete']===false&&$observed['observation']['process_id']===45,'incomplete accessibility scan stays explicit and binds selected native process');
+// Review is outside all ownership locks. A genuinely delayed provider does not
+// extend capture age; the native gate requires a new unchanged capture before input.
+$reviewInput=$identity+['request_key'=>bin2hex(random_bytes(16)),'action'=>['observation_id'=>$observation['observation_id'],
+    'kind'=>'click','x'=>20,'y'=>30,'amount'=>null,'text'=>null,'key'=>null,'url'=>null,'effect'=>'Open synthetic navigation']];
+$reviewStarted=time();
+$slowReview=desktop_control_review($p,$shellScope,$binding,$reviewInput,static function()use($p):array{
+    dx_check(!$p->inTransaction(),'independent control review holds no ownership transaction');
+    sleep(16);
+    return ['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Open the requested synthetic navigation.']];
+});
+dx_check(time()-$reviewStarted>=16&&$slowReview['reviewed_at']===$reviewStarted,'review starting against fresh evidence may finish after its original capture expires');
+$enqueue=static function(array $r)use($p,$pair,&$reviewInput):array{return desktop_transaction($p,static function()use($p,$pair,$reviewInput,$r):array{
+    $session=desktop_session($p,$pair['pairing_id'],1,10);return desktop_queue_action($p,$session,$reviewInput,$r);
+});};
+$expired=$slowReview;$expired['valid_until']=time()-1;
+dx_check(dx_denied(fn()=>$enqueue($expired)),'expired review is refused and needs a new observation');
+$queued=$enqueue($slowReview);$action=$shellNative('poll')['action'];
+dx_check($action['observation_id']===$observation['observation_id']&&$action['review_decision']==='ordinary','reviewed binding remains exact for native fresh-capture validation');
+$result=['contract'=>MP_DESKTOP_CONTROL_V2,'session_id'=>$pair['pairing_id']]+$local+['action_id'=>$queued['action_id'],
+    'state'=>'refused','reason'=>'target_changed','finished_at'=>time(),'observation'=>null];
+$shellNative('result',$result);
+// Old evidence is rejected before paid review, and a real over-budget review
+// cannot grant input. Recovery requires a distinct fresh native observation.
+$beforePaid=0;$reviewInput['request_key']=bin2hex(random_bytes(16));
+dx_check(dx_denied(fn()=>desktop_control_review($p,$shellScope,$binding,$reviewInput,static function()use(&$beforePaid):array{
+    $beforePaid++;return ['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Must not be called.']];
+}))&&$beforePaid===0,'expired capture cannot begin another paid review');
+$storeFresh=static function()use($p,$pair,&$observation,&$reviewInput):void{
+    $observation['observation_id']=bin2hex(random_bytes(16));$observation['observed_at']=time();
+    $reviewInput['action']['observation_id']=$observation['observation_id'];$reviewInput['request_key']=bin2hex(random_bytes(16));
+    desktop_transaction($p,static function()use($p,$pair,$observation):void{
+        $session=desktop_session($p,$pair['pairing_id'],1,10);desktop_store_observation($p,$session,$observation,bin2hex(random_bytes(16)));
+    });
+};
+$storeFresh();$timeoutStarted=microtime(true);
+try{
+    desktop_control_review($p,$shellScope,$binding,$reviewInput,static function()use($p):array{
+        dx_check(!$p->inTransaction(),'over-budget review does not hold ownership locks');sleep(41);
+        return ['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Synthetic late review.']];
+    });dx_check(false,'over-budget review accepted');
+}catch(DesktopRefused $error){dx_check($error->reason==='review_timed_out'&&microtime(true)-$timeoutStarted>40,'actual forty-second budget rejects late review');}
+dx_check(!isset($shellNative('poll')['action']),'timed-out review never sends native input');
+$storeFresh();$recovered=desktop_control_review($p,$shellScope,$binding,$reviewInput,static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Fresh requested navigation.']]);
+$queued=$enqueue($recovered);$action=$shellNative('poll')['action'];
+dx_check($action['observation_id']===$observation['observation_id'],'fresh distinct observation and review recover after timeout');
+$result['action_id']=$queued['action_id'];$result['finished_at']=time();$shellNative('result',$result);
+// A Stop arriving on another connection during a new review cannot be overridden.
+desktop_transaction($p,static function()use($p,$pair,$observation):void{
+    $session=desktop_session($p,$pair['pairing_id'],1,10);$fresh=$observation;$fresh['observed_at']=time();desktop_store_observation($p,$session,$fresh,bin2hex(random_bytes(16)));
+});
+$reviewInput['request_key']=bin2hex(random_bytes(16));
+$lateReview=desktop_control_review($p,$shellScope,$binding,$reviewInput,static function()use($host,$schema,$pair):array{
+    $other=new PDO('mysql:host='.$host.';dbname='.$schema.';charset=utf8mb4','root',getenv('MILEPOST_TEST_DB_PASS')?:'',
+        [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+    desktop_transaction($other,static function()use($other,$pair):void{
+        desktop_agent($other,1,1);$session=desktop_session($other,$pair['pairing_id'],1,10);desktop_stop($other,$session,'user_stopped');
+    });
+    return ['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'A late synthetic reply.']];
+});
+dx_check(dx_denied(fn()=>$enqueue($lateReview)),'Stop during policy review prevents late action dispatch');
+$shellSvc('control_cancel',$i);
+dx_check($shellSvc('control_activate',$i)['state']==='stopped'&&$shellNative('poll')['state']==='stopped','late activation and reconnect cannot revive stopped active control');
+$audit=json_encode($p->query('SELECT * FROM desktop_interactive_events')->fetchAll());dx_check(!str_contains($audit,'PRIVATE_'),'central control audit contains no private window titles');
+echo "PASS $checks desktop control v2 database assertions\n";

@@ -97,6 +97,8 @@ Write-Host ("==> Bundling RustDesk {0}: {1} MB  SHA-256 {2} (verified)" -f `
   [math]::Round((Get-Item $rdLocal).Length/1MB,1), $rdValidation.Sha256) -ForegroundColor Gray
 
 Write-Host "==> Packaging MSI" -ForegroundColor Cyan
+$runtimeExe = & (Join-Path $root 'EndpointRuntime/Fetch-Runtime.ps1')
+$runtimeBin = Split-Path -Parent $runtimeExe
 $msi = Join-Path $distDir "EightWestAgent.msi"
 
 # wix build: -arch x64 is load-bearing. ProgramFiles64Folder/component bitness in Product.wxs do NOT
@@ -104,7 +106,7 @@ $msi = Join-Path $distDir "EightWestAgent.msi"
 # resolves (agent exe + bundled installer).
 # -d BundleRustDesk=1 includes the bundled client (direct builds are always self-contained).
 wix build -arch x64 $wxs -ext WixToolset.Util.wixext -d BundleRustDesk=1 `
-  "-d" "AgentVersion=$msiVer" "-d" "WestyBin=$westyBin" -b "$binDir" -b "$root\installer" -o $msi
+  "-d" "AgentVersion=$msiVer" "-d" "WestyBin=$westyBin" "-d" "RuntimeBin=$runtimeBin" -b "$binDir" -b "$root\installer" -o $msi
 if ($LASTEXITCODE -ne 0) { throw "wix build failed (exit $LASTEXITCODE) — see the WiX error above." }
 
 & $validator -MsiPath $msi -ExpectedVersion $msiVer

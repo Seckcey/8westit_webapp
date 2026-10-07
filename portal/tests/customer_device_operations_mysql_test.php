@@ -39,7 +39,7 @@ if(!preg_match('/CREATE TABLE IF NOT EXISTS script_dispatch_links \([\s\S]*?ENGI
 $p->exec($definition[0]);
 $token=str_repeat('a',64);
 $p->prepare("INSERT INTO agents (id,tenant_id,client_id,os_name,capabilities_json,agent_version,last_seen_at,presence,auth_token_hash) VALUES(3,1,1,'Windows 11','[\"powershell_jobs\"]','1.25.2',UTC_TIMESTAMP(),'online',?)")->execute([hash('sha256',$token)]);
-mkdir($root.'/resources',0700,true);mkdir($root.'/public/api',0700,true);
+if(!is_dir($root.'/resources'))mkdir($root.'/resources',0700,true);mkdir($root.'/public/api',0700,true);
 copy(__DIR__.'/../resources/repair_reconciliation_20260917.json',$root.'/resources/repair_reconciliation_20260917.json');
 copy(__DIR__.'/../public/api/jobs.php',$root.'/public/api/jobs.php');
 $GLOBALS['CONFIG']['force_https']=false;
@@ -48,7 +48,7 @@ $GLOBALS['CONFIG']['suite_sso']=['issuer'=>'https://identity.invalid','authoriza
     'revocation_url'=>'https://identity.invalid/suite-revocations.php','revocation_cache_path'=>$root.'/feed.json','session_version_mode'=>'strict'];
 $GLOBALS['CONFIG']['repair_execution']=['enabled'=>true,'scope'=>'internal_pilot'];
 file_put_contents($root.'/config/config.php','<?php return '.var_export($GLOBALS['CONFIG'],true).';');
-require $root.'/lib/customer_device_operations.php';
+require_once $root.'/lib/customer_device_operations.php';
 function co_feed(bool $allow=true):void{
     global $root;
     $body=json_encode(['generated_at'=>gmdate('Y-m-d\TH:i:s\Z'),'count'=>0,'revoked'=>[],

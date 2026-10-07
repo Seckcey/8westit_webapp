@@ -213,6 +213,7 @@ case "$MIG_ID" in
   "$MPM_ID_WESTY_ALERT_QUEUE") APPLIER="$HERE/apply_westy_alert_queue_migration.php" ;;
   "$MPM_ID_WESTY_CAPABILITY_POLICY") APPLIER="$HERE/apply_westy_capability_policy_migration.php" ;;
   "$MPM_ID_DESKTOP_SESSIONS") APPLIER="$HERE/apply_desktop_sessions_migration.php" ;;
+  "$MPM_ID_ENDPOINT_TERMINAL") APPLIER="$HERE/apply_endpoint_terminal_migration.php" ;;
   "$MPM_ID_ENDPOINT_SHELL") APPLIER="$HERE/apply_endpoint_shell_migration.php" ;;
   "$MPM_ID_CUSTOMER_PORTAL_ENROLLMENTS") APPLIER="$HERE/apply_customer_portal_enrollments_migration.php" ;;
   "$MPM_ID_CUSTOMER_DEVICE_OPERATIONS") APPLIER="$HERE/apply_customer_device_operations_migration.php" ;;
@@ -238,6 +239,11 @@ fi
 if [[ "$MIG_ID" == "$MPM_ID_ENDPOINT_SHELL" ]]; then
   for dependency in apply_endpoint_shell_migration.php endpoint_shell_migration_contract.php endpoint_shell_migration_catalog.json apply_desktop_sessions_migration.php desktop_sessions_migration_contract.php desktop_sessions_migration_catalog.json apply_westy_capability_policy_migration.php westy_capability_policy_migration_contract.php westy_capability_policy_migration_catalog.json apply_westy_alert_queue_migration.php westy_alert_queue_migration_contract.php westy_alert_queue_migration_catalog.json westy_diagnostics_migration_contract.php westy_failure_outbox_migration_contract.php; do
     [[ -f "$HERE/$dependency" ]] || mp_die "desktop migration dependency missing: $dependency"
+  done
+fi
+if [[ "$MIG_ID" == "$MPM_ID_ENDPOINT_TERMINAL" ]]; then
+  for dependency in apply_endpoint_terminal_migration.php endpoint_terminal_migration_contract.php endpoint_terminal_migration_catalog.json endpoint_shell_migration_contract.php endpoint_shell_migration_catalog.json desktop_sessions_migration_contract.php desktop_sessions_migration_catalog.json apply_westy_alert_queue_migration.php westy_alert_queue_migration_contract.php westy_alert_queue_migration_catalog.json westy_capability_policy_migration_contract.php westy_capability_policy_migration_catalog.json westy_diagnostics_migration_contract.php westy_failure_outbox_migration_contract.php; do
+    [[ -f "$HERE/$dependency" && ! -L "$HERE/$dependency" ]] || mp_die "terminal v2 migration dependency missing: $dependency"
   done
 fi
 if [[ "$MIG_ID" == "$MPM_ID_WESTY_CAPABILITY_POLICY" ]]; then
@@ -1768,6 +1774,34 @@ elif [[ "$MIG_ID" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" ]]; then
   else
     mp_die "REFUSED: Westy diagnostics follow-ups recovery state is not an admitted S0 state without a receipt - manual review required"
   fi
+elif [[ "$MIG_ID" == "$MPM_ID_ENDPOINT_TERMINAL" ]]; then
+  # The v2 catalog pins both the predecessor and final desktop/shell definitions.
+  # Their original receipts remain mandatory; the v1 appliers deliberately reject the v2 columns.
+  verify_receipted_prerequisite "$MPM_ID_ENDPOINT_SHELL" "Endpoint shell" >/dev/null
+  verify_receipted_prerequisite "$MPM_ID_DESKTOP_SESSIONS" "Desktop sessions" >/dev/null
+  verify_exact_receipted_prerequisite "$MPM_ID_WESTY_ALERT_QUEUE" "$HERE/apply_westy_alert_queue_migration.php" "Westy alert queue"
+  verify_exact_receipted_prerequisite "$MPM_ID_WESTY_CAPABILITY_POLICY" "$HERE/apply_westy_capability_policy_migration.php" "Westy capability policy"
+  if TERMINAL_RECEIPT="$(find_strong_migration_receipt "$MIG_ID")"; then
+    [[ "$PRE_RECOVERY_STATE" == "T6" && "$PRE_SCHEMA_OK" == "true" && "$PRE_DRIFT" == "false" \
+       && "$PRE_PREREQUISITES_OK" == "true" && "$PRE_EXISTS" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" ]] \
+      || mp_die "REFUSED: receipted terminal v2 schema drift; retain original evidence"
+    TERMINAL_INTENT="$(find_verified_historical_feature_intent)" \
+      || mp_die "REFUSED: terminal v2 original intent or backup missing"
+    IFS=$'\t' read -r TERMINAL_BACKUP TERMINAL_BACKUP_SHA _TERMINAL_AT TERMINAL_TARGET <<< "$TERMINAL_INTENT"
+    # shellcheck disable=SC2016
+    "$MP_PHP" -r '$r=json_decode(file_get_contents($argv[1]),true);exit(($r["backupFile"]??null)===$argv[2]&&($r["backupSha256"]??null)===$argv[3]&&($r["targetSha"]??null)===$argv[4]?0:1);' \
+      "$TERMINAL_RECEIPT" "$TERMINAL_BACKUP" "$TERMINAL_BACKUP_SHA" "$TERMINAL_TARGET" \
+      || mp_die "REFUSED: terminal receipt and original intent do not match"
+    mp_log "MIGRATION ALREADY APPLIED: exact terminal v2 schema, original receipt, intent and backup verified; history preserved."
+    exit 0
+  fi
+  [[ "$PRE_RECOVERY_STATE" == "T0" && "$PRE_EXISTS" == "true" && "$PRE_SCHEMA_OK" == "false" \
+     && "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+     && "$PRE_ROWS" =~ ^[0-9]+$ && "$PRE_DATA_SHA256" =~ ^[0-9a-f]{64}$ ]] \
+    || mp_die "REFUSED: terminal v2 requires exact predecessor; partial or unreceipted final DDL needs operator recovery, never replay"
+  if (find_verified_historical_feature_intent >/dev/null); then
+    mp_die "REFUSED: original terminal intent exists; preserve original evidence for operator recovery"
+  fi
 elif [[ "$MIG_ID" == "$MPM_ID_CUSTOMER_WORKSPACE" ]]; then
   if (find_strong_migration_receipt "$MIG_ID" >/dev/null); then
     [[ "$PRE_RECOVERY_STATE" == "W1" && "$PRE_EXISTS" == "true" && "$PRE_SCHEMA_OK" == "true" \
@@ -2005,7 +2039,7 @@ fi
 # retain their frozen rules. The marker is evidence, not authority: recovery also requires the migration's
 # exact safe live state (the Mine-index I1 path may be populated because its ALTER preserves rows). A partial
 # resumable migration reuses its already-verified original marker/backup.
-if [[ ( "$MIG_ID" == "$MPM_ID_ENDPOINT_SHELL" || "$MIG_ID" == "$MPM_ID_DESKTOP_SESSIONS" || "$MIG_ID" == "$MPM_ID_WESTY_CAPABILITY_POLICY" || "$MIG_ID" == "$MPM_ID_CUSTOMER_WORKSPACE" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" \
+if [[ ( "$MIG_ID" == "$MPM_ID_ENDPOINT_TERMINAL" || "$MIG_ID" == "$MPM_ID_ENDPOINT_SHELL" || "$MIG_ID" == "$MPM_ID_DESKTOP_SESSIONS" || "$MIG_ID" == "$MPM_ID_WESTY_CAPABILITY_POLICY" || "$MIG_ID" == "$MPM_ID_CUSTOMER_WORKSPACE" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" \
         || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" \
         || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" \
         || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" \
@@ -2072,6 +2106,11 @@ fi
 
 # ── Apply the pinned additive DDL, then verify its exact migration-specific post-state. ─────────────────
 APPLIER_EXTRA_ARGS=()
+if [[ "$MIG_ID" == "$MPM_ID_ENDPOINT_TERMINAL" ]]; then
+  APPLIER_EXTRA_ARGS=(--receipt "$MP_BACKUP_ROOT/milepost-terminal-apply-$TS-$TARGET_SHA.jsonl"
+    --expect-rows "$PRE_ROWS" --expect-data-sha256 "$PRE_DATA_SHA256"
+    --confirm 'APPLY REVIEWED TERMINAL V2 UNDER WRITE FREEZE')
+fi
 if [[ "$MIG_ID" == "$MPM_ID_CUSTOMER_WORKSPACE" ]]; then
   # Recheck the pre-backup content under the advisory lock; external writer freeze remains required.
   APPLIER_EXTRA_ARGS=(--receipt "$MP_BACKUP_ROOT/milepost-workspace-apply-$TS-$TARGET_SHA.jsonl"
@@ -2086,6 +2125,17 @@ apply_ok="$(printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '$j=json_decode(stream_get_
 apply_rows="$(printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '$j=json_decode(stream_get_contents(STDIN),true);echo (string)($j["row_count"]??"");')"
 if [[ "$apply_ok" != "true" ]]; then
   mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
+fi
+if [[ "$MIG_ID" == "$MPM_ID_ENDPOINT_TERMINAL" ]]; then
+  # shellcheck disable=SC2016
+  printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '
+    $j=json_decode(stream_get_contents(STDIN),true);
+    exit(($j["recovery_state"]??"")==="T6" && ($j["schema_ok"]??false)===true
+      && ($j["drift"]??true)===false && ($j["prerequisites_ok"]??false)===true
+      && ($j["table_exists"]??false)===true && ($j["partial_create_ok"]??true)===false
+      && (string)($j["row_count"]??-1)===$argv[1] && ($j["data_sha256"]??"")===$argv[2] ? 0 : 1);
+  ' "$PRE_ROWS" "$PRE_DATA_SHA256" \
+    || mp_die "terminal v2 migration postflight failed; retain write freeze, intent and verified backup"
 fi
 if [[ "$MIG_ID" == "$MPM_ID_CUSTOMER_WORKSPACE" ]]; then
   # shellcheck disable=SC2016
@@ -2324,7 +2374,9 @@ fi
 RECEIPT_FILE="$(write_migration_receipt "$TS" "$(basename "$BACKUP_FILE")" "$BACKUP_SHA" "${RECOVERY_INTENT_TARGET:-$TARGET_SHA}")" \
   || mp_die "could not write the migration receipt"
 
-if [[ "$MIG_ID" == "$MPM_ID_CUSTOMER_WORKSPACE" ]]; then
+if [[ "$MIG_ID" == "$MPM_ID_ENDPOINT_TERMINAL" ]]; then
+  mp_log "MIGRATION APPLIED: exact terminal v2 schema; $apply_rows history rows and original content digest preserved; private install and acceptance remain separate."
+elif [[ "$MIG_ID" == "$MPM_ID_CUSTOMER_WORKSPACE" ]]; then
   mp_log "MIGRATION APPLIED: exact workspace CHECKs verified; $apply_rows customer-operation rows and content digest preserved; activation remains separate."
 elif [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
   mp_log "MIGRATION APPLIED: $TABLE subject_type widened with 'assistant' (schema verified exact; ${apply_rows:-0} existing rows preserved)."

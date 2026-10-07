@@ -9,7 +9,7 @@ function desktop_action_mutates(array $action):bool
 {
     // Focus, scroll and the separately origin-checked navigation primitive remain
     // available for reading. Arbitrary keys, typing and clicks may change state.
-    return !in_array($action['kind']??null,['focus','scroll','navigate'],true);
+    return !in_array($action['kind']??null,['focus','scroll','navigate','select'],true);
 }
 
 function desktop_execution_clear(PDO $pdo,array $session,array $action,?callable $ownershipSender=null,?string $shellAction=null):void

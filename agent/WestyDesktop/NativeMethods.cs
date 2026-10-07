@@ -28,6 +28,7 @@ namespace EightWest.Desktop
         [StructLayout(LayoutKind.Sequential)] internal struct TokenElevation { public int Elevated; }
         [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(IntPtr window);
+        [DllImport("user32.dll")] internal static extern bool ShowWindowAsync(IntPtr window, int command);
         [DllImport("user32.dll")] internal static extern bool GetWindowRect(IntPtr window, out Rect rect);
         [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
         [DllImport("user32.dll")] internal static extern bool IsWindowVisible(IntPtr window);

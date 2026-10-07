@@ -4,6 +4,9 @@
   var root = document.getElementById('westy-queue');
   if (!root) return;
   var current = null, sequence = 0, reading = null, writing = null;
+  var approvalTemplate = document.getElementById('westy-queue-approval');
+  var approvalHost = document.createElement('div');
+  approvalTemplate.replaceWith(approvalHost);
   var error = document.getElementById('westy-queue-error');
   function node(tag, text, className) {
     var el = document.createElement(tag); el.textContent = text;
@@ -18,7 +21,7 @@
   }
   function render(data) {
     var focused = document.activeElement && document.activeElement.closest('button[data-command]');
-    var focusCommand = focused && focused.dataset.command, focusItem = focused && focused.dataset.item;
+    var focusCommand = focused && focused.dataset.command, focusItem = focused && focused.dataset.item, focusApproval = focused && focused.dataset.approval;
     current = data;
     var q = data.queue, a = data.approval;
     document.getElementById('westy-queue-state').textContent = 'Queue ' + q.status;
@@ -41,20 +44,28 @@
       if (['active','pending','deferred'].indexOf(item.status) >= 0) controls.append(button('Skip', 'skip', item.id));
       li.append(controls); list.append(li);
     });
-    document.getElementById('westy-queue-approval').hidden = !a;
-    if (a) {
+    approvalHost.replaceChildren();
+    (data.approvals || (a ? [a] : [])).forEach(function (a, index) {
+      var card = approvalTemplate.cloneNode(true); card.hidden = false;
+      function field(id) { return card.querySelector('#' + id); }
       var target = data.items.find(function (i) { return String(i.id) === String(a.item_id); });
-      document.getElementById('westy-approval-target').textContent = target ? targetName(target) + ' · Alert ' + target.alert_id + ' · ' + target.alert_message : 'Target unavailable';
-      document.getElementById('westy-approval-reason').textContent = a.reason;
-      document.getElementById('westy-approval-impact').textContent = a.impact;
-      document.getElementById('westy-approval-script').textContent = a.script;
-      document.getElementById('westy-approval-expiry').textContent = a.expires_at + ' UTC' + (a.expired ? ' — expired; waiting for a fresh review' : '');
-      root.querySelector('[data-command="approve"]').disabled = a.expired || a.status !== 'pending' || q.status !== 'running';
-      root.querySelector('[data-command="deny"]').disabled = a.status !== 'pending';
-      document.getElementById('westy-approval-title').textContent = a.status === 'approved' ? 'Approved — waiting for revalidation' : 'Review this action';
-    }
+      field('westy-approval-target').textContent = target ? targetName(target) + ' · Alert ' + target.alert_id + ' · ' + target.alert_message : 'Target unavailable';
+      field('westy-approval-reason').textContent = a.reason;
+      field('westy-approval-impact').textContent = a.impact;
+      field('westy-approval-script').textContent = a.script;
+      field('westy-approval-expiry').textContent = a.expires_at + ' UTC' + (a.expired ? ' — expired; waiting for a fresh review' : '');
+      card.querySelector('[data-command="approve"]').disabled = a.expired || a.status !== 'pending' || q.status !== 'running';
+      card.querySelector('[data-command="deny"]').disabled = a.status !== 'pending';
+      field('westy-approval-title').textContent = a.status === 'approved' ? 'Approved — waiting for revalidation' : 'Review this action';
+      card.querySelectorAll('button[data-command]').forEach(function (b) { b.dataset.approval = a.id; b.dataset.item = a.item_id; });
+      if (index) {
+        card.querySelectorAll('[id]').forEach(function (el) { el.id += '-' + a.id; });
+        card.id += '-' + a.id; card.setAttribute('aria-labelledby', 'westy-approval-title-' + a.id);
+      }
+      approvalHost.append(card);
+    });
     if (focusCommand && focusItem) {
-      var replacement = Array.from(root.querySelectorAll('button[data-command]')).find(function (b) { return b.dataset.command === focusCommand && b.dataset.item === focusItem; });
+      var replacement = Array.from(root.querySelectorAll('button[data-command]')).find(function (b) { return b.dataset.command === focusCommand && b.dataset.item === focusItem && b.dataset.approval === focusApproval; });
       if (replacement) replacement.focus({ preventScroll: true });
     }
   }
@@ -89,11 +100,12 @@
   root.addEventListener('click', function (event) {
     var b = event.target.closest('button[data-command]'); if (!b || !current) return;
     var action = b.dataset.command, extra = {};
-    if (action === 'skip-current') { action = 'skip'; extra.item_id = current.queue.active_item_id; }
+    if (action === 'skip-current') { action = 'skip'; extra.item_id = b.dataset.item; }
     if (b.dataset.item) extra.item_id = b.dataset.item;
     if (action === 'approve' || action === 'deny') {
-      if (!current.approval) return;
-      extra.approval_id = current.approval.id; extra.script_sha256 = current.approval.script_sha256;
+      var approval = (current.approvals || (current.approval ? [current.approval] : [])).find(function (a) { return String(a.id) === b.dataset.approval; });
+      if (!approval) return;
+      extra.approval_id = approval.id; extra.script_sha256 = approval.script_sha256;
     }
     request(action, extra);
   });

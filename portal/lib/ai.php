@@ -744,6 +744,10 @@ function ai_assistant_material(): array
     if (is_array($workflowConfig) && ($workflowConfig['enabled'] ?? false) === true) {
         require_once __DIR__ . '/westy_workflow_policy.php';
         $workflowPrompt = "\n" . WESTY_WORKFLOW_PROMPT . "\n" . json_encode(westy_workflow_checks(), JSON_THROW_ON_ERROR);
+        // Both proposing and reviewing instructions are executable authority
+        // material. This pure include has no DB, transport or bootstrap side effects.
+        require_once __DIR__ . '/endpoint_terminal_policy.php';
+        $workflowPrompt .= "\n" . WESTY_TERMINAL_ALERT_PROMPT . "\n" . ENDPOINT_TERMINAL_REVIEW_PROMPT;
     }
     $material = [
         'provider'      => (string)$sel['provider'],

@@ -2,6 +2,7 @@
 /** Pure, closed-world wire contract. No identity or execution authority comes from a model. */
 declare(strict_types=1);
 const MP_DESKTOP_CONTRACT = 'westy-desktop-v1';
+const MP_DESKTOP_CONTROL_V2 = 'westy-desktop-v2';
 const MP_DESKTOP_SERVICE_PATH = '/api/svc/desktop_sessions.php';
 const MP_DESKTOP_SERVICE_CONTEXT = 'safeharbor-desktop-sessions-v1';
 
@@ -36,13 +37,23 @@ function desktop_origins(mixed $values): array
     if (count(array_unique($values)) !== count($values)) throw new DesktopRefused('invalid_origins',400);
     return $values;
 }
+function desktop_browser_origin(mixed $url):?string
+{
+    if(!is_string($url)||strlen($url)>2048||preg_match('/[\x00-\x20\x7f\\\\]/',$url))return null;
+    $uri=parse_url($url);
+    if(!is_array($uri)||!in_array($uri['scheme']??null,['http','https'],true)||empty($uri['host'])||isset($uri['user'])||isset($uri['pass']))return null;
+    $port=$uri['port']??null;$default=$uri['scheme']==='https'?443:80;
+    return strtolower($uri['scheme'].'://'.$uri['host']).($port!==null&&$port!==$default?':'.$port:'');
+}
 
 /** Canonical framing uses UTF-8 byte lengths, null=-1:, no normalization. */
 function desktop_action_fingerprint(array $action): string
 {
     $fields = ['contract','action_id','session_id','task_id','epoch','observation_id','expires_at','kind',
         'window','process_id','x','y','amount','text','key','url','effect'];
-    $wire = 'wd1|';
+    $v2=($action['contract']??null)===MP_DESKTOP_CONTROL_V2;
+    if($v2)$fields=array_merge($fields,['review_decision','review_reason']);
+    $wire = $v2?'wd2|':'wd1|';
     foreach ($fields as $field) {
         if (!array_key_exists($field, $action)) throw new DesktopRefused('invalid_action',400);
         $value = $action[$field];
@@ -56,7 +67,7 @@ function desktop_action_fingerprint(array $action): string
 }
 
 /** Convert the model's exact nullable function arguments to the native wire DTO. */
-function desktop_tool_action(array $input): array
+function desktop_tool_action(array $input,bool $general=false): array
 {
     if (!desktop_keys($input, ['kind','observation_id','x','y','amount','text','key','url','effect'])
         || !desktop_id($input['observation_id']) || !desktop_text($input['effect'],600)
@@ -81,14 +92,16 @@ function desktop_tool_action(array $input): array
     if ($input['kind'] === 'type' && !desktop_text($input['text'],2000)) throw new DesktopRefused('invalid_text',400);
     if ($input['kind'] === 'key' && !in_array($input['key'], ['TAB','SHIFT+TAB','ENTER','ESC','UP','DOWN','LEFT','RIGHT',
         'HOME','END','PAGEUP','PAGEDOWN','BACKSPACE','CTRL+A'],true)) throw new DesktopRefused('unsupported_key',400);
-    if ($input['kind'] === 'navigate' && desktop_origin($input['url']) === null) throw new DesktopRefused('navigation_not_allowed',400);
+    if ($input['kind'] === 'navigate' && ($general?desktop_browser_origin($input['url']):desktop_origin($input['url'])) === null) throw new DesktopRefused('navigation_not_allowed',400);
     return $input;
 }
 
-function desktop_observation(array $input, int $now): array
+function desktop_observation(array $input, int $now,bool $general=false): array
 {
-    if (!desktop_keys($input,['observation_id','observed_at','window','process_id','application','left','top','width','height',
-        'dpi','browser_origin','sensitive','available','reason','elements','image_png']) || !desktop_id($input['observation_id'])
+    $keys=['observation_id','observed_at','window','process_id','application','left','top','width','height',
+        'dpi','browser_origin','sensitive','available','reason','elements','image_png'];
+    if($general)$keys=array_merge($keys,['focused_reference','complete']);
+    if (!desktop_keys($input,$keys) || !desktop_id($input['observation_id'])
         || !is_int($input['observed_at']) || $input['observed_at'] < $now-30 || $input['observed_at'] > $now+5
         || !is_string($input['window']) || preg_match('/\A[1-9][0-9]{0,18}\z/D',$input['window']) !== 1
         || !is_int($input['process_id']) || $input['process_id'] < 1 || !desktop_text($input['application'],80)
@@ -100,7 +113,8 @@ function desktop_observation(array $input, int $now): array
         if ($input['sensitive'] || $input['reason'] !== null || $input['width'] < 32 || $input['width'] > 7680
             || $input['height'] < 32 || $input['height'] > 4320 || $input['dpi'] < 48 || $input['dpi'] > 960
             || abs($input['left']) > 65535 || abs($input['top']) > 65535
-            || ($input['browser_origin'] !== null && desktop_origin($input['browser_origin']) !== $input['browser_origin']))
+            || ($input['browser_origin'] !== null && !($general&&$input['browser_origin']==='browser:blank')
+                && ($general?desktop_browser_origin($input['browser_origin']):desktop_origin($input['browser_origin'])) !== $input['browser_origin']))
             throw new DesktopRefused('invalid_observation',400);
     } elseif ($input['image_png'] !== null || $input['elements'] !== [] || !desktop_text($input['reason'],80)) {
         throw new DesktopRefused('invalid_observation',400);
@@ -113,6 +127,9 @@ function desktop_observation(array $input, int $now): array
         foreach (['left','top','width','height'] as $field)
             if (!is_int($element[$field]) || abs($element[$field]) > 65535) throw new DesktopRefused('invalid_observation',400);
     }
+    if($general&&(!is_bool($input['complete'])||($input['focused_reference']!==null
+        &&(!is_string($input['focused_reference'])||!in_array($input['focused_reference'],array_column($input['elements'],'reference'),true)))))
+        throw new DesktopRefused('invalid_observation',400);
     if ($input['image_png'] !== null) {
         if (!is_string($input['image_png']) || strlen($input['image_png']) > 2796204) throw new DesktopRefused('invalid_image',400);
         $bytes = base64_decode($input['image_png'],true);

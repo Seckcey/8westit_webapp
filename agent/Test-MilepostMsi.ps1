@@ -146,7 +146,23 @@ function Test-MilepostMsi {
             cmpWestyWebViewCore = @('WestyWebViewCore', 'Microsoft.Web.WebView2.Core.dll')
             cmpWestyWebViewForms = @('WestyWebViewForms', 'Microsoft.Web.WebView2.WinForms.dll')
             cmpWestyWebViewLoader = @('WestyWebViewLoader', 'WebView2Loader.dll')
+            cmpCodexRuntime = @('CodexRuntimeExe', 'codex.exe')
+            cmpCodexLicense = @('CodexRuntimeLicense', 'LICENSE')
+            cmpCodexNotice = @('CodexRuntimeNotice', 'NOTICE')
         }
+        if ($parents['RUNTIMEFOLDER'] -cne 'INSTALLFOLDER') { throw 'REFUSED: execution runtime must use the protected agent directory.' }
+        $runtimeComponents = @(Get-MpMsiRows -Database $database -Query "SELECT ``Component``,``Attributes`` FROM ``Component`` WHERE ``Directory_``='RUNTIMEFOLDER'")
+        if ($runtimeComponents.Count -ne 3) { throw 'REFUSED: incomplete pinned execution runtime or license files.' }
+        if (Compare-Object @($runtimeComponents | ForEach-Object { $_.Values[0] } | Sort-Object) @('cmpCodexLicense','cmpCodexNotice','cmpCodexRuntime')) {
+            throw 'REFUSED: unexpected execution runtime components.'
+        }
+        $runtimeDirectory = Get-MpMsiScalar -Database $database -Query "SELECT ``DefaultDir`` FROM ``Directory`` WHERE ``Directory``='RUNTIMEFOLDER'"
+        if (($runtimeDirectory -split '\|')[-1] -cne 'Runtime') { throw 'REFUSED: execution runtime folder name changed.' }
+        foreach ($row in $runtimeComponents) {
+            if (([int]$row.Values[1] -band 256) -eq 0) { throw 'REFUSED: runtime component is not x64.' }
+        }
+        $runtimeSize = Get-MpMsiScalar -Database $database -Query "SELECT ``FileSize`` FROM ``File`` WHERE ``File``='CodexRuntimeExe'"
+        if ($runtimeSize -cne '326875440') { throw 'REFUSED: bundled execution runtime has an unexpected size.' }
         # Component count alone does not prove that the installable feature owns
         # each file. Check the real keypaths, conditions and feature membership.
         $feature = @(Get-MpMsiRows -Database $database `
@@ -192,6 +208,7 @@ function Test-MilepostMsi {
         if ($flatActions -match '_X86') {
             throw 'REFUSED: MSI contains an x86 WiX custom action/helper.'
         }
+        if ($flatActions -match 'CodexRuntime|codex\.exe|exec-server') { throw 'REFUSED: installer cannot launch or modify the execution runtime.' }
         if ($flatActions -notmatch 'Wix4ExecServiceConfig_X64') {
             throw 'REFUSED: MSI does not contain the expected x64 WiX service-config action.'
         }

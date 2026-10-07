@@ -21,7 +21,7 @@ $admin = new PDO($dsn, $user, $password, $options);
 $fixtureRoot = sys_get_temp_dir() . '/mp-westy-lock-' . bin2hex(random_bytes(8));
 mkdir($fixtureRoot, 0700);
 copy(__DIR__ . '/../lib/westy_diag_driver.php', $fixtureRoot . '/westy_diag_driver.php');
-foreach (['ai.php','tenancy.php','realtime.php','job_dispatch.php','westy_failure.php','westy_diag.php','westy_workflow.php', 'westy_repair.php','westy_alert_queue.php'] as $dependency) {
+foreach (['ai.php','tenancy.php','realtime.php','job_dispatch.php','westy_failure.php','westy_diag.php','westy_workflow.php', 'westy_repair.php','westy_alert_queue.php','endpoint_terminal_alert.php'] as $dependency) {
     file_put_contents($fixtureRoot . '/' . $dependency, '<?php');
 }
 $created = false;

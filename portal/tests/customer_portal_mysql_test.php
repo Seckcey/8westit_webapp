@@ -211,6 +211,21 @@ foreach($workers as [$proc,$pipes]) {
 cp_check($results[0]['reference']===$results[1]['reference'],'concurrent issuance returns one durable grant');
 cp_check((int)$p->query('SELECT COUNT(*) FROM customer_portal_enrollments')->fetchColumn()===4,'concurrent issuance inserts only one grant');
 $s=mp_cp_binding($p,$cfg,$scope); $devices=mp_cp_devices($p,$s,$cfg['secret'],0,$now);
+cp_check(tenant_bound()===null&&!isset($devices['items'][0]['terminal_capabilities']),'legacy projection succeeds without ambient binding and leaves it absent');
+tenant_bind((int)$s['tenant_id']);
+cp_check(mp_cp_devices($p,$s,$cfg['secret'],0,$now)===$devices&&tenant_bound()===(int)$s['tenant_id'],'optional capability projection preserves the same verified caller binding');
+tenant_unbind();tenant_bind(2);
+try{mp_cp_devices($p,$s,$cfg['secret'],0,$now);cp_check(false,'projection forced another ambient tenant');}
+catch(TenantBindInvalid){cp_check(tenant_bound()===2,'different existing tenant refuses and remains unchanged');}
+tenant_unbind();
+$p->exec('CREATE TABLE endpoint_shell_preferences(tenant_id INT UNSIGNED,tool_restrictions_json JSON,tool_revision INT) ENGINE=InnoDB');
+foreach([null,(int)$s['tenant_id']] as $ambient){
+    if($ambient!==null)tenant_bind($ambient);
+    try{mp_cp_devices($p,$s,$cfg['secret'],0,$now);cp_check(false,'partial terminal schema was accepted');}
+    catch(DesktopRefused $error){cp_check($error->reason==='terminal_upgrade_incomplete'&&tenant_bound()===$ambient,'capability probe exception preserves absent or matching ambient scope');}
+    tenant_unbind();
+}
+$p->exec('DROP TABLE endpoint_shell_preferences');
 cp_check(count($devices['items'])===1 && $devices['items'][0]['connection']==='waiting','enrollment is not mistaken for a later heartbeat');
 cp_check(!str_contains(json_encode($devices),'auth_token') && !str_contains(json_encode($devices),'public_ip'),'device projection excludes private internals');
 $deviceId=(int)explode(':',$devices['items'][0]['reference'])[0];

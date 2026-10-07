@@ -95,7 +95,7 @@ function desktop_pair(PDO $pdo,array $authenticatedAgent,array $input): array
         ||preg_match('/\AS-1-(?:[0-9]+-){1,15}[0-9]+\z/D',$input['windows_sid'])!==1
         ||!is_string($input['logon_sid'])||preg_match('/\AS-1-5-5-[0-9]+-[0-9]+\z/D',$input['logon_sid'])!==1
         ||!is_int($input['windows_session'])||$input['windows_session']<1||$input['windows_session']>65535
-        ||!in_array($input['companion_version'],['0.1.0','0.1.1'],true))throw new DesktopRefused('invalid_request',400);
+        ||!in_array($input['companion_version'],['0.1.0','0.1.1','0.1.2'],true))throw new DesktopRefused('invalid_request',400);
     $config=desktop_config();$tenant=(int)$authenticatedAgent['tenant_id'];
     return desktop_transaction($pdo,static function()use($pdo,$authenticatedAgent,$input,$config,$tenant):array{
         tenant_bind($tenant);
@@ -131,6 +131,8 @@ function desktop_stop(PDO $pdo,array $session,string $reason): void
         }
     }
     $cleanupFailed=false;
+    $observationMetadata=json_decode((string)($session['last_observation_json']??'null'),true);
+    try{desktop_transient_forget($observationMetadata['review_payload']??null);}catch(Throwable){$cleanupFailed=true;}
     try{desktop_transient_forget($session['observation_payload']??null);}catch(Throwable){$cleanupFailed=true;}
     $pending=tenant_prepare($pdo,"SELECT action_payload FROM desktop_interactive_actions WHERE tenant_id=? AND session_id=? AND task_id=? AND state IN ('queued','claimed') FOR UPDATE");
     $pending->execute([$session['tenant_id'],$session['session_id'],$session['task_id']]);
@@ -151,7 +153,7 @@ function desktop_service_auth(PDO $pdo,string $body,array $server,int $now): voi
     $config=desktop_config();$ts=$server['HTTP_X_PORTAL_TIMESTAMP']??null;$nonce=$server['HTTP_X_PORTAL_NONCE']??null;
     $signature=$server['HTTP_X_PORTAL_SIGNATURE']??null;
     if(($server['REQUEST_METHOD']??'')!=='POST'||($server['REQUEST_URI']??'')!==MP_DESKTOP_SERVICE_PATH
-        ||strlen($body)>16384||!is_string($ts)||preg_match('/\A[0-9]{10}\z/D',$ts)!==1||abs($now-(int)$ts)>60
+        ||strlen($body)>131072||!is_string($ts)||preg_match('/\A[0-9]{10}\z/D',$ts)!==1||abs($now-(int)$ts)>60
         ||!desktop_id($nonce)||!is_string($signature)||preg_match('/\A[a-f0-9]{64}\z/D',$signature)!==1
         ||!hash_equals(hash_hmac('sha256',desktop_service_preimage($ts,$nonce,$body),$config['service_secret']),$signature))
         throw new DesktopRefused('service_authentication',401);
