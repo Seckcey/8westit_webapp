@@ -6,6 +6,22 @@ candidate, authorize installation, publish a release, or change a fleet target.
 Historical private acceptance records and their original source identities remain
 unchanged.
 
+The ordinary-session launch repair is a separate candidate: agent **1.26.7**,
+MSI **1.26.7.0**, companion **0.1.3**. Its implementation intentionally leaves the
+closed policy and trusted checker below pinned to the old **1.26.6** source.
+They cannot sign the repair as-is. After the functional head is frozen, a separate
+review must regenerate the complete ordered raw delta, ancestry, per-file
+inventory and full/native archive digests, then update the independently reviewed
+checker constants and candidate versions together. The unchanged Safeharbor
+source must still be verified, and the coordinator must supply a truthful current
+readiness record bound to the newly reviewed pair. Genuine standing human and AI
+material approvals retain their original provenance and times when their scope
+and material fingerprint are unchanged. New coordinator source, execution and
+readiness timestamps must record actual reviews; never rewrite an old receipt or
+invent a fresh human decision. Signing activation remains a distinct
+release-owner action under the existing authorization; this implementation
+performs none of those admission or activation changes.
+
 The committed policy starts with `signingAuthorized: false` and
 `executionApproval`, `backendReadyReceipt` and `expiresAtUtc` all null. CI uses
 synthetic approvals only inside refusal tests. No test enables the committed policy,

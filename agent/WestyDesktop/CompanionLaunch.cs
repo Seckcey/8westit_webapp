@@ -5,6 +5,8 @@ namespace EightWest.Desktop
     // Launching or revealing a window never pairs a device or consents to a task.
     public static class CompanionLaunch
     {
+        public const string IdentityRefusalMessage = "Westy could not verify this Windows session. Open Milepost - Westy normally from Start, without Run as administrator. If it still cannot open, contact your support team.";
+
         public static bool TryParse(string[] args, out bool show)
         {
             show = false;

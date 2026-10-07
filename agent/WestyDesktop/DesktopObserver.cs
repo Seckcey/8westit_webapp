@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
 using System.Windows.Automation;
+using EightWest.DesktopSecurity;
 
 namespace EightWest.Desktop
 {
@@ -51,6 +52,7 @@ namespace EightWest.Desktop
 
         public static bool IsOrdinaryProcess(int id)
         {
+            if (id <= 0) return false;
             var handle = NativeMethods.OpenProcess(0x1000, false, (uint)id);
             if (handle == IntPtr.Zero) return false;
             try
@@ -58,20 +60,36 @@ namespace EightWest.Desktop
                 if (!NativeMethods.OpenProcessToken(handle, 8, out var token)) return false;
                 try
                 {
-                    if (!NativeMethods.GetTokenInformation(token, 20, out var elevation,
-                        Marshal.SizeOf(typeof(NativeMethods.TokenElevation)), out var _) || elevation.Elevated != 0) return false;
+                    if (!NativeMethods.GetTokenInformation(token, 20, out NativeMethods.TokenElevation elevation,
+                        Marshal.SizeOf(typeof(NativeMethods.TokenElevation)), out var size)
+                        || size != Marshal.SizeOf(typeof(NativeMethods.TokenElevation)) || elevation.Elevated != 0) return false;
                     using (var target = new WindowsIdentity(token))
                     using (var current = WindowsIdentity.GetCurrent())
                     {
-                        var ownLogon = current.Groups?.Select(g => g.Value).SingleOrDefault(g => g.StartsWith("S-1-5-5-", StringComparison.Ordinal));
-                        var targetLogon = target.Groups?.Select(g => g.Value).SingleOrDefault(g => g.StartsWith("S-1-5-5-", StringComparison.Ordinal));
-                        return target.User == current.User && ownLogon != null && ownLogon == targetLogon;
+                        if (current.IsSystem || target.IsSystem
+                            || !NativeMethods.GetTokenInformation(current.Token, 20, out elevation,
+                                Marshal.SizeOf(typeof(NativeMethods.TokenElevation)), out size)
+                            || size != Marshal.SizeOf(typeof(NativeMethods.TokenElevation)) || elevation.Elevated != 0
+                            || !NativeMethods.GetTokenInformation(current.Token, 12, out int ownSession, sizeof(int), out size) || size != sizeof(int)
+                            || !NativeMethods.GetTokenInformation(token, 12, out int targetSession, sizeof(int), out size) || size != sizeof(int)) return false;
+                        // WindowsIdentity.Groups excludes SE_GROUP_LOGON_ID. Query
+                        // the same validated native record already used for pairing.
+                        return SameLogon(current.User, DesktopPairingIdentity.ReadLogonSid(current), ownSession,
+                            target.User, DesktopPairingIdentity.ReadLogonSid(target), targetSession);
                     }
                 }
                 finally { NativeMethods.CloseHandle(token); }
             }
+            catch (Exception error) when (error is InvalidOperationException || error is ArgumentException
+                || error is UnauthorizedAccessException || error is System.Security.SecurityException) { return false; }
             finally { NativeMethods.CloseHandle(handle); }
         }
+
+        internal static bool SameLogon(SecurityIdentifier ownUser, string ownLogon, int ownSession,
+            SecurityIdentifier targetUser, string targetLogon, int targetSession)
+            => ownUser != null && targetUser != null && ownUser == targetUser
+                && !string.IsNullOrEmpty(ownLogon) && string.Equals(ownLogon, targetLogon, StringComparison.Ordinal)
+                && ownSession >= 0 && ownSession == targetSession;
 
         public static List<WindowChoice> Windows()
         {

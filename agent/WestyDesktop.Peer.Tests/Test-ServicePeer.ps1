@@ -7,9 +7,18 @@ Set-StrictMode -Version Latest
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'This test requires a disposable GitHub-hosted Windows runner.'
 }
+# Keep in-process token tests on the production .NET Framework runtime as well.
+# Re-enter before creating the ephemeral account or its in-memory credential.
+if ($PSEdition -ne 'Desktop') {
+    & "$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -File $PSCommandPath
+    if ($LASTEXITCODE -ne 0) { throw 'Windows PowerShell peer fixture failed.' }
+    return
+}
 
 $fixtureExe = Join-Path $PSScriptRoot 'bin/Release/net48/WestyDesktop.Peer.Tests.exe'
 if (-not (Test-Path -LiteralPath $fixtureExe)) { throw 'Build the fixture first.' }
+$productionCompanion = Join-Path $PSScriptRoot '../WestyDesktop/bin/Release/net48/WestyDesktop.exe'
+if (-not (Test-Path -LiteralPath $productionCompanion)) { throw 'Build the production companion first.' }
 $installRoot = Join-Path $env:ProgramFiles '8 West IT'
 $agentDir = Join-Path $installRoot 'Agent'
 $agentExe = Join-Path $agentDir 'EightWestAgent.exe'
@@ -28,8 +37,30 @@ $rootCreated = $false
 $children = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
 
 function Invoke-Sc([string[]] $ScArguments) {
-    & "$env:SystemRoot/System32/sc.exe" @ScArguments | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Fixture SCM operation failed.' }
+    # Bypass Windows PowerShell's legacy native argument binder. Preserve literal
+    # service-path quotes for both the exact path and the unexpected-argument test.
+    $nativeArguments = @($ScArguments | ForEach-Object {
+        '"' + [regex]::Replace([regex]::Replace($_, '(\\*)"', '$1$1\"'), '(\\+)$', '$1$1') + '"'
+    })
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = "$env:SystemRoot/System32/sc.exe"
+    $info.Arguments = $nativeArguments -join ' '
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $command = [Diagnostics.Process]::Start($info)
+    try {
+        $output = $command.StandardOutput.ReadToEndAsync()
+        if (-not $command.WaitForExit(30000)) {
+            $command.Kill(); $command.WaitForExit()
+            throw "Fixture SCM $($ScArguments[0]) timed out."
+        }
+        if ($command.ExitCode -ne 0) {
+            $details = $output.GetAwaiter().GetResult().Trim()
+            throw "Fixture SCM $($ScArguments[0]) failed (exit code $($command.ExitCode)): $($details.Substring(0, [Math]::Min(600, $details.Length)))"
+        }
+    }
+    finally { $command.Dispose() }
 }
 function Run-Client([string] $Mode, [string[]] $Extra = @(), [switch] $Async) {
     $tag = $Mode.TrimStart('-')
@@ -39,6 +70,9 @@ function Run-Client([string] $Mode, [string[]] $Extra = @(), [switch] $Async) {
     $child = Start-Process -FilePath $companionExe -ArgumentList $arguments -Credential $credential -LoadUserProfile `
         -WorkingDirectory $work -WindowStyle Hidden -PassThru -RedirectStandardOutput $outPath -RedirectStandardError $errPath
     $children.Add($child)
+    # Windows PowerShell's redirected Start-Process object needs its native
+    # handle retained before exit for a reliable ExitCode after WaitForExit.
+    $null = $child.Handle
     if ($Async) { return $child }
     Complete-Client $child $tag
 }
@@ -47,7 +81,8 @@ function Complete-Client([System.Diagnostics.Process] $Child, [string] $Tag) {
     $Child.Refresh()
     Get-Content -LiteralPath (Join-Path $work ($Tag + '.out'))
     Get-Content -LiteralPath (Join-Path $work ($Tag + '.err'))
-    if ($Child.ExitCode -ne 0) { throw "Standard-user $Tag test failed." }
+    if ($null -eq $Child.ExitCode) { throw "Standard-user $Tag exit code unavailable." }
+    if ($Child.ExitCode -ne 0) { throw "Standard-user $Tag test failed (exit code $($Child.ExitCode))." }
 }
 
 try {
@@ -56,6 +91,10 @@ try {
     New-Item -ItemType Directory -Path $work | Out-Null
     Copy-Item -LiteralPath $fixtureExe -Destination $agentExe
     Copy-Item -LiteralPath $fixtureExe -Destination $companionExe
+    # This distinct assembly is inspected only through its static token guard.
+    # The installed-looking paths above still contain the unsigned peer fixture.
+    $guardAssembly = Join-Path $work 'production-companion.exe'
+    Copy-Item -LiteralPath $productionCompanion -Destination $guardAssembly
     # Use two existing Authenticode-signed Windows/toolchain files with different
     # certificates. No test or release signing and no certificate-store changes.
     $candidates = @(
@@ -83,6 +122,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Peer policy tests failed.' }
     & $fixtureExe --pairing-identity
     if ($LASTEXITCODE -ne 0) { throw 'Pipe token identity regression tests failed.' }
+    & $fixtureExe --ordinary-process-elevated $guardAssembly
+    if ($LASTEXITCODE -ne 0) { throw 'Elevated companion identity refusal failed.' }
     & $fixtureExe --files (Join-Path $work 'trusted-a.bin') (Join-Path $work 'trusted-b.bin') (Join-Path $work 'linked/WestyDesktop.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Real Windows file trust tests failed.' }
 
@@ -99,6 +140,18 @@ try {
     $acl = Get-Acl -LiteralPath $work
     $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($user.SID, 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
     Set-Acl -LiteralPath $work -AclObject $acl
+    Run-Client '--ordinary-process-identity' @($guardAssembly, [string]$PID)
+    # Credential process launches can share the caller's desktop logon SID.
+    # Direct LogonUser plus bounded impersonation supplies the real distinct SID;
+    # both the compiled guard and these checks execute under .NET Framework.
+    $otherLogon = Run-Client '--ordinary-identity-hold' -Async
+    try {
+        [Reflection.Assembly]::LoadFrom($fixtureExe) | Out-Null
+        [CompanionLaunchIdentityTests]::CrossLogon($guardAssembly, $otherLogon.Id, $testUser, $password)
+    }
+    finally {
+        if (-not $otherLogon.HasExited) { $otherLogon.Kill(); $otherLogon.WaitForExit() }
+    }
     # Default service DACLs and process DACLs: no ACL edits or process privileges.
     Invoke-Sc -ScArguments @('create', 'EightWestAgent', 'binPath=', ('"' + $agentExe + '"'), 'type=', 'own', 'start=', 'demand', 'obj=', 'LocalSystem')
     $createdServices.Add('EightWestAgent')

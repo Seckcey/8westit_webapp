@@ -10,11 +10,18 @@ namespace EightWest.Desktop
         [STAThread]
         private static void Main(string[] args)
         {
-            if (!Environment.UserInteractive || Process.GetCurrentProcess().SessionId == 0
-                || WindowsIdentity.GetCurrent().IsSystem || !DesktopObserver.IsOrdinaryProcess(Process.GetCurrentProcess().Id)) return;
             if (!CompanionLaunch.TryParse(args, out var show)) return;
             try
             {
+                // Background/noninteractive starts stay quiet. Manual launches
+                // get a safe explanation without exposing identity or token data.
+                if (!Environment.UserInteractive || Process.GetCurrentProcess().SessionId == 0
+                    || WindowsIdentity.GetCurrent().IsSystem) return;
+                if (!DesktopObserver.IsOrdinaryProcess(Process.GetCurrentProcess().Id))
+                {
+                    if (show) MessageBox.Show(CompanionLaunch.IdentityRefusalMessage, "Milepost — Westy");
+                    return;
+                }
                 using (var single = new CompanionInstance("v1"))
                 {
                     if (!single.IsPrimary) { if (show) single.RequestShow(); return; }
