@@ -1,9 +1,10 @@
 # Windows companion launch and acceptance
 
-This is a companion launch correction for review, not a signed release or an
-installed endpoint update. The 8 West IT 365 coordinator owns integration/release.
+The companion launch correction has a verified private Full 1.26.7 artifact.
+The 8 West IT 365 coordinator owns integration/release; installation and later
+live acceptance remain user-owned.
 
-## October 7 ordinary-session repair: candidate 1.26.7
+## October 7 ordinary-session repair: private 1.26.7
 
 The installed private Full 1.26.6 on 8WV-FRANKIE had the verified signed agent and
 companion and a correct `--show` Start shortcut, but no window appeared. A bounded
@@ -46,11 +47,15 @@ not installed UI, provider or customer acceptance.
 The functional source is frozen at `8b3799ff1a46871908ca4876652a34253209bd08`.
 A separate main-controlled admission updates the complete source inventory,
 independent trusted constants, archives and candidate versions for that exact
-head. The functional source does not admit itself. The release owner must review
-the admission and bind actual backend readiness and execution authorization before
-using the private lane. See
-[private admission](WESTY_PRIVATE_GENERAL_ACCEPTANCE.md). Historical release
-evidence below remains tied to its original versions.
+head. The functional source does not admit itself. The reviewed admission produced
+private signed run [37681533788](https://github.com/Seckcey/8westit_webapp/actions/runs/37681533788).
+The coordinator independently verified the downloaded MSI, native versions and
+signatures, both source archives and all eleven embedded payload files. The
+four-field signing authorization is returned to its closed state. See
+[private admission and artifact evidence](WESTY_PRIVATE_GENERAL_ACCEPTANCE.md)
+for exact identities and the separate CI/staging status. No installed launch or
+live acceptance is claimed. Historical release evidence below remains tied to its
+original versions.
 
 ## User behavior
 

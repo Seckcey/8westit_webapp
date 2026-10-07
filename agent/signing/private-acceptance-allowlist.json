@@ -3,22 +3,10 @@
   "kind": "milepost-private-acceptance-authorization",
   "targetComputer": "8WV-FRANKIE",
   "variant": "Full",
-  "signingAuthorized": true,
-  "executionApproval": {
-    "approvedBy": "codex:local:01a11706-186d-7ed3-a321-f68b628eef03",
-    "approvedAtUtc": "2026-10-07T20:06:01Z",
-    "reference": "Frankie standing authorization for this private release and launch repair; coordinator exact-source/execution review of 8b3799ff1a46871908ca4876652a34253209bd08 and closed admission patch dfd093ef2a5876f97b442e69fac08c4a748ffb6945cfb264798c23e9cbb560a3. Dispatch only after normal review/CI/merge gates."
-  },
-  "backendReadyReceipt": {
-    "kind": "westy-private-backend-readiness",
-    "verifiedBy": "codex:local:01a11706-186d-7ed3-a321-f68b628eef03",
-    "verifiedAtUtc": "2026-10-07T19:58:42Z",
-    "evidenceSha256": "647c509dff4d16446fd6f9e0d35e115f9bfb67d494c9bc081d0368777642bd84",
-    "evidenceReference": "sha256:647c509dff4d16446fd6f9e0d35e115f9bfb67d494c9bc081d0368777642bd84",
-    "milepostSourceCommit": "8b3799ff1a46871908ca4876652a34253209bd08",
-    "safeharborSourceCommit": "c7c87f2a59e29cdd76e0a2c63a0bdd95c6bdbd26"
-  },
-  "expiresAtUtc": "2026-10-08T00:06:01Z",
+  "signingAuthorized": false,
+  "executionApproval": null,
+  "backendReadyReceipt": null,
+  "expiresAtUtc": null,
   "baseCommit": "054210ee23b012eebfc807793c1643bba8faf363",
   "candidateCommit": "8b3799ff1a46871908ca4876652a34253209bd08",
   "agentVersion": "1.26.7",

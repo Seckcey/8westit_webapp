@@ -117,11 +117,14 @@ their receipts are not rewritten or reused as this candidate's acceptance.
 See [the complete general-runtime private contract](../../docs/WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
 Public targets, pins and delivery remain unchanged by this lane.
 
-The current coordinator-reviewed window for this pair runs from
-2026-10-07 20:06:01 UTC to 2026-10-08 00:06:01 UTC. It records an actual coordinator
-execution review under the existing human authorization and backend verification
-at 19:58:42 UTC. Normal CI, integration and exact-main checks still precede manual
-dispatch; the release owner closes the window after the reviewed operation.
+Private run [37681533788](https://github.com/Seckcey/8westit_webapp/actions/runs/37681533788)
+succeeded, and the coordinator independently verified the downloaded artifact,
+source archives, signatures and all eleven MSI payloads. This closure returns the
+four activation fields to false/null. The original 2026-10-07 20:06:01 UTC execution
+review, 2026-10-08 00:06:01 UTC expiry and 19:58:42 UTC backend verification remain
+in the signed-run receipt and Git history. Closure does not renew those records.
+See the complete contract above for the verified artifact identities and separate
+CI, staging and user-owned installation status.
 
 As inspected on October 4, GitHub reports no required-reviewer/environment branch
 policy on `milepost-signing`, no main branch protection, and no repository rulesets.
