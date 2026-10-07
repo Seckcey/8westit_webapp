@@ -97,7 +97,7 @@ test('artifact output follows independent source, signature and extraction verif
 test('real policy helpers reject hostile source, authorization and signature cases without side effects', () => {
   const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
   const output = execFileSync(shell, ['-NoProfile', '-File', path.join(REPO_ROOT, 'agent/signing/PrivateAcceptancePolicy.Tests.ps1')], { encoding: 'utf8' });
-  assert.match(output, /144 private acceptance policy checks passed/);
+  assert.match(output, /174 private acceptance policy checks passed/);
 });
 
 test('trusted main independently pins actual runtime notices and icon inputs', () => {

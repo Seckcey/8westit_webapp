@@ -145,6 +145,12 @@ foreach ($case in @(
 Check 'unknown policy field refused' {
     $p=Policy; $p | Add-Member NoteProperty allowAnything $true; $c=Context; Refuses { Assert-PrivateAcceptancePolicy $p @c }
 }
+foreach ($field in @('kind','targetComputer','variant','baseCommit','candidateCommit','agentVersion','msiVersion','companionVersion','nativeSourceArchiveSha256')) {
+    Check "singleton array policy $field refused without coercion" { $p=Policy; $p.$field=@($p.$field); $c=Context; Refuses { Assert-PrivateAcceptancePolicy $p @c } }
+}
+foreach ($version in @('2',[double]2,$true)) {
+    Check 'non-integer schema version refused without coercion' { $p=Policy; $p.schemaVersion=$version; $c=Context; Refuses { Assert-PrivateAcceptancePolicy $p @c } }
+}
 function RawDelta($p) {
     return @($p.milepost.files | ForEach-Object { ":$($_.oldMode) $($_.newMode) $($_.oldBlob) $($_.newBlob) $($_.status)`t$($_.path)" })
 }
@@ -160,6 +166,18 @@ Check 'unreviewed ancestor refused' { $p=Policy; $a=@($p.milepost.ancestry); $a[
 Check 'missing merge parent refused' { $p=Policy; $a=@($p.milepost.ancestry); $a[1]=($a[1] -split ' ')[0..1] -join ' '; Refuses { Assert-PrivateDelta $p (RawDelta $p) $a } }
 foreach ($repo in @('milepost','safeharbor')) {
     Check "$repo full inventory passes its independent trusted pins" { $p=Policy; Assert-PrivateSourceInventory $p.$repo $repo }
+    foreach ($field in @('path','status','oldMode','newMode','oldBlob','newBlob','sha256')) {
+        Check "$repo singleton array $field cannot retain an accepted interpolated inventory digest" {
+            $p=Policy; $p.$repo.files[0].$field=@($p.$repo.files[0].$field)
+            Refuses { Assert-PrivateSourceInventory $p.$repo $repo }
+        }
+    }
+    foreach ($field in @('oldMode','newMode')) {
+        Check "$repo numeric $field refused without string coercion" {
+            $p=Policy; $p.$repo.files[0].$field=[int]$p.$repo.files[0].$field
+            Refuses { Assert-PrivateSourceInventory $p.$repo $repo }
+        }
+    }
     foreach ($field in @('baseCommit','candidateCommit','rawDeltaSha256','ancestrySha256','sourceArchiveSha256','inventorySha256','repository')) {
         Check "$repo changed $field refused" { $p=Policy; $p.$repo.$field='changed'; Refuses { Assert-PrivateSourceInventory $p.$repo $repo } }
     }

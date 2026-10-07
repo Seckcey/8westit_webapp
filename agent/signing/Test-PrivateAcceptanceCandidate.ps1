@@ -74,6 +74,9 @@ function Assert-PrivateSourceInventory($Source, [string]$Name) {
     $seen = @{}; $inventory = @(); $raw = @()
     foreach ($f in $Source.files) {
         Assert-PrivateKeys $f @('path','status','oldMode','newMode','oldBlob','newBlob','bytes','sha256')
+        foreach ($field in @('path','status','oldMode','newMode','oldBlob','newBlob','sha256')) {
+            if ($f.$field -isnot [string]) { throw 'Source record fields must be scalar strings.' }
+        }
         if ($f.path -isnot [string] -or $f.path -cnotmatch '\A(?:\.github|agent|app|deploy|docs|portal|tests|tools|web)/[A-Za-z0-9_./-]+\z' -or
             $f.path.Contains('..') -or $f.path.Contains('//') -or $f.path.EndsWith('/') -or $seen.ContainsKey($f.path) -or
             $f.newMode -cnotmatch '\A100(?:644|755)\z' -or $f.newBlob -cnotmatch '\A[a-f0-9]{40}\z' -or
@@ -98,6 +101,10 @@ function Assert-PrivateAcceptanceScope($Policy, [string]$CandidateSha) {
     Assert-PrivateKeys $Policy @('schemaVersion','kind','targetComputer','variant','signingAuthorized','executionApproval',
         'backendReadyReceipt','expiresAtUtc','baseCommit','candidateCommit','agentVersion','msiVersion','companionVersion',
         'nativeSourceArchiveSha256','milepost','safeharbor')
+    if ($Policy.schemaVersion -isnot [int] -and $Policy.schemaVersion -isnot [long]) { throw 'Schema version must be an integer.' }
+    foreach ($field in @('kind','targetComputer','variant','baseCommit','candidateCommit','agentVersion','msiVersion','companionVersion','nativeSourceArchiveSha256')) {
+        if ($Policy.$field -isnot [string]) { throw 'Scope fields must be scalar strings.' }
+    }
     if ($Policy.schemaVersion -ne 2 -or $Policy.kind -cne 'milepost-private-acceptance-authorization' -or
         $Policy.targetComputer -cne '8WV-FRANKIE' -or $Policy.variant -cne 'Full' -or
         $Policy.baseCommit -cne '054210ee23b012eebfc807793c1643bba8faf363' -or
