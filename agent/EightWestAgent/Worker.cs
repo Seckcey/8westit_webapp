@@ -50,7 +50,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.26.5";
+            return "1.26.6";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -158,6 +158,7 @@ namespace EightWest.Agent
         // and then cleared, so a no-update heartbeat clears any prior directive.
         private Dictionary<string, object> _pendingUpdate;
         private DesktopPairingBroker _desktopPairing;
+        private EndpointTerminalWorker _endpointTerminal;
 
         public void Start()
         {
@@ -166,6 +167,7 @@ namespace EightWest.Agent
 
         public void Stop()
         {
+            try { _endpointTerminal?.Dispose(); } catch { }
             try { _desktopPairing?.Dispose(); } catch { }
             try { _stop.Set(); }
             catch (Exception ex)
@@ -274,6 +276,14 @@ namespace EightWest.Agent
                     }
                     catch { _desktopPairing = null; }
 
+                    try
+                    {
+                        _endpointTerminal?.Dispose();
+                        _endpointTerminal = new EndpointTerminalWorker(() => _api);
+                        _endpointTerminal.Start();
+                    }
+                    catch { _endpointTerminal = null; }
+
                     // MainLoop performs the first heartbeat before it starts realtime or queues
                     // either AV preflight or RustDesk optional work.
                     MainLoop();
@@ -282,6 +292,8 @@ namespace EightWest.Agent
                 catch (Exception ex)
                 {
                     RuntimeDiagnostics.Phase("worker_supervisor_failure", RuntimeDiagnostics.DescribeException(ex));
+                    try { _endpointTerminal?.Dispose(); } catch { }
+                    _endpointTerminal = null;
                     try { _desktopPairing?.Dispose(); } catch { }
                     _desktopPairing = null;
                     try { _rt?.Stop(); } catch { }

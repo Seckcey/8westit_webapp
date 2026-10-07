@@ -173,6 +173,8 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // Desktop conflict proof seeds a delivered SYSTEM job only in its guarded
   // disposable database; the native input protocol never mints real jobs.
   'portal/tests/desktop_sessions_mysql_test.php',
+  // Native queue no-starvation uses only the existing explicitly disposable alert fixture.
+  'portal/tests/endpoint_terminal_alert_mysql_test.php',
   // The security-order suite deliberately attempts a competing raw job to prove the DB
   // installation fence rejects it, inside the guarded repair suite's disposable database.
   'portal/tests/customer_security_orders_mysql_test.php',
@@ -194,6 +196,14 @@ test('native result fixtures require explicit disposable MySQL configuration', (
   assert.match(source, /CREATE DATABASE/);
   assert.match(source, /DROP DATABASE IF EXISTS/);
   assert.match(source, /\$root\.'\/config\/config.php'/);
+});
+
+test('terminal no-starvation seed stays inside the guarded disposable alert fixture', () => {
+  const source = readN('portal/tests/endpoint_terminal_alert_mysql_test.php');
+  assert.match(source, /require __DIR__\.'\/endpoint_shell_alert_mysql_test.php';/);
+  assert.match(readN('portal/tests/endpoint_shell_alert_mysql_test.php'), /require __DIR__\.'\/westy_alert_queue_mysql_test.php';/);
+  assert.equal((stripPhpComments(source).match(/INSERT INTO jobs/gi) || []).length, 1);
+  assert.match(source, /INSERT INTO jobs\(agent_id,job_type,payload\) VALUES\(3,'winget_scan','\{\}'\)/);
 });
 
 test('desktop conflict job seed is confined to its disposable CLI database', () => {

@@ -501,7 +501,7 @@ function westy_diag_session_close(PDO $pdo, int $tenantId, int $sessionId, strin
  *
  * @return array{id:int, script_sha256:string}
  */
-function westy_diag_probe_add(PDO $pdo, int $sessionId, int $seq, string $hypothesis, string $explanation, string $script, string $class, string $decision): array
+function westy_diag_probe_add(PDO $pdo, int $sessionId, int $seq, string $hypothesis, string $explanation, string $script, string $class, string $decision, ?array $terminalReview = null): array
 {
     if (!in_array($class, ['read_only', 'mutating', 'unknown'], true)) {
         throw new InvalidArgumentException('westy_diag_probe_add: unknown class');
@@ -514,10 +514,12 @@ function westy_diag_probe_add(PDO $pdo, int $sessionId, int $seq, string $hypoth
     }
     $sha = hash('sha256', $script);
     $st = $pdo->prepare(
-        'INSERT INTO westy_diag_probes (session_id, seq, hypothesis, explanation, script, script_sha256, class, decision)
-         VALUES (?,?,?,?,?,?,?,?)'
+        'INSERT INTO westy_diag_probes (session_id, seq, hypothesis, explanation, script, script_sha256, class, decision'.($terminalReview===null?'':', terminal_review_json').')
+         VALUES (?,?,?,?,?,?,?,?'.($terminalReview===null?'':',?').')'
     );
-    $st->execute([$sessionId, $seq, mb_substr($hypothesis, 0, 500), mb_substr($explanation, 0, 2000), $script, $sha, $class, $decision]);
+    $values=[$sessionId, $seq, mb_substr($hypothesis, 0, 500), mb_substr($explanation, 0, 2000), $script, $sha, $class, $decision];
+    if($terminalReview!==null)$values[]=json_encode($terminalReview,JSON_THROW_ON_ERROR);
+    $st->execute($values);
     $id = (int)$pdo->lastInsertId();
     if ($id <= 0) throw new RuntimeException('westy_diag_probe_add: no probe id');
     return ['id' => $id, 'script_sha256' => $sha];

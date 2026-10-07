@@ -79,6 +79,8 @@ on:
           - westy_alert_queue
           - westy_capability_policy
           - desktop_sessions
+          - endpoint_shell
+          - endpoint_terminal_v2
           - customer_portal_enrollments
           - customer_device_operations
           - customer_workspace_recipes

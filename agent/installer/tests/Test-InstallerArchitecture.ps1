@@ -148,6 +148,8 @@ try {
     $westyBin = Join-Path $repoRoot 'agent\WestyDesktop\bin\Release\net48'
     & dotnet build (Join-Path $repoRoot 'agent\WestyDesktop\WestyDesktop.csproj') -c Release --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Westy companion build failed.' }
+    $runtimeExe = & (Join-Path $repoRoot 'agent/EndpointRuntime/Fetch-Runtime.ps1')
+    $runtimeBin = Split-Path -Parent $runtimeExe
 
     foreach ($name in @('EightWestAgent.exe', 'SharpSnmpLib.dll')) {
         $source = Join-Path $agentBin $name
@@ -161,13 +163,22 @@ try {
         -Destination (Join-Path $bindDir 'rustdesk-setup.exe')
 
     & $wix.Source build -arch x64 $productWxs -ext WixToolset.Util.wixext `
-        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" -b $bindDir -o $x64Msi
+        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" '-d' "RuntimeBin=$runtimeBin" -b $bindDir -o $x64Msi
     if ($LASTEXITCODE -ne 0) { throw "Production x64 MSI build failed with exit code $LASTEXITCODE." }
 
     & $validator -MsiPath $x64Msi -ExpectedVersion $msiVersion
     if ($LASTEXITCODE -ne 0) { throw "The actual x64 MSI validator exited $LASTEXITCODE." }
     & (Join-Path $PSScriptRoot 'Test-WestyIcon.ps1') -MsiPath $x64Msi `
         -ExePath (Join-Path $westyBin 'WestyDesktop.exe')
+    $extracted = Join-Path $testRoot 'extracted-runtime'
+    & $wix.Source msi decompile $x64Msi -x $extracted -o (Join-Path $testRoot 'payload.wxs')
+    if ($LASTEXITCODE -ne 0) { throw 'Read-only MSI extraction failed.' }
+    foreach ($entry in @{CodexRuntimeExe='codex.exe';CodexRuntimeLicense='LICENSE';CodexRuntimeNotice='NOTICE'}.GetEnumerator()) {
+        $packaged = @(Get-ChildItem -LiteralPath $extracted -Recurse -File | Where-Object { $_.Name -ceq $entry.Key -or $_.Name -ceq $entry.Value })
+        if ($packaged.Count -ne 1 -or (Get-FileHash $packaged[0].FullName -Algorithm SHA256).Hash -cne
+            (Get-FileHash (Join-Path $runtimeBin $entry.Value) -Algorithm SHA256).Hash) { throw 'Extracted runtime or notice differs from pinned input.' }
+        if ($entry.Key -ceq 'CodexRuntimeExe') { $null = & (Join-Path $repoRoot 'agent/EndpointRuntime/Test-Runtime.ps1') -Path $packaged[0].FullName }
+    }
 
     # Mutate only test-owned copies of the compiled MSI. Each used to be possible
     # despite the old component-count check. These tests never install a package.
@@ -177,7 +188,10 @@ try {
         @("UPDATE ``Component`` SET ``Condition``='0' WHERE ``Component``='cmpWestyDesktop'", 'exact file, unconditional keypath'),
         @("UPDATE ``Feature`` SET ``Level``=0 WHERE ``Feature``='MainFeature'", 'selected for a local default install'),
         @("UPDATE ``Shortcut`` SET ``Arguments``='--background' WHERE ``Shortcut``='WestyStartMenu'", 'Start menu shortcut'),
-        @("DELETE FROM ``Registry`` WHERE ``Name``='8WestWesty'", 'ordinary Explorer Run entry')
+        @("DELETE FROM ``Registry`` WHERE ``Name``='8WestWesty'", 'ordinary Explorer Run entry'),
+        @("DELETE FROM ``FeatureComponents`` WHERE ``Component_``='cmpCodexRuntime'", 'exact file, unconditional keypath'),
+        @("UPDATE ``File`` SET ``FileSize``=1 WHERE ``File``='CodexRuntimeExe'", 'unexpected size'),
+        @("UPDATE ``Directory`` SET ``DefaultDir``='Elsewhere' WHERE ``Directory``='RUNTIMEFOLDER'", 'folder name changed')
     )
     for ($mutationIndex = 0; $mutationIndex -lt $mutations.Count; $mutationIndex++) {
         $mutant = Join-Path $testRoot "missing-companion-$mutationIndex.msi"
@@ -204,7 +218,7 @@ try {
         }
         if (-not $rejected) { throw "Companion package negative control $mutationIndex was accepted." }
     }
-    Write-Host 'PASS: six compiled-MSI negative controls refuse missing, disabled or undiscoverable Westy components.'
+    Write-Host 'PASS: nine compiled-MSI negative controls refuse missing, disabled or undiscoverable Westy and runtime components.'
 
     # Inspect the compiled tables, not just Product.wxs: destructive legacy cleanup
     # is authorized only by an elevated commit custom action. The MSI-owned pending
@@ -289,7 +303,7 @@ try {
     }
     & $wix.Source build -arch x64 $rollbackWxs `
         -ext WixToolset.Util.wixext -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" `
-        '-d' "WestyBin=$westyBin" -b $bindDir -o $rollbackMsi
+        '-d' "WestyBin=$westyBin" '-d' "RuntimeBin=$runtimeBin" -b $bindDir -o $rollbackMsi
     if ($LASTEXITCODE -ne 0) { throw "Rollback-probe MSI build failed with exit code $LASTEXITCODE." }
     & $validator -MsiPath $rollbackMsi -ExpectedVersion $msiVersion
 

@@ -14,6 +14,8 @@ function endpoint_shell_alert_for_job(PDO $pdo,int $agent,int $job,bool $lock=fa
 function endpoint_shell_alert_reserve(PDO $pdo,int $agent,int $job,string $script,array $context):void
 {
     if(($context['kind']??null)!=='westy'||empty($context['probe_id'])||empty($context['session_id'])||!endpoint_shell_installed($pdo))return;
+    require_once __DIR__.'/endpoint_terminal_alert.php';
+    if(endpoint_terminal_alert_reserve($pdo,$agent,$job,$script,$context))return;
     $plan=endpoint_shell_script_plan($script);
     // Exact approved arbitrary scripts retain the existing staff service route.
     if($plan===null)return;

@@ -754,14 +754,19 @@ jobs:
           MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_workspace_restore_test.php
           php portal/tests/customer_security_orders_mysql_test.php
           php portal/tests/customer_access_security_mysql_test.php
-          sudo install -d -m 0700 /run/8west-westy-test
-          sudo mount -t tmpfs -o rw,nosuid,nodev,noexec,noswap,mode=0700,size=16m tmpfs /run/8west-westy-test
-          sudo chown "$(id -u):$(id -g)" /run/8west-westy-test
-          php portal/tests/customer_access_desktop_mysql_test.php
           php portal/tests/endpoint_shell_policy_test.php
-          php portal/tests/endpoint_shell_mysql_test.php
-          php portal/tests/endpoint_shell_alert_mysql_test.php
-          sudo umount /run/8west-westy-test
+          php portal/tests/endpoint_terminal_policy_test.php
+          php portal/tests/endpoint_terminal_material_test.php
+          sudo install -d -m 0700 /run/8west-westy-test
+          # Each independent synthetic process gets an empty, genuine no-swap tmpfs.
+          trap 'if mountpoint -q /run/8west-westy-test; then sudo umount /run/8west-westy-test; fi' EXIT
+          for desktop_suite in customer_access_desktop_mysql_test endpoint_shell_mysql_test endpoint_shell_alert_mysql_test endpoint_terminal_mysql_test desktop_control_v2_mysql_test endpoint_terminal_alert_mysql_test; do
+            sudo mount -t tmpfs -o rw,nosuid,nodev,noexec,noswap,mode=0700,size=16m tmpfs /run/8west-westy-test
+            sudo chown "$(id -u):$(id -g)" /run/8west-westy-test
+            php "portal/tests/${desktop_suite}.php"
+            sudo umount /run/8west-westy-test
+          done
+          trap - EXIT
           php portal/tests/customer_monitoring_mysql_test.php
           php portal/tests/alert_lifecycle_mysql_test.php
           php portal/tests/repair_execution_mysql_test.php
@@ -770,6 +775,7 @@ jobs:
           php portal/tests/westy_capability_migration_mysql_test.php
           php portal/tests/desktop_migration_mysql_test.php
           php portal/tests/endpoint_shell_migration_mysql_test.php
+          php portal/tests/endpoint_terminal_migration_mysql_test.php
           php portal/tests/alert_ignores_migration_mysql_test.php
           php portal/tests/westy_diag_followups_mysql_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
@@ -928,6 +934,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Westy build failed' }
           dotnet run --project agent/WestyDesktop.Tests/WestyDesktop.Tests.csproj -c Release
           if ($LASTEXITCODE -ne 0) { throw 'Westy consent tests failed' }
+
+      - name: Verify the pinned execution runtime against real Windows processes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runtime = & ./agent/EndpointRuntime/Fetch-Runtime.ps1
+          dotnet build agent/EndpointRuntime.Tests/EndpointRuntime.Tests.csproj -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'Endpoint runtime harness build failed' }
+          & ./agent/EndpointRuntime.Tests/bin/Release/net48/EndpointRuntime.Tests.exe $runtime
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned runtime contract tests failed' }
 
       - name: Run the assertion harness (all 919 must pass)
         shell: pwsh

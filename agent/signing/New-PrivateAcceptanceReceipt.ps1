@@ -33,7 +33,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     $westy = Join-Path $CandidateRoot 'agent/WestyDesktop/bin/Release/net48/WestyDesktop.exe'
     $templates = Join-Path $CandidateRoot 'agent/dist/templates'
     $msi = Join-Path $templates 'agent-template-full.msi'
-    $expectedMsi = @('agent-template-full.msi', 'agent-template-full-v1.26.0.msi')
+    $expectedMsi = @('agent-template-full.msi', "agent-template-full-v$($policy.agentVersion).msi")
     if (Compare-Object @((Get-ChildItem -LiteralPath $templates -Filter '*.msi').Name | Sort-Object) @($expectedMsi | Sort-Object)) {
         throw 'Unexpected or missing installer variant.'
     }
@@ -81,6 +81,9 @@ if ($MyInvocation.InvocationName -ne '.') {
         WestyWebViewCore = (Join-Path $CandidateRoot 'agent/WestyDesktop/bin/Release/net48/Microsoft.Web.WebView2.Core.dll')
         WestyWebViewForms = (Join-Path $CandidateRoot 'agent/WestyDesktop/bin/Release/net48/Microsoft.Web.WebView2.WinForms.dll')
         WestyWebViewLoader = (Join-Path $CandidateRoot 'agent/WestyDesktop/bin/Release/net48/runtimes/win-x64/native/WebView2Loader.dll')
+        CodexRuntimeExe = (Join-Path $CandidateRoot 'agent/EndpointRuntime/bin/pinned/codex.exe')
+        CodexRuntimeLicense = (Join-Path $CandidateRoot 'agent/EndpointRuntime/bin/pinned/LICENSE')
+        CodexRuntimeNotice = (Join-Path $CandidateRoot 'agent/EndpointRuntime/bin/pinned/NOTICE')
     }
     $extract = Join-Path $env:RUNNER_TEMP ('private-msi-extract-' + [Guid]::NewGuid().ToString('N'))
     $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
@@ -98,6 +101,8 @@ if ($MyInvocation.InvocationName -ne '.') {
     }
     & (Join-Path $CandidateRoot 'agent/Test-RustDeskInstaller.ps1') -Path $payload.RustDeskSetup `
         -ExpectedSha256 'F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2' | Out-Null
+    $runtimeProof = & (Join-Path $CandidateRoot 'agent/EndpointRuntime/Test-Runtime.ps1') -Path $payload.CodexRuntimeExe
+    & (Join-Path $CandidateRoot 'agent/installer/tests/Test-WestyIcon.ps1') -MsiPath $msi -ExePath $westy
     $null = Invoke-PrivateAcceptanceAdmission $MainRoot $CandidateRoot
     New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
     Copy-Item -LiteralPath $msi -Destination $OutputDirectory
@@ -111,6 +116,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         runId=$env:GITHUB_RUN_ID;runAttempt=$env:GITHUB_RUN_ATTEMPT
         sourceArchiveSha256=$policy.nativeSourceArchiveSha256;authorization=$policy
         artifacts=$proofs;packagedPayload=$payloadProof
+        executionRuntime=[ordered]@{release=$runtimeProof.Release;sha256=$runtimeProof.Sha256;bytes=$runtimeProof.Bytes;publisher=$runtimeProof.Publisher}
         tools=[ordered]@{extractor=(Get-Item $sevenZip).VersionInfo.FileVersion;dotnet=([string](& dotnet --version));wix=([string](& wix --version))}
     }
     $record | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath (Join-Path $OutputDirectory 'private-acceptance-receipt.json') -Encoding utf8

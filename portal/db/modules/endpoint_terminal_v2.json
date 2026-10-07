@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "1.0.0",
+  "module": "endpoint_terminal_v2",
+  "scope": "post-prerequisite-module",
+  "migrationId": "endpoint_terminal_v2",
+  "payload": "portal/db/migrations/endpoint_terminal_v2.sql",
+  "sha256": "1f6cb07e00ab44cf4e7e8f1e33a1a2c4b3e93c5df4533d3428ad0fe3d55819ab",
+  "sizeBytes": 1363,
+  "catalog": "tools/deploy/endpoint_terminal_migration_catalog.json",
+  "catalogSha256": "bcf485c342568d8fc62e106739e82b5059c7afcca91f4a2f63db009217d0e725",
+  "tables": [
+    "endpoint_shell_presence",
+    "endpoint_shell_actions",
+    "endpoint_shell_preferences",
+    "desktop_interactive_sessions",
+    "desktop_interactive_actions",
+    "desktop_interactive_events",
+    "westy_diag_probes"
+  ],
+  "prerequisiteMigration": "endpoint_shell",
+  "freshNamespaceSources": [
+    {
+      "path": "portal/db/schema.sql",
+      "createTables": [
+        "users",
+        "clients",
+        "agents",
+        "jobs"
+      ],
+      "fixtureCompatibility": "jobs.payload empty-text default uses MySQL 8 expression syntax"
+    },
+    {
+      "path": "portal/db/migrations/2026-08-10_phase7_t2_tenancy.sql",
+      "createTables": [
+        "tenants"
+      ]
+    },
+    {
+      "path": "portal/db/migrations/2026-09-02_westy_diagnostics.sql",
+      "createTables": [
+        "westy_diag_sessions",
+        "westy_diag_probes"
+      ]
+    },
+    {
+      "path": "portal/db/migrations/2026-09-07_westy_alert_workflows.sql",
+      "applyPayload": true
+    },
+    {
+      "path": "portal/db/migrations/2026-10-02_westy_alert_queue.sql",
+      "applyPayload": true
+    },
+    {
+      "path": "portal/db/migrations/2026-10-04_westy_tenant_policies.sql",
+      "applyPayload": true
+    },
+    {
+      "path": "portal/db/migrations/desktop_interactive_sessions_v1.sql",
+      "applyPayload": true
+    },
+    {
+      "path": "portal/db/migrations/endpoint_shell_v1.sql",
+      "applyPayload": true
+    }
+  ]
+}

@@ -6,6 +6,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Windows.Automation;
 
@@ -26,14 +27,13 @@ namespace EightWest.Desktop
         public System.Threading.Tasks.Task<DesktopObservation> ObserveAsync(WindowChoice target, bool pixels, SessionGate gate)
         {
             var epoch = gate.Grant?.epoch;
-            return Reads.Run(allowed => Observe(target, pixels, allowed),
+            return Reads.Run(allowed => Observe(target, pixels, allowed, gate.Grant?.contract == DesktopContract.ControlVersion),
                 () => epoch != null && gate.Grant?.epoch == epoch && gate.CanObserve(DesktopContract.Now));
         }
         private static readonly HashSet<string> Forbidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "WestyDesktop", "EightWestAgent", "consent", "credentialuibroker", "logonui", "winlogon",
-            "cmd", "powershell", "pwsh", "WindowsTerminal", "wt", "wscript", "cscript", "mshta",
-            "regedit", "mmc", "taskmgr", "msiexec", "rundll32", "control", "SystemSettings", "mstsc"
+            "mstsc"
         };
 
         public static bool IsDefaultDesktop()
@@ -58,8 +58,15 @@ namespace EightWest.Desktop
                 if (!NativeMethods.OpenProcessToken(handle, 8, out var token)) return false;
                 try
                 {
-                    return NativeMethods.GetTokenInformation(token, 20, out var elevation,
-                        Marshal.SizeOf(typeof(NativeMethods.TokenElevation)), out var _) && elevation.Elevated == 0;
+                    if (!NativeMethods.GetTokenInformation(token, 20, out var elevation,
+                        Marshal.SizeOf(typeof(NativeMethods.TokenElevation)), out var _) || elevation.Elevated != 0) return false;
+                    using (var target = new WindowsIdentity(token))
+                    using (var current = WindowsIdentity.GetCurrent())
+                    {
+                        var ownLogon = current.Groups?.Select(g => g.Value).SingleOrDefault(g => g.StartsWith("S-1-5-5-", StringComparison.Ordinal));
+                        var targetLogon = target.Groups?.Select(g => g.Value).SingleOrDefault(g => g.StartsWith("S-1-5-5-", StringComparison.Ordinal));
+                        return target.User == current.User && ownLogon != null && ownLogon == targetLogon;
+                    }
                 }
                 finally { NativeMethods.CloseHandle(token); }
             }
@@ -72,7 +79,7 @@ namespace EightWest.Desktop
             var own = Process.GetCurrentProcess();
             NativeMethods.EnumWindows((window, ignored) =>
             {
-                if (!NativeMethods.IsWindowVisible(window) || NativeMethods.IsIconic(window)) return true;
+                if (!NativeMethods.IsWindowVisible(window) || choices.Count >= 100) return true;
                 NativeMethods.GetWindowThreadProcessId(window, out var pid);
                 try
                 {
@@ -95,6 +102,19 @@ namespace EightWest.Desktop
 
         internal static bool IsBrowser(string app) => app == "msedge" || app == "chrome";
 
+        public System.Threading.Tasks.Task<DesktopWindowInventory> InventoryAsync(SessionGate gate)
+        {
+            var epoch = gate.Grant?.epoch;
+            return Reads.Run(allowed =>
+            {
+                if (!allowed() || !IsDefaultDesktop()) throw new InvalidOperationException("desktop_locked");
+                var windows = Windows().Select(w => new DesktopWindow { window = w.Handle.ToInt64().ToString(),
+                    process_id = w.ProcessId, application = w.Application, title = w.Title }).ToArray();
+                if (!allowed()) throw new InvalidOperationException("inactive");
+                return new DesktopWindowInventory { inventory_id = DesktopContract.NewId(), observed_at = DesktopContract.Now, windows = windows };
+            }, () => epoch != null && gate.Grant?.epoch == epoch && gate.CanObserve(DesktopContract.Now));
+        }
+
         private static bool IsBrowserChromeAddress(AutomationElement node, AutomationElement root)
         {
             // Web content can imitate an automation ID. A real address control is
@@ -108,12 +128,13 @@ namespace EightWest.Desktop
             return false;
         }
 
-        private DesktopObservation Observe(WindowChoice target, bool pixels, Func<bool> allowed)
+        private DesktopObservation Observe(WindowChoice target, bool pixels, Func<bool> allowed, bool generalControl)
         {
-            var observation = new DesktopObservation { observation_id = DesktopContract.NewId(),
-                observed_at = DesktopContract.Now, window = target.Handle.ToInt64().ToString(),
-                process_id = target.ProcessId, application = target.Application, available = false,
-                browser_origin = IsBrowser(target.Application) ? "" : null, elements = new DesktopElement[0] };
+            DesktopObservation observation = generalControl ? new DesktopObservationV2() : new DesktopObservation();
+            observation.observation_id = DesktopContract.NewId(); observation.observed_at = DesktopContract.Now;
+            observation.window = target.Handle.ToInt64().ToString(); observation.process_id = target.ProcessId;
+            observation.application = target.Application; observation.available = false;
+            observation.browser_origin = IsBrowser(target.Application) ? "" : null; observation.elements = new DesktopElement[0];
             if (!allowed()) return Refuse(observation, "inactive");
             if (!IsDefaultDesktop()) return Refuse(observation, "desktop_locked");
             if (Forbidden.Contains(target.Application) || !IsOrdinaryProcess(target.ProcessId))
@@ -154,6 +175,7 @@ namespace EightWest.Desktop
                             elements.Add(new DesktopElement { reference = visited.ToString(), role = current.ControlType.ProgrammaticName,
                                 name = name, left = (int)bounds.Left - rect.Left, top = (int)bounds.Top - rect.Top,
                                 width = (int)bounds.Width, height = (int)bounds.Height });
+                            if (observation is DesktopObservationV2 v2 && node.Equals(focused)) v2.focused_reference = visited.ToString();
                         }
                         if (IsBrowser(target.Application) && current.ControlType == ControlType.Edit
                             && (current.AutomationId == "addressEditBox" || current.AutomationId == "view_1022")
@@ -162,7 +184,9 @@ namespace EightWest.Desktop
                         {
                             var address = ((ValuePattern)pattern).Current.Value;
                             if (DesktopContract.IsControllerUrl(address)) return Refuse(observation, "controller_surface");
-                            observation.browser_origin = DesktopContract.Origin(address);
+                            observation.browser_origin = generalControl ? DesktopContract.BrowserOrigin(address) : DesktopContract.Origin(address);
+                            if (generalControl && (address == "" || address == "about:blank" || address == "chrome://newtab/" || address == "edge://newtab/"))
+                                observation.browser_origin = "browser:blank";
                         }
                     }
                     for (var child = TreeWalker.ControlViewWalker.GetFirstChild(node); child != null;
@@ -173,7 +197,8 @@ namespace EightWest.Desktop
                     }
                 }
                 // An incomplete accessibility scan cannot assert absence of password controls.
-                if (nodes.Count > 0) return Refuse(observation, "observation_incomplete");
+                if (observation is DesktopObservationV2 detailed) detailed.complete = nodes.Count == 0;
+                else if (nodes.Count > 0) return Refuse(observation, "observation_incomplete");
                 observation.elements = elements.ToArray();
                 if (IsBrowser(target.Application) && observation.browser_origin == "")
                     return Refuse(observation, "browser_origin_unavailable");
@@ -203,6 +228,7 @@ namespace EightWest.Desktop
         private static DesktopObservation Refuse(DesktopObservation observation, string reason, bool sensitive = false)
         {
             observation.available = false; observation.sensitive = sensitive; observation.reason = reason;
+            if (observation is DesktopObservationV2 v2) { v2.focused_reference = null; v2.complete = false; }
             observation.image_png = null; observation.elements = new DesktopElement[0]; return observation;
         }
     }

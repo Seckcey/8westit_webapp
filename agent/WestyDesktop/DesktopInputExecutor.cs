@@ -28,6 +28,10 @@ namespace EightWest.Desktop
         // local navigation controls bypass the separate native human-review surface.
         public static bool RequiresHumanReview(DesktopAction action, DesktopObservation observation)
         {
+            // V2 review is produced by the independent server policy adapter and
+            // bound to the exact task, action and real observation. A model cannot
+            // supply this decision. Fresh local geometry/password checks still apply.
+            if (action.contract == DesktopContract.ControlVersion) return action.review_decision != "ordinary";
             if (action.kind == "focus" || action.kind == "scroll" || action.kind == "navigate") return false;
             if (action.kind == "key")
             {
@@ -72,18 +76,17 @@ namespace EightWest.Desktop
 
         public async Task<DesktopResult> Execute(WindowChoice target, DesktopAction action, DesktopObservation previous)
         {
-            var result = new DesktopResult { session_id = action.session_id, task_id = action.task_id,
+            var result = new DesktopResult { contract = action.contract, session_id = action.session_id, task_id = action.task_id,
                 epoch = action.epoch, action_id = action.action_id, state = "refused", finished_at = DesktopContract.Now };
             // Fresh facts verify the old observation's geometry; never silently reinterpret
             // coordinates against a moved/resized window or different page.
             var fresh = await observer.ObserveAsync(target, false, gate);
-            if (!fresh.available || previous == null || fresh.window != previous.window
-                || fresh.process_id != previous.process_id || fresh.left != previous.left || fresh.top != previous.top
-                || fresh.width != previous.width || fresh.height != previous.height || fresh.dpi != previous.dpi
-                || fresh.browser_origin != previous.browser_origin || !SameElements(fresh, previous))
+            if (!fresh.available || !SessionGate.SameReviewedTarget(previous, fresh))
             { result.reason = fresh.reason ?? "target_changed"; return result; }
             var review = await ReviewRequired(action, fresh);
-            var reason = gate.Claim(action, previous, DesktopContract.Now, review);
+            var reason = action.contract == DesktopContract.ControlVersion
+                ? gate.ClaimReviewed(action, previous, fresh, DesktopContract.Now, review)
+                : gate.Claim(action, previous, DesktopContract.Now, review);
             if (reason != null) { result.reason = reason; return result; }
             try
             {
@@ -94,7 +97,7 @@ namespace EightWest.Desktop
                             throw new OperationCanceledException();
                         break;
                     case "click": case "double_click":
-                        await MouseMove(action, previous);
+                        await MouseMove(action, fresh);
                         for (var i = 0; i < (action.kind == "double_click" ? 2 : 1); i++)
                         {
                             await Mouse(action, 0, 0, 0, 0x0002);
@@ -102,7 +105,7 @@ namespace EightWest.Desktop
                         }
                         break;
                     case "scroll":
-                        await MouseMove(action, previous);
+                        await MouseMove(action, fresh);
                         await Mouse(action, 0, 0, unchecked((uint)(action.amount * 120)), 0x0800);
                         break;
                     case "type": await Type(action, action.text); break;
@@ -120,6 +123,33 @@ namespace EightWest.Desktop
             result.finished_at = DesktopContract.Now;
             // OS acceptance of input is not task completion. The server evaluates the
             // post-action observation; missing observation is returned honestly.
+            return result;
+        }
+
+        public async Task<DesktopResult> Select(WindowChoice target, DesktopAction action, DesktopWindowInventory inventory)
+        {
+            var result = new DesktopResult { contract = action.contract, session_id = action.session_id, task_id = action.task_id,
+                epoch = action.epoch, action_id = action.action_id, state = "refused", finished_at = DesktopContract.Now };
+            if (target == null || !DesktopObserver.IsDefaultDesktop()
+                || !DesktopObserver.Windows().Any(w => w.Handle == target.Handle && w.ProcessId == target.ProcessId && w.Application == target.Application))
+            { result.reason = "target_changed"; return result; }
+            result.reason = gate.ClaimSelection(action, inventory, DesktopContract.Now);
+            if (result.reason != null) return result;
+            try
+            {
+                if (!gate.InjectIfActive(action.epoch, DesktopContract.Now, () =>
+                {
+                    if (!DesktopObserver.IsDefaultDesktop()) throw new OperationCanceledException();
+                    if (NativeMethods.IsIconic(target.Handle)) NativeMethods.ShowWindowAsync(target.Handle, 9);
+                    NativeMethods.SetForegroundWindow(target.Handle);
+                })) throw new OperationCanceledException();
+                await Task.Delay(150);
+                if (NativeMethods.GetForegroundWindow() != target.Handle) throw new InvalidOperationException("focus_not_confirmed");
+                result.state = "executed";
+                result.observation = await observer.ObserveAsync(target, true, gate);
+            }
+            catch { result.state = "unknown"; result.reason = "selection_not_confirmed"; }
+            result.finished_at = DesktopContract.Now;
             return result;
         }
 
@@ -142,17 +172,6 @@ namespace EightWest.Desktop
                     else heldKeys.Remove(input.Data.Keyboard.VirtualKey);
                 }
             })) throw new OperationCanceledException();
-        }
-
-        private static bool SameElements(DesktopObservation a, DesktopObservation b)
-        {
-            var first = a.elements ?? new DesktopElement[0]; var second = b.elements ?? new DesktopElement[0];
-            if (first.Length != second.Length) return false;
-            for (var i = 0; i < first.Length; i++)
-                if (first[i].role != second[i].role || first[i].name != second[i].name || first[i].left != second[i].left
-                    || first[i].top != second[i].top || first[i].width != second[i].width || first[i].height != second[i].height)
-                    return false;
-            return true;
         }
 
         private async Task MouseMove(DesktopAction action, DesktopObservation observation)

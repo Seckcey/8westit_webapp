@@ -1,0 +1,106 @@
+<?php
+/** Staff alert commands use the same v2 runtime, without a customer pairing or desktop grant. */
+declare(strict_types=1);
+require_once __DIR__.'/endpoint_terminal.php';
+
+function endpoint_terminal_alert_target(PDO $pdo,array $agent):bool
+{
+    if(!endpoint_terminal_installed($pdo))return false;
+    // A missing/offline runtime on an upgraded device must never fall back to the
+    // generic script route. A legacy device retains its existing reviewed checks.
+    return version_compare((string)($agent['agent_version']??'0'),'1.26.6','>=');
+}
+function endpoint_terminal_alert_presence(PDO $pdo,int $agent):bool
+{
+    $session=substr(hash('sha256','terminal-service:'.tenant_require().':'.$agent),0,32);
+    return tenant_query($pdo,'SELECT session_id FROM endpoint_shell_presence WHERE tenant_id=? AND agent_id=? AND session_id=? AND policy_version=2 AND last_seen_at>UTC_TIMESTAMP()-INTERVAL 15 SECOND'.($pdo->inTransaction()?' FOR UPDATE':''),
+        [tenant_require(),$agent,$session])->fetchColumn()!==false;
+}
+function endpoint_terminal_alert_policy(PDO $pdo,array $session):string
+{
+    $policy=westy_policy_read($pdo,$pdo->inTransaction());
+    $item=westy_queue_item_for_session($pdo,(int)$session['id']);
+    $selection=ai_resolve_selection([]);
+    return hash('sha256',json_encode(['tenant'=>tenant_require(),'session'=>(int)$session['id'],
+        'agent'=>(int)$session['agent_id'],'user'=>(int)$session['user_id'],'task'=>hash('sha256',$session['problem']),
+        'policy'=>$policy,'permission'=>westy_diag_fresh_level($pdo,(int)$session['user_id']),
+        'assistant'=>ai_assistant_fingerprint(ai_assistant_material()),
+        'tenant_ai_revision'=>$selection['_tenant_ai_revision']??null,
+        'queue'=>$item===null?null:westy_queue_policy_hash($pdo,$item)],JSON_THROW_ON_ERROR));
+}
+/** Review only outside transactions. The saved context is rechecked before reservation and delivery. */
+function endpoint_terminal_alert_review(PDO $pdo,array $session,string $script,string $effect,array $evidence=[],?callable $provider=null):array
+{
+    if($pdo->inTransaction())throw new LogicException('Independent review cannot hold execution locks');
+    if(endpoint_shell_scrub($script)!==$script)throw new DesktopRefused('sensitive_text');
+    $policy=endpoint_terminal_alert_policy($pdo,$session);
+    $command=endpoint_terminal_command(['command'=>$script,'working_directory'=>null,'execution_context'=>'system',
+        'tty'=>false,'timeout_seconds'=>60,'effect'=>mb_strcut($effect,0,600,'UTF-8')]);
+    // The server supplies the staff's saved scope. Alert text/output remain evidence.
+    $review=endpoint_terminal_review('Investigate and resolve this staff-authorized alert on the one assigned managed device. Perform ordinary bounded maintenance when supported by current evidence; verify the result. Disruptive actions require exact approval.',
+        $command,['staff_task'=>$session['problem'],'observations'=>$evidence],$provider);
+    $review['reason']=endpoint_shell_scrub($review['reason']);
+    return ['version'=>2,'tenant_id'=>tenant_require(),'session_id'=>(int)$session['id'],'agent_id'=>(int)$session['agent_id'],
+        'user_id'=>(int)$session['user_id'],'script_sha256'=>hash('sha256',$script),'policy_sha256'=>$policy,'review'=>$review];
+}
+/** null means v1; malformed/stale v2 is a refusal, never a downgrade. */
+function endpoint_terminal_alert_probe(PDO $pdo,array $session,array $probe):?array
+{
+    if(($probe['terminal_review_json']??null)===null)return null;
+    $saved=json_decode($probe['terminal_review_json'],true,16,JSON_THROW_ON_ERROR);
+    if(!is_array($saved)||!endpoint_terminal_keys($saved,['version','tenant_id','session_id','agent_id','user_id','script_sha256','policy_sha256','review'])
+        ||$saved['version']!==2||$saved['tenant_id']!==tenant_require()||$saved['session_id']!==(int)$session['id']
+        ||$saved['agent_id']!==(int)$session['agent_id']||$saved['user_id']!==(int)$session['user_id']
+        ||!is_string($saved['script_sha256'])||!hash_equals(hash('sha256',$probe['script']),$saved['script_sha256'])
+        ||!is_string($saved['policy_sha256'])||!hash_equals(endpoint_terminal_alert_policy($pdo,$session),$saved['policy_sha256'])
+        ||!is_array($saved['review'])||!endpoint_terminal_keys($saved['review'],['decision','reason','review_sha256','review_available'])
+        ||!in_array($saved['review']['decision'],['ordinary','approval','refuse'],true)||!is_string($saved['review']['reason'])
+        ||!is_bool($saved['review']['review_available'])||!is_string($saved['review']['review_sha256'])
+        ||!preg_match('/\A[a-f0-9]{64}\z/D',$saved['review']['review_sha256']))throw new DesktopRefused('staff_review_changed');
+    $policy=westy_policy_read($pdo,$pdo->inTransaction());
+    if($policy===null||!endpoint_terminal_allowed($policy['capabilities'],endpoint_terminal_restriction_defaults(),'system')
+        ||$saved['review']['decision']==='refuse')throw new DesktopRefused('tool_restriction');
+    return $saved;
+}
+function endpoint_terminal_alert_automatic(PDO $pdo,int $sid,int $probeId,string $script):bool
+{
+    $session=westy_diag_session_get($pdo,tenant_require(),$sid);
+    $q=$pdo->prepare('SELECT * FROM westy_diag_probes WHERE id=? AND session_id=?'.($pdo->inTransaction()?' FOR UPDATE':''));$q->execute([$probeId,$sid]);$probe=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$session||!$probe||!hash_equals(hash('sha256',$script),hash('sha256',$probe['script'])))return false;
+    $saved=endpoint_terminal_alert_probe($pdo,$session,$probe);
+    return $saved!==null&&$probe['decision']==='auto'&&$saved['review']['decision']==='ordinary'
+        &&westy_policy_allows($pdo,'automatic_diagnostics')&&in_array(westy_diag_fresh_level($pdo,(int)$session['user_id']),['auto','yolo'],true);
+}
+/** Inside the original reservation transaction, after the original probe/job link exists. */
+function endpoint_terminal_alert_reserve(PDO $pdo,int $agent,int $job,string $script,array $context):bool
+{
+    $q=$pdo->prepare('SELECT * FROM westy_diag_probes WHERE id=? AND session_id=? FOR UPDATE');$q->execute([$context['probe_id'],$context['session_id']]);$probe=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$probe||($probe['terminal_review_json']??null)===null)return false;
+    if(!endpoint_terminal_installed($pdo)||!endpoint_terminal_alert_presence($pdo,$agent))throw new DesktopRefused('terminal_offline');
+    $staff=westy_diag_session_get($pdo,tenant_require(),(int)$context['session_id']);
+    if(!$staff||(int)$staff['agent_id']!==$agent||(int)$probe['job_id']!==$job||!hash_equals(hash('sha256',$script),hash('sha256',$probe['script'])))throw new DesktopRefused('staff_authority_changed');
+    $saved=endpoint_terminal_alert_probe($pdo,$staff,$probe);
+    if(!in_array($probe['decision'],['auto','approved'],true)||($probe['decision']==='auto'&&!endpoint_terminal_alert_automatic($pdo,(int)$staff['id'],(int)$probe['id'],$script)))throw new DesktopRefused('approval_required');
+    $r=tenant_query($pdo,'SELECT * FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=? FOR UPDATE',[tenant_require(),$agent,$job])->fetch(PDO::FETCH_ASSOC);
+    if(!$r||$r['owner_kind']!=='westy'||(int)$r['session_id']!==(int)$staff['id']||(int)$r['subject_id']!==(int)$probe['id']||!hash_equals($r['script_sha256'],hash('sha256',$script)))throw new DesktopRefused('staff_authority_changed');
+    $scope=['subject'=>'staff:'.$staff['user_id'],'tenant_id'=>tenant_require(),'user_id'=>(int)$staff['user_id']];
+    $run=substr(hash('sha256','staff-session:'.$staff['id']),0,32);
+    $row=['action_id'=>bin2hex(random_bytes(16)),'tenant_id'=>tenant_require(),'client_id'=>(int)$r['client_id'],'agent_id'=>$agent,
+        'session_id'=>substr(hash('sha256','terminal-service:'.tenant_require().':'.$agent),0,32),'subject'=>$scope['subject'],
+        'actor_scope_json'=>json_encode($scope,JSON_THROW_ON_ERROR),'conversation_id'=>$run,'run_id'=>$run,'origin_channel'=>'alert',
+        'request_key'=>substr(hash('sha256','staff-probe:'.$probe['id']),0,32),'request_hash'=>hash('sha256',$job.':'.$r['generation'].':'.$r['script_sha256']),
+        'script_sha256'=>$r['script_sha256'],'mode'=>'script','effect'=>mb_strcut($probe['explanation'],0,600,'UTF-8'),'state'=>'queued',
+        'job_id'=>$job,'execution_generation'=>$r['generation'],'staff_session_id'=>$staff['id'],'staff_user_id'=>$staff['user_id'],
+        'created_at'=>gmdate('Y-m-d H:i:s'),'expires_at'=>gmdate('Y-m-d H:i:s',min(time()+180,strtotime($r['expires_at'].' UTC')))];
+    $command=['command'=>$script,'working_directory'=>null,'execution_context'=>'system','tty'=>false,'timeout_seconds'=>60,'effect'=>$row['effect']];
+    $row=endpoint_terminal_insert($pdo,$row,$command,$saved['review']+['phase'=>'ready'],'staff');
+    if($probe['decision']==='approved'){
+        $row['approval_fingerprint']=endpoint_terminal_metadata($row)['fingerprint'];
+        tenant_query($pdo,'UPDATE endpoint_shell_actions SET approval_fingerprint=? WHERE tenant_id=? AND action_id=?',[$row['approval_fingerprint'],tenant_require(),$row['action_id']]);
+        endpoint_shell_event($pdo,$row,'terminal_staff_approved',['script_sha256'=>$row['script_sha256'],'fingerprint'=>$row['approval_fingerprint']]);
+    }
+    tenant_query($pdo,'UPDATE repair_executions SET owner_token=? WHERE tenant_id=? AND generation=? AND delivered_at IS NULL AND refused_at IS NULL',
+        ['native:'.bin2hex(random_bytes(28)).'0',tenant_require(),$r['generation']]);
+    endpoint_shell_event($pdo,$row,'shell_alert_routed',['route'=>'system','runtime'=>ENDPOINT_TERMINAL_RUNTIME]);
+    return true;
+}

@@ -9,6 +9,7 @@ require_once __DIR__ . '/westy_diag.php';
 require_once __DIR__ . '/westy_workflow.php';
 require_once __DIR__ . '/westy_repair.php';
 require_once __DIR__ . '/westy_alert_queue.php';
+require_once __DIR__ . '/endpoint_terminal_alert.php';
 
 /** One driver at a time across browser tabs and workers, without holding a transaction over AI. */
 function diag_lock(PDO $pdo, string $scope): ?string
@@ -143,13 +144,15 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
     $agentId = (int)$session['agent_id'];
     if (!westy_queue_session_can_dispatch($pdo,$sid)) return 'The alert queue is paused, reserved, or needs a technician. No new command was sent.';
     $workflow = westy_workflow_for_session($pdo, $sid);
+    $terminal=$workflow!==null&&endpoint_terminal_alert_target($pdo,$agentRow);
+    if($terminal&&!endpoint_terminal_alert_presence($pdo,$agentId))return 'The SYSTEM runtime is offline or unavailable. No command was sent; the saved session can continue when it reconnects.';
     if ($workflow && !westy_workflow_can_work($pdo, $sid)) return 'Ticket handoff is pending or a technician has taken over. No new command was sent.';
     $turn    = westy_diag_user_turn(
         $session, westy_diag_probes_for($pdo, $sid),
         westy_diag_device_context($agentRow, diag_agent_alerts($pdo, $agentId)), $note
     );
 
-    if ($workflow||westy_policy_read($pdo)!==null) {
+    if (!$terminal&&($workflow||westy_policy_read($pdo)!==null)) {
         $turn .= "\nReviewed diagnostic scripts (use exact bytes for automatic checks):\n" . json_encode(westy_workflow_checks(), JSON_UNESCAPED_SLASHES);
         $turn .= "\nYou can also compose novel automatic diagnostics using this command catalog. Put a JSON-encoded pipeline array in probe_script: each stage has command and parameters; each parameter has name and values (an array of literal strings; switches use []). Exactly one source command first, then up to five filters/sorts/projections. No arbitrary expressions. The server compiles and validates the plan. Example: [{\"command\":\"Get-WinEvent\",\"parameters\":[{\"name\":\"LogName\",\"values\":[\"System\"]},{\"name\":\"MaxEvents\",\"values\":[\"30\"]}]},{\"command\":\"Where-Object\",\"parameters\":[{\"name\":\"Property\",\"values\":[\"Level\"]},{\"name\":\"LE\",\"values\":[]},{\"name\":\"Value\",\"values\":[\"3\"]}]}]. Catalog: ".json_encode(endpoint_shell_catalog(),JSON_UNESCAPED_SLASHES);
     }
@@ -168,7 +171,7 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
             return 'Westy reached the assistant rate limit. The session will resume after the budget resets.';
         }
 
-        $r = ai_provider_complete($workflow ? WESTY_WORKFLOW_PROMPT : westy_diag_system_prompt(), $turn, westy_diag_schema(), $aiSelection, $tid, $aiSelection['_tenant_ai_revision'] ?? null);
+        $r = ai_provider_complete($terminal ? WESTY_TERMINAL_ALERT_PROMPT : ($workflow ? WESTY_WORKFLOW_PROMPT : westy_diag_system_prompt()), $turn, westy_diag_schema(), $aiSelection, $tid, $aiSelection['_tenant_ai_revision'] ?? null);
         if (!westy_queue_session_can_dispatch($pdo,$sid)) return 'The queue stopped or changed while Westy was responding. No command was sent.';
         if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
             return 'This diagnostic session stopped or changed while Westy was responding. The response was discarded.';
@@ -229,19 +232,35 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
         $level = westy_diag_fresh_level($pdo, $uid);
 
         if(!westy_policy_allows($pdo,'diagnostics'))return 'Computer checks were disabled while Westy was responding. No new command was sent.';
-        if (($workflow||westy_policy_read($pdo)!==null ? westy_workflow_probe_gate($level, (string)$t['probe_script']) : westy_diag_probe_gate($level, $class)) === 'prompt') {
-            $p = westy_diag_probe_add($pdo, $sid, $seq, (string)$t['hypothesis'], (string)$t['explanation'], (string)$t['probe_script'], $class, 'pending');
+        $terminalReview=null;
+        if($terminal){
+            if(!diag_rate_ok($uid))return 'Westy reached the assistant rate limit. The session will resume after the budget resets.';
+            $evidence=array_slice(westy_diag_probes_for($pdo,$sid),-2);
+            $terminalReview=endpoint_terminal_alert_review($pdo,$session,(string)$t['probe_script'],(string)$t['explanation'],
+                array_map(static fn(array $p):array=>['script_sha256'=>$p['script_sha256'],'result'=>mb_strcut($p['result_excerpt']??'',0,6000,'UTF-8')],$evidence));
+            audit($uid,$agentId,'assistant_diag','session='.$sid.' independent_review='.$terminalReview['review']['decision'].' sha256='.$terminalReview['review']['review_sha256']);
+            if(!diag_session_still_active($pdo,$tid,$sid,$agentId)||!westy_queue_session_can_dispatch($pdo,$sid)
+                ||($workflow&&!westy_workflow_can_work($pdo,$sid))||!diag_workflow_actor_allowed($pdo,$tid,$uid)
+                ||!hash_equals($terminalReview['policy_sha256'],endpoint_terminal_alert_policy($pdo,$session)))return 'Task authority changed during review. No command was sent.';
+            if($terminalReview['review']['decision']==='refuse'){
+                westy_diag_session_close($pdo,$tid,$sid,'error',null);
+                return 'The proposed command was refused by the independent review. A technician must review the task.';
+            }
+            $gate=$terminalReview['review']['decision']==='ordinary'&&in_array($level,['auto','yolo'],true)&&westy_policy_allows($pdo,'automatic_diagnostics')?'run':'prompt';
+        }else $gate=$workflow||westy_policy_read($pdo)!==null ? westy_workflow_probe_gate($level,(string)$t['probe_script']) : westy_diag_probe_gate($level,$class);
+        if ($gate === 'prompt') {
+            $p = westy_diag_probe_add($pdo, $sid, $seq, (string)$t['hypothesis'], (string)$t['explanation'], (string)$t['probe_script'], $class, 'pending',$terminalReview);
             westy_diag_session_set_open($pdo, $tid, $sid, 'awaiting_approval');
             $queueItem = westy_queue_item_for_session($pdo,$sid);
-            if ($queueItem) westy_queue_propose($pdo,$queueItem,'probe',(int)$p['id'],(string)$t['probe_script'],(string)$t['explanation']);
+            if ($queueItem) westy_queue_propose($pdo,$queueItem,'probe',(int)$p['id'],(string)$t['probe_script'],$terminalReview['review']['reason']??(string)$t['explanation']);
             audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' probe=' . $seq . ' pending class=' . $class
                 . ' level=' . $level . ' sha256=' . substr($p['script_sha256'], 0, 12));
             return null;   // the pending card rides the snapshot
         }
 
-        // Run only the permitted read-only check. The probe row exists
+        // Run the independently reviewed task action (or a legacy reviewed check). The row exists
         // BEFORE dispatch, so a dispatch refusal still leaves the full §1 audit trail.
-        $p = westy_diag_probe_add($pdo, $sid, $seq, (string)$t['hypothesis'], (string)$t['explanation'], (string)$t['probe_script'], $class, 'auto');
+        $p = westy_diag_probe_add($pdo, $sid, $seq, (string)$t['hypothesis'], (string)$t['explanation'], (string)$t['probe_script'], $class, 'auto',$terminalReview);
         try {
             $d = mp_job_dispatch_rt($pdo, $agentId, $uid, 'powershell', (string)$t['probe_script'], ['timeout_secs' => 60, 'execution'=>['kind'=>'westy','subject_id'=>(int)$p['id'],'session_id'=>$sid,'probe_id'=>(int)$p['id']]]);
         } catch (Throwable $e) {

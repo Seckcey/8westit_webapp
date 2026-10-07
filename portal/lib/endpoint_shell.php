@@ -147,7 +147,7 @@ function endpoint_shell_service(PDO $pdo,array $scope,array $binding,string $act
         $agent=mp_co_agent($pdo,$binding+$scope,$input['device_reference'],mp_cp_config(cfg('customer_portal',[]))['secret']);
         desktop_agent($pdo,$binding['tenant_id'],(int)$agent['id']);
         $q=tenant_query($pdo,"SELECT s.* FROM desktop_interactive_sessions s JOIN endpoint_shell_presence p ON p.tenant_id=s.tenant_id AND p.session_id=s.session_id AND p.agent_id=s.agent_id
-            WHERE s.tenant_id=? AND s.client_id=? AND s.agent_id=? AND (s.state IN ('paired','stopped') OR (s.state='active' AND s.conversation_id=? AND s.origin_channel=? AND s.task_expires_at>UTC_TIMESTAMP())) AND s.expires_at>UTC_TIMESTAMP() AND p.policy_version=? AND p.last_seen_at>UTC_TIMESTAMP()-INTERVAL 15 SECOND".($input['session_id']===null?'':' AND s.session_id=?').' FOR UPDATE',
+            WHERE s.tenant_id=? AND s.client_id=? AND s.agent_id=? AND (s.state IN ('paired','stopped') OR (s.state='active' AND s.conversation_id=? AND s.origin_channel=? AND s.task_expires_at>UTC_TIMESTAMP())) AND s.expires_at>UTC_TIMESTAMP() AND p.policy_version>=? AND p.last_seen_at>UTC_TIMESTAMP()-INTERVAL 15 SECOND".($input['session_id']===null?'':' AND s.session_id=?').' FOR UPDATE',
             array_merge([$binding['tenant_id'],$binding['client_id'],$agent['id'],$input['conversation_id'],$input['origin_channel'],ENDPOINT_SHELL_POLICY],$input['session_id']===null?[]:[$input['session_id']]));
         $sessions=array_values(array_filter($q->fetchAll(PDO::FETCH_ASSOC),static fn(array $s):bool=>desktop_actor_matches(json_decode($s['actor_scope_json'],true),$scope)));
         if(count($sessions)!==1)throw new DesktopRefused(count($sessions)>1?'companion_ambiguous':'companion_offline');
@@ -195,13 +195,16 @@ function endpoint_shell_native(PDO $pdo,array $session,string $op,array $data): 
         return ['ok'=>true,'state'=>'stopped'];
     }
     if($op==='shell_poll'){
+        require_once __DIR__.'/endpoint_terminal.php';
+        $terminalInstalled=endpoint_terminal_installed($pdo);
         $clock=array_key_exists('clock_version',$data);
         if(!desktop_keys($data,$clock?['policy_version','clock_version']:['policy_version'])||$data['policy_version']!==ENDPOINT_SHELL_POLICY
             ||($clock&&$data['clock_version']!==1))throw new DesktopRefused('invalid_request',400);
         if($session['state']==='pairing')return ['ok'=>true,'state'=>'pairing'];
         desktop_authority($pdo,$session,false,false);
-        tenant_query($pdo,'INSERT INTO endpoint_shell_presence(session_id,tenant_id,agent_id,policy_version,last_seen_at) VALUES(?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE policy_version=VALUES(policy_version),last_seen_at=UTC_TIMESTAMP()',[$session['session_id'],$session['tenant_id'],$session['agent_id'],ENDPOINT_SHELL_POLICY]);
-        $q=tenant_query($pdo,"SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND session_id=? AND state IN ('queued','claimed','running') ORDER BY created_at,action_id LIMIT 1 FOR UPDATE",[$session['tenant_id'],$session['session_id']]);
+        tenant_query($pdo,'INSERT INTO endpoint_shell_presence(session_id,tenant_id,agent_id,policy_version,last_seen_at) VALUES(?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE policy_version=GREATEST(policy_version,VALUES(policy_version)),last_seen_at=UTC_TIMESTAMP()',[$session['session_id'],$session['tenant_id'],$session['agent_id'],ENDPOINT_SHELL_POLICY]);
+        $q=tenant_query($pdo,"SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND session_id=? AND state IN ('queued','claimed','running')"
+            .($terminalInstalled?' AND terminal_json IS NULL':'').' ORDER BY created_at,action_id LIMIT 1 FOR UPDATE',[$session['tenant_id'],$session['session_id']]);
         $row=$q->fetch(PDO::FETCH_ASSOC);if(!$row)return ['ok'=>true,'state'=>'idle'];$row=endpoint_shell_expire($pdo,$row);
         if($row['state']!=='queued')return ['ok'=>true,'state'=>'idle']; // No redelivery after claim, even if HTTP response was lost.
         try{endpoint_shell_authority($pdo,$row,$session);}
@@ -225,7 +228,7 @@ function endpoint_shell_native(PDO $pdo,array $session,string $op,array $data): 
         ($op==='shell_refuse'?['action_id','fingerprint','reason']:['action_id','fingerprint']));
     if(!desktop_keys($data,$expected)||!desktop_id($data['action_id'])||!is_string($data['fingerprint']))throw new DesktopRefused('invalid_request',400);
     $row=tenant_query($pdo,'SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND session_id=? AND action_id=? FOR UPDATE',[$session['tenant_id'],$session['session_id'],$data['action_id']])->fetch(PDO::FETCH_ASSOC);
-    if(!$row||!hash_equals($row['script_sha256'],$data['fingerprint']))throw new DesktopRefused('action_unavailable');
+    if(!$row||($row['terminal_json']??null)!==null||!hash_equals($row['script_sha256'],$data['fingerprint']))throw new DesktopRefused('action_unavailable');
     if($op==='shell_refuse'){
         if(!in_array($data['reason'],['native_invalid_wire','native_clock_invalid','native_deadline_expired','native_invalid_command'],true))
             throw new DesktopRefused('invalid_request',400);
@@ -314,6 +317,21 @@ function endpoint_shell_prune(PDO $pdo,int $tenant,int $limit):void
         if($row)endpoint_shell_expire($pdo,$row);
     });
     tenant_query($pdo,'UPDATE endpoint_shell_actions SET result_json=NULL WHERE tenant_id=? AND finished_at<UTC_TIMESTAMP()-INTERVAL 1 DAY AND result_json IS NOT NULL ORDER BY finished_at LIMIT '.$limit,[$tenant]);
+    require_once __DIR__.'/endpoint_terminal.php';
+    if(endpoint_terminal_installed($pdo)){
+        // Keep receipt sequence/exit/ownership evidence and unknown-device fences,
+        // while applying the same one-day content lifetime to v2 output and stdin.
+        tenant_query($pdo,"UPDATE endpoint_shell_actions SET
+            terminal_json=JSON_SET(terminal_json,'$.content_expired',CAST('true' AS JSON)),
+            terminal_progress_json=IF(terminal_progress_json IS NULL,NULL,JSON_SET(terminal_progress_json,'$.stdout','','$.stderr','')),
+            terminal_control_json=IF(terminal_control_json IS NULL,NULL,JSON_SET(terminal_control_json,'$.chars',''))
+            WHERE tenant_id=? AND finished_at<UTC_TIMESTAMP()-INTERVAL 1 DAY AND terminal_json IS NOT NULL
+            AND state IN ('completed','refused','cancelled','unknown')
+            AND (COALESCE(JSON_UNQUOTE(JSON_EXTRACT(terminal_json,'$.content_expired')),'false')<>'true'
+                OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(terminal_progress_json,'$.stdout')),'')<>''
+                OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(terminal_progress_json,'$.stderr')),'')<>''
+                OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(terminal_control_json,'$.chars')),'')<>'') ORDER BY finished_at LIMIT ".$limit,[$tenant]);
+    }
     // An unknown mutation remains a device fence. Retention never silently releases it.
     tenant_query($pdo,"DELETE FROM endpoint_shell_actions WHERE tenant_id=? AND finished_at<UTC_TIMESTAMP()-INTERVAL 90 DAY AND state IN ('completed','refused','cancelled') ORDER BY finished_at LIMIT ".$limit,[$tenant]);
     tenant_query($pdo,'DELETE FROM endpoint_shell_presence WHERE tenant_id=? AND last_seen_at<UTC_TIMESTAMP()-INTERVAL 1 DAY ORDER BY last_seen_at LIMIT '.$limit,[$tenant]);

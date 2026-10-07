@@ -5,7 +5,8 @@ using System.Linq;
 namespace EightWest.Desktop
 {
     // Shared by real input dispatch and the portable contract harness. No process,
-    // network or screen access lives here. A remote grant cannot start this gate.
+    // network or screen access lives here. V1 needs local consent; V2 starts only
+    // from the authenticated, user-bound task grant and keeps Stop/takeover active.
     public sealed class SessionGate
     {
         private readonly object sync = new object();
@@ -36,6 +37,38 @@ namespace EightWest.Desktop
                 window = targetWindow;
                 process = targetProcess;
                 consumed.Clear(); approvals.Clear(); actions = 0; reviewing = false; LastReason = "active";
+            }
+        }
+
+        public void StartAuthorizedTask(DesktopGrant value, long now)
+        {
+            lock (sync)
+            {
+                if (value == null || value.contract != DesktopContract.ControlVersion || !value.Valid(now))
+                    throw new InvalidOperationException("invalid_task_grant");
+                if (grant != null) throw new InvalidOperationException("session_busy");
+                grant = value.Snapshot(); localEpoch = value.epoch; window = null; process = 0;
+                consumed.Clear(); approvals.Clear(); actions = 0; reviewing = false; LastReason = "active";
+            }
+        }
+
+        public string ClaimSelection(DesktopAction action, DesktopWindowInventory inventory, long now)
+        {
+            lock (sync)
+            {
+                if (grant == null || grant.contract != DesktopContract.ControlVersion || grant.expires_at <= now || reviewing) return "inactive";
+                if (action == null || action.contract != grant.contract || action.session_id != grant.session_id || action.task_id != grant.task_id
+                    || action.epoch != localEpoch || !DesktopContract.IsId(action.action_id) || action.kind != "select"
+                    || action.review_decision != "ordinary" || action.text != null || action.url != null || action.key != null
+                    || action.x != 0 || action.y != 0 || action.amount != 0) return "invalid_selection";
+                if (consumed.Contains(action.action_id)) return "action_already_claimed";
+                if (actions >= DesktopContract.MaxActions) return "step_limit";
+                if (action.expires_at <= now || action.expires_at > now + 30) return "action_expired";
+                if (inventory == null || inventory.inventory_id != action.observation_id || inventory.observed_at > now
+                    || inventory.observed_at < now - DesktopContract.MaxObservationAgeSeconds || inventory.windows == null
+                    || !inventory.windows.Any(w => w.window == action.window && w.process_id == action.process_id)) return "window_inventory_stale";
+                consumed.Add(action.action_id); actions++; window = action.window; process = action.process_id;
+                return null;
             }
         }
 
@@ -73,18 +106,18 @@ namespace EightWest.Desktop
             lock (sync) return ValidateLocked(action, observed, now, humanReviewRequired);
         }
 
-        private string ValidateLocked(DesktopAction a, DesktopObservation o, long now, bool review)
+        private string ValidateLocked(DesktopAction a, DesktopObservation o, long now, bool review, string reviewedObservationId = null)
         {
             if (grant == null || grant.expires_at <= now) return "inactive";
             if (reviewing) return "human_review_pending";
-            if (a == null || a.contract != DesktopContract.Version || !DesktopContract.IsId(a.action_id)
+            if (a == null || a.contract != grant.contract || !DesktopContract.IsId(a.action_id)
                 || a.session_id != grant.session_id || a.task_id != grant.task_id || a.epoch != localEpoch)
                 return "session_mismatch";
             if (consumed.Contains(a.action_id)) return "action_already_claimed";
             if (actions >= DesktopContract.MaxActions) return "step_limit";
             if (a.expires_at <= now || a.expires_at > now + 30) return "action_expired";
             if (o == null || !o.available || o.sensitive) return "observation_unavailable";
-            if (a.observation_id != o.observation_id || now < o.observed_at
+            if (a.observation_id != (reviewedObservationId ?? o.observation_id) || now < o.observed_at
                 || now - o.observed_at > DesktopContract.MaxObservationAgeSeconds) return "observation_stale";
             if (a.window != window || a.process_id != process || o.window != window || o.process_id != process)
                 return "target_changed";
@@ -106,16 +139,25 @@ namespace EightWest.Desktop
                 return "unsupported_key";
             if (o.browser_origin != null)
             {
-                if (o.browser_origin == "" || !grant.allowed_origins.Contains(o.browser_origin, StringComparer.OrdinalIgnoreCase))
+                if (grant.contract == DesktopContract.ControlVersion
+                    ? (o.browser_origin != "browser:blank" && DesktopContract.BrowserOrigin(o.browser_origin) != o.browser_origin)
+                        || (o.browser_origin == "browser:blank" && a.kind != "navigate")
+                    : o.browser_origin == "" || !grant.allowed_origins.Contains(o.browser_origin, StringComparer.OrdinalIgnoreCase))
                     return "browser_origin_unavailable";
             }
             if (a.kind == "navigate")
             {
                 if (DesktopContract.IsControllerUrl(a.url)) return "controller_surface";
                 if (o.browser_origin == null || string.IsNullOrEmpty(a.url) || a.url.Length > 2048
-                    || !grant.allowed_origins.Contains(DesktopContract.Origin(a.url), StringComparer.OrdinalIgnoreCase))
+                    || (grant.contract == DesktopContract.ControlVersion ? DesktopContract.BrowserOrigin(a.url) == ""
+                        : !grant.allowed_origins.Contains(DesktopContract.Origin(a.url), StringComparer.OrdinalIgnoreCase)))
                     return "navigation_not_allowed";
             }
+            if (grant.contract == DesktopContract.ControlVersion && (a.review_decision != "ordinary" && a.review_decision != "approval"))
+                return "review_unavailable";
+            if (grant.contract == DesktopContract.ControlVersion && (string.IsNullOrWhiteSpace(a.review_reason) || a.review_reason.Length > 1600))
+                return "review_unavailable";
+            if (grant.contract == DesktopContract.ControlVersion && a.review_decision == "approval") review = true;
             if (review && !approvals.Contains(a.Fingerprint())) return "human_approval_required";
             return null;
         }
@@ -131,6 +173,37 @@ namespace EightWest.Desktop
                 consumed.Add(action.action_id); approvals.Remove(action.Fingerprint()); actions++;
                 return null;
             }
+        }
+
+        // A slow independent review does not lengthen observation freshness. The
+        // native caller captures again, compares the exact reviewed target, then
+        // claims using the NEW capture's age. Neither capture is rewritten.
+        public string ClaimReviewed(DesktopAction action, DesktopObservation reviewed, DesktopObservation fresh, long now, bool review)
+        {
+            lock (sync)
+            {
+                if (action?.contract != DesktopContract.ControlVersion || reviewed == null || !reviewed.available || reviewed.sensitive
+                    || reviewed.observation_id != action.observation_id || fresh == null || fresh.observation_id == reviewed.observation_id
+                    || fresh.observed_at < reviewed.observed_at || !SameReviewedTarget(reviewed, fresh)) return "target_changed";
+                var reason = ValidateLocked(action, fresh, now, review, reviewed.observation_id);
+                if (reason != null) return reason;
+                consumed.Add(action.action_id); approvals.Remove(action.Fingerprint()); actions++;
+                return null;
+            }
+        }
+
+        public static bool SameReviewedTarget(DesktopObservation a, DesktopObservation b)
+        {
+            if (a == null || b == null || a.window != b.window || a.process_id != b.process_id || a.application != b.application
+                || a.left != b.left || a.top != b.top || a.width != b.width || a.height != b.height || a.dpi != b.dpi
+                || a.browser_origin != b.browser_origin || (a as DesktopObservationV2)?.focused_reference != (b as DesktopObservationV2)?.focused_reference
+                || (a as DesktopObservationV2)?.complete != (b as DesktopObservationV2)?.complete) return false;
+            var first = a.elements ?? new DesktopElement[0]; var second = b.elements ?? new DesktopElement[0];
+            if (first.Length != second.Length) return false;
+            for (var i = 0; i < first.Length; i++)
+                if (first[i].reference != second[i].reference || first[i].role != second[i].role || first[i].name != second[i].name
+                    || first[i].left != second[i].left || first[i].top != second[i].top || first[i].width != second[i].width || first[i].height != second[i].height) return false;
+            return true;
         }
 
         public bool InjectIfActive(string epoch, long now, Action inject)

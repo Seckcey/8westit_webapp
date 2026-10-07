@@ -48,7 +48,7 @@ function desktopAuthClass(endpoint, src) {
     return 'desktop-native-capability';
   }
   if (endpoint === 'api/svc/desktop_sessions.php'
-      && /desktop_http_body\(16384\)/.test(src)
+      && /desktop_http_body\(131072\)/.test(src)
       && /desktop_service_auth\(db\(\),\$body,\$_SERVER,time\(\)\)/.test(src)
       && src.indexOf('desktop_service_dispatch(db(),$request)') > gate) {
     return 'desktop-session-service';

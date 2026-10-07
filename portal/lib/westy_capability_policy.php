@@ -15,6 +15,9 @@ function westy_capability_catalog(): array
         'print_repair'=>['label'=>'Print-service repair','help'=>'Prepare a supported repair. Restarting the service always requires exact approval.'],
         'screen_read'=>['label'=>'Read the desktop','help'=>'Available only with a supported companion and an active user-authorized control session.'],
         'computer_use'=>['label'=>'Desktop and browser interaction','help'=>'Available only with a supported companion and an active control session. Stop ends control; dangerous actions still require exact approval.'],
+        'shell_commands'=>['label'=>'General commands','help'=>'Run commands for the requested task. Dangerous or disruptive actions still require approval. Requires file and repair access.'],
+        'file_access'=>['label'=>'Files','help'=>'Read and change files for the requested task. Turning this off also disables general commands.'],
+        'system_tools'=>['label'=>'Administrator tools','help'=>'Use the authenticated endpoint service for system work, including background alert repairs.'],
     ];
 }
 
@@ -37,8 +40,11 @@ function westy_policy_installed(PDO $pdo): bool
     return $present===3;
 }
 
-function westy_policy_validate(mixed $values): array
+function westy_policy_validate(mixed $values,bool $legacy=false): array
 {
+    if($legacy&&is_array($values)&&count($values)===8
+        &&array_diff(array_keys($values),array_diff(array_keys(westy_policy_defaults()),['shell_commands','file_access','system_tools']))===[])
+        $values+=['shell_commands'=>true,'file_access'=>true,'system_tools'=>true];
     if(!is_array($values)||count($values)!==count(westy_policy_defaults())
         ||array_diff(array_keys($values),array_keys(westy_policy_defaults())))throw new InvalidArgumentException('Invalid Westy capability policy');
     foreach($values as $value)if(!is_bool($value))throw new InvalidArgumentException('Invalid Westy capability choice');
@@ -54,7 +60,7 @@ function westy_policy_read(PDO $pdo,bool $lock=false): ?array
     if(!$row)return ['version'=>1,'revision'=>0,'capabilities'=>westy_policy_defaults(),'dangerous_actions_require_approval'=>true];
     if((int)$row['revision']<1)throw new RuntimeException('Invalid Westy policy revision');
     return ['version'=>1,'revision'=>(int)$row['revision'],
-        'capabilities'=>westy_policy_validate(json_decode($row['capabilities_json'],true,8,JSON_THROW_ON_ERROR)),
+        'capabilities'=>westy_policy_validate(json_decode($row['capabilities_json'],true,8,JSON_THROW_ON_ERROR),true),
         'dangerous_actions_require_approval'=>true];
 }
 
@@ -64,7 +70,7 @@ function westy_policy_allows(PDO $pdo,string $capability): bool
     $policy=westy_policy_read($pdo,$pdo->inTransaction());
     // Legacy releases have no desktop-consent policy. Only their existing server
     // capabilities keep the legacy fallback; new desktop capabilities fail closed.
-    return $policy===null?!in_array($capability,['screen_read','computer_use'],true):$policy['capabilities'][$capability];
+    return $policy===null?!in_array($capability,['screen_read','computer_use','shell_commands','file_access','system_tools'],true):$policy['capabilities'][$capability];
 }
 
 /** Optimistic revision plus current tenant/admin locks prevents lost updates and cross-tenant writes. */

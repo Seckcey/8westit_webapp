@@ -100,6 +100,8 @@ try {
   & dotnet build (Join-Path $agentDir 'WestyDesktop\WestyDesktop.csproj') -c $Configuration --nologo
   if ($LASTEXITCODE -ne 0) { throw 'Westy companion build failed' }
   $westyExe = Join-Path $westyBin 'WestyDesktop.exe'
+  $runtimeExe = & (Join-Path $agentDir 'EndpointRuntime/Fetch-Runtime.ps1')
+  $runtimeBin = Split-Path -Parent $runtimeExe
 
   # 4. Sign + verify the actual service executable (BEFORE packaging).
   Step 'Signing + verifying EightWestAgent.exe'
@@ -114,7 +116,7 @@ try {
   # 5. Build the Lite MSI ONLY (no RustDesk download) from the bin dir containing the SIGNED exe.
   Step 'Building Lite MSI (packages the signed exe)'
   $liteMsi = Join-Path $work 'agent-template-lite.msi'
-  & wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" "-d" "WestyBin=$westyBin" -b "$binDir" -b "$instDir" -o $liteMsi
+  & wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" "-d" "WestyBin=$westyBin" "-d" "RuntimeBin=$runtimeBin" -b "$binDir" -b "$instDir" -o $liteMsi
   if ($LASTEXITCODE -ne 0) { throw "wix build (lite) failed (exit $LASTEXITCODE)" }
   if (-not (Test-Path $liteMsi)) { throw 'lite MSI not produced' }
   & (Join-Path $agentDir 'Test-MilepostMsi.ps1') -MsiPath $liteMsi
@@ -133,6 +135,15 @@ try {
   if (-not $packagedWesty -or (Get-FileHash $packagedWesty.FullName -Algorithm SHA256).Hash -ne $signedWestyHash) {
     throw 'Packaged Westy companion does not match its signed executable'
   }
+  $packagedRuntime = @(Get-ChildItem $extract -Recurse -Filter 'codex.exe')
+  if ($packagedRuntime.Count -ne 1 -or (Get-FileHash $packagedRuntime[0].FullName -Algorithm SHA256).Hash -cne
+      (Get-FileHash $runtimeExe -Algorithm SHA256).Hash) { throw 'Packaged execution runtime differs from pinned upstream bytes.' }
+  $null = & (Join-Path $agentDir 'EndpointRuntime/Test-Runtime.ps1') -Path $packagedRuntime[0].FullName
+  foreach ($notice in @('LICENSE','NOTICE')) {
+    if ((Get-FileHash (Join-Path $packagedRuntime[0].DirectoryName $notice)).Hash -cne
+        (Get-FileHash (Join-Path $runtimeBin $notice)).Hash) { throw 'Packaged upstream notice differs.' }
+  }
+  & (Join-Path $agentDir 'installer/tests/Test-WestyIcon.ps1') -MsiPath $liteMsi -ExePath $westyExe
 
   # 7. Sign + verify the Lite MSI and write a receipt.
   Step 'Signing + verifying the Lite MSI, writing a receipt'

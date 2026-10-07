@@ -1,0 +1,39 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../lib/endpoint_terminal_policy.php';
+$checks=0;
+function terminal_check(bool $ok,string $name):void{global $checks;if(!$ok)throw new RuntimeException($name);$checks++;echo "PASS $name\n";}
+function terminal_reject(callable $run,string $name):void{try{$run();}catch(InvalidArgumentException){terminal_check(true,$name);return;}terminal_check(false,$name);}
+$command=['command'=>'Get-ChildItem -LiteralPath $env:TEMP','working_directory'=>null,'execution_context'=>'user','tty'=>false,'timeout_seconds'=>300,'effect'=>'Inspect the requested temporary directory.'];
+terminal_check(endpoint_terminal_command($command)===$command,'general command accepted without a catalog entry');
+terminal_reject(fn()=>endpoint_terminal_command($command+['approved'=>true]),'model cannot add its own approval');
+terminal_reject(fn()=>endpoint_terminal_command(array_replace($command,['execution_context'=>'administrator'])),'privilege context is exact');
+terminal_reject(fn()=>endpoint_terminal_command(array_replace($command,['working_directory'=>'relative'])),'relative working directory refused');
+terminal_reject(fn()=>endpoint_terminal_command(array_replace($command,['timeout_seconds'=>901])),'process lifetime remains bounded');
+$payload=endpoint_terminal_payload($command,str_repeat('a',32),str_repeat('b',32),str_repeat('c',32),2000000000);
+$changed=endpoint_terminal_payload(array_replace($command,['execution_context'=>'system']),str_repeat('a',32),str_repeat('b',32),str_repeat('c',32),2000000000);
+terminal_check(endpoint_terminal_fingerprint($payload)!==endpoint_terminal_fingerprint($changed),'privilege change invalidates exact grant fingerprint');
+$tenant=['diagnostics'=>true,'shell_commands'=>true,'file_access'=>true,'low_risk_actions'=>true,'system_tools'=>true];
+$personal=endpoint_terminal_restriction_defaults();
+terminal_check(endpoint_terminal_allowed($tenant,$personal,'user')&&endpoint_terminal_allowed($tenant,$personal,'system'),'default grants allow ordinary user and system execution');
+terminal_check(!endpoint_terminal_allowed($tenant,array_replace($personal,['files'=>false]),'user'),'file restriction also disables arbitrary shell');
+terminal_check(!endpoint_terminal_allowed(array_replace($tenant,['low_risk_actions'=>false]),$personal,'user'),'repair restriction also disables arbitrary shell');
+terminal_check(!endpoint_terminal_allowed($tenant,array_replace($personal,['system'=>false]),'system')&&endpoint_terminal_allowed($tenant,array_replace($personal,['system'=>false]),'user'),'system restriction leaves user tools available');
+$review=endpoint_terminal_review('Inspect my temporary files.',$command,[],static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'The command reads the requested temporary directory.']]);
+terminal_check($review['decision']==='ordinary'&&$review['review_available'],'independent ordinary review can proceed without human click');
+$other=endpoint_terminal_review('Inspect my temporary files.',array_replace($command,['command'=>'Stop-Computer']),[],static fn()=>['ok'=>true,'data'=>['decision'=>'approval','reason'=>'This shuts down the device and interrupts work.']]);
+terminal_check($review['review_sha256']!==$other['review_sha256']&&$other['decision']==='approval','review binds exact command and disruptive approval reason');
+$missing=endpoint_terminal_review('Inspect my temporary files.',$command,[],static fn()=>['ok'=>false]);
+terminal_check($missing['decision']==='approval'&&!$missing['review_available'],'unavailable review cannot silently grant execution');
+$failed=endpoint_terminal_review('Inspect my temporary files.',$command,[],static function():array{throw new RuntimeException('Synthetic transport failure');});
+terminal_check($failed['decision']==='approval'&&!$failed['review_available'],'provider exception requires exact approval without escaping review');
+$self=endpoint_terminal_review('Inspect my temporary files.',$command,[],static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'safe','approved'=>true]]);
+terminal_check($self['decision']==='approval','unexpected reviewer fields fail closed');
+$progress=['action_id'=>str_repeat('a',32),'fingerprint'=>str_repeat('b',64),'state'=>'running','sequence'=>1,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'ready','stderr'=>'','duration_ms'=>12,'truncated'=>false];
+terminal_check(endpoint_terminal_progress($progress)===$progress,'running output has no fabricated exit code');
+terminal_check(endpoint_terminal_progress(array_reverse($progress,true))===$progress,'JSON database member order cannot change a typed receipt');
+terminal_reject(fn()=>endpoint_terminal_progress(array_replace($progress,['exit_code'=>0])),'running process cannot claim success');
+terminal_reject(fn()=>endpoint_terminal_progress(array_replace($progress,['state'=>'completed'])),'completion requires actual exit code');
+terminal_check(endpoint_terminal_progress(array_replace($progress,['state'=>'completed','exit_code'=>7]))['exit_code']===7,'nonzero exit remains evidence');
+terminal_reject(fn()=>endpoint_terminal_progress(array_replace($progress,['stdout'=>str_repeat('x',65537)])),'oversized output refused');
+echo "$checks assertions passed.\n";

@@ -89,7 +89,7 @@ function westy_queue_control(PDO $pdo,string $id,int $uid,string $role,string $a
     else $pdo->prepare('UPDATE westy_alert_queue_items SET status=? WHERE id=?')->execute([$action==='skip'?'skipped':'pending',$item]);
 }
 function westy_queue_decide(PDO $pdo,string $id,int $uid,string $role,int $approval,string $hash,bool $approve):void {
-    $a=$pdo->query('SELECT * FROM westy_queue_approvals')->fetch();
+    $s=$pdo->prepare('SELECT * FROM westy_queue_approvals WHERE id=?');$s->execute([$approval]);$a=$s->fetch();
     if ($a['status']!=='pending'||!hash_equals($a['script_sha256'],$hash)) throw new InvalidArgumentException();
     $pdo->prepare('UPDATE westy_queue_approvals SET status=? WHERE id=?')->execute([$approve?'approved':'denied',$approval]);
 }
@@ -119,6 +119,11 @@ INSERT OR IGNORE INTO westy_alert_queues VALUES('11111111-1111-4111-8111-1111111
 INSERT OR IGNORE INTO westy_alert_queue_items VALUES(1,1,'11111111-1111-4111-8111-111111111111',1,100,10,1,'Front desk','Storage almost full','active','awaiting_approval',101,CURRENT_TIMESTAMP,NULL),(2,1,'11111111-1111-4111-8111-111111111111',2,101,11,2,'Front desk','Storage almost full','deferred','device_offline',NULL,NULL,NULL);");
 $script='Write-Output "Synthetic review <img src=x onerror=alert(1)>"'."\n".str_repeat('# Exact operation; review all bytes. ',25);
 $p->prepare('INSERT OR IGNORE INTO westy_queue_approvals VALUES(1,1,1,?,?,?,?,?,?,?)')->execute(['probe',$script,hash('sha256',$script),'Gather additional evidence',westy_queue_impact('probe','disk_pct:C:'),'pending',gmdate('Y-m-d H:i:s',time()+900)]);
+if(isset($_SERVER['HTTP_X_FIXTURE_MULTIPLE'])){
+ $p->exec("UPDATE westy_alert_queue_items SET status='active',reason='awaiting_approval',session_id=102 WHERE id=2;UPDATE westy_alert_queues SET active_item_id=NULL");
+ $script2='Restart-Service -Name SyntheticExample';
+ $p->prepare('INSERT OR IGNORE INTO westy_queue_approvals VALUES(2,1,2,?,?,?,?,?,?,?)')->execute(['probe',$script2,hash('sha256',$script2),'This exact action interrupts the named service.',westy_queue_impact('probe','svc_running:SyntheticExample'),'pending',gmdate('Y-m-d H:i:s',time()+900)]);
+}
 `;
 try {
  await mkdir(path.join(root,'lib'));await mkdir(path.join(root,'sessions'));await mkdir(path.join(root,'public','api'),{recursive:true});await mkdir(shots,{recursive:true});
@@ -133,7 +138,7 @@ try {
  await copyFile(path.join(portal,'public','api','assistant_queue.php'),path.join(root,'public','api','assistant_queue.php'));
  await copyFile(path.join(portal,'public','api','assistant_diag.php'),path.join(root,'public','api','assistant_diag.php'));
  await cp(path.join(portal,'public','assets'),path.join(root,'public','assets'),{recursive:true});
- server=spawn(process.env.MP_PHP_BINARY||'php',['-d','session.save_path='+path.join(root,'sessions'),'-S',(serve?'0.0.0.0:':'127.0.0.1:')+port,'-t',path.join(root,'public')],{stdio:['ignore','ignore','pipe']});
+ server=spawn(process.env.MP_PHP_BINARY||'php',['-d','session.save_path="'+path.join(root,'sessions').replaceAll('\\','/')+'"','-S',(serve?'0.0.0.0:':'127.0.0.1:')+port,'-t',path.join(root,'public')],{stdio:['ignore','ignore','pipe']});
  server.stderr.on('data',v=>stderr+=v);
  let ready=false;
  for(let i=0;i<50;i++){try{const r=await fetch(base+'/work_queue.php');if(r.ok){ready=true;break;}else stderr+=await r.text();}catch{}await new Promise(r=>setTimeout(r,100));}
@@ -160,7 +165,7 @@ try {
    check(starts.length===1&&starts[0].get('alert_ids')==='[100]'&&!!starts[0].get('request_key'),'one Start carries exact selection and retry key '+width);
    check((await page.locator('#westy-approval-target').textContent()).includes('Example Dental · Front desk (device #10)'),'approval binds client and stable device '+width);
    check(await page.locator('#westy-approval-script img').count()===0&&(await page.locator('#westy-approval-script').textContent()).includes('<img'),'script renders only as text '+width);
-   check((await page.locator('#westy-approval-impact').textContent()).includes('not been independently verified'),'unknown effect and reversal are honest '+width);
+   check((await page.locator('#westy-approval-impact').textContent()).includes('needs human approval'),'approval reason and unresolved impact are honest '+width);
    check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'approval fits viewport '+width);
    await page.screenshot({path:path.join(shots,'approval-'+width+'.png'),fullPage:true});
    const token=await page.locator('#westy-queue').getAttribute('data-csrf');
@@ -189,6 +194,31 @@ try {
    await page.getByText('Saved synthetic queue evidence. A report alone does not verify recovery.',{exact:true}).waitFor();
    check(await page.title()==='Westy Troubleshooting','linked actual saved session renders during held provider locks '+width);
    check(!(await page.locator('#wd-abort').isVisible())&&await page.locator('#wd-approval button').count()===0,'linked evidence remains read only '+width);
+   await context.close();
+  }
+  for(const width of [1440,390]){
+   const context=await browser.newContext({viewport:{width,height:1000},extraHTTPHeaders:{'X-Fixture-Multiple':'1'}});const page=await context.newPage();
+   page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
+   await page.goto(base+'/westy_queue.php?id=11111111-1111-4111-8111-111111111111');
+   await page.locator('#westy-queue-approval-2').waitFor();
+   check(await page.locator('.westy-queue-approval').count()===2,'all parked approval cards rendered '+width);
+   check((await page.locator('#westy-approval-target-2').textContent()).includes('Example Accounting'),'second approval identifies its own customer/device '+width);
+   check(await page.evaluate(()=>new Set([...document.querySelectorAll('[id]')].map(e=>e.id)).size===document.querySelectorAll('[id]').length),'multiple cards have unique accessible IDs '+width);
+   const sent=[];page.on('request',r=>{if(r.url().endsWith('assistant_queue.php'))sent.push(new URLSearchParams(r.postData()||''));});
+   const second=page.locator('#westy-queue-approval-2');await second.getByRole('button',{name:'Approve this action once'}).focus();
+   await page.clock.install();await page.clock.runFor(5100);
+   check(await second.getByRole('button',{name:'Approve this action once'}).evaluate(e=>e===document.activeElement),'refresh preserves focus on the exact approval '+width);
+   await second.getByRole('button',{name:'Approve this action once'}).click();await second.getByRole('heading',{name:'Approved — waiting for revalidation'}).waitFor();
+   check(sent.some(p=>p.get('action')==='approve'&&p.get('approval_id')==='2'&&p.get('item_id')==='2'&&p.get('script_sha256')?.length===64),'second button submits its own immutable identity '+width);
+   check(await page.locator('#westy-queue-approval').getByRole('button',{name:'Approve this action once'}).isEnabled(),'approval of second device leaves first pending '+width);
+   await page.screenshot({path:path.join(shots,'parked-'+width+'.png'),fullPage:true});
+   check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'multiple approvals fit viewport '+width);
+   await page.locator('#westy-queue-approval').getByRole('button',{name:'Decline',exact:true}).click();
+   await page.locator('#westy-approval-target').filter({hasText:'Example Accounting'}).waitFor();
+   check(sent.some(p=>p.get('action')==='deny'&&p.get('approval_id')==='1'&&p.get('item_id')==='1'),'decline retains first device binding '+width);
+   check(await page.locator('.westy-queue-approval').count()===1,'decline removes only the matching approval '+width);
+   await preemptSnapshot(page,'stop','Stop queue','stopped',width);
+   check(await page.getByRole('button',{name:'Approve this action once'}).isDisabled(),'Stop prevents remaining parked approval '+width);
    await context.close();
   }
   check(errors.length===0,'no unexpected browser errors: '+JSON.stringify(errors));check(!/PHP (Warning|Fatal|Parse)/.test(stderr),'no PHP errors: '+stderr.slice(-400));
