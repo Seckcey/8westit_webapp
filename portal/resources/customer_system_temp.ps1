@@ -1,6 +1,10 @@
 # Reviewed customer recipe v1. No input paths, recursion, profiles, shell expansion,
 # link traversal or path-based deletion. Approval binds the preview manifest.
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell's encoded-command host serializes first-use module progress
+# to stderr as CLIXML. JobRunner merges that stream with stdout; keep this
+# structured-result producer quiet without hiding warnings or errors.
+$ProgressPreference = 'SilentlyContinue'
 $mode = '__MODE__'
 $approvedCutoff = '__CUTOFF__'
 $approvedManifest = '__MANIFEST__'

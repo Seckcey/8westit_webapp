@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/../lib/suite_revocation.php';
 require_once __DIR__.'/../lib/customer_device_recipes.php';
 const CUSTOMER_HEALTH_PROGRESS_SHA256='47012566a35fb65a9547fd00ee5d9d52c0a41abc80b08dad7db280a6a0de3345';
+require_once __DIR__.'/customer_temp_result_test.php';
 function health_check(bool $ok,string $message):void {
     if(!$ok)throw new RuntimeException($message);
     echo "PASS $message\n";
