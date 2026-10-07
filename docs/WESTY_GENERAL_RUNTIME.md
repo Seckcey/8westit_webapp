@@ -201,6 +201,14 @@ and descendant handles before proving both exited. Neither lane skips a capabili
 mismatch or extends the native lifecycle deadline. Support on 8WV-FRANKIE still
 requires inspection and signed live acceptance.
 
+The descendant fixtures use explicit `ProcessStartInfo` with shell execution off
+and no window, and a harmless PowerShell child sleeping through the .NET API.
+The earlier `Start-Process` fixture stalled before its child marker on hosted
+Windows 2022/2025; that failed source and log remain diagnostic evidence. Passing
+the direct process fixture does not establish `Start-Process` compatibility. On
+failure, the harness reports bounded synthetic output and lifecycle state, and a
+cleanup failure cannot hide the primary exception or turn a failed test green.
+
 Windows agent 1.26.6 and companion 0.1.2 package the runtime, LICENSE and NOTICE
 as required x64 installer components. Fetch, package and private-receipt checks
 verify the exact runtime digest and OpenAI Authenticode publisher. The unsigned

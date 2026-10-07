@@ -54,7 +54,10 @@ $p->prepare('UPDATE endpoint_shell_presence SET last_seen_at=UTC_TIMESTAMP()-INT
 dx_check(endpoint_terminal_tty_observed($p,1,$peer)===null,'fresh marker cannot revive stale actual peer presence');
 $shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>true]);
 dx_check(endpoint_terminal_tty_observed($p,2,$peer)===null,'TTY marker cannot cross agent identity');
-tenant_bind(2);dx_check(endpoint_terminal_tty_observed($p,1,$peer)===null,'TTY marker cannot cross tenant identity');tenant_bind(1);
+dx_check(tenant_bound()===1,'cross-tenant fixture releases only its own verified original binding');
+tenant_unbind();
+try{tenant_bind(2);dx_check(endpoint_terminal_tty_observed($p,1,$peer)===null,'TTY marker cannot cross tenant identity');}
+finally{tenant_unbind();tenant_bind(1);}
 $foreignCap=$capScope;$foreignCap['subject']='t10u999';
 dx_check(!endpoint_terminal_capabilities($p,$foreignCap,1)['user']['tty_supported'],'TTY projection cannot borrow another signed-in actor pairing');
 $pairState=$p->query("SELECT state FROM desktop_interactive_sessions WHERE session_id='".$peer."'")->fetchColumn();

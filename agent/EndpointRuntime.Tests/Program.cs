@@ -19,6 +19,14 @@ internal static class Program
     public static int Main(string[] args)
     { try { Run(args).GetAwaiter().GetResult(); return 0; } catch (Exception e) { Console.Error.WriteLine(e); return 1; } }
     private static string[] Command(string script) => new[] { powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) };
+    private static string StartSyntheticChild(string directory)
+    {
+        var sleep = Convert.ToBase64String(Encoding.Unicode.GetBytes("[Threading.Thread]::Sleep(90000)"));
+        return "$start=[Diagnostics.ProcessStartInfo]::new(); $start.FileName='" + powershell.Replace("'", "''")
+            + "'; $start.Arguments='-NoLogo -NoProfile -NonInteractive -EncodedCommand " + sleep
+            + "'; $start.WorkingDirectory='" + directory.Replace("'", "''")
+            + "'; $start.UseShellExecute=$false; $start.CreateNoWindow=$true; $child=[Diagnostics.Process]::Start($start); ";
+    }
     private static async Task<RuntimeOutput> Until(CodexExecutionRuntime runtime, string id, Func<RuntimeOutput, bool> ready)
     {
         var watch = Stopwatch.StartNew(); long? after = null; RuntimeOutput last = null;
@@ -35,6 +43,14 @@ internal static class Program
             if (chunks.Sum(chunk => chunk.Bytes.Length) > 65536) throw new Exception("fixture output exceeded its bound");
             last = new RuntimeOutput(chunks.ToArray(), output.NextSequence, output.Exited, output.ExitCode, output.Closed, output.Failure);
             if (ready(last)) return last;
+        }
+        // This harness runs only fixed synthetic commands. Retain bounded output
+        // and process evidence when a child-launch fixture fails on hosted Windows.
+        if (last != null)
+        {
+            var diagnostic = new JavaScriptSerializer().Serialize(new { process = id, last.Exited, last.Closed, last.ExitCode,
+                last.Failure, output = string.Concat(last.Chunks.Select(c => Encoding.UTF8.GetString(c.Bytes))) });
+            Console.Error.WriteLine("synthetic fixture timeout: " + diagnostic.Substring(0, Math.Min(diagnostic.Length, 4096)));
         }
         throw new TimeoutException("process did not reach expected state: " + id + " exited=" + last?.Exited
             + " closed=" + last?.Closed + " exitCodePresent=" + last?.ExitCode.HasValue + " nextSequence=" + last?.NextSequence);
@@ -160,6 +176,7 @@ internal static class Program
         }
         var root = Path.Combine(Path.GetTempPath(), "westy-executor-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
+        Exception primaryFailure = null;
         try
         {
             await StartupChecks(Path.GetFullPath(args[0]), root);
@@ -213,7 +230,8 @@ internal static class Program
                 var terminalDescendantFile = Path.Combine(root, "terminal-child.pid");
                 var terminalStartedAt = DateTime.UtcNow;
                 await runtime.StartProcess("terminal", Command("[IO.File]::WriteAllText('" + terminalPidFile.Replace("'", "''") + "',[string]$PID); "
-                    + "$child=Start-Process -FilePath '" + powershell.Replace("'", "''") + "' -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 90' -WindowStyle Hidden -PassThru; "
+                    + "[Console]::WriteLine('synthetic-before-child-launch'); "
+                    + StartSyntheticChild(root)
                     + "[IO.File]::WriteAllText('" + terminalDescendantFile.Replace("'", "''") + "',[string]$child.Id); [Console]::WriteLine('terminal-ready'); Start-Sleep -Seconds 90"), root, true, false, CancellationToken.None);
                 result = await Until(runtime, "terminal", r => r.Chunks.Any(c => Encoding.UTF8.GetString(c.Bytes).Contains("terminal-ready")));
                 Check(result.Chunks.Count > 0, "Windows ConPTY terminal emits output");
@@ -257,16 +275,20 @@ internal static class Program
                 }
                 var pidFile = Path.Combine(root, "child.pid");
                 var quote = pidFile.Replace("'", "''");
-                await runtime.StartProcess("tree", Command("$child=Start-Process -FilePath '" + powershell.Replace("'", "''") + "' -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 90' -WindowStyle Hidden -PassThru; [IO.File]::WriteAllText('" + quote + "',[string]$child.Id); Start-Sleep -Seconds 90"), root, false, false, CancellationToken.None);
-                var watch = Stopwatch.StartNew();
-                while (!File.Exists(pidFile) && watch.ElapsedMilliseconds < 10000) await Task.Delay(50);
+                var childStartedAt = DateTime.UtcNow;
+                await runtime.StartProcess("tree", Command("[Console]::WriteLine('synthetic-before-child-launch'); " + StartSyntheticChild(root)
+                    + "[IO.File]::WriteAllText('" + quote + "',[string]$child.Id); [Threading.Thread]::Sleep(90000)"), root, false, false, CancellationToken.None);
+                await Until(runtime, "tree", r => File.Exists(pidFile));
                 Check(File.Exists(pidFile), "synthetic descendant started");
                 var childPid = int.Parse(File.ReadAllText(pidFile));
-                runtime.Dispose();
-                var childExited = false;
-                try { using (var child = Process.GetProcessById(childPid)) childExited = child.WaitForExit(5000); }
-                catch (ArgumentException) { childExited = true; }
-                Check(childExited, "transport disposal terminates descendants");
+                using (var child = Process.GetProcessById(childPid))
+                {
+                    Check(child.Handle != IntPtr.Zero && !child.HasExited && child.StartTime.ToUniversalTime() >= childStartedAt.AddSeconds(-1)
+                        && string.Equals(child.MainModule.FileName, powershell, StringComparison.OrdinalIgnoreCase),
+                        "non-TTY descendant identity is held before transport disposal");
+                    runtime.Dispose();
+                    Check(child.WaitForExit(5000), "transport disposal terminates the exact held descendant");
+                }
                 rejected = false;
                 try { await runtime.Read("tree", null, 4096, 0, CancellationToken.None); }
                 catch (ObjectDisposedException) { rejected = true; }
@@ -368,12 +390,21 @@ internal static class Program
             }
             Console.WriteLine(checks + " assertions passed.");
         }
+        catch (Exception error) { primaryFailure = error; throw; }
         finally
         {
             Environment.SetEnvironmentVariable("WESTY_SYNTHETIC_SECRET", null);
             var fullRoot = Path.GetFullPath(root);
-            if (Path.GetDirectoryName(fullRoot).Equals(Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)
-                && Path.GetFileName(fullRoot).StartsWith("westy-executor-test-", StringComparison.Ordinal)) Directory.Delete(fullRoot, true);
+            try
+            {
+                if (Path.GetDirectoryName(fullRoot).Equals(Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)
+                    && Path.GetFileName(fullRoot).StartsWith("westy-executor-test-", StringComparison.Ordinal)) Directory.Delete(fullRoot, true);
+            }
+            catch (Exception cleanup)
+            {
+                Console.Error.WriteLine("Synthetic fixture cleanup failed: " + cleanup);
+                if (primaryFailure == null) throw;
+            }
         }
     }
 }
