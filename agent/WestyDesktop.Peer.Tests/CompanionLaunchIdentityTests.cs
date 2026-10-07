@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -90,7 +91,9 @@ public static class CompanionLaunchIdentityTests
     // Load the built production assembly and invoke only its token predicate.
     // Never run its entry point, construct a window, pair or start an app service.
     private static Type Observer(string companion)
-        => Assembly.LoadFrom(companion).GetType("EightWest.Desktop.DesktopObserver", true);
+        // In-memory loading preserves the exact compiled bytes without locking
+        // the temporary image during the PowerShell host's cleanup.
+        => Assembly.Load(File.ReadAllBytes(companion)).GetType("EightWest.Desktop.DesktopObserver", true);
 
     private static bool Allows(Type observer, int pid)
         => (bool)observer.GetMethod("IsOrdinaryProcess", BindingFlags.Public | BindingFlags.Static)

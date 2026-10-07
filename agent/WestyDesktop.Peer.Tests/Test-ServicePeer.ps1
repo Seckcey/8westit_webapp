@@ -37,7 +37,10 @@ $rootCreated = $false
 $children = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
 
 function Invoke-Sc([string[]] $ScArguments) {
-    & "$env:SystemRoot/System32/sc.exe" @ScArguments | Out-Null
+    # Windows PowerShell's legacy native argument binder otherwise strips the
+    # literal quotes required by the production service-path trust check.
+    $nativeArguments = @($ScArguments | ForEach-Object { $_.Replace('"', '\"') })
+    & "$env:SystemRoot/System32/sc.exe" @nativeArguments | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Fixture SCM operation failed.' }
 }
 function Run-Client([string] $Mode, [string[]] $Extra = @(), [switch] $Async) {
