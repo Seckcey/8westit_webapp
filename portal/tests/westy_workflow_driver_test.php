@@ -15,6 +15,9 @@ copy(__DIR__ . '/../lib/westy_diag_driver.php', $root . '/westy_diag_driver.php'
 foreach (['ai.php','tenancy.php','realtime.php','job_dispatch.php','westy_failure.php','westy_diag.php','westy_workflow.php', 'westy_repair.php','westy_alert_queue.php'] as $file) {
     file_put_contents($root . '/' . $file, '<?php');
 }
+// This fixture exercises historical pre-v2 devices. The real upgraded SYSTEM
+// route and its authority/review/fence behavior run in endpoint_terminal_alert_mysql_test.php.
+file_put_contents($root.'/endpoint_terminal_alert.php','<?php function endpoint_terminal_alert_target(PDO $pdo,array $agent):bool{return false;}');
 register_shutdown_function(static function () use ($root): void {
     $path = realpath($root); $base = realpath(sys_get_temp_dir());
     if (!$path || !$base || !str_starts_with($path, $base . DIRECTORY_SEPARATOR) || !str_starts_with(basename($path), 'mp-westy-driver-')) return;

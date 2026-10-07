@@ -12,7 +12,7 @@ if (Test-Path -LiteralPath $target) {
 } else {
     $download = Join-Path $directory ('runtime-download-' + [Guid]::NewGuid().ToString('N') + '.tmp')
     try {
-        $null = Invoke-MilepostHttpsDownload -Url $runtime.url -OutFile $download
+        $null = Invoke-MilepostHttpsDownload -Url $runtime.url -OutFile $download -MaximumBytes ([long]$runtime.size)
         if ((Get-Item -LiteralPath $download).Length -ne $runtime.size -or (Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash.ToLowerInvariant() -ne $runtime.sha256) { throw 'Codex runtime download failed digest verification.' }
         if ((Get-AuthenticodeSignature -LiteralPath $download).Status -ne 'Valid') { throw 'Codex runtime signature verification failed.' }
         Move-Item -LiteralPath $download -Destination $target

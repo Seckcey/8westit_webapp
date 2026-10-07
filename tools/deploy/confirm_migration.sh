@@ -82,9 +82,10 @@ if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$terminal_marker" ]]; th
   git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}^{commit}" 2>/dev/null \
     || { echo "REFUSED: accepted production commit is unavailable"; exit 1; }
   if ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$terminal_marker" 2>/dev/null; then
-    [[ "$MP_RELEASE_MODE" != "adopt" && "$selection" == "endpoint_terminal_v2" ]] \
-      && git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_TARGET_SHA}:$terminal_marker" 2>/dev/null \
-      || { echo "REFUSED: endpoint_terminal_v2 must be verified before its first completed portal release"; exit 1; }
+    if [[ "$MP_RELEASE_MODE" == "adopt" || "$selection" != "endpoint_terminal_v2" ]] \
+      || ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_TARGET_SHA}:$terminal_marker" 2>/dev/null; then
+      echo "REFUSED: endpoint_terminal_v2 must be verified before its first completed portal release"; exit 1
+    fi
   fi
 fi
 

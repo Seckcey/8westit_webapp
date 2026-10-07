@@ -1787,7 +1787,7 @@ elif [[ "$MIG_ID" == "$MPM_ID_ENDPOINT_TERMINAL" ]]; then
       || mp_die "REFUSED: receipted terminal v2 schema drift; retain original evidence"
     TERMINAL_INTENT="$(find_verified_historical_feature_intent)" \
       || mp_die "REFUSED: terminal v2 original intent or backup missing"
-    IFS=$'\t' read -r TERMINAL_BACKUP TERMINAL_BACKUP_SHA TERMINAL_AT TERMINAL_TARGET <<< "$TERMINAL_INTENT"
+    IFS=$'\t' read -r TERMINAL_BACKUP TERMINAL_BACKUP_SHA _TERMINAL_AT TERMINAL_TARGET <<< "$TERMINAL_INTENT"
     # shellcheck disable=SC2016
     "$MP_PHP" -r '$r=json_decode(file_get_contents($argv[1]),true);exit(($r["backupFile"]??null)===$argv[2]&&($r["backupSha256"]??null)===$argv[3]&&($r["targetSha"]??null)===$argv[4]?0:1);' \
       "$TERMINAL_RECEIPT" "$TERMINAL_BACKUP" "$TERMINAL_BACKUP_SHA" "$TERMINAL_TARGET" \
