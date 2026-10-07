@@ -101,10 +101,26 @@ No cross-repository token or broader permission is added.
 Trusted main measures the actual Codex executable and requires the original valid
 OpenAI OpCo, LLC signature,326875440bytes and SHA-256
 `9e7c59c05cc1ce5677b1f94e835b2ac038ca3be14504e78d558eacdb0ea3f55d`.
-It independently checks LICENSE
-`d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc`
-and NOTICE
-`9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915`.
+It independently measures the raw LICENSE/NOTICE bytes and accepts only one of
+these two complete pairs. Both files must use the same reviewed representation:
+
+| Representation | File | Bytes | SHA-256 |
+|---|---|---:|---|
+| Original Git LF | LICENSE | 10926 | `d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc` |
+| Original Git LF | NOTICE | 242 | `9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915` |
+| Exact Windows CRLF | LICENSE | 11127 | `aa5e89edcbbd01fc3fb188a527d8bdc0da5812305cab220c84348c14ea427288` |
+| Exact Windows CRLF | NOTICE | 248 | `3c505dc54be731583470ef3584e5cb96d60df7add3e7e36294cf4dea8316a5cb` |
+
+The Windows pair is the byte-for-byte result of replacing each LF in the reviewed
+Git blobs with CRLF: 201 LICENSE line endings and six NOTICE line endings. The
+frozen acquisition helper copies checkout bytes unchanged, and those two paths
+have no Git line-ending override. The verifier does not normalize input, repair
+notices, accept arbitrary text equivalence, or combine one LF file with one CRLF
+file. Extra/missing line endings, mixed newlines, BOMs, content changes, missing
+size metadata and any different hash/size tuple are refused. The execution-runtime
+receipt retains actual `licenseSha256`, `noticeSha256`, `licenseBytes` and
+`noticeBytes`; it never substitutes canonical hashes for the measured bytes.
+
 Candidate-provided assertions cannot substitute for these actual main-controlled
 measurements. The original upstream release is0.160.1, source
 `d27764b82f7118f674371e6d6e76271d9d606edb`.
@@ -154,8 +170,9 @@ Directories, paths, duplicate entries, continuation/spanning cabinets and extras
 are refused. Separate new cabinet directories prevent overwrite between archives;
 actual extracted files and ancestors must be regular/non-reparse. All eleven
 packaged SHA-256 values are then measured against the actual signed build files.
-The MSI hash must remain unchanged during extraction. Runtime/LICENSE/NOTICE,
-RustDesk, icon, publisher, signer and source-admission checks remain unchanged.
+The MSI hash must remain unchanged during extraction. The required runtime and
+exact notice-pair checks, RustDesk, icon, publisher, signer and source-admission
+checks still run after the payload comparison.
 
 ## Validation
 
@@ -201,3 +218,26 @@ passed on Windows with their Windows PowerShell5.1 child.
 Node's Windows PS5.1 child uses only that runtime's inbox module path so a parent
 PowerShell7 process cannot substitute incompatible modules. No host module path
 or signing workflow is changed.
+
+The subsequent private run
+[37658574908](https://github.com/Seckcey/8westit_webapp/actions/runs/37658574908)
+passed the native signature and repaired cabinet/payload checks, then refused the
+old LF-only upstream notice pins. The exact failure is reproduced locally by the
+unchanged helper with the same valid retained runtime: original LF notices pass,
+while the unchanged Windows checkout's CRLF notices fail. Raw Git-blob comparison
+proves those checkout bytes equal the mechanical CRLF transformation and round-trip
+to the original content. The failed hosted run retained no artifact and did not
+print actual notice hashes, so its exact notice bytes were not independently
+retained; this reproduction does not claim a successful signed retry.
+
+`PrivateAcceptanceRuntime.Tests.ps1` adds 44 checks over the actual Git notice
+blobs, independently pinned LF/CRLF hashes and sizes, both complete pairs, mixed
+pairs, missing metadata, wrong sizes, BOMs, altered final/mixed/bare/doubled line
+endings and same-length content changes. Optional `-RetainedRuntimeExecutable`
+adds three read-only checks against a real existing upstream executable, using
+only task-owned LF/CRLF notice fixtures. Both actual forms retain their raw
+measured receipt fields, and the executable hash is unchanged afterward. All 47
+checks passed on Windows PowerShell5.1 and PowerShell7, as did the existing175policy
+and47payload checks. Eight Node workflow tests passed. These checks do not download,
+build, sign, install, change frozen source/policy/workflow bytes, or establish
+hosted signed-artifact acceptance.

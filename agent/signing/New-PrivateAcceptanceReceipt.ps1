@@ -26,10 +26,19 @@ function Assert-PrivatePeerSigners([string]$Agent, [string]$Companion) {
 
 function Assert-PrivateRuntimeProof($Proof) {
     if ($Proof.sha256 -cne '9e7c59c05cc1ce5677b1f94e835b2ac038ca3be14504e78d558eacdb0ea3f55d' -or
-        $Proof.bytes -ne 326875440 -or $Proof.signatureStatus -cne 'Valid' -or $Proof.publisher -cne 'OpenAI OpCo, LLC' -or
-        $Proof.licenseSha256 -cne 'd17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc' -or
-        $Proof.noticeSha256 -cne '9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915') {
-        throw 'Actual upstream executable or notices differ from trusted main pins.'
+        $Proof.bytes -ne 326875440 -or $Proof.signatureStatus -cne 'Valid' -or $Proof.publisher -cne 'OpenAI OpCo, LLC') {
+        throw 'Actual upstream executable differs from trusted main pins.'
+    }
+    # Closed raw-byte pairs: original Git LF blobs or their exact Windows CRLF checkout.
+    # Never normalize actual input or combine independently permitted representations.
+    $lfNotices = $Proof.licenseBytes -eq 10926 -and $Proof.noticeBytes -eq 242 -and
+        $Proof.licenseSha256 -ceq 'd17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc' -and
+        $Proof.noticeSha256 -ceq '9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915'
+    $crlfNotices = $Proof.licenseBytes -eq 11127 -and $Proof.noticeBytes -eq 248 -and
+        $Proof.licenseSha256 -ceq 'aa5e89edcbbd01fc3fb188a527d8bdc0da5812305cab220c84348c14ea427288' -and
+        $Proof.noticeSha256 -ceq '3c505dc54be731583470ef3584e5cb96d60df7add3e7e36294cf4dea8316a5cb'
+    if (!$lfNotices -and !$crlfNotices) {
+        throw 'Actual upstream notices differ from the exact trusted main byte pairs.'
     }
 }
 
@@ -46,6 +55,7 @@ function Get-PrivateRuntimeProof([string]$Executable, [string]$License, [string]
         bytes=(Get-Item -LiteralPath $Executable).Length;signatureStatus=[string]$signature.Status;publisher=$publisher
         licenseSha256=(Get-FileHash -LiteralPath $License -Algorithm SHA256).Hash.ToLowerInvariant()
         noticeSha256=(Get-FileHash -LiteralPath $Notice -Algorithm SHA256).Hash.ToLowerInvariant()
+        licenseBytes=(Get-Item -LiteralPath $License).Length;noticeBytes=(Get-Item -LiteralPath $Notice).Length
     }
     Assert-PrivateRuntimeProof $proof
     return $proof
