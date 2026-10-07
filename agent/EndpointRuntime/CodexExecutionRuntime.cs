@@ -23,7 +23,7 @@ namespace EightWest.Endpoint
         public const string ExecutableSha256 = "9e7c59c05cc1ce5677b1f94e835b2ac038ca3be14504e78d558eacdb0ea3f55d";
         public const string BuildIdentity = "sha256:07de09877567c1c1e3a1dd490a32530d4d34e3366dad44a0223650aa439e9605";
         private const int MaxWireCharacters = 2 * 1024 * 1024;
-        private readonly Process process = new Process();
+        private readonly EndpointRuntimeProcess process;
         private readonly EndpointProcessJob job = new EndpointProcessJob();
         private readonly List<IDisposable> imageLocks = new List<IDisposable>();
         private readonly SemaphoreSlim calls = new SemaphoreSlim(1, 1);
@@ -42,7 +42,7 @@ namespace EightWest.Endpoint
                 imageLocks.Add(LockVerifiedImage(executable));
                 // The caller creates its own private home. It must never point at a user's Codex home.
                 if (!Path.IsPathRooted(runtimeHome) || !Directory.Exists(runtimeHome)) throw new InvalidOperationException("runtime_home_missing");
-                process.StartInfo = new ProcessStartInfo(Path.GetFullPath(executable),
+                var start = new ProcessStartInfo(Path.GetFullPath(executable),
                     "exec-server --listen stdio -c analytics.enabled=false -c otel.exporter=\"none\" -c otel.trace_exporter=\"none\" -c cli_auth_credentials_store=\"file\"")
                 {
                     UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = runtimeHome,
@@ -52,11 +52,9 @@ namespace EightWest.Endpoint
                 var environment = CleanEnvironment();
                 environment["CODEX_HOME"] = runtimeHome;
                 // Keep helper startup away from user configuration and model credentials.
-                process.StartInfo.EnvironmentVariables.Clear();
-                foreach (var entry in environment) process.StartInfo.EnvironmentVariables[entry.Key] = entry.Value;
-                if (!process.Start()) throw new InvalidOperationException("runtime_start_failed");
-                // No work is sent until every descendant is covered by kill-on-close.
-                job.Assign(process);
+                start.EnvironmentVariables.Clear();
+                foreach (var entry in environment) start.EnvironmentVariables[entry.Key] = entry.Value;
+                process = EndpointRuntimeProcess.Start(start, job);
                 reader = ReadMessages();
                 errors = DrainErrors();
             }
@@ -283,13 +281,111 @@ namespace EightWest.Endpoint
                 foreach (var item in imageLocks.AsEnumerable().Reverse()) item.Dispose();
                 imageLocks.Clear();
                 try { process.StandardInput.Close(); } catch { }
-                process.Dispose();
+                process?.Dispose();
             }
         }
         [StructLayout(LayoutKind.Sequential)] private struct FileInformation
         { public uint Attributes; public System.Runtime.InteropServices.ComTypes.FILETIME Creation, Access, Write; public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow; }
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation information);
+    }
+
+    // .NET Framework Process.Start eagerly emits Console.InputEncoding's preamble
+    // to redirected stdin. That corrupts JSON-lines on UTF-8 consoles. Own only these
+    // three anonymous pipes; do not mutate console settings or launch through a shell.
+    internal sealed class EndpointRuntimeProcess : IDisposable
+    {
+        private Process process;
+        public StreamWriter StandardInput { get; private set; }
+        public StreamReader StandardOutput { get; private set; }
+        public StreamReader StandardError { get; private set; }
+
+        public static EndpointRuntimeProcess Start(ProcessStartInfo start, EndpointProcessJob job)
+        {
+            var result = new EndpointRuntimeProcess();
+            SafeFileHandle childInput = null, parentInput = null, parentOutput = null, childOutput = null, parentError = null, childError = null;
+            var attributes = IntPtr.Zero; var handleList = IntPtr.Zero; var environment = IntPtr.Zero;
+            var initialized = false; var created = false; var info = new ProcessInformation();
+            try
+            {
+                var security = new SecurityAttributes { Length = Marshal.SizeOf(typeof(SecurityAttributes)), InheritHandle = 1 };
+                if (!CreatePipe(out childInput, out parentInput, ref security, 0)
+                    || !CreatePipe(out parentOutput, out childOutput, ref security, 0)
+                    || !CreatePipe(out parentError, out childError, ref security, 0)) throw NativeFailure();
+                foreach (var handle in new[] { parentInput, parentOutput, parentError })
+                    if (!SetHandleInformation(handle, 1, 0)) throw NativeFailure();
+                var bytes = IntPtr.Zero;
+                InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref bytes);
+                if (bytes == IntPtr.Zero) throw NativeFailure();
+                attributes = Marshal.AllocHGlobal(bytes);
+                if (!InitializeProcThreadAttributeList(attributes, 1, 0, ref bytes)) throw NativeFailure();
+                initialized = true;
+                handleList = Marshal.AllocHGlobal(IntPtr.Size * 3);
+                var inherited = new[] { childInput.DangerousGetHandle(), childOutput.DangerousGetHandle(), childError.DangerousGetHandle() };
+                Marshal.Copy(inherited, 0, handleList, inherited.Length);
+                if (!UpdateProcThreadAttribute(attributes, 0, new IntPtr(0x20002), handleList, new IntPtr(IntPtr.Size * 3), IntPtr.Zero, IntPtr.Zero)) throw NativeFailure();
+                var startup = new StartupInfoEx { Attributes = attributes };
+                startup.Info.Size = Marshal.SizeOf(typeof(StartupInfoEx));
+                startup.Info.Flags = 0x100; // STARTF_USESTDHANDLES
+                startup.Info.Input = inherited[0]; startup.Info.Output = inherited[1]; startup.Info.Error = inherited[2];
+                var entries = start.EnvironmentVariables.Keys.Cast<string>().OrderBy(key => key, StringComparer.OrdinalIgnoreCase)
+                    .Select(key => key + "=" + start.EnvironmentVariables[key]);
+                environment = Marshal.StringToHGlobalUni(string.Join("\0", entries) + "\0\0");
+                // CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW
+                if (!CreateProcess(start.FileName, new StringBuilder("\"" + start.FileName + "\" " + start.Arguments),
+                    IntPtr.Zero, IntPtr.Zero, true, 0x08080404, environment, start.WorkingDirectory, ref startup, out info)) throw NativeFailure();
+                created = true;
+                result.process = Process.GetProcessById(info.ProcessId);
+                // The image cannot execute, or create descendants, before job assignment.
+                job.Assign(result.process);
+                result.StandardInput = new StreamWriter(new FileStream(parentInput, FileAccess.Write, 4096, false), new UTF8Encoding(false, true)); parentInput = null;
+                result.StandardOutput = new StreamReader(new FileStream(parentOutput, FileAccess.Read, 4096, false), new UTF8Encoding(false, true)); parentOutput = null;
+                result.StandardError = new StreamReader(new FileStream(parentError, FileAccess.Read, 4096, false), new UTF8Encoding(false, true)); parentError = null;
+                if (ResumeThread(info.Thread) == uint.MaxValue) throw NativeFailure();
+                return result;
+            }
+            catch
+            {
+                if (created) TerminateProcess(info.Process, 1);
+                result.Dispose(); throw;
+            }
+            finally
+            {
+                foreach (var handle in new[] { childInput, parentInput, parentOutput, childOutput, parentError, childError }) handle?.Dispose();
+                if (info.Thread != IntPtr.Zero) CloseHandle(info.Thread);
+                if (info.Process != IntPtr.Zero) CloseHandle(info.Process);
+                if (initialized) DeleteProcThreadAttributeList(attributes);
+                if (attributes != IntPtr.Zero) Marshal.FreeHGlobal(attributes);
+                if (handleList != IntPtr.Zero) Marshal.FreeHGlobal(handleList);
+                if (environment != IntPtr.Zero) Marshal.FreeHGlobal(environment);
+            }
+        }
+        private static Exception NativeFailure() => new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "runtime_pipe_start_failed");
+        public void Dispose()
+        {
+            try { StandardInput?.Dispose(); } catch { }
+            try { StandardOutput?.Dispose(); } catch { }
+            try { StandardError?.Dispose(); } catch { }
+            process?.Dispose();
+        }
+        [StructLayout(LayoutKind.Sequential)] private struct SecurityAttributes { public int Length; public IntPtr Descriptor; public int InheritHandle; }
+        [StructLayout(LayoutKind.Sequential)] private struct StartupInfo
+        {
+            public int Size; public IntPtr Reserved, Desktop, Title;
+            public int X, Y, Width, Height, BufferWidth, BufferHeight, Fill, Flags;
+            public short ShowWindow, ReservedSize; public IntPtr ReservedBytes, Input, Output, Error;
+        }
+        [StructLayout(LayoutKind.Sequential)] private struct StartupInfoEx { public StartupInfo Info; public IntPtr Attributes; }
+        [StructLayout(LayoutKind.Sequential)] private struct ProcessInformation { public IntPtr Process, Thread; public int ProcessId, ThreadId; }
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CreatePipe(out SafeFileHandle read, out SafeFileHandle write, ref SecurityAttributes security, uint size);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetHandleInformation(SafeFileHandle handle, uint mask, uint flags);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr size);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attribute, IntPtr value, IntPtr size, IntPtr previous, IntPtr returned);
+        [DllImport("kernel32.dll")] private static extern void DeleteProcThreadAttributeList(IntPtr list);
+        [DllImport("kernel32.dll", EntryPoint = "CreateProcessW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool CreateProcess(string application, StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes, bool inherit, uint flags, IntPtr environment, string directory, ref StartupInfoEx startup, out ProcessInformation process);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern uint ResumeThread(IntPtr thread);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateProcess(IntPtr process, uint code);
+        [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
     }
 
     public sealed class RuntimeRpcException : IOException { public RuntimeRpcException(string message) : base(message) { } }

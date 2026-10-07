@@ -948,7 +948,9 @@ try {
         -ext WixToolset.Util.wixext -d BundleRustDesk=1 '-d' 'AgentVersion=1.26.3.0' `
         '-d' "WestyBin=$predecessorWestyBin" -b $predecessorBin -o $predecessorMsi
     if ($LASTEXITCODE -ne 0) { throw 'The pinned predecessor MSI build failed.' }
-    & $validator -MsiPath $predecessorMsi -ExpectedVersion '1.26.3.0'
+    # Validate the immutable historical package with its matching pinned validator.
+    # The current validator correctly requires the new execution runtime in new MSIs.
+    & (Join-Path $predecessorRoot 'agent\Test-MilepostMsi.ps1') -MsiPath $predecessorMsi -ExpectedVersion '1.26.3.0'
     if ((Get-MsiProperty -Path $predecessorMsi -Name 'UpgradeCode') -cne
         (Get-MsiProperty -Path $cachedMsi -Name 'UpgradeCode')) {
         throw 'The new MSI changed the predecessor upgrade identity.'

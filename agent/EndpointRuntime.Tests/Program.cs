@@ -27,6 +27,101 @@ internal static class Program
         throw new TimeoutException("process did not reach expected state: " + id);
     }
     private static string Output(RuntimeOutput result, string stream = "stdout") => string.Concat(result.Chunks.Where(c => c.Stream == stream).Select(c => Encoding.UTF8.GetString(c.Bytes)));
+    private static int RuntimeProcessCount(string executable)
+    {
+        var count = 0;
+        foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(executable)))
+            using (process) try { if (string.Equals(process.MainModule.FileName, executable, StringComparison.OrdinalIgnoreCase)) count++; } catch (System.ComponentModel.Win32Exception) { }
+        return count;
+    }
+    private static ProcessStartInfo NativeStartInfo(string executable, string directory)
+    {
+        var start = new ProcessStartInfo(executable, "exec-server --listen stdio") { WorkingDirectory = directory };
+        start.EnvironmentVariables.Clear();
+        foreach (var item in CodexExecutionRuntime.CleanEnvironment()) start.EnvironmentVariables[item.Key] = item.Value;
+        start.EnvironmentVariables["CODEX_HOME"] = directory;
+        return start;
+    }
+    private static async Task StartupChecks(string executable, string root)
+    {
+        var originalEncoding = Console.InputEncoding;
+        try
+        {
+            foreach (var encoding in new Encoding[] { new UTF8Encoding(true), new UTF8Encoding(false), Encoding.GetEncoding(437) })
+            {
+                Console.InputEncoding = encoding; // Fixture only: production never changes this process-global setting.
+                var before = Console.InputEncoding;
+                var home = Path.Combine(root, Guid.NewGuid().ToString("N")); Directory.CreateDirectory(home);
+                using (var runtime = await CodexExecutionRuntime.Start(executable, home, CancellationToken.None))
+                {
+                    var file = Path.Combine(home, "unicode.txt");
+                    var expected = "caf\u00e9 \u2603 \ud83d\ude80";
+                    await runtime.WriteFile(file, Encoding.UTF8.GetBytes(expected), CancellationToken.None);
+                    Check(Encoding.UTF8.GetString(await runtime.ReadFileBlock(file, 0, 100, CancellationToken.None)) == expected
+                        && Console.InputEncoding.CodePage == before.CodePage && Console.InputEncoding.GetPreamble().SequenceEqual(before.GetPreamble()),
+                        "byte-exact Unicode RPC preserves console encoding " + encoding.CodePage + " preamble=" + encoding.GetPreamble().Length);
+                }
+            }
+            Console.InputEncoding = new UTF8Encoding(true);
+            var homes = Enumerable.Range(0, 3).Select(_ => Path.Combine(root, Guid.NewGuid().ToString("N"))).ToArray();
+            foreach (var home in homes) Directory.CreateDirectory(home);
+            var starts = homes.Select(home => Task.Run(() => CodexExecutionRuntime.Start(executable, home, CancellationToken.None))).ToArray();
+            try
+            {
+                var runtimes = await Task.WhenAll(starts);
+                Check(runtimes.Select(runtime => runtime.SessionId).Distinct().Count() == 3, "concurrent starts retain three independent handshake/pipe sessions");
+            }
+            finally { foreach (var start in starts) if (start.Status == TaskStatus.RanToCompletion) start.Result.Dispose(); }
+        }
+        finally { Console.InputEncoding = originalEncoding; }
+
+        // Allow the deliberately disposed runtime jobs to finish before measuring only failed starts.
+        for (var attempt = 0; attempt < 50 && RuntimeProcessCount(executable) != 0; attempt++) await Task.Delay(20);
+        var baselineProcesses = RuntimeProcessCount(executable);
+        // Warm framework exception/cancellation machinery before measuring repeated
+        // failures, so one-time CLR handles are not mistaken for leaked pipe handles.
+        using (var warmJob = new EndpointProcessJob())
+        {
+            try { using (EndpointRuntimeProcess.Start(NativeStartInfo(Path.Combine(root, "missing.exe"), root), warmJob)) { } }
+            catch (System.ComponentModel.Win32Exception) { }
+            warmJob.Dispose();
+            try { using (EndpointRuntimeProcess.Start(NativeStartInfo(executable, root), warmJob)) { } }
+            catch (IOException) { }
+        }
+        using (var warmCancellation = new CancellationTokenSource(1))
+        {
+            try { using (await CodexExecutionRuntime.Start(executable, root, warmCancellation.Token)) { } }
+            catch (OperationCanceledException) { }
+            catch (IOException) { if (!warmCancellation.IsCancellationRequested) throw; }
+        }
+        await Task.Delay(250); GC.Collect(); GC.WaitForPendingFinalizers();
+        using var self = Process.GetCurrentProcess(); self.Refresh(); var baselineHandles = self.HandleCount;
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            using var job = new EndpointProcessJob();
+            var refused = false;
+            try { using (EndpointRuntimeProcess.Start(NativeStartInfo(Path.Combine(root, "missing.exe"), root), job)) { } }
+            catch (System.ComponentModel.Win32Exception) { refused = true; }
+            Check(refused, "native launch failure closes its pipe handles " + attempt);
+            job.Dispose(); refused = false;
+            try { using (EndpointRuntimeProcess.Start(NativeStartInfo(executable, root), job)) { } }
+            catch (IOException error) { refused = error.Message == "runtime_job_unavailable"; }
+            Check(refused, "failed job assignment refuses the still-suspended runtime " + attempt);
+        }
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            using var cancellation = new CancellationTokenSource(1);
+            var refused = false;
+            try { using (await CodexExecutionRuntime.Start(executable, root, cancellation.Token)) { } }
+            catch (OperationCanceledException) { refused = true; }
+            catch (IOException) { refused = cancellation.IsCancellationRequested; }
+            Check(refused, "cancelled initialization returns no usable session " + attempt);
+        }
+        for (var attempt = 0; attempt < 100 && RuntimeProcessCount(executable) != baselineProcesses; attempt++) await Task.Delay(20);
+        Check(RuntimeProcessCount(executable) == baselineProcesses, "failed launches, assignment and initialization leave no runtime orphan");
+        await Task.Delay(250); GC.Collect(); GC.WaitForPendingFinalizers(); self.Refresh();
+        Check(self.HandleCount <= baselineHandles + 2, "repeated failed startup does not leak pipe/process handles (before=" + baselineHandles + ", after=" + self.HandleCount + ")");
+    }
     private static TerminalGrant Grant(string command, string directory, string context = "user")
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -42,6 +137,7 @@ internal static class Program
         Directory.CreateDirectory(root);
         try
         {
+            await StartupChecks(Path.GetFullPath(args[0]), root);
             var wrong = Path.Combine(root, "wrong.exe"); File.WriteAllText(wrong, "not-the-runtime");
             var rejected = false;
             try { using (await CodexExecutionRuntime.Start(wrong, root, CancellationToken.None)) { } }

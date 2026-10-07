@@ -37,6 +37,15 @@ Windows job owns the executor and descendants. Losing authority or the transport
 ends those processes. Effects which happened before Stop may remain; the result
 is unknown until real evidence settles it, and execution is never replayed.
 
+Startup uses three anonymous pipes with explicit BOM-free UTF-8, independently of
+the host console code page. Windows inherits only the three child pipe handles.
+The image starts suspended, enters the kill-on-close job, then resumes; task RPCs
+remain unavailable until the pinned compatibility handshake succeeds. Startup
+does not change process-global console encoding. The existing 15-second RPC
+deadline and no-replay behavior apply. Real-binary checks cover UTF-8 with and
+without a console BOM, code page 437, concurrent independent sessions, launch and
+job-assignment refusal, cancelled initialization, handle cleanup and descendants.
+
 The upstream Apache-2.0 license and NOTICE are retained under
 `agent/EndpointRuntime/upstream`. `Fetch-Runtime.ps1` downloads only the pinned
 artifact into ignored build output and checks its digest and Authenticode signature.
