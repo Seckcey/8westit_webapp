@@ -240,7 +240,7 @@ Check 'different native peers refused' { Refuses { Assert-PrivatePeerSigners ('A
 Check 'matching native peers accepted' { Assert-PrivatePeerSigners ('A'*40) ('A'*40) }
 function RuntimeProof {
     return [pscustomobject]@{sha256='9e7c59c05cc1ce5677b1f94e835b2ac038ca3be14504e78d558eacdb0ea3f55d';bytes=326875440;signatureStatus='Valid';publisher='OpenAI OpCo, LLC';
-        licenseSha256='d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc';noticeSha256='9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915'}
+        licenseSha256='d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc';noticeSha256='9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915';licenseBytes=10926;noticeBytes=242}
 }
 Check 'exact upstream artifact and notice proof passes trusted main' { Assert-PrivateRuntimeProof (RuntimeProof) }
 foreach ($case in @(@('sha256',('a'*64)),@('bytes',326875441),@('signatureStatus','UnknownError'),@('publisher','Other'),@('licenseSha256',('b'*64)),@('noticeSha256',('b'*64)))) {

@@ -123,6 +123,8 @@ test('trusted main independently pins actual runtime notices and icon inputs', (
     '9e7c59c05cc1ce5677b1f94e835b2ac038ca3be14504e78d558eacdb0ea3f55d',
     'd17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc',
     '9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915',
+    'aa5e89edcbbd01fc3fb188a527d8bdc0da5812305cab220c84348c14ea427288',
+    '3c505dc54be731583470ef3584e5cb96d60df7add3e7e36294cf4dea8316a5cb',
     '1eafbdb0aa8ffccc2f91bbe5ef41539e3b0668a514b62932732efc95d7aed7eb',
     '5aa937b51bf74a8b468f951cc813423377a80f821c02837fab1ab2d43681a422',
   ]) assert.ok(receipt.includes(pin), pin);
@@ -133,4 +135,10 @@ test('trusted main independently pins actual runtime notices and icon inputs', (
   assert.match(checker, /'diff','--raw','--no-abbrev','--no-renames'/);
   assert.match(checker, /private-candidate-full-source.tar/);
   assert.doesNotMatch(executable, /8_west_helpdesk|PRIVATE_.*TOKEN|cross.repo/);
+});
+
+test('runtime proof accepts only exact consistent LF or CRLF raw notice pairs', () => {
+  const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
+  const output = execFileSync(shell, ['-NoProfile', '-File', path.join(REPO_ROOT, 'agent/signing/PrivateAcceptanceRuntime.Tests.ps1')], psOptions);
+  assert.match(output, /44 private acceptance runtime checks passed/);
 });
