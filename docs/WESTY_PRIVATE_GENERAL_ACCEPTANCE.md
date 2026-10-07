@@ -22,16 +22,18 @@ invent a fresh human decision. Signing activation remains a distinct
 release-owner action under the existing authorization. This admission was prepared
 and independently reviewed with activation closed before the execution review below.
 
-The default closed policy has `signingAuthorized: false` and
-`executionApproval`, `backendReadyReceipt` and `expiresAtUtc` all null. The current
-reviewed window enables only this frozen pair from **2026-10-07 20:06:01 UTC** to
-**2026-10-08 00:06:01 UTC**. The approval is the coordinator's actual exact-source
+The policy is returned to `signingAuthorized: false` with
+`executionApproval`, `backendReadyReceipt` and `expiresAtUtc` all null after the
+verified private run below. The reviewed window originally authorized only this
+frozen pair from **2026-10-07 20:06:01 UTC** to **2026-10-08 00:06:01 UTC**.
+The approval is the coordinator's actual exact-source
 and execution review under Frankie's standing release/repair authorization;
 it is not a new human approval timestamp. Its backend attestation records actual
-verification at **2026-10-07 19:58:42 UTC** and the exact candidate pair. Dispatch
-still requires the normal review, CI, merge, live-main and private-lane checks.
-The release owner closes the four activation fields after the reviewed operation.
-CI uses
+verification at **2026-10-07 19:58:42 UTC** and the exact candidate pair. Those
+original records remain in the signed-run receipt and Git history; closure does
+not renew approval or readiness. Any future dispatch requires a separately
+reviewed active window and the normal review, CI, merge, live-main and private-lane
+checks. CI uses
 synthetic approvals only inside refusal tests. No test enables the committed policy,
 obtains an OIDC signing identity, installs certificates, or dispatches signing.
 
@@ -298,6 +300,47 @@ checks passed on Windows PowerShell5.1 and PowerShell7, as did the existing175po
 and47payload checks. Eight Node workflow tests passed. These checks do not download,
 build, sign, install, change frozen source/policy/workflow bytes, or establish
 hosted signed-artifact acceptance.
+
+## Verified private 1.26.7 artifact and signing closure
+
+Private signing run [37681533788](https://github.com/Seckcey/8westit_webapp/actions/runs/37681533788)
+succeeded from trusted main `b42f0beefa8367daa5acee45472ca19e23120c2f` and frozen
+candidate `8b3799ff1a46871908ca4876652a34253209bd08`. Its private artifact ID is
+`11510270318`. The downloaded 271286673-byte archive has SHA-256
+`73f3c5216e3c04e80ced61144601cf2ed56b9db2ec6bf3edf83e44935593c9f0`.
+
+The release coordinator independently verified the downloaded files at
+2026-10-07 20:35:26 UTC:
+
+| File | Bytes | SHA-256 |
+|---|---:|---|
+| Full MSI | 114155520 | `fe112060671c92192d11837e44650281f95192cfa47efaccf4e3956acd2fb54f` |
+| Agent 1.26.7.0 | 519640 | `91fc1f0702ce807664acecbb5da71ef8b59284c5222b026d88cae1efb878e8da` |
+| Companion 0.1.3.0 | 562136 | `151d22c9b8ac077bba2c38417d26491a619b5a4ff60a65b7d8acba30703c896d` |
+
+All three have valid timestamped signatures from 8 West Ventures, LLC, signer
+`2974185E5769075E2C4CF010D55E637E8AB604D2`. Both native ProductVersion values contain
+the exact candidate commit. The full/native source archives match the independent
+pins above. The actual OpenAI runtime and exact CRLF notice pair also match their
+existing pins. At 20:35:28 UTC, independent read-only MSI extraction matched all
+eleven embedded payload files. No installation was performed during verification.
+
+This change closes only the four activation fields; source inventories, workflow,
+checker, payload/signature checks and runtime trust remain unchanged. Focused
+PowerShell 5.1 and 7 checks confirmed the closed values, unchanged source scope
+and exact disabled-signing refusal; five static workflow checks passed. The
+unchanged runtime, payload and full suites were not repeated for closure.
+
+The initial combined-main CI run
+[37681402216](https://github.com/Seckcey/8westit_webapp/actions/runs/37681402216)
+failed a Windows ConPTY synthetic-junction fixture's ten-second creation timeout;
+the coordinator owns the failed-job retry. This artifact record does not claim
+that all main CI passed. Laptop staging was pending at this handoff. Installation
+and later live command, browser, desktop, Stop and alert-repair checks remain
+Frankie's responsibility. The successful existing backup capture is accepted and
+separate verification remains waived. No fleet publication or endpoint acceptance
+is implied; the artifact receipt retains `shippingRelease=false` and
+`installationAuthorized=false`.
 
 ## Historical 1.26.6 verified artifact and closed signing window
 
