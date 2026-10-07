@@ -1,0 +1,1592 @@
+{
+  "schemaVersion": 1,
+  "auditDate": "2026-10-06",
+  "auditSha256": "6d2d8349e91d84fcf5bf03d176d7ea127b1cd63490f2c07f85ccdf84559e2bc8",
+  "reviewedScopeSha256": "3e48c52cbe7f638c174d102b728b3d79293fc44c7534a172780081acf204742e",
+  "worker": "01a1149d-a15d-7641-8fed-12a58b3aa4e1",
+  "integrationReleaseOwner": "01a0d6b7-18cb-7741-bc4c-5189ff6a2b24",
+  "status": "in_progress",
+  "packages": [
+    {
+      "id": "G01",
+      "name": "JWKS/cache trust",
+      "priority": "P0",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M01-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Private per-app cache roots; safe file open/owner checks, freshness and negative tests. Apache PrivateTmp alone does not isolate sibling apps using the same UID."
+        },
+        {
+          "id": "S01-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Private per-app cache roots; safe file open/owner checks, freshness and negative tests. Apache PrivateTmp alone does not isolate sibling apps using the same UID."
+        },
+        {
+          "id": "I06-05",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Private per-app cache roots; safe file open/owner checks, freshness and negative tests. Apache PrivateTmp alone does not isolate sibling apps using the same UID."
+        }
+      ]
+    },
+    {
+      "id": "G02",
+      "name": "host identity isolation",
+      "priority": "P0",
+      "status": "open",
+      "findings": [
+        {
+          "id": "I03-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Separate app process users, ID/native keys, config and AWS federation permissions; rotate only after isolation and owner review."
+        },
+        {
+          "id": "I06-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Separate app process users, ID/native keys, config and AWS federation permissions; rotate only after isolation and owner review."
+        },
+        {
+          "id": "I06-04",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Separate app process users, ID/native keys, config and AWS federation permissions; rotate only after isolation and owner review."
+        }
+      ]
+    },
+    {
+      "id": "G03",
+      "name": "Westy asset supply chain",
+      "priority": "P0",
+      "status": "open",
+      "findings": [
+        {
+          "id": "I06-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Immutable reviewed release, hash/signature manifest, pin consumers and CSP/SRI where applicable; reject moving v1 drift."
+        },
+        {
+          "id": "W01-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Immutable reviewed release, hash/signature manifest, pin consumers and CSP/SRI where applicable; reject moving v1 drift."
+        },
+        {
+          "id": "S01-07",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Immutable reviewed release, hash/signature manifest, pin consumers and CSP/SRI where applicable; reject moving v1 drift."
+        }
+      ]
+    },
+    {
+      "id": "G04",
+      "name": "native/Windows update provenance",
+      "priority": "P0",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M03-08",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Offline/protected native signing and Windows publisher verification; staged agent key transition, artifact pin, rollback."
+        },
+        {
+          "id": "M17-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Offline/protected native signing and Windows publisher verification; staged agent key transition, artifact pin, rollback."
+        }
+      ]
+    },
+    {
+      "id": "G05",
+      "name": "Windows file/registry trust",
+      "priority": "P0",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M05-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "ACLs from install/startup, protected staging, safe launch, token/password/enrollment-key migration and rotation; confirm endpoint ACLs first."
+        },
+        {
+          "id": "M07-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "ACLs from install/startup, protected staging, safe launch, token/password/enrollment-key migration and rotation; confirm endpoint ACLs first."
+        },
+        {
+          "id": "M07-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "ACLs from install/startup, protected staging, safe launch, token/password/enrollment-key migration and rotation; confirm endpoint ACLs first."
+        },
+        {
+          "id": "M14-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "ACLs from install/startup, protected staging, safe launch, token/password/enrollment-key migration and rotation; confirm endpoint ACLs first."
+        },
+        {
+          "id": "M14-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "ACLs from install/startup, protected staging, safe launch, token/password/enrollment-key migration and rotation; confirm endpoint ACLs first."
+        },
+        {
+          "id": "M14-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "ACLs from install/startup, protected staging, safe launch, token/password/enrollment-key migration and rotation; confirm endpoint ACLs first."
+        },
+        {
+          "id": "M14-04",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "ACLs from install/startup, protected staging, safe launch, token/password/enrollment-key migration and rotation; confirm endpoint ACLs first."
+        }
+      ]
+    },
+    {
+      "id": "G06",
+      "name": "tenant-bound alert intake",
+      "priority": "P0",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M02-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Signed tenant/client lineage end to end; reject mismatch and reconcile existing tickets."
+        },
+        {
+          "id": "M11-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Signed tenant/client lineage end to end; reject mismatch and reconcile existing tickets."
+        },
+        {
+          "id": "S04-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Signed tenant/client lineage end to end; reject mismatch and reconcile existing tickets."
+        }
+      ]
+    },
+    {
+      "id": "G07",
+      "name": "email intake identity",
+      "priority": "P0",
+      "status": "open",
+      "findings": [
+        {
+          "id": "S02-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Sender-to-ticket authorization in every poller, trusted transport authentication evidence, TLS validation or retire fallback."
+        },
+        {
+          "id": "S04-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Sender-to-ticket authorization in every poller, trusted transport authentication evidence, TLS validation or retire fallback."
+        },
+        {
+          "id": "S04-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Sender-to-ticket authorization in every poller, trusted transport authentication evidence, TLS validation or retire fallback."
+        },
+        {
+          "id": "S04-04",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Sender-to-ticket authorization in every poller, trusted transport authentication evidence, TLS validation or retire fallback."
+        }
+      ]
+    },
+    {
+      "id": "G08",
+      "name": "output encoding",
+      "priority": "P0",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M03-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Remove inline JS interpolation and attribute-context gaps; browser tests with inert hostile strings. Milepost LAN XSS is feature-gated."
+        },
+        {
+          "id": "M08-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Remove inline JS interpolation and attribute-context gaps; browser tests with inert hostile strings. Milepost LAN XSS is feature-gated."
+        },
+        {
+          "id": "M09-04",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Remove inline JS interpolation and attribute-context gaps; browser tests with inert hostile strings. Milepost LAN XSS is feature-gated."
+        },
+        {
+          "id": "S02-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Remove inline JS interpolation and attribute-context gaps; browser tests with inert hostile strings. Milepost LAN XSS is feature-gated."
+        },
+        {
+          "id": "S02-04",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Remove inline JS interpolation and attribute-context gaps; browser tests with inert hostile strings. Milepost LAN XSS is feature-gated."
+        }
+      ]
+    },
+    {
+      "id": "G09",
+      "name": "companion handoff",
+      "priority": "P0",
+      "status": "open",
+      "findings": [
+        {
+          "id": "S03-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Device/user/client-bound limited session, portal-wide enforcement, global/IP allocation limit, explicit pairing confirmation. Live availability still needs checking."
+        },
+        {
+          "id": "S03-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Device/user/client-bound limited session, portal-wide enforcement, global/IP allocation limit, explicit pairing confirmation. Live availability still needs checking."
+        },
+        {
+          "id": "S03-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Device/user/client-bound limited session, portal-wide enforcement, global/IP allocation limit, explicit pairing confirmation. Live availability still needs checking."
+        },
+        {
+          "id": "S03-04",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Device/user/client-bound limited session, portal-wide enforcement, global/IP allocation limit, explicit pairing confirmation. Live availability still needs checking."
+        }
+      ]
+    },
+    {
+      "id": "G10",
+      "name": "shared Quick Action state",
+      "priority": "P0",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M02-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Tenant-owned overrides or immutable global template; tests prove one tenant cannot toggle another's capability."
+        }
+      ]
+    },
+    {
+      "id": "G11",
+      "name": "foreign audit timeline",
+      "priority": "P0",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M02-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Validate agent ownership before every audit write and timeline read; no foreign labels/events."
+        },
+        {
+          "id": "M08-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Validate agent ownership before every audit write and timeline read; no foreign labels/events."
+        }
+      ]
+    },
+    {
+      "id": "G12",
+      "name": "LAN ownership and quotas",
+      "priority": "P0",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M02-04",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Bind scan rows to tenant even after client deletion; retention/quota and scanner ownership; assess feature flags."
+        },
+        {
+          "id": "M03-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Bind scan rows to tenant even after client deletion; retention/quota and scanner ownership; assess feature flags."
+        },
+        {
+          "id": "M03-07",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Bind scan rows to tenant even after client deletion; retention/quota and scanner ownership; assess feature flags."
+        },
+        {
+          "id": "M07-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Bind scan rows to tenant even after client deletion; retention/quota and scanner ownership; assess feature flags."
+        },
+        {
+          "id": "M08-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Bind scan rows to tenant even after client deletion; retention/quota and scanner ownership; assess feature flags."
+        },
+        {
+          "id": "M09-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Bind scan rows to tenant even after client deletion; retention/quota and scanner ownership; assess feature flags."
+        }
+      ]
+    },
+    {
+      "id": "G13",
+      "name": "suspended-tenant endpoints",
+      "priority": "P0",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M02-10",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Non-dispatchable quarantine, lineage-preserving migration, reactivation and house-global exclusion."
+        },
+        {
+          "id": "M03-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Non-dispatchable quarantine, lineage-preserving migration, reactivation and house-global exclusion."
+        },
+        {
+          "id": "M06-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Non-dispatchable quarantine, lineage-preserving migration, reactivation and house-global exclusion."
+        }
+      ]
+    },
+    {
+      "id": "G14",
+      "name": "automation target scope",
+      "priority": "P0",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M02-09",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Validate saved scope owner; use tenant-bounded resolver for previews and dispatch."
+        },
+        {
+          "id": "M06-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Validate saved scope owner; use tenant-bounded resolver for previews and dispatch."
+        }
+      ]
+    },
+    {
+      "id": "G15",
+      "name": "alert recipients",
+      "priority": "P1",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M02-05",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Explicit recipient scope per tenant; live config check before asserting leak."
+        },
+        {
+          "id": "M09-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Explicit recipient scope per tenant; live config check before asserting leak."
+        }
+      ]
+    },
+    {
+      "id": "G16",
+      "name": "account authority",
+      "priority": "P1",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M02-06",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Verify email ownership, owner-role changes and invitations; prevent account squatting/peer takeover."
+        },
+        {
+          "id": "I02-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Verify email ownership, owner-role changes and invitations; prevent account squatting/peer takeover."
+        },
+        {
+          "id": "I02-04",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Verify email ownership, owner-role changes and invitations; prevent account squatting/peer takeover."
+        },
+        {
+          "id": "I05-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Verify email ownership, owner-role changes and invitations; prevent account squatting/peer takeover."
+        }
+      ]
+    },
+    {
+      "id": "G17",
+      "name": "mail test surface",
+      "priority": "P1",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M02-07",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Restrict config display and outbound test quota to appropriate staff authority."
+        }
+      ]
+    },
+    {
+      "id": "G18",
+      "name": "compliance count scope",
+      "priority": "P1",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M02-08",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Tenant-bind auth event counts/exports and add two-tenant fixtures."
+        }
+      ]
+    },
+    {
+      "id": "G19",
+      "name": "enrollment and installers",
+      "priority": "P1",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M03-04",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Expiring limited keys, device retirement, rate/quota, trusted immutable installers and safe raw-key UI."
+        },
+        {
+          "id": "M03-05",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Expiring limited keys, device retirement, rate/quota, trusted immutable installers and safe raw-key UI."
+        },
+        {
+          "id": "M03-06",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Expiring limited keys, device retirement, rate/quota, trusted immutable installers and safe raw-key UI."
+        },
+        {
+          "id": "M07-04",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Expiring limited keys, device retirement, rate/quota, trusted immutable installers and safe raw-key UI."
+        },
+        {
+          "id": "M07-05",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Expiring limited keys, device retirement, rate/quota, trusted immutable installers and safe raw-key UI."
+        },
+        {
+          "id": "M07-06",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Expiring limited keys, device retirement, rate/quota, trusted immutable installers and safe raw-key UI."
+        }
+      ]
+    },
+    {
+      "id": "G20",
+      "name": "CSV exports",
+      "priority": "P1",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M03-10",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Spreadsheet-safe untrusted cells, preserve audit facts, test all export writers."
+        },
+        {
+          "id": "M06-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Spreadsheet-safe untrusted cells, preserve audit facts, test all export writers."
+        },
+        {
+          "id": "M09-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Spreadsheet-safe untrusted cells, preserve audit facts, test all export writers."
+        }
+      ]
+    },
+    {
+      "id": "G21",
+      "name": "machine/service authority",
+      "priority": "P1",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M03-11",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Index and bounded rate/replay checks, separate scoped service secrets, stop sending raw secret beside HMAC; shared-secret breadth is architecture, not a standalone exploit."
+        },
+        {
+          "id": "M04-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Index and bounded rate/replay checks, separate scoped service secrets, stop sending raw secret beside HMAC; shared-secret breadth is architecture, not a standalone exploit."
+        },
+        {
+          "id": "M04-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Index and bounded rate/replay checks, separate scoped service secrets, stop sending raw secret beside HMAC; shared-secret breadth is architecture, not a standalone exploit."
+        },
+        {
+          "id": "M11-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Index and bounded rate/replay checks, separate scoped service secrets, stop sending raw secret beside HMAC; shared-secret breadth is architecture, not a standalone exploit."
+        },
+        {
+          "id": "I05-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Index and bounded rate/replay checks, separate scoped service secrets, stop sending raw secret beside HMAC; shared-secret breadth is architecture, not a standalone exploit."
+        },
+        {
+          "id": "M13-05",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Index and bounded rate/replay checks, separate scoped service secrets, stop sending raw secret beside HMAC; shared-secret breadth is architecture, not a standalone exploit."
+        }
+      ]
+    },
+    {
+      "id": "G22",
+      "name": "remote access and operations",
+      "priority": "P1",
+      "status": "in_progress",
+      "findings": [
+        {
+          "id": "M03-09",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Protect unattended passwords/DB views, relay enrollment, MC least privilege/tunnel binding; remove public kit. Live tunnel listener absent at check."
+        },
+        {
+          "id": "M05-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Protect unattended passwords/DB views, relay enrollment, MC least privilege/tunnel binding; remove public kit. Live tunnel listener absent at check."
+        },
+        {
+          "id": "M13-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Protect unattended passwords/DB views, relay enrollment, MC least privilege/tunnel binding; remove public kit. Live tunnel listener absent at check."
+        },
+        {
+          "id": "M19-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Protect unattended passwords/DB views, relay enrollment, MC least privilege/tunnel binding; remove public kit. Live tunnel listener absent at check."
+        },
+        {
+          "id": "M19-02",
+          "disposition": "open",
+          "source": "reference_hardened_tested",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [
+            "public-operations-containment.md"
+          ],
+          "remaining": "Actual service ownership, network namespace/bridge policy, SSH host identity and live grants need root review; no live service change."
+        },
+        {
+          "id": "M19-03",
+          "disposition": "contained_source_pending",
+          "source": "fixed_tested",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [
+            "public-operations-containment.md",
+            "Focused validation: 49 tests passed, zero skips, including canonical synthetic release build/archive/baseline/deletions and refused reintroduction."
+          ],
+          "remaining": "Full CI, coordinator review/merge and canonical source deployment, then recheck absence/routes. Immediate Apache containment is separately verified.",
+          "containment": {
+            "verified": true,
+            "reportedBy": "integrationReleaseOwner",
+            "host": "milepost-ec2/ip-172-31-31-195",
+            "sourceRelease": "97221b2cd7842a392c04cdd49651063f61aa7cbf",
+            "receipt": "/var/lib/8west-release-evidence/security-public-ops-20261007T043507Z",
+            "result": "Four namespace routes GET and HEAD HTTP and HTTPS 403; ordinary MP login 200, unauthenticated jobs 401, SH portal 302, ID 302."
+          }
+        }
+      ]
+    },
+    {
+      "id": "G23",
+      "name": "realtime/live authority",
+      "priority": "P1",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M05-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Reauthorize long-lived sessions and cap unauthenticated upgrades; service-specific emergency stop and health redaction. Ordinary authorized SYSTEM terminal remains available."
+        },
+        {
+          "id": "M05-04",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Reauthorize long-lived sessions and cap unauthenticated upgrades; service-specific emergency stop and health redaction. Ordinary authorized SYSTEM terminal remains available."
+        },
+        {
+          "id": "M13-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Reauthorize long-lived sessions and cap unauthenticated upgrades; service-specific emergency stop and health redaction. Ordinary authorized SYSTEM terminal remains available."
+        },
+        {
+          "id": "M13-04",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Reauthorize long-lived sessions and cap unauthenticated upgrades; service-specific emergency stop and health redaction. Ordinary authorized SYSTEM terminal remains available."
+        },
+        {
+          "id": "M13-06",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Reauthorize long-lived sessions and cap unauthenticated upgrades; service-specific emergency stop and health redaction. Ordinary authorized SYSTEM terminal remains available."
+        }
+      ]
+    },
+    {
+      "id": "G24",
+      "name": "legacy diagnostic classifier",
+      "priority": "P0 if migration absent",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M12-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Verify live capability-policy migration and fail closed on missing tables; use one side-effect classifier for all paths."
+        }
+      ]
+    },
+    {
+      "id": "G25",
+      "name": "runtime image",
+      "priority": "P1",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M13-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Supported pinned Node image, lockfile + npm ci, rebuild and regression test realtime."
+        }
+      ]
+    },
+    {
+      "id": "G26",
+      "name": "release provenance",
+      "priority": "P1",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M19-04",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Require reviewed/green source for signing/deploy, pin external actions/tooling and signing client; verify available GitHub controls."
+        },
+        {
+          "id": "M19-05",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Require reviewed/green source for signing/deploy, pin external actions/tooling and signing client; verify available GitHub controls."
+        },
+        {
+          "id": "I06-06",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Require reviewed/green source for signing/deploy, pin external actions/tooling and signing client; verify available GitHub controls."
+        }
+      ]
+    },
+    {
+      "id": "G27",
+      "name": "login/reset/request limits",
+      "priority": "P1",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M01-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Per-account and per-source throttles that resist alias bypass and avoid global lockout; test legitimate recovery."
+        },
+        {
+          "id": "M01-06",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Per-account and per-source throttles that resist alias bypass and avoid global lockout; test legitimate recovery."
+        },
+        {
+          "id": "S01-04",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Per-account and per-source throttles that resist alias bypass and avoid global lockout; test legitimate recovery."
+        },
+        {
+          "id": "S03-05",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Per-account and per-source throttles that resist alias bypass and avoid global lockout; test legitimate recovery."
+        },
+        {
+          "id": "I01-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Per-account and per-source throttles that resist alias bypass and avoid global lockout; test legitimate recovery."
+        },
+        {
+          "id": "I01-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Per-account and per-source throttles that resist alias bypass and avoid global lockout; test legitimate recovery."
+        },
+        {
+          "id": "I01-04",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Per-account and per-source throttles that resist alias bypass and avoid global lockout; test legitimate recovery."
+        },
+        {
+          "id": "I02-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Per-account and per-source throttles that resist alias bypass and avoid global lockout; test legitimate recovery."
+        },
+        {
+          "id": "I03-08",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Per-account and per-source throttles that resist alias bypass and avoid global lockout; test legitimate recovery."
+        },
+        {
+          "id": "I05-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Per-account and per-source throttles that resist alias bypass and avoid global lockout; test legitimate recovery."
+        }
+      ]
+    },
+    {
+      "id": "G28",
+      "name": "bootstrap/local fallback",
+      "priority": "P1",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M01-05",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Protect setup/local MFA bypass; make seed fixtures impossible in production. Named seeded rows absent in current live check."
+        },
+        {
+          "id": "M01-09",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Protect setup/local MFA bypass; make seed fixtures impossible in production. Named seeded rows absent in current live check."
+        },
+        {
+          "id": "S01-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Named three seeded accounts absent in coordinator live check; production seed guard and historical account review still required."
+        }
+      ]
+    },
+    {
+      "id": "G29",
+      "name": "suite token semantics",
+      "priority": "P1",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M01-04",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "RS256-only defaults, key length validation, audience/cookie scope, token-type separation and reliable logout revocation. Production RS256-only confirmed; legacy paths still need removal."
+        },
+        {
+          "id": "S01-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "RS256-only defaults, key length validation, audience/cookie scope, token-type separation and reliable logout revocation. Production RS256-only confirmed; legacy paths still need removal."
+        },
+        {
+          "id": "I01-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "RS256-only defaults, key length validation, audience/cookie scope, token-type separation and reliable logout revocation. Production RS256-only confirmed; legacy paths still need removal."
+        },
+        {
+          "id": "I03-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "RS256-only defaults, key length validation, audience/cookie scope, token-type separation and reliable logout revocation. Production RS256-only confirmed; legacy paths still need removal."
+        },
+        {
+          "id": "I03-04",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "RS256-only defaults, key length validation, audience/cookie scope, token-type separation and reliable logout revocation. Production RS256-only confirmed; legacy paths still need removal."
+        },
+        {
+          "id": "I03-07",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "RS256-only defaults, key length validation, audience/cookie scope, token-type separation and reliable logout revocation. Production RS256-only confirmed; legacy paths still need removal."
+        }
+      ]
+    },
+    {
+      "id": "G30",
+      "name": "logout and CSRF",
+      "priority": "P1",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M01-07",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Reject missing/empty CSRF, make state-changing logout deliberate, preserve safe cross-app sign-out."
+        },
+        {
+          "id": "M01-08",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Reject missing/empty CSRF, make state-changing logout deliberate, preserve safe cross-app sign-out."
+        },
+        {
+          "id": "S01-05",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Reject missing/empty CSRF, make state-changing logout deliberate, preserve safe cross-app sign-out."
+        },
+        {
+          "id": "S02-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Reject missing/empty CSRF, make state-changing logout deliberate, preserve safe cross-app sign-out."
+        },
+        {
+          "id": "I01-06",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Reject missing/empty CSRF, make state-changing logout deliberate, preserve safe cross-app sign-out."
+        },
+        {
+          "id": "I03-09",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Reject missing/empty CSRF, make state-changing logout deliberate, preserve safe cross-app sign-out."
+        }
+      ]
+    },
+    {
+      "id": "G31",
+      "name": "HTTPS/cookie headers",
+      "priority": "P1",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M01-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Trust forwarded scheme only from configured proxy, HSTS after verified TLS, host-bound portal cookie."
+        },
+        {
+          "id": "S01-06",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Trust forwarded scheme only from configured proxy, HSTS after verified TLS, host-bound portal cookie."
+        },
+        {
+          "id": "S03-06",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Trust forwarded scheme only from configured proxy, HSTS after verified TLS, host-bound portal cookie."
+        }
+      ]
+    },
+    {
+      "id": "G32",
+      "name": "issuer feed and managed-provider lifecycle",
+      "priority": "P0",
+      "status": "open",
+      "findings": [
+        {
+          "id": "I02-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Bounded account creation/feed generation, scalable signed revocation delivery, less public identity detail, correct MSP eligibility invalidation. Consumer-first rollout."
+        },
+        {
+          "id": "I03-01",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Bounded account creation/feed generation, scalable signed revocation delivery, less public identity detail, correct MSP eligibility invalidation. Consumer-first rollout."
+        },
+        {
+          "id": "I03-05",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Bounded account creation/feed generation, scalable signed revocation delivery, less public identity detail, correct MSP eligibility invalidation. Consumer-first rollout."
+        },
+        {
+          "id": "I03-06",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Bounded account creation/feed generation, scalable signed revocation delivery, less public identity detail, correct MSP eligibility invalidation. Consumer-first rollout."
+        },
+        {
+          "id": "I06-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Bounded account creation/feed generation, scalable signed revocation delivery, less public identity detail, correct MSP eligibility invalidation. Consumer-first rollout."
+        }
+      ]
+    },
+    {
+      "id": "G33",
+      "name": "password hash maintenance",
+      "priority": "P2",
+      "status": "open",
+      "findings": [
+        {
+          "id": "I01-05",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Rehash on successful login after current policy is set."
+        }
+      ]
+    },
+    {
+      "id": "G34",
+      "name": "Westy library contracts",
+      "priority": "P1",
+      "status": "open",
+      "findings": [
+        {
+          "id": "W01-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Typed callback/auth gates, provider destination allowlist, private rate-limit storage, keep demo outside served releases."
+        },
+        {
+          "id": "W01-03",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Typed callback/auth gates, provider destination allowlist, private rate-limit storage, keep demo outside served releases."
+        },
+        {
+          "id": "W01-04",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Typed callback/auth gates, provider destination allowlist, private rate-limit storage, keep demo outside served releases."
+        },
+        {
+          "id": "W01-05",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Typed callback/auth gates, provider destination allowlist, private rate-limit storage, keep demo outside served releases."
+        },
+        {
+          "id": "W01-06",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Typed callback/auth gates, provider destination allowlist, private rate-limit storage, keep demo outside served releases."
+        }
+      ]
+    },
+    {
+      "id": "G35",
+      "name": "Safeharbor tenancy architecture",
+      "priority": "P2",
+      "status": "open",
+      "findings": [
+        {
+          "id": "S01-08",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Informational design debt; retain as a regression-review theme, not a separately proven exploit."
+        }
+      ]
+    },
+    {
+      "id": "G36",
+      "name": "macOS package argument",
+      "priority": "P2",
+      "status": "open",
+      "findings": [
+        {
+          "id": "M17-02",
+          "disposition": "open",
+          "source": "pending",
+          "merged": false,
+          "deployed": false,
+          "verified": false,
+          "evidence": [],
+          "remaining": "Validate argument handling on supported macOS and harden the softwareupdate invocation if reproducible."
+        }
+      ]
+    }
+  ]
+}
