@@ -1,28 +1,50 @@
 # Execute the actual recipe in a disposable synthetic root, never Windows Temp.
+param([string]$EvidenceDirectory = '')
 $ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.Major -ne 5) { throw 'Requires Windows PowerShell 5.1' }
+$assembly = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe'))
+if (-not (Test-Path -LiteralPath $assembly)) { throw 'Build the unchanged agent in Release before this test' }
+$null = [Reflection.Assembly]::LoadFrom($assembly)
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('westy-temp-test-' + [Guid]::NewGuid().ToString('N'))
 $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../resources/customer_system_temp.ps1'))
 if (-not $source.Contains("`$root = 'C:\Windows\Temp'") -or -not $source.Contains("@('C:\', 'C:\Windows', `$root)")) { throw 'Fixture substitution anchor changed' }
 $null = New-Item -ItemType Directory -Path (Join-Path $fixture 'Windows/Temp') -Force
 $target = Join-Path $fixture 'Windows/Temp'
-$script = Join-Path $fixture 'recipe.ps1'
 $source = $source.Replace("`$root = 'C:\Windows\Temp'", "`$root = '$target'").Replace("@('C:\', 'C:\Windows', `$root)", "@('$fixture', '$(Join-Path $fixture 'Windows')', `$root)")
 $source = $source.Replace("'Temporary-file operation could not complete. Support review required.'", "(`$_.Exception.Message + ' at ' + `$_.InvocationInfo.ScriptLineNumber)")
-$powershell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
 function Assert($condition, $message) { if(-not $condition){throw $message}; Write-Output "PASS $message" }
-function Run-Recipe($mode, $preview = $null, $hook = '') {
+function Run-Recipe($mode, $preview = $null, $hook = '', $legacy = $false, $stream = '') {
     $cutoff=[string]$preview.cutoff;if($preview.cutoff -is [DateTime]){$cutoff=$preview.cutoff.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')}
     $text=$source.Replace('__MODE__',$mode).Replace('__CUTOFF__',$cutoff).Replace('__MANIFEST__',[string]$preview.manifest_sha256)
     if($hook){$text=$text.Replace('    # No file is deleted unless', $hook + "`n    # No file is deleted unless")}
-    [IO.File]::WriteAllText($script,$text)
-    $output=& $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script 2>&1
-    return @{code=$LASTEXITCODE;text=($output -join "`n")}
+    if($legacy){$text=$text.Replace("`$ProgressPreference = 'SilentlyContinue'", "`$ProgressPreference = 'Continue'")}
+    # Reproduce first-use progress at the actual import point, after preferences.
+    $text=$text.Replace('Add-Type -TypeDefinition', "Write-Progress -Activity 'Preparing modules for first use.' -Completed`n"+$stream+"`nAdd-Type -TypeDefinition")
+    $started=[DateTime]::UtcNow
+    $result=[EightWest.Agent.JobRunner]::Execute('powershell',$text)
+    return @{code=$result.ExitCode;text=$result.Output;started=$started}
 }
 function Old-File($name,$body='synthetic') {
     $p=Join-Path $target $name;[IO.File]::WriteAllText($p,$body);[IO.File]::SetLastWriteTimeUtc($p,[DateTime]::UtcNow.AddDays(-10));return $p
 }
+function Save-Wire($name,$wire) {
+    if(-not $EvidenceDirectory){return}
+    $null=New-Item -ItemType Directory -Path $EvidenceDirectory -Force
+    $record=@{status=$(if($wire.code -eq 0){'done'}else{'error'});exit_code=$wire.code;picked_at=$wire.started.ToString('yyyy-MM-dd HH:mm:ss');output=$wire.text}
+    [IO.File]::WriteAllText((Join-Path $EvidenceDirectory ($name+'.json')),($record|ConvertTo-Json -Compress),(New-Object Text.UTF8Encoding($false)))
+}
 try {
     $old=Old-File 'eligible.tmp';$fresh=Join-Path $target 'fresh.tmp';[IO.File]::WriteAllText($fresh,'fresh')
+    $before=Run-Recipe 'preview' $null '' $true
+    $mixedRejected=$false;try{$null=ConvertFrom-Json -InputObject $before.text}catch{$mixedRejected=$true}
+    Assert ($before.code -eq 0 -and $before.text.Contains('#< CLIXML') -and $mixedRejected) 'legacy producer reproduces exit-zero progress contamination through actual JobRunner'
+    $after=Run-Recipe 'preview'
+    $cleanPreview=ConvertFrom-Json -InputObject $after.text
+    Assert ($after.code -eq 0 -and -not $after.text.Contains('CLIXML') -and $cleanPreview.eligible_files -eq 1) 'corrected producer emits one valid preview document through actual JobRunner'
+    $warning=Run-Recipe 'preview' $null '' $false "Write-Warning 'Synthetic warning'"
+    $errorWire=Run-Recipe 'preview' $null '' $false "Write-Error 'Synthetic error' -ErrorAction Continue"
+    Assert ($warning.text.Contains('Synthetic warning') -and $errorWire.text.Contains('Synthetic error')) 'progress suppression preserves warning and error streams'
+    foreach($entry in @{before=$before;after=$after;warning=$warning;error=$errorWire}.GetEnumerator()){Save-Wire $entry.Key $entry.Value}
     $null=New-Item -ItemType Directory -Path (Join-Path $target 'nested')
     $nested=Join-Path $target 'nested/keep.tmp';[IO.File]::WriteAllText($nested,'keep');[IO.File]::SetLastWriteTimeUtc($nested,[DateTime]::UtcNow.AddDays(-10))
     $active=Old-File 'active.tmp';$lock=[IO.File]::Open($active,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
@@ -34,11 +56,13 @@ try {
     Assert (Test-Path -LiteralPath $old) 'preview performs no deletion'
     [IO.File]::WriteAllText($old,'changed');[IO.File]::SetLastWriteTimeUtc($old,[DateTime]::UtcNow.AddDays(-10))
     $changed=Run-Recipe 'cleanup' $preview;Assert ($changed.code -ne 0 -and (Test-Path -LiteralPath $old)) 'changed inventory refuses cleanup without deletion'
+    Save-Wire 'failed_cleanup' $changed
     $next=Run-Recipe 'preview';$preview=$next.text|ConvertFrom-Json
     # Handles must prevent path swapping after manifest calculation, before delete.
     $escaped=Join-Path $fixture 'renamed';$hook="    try { [IO.Directory]::Move('$target','$escaped'); throw 'UNSAFE_RENAME_SUCCEEDED' } catch { if (`$_.Exception.Message -eq 'UNSAFE_RENAME_SUCCEEDED') { throw } }"
     $clean=Run-Recipe 'cleanup' $preview $hook;Assert ($clean.code -eq 0) ('exact cleanup succeeds: '+$clean.text)
     $receipt=$clean.text|ConvertFrom-Json
+    Save-Wire 'cleanup' $clean
     Assert ($receipt.deleted_files -eq 1 -and -not(Test-Path -LiteralPath $old)) 'exact approved ordinary file removed by handle'
     Assert ((Test-Path -LiteralPath $active) -and (Test-Path -LiteralPath $fresh) -and (Test-Path -LiteralPath $hard) -and (Test-Path -LiteralPath $large) -and (Test-Path -LiteralPath $nested)) 'excluded files remain intact'
     Assert ((Test-Path -LiteralPath $target) -and -not(Test-Path -LiteralPath $escaped)) 'held parent handles prevent path-swap race'
