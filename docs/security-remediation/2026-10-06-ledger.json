@@ -11,37 +11,46 @@
       "id": "G01",
       "name": "JWKS/cache trust",
       "priority": "P0",
-      "status": "open",
+      "status": "source_candidate_testing",
       "findings": [
         {
           "id": "M01-01",
-          "disposition": "open",
-          "source": "pending",
+          "disposition": "source_candidate_testing",
+          "source": "implemented_component_tested",
           "merged": false,
           "deployed": false,
           "verified": false,
-          "evidence": [],
-          "remaining": "Private per-app cache roots; safe file open/owner checks, freshness and negative tests. Apache PrivateTmp alone does not isolate sibling apps using the same UID."
+          "evidence": [
+            "docs/PRIVATE_AUTH_CACHE.md",
+            "cache-tests-v4: 585 assertions, 12 commands, isolated Coastline PHP 8.3.6; source archive SHA256 156fb8847c99eacb86b76227abfd7f67d193644b3a3132d8a87f645533926518"
+          ],
+          "remaining": "Frozen-head full CI and Safeharbor disposable MySQL regressions; root/nonroot accounting-only retest; reviewed G02 all-PHP UID and frontend IPC isolation; cache provisioning/latch-preserving warmup; coordinator deployment and live acceptance."
         },
         {
           "id": "S01-01",
-          "disposition": "open",
-          "source": "pending",
+          "disposition": "source_candidate_testing",
+          "source": "implemented_component_tested",
           "merged": false,
           "deployed": false,
           "verified": false,
-          "evidence": [],
-          "remaining": "Private per-app cache roots; safe file open/owner checks, freshness and negative tests. Apache PrivateTmp alone does not isolate sibling apps using the same UID."
+          "evidence": [
+            "docs/PRIVATE_AUTH_CACHE.md",
+            "cache-tests-v4: 585 assertions, 12 commands, isolated Coastline PHP 8.3.6; source archive SHA256 156fb8847c99eacb86b76227abfd7f67d193644b3a3132d8a87f645533926518"
+          ],
+          "remaining": "Frozen-head full CI and Safeharbor disposable MySQL regressions; root/nonroot accounting-only retest; reviewed G02 all-PHP UID and frontend IPC isolation; cache provisioning/latch-preserving warmup; coordinator deployment and live acceptance."
         },
         {
           "id": "I06-05",
-          "disposition": "open",
-          "source": "pending",
+          "disposition": "source_candidate_testing",
+          "source": "implemented_component_tested",
           "merged": false,
           "deployed": false,
           "verified": false,
-          "evidence": [],
-          "remaining": "Private per-app cache roots; safe file open/owner checks, freshness and negative tests. Apache PrivateTmp alone does not isolate sibling apps using the same UID."
+          "evidence": [
+            "docs/PRIVATE_AUTH_CACHE.md",
+            "cache-tests-v4: 585 assertions, 12 commands, isolated Coastline PHP 8.3.6; source archive SHA256 156fb8847c99eacb86b76227abfd7f67d193644b3a3132d8a87f645533926518"
+          ],
+          "remaining": "Frozen-head full CI and Safeharbor disposable MySQL regressions; root/nonroot accounting-only retest; reviewed G02 all-PHP UID and frontend IPC isolation; cache provisioning/latch-preserving warmup; coordinator deployment and live acceptance."
         }
       ]
     },
@@ -945,16 +954,19 @@
         },
         {
           "id": "M19-03",
-          "disposition": "contained_source_pending",
+          "disposition": "closed_verified",
           "source": "fixed_tested",
-          "merged": false,
-          "deployed": false,
-          "verified": false,
+          "merged": true,
+          "deployed": true,
+          "verified": true,
           "evidence": [
             "public-operations-containment.md",
-            "Focused validation: 49 tests passed, zero skips, including canonical synthetic release build/archive/baseline/deletions and refused reintroduction."
+            "Focused validation: 49 tests passed, zero skips, including canonical synthetic release build/archive/baseline/deletions and refused reintroduction.",
+            "PR609 normally squash-merged as 054210ee23b012eebfc807793c1643bba8faf363; main CI37573518670 and mobile37573518674 success.",
+            "Coordinator independently verified production ip-172-31-31-195 release054210ee: two public files deleted; 437 remaining hashes/modes/sizes/link counts pass; loaded Apache namespace deny still403; MP login200/jobs401/SH portal302/ID302.",
+            "Protected release evidence /var/lib/8west-release-evidence/security609-054210ee-20261007; canonical backup milepost-backup-20261007T050510Z-054210ee23b012eebfc807793c1643bba8faf363.ZEMcjT; receiver helper SHA256 e70b79e1094ffe197b16108a6c428d6d22baf215f922927af0771d6372c80117."
           ],
-          "remaining": "Full CI, coordinator review/merge and canonical source deployment, then recheck absence/routes. Immediate Apache containment is separately verified.",
+          "remaining": "None for this finding. M19-02 live tunnel/network findings remain separate and open.",
           "containment": {
             "verified": true,
             "reportedBy": "integrationReleaseOwner",

@@ -118,8 +118,9 @@ tests. The file-cache test reports 31 passing checks and seven explicit skips
 when not root; the isolated root-run evidence above exercised all 38. The
 test's later skip-reporting change affects output only. JWKS policy and native
 TLS tests expect 24 and six checks respectively and fail if their required
-POSIX/OpenSSL/pcntl facilities are unavailable. The production helper hashes
-must match the source snapshot; CI is not proof of production OS isolation.
+POSIX/OpenSSL/pcntl facilities are unavailable. Compare normalized source with
+the Windows snapshot and bind release artifacts to the exact frozen Git blobs;
+Git normalizes line endings. CI is not proof of production OS isolation.
 
 Still pending: frozen-head full CI, Safeharbor disposable-MySQL sign-in/tenant
 regressions, reviewed all-PHP process/IPC migration and package/rollback proof,
