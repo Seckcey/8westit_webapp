@@ -64,7 +64,7 @@ if (!@mkdir($root, 0700, true)
 echo "MP_TEMP_ROOT=$root\n";   // repo-guard convention: asserted gone after the process exits.
 
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'update.php'] as $f) {
+foreach (['bootstrap.php', 'update.php', 'capabilities.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 
@@ -114,37 +114,41 @@ $setAu = static function (array $au): void {
     $CONFIG['agent_update'] = $au;
 };
 
+function test_resolve_agent_update(array $row): ?array {
+    return resolve_agent_update($row + ['os_name' => 'Windows 11', 'update_held' => 0]);
+}
+
 $agentOld = ['agent_version' => '1.0.0', 'target_version' => ''];   // below every target below
 
 echo "agent_update trust anchor (config-pinned expected_sha256)\n";
 
 /* ── 1. The pre-existing gates are untouched ─────────────────────────────────────────────── */
 $setAu([]);
-t('gate absent entirely => null', resolve_agent_update($agentOld) === null);
+t('gate absent entirely => null', test_resolve_agent_update($agentOld) === null);
 $setAu(['enabled' => false, 'target_version' => '2.0.0', 'fleet_wide' => true,
         'expected_sha256' => ['lite' => $liteHash, 'full' => '']]);
-t('enabled=false => null even with a valid pin', resolve_agent_update($agentOld) === null);
+t('enabled=false => null even with a valid pin', test_resolve_agent_update($agentOld) === null);
 $setAu(['enabled' => true, 'target_version' => '', 'fleet_wide' => true,
         'expected_sha256' => ['lite' => $liteHash, 'full' => '']]);
-t('empty target_version => null even with a valid pin', resolve_agent_update($agentOld) === null);
+t('empty target_version => null even with a valid pin', test_resolve_agent_update($agentOld) === null);
 
 /* ── 2. Fail-closed without a valid pin (these paths hit the unreachable-DB audit wrapper) ── */
 $setAu(['enabled' => true, 'target_version' => '2.0.0', 'variant' => 'lite', 'fleet_wide' => true]);
-t('pin key absent => null (fail closed)', resolve_agent_update($agentOld) === null);
+t('pin key absent => null (fail closed)', test_resolve_agent_update($agentOld) === null);
 $setAu(['enabled' => true, 'target_version' => '2.0.0', 'variant' => 'lite', 'fleet_wide' => true,
         'expected_sha256' => ['lite' => '', 'full' => '']]);
-t('pin empty string => null (fail closed)', resolve_agent_update($agentOld) === null);
+t('pin empty string => null (fail closed)', test_resolve_agent_update($agentOld) === null);
 $setAu(['enabled' => true, 'target_version' => '2.0.0', 'variant' => 'lite', 'fleet_wide' => true,
         'expected_sha256' => ['lite' => 'not-a-hash', 'full' => '']]);
-t('pin malformed => null (fail closed)', resolve_agent_update($agentOld) === null);
+t('pin malformed => null (fail closed)', test_resolve_agent_update($agentOld) === null);
 $setAu(['enabled' => true, 'target_version' => '2.0.0', 'variant' => 'lite', 'fleet_wide' => true,
         'expected_sha256' => ['lite' => hash('sha256', 'different-bytes'), 'full' => '']]);
-t('pin mismatch vs on-disk bytes => null (tamper fails closed)', resolve_agent_update($agentOld) === null);
+t('pin mismatch vs on-disk bytes => null (tamper fails closed)', test_resolve_agent_update($agentOld) === null);
 
 /* ── 3. Pin match => advertise the PIN (and only then) ───────────────────────────────────── */
 $setAu(['enabled' => true, 'target_version' => '2.0.0', 'variant' => 'lite', 'fleet_wide' => true,
         'expected_sha256' => ['lite' => strtoupper($liteHash), 'full' => '']]);   // uppercase: must normalize
-$d = resolve_agent_update($agentOld);
+$d = test_resolve_agent_update($agentOld);
 t('pin match (uppercase config) => directive returned', is_array($d));
 t('directive advertises the pinned hash (lowercased), not a recomputed one',
     is_array($d) && ($d['sha256'] ?? '') === $liteHash);
@@ -156,23 +160,23 @@ t('directive target/url/variant are correct',
 
 /* ── 4. Existing safety rails still hold WITH a valid pin ────────────────────────────────── */
 t('version-increase-only: equal version => null',
-    resolve_agent_update(['agent_version' => '2.0.0', 'target_version' => '']) === null);
+    test_resolve_agent_update(['agent_version' => '2.0.0', 'target_version' => '']) === null);
 t('version-increase-only: newer agent => null',
-    resolve_agent_update(['agent_version' => '9.9.9', 'target_version' => '']) === null);
+    test_resolve_agent_update(['agent_version' => '9.9.9', 'target_version' => '']) === null);
 $setAu(['enabled' => true, 'target_version' => '2.0.0', 'variant' => 'lite', 'fleet_wide' => false,
         'expected_sha256' => ['lite' => $liteHash, 'full' => '']]);
-t('canary default: not opted in => null', resolve_agent_update($agentOld) === null);
+t('canary default: not opted in => null', test_resolve_agent_update($agentOld) === null);
 t('canary: per-device opt-in => directive',
-    is_array(resolve_agent_update(['agent_version' => '1.0.0', 'target_version' => '2.0.0'])));
+    is_array(test_resolve_agent_update(['agent_version' => '1.0.0', 'target_version' => '2.0.0'])));
 t('canary: stale per-device target does not authorize a newer global release',
-    resolve_agent_update(['agent_version' => '1.0.0', 'target_version' => '1.16.0']) === null);
+    test_resolve_agent_update(['agent_version' => '1.0.0', 'target_version' => '1.16.0']) === null);
 $setAu(['enabled' => true, 'target_version' => '2.0.0', 'variant' => 'bogus', 'fleet_wide' => true,
         'expected_sha256' => ['lite' => $liteHash, 'full' => '']]);
-$d = resolve_agent_update($agentOld);
+$d = test_resolve_agent_update($agentOld);
 t('unknown variant falls back to lite', is_array($d) && ($d['variant'] ?? '') === 'lite');
 $setAu(['enabled' => true, 'target_version' => '2.0.0', 'variant' => 'full', 'fleet_wide' => true,
         'expected_sha256' => ['lite' => $liteHash, 'full' => hash('sha256', 'no-such-file')]]);
-t('template missing on disk => null even with a pin', resolve_agent_update($agentOld) === null);
+t('template missing on disk => null even with a pin', test_resolve_agent_update($agentOld) === null);
 
 /* ── 5. The pin accessor itself ──────────────────────────────────────────────────────────── */
 $setAu(['expected_sha256' => ['lite' => strtoupper($liteHash), 'full' => 'garbage']]);

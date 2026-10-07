@@ -274,3 +274,7 @@ web_app/
    ├─ backend/         Node + ws server (runs on the VPS, ws://127.0.0.1:8090)
    └─ deploy/          Caddyfile + docker-compose snippet (TLS at rt.8westit.com)
 ```
+
+### Agent automatic updates and holds
+
+Reviewed, signed agent releases can update eligible Windows, Linux and macOS devices automatically. Persistent per-device holds override automatic and manual update selection until an administrator resumes them. Publication remains separate from a code merge; existing explicit canary configuration is preserved until activation. See [agent update policy, platform coverage and rollout](docs/AGENT_AUTOMATIC_UPDATES.md).

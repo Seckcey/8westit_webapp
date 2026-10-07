@@ -23,7 +23,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../../lib/auth.php';
-require_once __DIR__ . '/../../lib/update.php';
+require_once __DIR__ . '/../../lib/update_policy.php';
 enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') json_err('GET required', 405);
@@ -35,6 +35,11 @@ $au = cfg('agent_update', []);
 $default = in_array(($au['variant'] ?? 'lite'), ['lite', 'full'], true) ? $au['variant'] : 'lite';
 $variant = (string)($_GET['variant'] ?? $default);
 if (!in_array($variant, ['lite', 'full'], true)) json_err('Invalid variant');
+
+// Recheck current holds, kill switch, release selection, ownership and busy work:
+// an earlier heartbeat is not continuing authorization for a later download.
+$directive = agent_update_resolve_current(db(), $agent);
+if ($directive === null || $directive['variant'] !== $variant) json_err('Update unavailable', 404);
 
 $tpl = APP_ROOT . '/installers/agent-template-' . $variant . '.msi';
 if (!is_file($tpl)) {
@@ -53,6 +58,7 @@ if ($pin === '' || $actual === false || !hash_equals($pin, strtolower((string)$a
 }
 
 audit(null, (int)$agent['id'], 'agent_update', 'variant=' . $variant);
+if (agent_update_resolve_current(db(), $agent) === null) json_err('Update unavailable', 404);
 
 // Stream the exact bytes the resolver hashed. readfile() avoids loading the (up to 24 MB) MSI
 // into memory.

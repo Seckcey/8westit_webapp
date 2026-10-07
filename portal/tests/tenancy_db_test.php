@@ -192,6 +192,8 @@ $ddl = [
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE native_job_requests (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+    "CREATE TABLE agent_auto_updates (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE native_telemetry_latest (agent_id INT UNSIGNED PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE unifi_connections (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -515,7 +517,7 @@ foreach (['customer_security_orders', 'customer_security_installations', 'custom
         && $securityOwners['foreign_owner_rows'] > 0);
     $pdo->exec("DELETE FROM $securityTable");
 }
-foreach (['customer_subject_access', 'customer_subject_access_events'] as $accessTable) {
+foreach (['customer_subject_access', 'customer_subject_access_events', 'agent_auto_updates'] as $accessTable) {
     $pdo->exec("INSERT INTO $accessTable (id,tenant_id) VALUES (1,2)");
     $accessOwners = mp_pool_preflight_snapshot($pdo);
     t('pool preflight SQL: retained foreign membership or audit prevents house rollback: ' . $accessTable,

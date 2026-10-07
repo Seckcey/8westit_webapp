@@ -128,10 +128,13 @@ if ($method === 'GET') {
             $stmt = $pdo->prepare(
                 'SELECT id, job_type, payload FROM jobs
                  WHERE agent_id=? AND status="queued" AND job_type IN (' . $marks . ')
-                 ORDER BY id ASC LIMIT 1 FOR UPDATE'
+                 ORDER BY id ASC FOR UPDATE'
             );
             $stmt->execute(array_merge([$claimAgent['id']], $allowedJobTypes));
-            $candidate = $stmt->fetch();
+            $candidate = false;
+            while ($next = $stmt->fetch()) {
+                if (!native_update_claim_deferred($pdo, $claimAgent, $next)) { $candidate = $next; break; }
+            }
             if (is_array($candidate)) {
                 $claimAllowed = true;
                 $claimContext = self_healing_v2_claim_context_lock(

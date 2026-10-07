@@ -154,6 +154,20 @@ if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$native_marker" ]]; then
   fi
 fi
 
+# Automatic updates require durable holds and native admission receipts before their first release.
+update_policy_marker="portal/db/migrations/2026-10-07_agent_update_policy.sql"
+if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$update_policy_marker" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ && "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: agent update policy prerequisite requires exact target and production SHAs"; exit 1; }
+  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}^{commit}" 2>/dev/null \
+    || { echo "REFUSED: accepted production commit is unavailable"; exit 1; }
+  if ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$update_policy_marker" 2>/dev/null; then
+    [[ "$MP_RELEASE_MODE" != "adopt" ]] || { echo "REFUSED: first update policy release cannot use source adoption as schema proof"; exit 1; }
+    [[ "$selection" == "agent_update_policy" ]] \
+      || { echo "REFUSED: agent update policy schema must be verified before the first automatic update release"; exit 1; }
+  fi
+fi
+
 # This script ships in the same target tree as the receipt-table migration. If the accepted production
 # baseline does not yet contain that fixed migration path, this is the first application release that
 # needs it: migration=none (or a different migration) must fail before any portal stream can begin. Once
@@ -677,6 +691,12 @@ if [[ "$selection" == "native_agent_operations" ]]; then
     || { echo "REFUSED: sync and hash-check the native_agent_operations server migration tools for the exact target SHA first"; exit 1; }
 fi
 
+if [[ "$selection" == "agent_update_policy" ]]; then
+  expected_tooling_phrase="SYNCED MILEPOST AGENT UPDATE POLICY TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the agent_update_policy server migration tools for the exact target SHA first"; exit 1; }
+fi
+
 if [[ "$selection" == "android_device_operations" ]]; then
   expected_tooling_phrase="SYNCED MILEPOST ANDROID DEVICE OPERATIONS TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
   [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
@@ -867,6 +887,10 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
     native_agent_operations)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST NATIVE AGENT OPERATIONS MIGRATION" ]] \
         || { echo "REFUSED: exact native_agent_operations migration confirmation required"; exit 1; }
+      ;;
+    agent_update_policy)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST AGENT UPDATE POLICY MIGRATION" ]] \
+        || { echo "REFUSED: exact agent_update_policy migration confirmation required"; exit 1; }
       ;;
     android_device_operations)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST ANDROID DEVICE OPERATIONS MIGRATION" ]] \

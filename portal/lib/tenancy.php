@@ -127,6 +127,7 @@ final class MpTenantBinding
 function tenant_scoped_tables(): array
 {
     return [
+        'agent_auto_updates',
         'alert_deliveries',
         'alert_ignores',
         'alert_workflows',

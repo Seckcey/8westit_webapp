@@ -29,9 +29,12 @@ test('heartbeat serializes every state write with reclaim and rechecks endpoint 
     'isolation event writes must stay inside the same lifecycle transaction');
   assert.match(heartbeat, /catch \(TenantLifecycleInvalid \$e\)[\s\S]{0,220}json_err\('Not accepted', 403\)/,
     'a transition that wins the race must return only the generic heartbeat refusal');
-  assert.match(heartbeat,
-    /UPDATE agents SET target_version=''[\s\S]{0,120}WHERE id = \? AND tenant_id = \? AND target_version = \?/,
-    'the later best-effort target-version clear must not mutate a reclaimed house endpoint');
+  assert.match(heartbeat, /agent_update_resolve_current\(db\(\), \$agent, true\)/,
+    'heartbeat consumes the target through the shared locked policy resolver');
+  const policy = readN('portal/lib/update_policy.php');
+  assert.match(policy, /auth_token_hash=\? FOR UPDATE/);
+  assert.match(policy, /UPDATE agents SET target_version=''[\s\S]{0,120}WHERE tenant_id=\? AND id=\? AND target_version=\?/,
+    'target consumption remains scoped and compares the locked flag');
 });
 
 test('governed tool transitions preserve lifecycle expiry under stale completion paths', () => {
