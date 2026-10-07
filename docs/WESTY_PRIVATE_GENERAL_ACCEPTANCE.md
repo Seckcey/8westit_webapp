@@ -241,3 +241,33 @@ checks passed on Windows PowerShell5.1 and PowerShell7, as did the existing175po
 and47payload checks. Eight Node workflow tests passed. These checks do not download,
 build, sign, install, change frozen source/policy/workflow bytes, or establish
 hosted signed-artifact acceptance.
+
+## Verified private artifact and closed signing window
+
+Private signing run [37665152606](https://github.com/Seckcey/8westit_webapp/actions/runs/37665152606)
+completed successfully from trusted main `0608aaaf22b3fab96341ef4276ef4b0d1153fc6f`
+and the unchanged frozen product sources. Its private artifact ID is `11503495613`.
+The downloaded 271204985-byte archive matched GitHub's SHA-256
+`58057bc53d48b1766716930f95019631db2dc6fc827322f1b2f4ac980f7e6ab0`.
+
+The release coordinator independently verified the downloaded Full MSI at
+114151424 bytes, SHA-256
+`da5f500d3b4a37ff53a345402ea6d601677029cad3f11eafbb6b2c55d820239c`.
+The MSI, agent 1.26.6 and companion 0.1.2 have valid timestamped signatures from
+8 West Ventures, LLC, signer `2974185E5769075E2C4CF010D55E637E8AB604D2`.
+Read-only extraction of the downloaded MSI matched all eleven packaged files;
+the MSI hash stayed unchanged. Both source archives matched their reviewed
+hashes. The actual upstream runtime retained its pinned bytes and valid OpenAI
+signature; the retained notices are exactly the CRLF pair documented above.
+
+The temporary signing authorization is returned to its existing disabled state:
+`signingAuthorized=false` and the three execution fields are null. Source
+inventories, workflow and trust checks are unchanged. Genuine authorization and
+readiness timestamps remain in the signed-run receipt and Git history; closure
+does not renew them.
+
+This is a verified private artifact, not fleet publication or laptop acceptance.
+The current-installation recovery backup's independent verification, human-visible
+installation and real user/service/browser/native/Stop/background-repair acceptance
+remain separate gates. The artifact receipt retains `shippingRelease=false` and
+`installationAuthorized=false`.

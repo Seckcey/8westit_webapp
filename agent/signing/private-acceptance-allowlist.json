@@ -3,22 +3,10 @@
   "kind": "milepost-private-acceptance-authorization",
   "targetComputer": "8WV-FRANKIE",
   "variant": "Full",
-  "signingAuthorized": true,
-  "executionApproval": {
-    "approvedBy": "codex:local:01a11706-186d-7ed3-a321-f68b628eef03",
-    "approvedAtUtc": "2026-10-07T16:04:10Z",
-    "reference": "Coordinator execution review under Frankie existing private Full 1.26.6 signing authorization; backend sha256:7395f1f09a85e8e7a7c8bca1076f4ff59dca479c10d990735f03ef42a16a1040; no renewed human decision"
-  },
-  "backendReadyReceipt": {
-    "kind": "westy-private-backend-readiness",
-    "verifiedBy": "codex:local:01a11706-186d-7ed3-a321-f68b628eef03",
-    "verifiedAtUtc": "2026-10-07T16:02:56Z",
-    "evidenceSha256": "7395f1f09a85e8e7a7c8bca1076f4ff59dca479c10d990735f03ef42a16a1040",
-    "evidenceReference": "sha256:7395f1f09a85e8e7a7c8bca1076f4ff59dca479c10d990735f03ef42a16a1040",
-    "milepostSourceCommit": "ae18462e885dd60f3c90b4bcf59b1f42eda27017",
-    "safeharborSourceCommit": "c7c87f2a59e29cdd76e0a2c63a0bdd95c6bdbd26"
-  },
-  "expiresAtUtc": "2026-10-07T22:04:10Z",
+  "signingAuthorized": false,
+  "executionApproval": null,
+  "backendReadyReceipt": null,
+  "expiresAtUtc": null,
   "baseCommit": "054210ee23b012eebfc807793c1643bba8faf363",
   "candidateCommit": "ae18462e885dd60f3c90b4bcf59b1f42eda27017",
   "agentVersion": "1.26.6",
