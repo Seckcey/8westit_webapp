@@ -31,7 +31,14 @@ internal static class Program
     {
         var count = 0;
         foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(executable)))
-            using (process) try { if (string.Equals(process.MainModule.FileName, executable, StringComparison.OrdinalIgnoreCase)) count++; } catch (System.ComponentModel.Win32Exception) { }
+            using (process)
+            {
+                try { if (string.Equals(process.MainModule.FileName, executable, StringComparison.OrdinalIgnoreCase)) count++; }
+                // Job disposal can finish between enumeration and MainModule. Ignore
+                // only a confirmed exit; permission/query failures on live processes fail.
+                catch (InvalidOperationException) when (process.HasExited) { }
+                catch (System.ComponentModel.Win32Exception) when (process.HasExited) { }
+            }
         return count;
     }
     private static ProcessStartInfo NativeStartInfo(string executable, string directory)
