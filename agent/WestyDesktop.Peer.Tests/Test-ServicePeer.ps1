@@ -37,11 +37,30 @@ $rootCreated = $false
 $children = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
 
 function Invoke-Sc([string[]] $ScArguments) {
-    # Windows PowerShell's legacy native argument binder otherwise strips the
-    # literal quotes required by the production service-path trust check.
-    $nativeArguments = @($ScArguments | ForEach-Object { $_.Replace('"', '\"') })
-    & "$env:SystemRoot/System32/sc.exe" @nativeArguments | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Fixture SCM operation failed.' }
+    # Bypass Windows PowerShell's legacy native argument binder. Preserve literal
+    # service-path quotes for both the exact path and the unexpected-argument test.
+    $nativeArguments = @($ScArguments | ForEach-Object {
+        '"' + [regex]::Replace([regex]::Replace($_, '(\\*)"', '$1$1\"'), '(\\+)$', '$1$1') + '"'
+    })
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = "$env:SystemRoot/System32/sc.exe"
+    $info.Arguments = $nativeArguments -join ' '
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $command = [Diagnostics.Process]::Start($info)
+    try {
+        $output = $command.StandardOutput.ReadToEndAsync()
+        if (-not $command.WaitForExit(30000)) {
+            $command.Kill(); $command.WaitForExit()
+            throw "Fixture SCM $($ScArguments[0]) timed out."
+        }
+        if ($command.ExitCode -ne 0) {
+            $details = $output.GetAwaiter().GetResult().Trim()
+            throw "Fixture SCM $($ScArguments[0]) failed (exit code $($command.ExitCode)): $($details.Substring(0, [Math]::Min(600, $details.Length)))"
+        }
+    }
+    finally { $command.Dispose() }
 }
 function Run-Client([string] $Mode, [string[]] $Extra = @(), [switch] $Async) {
     $tag = $Mode.TrimStart('-')
