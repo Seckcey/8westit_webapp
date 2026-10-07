@@ -54,11 +54,17 @@ upstream notices; this document is not a legal determination.
 
 ## Private terminal storage
 
-The signed-in companion uses `%USERPROFILE%\.westy-terminal`; the service uses
-`%ProgramData%\8WestIT\Agent\Terminal`. The companion's former proposed v2 path
-under LocalAppData was never released, so this change does not migrate receipts.
-Legacy shell receipts and WebView storage keep their existing locations. AppData
-and shared temporary directories are not assumed to have trustworthy permissions.
+Both participants use `.westy-terminal` under the Windows known-folder UserProfile
+for their actual identity. The companion uses its signed-in user profile; the
+SYSTEM service uses its own profile, normally
+`C:\Windows\System32\config\systemprofile\.westy-terminal`. This uses the known-folder
+API, not an environment-supplied or interactive-user path. The former proposed v2
+LocalAppData and ProgramData paths were never released, so no receipts are migrated.
+Legacy shell receipts, agent state and WebView storage keep their existing
+locations. AppData, ProgramData and shared temporary directories are not assumed
+to have trustworthy permissions. Actual hosted SYSTEM diagnostics found an
+effective Users ACE on ProgramData with write-attribute and extended-attribute
+rights; the unchanged trust policy correctly refuses that ancestry.
 
 Before claiming a durable receipt or sending `terminal_start`, a storage lease
 opens every existing ancestor with directory-list/read-control/read-attribute
@@ -203,7 +209,12 @@ replay refusal, pre-dispatch refusal and lease retention through final receipt a
 Stop. Synthetic outside canary bytes and ACLs must remain unchanged. The disposable
 GitHub Windows 2025 lane additionally runs the storage cases under actual SYSTEM,
 including a differently owned private preplant and actual pinned-runtime commands.
-Its unique scheduled task and ProgramData fixture are removed afterward. It does
+It first classifies the entire SYSTEM known-folder ancestry, then creates a
+unique private fixture there as SYSTEM. It also proves actual ProgramData ancestry
+refusal without creating a child or changing its ACL. The profile fixture is
+checked for redirects and removed before success is recorded; the profile and
+ProgramData ACLs must remain unchanged. Its unique scheduled task and separate
+private ProgramData launcher are also removed afterward. It does
 not change accounts, privileges or machine policy, and is never launched as SYSTEM
 on the developer desktop. Neither identity proves an installed ordinary-user
 endpoint or private signed acceptance.

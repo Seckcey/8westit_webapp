@@ -20,7 +20,7 @@ namespace EightWest.Agent
         {
             this.api = api;
             peer = new TerminalPeer(TerminalPeer.InstalledRuntime,
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "8WestIT", "Agent", "Terminal"), Send);
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".westy-terminal"), Send);
         }
         public void Start()
         {

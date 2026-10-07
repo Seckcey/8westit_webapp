@@ -260,16 +260,25 @@ internal static class Program
             default: return "other";
         }
     }
-    private static void SystemStorageDiagnostics(string root)
+    private static void SystemStorageDiagnostics(string root, string profile)
     {
-        // Test-only read-only diagnostics of three fixed synthetic/machine roots.
+        // Test-only read-only diagnostics of the actual SYSTEM known-folder chain
+        // and the fixed common-data/owned launcher roots. Never inspect user data.
         // No command lines, environment values, account names, raw SIDs or SDDL.
         using var token = WindowsIdentity.GetCurrent();
         Console.WriteLine("SYSTEM fixture token verified=" + token.IsSystem);
-        var directories = new[] { Path.GetPathRoot(root), Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), root };
-        var labels = new[] { "drive", "common-app-data", "owned-fixture" };
+        var parents = new Stack<string>();
+        for (var item = new DirectoryInfo(profile); item != null; item = item.Parent)
+        {
+            if (parents.Count == 32) throw new InvalidOperationException("SYSTEM profile ancestry exceeds its diagnostic bound");
+            parents.Push(item.FullName);
+        }
+        var directories = parents.ToList();
+        var labels = Enumerable.Range(0, directories.Count).Select(index => "system-profile-ancestor-" + index).ToList();
+        directories.Add(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)); labels.Add("common-app-data");
+        directories.Add(root); labels.Add("owned-launcher");
         var serializer = new JavaScriptSerializer();
-        for (var index = 0; index < directories.Length; index++)
+        for (var index = 0; index < directories.Count; index++)
         {
             var descriptor = new RawSecurityDescriptor(Directory.GetAccessControl(directories[index], AccessControlSections.Owner | AccessControlSections.Access)
                 .GetSecurityDescriptorBinaryForm(), 0);
@@ -289,6 +298,25 @@ internal static class Program
                 attributes = File.GetAttributes(directories[index]).ToString(), controls = descriptor.ControlFlags.ToString(),
                 count = descriptor.DiscretionaryAcl?.Count, entries }));
         }
+    }
+    private static void DeleteSystemFixture(string path, string profile)
+    {
+        var full = Path.GetFullPath(path);
+        if (!string.Equals(Path.GetDirectoryName(full), profile, StringComparison.OrdinalIgnoreCase)
+            || !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(full), "^\\.westy-storage-ci-[a-f0-9]{32}$"))
+            throw new InvalidOperationException("Refusing cleanup outside the exact SYSTEM profile fixture");
+        var pending = new Stack<string>(); pending.Push(full); var entries = 0;
+        while (pending.Count > 0)
+        {
+            var item = pending.Pop();
+            if (++entries > 10000 || !(string.Equals(item, full, StringComparison.OrdinalIgnoreCase)
+                    || item.StartsWith(full + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                || (File.GetAttributes(item) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException("Refusing redirected or unbounded SYSTEM fixture cleanup");
+            if ((File.GetAttributes(item) & FileAttributes.Directory) != 0)
+                foreach (var child in Directory.GetFileSystemEntries(item)) pending.Push(child);
+        }
+        Directory.Delete(full, true);
     }
     private static void SyntheticJunction(string path, string target)
     {
@@ -494,23 +522,42 @@ internal static class Program
                 || !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(systemRoot), "^westy-storage-ci-[a-f0-9]{32}$"))
                 throw new InvalidOperationException("Invalid disposable SYSTEM fixture root");
             using (var token = WindowsIdentity.GetCurrent()) if (!token.IsSystem) throw new InvalidOperationException("SYSTEM fixture requires actual SYSTEM identity");
-            SystemStorageDiagnostics(systemRoot);
-            var cases = Path.Combine(systemRoot, "cases");
-            var casesLease = TerminalStorage.Open(cases, Guid.NewGuid().ToString("N"));
+            var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (string.IsNullOrEmpty(profile)) throw new InvalidOperationException("SYSTEM known-folder profile is unavailable");
+            profile = Path.GetFullPath(profile).TrimEnd(Path.DirectorySeparatorChar);
+            var drive = Path.GetPathRoot(profile);
+            if (drive == null || drive.Length != 3 || new DriveInfo(drive).DriveType != DriveType.Fixed)
+                throw new InvalidOperationException("SYSTEM known-folder profile must be on a fixed local drive");
+            SystemStorageDiagnostics(systemRoot, profile);
+            var common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            var commonBefore = StorageAcl(common);
+            using (var token = WindowsIdentity.GetCurrent())
+                if (TerminalStorage.AcceptsPolicy(new RawSecurityDescriptor(commonBefore), token.User.Value, false))
+                    throw new InvalidOperationException("Expected hosted shared-folder negative has changed; review the fixture");
+            var refused = Path.Combine(common, "westy-system-refusal-" + Guid.NewGuid().ToString("N"));
+            Check(StorageRefuses(refused) && !Directory.Exists(refused) && StorageAcl(common) == commonBefore,
+                "actual SYSTEM refuses the unsafe ProgramData ancestry without creating a child or changing its ACL");
+            var profileBefore = StorageAcl(profile);
+            var cases = Path.Combine(profile, ".westy-storage-ci-" + Guid.NewGuid().ToString("N"));
+            if (Directory.Exists(cases) || File.Exists(cases)) throw new InvalidOperationException("SYSTEM fixture identity already exists");
+            TerminalStorage casesLease = null;
             Exception systemFailure = null;
             try
             {
+                casesLease = TerminalStorage.Open(cases, Guid.NewGuid().ToString("N"));
                 await StorageChecks(Path.GetFullPath(args[0]), cases, true);
-                using (var result = new StreamWriter(new FileStream(Path.Combine(systemRoot, "result.json"), FileMode.CreateNew, FileAccess.Write, FileShare.None)))
-                    result.Write(new JavaScriptSerializer().Serialize(new { system = true, assertions = checks, passed = true }));
             }
             catch (Exception error) { systemFailure = error; throw; }
             finally
             {
-                casesLease.Dispose();
-                try { Directory.Delete(cases, true); }
+                casesLease?.Dispose();
+                try { if (Directory.Exists(cases)) DeleteSystemFixture(cases, profile); }
                 catch (Exception cleanup) { Console.Error.WriteLine("SYSTEM fixture cleanup failed: " + cleanup); if (systemFailure == null) throw; }
             }
+            Check(!Directory.Exists(cases) && StorageAcl(profile) == profileBefore && StorageAcl(common) == commonBefore,
+                "SYSTEM fixture cleanup removes only its private tree and preserves profile and ProgramData ACLs");
+            using (var result = new StreamWriter(new FileStream(Path.Combine(systemRoot, "result.json"), FileMode.CreateNew, FileAccess.Write, FileShare.None)))
+                result.Write(new JavaScriptSerializer().Serialize(new { system = true, assertions = checks, passed = true }));
             return;
         }
         if (args.Length < 1 || args.Length > 2 || !File.Exists(args[0])) throw new ArgumentException("Pass the official pinned Codex executable path and optional required TTY capability.");

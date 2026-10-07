@@ -117,8 +117,8 @@ try {
     $result = Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json
     $keys = @($result.PSObject.Properties.Name | Sort-Object)
     if (($keys -join ',') -cne 'assertions,passed,system' -or $result.system -isnot [bool] -or -not $result.system -or
-        $result.passed -isnot [bool] -or -not $result.passed -or $result.assertions -ne 58) { throw 'SYSTEM result does not prove all 58 actual-identity storage assertions.' }
-    Write-Host 'ALL 58 ACTUAL SYSTEM STORAGE ASSERTIONS PASSED'
+        $result.passed -isnot [bool] -or -not $result.passed -or $result.assertions -ne 60) { throw 'SYSTEM result does not prove all 60 actual-identity storage assertions.' }
+    Write-Host 'ALL 60 ACTUAL SYSTEM STORAGE ASSERTIONS PASSED'
 } catch { $failure = $_; throw }
 finally {
     try {
