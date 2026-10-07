@@ -127,8 +127,15 @@ foreach([[],['tty_supported'=>false],['tty_supported'=>'true']] as $unsupported)
 }
 dx_check(dx_denied(fn()=>$system('terminal_start',$ttyCommand+['approved'=>false,'tty_supported'=>true])),'wrong context cannot refresh another native peer capability');
 $p->prepare("UPDATE desktop_interactive_sessions SET state='revoked' WHERE session_id=?")->execute([$peer]);
-dx_check($shellNative('terminal_start',$ttyCommand+['approved'=>false,'tty_supported'=>true])['state']==='revoked'&&endpoint_terminal_tty_observed($p,1,$peer)===null,'revoked native pairing cannot refresh or start an old TTY claim');
-$p->prepare('UPDATE desktop_interactive_sessions SET state=? WHERE session_id=?')->execute([$pairState,$peer]);
+$revokedClaim=static function()use($p,$ttyPrepared):array{$q=$p->prepare('SELECT * FROM endpoint_shell_actions WHERE action_id=?');$q->execute([$ttyPrepared['action_id']]);return $q->fetch();};
+$claimBeforeRevoked=$revokedClaim();$revokedRefused=false;
+try{
+    try{$shellNative('terminal_start',$ttyCommand+['approved'=>false,'tty_supported'=>true]);}
+    catch(DesktopRefused $error){$revokedRefused=$error->reason==='unauthorized'&&$error->status===401;}
+    dx_check($revokedRefused&&$claimBeforeRevoked['state']==='claimed'&&$claimBeforeRevoked['terminal_dispatched_at']===null
+        &&$revokedClaim()===$claimBeforeRevoked&&endpoint_terminal_tty_observed($p,1,$peer)===null,
+        'revoked native credential is rejected before dispatch without changing the claim or refreshing TTY capability');
+}finally{$p->prepare('UPDATE desktop_interactive_sessions SET state=? WHERE session_id=?')->execute([$pairState,$peer]);}
 $ttyExpiry=$p->query("SELECT expires_at FROM endpoint_shell_actions WHERE action_id='".$ttyPrepared['action_id']."'")->fetchColumn();
 $p->prepare('UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE action_id=?')->execute([$ttyPrepared['action_id']]);
 dx_check(dx_denied(fn()=>$shellNative('terminal_start',$ttyCommand+['approved'=>false,'tty_supported'=>true]))&&endpoint_terminal_tty_observed($p,1,$peer)===null,'fresh capability cannot resurrect an expired native grant');
@@ -140,6 +147,7 @@ dx_check($shellNative('terminal_progress',$ttyCommand+['progress'=>$ttyProgress]
 $ttyProgress['sequence']=2;$ttyProgress['state']='completed';$ttyProgress['exit_code']=0;
 dx_check($shellNative('terminal_progress',$ttyCommand+['progress'=>$ttyProgress])['state']==='completed','started TTY settles with actual exit evidence after its idle marker expires');
 dx_check($shellSvc('shell_preferences',['automatic_diagnostics'=>$ttyAutomatic])['automatic_diagnostics']===$ttyAutomatic&&tenant_bound()===1,'real preference restoration keeps its verified tenant and previous value');
+echo "PASS $checks cumulative database assertions through TTY capability and preference persistence\n";
 $shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
 $i=$terminalInput();$prepared=$shellSvc('terminal_queue',$i);$identity=$terminalIdentity($i,$prepared['action_id']);
 dx_check($prepared['state']==='review_pending','prepare cannot execute before independent review');
