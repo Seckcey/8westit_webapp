@@ -11,6 +11,10 @@ const executable = workflow.split('\n').filter(l => !/^\s*#/.test(l)).join('\n')
 const checker = read('agent/signing/Test-PrivateAcceptanceCandidate.ps1');
 const receipt = read('agent/signing/New-PrivateAcceptanceReceipt.ps1');
 const policy = JSON.parse(read('agent/signing/private-acceptance-allowlist.json'));
+// A Node child of pwsh must not resolve PowerShell 7 modules inside Windows PS5.1.
+const psOptions = { encoding: 'utf8', env: process.platform === 'win32'
+  ? { ...process.env, PSModulePath: path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/Modules') }
+  : process.env };
 
 test('private authorization pins the complete reviewed source pair and defaults to disabled', () => {
   assert.equal(policy.schemaVersion, 2);
@@ -96,8 +100,22 @@ test('artifact output follows independent source, signature and extraction verif
 
 test('real policy helpers reject hostile source, authorization and signature cases without side effects', () => {
   const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
-  const output = execFileSync(shell, ['-NoProfile', '-File', path.join(REPO_ROOT, 'agent/signing/PrivateAcceptancePolicy.Tests.ps1')], { encoding: 'utf8' });
+  const output = execFileSync(shell, ['-NoProfile', '-File', path.join(REPO_ROOT, 'agent/signing/PrivateAcceptancePolicy.Tests.ps1')], psOptions);
   assert.match(output, /175 private acceptance policy checks passed/);
+});
+
+test('MSI proof validates exact embedded cabinets before comparing eleven installed file bytes', () => {
+  assert.match(receipt, /OpenDatabase\(\$Msi, 0\)/);
+  assert.match(receipt, /Get-PrivateMsiPayload \$msi \$payload \$sevenZip \$extract/);
+  assert.match(receipt, /Get-PrivatePackagedProof \$payload \$extracted/);
+  assert.match(receipt, /\$SevenZip x \$Msi 'cab1\.cab' 'cab2\.cab' 'cab3\.cab'/);
+  assert.match(receipt, /Assert-PrivateArchiveFiles \$inner \$expected \$true[\s\S]*\$SevenZip x \$cabPath/);
+  assert.match(receipt, /StringComparer\]::Ordinal/);
+  assert.match(receipt, /Spanning cabinet refused/);
+  assert.doesNotMatch(receipt, /\$SevenZip x \$Msi "-o\$extract"/i);
+  const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
+  const output = execFileSync(shell, ['-NoProfile', '-File', path.join(REPO_ROOT, 'agent/signing/PrivateAcceptancePayload.Tests.ps1')], psOptions);
+  assert.match(output, /47 private acceptance payload checks passed/);
 });
 
 test('trusted main independently pins actual runtime notices and icon inputs', () => {

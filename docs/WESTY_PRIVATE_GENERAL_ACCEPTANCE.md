@@ -118,6 +118,45 @@ execute Windows Installer. The verified private output includes the Full MSI,
 payload/signing proofs and native/full source archives, retained privately for
 seven days, with `shippingRelease=false` and `installationAuthorized=false`.
 
+### Embedded cabinet proof
+
+The MSI is an OLE Compound database, not the installed-file directory. The private
+receipt helper opens that database read-only and requires the exact frozen File
+and Media layout before extraction. The three embedded cabinets are:
+
+| Media | Last sequence | Exact file IDs |
+|---|---:|---|
+| `#cab1.cab` | 5 | EightWestAgentExe, SharpSnmpLibDll, RustDeskSetup, CodexRuntimeLicense, CodexRuntimeNotice |
+| `#cab2.cab` | 6 | CodexRuntimeExe |
+| `#cab3.cab` | 11 | WestyWebViewCore, WestyWebViewForms, WestyWebViewLoader, WestyDesktopExe, WestyDesktopConfig |
+
+The File table must have those eleven unique, ordered IDs, sequences1–11, the
+reviewed long filenames, vital-file attributes512 and each current build file's
+actual byte length. Compressed-source summary flags must be2. External media,
+different boundaries, duplicate/missing/extra rows or streams are refused. These
+checks follow the documented relationship between the
+[Media table](https://learn.microsoft.com/en-us/windows/win32/msi/media-table) and
+[File table](https://learn.microsoft.com/en-us/windows/win32/msi/file-table).
+
+The outer 7-Zip listing must have typeCompound and exactly the known table and
+storage streams. Only the three exact cabinet streams are extracted from the MSI.
+The standard paired `\u0005DigitalSignature` and `\u0005MsiDigitalSignatureEx`
+streams may be present as MSI metadata; no wildcard exception admits other
+streams. Their authenticity is covered by the existing mandatory actual MSI
+Authenticode and signing-receipt checks before extraction. The extraction helper
+alone also accepts the unsigned structure for component testing; it never
+substitutes for those production signature gates. Names use ordinal equality,
+including the leading control character on genuine signature-stream names.
+
+Each inner archive must have typeCab, one volume and index0. Its listing must
+contain exactly its assigned flat file IDs and byte sizes before extraction.
+Directories, paths, duplicate entries, continuation/spanning cabinets and extras
+are refused. Separate new cabinet directories prevent overwrite between archives;
+actual extracted files and ancestors must be regular/non-reparse. All eleven
+packaged SHA-256 values are then measured against the actual signed build files.
+The MSI hash must remain unchanged during extraction. Runtime/LICENSE/NOTICE,
+RustDesk, icon, publisher, signer and source-admission checks remain unchanged.
+
 ## Validation
 
 The frozen product passed full manual CI
@@ -135,3 +174,30 @@ runtime/notice/icon mismatches. Node workflow checks verify the unchanged manual
 and permission boundaries. Actual frozen-source archive and actual upstream-byte
 checks can run read-only without an approval, build, signing or install. Root
 reviews the adapter's own exact head and CI before normal integration.
+
+The initial private signing run
+[37651524253](https://github.com/Seckcey/8westit_webapp/actions/runs/37651524253)
+built and signed the candidate, then refused the old outer-container inventory
+comparison. No verified private artifact was uploaded. This adapter repair does
+not change that result or claim a successful retry.
+
+The retained unsigned Full MSI from the unchanged frozen candidate is114094080
+bytes, SHA-256 `1da10305c830ef5eff2d0a9963f42f02a0c2109991eca60c7798aaf4012f048c`.
+Read-only Windows Installer table queries and 7-Zip26.02 extraction found36outer
+streams and the exact5+1+5inner payload above. The repaired helper produced eleven
+matching hashes against the existing build outputs on Windows PowerShell5.1 and
+PowerShell7, without rebuilding, signing or installing. The failed hosted signing
+job used image `win22/20260927.320`, whose published tool inventory lists7zip26.03;
+the failed signed bytes were not retained. Local unsigned proof is therefore a
+component result, not evidence of that failed signed artifact or a later retry.
+
+`PrivateAcceptancePayload.Tests.ps1` runs47hermetic checks for table, media,
+storage/listing, ordinal-name, path/reparse, duplicate/missing/extra inventory and
+same-length byte mutation failures. Optional `-MsiPath` and `-CandidateRoot`
+arguments add the48thcheck against a real existing MSI and build; they invoke only
+read-only database/listing/extraction/hash operations. Both PowerShell runtimes
+passed these checks and the existing175policy checks. Seven Node workflow tests
+passed on Windows with their Windows PowerShell5.1 child.
+Node's Windows PS5.1 child uses only that runtime's inbox module path so a parent
+PowerShell7 process cannot substitute incompatible modules. No host module path
+or signing workflow is changed.

@@ -56,6 +56,211 @@ function Assert-PrivateIconPins([string]$IconSha256, [string]$AvatarSha256) {
         $AvatarSha256 -cne '5aa937b51bf74a8b468f951cc813423377a80f821c02837fab1ab2d43681a422') { throw 'Reviewed icon source changed.' }
 }
 
+function Get-PrivateMsiRows($Database, [string]$Query) {
+    $view = $Database.OpenView($Query)
+    try {
+        $null = $view.Execute()
+        while ($null -ne ($record = $view.Fetch())) {
+            try {
+                $values = @()
+                for ($i=1; $i -le $record.FieldCount(); $i++) { $values += [string]$record.StringData($i) }
+                [pscustomobject]@{Values=$values}
+            } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($record) }
+        }
+    } finally {
+        try { $null = $view.Close() } catch { }
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($view)
+    }
+}
+
+function Get-PrivateMsiModel([string]$Msi) {
+    $installer=$null; $database=$null; $summary=$null
+    try {
+        $installer = New-Object -ComObject WindowsInstaller.Installer
+        $database = $installer.OpenDatabase($Msi, 0) # read-only database; never an install/session
+        $summary = $database.SummaryInformation(0)
+        [pscustomobject]@{
+            WordCount=[string]$summary.Property(15)
+            Media=@(Get-PrivateMsiRows $database 'SELECT `DiskId`,`LastSequence`,`Cabinet`,`VolumeLabel`,`Source` FROM `Media` ORDER BY `DiskId`')
+            Files=@(Get-PrivateMsiRows $database 'SELECT `File`,`FileName`,`FileSize`,`Sequence`,`Attributes` FROM `File` ORDER BY `Sequence`')
+            Streams=@(Get-PrivateMsiRows $database 'SELECT `Name` FROM `_Streams`')
+        }
+    } finally {
+        foreach ($item in @($summary,$database,$installer)) {
+            if ($null -ne $item -and [Runtime.InteropServices.Marshal]::IsComObject($item)) {
+                [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($item)
+            }
+        }
+    }
+}
+
+function Assert-PrivateExactNames($Actual, $Expected) {
+    if (@($Actual).Count -ne @($Expected).Count) { throw 'Full MSI payload inventory changed.' }
+    $names=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($name in $Expected) {
+        if ($name -isnot [string] -or !$names.Add($name)) { throw 'Ambiguous expected MSI inventory.' }
+    }
+    foreach ($name in $Actual) {
+        if ($name -isnot [string] -or !$names.Remove($name)) { throw 'Full MSI payload inventory changed.' }
+    }
+}
+
+function Assert-PrivateMsiModel($Model, [System.Collections.IDictionary]$BuildFiles) {
+    # Exact layout measured from the frozen Full 1.26.6 MSI. No external/spanning media.
+    $order=@('EightWestAgentExe','SharpSnmpLibDll','RustDeskSetup','CodexRuntimeLicense','CodexRuntimeNotice',
+        'CodexRuntimeExe','WestyWebViewCore','WestyWebViewForms','WestyWebViewLoader','WestyDesktopExe','WestyDesktopConfig')
+    if (![string]::Equals($Model.WordCount,'2',[StringComparison]::Ordinal) -or @($Model.Media).Count -ne 3 -or @($Model.Files).Count -ne 11) { throw 'Full MSI table inventory changed.' }
+    Assert-PrivateExactNames @($BuildFiles.Keys) $order
+    $ends=@('5','6','11')
+    for ($i=0; $i -lt 3; $i++) {
+        $values=@($Model.Media[$i].Values)
+        if ($values.Count -ne 5 -or ![string]::Equals(($values -join '|'),(($i+1).ToString()+'|'+$ends[$i]+'|#cab'+($i+1)+'.cab||'),[StringComparison]::Ordinal)) {
+            throw 'Full MSI embedded media changed.'
+        }
+    }
+    for ($i=0; $i -lt 11; $i++) {
+        $values=@($Model.Files[$i].Values); $built=$BuildFiles[$order[$i]]
+        if ($values.Count -ne 5 -or ![string]::Equals($values[0],$order[$i],[StringComparison]::Ordinal) -or
+            @($values[1] -split '\|').Count -gt 2 -or ![string]::Equals(($values[1] -split '\|')[-1],$built.Name,[StringComparison]::Ordinal) -or
+            ![string]::Equals($values[2],([long]$built.Length).ToString([Globalization.CultureInfo]::InvariantCulture),[StringComparison]::Ordinal) -or
+            ![string]::Equals($values[3],($i+1).ToString(),[StringComparison]::Ordinal) -or ![string]::Equals($values[4],'512',[StringComparison]::Ordinal)) { throw 'Full MSI File row changed.' }
+    }
+    $streams=@($Model.Streams | ForEach-Object {
+        if (@($_.Values).Count -ne 1) { throw 'MSI stream row changed.' }; $_.Values[0]
+    })
+    $expected=@('cab1.cab','cab2.cab','cab3.cab','Icon.WestyDesktop.exe','Binary.Wix4UtilCA_X64',([string][char]5+'SummaryInformation'))
+    # Windows Installer's two signature streams are metadata, not cabinet payload.
+    # Actual Authenticode/receipt proof is mandatory before this helper in the production body.
+    if ($streams.Count -eq 8) { $expected += @(([string][char]5+'DigitalSignature'),([string][char]5+'MsiDigitalSignatureEx')) }
+    Assert-PrivateExactNames $streams $expected
+}
+
+function ConvertFrom-PrivateArchiveList([string[]]$Lines, [string]$Type) {
+    $split=@(for ($i=0; $i -lt $Lines.Count; $i++) { if ($Lines[$i] -ceq '----------') { $i } })
+    if ($split.Count -ne 1 -or $split[0] -lt 1) { throw 'Archive listing shape changed.' }
+    $types=@($Lines[0..($split[0]-1)] | Where-Object { $_ -cmatch '^Type = ' })
+    if ($types.Count -ne 1 -or $types[0] -cne ('Type = '+$Type)) { throw 'Unexpected archive type.' }
+    if ($Type -ceq 'Cab') {
+        $header=$Lines[0..($split[0]-1)]
+        if (@($header | Where-Object { $_ -cmatch '^Volumes = ' }).Count -ne 1 -or
+            @($header | Where-Object { $_ -ceq 'Volumes = 1' }).Count -ne 1 -or
+            @($header | Where-Object { $_ -cmatch '^Volume Index = ' }).Count -ne 1 -or
+            @($header | Where-Object { $_ -ceq 'Volume Index = 0' }).Count -ne 1) { throw 'Spanning cabinet refused.' }
+    }
+    $body=($Lines[($split[0]+1)..($Lines.Count-1)] -join "`n").Trim([char[]]@([char]10,[char]13))
+    if (!$body) { throw 'Empty archive inventory.' }
+    foreach ($block in ($body -split '\n\s*\n')) {
+        $fields=@{}
+        foreach ($line in ($block -split '\n')) {
+            if ($line -cnotmatch '\A([^=\r\n]+) = ([^\r\n]*)\z' -or $fields.ContainsKey($Matches[1])) { throw 'Ambiguous archive entry.' }
+            $fields[$Matches[1]]=$Matches[2]
+        }
+        if (!$fields.ContainsKey('Path') -or !$fields.ContainsKey('Size') -or $fields.Size -cnotmatch '\A(?:0|[1-9][0-9]{0,9})\z') {
+            throw 'Archive file metadata missing.'
+        }
+        [pscustomobject]@{Name=$fields.Path;Length=[long]$fields.Size;Attributes=$fields['Attributes'];Folder=$fields['Folder']}
+    }
+}
+
+function Assert-PrivateArchiveFiles($Rows, [System.Collections.IDictionary]$Expected, [bool]$Cabinet) {
+    Assert-PrivateExactNames @($Rows.Name) @($Expected.Keys)
+    foreach ($row in $Rows) {
+        if ($row.Name -match '[\\/:\x00-\x1f]' -or $row.Name -in @('.','..') -or
+            ($null -ne $Expected[$row.Name] -and $row.Length -ne $Expected[$row.Name]) -or
+            ($null -ne $row.Folder -and $row.Folder -cne '-') -or
+            ($Cabinet -and $row.Attributes -cne 'A')) { throw 'Ambiguous or nested MSI payload.' }
+    }
+}
+
+function Assert-PrivateRegularFile([string]$Path) {
+    $file=Get-Item -LiteralPath $Path -Force
+    if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'MSI payload must be a regular file.' }
+    for ($parent=$file.Directory; $null -ne $parent; $parent=$parent.Parent) {
+        if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'MSI payload parent is a reparse point.' }
+    }
+    return $file
+}
+
+function Assert-PrivateExtractedFiles([string]$Directory, [System.Collections.IDictionary]$Expected) {
+    $entries=@(Get-ChildItem -LiteralPath $Directory -Force -Recurse)
+    Assert-PrivateExactNames @($entries.Name) @($Expected.Keys)
+    foreach ($entry in $entries) {
+        $file=Assert-PrivateRegularFile $entry.FullName
+        if ($file.DirectoryName -cne $Directory -or $file.Length -ne $Expected[$file.Name]) { throw 'Ambiguous or nested MSI payload.' }
+    }
+    return $entries
+}
+
+function Get-PrivateMsiPayload([string]$Msi, [System.Collections.IDictionary]$Payload, [string]$SevenZip, [string]$Destination) {
+    $msiFile=Assert-PrivateRegularFile $Msi; $null=Assert-PrivateRegularFile $SevenZip
+    $before=(Get-FileHash -LiteralPath $Msi -Algorithm SHA256).Hash
+    $buildFiles=@{}
+    foreach ($entry in $Payload.GetEnumerator()) { $buildFiles[$entry.Key]=Assert-PrivateRegularFile $entry.Value }
+    $model=Get-PrivateMsiModel $Msi
+    Assert-PrivateMsiModel $model $buildFiles
+    $listing=@(& $SevenZip l -slt $Msi)
+    if ($LASTEXITCODE -ne 0) { throw 'MSI listing failed.' }
+    $outer=@(ConvertFrom-PrivateArchiveList $listing 'Compound')
+    $outerNames=@('!Icon','!File','!Media','!Binary','!_Columns','!_Tables','!Feature','!Registry','!Shortcut','!Upgrade',
+        '!Property','!RegLocator','!Directory','!Component','!AppSearch','!_StringData','!_StringPool','!_Validation',
+        '!MsiFileHash','!CustomAction','!ServiceControl','!ServiceInstall','!LaunchCondition','!AdminUISequence',
+        '!FeatureComponents','!Wix4ServiceConfig','!InstallUISequence','!AdminExecuteSequence','!AdvtExecuteSequence','!InstallExecuteSequence')
+    $outerNames += @($model.Streams | ForEach-Object { $_.Values[0].Replace([string][char]5,'[5]') })
+    $outerExpected=@{}; foreach ($name in $outerNames) { $outerExpected[$name]=$null }
+    Assert-PrivateArchiveFiles $outer $outerExpected $false
+    if (Test-Path -LiteralPath $Destination) { throw 'MSI extraction directory must be new.' }
+    $Destination=[IO.Path]::GetFullPath($Destination)
+    $null=New-Item -ItemType Directory -Path $Destination
+    $cabRoot=Join-Path $Destination 'cabinets'
+    # Select only the three exact Media streams. Outer tables/signatures are never product files.
+    & $SevenZip x $Msi 'cab1.cab' 'cab2.cab' 'cab3.cab' "-o$cabRoot" -y | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'MSI cabinet extraction failed.' }
+    $cabExpected=@{}
+    foreach ($name in @('cab1.cab','cab2.cab','cab3.cab')) {
+        $cab=@($outer | Where-Object Name -CEQ $name)
+        if ($cab.Count -ne 1 -or $cab[0].Length -le 0 -or $cab[0].Length -gt $msiFile.Length) { throw 'MSI cabinet size changed.' }
+        $cabExpected[$name]=$cab[0].Length
+    }
+    $null=Assert-PrivateExtractedFiles $cabRoot $cabExpected
+    $result=@(); $previous=0
+    foreach ($media in $model.Media) {
+        $name=$media.Values[2].Substring(1); $last=[int]$media.Values[1]
+        $expected=@{}
+        foreach ($row in $model.Files) {
+            $sequence=[int]$row.Values[3]
+            if ($sequence -gt $previous -and $sequence -le $last) { $expected[$row.Values[0]]=[long]$row.Values[2] }
+        }
+        $cabPath=Join-Path $cabRoot $name
+        $listing=@(& $SevenZip l -slt $cabPath)
+        if ($LASTEXITCODE -ne 0) { throw 'Cabinet listing failed.' }
+        $inner=@(ConvertFrom-PrivateArchiveList $listing 'Cab')
+        Assert-PrivateArchiveFiles $inner $expected $true # refuse unsafe/extra names before extracting
+        $directory=Join-Path $Destination $name
+        & $SevenZip x $cabPath "-o$directory" -y | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Cabinet payload extraction failed.' }
+        $result += @(Assert-PrivateExtractedFiles $directory $expected)
+        $previous=$last
+    }
+    if ($result.Count -ne 11) { throw 'Full MSI payload inventory changed.' }
+    Assert-PrivateExactNames @($result.Name) @($Payload.Keys)
+    if ((Get-FileHash -LiteralPath $Msi -Algorithm SHA256).Hash -cne $before) { throw 'MSI changed during extraction.' }
+    return $result
+}
+
+function Get-PrivatePackagedProof([System.Collections.IDictionary]$Payload, $Extracted) {
+    if (@($Extracted).Count -ne 11) { throw 'Full MSI payload inventory changed.' }
+    Assert-PrivateExactNames @($Extracted.Name) @($Payload.Keys)
+    foreach ($entry in $Payload.GetEnumerator()) {
+        $packaged = @($Extracted | Where-Object Name -CEQ $entry.Key)
+        if ($packaged.Count -ne 1) { throw 'Ambiguous or nested MSI payload.' }
+        $null=Assert-PrivateRegularFile $entry.Value
+        $null=Assert-PrivateRegularFile $packaged[0].FullName
+        $hash = (Get-FileHash -LiteralPath $entry.Value -Algorithm SHA256).Hash
+        if ($hash -cne (Get-FileHash -LiteralPath $packaged[0].FullName -Algorithm SHA256).Hash) { throw 'Packaged bytes differ from verified build.' }
+        [ordered]@{fileId=$entry.Key;filename=[IO.Path]::GetFileName($entry.Value);sha256=$hash.ToLowerInvariant()}
+    }
+}
+
 if ($MyInvocation.InvocationName -ne '.') {
     if (!$MainRoot -or !$CandidateRoot -or !$OutputDirectory) { throw 'Pinned source and private output paths are required.' }
     . (Join-Path $MainRoot 'agent/signing/Test-PrivateAcceptanceCandidate.ps1') -MainRoot $MainRoot -CandidateRoot $CandidateRoot
@@ -120,17 +325,8 @@ if ($MyInvocation.InvocationName -ne '.') {
     $extract = Join-Path $env:RUNNER_TEMP ('private-msi-extract-' + [Guid]::NewGuid().ToString('N'))
     $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
     if (!(Test-Path -LiteralPath $sevenZip)) { throw 'Read-only MSI extractor unavailable.' }
-    & $sevenZip x $msi "-o$extract" -y | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'MSI extraction failed.' }
-    $extracted = @(Get-ChildItem -LiteralPath $extract -Recurse -File)
-    if (Compare-Object @($extracted.Name | Sort-Object) @($payload.Keys | Sort-Object)) { throw 'Full MSI payload inventory changed.' }
-    $payloadProof = foreach ($entry in $payload.GetEnumerator()) {
-        $packaged = @($extracted | Where-Object Name -CEQ $entry.Key)
-        if ($packaged.Count -ne 1 -or $packaged[0].DirectoryName -cne $extract) { throw 'Ambiguous or nested MSI payload.' }
-        $hash = (Get-FileHash -LiteralPath $entry.Value -Algorithm SHA256).Hash
-        if ($hash -cne (Get-FileHash -LiteralPath $packaged[0].FullName -Algorithm SHA256).Hash) { throw 'Packaged bytes differ from verified build.' }
-        [ordered]@{fileId=$entry.Key;filename=[IO.Path]::GetFileName($entry.Value);sha256=$hash.ToLowerInvariant()}
-    }
+    $extracted = @(Get-PrivateMsiPayload $msi $payload $sevenZip $extract)
+    $payloadProof = @(Get-PrivatePackagedProof $payload $extracted)
     & (Join-Path $CandidateRoot 'agent/Test-RustDeskInstaller.ps1') -Path $payload.RustDeskSetup `
         -ExpectedSha256 'F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2' | Out-Null
     # Trusted main measures actual files itself, independently of the candidate helper.
