@@ -47,8 +47,8 @@ internal static class Program
             switch (args[0])
             {
                 case "--ordinary-process-elevated": CompanionLaunchIdentityTests.Elevated(args[1]); break;
-                case "--ordinary-process-identity": CompanionLaunchIdentityTests.Ordinary(args[1], int.Parse(args[2]), int.Parse(args[3])); break;
-                case "--ordinary-identity-hold": Thread.Sleep(30000); break;
+                case "--ordinary-process-identity": CompanionLaunchIdentityTests.Ordinary(args[1], int.Parse(args[2])); break;
+                case "--ordinary-identity-hold": Thread.Sleep(60000); break;
                 case "--pairing-identity": PairingIdentityTests.Run(); break;
                 case "--policy": Policy(); break;
                 case "--files": Files(args[1], args[2], args[3]); break;

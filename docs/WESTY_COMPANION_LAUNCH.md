@@ -36,7 +36,11 @@ managed SID, requires the native identity and a successful guard result, and
 checks an inherited-logon child, a separate logon for the same user, an elevated
 other-user process, invalid PIDs and mismatched identity/session tuples. The
 elevated runner is rejected too. Existing real-token and malformed native-record
-tests continue to cover the linked native parser. These are regression checks,
+tests continue to cover the linked native parser. The distinct-logon check uses
+`LogonUser` and bounded impersonation of the existing synthetic CI account under
+Windows PowerShell 5.1; it verifies both native SIDs and restores the caller.
+Separate credential process launches can share a desktop logon SID and are not
+used as evidence of different logons. These are regression checks,
 not installed UI, provider or customer acceptance.
 
 The previously frozen 1.26.6 signing policy remains closed and unchanged. This

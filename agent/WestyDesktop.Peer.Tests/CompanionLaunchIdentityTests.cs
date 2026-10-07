@@ -3,16 +3,21 @@ using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security;
 using System.Security.Principal;
 using EightWest.DesktopSecurity;
 
-internal static class CompanionLaunchIdentityTests
+public static class CompanionLaunchIdentityTests
 {
     [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
     [DllImport("advapi32.dll", SetLastError = true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
     [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool LogonUser(string user, string domain, IntPtr password, int kind, int provider, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetTokenInformation(IntPtr token, int kind, out int value, int size, out int needed);
 
-    private static void LogonWitness(int pid, WindowsIdentity current, int session)
+    private static WindowsIdentity ProcessIdentity(int pid)
     {
         var process = OpenProcess(0x1000, false, (uint)pid);
         if (process == IntPtr.Zero) throw new Exception("fixture_process_unavailable");
@@ -21,15 +26,65 @@ internal static class CompanionLaunchIdentityTests
             if (!OpenProcessToken(process, 8, out var token)) throw new Exception("fixture_token_unavailable");
             try
             {
-                using (var target = new WindowsIdentity(token))
-                using (var targetProcess = Process.GetProcessById(pid))
-                    Console.WriteLine("IDENTITY witness sameUser=" + (current.User == target.User)
-                        + " sameLogon=" + (DesktopPairingIdentity.ReadLogonSid(current) == DesktopPairingIdentity.ReadLogonSid(target))
-                        + " sameSession=" + (session == targetProcess.SessionId));
+                return new WindowsIdentity(token);
             }
             finally { CloseHandle(token); }
         }
         finally { CloseHandle(process); }
+    }
+
+    private static int TokenValue(WindowsIdentity identity, int kind)
+    {
+        if (!GetTokenInformation(identity.Token, kind, out var value, sizeof(int), out var size) || size != sizeof(int))
+            throw new Exception("fixture_token_information_unavailable");
+        return value;
+    }
+
+    // Called in-process by Windows PowerShell 5.1, using only the fixture's
+    // ephemeral account and SecureString. No credential crosses a process boundary.
+    public static void CrossLogon(string companion, int targetPid, string user, SecureString password)
+    {
+        var observer = Observer(companion);
+        using (var original = WindowsIdentity.GetCurrent())
+        {
+            var originalLogon = DesktopPairingIdentity.ReadLogonSid(original);
+            IntPtr token;
+            var secret = Marshal.SecureStringToGlobalAllocUnicode(password);
+            try
+            {
+                // INTERACTIVE creates a genuine logon SID. Credential process
+                // launches can instead reuse their caller's desktop logon SID.
+                if (!LogonUser(user, ".", secret, 2, 0, out token)) throw new Exception("fixture_logon_failed");
+            }
+            finally { Marshal.ZeroFreeGlobalAllocUnicode(secret); }
+            try
+            {
+                using (WindowsIdentity.Impersonate(token))
+                using (var current = WindowsIdentity.GetCurrent())
+                using (var target = ProcessIdentity(targetPid))
+                {
+                    var ownLogon = DesktopPairingIdentity.ReadLogonSid(current);
+                    var targetLogon = DesktopPairingIdentity.ReadLogonSid(target);
+                    var ordinary = !current.IsSystem && !target.IsSystem
+                        && TokenValue(current, 20) == 0 && TokenValue(target, 20) == 0;
+                    var sameUser = current.User == target.User;
+                    var sameSession = TokenValue(current, 12) == TokenValue(target, 12);
+                    var validLogons = new SecurityIdentifier(ownLogon).IsWellKnown(WellKnownSidType.LogonIdsSid)
+                        && new SecurityIdentifier(targetLogon).IsWellKnown(WellKnownSidType.LogonIdsSid);
+                    var sameLogon = ownLogon == targetLogon;
+                    Console.WriteLine("IDENTITY cross-logon witness ordinary=" + ordinary + " sameUser=" + sameUser
+                        + " sameSession=" + sameSession + " validLogons=" + validLogons + " sameLogon=" + sameLogon);
+                    Program.Check(ordinary && sameUser && sameSession && validLogons && !sameLogon,
+                        "real distinct-logon fixture preconditions");
+                    Program.Check(!Allows(observer, targetPid), "compiled guard rejects genuine different logon with same ordinary user/session");
+                }
+            }
+            finally { CloseHandle(token); }
+            using (var restored = WindowsIdentity.GetCurrent())
+                Program.Check(original.User == restored.User && originalLogon == DesktopPairingIdentity.ReadLogonSid(restored),
+                    "fixture impersonation reverted");
+        }
+        Console.WriteLine("PASS genuine cross-logon compiled guard refusal and restored caller identity");
     }
 
     // Load the built production assembly and invoke only its token predicate.
@@ -50,7 +105,7 @@ internal static class CompanionLaunchIdentityTests
         }
     }
 
-    internal static void Ordinary(string companion, int differentUserPid, int differentLogonPid)
+    internal static void Ordinary(string companion, int differentUserPid)
     {
         var observer = Observer(companion);
         using (var identity = WindowsIdentity.GetCurrent())
@@ -64,8 +119,6 @@ internal static class CompanionLaunchIdentityTests
             Program.Check(Allows(observer, self.Id), "compiled production guard accepts actual ordinary identity despite managed SID omission");
             Program.Check(!Allows(observer, 0) && !Allows(observer, -1) && !Allows(observer, int.MaxValue), "invalid or unavailable process is refused");
             Program.Check(!Allows(observer, differentUserPid), "actual other-user elevated process is refused");
-            LogonWitness(differentLogonPid, identity, self.SessionId);
-            Program.Check(!Allows(observer, differentLogonPid), "actual same-user process from another logon is refused");
 
             // A child started without alternate credentials inherits this logon.
             using (var child = Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, "--ordinary-identity-hold")

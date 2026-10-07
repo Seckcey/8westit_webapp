@@ -7,6 +7,13 @@ Set-StrictMode -Version Latest
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'This test requires a disposable GitHub-hosted Windows runner.'
 }
+# Keep in-process token tests on the production .NET Framework runtime as well.
+# Re-enter before creating the ephemeral account or its in-memory credential.
+if ($PSEdition -ne 'Desktop') {
+    & "$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -File $PSCommandPath
+    if ($LASTEXITCODE -ne 0) { throw 'Windows PowerShell peer fixture failed.' }
+    return
+}
 
 $fixtureExe = Join-Path $PSScriptRoot 'bin/Release/net48/WestyDesktop.Peer.Tests.exe'
 if (-not (Test-Path -LiteralPath $fixtureExe)) { throw 'Build the fixture first.' }
@@ -107,11 +114,14 @@ try {
     $acl = Get-Acl -LiteralPath $work
     $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($user.SID, 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
     Set-Acl -LiteralPath $work -AclObject $acl
-    # Separate credential launches create different logons for this same user.
-    # The test also creates an ordinary child with its inherited token/logon.
+    Run-Client '--ordinary-process-identity' @($guardAssembly, [string]$PID)
+    # Credential process launches can share the caller's desktop logon SID.
+    # Direct LogonUser plus bounded impersonation supplies the real distinct SID;
+    # both the compiled guard and these checks execute under .NET Framework.
     $otherLogon = Run-Client '--ordinary-identity-hold' -Async
     try {
-        Run-Client '--ordinary-process-identity' @($guardAssembly, [string]$PID, [string]$otherLogon.Id)
+        [Reflection.Assembly]::LoadFrom($fixtureExe) | Out-Null
+        [CompanionLaunchIdentityTests]::CrossLogon($guardAssembly, $otherLogon.Id, $testUser, $password)
     }
     finally {
         if (-not $otherLogon.HasExited) { $otherLogon.Kill(); $otherLogon.WaitForExit() }
