@@ -8,7 +8,7 @@ $user = require_login();
 if (!in_array($user['role'] ?? '', ['admin', 'tech'], true)) { http_response_code(403); exit('Staff access required.'); }
 header('Cache-Control: no-store');
 $id = (int)($_GET['id'] ?? 0);
-$q = tenant_prepare(db(), 'SELECT a.id,a.tenant_id,a.client_id,a.hostname,a.display_name,a.os_name,a.os_version,a.last_seen_at,a.heartbeat_secs,a.last_user,a.agent_version,a.capabilities_json,c.name AS client_name FROM agents a JOIN clients c ON c.id=a.client_id AND c.tenant_id=? WHERE a.tenant_id=? AND a.id=? AND a.is_archived=0');
+$q = tenant_prepare(db(), 'SELECT a.*,c.name AS client_name FROM agents a JOIN clients c ON c.id=a.client_id AND c.tenant_id=? WHERE a.tenant_id=? AND a.id=? AND a.is_archived=0');
 $q->execute([tenant_require(), tenant_require(), $id]);
 $agent = $q->fetch(PDO::FETCH_ASSOC);
 if (!is_array($agent) || !in_array(mp_agent_platform($agent), ['linux', 'macos'], true)) { http_response_code(404); exit('Device not found.'); }
@@ -55,6 +55,15 @@ try {
     $snapshot = mp_native_snapshot(db(), $id);
     $h = tenant_prepare(db(), 'SELECT j.id,j.status,j.exit_code,j.output,j.created_at,j.finished_at,r.operation FROM native_job_requests r JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id WHERE r.tenant_id=? AND r.agent_id=? AND r.client_id=? ORDER BY j.id DESC LIMIT 30');
     $h->execute([tenant_require(), $id, (int)$agent['client_id']]); $history = $h->fetchAll(PDO::FETCH_ASSOC);
+    if (native_auto_update_storage_ready(db())) {
+      try {
+        $h = tenant_prepare(db(), "SELECT j.id,j.status,j.exit_code,j.output,j.created_at,j.finished_at,'agent_update' AS operation FROM agent_auto_updates r JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id WHERE r.tenant_id=? AND r.agent_id=? AND r.client_id=? ORDER BY j.id DESC LIMIT 30");
+        $h->execute([tenant_require(), $id, (int)$agent['client_id']]);
+        $history = array_merge($history, $h->fetchAll(PDO::FETCH_ASSOC));
+        usort($history, static fn(array $a, array $b): int => (int)$b['id'] <=> (int)$a['id']);
+        $history = array_slice($history, 0, 30);
+      } catch (Throwable $e) { /* Update tracking must not hide unrelated telemetry or diagnostics. */ }
+    }
     $t = tenant_prepare(db(), "SELECT s.metric_key,FROM_UNIXTIME(FLOOR(UNIX_TIMESTAMP(s.sampled_at)/600)*600) AS sampled_at,AVG(s.value) AS v FROM agent_metric_samples s JOIN agents a ON a.id=s.agent_id AND a.tenant_id=? JOIN native_telemetry_latest n ON n.agent_id=a.id AND n.tenant_id=a.tenant_id AND n.client_id=a.client_id WHERE s.agent_id=? AND s.metric_key IN ('cpu','mem') AND s.instance='' AND s.sampled_at>=n.binding_since AND s.sampled_at > DATE_SUB(NOW(),INTERVAL 24 HOUR) GROUP BY s.metric_key,FROM_UNIXTIME(FLOOR(UNIX_TIMESTAMP(s.sampled_at)/600)*600) ORDER BY sampled_at LIMIT 288");
     $t->execute([tenant_require(), $id]); $trends = $t->fetchAll(PDO::FETCH_ASSOC);
     $alerts = tenant_prepare(db(), 'SELECT l.severity,l.message,l.opened_at,l.metric_key,l.instance FROM alerts l JOIN agents a ON a.id=l.agent_id AND a.tenant_id=? JOIN native_telemetry_latest n ON n.agent_id=a.id AND n.tenant_id=a.tenant_id AND n.client_id=a.client_id WHERE l.agent_id=? AND l.opened_at>=n.binding_since AND l.status IN ("open","acked") ORDER BY l.opened_at DESC LIMIT 20');

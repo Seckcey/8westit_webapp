@@ -91,7 +91,7 @@ test('poll claim locks active tenant, authenticated agent, and eligible job befo
   const version = POLL.indexOf('agent_version', POLL.indexOf('SELECT id, os_name'));
   const allowed = POLL.indexOf('mp_agent_allowed_job_types($claimAgent)');
   const quarantine = POLL.indexOf('job_type NOT IN (', allowed);
-  const claim = POLL.indexOf('ORDER BY id ASC LIMIT 1 FOR UPDATE');
+  const claim = POLL.indexOf('ORDER BY id ASC FOR UPDATE');
   const commit = POLL.indexOf('$pdo->commit()');
   const credential = POLL.indexOf('ld_cred_decrypt_for(');
   assert.ok(begin >= 0 && tenant > begin && version > tenant && version < agent && agent > tenant && allowed > agent

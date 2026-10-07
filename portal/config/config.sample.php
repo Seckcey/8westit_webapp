@@ -207,12 +207,16 @@ return [
     // --- Agent auto-update (self-update / targeted push) ---
     // HARD KILL-SWITCH — DEFAULT OFF. While 'enabled' is false OR 'target_version' is empty,
     // resolve_agent_update() returns null and ZERO agents ever receive an "update" directive.
-    // Rollout: (1) upload the new agent-template-<variant>.msi to /installers; (2) set
-    // 'enabled' => true and 'target_version' to that MSI's version; (3) it now reaches ONLY the
-    // endpoints you CANARY — open an agent page and click "Update to latest" (sets that device's
-    // target_version to this exact release) for one/a few machines; verify they upgrade and reconnect;
-    // a stale flag for an older release never authorizes a newer one; (4) to roll the
-    // WHOLE fleet, set 'fleet_wide' => true (every endpoint below target_version then updates).
+    // Publish only a reviewed signed release and its trusted digest; code merges do not publish.
+    // Automatic is the default once enabled: eligible unheld computers update on check-in.
+    // Existing explicit fleet_wide=false stays canary mode until an administrator activates it.
+    // Durable per-device holds override both automatic mode and one-release target selections.
+    // Apply the agent_update_policy migration and seed intentional exceptions BEFORE activation.
+    // enabled=false is the emergency stop for Windows directives/downloads and native updates;
+    // fleet_wide=false pauses automatic admission while permitting explicit administrator requests.
+    // Native automatic jobs also require their existing approved client scope, advertised native
+    // update capability, and verified signed platform/architecture releases. Old clients need bootstrap.
+    // See docs/AGENT_AUTOMATIC_UPDATES.md for rollout, in-flight boundaries and recovery.
     // Version-INCREASE-ONLY: agents only update when target > current. Recovery from a bad build
     // is FIX-FORWARD (ship a higher good version) — there is no auto-rollback.
     //
@@ -242,8 +246,7 @@ return [
         'enabled'        => false,  // master gate; false = nobody updates
         'target_version' => '',     // version of the uploaded template, e.g. '1.1.2'; empty = nobody updates
         'variant'        => 'lite', // 'lite' | 'full' — which template MSI agents pull
-        'fleet_wide'     => false,  // false = CANARY (only endpoints opted in via the agent page);
-                                    // true = roll out to EVERY endpoint below target_version
+        'fleet_wide'     => true,   // automatic default for eligible UNHELD devices; false = explicit canary/manual
         'expected_sha256' => [
             'lite' => '',           // 64-hex sha256 of agent-template-lite.msi (release-pinned)
             'full' => '',           // 64-hex sha256 of agent-template-full.msi (release-pinned)

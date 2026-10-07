@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/native_contract.php';
 require_once __DIR__ . '/tenancy.php';
+require_once __DIR__ . '/native_auto_update.php';
 
 function mp_native_config(): array
 {
@@ -30,6 +31,11 @@ function mp_native_save_metadata(PDO $pdo, int $agentId, string $name, ?int $cli
         $priorClientId = $agent['client_id'] === null ? null : (int)$agent['client_id'];
         // Enrollment can refresh the platform label; stored native history remains customer-bound.
         if ($priorClientId !== $clientId) {
+            if (native_auto_update_storage_ready($pdo)) {
+                $automatic = tenant_prepare($pdo, 'SELECT 1 FROM agent_auto_updates WHERE tenant_id=? AND agent_id=? LIMIT 1');
+                $automatic->execute([$tenantId, $agentId]);
+                if ($automatic->fetchColumn()) throw new RuntimeException('This device has customer-bound update history. Retire it and enroll a new identity for the destination customer.');
+            }
             $history = tenant_prepare($pdo, 'SELECT 1 FROM native_job_requests WHERE tenant_id=? AND agent_id=? LIMIT 1');
             $history->execute([$tenantId, $agentId]);
             $telemetry = tenant_prepare($pdo, 'SELECT 1 FROM native_telemetry_latest WHERE tenant_id=? AND agent_id=? LIMIT 1');
@@ -45,7 +51,9 @@ function mp_native_save_metadata(PDO $pdo, int $agentId, string $name, ?int $cli
 function mp_native_job_visibility_sql(string $alias = 'j'): string
 {
     if (!in_array($alias, ['j','jobs'], true)) throw new InvalidArgumentException('Invalid job alias.');
-    return "($alias.job_type NOT IN ('linux_operation','macos_operation') OR EXISTS (SELECT 1 FROM native_job_requests nr JOIN agents na ON na.id=nr.agent_id AND na.tenant_id=nr.tenant_id AND na.client_id=nr.client_id WHERE nr.job_id=$alias.id AND nr.agent_id=$alias.agent_id))";
+    $automatic = native_auto_update_storage_ready(db())
+        ? " OR EXISTS (SELECT 1 FROM agent_auto_updates ar JOIN agents aa ON aa.id=ar.agent_id AND aa.tenant_id=ar.tenant_id AND aa.client_id=ar.client_id WHERE ar.job_id=$alias.id AND ar.agent_id=$alias.agent_id)" : '';
+    return "($alias.job_type NOT IN ('linux_operation','macos_operation') OR EXISTS (SELECT 1 FROM native_job_requests nr JOIN agents na ON na.id=nr.agent_id AND na.tenant_id=nr.tenant_id AND na.client_id=nr.client_id WHERE nr.job_id=$alias.id AND nr.agent_id=$alias.agent_id)$automatic)";
 }
 
 function mp_native_requester_role(PDO $pdo, int $tenantId, int $userId): string
@@ -57,6 +65,10 @@ function mp_native_requester_role(PDO $pdo, int $tenantId, int $userId): string
 
 function mp_native_mint_guard(PDO $pdo, array $agent, ?int $userId, string $type, string $payload, array $execution): void
 {
+    if (array_key_exists('automatic_update_id', $execution)) {
+        native_auto_update_mint_guard($pdo, $agent, $userId, $type, $payload, $execution);
+        return;
+    }
     $requestId = $execution['native_request_id'] ?? null;
     if (!$pdo->inTransaction() || !is_int($requestId) || $requestId < 1 || !$userId) throw new RuntimeException('Native operation authorization is missing.');
     $tenantId = tenant_require();
@@ -73,6 +85,9 @@ function mp_native_mint_guard(PDO $pdo, array $agent, ?int $userId, string $type
     if ($type !== $platform . '_operation') throw new RuntimeException('Native operation platform changed.');
     $input = json_decode($payload, true, 16, JSON_THROW_ON_ERROR);
     $normalized = mp_native_payload_normalize($input, $platform);
+    if ($normalized['operation'] === 'agent_update' && !agent_update_device_allowed($pdo, $tenantId, (int)$agent['id'])) {
+        throw new RuntimeException('Agent updates are held or policy storage is unavailable.');
+    }
     if ($normalized['operation'] !== $receipt['operation']) throw new RuntimeException('Native operation changed.');
     $agent['tenant_id'] = $tenantId;
     $decision = mp_native_operation_decision($agent, $normalized['operation'], mp_native_requester_role($pdo, $tenantId, $userId), mp_native_config());
@@ -96,6 +111,9 @@ function mp_native_request(PDO $pdo, int $agentId, int $userId, string $requestK
         if (!is_array($agent)) throw new RuntimeException('Device is unavailable.');
         $platform = mp_agent_platform($agent);
         $payload = mp_native_payload_normalize($input, $platform);
+        if ($payload['operation'] === 'agent_update' && !agent_update_device_allowed($pdo, $tenantId, $agentId)) {
+            throw new RuntimeException('Agent updates are held or policy storage is unavailable.');
+        }
         $role = mp_native_requester_role($pdo, $tenantId, $userId);
         $decision = mp_native_operation_decision($agent, $payload['operation'], $role, mp_native_config());
         if (!$decision['ok']) throw new RuntimeException($decision['reason']);
@@ -135,11 +153,18 @@ function mp_native_claim_allowed(PDO $pdo, array $agent, array $job): bool
     $q = tenant_prepare($pdo, 'SELECT *, expires_at > NOW() AS is_current FROM native_job_requests WHERE tenant_id=? AND agent_id=? AND job_id=? FOR UPDATE');
     $q->execute([$tenantId, (int)$agent['id'], (int)$job['id']]);
     $r = $q->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($r)) {
+        try {
+            $automatic = native_auto_update_receipt($pdo, $tenantId, (int)$agent['id'], (int)$job['id']);
+            return $automatic !== null && native_auto_update_claim_allowed($pdo, $agent, $job, $automatic);
+        } catch (Throwable $e) { return false; }
+    }
     if (!is_array($r) || !(int)$r['is_current'] || $r['canceled_at'] !== null
         || (int)$r['client_id'] !== (int)($agent['client_id'] ?? 0)
         || !hash_equals((string)$r['payload_sha256'], hash('sha256', (string)$job['payload']))) return false;
     try {
         $p = mp_native_payload_normalize(json_decode((string)$job['payload'], true, 16, JSON_THROW_ON_ERROR), mp_agent_platform($agent));
+        if ($p['operation'] === 'agent_update' && !agent_update_device_allowed($pdo, $tenantId, (int)$agent['id'])) return false;
         if ($p['operation'] !== $r['operation']) return false;
         $agent['tenant_id'] = $tenantId;
         $decision = mp_native_operation_decision($agent, $p['operation'], mp_native_requester_role($pdo, $tenantId, (int)$r['requested_by']), mp_native_config());
@@ -167,6 +192,10 @@ function mp_native_result(PDO $pdo, array $agent, int $jobId, string $status, ?i
         $receipt = tenant_prepare($pdo, 'SELECT client_id,payload_sha256,canceled_at FROM native_job_requests WHERE tenant_id=? AND agent_id=? AND job_id=? FOR UPDATE');
         $receipt->execute([$tenantId, (int)$agent['id'], $jobId]);
         $r = $receipt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($r)) {
+            $r = native_auto_update_receipt($pdo, $tenantId, (int)$agent['id'], $jobId);
+            if (is_array($r)) $r['canceled_at'] = null;
+        }
         if (!is_array($r) || $r['canceled_at'] !== null || (int)$r['client_id'] !== (int)$current['client_id']
             || $job['job_type'] !== mp_agent_platform($current) . '_operation'
             || !hash_equals((string)$r['payload_sha256'], hash('sha256', (string)$job['payload']))) { $pdo->rollBack(); return false; }

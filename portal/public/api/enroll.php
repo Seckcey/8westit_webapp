@@ -230,15 +230,10 @@ $resp = [
 $ws = rt_agent_ws_url();
 if ($ws !== '') $resp['realtime_url'] = $ws;
 
-// Auto-update directive (off by default). enroll has no agent row loaded — re-SELECT so a
-// re-enrolling device keeps its previously-set per-device target_version. Old agents ignore
-// this unknown key.
-$arStmt = $pdo->prepare('SELECT id, agent_version, target_version FROM agents WHERE id = ? AND tenant_id = ?');
-$arStmt->execute([$agentId, $tenantId]);
-$agentRow = $arStmt->fetch();
-if ($agentRow) {
-    $upd = resolve_agent_update($agentRow);
-    if ($upd !== null) $resp['update'] = $upd;
-}
+// Newly enrolled Windows devices follow the published policy. Reattachment preserves durable
+// holds and one-release selections. Resolve the current token/owner under lock; old clients ignore it.
+require_once __DIR__ . '/../../lib/update_policy.php';
+$upd = agent_update_resolve_current($pdo, ['id' => $agentId, 'tenant_id' => $tenantId, 'auth_token_hash' => $tokenHash]);
+if ($upd !== null) $resp['update'] = $upd;
 
 json_out($resp);

@@ -34,6 +34,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | Endpoint | Class | Purpose |
 |---|---|---|
 | `account.php` | session-page | Own-account settings (password change). |
+| `agent_update_policy.php` | session-page | POST-only, CSRF-protected hold/resume. Current active admin, tenant/device ownership and policy revision rechecked under lock; mutation and audit commit together. |
 | `agent.php` | session-page | Device detail page (workspace/classic) + operator actions. |
 | `bitdefender.php` | session-page | Branded Bitdefender workspace for authenticated admin/tech users. Canonical GET tab/client selection; tenant/client inventory and receipt queries. A separate default-off client/company connection permits admin-only, CSRF-checked POST with exact confirmation and a dedicated gateway identity. Customer UUID comes from the owned client record; browser tenant/customer/actor overrides are refused. No installation, product purchase, or billing mutation. |
 | `alerts.php` | session-page | Alerts dashboard. |

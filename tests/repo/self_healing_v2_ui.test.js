@@ -193,7 +193,7 @@ test('polling claims re-prove every v2 safety gate before exposing a payload', (
   const contractIdsAt = AGENT_RESULTS.indexOf('SELECT id FROM jobs WHERE agent_id=? AND status="queued"');
   const contractExpireAt = AGENT_RESULTS.indexOf('UPDATE jobs SET status="expired", finished_at=NOW(), output=?', contractIdsAt);
   const contractOutcomeAt = AGENT_RESULTS.indexOf('self_healing_v2_job_completion_update(', contractExpireAt);
-  const candidateAt = AGENT_RESULTS.indexOf('$candidate = $stmt->fetch()');
+  const candidateAt = AGENT_RESULTS.indexOf('$candidate = false;');
   const contextAt = AGENT_RESULTS.indexOf('self_healing_v2_claim_context_lock(', candidateAt);
   const approvalAt = AGENT_RESULTS.indexOf('automation_approval_claim_gates_locked(', contextAt);
   const maintenanceAt = AGENT_RESULTS.indexOf('self_healing_v2_maintenance_active(', approvalAt);

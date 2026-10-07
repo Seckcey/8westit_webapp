@@ -1,0 +1,78 @@
+# Agent automatic updates and persistent holds
+
+This change supplies automatic update policy and durable device exceptions. It does not publish an agent release or activate production configuration. Publishing still requires the reviewed, signed package, trusted digest, supported platform, and release-owner approval. A portal code merge never selects a new agent version.
+
+## Operator behavior
+
+Open **Device details → Agent updates** on Linux/macOS, or **Device details → Advanced device details → Monitoring software version** on Windows. An active tenant administrator can **Hold updates** with an optional reason, or **Resume updates**. Other staff can see the status. The POST uses session authentication, CSRF, current role and tenant/device ownership, a policy revision, and transactional audit. A stale browser cannot overwrite a newer hold or resume decision. Reasons are escaped in the UI; audit records record that a reason exists rather than copying its text.
+
+A hold persists across releases, process restarts, check-ins and re-enrollment of the same device identity. Selecting a release cannot override it. Resuming makes the device eligible under the current global and platform policy; it neither clears old work nor forces a reboot. A replacement device identity is a new device and needs its own exception if appropriate.
+
+`agents.target_version` remains a consumed one-release Windows selection. A null/empty target commonly means an earlier update completed; it must never be interpreted as a hold. Consuming a target leaves `update_held`, the reason and the policy revision unchanged.
+
+## Coverage and controls
+
+| Platform | Automatic path | Eligibility and limits |
+| --- | --- | --- |
+| Windows | Existing enrollment/heartbeat MSI directive and authenticated download | Known Windows platform, complete policy storage, unheld, enabled publication, a higher target, exact release-pinned template digest, and no running job. Endpoint signature, host, version, busy-work and backoff protections remain in the unchanged agent. |
+| Linux | Existing native `agent_update` job and signed Ed25519 manifest | Existing approved tenant/client pilot scope, `native_jobs_linux` and `native_update_linux`, supported installed version, published architecture packages, configured signing authority and no conflicting work. Existing 0.2.4 builds with the native update component can use this path. |
+| macOS | Existing native `agent_update` job and signed Ed25519 manifest | Existing approved scope and `native_jobs_macos`/`native_update_macos`; the update capability requires 0.5.0+. Older 0.2.4 installations need a local bootstrap to 0.5.0 before they can self-update. |
+| Mobile/unknown | None | No mobile updater or platform expansion is introduced. |
+
+Configuration remains server-owned:
+
+- `agent_update.enabled=false` stops Windows offers/downloads and automatic native admission. Native claim/download also refuse updates while disabled. An already downloaded/executing upgrade may finish.
+- `agent_update.fleet_wide=true` enables automatic rollout for eligible unheld devices. The default when omitted, and in `config.sample.php`, is true. An existing explicit false is preserved and requires a deliberate activation change.
+- `fleet_wide=false` retains exact-release Windows canaries and administrator-requested native upgrades. Holds still win. It pauses queued automatic native claims and downloads.
+- Windows publication remains `target_version`, `variant`, and `expected_sha256`; this change does not alter installer bytes, signature pins or release evidence.
+- Native publication remains `native_agent_management.releases[platform][architecture]`, its Ed25519 authority, and the existing explicit `pilot_customers`. Automatic policy does not widen pilot membership or local helper permissions. All published architectures for one platform must name the same version.
+
+An offline Windows device receives the current eligible target when it reconnects. Newly enrolled Windows devices use the same locked resolver. Native admission starts on the first heartbeat that establishes supported capabilities; it reads the committed device row, not stale pre-heartbeat capability data. Versions equal to or above the target receive no update, including private Windows builds newer than the public target.
+
+## Native receipt and concurrency model
+
+`agent_auto_updates` contains an explicit system-owned receipt, separate from administrator-owned `native_job_requests`. The receipt binds tenant, customer, device, platform, version, canonical release fingerprint, payload digest and job. The fingerprint covers every published architecture's manifest, including version, package version where applicable, SHA-256, size and source commit. Unknown architectures, inconsistent versions, invalid metadata, altered package bytes or unavailable/mismatched signing authority fail closed before new work is created.
+
+Admission locks the active tenant then the current authenticated device. Receipt insertion, the existing `mp_job_insert` dispatcher, job binding and audit commit together. The unique tenant/device/platform/version key and device lock prevent duplicate heartbeats from creating duplicate jobs. A failed transaction leaves neither an orphan job nor a receipt. No administrator account is manufactured or impersonated.
+
+Claim takes the existing tenant/device/job locks and rechecks customer ownership, current policy, capability, release identity and running work. A hold or paused automatic policy defers an unclaimed update without canceling it; the candidate scan can still deliver unrelated diagnostics. Downloads require current bearer ownership, an unheld device and an exact current running native update authority. A later hold blocks new manifest/artifact handoffs. It cannot undo an installer already downloaded or executing. Results for valid in-flight work remain accepted while held.
+
+If a device reconnects after a newer release appears, only a system job with `status=queued` and `picked_at IS NULL` may be rebound. That state cannot have received native download authority, which requires `running`. The original receipt retains its target and digest, records `superseded_at`, `superseded_job_id` and `superseded_by`, and a new unique release receipt binds the same unclaimed job in the same transaction. An audit records the transition. Manual, claimed, running, failed and uncertain work is never retargeted or replayed. A claim that wins the lock race preserves the original binding and defers the newer publication.
+
+## Failure and operator recovery
+
+The device's update section displays the latest automatic request and job status. `queued` means waiting for an allowed claim, `running` means handed to the endpoint, and `done`/`error` describe the endpoint result. Confirm the newly reported agent version before calling an update complete. An `expired` job that was picked up can represent uncertain execution and blocks further automatic admission on that device.
+
+There is no automatic retry of a failed or uncertain request for the same version. An administrator must inspect Activity and the actual endpoint, resolve the cause and, only when execution is understood, use the existing explicit native **Upgrade Milepost agent** operation. Do not reset statuses, delete receipts, clear an old running job or invent a second job to force progress. A newer signed version can proceed after prior work is safely terminal; unknown execution still needs review.
+
+Missing hold columns fail closed for update decisions and show a migration message. Missing automatic receipt storage stops native automatic updates and shows tracking unavailable. Enrollment, heartbeat presence, diagnostics and unrelated Westy work remain available. No update-policy migration failure is permission to remove a hold.
+
+## Deployment, intentional exceptions and activation
+
+The integration/release owner executes this sequence under the existing production release mutex and normal protected deployment procedure. Source workers must not run it against production without the assigned window.
+
+1. Refresh production identity, config digest, running source, active jobs, signed installer digests, current publication and ownership. Preserve a verified source/config/database backup and rollback. Reconcile all intervening source/schema changes.
+2. Pause update dispatch (`enabled=false`) during the controlled change, preserving the exact former configuration. This is a release-owner configuration change, not an application write. Do not publish an unaccepted private build.
+3. Build the pinned `agent_update_policy` migration package from the reviewed commit with `tools/deploy/build_migration.sh`; use the normal `remote_migrate.sh` audit, confirmation and apply procedure. The catalog pins the file, executable section, mode and size. First synchronize and hash-check the server tools, attesting `SYNCED MILEPOST AGENT UPDATE POLICY TOOLS FOR <exact target SHA>`; apply requires `APPLY MILEPOST AGENT UPDATE POLICY MIGRATION`. The first application release requires this migration selection and refuses source adoption as schema proof. The protected receiver verifies backups, pre-DDL intent and receipt; the PHP applier verifies schema and uses a migration advisory lock.
+4. Deploy the reviewed portal source using the canonical installer. The additive migration adds four agent fields and the automatic receipt table; it does not change targets, jobs, enrollment identities or global configuration. S0 is pristine, S1 means the four columns exist but the receipt table is absent, and S2 is the exact complete schema. Drift/partial or unreceipted final state is refused by the normal apply path. Keep dispatch paused and obtain reviewed recovery; do not rerun arbitrary SQL or drop columns containing policy decisions.
+5. Seed only the owner's documented intentional exceptions before activation. Use the root-only `tools/deploy/seed_agent_update_hold.php` with the deployed portal root, fresh expected config SHA-256, tenant ID, device ID, exact hostname, current revision and reason. Default is dry run; `--apply` performs the verified mutation and its audit together. The helper refuses active automatic rollout and preserves an existing hold. It never modifies jobs or release targets. The private release handoff identifies the actual intentional exception; customer identity is not embedded in this migration.
+6. Independently verify the held device, reason, policy revision and audit. Verify its unresolved jobs and target are unchanged. Review other intended exceptions individually; never seed all null targets.
+7. Restore `enabled=true` and explicitly set `fleet_wide=true` only after S2, intentional holds and current signed publication pass review. Retain the currently approved public target and artifact pins. Check native scope/capability and publication before predicting which devices will update. A privately staged build remains unpublished until separately accepted.
+8. Verify actual enrollment/heartbeat responses, native admission/claim receipts, held-device refusals, unchanged signed artifacts and healthy normal application paths. Observe reported versions; offline devices remain pending until they check in. Record the actual source/config/release identities and release the owned locks.
+
+Example seed invocation shape (substitute verified private handoff values; no credentials belong on this command):
+
+```sh
+sudo php tools/deploy/seed_agent_update_hold.php \
+  --portal-root /srv/8west/apps/milepost/current \
+  --expect-config-sha256 VERIFIED_CONFIG_SHA256 \
+  --tenant-id TENANT_ID --agent-id DEVICE_ID --hostname EXACT_HOSTNAME \
+  --revision CURRENT_REVISION --reason 'Owner requested this device remain pending'
+# Review the dry-run result, then repeat the same verified arguments with --apply.
+```
+
+Rollback: stop update dispatch first. Restore verified prior source/config only while `enabled=false`; older source does not enforce the new hold fields. Keep the additive fields, receipts, audits and intentional holds. Do not reverse the migration or replay jobs. A full database restore requires its own impact review because later application writes may exist. An interrupted migration stays paused until the exact state and verified pre-DDL backup are reconciled. Rehearse recovery on a disposable database, not customer data.
+
+## Validation
+
+`portal/tests/agent_update_policy_mysql_test.php` runs actual enrollment/heartbeat/control endpoints and shared native code against an explicitly opted-in disposable MySQL database. It covers persistence, consumed selections, default new-device behavior, role/tenant/CSRF checks, publication trust, no downgrade, busy work, native capability floors, immutable retarget lineage, concurrent admission/hold/claim races and transaction rollback. Existing installer trust, native operations and endpoint safety suites remain required. The test is part of the full CI MySQL job. Container tests run on Coastline under the shared heavy-test flock, with isolated task containers/database and cleanup afterward.

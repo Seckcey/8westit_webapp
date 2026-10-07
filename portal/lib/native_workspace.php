@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/endpoint_view.php';
 require_once __DIR__ . '/native_view.php';
 require_once __DIR__ . '/inventory_view.php';
+require_once __DIR__ . '/update_policy_view.php';
 
 function mp_native_workspace(array $ctx): void
 {
@@ -104,6 +105,7 @@ function mp_native_workspace(array $ctx): void
           <?php foreach ($openAlerts as $alert): ?><article class="ep-alert-row"><h3><?= e(ucfirst($alert['severity'])) ?> · <?= e(mp_endpoint_alert_message($alert)) ?></h3><p class="ep-muted">Opened <?= mp_endpoint_time($alert['opened_at']) ?></p><?php if (($alert['metric_key'] ?? '') === 'disk_free_gb' && in_array($alert['instance'] ?? '', ['/boot','/boot/efi'],true)): ?><p>Boot partitions are small by design. Review their percentage used and the monitoring rule before treating low free space as a capacity problem.</p><?php endif; ?></article><?php endforeach; ?>
         </section>
       <?php else: ?>
+        <section class="ep-section" id="agent-update"><h2>Agent updates</h2><?php agent_update_policy_render($agent, ($user['role'] ?? '') === 'admin', $csrf); ?></section>
         <section class="ep-section"><h2>Device details</h2><dl class="ep-facts"><?php foreach (['Name'=>$name,'Client'=>$agent['client_name'],'Operating system'=>$os,'Milepost agent'=>$agent['agent_version'],'Model'=>$system['model']??null,'Processor'=>$inventory['cpu']['name']??null,'Last signed-in user'=>$agent['last_user']??null] as $label=>$value): ?><div><dt><?= e($label) ?></dt><dd><?= e(is_scalar($value) && $value !== '' ? (string)$value : 'Not reported') ?></dd></div><?php endforeach; ?></dl><p class="ep-muted"><?= $inventoryReceived ?> <?= $healthReceived ?></p></section>
         <?php if ($platform==='macos'): $macHealth=$inventory['macos_health']??[]; ?><section class="ep-section"><h2>Mac security settings</h2><p class="ep-muted">Reported with inventory <?= mp_endpoint_time($inventoryAt??null) ?>. These settings do not prove the Mac is fully protected.</p><dl class="ep-facts"><?php foreach(['filevault_enabled'=>'FileVault disk encryption','sip_enabled'=>'System Integrity Protection','application_firewall_enabled'=>'Application firewall'] as $key=>$label): ?><div><dt><?= e($label) ?></dt><dd><?= ($macHealth[$key]??null)===true?'On':(($macHealth[$key]??null)===false?'Off':'Not reported') ?></dd></div><?php endforeach; ?></dl></section><?php endif; ?>
         <section class="ep-section"><h2>Technical details</h2><details class="ep-disclosure"><summary>All filesystems</summary><?php mp_native_workspace_disks($data['disks'] ?? [], true); ?></details>
