@@ -13,8 +13,17 @@ function Write-EndpointProcessSnapshot {
 # Dot-sourcing exposes only the bounded metadata helper. No task is registered.
 if ($MyInvocation.InvocationName -eq '.') { return }
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'Seckcey/8westit_webapp' -or
-    $env:ImageOS -cne 'win25' -or [Environment]::OSVersion.Version.Build -lt 26100 -or $PSVersionTable.PSEdition -ne 'Desktop') {
+$guard = [ordered]@{
+    actions = $env:GITHUB_ACTIONS -ceq 'true'
+    hosted = $env:RUNNER_ENVIRONMENT -ceq 'github-hosted'
+    windows = $env:RUNNER_OS -ceq 'Windows'
+    repository = $env:GITHUB_REPOSITORY -ceq 'Seckcey/8westit_webapp'
+    image2025 = @('win25', 'win25-vs2026') -ccontains $env:ImageOS
+    build2025 = [Environment]::OSVersion.Version.Build -ge 26100
+    desktopPowerShell = $PSVersionTable.PSEdition -ceq 'Desktop'
+}
+if ($guard.Values -contains $false) {
+    Write-Host ('Disposable SYSTEM guard results: ' + ($guard | ConvertTo-Json -Compress))
     throw 'Actual SYSTEM storage checks are restricted to the disposable GitHub Windows 2025 runner and Windows PowerShell.'
 }
 if (-not $RuntimePath) { throw 'The verified pinned runtime is required.' }
