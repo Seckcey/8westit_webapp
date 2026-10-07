@@ -24,6 +24,38 @@ function Assert-PrivatePeerSigners([string]$Agent, [string]$Companion) {
     if ($Agent -cnotmatch '^[A-F0-9]{40}$' -or $Agent -cne $Companion) { throw 'Native peers must have exactly the same trusted signer.' }
 }
 
+function Assert-PrivateRuntimeProof($Proof) {
+    if ($Proof.sha256 -cne '9e7c59c05cc1ce5677b1f94e835b2ac038ca3be14504e78d558eacdb0ea3f55d' -or
+        $Proof.bytes -ne 326875440 -or $Proof.signatureStatus -cne 'Valid' -or $Proof.publisher -cne 'OpenAI OpCo, LLC' -or
+        $Proof.licenseSha256 -cne 'd17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc' -or
+        $Proof.noticeSha256 -cne '9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915') {
+        throw 'Actual upstream executable or notices differ from trusted main pins.'
+    }
+}
+
+function Get-PrivateRuntimeProof([string]$Executable, [string]$License, [string]$Notice) {
+    foreach ($path in @($Executable,$License,$Notice)) {
+        $file = Get-Item -LiteralPath $path
+        if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Runtime payload must be a regular file.' }
+    }
+    $signature = Get-AuthenticodeSignature -LiteralPath $Executable
+    $publisher = if ($null -ne $signature.SignerCertificate) { $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false) } else { '' }
+    $proof = [pscustomobject]@{
+        release='0.160.1';sourceCommit='d27764b82f7118f674371e6d6e76271d9d606edb'
+        sha256=(Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash.ToLowerInvariant()
+        bytes=(Get-Item -LiteralPath $Executable).Length;signatureStatus=[string]$signature.Status;publisher=$publisher
+        licenseSha256=(Get-FileHash -LiteralPath $License -Algorithm SHA256).Hash.ToLowerInvariant()
+        noticeSha256=(Get-FileHash -LiteralPath $Notice -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    Assert-PrivateRuntimeProof $proof
+    return $proof
+}
+
+function Assert-PrivateIconPins([string]$IconSha256, [string]$AvatarSha256) {
+    if ($IconSha256 -cne '1eafbdb0aa8ffccc2f91bbe5ef41539e3b0668a514b62932732efc95d7aed7eb' -or
+        $AvatarSha256 -cne '5aa937b51bf74a8b468f951cc813423377a80f821c02837fab1ab2d43681a422') { throw 'Reviewed icon source changed.' }
+}
+
 if ($MyInvocation.InvocationName -ne '.') {
     if (!$MainRoot -or !$CandidateRoot -or !$OutputDirectory) { throw 'Pinned source and private output paths are required.' }
     . (Join-Path $MainRoot 'agent/signing/Test-PrivateAcceptanceCandidate.ps1') -MainRoot $MainRoot -CandidateRoot $CandidateRoot
@@ -101,7 +133,10 @@ if ($MyInvocation.InvocationName -ne '.') {
     }
     & (Join-Path $CandidateRoot 'agent/Test-RustDeskInstaller.ps1') -Path $payload.RustDeskSetup `
         -ExpectedSha256 'F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2' | Out-Null
-    $runtimeProof = & (Join-Path $CandidateRoot 'agent/EndpointRuntime/Test-Runtime.ps1') -Path $payload.CodexRuntimeExe
+    # Trusted main measures actual files itself, independently of the candidate helper.
+    $runtimeProof = Get-PrivateRuntimeProof $payload.CodexRuntimeExe $payload.CodexRuntimeLicense $payload.CodexRuntimeNotice
+    Assert-PrivateIconPins (Get-FileHash -LiteralPath (Join-Path $CandidateRoot 'agent/WestyDesktop/westy.ico')).Hash.ToLowerInvariant() `
+        (Get-FileHash -LiteralPath (Join-Path $CandidateRoot 'portal/public/assets/img/westy-avatar.png')).Hash.ToLowerInvariant()
     & (Join-Path $CandidateRoot 'agent/installer/tests/Test-WestyIcon.ps1') -MsiPath $msi -ExePath $westy
     $null = Invoke-PrivateAcceptanceAdmission $MainRoot $CandidateRoot
     New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
@@ -109,14 +144,16 @@ if ($MyInvocation.InvocationName -ne '.') {
     foreach ($name in $receiptNames) { Copy-Item -LiteralPath (Join-Path $CandidateRoot "agent/dist/receipts/$name") -Destination $OutputDirectory }
     foreach ($entry in $payload.GetEnumerator()) { Copy-Item -LiteralPath $entry.Value -Destination $OutputDirectory }
     Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'private-candidate-source.tar') -Destination $OutputDirectory
+    Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'private-candidate-full-source.tar') -Destination $OutputDirectory
     $record = [ordered]@{
         kind='milepost-private-acceptance-artifact';targetComputer='8WV-FRANKIE';variant='Full'
         shippingRelease=$false;installationAuthorized=$false;repositoryPrivate=$true
         candidateCommit=$policy.candidateCommit;baseCommit=$policy.baseCommit;workflowMainCommit=$env:GITHUB_SHA
         runId=$env:GITHUB_RUN_ID;runAttempt=$env:GITHUB_RUN_ATTEMPT
-        sourceArchiveSha256=$policy.nativeSourceArchiveSha256;authorization=$policy
+        nativeSourceArchiveSha256=$policy.nativeSourceArchiveSha256;sourceArchiveSha256=$policy.milepost.sourceArchiveSha256
+        safeharborSourceCommit=$policy.safeharbor.candidateCommit;authorization=$policy
         artifacts=$proofs;packagedPayload=$payloadProof
-        executionRuntime=[ordered]@{release=$runtimeProof.Release;sha256=$runtimeProof.Sha256;bytes=$runtimeProof.Bytes;publisher=$runtimeProof.Publisher}
+        executionRuntime=$runtimeProof
         tools=[ordered]@{extractor=(Get-Item $sevenZip).VersionInfo.FileVersion;dotnet=([string](& dotnet --version));wix=([string](& wix --version))}
     }
     $record | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath (Join-Path $OutputDirectory 'private-acceptance-receipt.json') -Encoding utf8

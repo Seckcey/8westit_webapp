@@ -1,0 +1,131 @@
+# Private general-runtime signing admission
+
+This separate main-controlled adaptation admits one reviewed functional source pair
+for a private Full installer on **8WV-FRANKIE**. It does not modify that product
+candidate, authorize installation, publish a release, or change a fleet target.
+Historical private acceptance records and their original source identities remain
+unchanged.
+
+The committed policy starts with `signingAuthorized: false` and
+`executionApproval`, `backendReadyReceipt` and `expiresAtUtc` all null. CI uses
+synthetic approvals only inside refusal tests. No test enables the committed policy,
+obtains an OIDC signing identity, installs certificates, or dispatches signing.
+
+## Exact source boundary
+
+| Source | Reviewed baseline | Frozen candidate | Changed paths |
+|---|---|---|---:|
+| Milepost | `054210ee23b012eebfc807793c1643bba8faf363` | `ae18462e885dd60f3c90b4bcf59b1f42eda27017` | 105 |
+| Safeharbor | `e8009b62e9807296670f38727d4778f9d442bb51` | `c7c87f2a59e29cdd76e0a2c63a0bdd95c6bdbd26` | 28 |
+
+The installer contains agent **1.26.6**, MSI **1.26.6.0**, and companion **0.1.2**.
+Actual executable ProductVersion must also include the exact Milepost commit.
+
+`Test-PrivateAcceptanceCandidate.ps1` contains trusted constants independent of
+the mutable JSON policy: repository, base/head, counts, complete raw Git delta,
+full parent ancestry, full source archive and canonical inventory digests for each
+repository. Milepost's native archive is separately pinned. The JSON records every
+changed path, status, old/new mode and blob, new byte length and SHA-256, plus every
+reviewed ancestry line. Exact reviewed merges are allowed; an extra parent is not.
+The current changed paths all have new mode100644. The structural validator can
+parse ordinary100644/100755 files, but independent fixed hashes permit only the
+exact reviewed modes. Symlinks, renames, duplicates and traversal are refused.
+
+Inventory SHA-256 is UTF-8 without BOM: one row per recorded Git-order path,
+tab-separated `path,status,oldMode,newMode,oldBlob,newBlob,bytes,sha256`, each ending
+in LF. Raw delta and ancestry similarly use their exact ordered Git lines plus LF.
+Changing both an allowlist entry and matching candidate/digest cannot self-approve
+a different source because the checker constants remain independent.
+
+For the actual Milepost checkout, admission requires a clean exact HEAD, reviewed
+base ancestry, `git diff --raw --no-abbrev --no-renames BASE HEAD`, and
+`git rev-list --reverse --topo-order --parents BASE..HEAD`, then verifies actual full
+and native Git archives. Review archives used Windows Git line-ending conversion;
+archive creation explicitly pins `core.autocrlf=true` and `core.eol=crlf` to
+reproduce those exact bytes, independently of runner defaults. Git blob digests
+remain the original repository bytes. Safeharbor's complete fixed metadata is checked locally
+against trusted constants. The signing workflow does **not** fetch Safeharbor,
+authenticate to its repository, query its live CI, or claim backend deployment.
+Those remain release-owner evidence.
+
+## Readiness and authorization
+
+The release owner must complete and retain the paired backend release, protected
+schema receipts, actual runtime/cleanup/provider readiness, current staff AI
+material approval and authenticated server/service probes before enabling signing.
+The previous material approval is not inherited by a changed prompt/provider
+fingerprint. An installed v2 endpoint is not required to attest server readiness:
+signed installation and real user/SYSTEM/browser/native/background-alert acceptance
+follow signing and remain separate gates.
+
+`backendReadyReceipt` is a closed object with exactly:
+
+- `kind`: `westy-private-backend-readiness`.
+- `verifiedBy`: `codex:local:01a0d6b7-18cb-7741-bc4c-5189ff6a2b24`.
+- `verifiedAtUtc`: the root coordinator's actual verification instant in explicit
+  UTC, no future value and strictly less than24hours old at each admission.
+- `evidenceSha256`: lowercase64hex digest of the private readiness evidence.
+- `evidenceReference`: exactly `sha256:` followed by that same digest. No URL,
+  configuration, backup path, credential or customer data belongs here.
+- `milepostSourceCommit` and `safeharborSourceCommit`: exactly the frozen pair above.
+
+This is the coordinator's attestation, not a new human approval time and not proof
+independently fetched by the checker. The checker enforces structure, freshness
+and exact source identities; the coordinator remains accountable for real evidence.
+Keep any standing human authorization and its provenance truthful. Do not invent
+a recent human decision to satisfy a time window.
+
+The separate existing `executionApproval` record requires `approvedBy`,
+`approvedAtUtc` and `reference`; its explicit UTC approval/expiry window must be
+current and no longer than24hours. The release owner reviews any enabling commit,
+exact current main, candidate checks, private repository status and release lock
+before manually invoking the lane. A moved main, missing approval, stale readiness
+or unknown execution state holds signing. Disabled policy must keep all execution
+fields null.
+
+## Artifact verification and unchanged workflow boundary
+
+The lane remains manual and main-only, shares the existing release-signing
+concurrency group, and uses the existing `milepost-signing` environment and
+ArtifactSigning identity. Candidate checkouts use a literal frozen SHA; credentials
+are not persisted. Preflight has no signing identity. Admission runs before OIDC,
+again immediately before build, and during and after independent payload checks.
+No cross-repository token or broader permission is added.
+
+Trusted main measures the actual Codex executable and requires the original valid
+OpenAI OpCo, LLC signature,326875440bytes and SHA-256
+`9e7c59c05cc1ce5677b1f94e835b2ac038ca3be14504e78d558eacdb0ea3f55d`.
+It independently checks LICENSE
+`d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc`
+and NOTICE
+`9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915`.
+Candidate-provided assertions cannot substitute for these actual main-controlled
+measurements. The original upstream release is0.160.1, source
+`d27764b82f7118f674371e6d6e76271d9d606edb`.
+
+The receipt checks actual timestamped8WestVentures signatures and matching agent/
+companion signers, build/source versions, exactly the Full MSI variants, exact
+extracted payload inventory and byte equality, fixed RustDesk trust, and unchanged
+icon/mascot input hashes plus the pinned real PE/MSI resource inspector. Runtime,
+LICENSE and NOTICE are included in the exact MSI inventory. Extraction does not
+execute Windows Installer. The verified private output includes the Full MSI,
+payload/signing proofs and native/full source archives, retained privately for
+seven days, with `shippingRelease=false` and `installationAuthorized=false`.
+
+## Validation
+
+The frozen product passed full manual CI
+[37594991505](https://github.com/Seckcey/8westit_webapp/actions/runs/37594991505):
+Windows2025 native128 and actualSYSTEM60, Windows2022 native124 and agent919,
+database isolation, repository guards and unsigned installer upgrade/rollback and
+test-certificate readiness. Repository guards explicitly skipped23platform-specific
+tests (1592passed,0failed). Those are source/component results, not a signed or
+installed endpoint acceptance receipt.
+
+The adapter's PowerShell refusal tests cover changed source/mode/blob/archive/
+ancestry, mutually changed policy and delta, both repository inventories, missing/
+foreign/stale backend attestations, authorization windows, signature/publisher and
+runtime/notice/icon mismatches. Node workflow checks verify the unchanged manual
+and permission boundaries. Actual frozen-source archive and actual upstream-byte
+checks can run read-only without an approval, build, signing or install. Root
+reviews the adapter's own exact head and CI before normal integration.

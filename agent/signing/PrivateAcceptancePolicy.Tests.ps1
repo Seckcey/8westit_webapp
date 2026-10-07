@@ -18,12 +18,14 @@ function Policy {
     $p = Get-Content (Join-Path $PSScriptRoot 'private-acceptance-allowlist.json') -Raw | ConvertFrom-Json
     $p.signingAuthorized = $true
     $p.executionApproval = [pscustomobject]@{approvedBy='synthetic reviewer';approvedAtUtc='2026-10-04T00:00:00Z';reference='synthetic exact review'}
-    $p.backendReadyReceipt = 'synthetic backend receipt'
+    $p.backendReadyReceipt = [pscustomobject]@{kind='westy-private-backend-readiness';verifiedBy='codex:local:01a0d6b7-18cb-7741-bc4c-5189ff6a2b24';
+        verifiedAtUtc='2026-10-04T00:00:00Z';evidenceReference=('sha256:'+('a'*64));evidenceSha256=('a'*64);
+        milepostSourceCommit='ae18462e885dd60f3c90b4bcf59b1f42eda27017';safeharborSourceCommit='c7c87f2a59e29cdd76e0a2c63a0bdd95c6bdbd26'}
     $p.expiresAtUtc = '2026-10-04T02:00:00Z'
     return $p
 }
 function Context {
-    return @{CandidateSha='a0b53d50bee6450daa2bfcff7fd6652f7114b202';ExpectedMainSha=('1'*40);
+    return @{CandidateSha='ae18462e885dd60f3c90b4bcf59b1f42eda27017';ExpectedMainSha=('1'*40);
         RunSha=('1'*40);CurrentMainSha=('1'*40);EventName='workflow_dispatch';Ref='refs/heads/main';
         Repository='Seckcey/8westit_webapp';Confirmation='SIGN PRIVATE 8WV-FRANKIE ONLY';Now=[DateTimeOffset]'2026-10-04T01:00:00Z'}
 }
@@ -41,6 +43,8 @@ Check 'committed policy has a supported authorization lifecycle state' {
         # Validate the committed structure without making historical CI expire.
         # Only this fixture supplies Now; actual dispatch retains genuine UtcNow.
         $c.Now = ConvertTo-PrivateUtcTimestamp $p.executionApproval.approvedAtUtc
+        $verified = ConvertTo-PrivateUtcTimestamp $p.backendReadyReceipt.verifiedAtUtc
+        if ($verified -gt $c.Now) { $c.Now = $verified }
         Assert-PrivateAcceptancePolicy $p @c
     }
 }
@@ -141,29 +145,88 @@ foreach ($case in @(
 Check 'unknown policy field refused' {
     $p=Policy; $p | Add-Member NoteProperty allowAnything $true; $c=Context; Refuses { Assert-PrivateAcceptancePolicy $p @c }
 }
-function RawDelta($p) {
-    return @($p.files | ForEach-Object { ":$($_.oldMode) $($_.newMode) $($_.oldBlob) $($_.newBlob) $($_.status)`t$($_.path)" })
+foreach ($field in @('kind','targetComputer','variant','baseCommit','candidateCommit','agentVersion','msiVersion','companionVersion','nativeSourceArchiveSha256')) {
+    Check "singleton array policy $field refused without coercion" { $p=Policy; $p.$field=@($p.$field); $c=Context; Refuses { Assert-PrivateAcceptancePolicy $p @c } }
 }
-$parent='a0b53d50bee6450daa2bfcff7fd6652f7114b202 e68b28abfd0214a70d356af0dd9f1d43c1a7f427'
-Check 'exact fourteen reviewed blobs pass' { $p=Policy; Assert-PrivateDelta $p (RawDelta $p) $parent }
-Check 'extra path refused' { $p=Policy; Refuses { Assert-PrivateDelta $p (@(RawDelta $p)+':extra') $parent } }
-Check 'missing path refused' { $p=Policy; Refuses { Assert-PrivateDelta $p @((RawDelta $p)[0..12]) $parent } }
-Check 'changed blob refused' { $p=Policy; $d=RawDelta $p; $d[0]=$d[0].Replace($p.files[0].newBlob,('2'*40)); Refuses { Assert-PrivateDelta $p $d $parent } }
-Check 'executable mode refused' { $p=Policy; $d=RawDelta $p; $d[0]=$d[0].Replace(':100644 100644',':100644 100755'); Refuses { Assert-PrivateDelta $p $d $parent } }
-Check 'symlink mode refused' { $p=Policy; $p.files[0].newMode='120000'; Refuses { Assert-PrivateDelta $p (RawDelta $p) $parent } }
-Check 'traversal refused' { $p=Policy; $p.files[0].path='agent/../injected'; Refuses { Assert-PrivateDelta $p (RawDelta $p) $parent } }
-Check 'duplicate approved path refused' { $p=Policy; $p.files[0].path=$p.files[1].path; Refuses { Assert-PrivateDelta $p (RawDelta $p) $parent } }
-Check 'merge parent refused' { $p=Policy; Refuses { Assert-PrivateDelta $p (RawDelta $p) ($parent+' '+('2'*40)) } }
-Check 'rename refused' { $p=Policy; $p.files[0].status='R'; Refuses { Assert-PrivateDelta $p (RawDelta $p) $parent } }
+foreach ($version in @('2',[double]2,$true)) {
+    Check 'non-integer schema version refused without coercion' { $p=Policy; $p.schemaVersion=$version; $c=Context; Refuses { Assert-PrivateAcceptancePolicy $p @c } }
+}
+function RawDelta($p) {
+    return @($p.milepost.files | ForEach-Object { ":$($_.oldMode) $($_.newMode) $($_.oldBlob) $($_.newBlob) $($_.status)`t$($_.path)" })
+}
+Check 'exact 105 blobs with reviewed modes and merge ancestry pass' {
+    $p=Policy; Assert-PrivateDelta $p (RawDelta $p) $p.milepost.ancestry
+    if (@($p.milepost.files | Where-Object newMode -NE '100644').Count -or @($p.milepost.ancestry | Where-Object { ($_ -split ' ').Count -eq 3 }).Count -ne 2) { throw 'Fixture lost the actual reviewed modes or merge evidence.' }
+}
+Check 'extra candidate path refused' { $p=Policy; Refuses { Assert-PrivateDelta $p (@(RawDelta $p)+':extra') $p.milepost.ancestry } }
+Check 'missing candidate path refused' { $p=Policy; Refuses { Assert-PrivateDelta $p @((RawDelta $p)[0..103]) $p.milepost.ancestry } }
+Check 'changed actual blob refused' { $p=Policy; $d=RawDelta $p; $d[0]=$d[0].Replace($p.milepost.files[0].newBlob,('2'*40)); Refuses { Assert-PrivateDelta $p $d $p.milepost.ancestry } }
+Check 'changed actual mode refused' { $p=Policy; $d=RawDelta $p; $d[0]=$d[0].Replace(':100644 100644',':100644 100755'); Refuses { Assert-PrivateDelta $p $d $p.milepost.ancestry } }
+Check 'unreviewed ancestor refused' { $p=Policy; $a=@($p.milepost.ancestry); $a[0]=$a[0].Replace(($a[0] -split ' ')[0],('2'*40)); Refuses { Assert-PrivateDelta $p (RawDelta $p) $a } }
+Check 'missing merge parent refused' { $p=Policy; $a=@($p.milepost.ancestry); $a[1]=($a[1] -split ' ')[0..1] -join ' '; Refuses { Assert-PrivateDelta $p (RawDelta $p) $a } }
+foreach ($repo in @('milepost','safeharbor')) {
+    Check "$repo full inventory passes its independent trusted pins" { $p=Policy; Assert-PrivateSourceInventory $p.$repo $repo }
+    foreach ($field in @('path','status','oldMode','newMode','oldBlob','newBlob','sha256')) {
+        Check "$repo singleton array $field cannot retain an accepted interpolated inventory digest" {
+            $p=Policy; $p.$repo.files[0].$field=@($p.$repo.files[0].$field)
+            Refuses { Assert-PrivateSourceInventory $p.$repo $repo }
+        }
+    }
+    foreach ($field in @('oldMode','newMode')) {
+        Check "$repo numeric $field refused without string coercion" {
+            $p=Policy; $p.$repo.files[0].$field=[int]$p.$repo.files[0].$field
+            Refuses { Assert-PrivateSourceInventory $p.$repo $repo }
+        }
+    }
+    foreach ($field in @('baseCommit','candidateCommit','rawDeltaSha256','ancestrySha256','sourceArchiveSha256','inventorySha256','repository')) {
+        Check "$repo changed $field refused" { $p=Policy; $p.$repo.$field='changed'; Refuses { Assert-PrivateSourceInventory $p.$repo $repo } }
+    }
+    foreach ($case in @(@('newMode','120000'),@('newMode','100755'),@('oldMode','100755'),@('newBlob',('2'*40)),@('sha256',('2'*64)),@('bytes',1),@('status','R'),@('path','agent/../injected'))) {
+        Check "$repo mutually changed policy and delta $($case[0]) refused" {
+            $p=Policy; $p.$repo.files[0].($case[0])=$case[1]
+            Refuses { Assert-PrivateSourceInventory $p.$repo $repo }
+            if ($repo -ceq 'milepost') { Refuses { Assert-PrivateDelta $p (RawDelta $p) $p.milepost.ancestry } }
+        }
+    }
+    Check "$repo recomputed mutable pins cannot bless changed inventory" {
+        $p=Policy; $p.$repo.files[0].newBlob='2'*40
+        $p.$repo.rawDeltaSha256=Get-PrivateLinesSha256 @($p.$repo.files | ForEach-Object { ":$($_.oldMode) $($_.newMode) $($_.oldBlob) $($_.newBlob) $($_.status)`t$($_.path)" })
+        $p.$repo.inventorySha256=Get-PrivateLinesSha256 @($p.$repo.files | ForEach-Object { "$($_.path)`t$($_.status)`t$($_.oldMode)`t$($_.newMode)`t$($_.oldBlob)`t$($_.newBlob)`t$($_.bytes)`t$($_.sha256)" })
+        Refuses { Assert-PrivateSourceInventory $p.$repo $repo }
+    }
+    Check "$repo duplicate path refused" { $p=Policy; $p.$repo.files[0].path=$p.$repo.files[1].path; Refuses { Assert-PrivateSourceInventory $p.$repo $repo } }
+    Check "$repo altered policy ancestry refused" { $p=Policy; $p.$repo.ancestry[0]=('2'*40)+' '+('3'*40); Refuses { Assert-PrivateSourceInventory $p.$repo $repo } }
+    Check "$repo extra record field refused" { $p=Policy; $p.$repo.files[0] | Add-Member NoteProperty bypass $true; Refuses { Assert-PrivateSourceInventory $p.$repo $repo } }
+}
+foreach ($case in @(@('kind','other'),@('verifiedBy','human'),@('verifiedBy','codex:local:other'),@('verifiedAtUtc','2026-10-04T01:00:01Z'),
+    @('verifiedAtUtc','2026-10-03T01:00:00Z'),@('verifiedAtUtc','2026-10-04T00:00:00-07:00'),@('evidenceSha256',('A'*64)),
+    @('evidenceReference','https://example.test/private'),@('evidenceReference','secret-containing-reference'),@('evidenceReference',('sha256:'+('b'*64))),
+    @('milepostSourceCommit',('2'*40)),@('safeharborSourceCommit',('2'*40)))) {
+    Check "backend attestation refuses $($case[0])/$($case[1])" { $p=Policy; $p.backendReadyReceipt.($case[0])=$case[1]; $c=Context; Refuses { Assert-PrivateAcceptancePolicy $p @c } }
+}
+foreach ($field in @('kind','verifiedBy','verifiedAtUtc','evidenceReference','evidenceSha256','milepostSourceCommit','safeharborSourceCommit')) {
+    Check "backend attestation missing $field refused" { $p=Policy; $p.backendReadyReceipt.PSObject.Properties.Remove($field); $c=Context; Refuses { Assert-PrivateAcceptancePolicy $p @c } }
+}
+Check 'backend attestation unknown field refused' { $p=Policy; $p.backendReadyReceipt | Add-Member NoteProperty liveProof $true; $c=Context; Refuses { Assert-PrivateAcceptancePolicy $p @c } }
+foreach ($field in @('kind','verifiedBy','evidenceReference','evidenceSha256','milepostSourceCommit','safeharborSourceCommit')) {
+    Check "backend attestation array-valued $field refused" { $p=Policy; $p.backendReadyReceipt.$field=@($p.backendReadyReceipt.$field); $c=Context; Refuses { Assert-PrivateAcceptancePolicy $p @c } }
+}
+Check 'backend freshness boundary measured independently of execution approval' {
+    $p=Policy; $now=[DateTimeOffset]'2026-10-04T00:00:00Z'
+    Assert-PrivateBackendAttestation $p.backendReadyReceipt $now
+    Assert-PrivateBackendAttestation $p.backendReadyReceipt $now.AddHours(24).AddTicks(-1)
+    Refuses { Assert-PrivateBackendAttestation $p.backendReadyReceipt $now.AddHours(24) }
+    Refuses { Assert-PrivateBackendAttestation $p.backendReadyReceipt $now.AddTicks(-1) }
+}
 function Proof {
     return [pscustomobject]@{mode='Production';signingProvider='ArtifactSigning';allVerified=$true;
-        buildCommitSha='a0b53d50bee6450daa2bfcff7fd6652f7114b202';artifacts=@([pscustomobject]@{
+        buildCommitSha='ae18462e885dd60f3c90b4bcf59b1f42eda27017';artifacts=@([pscustomobject]@{
             filename='EightWestAgent.exe';sha256=('a'*64);fileSizeBytes=123;certificateThumbprint=('A'*40);
             signingProvider='ArtifactSigning';signatureDigestAlgorithm='SHA256';verificationResult='verified';
             timestampTimeUtc='2026-10-04T01:00:00Z';timestampAuthority='http://timestamp.acs.microsoft.com'})}
 }
 function Signature { return [pscustomobject]@{Status='Valid';TimestampPresent=$true;Publisher='8 West Ventures, LLC';Thumbprint=('A'*40)} }
-function ValidateProof($p,$s) { Assert-PrivateArtifactProof $p $s ('a'*64) 123 'a0b53d50bee6450daa2bfcff7fd6652f7114b202' 'EightWestAgent.exe' }
+function ValidateProof($p,$s) { Assert-PrivateArtifactProof $p $s ('a'*64) 123 'ae18462e885dd60f3c90b4bcf59b1f42eda27017' 'EightWestAgent.exe' }
 Check 'synthetic actual signature and receipt agree' { ValidateProof (Proof) (Signature) }
 foreach ($case in @(@('sha256',('b'*64)),@('fileSizeBytes',124),@('certificateThumbprint',('B'*40)),@('signatureDigestAlgorithm','SHA1'),@('timestampTimeUtc',''),@('verificationResult','unknown'))) {
     Check "artifact refuses changed $($case[0])" { $p=Proof; $p.artifacts[0].($case[0])=$case[1]; Refuses { ValidateProof $p (Signature) } }
@@ -174,4 +237,15 @@ Check 'invalid actual trust refused' { $s=Signature; $s.Status='UnknownError'; R
 Check 'wrong actual publisher refused' { $s=Signature; $s.Publisher='Other'; Refuses { ValidateProof (Proof) $s } }
 Check 'different native peers refused' { Refuses { Assert-PrivatePeerSigners ('A'*40) ('B'*40) } }
 Check 'matching native peers accepted' { Assert-PrivatePeerSigners ('A'*40) ('A'*40) }
+function RuntimeProof {
+    return [pscustomobject]@{sha256='9e7c59c05cc1ce5677b1f94e835b2ac038ca3be14504e78d558eacdb0ea3f55d';bytes=326875440;signatureStatus='Valid';publisher='OpenAI OpCo, LLC';
+        licenseSha256='d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc';noticeSha256='9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915'}
+}
+Check 'exact upstream artifact and notice proof passes trusted main' { Assert-PrivateRuntimeProof (RuntimeProof) }
+foreach ($case in @(@('sha256',('a'*64)),@('bytes',326875441),@('signatureStatus','UnknownError'),@('publisher','Other'),@('licenseSha256',('b'*64)),@('noticeSha256',('b'*64)))) {
+    Check "upstream proof rejects changed $($case[0])" { $p=RuntimeProof; $p.($case[0])=$case[1]; Refuses { Assert-PrivateRuntimeProof $p } }
+}
+Check 'exact reviewed icon and mascot pins pass' { Assert-PrivateIconPins '1eafbdb0aa8ffccc2f91bbe5ef41539e3b0668a514b62932732efc95d7aed7eb' '5aa937b51bf74a8b468f951cc813423377a80f821c02837fab1ab2d43681a422' }
+Check 'changed icon refused' { Refuses { Assert-PrivateIconPins ('a'*64) '5aa937b51bf74a8b468f951cc813423377a80f821c02837fab1ab2d43681a422' } }
+Check 'changed mascot refused' { Refuses { Assert-PrivateIconPins '1eafbdb0aa8ffccc2f91bbe5ef41539e3b0668a514b62932732efc95d7aed7eb' ('a'*64) } }
 Write-Host "$script:Count private acceptance policy checks passed. No signing or trust changes."
