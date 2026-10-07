@@ -84,7 +84,7 @@ foreach (['clients','users','policies','policy_assignments','script_schedules','
           'managed_customer_identity_outbox','managed_customer_outbox','westy_failure_outbox','westy_provider_health',
           'android_devices','android_device_operations','android_enrollment_sessions','android_enterprise_mappings',
           'android_enterprise_signups','android_policy_revisions','android_security_alerts',
-          'native_job_requests','native_telemetry_latest',
+          'agent_auto_updates','native_job_requests','native_telemetry_latest',
           'scripts','tool_actions','network_collectors','network_credential_receipts',
           'network_alert_deliveries','network_alert_policies','network_alerts',
           'network_credential_tests','network_credentials',
