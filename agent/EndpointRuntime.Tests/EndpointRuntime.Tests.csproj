@@ -6,5 +6,6 @@
     <Compile Include="../EndpointRuntime/CodexExecutionRuntime.cs" Link="CodexExecutionRuntime.cs" />
     <Compile Include="../EndpointRuntime/TerminalExecution.cs" Link="TerminalExecution.cs" />
     <Compile Include="../EndpointRuntime/TerminalPeer.cs" Link="TerminalPeer.cs" />
+    <Compile Include="../EndpointRuntime/TerminalStorage.cs" Link="TerminalStorage.cs" />
   </ItemGroup>
 </Project>

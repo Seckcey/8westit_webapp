@@ -7,6 +7,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Security.Cryptography;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Web.Script.Serialization;
 using EightWest.Endpoint;
 
@@ -197,19 +199,286 @@ internal static class Program
         using (var sha = SHA256.Create()) return TerminalGrant.Parse(payload,
             BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(TerminalExecution.Contract + "\n" + payload))).Replace("-", "").ToLowerInvariant(), now, 0);
     }
+    private static RawSecurityDescriptor StoragePolicy(string owner, params GenericAce[] entries)
+    {
+        var acl = new RawAcl(2, entries.Length);
+        for (var i = 0; i < entries.Length; i++) acl.InsertAce(i, entries[i]);
+        return new RawSecurityDescriptor(ControlFlags.DiscretionaryAclPresent | ControlFlags.DiscretionaryAclProtected,
+            new SecurityIdentifier(owner), null, null, acl);
+    }
+    private static CommonAce StorageAce(string sid, int rights, AceFlags flags = AceFlags.None, AceQualifier qualifier = AceQualifier.AccessAllowed)
+        => new CommonAce(flags, qualifier, rights, new SecurityIdentifier(sid), false, null);
+    private static void StoragePolicyChecks(string sid)
+    {
+        const string other = "S-1-5-21-1-2-3-4444", everyone = "S-1-1-0";
+        var full = (int)FileSystemRights.FullControl;
+        var inherited = AceFlags.ContainerInherit | AceFlags.ObjectInherit;
+        Check(TerminalStorage.AcceptsPolicy(StoragePolicy(sid, StorageAce(sid, full, inherited)), sid, true), "private storage accepts exactly its current owner and protected inheritable full-control ACE");
+        Check(!TerminalStorage.AcceptsPolicy(StoragePolicy(other, StorageAce(sid, full, inherited)), sid, true), "private storage refuses a different owner even with current-user full control");
+        foreach (var right in new[] { (int)FileSystemRights.Delete, (int)FileSystemRights.DeleteSubdirectoriesAndFiles,
+            (int)FileSystemRights.ChangePermissions, (int)FileSystemRights.TakeOwnership, (int)FileSystemRights.WriteAttributes,
+            (int)FileSystemRights.WriteExtendedAttributes, 0x10000000, 0x40000000 })
+        {
+            var bad = StoragePolicy(sid, StorageAce(sid, full), StorageAce(everyone, right));
+            Check(!TerminalStorage.AcceptsPolicy(bad, sid, false), "ancestor refuses untrusted mutation right " + right);
+            var denied = StoragePolicy(sid, StorageAce(everyone, right, qualifier: AceQualifier.AccessDenied), StorageAce(everyone, right));
+            Check(!TerminalStorage.AcceptsPolicy(denied, sid, false), "ancestor never relies on a deny to excuse unsafe allow " + right);
+        }
+        Check(TerminalStorage.AcceptsPolicy(StoragePolicy("S-1-5-18", StorageAce(everyone,
+            (int)(FileSystemRights.ReadAndExecute | FileSystemRights.CreateDirectories | FileSystemRights.CreateFiles))), sid, false),
+            "common machine ancestor may retain ordinary read and create-child rights");
+        Check(TerminalStorage.AcceptsPolicy(StoragePolicy(sid, StorageAce(everyone, full, inherited | AceFlags.InheritOnly)), sid, false), "inherit-only rights do not apply to an existing ancestor");
+        Check(TerminalStorage.AcceptsPolicy(StoragePolicy(sid, StorageAce("S-1-3-4", full)), sid, false), "OWNER RIGHTS is evaluated against the actual trusted owner");
+        Check(!TerminalStorage.AcceptsPolicy(StoragePolicy(other, StorageAce("S-1-3-4", full)), sid, false), "OWNER RIGHTS cannot make an untrusted owner safe");
+        Check(!TerminalStorage.AcceptsPolicy(StoragePolicy(sid, StorageAce("S-1-3-0", full)), sid, false), "effective CREATOR OWNER is never blindly trusted");
+        Check(!TerminalStorage.AcceptsPolicy(new RawSecurityDescriptor(ControlFlags.DiscretionaryAclPresent,
+            new SecurityIdentifier(sid), null, null, null), sid, false), "null DACL refuses instead of treating unrestricted access as empty");
+        var callback = new CommonAce(AceFlags.None, AceQualifier.AccessAllowed, full, new SecurityIdentifier(sid), true, new byte[4]);
+        Check(!TerminalStorage.AcceptsPolicy(StoragePolicy(sid, callback), sid, false), "uninterpreted callback ACE refuses");
+        var objectAce = new ObjectAce(AceFlags.None, AceQualifier.AccessAllowed, full, new SecurityIdentifier(sid), ObjectAceFlags.None, Guid.Empty, Guid.Empty, false, null);
+        Check(!TerminalStorage.AcceptsPolicy(StoragePolicy(sid, objectAce), sid, false), "uninterpreted object ACE refuses");
+        Check(!TerminalStorage.AcceptsPolicy(StoragePolicy(sid, StorageAce(sid, full, inherited), StorageAce(everyone, (int)FileSystemRights.Read)), sid, true), "private child never adopts a broader existing DACL");
+        foreach (var machine in new[] { "S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464" })
+            Check(TerminalStorage.AcceptsPolicy(StoragePolicy(machine, StorageAce(machine, full)), "S-1-5-18", false), "SYSTEM policy accepts trusted machine ancestor " + machine);
+        Check(!TerminalStorage.AcceptsPolicy(StoragePolicy(other, StorageAce(other, full)), "S-1-5-18", false), "SYSTEM policy rejects an ordinary-user-owned ancestor");
+    }
+    private static string StorageAcl(string path) => Directory.GetAccessControl(path, AccessControlSections.Owner | AccessControlSections.Access)
+        .GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Access);
+    private static void SyntheticJunction(string path, string target)
+    {
+        var command = Command("$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path '" + path.Replace("'", "''")
+            + "' -Target '" + target.Replace("'", "''") + "' | Out-Null");
+        using (var child = Process.Start(new ProcessStartInfo(command[0], string.Join(" ", command.Skip(1)))
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }))
+        {
+            if (!child.WaitForExit(10000)) { child.Kill(); throw new TimeoutException("synthetic junction creation did not finish"); }
+            if (child.ExitCode != 0) throw new IOException("synthetic junction creation failed");
+        }
+    }
+    private static bool StorageRefuses(string path)
+    {
+        try { using (TerminalStorage.Open(path, Guid.NewGuid().ToString("N"))) { } return false; }
+        catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is InvalidOperationException) { return true; }
+    }
+    private static bool StorageRenameRefuses(string path)
+    {
+        try { Directory.Move(path, path + "-replaced"); Directory.Move(path + "-replaced", path); return false; }
+        catch (IOException) { return Directory.Exists(path) && !Directory.Exists(path + "-replaced"); }
+    }
+    private static Process HoldSyntheticExecutor(string executable, DateTime startedAt)
+    {
+        Process selected = null;
+        try
+        {
+            foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(executable)))
+            {
+                var keep = false;
+                try
+                {
+                    if (!RuntimeProcessMatches(() => process.MainModule?.FileName, () => process.HasExited, executable)) continue;
+                    if (selected != null) throw new IOException("Synthetic executor identity is not unique");
+                    if (process.Handle == IntPtr.Zero || process.HasExited || process.StartTime.ToUniversalTime() < startedAt.AddSeconds(-1))
+                        throw new IOException("Synthetic executor is not a new live process from this fixture");
+                    selected = process; keep = true;
+                }
+                finally { if (!keep) process.Dispose(); }
+            }
+            if (selected == null) throw new IOException("Synthetic executor identity was not found");
+            return selected;
+        }
+        catch { selected?.Dispose(); throw; }
+    }
+    private static async Task StorageChecks(string executable, string root, bool system)
+    {
+        using var token = WindowsIdentity.GetCurrent();
+        Check(token.IsSystem == system, "actual storage test identity is " + (system ? "SYSTEM" : "current non-SYSTEM user"));
+        StoragePolicyChecks(token.User.Value);
+        foreach (var invalid in new[] { @"C:relative", @"\relative", @"\\localhost\admin$\westy", @"\\?\C:\westy", @"C:\westy:stream" })
+            Check(StorageRefuses(invalid), "storage refuses nonlocal, nonabsolute or alternate-stream path syntax " + invalid);
+        var missingParent = Path.Combine(root, "missing-app-parent");
+        Check(StorageRefuses(Path.Combine(missingParent, "Terminal")) && !Directory.Exists(missingParent),
+            "missing application parent refuses without creating an unchecked hierarchy");
+        var canary = Path.Combine(root, "outside-canary"); Directory.CreateDirectory(canary);
+        var canaryFile = Path.Combine(canary, "unchanged.txt"); File.WriteAllText(canaryFile, "synthetic outside bytes");
+        var canaryAcl = StorageAcl(canary);
+        var permissive = Path.Combine(root, "permissive"); Directory.CreateDirectory(permissive);
+        var security = Directory.GetAccessControl(permissive);
+        security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier("S-1-1-0"), FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        Directory.SetAccessControl(permissive, security); // Test-owned preplant only.
+        var before = StorageAcl(permissive);
+        Check(StorageRefuses(permissive) && StorageAcl(permissive) == before && Directory.GetFileSystemEntries(permissive).Length == 0,
+            "permissive preplanted terminal directory is refused without ACL adoption or child writes");
+        Check(StorageRefuses(Path.Combine(permissive, "child")) && !Directory.Exists(Path.Combine(permissive, "child")) && StorageAcl(permissive) == before,
+            "permissive ancestor refuses before any child is created");
+        if (system)
+        {
+            var wrongOwner = Path.Combine(root, "wrong-owner");
+            var wrongSecurity = new DirectorySecurity(); wrongSecurity.SetAccessRuleProtection(true, false);
+            wrongSecurity.SetOwner(new SecurityIdentifier("S-1-5-32-544"));
+            wrongSecurity.AddAccessRule(new FileSystemAccessRule(token.User, FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            Directory.CreateDirectory(wrongOwner, wrongSecurity);
+            before = StorageAcl(wrongOwner);
+            Check(StorageRefuses(wrongOwner) && StorageAcl(wrongOwner) == before && Directory.GetFileSystemEntries(wrongOwner).Length == 0,
+                "actual differently owned private preplant is untouched by SYSTEM refusal");
+        }
+        var link = Path.Combine(root, "junction");
+        try
+        {
+            SyntheticJunction(link, canary);
+            Check(StorageRefuses(link) && StorageRefuses(Path.Combine(link, "child"))
+                && StorageAcl(canary) == canaryAcl && File.ReadAllText(canaryFile) == "synthetic outside bytes"
+                && Directory.GetFileSystemEntries(canary).Length == 1, "junction child and ancestor refuse without outside ACL or byte changes");
+        }
+        finally { if (Directory.Exists(link)) Directory.Delete(link, false); }
+        foreach (var component in new[] { "Receipts", "Runtime", "action" })
+        {
+            var privateRoot = Path.Combine(root, "preplant-" + component);
+            var privateId = Guid.NewGuid().ToString("N");
+            using (TerminalStorage.Open(privateRoot, privateId)) { }
+            var child = component == "action" ? Path.Combine(privateRoot, "Runtime", privateId) : Path.Combine(privateRoot, component);
+            var childSecurity = Directory.GetAccessControl(child);
+            childSecurity.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier("S-1-1-0"), FileSystemRights.Read, AccessControlType.Allow));
+            Directory.SetAccessControl(child, childSecurity); // Exact synthetic preplant only.
+            before = StorageAcl(child);
+            var entries = Directory.GetFileSystemEntries(child);
+            var refused = false;
+            try { using (TerminalStorage.Open(privateRoot, privateId)) { } }
+            catch (InvalidOperationException) { refused = true; }
+            Check(refused && StorageAcl(child) == before && entries.SequenceEqual(Directory.GetFileSystemEntries(child)),
+                "existing " + component + " with broader ACL refuses without adoption or writes");
+            // Every removed object is this fixture's empty, known private child.
+            if (component == "Runtime") Directory.Delete(Path.Combine(child, privateId), false);
+            Directory.Delete(child, false);
+            try
+            {
+                SyntheticJunction(child, canary);
+                refused = false;
+                try { using (TerminalStorage.Open(privateRoot, privateId)) { } }
+                catch (InvalidOperationException) { refused = true; }
+                Check(refused && StorageAcl(canary) == canaryAcl && File.ReadAllText(canaryFile) == "synthetic outside bytes"
+                    && Directory.GetFileSystemEntries(canary).Length == 1, "junction in private " + component + " refuses without outside changes");
+            }
+            finally { if (Directory.Exists(child)) Directory.Delete(child, false); }
+        }
+        var refusedMarker = Path.Combine(root, "refused-command.txt"); var refusedStarts = 0; var refusedStops = 0;
+        var refusedGrant = Grant("[IO.File]::WriteAllText('" + refusedMarker.Replace("'", "''") + "','unexpected')", root, system ? "system" : "user");
+        using (var peer = new TerminalPeer(executable, permissive, (operation, data, cancel) =>
+        {
+            if (operation == "terminal_poll") return Task.FromResult(new TerminalReply { State = "claimed", Grant = refusedGrant });
+            if (operation == "terminal_start") refusedStarts++;
+            if (operation == "terminal_stop") refusedStops++;
+            return Task.FromResult(new TerminalReply { State = "stopped" });
+        }))
+            Check(await peer.RunOnce(null, null, CancellationToken.None) == "cancelled" && refusedStarts == 0 && refusedStops == 1
+                && !File.Exists(refusedMarker) && Directory.GetFileSystemEntries(permissive).Length == 0,
+                "unsafe storage refuses before authenticated start, receipt creation and command effects while settling the claim");
+        var store = Path.Combine(root, "private"); var grant = Grant("Write-Output 'private-storage-runtime'", root, system ? "system" : "user");
+        using (var lease = TerminalStorage.Open(store, grant.action_id))
+        {
+            lease.Claim(grant);
+            Check(File.ReadAllText(Path.Combine(store, "Receipts", grant.action_id + ".receipt")) == grant.fingerprint + "\n" + grant.expires_at + "\n",
+                "fresh private storage writes only immutable receipt identity");
+            var duplicateRefused = false;
+            try { lease.Claim(grant); } catch (IOException) { duplicateRefused = true; }
+            Check(duplicateRefused, "held private receipt cannot replay through CreateNew");
+            var replacementRefused = await Task.Run(() => StorageRenameRefuses(store));
+            Check(replacementRefused && Directory.Exists(store) && !Directory.Exists(store + "-replaced"), "held directory identity blocks concurrent rename and junction replacement");
+            Process executedRuntime = null;
+            var executionStartedAt = DateTime.UtcNow;
+            try
+            {
+                var result = await new TerminalExecution(executable, lease.RuntimeDirectory).Execute(grant, (progress, cancellation) =>
+                {
+                    if (executedRuntime == null) executedRuntime = HoldSyntheticExecutor(executable, executionStartedAt);
+                    return Task.FromResult(new TerminalControl { state = "running" });
+                }, CancellationToken.None);
+                Check(result.state == "completed" && result.exit_code == 0 && result.stdout.Contains("private-storage-runtime")
+                    && executedRuntime != null && executedRuntime.WaitForExit(1000),
+                    "actual runtime completes and its held executor exits with the private directory lease held under " + (system ? "SYSTEM" : "current user"));
+            }
+            finally { executedRuntime?.Dispose(); }
+        }
+        Directory.Move(store, store + "-released"); Directory.Move(store + "-released", store);
+        Check(Directory.Exists(store), "disposing the storage lease releases all directory handles");
+        using (var reused = TerminalStorage.Open(store, Guid.NewGuid().ToString("N")))
+            Check(Directory.Exists(reused.RuntimeDirectory), "existing exact private storage remains usable for a fresh action");
+        var peerStore = Path.Combine(root, "peer-storage"); var startHeld = false; var finalHeld = false; var stopHeld = false;
+        var peerGrant = Grant("Write-Output 'lease-through-stop'", root, system ? "system" : "user");
+        var peerHome = Path.Combine(peerStore, "Runtime", peerGrant.action_id); var serializer = new JavaScriptSerializer();
+        Process peerRuntime = null; Exception peerCallbackFailure = null;
+        var peerStartedAt = DateTime.UtcNow;
+        try
+        {
+            using (var peer = new TerminalPeer(executable, peerStore, (operation, data, cancel) =>
+            {
+                if (operation == "terminal_poll") return Task.FromResult(new TerminalReply { State = "claimed", Grant = peerGrant });
+                if (operation == "terminal_start") { startHeld = StorageRenameRefuses(peerHome); return Task.FromResult(new TerminalReply { State = "running" }); }
+                if (operation == "terminal_stop") { stopHeld = StorageRenameRefuses(peerHome); return Task.FromResult(new TerminalReply { State = "stopped" }); }
+                var progress = serializer.ConvertToType<TerminalProgress>(serializer.Deserialize<Dictionary<string, object>>(serializer.Serialize(data))["progress"]);
+                if (progress.state == "running" && peerRuntime == null)
+                {
+                    try { peerRuntime = HoldSyntheticExecutor(executable, peerStartedAt); }
+                    catch (Exception error) { peerCallbackFailure = error; throw; }
+                }
+                if (progress.state == "completed") finalHeld = StorageRenameRefuses(peerHome) && progress.exit_code == 0 && progress.stdout.Contains("lease-through-stop");
+                return Task.FromResult(new TerminalReply { State = progress.state });
+            }))
+            {
+                var peerResult = await peer.RunOnce(null, null, CancellationToken.None);
+                if (peerResult != "completed" || !startHeld || !finalHeld || !stopHeld)
+                    Console.Error.WriteLine("Synthetic storage peer: state=" + peerResult + " startHeld=" + startHeld + " finalHeld=" + finalHeld
+                        + " stopHeld=" + stopHeld + " executorHeld=" + (peerRuntime != null) + " callbackFailure=" + peerCallbackFailure);
+                Check(peerResult == "completed" && startHeld && finalHeld && stopHeld,
+                    "native peer retains the action directory lease through start, actual final receipt and Stop under " + (system ? "SYSTEM" : "current user"));
+            }
+            Check(peerRuntime != null && peerRuntime.WaitForExit(1000) && !StorageRenameRefuses(peerHome),
+                "native peer releases storage handles after Stop and the exact held executor exits");
+        }
+        finally { peerRuntime?.Dispose(); }
+        Check(StorageAcl(canary) == canaryAcl && File.ReadAllText(canaryFile) == "synthetic outside bytes", "storage test leaves outside canary ACL and bytes unchanged");
+    }
     private static async Task Run(string[] args)
     {
+        if (args.Length == 3 && args[1] == "--storage-system")
+        {
+            var systemRoot = Path.GetFullPath(args[2]);
+            if (!string.Equals(Path.GetDirectoryName(systemRoot), Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), StringComparison.OrdinalIgnoreCase)
+                || !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(systemRoot), "^westy-storage-ci-[a-f0-9]{32}$"))
+                throw new InvalidOperationException("Invalid disposable SYSTEM fixture root");
+            using (var token = WindowsIdentity.GetCurrent()) if (!token.IsSystem) throw new InvalidOperationException("SYSTEM fixture requires actual SYSTEM identity");
+            var cases = Path.Combine(systemRoot, "cases");
+            var casesLease = TerminalStorage.Open(cases, Guid.NewGuid().ToString("N"));
+            Exception systemFailure = null;
+            try
+            {
+                await StorageChecks(Path.GetFullPath(args[0]), cases, true);
+                using (var result = new StreamWriter(new FileStream(Path.Combine(systemRoot, "result.json"), FileMode.CreateNew, FileAccess.Write, FileShare.None)))
+                    result.Write(new JavaScriptSerializer().Serialize(new { system = true, assertions = checks, passed = true }));
+            }
+            catch (Exception error) { systemFailure = error; throw; }
+            finally
+            {
+                casesLease.Dispose();
+                try { Directory.Delete(cases, true); }
+                catch (Exception cleanup) { Console.Error.WriteLine("SYSTEM fixture cleanup failed: " + cleanup); if (systemFailure == null) throw; }
+            }
+            return;
+        }
         if (args.Length < 1 || args.Length > 2 || !File.Exists(args[0])) throw new ArgumentException("Pass the official pinned Codex executable path and optional required TTY capability.");
         if (args.Length == 2)
         {
             if (args[1] != "--tty-required" && args[1] != "--tty-unavailable") throw new ArgumentException("Invalid required TTY capability.");
             Check(CodexExecutionRuntime.SupportsTty == (args[1] == "--tty-required"), "actual Windows TTY API capability matches this required CI lane");
         }
-        var root = Path.Combine(Path.GetTempPath(), "westy-executor-test-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
+        var fixtureParent = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var root = Path.Combine(fixtureParent, ".westy-executor-test-" + Guid.NewGuid().ToString("N"));
+        var fixtureLease = TerminalStorage.Open(root, Guid.NewGuid().ToString("N"));
         Exception primaryFailure = null;
         try
         {
+            await StorageChecks(Path.GetFullPath(args[0]), root, false);
             await StartupChecks(Path.GetFullPath(args[0]), root);
             var wrong = Path.Combine(root, "wrong.exe"); File.WriteAllText(wrong, "not-the-runtime");
             var rejected = false;
@@ -425,11 +694,12 @@ internal static class Program
         finally
         {
             Environment.SetEnvironmentVariable("WESTY_SYNTHETIC_SECRET", null);
+            fixtureLease.Dispose();
             var fullRoot = Path.GetFullPath(root);
             try
             {
-                if (Path.GetDirectoryName(fullRoot).Equals(Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)
-                    && Path.GetFileName(fullRoot).StartsWith("westy-executor-test-", StringComparison.Ordinal)) Directory.Delete(fullRoot, true);
+                if (Path.GetDirectoryName(fullRoot).Equals(Path.GetFullPath(fixtureParent).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)
+                    && System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(fullRoot), "^\\.westy-executor-test-[a-f0-9]{32}$")) Directory.Delete(fullRoot, true);
             }
             catch (Exception cleanup)
             {

@@ -941,20 +941,27 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          . ./agent/EndpointRuntime.Tests/Invoke-StorageIdentityChecks.ps1
+          Write-EndpointProcessSnapshot 'before-runtime-build'
           $runtime = & ./agent/EndpointRuntime/Fetch-Runtime.ps1
           dotnet build agent/EndpointRuntime.Tests/EndpointRuntime.Tests.csproj -c Release --nologo
           if ($LASTEXITCODE -ne 0) { throw 'Endpoint runtime harness build failed' }
-          & ./agent/EndpointRuntime.Tests/bin/Release/net48/EndpointRuntime.Tests.exe $runtime --tty-unavailable
-          if ($LASTEXITCODE -ne 0) { throw 'Pinned runtime contract tests failed' }
+          Write-EndpointProcessSnapshot 'after-runtime-build'
+          try {
+            & ./agent/EndpointRuntime.Tests/bin/Release/net48/EndpointRuntime.Tests.exe $runtime --tty-unavailable
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned runtime contract tests failed' }
+          } finally { Write-EndpointProcessSnapshot 'after-runtime-tests' }
 
       - name: Run the assertion harness (all 919 must pass)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          . ./agent/EndpointRuntime.Tests/Invoke-StorageIdentityChecks.ps1
+          Write-EndpointProcessSnapshot 'before-legacy-agent-tests'
           $exe = 'agent/EightWestAgent.Tests/bin/Release/net48/EightWestAgent.Tests.exe'
           if (-not (Test-Path $exe)) { throw "Harness executable not found at $exe" }
-          $output = & $exe
-          $code = $LASTEXITCODE
+          try { $output = & $exe; $code = $LASTEXITCODE }
+          finally { Write-EndpointProcessSnapshot 'after-legacy-agent-tests' }
           $output | ForEach-Object { Write-Host $_ }
           if ($code -ne 0) { throw "Assertion harness exited $code (expected 0)" }
           if (-not ($output -match 'ALL 919 ASSERTIONS PASSED')) {
@@ -992,11 +999,22 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          . ./agent/EndpointRuntime.Tests/Invoke-StorageIdentityChecks.ps1
+          Write-EndpointProcessSnapshot 'before-runtime-build'
           $runtime = & ./agent/EndpointRuntime/Fetch-Runtime.ps1
           dotnet build agent/EndpointRuntime.Tests/EndpointRuntime.Tests.csproj -c Release --nologo
           if ($LASTEXITCODE -ne 0) { throw 'Endpoint runtime harness build failed' }
-          & ./agent/EndpointRuntime.Tests/bin/Release/net48/EndpointRuntime.Tests.exe $runtime --tty-required
-          if ($LASTEXITCODE -ne 0) { throw 'Required ConPTY runtime lifecycle failed' }
+          Write-EndpointProcessSnapshot 'after-runtime-build'
+          try {
+            & ./agent/EndpointRuntime.Tests/bin/Release/net48/EndpointRuntime.Tests.exe $runtime --tty-required
+            if ($LASTEXITCODE -ne 0) { throw 'Required ConPTY runtime lifecycle failed' }
+          } finally { Write-EndpointProcessSnapshot 'after-runtime-tests' }
+      - name: Prove private storage under actual SYSTEM on this disposable runner
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runtime = & ./agent/EndpointRuntime/Fetch-Runtime.ps1
+          ./agent/EndpointRuntime.Tests/Invoke-StorageIdentityChecks.ps1 -RuntimePath $runtime
 
   authenticode-readiness:
     name: Authenticode readiness

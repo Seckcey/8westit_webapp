@@ -47,7 +47,7 @@ namespace EightWest.Desktop
         public CompanionContext(CompanionInstance instance, bool show)
         {
             terminal = new TerminalPeer(TerminalPeer.InstalledRuntime,
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "8WestIT", "Westy", "Terminal"), SendTerminal);
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".westy-terminal"), SendTerminal);
             executor = new DesktopInputExecutor(gate, observer);
             bar = new ControlBar(() => Stop("native_stop"));
             takeover = new UserTakeoverMonitor(gate);

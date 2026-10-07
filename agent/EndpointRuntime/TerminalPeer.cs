@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -95,6 +93,7 @@ namespace EightWest.Endpoint
             if (claim.Grant == null) return claim.State;
             var grant = claim.Grant; Current = grant;
             var dispatched = false;
+            TerminalStorage storageLease = null;
             using (var cancellation = CancellationTokenSource.CreateLinkedTokenSource(shutdown))
             {
                 lock (lifecycle)
@@ -114,14 +113,14 @@ namespace EightWest.Endpoint
                             return "cancelled";
                     }
                     cancellation.Token.ThrowIfCancellationRequested(); grant.Validate();
-                    TerminalStorage.PrivateDirectory(storage);
-                    TerminalStorage.Claim(storage, grant);
+                    storageLease = TerminalStorage.Open(storage, grant.action_id);
+                    storageLease.Claim(grant);
                     var start = await send("terminal_start", new { action_id = grant.action_id, fingerprint = grant.fingerprint, approved,
                         tty_supported = CodexExecutionRuntime.SupportsTty }, cancellation.Token);
                     if (start.State != "running") throw new InvalidOperationException("terminal_start_refused");
                     dispatched = true;
                     changed?.Invoke(grant, "running");
-                    var home = TerminalStorage.PrivateDirectory(Path.Combine(storage, "Runtime", grant.action_id));
+                    var home = storageLease.RuntimeDirectory;
                     var result = await Task.Run(() => new TerminalExecution(executable, home).Execute(grant, async (progress, token) =>
                     {
                         var reply = await send("terminal_progress", new { action_id = grant.action_id, fingerprint = grant.fingerprint, progress }, token);
@@ -143,45 +142,11 @@ namespace EightWest.Endpoint
                     // Stop also settles claimed-but-not-started work. Completed actions are
                     // immutable, so this cannot replace a confirmed final result.
                     try { await send("terminal_stop", new { action_id = grant.action_id, fingerprint = grant.fingerprint }, shutdown); } catch { }
+                    storageLease?.Dispose();
                     lock (lifecycle) { active = null; Current = null; }
                 }
             }
         }
     }
 
-    public static class TerminalStorage
-    {
-        public static string PrivateDirectory(string path)
-        {
-            if (!Path.IsPathRooted(path)) throw new InvalidOperationException("terminal_storage_invalid");
-            var full = Path.GetFullPath(path);
-            // Reject pre-existing redirections before creating any child, then check again.
-            for (var item = new DirectoryInfo(full); item != null; item = item.Parent)
-                if (item.Exists && (item.Attributes & FileAttributes.ReparsePoint) != 0) throw new InvalidOperationException("terminal_storage_invalid");
-            var security = new DirectorySecurity(); security.SetAccessRuleProtection(true, false);
-            using (var identity = WindowsIdentity.GetCurrent())
-            {
-                security.SetOwner(identity.User);
-                security.AddAccessRule(new FileSystemAccessRule(identity.User, FileSystemRights.FullControl,
-                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-            }
-            var directory = Directory.CreateDirectory(full, security);
-            // Existing folders must have the same private ACL as newly created ones.
-            directory.SetAccessControl(security);
-            for (var item = directory; item != null; item = item.Parent)
-                if ((item.Attributes & FileAttributes.ReparsePoint) != 0) throw new InvalidOperationException("terminal_storage_invalid");
-            return full;
-        }
-        public static void Claim(string root, TerminalGrant grant)
-        {
-            grant.Validate();
-            var folder = PrivateDirectory(Path.Combine(root, "Receipts"));
-            using (var stream = new FileStream(Path.Combine(folder, grant.action_id + ".receipt"), FileMode.CreateNew,
-                FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-            {
-                var bytes = Encoding.UTF8.GetBytes(grant.fingerprint + "\n" + grant.expires_at + "\n");
-                stream.Write(bytes, 0, bytes.Length); stream.Flush(true);
-            }
-        }
-    }
 }

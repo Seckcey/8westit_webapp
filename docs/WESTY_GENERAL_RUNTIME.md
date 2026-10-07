@@ -52,6 +52,36 @@ artifact into ignored build output and checks its digest and Authenticode signat
 Distribution review must include the actual packaged artifact and applicable
 upstream notices; this document is not a legal determination.
 
+## Private terminal storage
+
+The signed-in companion uses `%USERPROFILE%\.westy-terminal`; the service uses
+`%ProgramData%\8WestIT\Agent\Terminal`. The companion's former proposed v2 path
+under LocalAppData was never released, so this change does not migrate receipts.
+Legacy shell receipts and WebView storage keep their existing locations. AppData
+and shared temporary directories are not assumed to have trustworthy permissions.
+
+Before claiming a durable receipt or sending `terminal_start`, a storage lease
+opens every existing ancestor with directory-list/read-control/read-attribute
+access and without delete sharing. A metadata-only handle is insufficient to
+block an empty directory's rename. It checks directory and
+reparse attributes, owner and DACL through each same held handle. Only a fixed
+local drive is supported. Ancestor ownership must belong to the actual token,
+SYSTEM, Administrators or TrustedInstaller. Ordinary read and create-child rights
+on a common ancestor are allowed; untrusted replacement, attribute/extended
+attribute, ownership or DACL mutation rights refuse. Null DACLs, reparse points
+and uninterpreted ACE forms refuse. OWNER RIGHTS is resolved against the actual
+owner; a deny never excuses an unsafe allow.
+
+The terminal root, Receipts, Runtime and action directory are created one child
+at a time with their owner and protected current-token-only inheritable full-control
+DACL supplied atomically at creation. Existing children must already match that
+exact policy; Westy never adopts or rewrites their ACLs. Existing application
+parents must pass the same ancestor checks; a missing or unsafe parent refuses
+before dispatch. This does not depend on the optional updater having run.
+All directory handles remain held through the immutable `CreateNew` claim,
+execution, final result receipt and `terminal_stop`, then close in reverse order.
+Receipt files contain only fingerprint and expiry, never command or output.
+
 ## Authority and product behavior
 
 Ordinary work within an authenticated task uses general tools, including commands
@@ -166,6 +196,18 @@ isolation, real filesystem RPC, ConPTY, Stop, descendant cleanup, immutable gran
 task input continuation and authority revocation. These are component tests,
 not customer-endpoint or production claims.
 
+Storage checks use a unique private fixture under the actual current profile,
+label that token as non-SYSTEM, and verify permissive and differently protected
+preplants, ancestor/private-child junctions, blocked concurrent rename, receipt
+replay refusal, pre-dispatch refusal and lease retention through final receipt and
+Stop. Synthetic outside canary bytes and ACLs must remain unchanged. The disposable
+GitHub Windows 2025 lane additionally runs the storage cases under actual SYSTEM,
+including a differently owned private preplant and actual pinned-runtime commands.
+Its unique scheduled task and ProgramData fixture are removed afterward. It does
+not change accounts, privileges or machine policy, and is never launched as SYSTEM
+on the developer desktop. Neither identity proves an installed ordinary-user
+endpoint or private signed acceptance.
+
 TTY execution additionally requires the actual `ReleasePseudoConsole` export in
 Windows `kernel32.dll`. The adapter checks the export, not the reported OS name.
 Microsoft introduced this API in Windows 11 24H2 (build 26100) and Windows Server
@@ -210,6 +252,10 @@ failure, the harness reports bounded synthetic output and lifecycle state, and a
 cleanup failure cannot hide the primary exception or turn a failed test green.
 The orphan census omits an unreadable or absent process module only after that
 same process confirms exit; an unidentified live process still fails the check.
+CI also records bounded name/PID/parent-PID/creation-time snapshots around the
+runtime build, execution, legacy agent harness and SYSTEM storage fixture to
+attribute hosted console processes. These snapshots contain no command lines or
+environment values and do not kill processes or relax lifecycle assertions.
 
 Saving the personal automatic-diagnostics preference rebinds its freshly verified
 tenant after the locked identity lookup ends its scope. The current tenant,
