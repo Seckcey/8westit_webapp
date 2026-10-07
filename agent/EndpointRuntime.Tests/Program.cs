@@ -244,6 +244,52 @@ internal static class Program
     }
     private static string StorageAcl(string path) => Directory.GetAccessControl(path, AccessControlSections.Owner | AccessControlSections.Access)
         .GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Access);
+    private static string StoragePrincipal(string sid, string current)
+    {
+        if (sid == current) return "current-token";
+        switch (sid)
+        {
+            case "S-1-5-18": return "SYSTEM";
+            case "S-1-5-32-544": return "Administrators";
+            case "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464": return "TrustedInstaller";
+            case "S-1-5-32-545": return "Users";
+            case "S-1-5-11": return "AuthenticatedUsers";
+            case "S-1-1-0": return "Everyone";
+            case "S-1-3-0": return "CREATOR_OWNER";
+            case "S-1-3-4": return "OWNER_RIGHTS";
+            default: return "other";
+        }
+    }
+    private static void SystemStorageDiagnostics(string root)
+    {
+        // Test-only read-only diagnostics of three fixed synthetic/machine roots.
+        // No command lines, environment values, account names, raw SIDs or SDDL.
+        using var token = WindowsIdentity.GetCurrent();
+        Console.WriteLine("SYSTEM fixture token verified=" + token.IsSystem);
+        var directories = new[] { Path.GetPathRoot(root), Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), root };
+        var labels = new[] { "drive", "common-app-data", "owned-fixture" };
+        var serializer = new JavaScriptSerializer();
+        for (var index = 0; index < directories.Length; index++)
+        {
+            var descriptor = new RawSecurityDescriptor(Directory.GetAccessControl(directories[index], AccessControlSections.Owner | AccessControlSections.Access)
+                .GetSecurityDescriptorBinaryForm(), 0);
+            var entries = new List<object>();
+            if (descriptor.DiscretionaryAcl != null)
+                foreach (GenericAce entry in descriptor.DiscretionaryAcl)
+                {
+                    if (entries.Count == 64) break;
+                    var ace = entry as CommonAce;
+                    entries.Add(new { type = entry.AceType.ToString(), flags = entry.AceFlags.ToString(),
+                        principal = ace == null ? "uninterpreted" : StoragePrincipal(ace.SecurityIdentifier.Value, token.User.Value),
+                        mask = ace == null ? 0 : ace.AccessMask });
+                }
+            Console.WriteLine("SYSTEM storage metadata: " + serializer.Serialize(new { label = labels[index],
+                owner = descriptor.Owner == null ? "missing" : StoragePrincipal(descriptor.Owner.Value, token.User.Value),
+                accepted = TerminalStorage.AcceptsPolicy(descriptor, token.User.Value, false),
+                attributes = File.GetAttributes(directories[index]).ToString(), controls = descriptor.ControlFlags.ToString(),
+                count = descriptor.DiscretionaryAcl?.Count, entries }));
+        }
+    }
     private static void SyntheticJunction(string path, string target)
     {
         var command = Command("$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path '" + path.Replace("'", "''")
@@ -448,6 +494,7 @@ internal static class Program
                 || !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(systemRoot), "^westy-storage-ci-[a-f0-9]{32}$"))
                 throw new InvalidOperationException("Invalid disposable SYSTEM fixture root");
             using (var token = WindowsIdentity.GetCurrent()) if (!token.IsSystem) throw new InvalidOperationException("SYSTEM fixture requires actual SYSTEM identity");
+            SystemStorageDiagnostics(systemRoot);
             var cases = Path.Combine(systemRoot, "cases");
             var casesLease = TerminalStorage.Open(cases, Guid.NewGuid().ToString("N"));
             Exception systemFailure = null;

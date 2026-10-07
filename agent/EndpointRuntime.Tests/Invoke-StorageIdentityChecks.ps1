@@ -71,8 +71,15 @@ try {
     $script = @'
 $ErrorActionPreference = 'Stop'
 try {
-    & (Join-Path $PSScriptRoot 'EndpointRuntime.Tests.exe') (Join-Path $PSScriptRoot 'codex.exe') --storage-system $PSScriptRoot *> (Join-Path $PSScriptRoot 'output.log')
-    exit $LASTEXITCODE
+    # Preserve every bounded synthetic stderr line; PS5 otherwise promotes the
+    # first native stderr line to a terminating exception and loses its stack.
+    try {
+        $ErrorActionPreference = 'Continue'
+        & (Join-Path $PSScriptRoot 'EndpointRuntime.Tests.exe') (Join-Path $PSScriptRoot 'codex.exe') --storage-system $PSScriptRoot *> (Join-Path $PSScriptRoot 'output.log')
+        $code = $LASTEXITCODE
+    } finally { $ErrorActionPreference = 'Stop' }
+    if ($null -eq $code) { throw 'Native SYSTEM harness did not return an exit code.' }
+    exit $code
 } catch {
     $_ | Out-String | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'launcher-error.log')
     exit 1
