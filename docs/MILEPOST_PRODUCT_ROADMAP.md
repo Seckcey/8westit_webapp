@@ -10,7 +10,15 @@ The operational Bitdefender scope includes customer creation and mapping, packag
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-09-25 UTC.
+Last revised: 2026-10-07 UTC.
+
+### October 7 pre-marketing work
+
+The founder's thirteen requested improvements, implementation order, ownership
+boundaries and acceptance criteria are tracked in the
+[pre-marketing backlog](MILEPOST_PRE_MARKETING_BACKLOG.md). The current companion
+connection repair retains its existing worker and release sequence. This planning
+record does not claim the requested features are deployed or accepted.
 
 The [UniFi account-sites and provider dashboard release](deployment/UNIFI_ACCOUNT_SITES_RELEASE_2026_09_25.md)
 is live at `1cb227bfe009abbb4dbbb3613d52ccdd5c50d9f3`. The protected migration is verified
