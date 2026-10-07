@@ -88,6 +88,7 @@ on:
           - central_devices
           - android_device_management
           - native_agent_operations
+          - agent_update_policy
           - android_device_operations
           - unifi_network
           - unifi_account_sites

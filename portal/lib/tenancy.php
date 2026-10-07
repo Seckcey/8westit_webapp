@@ -163,6 +163,7 @@ function tenant_scoped_tables(): array
         'managed_customer_identity_outbox',
         'managed_customer_outbox',
         'native_job_requests',
+        'agent_auto_updates',
         'native_telemetry_latest',
         'network_alert_deliveries',
         'network_alert_policies',

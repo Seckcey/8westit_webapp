@@ -17,7 +17,9 @@ $release = $config['releases'][$platform][$arch] ?? null;
 if (!is_array($release)) json_err('No native release published', 503);
 try {
     $manifest = mp_native_release_manifest($release, $platform, $arch, time());
+    if (!native_update_download_allowed(db(), $agent, $manifest)) json_err('Native update is paused or unavailable', 403);
     $handle = mp_native_release_open($release, dirname(__DIR__, 2) . '/installers');
+    if (!native_update_download_allowed(db(), $agent, $manifest)) { fclose($handle); json_err('Native update is paused or unavailable', 403); }
     if (($_GET['artifact'] ?? '') === '1') {
         if (($_GET['version'] ?? '') !== $manifest['version']) { fclose($handle); json_err('Release changed; fetch a new manifest', 409); }
         header('Content-Type: application/octet-stream');

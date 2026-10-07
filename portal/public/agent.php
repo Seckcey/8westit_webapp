@@ -5,7 +5,7 @@ require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping se
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/jobs.php';
 require_once __DIR__ . '/../lib/job_dispatch.php';
-require_once __DIR__ . '/../lib/update.php';
+require_once __DIR__ . '/../lib/update_policy_view.php';
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/winget.php';
 require_once __DIR__ . '/../lib/scripts.php';
@@ -174,32 +174,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             ? ['ok', 'Saved. (Client reassignment is admin-only — left unchanged.)']
             : ['ok', 'Saved.'];
     } elseif ($action === 'update_agent_version') {
-        // Targeted/canary push: set THIS agent's target_version to the global config target.
-        // High blast radius, so admin-only (other actions on this page are login-only). The
-        // heartbeat directive + resolver do the actual rollout; no job_type / no ENUM change.
-        if (($user['role'] ?? '') !== 'admin') {
-            $_SESSION['mp_flash'] = ['err', 'Only admins can push agent updates.'];
-        } else {
-            $au = cfg('agent_update', []);
-            $gt = trim((string)($au['target_version'] ?? ''));
-            if (empty($au['enabled']) || $gt === '') {
-                $_SESSION['mp_flash'] = ['err', 'Auto-update is disabled or no global target is set.'];
-            } else {
-                $target = db()->prepare('UPDATE agents SET target_version=? WHERE id=? AND tenant_id=?');
-                $target->execute([$gt, $id, tenant_require()]);
-                $stillOwned = $target->rowCount() === 1;
-                if (!$stillOwned) {
-                    $owned = db()->prepare('SELECT id FROM agents WHERE id=? AND tenant_id=?');
-                    $owned->execute([$id, tenant_require()]);
-                    $stillOwned = $owned->fetchColumn() !== false;
-                }
-                if ($stillOwned) {
-                    audit((int)$user['id'], $id, 'update_agent_version', 'target=' . $gt);
-                    $_SESSION['mp_flash'] = ['ok', 'Update to ' . $gt . ' queued for this computer.'];
-                } else {
-                    $_SESSION['mp_flash'] = ['err', 'The computer changed ownership; no update was scheduled.'];
-                }
-            }
+        try {
+            agent_update_change(db(), $id, (int)$user['id'], (string)($_POST['revision'] ?? ''), 'target');
+            $_SESSION['mp_flash'] = ['ok', 'The current published release is selected for this computer.'];
+        } catch (Throwable $e) {
+            $_SESSION['mp_flash'] = ['err', $e instanceof PDOException ? 'Update could not be selected.' : $e->getMessage()];
         }
     } elseif ($action === 'patch_scan') {
         // On-demand Windows Update scan (read-only; login-only). Queued job the agent runs at check-in.
@@ -597,7 +576,7 @@ $isAdmin      = (($user['role'] ?? '') === 'admin');
 $updatePending = ($devTarget !== '' && version_compare($devTarget, $curVer === '' ? '0' : $curVer, '>'));
 // The button is shown only when an admin can actually act: feature on, a global target set,
 // and that global target is strictly newer than what this agent is currently running.
-$canPushUpdate = $isWindows && $isAdmin && $auEnabled && $globalTarget !== ''
+$canPushUpdate = !agent_update_policy_state($agent)['held'] && $isWindows && $isAdmin && $auEnabled && $globalTarget !== ''
     && version_compare($globalTarget, $curVer === '' ? '0' : $curVer, '>');   // MSI push — Windows agents only
 
 // ── RustDesk (remote access) reliability state for the System card.
@@ -929,7 +908,7 @@ $render_rd_repair = function () use ($csrf): void {
 <?php
 };
 
-$render_system = function () use ($online, $agent, $id, $curVer, $auEnabled, $globalTarget, $updatePending, $devTarget, $canPushUpdate, $csrf, $clients, $isAdmin, $rdVer, $rdStatus, $rdProv, $rdCredentialCurrent, $rdFailed, $rdDegraded, $rdRepairRequired, $rdWarnings, $rdTarget, $canRdUpdate, $rdRepairAgentOk, $rdRepairBlockedCopy, $rdUpdStatus, $rdUpdDetail, $render_rd_repair, $isWindows, $hasRemoteSurface, $agentPlatform, $remoteDecision): void {
+$render_system = function () use ($au, $online, $agent, $id, $curVer, $auEnabled, $globalTarget, $updatePending, $devTarget, $canPushUpdate, $csrf, $clients, $isAdmin, $rdVer, $rdStatus, $rdProv, $rdCredentialCurrent, $rdFailed, $rdDegraded, $rdRepairRequired, $rdWarnings, $rdTarget, $canRdUpdate, $rdRepairAgentOk, $rdRepairBlockedCopy, $rdUpdStatus, $rdUpdDetail, $render_rd_repair, $isWindows, $hasRemoteSurface, $agentPlatform, $remoteDecision): void {
 ?>
   <section class="card" style="align-self:start">
     <h3>Device details</h3>
@@ -1000,10 +979,12 @@ $render_system = function () use ($online, $agent, $id, $curVer, $auEnabled, $gl
         <dt id="agent-update">Monitoring software version</dt><dd>
           <?= e($curVer ?: '—') ?>
           <?php if ($isWindows && $auEnabled && $globalTarget !== ''): // MSI auto-update annotations are Windows-only ?>
-            <?php if ($updatePending): ?>
+            <?php if (agent_update_policy_state($agent)['held']): ?>
+              <span class="tag tag-queued">updates paused</span>
+            <?php elseif ($updatePending): ?>
               <span class="tag tag-queued">update pending → <?= e($devTarget) ?></span>
             <?php elseif (version_compare($globalTarget, $curVer === '' ? '0' : $curVer, '>')): ?>
-              <span class="muted small">will update to <?= e($globalTarget) ?></span>
+              <span class="muted small"><?= ($au['fleet_wide'] ?? true) === true ? 'automatic update available' : 'release available; administrator selection required' ?> → <?= e($globalTarget) ?></span>
             <?php else: ?>
               <span class="muted small">up to date</span>
             <?php endif; ?>
@@ -1062,10 +1043,12 @@ $render_system = function () use ($online, $agent, $id, $curVer, $auEnabled, $gl
         <p class="muted small">Runs on the next check-in. Skipped automatically if a remote session is active.</p>
       </form>
       <?php endif; ?>
+      <?php agent_update_policy_render($agent, $isAdmin, $csrf); ?>
       <?php if ($canPushUpdate): ?>
       <form method="post" class="inline-form" onsubmit="return confirm('Update the monitoring software to <?= e($globalTarget) ?> on this computer?');">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="action" value="update_agent_version">
+        <input type="hidden" name="revision" value="<?= e(agent_update_policy_state($agent)['revision']) ?>">
         <button class="btn-sm btn-primary">Update to latest (<?= e($globalTarget) ?>)</button>
         <p class="muted small">Sets the version we want installed on this computer. It updates itself on its next check-in.</p>
       </form>

@@ -169,6 +169,7 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // Native ownership tests seed an already-running Windows job in a scratch MySQL schema
   // to prove the generic result path stays usable while native job types remain fenced.
   'portal/tests/native_operations_mysql_test.php',
+  'portal/tests/agent_update_policy_mysql_test.php',
   // Desktop conflict proof seeds a delivered SYSTEM job only in its guarded
   // disposable database; the native input protocol never mints real jobs.
   'portal/tests/desktop_sessions_mysql_test.php',

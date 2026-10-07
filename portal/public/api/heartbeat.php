@@ -21,7 +21,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../lib/auth.php';
 require_once __DIR__ . '/../../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../../lib/realtime.php';
-require_once __DIR__ . '/../../lib/update.php';
+require_once __DIR__ . '/../../lib/update_policy.php';
 require_once __DIR__ . '/../../lib/patch.php';
 require_once __DIR__ . '/../../lib/winget.php';
 require_once __DIR__ . '/../../lib/lan.php';
@@ -207,6 +207,10 @@ try {
 // Count only work this exact platform/capability snapshot may claim. A Linux/macOS presence agent
 // therefore receives a truthful zero even if a stale or manually-inserted Windows job still exists;
 // jobs.php remains the authoritative locked claim/refusal boundary.
+// Supported native agents already understand the signed agent_update job. Admission is
+// idempotent, update-only and transactional; old clients are never assigned this work.
+require_once __DIR__ . '/../../lib/native_management.php';
+native_auto_update_admit(db(), $agent);
 $pendingAgent = $agent;
 if ($capJson !== '') $pendingAgent['capabilities_json'] = $capJson;
 $pendingTypes = mp_agent_allowed_job_types($pendingAgent);
@@ -220,18 +224,8 @@ if ($pendingTypes !== []) {
     $pending = (int)$stmt->fetchColumn();
 }
 
-// Consume a satisfied canary opt-in (see resolve_agent_update's docblock): a per-device
-// target_version flag left set after the device reaches it would opt the device into EVERY
-// future global target — the sticky-opt-in incident of 2026-07-22. Clear it once the
-// freshly-reported version reaches it. The flag-in-WHERE keeps a concurrent admin re-opt-in
-// (to a different value) from being clobbered. Best-effort: never fail a heartbeat over it.
-try {
-    if (update_optin_consumed($ver, $agent['target_version'] ?? null)) {
-        db()->prepare("UPDATE agents SET target_version=''
-                        WHERE id = ? AND tenant_id = ? AND target_version = ?")
-            ->execute([$agent['id'], $heartbeatTenantId, (string)$agent['target_version']]);
-    }
-} catch (PDOException $e) { /* best-effort */ }
+// The shared resolver below consumes only satisfied one-release selections, under the
+// current tenant/agent lock. Durable holds and their revisions remain unchanged.
 
 $resp = ['ok' => true, 'pending_jobs' => $pending];
 // Repeat the portal-managed RustDesk identity on every heartbeat. Enrollment is normally a
@@ -247,15 +241,9 @@ $resp['rustdesk'] = [
 $ws = rt_agent_ws_url();
 if ($ws !== '') $resp['realtime_url'] = $ws;
 
-// Auto-update directive (off by default). Pass the FRESHLY-reported $ver as the current
-// version, NOT $agent['agent_version'] — require_agent() SELECTed the row before the UPDATE
-// above ran, so $agent['agent_version'] can be one cycle stale; using it would re-advertise
-// the update the agent just installed and loop it. Old agents ignore this unknown key.
-$upd = resolve_agent_update([
-    'id'             => $agent['id'],
-    'agent_version'  => $ver,
-    'target_version' => $agent['target_version'] ?? null,
-]);
+// Resolve from the committed current row under the same lock used by hold/resume.
+// Old clients ignore the unchanged directive format; current version prevents repeat offers.
+$upd = agent_update_resolve_current(db(), $agent, true);
 if ($upd !== null) $resp['update'] = $upd;
 
 // Patch management directive (Phase 3, off by default). Its presence tells the agent to run

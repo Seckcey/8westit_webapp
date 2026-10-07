@@ -18,16 +18,14 @@
  *     No valid pin (or a mismatch) => advertise nothing (fail closed), so a tampered or
  *     accidentally-swapped template can never produce a matching advertised hash.
  *
- * CANARY SEMANTICS: with fleet_wide=false, only devices whose per-device target_version flag
- * exactly matches the currently published target receive the directive. The flag is an OPT-IN
- * FOR ONE SPECIFIC UPDATE, not a ring membership:
- * heartbeat clears it the moment the device reports a version that reaches it
- * (update_optin_consumed). Without that consumption, every device ever clicked "Update to
- * latest" would silently auto-receive every future global target — exactly the 2026-07-22
- * production incident this comment now records.
+ * AUTOMATIC DEFAULT: when enabled with a published pinned release, unheld Windows
+ * devices follow the current target. Explicit fleet_wide=false retains administrator
+ * canary selection. target_version is still one release, never a persistent hold.
+ * Persisted update_held wins over either rollout mode; missing policy fails closed.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/capabilities.php';
 
 /**
  * Return the release-pinned expected SHA-256 for a variant's template MSI, or '' when no
@@ -71,13 +69,17 @@ function agent_update_pin_audit(string $variant, string $result): void
 /**
  * Resolve the auto-update directive for one agent row.
  *
- * @param array $agentRow Needs at least 'agent_version' and 'target_version' (the per-device
+ * @param array $agentRow Needs 'os_name', 'update_held', 'agent_version' and 'target_version' (the per-device
  *                        override). On heartbeat the caller passes the freshly-reported version
  *                        as 'agent_version' (NOT the possibly-stale DB value).
  * @return array|null ['target_version','url','sha256','variant'] or null to advertise nothing.
  */
 function resolve_agent_update(array $agentRow): ?array
 {
+    // Both the persisted policy and platform must be known. Legacy schema fails closed
+    // for updates without preventing enrollment, heartbeat or unrelated work.
+    if (!in_array($agentRow['update_held'] ?? null, [0, '0'], true)
+        || mp_agent_platform($agentRow) !== 'windows') return null;
     $au = cfg('agent_update', []);
     if (!is_array($au) || empty($au['enabled'])) return null;   // master kill-switch
 
@@ -86,11 +88,9 @@ function resolve_agent_update(array $agentRow): ?array
     $target = trim((string)($au['target_version'] ?? ''));
     if ($target === '') return null;
 
-    // Rollout scope. DEFAULT (fleet_wide=false) = CANARY: only endpoints an admin explicitly
-    // opted in (agents.target_version set, via the agent page's "Update to latest" button)
-    // receive the directive — so you can update CERTAIN endpoints without touching the fleet.
-    // Set fleet_wide=true to roll out to EVERY eligible endpoint.
-    $fleetWide = !empty($au['fleet_wide']);
+    // Automatic unless the administrator explicitly selects canary mode. A code merge
+    // does not publish a release: enabled, target, existing bytes and pin are still required.
+    $fleetWide = ($au['fleet_wide'] ?? true) === true;
     $optInTarget = trim((string)($agentRow['target_version'] ?? ''));
     if (!$fleetWide && $optInTarget !== $target) return null;
 
