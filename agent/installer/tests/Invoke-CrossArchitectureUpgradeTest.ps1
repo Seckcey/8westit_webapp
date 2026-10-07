@@ -544,6 +544,8 @@ try {
     $westyBin = Join-Path $repoRoot 'agent\WestyDesktop\bin\Release\net48'
     & dotnet build (Join-Path $repoRoot 'agent\WestyDesktop\WestyDesktop.csproj') -c Release --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Westy companion build failed.' }
+    $runtimeExe = & (Join-Path $repoRoot 'agent/EndpointRuntime/Fetch-Runtime.ps1')
+    $runtimeBin = Split-Path -Parent $runtimeExe
     $agentBin = Join-Path $repoRoot 'agent\EightWestAgent\bin\Release\net48'
     foreach ($name in @('EightWestAgent.exe', 'SharpSnmpLib.dll')) {
         $source = Join-Path $agentBin $name
@@ -557,7 +559,7 @@ try {
     Copy-Item -LiteralPath $legacyExe -Destination (Join-Path $newBind 'rustdesk-setup.exe')
 
     & $wix.Source build -arch x64 $productWxs -ext WixToolset.Util.wixext `
-        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" -b $newBind -o $newStagingMsi
+        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" '-d' "RuntimeBin=$runtimeBin" -b $newBind -o $newStagingMsi
     if ($LASTEXITCODE -ne 0) { throw "Current x64 MSI build failed with exit code $LASTEXITCODE." }
     & $validator -MsiPath $newStagingMsi -ExpectedVersion $msiVersion
 
@@ -567,7 +569,7 @@ try {
         throw 'The CI rollback seam modified production Product.wxs.'
     }
     & $wix.Source build -arch x64 $rollbackWxs -ext WixToolset.Util.wixext `
-        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" -b $newBind -o $rollbackMsi
+        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" '-d' "RuntimeBin=$runtimeBin" -b $newBind -o $rollbackMsi
     if ($LASTEXITCODE -ne 0) { throw "Forced-rollback x64 MSI build failed with exit code $LASTEXITCODE." }
     & $validator -MsiPath $rollbackMsi -ExpectedVersion $msiVersion
 
@@ -946,7 +948,9 @@ try {
         -ext WixToolset.Util.wixext -d BundleRustDesk=1 '-d' 'AgentVersion=1.26.3.0' `
         '-d' "WestyBin=$predecessorWestyBin" -b $predecessorBin -o $predecessorMsi
     if ($LASTEXITCODE -ne 0) { throw 'The pinned predecessor MSI build failed.' }
-    & $validator -MsiPath $predecessorMsi -ExpectedVersion '1.26.3.0'
+    # Validate the immutable historical package with its matching pinned validator.
+    # The current validator correctly requires the new execution runtime in new MSIs.
+    & (Join-Path $predecessorRoot 'agent\Test-MilepostMsi.ps1') -MsiPath $predecessorMsi -ExpectedVersion '1.26.3.0'
     if ((Get-MsiProperty -Path $predecessorMsi -Name 'UpgradeCode') -cne
         (Get-MsiProperty -Path $cachedMsi -Name 'UpgradeCode')) {
         throw 'The new MSI changed the predecessor upgrade identity.'
@@ -997,6 +1001,9 @@ try {
         (Get-RegistryString -View ([Microsoft.Win32.RegistryView]::Registry64) -Name 'InstallCommitVersion') -cne '1.26.3') {
         throw 'Forced upgrade failure did not restore the 1.26.3 registration and commit marker.'
     }
+    if (Test-Path -LiteralPath (Join-Path $newInstallDir 'Runtime\codex.exe')) {
+        throw 'Forced rollback left the candidate execution runtime installed with the predecessor.'
+    }
     Write-Host 'PASS: forced post-removal failure restored the installed 1.26.3 agent and 0.1.0 companion byte-for-byte.'
 
     Invoke-MsiInstall -Path $cachedMsi
@@ -1006,6 +1013,16 @@ try {
     Assert-InstalledPayload -Path $newExe -Source (Join-Path $agentBin 'EightWestAgent.exe') -ExpectedVersion $msiVersion
     $currentCompanionVersion = (Select-Xml -LiteralPath (Join-Path $repoRoot 'agent\WestyDesktop\WestyDesktop.csproj') -XPath '/Project/PropertyGroup/Version').Node.InnerText + '.0'
     Assert-InstalledPayload -Path $installedCompanion -Source (Join-Path $westyBin 'WestyDesktop.exe') -ExpectedVersion $currentCompanionVersion
+    foreach ($runtimeFile in @('codex.exe', 'LICENSE', 'NOTICE')) {
+        $installedRuntimeFile = Join-Path (Join-Path $newInstallDir 'Runtime') $runtimeFile
+        $sourceRuntimeFile = Join-Path $runtimeBin $runtimeFile
+        if (-not (Test-Path -LiteralPath $installedRuntimeFile -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $installedRuntimeFile -Algorithm SHA256).Hash -cne
+            (Get-FileHash -LiteralPath $sourceRuntimeFile -Algorithm SHA256).Hash) {
+            throw "The executed upgrade did not install the exact pinned runtime file '$runtimeFile'."
+        }
+    }
+    $null = & (Join-Path $repoRoot 'agent/EndpointRuntime/Test-Runtime.ps1') -Path (Join-Path $newInstallDir 'Runtime\codex.exe')
     $upgradedProducts = @(Get-MilepostRegistrations)
     if ($upgradedProducts.Count -ne 1 -or $upgradedProducts[0].ProductCode -ine $newProductCode -or
         $upgradedProducts[0].Version -cne $msiVersion -or

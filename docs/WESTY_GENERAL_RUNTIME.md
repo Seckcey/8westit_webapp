@@ -1,0 +1,298 @@
+# Westy general endpoint runtime
+
+This is an implementation contract for the general endpoint work. It is not a
+production acceptance receipt. The independently released temporary-preview fix
+is documented in `WESTY_TEMP_RESULT_REPAIR_2026-10-06.md`.
+
+## Reused execution component
+
+Westy uses the unmodified OpenAI Codex CLI **0.160.1** in
+`exec-server --listen stdio` mode. The source tag resolves to
+`d27764b82f7118f674371e6d6e76271d9d606edb`. The selected Windows x64 executable
+is pinned by its SHA-256 in `agent/EndpointRuntime/runtime.json` and in the
+native adapter. The adapter holds the executable and its ancestor directories
+against replacement while it runs, checks the binary digest, and verifies the
+executor build identity during initialization. A missing or different binary
+fails closed. There is no automatic upstream upgrade.
+
+The upstream executor's protocol is experimental. Its release README omits the
+required `process/write.writeId` field; the integration uses the exact release's
+protocol structures and tests against the actual signed binary. The handshake
+reports `executorVersion=0.0.0` for this artifact despite CLI version 0.160.1, so
+that field is not a version or trust check. `providerId` is a compatibility check,
+not a substitute for the executable digest.
+
+This mode needs no Codex desktop application, model sign-in or ChatGPT subscription.
+Westy's existing server provider selection and MSP credentials remain separate.
+The helper gets a private runtime home and a limited environment; model credentials,
+Codex auth files, plugins and personal SSH configuration are not copied into it.
+No network listener or Codex remote registration is opened. The uncompressed
+artifact is 326,875,440 bytes, which must be accounted for in installer packaging.
+
+The native adapter supports process start, sequenced output, follow-up stdin,
+Stop, Windows ConPTY, bounded file reads/writes, metadata and directory listing.
+Task commands travel over a private pipe after process supervision is established,
+keeping script content off disk and the process command line. A kill-on-close
+Windows job owns the executor and descendants. Losing authority or the transport
+ends those processes. Effects which happened before Stop may remain; the result
+is unknown until real evidence settles it, and execution is never replayed.
+
+Startup uses three anonymous pipes with explicit BOM-free UTF-8, independently of
+the host console code page. Windows inherits only the three child pipe handles.
+The image starts suspended, enters the kill-on-close job, then resumes; task RPCs
+remain unavailable until the pinned compatibility handshake succeeds. Startup
+does not change process-global console encoding. The existing 15-second RPC
+deadline and no-replay behavior apply. Real-binary checks cover UTF-8 with and
+without a console BOM, code page 437, concurrent independent sessions, launch and
+job-assignment refusal, cancelled initialization, handle cleanup and descendants.
+
+The upstream Apache-2.0 license and NOTICE are retained under
+`agent/EndpointRuntime/upstream`. `Fetch-Runtime.ps1` downloads only the pinned
+artifact into ignored build output and checks its digest and Authenticode signature.
+Distribution review must include the actual packaged artifact and applicable
+upstream notices; this document is not a legal determination.
+
+## Private terminal storage
+
+Both participants use `.westy-terminal` under the Windows known-folder UserProfile
+for their actual identity. The companion uses its signed-in user profile; the
+SYSTEM service uses its own profile, normally
+`C:\Windows\System32\config\systemprofile\.westy-terminal`. This uses the known-folder
+API, not an environment-supplied or interactive-user path. The former proposed v2
+LocalAppData and ProgramData paths were never released, so no receipts are migrated.
+Legacy shell receipts, agent state and WebView storage keep their existing
+locations. AppData, ProgramData and shared temporary directories are not assumed
+to have trustworthy permissions. Actual hosted SYSTEM diagnostics found an
+effective Users ACE on ProgramData with write-attribute and extended-attribute
+rights; the unchanged trust policy correctly refuses that ancestry.
+
+Before claiming a durable receipt or sending `terminal_start`, a storage lease
+opens every existing ancestor with directory-list/read-control/read-attribute
+access and without delete sharing. A metadata-only handle is insufficient to
+block an empty directory's rename. It checks directory and
+reparse attributes, owner and DACL through each same held handle. Only a fixed
+local drive is supported. Ancestor ownership must belong to the actual token,
+SYSTEM, Administrators or TrustedInstaller. Ordinary read and create-child rights
+on a common ancestor are allowed; untrusted replacement, attribute/extended
+attribute, ownership or DACL mutation rights refuse. Null DACLs, reparse points
+and uninterpreted ACE forms refuse. OWNER RIGHTS is resolved against the actual
+owner; a deny never excuses an unsafe allow.
+
+The terminal root, Receipts, Runtime and action directory are created one child
+at a time with their owner and protected current-token-only inheritable full-control
+DACL supplied atomically at creation. Existing children must already match that
+exact policy; Westy never adopts or rewrites their ACLs. Existing application
+parents must pass the same ancestor checks; a missing or unsafe parent refuses
+before dispatch. This does not depend on the optional updater having run.
+All directory handles remain held through the immutable `CreateNew` claim,
+execution, final result receipt and `terminal_stop`, then close in reverse order.
+Receipt files contain only fingerprint and expiry, never command or output.
+
+## Authority and product behavior
+
+Ordinary work within an authenticated task uses general tools, including commands
+outside the old diagnostic catalog. An independent server review examines the
+actual proposal and task scope. It is not a proof that arbitrary code is harmless.
+Dangerous, disruptive, consequential or unresolved actions require meaningful
+approval of their exact content and target. A proposing model's safety label is
+never an approval. Review failure cannot grant execution.
+
+Tenant and personal restrictions narrow access. A general shell can manipulate
+files and change the system, so disabling its file or repair grants also disables
+that general shell route. An administrator-tool restriction prevents service
+execution while retaining otherwise allowed user tools. The UI must explain this
+relationship rather than promise file isolation while allowing arbitrary commands.
+
+The signed-in companion executes in its actual user context. The authenticated
+agent service executes in its actual SYSTEM context. Background alert work uses
+the existing staff task, repair generation and device fence without needing a
+chat window or screen-control toggle. Interactive operations remain on the signed-in
+desktop, with target/session validation, Stop, user takeover and locked-desktop
+handling. UAC, passwords, MFA and the secure desktop remain human controls.
+
+The executor is not a browser or desktop automation API. Westy's existing
+UIAutomation, screenshots and SendInput participant must provide actual browser
+navigation, window discovery/selection, click, type, scroll and native-app control.
+It does not inherit this Codex app's connectors, credentials or browser permissions.
+
+A final model reply does not mean its command has finished. The original chat
+keeps receipt refresh and Stop for its saved process, including after the inference
+run expires. Execution and stdin still require an open, unexpired run. Every read
+and Stop rechecks current actor access and the saved run, conversation, origin,
+device, session, context and generation. Stop wins a concurrent read; unknown
+outcomes retain their fence and never create another command or paid model call.
+Safeharbor refreshes at most two saved processes per state request, oldest first,
+and stores output only in the existing chat reply, not the ownership ledger.
+Inference expiry erases replay and pending input; only content-free process
+ownership survives until the parent chat's existing retention expires. Exact-account
+erasure removes all matching run ownership immediately.
+
+Temporary command output and input expire after one day on Milepost. Pruning
+retains hashes, sequences, the execution fence, exit evidence and idempotency
+identity. Late or duplicate progress cannot restore expired bytes. The chat's
+ordinary retention policy applies to text already included in a reply; a later
+receipt refresh removes the expired temporary output from its saved tool result
+and displays the expiration notice. Pruning is not proof of successful execution.
+
+Desktop review starts only against a capture no more than 15 seconds old. The
+provider call holds no device ownership transaction and has a 40-second review
+budget. A successful review grants at most 10 more seconds to dispatch its exact
+binding. Before input, the native peer takes a distinct fresh capture and checks
+the full target identity, tree, geometry, DPI, focus and origin. A late review
+requires a new observation and review; it cannot extend the original capture age.
+
+Staff alert proposals and their independent terminal reviewer are part of the
+existing assistant approval fingerprint when the alert workflow is enabled.
+Adding or changing either prompt makes the previous material approval stale.
+The release owner must use the established staff review/activation path for the
+new material; installing source does not create an approval. Alerts preserve the
+original staff/session authority, tenant AI revision, repair generation and job.
+An offline native executor or one device awaiting exact approval parks that device;
+other eligible devices continue. The generic job poll never executes a job owned
+by the native terminal route and still serves unrelated inventory work.
+
+## Protected schema installation
+
+`tools/deploy/migration_lib.sh` registers the closed `ENDPOINT_TERMINAL` module.
+Use the established protected migration workflow with
+`APPLY MILEPOST ENDPOINT TERMINAL V2 MIGRATION` and matching exact-target tooling
+verification (`SYNCED MILEPOST ENDPOINT TERMINAL V2 TOOLS FOR <sha>`). The first
+source release also requires that migration at the release target; adopting an
+existing schema is not evidence that the protected migration ran.
+
+The runner pins the SQL and executable statement digests and the MySQL 8.0.46
+catalog in `tools/deploy/endpoint_terminal_migration_catalog.json`. It verifies
+the original v1 shell and desktop receipts and backups, current prerequisites,
+the exact seven-table predecessor, and the existing release/database locks.
+It creates and verifies a full database backup and durable intent before any DDL.
+Each of the six steps records a flushed checkpoint and verifies the exact schema,
+original row counts and ordered original-column digest. Existing populated data
+is admitted; the migration is not gated on empty tables.
+
+Only the exact predecessor can start. A partial checkpoint, drift, unreceipted
+final schema or prior unresolved intent requires operator inspection under the
+release freeze. There is no automatic DDL resume or blind replay. A completed
+repeat requires the matching original intent, receipt and verified backup and
+performs no DDL. Review the checkpoint log and retained backup before deciding
+on recovery; source rollback alone neither reverses schema nor endpoint effects.
+
+Safeharbor separately requires `endpoint_tool_runs_v2.sql` through its protected
+`deploy/endpoint_tool_runs_v2_migration.php` adapter and original v1 evidence.
+It adds nullable process ownership while preserving every original run column
+and identity trigger. Both applications must pass their own exact schema gates
+before admitting the v2 tools; do not install one application's receipt as the
+other application's migration evidence.
+
+## Validation and remaining release gates
+
+`endpoint_terminal_v2.sql` adds columns to existing tables and replaces the staff
+binding check constraint; the constraint work is not purely additive. It adds the
+new check before dropping the old one, so an interruption never leaves the table
+without a binding constraint. Terminal admission refuses a partial column set,
+both checks still present, or a missing replacement check. The release procedure
+must pin and prevalidate the old rows/constraint, record intent and a verified
+backup, inspect actual state after an interruption, and verify the final schema
+before admission. Do not replay the DDL blindly. Reverting application files does
+not reverse executed endpoint actions or automatically restore the old constraint.
+
+The local `EndpointRuntime.Tests` harness exercises the actual pinned Windows
+binary. It covers wrong-binary rejection, no-login startup, separate output and
+exit codes, process identity and input deduplication, output cursors, cross-session
+isolation, real filesystem RPC, ConPTY, Stop, descendant cleanup, immutable grants,
+task input continuation and authority revocation. These are component tests,
+not customer-endpoint or production claims.
+
+Storage checks use a unique private fixture under the actual current profile,
+label that token as non-SYSTEM, and verify permissive and differently protected
+preplants, ancestor/private-child junctions, blocked concurrent rename, receipt
+replay refusal, pre-dispatch refusal and lease retention through final receipt and
+Stop. Synthetic outside canary bytes and ACLs must remain unchanged. The disposable
+GitHub Windows 2025 lane additionally runs the storage cases under actual SYSTEM,
+including a differently owned private preplant and actual pinned-runtime commands.
+It first classifies the entire SYSTEM known-folder ancestry, then creates a
+unique private fixture there as SYSTEM. It also proves actual ProgramData ancestry
+refusal without creating a child or changing its ACL. The profile fixture is
+checked for redirects and removed before success is recorded; the profile and
+ProgramData ACLs must remain unchanged. Its unique scheduled task and separate
+private ProgramData launcher are also removed afterward. It does
+not change accounts, privileges or machine policy, and is never launched as SYSTEM
+on the developer desktop. Neither identity proves an installed ordinary-user
+endpoint or private signed acceptance.
+
+TTY execution additionally requires the actual `ReleasePseudoConsole` export in
+Windows `kernel32.dll`. The adapter checks the export, not the reported OS name.
+Microsoft introduced this API in Windows 11 24H2 (build 26100) and Windows Server
+2025. Without it, this pinned upstream runtime can report a process exit while its
+ConPTY output remains open. Such endpoints refuse only `tty=true`; ordinary
+commands, piped stdin, file operations, user/SYSTEM execution and the separate
+browser/native desktop tools retain their existing availability and authority.
+The upstream executable is unchanged.
+
+Authenticated idle polls report the actual boolean capability. Milepost stores a
+domain-separated tenant/agent/peer marker in the existing presence table; it is
+never a desktop session or executor identity. Both the real peer and marker must
+be fresh within 15 seconds, and customer projections require the matching live
+actor pairing. User and SYSTEM capability are independent. Missing, false, stale
+or revoked evidence cannot advertise support; false or an older poll without the
+field deletes the marker. This adds no DDL or migration catalog change.
+
+Queue admission refuses unsupported TTY before creating an action or paid review.
+Prepared review and claim recheck support. At start, the authenticated native
+peer supplies its current typed capability after any local human approval; the
+server validates the same claim, actor, context, approval and expiry before
+refreshing that peer's marker. Missing or false support refuses a TTY start.
+The native adapter also checks before starting a process. Only that definite original queue refusal can
+guide a new `tty=false` intent; existing intents are never changed or replayed.
+Once dispatched, the peer exchanges authenticated progress instead of idle polls:
+idle marker expiry does not stop an otherwise authorized running TTY. Existing
+authority, lease, Stop, output and unknown-outcome checks remain in force.
+
+The Windows 2022 lane requires actual API absence and tests refusal plus ordinary
+execution. A separate Windows 2025 lane requires actual API presence and verifies
+ConPTY stdin, output drain at natural exit and Stop, holding the exact live child
+and descendant handles before proving both exited. Neither lane skips a capability
+mismatch or extends the native lifecycle deadline. Support on 8WV-FRANKIE still
+requires inspection and signed live acceptance.
+
+The descendant fixtures use explicit `ProcessStartInfo` with shell execution off
+and no window, and a harmless PowerShell child sleeping through the .NET API.
+The earlier `Start-Process` fixture stalled before its child marker on hosted
+Windows 2022/2025; that failed source and log remain diagnostic evidence. Passing
+the direct process fixture does not establish `Start-Process` compatibility. On
+failure, the harness reports bounded synthetic output and lifecycle state, and a
+cleanup failure cannot hide the primary exception or turn a failed test green.
+The orphan census omits an unreadable or absent process module only after that
+same process confirms exit; an unidentified live process still fails the check.
+CI also records bounded name/PID/parent-PID/creation-time snapshots around the
+runtime build, execution, legacy agent harness and SYSTEM storage fixture to
+attribute hosted console processes. These snapshots contain no command lines or
+environment values and do not kill processes or relax lifecycle assertions.
+
+Saving the personal automatic-diagnostics preference rebinds its freshly verified
+tenant after the locked identity lookup ends its scope. The current tenant,
+customer, actor and write-role checks still apply, and a failed audit rolls back
+the preference write. The default remains automatic, with the user's ask mode
+preserved when selected.
+
+Windows agent 1.26.6 and companion 0.1.2 package the runtime, LICENSE and NOTICE
+as required x64 installer components. Fetch, package and private-receipt checks
+verify the exact runtime digest and OpenAI Authenticode publisher. The unsigned
+package inspection and negative controls are component evidence only. The
+installed upgrade harness additionally checks that rollback to the predecessor
+does not leave the runtime and that the upgraded installation has the pinned
+runtime and notices. A signed candidate, installed upgrade/rollback and live GUI
+acceptance remain separate release-owner gates.
+
+Full acceptance requires the reviewed source, schema, private signed installer,
+current tenant/device permissions and actual endpoint evidence. The release owner
+must verify a user command, service command, cancellation and fresh result in the
+originating chat; a scoped background alert diagnosis/ordinary repair/recovery with
+durable provenance; and harmless navigation, reading, clicking and typing in an
+actual browser and native app. Only an actual fresh observation or monitored
+recovery can confirm success. Other devices should continue safely when one waits
+for approval, while each device retains its own execution fence.
+
+Source references: [Codex exec-server](https://github.com/openai/codex/tree/rust-v0.160.1/codex-rs/exec-server),
+[pinned protocol](https://github.com/openai/codex/blob/rust-v0.160.1/codex-rs/exec-server-protocol/src/protocol.rs),
+[Windows ConPTY lifetime API](https://learn.microsoft.com/en-us/windows/console/releasepseudoconsole),
+[local shell integration](https://developers.openai.com/api/docs/guides/tools-shell).

@@ -246,7 +246,7 @@ layout_header('Westy Troubleshooting', $user);
         — <?= e($levelMeta['desc']) ?> Change it in <a href="account.php">My Account</a> or inline once the session starts.</p>
       <?php endif; ?>
       <div id="wd-start-err"></div>
-      <?php if ($workflowMode): ?><p class="muted small">Westy can run reviewed diagnostic checks automatically. Every other command shows its exact script and needs your approval before it runs.</p><?php endif; ?>
+      <?php if ($workflowMode): ?><p class="muted small">Updated Windows computers can run ordinary checks and maintenance after an independent review. Dangerous or disruptive actions show their exact script for your approval. Older computers retain reviewed-check restrictions; an unavailable runtime waits until it reconnects.</p><?php endif; ?>
       <button class="btn-primary" id="wd-start"<?= $anyOnline && $workflowReady ? '' : ' disabled' ?>><?= $workflowMode ? 'Ask Westy to troubleshoot this alert' : 'Start diagnosing' ?></button>
     </form>
   </section>
@@ -256,7 +256,7 @@ layout_header('Westy Troubleshooting', $user);
       <h3>Session <span class="tag" id="wd-status">starting…</span></h3>
       <div class="wd-session-tools">
         <?php if ($workflowMode): ?>
-        <span class="muted small">Changes require your approval</span>
+        <span class="muted small">Dangerous or disruptive actions require exact approval</span>
         <?php else: ?>
         <form method="post" class="wd-perm-form">
           <input type="hidden" name="csrf" value="<?= e($csrf) ?>">

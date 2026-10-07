@@ -76,7 +76,9 @@ try {
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(base+'/westy_settings.php');
     if(width===1440){
-      assert.equal(await page.locator('input[name="capabilities[]"]:checked').count(),8,'supported defaults enabled');
+      assert.deepEqual(await page.locator('input[name="capabilities[]"]:checked').evaluateAll(items=>items.map(item=>item.value)),
+        ['diagnostics','automatic_diagnostics','alert_automation','low_risk_actions','temporary_cleanup','print_repair',
+          'screen_read','computer_use','shell_commands','file_access','system_tools'],'exact supported defaults enabled');
       assert.ok(await page.getByRole('heading',{name:'Alert investigation is stopped'}).isVisible());
     }
     for(const box of await page.locator('input[name="capabilities[]"]').all())await box.check();

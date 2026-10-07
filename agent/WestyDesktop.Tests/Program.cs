@@ -152,6 +152,7 @@ internal static class Program
         Refuses((a,o)=>a.text="hidden payload", "invalid_action");
         Refuses((a,o)=>a.amount=1, "invalid_action");
         var wire = typeof(DesktopAction).GetProperties().ToDictionary(p => p.Name, p => p.GetValue(Action()));
+        wire.Remove("review_decision"); wire.Remove("review_reason"); // v1 wire intentionally excludes v2 policy evidence.
         Check(WireValidation.Action(wire), "exact wire types accepted");
         wire["x"] = "20"; Check(!WireValidation.Action(wire), "numeric wire string refused");
         wire["x"] = 20.0; Check(!WireValidation.Action(wire), "wire float refused");
@@ -166,6 +167,74 @@ internal static class Program
         entered.Wait(); var stop = Task.Run(() => gate.Stop("native_stop")); release.Set();
         await Task.WhenAll(execution, stop);
         Check(!gate.InjectIfActive(Id('d'), Now, () => throw new Exception("late input")), "atomic stop fence");
+        var general = Grant(); general.contract = DesktopContract.ControlVersion; general.allowed_origins = Array.Empty<string>();
+        gate = new SessionGate(); gate.StartAuthorizedTask(general, Now);
+        var inventory = new DesktopWindowInventory { inventory_id = Id('e'), observed_at = Now,
+            windows = new[] { new DesktopWindow { window = "123", process_id = 45, application = "notepad", title = "Synthetic" } } };
+        var choose = Action(); choose.contract = DesktopContract.ControlVersion; choose.kind = "select"; choose.x = choose.y = 0;
+        choose.review_decision = "ordinary"; choose.review_reason = "Select the observed window.";
+        Check(gate.ClaimSelection(choose, inventory, Now) == null, "authorized task selects an observed window without local start approval");
+        Check(gate.ClaimSelection(choose, inventory, Now) == "action_already_claimed", "selection cannot replay");
+        var ordinary = Action(); ordinary.contract = DesktopContract.ControlVersion; ordinary.action_id = Id('1');
+        ordinary.review_decision = "ordinary"; ordinary.review_reason = "Open ordinary navigation for the task.";
+        var view = Observation(); view.browser_origin = "https://another.example";
+        Check(gate.Validate(ordinary, view, Now, false) == null, "independently reviewed ordinary click needs no per-button approval");
+        ordinary.review_decision = "approval";
+        Check(gate.Validate(ordinary, view, Now, false) == "human_approval_required", "consequential server review still requires exact approval");
+        gate.ApproveFromHuman(ordinary); var approvedDigest = ordinary.Fingerprint(); ordinary.review_reason += " Changed.";
+        Check(gate.Validate(ordinary, view, Now, false) == "human_approval_required" && approvedDigest != ordinary.Fingerprint(), "review change invalidates prior human approval");
+        ordinary.review_decision = "ordinary"; ordinary.kind = "navigate"; ordinary.x = ordinary.y = 0; ordinary.url = "http://localhost:8080/help";
+        Check(gate.Validate(ordinary, view, Now, false) == null, "task navigation supports ordinary browser destinations including local applications");
+        ordinary.url = "javascript:alert(1)";
+        Check(gate.Validate(ordinary, view, Now, false) == "navigation_not_allowed", "browser URL cannot smuggle executable schemes");
+        ordinary.url = "https://support.8westit.com/automation_approvals.php";
+        Check(gate.Validate(ordinary, view, Now, false) == "controller_surface", "general navigation cannot approve its own controller");
+        var outside = Action(); outside.contract = DesktopContract.ControlVersion; outside.kind = "select"; outside.x = outside.y = 0;
+        outside.action_id = Id('2'); outside.window = "999"; outside.review_decision = "ordinary"; outside.review_reason = "Select window.";
+        Check(gate.ClaimSelection(outside, inventory, Now) == "window_inventory_stale", "model cannot invent a window or process target");
+        gate.Stop("user_took_over");
+        Check(!gate.InjectIfActive(Id('d'), Now, () => throw new Exception("late input")), "v2 user takeover blocks further OS input");
+        gate = new SessionGate(); gate.StartAuthorizedTask(general, Now); gate.ClaimSelection(choose, inventory, Now);
+        var delayed = Action(); delayed.contract = DesktopContract.ControlVersion; delayed.action_id = Id('3');
+        delayed.expires_at = Now + 65; delayed.review_decision = "ordinary"; delayed.review_reason = "Open requested navigation.";
+        var reviewed = Observation(); var fresh = Observation(); fresh.observation_id = Id('4'); fresh.observed_at = Now + 40;
+        Check(gate.Claim(delayed, reviewed, Now + 40, false) == "observation_stale", "slow review never makes its old capture fresh");
+        Check(gate.ClaimReviewed(delayed, reviewed, reviewed, Now + 40, false) == "target_changed", "review cannot relabel the original capture as new");
+        fresh.left = 1;
+        Check(gate.ClaimReviewed(delayed, reviewed, fresh, Now + 40, false) == "target_changed", "moved window after review refuses stale coordinates");
+        fresh.left = 0; fresh.observed_at = Now;
+        Check(gate.ClaimReviewed(delayed, reviewed, fresh, Now + 40, false) == "observation_stale", "replacement capture must itself be fresh");
+        fresh.observed_at = Now + 40; fresh.sensitive = true;
+        Check(gate.ClaimReviewed(delayed, reviewed, fresh, Now + 40, false) == "observation_unavailable", "new password field refuses reviewed input");
+        fresh.sensitive = false;
+        Check(gate.ClaimReviewed(delayed, reviewed, fresh, Now + 40, false) == null, "fresh unchanged local capture permits delayed independently reviewed action");
+        Check(gate.ClaimReviewed(delayed, reviewed, fresh, Now + 40, false) == "action_already_claimed", "refreshed action cannot replay");
+        delayed.action_id = Id('5'); gate.Stop("user_took_over");
+        Check(gate.ClaimReviewed(delayed, reviewed, fresh, Now + 40, false) == "inactive", "Stop during review wins over fresh local capture");
+        long monotonic = 1000; var serverClock = new DesktopServerClock(() => monotonic, 1000);
+        var serverMilliseconds = 1791302400000L;
+        serverClock.Bind(Id('a')); serverClock.Sample(Id('a'), serverMilliseconds, 800, 1000);
+        Check(serverClock.Now == serverMilliseconds / 1000, "authenticated clock replaces skewed local wall time");
+        monotonic += 1500;
+        Check(serverClock.Now == serverMilliseconds / 1000 + 1, "desktop clock advances from monotonic elapsed time");
+        serverClock.Sample(Id('a'), serverMilliseconds - 5000, 2400, 2500);
+        Check(serverClock.Now == serverMilliseconds / 1000 + 1, "older server sample cannot extend a grant by moving time backward");
+        try { serverClock.Sample(Id('a'), serverMilliseconds, 0, 4000); Check(false, "slow clock sample accepted"); }
+        catch (InvalidOperationException) { Check(true, "unbounded clock round trip is refused"); }
+        monotonic = 4300;
+        serverClock.Sample(Id('a'), serverMilliseconds + 3200, 4100, 4300);
+        Check(serverClock.Now == (serverMilliseconds + 3300) / 1000, "fresh authenticated poll recovers after a delayed sample is refused");
+        try { serverClock.Sample(Id('b'), serverMilliseconds, 2400, 2500); Check(false, "other pairing sample accepted"); }
+        catch (InvalidOperationException) { Check(true, "clock sample is bound to current authenticated pairing"); }
+        monotonic += 901000;
+        Check(serverClock.Now > serverMilliseconds / 1000 + 900, "elapsed time during suspended work cannot extend the task lifetime");
+        foreach (var offset in new[] { -86400000L, 86400000L })
+        {
+            var isolated = new DesktopServerClock(() => 1000, 1000); isolated.Bind(Id('c'));
+            var actual = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + offset;
+            isolated.Sample(Id('c'), actual, 1000, 1000);
+            Check(isolated.Now == actual / 1000, "authenticated time tolerates either direction of local wall-clock skew");
+        }
         Console.WriteLine("PASS " + assertions + " desktop contract assertions");
         Console.WriteLine("Unicode fingerprint fixture: " + digest);
     }

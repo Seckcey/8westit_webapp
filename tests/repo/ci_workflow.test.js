@@ -231,6 +231,7 @@ const DEFERRED_ON_PULL_REQUEST = Object.freeze([
   'agent-macos-native',
   'agent-linux',
   'agent-windows',
+  'windows-conpty',
   'authenticode-readiness',
   'onboarding-browser',
 ]);
@@ -245,6 +246,7 @@ const CI_GATE_RESULTS = Object.freeze([
   ['portal-db-tenancy', 'R_PORTAL_DB'],
   ['agent-linux', 'R_AGENT_LINUX'],
   ['agent-windows', 'R_AGENT'],
+  ['windows-conpty', 'R_CONPTY'],
   ['authenticode-readiness', 'R_AUTHENTICODE'],
   ['onboarding-browser', 'R_ONBOARDING_BROWSER'],
 ]);
@@ -728,6 +730,7 @@ test('the ten substantive jobs exist', () => {
 const SCOPED_JOBS = Object.freeze({
   'realtime-backend': 'realtime', 'php-lint': 'portal', 'portal-db-tenancy': 'portal',
   'agent-macos-native': 'mac', 'agent-linux': 'linux', 'agent-windows': 'windows',
+  'windows-conpty': 'windows',
   'authenticode-readiness': 'windows', 'onboarding-browser': 'portal',
 });
 
@@ -803,6 +806,17 @@ test('the macOS agent has a fixed native Darwin/CGO race gate', () => {
   assert.match(block, /sudo -n "\$RUNNER_TEMP\/milepost-agent-race\.test" -test\.count=1 -test\.timeout=240s/, 'the native gate must run only the reviewed ephemeral test binary as root');
   assert.doesNotMatch(block, /sudo\s+(?:-n\s+)?go\b/, 'the native gate must never run the Go toolchain against the checkout as root');
   assert.match(block, /CGO_ENABLED=0 go build -trimpath -ldflags "-s -w"/, 'the native gate must compile the release-equivalent production binary');
+});
+
+test('native runtime gates require both unsupported and supported Windows TTY behavior', () => {
+  const older = jobBlock(CODE, 'agent-windows');
+  const conpty = jobBlock(CODE, 'windows-conpty');
+  assert.match(older, /runs-on:\s*windows-2022/);
+  assert.match(older, /EndpointRuntime\.Tests\.exe \$runtime --tty-unavailable/);
+  assert.match(conpty, /runs-on:\s*windows-2025/);
+  assert.match(conpty, /EndpointRuntime\.Tests\.exe \$runtime --tty-required/);
+  assert.match(conpty, /Fetch-Runtime\.ps1/);
+  assert.match(conpty, /if \(\$LASTEXITCODE -ne 0\) \{ throw 'Required ConPTY runtime lifecycle failed' \}/);
 });
 
 test('ci-gate depends on every substantive job, always runs and holds no permissions', () => {

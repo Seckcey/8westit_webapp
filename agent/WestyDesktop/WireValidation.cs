@@ -12,24 +12,27 @@ namespace EightWest.Desktop
             var nullable = new[] { "text", "key", "url", "approval_fingerprint" };
             var integers = new[] { "process_id", "x", "y", "amount" };
             var keys = strings.Concat(nullable).Concat(integers).Concat(new[] { "expires_at" }).ToArray();
+            if (value != null && value.TryGetValue("contract", out var contract) && contract as string == DesktopContract.ControlVersion)
+            { strings = strings.Concat(new[] { "review_decision", "review_reason" }).ToArray(); keys = keys.Concat(new[] { "review_decision", "review_reason" }).ToArray(); }
             return value != null && value.Count == keys.Length && keys.All(value.ContainsKey)
                 && strings.All(k => value[k] is string) && nullable.All(k => value[k] == null || value[k] is string)
                 && integers.All(k => value[k] is int) && (value["expires_at"] is long || value["expires_at"] is int);
         }
         public static bool Reply(IDictionary<string, object> value)
         {
-            var keys = new[] { "ok", "reason", "state", "grant", "action", "observe", "observation_request_id", "task_id", "epoch", "shell", "shell_clock" };
+            var keys = new[] { "ok", "reason", "state", "grant", "action", "observe", "windows", "observation_request_id", "task_id", "epoch", "shell", "shell_clock", "desktop_clock" };
             if (value == null || value.Keys.Except(keys).Any() || !value.TryGetValue("ok", out var ok) || !(ok is bool)) return false;
             if (value.TryGetValue("action", out var action) && action != null && !Action(action as IDictionary<string, object>)) return false;
             if (value.TryGetValue("grant", out var grant) && grant != null && !Grant(grant as IDictionary<string, object>)) return false;
             if (value.TryGetValue("shell", out var shell) && shell != null && !Shell(shell as IDictionary<string, object>)) return false;
-            if (value.TryGetValue("shell_clock", out var clock))
+            foreach (var clockKey in new[] { "shell_clock", "desktop_clock" }) if (value.TryGetValue(clockKey, out var clock))
             {
                 var sample=clock as IDictionary<string,object>;
                 if(sample==null || sample.Count!=2 || !sample.TryGetValue("version",out var version) || !(version is int) || (int)version!=1
                     || !sample.TryGetValue("server_unix_ms",out var time) || !(time is long || time is int))return false;
             }
             if (value.TryGetValue("observe", out var observe) && !(observe is bool)) return false;
+            if (value.TryGetValue("windows", out var windows) && !(windows is bool)) return false;
             foreach (var key in new[] { "state", "reason", "observation_request_id", "task_id", "epoch" })
                 if (value.TryGetValue(key, out var text) && text != null && !(text is string)) return false;
             return true;

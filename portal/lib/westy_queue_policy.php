@@ -21,6 +21,7 @@ function westy_queue_reason(string $code): string
         'device_not_enabled' => 'This computer is not in the approved Westy scope.',
         'device_unavailable' => 'This computer is no longer available to this support team.',
         'device_offline' => 'This computer is offline or live command connectivity is unavailable. Retry when it reconnects.',
+        'terminal_offline' => 'The Windows SYSTEM runtime is unavailable. This device is held while other devices continue; Westy will check again when it reconnects.',
         'unsupported_device' => 'This computer cannot run the reviewed Windows diagnostics.',
         'alert_changed' => 'The original alert or its client, computer, or monitoring rule changed. A technician must review it.',
         'alert_resolved' => 'This alert was already resolved before Westy started. No repair is claimed.',
@@ -30,7 +31,7 @@ function westy_queue_reason(string $code): string
         'permission_changed' => 'The staff account, automatic-check permission, or assistant approval needs review.',
         'approved' => 'Approved. Westy will recheck the current conditions before sending this action.',
         'working' => 'Westy is working on the current alert and checking for verified recovery.',
-        'awaiting_approval' => 'Westy needs your approval. The whole queue is waiting.',
+        'awaiting_approval' => 'This device is waiting for approval. Westy can continue on other devices.',
         'approval_expired' => 'This approval expired or its conditions changed. Review a fresh proposal before continuing.',
         'approval_denied' => 'You declined this action. A technician can review the saved evidence and take over the ticket.',
         'paused' => 'Paused. No new commands will start; already delivered work remains tracked.',
@@ -73,6 +74,18 @@ function westy_queue_script_automatic(string $script): bool
     return in_array($script, westy_workflow_checks(), true)||endpoint_shell_script_plan($script)!==null;
 }
 
+/** A v2 action needs its bound independent review; it cannot fall through to a v1 allowlist. */
+function westy_queue_probe_automatic(PDO $pdo,int $sid,int $probeId,string $script):bool
+{
+    $q=$pdo->prepare('SELECT * FROM westy_diag_probes WHERE session_id=? AND id=?'.($pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
+    $q->execute([$sid,$probeId]);$probe=$q->fetch(PDO::FETCH_ASSOC);
+    if(($probe['terminal_review_json']??null)!==null){
+        require_once __DIR__.'/endpoint_terminal_alert.php';
+        return endpoint_terminal_alert_automatic($pdo,$sid,$probeId,$script);
+    }
+    return westy_queue_script_automatic($script);
+}
+
 /** Reviewed copy is tied to the existing recipe, never supplied by the model. */
 function westy_queue_impact(string $kind, string $rule): string
 {
@@ -82,7 +95,7 @@ function westy_queue_impact(string $kind, string $rule): string
         'av_signature_age_days:Microsoft Defender Antivirus' => 'Updates Microsoft Defender antivirus signatures and uses network bandwidth. This action does not provide a rollback. A technician must investigate if the update fails or protection remains unhealthy.',
         default => 'The impact and reversal of this operation have not been independently verified. Decline and request technician review if either is unclear.',
     };
-    return 'This command is outside the reviewed automatic checks. It may change data or interrupt service; its effects and reversal have not been independently verified. Decline and request technician review if unclear.';
+    return 'Review the exact command and the reason below. This action needs human approval because of its effects or because independent review could not establish them. Decline if the target, impact or reversal is unclear.';
 }
 
 function westy_queue_selection(array $ids): array

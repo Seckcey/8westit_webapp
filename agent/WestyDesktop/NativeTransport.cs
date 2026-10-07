@@ -10,6 +10,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
+using EightWest.Endpoint;
 
 namespace EightWest.Desktop
 {
@@ -64,9 +65,12 @@ namespace EightWest.Desktop
         public DesktopGrant grant { get; set; }
         public DesktopAction action { get; set; }
         public bool observe { get; set; }
+        public bool windows { get; set; }
         public string observation_request_id { get; set; }
         public ShellCommand shell { get; set; }
         public ShellClock shell_clock { get; set; }
+        public ShellClock desktop_clock { get; set; }
+        internal TerminalReply Terminal { get; set; }
     }
 
     // Only exact authenticated response correlation may acknowledge a refusal.
@@ -128,6 +132,7 @@ namespace EightWest.Desktop
                     throw new InvalidOperationException("pairing_unavailable");
                 identity.Recheck();
                 pairing = PairingResponse.Parse(new UTF8Encoding(false, true).GetString(buffer, 0, count), DesktopContract.Now);
+                DesktopContract.Clock.Bind(pairing.pairing_id);
             }
         }
         public async Task<NativeReply> Send(string operation, object data, CancellationToken cancellation)
@@ -165,6 +170,13 @@ namespace EightWest.Desktop
             Dictionary<string,object> value;
             try { value=serializer.DeserializeObject(wire) as Dictionary<string,object>; }
             catch(ArgumentException){throw new InvalidOperationException("invalid_response");}
+            if (operation.StartsWith("terminal_", StringComparison.Ordinal))
+            {
+                if (!success) throw new InvalidOperationException("terminal_unavailable");
+                var elapsed = checked((int)Math.Ceiling((received - started) * 1000d / (frequency ?? Stopwatch.Frequency)));
+                var terminal = TerminalReply.Parse(value, operation, "user", pairing, elapsed);
+                return new NativeReply { ok = true, state = terminal.State, Terminal = terminal };
+            }
             NativeShellRefusalException refusal=null;
             if(success&&operation=="shell_poll"&&value!=null&&value.TryGetValue("ok",out var ok)&&ok is bool&&(bool)ok
                 &&value.TryGetValue("state",out var state)&&state as string=="claimed"
@@ -176,6 +188,15 @@ namespace EightWest.Desktop
             if(!WireValidation.Reply(value))throw (Exception)refusal??new InvalidOperationException("invalid_response");
             var result=serializer.Deserialize<NativeReply>(wire);
             if(result==null||!result.ok||!success)throw new InvalidOperationException(result?.reason??"connection_unavailable");
+            if((result.grant!=null&&result.grant.session_id!=pairing)||(result.action!=null&&result.action.session_id!=pairing))
+                throw new InvalidOperationException("native_pairing_changed");
+            if(operation=="poll")
+            {
+                if(result.desktop_clock!=null)DesktopContract.Clock.Sample(pairing,result.desktop_clock.server_unix_ms,started,received);
+                else if(result.grant?.contract==DesktopContract.ControlVersion||result.action?.contract==DesktopContract.ControlVersion)
+                    throw new InvalidOperationException("desktop_clock_invalid");
+            }
+            else if(result.desktop_clock!=null)throw new InvalidOperationException("desktop_clock_invalid");
             if(operation=="shell_poll"&&result.shell!=null)
             {
                 if(result.state!="claimed")throw new InvalidOperationException("invalid_response");

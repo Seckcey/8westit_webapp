@@ -33,7 +33,11 @@
        (7 on FRANKIE_DESKTOP). Stamping the real version makes the next update a true major
        upgrade that sweeps every stale entry in one pass. -->
   <?ifndef AgentVersion ?>
-  <?define AgentVersion = "1.26.5.0" ?>
+  <?define AgentVersion = "1.26.6.0" ?>
+  <?endif?>
+
+  <?ifndef RuntimeBin ?>
+  <?define RuntimeBin = "$(sys.SOURCEFILEDIR)..\EndpointRuntime\bin\pinned" ?>
   <?endif?>
   <?ifndef WestyBin ?>
   <?define WestyBin = "$(sys.SOURCEFILEDIR)..\WestyDesktop\bin\Release\net48" ?>
@@ -143,6 +147,7 @@
     <Feature Id="MainFeature" Title="Agent">
       <ComponentGroupRef Id="AgentComponents" />
       <ComponentGroupRef Id="WestyComponents" />
+      <ComponentGroupRef Id="EndpointRuntimeComponents" />
     </Feature>
 
     <StandardDirectory Id="ProgramMenuFolder" />
@@ -154,6 +159,7 @@
       <Directory Id="CompanyDir" Name="8 West IT">
         <Directory Id="INSTALLFOLDER" Name="Agent">
           <Directory Id="WESTYFOLDER" Name="Westy" />
+          <Directory Id="RUNTIMEFOLDER" Name="Runtime" />
         </Directory>
       </Directory>
     </StandardDirectory>
@@ -220,6 +226,19 @@
     <!-- The Run entry is launched by Explorer with the signed-in user's token.
          No service/UIAccess/custom-action launch is permitted. Closing Westy does
          not stop the independent SYSTEM agent. Existing WebView2 runtime required. -->
+    <!-- Both ordinary-user and SYSTEM tools use these identical unmodified,
+         hash-pinned upstream bytes. The MSI never signs or launches the runtime. -->
+    <ComponentGroup Id="EndpointRuntimeComponents" Directory="RUNTIMEFOLDER">
+      <Component Id="cmpCodexRuntime" Guid="*" Bitness="always64">
+        <File Id="CodexRuntimeExe" Source="$(var.RuntimeBin)\codex.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="cmpCodexLicense" Guid="*" Bitness="always64">
+        <File Id="CodexRuntimeLicense" Source="$(var.RuntimeBin)\LICENSE" KeyPath="yes" />
+      </Component>
+      <Component Id="cmpCodexNotice" Guid="*" Bitness="always64">
+        <File Id="CodexRuntimeNotice" Source="$(var.RuntimeBin)\NOTICE" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
     <ComponentGroup Id="WestyComponents" Directory="WESTYFOLDER">
       <Component Id="cmpWestyDesktop" Guid="B8E3D541-540A-4BFB-B549-586B79BC5833" Bitness="always64">
         <File Id="WestyDesktopExe" Source="$(var.WestyBin)\WestyDesktop.exe" KeyPath="yes">

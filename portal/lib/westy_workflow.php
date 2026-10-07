@@ -462,5 +462,5 @@ function westy_workflow_public(?array $w): ?array
     $retired=westy_workflow_operator_retired($w);
     return ['id' => $w['id'], 'ticket_id' => $w['ticket_id'], 'ticket_url' => $w['ticket_url'],
         'state' => $retired?'retired':$w['remote_state'], 'handoff_pending' => !$retired && $w['pending_payload'] !== null,
-        'needs_operator' => !$retired && (int)$w['attempts'] >= 10, 'approval_policy' => 'Exact approval for every command outside the reviewed checks.'];
+        'needs_operator' => !$retired && (int)$w['attempts'] >= 10, 'approval_policy' => 'Ordinary authorized work may proceed after review. Dangerous or disruptive actions require exact approval.'];
 }

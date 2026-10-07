@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Security.Cryptography;
@@ -8,11 +9,64 @@ using System.Text.RegularExpressions;
 
 namespace EightWest.Desktop
 {
+    // Authenticated server time plus the full measured round trip. Once sampled,
+    // local wall-clock changes cannot extend a grant or make observations stale.
+    public sealed class DesktopServerClock
+    {
+        private readonly object sync = new object();
+        private readonly Func<long> ticks;
+        private readonly long frequency;
+        private long anchor;
+        private double epochMilliseconds;
+        private bool sampled;
+        private string pairing;
+        public DesktopServerClock(Func<long> ticks = null, long? frequency = null)
+        {
+            this.ticks = ticks ?? Stopwatch.GetTimestamp; this.frequency = frequency ?? Stopwatch.Frequency;
+            if (this.frequency <= 0) throw new ArgumentOutOfRangeException(nameof(frequency));
+        }
+        public void Bind(string value)
+        {
+            if (!DesktopContract.IsId(value)) throw new InvalidOperationException("desktop_clock_invalid");
+            lock (sync) { if (pairing != value) { pairing = value; sampled = false; anchor = 0; } }
+        }
+        public void Sample(string expectedPairing, long serverMilliseconds, long started, long received)
+        {
+            if (serverMilliseconds < 1600000000000L || serverMilliseconds > 4102444800000L || started < 0 || received < started)
+                throw new InvalidOperationException("desktop_clock_invalid");
+            var elapsed = (received - started) * 1000d / frequency;
+            if (elapsed > 3000) throw new InvalidOperationException("desktop_clock_invalid");
+            lock (sync)
+            {
+                if (pairing == null || pairing != expectedPairing) throw new InvalidOperationException("desktop_clock_invalid");
+                var candidate = serverMilliseconds + elapsed;
+                if (sampled)
+                {
+                    if (received < anchor) throw new InvalidOperationException("desktop_clock_invalid");
+                    candidate = Math.Max(candidate, epochMilliseconds + (received - anchor) * 1000d / frequency);
+                }
+                epochMilliseconds = candidate; anchor = received; sampled = true;
+            }
+        }
+        public long Now
+        {
+            get
+            {
+                lock (sync)
+                {
+                    if (!sampled) return DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    var current = ticks(); if (current < anchor) throw new InvalidOperationException("desktop_clock_invalid");
+                    return checked((long)Math.Floor((epochMilliseconds + (current - anchor) * 1000d / frequency) / 1000d));
+                }
+            }
+        }
+    }
     // These are data contracts, never code or scripts. The server owns the user/task
     // binding; the native consent gate independently owns permission to inject input.
     public static class DesktopContract
     {
         public const string Version = "westy-desktop-v1";
+        public const string ControlVersion = "westy-desktop-v2";
         public const int MaxActions = 120;
         public const int MaxSessionSeconds = 900;
         public const int MaxObservationAgeSeconds = 15;
@@ -26,7 +80,8 @@ namespace EightWest.Desktop
             using (var random = RandomNumberGenerator.Create()) random.GetBytes(bytes);
             return BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
         }
-        public static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        internal static readonly DesktopServerClock Clock = new DesktopServerClock();
+        public static long Now => Clock.Now;
         public static bool IsHttpsOrigin(string value)
         {
             return Uri.TryCreate(value, UriKind.Absolute, out var uri)
@@ -40,6 +95,12 @@ namespace EightWest.Desktop
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "https"
                 || !uri.IsDefaultPort || uri.UserInfo != "" || uri.IsLoopback
                 || uri.HostNameType != UriHostNameType.Dns || !uri.Host.Contains(".")) return "";
+            return uri.GetLeftPart(UriPartial.Authority).ToLowerInvariant();
+        }
+        public static string BrowserOrigin(string url)
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && uri.Scheme != "http")
+                || uri.UserInfo != "" || string.IsNullOrEmpty(uri.Host) || url.Any(char.IsControl)) return "";
             return uri.GetLeftPart(UriPartial.Authority).ToLowerInvariant();
         }
         public static string Hash(string value)
@@ -99,7 +160,7 @@ namespace EightWest.Desktop
         public string[] allowed_origins { get; set; }
         public bool Valid(long now)
         {
-            return contract == DesktopContract.Version && DesktopContract.IsId(session_id)
+            return (contract == DesktopContract.Version || contract == DesktopContract.ControlVersion) && DesktopContract.IsId(session_id)
                 && DesktopContract.IsId(task_id) && DesktopContract.IsId(conversation_id)
                 && DesktopContract.IsId(epoch) && (origin_channel == "portal" || origin_channel == "companion")
                 && Regex.IsMatch(subject ?? "", @"\At[1-9][0-9]*u[1-9][0-9]*\z")
@@ -112,7 +173,21 @@ namespace EightWest.Desktop
         }
     }
 
-    public sealed class DesktopObservation
+    public sealed class DesktopWindow
+    {
+        public string window { get; set; }
+        public int process_id { get; set; }
+        public string application { get; set; }
+        public string title { get; set; }
+    }
+    public sealed class DesktopWindowInventory
+    {
+        public string inventory_id { get; set; }
+        public long observed_at { get; set; }
+        public DesktopWindow[] windows { get; set; }
+    }
+
+    public class DesktopObservation
     {
         public string observation_id { get; set; }
         public long observed_at { get; set; }
@@ -130,6 +205,12 @@ namespace EightWest.Desktop
         public string reason { get; set; }
         public DesktopElement[] elements { get; set; }
         public string image_png { get; set; }
+    }
+
+    public sealed class DesktopObservationV2 : DesktopObservation
+    {
+        public string focused_reference { get; set; }
+        public bool complete { get; set; }
     }
 
     public sealed class DesktopElement
@@ -166,6 +247,8 @@ namespace EightWest.Desktop
         // Native checks the actual UI target; an unrecognized target needs review.
         public string effect { get; set; }
         public string approval_fingerprint { get; set; }
+        public string review_decision { get; set; }
+        public string review_reason { get; set; }
         public string Fingerprint()
         {
             var parts = new[] { contract, action_id, session_id, task_id, epoch, observation_id,
@@ -176,7 +259,8 @@ namespace EightWest.Desktop
             // "-1:"; other values are invariant-decimal UTF8-BYTE-LENGTH + ":" +
             // exact value. No Unicode normalization; reject invalid surrogates.
             var utf8 = new UTF8Encoding(false, true);
-            return DesktopContract.Hash("wd1|" + string.Concat(parts.Select(v => v == null ? "-1:"
+            if (contract == DesktopContract.ControlVersion) parts = parts.Concat(new[] { review_decision, review_reason }).ToArray();
+            return DesktopContract.Hash((contract == DesktopContract.ControlVersion ? "wd2|" : "wd1|") + string.Concat(parts.Select(v => v == null ? "-1:"
                 : utf8.GetByteCount(v).ToString(CultureInfo.InvariantCulture) + ":" + v)));
         }
     }

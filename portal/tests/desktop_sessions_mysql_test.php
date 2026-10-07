@@ -82,7 +82,7 @@ $pairInput=['contract'=>MP_DESKTOP_CONTRACT,'windows_sid'=>'S-1-5-21-1-2-3-1001'
 $priorPair=desktop_pair($p,['id'=>1,'tenant_id'=>1],$pairInput);
 dx_check(is_string($priorPair['pairing_id'])&&strlen($priorPair['pairing_id'])===32,'existing companion 0.1.0 can still pair');
 $p->prepare('DELETE FROM desktop_interactive_sessions WHERE session_id=?')->execute([$priorPair['pairing_id']]);
-foreach(['0.1.2','0.2.0','0.1.1-preview','',null,1] as $unsupportedVersion){
+foreach(['0.1.3','0.2.0','0.1.1-preview','',null,1] as $unsupportedVersion){
     $before=(int)$p->query('SELECT COUNT(*) FROM desktop_interactive_sessions')->fetchColumn();
     dx_check(dx_denied(fn()=>desktop_pair($p,['id'=>1,'tenant_id'=>1],array_replace($pairInput,['companion_version'=>$unsupportedVersion])))
         &&(int)$p->query('SELECT COUNT(*) FROM desktop_interactive_sessions')->fetchColumn()===$before,
