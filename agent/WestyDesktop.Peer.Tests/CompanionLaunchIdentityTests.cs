@@ -2,11 +2,36 @@ using System;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using EightWest.DesktopSecurity;
 
 internal static class CompanionLaunchIdentityTests
 {
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("advapi32.dll", SetLastError = true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+
+    private static void LogonWitness(int pid, WindowsIdentity current, int session)
+    {
+        var process = OpenProcess(0x1000, false, (uint)pid);
+        if (process == IntPtr.Zero) throw new Exception("fixture_process_unavailable");
+        try
+        {
+            if (!OpenProcessToken(process, 8, out var token)) throw new Exception("fixture_token_unavailable");
+            try
+            {
+                using (var target = new WindowsIdentity(token))
+                using (var targetProcess = Process.GetProcessById(pid))
+                    Console.WriteLine("IDENTITY witness sameUser=" + (current.User == target.User)
+                        + " sameLogon=" + (DesktopPairingIdentity.ReadLogonSid(current) == DesktopPairingIdentity.ReadLogonSid(target))
+                        + " sameSession=" + (session == targetProcess.SessionId));
+            }
+            finally { CloseHandle(token); }
+        }
+        finally { CloseHandle(process); }
+    }
+
     // Load the built production assembly and invoke only its token predicate.
     // Never run its entry point, construct a window, pair or start an app service.
     private static Type Observer(string companion)
@@ -39,6 +64,7 @@ internal static class CompanionLaunchIdentityTests
             Program.Check(Allows(observer, self.Id), "compiled production guard accepts actual ordinary identity despite managed SID omission");
             Program.Check(!Allows(observer, 0) && !Allows(observer, -1) && !Allows(observer, int.MaxValue), "invalid or unavailable process is refused");
             Program.Check(!Allows(observer, differentUserPid), "actual other-user elevated process is refused");
+            LogonWitness(differentLogonPid, identity, self.SessionId);
             Program.Check(!Allows(observer, differentLogonPid), "actual same-user process from another logon is refused");
 
             // A child started without alternate credentials inherits this logon.
