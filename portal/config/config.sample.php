@@ -177,13 +177,14 @@ return [
         // but KEEP authorization_feed_secret so request-time access stays verifiable.
         'token_algorithms' => ['HS256'],
         'jwks_url' => 'https://id.8westit.com/.well-known/jwks.json',
-        'jwks_cache_path' => '/tmp/milepost-ewid-jwks.json',
+        // Pre-provision 0700 for the isolated Milepost process UID; cache files are 0600.
+        'jwks_cache_path' => '/var/cache/8west/milepost/jwks.json',
         // Checked at suite admission and on every SSO-authenticated request.
         // A signed legacy feed remains compatible until the issuer publishes
         // its authoritative authorizations inventory. Network/signature
         // failures may reuse only a still-valid signed snapshot (15m max).
         'revocation_url' => 'https://id.8westit.com/suite-revocations.php',
-        'revocation_cache_path' => '/tmp/milepost-suite-revocations-v2.json',
+        'revocation_cache_path' => '/var/cache/8west/milepost/suite-revocations-v2.json',
         // compat | strict. Deploy consumers on compat first: observing either
         // v2 inventory field creates a no-downgrade cache latch. After the
         // issuer rollout is accepted, set strict so legacy is refused even if

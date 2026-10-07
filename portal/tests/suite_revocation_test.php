@@ -65,8 +65,10 @@ $subject = 't2u9';
 $otherSubject = 't2u10';
 $cachePaths = [];
 $newCache = static function () use (&$cachePaths): string {
-    $path = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'milepost-suite-revocation-test-'
-        . getmypid() . '-' . bin2hex(random_bytes(5)) . '.json';
+    $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'milepost-suite-revocation-test-'
+        . getmypid() . '-' . bin2hex(random_bytes(5));
+    if (!mkdir($directory, 0700)) throw new RuntimeException('Private test cache unavailable');
+    $path = $directory . '/snapshot.json';
     $cachePaths[] = $path;
     return $path;
 };
@@ -75,6 +77,7 @@ register_shutdown_function(static function () use (&$cachePaths): void {
         @unlink($path);
         @unlink($path . '.lock');
         foreach (glob($path . '.*.tmp') ?: [] as $temp) @unlink($temp);
+        @rmdir(dirname($path));
     }
 });
 

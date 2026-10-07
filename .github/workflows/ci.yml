@@ -430,6 +430,9 @@ jobs:
         run: |
           set -euo pipefail
           php portal/tests/suite_sso_email_test.php
+          php portal/tests/private_file_cache_test.php
+          php portal/tests/trusted_jwks_test.php
+          php portal/tests/trusted_jwks_https_test.php
 
       - name: Run central suite logout tests (PHP, DB-free)
         shell: bash

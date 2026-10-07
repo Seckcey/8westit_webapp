@@ -10,6 +10,8 @@
  */
 declare(strict_types=1);
 
+require_once __DIR__ . '/private_file_cache.php';
+
 const SUITE_REVOCATION_CACHE_VERSION = 2;
 const SUITE_REVOCATION_REFRESH_SECONDS = 60;
 const SUITE_REVOCATION_MAX_AGE_SECONDS = 900;
@@ -284,7 +286,7 @@ function suite_revocation_same_origin_url(array $sso): ?string
 function suite_revocation_cache_path(array $sso): ?string
 {
     $path = (string)($sso['revocation_cache_path']
-        ?? (sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'milepost-suite-revocations-v2.json'));
+        ?? '/var/cache/8west/milepost/suite-revocations-v2.json');
     if ($path === ''
         || strlen($path) > 4096
         || str_contains($path, "\0")
@@ -353,8 +355,7 @@ function suite_revocation_signature_from_headers(array $headers): ?string
 /** @return array{fetched_at:int,body:string,signature:string}|null */
 function suite_revocation_read_cache_envelope(string $path): ?array
 {
-    if (!is_file($path) || is_link($path)) return null;
-    $encoded = @file_get_contents($path, false, null, 0, (SUITE_REVOCATION_MAX_BODY_BYTES * 2) + 8192);
+    $encoded = \EightWest\Id\Security\PrivateFileCache::read($path, (SUITE_REVOCATION_MAX_BODY_BYTES * 2) + 8192);
     if (!is_string($encoded)) return null;
     try {
         $cached = json_decode($encoded, true, 8, JSON_THROW_ON_ERROR);
@@ -461,18 +462,12 @@ function suite_revocation_write_cache(
         return false;
     }
 
-    $temp = $path . '.' . bin2hex(random_bytes(8)) . '.tmp';
-    try {
-        if (@file_put_contents($temp, $encoded, LOCK_EX) === false) return false;
-        if (!@chmod($temp, 0600) || !@rename($temp, $path)) return false;
-        $written = suite_revocation_read_cache_envelope($path);
-        return $written !== null
-            && $written['fetched_at'] === $fetchedAt
-            && hash_equals($written['body'], $body)
-            && hash_equals($written['signature'], $signature);
-    } finally {
-        @unlink($temp);
-    }
+    if (!\EightWest\Id\Security\PrivateFileCache::write($path, $encoded, (SUITE_REVOCATION_MAX_BODY_BYTES * 2) + 8192)) return false;
+    $written = suite_revocation_read_cache_envelope($path);
+    return $written !== null
+        && $written['fetched_at'] === $fetchedAt
+        && hash_equals($written['body'], $body)
+        && hash_equals($written['signature'], $signature);
 }
 
 /**

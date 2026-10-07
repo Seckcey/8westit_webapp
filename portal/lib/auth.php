@@ -10,6 +10,7 @@ require_once __DIR__ . '/tenancy.php';   // the seam + the T-3 resolvers (tenant
 require_once __DIR__ . '/client_dashboard.php';
 require_once __DIR__ . '/suite_preferences.php';
 require_once __DIR__ . '/suite_revocation.php';
+require_once __DIR__ . '/trusted_jwks.php';
 
 /** Suite-wide MFA event contract shared by every 8 West IT 365 consumer. */
 const SUITE_MFA_POLICY_VERSION = 'suite-mfa-v1';
@@ -262,20 +263,7 @@ function suite_jwt_verify_rs256_reason(string $token, array $jwks, string $issue
 
 function suite_jwt_load_jwks(string $url, string $cachePath, int $ttl = 3600, bool $force = false): ?array
 {
-    $read = static function (string $path): ?array {
-        $decoded = is_readable($path) ? json_decode((string)file_get_contents($path), true) : null;
-        return is_array($decoded) && is_array($decoded['keys'] ?? null) ? $decoded : null;
-    };
-    if (!$force && is_file($cachePath) && filemtime($cachePath) >= time() - $ttl) return $read($cachePath);
-    $body = @file_get_contents($url, false, stream_context_create(['http' => ['timeout' => 3]]));
-    $decoded = is_string($body) ? json_decode($body, true) : null;
-    if (is_array($decoded) && is_array($decoded['keys'] ?? null)) {
-        $temp = $cachePath . '.' . bin2hex(random_bytes(6)) . '.tmp';
-        if (@file_put_contents($temp, $body, LOCK_EX) !== false) @rename($temp, $cachePath);
-        @unlink($temp);
-        return $decoded;
-    }
-    return is_file($cachePath) && filemtime($cachePath) >= time() - 86400 ? $read($cachePath) : null;
+    return \EightWest\Id\Security\TrustedJwks::load($url, $cachePath, $ttl, $force);
 }
 
 /** @return array{0: array<string,mixed>|null,1:string|null} */
@@ -291,7 +279,8 @@ function suite_jwt_verify_configured(string $token, array $sso): array
     if ($alg === 'HS256') return suite_jwt_verify_reason($token, (string)($sso['sso_secret'] ?? ''), $issuer);
     if ($alg !== 'RS256') return [null, 'unexpected_algorithm'];
     $url = (string)($sso['jwks_url'] ?? rtrim($issuer, '/') . '/.well-known/jwks.json');
-    $cache = (string)($sso['jwks_cache_path'] ?? sys_get_temp_dir() . '/milepost-ewid-jwks.json');
+    if (!\EightWest\Id\Security\TrustedJwks::sameOrigin($url, $issuer)) return [null, 'jwks_unavailable'];
+    $cache = (string)($sso['jwks_cache_path'] ?? '/var/cache/8west/milepost/jwks.json');
     $jwks = suite_jwt_load_jwks($url, $cache);
     if ($jwks === null) return [null, 'jwks_unavailable'];
     $result = suite_jwt_verify_rs256_reason($token, $jwks, $issuer);
