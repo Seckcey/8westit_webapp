@@ -113,8 +113,8 @@ foreach ($field in @('licenseBytes','noticeBytes')) {
 if ($RetainedRuntimeExecutable) {
     $retained=Get-Item -LiteralPath $RetainedRuntimeExecutable
     if ($retained.PSIsContainer -or $retained.Length -ne 326875440 -or ($retained.Attributes -band [IO.FileAttributes]::ReparsePoint)) {throw 'Retained test runtime shape differs.'}
-    $retainedHash=(Get-FileHash -LiteralPath $retained.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($retainedHash -cne '9e7c59c05cc1ce5677b1f94e835b2ac038ca3be14504e78d558eacdb0ea3f55d') {throw 'Retained test runtime hash differs.'}
+    $retainedSha256=(Get-FileHash -LiteralPath $retained.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($retainedSha256 -cne '9e7c59c05cc1ce5677b1f94e835b2ac038ca3be14504e78d558eacdb0ea3f55d') {throw 'Retained test runtime hash differs.'}
     $fixture=Join-Path ([IO.Path]::GetTempPath()) ('private-runtime-notice-tests-'+[Guid]::NewGuid().ToString('N'))
     $null=[IO.Directory]::CreateDirectory($fixture)
     foreach ($form in @('LF','CRLF')) {
@@ -130,7 +130,7 @@ if ($RetainedRuntimeExecutable) {
         }
     }
     Check 'read-only proof leaves the retained runtime bytes unchanged' {
-        if ((Get-FileHash -LiteralPath $retained.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $retainedHash) {throw 'Retained runtime changed.'}
+        if ((Get-FileHash -LiteralPath $retained.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $retainedSha256) {throw 'Retained runtime changed.'}
     }
     Write-Host ('Actual runtime proof used existing signed bytes; notice fixtures retained: '+$fixture)
 }
