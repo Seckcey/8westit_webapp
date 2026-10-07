@@ -16,6 +16,38 @@ $terminalInput=static function(string $context='user')use($newInput):array{
 };
 $terminalIdentity=static fn(array $i,?string $id=null):array=>array_intersect_key($i,array_flip(['run_id','conversation_id','origin_channel']))+['action_id'=>$id,'request_key'=>$id===null?$i['request_key']:null];
 $binding=mp_cp_binding($p,mp_cp_config(cfg('customer_portal',[])),$shellScope);
+// Exercise the actual preference setter: its locked identity lookup ends its
+// own tenant scope, so subsequent writes must rebind only the verified identity.
+$preferenceRows=static fn():array=>$p->query('SELECT tenant_id,client_id,subject,automatic_diagnostics FROM endpoint_shell_preferences ORDER BY tenant_id,client_id,subject')->fetchAll();
+$originalAutomatic=$shellSvc('shell_preferences',[])['automatic_diagnostics'];
+dx_check($shellSvc('shell_preferences',['automatic_diagnostics'=>false])['automatic_diagnostics']===false&&tenant_bound()===1,'preference setter binds the freshly verified tenant before writing');
+dx_check($preferenceRows()===[['tenant_id'=>1,'client_id'=>10,'subject'=>'t10u12','automatic_diagnostics'=>0]],'preference write persists under the exact verified tenant client and actor');
+$otherPreferenceActor=$shellScope;$otherPreferenceActor['subject']='t10u13';
+dx_check($shellSvc('shell_preferences',['automatic_diagnostics'=>true],$otherPreferenceActor)['automatic_diagnostics']===true
+    &&$shellSvc('shell_preferences',[])['automatic_diagnostics']===false,'another verified actor cannot overwrite the original actor preference');
+$beforePreferences=$preferenceRows();
+$viewerPreferenceActor=$shellScope;$viewerPreferenceActor['role']='client_viewer';
+dx_check(dx_denied(fn()=>$shellSvc('shell_preferences',['automatic_diagnostics'=>true],$viewerPreferenceActor))
+    &&$preferenceRows()===$beforePreferences,'read-only role refuses preference mutation without changing any actor');
+$mismatchedBinding=array_replace($binding,['client_id'=>11]);
+dx_check(dx_denied(fn()=>endpoint_shell_service($p,$shellScope,$mismatchedBinding,'shell_preferences',['automatic_diagnostics'=>true]))
+    &&!$p->inTransaction()&&$preferenceRows()===$beforePreferences,'changed client binding refuses before write and rolls back its transaction');
+// Simulate a conflicting ambient request, without silently replacing its tenant.
+dx_check(tenant_bound()===null,'failed locked identity comparison leaves its ended scope unbound');
+tenant_bind(2);$wrongTenantRefused=false;
+try{$shellSvc('shell_preferences',['automatic_diagnostics'=>true]);}catch(TenantBindInvalid){$wrongTenantRefused=true;}
+try{dx_check($wrongTenantRefused&&tenant_bound()===2&&$preferenceRows()===$beforePreferences,'preference dispatch cannot replace a conflicting tenant or write across it');}
+finally{tenant_unbind();tenant_bind(1);}
+$beforePreferenceAudit=(int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn();
+$p->exec("CREATE TRIGGER synthetic_preference_audit_failure BEFORE INSERT ON audit_log FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic preference audit failure'");
+$preferenceAuditRefused=false;
+try{$shellSvc('shell_preferences',['automatic_diagnostics'=>true]);}
+catch(PDOException $error){$preferenceAuditRefused=($error->errorInfo[0]??null)==='45000';}
+finally{$p->exec('DROP TRIGGER synthetic_preference_audit_failure');}
+dx_check($preferenceAuditRefused&&!$p->inTransaction()&&tenant_bound()===1&&$preferenceRows()===$beforePreferences
+    &&(int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn()===$beforePreferenceAudit,'failure after preference write rolls back both setting and audit');
+dx_check($shellSvc('shell_preferences',['automatic_diagnostics'=>$originalAutomatic])['automatic_diagnostics']===$originalAutomatic
+    &&$shellSvc('shell_preferences',[])['automatic_diagnostics']===$originalAutomatic,'restoring the prior automatic preference persists through an independent read');
 $review=static function(array $input,?callable $provider=null)use($p,$shellScope,$binding):array{
     $q=$p->prepare('SELECT * FROM endpoint_shell_actions WHERE tenant_id=1 AND run_id=? AND request_key=?');$q->execute([$input['run_id'],$input['request_key']]);$row=$q->fetch();
     $request=$input;unset($request['approved_fingerprint']);
@@ -87,7 +119,7 @@ $ttyInput=$terminalInput();$ttyInput['command']['tty']=true;$ttyPrepared=$shellS
 $ttyClaim=$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>true]);
 $ttyCommand=['action_id'=>$ttyPrepared['action_id'],'fingerprint'=>$ttyClaim['terminal']['fingerprint']];
 $ttyAutomatic=$shellSvc('shell_preferences',[])['automatic_diagnostics'];
-$shellSvc('shell_preferences',['automatic_diagnostics'=>false]);
+dx_check($shellSvc('shell_preferences',['automatic_diagnostics'=>false])['automatic_diagnostics']===false&&tenant_bound()===1,'real preference write retains only its revalidated tenant and reads the committed ask mode');
 $p->prepare('UPDATE endpoint_shell_presence SET last_seen_at=UTC_TIMESTAMP()-INTERVAL 16 SECOND WHERE session_id IN (?,?)')->execute([$peer,$marker]);
 dx_check(dx_denied(fn()=>$shellNative('terminal_start',$ttyCommand+['approved'=>false,'tty_supported'=>true]))&&endpoint_terminal_tty_observed($p,1,$peer)===null,'fresh capability cannot bypass current human approval or refresh an unapproved claim');
 foreach([[],['tty_supported'=>false],['tty_supported'=>'true']] as $unsupported){
@@ -107,7 +139,7 @@ $ttyProgress=$ttyCommand+['state'=>'running','sequence'=>1,'input_sequence'=>0,'
 dx_check($shellNative('terminal_progress',$ttyCommand+['progress'=>$ttyProgress])['state']==='running','idle capability expiry does not revoke a started TTY with current authenticated authority');
 $ttyProgress['sequence']=2;$ttyProgress['state']='completed';$ttyProgress['exit_code']=0;
 dx_check($shellNative('terminal_progress',$ttyCommand+['progress'=>$ttyProgress])['state']==='completed','started TTY settles with actual exit evidence after its idle marker expires');
-$shellSvc('shell_preferences',['automatic_diagnostics'=>$ttyAutomatic]);
+dx_check($shellSvc('shell_preferences',['automatic_diagnostics'=>$ttyAutomatic])['automatic_diagnostics']===$ttyAutomatic&&tenant_bound()===1,'real preference restoration keeps its verified tenant and previous value');
 $shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
 $i=$terminalInput();$prepared=$shellSvc('terminal_queue',$i);$identity=$terminalIdentity($i,$prepared['action_id']);
 dx_check($prepared['state']==='review_pending','prepare cannot execute before independent review');

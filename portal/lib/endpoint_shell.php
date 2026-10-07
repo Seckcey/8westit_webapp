@@ -103,6 +103,7 @@ function endpoint_shell_service(PDO $pdo,array $scope,array $binding,string $act
             desktop_transaction($pdo,static function()use($pdo,$scope,$binding,$input):void{
                 $current=mp_cp_binding($pdo,mp_cp_config(cfg('customer_portal',[])),desktop_scope($scope),true);
                 if($current['tenant_id']!==$binding['tenant_id']||$current['client_id']!==$binding['client_id'])throw new DesktopRefused('actor_unavailable');
+                tenant_bind($binding['tenant_id']); // Identity revalidation ends its own tenant scope.
                 tenant_query($pdo,'INSERT INTO endpoint_shell_preferences(tenant_id,client_id,subject,automatic_diagnostics,updated_at) VALUES(?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE automatic_diagnostics=VALUES(automatic_diagnostics),updated_at=UTC_TIMESTAMP()',
                     [$binding['tenant_id'],$binding['client_id'],$scope['subject'],(int)$input['automatic_diagnostics']]);
                 mp_cp_audit($pdo,$binding,'diagnostic_preference',$input['automatic_diagnostics']?'automatic':'ask');

@@ -208,6 +208,14 @@ Windows 2022/2025; that failed source and log remain diagnostic evidence. Passin
 the direct process fixture does not establish `Start-Process` compatibility. On
 failure, the harness reports bounded synthetic output and lifecycle state, and a
 cleanup failure cannot hide the primary exception or turn a failed test green.
+The orphan census omits an unreadable or absent process module only after that
+same process confirms exit; an unidentified live process still fails the check.
+
+Saving the personal automatic-diagnostics preference rebinds its freshly verified
+tenant after the locked identity lookup ends its scope. The current tenant,
+customer, actor and write-role checks still apply, and a failed audit rolls back
+the preference write. The default remains automatic, with the user's ask mode
+preserved when selected.
 
 Windows agent 1.26.6 and companion 0.1.2 package the runtime, LICENSE and NOTICE
 as required x64 installer components. Fetch, package and private-receipt checks

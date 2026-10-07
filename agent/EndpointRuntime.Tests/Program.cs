@@ -56,17 +56,29 @@ internal static class Program
             + " closed=" + last?.Closed + " exitCodePresent=" + last?.ExitCode.HasValue + " nextSequence=" + last?.NextSequence);
     }
     private static string Output(RuntimeOutput result, string stream = "stdout") => string.Concat(result.Chunks.Where(c => c.Stream == stream).Select(c => Encoding.UTF8.GetString(c.Bytes)));
+    private static bool RuntimeProcessMatches(Func<string> readExecutable, Func<bool> hasExited, string executable)
+    {
+        try
+        {
+            var actual = readExecutable();
+            if (!string.IsNullOrEmpty(actual)) return string.Equals(actual, executable, StringComparison.OrdinalIgnoreCase);
+            if (hasExited()) return false;
+            throw new IOException("Cannot identify a live runtime process during the orphan check.");
+        }
+        // .NET Framework can return a null module or throw from FileName as an
+        // enumerated process exits. Unknown identity is safe to omit only when
+        // that same Process confirms exit; a live or unqueryable process fails.
+        catch (InvalidOperationException) when (hasExited()) { return false; }
+        catch (System.ComponentModel.Win32Exception) when (hasExited()) { return false; }
+        catch (NullReferenceException) when (hasExited()) { return false; }
+    }
     private static int RuntimeProcessCount(string executable)
     {
         var count = 0;
         foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(executable)))
             using (process)
             {
-                try { if (string.Equals(process.MainModule.FileName, executable, StringComparison.OrdinalIgnoreCase)) count++; }
-                // Job disposal can finish between enumeration and MainModule. Ignore
-                // only a confirmed exit; permission/query failures on live processes fail.
-                catch (InvalidOperationException) when (process.HasExited) { }
-                catch (System.ComponentModel.Win32Exception) when (process.HasExited) { }
+                if (RuntimeProcessMatches(() => process.MainModule?.FileName, () => process.HasExited, executable)) count++;
             }
         return count;
     }
@@ -80,6 +92,25 @@ internal static class Program
     }
     private static async Task StartupChecks(string executable, string root)
     {
+        Check(RuntimeProcessMatches(() => executable, () => false, executable), "orphan census counts a matching live executable");
+        Check(!RuntimeProcessMatches(() => Path.Combine(root, "other.exe"), () => false, executable), "orphan census excludes a positively identified different executable");
+        Check(!RuntimeProcessMatches(() => null, () => true, executable), "orphan census omits a null module only after confirmed exit");
+        var liveNullRefused = false;
+        try { RuntimeProcessMatches(() => null, () => false, executable); }
+        catch (IOException) { liveNullRefused = true; }
+        Check(liveNullRefused, "orphan census refuses an unidentified live process");
+        foreach (var failure in new Exception[] { new InvalidOperationException(), new System.ComponentModel.Win32Exception(5), new NullReferenceException() })
+        {
+            Check(!RuntimeProcessMatches(() => throw failure, () => true, executable), "orphan census accepts confirmed exit after " + failure.GetType().Name);
+            var liveRefused = false;
+            try { RuntimeProcessMatches(() => throw failure, () => false, executable); }
+            catch (Exception error) { liveRefused = ReferenceEquals(error, failure); }
+            Check(liveRefused, "orphan census preserves live query failure " + failure.GetType().Name);
+        }
+        var exitQueryRefused = false;
+        try { RuntimeProcessMatches(() => null, () => throw new System.ComponentModel.Win32Exception(5), executable); }
+        catch (System.ComponentModel.Win32Exception) { exitQueryRefused = true; }
+        Check(exitQueryRefused, "orphan census refuses an unqueryable exit state");
         var originalEncoding = Console.InputEncoding;
         try
         {
