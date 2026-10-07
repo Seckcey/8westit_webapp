@@ -121,7 +121,7 @@ function Assert-PrivateBackendAttestation($Receipt, [DateTimeOffset]$Now) {
         if ($Receipt.$field -isnot [string]) { throw 'Backend attestation fields must be typed strings.' }
     }
     if ($Receipt.kind -cne 'westy-private-backend-readiness' -or
-        $Receipt.verifiedBy -cne 'codex:local:01a0d6b7-18cb-7741-bc4c-5189ff6a2b24' -or
+        $Receipt.verifiedBy -cne 'codex:local:01a11706-186d-7ed3-a321-f68b628eef03' -or
         $Receipt.evidenceSha256 -isnot [string] -or $Receipt.evidenceSha256 -cnotmatch '\A[a-f0-9]{64}\z' -or
         $Receipt.evidenceReference -isnot [string] -or $Receipt.evidenceReference -cne ('sha256:' + $Receipt.evidenceSha256) -or
         $Receipt.milepostSourceCommit -cne 'ae18462e885dd60f3c90b4bcf59b1f42eda27017' -or

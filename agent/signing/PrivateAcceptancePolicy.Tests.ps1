@@ -18,7 +18,7 @@ function Policy {
     $p = Get-Content (Join-Path $PSScriptRoot 'private-acceptance-allowlist.json') -Raw | ConvertFrom-Json
     $p.signingAuthorized = $true
     $p.executionApproval = [pscustomobject]@{approvedBy='synthetic reviewer';approvedAtUtc='2026-10-04T00:00:00Z';reference='synthetic exact review'}
-    $p.backendReadyReceipt = [pscustomobject]@{kind='westy-private-backend-readiness';verifiedBy='codex:local:01a0d6b7-18cb-7741-bc4c-5189ff6a2b24';
+    $p.backendReadyReceipt = [pscustomobject]@{kind='westy-private-backend-readiness';verifiedBy='codex:local:01a11706-186d-7ed3-a321-f68b628eef03';
         verifiedAtUtc='2026-10-04T00:00:00Z';evidenceReference=('sha256:'+('a'*64));evidenceSha256=('a'*64);
         milepostSourceCommit='ae18462e885dd60f3c90b4bcf59b1f42eda27017';safeharborSourceCommit='c7c87f2a59e29cdd76e0a2c63a0bdd95c6bdbd26'}
     $p.expiresAtUtc = '2026-10-04T02:00:00Z'
@@ -198,7 +198,8 @@ foreach ($repo in @('milepost','safeharbor')) {
     Check "$repo altered policy ancestry refused" { $p=Policy; $p.$repo.ancestry[0]=('2'*40)+' '+('3'*40); Refuses { Assert-PrivateSourceInventory $p.$repo $repo } }
     Check "$repo extra record field refused" { $p=Policy; $p.$repo.files[0] | Add-Member NoteProperty bypass $true; Refuses { Assert-PrivateSourceInventory $p.$repo $repo } }
 }
-foreach ($case in @(@('kind','other'),@('verifiedBy','human'),@('verifiedBy','codex:local:other'),@('verifiedAtUtc','2026-10-04T01:00:01Z'),
+foreach ($case in @(@('kind','other'),@('verifiedBy','human'),@('verifiedBy','codex:local:other'),
+    @('verifiedBy','codex:local:01a0d6b7-18cb-7741-bc4c-5189ff6a2b24'),@('verifiedAtUtc','2026-10-04T01:00:01Z'),
     @('verifiedAtUtc','2026-10-03T01:00:00Z'),@('verifiedAtUtc','2026-10-04T00:00:00-07:00'),@('evidenceSha256',('A'*64)),
     @('evidenceReference','https://example.test/private'),@('evidenceReference','secret-containing-reference'),@('evidenceReference',('sha256:'+('b'*64))),
     @('milepostSourceCommit',('2'*40)),@('safeharborSourceCommit',('2'*40)))) {
