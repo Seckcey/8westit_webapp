@@ -21,10 +21,19 @@ internal static class Program
     private static string[] Command(string script) => new[] { powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) };
     private static async Task<RuntimeOutput> Until(CodexExecutionRuntime runtime, string id, Func<RuntimeOutput, bool> ready)
     {
-        var watch = Stopwatch.StartNew();
+        var watch = Stopwatch.StartNew(); long? after = null; RuntimeOutput last = null;
+        var chunks = new List<RuntimeChunk>();
         while (watch.ElapsedMilliseconds < 10000)
-        { var output = await runtime.Read(id, null, 65536, 200, CancellationToken.None); if (ready(output)) return output; }
-        throw new TimeoutException("process did not reach expected state: " + id);
+        {
+            var output = await runtime.Read(id, after, 65536, 200, CancellationToken.None);
+            chunks.AddRange(output.Chunks);
+            if (chunks.Sum(chunk => chunk.Bytes.Length) > 65536) throw new Exception("fixture output exceeded its bound");
+            after = Math.Max(0, output.NextSequence - 1);
+            last = new RuntimeOutput(chunks.ToArray(), output.NextSequence, output.Exited, output.ExitCode, output.Closed, output.Failure);
+            if (ready(last)) return last;
+        }
+        throw new TimeoutException("process did not reach expected state: " + id + " exited=" + last?.Exited
+            + " closed=" + last?.Closed + " exitCodePresent=" + last?.ExitCode.HasValue + " nextSequence=" + last?.NextSequence);
     }
     private static string Output(RuntimeOutput result, string stream = "stdout") => string.Concat(result.Chunks.Where(c => c.Stream == stream).Select(c => Encoding.UTF8.GetString(c.Bytes)));
     private static int RuntimeProcessCount(string executable)
@@ -184,11 +193,16 @@ internal static class Program
                 await runtime.Terminate("input", CancellationToken.None);
                 result = await Until(runtime, "input", r => r.Closed);
                 Check(result.Exited, "Stop settles a running input process");
-                await runtime.StartProcess("terminal", Command("[Console]::WriteLine('terminal-ready'); Start-Sleep -Seconds 90"), root, true, false, CancellationToken.None);
+                var terminalPidFile = Path.Combine(root, "terminal.pid");
+                await runtime.StartProcess("terminal", Command("[IO.File]::WriteAllText('" + terminalPidFile.Replace("'", "''") + "',[string]$PID); [Console]::WriteLine('terminal-ready'); Start-Sleep -Seconds 90"), root, true, false, CancellationToken.None);
                 result = await Until(runtime, "terminal", r => r.Chunks.Any(c => Encoding.UTF8.GetString(c.Bytes).Contains("terminal-ready")));
                 Check(result.Chunks.Count > 0, "Windows ConPTY terminal emits output");
                 await runtime.Terminate("terminal", CancellationToken.None);
                 Check((await Until(runtime, "terminal", r => r.Closed)).Exited, "Stop settles Windows ConPTY process");
+                var terminalExited = false;
+                try { using (var terminalChild = Process.GetProcessById(int.Parse(File.ReadAllText(terminalPidFile)))) terminalExited = terminalChild.WaitForExit(1000); }
+                catch (ArgumentException) { terminalExited = true; }
+                Check(terminalExited, "actual ConPTY child PID is gone after its confirmed Stop receipt");
                 var pidFile = Path.Combine(root, "child.pid");
                 var quote = pidFile.Replace("'", "''");
                 await runtime.StartProcess("tree", Command("$child=Start-Process -FilePath '" + powershell.Replace("'", "''") + "' -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 90' -WindowStyle Hidden -PassThru; [IO.File]::WriteAllText('" + quote + "',[string]$child.Id); Start-Sleep -Seconds 90"), root, false, false, CancellationToken.None);
