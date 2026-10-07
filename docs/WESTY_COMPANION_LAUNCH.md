@@ -3,6 +3,50 @@
 This is a companion launch correction for review, not a signed release or an
 installed endpoint update. The 8 West IT 365 coordinator owns integration/release.
 
+## October 7 ordinary-session repair: candidate 1.26.7
+
+The installed private Full 1.26.6 on 8WV-FRANKIE had the verified signed agent and
+companion and a correct `--show` Start shortcut, but no window appeared. A bounded
+ordinary-user .NET Framework diagnostic reproduced a valid native logon SID,
+zero managed logon-SID groups, and `DesktopObserver.IsOrdinaryProcess` returning
+false without an exception. The guard ran before window creation. The earlier
+pairing correction had fixed this managed-group limitation in the broker, while
+the companion's startup and window-eligibility guard still used that lookup.
+
+The companion now links the existing `DesktopPairingIdentity` source and uses its
+strict `TokenLogonSid` query for both process identities. It retains query-only
+process/token access and requires matching user, logon and Windows session, with
+neither token elevated or SYSTEM. Missing, inaccessible or malformed identity
+fails closed. Startup separately continues to reject session zero and
+noninteractive execution; accepting a token predicate in a CI service session
+does not permit the UI there. Manual identity refusals display fixed support
+guidance; background starts remain quiet. No raw identity or exception details
+are shown, and no ACL, elevation, impersonation or authentication bypass is added.
+
+The patch declares agent **1.26.7**, MSI **1.26.7.0**, and companion **0.1.3**
+(file version **0.1.3.0**). ProductVersion retains the exact source commit suffix.
+The broker's existing wire `companion_version` remains **0.1.1**; it is independent
+of the assembly version and still accepted by the existing backend. No backend
+code or permission change is needed for this launch repair.
+
+The existing disposable Windows peer fixture invokes the actual compiled
+companion's static predicate, without running its entry point or constructing
+any application UI. Under a real standard-user token it reproduces the missing
+managed SID, requires the native identity and a successful guard result, and
+checks an inherited-logon child, a separate logon for the same user, an elevated
+other-user process, invalid PIDs and mismatched identity/session tuples. The
+elevated runner is rejected too. Existing real-token and malformed native-record
+tests continue to cover the linked native parser. These are regression checks,
+not installed UI, provider or customer acceptance.
+
+The previously frozen 1.26.6 signing policy remains closed and unchanged. This
+implementation does not admit its own source or authorize signing. After the
+implementation head is frozen, the release owner must separately review the
+new source inventory, independent trusted constants, archives and actual backend
+readiness attestation before using the private lane. See
+[private admission](WESTY_PRIVATE_GENERAL_ACCEPTANCE.md). Historical release
+evidence below remains tied to its original versions.
+
 ## User behavior
 
 The MSI adds **Milepost - Westy** to the Windows Start menu. It opens the chat

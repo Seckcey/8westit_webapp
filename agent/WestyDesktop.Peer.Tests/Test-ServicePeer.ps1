@@ -10,6 +10,8 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 
 $fixtureExe = Join-Path $PSScriptRoot 'bin/Release/net48/WestyDesktop.Peer.Tests.exe'
 if (-not (Test-Path -LiteralPath $fixtureExe)) { throw 'Build the fixture first.' }
+$productionCompanion = Join-Path $PSScriptRoot '../WestyDesktop/bin/Release/net48/WestyDesktop.exe'
+if (-not (Test-Path -LiteralPath $productionCompanion)) { throw 'Build the production companion first.' }
 $installRoot = Join-Path $env:ProgramFiles '8 West IT'
 $agentDir = Join-Path $installRoot 'Agent'
 $agentExe = Join-Path $agentDir 'EightWestAgent.exe'
@@ -56,6 +58,10 @@ try {
     New-Item -ItemType Directory -Path $work | Out-Null
     Copy-Item -LiteralPath $fixtureExe -Destination $agentExe
     Copy-Item -LiteralPath $fixtureExe -Destination $companionExe
+    # This distinct assembly is inspected only through its static token guard.
+    # The installed-looking paths above still contain the unsigned peer fixture.
+    $guardAssembly = Join-Path $work 'production-companion.exe'
+    Copy-Item -LiteralPath $productionCompanion -Destination $guardAssembly
     # Use two existing Authenticode-signed Windows/toolchain files with different
     # certificates. No test or release signing and no certificate-store changes.
     $candidates = @(
@@ -83,6 +89,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Peer policy tests failed.' }
     & $fixtureExe --pairing-identity
     if ($LASTEXITCODE -ne 0) { throw 'Pipe token identity regression tests failed.' }
+    & $fixtureExe --ordinary-process-elevated $guardAssembly
+    if ($LASTEXITCODE -ne 0) { throw 'Elevated companion identity refusal failed.' }
     & $fixtureExe --files (Join-Path $work 'trusted-a.bin') (Join-Path $work 'trusted-b.bin') (Join-Path $work 'linked/WestyDesktop.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Real Windows file trust tests failed.' }
 
@@ -99,6 +107,15 @@ try {
     $acl = Get-Acl -LiteralPath $work
     $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($user.SID, 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
     Set-Acl -LiteralPath $work -AclObject $acl
+    # Separate credential launches create different logons for this same user.
+    # The test also creates an ordinary child with its inherited token/logon.
+    $otherLogon = Run-Client '--ordinary-identity-hold' -Async
+    try {
+        Run-Client '--ordinary-process-identity' @($guardAssembly, [string]$PID, [string]$otherLogon.Id)
+    }
+    finally {
+        if (-not $otherLogon.HasExited) { $otherLogon.Kill(); $otherLogon.WaitForExit() }
+    }
     # Default service DACLs and process DACLs: no ACL edits or process privileges.
     Invoke-Sc -ScArguments @('create', 'EightWestAgent', 'binPath=', ('"' + $agentExe + '"'), 'type=', 'own', 'start=', 'demand', 'obj=', 'LocalSystem')
     $createdServices.Add('EightWestAgent')

@@ -8,7 +8,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>westy.ico</ApplicationIcon>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>0.1.2</Version>
+    <Version>0.1.3</Version>
     <Company>8 West Ventures, LLC</Company>
     <Product>Westy Desktop Companion</Product>
   </PropertyGroup>
@@ -18,6 +18,7 @@
     <EmbeddedResource Include="../../portal/public/assets/img/westy-avatar.png" LogicalName="EightWest.Desktop.WestyAvatar.png" />
     <EmbeddedResource Include="westy.ico" LogicalName="EightWest.Desktop.Westy.ico" />
     <Compile Include="../EightWestAgent/DesktopCompanionTrust.cs" Link="DesktopCompanionTrust.cs" />
+    <Compile Include="../EightWestAgent/DesktopPairingIdentity.cs" Link="DesktopPairingIdentity.cs" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
     <Reference Include="System.Web.Extensions" />
