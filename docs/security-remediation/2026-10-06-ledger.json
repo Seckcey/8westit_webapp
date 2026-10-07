@@ -22,9 +22,11 @@
           "verified": false,
           "evidence": [
             "docs/PRIVATE_AUTH_CACHE.md",
-            "cache-tests-v4: 585 assertions, 12 commands, isolated Coastline PHP 8.3.6; source archive SHA256 156fb8847c99eacb86b76227abfd7f67d193644b3a3132d8a87f645533926518"
+            "cache-tests-v4: 585 assertions, 12 commands, isolated Coastline PHP 8.3.6; source archive SHA256 156fb8847c99eacb86b76227abfd7f67d193644b3a3132d8a87f645533926518",
+            "cache-repair-v5: each private-cache copy root38/nonroot31+7 explicit skips; MP policy+6 and workspace31; SH signed mode pair2 and disposable-MySQL SSO60; MP remote-readiness87 after test-only child-session INI correction; initial46pass/41fail and missing between-run live hashes retained; 1152 files normalization-equivalent to reviewed Git; receipt SHA256 99e72ba3226898da8372af2dabcde5edb125e4e4aa43a8cd955bdfa6c9ac229d",
+            "cache-lock-v7: MP actual lock109root/106nonroot+3 explicit skips, SSO88, fixed source pins+6; MP/SH nativeTLS6each; SH actualRS256 wrapper root/nonroot and portalAuth74; 1131 raw source hashes equal before/after; all9commands exit0, resources removed/flock released; receipt SHA256 e8f07ed112f7de24ec7040120269f78d31a57189f5443c46c86c2d75e55d401b"
           ],
-          "remaining": "Frozen-head full CI and Safeharbor disposable MySQL regressions; root/nonroot accounting-only retest; reviewed G02 all-PHP UID and frontend IPC isolation; cache provisioning/latch-preserving warmup; coordinator deployment and live acceptance."
+          "remaining": "Full CI at final frozen Git heads; reviewed G02 all-PHP UID and frontend IPC isolation including optional Apache fixture owner handoff; cache provisioning/latch-preserving warmup; coordinator deployment and live acceptance."
         },
         {
           "id": "S01-01",
@@ -35,9 +37,11 @@
           "verified": false,
           "evidence": [
             "docs/PRIVATE_AUTH_CACHE.md",
-            "cache-tests-v4: 585 assertions, 12 commands, isolated Coastline PHP 8.3.6; source archive SHA256 156fb8847c99eacb86b76227abfd7f67d193644b3a3132d8a87f645533926518"
+            "cache-tests-v4: 585 assertions, 12 commands, isolated Coastline PHP 8.3.6; source archive SHA256 156fb8847c99eacb86b76227abfd7f67d193644b3a3132d8a87f645533926518",
+            "cache-repair-v5: each private-cache copy root38/nonroot31+7 explicit skips; MP policy+6 and workspace31; SH signed mode pair2 and disposable-MySQL SSO60; MP remote-readiness87 after test-only child-session INI correction; initial46pass/41fail and missing between-run live hashes retained; 1152 files normalization-equivalent to reviewed Git; receipt SHA256 99e72ba3226898da8372af2dabcde5edb125e4e4aa43a8cd955bdfa6c9ac229d",
+            "cache-lock-v7: MP actual lock109root/106nonroot+3 explicit skips, SSO88, fixed source pins+6; MP/SH nativeTLS6each; SH actualRS256 wrapper root/nonroot and portalAuth74; 1131 raw source hashes equal before/after; all9commands exit0, resources removed/flock released; receipt SHA256 e8f07ed112f7de24ec7040120269f78d31a57189f5443c46c86c2d75e55d401b"
           ],
-          "remaining": "Frozen-head full CI and Safeharbor disposable MySQL regressions; root/nonroot accounting-only retest; reviewed G02 all-PHP UID and frontend IPC isolation; cache provisioning/latch-preserving warmup; coordinator deployment and live acceptance."
+          "remaining": "Full CI at final frozen Git heads; reviewed G02 all-PHP UID and frontend IPC isolation including optional Apache fixture owner handoff; cache provisioning/latch-preserving warmup; coordinator deployment and live acceptance."
         },
         {
           "id": "I06-05",
@@ -48,9 +52,10 @@
           "verified": false,
           "evidence": [
             "docs/PRIVATE_AUTH_CACHE.md",
-            "cache-tests-v4: 585 assertions, 12 commands, isolated Coastline PHP 8.3.6; source archive SHA256 156fb8847c99eacb86b76227abfd7f67d193644b3a3132d8a87f645533926518"
+            "cache-tests-v4: 585 assertions, 12 commands, isolated Coastline PHP 8.3.6; source archive SHA256 156fb8847c99eacb86b76227abfd7f67d193644b3a3132d8a87f645533926518",
+            "cache-repair-v5: each private-cache copy root38/nonroot31+7 explicit skips; MP policy+6 and workspace31; SH signed mode pair2 and disposable-MySQL SSO60; MP remote-readiness87 after test-only child-session INI correction; initial46pass/41fail and missing between-run live hashes retained; 1152 files normalization-equivalent to reviewed Git; receipt SHA256 99e72ba3226898da8372af2dabcde5edb125e4e4aa43a8cd955bdfa6c9ac229d"
           ],
-          "remaining": "Frozen-head full CI and Safeharbor disposable MySQL regressions; root/nonroot accounting-only retest; reviewed G02 all-PHP UID and frontend IPC isolation; cache provisioning/latch-preserving warmup; coordinator deployment and live acceptance."
+          "remaining": "Full CI at final frozen Git heads; reviewed G02 all-PHP UID and frontend IPC isolation including optional Apache fixture owner handoff; cache provisioning/latch-preserving warmup; coordinator deployment and live acceptance."
         }
       ]
     },

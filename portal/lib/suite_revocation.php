@@ -533,16 +533,14 @@ function suite_revocation_current(array $sso, ?callable $fetcher = null, ?int $n
     // Fetches may overlap. Serialize the final contract recheck and cache
     // replacement so a slower legacy response can never overwrite a v2
     // snapshot committed by another request while this one was in flight.
-    $lockPath = $path . '.lock';
-    if (is_link($lockPath) || ($lock = @fopen($lockPath, 'c+b')) === false) {
+    $lock = \EightWest\Id\Security\PrivateFileCache::lock($path . '.lock');
+    if (!is_resource($lock)) {
         return ['status' => 'invalid', 'reason' => 'cache_persistence_failed'];
     }
     try {
         if (!@flock($lock, LOCK_EX)) {
             return ['status' => 'invalid', 'reason' => 'cache_persistence_failed'];
         }
-        @chmod($lockPath, 0600);
-
         $versionedContractSeenAtCommit = $sessionVersionMode === 'strict'
             || suite_revocation_cache_saw_versioned_contract($path, $secret);
         if ($verified['status'] !== 'ok') {

@@ -47,7 +47,8 @@ The larger internal IO ceiling does not admit a larger network response.
    identity, or prove an equivalent IPC boundary. Other application source or
    runtime changes require an exact shared-runtime impact map and ownership.
 3. Use distinct runtime users/groups with no shared frontend/socket/key group
-   membership. Keep code root-owned and runtime-nonwritable. Confirm each pool
+   membership. Keep code owned by its protected deployment authority and
+   runtime-nonwritable; preserve the dedicated receiver's ownership. Confirm each pool
    cannot connect to another pool's socket or supply arbitrary `SCRIPT_FILENAME`,
    PHP admin overrides or executable bytes to it. PHP `open_basedir` is defense
    in depth, not an OS process/IPC boundary. Verify actual supplementary groups.
@@ -122,6 +123,54 @@ POSIX/OpenSSL/pcntl facilities are unavailable. Compare normalized source with
 the Windows snapshot and bind release artifacts to the exact frozen Git blobs;
 Git normalizes line endings. CI is not proof of production OS isolation.
 
-Still pending: frozen-head full CI, Safeharbor disposable-MySQL sign-in/tenant
-regressions, reviewed all-PHP process/IPC migration and package/rollback proof,
-production cache provisioning, per-app source deployment and live acceptance.
+The later `cache-repair-v5` checkpoint exercised each private-cache copy as root
+(38 passes, no skips) and an ordinary UID (31 passes, seven explicit root-only
+skips). Milepost source identity and all six LF/CRLF/tamper checks passed,
+workspace checks passed 31, and Safeharbor's same signed envelope was refused
+at 0644 and accepted at 0600. Safeharbor's disposable-MySQL suite SSO passed
+all 60 checks. These are checkpoint results, not tests of later executable edits.
+
+The first v5 Milepost remote-readiness run retained 46 passes and 41 failures:
+child PHP did not inherit the parent's private session path. Setting only the
+test container's inherited PHP INI to `session.save_path=/tmp` produced 87/87
+passes. The initial failed output remains evidence. Both commands used the
+same extracted source path, but no live source hash was captured between them.
+Independent comparison found all 1,152 archived source files equal to the
+reviewed Git source after CRLF/LF normalization; this is not raw-byte identity.
+The four explicit LF fixture overlays matched their Git blobs exactly. Raw
+file hashes and all ten artifact hashes remain in the receipt. The coordinator
+independently verified removal of both containers, network and volume, and the
+actual shared flock was free.
+
+- v5 archive SHA-256: `99198433f5e8bfa97c89aa49c8cbbb6913e12191c8d7bb5a921487a337e14ae4`.
+- v5 receipt SHA-256: `99e72ba3226898da8372af2dabcde5edb125e4e4aa43a8cd955bdfa6c9ac229d`.
+
+The subsequent `cache-lock-v7` checkpoint covers Milepost's validated lock
+acquisition and Safeharbor's repaired positive RS256 fixture and SDK identity
+pins. The lock keeps the final version-latch recheck and removes runtime
+permission adoption. Actual signed-fetch tests reject unsafe parent modes,
+symlink/hardlink, wrong-UID and unsafe-mode locks while preserving target
+identity, contents, permissions and directory entries; owned-lock fetch and
+the one-way v2 latch still work. Root passed 109 checks with no skips; UID
+65534 passed 106 with three explicit root-only skips. Existing Milepost SSO
+passed 88, source policy plus six LF/CRLF/tamper controls passed, and both
+applications' real loopback TLS suites passed six each. Safeharbor's actual
+RS256 wrapper passed under both UIDs without an OpenSSL skip; its portal auth
+suite passed 74. The unchanged assertions and loaders remain in force.
+
+All 1,131 raw file hashes in the canonical-LF v7 source manifest matched before
+and after all nine commands. The four-second PHP-only run had no database,
+network beyond loopback or published ports. The exact container was removed
+and the normal flock release plus a subsequent free-lock probe were recorded.
+An earlier v6 launch found its command script absent while transfer was still
+finishing; it acquired no lock and ran no container or tests. v7 includes the
+subsequently approved SDK pin fixture.
+
+- v7 archive SHA-256: `a6db0f8cc6d0b50519633e2e6866a41f32430c4b52955d8d47e4720b0b6911a2`.
+- v7 receipt SHA-256: `e8f07ed112f7de24ec7040120269f78d31a57189f5443c46c86c2d75e55d401b`.
+
+Still pending: full CI at the final frozen heads, reviewed all-PHP process/IPC
+migration and package/rollback proof, production cache provisioning, per-app
+source deployment and live acceptance. The optional Safeharbor Apache stream
+fixture must also perform cache refreshes as its assigned runtime UID after
+its ownership handoff; the current hosted lane exercises ordinary PHP mode.
