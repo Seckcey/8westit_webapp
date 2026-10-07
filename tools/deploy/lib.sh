@@ -35,9 +35,13 @@ mp_path_is_deployable() { # <repo-relative-path>
 mp_to_approot() { printf '%s\n' "${1#portal/}"; }
 
 # Forbidden extensions / kinds that must never be packaged.
-mp_ext_is_forbidden() { # <path>
+mp_ext_is_forbidden() { # <path> [baseline]
   case "${1,,}" in
     *.msi|*.exe|*.dll|*.pfx|*.p12|*.snk|*.key|*.pem|*.cer|*.crt|*.zip|*.7z|*.gz|*.tar|*.so|*.bin) return 0 ;;
+    # Retired operational namespace and service units must never be added to a
+    # public tree again. Keep these valid as baseline/deletion paths so the
+    # canonical release can remove old files and preserve rollback evidence.
+    public/mc-tunnel-kit|public/mc-tunnel-kit/*|public/*.service) [[ "${2:-}" != baseline ]]; return ;;
     *) return 1 ;;
   esac
 }
@@ -154,7 +158,7 @@ mp_verify_baseline_manifest() { # <baseline.tsv>
     [[ -z "$extra" ]] || mp_die "baseline row has too many fields: '$path'"
     [[ "$path" != *[$'\x01'-$'\x1f']* ]] || mp_die "control char in baseline path: '$path'"
     mp_approot_path_is_safe "$path" || mp_die "unsafe baseline path: '$path'"
-    ! mp_ext_is_forbidden "$path" || mp_die "forbidden artifact in baseline: '$path'"
+    ! mp_ext_is_forbidden "$path" baseline || mp_die "forbidden artifact in baseline: '$path'"
     [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || mp_die "bad baseline sha256 for '$path'"
     [[ "$size" =~ ^[0-9]+$ ]] || mp_die "bad baseline size for '$path'"
     mp_mode_is_valid "$mode" || mp_die "bad baseline git mode '$mode' for '$path'"

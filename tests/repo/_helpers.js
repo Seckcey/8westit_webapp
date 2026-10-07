@@ -71,9 +71,6 @@ const ACTIVE_DOC_ROOTS = [
   // README states a live production installation procedure, so it is active documentation and is held
   // to the same current-truth rules — a stale path there would be copied onto a live server by hand.
   'ops',
-  // MC → Milepost DB tunnel as-built record. It states the LIVE production tunnel architecture and the
-  // exact deployed unit/paths on the coastline VM — active documentation, same current-truth rules.
-  'portal/public/mc-tunnel-kit/README.md',
   // Locally vendored onboarding assets: provenance, versions, checksums, and license pointers.
   'portal/public/assets/img/westy/README.md',
   'portal/public/assets/vendor/driver/README.md',

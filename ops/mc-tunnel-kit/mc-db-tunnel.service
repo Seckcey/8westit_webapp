@@ -1,0 +1,24 @@
+[Unit]
+Description=Mission Control -> Milepost MySQL SSH tunnel (port 13306)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# INACTIVE EXAMPLE. Read README.md before any separately reviewed installation.
+# Loopback does not serve ordinary Docker host-gateway clients. A shared private
+# network namespace or an explicitly restricted bridge requires its own review.
+# The tunnel-only destination account must allow only 127.0.0.1:3306 forwarding.
+# Provision and independently verify the SSH known_hosts entry before starting.
+ExecStart=/usr/bin/ssh -N -T \
+  -i %h/.ssh/mc-tunnel-key \
+  -o ServerAliveInterval=30 \
+  -o ServerAliveCountMax=3 \
+  -o ExitOnForwardFailure=yes \
+  -o StrictHostKeyChecking=yes \
+  -L 127.0.0.1:13306:127.0.0.1:3306 \
+  mc-tunnel@13.52.91.237
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
