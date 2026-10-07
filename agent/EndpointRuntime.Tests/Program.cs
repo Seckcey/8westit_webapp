@@ -26,9 +26,13 @@ internal static class Program
         while (watch.ElapsedMilliseconds < 10000)
         {
             var output = await runtime.Read(id, after, 65536, 200, CancellationToken.None);
-            chunks.AddRange(output.Chunks);
+            foreach (var chunk in output.Chunks)
+            {
+                if (after != null && chunk.Sequence <= after) throw new Exception("fixture received repeated or unordered output");
+                chunks.Add(chunk);
+                after = chunk.Sequence; // Acknowledge only bytes actually returned by this bounded read.
+            }
             if (chunks.Sum(chunk => chunk.Bytes.Length) > 65536) throw new Exception("fixture output exceeded its bound");
-            after = Math.Max(0, output.NextSequence - 1);
             last = new RuntimeOutput(chunks.ToArray(), output.NextSequence, output.Exited, output.ExitCode, output.Closed, output.Failure);
             if (ready(last)) return last;
         }
@@ -138,17 +142,22 @@ internal static class Program
         await Task.Delay(250); GC.Collect(); GC.WaitForPendingFinalizers(); self.Refresh();
         Check(self.HandleCount <= baselineHandles + 2, "repeated failed startup does not leak pipe/process handles (before=" + baselineHandles + ", after=" + self.HandleCount + ")");
     }
-    private static TerminalGrant Grant(string command, string directory, string context = "user")
+    private static TerminalGrant Grant(string command, string directory, string context = "user", bool tty = false)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var payload = new JavaScriptSerializer().Serialize(new { action_id = Guid.NewGuid().ToString("N"), run_id = Guid.NewGuid().ToString("N"), session_id = Guid.NewGuid().ToString("N"), command, working_directory = directory,
-            execution_context = context, runtime = TerminalExecution.Runtime, tty = false, timeout_seconds = 60, expires_at = now / 1000 + 60 });
+            execution_context = context, runtime = TerminalExecution.Runtime, tty, timeout_seconds = 60, expires_at = now / 1000 + 60 });
         using (var sha = SHA256.Create()) return TerminalGrant.Parse(payload,
             BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(TerminalExecution.Contract + "\n" + payload))).Replace("-", "").ToLowerInvariant(), now, 0);
     }
     private static async Task Run(string[] args)
     {
-        if (args.Length != 1 || !File.Exists(args[0])) throw new ArgumentException("Pass the official pinned Codex executable path.");
+        if (args.Length < 1 || args.Length > 2 || !File.Exists(args[0])) throw new ArgumentException("Pass the official pinned Codex executable path and optional required TTY capability.");
+        if (args.Length == 2)
+        {
+            if (args[1] != "--tty-required" && args[1] != "--tty-unavailable") throw new ArgumentException("Invalid required TTY capability.");
+            Check(CodexExecutionRuntime.SupportsTty == (args[1] == "--tty-required"), "actual Windows TTY API capability matches this required CI lane");
+        }
         var root = Path.Combine(Path.GetTempPath(), "westy-executor-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
@@ -193,16 +202,59 @@ internal static class Program
                 await runtime.Terminate("input", CancellationToken.None);
                 result = await Until(runtime, "input", r => r.Closed);
                 Check(result.Exited, "Stop settles a running input process");
+                if (CodexExecutionRuntime.SupportsTty)
+                {
+                await runtime.StartProcess("tty-input", Command("[Console]::WriteLine('tty-input-ready'); $line=[Console]::ReadLine(); [Console]::WriteLine('tty-echo:'+ $line); exit 0"), root, true, false, CancellationToken.None);
+                result = await Until(runtime, "tty-input", r => Output(r, "pty").Contains("tty-input-ready"));
+                Check(await runtime.Write("tty-input", "tty-write-1", Encoding.UTF8.GetBytes("hello-tty\n"), CancellationToken.None) == "accepted", "ConPTY accepts follow-up input");
+                result = await Until(runtime, "tty-input", r => r.Closed);
+                Check(result.Exited && result.ExitCode == 0 && Output(result, "pty").Contains("tty-echo:hello-tty"), "ConPTY natural exit drains actual follow-up output");
                 var terminalPidFile = Path.Combine(root, "terminal.pid");
-                await runtime.StartProcess("terminal", Command("[IO.File]::WriteAllText('" + terminalPidFile.Replace("'", "''") + "',[string]$PID); [Console]::WriteLine('terminal-ready'); Start-Sleep -Seconds 90"), root, true, false, CancellationToken.None);
+                var terminalDescendantFile = Path.Combine(root, "terminal-child.pid");
+                var terminalStartedAt = DateTime.UtcNow;
+                await runtime.StartProcess("terminal", Command("[IO.File]::WriteAllText('" + terminalPidFile.Replace("'", "''") + "',[string]$PID); "
+                    + "$child=Start-Process -FilePath '" + powershell.Replace("'", "''") + "' -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 90' -WindowStyle Hidden -PassThru; "
+                    + "[IO.File]::WriteAllText('" + terminalDescendantFile.Replace("'", "''") + "',[string]$child.Id); [Console]::WriteLine('terminal-ready'); Start-Sleep -Seconds 90"), root, true, false, CancellationToken.None);
                 result = await Until(runtime, "terminal", r => r.Chunks.Any(c => Encoding.UTF8.GetString(c.Bytes).Contains("terminal-ready")));
                 Check(result.Chunks.Count > 0, "Windows ConPTY terminal emits output");
-                await runtime.Terminate("terminal", CancellationToken.None);
-                Check((await Until(runtime, "terminal", r => r.Closed)).Exited, "Stop settles Windows ConPTY process");
-                var terminalExited = false;
-                try { using (var terminalChild = Process.GetProcessById(int.Parse(File.ReadAllText(terminalPidFile)))) terminalExited = terminalChild.WaitForExit(1000); }
-                catch (ArgumentException) { terminalExited = true; }
-                Check(terminalExited, "actual ConPTY child PID is gone after its confirmed Stop receipt");
+                using (var terminalChild = Process.GetProcessById(int.Parse(File.ReadAllText(terminalPidFile))))
+                using (var terminalDescendant = Process.GetProcessById(int.Parse(File.ReadAllText(terminalDescendantFile))))
+                {
+                    // Hold the exact live process before Stop; a later PID lookup can observe reuse.
+                    Check(terminalChild.Handle != IntPtr.Zero && !terminalChild.HasExited
+                        && terminalChild.StartTime.ToUniversalTime() >= terminalStartedAt.AddSeconds(-1)
+                        && string.Equals(terminalChild.MainModule.FileName, powershell, StringComparison.OrdinalIgnoreCase),
+                        "ConPTY child identity is held before Stop");
+                    Check(terminalDescendant.Handle != IntPtr.Zero && !terminalDescendant.HasExited
+                        && terminalDescendant.StartTime.ToUniversalTime() >= terminalStartedAt.AddSeconds(-1)
+                        && string.Equals(terminalDescendant.MainModule.FileName, powershell, StringComparison.OrdinalIgnoreCase),
+                        "ConPTY descendant identity is held before Stop");
+                    await runtime.Terminate("terminal", CancellationToken.None);
+                    try { Check((await Until(runtime, "terminal", r => r.Closed)).Exited, "Stop settles Windows ConPTY process"); }
+                    catch (TimeoutException)
+                    {
+                        Console.Error.WriteLine("ConPTY drain timeout: heldChildExited=" + terminalChild.HasExited + " heldDescendantExited=" + terminalDescendant.HasExited);
+                        throw;
+                    }
+                    Check(terminalChild.WaitForExit(1000), "the exact held ConPTY child has exited after its confirmed Stop receipt");
+                    Check(terminalDescendant.WaitForExit(1000), "the exact held ConPTY descendant has exited after its confirmed Stop receipt");
+                }
+                }
+                else
+                {
+                    var refusedMarker = Path.Combine(root, "unsupported-tty-must-not-run.txt");
+                    rejected = false;
+                    try { await runtime.StartProcess("unsupported-tty", Command("[IO.File]::WriteAllText('" + refusedMarker.Replace("'", "''") + "','unexpected')"), root, true, false, CancellationToken.None); }
+                    catch (NotSupportedException error) { rejected = error.Message == "runtime_tty_unsupported"; }
+                    Check(rejected && !File.Exists(refusedMarker), "unsupported TTY is refused before process/start with no command effects");
+                    rejected = false;
+                    try { await runtime.Read("unsupported-tty", null, 4096, 0, CancellationToken.None); }
+                    catch (RuntimeRpcException) { rejected = true; }
+                    Check(rejected, "unsupported TTY created no executor process identity");
+                    await runtime.StartProcess("after-tty-refusal", Command("[Console]::WriteLine('pipe-still-available'); exit 0"), root, false, false, CancellationToken.None);
+                    result = await Until(runtime, "after-tty-refusal", r => r.Closed);
+                    Check(result.Exited && result.ExitCode == 0 && Output(result).Contains("pipe-still-available"), "ordinary piped commands remain available after unsupported TTY refusal");
+                }
                 var pidFile = Path.Combine(root, "child.pid");
                 var quote = pidFile.Replace("'", "''");
                 await runtime.StartProcess("tree", Command("$child=Start-Process -FilePath '" + powershell.Replace("'", "''") + "' -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 90' -WindowStyle Hidden -PassThru; [IO.File]::WriteAllText('" + quote + "',[string]$child.Id); Start-Sleep -Seconds 90"), root, false, false, CancellationToken.None);
@@ -238,12 +290,24 @@ internal static class Program
             final = await terminal.Execute(revoke, (progress, cancel) => Task.FromResult(new TerminalControl { state = progress.stdout.Contains("running-before-stop") ? "cancelled" : "running" }), CancellationToken.None);
             Check(final.state == "unknown" && final.exit_code == null && final.stdout.Contains("running-before-stop"), "task lease revocation preserves output and reports unknown effects");
             var peerGrant = Grant("[Console]::WriteLine('peer-proof')", root);
-            var startCount = 0; var stopCount = 0; TerminalProgress returned = null;
+            var startCount = 0; var stopCount = 0; var actualCapabilityAdvertised = false; var currentStartCapability = false; TerminalProgress returned = null;
             var serializer = new JavaScriptSerializer();
             Func<string, object, CancellationToken, Task<TerminalReply>> transport = (operation, data, cancel) =>
             {
-                if (operation == "terminal_poll") return Task.FromResult(new TerminalReply { State = "claimed", Grant = peerGrant });
-                if (operation == "terminal_start") { startCount++; return Task.FromResult(new TerminalReply { State = "running" }); }
+                if (operation == "terminal_poll")
+                {
+                    var presence = serializer.Deserialize<Dictionary<string, object>>(serializer.Serialize(data));
+                    actualCapabilityAdvertised = presence.Count == 2 && (string)presence["runtime"] == TerminalExecution.Runtime
+                        && presence["tty_supported"] is bool && (bool)presence["tty_supported"] == CodexExecutionRuntime.SupportsTty;
+                    return Task.FromResult(new TerminalReply { State = "claimed", Grant = peerGrant });
+                }
+                if (operation == "terminal_start")
+                {
+                    var start = serializer.Deserialize<Dictionary<string, object>>(serializer.Serialize(data));
+                    currentStartCapability = start.Count == 4 && start["tty_supported"] is bool
+                        && (bool)start["tty_supported"] == CodexExecutionRuntime.SupportsTty;
+                    startCount++; return Task.FromResult(new TerminalReply { State = "running" });
+                }
                 if (operation == "terminal_stop") { stopCount++; return Task.FromResult(new TerminalReply { State = "stopped" }); }
                 var fields = serializer.Deserialize<Dictionary<string, object>>(serializer.Serialize(data));
                 returned = serializer.ConvertToType<TerminalProgress>(fields["progress"]);
@@ -252,6 +316,8 @@ internal static class Program
             using var peer = new TerminalPeer(args[0], Path.Combine(root, "peer"), transport);
             Check(await peer.RunOnce(null, null, CancellationToken.None) == "completed" && returned.stdout.Contains("peer-proof") && startCount == 1,
                 "native participant authenticates start, streams output and delivers verified final receipt");
+            Check(actualCapabilityAdvertised, "native presence advertises actual TTY API capability separately from ordinary execution");
+            Check(currentStartCapability, "authenticated native start reports current actual TTY capability after any local approval");
             await peer.RunOnce(null, null, CancellationToken.None);
             Check(startCount == 1 && stopCount == 2, "durable native receipt rejects reconnect replay before start");
             Check(!Directory.GetFiles(Path.Combine(root, "peer"), "*.receipt", SearchOption.AllDirectories).Any(p => File.ReadAllText(p).Contains("peer-proof")),
@@ -273,6 +339,19 @@ internal static class Program
                 : operation == "terminal_stop" ? new TerminalReply { State = "stopped" } : throw new Exception("declined work reached start")));
             Check(await dangerous.RunOnce((grant, effect) => { approvalCalled = true; return Task.FromResult(false); }, null, CancellationToken.None) == "cancelled"
                 && approvalCalled, "human decline prevents process start");
+            if (!CodexExecutionRuntime.SupportsTty)
+            {
+                var unsupportedStops = 0;
+                using var unsupported = new TerminalPeer(args[0], Path.Combine(root, "unsupported-tty"), (operation, data, token) =>
+                {
+                    if (operation == "terminal_poll") return Task.FromResult(new TerminalReply { State = "claimed", Grant = Grant("'must-not-run'", root, tty: true), ApprovalRequired = true });
+                    if (operation == "terminal_stop") { unsupportedStops++; return Task.FromResult(new TerminalReply { State = "stopped" }); }
+                    throw new Exception("unsupported TTY reached dispatch");
+                });
+                Check(await unsupported.RunOnce((grant, effect) => throw new Exception("unsupported TTY requested approval"), null, CancellationToken.None) == "unsupported"
+                    && unsupportedStops == 1 && !Directory.Exists(Path.Combine(root, "unsupported-tty")),
+                    "unsupported claimed TTY refuses before approval, durable claim and dispatch while settling its claim");
+            }
             var invalidImage = Path.Combine(root, "invalid-runtime.exe");
             File.WriteAllText(invalidImage, "not the pinned runtime");
             var advertised = false;

@@ -60,6 +60,7 @@ function endpoint_terminal_service(PDO $pdo,array $scope,array $binding,string $
             if($session['state']==='active'&&($session['conversation_id']!==$input['conversation_id']||$session['origin_channel']!==$input['origin_channel']))throw new DesktopRefused('task_changed');
             $presence=$command['execution_context']==='system'?substr(hash('sha256','terminal-service:'.$binding['tenant_id'].':'.$agent['id']),0,32):$session['session_id'];
             if(!tenant_query($pdo,'SELECT session_id FROM endpoint_shell_presence WHERE tenant_id=? AND agent_id=? AND session_id=? AND policy_version=2 AND last_seen_at>UTC_TIMESTAMP()-INTERVAL 15 SECOND FOR UPDATE',[$binding['tenant_id'],$agent['id'],$presence])->fetchColumn())throw new DesktopRefused('terminal_offline');
+            if($command['tty']&&endpoint_terminal_tty_observed($pdo,(int)$agent['id'],$presence)===null)throw new DesktopRefused('terminal_tty_unsupported',409);
             $policy=westy_policy_read($pdo,true);
             $actor=['tenant_id'=>$binding['tenant_id'],'client_id'=>$binding['client_id'],'subject'=>$scope['subject'],'origin_channel'=>$input['origin_channel']];
             if($policy===null||!endpoint_terminal_allowed($policy['capabilities'],endpoint_terminal_personal($pdo,$actor),$command['execution_context']))throw new DesktopRefused('tool_restriction',403);

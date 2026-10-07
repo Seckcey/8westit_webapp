@@ -91,7 +91,7 @@ namespace EightWest.Endpoint
                     { return "unsupported"; }
                 }
             }
-            var claim = await send("terminal_poll", new { runtime = TerminalExecution.Runtime }, shutdown);
+            var claim = await send("terminal_poll", new { runtime = TerminalExecution.Runtime, tty_supported = CodexExecutionRuntime.SupportsTty }, shutdown);
             if (claim.Grant == null) return claim.State;
             var grant = claim.Grant; Current = grant;
             var dispatched = false;
@@ -106,6 +106,7 @@ namespace EightWest.Endpoint
                 try
                 {
                     changed?.Invoke(grant, "claimed");
+                    if (grant.tty && !CodexExecutionRuntime.SupportsTty) return "unsupported";
                     var approved = false;
                     if (claim.ApprovalRequired)
                     {
@@ -115,7 +116,8 @@ namespace EightWest.Endpoint
                     cancellation.Token.ThrowIfCancellationRequested(); grant.Validate();
                     TerminalStorage.PrivateDirectory(storage);
                     TerminalStorage.Claim(storage, grant);
-                    var start = await send("terminal_start", new { action_id = grant.action_id, fingerprint = grant.fingerprint, approved }, cancellation.Token);
+                    var start = await send("terminal_start", new { action_id = grant.action_id, fingerprint = grant.fingerprint, approved,
+                        tty_supported = CodexExecutionRuntime.SupportsTty }, cancellation.Token);
                     if (start.State != "running") throw new InvalidOperationException("terminal_start_refused");
                     dispatched = true;
                     changed?.Invoke(grant, "running");

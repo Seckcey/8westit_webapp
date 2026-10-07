@@ -22,6 +22,19 @@ namespace EightWest.Endpoint
         public const string Release = "0.160.1";
         public const string ExecutableSha256 = "9e7c59c05cc1ce5677b1f94e835b2ac038ca3be14504e78d558eacdb0ea3f55d";
         public const string BuildIdentity = "sha256:07de09877567c1c1e3a1dd490a32530d4d34e3366dad44a0223650aa439e9605";
+        // The pinned executor releases ConPTY ownership through this API. Older
+        // Windows keeps the output pipe alive after exit, so TTY cannot truthfully
+        // reach Closed there. Pipes and file RPCs do not require this capability.
+        public static bool SupportsTty { get; } = HasConPtyRelease();
+        private static bool HasConPtyRelease()
+        {
+            var kernel = GetModuleHandle("kernel32.dll");
+            return kernel != IntPtr.Zero && GetProcAddress(kernel, "ReleasePseudoConsole") != IntPtr.Zero;
+        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, EntryPoint = "GetModuleHandleW")]
+        private static extern IntPtr GetModuleHandle(string name);
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi, ExactSpelling = true)]
+        private static extern IntPtr GetProcAddress(IntPtr module, string name);
         private const int MaxWireCharacters = 2 * 1024 * 1024;
         private readonly EndpointRuntimeProcess process;
         private readonly EndpointProcessJob job = new EndpointProcessJob();
@@ -85,6 +98,7 @@ namespace EightWest.Endpoint
                 || argv.Length > 128 || argv.Any(value => value == null || value.IndexOf('\0') >= 0)
                 || argv.Sum(value => value.Length) > 65536 || !Path.IsPathRooted(workingDirectory))
                 throw new ArgumentException("invalid_process_request");
+            if (tty && !SupportsTty) throw new NotSupportedException("runtime_tty_unsupported");
             return Call("process/start", new { processId, argv, cwd = new Uri(Path.GetFullPath(workingDirectory)).AbsoluteUri,
                 env = CleanEnvironment(), tty, pipeStdin, arg0 = (string)null }, cancellation);
         }

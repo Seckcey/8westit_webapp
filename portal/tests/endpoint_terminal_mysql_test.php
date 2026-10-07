@@ -23,19 +23,100 @@ $review=static function(array $input,?callable $provider=null)use($p,$shellScope
         $provider??static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Reads the requested synthetic state.']]);
 };
 $system=static fn(string $op,array $data=[]):array=>endpoint_terminal_agent($p,['tenant_id'=>1,'id'=>1],['contract'=>ENDPOINT_TERMINAL_CONTRACT,'operation'=>$op,'data'=>$data]);
-dx_check($shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['state']==='idle','user runtime presence does not need screen consent');
-dx_check($system('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['state']==='idle','SYSTEM participant advertises independent presence');
+dx_check($shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['state']==='idle','user runtime presence does not need screen consent');
+dx_check($system('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['state']==='idle','SYSTEM participant advertises independent presence');
+$peer=$pair['pairing_id'];$marker=endpoint_terminal_tty_marker(1,1,$peer);
+$capScope=$binding+$shellScope;
+$cap=endpoint_terminal_capabilities($p,$capScope,1);
+dx_check(!$cap['user']['tty_supported']&&!$cap['system']['tty_supported'],'ordinary v2 presence does not imply TTY support');
+$ttyInput=$terminalInput();$ttyInput['command']['tty']=true;$beforeActions=(int)$p->query('SELECT COUNT(*) FROM endpoint_shell_actions')->fetchColumn();
+try{$shellSvc('terminal_queue',$ttyInput);dx_check(false,'unsupported TTY was queued');}
+catch(DesktopRefused $error){dx_check($error->reason==='terminal_tty_unsupported','unsupported TTY has an exact pre-execution queue refusal');}
+dx_check((int)$p->query('SELECT COUNT(*) FROM endpoint_shell_actions')->fetchColumn()===$beforeActions,'unsupported TTY creates no action or paid review intent');
+$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>true]);
+$cap=endpoint_terminal_capabilities($p,$capScope,1);
+dx_check($cap['user']['tty_supported']&&!$cap['system']['tty_supported']&&strtotime($cap['user']['expires_at'])-strtotime($cap['user']['observed_at'])===15,'actual fresh user TTY support is separate from SYSTEM and expires in fifteen seconds');
+$systemTty=$terminalInput('system');$systemTty['command']['tty']=true;
+try{$shellSvc('terminal_queue',$systemTty);dx_check(false,'user TTY capability authorized SYSTEM');}
+catch(DesktopRefused $error){dx_check($error->reason==='terminal_tty_unsupported','SYSTEM cannot borrow signed-in user TTY capability');}
+dx_check(dx_denied(fn()=>$system('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>'true'])),'native TTY advertisement requires a boolean');
+$system('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>true]);
+dx_check(endpoint_terminal_capabilities($p,$capScope,1)['system']['tty_supported'],'authenticated SYSTEM reports its own actual capability');
+$system('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
+dx_check(endpoint_terminal_capabilities($p,$capScope,1)['user']['tty_supported']&&!endpoint_terminal_capabilities($p,$capScope,1)['system']['tty_supported'],'SYSTEM downgrade leaves independent user capability intact');
+$p->prepare('DELETE FROM endpoint_shell_presence WHERE session_id=?')->execute([$peer]);
+dx_check(endpoint_terminal_tty_observed($p,1,$peer)===null,'a capability marker without actual peer presence cannot advertise support');
+$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>true]);
+$p->prepare('UPDATE endpoint_shell_presence SET last_seen_at=UTC_TIMESTAMP()-INTERVAL 16 SECOND WHERE session_id=?')->execute([$marker]);
+dx_check(endpoint_terminal_tty_observed($p,1,$peer)===null,'stale capability marker cannot borrow a fresh peer heartbeat');
+$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>true]);
+$p->prepare('UPDATE endpoint_shell_presence SET last_seen_at=UTC_TIMESTAMP()-INTERVAL 16 SECOND WHERE session_id=?')->execute([$peer]);
+dx_check(endpoint_terminal_tty_observed($p,1,$peer)===null,'fresh marker cannot revive stale actual peer presence');
+$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>true]);
+dx_check(endpoint_terminal_tty_observed($p,2,$peer)===null,'TTY marker cannot cross agent identity');
+tenant_bind(2);dx_check(endpoint_terminal_tty_observed($p,1,$peer)===null,'TTY marker cannot cross tenant identity');tenant_bind(1);
+$foreignCap=$capScope;$foreignCap['subject']='t10u999';
+dx_check(!endpoint_terminal_capabilities($p,$foreignCap,1)['user']['tty_supported'],'TTY projection cannot borrow another signed-in actor pairing');
+$pairState=$p->query("SELECT state FROM desktop_interactive_sessions WHERE session_id='".$peer."'")->fetchColumn();
+$p->prepare("UPDATE desktop_interactive_sessions SET state='revoked' WHERE session_id=?")->execute([$peer]);
+dx_check(!endpoint_terminal_capabilities($p,$capScope,1)['user']['tty_supported'],'revoked pairing cannot project a still-fresh TTY marker');
+$p->prepare('UPDATE desktop_interactive_sessions SET state=? WHERE session_id=?')->execute([$pairState,$peer]);
+$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
+dx_check(endpoint_terminal_tty_observed($p,1,$peer)===null&&(int)$p->query("SELECT COUNT(*) FROM endpoint_shell_presence WHERE session_id='".$marker."'")->fetchColumn()===0,'explicit native downgrade deletes capability while ordinary presence remains');
+$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>true]);
+$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME]);
+dx_check(endpoint_terminal_tty_observed($p,1,$peer)===null,'missing legacy TTY capability clears any previous marker and keeps ordinary presence');
+$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>true]);
+$ttyInput=$terminalInput();$ttyInput['command']['tty']=true;$ttyPrepared=$shellSvc('terminal_queue',$ttyInput);$ttyPaid=0;
+$p->prepare('DELETE FROM endpoint_shell_presence WHERE session_id=?')->execute([$marker]);
+try{$review($ttyInput,static function()use(&$ttyPaid):array{$ttyPaid++;return ['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Synthetic']];});dx_check(false,'unsupported prepared TTY reached review');}
+catch(DesktopRefused $error){dx_check($error->reason==='terminal_tty_unsupported'&&$ttyPaid===0,'prepared TTY capability is rechecked before paid review');}
+$shellSvc('terminal_cancel',$terminalIdentity($ttyInput));
+$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>true]);
+$ttyInput=$terminalInput();$ttyInput['command']['tty']=true;$ttyPrepared=$shellSvc('terminal_queue',$ttyInput);$review($ttyInput);
+$ttyClaim=$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>true]);
+$p->prepare('DELETE FROM endpoint_shell_presence WHERE session_id=?')->execute([$marker]);
+try{$shellNative('terminal_start',['action_id'=>$ttyPrepared['action_id'],'fingerprint'=>$ttyClaim['terminal']['fingerprint'],'approved'=>false]);dx_check(false,'unsupported claimed TTY started');}
+catch(DesktopRefused $error){dx_check($error->reason==='terminal_tty_unsupported','current dispatch rechecks TTY capability without altering its approved payload');}
+$shellSvc('terminal_cancel',$terminalIdentity($ttyInput));
+$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>true]);
+$ttyInput=$terminalInput();$ttyInput['command']['tty']=true;$ttyPrepared=$shellSvc('terminal_queue',$ttyInput);$review($ttyInput);
+$ttyClaim=$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>true]);
+$ttyCommand=['action_id'=>$ttyPrepared['action_id'],'fingerprint'=>$ttyClaim['terminal']['fingerprint']];
+$ttyAutomatic=$shellSvc('shell_preferences',[])['automatic_diagnostics'];
+$shellSvc('shell_preferences',['automatic_diagnostics'=>false]);
+$p->prepare('UPDATE endpoint_shell_presence SET last_seen_at=UTC_TIMESTAMP()-INTERVAL 16 SECOND WHERE session_id IN (?,?)')->execute([$peer,$marker]);
+dx_check(dx_denied(fn()=>$shellNative('terminal_start',$ttyCommand+['approved'=>false,'tty_supported'=>true]))&&endpoint_terminal_tty_observed($p,1,$peer)===null,'fresh capability cannot bypass current human approval or refresh an unapproved claim');
+foreach([[],['tty_supported'=>false],['tty_supported'=>'true']] as $unsupported){
+    dx_check(dx_denied(fn()=>$shellNative('terminal_start',$ttyCommand+['approved'=>true]+$unsupported)),'missing, false or untyped start capability never admits a TTY');
+}
+dx_check(dx_denied(fn()=>$system('terminal_start',$ttyCommand+['approved'=>false,'tty_supported'=>true])),'wrong context cannot refresh another native peer capability');
+$p->prepare("UPDATE desktop_interactive_sessions SET state='revoked' WHERE session_id=?")->execute([$peer]);
+dx_check($shellNative('terminal_start',$ttyCommand+['approved'=>false,'tty_supported'=>true])['state']==='revoked'&&endpoint_terminal_tty_observed($p,1,$peer)===null,'revoked native pairing cannot refresh or start an old TTY claim');
+$p->prepare('UPDATE desktop_interactive_sessions SET state=? WHERE session_id=?')->execute([$pairState,$peer]);
+$ttyExpiry=$p->query("SELECT expires_at FROM endpoint_shell_actions WHERE action_id='".$ttyPrepared['action_id']."'")->fetchColumn();
+$p->prepare('UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE action_id=?')->execute([$ttyPrepared['action_id']]);
+dx_check(dx_denied(fn()=>$shellNative('terminal_start',$ttyCommand+['approved'=>false,'tty_supported'=>true]))&&endpoint_terminal_tty_observed($p,1,$peer)===null,'fresh capability cannot resurrect an expired native grant');
+$p->prepare('UPDATE endpoint_shell_actions SET expires_at=? WHERE action_id=?')->execute([$ttyExpiry,$ttyPrepared['action_id']]);
+dx_check($shellNative('terminal_start',$ttyCommand+['approved'=>true,'tty_supported'=>true])['state']==='running'&&endpoint_terminal_tty_observed($p,1,$peer)!==null,'authenticated current capability permits an exact human-approved start after idle observation expiry');
+$p->prepare('UPDATE endpoint_shell_presence SET last_seen_at=UTC_TIMESTAMP()-INTERVAL 16 SECOND WHERE session_id IN (?,?)')->execute([$peer,$marker]);
+$ttyProgress=$ttyCommand+['state'=>'running','sequence'=>1,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'','stderr'=>'','duration_ms'=>16000,'truncated'=>false];
+dx_check($shellNative('terminal_progress',$ttyCommand+['progress'=>$ttyProgress])['state']==='running','idle capability expiry does not revoke a started TTY with current authenticated authority');
+$ttyProgress['sequence']=2;$ttyProgress['state']='completed';$ttyProgress['exit_code']=0;
+dx_check($shellNative('terminal_progress',$ttyCommand+['progress'=>$ttyProgress])['state']==='completed','started TTY settles with actual exit evidence after its idle marker expires');
+$shellSvc('shell_preferences',['automatic_diagnostics'=>$ttyAutomatic]);
+$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
 $i=$terminalInput();$prepared=$shellSvc('terminal_queue',$i);$identity=$terminalIdentity($i,$prepared['action_id']);
 dx_check($prepared['state']==='review_pending','prepare cannot execute before independent review');
-dx_check($shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['state']==='idle','native poll cannot claim pending review');
+dx_check($shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['state']==='idle','native poll cannot claim pending review');
 dx_check(!isset($shellNative('shell_poll',['policy_version'=>1])['shell']),'legacy peer cannot consume a v2 action');
 dx_check((int)$p->query("SELECT policy_version FROM endpoint_shell_presence WHERE session_id='".$pair['pairing_id']."'")->fetchColumn()===2,'legacy heartbeat never downgrades runtime presence');
 $ready=$review($i);dx_check($ready['state']==='queued','ordinary reviewed command becomes available');
-dx_check($system('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['state']==='idle','SYSTEM cannot claim user-context command');
-$claim=$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME]);$grant=$claim['terminal'];
+dx_check($system('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['state']==='idle','SYSTEM cannot claim user-context command');
+$claim=$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);$grant=$claim['terminal'];
 $command=['action_id'=>$prepared['action_id'],'fingerprint'=>$grant['fingerprint']];
 dx_check(!$grant['approval_required']&&json_decode($grant['payload_json'],true)['execution_context']==='user','exact user command runs automatically under ordinary policy');
-dx_check(!isset($shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['terminal']),'lost claim never redelivers command');
+dx_check(!isset($shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']),'lost claim never redelivers command');
 dx_check(dx_denied(fn()=>$system('terminal_start',$command+['approved'=>false])),'other Windows context cannot start claimed action');
 dx_check($shellNative('terminal_start',$command+['approved'=>false])['state']==='running','start records dispatch once');
 dx_check(dx_denied(fn()=>$shellNative('terminal_start',$command+['approved'=>false])),'lost start acknowledgement cannot replay execution');
@@ -58,14 +139,14 @@ $late=$review($i,static function()use($shellSvc,$terminalIdentity,$i):array{
     $result=$shellSvc('terminal_cancel',$terminalIdentity($i));dx_check($result['state']==='cancelled','cancel by request key finds exact prepared action');
     return ['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Late provider response.']];
 });
-dx_check($late['state']==='cancelled'&&!isset($shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['terminal']),'late review cannot release cancelled command');
+dx_check($late['state']==='cancelled'&&!isset($shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']),'late review cannot release cancelled command');
 // Review requires exact approval, and approval cannot widen the original request.
 $i=$terminalInput('system');$prepared=$shellSvc('terminal_queue',$i);
 $approval=$review($i,static fn()=>['ok'=>true,'data'=>['decision'=>'approval','reason'=>'Synthetic service disruption.']]);
-dx_check($approval['state']==='awaiting_approval'&&!isset($system('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['terminal']),'disruptive SYSTEM action waits for originating approval');
+dx_check($approval['state']==='awaiting_approval'&&!isset($system('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']),'disruptive SYSTEM action waits for originating approval');
 $bad=$i;$bad['approved_fingerprint']=str_repeat('0',64);dx_check(dx_denied(fn()=>$review($bad)),'wrong exact approval rejected');
 $i['approved_fingerprint']=$approval['approval_fingerprint'];$ready=$review($i);
-$grant=$system('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['terminal'];$command=['action_id'=>$prepared['action_id'],'fingerprint'=>$grant['fingerprint']];
+$grant=$system('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];$command=['action_id'=>$prepared['action_id'],'fingerprint'=>$grant['fingerprint']];
 dx_check(!$grant['approval_required']&&json_decode($grant['payload_json'],true)['execution_context']==='system','approved SYSTEM grant binds actual execution context');
 dx_check(dx_denied(fn()=>$system('terminal_start',$command+['approved'=>true])),'Session 0 cannot invent a local human approval');
 $system('terminal_start',$command+['approved'=>false]);$progress=$command+['state'=>'completed','sequence'=>1,'input_sequence'=>0,'exit_code'=>0,'stdout'=>'system synthetic','stderr'=>'','duration_ms'=>1,'truncated'=>false];
@@ -96,7 +177,7 @@ dx_check($system('terminal_progress',$completedCommand+['progress'=>$completedPr
 dx_check($readTerminal($id)['terminal_progress_json']===$after['terminal_progress_json'],'final duplicate cannot repopulate pruned bytes');
 // An unresolved Stop remains a device fence; a late actual result settles it with no restored content.
 $i=$terminalInput();$prepared=$shellSvc('terminal_queue',$i);$review($i);
-$grant=$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['terminal'];
+$grant=$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
 $command=['action_id'=>$prepared['action_id'],'fingerprint'=>$grant['fingerprint']];$identity=$terminalIdentity($i,$prepared['action_id']);
 $shellNative('terminal_start',$command+['approved'=>false]);
 $progress=$command+['state'=>'running','sequence'=>1,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'live synthetic output','stderr'=>'','duration_ms'=>1,'truncated'=>false];

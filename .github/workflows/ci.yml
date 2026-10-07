@@ -654,7 +654,9 @@ jobs:
     needs: scope
     if: ${{ needs.scope.outputs.portal == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # The protected migration suites exceed ten minutes on hosted MySQL.
+    # This bounds the complete job; individual lifecycle deadlines are unchanged.
+    timeout-minutes: 15
     services:
       mysql:
         image: mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
@@ -942,7 +944,7 @@ jobs:
           $runtime = & ./agent/EndpointRuntime/Fetch-Runtime.ps1
           dotnet build agent/EndpointRuntime.Tests/EndpointRuntime.Tests.csproj -c Release --nologo
           if ($LASTEXITCODE -ne 0) { throw 'Endpoint runtime harness build failed' }
-          & ./agent/EndpointRuntime.Tests/bin/Release/net48/EndpointRuntime.Tests.exe $runtime
+          & ./agent/EndpointRuntime.Tests/bin/Release/net48/EndpointRuntime.Tests.exe $runtime --tty-unavailable
           if ($LASTEXITCODE -ne 0) { throw 'Pinned runtime contract tests failed' }
 
       - name: Run the assertion harness (all 919 must pass)
@@ -969,6 +971,32 @@ jobs:
       - name: Prove customer health output through the unchanged Windows runner
         shell: powershell
         run: ./portal/tests/customer_health_wire_test.ps1
+
+  windows-conpty:
+    name: Windows 2025 ConPTY runtime lifecycle
+    needs: scope
+    if: ${{ github.event_name != 'pull_request' && needs.scope.outputs.windows == 'true' }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          dotnet-version: '8.0.x'
+      - name: Require real ConPTY input, exit, Stop and descendant cleanup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runtime = & ./agent/EndpointRuntime/Fetch-Runtime.ps1
+          dotnet build agent/EndpointRuntime.Tests/EndpointRuntime.Tests.csproj -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'Endpoint runtime harness build failed' }
+          & ./agent/EndpointRuntime.Tests/bin/Release/net48/EndpointRuntime.Tests.exe $runtime --tty-required
+          if ($LASTEXITCODE -ne 0) { throw 'Required ConPTY runtime lifecycle failed' }
 
   authenticode-readiness:
     name: Authenticode readiness
@@ -1138,7 +1166,7 @@ jobs:
     name: ci-gate
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [scope, repo-guards, agent-macos-native, shellcheck, realtime-backend, php-lint, portal-db-tenancy, agent-linux, agent-windows, authenticode-readiness, onboarding-browser]
+    needs: [scope, repo-guards, agent-macos-native, shellcheck, realtime-backend, php-lint, portal-db-tenancy, agent-linux, agent-windows, windows-conpty, authenticode-readiness, onboarding-browser]
     if: ${{ always() }}
     permissions: {}
     steps:
@@ -1166,6 +1194,7 @@ jobs:
             'agent-macos-native': !deferred && plan.mac,
             'agent-linux': !deferred && plan.linux,
             'agent-windows': !deferred && plan.windows,
+            'windows-conpty': !deferred && plan.windows,
             'authenticode-readiness': !deferred && plan.windows,
             'onboarding-browser': !deferred && plan.portal,
           };

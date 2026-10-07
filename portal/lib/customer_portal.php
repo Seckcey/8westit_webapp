@@ -156,8 +156,23 @@ function mp_cp_devices(PDO $pdo, array $s, string $secret, int $after, int $now)
         $check->execute([$s['tenant_id'], $s['tenant_id'], $s['client_id'], $row['id'], $s['customer_id']]);
         if (!$check->fetchColumn()) throw new CustomerPortalRefused('customer_unavailable');
     }
-    return ['items'=>array_map(static fn(array $r): array => mp_cp_device_projection($r, $s, $secret, $now), $rows),
-        'next_after'=>$more ? (int)end($rows)['id'] : null];
+    require_once __DIR__.'/desktop_service.php';
+    $project=static function()use($pdo,$s,$secret,$now,$rows,$more):array{
+        $terminal=endpoint_terminal_installed($pdo);
+        return ['items'=>array_map(static function(array $r)use($pdo,$s,$secret,$now,$terminal):array{
+                $item=mp_cp_device_projection($r,$s,$secret,$now);
+                if($terminal)$item['terminal_capabilities']=endpoint_terminal_capabilities($pdo,$s,(int)$r['id']);
+                return $item;
+            }, $rows),
+            'next_after'=>$more ? (int)end($rows)['id'] : null];
+    };
+    if(tenant_bound()!==null){
+        // Same verified binding stays owned by the caller. tenant_bind refuses
+        // a different existing tenant; never unbind it to force this projection.
+        tenant_bind((int)$s['tenant_id']);
+        return $project();
+    }
+    return tenant_scope((int)$s['tenant_id'],$project);
 }
 
 /** Absence preserves old staff links while a customer-marked key always fails closed. */

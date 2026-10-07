@@ -166,6 +166,41 @@ isolation, real filesystem RPC, ConPTY, Stop, descendant cleanup, immutable gran
 task input continuation and authority revocation. These are component tests,
 not customer-endpoint or production claims.
 
+TTY execution additionally requires the actual `ReleasePseudoConsole` export in
+Windows `kernel32.dll`. The adapter checks the export, not the reported OS name.
+Microsoft introduced this API in Windows 11 24H2 (build 26100) and Windows Server
+2025. Without it, this pinned upstream runtime can report a process exit while its
+ConPTY output remains open. Such endpoints refuse only `tty=true`; ordinary
+commands, piped stdin, file operations, user/SYSTEM execution and the separate
+browser/native desktop tools retain their existing availability and authority.
+The upstream executable is unchanged.
+
+Authenticated idle polls report the actual boolean capability. Milepost stores a
+domain-separated tenant/agent/peer marker in the existing presence table; it is
+never a desktop session or executor identity. Both the real peer and marker must
+be fresh within 15 seconds, and customer projections require the matching live
+actor pairing. User and SYSTEM capability are independent. Missing, false, stale
+or revoked evidence cannot advertise support; false or an older poll without the
+field deletes the marker. This adds no DDL or migration catalog change.
+
+Queue admission refuses unsupported TTY before creating an action or paid review.
+Prepared review and claim recheck support. At start, the authenticated native
+peer supplies its current typed capability after any local human approval; the
+server validates the same claim, actor, context, approval and expiry before
+refreshing that peer's marker. Missing or false support refuses a TTY start.
+The native adapter also checks before starting a process. Only that definite original queue refusal can
+guide a new `tty=false` intent; existing intents are never changed or replayed.
+Once dispatched, the peer exchanges authenticated progress instead of idle polls:
+idle marker expiry does not stop an otherwise authorized running TTY. Existing
+authority, lease, Stop, output and unknown-outcome checks remain in force.
+
+The Windows 2022 lane requires actual API absence and tests refusal plus ordinary
+execution. A separate Windows 2025 lane requires actual API presence and verifies
+ConPTY stdin, output drain at natural exit and Stop, holding the exact live child
+and descendant handles before proving both exited. Neither lane skips a capability
+mismatch or extends the native lifecycle deadline. Support on 8WV-FRANKIE still
+requires inspection and signed live acceptance.
+
 Windows agent 1.26.6 and companion 0.1.2 package the runtime, LICENSE and NOTICE
 as required x64 installer components. Fetch, package and private-receipt checks
 verify the exact runtime digest and OpenAI Authenticode publisher. The unsigned
@@ -186,4 +221,5 @@ for approval, while each device retains its own execution fence.
 
 Source references: [Codex exec-server](https://github.com/openai/codex/tree/rust-v0.160.1/codex-rs/exec-server),
 [pinned protocol](https://github.com/openai/codex/blob/rust-v0.160.1/codex-rs/exec-server-protocol/src/protocol.rs),
+[Windows ConPTY lifetime API](https://learn.microsoft.com/en-us/windows/console/releasepseudoconsole),
 [local shell integration](https://developers.openai.com/api/docs/guides/tools-shell).

@@ -13,7 +13,7 @@ $resetV2=static function()use($p,$system):void{
     $p->exec('DELETE FROM westy_tenant_policies');
     $policy=westy_policy_defaults();$policy['screen_read']=false;$policy['computer_use']=false;
     $p->prepare('INSERT INTO westy_tenant_policies(tenant_id,revision,capabilities_json,updated_by,updated_at) VALUES(1,1,?,1,UTC_TIMESTAMP())')->execute([json_encode($policy)]);
-    $system(1,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME]);$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME]);
+    $system(1,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
 };
 $propose=static function(string $script,string $decision='ordinary',?callable $duringReview=null):void{
     $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'Check the actual alert evidence','explanation'=>'Inspect or repair the synthetic task target','probe_script'=>$script,'done'=>false,'report'=>null]];
@@ -37,9 +37,9 @@ check((int)$p->query('SELECT COUNT(*) FROM westy_queue_approvals')->fetchColumn(
 check((int)$p->query("SELECT COUNT(*) FROM desktop_interactive_sessions WHERE state<>'revoked'")->fetchColumn()===0&&!westy_policy_allows($p,'screen_read'),'unattended SYSTEM work needs neither companion login nor screen permission');
 $meta=endpoint_terminal_metadata($row);check($meta['execution_context']==='system'&&$meta['authority_kind']==='staff','staff command is bound to the service context');
 $p->beginTransaction();check(!repair_execution_claim($p,$job,3),'generic delivery cannot take the v2 native job');$p->commit();
-$claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['terminal'];
+$claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
 check(!$claim['approval_required'],'ordinary staff action runs without Session 0 approval');
-check(!isset($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['terminal']),'lost staff claim response never redelivers');
+check(!isset($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']),'lost staff claim response never redelivers');
 $finish(3,$claim);$actual=$p->query('SELECT * FROM jobs WHERE id='.$job)->fetch();
 check($actual['status']==='done'&&(int)$actual['exit_code']===0&&str_contains($actual['output'],'actual synthetic'),'v2 completion settles the original job from endpoint evidence');
 $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'','explanation'=>'','probe_script'=>null,'done'=>true,'report'=>'Changes completed. Fresh monitoring must verify recovery.']];westy_queue_tick($p);
@@ -68,13 +68,13 @@ check($secondJob>0&&(int)$p->query('SELECT agent_id FROM jobs WHERE id='.$second
 westy_queue_decide($p,$q['id'],1,'admin',(int)$approval['id'],$approval['script_sha256'],true);
 check((int)$p->query('SELECT COUNT(*) FROM jobs WHERE agent_id=3')->fetchColumn()===0,'approving a parked device does not dispatch around current execution ownership');
 check(denied(fn()=>westy_queue_decide($other,$q['id'],2,'admin',(int)$approval['id'],$approval['script_sha256'],true)),'competing repeated approval cannot consume the same action');
-$finish(1,$system(1,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['terminal']);
+$finish(1,$system(1,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']);
 westy_queue_control($p,$q['id'],1,'admin','skip',(int)$items[2]['id']);westy_queue_tick($p);
 $remote='working'; // The fixture has one remote-state variable; the first device's ticket remains Westy-owned.
 westy_queue_tick($p);
 $firstJob=(int)$p->query('SELECT id FROM jobs WHERE agent_id=3')->fetchColumn();
 check($firstJob>0&&(int)westy_queue_get($p,$q['id'])['active_item_id']===(int)$first['id'],'approved held item is selected under queue lock before job creation');
-$approvedClaim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['terminal'];
+$approvedClaim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
 check(!$approvedClaim['approval_required'],'exact staff approval is bound to runtime fingerprint without a Session 0 prompt');$finish(3,$approvedClaim);
 check((int)$p->query('SELECT COUNT(*) FROM jobs WHERE agent_id=3')->fetchColumn()===1,'parked approval produces exactly one original job');
 
@@ -95,7 +95,7 @@ check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'Stop canno
 foreach(['policy','script','staff','device','generation'] as $change){
     $resetV2();$q=queue_start_one();$propose("Write-Output 'current state'");westy_queue_tick($p);
     $row=$p->query('SELECT * FROM endpoint_shell_actions ORDER BY created_at DESC LIMIT 1')->fetch();
-    $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['terminal'];
+    $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
     if($change==='policy')$p->exec('UPDATE westy_tenant_policies SET revision=revision+1');
     if($change==='script')$p->exec("UPDATE westy_diag_probes SET script=CONCAT(script,'; changed')");
     if($change==='staff')$p->exec('UPDATE users SET is_active=0 WHERE id=1');

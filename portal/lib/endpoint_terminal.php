@@ -29,10 +29,10 @@ function endpoint_terminal_metadata(array $row):array
 {
     $meta=json_decode((string)($row['terminal_json']??'null'),true,16,JSON_THROW_ON_ERROR);
     $optional=is_array($meta)?array_intersect_key($meta,array_flip(['content_expired','progress_sha256'])):[];
-    if(!is_array($meta)||!endpoint_terminal_keys(array_diff_key($meta,$optional),['version','runtime','execution_context','fingerprint','review','authority_kind'])
+    if(!is_array($meta)||!endpoint_terminal_keys(array_diff_key($meta,$optional),['version','runtime','execution_context','tty','fingerprint','review','authority_kind'])
         ||(array_key_exists('content_expired',$optional)&&!is_bool($optional['content_expired']))
         ||(array_key_exists('progress_sha256',$optional)&&(!is_string($optional['progress_sha256'])||!preg_match('/\A[a-f0-9]{64}\z/D',$optional['progress_sha256'])))
-        ||$meta['version']!==2||$meta['runtime']!==ENDPOINT_TERMINAL_RUNTIME
+        ||$meta['version']!==2||$meta['runtime']!==ENDPOINT_TERMINAL_RUNTIME||!is_bool($meta['tty'])
         ||!in_array($meta['execution_context'],['user','system'],true)||!is_string($meta['fingerprint'])||!preg_match('/\A[a-f0-9]{64}\z/D',$meta['fingerprint'])
         ||!in_array($meta['authority_kind'],['customer','staff'],true)||!is_array($meta['review'])
         ||!endpoint_terminal_keys($meta['review'],['decision','reason','phase','review_available','review_sha256'])
@@ -42,6 +42,46 @@ function endpoint_terminal_metadata(array $row):array
         ||($meta['review']['review_sha256']===null?!in_array($meta['review']['phase'],['pending','reviewing'],true):
             (!is_string($meta['review']['review_sha256'])||!preg_match('/\A[a-f0-9]{64}\z/D',$meta['review']['review_sha256']))))throw new DesktopRefused('terminal_contract_invalid');
     return $meta;
+}
+/** Capability markers cannot be used as native session identities or ordinary presence. */
+function endpoint_terminal_tty_marker(int $tenant,int $agent,string $peer):string
+{ return substr(hash('sha256','westy-terminal-v2:tty-capability:'.$tenant.':'.$agent.':'.$peer),0,32); }
+function endpoint_terminal_presence(int $tenant,int $agent,?string $session):string
+{ return $session??substr(hash('sha256','terminal-service:'.$tenant.':'.$agent),0,32); }
+function endpoint_terminal_advertise(PDO $pdo,int $agent,string $peer,bool $ttySupported):void
+{
+    $tenant=tenant_require();$marker=endpoint_terminal_tty_marker($tenant,$agent,$peer);
+    tenant_query($pdo,'INSERT INTO endpoint_shell_presence(session_id,tenant_id,agent_id,policy_version,last_seen_at) VALUES(?,?,?,2,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE policy_version=2,last_seen_at=UTC_TIMESTAMP()',[$peer,$tenant,$agent]);
+    if($ttySupported)tenant_query($pdo,'INSERT INTO endpoint_shell_presence(session_id,tenant_id,agent_id,policy_version,last_seen_at) VALUES(?,?,?,2,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE policy_version=2,last_seen_at=UTC_TIMESTAMP()',[$marker,$tenant,$agent]);
+    else tenant_query($pdo,'DELETE FROM endpoint_shell_presence WHERE tenant_id=? AND agent_id=? AND session_id=?',[$tenant,$agent,$marker]);
+}
+function endpoint_terminal_tty_observed(PDO $pdo,int $agent,string $peer):?int
+{
+    $tenant=tenant_require();$marker=endpoint_terminal_tty_marker($tenant,$agent,$peer);
+    $observed=tenant_query($pdo,'SELECT UNIX_TIMESTAMP(LEAST(p.last_seen_at,t.last_seen_at)) FROM endpoint_shell_presence p
+        JOIN endpoint_shell_presence t ON t.tenant_id=p.tenant_id AND t.agent_id=p.agent_id
+        WHERE p.tenant_id=? AND p.agent_id=? AND p.session_id=? AND t.session_id=? AND p.policy_version=2 AND t.policy_version=2
+        AND p.last_seen_at>UTC_TIMESTAMP()-INTERVAL 15 SECOND AND t.last_seen_at>UTC_TIMESTAMP()-INTERVAL 15 SECOND
+        AND p.last_seen_at<=UTC_TIMESTAMP() AND t.last_seen_at<=UTC_TIMESTAMP()'.($pdo->inTransaction()?' FOR UPDATE':''),
+        [$tenant,$agent,$peer,$marker])->fetchColumn();
+    return $observed===false?null:(int)$observed;
+}
+/** Informational only; queue, current authority and native startup each enforce their own boundary. */
+function endpoint_terminal_capabilities(PDO $pdo,array $scope,int $agent):array
+{
+    $empty=['tty_supported'=>false,'observed_at'=>null,'expires_at'=>null];$result=['user'=>$empty,'system'=>$empty];
+    if(!in_array($scope['role'],MP_CP_WRITE_ROLES,true))return $result;
+    $sessions=tenant_query($pdo,"SELECT * FROM desktop_interactive_sessions WHERE tenant_id=? AND client_id=? AND agent_id=?
+        AND state IN ('paired','stopped','active') AND expires_at>UTC_TIMESTAMP() AND last_native_at>UTC_TIMESTAMP()-INTERVAL 15 SECOND",
+        [$scope['tenant_id'],$scope['client_id'],$agent])->fetchAll(PDO::FETCH_ASSOC);
+    $sessions=array_values(array_filter($sessions,static fn(array $session):bool=>desktop_actor_matches(json_decode($session['actor_scope_json'],true),$scope)));
+    if(count($sessions)!==1)return $result;
+    foreach(['user'=>$sessions[0]['session_id'],'system'=>null] as $context=>$session){
+        $observed=endpoint_terminal_tty_observed($pdo,$agent,endpoint_terminal_presence($scope['tenant_id'],$agent,$session));
+        if($observed!==null)$result[$context]=['tty_supported'=>true,'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$observed),
+            'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',min($observed+15,strtotime($sessions[0]['expires_at'].' UTC')))];
+    }
+    return $result;
 }
 function endpoint_terminal_content_expired(array $row,array $meta):bool
 {
@@ -62,7 +102,7 @@ function endpoint_terminal_requires_approval(PDO $pdo,array $row):bool
     if($meta['authority_kind']==='staff')return !in_array(westy_diag_fresh_level($pdo,(int)$row['staff_user_id']),['auto','yolo'],true);
     return !endpoint_shell_preference($pdo,$row,json_decode($row['actor_scope_json'],true));
 }
-function endpoint_terminal_authority(PDO $pdo,array $row,bool $start=false):void
+function endpoint_terminal_authority(PDO $pdo,array $row,bool $start=false,bool $requireTtyPresence=true):void
 {
     $meta=endpoint_terminal_metadata($row);
     $agent=desktop_agent($pdo,(int)$row['tenant_id'],(int)$row['agent_id']);
@@ -70,6 +110,11 @@ function endpoint_terminal_authority(PDO $pdo,array $row,bool $start=false):void
     $policy=westy_policy_read($pdo,true);
     if($policy===null||!endpoint_terminal_allowed($policy['capabilities'],endpoint_terminal_personal($pdo,$row),$meta['execution_context']))throw new DesktopRefused('tool_restriction',403);
     if($meta['review']['decision']==='refuse')throw new DesktopRefused('terminal_review_refused',403);
+    // Capability is an admission check. This peer stops polling while it owns a
+    // process, so expiring idle presence cannot revoke an already started TTY.
+    // Its authenticated progress still rechecks every existing authority/lease.
+    if($requireTtyPresence&&$meta['tty']&&$row['terminal_dispatched_at']===null&&endpoint_terminal_tty_observed($pdo,(int)$row['agent_id'],endpoint_terminal_presence((int)$row['tenant_id'],(int)$row['agent_id'],
+        $meta['execution_context']==='system'?null:$row['session_id']))===null)throw new DesktopRefused('terminal_tty_unsupported',409);
     if($meta['authority_kind']==='staff'){
         if($row['origin_channel']!=='alert'||$meta['execution_context']!=='system')throw new DesktopRefused('terminal_actor_changed');
         require_once __DIR__.'/endpoint_shell_alert.php';endpoint_shell_alert_authority($pdo,$row);
@@ -103,7 +148,7 @@ function endpoint_terminal_insert(PDO $pdo,array $row,array $command,array $revi
     if(!$pdo->inTransaction()||!endpoint_terminal_installed($pdo))throw new DesktopRefused('terminal_unavailable');
     $payload=endpoint_terminal_payload($command,$row['action_id'],$row['run_id'],$row['session_id'],strtotime($row['expires_at'].' UTC'));
     $fingerprint=endpoint_terminal_fingerprint($payload);
-    $meta=['version'=>2,'runtime'=>ENDPOINT_TERMINAL_RUNTIME,'execution_context'=>$command['execution_context'],
+    $meta=['version'=>2,'runtime'=>ENDPOINT_TERMINAL_RUNTIME,'execution_context'=>$command['execution_context'],'tty'=>$command['tty'],
         'fingerprint'=>$fingerprint,'review'=>$review,'authority_kind'=>$authority];
     $row['terminal_json']=json_encode($meta,JSON_THROW_ON_ERROR);
     $row['payload_id']=desktop_transient_put(['contract'=>ENDPOINT_TERMINAL_CONTRACT,'payload_json'=>$payload,'fingerprint'=>$fingerprint]);
@@ -142,11 +187,17 @@ function endpoint_terminal_claim(PDO $pdo,array $row):array
             &&!hash_equals($meta['fingerprint'],(string)$row['approval_fingerprint']),'effect'=>$row['effect']],
         'server_unix_ms'=>(int)ceil(microtime(true)*1000)];
 }
-function endpoint_terminal_start(PDO $pdo,array $row,bool $approved):array
+function endpoint_terminal_start(PDO $pdo,array $row,bool $approved,bool $ttySupported=false):array
 {
     $row=endpoint_shell_expire($pdo,$row);$meta=endpoint_terminal_metadata($row);
     if($row['state']!=='claimed'||$row['terminal_dispatched_at']!==null||($meta['review']['phase']??'ready')!=='ready')throw new DesktopRefused('terminal_already_dispatched');
     if($approved){$row['approval_fingerprint']=$meta['fingerprint'];endpoint_shell_event($pdo,$row,'terminal_human_approved',['fingerprint'=>$meta['fingerprint']]);}
+    // Only the authenticated native start may replace an aged idle observation.
+    // Validate the unchanged grant and current authority before recording it.
+    endpoint_terminal_authority($pdo,$row,true,false);
+    if($meta['tty']&&!$ttySupported)throw new DesktopRefused('terminal_tty_unsupported',409);
+    endpoint_terminal_advertise($pdo,(int)$row['agent_id'],endpoint_terminal_presence((int)$row['tenant_id'],(int)$row['agent_id'],
+        $meta['execution_context']==='system'?null:$row['session_id']),$ttySupported);
     endpoint_terminal_authority($pdo,$row,true);
     endpoint_shell_assert_idle($pdo,(int)$row['agent_id'],$row['action_id']);
     repair_execution_assert_idle($pdo,(int)$row['agent_id'],false,$row['action_id'],$row['job_id']===null?null:(int)$row['job_id']);
@@ -201,10 +252,12 @@ function endpoint_terminal_peer(PDO $pdo,array $agent,?array $session,string $op
     if(!endpoint_terminal_installed($pdo))return ['ok'=>true,'state'=>'unsupported'];
     $context=$session===null?'system':'user';
     if($operation==='terminal_poll'){
-        if(!desktop_keys($input,['runtime'])||$input['runtime']!==ENDPOINT_TERMINAL_RUNTIME)throw new DesktopRefused('invalid_request',400);
-        $presence=$session===null?substr(hash('sha256','terminal-service:'.$agent['tenant_id'].':'.$agent['id']),0,32):$session['session_id'];
+        if((!desktop_keys($input,['runtime'])&&!desktop_keys($input,['runtime','tty_supported']))||$input['runtime']!==ENDPOINT_TERMINAL_RUNTIME
+            ||(array_key_exists('tty_supported',$input)&&!is_bool($input['tty_supported'])))throw new DesktopRefused('invalid_request',400);
+        $ttySupported=$input['tty_supported']??false;
+        $presence=endpoint_terminal_presence((int)$agent['tenant_id'],(int)$agent['id'],$session['session_id']??null);
         if($session!==null)desktop_authority($pdo,$session,false,false);
-        tenant_query($pdo,'INSERT INTO endpoint_shell_presence(session_id,tenant_id,agent_id,policy_version,last_seen_at) VALUES(?,?,?,2,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE policy_version=2,last_seen_at=UTC_TIMESTAMP()',[$presence,$agent['tenant_id'],$agent['id']]);
+        endpoint_terminal_advertise($pdo,(int)$agent['id'],$presence,$ttySupported);
         $values=[$agent['tenant_id'],$agent['id'],$context];
         if($session!==null)$values[]=$session['session_id'];
         $rows=tenant_query($pdo,"SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND agent_id=? AND terminal_json IS NOT NULL
@@ -217,7 +270,13 @@ function endpoint_terminal_peer(PDO $pdo,array $agent,?array $session,string $op
         return ['ok'=>true,'state'=>'idle'];
     }
     $keys=['action_id','fingerprint'];
-    if($operation==='terminal_start')$keys[]='approved';
+    if($operation==='terminal_start'){
+        $keys[]='approved';
+        if(array_key_exists('tty_supported',$input)){
+            if(!is_bool($input['tty_supported']))throw new DesktopRefused('invalid_request',400);
+            $keys[]='tty_supported';
+        }
+    }
     elseif($operation==='terminal_progress')$keys[]='progress';
     elseif($operation!=='terminal_stop')throw new DesktopRefused('unsupported_action',400);
     if(!desktop_keys($input,$keys)||!desktop_id($input['action_id'])||!is_string($input['fingerprint']))throw new DesktopRefused('invalid_request',400);
@@ -232,7 +291,7 @@ function endpoint_terminal_peer(PDO $pdo,array $agent,?array $session,string $op
         return ['ok'=>true,'state'=>'stopped'];
     }
     if(!is_bool($input['approved'])||($session===null&&$input['approved']))throw new DesktopRefused('invalid_approval',403);
-    return endpoint_terminal_start($pdo,$row,$input['approved']);
+    return endpoint_terminal_start($pdo,$row,$input['approved'],$input['tty_supported']??false);
 }
 function endpoint_terminal_agent(PDO $pdo,array $authenticatedAgent,array $input):array
 {
