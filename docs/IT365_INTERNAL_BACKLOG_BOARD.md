@@ -1,10 +1,15 @@
 # Internal four-app backlog board
 
 The standalone board in [`internal/backlog-board`](../internal/backlog-board/) is
-a private planning preview for Milepost, 8 West ID, Safeharbor and Coastmark. It
+a private planning board for Milepost, 8 West ID, Safeharbor and Coastmark. It
 does not connect to application APIs, control a computer, assign a worker or
 change a release. No portal, native-agent, signing, authentication, database or
 production workflow is changed by this addition.
+
+The board is published on [Codex Sites](https://eight-west-suite-backlog.sugarydaisy2.chatgpt.site).
+Sites reports deployment success and owner-only access; the former Coastline
+preview and Windows tunnel have been stopped. The Site does not depend on either
+machine remaining online. Application planning remains browser-local.
 
 ## Use the board
 
@@ -45,7 +50,8 @@ Planning is stored under `it365:backlog-planning:v1` in localStorage, separately
 for each browser profile and origin (scheme, host and port). It survives reloads
 on the same origin. Clearing site data removes those edits. Another browser,
 computer, port, or hostname starts with an independent copy. There is no shared
-backend, account system, live polling, cloud sync, or durable server backup.
+backend, application account system, live polling, cloud sync, or durable server
+backup. Sites separately authenticates access to the hosted page.
 
 Exports contain only local planning overrides and additions, not editable copies
 of source requirements or acceptance evidence. Imports require format version 1
@@ -59,12 +65,40 @@ Web Locks plus revision checks to prevent stale edits from overwriting newer
 ones. Browsers without Web Locks use revision comparison, which cannot guarantee
 atomic writes across simultaneous tabs; use one editing tab on those browsers.
 
-This is an internal **loopback-only** preview, not an authenticated shared app.
-Anyone with access to the local tunnel can read the seeded data; anyone using
-the same browser profile can read its saved planning. Do not place credentials,
-private clips, raw command logs or sensitive customer data in notes or exports.
-Keep the preview off public interfaces. A shared hosted version would need a
-separately scoped persistence and access design before publication.
+The hosted Site is **owner-private**. Its verified custom access policy includes
+only Frankie as owner, no editors, groups or external visitors. This protects the
+hosted page but does not synchronize planning. Anyone using the same browser
+profile can read its saved planning. Do not place credentials, private clips,
+raw command logs or sensitive customer data in notes or exports. The unchanged
+application's historical "preview" and "without an account system" wording
+describes its own local-storage model; Sites adds the hosting access boundary.
+
+### Sites delivery record
+
+- User-authorized migration: message `01a11d78-8d48-7c20-9937-ff932d292ede`.
+- Site: `appgprj_6ac80f323ea4819195b28fa5cb27a4f0`.
+- Site source commit: `a11203ac925e2d1556751c6851e42b9b20073806`.
+- Saved version: `appgprj_6ac80f323ea4819195b28fa5cb27a4f0~appgver_a24f4d4c9d148191a4a6c49886d835f9`.
+- Deployment: `appgdep_6ac80faa55ac8191b584e4431ec9137f`, succeeded at
+  `2026-10-08T21:48:36Z` according to the native Sites deployment status.
+- Application source: unchanged package from PR #635 commit
+  `62db83322bfca8b3948712654a94362a1b5a8dfd`. The tracked static export is the
+  already-tested production build copied from the owned Coastline container.
+- Separate managed source checkout:
+  `C:/Users/FrankGonzalez/.codex/visualizations/2026/10/08/01a11d59-33be-7133-9d4a-05beb899ca7a/backlog-site`.
+  It contains the Site manifest and source; the Milepost checkout does not acquire
+  Sites identity, credentials or generated deployment output.
+- The original browser plan was exported before handoff and verified to have
+  zero overrides and zero local items. No import was needed. Original-origin
+  browser storage was not cleared. Future transfers use Export / Import.
+- The native Site status establishes publication; opening the hosted URL in
+  the existing Codex tab was queued. No screenshot or additional hosted browser
+  acceptance is claimed.
+
+Future Site changes must preserve its project ID and owner-private audience,
+use the Sites source workflow, and publish the exact pushed source/build.
+Application changes still build/test in isolated Coastline containers. The
+Sites checkout README documents the static-export refresh procedure.
 
 ## Source and evidence
 
@@ -138,7 +172,7 @@ items are present, the initial board opens without a drawer, and mobile navigati
 becomes a horizontal app selector. These are intentional adaptations to the real
 source data and usable viewport. All labels and controls are native HTML.
 
-## Run only on the test host
+## Optional development preview: run only on the test host
 
 Container builds, tests and previews belong on `ssh coastline`. Do not start
 Docker Desktop. Copy only this package to a separate task directory. Use a
@@ -168,20 +202,23 @@ ssh -N -L 127.0.0.1:14419:127.0.0.1:14419 -o ExitOnForwardFailure=yes -o ServerA
 
 Open `http://127.0.0.1:14419` in the same browser/profile when retaining planning.
 If launching a background tunnel with `Start-Process`, use `-WindowStyle Hidden`
-and retain the returned process ID. A loopback SSH tunnel is the access boundary;
-there is no public URL or Cloudflare publication.
+and retain the returned process ID. For this optional development preview, the
+loopback SSH tunnel is its access boundary. The published Sites board uses the
+separate authenticated URL above.
 
-### Current preview ownership and cleanup
+### Retired preview ownership and cleanup
 
 - Owner: backlog worker `01a11d59-33be-7133-9d4a-05beb899ca7a`.
 - Coastline directory: `/srv/8west/tests/backlog-board-01a11d59`.
 - Compose project: `it365-backlog-01a11d59`.
 - Container: `it365-backlog-01a11d59-preview-1`.
 - Local/remote loopback port: `14419`; Windows tunnel PID at creation: `25972`.
-- The active preview is deliberately retained for owner review. Temporary test
-  containers use `--rm`; no test database or persistent test volume exists.
+- After Sites reported success, this preview container was stopped and removed;
+  the matching tunnel process was verified and stopped. Its process and local
+  port listener are absent. Temporary test containers used `--rm`; no test
+  database or persistent test volume exists. The task source directory remains.
 
-When owner review is over, stop only this project's container:
+If this optional development preview is started again, stop only its container:
 
 ```sh
 docker compose -f /srv/8west/tests/backlog-board-01a11d59/compose.yaml -p it365-backlog-01a11d59 down
@@ -213,7 +250,8 @@ docker run --rm --name it365-backlog-ui-01a11d59 --memory 1g --cpus 2 it365-back
 | Browser flows | 7 passed in Chromium: all 13 detail/requirements drawers; four app lanes and evidence; manual completion/filter/reload with laptop acceptance still open; restore; local creation/completion/dependency/list; import/export and text rendering; two-tab conflict; mobile keyboard dialog |
 | Page identity, meaningful render, framework overlay, console | Correct title and content; no overlay or runtime/console errors in page-load flow |
 | Viewports | 1536×1024 desktop and 390×844 mobile; mobile page/dialog horizontal overflow absent |
-| Private preview | Loopback HTTP 200 verified through SSH tunnel |
+| Original private preview | Loopback HTTP 200 verified through SSH tunnel; retired after Sites publication |
+| Codex Sites hosting | Native deployment succeeded; verified owner-only access; same tested application build |
 | Screenshots, video and traces | Disabled per owner instruction |
 
 Browser tests first found mobile navigation overflow and an ambiguous select
@@ -234,4 +272,6 @@ These are not presented as passing or repaired. The coordinator explicitly
 scoped remaining validation to this isolated board; unrelated investigation and
 reruns stopped. Required hosted repository CI and documentation/integration review
 remain separate PR gates. This worker leaves the PR open and performs no merge,
-default-branch push, production deployment, signing or laptop operation.
+default-branch push, suite application production deployment, signing or laptop
+operation. The separately authorized owner-private Sites publication is recorded
+above and does not establish suite release or laptop acceptance.
