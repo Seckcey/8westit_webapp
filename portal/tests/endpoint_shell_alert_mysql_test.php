@@ -3,7 +3,7 @@
 declare(strict_types=1);
 define('WESTY_POLICY_TEST_BOOTSTRAP',true);
 require __DIR__.'/westy_alert_queue_mysql_test.php';
-require $root.'/lib/desktop_service.php';require $root.'/lib/desktop_native.php';require $root.'/lib/endpoint_shell_alert.php';
+require_once $root.'/lib/desktop_service.php';require $root.'/lib/desktop_native.php';require $root.'/lib/endpoint_shell_alert.php';
 copy(__DIR__.'/../resources/endpoint-shell-policy.json',$root.'/resources/endpoint-shell-policy.json');
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/2026-10-04_westy_tenant_policies.sql'));
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/desktop_interactive_sessions_v1.sql'));
