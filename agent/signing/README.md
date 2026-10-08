@@ -137,8 +137,19 @@ only the four authorization fields after the assigned app coordinator's genuine
 evidence SHA-256 is `bdb044163437a45bebeee93113682f78459b5e76996e92ad45f4cf583d52bfe5`.
 The source, trust, inventory, version, checker and workflow bindings are unchanged.
 Genuine material approval 62 retains its original 16:19:48 UTC decision time.
-Signing, independent artifact verification and laptop staging are pending at this
-checkpoint. Backend readiness does not establish laptop commands, control, Stop,
+Private signing [run 37846530197](https://github.com/Seckcey/8westit_webapp/actions/runs/37846530197)
+succeeded from trusted main `396283319093a69657d27bbc10a278b173d4f935`.
+The app coordinator independently verified downloaded artifact `11580202597`,
+all three timestamped signatures, both source archives, the upstream runtime and
+notices, RustDesk's vendor/pin, all eleven embedded payloads and the MSI/EXE icon.
+The Full MSI is **114188288 bytes**, SHA-256
+`0ec34c0d2b69d12a8d00518d27482b3c09efa7eb25f7aeddefe3db2361b4aafa`.
+Its actual signer is `FF5D4BEA59F25BD48FF1CE2720C5B9C004B86614`.
+[PR #636](https://github.com/Seckcey/8westit_webapp/pull/636) closes only the four
+authorization fields to false/null after that verification. It preserves the
+genuine earlier review and signing receipts. Laptop staging remains pending at
+this checkpoint; no installer was executed. Backend readiness does not establish
+laptop commands, control, Stop,
 disconnect or alert acceptance. The prior unknown history and job 4446 are preserved;
 Milepost is not claimed to be wholly idle.
 
