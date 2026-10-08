@@ -126,9 +126,11 @@ limits are 15 minutes, 120 actions, 15-second observation freshness, 30-second
 action delivery validity, 2,000 text characters and 2 MiB PNG bytes. A longer
 task must explicitly renew local consent; reconnect cannot renew it silently.
 
-Input is serialized with a local epoch check before every injected event. Human
-input, Stop, lock/logout, target changes, lost authorization or network failure
-stop further input. Pausing for human review also pauses capture. Password/MFA,
+Input is serialized with a local epoch check before every injected event. Explicit
+Take control/Stop, lock/logout, lost authorization or network failure stop further
+input. Ordinary mouse/keyboard activity does not revoke the task. A changed target
+requires fresh selection/observation rather than reinterpreting old coordinates.
+Pausing for human review also pauses capture. Password/MFA,
 elevated and secure desktops hand control to the user; the package does not set
 UIAccess, weaken UAC, inject into SYSTEM applications, or impersonate the agent.
 The background lease carries the exact task and consent epoch; a replacement

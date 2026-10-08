@@ -87,4 +87,54 @@ A reservation rollback can leave a private volatile payload without a SQL action
 
 ## Validation status
 
+### October 8 browser, desktop and takeover repair (source candidate)
+
+Ordinary mouse movement, clicks and keyboard activity no longer cancel a Westy
+task. Use the existing floating **Take control** button, **Ctrl+Alt+F12**, or an
+explicit **Stop** control to end it. Windows lock/logoff, secure desktops, account
+and device authorization, and elevation boundaries remain enforced. A changed
+foreground window requires fresh target selection; old coordinates are not reused.
+
+Only explicit native Stop/takeover pauses future computer requests. A completed
+or refused desktop task, unknown desktop result, expired task, or bounded UI
+Automation read failure does not turn on the persistent “Resume computer checks”
+pause. Unknown input receipts remain unknown and are never replayed. Actual
+connection/session loss still cancels work that cannot continue.
+
+Browser acquisition reads the browser-owned top-level document URL and native
+toolbar separately from page content. It supports current address-control roles
+and IDs and recovers a full URL when the omnibox displays an elided address. It
+does not invent a scheme, read an origin from a page title, or accept page controls
+impersonating the address bar. Controller surfaces and unavailable origin evidence
+remain explicit. This corrects source-level acquisition defects; the exact UIA
+condition behind the owner's screenshot has not been observed independently.
+
+General desktop actions and application launch apply the existing persistent
+execution-guard preference to support history too: missing/Allow permits the new
+authorized request; explicit Deny retains the support hold. Current account,
+device, application and saved tool permissions still apply. No old support case,
+execution, approval or job is retired, cleared or replayed by this change.
+
+The paired Safeharbor change waits for the launch review deadline and distinguishes
+a confirmed rejected enqueue from an uncertain dispatch. It can obtain fresh
+evidence after a refused action or unavailable read within the same request. OS
+input acceptance and successful user-task completion remain separate facts.
+
+Focused synthetic validation passed 210 native contract assertions, 315 cumulative
+Milepost MySQL assertions and 373 cumulative Safeharbor control assertions on
+isolated Coastline resources. The Windows companion Release build passed with
+zero warnings and errors. These are source checks, not signed installation or
+physical device acceptance.
+Hosted Windows execution and release-owner integration/signing are separate gates.
+The production-assembly Windows fixture now checks that passive monitor types are
+absent and exercises the actual Take control button and hotkey handler. The private
+signing allowlist must be refreshed for the new browser helper and deleted passive
+monitor files in the separately owned signing handoff; this patch does not change
+that policy or sign a package. No new laptop acceptance was run. Frankie
+reported temporary-file cleanup **passed**; browser navigation and the Notepad
+edit **failed** in the October 8 owner run. Those results are additive to the
+earlier 1.26.9 failures and the frozen 21:10:33 UTC checkpoint, not replacements.
+
+### Earlier validation record
+
 Hosted Windows execution passes 21 shell checks, 115 existing desktop contracts and 25 launch assertions, including the downstream service-peer trust fixture. Real MySQL shell authority passes 111 checks. Isolated Safeharbor continuation passes 111 checks including actual background-health receipt continuation. The actual rendered portal passed desktop (1440 px) and mobile (390 px) wait/resume-once, Stop, preference, private-state reset, layout and console checks with synthetic service responses. Full hosted migration/alert suites and release-owner signed installation/live endpoint acceptance remain required. No performance improvement is claimed without a measured comparison.
