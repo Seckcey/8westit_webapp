@@ -3,22 +3,10 @@
   "kind": "milepost-private-acceptance-authorization",
   "targetComputer": "8WV-FRANKIE",
   "variant": "Full",
-  "signingAuthorized": true,
-  "executionApproval": {
-    "approvedBy": "codex:local:01a11ca3-b30d-7890-a5e4-d3d8ec190e1e",
-    "approvedAtUtc": "2026-10-08T21:10:33Z",
-    "reference": "Authorized Westy 1.26.9 repair continuation; new app-owner exact 1.26.10 private signing review; sha256:bdb044163437a45bebeee93113682f78459b5e76996e92ad45f4cf583d52bfe5"
-  },
-  "backendReadyReceipt": {
-    "kind": "westy-private-backend-readiness",
-    "verifiedBy": "codex:local:01a11ca3-b30d-7890-a5e4-d3d8ec190e1e",
-    "verifiedAtUtc": "2026-10-08T21:10:33Z",
-    "evidenceReference": "sha256:bdb044163437a45bebeee93113682f78459b5e76996e92ad45f4cf583d52bfe5",
-    "evidenceSha256": "bdb044163437a45bebeee93113682f78459b5e76996e92ad45f4cf583d52bfe5",
-    "milepostSourceCommit": "71b20143bed6760e0faeb70482e1f5a31890c519",
-    "safeharborSourceCommit": "9c5e6b25728a2d4bb28ca8dcd52453155b1a506a"
-  },
-  "expiresAtUtc": "2026-10-09T01:10:33Z",
+  "signingAuthorized": false,
+  "executionApproval": null,
+  "backendReadyReceipt": null,
+  "expiresAtUtc": null,
   "baseCommit": "054210ee23b012eebfc807793c1643bba8faf363",
   "candidateCommit": "71b20143bed6760e0faeb70482e1f5a31890c519",
   "agentVersion": "1.26.10",

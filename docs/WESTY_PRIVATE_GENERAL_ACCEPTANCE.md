@@ -84,10 +84,38 @@ signing authority, with verifier `codex:local:01a11ca3-b30d-7890-a5e4-d3d8ec190e
 it does not renew material approval 62 or the historical root attestation.
 All frozen source, inventory, archive, version, checker and trust bindings remain
 unchanged. Both PowerShell runtimes passed 200 policy assertions, eight workflow
-checks passed, and actual frozen full/native archives verified. Private signing,
-independent artifact verification and staging remain pending at this checkpoint;
-the four authorization fields must be closed after the verified artifact. Frankie owns
-installation and all live post-release tests. The accepted backup remains sufficient.
+checks passed, and actual frozen full/native archives verified.
+
+Private signing [run 37846530197](https://github.com/Seckcey/8westit_webapp/actions/runs/37846530197)
+completed successfully at **2026-10-08 21:28:36 UTC**, attempt 1, from trusted main
+`396283319093a69657d27bbc10a278b173d4f935`. Downloaded artifact `11580202597`
+contains the private Full MSI and retained source, signature and payload evidence.
+The app coordinator independently measured its actual files and verified:
+
+- Full MSI **114188288 bytes**, SHA-256
+  `0ec34c0d2b69d12a8d00518d27482b3c09efa7eb25f7aeddefe3db2361b4aafa`;
+  x64, MSI version **1.26.10.0**, with the exact package layout.
+- Three valid timestamped **8 West Ventures, LLC** signatures, actual signer
+  `FF5D4BEA59F25BD48FF1CE2720C5B9C004B86614`. Agent and Companion product versions
+  are **1.26.10** and **0.1.6**, each carrying the exact `71b20143` source identity.
+- Both full/native source archives match the frozen hashes above. The complete
+  embedded authorization matches trusted signing main, including its genuine
+  app review and original material approval reference.
+- All eleven embedded MSI files match the verified flat artifacts; the upstream
+  Codex executable and notices, RustDesk vendor/signature/hash and MSI/EXE icon
+  also passed their existing checks. No Windows Installer or product was executed.
+
+The independent verification receipt SHA-256 is
+`188ac8808d95cd2e184788701faaa2e709bbb17d05aeb2ccd93a0ac2e3e1a6e7`.
+The GitHub artifact ZIP digest is GitHub-reported; this review independently
+measured the actual signed files, source archives and embedded payloads.
+[PR #636](https://github.com/Seckcey/8westit_webapp/pull/636) returns only the four
+authorization fields to false/null after verification; source and trust bindings
+remain unchanged. Earlier execution and signing evidence retain their actual times.
+Laptop staging is pending at this checkpoint. Frankie owns installation and all
+live post-release tests. Signing and backend checks do not establish successful
+connection, commands, desktop/browser control, Stop or alert acceptance. The
+accepted backup remains sufficient; historical unknown work stays preserved.
 
 ## Historical 1.26.9 admission and failed owner acceptance
 
