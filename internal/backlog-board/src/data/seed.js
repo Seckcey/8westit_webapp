@@ -18,7 +18,7 @@ const connections = {
   'MP-PRE-002': { relatedApps: ['id'], dependencies: ['MP-PRE-001', 'MP-PRE-006'], next: 'Verify supported remote transport and employee device assignments.' },
   'MP-PRE-003': { relatedApps: [], dependencies: [], next: 'Include accessible copy feedback in the bounded companion UI batch.' },
   'MP-PRE-004': { relatedApps: ['safeharbor'], dependencies: [], next: 'Verify device timezone metadata and common display formatting.' },
-  'MP-PRE-005': { relatedApps: ['safeharbor'], dependencies: [], next: 'Finish the private 1.26.10 signing handoff, then owner installation and laptop acceptance.' },
+  'MP-PRE-005': { relatedApps: ['safeharbor'], dependencies: [], next: 'Finish the 1.26.11 repair, update both apps’ servers, and sign and prepare the private installer for delivery. Frankie then installs it and tests it on the laptop.' },
   'MP-PRE-006': { relatedApps: ['id', 'safeharbor'], dependencies: [], next: 'Verify current membership and assignments in both selection and server action paths.' },
   'MP-PRE-007': { relatedApps: [], dependencies: ['MP-PRE-005'], next: 'Verify ordinary Windows startup continuity after the active connection repair.' },
   'MP-PRE-008': { relatedApps: ['safeharbor'], dependencies: [], next: 'Verify actual tenant provider model IDs, capabilities and prices. Codex labels are not API proof.' },
@@ -54,6 +54,17 @@ export const checkpoint = {
     ['Laptop installation', 'Pending', 'Owner-owned; no 1.26.10 installation result recorded.'],
     ['Laptop acceptance', 'Open', 'No corrected physical acceptance is recorded.'],
   ],
+};
+
+// A separate dated report; never rewrite the historical checkpoint above.
+export const currentUpdate = {
+  label: 'Coordinator update · Oct 8, 2026',
+  origin: 'Suite superintendent report relayed by the Milepost coordinator for the board’s final content review.',
+  delivery: 'The private 1.26.10 installer delivery is complete. Delivery does not confirm which version is installed or that laptop testing passed.',
+  laptop: 'Frankie confirmed temporary-file cleanup worked. Browser work failed to reach the requested page, and the Notepad result is uncertain. The change to stop only for deliberate Stop or Take control still needs to be proven on the laptop.',
+  repair: 'The next repair is 1.26.11. Safeharbor’s code change is approved and combined with its main code, with automated checks passed. Its running server has not received that change. Milepost’s code review is complete; combining and releasing it are still pending in this report.',
+  checks: 'The earlier connected-service checks remain historical results. This update records no new service checks, installed laptop version or successful laptop test.',
+  references: 'Safeharbor PR #187 merged as 36f1f21; main CI passed; runtime still old. Milepost PR #637 at ec8 reviewed; normal merge and release pending at this report.',
 };
 
 export const findings = [

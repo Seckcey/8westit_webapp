@@ -78,8 +78,15 @@ test('simple add, optional waiting-on chooser, edit, search and progress filters
 });
 
 test('plain test summaries preserve every original record and historical report', async ({ page }) => {
+  await page.goto('/'); await expect(card(page, 'MP-PRE-005')).toContainText('Finish the 1.26.11 repair');
   await page.goto('/'); await page.getByRole('button', { name: 'Test results', exact: true }).click();
   await expect(details(page).getByText('Temporary-file cleanup worked', { exact: true })).toBeVisible();
+  const current = details(page).getByRole('region', { name: 'Latest recorded update' });
+  await expect(current).toContainText('Coordinator update · Oct 8, 2026');
+  await expect(current).toContainText('1.26.10 installer delivery is complete');
+  await expect(current).toContainText('Delivery does not confirm');
+  await expect(current).toContainText('running server has not received that change');
+  await expect(current).toContainText('Notepad result is uncertain');
   await expect(details(page).getByText('Notepad result is still uncertain', { exact: true })).toBeVisible();
   await expect(details(page).locator('.finding')).toHaveCount(findings.length);
   for (const finding of findings) { const article = details(page).locator('.finding').filter({ has: page.getByText(`${finding.id} · ${finding.test}`, { exact: true }) }); await article.getByText('Original test record', { exact: true }).click(); await expect(article.getByText(finding.result, { exact: true })).toBeVisible(); await expect(article.getByText(finding.meaning, { exact: true })).toBeVisible(); }

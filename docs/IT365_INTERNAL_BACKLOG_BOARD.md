@@ -371,3 +371,26 @@ workflow. Do not publish test artifacts, screenshots, this operational packet or
 credentials. The origin and browser key remain unchanged, so existing plans need
 no transfer or migration. Add the new native publication receipt only after the
 root publisher verifies it; repository merge or build success is not publication.
+
+### Final dated content correction
+
+The final content review adds a separate **Coordinator update · Oct 8, 2026**:
+private 1.26.10 delivery is complete; cleanup has an owner pass; browser work
+failed, Notepad remains uncertain and deliberate-only takeover still needs laptop
+proof. At that reported point, Safeharbor PR #187 was merged as `36f1f21` with
+main checks passed but its runtime still old; Milepost PR #637 at `ec8` had been
+reviewed with merge/release pending. This is an attributed report, not a live
+release monitor or an assertion about the laptop's installed version.
+
+The current starting next step for MP-PRE-005 now calls for the 1.26.11 repair,
+both server updates, private installer signing/preparation for delivery, then
+Frankie's installation and live testing. Existing saved next-step overrides take
+precedence exactly as before; no browser data is rewritten or migrated. The
+21:10:33 UTC historical checkpoint, all original requirements and WB history
+remain unchanged and separate from this dated update.
+
+Validation for this content-only correction: **11 model/storage checks**, the
+production build and **2 affected Chromium flows** passed (old-plan preservation
+and file round-trip; current next step, dated update and all historical records).
+Other unchanged UX checks retain their earlier passing evidence. Same isolated
+Coastline resources and cleanup policy; root remains the sole Site publisher.
