@@ -28,8 +28,12 @@ production workflow is changed by this addition.
   both versions matters. The saved-data download preserves the exact stored
   text for recovery, even if a stored file is invalid.
 
-There is no automatic completion state. Planning labels such as **Ready for
-review** are not proof of implementation, deployment or owner acceptance.
+Select **Complete (planning)** to manually record finished planning work on a
+source item or a locally added item. It persists through reload and JSON transfer
+and can be selected in the status filter. No item completes automatically from
+deployment, signing or a provider result. **Complete (planning)** and **Ready for
+review** are not proof of implementation, deployment or owner acceptance; original
+requirements, observed results and the open laptop acceptance record are unchanged.
 Editing an owner name is a planning annotation, not a coordination handoff.
 Circular, self-referencing and missing dependencies are rejected as invalid
 planning data. Local additions can be removed through a reviewed JSON import;
@@ -205,8 +209,8 @@ docker run --rm --name it365-backlog-ui-01a11d59 --memory 1g --cpus 2 it365-back
 | Check | Result |
 |---|---|
 | Production build and dependency audit | Passed; no audit findings at lock generation |
-| Model/storage checks | 9 passed: source integrity, imports, dependency validation, corrupt/quota failure behavior and stale writes |
-| Browser flows | 7 passed in Chromium: all 13 detail/requirements drawers; four app lanes and evidence; edit/filter/reload/restore; local creation/dependency/list; import/export and text rendering; two-tab conflict; mobile keyboard dialog |
+| Model/storage checks | 9 passed: source integrity, manual completion with unchanged acceptance, imports, dependency validation, corrupt/quota failure behavior and stale writes |
+| Browser flows | 7 passed in Chromium: all 13 detail/requirements drawers; four app lanes and evidence; manual completion/filter/reload with laptop acceptance still open; restore; local creation/completion/dependency/list; import/export and text rendering; two-tab conflict; mobile keyboard dialog |
 | Page identity, meaningful render, framework overlay, console | Correct title and content; no overlay or runtime/console errors in page-load flow |
 | Viewports | 1536×1024 desktop and 390×844 mobile; mobile page/dialog horizontal overflow absent |
 | Private preview | Loopback HTTP 200 verified through SSH tunnel |

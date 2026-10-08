@@ -9,7 +9,7 @@ export const apps = [
   { id: 'safeharbor', name: 'Safeharbor', initials: 'SH', purpose: 'Support & shared Westy workflows', empty: 'No owned items recorded.' },
   { id: 'coastmark', name: 'Coastmark', initials: 'CM', purpose: 'Billing', empty: 'No items recorded.' },
 ];
-export const statuses = ['Planned', 'In progress', 'Blocked', 'Acceptance pending', 'Ready for review'];
+export const statuses = ['Planned', 'In progress', 'Blocked', 'Acceptance pending', 'Ready for review', 'Complete (planning)'];
 export const priorities = ['P0', 'P1', 'P2', 'P3'];
 export const priorityNames = { P0: 'Critical', P1: 'High', P2: 'Normal', P3: 'Low' };
 

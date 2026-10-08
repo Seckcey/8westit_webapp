@@ -42,14 +42,20 @@ test('filters, edits and restores source planning while evidence and reload pers
   await expect(page.locator('.lane-items .item-card')).toHaveCount(1);
   await page.getByRole('region', { name: 'Milepost backlog' }).getByRole('button', { name: 'Open MP-PRE-005: Connection stability' }).click();
   await page.getByRole('dialog').getByLabel('Owner', { exact: true }).fill('Frankie review');
-  await page.getByLabel('Planning status', { exact: true }).selectOption('In progress');
+  await page.getByLabel('Planning status', { exact: true }).selectOption('Complete (planning)');
   await page.getByLabel('Planning notes').fill('Review only; historical sampling stays unknown.');
   await page.getByRole('button', { name: 'Save planning changes' }).click();
   await expect(page.getByText('Planning saved in this browser. Source evidence is unchanged.')).toBeVisible();
   await page.reload();
   await page.getByLabel('Owner', { exact: true }).selectOption('Frankie review');
+  await page.getByLabel('Status', { exact: true }).selectOption('Complete (planning)');
   await expect(page.locator('.lane-items .item-card')).toHaveCount(1);
+  await expect(page.locator('.lane-items .item-card')).toContainText('Complete (planning)');
+  await page.getByRole('button', { name: 'Acceptance record', exact: true }).click();
+  await expect(page.locator('.tier-list > div').filter({ has: page.getByText('Laptop acceptance', { exact: true }) })).toContainText('Open');
+  await page.keyboard.press('Escape');
   await page.getByRole('region', { name: 'Milepost backlog' }).getByRole('button', { name: 'Open MP-PRE-005: Connection stability' }).click();
+  await expect(page.getByLabel('Planning status', { exact: true })).toHaveValue('Complete (planning)');
   await expect(page.getByLabel('Planning notes')).toHaveValue(/historical sampling stays unknown/);
   await expect(page.getByText('Partial output; outcome unknown', { exact: true })).toBeVisible();
   await expect(page.getByText('Companion stops repeatedly logging out', { exact: true })).toBeVisible();
@@ -63,6 +69,7 @@ test('creates a local Coastmark item with a real dependency and switches to list
   await page.getByRole('button', { name: 'Add item to Coastmark', exact: true }).click();
   await page.getByLabel('Title', { exact: true }).fill('Synthetic UI check');
   await page.getByLabel('Requested outcome').fill('Verify locally added planning is isolated.');
+  await page.getByLabel('Planning status', { exact: true }).selectOption('Complete (planning)');
   await page.getByLabel(/MP-PRE-001 Employee portal accounts/).check();
   await page.getByRole('button', { name: 'Add local item', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Coastmark backlog' }).getByText('Synthetic UI check')).toBeVisible();
@@ -71,6 +78,7 @@ test('creates a local Coastmark item with a real dependency and switches to list
   await page.getByRole('button', { name: 'List view' }).click();
   await expect(page.locator('tbody tr')).toHaveCount(1);
   await page.getByRole('button', { name: /Synthetic UI check/ }).click();
+  await expect(page.getByLabel('Planning status', { exact: true })).toHaveValue('Complete (planning)');
   await expect(page.getByLabel(/MP-PRE-001 Employee portal accounts/)).toBeChecked();
 });
 

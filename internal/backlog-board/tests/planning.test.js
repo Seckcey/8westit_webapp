@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { seedItems, findings } from '../src/data/seed.js';
+import { seedItems, findings, checkpoint } from '../src/data/seed.js';
 import { emptyPlan, materialize, parsePlan, updateItem, validatePlan, filterItems } from '../src/model.js';
 import { commitPlan, importPlan, readPlan } from '../src/storage.js';
 
@@ -17,10 +17,15 @@ test('preserves all thirteen original IDs and unresolved historical findings', (
   assert.ok(seedItems.every(item => item.outcome && Array.isArray(item.requirements) && item.requirements.length));
 });
 
-test('edits only planning; source requirements and immutable IDs survive a round trip', () => {
-  const edited = updateItem(emptyPlan(), 'MP-PRE-005', { ...draft('MP-PRE-005'), owner: 'Review team', priority: 'P1', notes: 'Next review', outcome: 'malicious replacement', title: 'replacement' });
+test('manual planning completion survives a round trip without changing source or acceptance', () => {
+  const evidenceBefore = JSON.stringify({ checkpoint, findings });
+  const edited = updateItem(emptyPlan(), 'MP-PRE-005', { ...draft('MP-PRE-005'), status: 'Complete (planning)', owner: 'Review team', priority: 'P1', notes: 'Next review', outcome: 'malicious replacement', title: 'replacement' });
   const item = materialize(parsePlan(JSON.stringify(edited))).find(item => item.id === 'MP-PRE-005');
   assert.equal(item.owner, 'Review team');
+  assert.equal(item.status, 'Complete (planning)');
+  assert.equal(draft('MP-PRE-005').status, 'Acceptance pending');
+  assert.equal(checkpoint.tiers.find(([name]) => name === 'Laptop acceptance')[1], 'Open');
+  assert.equal(JSON.stringify({ checkpoint, findings }), evidenceBefore);
   assert.equal(item.outcome, draft('MP-PRE-005').outcome);
   assert.equal(item.title, 'Connection stability');
   assert.equal(item.requirements[0], draft('MP-PRE-005').requirements[0]);
@@ -45,9 +50,10 @@ test('rejects missing, self and cyclic dependencies including indirect cycles', 
 
 test('new app items persist without inventing a source item or allowing duplicate IDs', () => {
   const id = 'LOCAL-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
-  const plan = updateItem(emptyPlan(), id, { ...draft('MP-PRE-001'), title: 'Verified billing follow-up', outcome: 'Owner supplied request', app: 'coastmark' });
+  const plan = updateItem(emptyPlan(), id, { ...draft('MP-PRE-001'), status: 'Complete (planning)', title: 'Verified billing follow-up', outcome: 'Owner supplied request', app: 'coastmark' });
   assert.equal(materialize(plan).filter(item => item.app === 'coastmark').length, 1);
   assert.equal(plan.custom[0].id, id);
+  assert.equal(parsePlan(JSON.stringify(plan)).custom[0].status, 'Complete (planning)');
   assert.throws(() => validatePlan({ ...plan, custom: [...plan.custom, ...plan.custom] }), /duplicate/);
 });
 
