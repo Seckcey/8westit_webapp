@@ -120,8 +120,12 @@ and cleanup evidence were verified separately. The root execution review is
 `80621bab653a2250f7a84ac813ae2c4cb2e63da175f15bc93e61bba5c3deb36c`.
 The worker's 193 policy checks in each PowerShell runtime and eight workflow
 checks passed. Source, trust, inventory and workflow bytes are unchanged.
-Private signing and staging remain pending. Earlier approval and signed receipts
-retain their original timestamps and scope.
+Private signing run 37812644920 passed. The coordinator independently verified
+the downloaded MSI, all three signatures and eleven embedded files; the actual
+current signer is `FF5D4BEA59F25BD48FF1CE2720C5B9C004B86614`. See
+[the private artifact record](../../docs/WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
+Staging remains pending. Earlier approval and signed receipts retain their
+original timestamps and scope.
 
 The earlier PR #626 candidate is superseded after the PowerShell startup
 correction in PR #627. Full implementation run 37739704678 passed; the final
