@@ -4,17 +4,25 @@
 
 Owner testing of the signed 1.26.9 package failed: the first connection could
 appear successful before native binding completed, computer tools were unavailable,
-and the Companion later disconnected without an owner action. The new repair in
-[Milepost PR #631](https://github.com/Seckcey/8westit_webapp/pull/631) is paired with
+and the Companion later disconnected without an owner action. The source repair in
+[Milepost PR #631](https://github.com/Seckcey/8westit_webapp/pull/631) and
+[the loading correction in PR #633](https://github.com/Seckcey/8westit_webapp/pull/633)
+are paired with
 [Safeharbor PR #185](https://github.com/Seckcey/8_west_helpdesk/pull/185).
 Its next private package targets Agent **1.26.10**, MSI **1.26.10.0** and
 Companion **0.1.6**. It is not yet a signed or accepted laptop release.
 
 A fresh native/customer request could call `desktop_actor_matches` without
-loading its definition. The repair moves that unchanged actor comparison into
-the shared desktop-session dependency. Fresh-process PHP regressions cover both
-entry points and matching or rejected actors. The Companion displays connected
-status only after authenticated native binding, exposes actual tool availability,
+loading its definition. The repair lets the shared desktop-session dependency
+load the unchanged comparison from its original service file. The two libraries
+deliberately use mutual `require_once` to load their declarations once. Seven
+fresh-process PHP regressions cover cold, late and reversed include orders and
+matching or rejected actors. Compared with the previous deployed source
+`ee65224dabeefe541cb00846e4867efbb916a0bc`, only `desktop_sessions.php` changes
+in the runtime; the service file remains byte-identical. This avoids incompatible
+matcher definitions during individual file replacement and rollback. The
+Companion displays connected status only after authenticated native binding,
+exposes actual tool availability,
 and retains its pairing through temporary network/HTTP failures or failed
 workspace navigation. Recovery refreshes presence and the workspace without
 repeating commands. Actual expiry, revocation, integrity failures and Stop retain
