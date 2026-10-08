@@ -1,5 +1,55 @@
 # Westy global local-computer control
 
+## Connection repair after 1.26.9 owner testing
+
+Owner testing of the signed 1.26.9 package failed: the first connection could
+appear successful before native binding completed, computer tools were unavailable,
+and the Companion later disconnected without an owner action. The new repair in
+[Milepost PR #631](https://github.com/Seckcey/8westit_webapp/pull/631) is paired with
+[Safeharbor PR #185](https://github.com/Seckcey/8_west_helpdesk/pull/185).
+Its next private package targets Agent **1.26.10**, MSI **1.26.10.0** and
+Companion **0.1.6**. It is not yet a signed or accepted laptop release.
+
+A fresh native/customer request could call `desktop_actor_matches` without
+loading its definition. The repair moves that unchanged actor comparison into
+the shared desktop-session dependency. Fresh-process PHP regressions cover both
+entry points and matching or rejected actors. The Companion displays connected
+status only after authenticated native binding, exposes actual tool availability,
+and retains its pairing through temporary network/HTTP failures or failed
+workspace navigation. Recovery refreshes presence and the workspace without
+repeating commands. Actual expiry, revocation, integrity failures and Stop retain
+their existing behavior.
+
+The Safeharbor repair keeps startup metadata requests from waiting behind
+historical receipt refresh, rejects stale connection responses, and recovers
+temporary handoff/directory failures. Its receipt acknowledgment retains the
+verified identity and membership generation across the database commit and honors
+the supplied access/revocation checks. No schema or material approval-prompt change
+is part of this repair.
+
+Initial Milepost functional validation passed the Release Companion build with
+no warnings or errors, 200 native assertions, 263 cumulative MySQL assertions
+and 31 PHP wire assertions. The hosted Windows launch run then found a missing
+`System.Net.Http` reference in its linked test project; the reference correction
+and package-version checks must pass on the final candidate. Safeharbor's corrected
+access, handoff and renewal fixtures passed 34, 35 and 61 assertions respectively.
+The earlier failing receipts remain failures. Source and synthetic checks do not
+establish the cause of the missing Companion process or prove that the owner's
+automatic disconnect has been resolved on the laptop.
+
+The app coordinators own documentation, normal integration and the agreed paired
+backend release. The explicitly assigned Milepost coordinator reviews fresh
+candidate readiness before the private signing window. Exact source accounting,
+current backend/provider/actor/schema/cleanup evidence, independent package
+verification and unchanged-byte staging remain required. Genuine approval 62
+keeps its original decision time when the approved material is unchanged; old
+schema/provider observations are historical evidence. Frankie owns installation
+and all live post-release testing. The accepted recovery backup is sufficient;
+no new pre-update backup or repeated broad laptop suite is added. Historical
+unknown executions and job 4446 remain intact and are not replayed.
+
+## Historical 1.26.9 delivery
+
 Status: implementation merged in
 [Milepost PR #625](https://github.com/Seckcey/8westit_webapp/pull/625) and
 [Safeharbor PR #184](https://github.com/Seckcey/8_west_helpdesk/pull/184).

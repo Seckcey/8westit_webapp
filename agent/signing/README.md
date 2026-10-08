@@ -98,6 +98,32 @@ portal path invalidates the signature. A signing run does not authorize delivery
 
 ## Private companion acceptance lane
 
+### Pending connection-repair candidate
+
+Owner testing of the signed 1.26.9 package failed connection accuracy and computer
+tool availability and reported a later automatic disconnect. The source repair in
+[Milepost PR #631](https://github.com/Seckcey/8westit_webapp/pull/631), paired with
+[Safeharbor PR #185](https://github.com/Seckcey/8_west_helpdesk/pull/185), targets
+Agent 1.26.10, MSI 1.26.10.0 and Companion 0.1.6. These versions do not inherit
+the older candidate's admission, readiness observation or signing window.
+
+The same implementation worker owns the exact new-source policy/checker/test
+adaptation after the functional pair and versions are frozen. The suite explicitly
+assigned the current Milepost app coordinator to review and attest this new
+candidate using fresh backend, provider, actor, schema and cleanup evidence and
+its own actual review time. The app coordinators retain their respective backend
+release duties; the existing laptop owner stages the independently verified
+unchanged package. Frankie owns installation and all live post-release tests.
+The accepted recovery backup remains sufficient. Genuine material approval 62
+retains its original decision time if the approved material is unchanged.
+
+The historical receipts below remain immutable. Preparing the repair, merging
+source or passing synthetic checks does not activate signing or establish a
+successful laptop repair. See [the connection-repair status](../../docs/WESTY_LOCAL_CONTROL.md)
+for the source findings and remaining delivery evidence.
+
+### Historical 1.26.9 candidate and signing
+
 `sign-private-acceptance.yml` is a separate manual, main-only supply lane for
 **8WV-FRANKIE**, not a release or installation workflow. The main-controlled
 `private-acceptance-allowlist.json` defaults to `signingAuthorized: false`.
@@ -223,8 +249,9 @@ reviewed icon inputs and pinned PE/MSI inspection. Vendor files are not re-signe
 One seven-day Actions artifact contains the verified full MSI, exact native payload,
 signature receipts, full/native source archives and private provenance receipt. Repository-private
 access is not a cryptographic device lock. It supplies no release, tag, target, pin,
-server transfer, installation, trust change or reboot. Root retains the separate
-unchanged-byte delivery and installation gate. Preserve the root-verified signed
+server transfer, installation, trust change or reboot. The agreed release and
+laptop owners retain the separate unchanged-byte staging handoff; Frankie owns
+installation and live testing. Preserve the independently verified signed
 Full rollback MSI for the actual installed predecessor and protected laptop-local
 identity/configuration. Failed MSI transaction
 rollback does not authorize post-commit removal/reinstall or automatic downgrade.
