@@ -17,7 +17,7 @@ function desktop_execution_clear(PDO $pdo,array $session,array $action,?callable
     if(!$pdo->inTransaction()||tenant_require()!==(int)$session['tenant_id'])throw new DesktopRefused('execution_unavailable',409);
     try{repair_execution_assert_idle($pdo,(int)$session['agent_id'],false,$shellAction,null,$session);}
     catch(Throwable){throw new DesktopRefused('execution_busy',409);}
-    if(($action['kind']??null)==='launch')desktop_control_authority($pdo,$session,$action['application']??null);
+    if(($action['kind']??null)==='launch')desktop_control_launch_authority($pdo,$session,$action['application']??null);
     if(!desktop_action_mutates($action))return;
     $queue=westy_queue_active($pdo);
     if($queue){

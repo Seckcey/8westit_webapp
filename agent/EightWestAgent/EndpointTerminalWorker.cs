@@ -1,5 +1,6 @@
 using EightWest.Endpoint;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Security.Principal;
@@ -28,22 +29,8 @@ namespace EightWest.Agent
                 if (!identity.IsSystem) throw new InvalidOperationException("terminal_requires_system_service");
             loop = Task.Run(Run);
         }
-        private async Task Run()
-        {
-            while (!shutdown.IsCancellationRequested)
-            {
-                var held = false;
-                try
-                {
-                    // Sharing the existing gate preserves generic job/updater serialization.
-                    held = await JobRunner.ExecGate.WaitAsync(0, shutdown.Token);
-                    if (held) await peer.RunOnce(null, null, shutdown.Token);
-                }
-                catch { /* No payload, output, script or credential is logged. */ }
-                finally { if (held) JobRunner.ExecGate.Release(); }
-                try { await Task.Delay(2000, shutdown.Token); } catch (OperationCanceledException) { return; }
-            }
-        }
+        private Task Run() => EndpointTerminalScheduler.Run(
+            token => peer.RunOnce(null, null, token), 2000, shutdown.Token);
         private Task<TerminalReply> Send(string operation, object data, CancellationToken cancellation)
         {
             return Task.Run(() =>
@@ -62,6 +49,38 @@ namespace EightWest.Agent
             shutdown.Cancel(); peer.Stop();
             if (loop != null) { try { loop.Wait(5000); } catch { } }
             peer.Dispose();
+        }
+    }
+
+    // Each peer claim has its own durable action lease and cancellation. A
+    // long-running command must not own the unrelated job/updater semaphore.
+    // Service shutdown cancels every session before disposing the pinned runtime.
+    public static class EndpointTerminalScheduler
+    {
+        public static async Task Run(Func<CancellationToken, Task> claimOnce, int pollMilliseconds, CancellationToken shutdown)
+        {
+            if (claimOnce == null || pollMilliseconds < 1) throw new ArgumentException("Invalid terminal scheduler");
+            var sessions = new List<Task>();
+            try
+            {
+                while (!shutdown.IsCancellationRequested)
+                {
+                    for (var i = sessions.Count - 1; i >= 0; i--)
+                    {
+                        if (!sessions[i].IsCompleted) continue;
+                        try { await sessions[i]; } catch { /* The peer preserves the actual receipt. */ }
+                        sessions.RemoveAt(i);
+                    }
+                    if (sessions.Count < 20)
+                    {
+                        try { sessions.Add(claimOnce(shutdown) ?? Task.CompletedTask); }
+                        catch { /* A later tick polls for a new claim, never replays this one. */ }
+                    }
+                    await Task.Delay(pollMilliseconds, shutdown);
+                }
+            }
+            catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
+            finally { try { await Task.WhenAll(sessions); } catch { } }
         }
     }
 }

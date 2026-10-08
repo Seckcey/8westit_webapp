@@ -50,7 +50,12 @@ co_result($device,(int)$verify['id'],'running');tenant_bind(1);mp_co_reconcile_o
 $final=mp_co_list($p,$s,time(),$device['reference'])['items'][0];
 check($final['state']==='cleanup_verified'&&$final['result']['deleted_files']===2&&isset($final['result']['health']),'final receipt separates actual deletion count from subsequent health observation');
 $workspaceReceipts['completed']=$final;
-// Cancellation under the same locks as delivery; delivered ambiguity retains the fence.
+// Cancellation preserves ambiguity; only the user's explicit Deny enables the fence.
+$setGuard=static function(string $guard)use($p,$scope):void{
+    $p->prepare('INSERT INTO endpoint_shell_preferences(tenant_id,client_id,subject,automatic_diagnostics,tool_restrictions_json,updated_at) VALUES(1,1,?,1,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE tool_restrictions_json=VALUES(tool_restrictions_json)')
+        ->execute([$scope['subject'],json_encode(endpoint_terminal_restriction_defaults()+['execution_guard'=>$guard])]);
+};
+$setGuard('deny');
 $undelivered=co_device();$waiting=co_start_health($undelivered);
 $workspaceReceipts['health_queued']=mp_co_projection($waiting,time(),$scope);
 $cancel=mp_co_cancel($p,$config,$scope,['reference'=>$waiting['reference']],time());
@@ -60,7 +65,10 @@ $delivered=co_device();$running=co_start_health($delivered);co_poll($delivered['
 $cancel=mp_co_cancel($p,$config,$scope,['reference'=>$running['reference']],time());
 $workspaceReceipts['cancel_delivered']=$cancel;
 check($cancel['state']==='cancel_requested','delivered work never claims immediate cancellation');
-check(denied(static fn()=>co_start_health($delivered)),'delivered cancellation preserves execution fence');
+check(denied(static fn()=>co_start_health($delivered)),'saved Deny preserves the fence after delivered cancellation');
+$setGuard('allow');$independent=co_start_health($delivered);tenant_bind(1);
+check($independent['job_id']!==$running['job_id']&&mp_co_get($p,$s,$running['reference'])['state']==='cancel_requested','Allow admits a distinct request without settling or replaying cancelled delivery');
+mp_co_cancel($p,$config,$scope,['reference'=>$independent['reference']],time());$setGuard('deny');
 co_result($delivered,(int)$running['job_id']);tenant_bind(1);mp_co_reconcile_one($p,(int)$running['id'],time());
 check(mp_co_get($p,$s,$running['reference'])['state']==='needs_help','cancelled generation does not invent completed repair or recovery');
 $workspaceReceipts['cancel_result']=mp_co_projection(mp_co_get($p,$s,$running['reference']),time(),$scope);

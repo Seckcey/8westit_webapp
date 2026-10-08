@@ -24,7 +24,7 @@ function desktop_projection(array $row,?PDO $pdo=null): array
     }
     return $result;
 }
-function desktop_service_dispatch(PDO $pdo,array $request): array
+function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvider=null): array
 {
     if(!desktop_keys($request,['action','scope','input'])||!is_string($request['action'])||!is_array($request['scope'])
         ||!is_array($request['input']))throw new DesktopRefused('invalid_request',400);
@@ -54,7 +54,11 @@ function desktop_service_dispatch(PDO $pdo,array $request): array
         default=>throw new DesktopRefused('unsupported_action',400),
     };
     if(!desktop_keys($input,$keys))throw new DesktopRefused('invalid_request',400);
-    $review=$action==='action'?desktop_control_review($pdo,$scope,$binding,$input):null;
+    $review=match($action){
+        'action'=>desktop_control_review($pdo,$scope,$binding,$input,$reviewProvider),
+        'launch'=>desktop_control_launch_review($pdo,$scope,$binding,$input,$reviewProvider),
+        default=>null,
+    };
     return desktop_transaction($pdo,static function()use($pdo,$scope,$binding,$action,$input,$config,$review):array{
         // Always lock the agent before its session, including the native side.
         $unlocked=desktop_session($pdo,(string)$input['session_id'],$binding['tenant_id'],$binding['client_id'],false);
@@ -93,7 +97,7 @@ function desktop_service_dispatch(PDO $pdo,array $request): array
             ||strtotime($session['last_native_at'].' UTC')<time()-15)throw new DesktopRefused('desktop_unavailable');
         desktop_control_authority($pdo,$session,in_array($action,['windows','select','launch'],true)?null:(json_decode((string)($session['target_json']??'null'),true)['application']??null));
         if($action==='select')return desktop_control_select($pdo,$session,$input);
-        if($action==='launch')return desktop_control_launch($pdo,$session,$input);
+        if($action==='launch')return desktop_control_launch($pdo,$session,$input,$review);
         if(in_array($action,['observe','windows'],true)){
             require_once __DIR__.'/endpoint_shell.php';
             endpoint_shell_assert_idle($pdo,(int)$session['agent_id'],null,$session);

@@ -31,6 +31,33 @@ namespace EightWest.Agent.Tests
             else { _failed++; Console.WriteLine("FAIL  " + name); }
         }
 
+        private static async Task TerminalScheduling()
+        {
+            var claims = 0; var stopped = 0;
+            var firstTwo = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (var shutdown = new CancellationTokenSource())
+            {
+                var work = EndpointTerminalScheduler.Run(async token =>
+                {
+                    if (Interlocked.Increment(ref claims) == 2) firstTwo.TrySetResult(true);
+                    try { await Task.Delay(Timeout.Infinite, token); }
+                    finally { Interlocked.Increment(ref stopped); }
+                }, 20, shutdown.Token);
+                var ready = await Task.WhenAny(firstTwo.Task, Task.Delay(2000));
+                Assert(ready == firstTwo.Task, "SYSTEM scheduler admits independent sessions while the first is still running");
+                var ownsJobs = JobRunner.ExecGate.Wait(0);
+                Assert(ownsJobs, "running terminal sessions leave ordinary service jobs and updater gate available");
+                if (ownsJobs) JobRunner.ExecGate.Release();
+                shutdown.Cancel();
+                var finished = await Task.WhenAny(work, Task.Delay(2000));
+                Assert(finished == work, "service Stop promptly settles every scheduled terminal session");
+                if (finished == work) await work;
+                var finalClaims = claims;
+                await Task.Delay(60);
+                Assert(stopped == finalClaims && claims == finalClaims, "each session receives cancellation once and no claim is dispatched after Stop");
+            }
+        }
+
         private static string B64Url(byte[] value)
             => Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
@@ -65,6 +92,7 @@ namespace EightWest.Agent.Tests
 
         private static int Main()
         {
+            TerminalScheduling().GetAwaiter().GetResult();
             Console.WriteLine("== Password generation (approved charset, length, entropy) ==");
             var pw1 = RustDeskManager.GeneratePassword();
             var pw2 = RustDeskManager.GeneratePassword();
