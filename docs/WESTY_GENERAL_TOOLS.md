@@ -89,6 +89,11 @@ A reservation rollback can leave a private volatile payload without a SQL action
 
 ### October 8 browser, desktop and takeover repair (source candidate)
 
+This repair reserves Agent **1.26.11**, Companion **0.1.7** and MSI **1.26.11.0**
+for the next private candidate. MSI upgrades remove strictly older versions, so
+the changed binaries must not reuse the earlier 1.26.10 package identity. These
+source literals do not establish a signed package, installation or live release.
+
 Ordinary mouse movement, clicks and keyboard activity no longer cancel a Westy
 task. Use the existing floating **Take control** button, **Ctrl+Alt+F12**, or an
 explicit **Stop** control to end it. Windows lock/logoff, secure desktops, account
