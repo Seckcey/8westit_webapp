@@ -1,5 +1,9 @@
 node_modules
+.git
+.env
+.env.*
 dist
 test-results
 playwright-report
-.git
+*.tar.gz
+audit.json

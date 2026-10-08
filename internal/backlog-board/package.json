@@ -5,11 +5,29 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "vite build",
+    "build": "vite build --outDir dist/client && node build-worker.mjs",
     "test": "node --test tests/*.test.js",
     "test:ui": "playwright test",
-    "preview": "vite preview --host 0.0.0.0 --port 4173 --strictPort"
+    "preview": "node preview-server.mjs",
+    "db:generate": "drizzle-kit generate",
+    "test:server": "node --test tests/server/*.test.js"
   },
-  "dependencies": { "react": "19.3.0", "react-dom": "19.3.0" },
-  "devDependencies": { "vite": "8.3.4", "@playwright/test": "1.64.0" }
+  "dependencies": {
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  },
+  "devDependencies": {
+    "vite": "8.3.4",
+    "@playwright/test": "1.64.0",
+    "esbuild": "0.28.2",
+    "drizzle-kit": "0.31.11",
+    "drizzle-orm": "0.45.2",
+    "miniflare": "4.20260730.0"
+  },
+  "overrides": {
+    "miniflare": { "undici": "7.29.1", "sharp": "0.35.5" },
+    "@esbuild-kit/core-utils": {
+      "esbuild": "0.25.12"
+    }
+  }
 }
