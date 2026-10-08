@@ -2,10 +2,10 @@
 
 **Current admission boundary:** the source policy admits the frozen 1.26.8 /
 companion 0.1.4 acceptance repair described in
-[the repair evidence](WESTY_ACCEPTANCE_FAILURES.md), with signing disabled.
+[the repair evidence](WESTY_ACCEPTANCE_FAILURES.md), with a reviewed private signing window.
 Its new inventories and independent checker constants bind the exact pair below.
-The release owner must retain current paired-backend evidence and review an actual
-execution window before enabling signing. Genuine standing approvals keep their
+The release owner retained current paired-backend evidence and reviewed the
+execution window below. Genuine standing approvals keep their
 original times. The signed 1.26.7 artifact and its receipts remain historical.
 
 This separate main-controlled adaptation admits one reviewed functional source pair
@@ -29,10 +29,14 @@ and material fingerprint are unchanged. New coordinator source, execution and
 readiness timestamps must record actual reviews; never rewrite an old receipt or
 invent a fresh human decision. Signing activation remains a distinct
 release-owner action under the existing authorization. This admission is prepared
-with activation closed for normal review, CI and integration.
+with activation initially closed in [PR #622](https://github.com/Seckcey/8westit_webapp/pull/622).
 
-The policy retains `signingAuthorized: false` with `executionApproval`,
-`backendReadyReceipt` and `expiresAtUtc` all null. The historical 1.26.7 window
+Only the four activation fields change for this execution window. The root
+coordinator's actual execution and backend review is **2026-10-08 02:04:49.1071552 UTC**;
+expiry is **2026-10-08 06:04:49.1071552 UTC**. The retained private evidence has SHA-256
+`8eeda0701ec5499591165ff485a4bb389fdc4908cafac4bf0e070d256629a900`.
+This is the coordinator's review under existing authorization, not a new human
+approval. Signing, source and payload guards remain unchanged. The historical 1.26.7 window
 ran from **2026-10-07 20:06:01 UTC** to **2026-10-08 00:06:01 UTC** and its backend
 attestation records **2026-10-07 19:58:42 UTC**. Those genuine records remain in
 the old signed-run receipt and Git history, bound to the old pair; they are not
@@ -41,6 +45,49 @@ reviewed active window and the normal review, CI, merge, live-main and private-l
 checks. CI uses
 synthetic approvals only inside refusal tests. No test enables the committed policy,
 obtains an OIDC signing identity, installs certificates, or dispatches signing.
+
+## Current 1.26.8 backend evidence
+
+[Milepost PR #621](https://github.com/Seckcey/8westit_webapp/pull/621) and
+[Safeharbor PR #183](https://github.com/Seckcey/8_west_helpdesk/pull/183) passed their
+normal CI and merged. Milepost deployment
+[37712339798, attempt 2](https://github.com/Seckcey/8westit_webapp/actions/runs/37712339798)
+installed `38083a15820bcbadd2ab31a3c026c853e029f0d4`; the normal Safeharbor procedure
+installed `979f9f2ae7055e029aa467a8784e6e9dd20acdd9`, deployed artifact SHA-256
+`d2885d80fa28882bb4503df8277a8e47b06e2672d11eaef14c896119c3e3837d`.
+Safeharbor's merged tree equals the frozen candidate. Milepost's application and
+native source match the frozen candidate; its additional seven closed-admission
+paths do not change the deployed application. Original report activation was
+restored and its normal manager verified active, preserving genuine provider and
+recipient confirmation times. No new report mail was sent.
+
+The release owner retained actual UID33 connection results at **01:39:39 UTC**
+for Milepost and **02:03:22 UTC** for Safeharbor on October 8. Each successful
+probe made one synthetic provider request and verified OpenAI / `gpt-6-luna`,
+low effort, revision 4 and credential version 1 before and after the request.
+The current actor/customer binding and actual cleanup readiness passed. Milepost
+material approval 61 retains its genuine **2026-10-07 15:51:29 UTC** decision and
+unchanged fingerprint. Authenticated browser service and device-list responses
+were HTTP 200 and uncached after both deployments. These are backend/service
+results; laptop installation and acceptance remain Frankie's responsibility.
+
+Original migration receipts remain intact; no migration was reapplied. Safeharbor's
+application account cannot see trigger metadata. The original unmodified inspector's
+read-only root `plan` verified the exact current T1 table and both complete trigger
+definitions against their pinned catalog at **01:51:19.7792936 UTC**. The connection
+probe checked that independently pinned, protected proof before and after its
+request, alongside actual application column checks. It does not claim that the
+application saw the trigger definitions or that the original zero-row state is
+unchanged. Earlier refused probes did not retain their request phase/count, so the
+evidence does not claim that only two provider requests occurred in total.
+
+Milepost still reported 33 queued/running agent jobs and one historical unknown
+endpoint action; it was not idle. The release preserved job 4446, unknown outcomes,
+device holds and the separate UID/cache work. No unknown action was replayed.
+The first deployment attempt refused before mutation because a root lock probe
+created an empty file where the receiver expects a directory. Root preserved its
+own file as evidence and retried only the failed normal deployment job. This
+recovery does not authorize removal of another operation's lock.
 
 ## Exact source boundary
 

@@ -121,12 +121,20 @@ Public targets, pins and delivery remain unchanged by this lane.
 Historical 1.26.7 private run [37681533788](https://github.com/Seckcey/8westit_webapp/actions/runs/37681533788)
 succeeded, and the coordinator independently verified the downloaded artifact,
 source archives, signatures and all eleven MSI payloads. The current 1.26.8 source
-adaptation retains all four activation fields at false/null. The original 1.26.7
+adaptation was initially merged with all four activation fields at false/null.
+The coordinator has now reviewed a private execution window from
+2026-10-08 02:04:49.1071552 UTC through 06:04:49.1071552 UTC, supported by retained
+paired-backend evidence SHA-256
+`8eeda0701ec5499591165ff485a4bb389fdc4908cafac4bf0e070d256629a900`.
+Both backend updates are deployed, and their actual provider, binding and cleanup
+checks passed. The unchanged original staff material approval remains current;
+this execution review is not a new human decision. Only the four activation
+fields change. Signing and laptop acceptance remain separate outcomes.
+The original 1.26.7
 2026-10-07 20:06:01 UTC execution
 review, 2026-10-08 00:06:01 UTC expiry and 19:58:42 UTC backend verification remain
 in the signed-run receipt and Git history. Those records do not authorize 1.26.8;
-the release owner must retain fresh paired-backend evidence and separately review
-an actual execution window for this source pair.
+the current source pair uses the separately retained evidence and review above.
 See the complete contract above for the verified artifact identities and separate
 CI, staging and user-owned installation status.
 
@@ -145,7 +153,7 @@ reviewer/reference/time, a closed root backend attestation and an expiry at most
 actual UTC verification less than 24 hours old, and an opaque matching SHA-256
 evidence reference. It is a server-readiness attestation, not a fabricated human
 approval or independently fetched live proof. Actual backend source/schema,
-provider/cleanup/service health and new staff AI-material activation precede
+provider/cleanup/service health and current staff AI-material approval precede
 signing; installed signed endpoint execution acceptance follows it. On October 7,
 Frankie accepted the successful 1.26.5 backup capture, waived separate backup
 verification, and took ownership of installation and the later live checks.
