@@ -6,6 +6,19 @@ namespace EightWest.Desktop
 {
     public static class WireValidation
     {
+        public static bool Connection(IDictionary<string, object> value)
+        {
+            if (value == null || !value.TryGetValue("ok", out var ok) || !(ok is bool) || !(bool)ok
+                || !value.TryGetValue("state", out var state) || !(state is string)) return false;
+            if ((string)state == "revoked") return value.Count == 2;
+            if (!new[] { "pairing", "paired", "active", "consent_pending", "stopped" }.Contains((string)state)
+                || value.Count != 3 || !value.TryGetValue("connection", out var raw)
+                || !(raw is IDictionary<string, object> lease) || lease.Count != 4) return false;
+            return lease.TryGetValue("version", out var version) && version is int && (int)version == 1
+                && lease.TryGetValue("pairing_id", out var pair) && pair is string && DesktopContract.IsId((string)pair)
+                && lease.TryGetValue("expires_at", out var expires) && (expires is int || expires is long)
+                && lease.TryGetValue("server_unix_ms", out var now) && (now is int || now is long);
+        }
         public static bool Action(IDictionary<string, object> value)
         {
             var strings = new[] { "contract", "action_id", "session_id", "task_id", "epoch", "observation_id", "kind", "window", "effect" };

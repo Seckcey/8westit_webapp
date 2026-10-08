@@ -179,7 +179,9 @@ function endpoint_terminal_review_prepared(PDO $pdo,array $scope,array $binding,
             return endpoint_terminal_receipt($row);
         }
         $session=desktop_session($pdo,$row['session_id'],(int)$row['tenant_id'],(int)$row['client_id']);
-        $expiry=min(time()+$command['timeout_seconds'],strtotime($session['expires_at'].' UTC'));
+        if(!endpoint_terminal_runtime_fits($session,$command['timeout_seconds'],time()))
+            return endpoint_terminal_receipt(endpoint_terminal_connection_refusal($pdo,$row));
+        $expiry=time()+$command['timeout_seconds'];
         $payload=endpoint_terminal_payload($command,$row['action_id'],$row['run_id'],$row['session_id'],$expiry);
         $meta['fingerprint']=endpoint_terminal_fingerprint($payload);
         desktop_transient_forget($row['payload_id']);

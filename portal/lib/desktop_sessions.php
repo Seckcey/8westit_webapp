@@ -88,6 +88,51 @@ function desktop_session(PDO $pdo,string $id,int $tenant,int $client,bool $lock=
     $q->execute([$id,$tenant,$tenant,$client]);$row=$q->fetch(PDO::FETCH_ASSOC);
     if(!$row)throw new DesktopRefused('session_unavailable',404);return $row;
 }
+/** Separate negotiated native presence; ordinary legacy polls cannot renew. */
+function desktop_connection_marker(array $session):string
+{ return substr(hash('sha256','desktop-connection-renewal-v1:'.$session['tenant_id'].':'.$session['agent_id'].':'.$session['session_id']),0,32); }
+
+function desktop_connection_presence(PDO $pdo,array $session):void
+{
+    if(!endpoint_terminal_installed($pdo))throw new DesktopRefused('desktop_upgrade_required');
+    desktop_authority($pdo,$session,false,null);
+    tenant_query($pdo,'INSERT INTO endpoint_shell_presence(session_id,tenant_id,agent_id,policy_version,last_seen_at) VALUES(?,?,?,1,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE policy_version=1,last_seen_at=UTC_TIMESTAMP()',
+        [desktop_connection_marker($session),$session['tenant_id'],$session['agent_id']]);
+    tenant_query($pdo,'UPDATE desktop_interactive_sessions SET last_native_at=UTC_TIMESTAMP() WHERE tenant_id=? AND session_id=?',[$session['tenant_id'],$session['session_id']]);
+}
+
+function desktop_connection_renew(PDO $pdo,array $session,array $input):array
+{
+    // Called only after the exact actor and current issuer/customer authority
+    // have been checked under agent-before-session locks by the signed service.
+    $now=time();
+    if(!is_int($input['issued_at'])||!is_int($input['authority_expires_at'])
+        ||$input['issued_at']<=0||$input['issued_at']>$now||$input['authority_expires_at']<=$now
+        ||$input['authority_expires_at']-$input['issued_at']>28800
+        ||!is_string($input['authority_key'])||!preg_match('/\A[a-f0-9]{64}\z/D',$input['authority_key'])
+        ||in_array($session['state'],['pairing','revoked','expired'],true)||strtotime($session['expires_at'].' UTC')<=$now)
+        throw new DesktopRefused('session_expired',403);
+    if(!endpoint_terminal_installed($pdo))throw new DesktopRefused('desktop_upgrade_required');
+    $present=tenant_query($pdo,'SELECT last_seen_at FROM endpoint_shell_presence WHERE tenant_id=? AND agent_id=? AND session_id=? AND policy_version=1 AND last_seen_at>UTC_TIMESTAMP()-INTERVAL 15 SECOND AND last_seen_at<=UTC_TIMESTAMP() FOR UPDATE',
+        [$session['tenant_id'],$session['agent_id'],desktop_connection_marker($session)])->fetchColumn();
+    if($present===false)throw new DesktopRefused('companion_offline');
+    $authority=['issued_at'=>$input['issued_at'],'expires_at'=>$input['authority_expires_at'],'key'=>$input['authority_key']];
+    $prior=tenant_query($pdo,"SELECT details_json FROM desktop_interactive_events WHERE tenant_id=? AND session_id=? AND event='connection_authorized' ORDER BY id LIMIT 1",
+        [$session['tenant_id'],$session['session_id']])->fetchColumn();
+    if($prior!==false){
+        $stored=json_decode($prior,true,8,JSON_THROW_ON_ERROR);
+        if(!is_array($stored)||!desktop_keys($stored,array_keys($authority)))throw new DesktopRefused('actor_unavailable',403);
+        foreach($authority as $key=>$value)if($stored[$key]!==$value)throw new DesktopRefused('actor_unavailable',403);
+    }
+    else desktop_event($pdo,$session,'connection_authorized',$authority);
+    // Recheck time after authority/presence work. Neither task nor action state,
+    // epoch, deadline, approval, consumed input or execution journal is renewed.
+    $now=time();if(strtotime($session['expires_at'].' UTC')<=$now||$input['authority_expires_at']<=$now)throw new DesktopRefused('session_expired',403);
+    $expires=min($now+1800,$input['authority_expires_at']);
+    tenant_query($pdo,'UPDATE desktop_interactive_sessions SET expires_at=? WHERE tenant_id=? AND session_id=?',
+        [gmdate('Y-m-d H:i:s',$expires),$session['tenant_id'],$session['session_id']]);
+    return ['version'=>1,'session_id'=>$session['session_id'],'expires_at'=>$expires,'authority_expires_at'=>$input['authority_expires_at'],'server_unix'=>$now];
+}
 function desktop_pair(PDO $pdo,array $authenticatedAgent,array $input): array
 {
     if(!desktop_keys($input,['contract','windows_sid','logon_sid','windows_session','companion_version'])

@@ -38,7 +38,7 @@ function desktop_control_task(PDO $pdo,array $scope,array $binding,string $opera
                     $session['state']='consent_pending';desktop_event($pdo,$session,'task_activated');
                 }
             }
-            return desktop_projection($session);
+            return desktop_projection($session,$pdo);
         }
         desktop_control_authority($pdo,array_replace($session,['control_version'=>2]));
         return desktop_start($pdo,$session,$start,true,true);

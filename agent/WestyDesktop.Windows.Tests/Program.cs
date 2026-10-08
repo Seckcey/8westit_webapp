@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Threading;
@@ -18,6 +19,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--takeover") return TakeoverCallbacks(args[1]);
         // A second copy of this test executable exercises real cross-process
         // Windows events. It never instantiates the companion, broker or agent.
         if (args.Length == 3 && args[0] == "--secondary")
@@ -77,6 +79,50 @@ internal static class Program
             }
         }
         Console.WriteLine("PASS " + assertions + " Windows companion launch assertions");
+        return 0;
+    }
+
+    private static int TakeoverCallbacks(string executable)
+    {
+        // Load the built production monitor and gate, without starting the app,
+        // network, broker, service, window control, or injecting any OS input.
+        var assembly = Assembly.LoadFrom(Path.GetFullPath(executable));
+        var gateType = assembly.GetType("EightWest.Desktop.SessionGate", true);
+        var monitorType = assembly.GetType("EightWest.Desktop.UserTakeoverMonitor", true);
+        var grantType = assembly.GetType("EightWest.Desktop.DesktopGrant", true);
+        var gate = Activator.CreateInstance(gateType);
+        using (var monitor = (IDisposable)Activator.CreateInstance(monitorType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+            null, new[] { gate }, null))
+        {
+            var grant = Activator.CreateInstance(grantType);
+            Action<string, object> set = (name, value) => grantType.GetProperty(name).SetValue(grant, value);
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            set("contract", assembly.GetType("EightWest.Desktop.DesktopContract", true).GetField("ControlVersion").GetRawConstantValue());
+            foreach (var name in new[] { "session_id", "task_id", "conversation_id", "epoch" }) set(name, Guid.NewGuid().ToString("N"));
+            set("origin_channel", "companion"); set("subject", "t1u2"); set("display_name", "Synthetic user");
+            set("device_name", "Synthetic monitor test"); set("intent", "Test input classification without controlling anything");
+            set("expires_at", now + 60); set("allowed_origins", new string[0]);
+            Action start = () => gateType.GetMethod("StartAuthorizedTask").Invoke(gate, new[] { grant, (object)now });
+            Func<bool> active = () => (bool)gateType.GetProperty("Active").GetValue(gate);
+            var mouse = monitorType.GetMethod("Mouse", BindingFlags.Instance | BindingFlags.NonPublic);
+            Action<int, NativeMethods.MouseHook> deliver = (message, sample) =>
+            {
+                var memory = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(NativeMethods.MouseHook)));
+                try { Marshal.StructureToPtr(sample, memory, false); mouse.Invoke(monitor, new[] { (object)0, new IntPtr(message), memory }); }
+                finally { Marshal.FreeHGlobal(memory); }
+            };
+            Check(NativeMethods.GetCursorPos(out var cursor), "actual Windows cursor baseline is available");
+            start(); Check(active(), "production monitor captures a baseline before activating the production gate");
+            deliver(0x200, new NativeMethods.MouseHook { Point = cursor });
+            Check(active(), "production hook callback ignores a stationary activation mouse event");
+            deliver(0x200, new NativeMethods.MouseHook { Point = new NativeMethods.Point { X = cursor.X + 1, Y = cursor.Y } });
+            Check(!active() && (string)gateType.GetProperty("LastReason").GetValue(gate) == "user_took_over", "one-pixel changed hook input immediately stops the production gate");
+            start(); deliver(0x20A, new NativeMethods.MouseHook { Point = cursor });
+            Check(!active(), "wheel input immediately stops the production gate");
+            start(); deliver(0x201, new NativeMethods.MouseHook { Point = cursor });
+            Check(!active(), "new button input immediately stops the production gate");
+        }
+        Console.WriteLine("PASS " + assertions + " Windows production takeover callback assertions (no injected OS input)");
         return 0;
     }
 

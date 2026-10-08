@@ -1,0 +1,51 @@
+<?php
+/** Actual connection renewal/runtime admission over the existing synthetic MySQL harness. */
+declare(strict_types=1);
+require __DIR__.'/endpoint_terminal_mysql_test.php';
+$sid=$pair['pairing_id'];$now=time();
+$renew=['session_id'=>$sid,'issued_at'=>$now-60,'authority_expires_at'=>$now+7200,'authority_key'=>str_repeat('a',64)];
+dx_check(dx_denied(fn()=>$shellSvc('renew',$renew)),'legacy native poll cannot opt in to renewal');
+$connection=$shellNative('connection',['version'=>1]);
+dx_check($connection['connection']['pairing_id']===$sid&&$connection['connection']['version']===1,'native renewal negotiation binds exact authenticated pair');
+dx_check(dx_denied(fn()=>$shellNative('connection',['version'=>2])),'unknown connection negotiation refused');
+$row=static function()use($p,$sid):array{$q=$p->prepare('SELECT * FROM desktop_interactive_sessions WHERE session_id=?');$q->execute([$sid]);return $q->fetch();};
+$before=$row();$actions=$p->query('SELECT * FROM desktop_interactive_actions ORDER BY action_id')->fetchAll();
+$shells=$p->query('SELECT * FROM endpoint_shell_actions ORDER BY action_id')->fetchAll();
+$result=$shellSvc('renew',$renew);$after=$row();
+dx_check($result['expires_at']<=time()+1800&&$result['authority_expires_at']===$renew['authority_expires_at'],'renewal is a bounded connection lease within original issuer deadline');
+unset($before['expires_at'],$after['expires_at']);
+dx_check($before===$after,'renewal changes no task epoch state deadline approval prompt or observation');
+dx_check($actions===$p->query('SELECT * FROM desktop_interactive_actions ORDER BY action_id')->fetchAll()
+    &&$shells===$p->query('SELECT * FROM endpoint_shell_actions ORDER BY action_id')->fetchAll(),'renewal leaves action and execution journals byte-for-byte unchanged');
+dx_check(dx_denied(fn()=>$shellSvc('renew',array_replace($renew,['authority_expires_at'=>$renew['authority_expires_at']+1]))),'later login cannot replace original hard deadline');
+dx_check(dx_denied(fn()=>$shellSvc('renew',array_replace($renew,['authority_key'=>str_repeat('b',64)]))),'another PHP session provenance cannot replace original approval');
+$wrong=$shellScope;$wrong['subject']='t10u13';dx_check(dx_denied(fn()=>$shellSvc('renew',$renew,$wrong)),'another actor cannot renew this pairing');
+$wrong=$shellScope;$wrong['session_version']='2.1';dx_check(dx_denied(fn()=>$shellSvc('renew',$renew,$wrong)),'changed issuer session version cannot renew');
+$p->prepare('UPDATE endpoint_shell_presence SET last_seen_at=UTC_TIMESTAMP()-INTERVAL 16 SECOND WHERE session_id=?')->execute([desktop_connection_marker($row())]);
+dx_check(dx_denied(fn()=>$shellSvc('renew',$renew)),'stale opt-in presence cannot borrow ordinary polling');
+$shellNative('connection',['version'=>1]);
+dx_feed(['t10u12'=>'2.1','t10u13'=>'1.1']);
+dx_check(dx_denied(fn()=>$shellNative('connection',['version'=>1]))&&dx_denied(fn()=>$shellSvc('renew',$renew)),'revocation blocks native and service renewal while idle');
+dx_feed();tenant_bind(1);
+$p->exec('UPDATE agents SET client_id=11 WHERE id=1');
+dx_check(dx_denied(fn()=>$shellNative('connection',['version'=>1]))&&dx_denied(fn()=>$shellSvc('renew',$renew)),'device reassignment blocks both halves');
+$p->exec('UPDATE agents SET client_id=10 WHERE id=1');
+$p->prepare("UPDATE desktop_interactive_sessions SET state='active',task_id=?,epoch=?,task_expires_at=UTC_TIMESTAMP()+INTERVAL 60 SECOND WHERE session_id=?")
+    ->execute([str_repeat('d',32),str_repeat('e',32),$sid]);
+$shellNative('stop',['task_id'=>str_repeat('d',32),'epoch'=>str_repeat('e',32),'reason'=>'user_took_over']);
+dx_check($shellSvc('state',['session_id'=>$sid])['stop_reason']==='user_took_over','stopped reason comes from this task durable event');
+$shellNative('connection',['version'=>1]);$shellSvc('renew',$renew);
+dx_check($row()['state']==='stopped'&&!isset($shellNative('poll')['grant']),'renewal after Stop cannot restart a task');
+$p->prepare('UPDATE desktop_interactive_sessions SET expires_at=UTC_TIMESTAMP()+INTERVAL 39 SECOND WHERE session_id=?')->execute([$sid]);
+$short=$terminalInput();$short['command']['timeout_seconds']=60;
+$prepared=$shellSvc('terminal_queue',$short);$refused=$review($short);
+dx_check($refused['state']==='refused'&&$refused['reason']==='connection_expiring','60-second request with 39 seconds remaining is refused after review');
+dx_check(!isset($shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']),'refused request never reaches native dispatch');
+$p->prepare('UPDATE desktop_interactive_sessions SET expires_at=UTC_TIMESTAMP()+INTERVAL 300 SECOND WHERE session_id=?')->execute([$sid]);
+$short=$terminalInput();$short['command']['timeout_seconds']=60;$prepared=$shellSvc('terminal_queue',$short);$review($short);
+$p->prepare('UPDATE desktop_interactive_sessions SET expires_at=UTC_TIMESTAMP()+INTERVAL 39 SECOND WHERE session_id=?')->execute([$sid]);
+dx_check(!isset($shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']),'runtime admission rechecks immediately before payload release');
+dx_check(endpoint_terminal_receipt($readTerminal($prepared['action_id']))['reason']==='connection_expiring','late pre-dispatch refusal retains its truthful receipt');
+$p->prepare('UPDATE desktop_interactive_sessions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE session_id=?')->execute([$sid]);
+dx_check(dx_denied(fn()=>$shellSvc('renew',$renew))&&dx_denied(fn()=>$shellNative('connection',['version'=>1])),'expired pairing cannot be revived or resolved through the capability registry');
+echo "PASS $checks connection renewal and runtime-admission database assertions\n";

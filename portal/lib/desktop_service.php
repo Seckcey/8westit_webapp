@@ -9,13 +9,19 @@ function desktop_actor_matches(array $stored,array $current): bool
         if(($stored[$field]??null)!==($current[$field]??null))return false;
     return mp_ca_json($stored)===mp_ca_json($current);
 }
-function desktop_projection(array $row): array
+function desktop_projection(array $row,?PDO $pdo=null): array
 {
     $result=['session_id'=>$row['session_id'],'device_name'=>$row['device_name'],'task_id'=>$row['task_id'],'conversation_id'=>$row['conversation_id'],
         'origin_channel'=>$row['origin_channel'],'state'=>$row['state'],
         'connected'=>strtotime($row['last_native_at'].' UTC')>time()-15,
         'expires_at'=>strtotime($row['expires_at'].' UTC')];
     if(desktop_control_v2($row))$result['control_version']=2;
+    if($pdo!==null&&$row['state']==='stopped'){
+        $event=tenant_query($pdo,"SELECT details_json FROM desktop_interactive_events WHERE tenant_id=? AND session_id=? AND task_id=? AND event='stopped' ORDER BY id DESC LIMIT 1",
+            [$row['tenant_id'],$row['session_id'],$row['task_id']])->fetchColumn();
+        $reason=is_string($event)?(json_decode($event,true)['reason']??null):null;
+        if(in_array($reason,['user_took_over','native_stop','origin_stop','task_expired','desktop_locked','connection_lost','companion_closed','session_unavailable','chat_unavailable','consent_declined','action_expired'],true))$result['stop_reason']=$reason;
+    }
     return $result;
 }
 function desktop_service_dispatch(PDO $pdo,array $request): array
@@ -36,6 +42,7 @@ function desktop_service_dispatch(PDO $pdo,array $request): array
     }
     $keys=match($action){
         'bind','state'=>['session_id'],
+        'renew'=>['session_id','issued_at','authority_expires_at','authority_key'],
         'start','start_auto'=>['session_id','request_key','conversation_id','origin_channel','intent','display_name','allowed_origins'],
         'observe','windows'=>['session_id','task_id','request_key'],
         'select'=>['session_id','task_id','request_key','inventory_id','window','process_id'],
@@ -61,21 +68,22 @@ function desktop_service_dispatch(PDO $pdo,array $request): array
             if($session['state']!=='pairing'){
                 $old=json_decode((string)$session['actor_scope_json'],true);
                 if(!is_array($old)||!desktop_actor_matches($old,$scope))throw new DesktopRefused('pairing_already_used',403);
-                return desktop_projection($session);
+                return desktop_projection($session,$pdo);
             }
             tenant_prepare($pdo,"UPDATE desktop_interactive_sessions SET actor_scope_json=?,state='paired' WHERE tenant_id=? AND session_id=? AND state='pairing'")
                 ->execute([json_encode($scope,JSON_THROW_ON_ERROR),$binding['tenant_id'],$session['session_id']]);
             $session['actor_scope_json']=json_encode($scope,JSON_THROW_ON_ERROR);$session['state']='paired';
-            desktop_event($pdo,$session,'paired');return desktop_projection($session);
+            desktop_event($pdo,$session,'paired');return desktop_projection($session,$pdo);
         }
         $stored=json_decode((string)$session['actor_scope_json'],true);
         if(!is_array($stored)||!desktop_actor_matches($stored,$scope))throw new DesktopRefused('actor_unavailable',403);
         if($action==='stop'){
             if($input['task_id']!==$session['task_id'])throw new DesktopRefused('task_changed');
-            desktop_stop($pdo,$session,'origin_stop');$session['state']='stopped';return desktop_projection($session);
+            desktop_stop($pdo,$session,'origin_stop');$session['state']='stopped';return desktop_projection($session,$pdo);
         }
-        desktop_authority($pdo,$session,in_array($action,['action','start','start_auto','select'],true),$action==='state'?null:true);
-        if($action==='state')return desktop_projection($session);
+        desktop_authority($pdo,$session,in_array($action,['action','start','start_auto','select'],true),in_array($action,['state','renew'],true)?null:true);
+        if($action==='renew')return desktop_connection_renew($pdo,$session,$input);
+        if($action==='state')return desktop_projection($session,$pdo);
         if(in_array($action,['start','start_auto'],true))return desktop_start($pdo,$session,$input,$action==='start_auto');
         if($input['task_id']!==$session['task_id'])throw new DesktopRefused('task_changed');
         if($action==='result')return desktop_result_receipt($pdo,$session,$input);
@@ -139,7 +147,7 @@ function desktop_start(PDO $pdo,array $session,array $input,bool $automatic=fals
     $origins=desktop_origins($input['allowed_origins']);$requestHash=hash('sha256',json_encode($automatic?['version'=>2,'input'=>$input]:$input,JSON_THROW_ON_ERROR));
     if($session['task_request_key']===$input['request_key']){
         if(!hash_equals((string)$session['task_request_hash'],$requestHash))throw new DesktopRefused('request_changed');
-        return desktop_projection($session); // Never restart stopped/unknown work on retry.
+        return desktop_projection($session,$pdo); // Never restart stopped/unknown work on retry.
     }
     if(!in_array($session['state'],['paired','stopped'],true))throw new DesktopRefused('session_busy');
     if($session['state']==='paired'&&desktop_control_v2($session)&&$session['task_id']!==null

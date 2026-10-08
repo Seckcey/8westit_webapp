@@ -224,7 +224,7 @@
         var w = j.workflow;
         var labels = {
           unclaimed: 'Waiting for Safeharbor to confirm the ticket.',
-          retired: 'An administrator retired this unclaimed handoff. No repair or recovery is claimed.',
+          retired: 'This is a historical handoff retired by an administrator. It is not a new diagnosis. No repair or recovery is claimed.',
           working: j.status === 'done' ? 'Report ready. Waiting for fresh monitoring to verify recovery.' : 'Westy owns the Safeharbor ticket.',
           needs_human: 'A technician needs to continue this ticket. Westy sends no new commands; a command already sent may finish.',
           human_owned: 'A technician took over this ticket. Westy sends no new commands; a command already sent may finish.',
@@ -325,6 +325,11 @@
       }
       startBtn.disabled = false;
       showError((res.j && res.j.error) ? res.j.error : 'Westy is unavailable right now — try again in a minute.', startErr);
+      if (res.http === 409 && res.j && Number.isSafeInteger(res.j.historical_session_id) && res.j.historical_session_id > 0) {
+        var historyLink = el('a', '', 'View the historical session');
+        historyLink.href = '/westy_diag.php?session=' + res.j.historical_session_id;
+        startErr.appendChild(document.createTextNode(' ')); startErr.appendChild(historyLink);
+      }
     }).catch(function () {
       startBtn.disabled = false;
       showError('Westy could not reach Milepost — check your connection and try again.', startErr);

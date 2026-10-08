@@ -70,6 +70,7 @@ namespace EightWest.Desktop
         public ShellCommand shell { get; set; }
         public ShellClock shell_clock { get; set; }
         public ShellClock desktop_clock { get; set; }
+        public ConnectionLease connection { get; set; }
         internal TerminalReply Terminal { get; set; }
     }
 
@@ -96,6 +97,7 @@ namespace EightWest.Desktop
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024, RecursionLimit = 32 };
         private readonly HttpClient client;
         private PairingResponse pairing;
+        private PairingLifetime lifetime;
         internal string PairingId => pairing?.pairing_id;
         public string PortalUrl => pairing?.portal_url;
         public NativeTransport()
@@ -133,11 +135,14 @@ namespace EightWest.Desktop
                 identity.Recheck();
                 pairing = PairingResponse.Parse(new UTF8Encoding(false, true).GetString(buffer, 0, count), DesktopContract.Now);
                 DesktopContract.Clock.Bind(pairing.pairing_id);
+                lifetime = new PairingLifetime(pairing.pairing_id, pairing.expires_at, DesktopContract.Now);
             }
         }
         public async Task<NativeReply> Send(string operation, object data, CancellationToken cancellation)
         {
-            if (pairing == null || pairing.expires_at <= DesktopContract.Now) throw new InvalidOperationException("pairing_expired");
+            var expected = pairing; var expectedLifetime = lifetime;
+            if (expected == null || expectedLifetime == null || !expectedLifetime.Active || expectedLifetime.ExpiresAt <= DesktopContract.Now)
+                throw new InvalidOperationException("pairing_expired");
             using (var request = new HttpRequestMessage(HttpMethod.Post, pairing.native_url))
             {
                 request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", pairing.native_capability);
@@ -158,7 +163,17 @@ namespace EightWest.Desktop
                             memory.Write(buffer, 0, read);
                         }
                         var wire = new UTF8Encoding(false, true).GetString(memory.ToArray());
-                        return ParseReply(wire,response.IsSuccessStatusCode,operation,expectedPairing,requestStarted,Stopwatch.GetTimestamp());
+                        var received = Stopwatch.GetTimestamp();
+                        if (!ReferenceEquals(pairing, expected) || !ReferenceEquals(lifetime, expectedLifetime) || !expectedLifetime.Active)
+                            throw new InvalidOperationException("native_pairing_changed");
+                        var result = ParseReply(wire,response.IsSuccessStatusCode,operation,expectedPairing,requestStarted,received);
+                        if (operation == "connection" && result.connection != null)
+                        {
+                            expectedLifetime.Accept(result.connection, DesktopContract.Now,
+                                (long)Math.Ceiling((received - requestStarted) * 1000d / Stopwatch.Frequency));
+                            DesktopContract.Clock.Sample(expectedPairing, result.connection.server_unix_ms, requestStarted, received);
+                        }
+                        return result;
                     }
                 }
             }
@@ -170,6 +185,14 @@ namespace EightWest.Desktop
             Dictionary<string,object> value;
             try { value=serializer.DeserializeObject(wire) as Dictionary<string,object>; }
             catch(ArgumentException){throw new InvalidOperationException("invalid_response");}
+            if (operation == "connection")
+            {
+                if (!success || !WireValidation.Connection(value)) throw new InvalidOperationException("connection_lease_invalid");
+                var connection = serializer.Deserialize<NativeReply>(wire);
+                if (connection.connection != null && connection.connection.pairing_id != pairing)
+                    throw new InvalidOperationException("native_pairing_changed");
+                return connection;
+            }
             if (operation.StartsWith("terminal_", StringComparison.Ordinal))
             {
                 if (!success) throw new InvalidOperationException("terminal_unavailable");
@@ -214,7 +237,8 @@ namespace EightWest.Desktop
             }
             return result;
         }
-        public void Dispose() { pairing = null; client.Dispose(); }
+        public void Disconnect() { lifetime?.Disconnect(); lifetime = null; pairing = null; }
+        public void Dispose() { Disconnect(); client.Dispose(); }
     }
 
     internal static class BrokerPipe

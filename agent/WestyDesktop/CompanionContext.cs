@@ -29,6 +29,8 @@ namespace EightWest.Desktop
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1000 };
         private readonly System.Windows.Forms.Timer leaseTimer = new System.Windows.Forms.Timer { Interval = 500 };
         private readonly System.Windows.Forms.Timer launchTimer = new System.Windows.Forms.Timer { Interval = 200 };
+        private readonly System.Windows.Forms.Timer connectionTimer = new System.Windows.Forms.Timer { Interval = 5000 };
+        private bool connectionPolling;
         private WebView2 web;
         private WindowChoice target;
         private DesktopObservation lastObservation;
@@ -76,6 +78,7 @@ namespace EightWest.Desktop
             leaseTimer.Tick += async (s, e) => await CheckLease(); leaseTimer.Start();
             shellTimer.Tick += async (s, e) => await PollTerminal(); shellTimer.Start();
             launchTimer.Tick += (s, e) => { if (instance.TakeShowRequest()) ShowChat(); }; launchTimer.Start();
+            connectionTimer.Tick += async (s, e) => await CheckConnection(); connectionTimer.Start();
             if (show) ShowChat();
         }
         private async Task CheckLease()
@@ -106,10 +109,32 @@ namespace EightWest.Desktop
         private void UpdateConnect() { connect.Enabled = !connecting && !polling && !checkingLease && !shellPolling && !terminalPolling && !exiting; }
         private void Disconnect(string reason)
         {
-            connected = false; Stop("connection_lost");
+            connected = false; transport.Disconnect(); Stop("connection_lost");
             if (web != null) web.Visible = false;
             connect.Visible = true; connect.Text = "Reconnect Westy";
             status.Text = CompanionLaunch.ConnectionMessage(reason); UpdateConnect();
+        }
+        private async Task CheckConnection()
+        {
+            // Independent of command polling: a running terminal must not prevent
+            // current authority/presence checks or connection metadata renewal.
+            if (!connected || connectionPolling || connecting || exiting) return;
+            if (!DesktopObserver.IsDefaultDesktop()) { Stop("desktop_locked"); return; }
+            var expected = transport.PairingId; connectionPolling = true;
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token))
+            {
+                timeout.CancelAfter(2500);
+                try
+                {
+                    var reply = await transport.Send("connection", new { version = 1 }, timeout.Token);
+                    if (!exiting && connected && transport.PairingId == expected && reply.state == "revoked") Disconnect("revoked");
+                }
+                catch
+                {
+                    if (!exiting && connected && transport.PairingId == expected) Disconnect("connection_lost");
+                }
+                finally { connectionPolling = false; }
+            }
         }
         private async Task Connect()
         {
@@ -466,6 +491,7 @@ namespace EightWest.Desktop
             leaseTimer.Stop(); leaseTimer.Dispose();
             shellTimer.Stop(); shellTimer.Dispose();
             launchTimer.Stop(); launchTimer.Dispose();
+            connectionTimer.Stop(); connectionTimer.Dispose();
             SystemEvents.SessionSwitch -= SessionSwitch; takeover.Dispose(); tray.Visible = false; tray.Dispose();
             bar.Dispose(); chat.Close(); web?.Dispose(); transport.Dispose(); shutdown.Dispose(); base.ExitThreadCore();
         }

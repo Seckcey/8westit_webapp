@@ -197,6 +197,15 @@ function westy_workflow_operator_retired(array $w): bool
         && ($request['customer_id']??null)===$w['customer_id'] && ($request['alert_key']??null)==='alert:'.(int)$w['alert_id'];
 }
 
+/** A start request must not present terminal history as a newly started handoff. */
+function westy_workflow_start_blocker(array $workflow,array $session):?string
+{
+    if(westy_workflow_operator_retired($workflow))return 'historical_retired_handoff';
+    if(($session['closed_at']??null)!==null||in_array($session['status']??'', ['done','aborted','error'],true))
+        return 'historical_closed_handoff';
+    return null;
+}
+
 /**
  * Explicit CLI administrator operation, under the existing queue/session named locks.
  * Only an exhausted first claim with no command history can retire after an authoritative

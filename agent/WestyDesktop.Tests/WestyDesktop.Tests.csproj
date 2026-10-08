@@ -5,5 +5,7 @@
     <Compile Include="../WestyDesktop/WireValidation.cs" Link="WireValidation.cs" />
     <Compile Include="../WestyDesktop/SessionGate.cs" Link="SessionGate.cs" />
     <Compile Include="../WestyDesktop/CompanionLaunch.cs" Link="CompanionLaunch.cs" />
+    <Compile Include="../WestyDesktop/TakeoverInput.cs" Link="TakeoverInput.cs" />
+    <Compile Include="../WestyDesktop/PairingLifetime.cs" Link="PairingLifetime.cs" />
   </ItemGroup>
 </Project>
