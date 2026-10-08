@@ -541,41 +541,6 @@ internal static class Program
         finally { peerRuntime?.Dispose(); }
         Check(StorageAcl(canary) == canaryAcl && File.ReadAllText(canaryFile) == "synthetic outside bytes", "storage test leaves outside canary ACL and bytes unchanged");
     }
-    private static async Task DiagnoseCmdletInput(string executable, string root)
-    {
-        foreach (var mode in new[] { "unqualified", "qualified", "explicit-system-module" })
-        {
-            var prefix = "[Console]::WriteLine('before-cmdlet:'+ $PID); [Console]::WriteLine('PSModulePath='+ $env:PSModulePath); ";
-            if (mode == "explicit-system-module") prefix += "Import-Module ([IO.Path]::Combine($PSHOME,'Modules','Microsoft.PowerShell.Utility','Microsoft.PowerShell.Utility.psd1')); [Console]::WriteLine('after-import'); ";
-            var script = prefix + (mode == "qualified" ? "Microsoft.PowerShell.Utility\\Write-Output" : "Write-Output")
-                + " 'ordinary-cmdlet'; [Console]::WriteLine('after-cmdlet'); Start-Sleep -Milliseconds 100; [Console]::WriteLine('after-sleep')";
-            var argv = Command(script);
-            var home = Path.Combine(root, "cmdlet-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(home);
-            var watch = Stopwatch.StartNew(); var stdout = new StringBuilder(); var stderr = new StringBuilder();
-            RuntimeOutput last = null; string failure = null; long? cursor = null;
-            using (var limit = new CancellationTokenSource(5000))
-            using (var runtime = await CodexExecutionRuntime.Start(executable, home, CancellationToken.None))
-            {
-                try
-                {
-                    await runtime.StartProcess("cmdlet-diagnostic", argv, root, false, true, limit.Token);
-                    while (last == null || !last.Closed)
-                    {
-                        last = await runtime.Read("cmdlet-diagnostic", cursor, 8192, 200, limit.Token);
-                        foreach (var chunk in last.Chunks)
-                        {
-                            cursor = chunk.Sequence;
-                            (chunk.Stream == "stderr" ? stderr : stdout).Append(Encoding.UTF8.GetString(chunk.Bytes));
-                        }
-                    }
-                }
-                catch (Exception error) { failure = error.GetType().Name; }
-            }
-            Console.WriteLine("Synthetic ordinary cmdlet diagnostic: " + new JavaScriptSerializer().Serialize(new {
-                mode, elapsedMs = watch.ElapsedMilliseconds, exited = last?.Exited, closed = last?.Closed,
-                exitCode = last?.ExitCode, failure, stdout = stdout.ToString(), stderr = stderr.ToString() }));
-        }
-    }
     private static async Task Run(string[] args)
     {
         if (args.Length == 3 && args[1] == "--storage-system")
@@ -635,7 +600,6 @@ internal static class Program
         Exception primaryFailure = null;
         try
         {
-            await DiagnoseCmdletInput(Path.GetFullPath(args[0]), root);
             await StorageChecks(Path.GetFullPath(args[0]), root, false);
             await StartupChecks(Path.GetFullPath(args[0]), root);
             var wrong = Path.Combine(root, "wrong.exe"); File.WriteAllText(wrong, "not-the-runtime");
@@ -760,7 +724,7 @@ internal static class Program
             try { changed.Validate(); } catch (InvalidOperationException) { rejected = true; }
             Check(rejected, "grant mutation cannot substitute command after validation");
             var terminal = new TerminalExecution(args[0], root);
-            var taskGrant = Grant("[Console]::WriteLine('terminal-task-ready'); $line=[Console]::ReadLine(); [Console]::WriteLine('reply:'+ $line)", root);
+            var taskGrant = Grant("Write-Output 'terminal-task-ready'; $line=[Console]::ReadLine(); Write-Output ('reply:'+ $line)", root);
             var supplied = false;
             var final = await terminal.Execute(taskGrant, (progress, cancel) => {
                 var control = new TerminalControl { state = "running" };
@@ -768,6 +732,12 @@ internal static class Program
                 return Task.FromResult(control);
             }, CancellationToken.None);
             Check(final.state == "completed" && final.exit_code == 0 && final.stdout.Contains("reply:from-task") && final.input_sequence == 1, "shared task executor continues stdin and returns actual verified output");
+            var modulePath = Path.Combine(root, "SyntheticCustomModule.psm1");
+            File.WriteAllText(modulePath, "function Get-SyntheticCustomValue { Write-Output 'custom-module-proof' }; Export-ModuleMember -Function Get-SyntheticCustomValue");
+            var moduleGrant = Grant("Import-Module '" + modulePath.Replace("'", "''") + "'; Get-SyntheticCustomValue", root);
+            var moduleResult = await terminal.Execute(moduleGrant, (progress, token) => Task.FromResult(new TerminalControl { state = "running" }), CancellationToken.None);
+            Check(moduleResult.state == "completed" && moduleResult.exit_code == 0 && moduleResult.stdout.Contains("custom-module-proof"),
+                "ordinary commands can still import and invoke a user-selected module");
             var revoke = Grant("[Console]::WriteLine('running-before-stop'); Start-Sleep -Seconds 90", root);
             final = await terminal.Execute(revoke, (progress, cancel) => Task.FromResult(new TerminalControl { state = progress.stdout.Contains("running-before-stop") ? "cancelled" : "running" }), CancellationToken.None);
             Check(final.state == "unknown" && final.exit_code == null && final.stdout.Contains("running-before-stop"), "task lease revocation preserves output and reports unknown effects");
@@ -819,10 +789,11 @@ internal static class Program
                     parallelProgress[progress.action_id] = progress;
                     // Identify the exact live child after ordinary cmdlet output,
                     // then prove that Stop terminates both held process identities.
-                    var marker = System.Text.RegularExpressions.Regex.Match(progress.stdout, @"parallel-(?:one|two)-ready:([0-9]+)\r?\n");
-                    if (progress.state == "running" && marker.Success && !parallelProcesses.ContainsKey(progress.action_id))
+                    var marker = System.Text.RegularExpressions.Regex.Match(progress.stdout, @"parallel-(one|two)-ready:([0-9]+)\r?\n");
+                    if (progress.state == "running" && marker.Success && progress.stdout.Contains("parallel-" + marker.Groups[1].Value + "-pipeline")
+                        && !parallelProcesses.ContainsKey(progress.action_id))
                     {
-                        var child = Process.GetProcessById(int.Parse(marker.Groups[1].Value));
+                        var child = Process.GetProcessById(int.Parse(marker.Groups[2].Value));
                         parallelProcesses.Add(progress.action_id, child);
                         if (child.Handle == IntPtr.Zero || child.HasExited || child.StartTime.ToUniversalTime() < parallelStartedAt.AddSeconds(-1)
                             || !string.Equals(child.MainModule.FileName, powershell, StringComparison.OrdinalIgnoreCase))
