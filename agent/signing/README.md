@@ -122,14 +122,24 @@ Historical 1.26.7 private run [37681533788](https://github.com/Seckcey/8westit_w
 succeeded, and the coordinator independently verified the downloaded artifact,
 source archives, signatures and all eleven MSI payloads. The current 1.26.8 source
 adaptation was initially merged with all four activation fields at false/null.
-The coordinator has now reviewed a private execution window from
+The coordinator reviewed a private execution window from
 2026-10-08 02:04:49.1071552 UTC through 06:04:49.1071552 UTC, supported by retained
 paired-backend evidence SHA-256
 `8eeda0701ec5499591165ff485a4bb389fdc4908cafac4bf0e070d256629a900`.
 Both backend updates are deployed, and their actual provider, binding and cleanup
 checks passed. The unchanged original staff material approval remains current;
 this execution review is not a new human decision. Only the four activation
-fields change. Signing and laptop acceptance remain separate outcomes.
+fields change. Private run [37718271692](https://github.com/Seckcey/8westit_webapp/actions/runs/37718271692)
+now succeeded from trusted main `921c01dd396585cc168bfef299b013a113177094`, after
+its normal CI passed. The coordinator independently verified downloaded
+artifact `11524876978`, all three timestamped native/MSI signatures, source
+archives, runtime/notices and all eleven embedded MSI payloads. The Full MSI is
+114159616 bytes, SHA-256
+`d8df4fab038abac124b54c6a7071b9111af66be98aa861420b637782a68f7400`.
+The four activation fields are returned to false/null after this run; genuine
+review timestamps remain in the artifact receipt and history. Source and trust
+guards are unchanged. Frankie accepted the existing backup and owns laptop
+installation and testing; those outcomes remain unverified by the coordinator.
 The original 1.26.7
 2026-10-07 20:06:01 UTC execution
 review, 2026-10-08 00:06:01 UTC expiry and 19:58:42 UTC backend verification remain

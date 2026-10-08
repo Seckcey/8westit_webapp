@@ -2,7 +2,8 @@
 
 **Current admission boundary:** the source policy admits the frozen 1.26.8 /
 companion 0.1.4 acceptance repair described in
-[the repair evidence](WESTY_ACCEPTANCE_FAILURES.md), with a reviewed private signing window.
+[the repair evidence](WESTY_ACCEPTANCE_FAILURES.md). Its private installer is verified,
+and the temporary signing activation is returned to the closed state.
 Its new inventories and independent checker constants bind the exact pair below.
 The release owner retained current paired-backend evidence and reviewed the
 execution window below. Genuine standing approvals keep their
@@ -31,12 +32,15 @@ invent a fresh human decision. Signing activation remains a distinct
 release-owner action under the existing authorization. This admission is prepared
 with activation initially closed in [PR #622](https://github.com/Seckcey/8westit_webapp/pull/622).
 
-Only the four activation fields change for this execution window. The root
+Only the four activation fields changed for the reviewed execution window. The root
 coordinator's actual execution and backend review is **2026-10-08 02:04:49.1071552 UTC**;
 expiry is **2026-10-08 06:04:49.1071552 UTC**. The retained private evidence has SHA-256
 `8eeda0701ec5499591165ff485a4bb389fdc4908cafac4bf0e070d256629a900`.
 This is the coordinator's review under existing authorization, not a new human
-approval. Signing, source and payload guards remain unchanged. The historical 1.26.7 window
+approval. After the verified run, `signingAuthorized=false` and the three execution
+fields are null. The genuine timestamps remain in its artifact receipt and Git
+history; closure does not renew or erase them. Signing, source and payload guards
+remain unchanged. The historical 1.26.7 window
 ran from **2026-10-07 20:06:01 UTC** to **2026-10-08 00:06:01 UTC** and its backend
 attestation records **2026-10-07 19:58:42 UTC**. Those genuine records remain in
 the old signed-run receipt and Git history, bound to the old pair; they are not
@@ -369,7 +373,57 @@ and47payload checks. Eight Node workflow tests passed. These checks do not downl
 build, sign, install, change frozen source/policy/workflow bytes, or establish
 hosted signed-artifact acceptance.
 
-## Verified private 1.26.7 artifact and signing closure
+## Verified private 1.26.8 artifact and signing closure
+
+[PR #623](https://github.com/Seckcey/8westit_webapp/pull/623) activated the reviewed
+window at trusted main `921c01dd396585cc168bfef299b013a113177094`. Its exact
+[main CI](https://github.com/Seckcey/8westit_webapp/actions/runs/37717128749) and
+[mobile checks](https://github.com/Seckcey/8westit_webapp/actions/runs/37717128892)
+passed before the single authorized dispatch.
+
+Private signing run [37718271692](https://github.com/Seckcey/8westit_webapp/actions/runs/37718271692)
+succeeded with frozen Milepost candidate `96a758c888bd324d0be1769437255d89f4808b2b`
+and the Safeharbor source pair above. Its private artifact ID is `11524876978`.
+The downloaded 271321407-byte archive matched GitHub's SHA-256
+`2b4f4fae85ab7cbe290dc8ccb4e5cea6157d5c11067b008643934c6d39e1acfb`.
+
+The coordinator independently verified the downloaded artifacts at
+2026-10-08 02:38:33 UTC:
+
+| File | Bytes | SHA-256 |
+|---|---:|---|
+| Full MSI 1.26.8.0 | 114159616 | `d8df4fab038abac124b54c6a7071b9111af66be98aa861420b637782a68f7400` |
+| Agent 1.26.8.0 | 519640 | `1f37fc4b619cd26b23e4769a713acd8e7e7c5b240701c73bf6207719a7e123ee` |
+| Companion 0.1.4.0 | 568280 | `b3732a09c38c927a26ed1870afc8efa4f8ac0a4451d458774b509809803f459d` |
+
+All three actual SignTool and Authenticode checks passed with valid timestamped
+signatures from 8 West Ventures, LLC, signer
+`2974185E5769075E2C4CF010D55E637E8AB604D2`. Both native ProductVersion values
+contain the exact candidate commit. The downloaded full/native archives matched
+their independent source pins; the actual upstream runtime and complete CRLF
+notice pair matched the existing trust pins. At 02:40:41 UTC, read-only extraction
+of the MSI's three cabinets matched all eleven files and the retained payload
+receipt. Its hash stayed unchanged and its read-only ProductVersion was 1.26.8.0.
+An initial coordinator JSON comparison used different sorting behavior for
+dictionary and object entries; explicit field projection matched the same eleven
+entries. No payload, helper or source was changed, and extraction was not repeated.
+
+The closure changes only the four activation fields and restores the original
+pre-activation policy bytes. Focused PowerShell 5.1 and 7 checks passed for all
+four closed values, all 175 unchanged inventory records and the exact existing
+disabled-signing refusal. The unchanged broad suites were not repeated for
+closure. Source inventories, workflow, checker, signatures and payload guards
+remain unchanged. The laptop delivery filename is
+`Westy-Full-1.26.8-37718271692.msi`, with the unchanged Full MSI hash above.
+Installation and the live
+command, browser, desktop, Stop and alert-repair checks belong to Frankie. He
+accepted the existing successful backup capture and waived separate verification
+or another backup. No new backup, laptop installation or acceptance test was
+performed by the coordinator. Neither fleet publication nor physical acceptance
+is claimed; the artifact receipt retains `shippingRelease=false` and
+`installationAuthorized=false`.
+
+## Historical verified private 1.26.7 artifact and signing closure
 
 Private signing run [37681533788](https://github.com/Seckcey/8westit_webapp/actions/runs/37681533788)
 succeeded from trusted main `b42f0beefa8367daa5acee45472ca19e23120c2f` and frozen
