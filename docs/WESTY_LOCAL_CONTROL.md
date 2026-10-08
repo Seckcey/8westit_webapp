@@ -1,0 +1,113 @@
+# Westy global local-computer control
+
+Status: implementation handed off for release in
+[Milepost PR #625](https://github.com/Seckcey/8westit_webapp/pull/625) and
+[Safeharbor PR #184](https://github.com/Seckcey/8_west_helpdesk/pull/184).
+The candidate is agent **1.26.9**, MSI **1.26.9.0**, companion **0.1.5**.
+The repaired functional pair is frozen at Milepost
+`1324cf78a4db0e17983eeb7d407b60d7840a19d0` and Safeharbor
+`3fe125b5de28bfb5aafe6d6b80495b5569e5925c`, before coordinator documentation.
+This release has not been merged, deployed or signed.
+
+## Global product behavior
+
+8 West IT 365 is an Allow-first software company. These are product defaults for
+every MSP and its clients, including existing and new users. They are not a
+Frankie-only exception or a device-specific feature override.
+
+Westy Companion must support the work the signed-in Windows user can perform
+without administrator privileges: general commands, files and repairs, browser
+navigation and interaction, native application launch and interaction, and
+adaptive troubleshooting. A sufficiently specific request authorizes its stated
+scope. Westy must not add a second confirmation for already-authorized work or
+require a fixed script recipe before it can act. Request the supported elevation
+step when Windows actually requires elevation.
+
+Requested features should be available by default. Optional restrictions remain
+explicit owner or user choices. New discretionary restrictions or disabled
+features require the owner's authorization before implementation. Account and
+device access determine which computers belong to the user; an execution
+preference cannot grant access to someone else's account or device.
+
+## Execution guard and recovery
+
+The owner authorized persistent **Allow** and **Deny** options for the blanket
+unresolved-execution guard. An absent or unset preference means **Allow**.
+**Deny** enables that guard only when the user chooses it. Older clients and
+unrelated settings saves must preserve a saved Deny choice.
+
+An unknown outcome remains part of the real execution history. With Allow,
+that history must not automatically block new authorized work. Westy should read
+the available task status and output, inspect actual state when earlier effects
+matter, and continue using an appropriate new execution session. It must not
+replay the old uncertain command or invent a successful result. User Stop still
+stops the requested work.
+
+## Capability evidence for this follow-up
+
+| Capability | Current source finding | Required final release evidence |
+| --- | --- | --- |
+| General commands, scripts, files and repairs | The existing product includes a pinned Codex execution server and general terminal tools. | Exact tool routes, output and outcome handling; no discretionary recipe or command-name allowlist. |
+| Long-running commands and output | Recovery work retains the final receipt before transport and exposes prior task status/output. Signed-in-user and SYSTEM sessions are concurrent, with renewable authority and no fixed process lifetime. SYSTEM terminal polling leaves the ordinary jobs/updater semaphore available. | Persistent results, output/input/cancellation, reconnect recovery, concurrent independent sessions and no arbitrary process-lifetime cap; no duplicate execution or indefinite blockage of other service jobs. |
+| Browser use | V2 source exposes the URL actually read from the browser address control, alongside screenshots and accessibility observations. | Actual navigation, page text and reached URL; current screenshot or accessibility evidence. |
+| Desktop applications | V2 source adds direct application launch with literal arguments, ordinary Windows key chords and right/middle clicks. Companion polling keeps desktop control available during terminal work. Executable arguments must still honor explicitly saved capability choices and the request's scope. | Launch, observe, select and interact with real apps under the signed-in user; desktop control can operate during a command. |
+| Global defaults | Installed Milepost tenant capability defaults are true. Changing Safeharbor source sets the tools fallback and sample default to true and preserves explicit saved choices. | Existing and new MSP/client routes use Allow defaults consistently; explicit saved restrictions remain distinguishable from defaults. |
+| Adaptive troubleshooting | Changing source saves the real tool messages and yields a continuation after five rounds, then resumes without replaying completed calls. | The tool loop uses actual results, can recover and choose an alternative tool or session, and continues without replaying completed calls. |
+
+The worker retained a source-bound validation receipt for the refrozen pair:
+312 cumulative Milepost terminal/desktop database assertions, the actual customer
+workspace/job/rollback/HTTP chain, 92 Safeharbor maintenance checks with no
+failures, and 363 Safeharbor control/continuation assertions. The Agent Release
+build and 923 assertions pass, including independent SYSTEM sessions, Stop and
+ordinary job availability. The peer Release build has no warnings or errors;
+101 peer-policy and nine actual file-trust assertions pass. Nine current-version
+fixtures pass 114 checks. The control/cleanup contract has nine passes and one
+Linux-only check skipped on Windows.
+
+The earlier 146 actual pinned-runtime assertions, 189 desktop-contract
+assertions, 25 terminal-policy assertions, Companion build and desktop/mobile
+permission UI remain applicable because their implementation files did not
+change in the refreeze. The repaired launch tests cover original task intent,
+exact literal arguments, explicitly saved capability choices, permission races,
+idempotency and one-use delivery. Earlier failed receipts remain historical;
+they are not rewritten as successes. Source and synthetic integration results
+do not establish physical laptop acceptance.
+
+The Windows hosted standard-user fixture on the earlier functional source
+reported 12 passing ordinary-process identity assertions, then its PowerShell
+5.1 wrapper failed to collect the child exit code. The final functional commit
+changes only that test wrapper, retaining its Users-only account, profile,
+identity assertions and hosted-runner restrictions. Focused local PowerShell 5.1
+checks verify real zero/nonzero exit handling, both output streams and asynchronous
+completion. The complete standard-user/SYSTEM fixture remains pending hosted CI;
+the failed hosted run is not represented as a pass.
+
+Application launch acceptance records OS process creation, not proof that the
+application is ready or that its requested task finished. The model must discover
+and observe the resulting real window. An actual Windows elevation requirement
+is reported as such. The owner remains responsible for physical laptop acceptance.
+
+The final handoff must record every supported capability and any concrete
+remaining gap. A guard toggle alone does not deliver the full requested local
+control. Keep the full goal open when a material capability is still missing.
+
+## Delivery and owner acceptance
+
+The implementation worker owns application and test changes. The coordinator
+owns factual documentation, normal PR review and integration, serialized release
+operations and the private signing handoff. Final accounting must include the
+exact Milepost and Safeharbor heads, ordinary CI and merge results, actual backend
+release identities, source-bound signing readiness, package verification and
+installer staging. A GitHub merge alone is not a deployed release.
+
+The owner accepted the existing recovery backup and owns laptop installation and
+all post-release testing, including physical command, browser, desktop, Stop and
+alert-repair acceptance. New backups occur after an implemented update or patch;
+this follow-up requires no new pre-update backup, separate backup verification or
+repeated broad manual laptop suite. The owner authorizes crediting equivalent
+local passing checks on the exact final candidate rather than waiting for
+duplicate hosted checks, where the existing release controls and actual platform
+permissions support that path. Missing or failed checks are not reported as
+passes. Preserve held UID/cache/JWKS work, unknown historical
+records, unresolved job 4446 and other workers' checkouts. No private installer
+publication to the fleet is authorized.
