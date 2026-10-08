@@ -130,3 +130,19 @@ backup verification. Installation and the later command, browser, desktop, Stop
 and alert-repair checks are owner-owned. No additional backup or repeated broad
 manual suite is part of this correction. The remaining product requests are
 tracked separately in [the pre-marketing backlog](MILEPOST_PRE_MARKETING_BACKLOG.md).
+
+## 1.26.9 hosted command-startup correction
+
+The subsequent full-control source encountered a hosted Windows command-discovery
+delay. Both processes entered their scripts, but ordinary unqualified cmdlets
+did not complete within the concurrency fixture's 15-second window. Those failed
+diagnostic results remain retained; changing output markers alone did not fix it.
+
+Corrective source `10087237dc70b381c6e6338ffa6c00a5310961ec` preloads the built-in
+PowerShell Utility module without replacing the module path, disabling automatic
+loading or restricting commands. Run 37739704678 passed both Windows jobs:
+144 native and 923 Agent assertions on Windows 2022; 148 native and 65 actual
+SYSTEM storage assertions on Windows 2025. Ordinary cmdlets, follow-up input,
+custom modules, two live processes and their termination after Stop are covered.
+Backend deployment, signing, installer staging and owner laptop acceptance remain
+separate evidence tiers; these job results alone do not close this release.

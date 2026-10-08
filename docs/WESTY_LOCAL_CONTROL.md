@@ -64,10 +64,10 @@ ordinary job availability. The peer Release build has no warnings or errors;
 fixtures pass 114 checks. The control/cleanup contract has nine passes and one
 Linux-only check skipped on Windows.
 
-The earlier 146 actual pinned-runtime assertions, 189 desktop-contract
-assertions, 25 terminal-policy assertions, Companion build and desktop/mobile
-permission UI remain applicable because their implementation files did not
-change in the refreeze. The repaired launch tests cover original task intent,
+The earlier 146 actual pinned-runtime assertions remain historical evidence.
+The later runtime correction described below has its own exact-source results.
+The 189 desktop-contract assertions, 25 terminal-policy assertions, Companion
+build and desktop/mobile permission UI were retained at the refreeze. The repaired launch tests cover original task intent,
 exact literal arguments, explicitly saved capability choices, permission races,
 idempotency and one-use delivery. Earlier failed receipts remain historical;
 they are not rewritten as successes. Source and synthetic integration results
@@ -79,8 +79,26 @@ reported 12 passing ordinary-process identity assertions, then its PowerShell
 changes only that test wrapper, retaining its Users-only account, profile,
 identity assertions and hosted-runner restrictions. Focused local PowerShell 5.1
 checks verify real zero/nonzero exit handling, both output streams and asynchronous
-completion. The complete standard-user/SYSTEM fixture remains pending hosted CI;
-the failed hosted run is not represented as a pass.
+completion. Hosted run 37733572081 subsequently passed that complete fixture;
+the earlier failed run remains recorded as a failure.
+
+### Hosted PowerShell startup correction
+
+At source `10087237dc70b381c6e6338ffa6c00a5310961ec`, the command wrapper
+preloads Windows' built-in PowerShell Utility module from its existing system
+directory before executing the user's script. Hosted diagnostics showed ordinary
+command discovery stalling while module-qualified calls and the exact module
+import completed in about 1.4–1.7 seconds. The correction preserves `PSModulePath`,
+automatic module loading and general commands; it adds no command allowlist,
+permission restriction or extended task timeout.
+
+Exact-source run 37739704678 passed both Windows runtime jobs: Windows 2022
+passed 144 native assertions and all 923 Agent assertions; Windows 2025 passed
+148 native assertions and all 65 actual SYSTEM storage assertions. The checks
+include ordinary unqualified commands, follow-up input, custom module import,
+two distinct live processes together and both processes exiting after Stop.
+These completed job results do not claim the aggregate workflow, deployment,
+private signing or physical laptop acceptance completed.
 
 Application launch acceptance records OS process creation, not proof that the
 application is ready or that its requested task finished. The model must discover
