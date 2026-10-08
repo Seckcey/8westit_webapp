@@ -141,7 +141,7 @@ test('the Mac agent remains outside 6.1a while its later M1 remote capability st
 
 test('CI runs the hermetic suite and pins the moved assertion count', () => {
   assert.match(CI, /php portal\/tests\/av_posture_test\.php/, 'ci.yml must run the 6.1a hermetic suite');
-  assert.match(CI, /ALL 919 ASSERTIONS PASSED/, 'ci.yml must pin the live assertion count at 919 after the Bitdefender 2D installer');
+  assert.match(CI, /ALL 923 ASSERTIONS PASSED/, 'ci.yml must pin the live assertion count at 923 after the Bitdefender 2D installer');
   assert.ok(fs.existsSync(path.join(REPO_ROOT, 'docs/PHASE_6_1A_AV_POSTURE_SENSOR.md')), 'the 6.1a spec ships');
   for (const phrase of [/SENSING ONLY/i, /fail/i, /honest/i]) {
     assert.match(SPEC, phrase, `spec doctrine missing: ${phrase}`);

@@ -477,8 +477,12 @@ internal static class Program
                     if (executedRuntime == null) executedRuntime = HoldSyntheticExecutor(executable, executionStartedAt);
                     return Task.FromResult(new TerminalControl { state = "running" });
                 }, CancellationToken.None);
+                var executorExited = executedRuntime != null && executedRuntime.WaitForExit(1000);
+                if (result.state != "completed" || result.exit_code != 0 || !result.stdout.Contains("private-storage-runtime") || !executorExited)
+                    Console.Error.WriteLine("Synthetic storage execution: " + new JavaScriptSerializer().Serialize(new {
+                        result, executorHeld = executedRuntime != null, executorExited }));
                 Check(result.state == "completed" && result.exit_code == 0 && result.stdout.Contains("private-storage-runtime")
-                    && executedRuntime != null && executedRuntime.WaitForExit(1000),
+                    && executorExited,
                     "actual runtime completes and its held executor exits with the private directory lease held under " + (system ? "SYSTEM" : "current user"));
                 lease.SaveResult(result);
                 Check(!Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(store, "Receipts", grant.action_id + ".final"))).Contains("private-storage-runtime"),
@@ -761,10 +765,12 @@ internal static class Program
             Check(actualCapabilityAdvertised, "native presence advertises actual TTY API capability separately from ordinary execution");
             Check(currentStartCapability, "authenticated native start reports current actual TTY capability after any local approval");
             var concurrentGrants = new Queue<TerminalGrant>(new[] {
-                Grant("Write-Output 'parallel-one-ready'; Start-Sleep -Seconds 90", root, renewable: true, timeoutSeconds: 0),
-                Grant("Write-Output 'parallel-two-ready'; Start-Sleep -Seconds 90", root, renewable: true, timeoutSeconds: 0) });
-            var ready = new HashSet<string>(); var parallelReady = new TaskCompletionSource<bool>(); var parallelStarts = 0;
+                Grant("Write-Output 'parallel-one-pipeline'; [Console]::WriteLine('parallel-one-ready:'+ $PID); Start-Sleep -Seconds 90", root, renewable: true, timeoutSeconds: 0),
+                Grant("Write-Output 'parallel-two-pipeline'; [Console]::WriteLine('parallel-two-ready:'+ $PID); Start-Sleep -Seconds 90", root, renewable: true, timeoutSeconds: 0) });
+            var ready = new HashSet<string>(); var parallelReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously); var parallelStarts = 0;
             var parallelProgress = new Dictionary<string, TerminalProgress>();
+            var parallelProcesses = new Dictionary<string, Process>();
+            var parallelStartedAt = DateTime.UtcNow;
             using (var parallel = new TerminalPeer(args[0], Path.Combine(root, "parallel"), (operation, data, token) =>
             {
                 if (operation == "terminal_poll") return Task.FromResult(new TerminalReply { State = "claimed", Grant = concurrentGrants.Dequeue() });
@@ -772,29 +778,59 @@ internal static class Program
                 if (operation == "terminal_stop") return Task.FromResult(new TerminalReply { State = "stopped" });
                 var fields = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(new JavaScriptSerializer().Serialize(data));
                 var progress = new JavaScriptSerializer().ConvertToType<TerminalProgress>(fields["progress"]);
-                lock (ready) parallelProgress[progress.action_id] = progress;
-                if (progress.stdout.Contains("-ready")) lock (ready) { ready.Add(progress.action_id); if (ready.Count == 2) parallelReady.TrySetResult(true); }
+                lock (ready)
+                {
+                    parallelProgress[progress.action_id] = progress;
+                    // PowerShell's object pipeline can buffer Write-Output while a
+                    // script sleeps. A direct console line proves the child reached
+                    // the barrier; hold that exact live process before calling Stop.
+                    var marker = System.Text.RegularExpressions.Regex.Match(progress.stdout, @"parallel-(?:one|two)-ready:([0-9]+)\r?\n");
+                    if (progress.state == "running" && marker.Success && !parallelProcesses.ContainsKey(progress.action_id))
+                    {
+                        var child = Process.GetProcessById(int.Parse(marker.Groups[1].Value));
+                        parallelProcesses.Add(progress.action_id, child);
+                        if (child.Handle == IntPtr.Zero || child.HasExited || child.StartTime.ToUniversalTime() < parallelStartedAt.AddSeconds(-1)
+                            || !string.Equals(child.MainModule.FileName, powershell, StringComparison.OrdinalIgnoreCase))
+                            throw new Exception("Concurrency fixture did not identify its actual live PowerShell child.");
+                        ready.Add(progress.action_id);
+                        if (ready.Count == 2) parallelReady.TrySetResult(true);
+                    }
+                }
                 return Task.FromResult(new TerminalReply { State = progress.state });
             }))
             {
                 var parallelWatch = Stopwatch.StartNew();
                 var first = parallel.RunOnce(null, null, CancellationToken.None);
                 var second = parallel.RunOnce(null, null, CancellationToken.None);
-                var bothRunning = await Task.WhenAny(parallelReady.Task, Task.Delay(15000)) == parallelReady.Task;
-                var activeCount = parallel.ActiveCount;
-                lock (ready)
+                try
                 {
-                    ThreadPool.GetMinThreads(out var workerThreads, out var ioThreads);
-                    Console.WriteLine("Synthetic peer concurrency before Stop: " + new JavaScriptSerializer().Serialize(new {
-                        bothRunning, activeCount, parallelStarts, ready = ready.Count, first = first.Status.ToString(), second = second.Status.ToString(),
-                        elapsedMs = parallelWatch.ElapsedMilliseconds,
-                        processors = Environment.ProcessorCount, workerThreads, ioThreads, progress = parallelProgress.Values.ToArray() }));
+                    var bothRunning = await Task.WhenAny(parallelReady.Task, Task.Delay(15000)) == parallelReady.Task;
+                    var activeCount = parallel.ActiveCount;
+                    bool childrenRunning;
+                    lock (ready)
+                    {
+                        childrenRunning = parallelProcesses.Count == 2 && parallelProcesses.Values.Select(child => child.Id).Distinct().Count() == 2
+                            && parallelProcesses.Values.All(child => !child.HasExited);
+                        ThreadPool.GetMinThreads(out var workerThreads, out var ioThreads);
+                        Console.WriteLine("Synthetic peer concurrency before Stop: " + new JavaScriptSerializer().Serialize(new {
+                            bothRunning, childrenRunning, activeCount, parallelStarts, ready = ready.Count, first = first.Status.ToString(), second = second.Status.ToString(),
+                            elapsedMs = parallelWatch.ElapsedMilliseconds,
+                            processors = Environment.ProcessorCount, workerThreads, ioThreads, progress = parallelProgress.Values.ToArray() }));
+                    }
+                    parallel.Stop();
+                    await Task.WhenAll(first, second);
+                    Check(bothRunning && childrenRunning && activeCount == 2 && parallelStarts == 2,
+                        "two independent real processes run concurrently through one Companion peer");
+                    Check(parallel.ActiveCount == 0 && parallel.Current == null && first.Result != "completed" && second.Result != "completed"
+                        && parallelProcesses.Values.All(child => child.WaitForExit(5000)),
+                        "one native Stop cancels every owned running process and preserves uncertain outcomes");
                 }
-                parallel.Stop();
-                await Task.WhenAll(first, second);
-                Check(bothRunning && activeCount == 2 && parallelStarts == 2, "two independent real processes run concurrently through one Companion peer");
-                Check(parallel.ActiveCount == 0 && parallel.Current == null && first.Result != "completed" && second.Result != "completed",
-                    "one native Stop cancels every owned running process and preserves uncertain outcomes");
+                finally
+                {
+                    parallel.Stop();
+                    await Task.WhenAll(first, second);
+                    foreach (var child in parallelProcesses.Values) child.Dispose();
+                }
             }
             var durable = Grant("Start-Sleep -Seconds 7; Write-Output 'past-delivery-expiry'", root, renewable: true, timeoutSeconds: 0, startSeconds: 5);
             var durableResult = await terminal.Execute(durable, (progress, token) => Task.FromResult(new TerminalControl { state = "running" }), CancellationToken.None);
