@@ -151,6 +151,10 @@ The full implementation workflow 37739704678 subsequently completed successfully
 PR #627 merged the documented candidate `954d8f701f2e37be51b276c93635b4c5f3bf357d`
 at `51913acb9030095d85949aed08ecbd6dfc0e3882`. The separate closed admission in
 PR #628 pins that candidate, replacing the earlier 1.26.9 source and native
-archive. All four signing activation fields remain disabled or null until the
-release owner supplies actual current backend readiness. No new signed artifact
-or physical laptop result is claimed here.
+archive. The deployed backends now match their reviewed runtime pins. Genuine
+material approval 62 was recorded at 2026-10-08 16:19:48 UTC, and both actual
+provider connection tests passed at 16:37:57 UTC and 16:38:09 UTC. Historical
+approval 61 remains unchanged. PR #629 activates only the four signing fields
+using the root's 16:41:24.5726385 UTC evidence review and four-hour window.
+No new signed artifact or physical laptop result is claimed here. Original
+unknown outcomes, held security work and unresolved job 4446 remain untouched.

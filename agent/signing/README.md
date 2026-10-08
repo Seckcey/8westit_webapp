@@ -110,18 +110,25 @@ checker constants bind raw blobs/modes/sizes, deltas, ancestry, inventories and
 canonical full/native archives. The native archive SHA-256 is
 `979d2b422924be5cb6346b3401180a46b0b8f29e350d5a19e4739af3348f5636`.
 The versions are Agent 1.26.9, MSI 1.26.9.0 and Companion 0.1.5.
-All four activation fields remain false/null in the prepared adaptation. The
-worker's 193 policy checks in both PowerShell runtimes, eight workflow checks and
-actual source/archive verification passed. These are source checks: new deployed
-backend evidence, genuine root readiness, activation and private signing remain
-separate. The original approval timestamps and previous signed receipts are not
-reused as fresh readiness for this source.
+PR #628 installed this adaptation with all four activation fields false/null.
+[PR #629](https://github.com/Seckcey/8westit_webapp/pull/629) temporarily activates
+only those fields after actual backend readiness. Genuine material approval 62
+was recorded at 2026-10-08 16:19:48 UTC. Milepost and Safeharbor provider tests
+passed at 16:37:57 UTC and 16:38:09 UTC; authenticated service, binding, schema
+and cleanup evidence were verified separately. The root execution review is
+16:41:24.5726385 UTC, expiring at 20:41:24.5726385 UTC, with evidence SHA-256
+`80621bab653a2250f7a84ac813ae2c4cb2e63da175f15bc93e61bba5c3deb36c`.
+The worker's 193 policy checks in each PowerShell runtime and eight workflow
+checks passed. Source, trust, inventory and workflow bytes are unchanged.
+Private signing and staging remain pending. Earlier approval and signed receipts
+retain their original timestamps and scope.
 
 The earlier PR #626 candidate is superseded after the PowerShell startup
 correction in PR #627. Full implementation run 37739704678 passed; the final
 documented candidate retains the exact tested application bytes. The policy
 rejects the previous candidate and backend attestation. The schema-proof helper
-still requires an actual new postdeployment observation, not a historical fixture.
+used the actual postdeployment root observation at 2026-10-08 16:23:17 UTC within
+its original 30-minute validity window; that historical observation is not renewed.
 
 Historical 1.26.8 schema-2 admission pinned Milepost `96a758c888bd324d0be1769437255d89f4808b2b`
 against baseline `054210ee23b012eebfc807793c1643bba8faf363`, paired with Safeharbor
