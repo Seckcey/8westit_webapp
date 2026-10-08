@@ -42,22 +42,22 @@ function Get-PrivateReviewedSource([string]$Name) {
         return [pscustomobject]@{
             repository='https://github.com/Seckcey/8westit_webapp.git'
             baseCommit='054210ee23b012eebfc807793c1643bba8faf363'
-            candidateCommit='954d8f701f2e37be51b276c93635b4c5f3bf357d';fileCount=144
-            rawDeltaSha256='2bcaa98505a7c7c165546f77bd435b25a554562025369e4d28d46690ce3c4123'
-            ancestrySha256='43a222f78bba096b47262406caa71abc636bc66fc996076db49d1eb57c8b090b'
-            sourceArchiveSha256='f1d91a557c8451daf44999f4b543a6ec296d9cbacce91fd5f3c628f7dc98e78f'
-            inventorySha256='e4ec161ed3cc6b52ec418d1ff7691c0441859fec1c106f3068cab7f105cd4814'
+            candidateCommit='336f5d5c10a86aea1be483b8e8c5bacd0030ec7f';fileCount=144
+            rawDeltaSha256='49b3cc0c1b87c5eecb30241a0150a3efb853c1019b5c11d79fc854871c5703ae'
+            ancestrySha256='785f493899fcd75418d1fdb2793c5da1d0d48f1a28bdefdf07247ef6e0b2146b'
+            sourceArchiveSha256='6b1d3a1b036e005659b820ab2709b19effd3ab4d206258cb94b193a233cdc98b'
+            inventorySha256='11dffbf2528bb37c635d8de2e8145031a55d26cc4c595b632be1fd6c62d076c0'
         }
     }
     if ($Name -ceq 'safeharbor') {
         return [pscustomobject]@{
             repository='https://github.com/Seckcey/8_west_helpdesk.git'
             baseCommit='e8009b62e9807296670f38727d4778f9d442bb51'
-            candidateCommit='e9e3990c317d0229dcf624e7a538603a2f9810d4';fileCount=44
-            rawDeltaSha256='ad0941ffc9c13c717761fa01ea20713c16b364b4997b17e5c6b2e0933cfb4b55'
-            ancestrySha256='aa9acb03ed636f9a960494bf1f545856c3d0d39a484c25190f58e87eab48d2da'
-            sourceArchiveSha256='d39c8fec45483db17bd1bf5a136fa1b69974d2435607e09c8e4f5f21dc380611'
-            inventorySha256='222cf5e5b8a14e91330048dac0856e3332a47e21693c39a28f25e4b745a23af3'
+            candidateCommit='9c5e6b25728a2d4bb28ca8dcd52453155b1a506a';fileCount=47
+            rawDeltaSha256='f6b9617fe163b49c0ee89721d3b232eee408df2f1c970d8f0f5722e654411d38'
+            ancestrySha256='95a91abe43f8c57181204f4c7b8adfea861d8a68a1295943c70539cb3fb30140'
+            sourceArchiveSha256='489ed6a99bb91320c0eae5cce22a3bb4dfef2156222acf179c7da1597ba3d2c0'
+            inventorySha256='a050080fedcb437848727268c838dadb44f9a36e854d955ba064cd83e2a280f1'
         }
     }
     throw 'Unknown source repository.'
@@ -108,9 +108,9 @@ function Assert-PrivateAcceptanceScope($Policy, [string]$CandidateSha) {
     if ($Policy.schemaVersion -ne 2 -or $Policy.kind -cne 'milepost-private-acceptance-authorization' -or
         $Policy.targetComputer -cne '8WV-FRANKIE' -or $Policy.variant -cne 'Full' -or
         $Policy.baseCommit -cne '054210ee23b012eebfc807793c1643bba8faf363' -or
-        $Policy.candidateCommit -cne '954d8f701f2e37be51b276c93635b4c5f3bf357d' -or $CandidateSha -cne $Policy.candidateCommit -or
-        $Policy.agentVersion -cne '1.26.9' -or $Policy.msiVersion -cne '1.26.9.0' -or $Policy.companionVersion -cne '0.1.5' -or
-        $Policy.nativeSourceArchiveSha256 -cne '979d2b422924be5cb6346b3401180a46b0b8f29e350d5a19e4739af3348f5636') { throw 'Candidate is outside the single reviewed acceptance scope.' }
+        $Policy.candidateCommit -cne '336f5d5c10a86aea1be483b8e8c5bacd0030ec7f' -or $CandidateSha -cne $Policy.candidateCommit -or
+        $Policy.agentVersion -cne '1.26.10' -or $Policy.msiVersion -cne '1.26.10.0' -or $Policy.companionVersion -cne '0.1.6' -or
+        $Policy.nativeSourceArchiveSha256 -cne '2fa8d6658f7a09c12d75bd59cec002ae15ab2b2748b7517d421e8151c79b5b3d') { throw 'Candidate is outside the single reviewed acceptance scope.' }
     Assert-PrivateSourceInventory $Policy.milepost 'milepost'
     Assert-PrivateSourceInventory $Policy.safeharbor 'safeharbor'
 }
@@ -121,11 +121,11 @@ function Assert-PrivateBackendAttestation($Receipt, [DateTimeOffset]$Now) {
         if ($Receipt.$field -isnot [string]) { throw 'Backend attestation fields must be typed strings.' }
     }
     if ($Receipt.kind -cne 'westy-private-backend-readiness' -or
-        $Receipt.verifiedBy -cne 'codex:local:01a11706-186d-7ed3-a321-f68b628eef03' -or
+        $Receipt.verifiedBy -cne 'codex:local:01a11ca3-b30d-7890-a5e4-d3d8ec190e1e' -or
         $Receipt.evidenceSha256 -isnot [string] -or $Receipt.evidenceSha256 -cnotmatch '\A[a-f0-9]{64}\z' -or
         $Receipt.evidenceReference -isnot [string] -or $Receipt.evidenceReference -cne ('sha256:' + $Receipt.evidenceSha256) -or
-        $Receipt.milepostSourceCommit -cne '954d8f701f2e37be51b276c93635b4c5f3bf357d' -or
-        $Receipt.safeharborSourceCommit -cne 'e9e3990c317d0229dcf624e7a538603a2f9810d4') { throw 'Backend attestation identity is invalid.' }
+        $Receipt.milepostSourceCommit -cne '336f5d5c10a86aea1be483b8e8c5bacd0030ec7f' -or
+        $Receipt.safeharborSourceCommit -cne '9c5e6b25728a2d4bb28ca8dcd52453155b1a506a') { throw 'Backend attestation identity is invalid.' }
     $verified = ConvertTo-PrivateUtcTimestamp $Receipt.verifiedAtUtc
     if ($verified -gt $Now -or ($Now - $verified).TotalHours -ge 24) { throw 'Backend attestation is future-dated or stale.' }
     # Structure/freshness/source pins only: no live backend or cross-repository CI
@@ -191,7 +191,7 @@ function Assert-PrivateCandidateSource($Policy, [string]$SourceRoot, [string]$Ar
         $gitArguments = @('-c','core.autocrlf=true','-c','core.eol=crlf','archive','--format=tar',"--output=$archive",'HEAD')
         if ($kind -ceq 'native') { $gitArguments += @('agent','tests/repo') }
         Get-PrivateGit $SourceRoot $gitArguments | Out-Null
-        $expected = if ($kind -ceq 'full') { (Get-PrivateReviewedSource 'milepost').sourceArchiveSha256 } else { '979d2b422924be5cb6346b3401180a46b0b8f29e350d5a19e4739af3348f5636' }
+        $expected = if ($kind -ceq 'full') { (Get-PrivateReviewedSource 'milepost').sourceArchiveSha256 } else { '2fa8d6658f7a09c12d75bd59cec002ae15ab2b2748b7517d421e8151c79b5b3d' }
         if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected) { throw 'Canonical source archive does not match review.' }
     }
 }
