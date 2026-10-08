@@ -158,6 +158,8 @@ approval 61 remains unchanged. PR #629 activates only the four signing fields
 using the root's 16:41:24.5726385 UTC evidence review and four-hour window.
 Private signing run 37812644920 passed. The coordinator independently verified
 the downloaded Full1.26.9 installer, native signatures/source versions and all
-eleven MSI payload files. Laptop staging remains pending; no physical laptop
-acceptance result is claimed. Original unknown outcomes, held security work and
-unresolved job 4446 remain untouched.
+eleven MSI payload files. The laptop staging owner created and verified
+`Westy-Full-1.26.9-37812644920.msi` in Downloads at 2026-10-08 17:12:48 UTC;
+no installer execution or physical acceptance result is claimed. PR #630 closes
+only the temporary signing activation. Original unknown outcomes, held security
+work and unresolved job 4446 remain untouched.

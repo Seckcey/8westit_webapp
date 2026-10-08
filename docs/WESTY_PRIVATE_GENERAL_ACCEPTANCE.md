@@ -10,7 +10,7 @@ merged at `fa9905052e9498d320c9503778ab4c1f880355d3` and
 Milepost run 37743425872 installed `ee65224dabeefe541cb00846e4867efbb916a0bc`,
 and Safeharbor installed `e4cadc52ee114f11c06002f428de7c45104d1ce7`. Original
 scheduled reports are active. The new private installer is signed and verified;
-laptop staging remains pending and no new laptop acceptance is claimed.
+laptop staging is complete and no new laptop acceptance is claimed.
 
 Current material approval 62 has its genuine supported-interface timestamp of
 **2026-10-08 16:19:48 UTC**. Both deployed backends passed actual bounded provider
@@ -24,8 +24,14 @@ existing signing authorization, separate from the genuine human decision.
 [PR #629](https://github.com/Seckcey/8westit_webapp/pull/629) activates only the
 four execution fields for this reviewed window. Candidate source and trust
 checks are unchanged. Existing unresolved work is retained, not cleared for
-signing. The verified artifact is recorded below; installer staging remains
-pending.
+signing. The verified artifact and actual laptop staging are recorded below.
+[PR #630](https://github.com/Seckcey/8westit_webapp/pull/630) returns
+`signingAuthorized=false` and the three execution fields to null after that run.
+Every other source, inventory, trust and workflow field is unchanged. Genuine
+review/approval times remain in Git history and retained artifact evidence;
+closure does not renew or erase them. The focused closed-policy checks passed
+193 assertions in each PowerShell runtime and eight workflow checks; the
+unchanged native/runtime suite was not repeated for closure.
 
 ### Verified private Full 1.26.9 artifact
 
@@ -53,6 +59,16 @@ cabinets, and the MSI hash remained unchanged. Retained root proof has SHA-256
 No installation, laptop command or live acceptance test was performed.
 The existing backup is accepted; Frankie owns installation and testing.
 The receipt retains `shippingRelease=false` and `installationAuthorized=false`.
+
+At **2026-10-08 17:12:48 UTC**, the existing laptop staging owner created
+`C:\Users\FrankGonzalez\Downloads\Westy-Full-1.26.9-37812644920.msi` on
+**8WV-FRANKIE**. The actual completed transfer receipt reports 114180096 bytes,
+the exact MSI hash above, and the valid timestamped current 8 West signature.
+Older installers were preserved and the file was not executed. The root retained
+the completed operation receipt with SHA-256
+`b6e568f688d155b1fe81499a53be6d769d4f4e5967b93e8e35b928392bb01a68`.
+The staging owner returned to idle hold. Installation and all live laptop tests
+remain Frankie's responsibility.
 
 The command-startup correction and factual documentation in PR #627 are merged
 at `51913acb9030095d85949aed08ecbd6dfc0e3882`. Full hosted run 37739704678 passed
