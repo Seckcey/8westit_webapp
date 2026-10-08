@@ -1,6 +1,34 @@
 # Private general-runtime signing admission
 
-**Current admission boundary:** the source policy admits the frozen 1.26.8 /
+**Current prepared admission:** [PR #626](https://github.com/Seckcey/8westit_webapp/pull/626)
+pins the documented 1.26.9 / companion 0.1.5 local-control source in
+[the capability contract](WESTY_LOCAL_CONTROL.md). Milepost source is
+`233c69e25b65c5afbbdd32e14b53de0d8531d29b`; Safeharbor source is
+`e9e3990c317d0229dcf624e7a538603a2f9810d4`. Functional PRs #625 and #184 are
+merged at `fa9905052e9498d320c9503778ab4c1f880355d3` and
+`e4cadc52ee114f11c06002f428de7c45104d1ce7` respectively. Deployment and a new
+signed installer remain pending; no new laptop acceptance is claimed.
+
+The closed adaptation preserves all private/main-only source and trust checks.
+Its complete inventory covers 142 Milepost paths, 65 ancestry records and 17
+merges, plus 44 Safeharbor paths, ten ancestry records and two merges. The native
+archive is `5047b12158bc56d9f95d5659291d834e61bc2ca47420e270a4ac69ac7cd6afc3`.
+Worker evidence passed 191 hermetic policy checks in both PowerShell runtimes,
+eight workflow checks and actual raw-source/delta/ancestry/archive verification.
+`signingAuthorized` is false and the other three activation fields are null.
+Root must review new actual backend/source/schema, provider connection, current
+material approval, actor binding, authenticated service and cleanup evidence
+before a separately recorded activation. Genuine original approvals retain their
+times; the historical evidence below does not attest this new source.
+
+Frankie accepts the existing working backup and owns installation and all
+post-release testing. No new pre-update backup, separate verification or repeated
+broad laptop test suite is required. Private signing/staging does not publish to
+the fleet or alter held security work, unknown records or unresolved job4446.
+
+## Historical 1.26.8 admission and execution
+
+The preceding source policy admitted the frozen 1.26.8 /
 companion 0.1.4 acceptance repair described in
 [the repair evidence](WESTY_ACCEPTANCE_FAILURES.md). Its private installer is verified,
 and the temporary signing activation is returned to the closed state.
@@ -50,7 +78,7 @@ checks. CI uses
 synthetic approvals only inside refusal tests. No test enables the committed policy,
 obtains an OIDC signing identity, installs certificates, or dispatches signing.
 
-## Current 1.26.8 backend evidence
+## Historical 1.26.8 backend evidence
 
 [Milepost PR #621](https://github.com/Seckcey/8westit_webapp/pull/621) and
 [Safeharbor PR #183](https://github.com/Seckcey/8_west_helpdesk/pull/183) passed their
@@ -93,7 +121,7 @@ created an empty file where the receiver expects a directory. Root preserved its
 own file as evidence and retried only the failed normal deployment job. This
 recovery does not authorize removal of another operation's lock.
 
-## Exact source boundary
+## Historical 1.26.8 exact source boundary
 
 | Source | Reviewed baseline | Frozen candidate | Changed paths |
 |---|---|---|---:|
