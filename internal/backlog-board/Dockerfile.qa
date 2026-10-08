@@ -1,0 +1,9 @@
+FROM node:24-alpine
+RUN apk add --no-cache chromium
+WORKDIR /board
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts
+COPY . .
+RUN npm test && npm run build
+ENV PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium
+CMD ["npm", "run", "test:ui"]

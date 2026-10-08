@@ -1,0 +1,9 @@
+:root {
+  --font: "Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif;
+  --mono: "Cascadia Code", Consolas, "Liberation Mono", monospace;
+  --ink: #142448;
+  --muted: #7786a1;
+  --canvas: #f6f8fc;
+  --line: #e0e7f1;
+  --blue: #0868f5;
+}
