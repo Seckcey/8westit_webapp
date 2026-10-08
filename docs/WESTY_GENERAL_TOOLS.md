@@ -130,12 +130,19 @@ Milepost MySQL assertions and 373 cumulative Safeharbor control assertions on
 isolated Coastline resources. The Windows companion Release build passed with
 zero warnings and errors. These are source checks, not signed installation or
 physical device acceptance.
-Hosted Windows execution and release-owner integration/signing are separate gates.
+Hosted Windows launch passed at frozen source
+`03ef3a0facff47b1b40d0881306b46db6dc07db3`, paired with merged Safeharbor
+`74e36c17942103227e6e6f144adfaaf6e9a921f8`. Full Milepost CI and release-owner
+integration/signing remain separate gates.
 The production-assembly Windows fixture now checks that passive monitor types are
 absent and exercises the actual Take control button and hotkey handler. The private
-signing allowlist must be refreshed for the new browser helper and deleted passive
-monitor files in the separately owned signing handoff; this patch does not change
-that policy or sign a package. No new laptop acceptance was run. Frankie
+signing policy now binds the exact new source pair and remains disabled with null
+execution/readiness/expiry fields. Its closed inventory includes the new browser
+helper and exact passive-hook removal; both hook files must be absent from the
+candidate tree and checkout. The [private preparation record](WESTY_PRIVATE_GENERAL_ACCEPTANCE.md)
+contains the source hashes and 216 policy/eight workflow check evidence. Fresh
+paired readiness, signing and physical acceptance remain pending. No new laptop
+acceptance was run. Frankie
 reported temporary-file cleanup **passed**; browser navigation and the Notepad
 edit **failed** in the October 8 owner run. Those results are additive to the
 earlier 1.26.9 failures and the frozen 21:10:33 UTC checkpoint, not replacements.
