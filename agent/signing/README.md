@@ -101,28 +101,32 @@ portal path invalidates the signature. A signing run does not authorize delivery
 `sign-private-acceptance.yml` is a separate manual, main-only supply lane for
 **8WV-FRANKIE**, not a release or installation workflow. The main-controlled
 `private-acceptance-allowlist.json` defaults to `signingAuthorized: false`.
-Schema 2 admits only Milepost `8b3799ff1a46871908ca4876652a34253209bd08`
+Schema 2 admits only Milepost `96a758c888bd324d0be1769437255d89f4808b2b`
 against baseline `054210ee23b012eebfc807793c1643bba8faf363`, paired with Safeharbor
-`c7c87f2a59e29cdd76e0a2c63a0bdd95c6bdbd26` against
-`e8009b62e9807296670f38727d4778f9d442bb51`. Trusted checker constants pin all 120
-and 28 path/blob/mode/size/digest records, the complete reviewed multi-commit and
+`1da4f750eb5aeb4581bddc96957fdca445132596` against
+`e8009b62e9807296670f38727d4778f9d442bb51`. Trusted checker constants pin all 134
+and 41 path/blob/mode/size/digest records, the complete reviewed multi-commit and
 merge ancestry, raw deltas and full archives. The actual Milepost native archive
 is separately measured. Exact review archive bytes use explicit
 `core.autocrlf=true` and `core.eol=crlf`; Git blob hashes retain original bytes.
-The admitted versions are agent 1.26.7, MSI 1.26.7.0 and companion 0.1.3.
-All forty Milepost ancestry records, including nine merges and intervening signing
-policy repairs, are retained. The earlier 1.26.6 candidate `ae18462e` and
+The admitted versions are agent 1.26.8, MSI 1.26.8.0 and companion 0.1.4.
+All 52 Milepost ancestry records, including thirteen merges and intervening signing
+policy repairs, are retained; Safeharbor includes six records and one merge.
+The earlier 1.26.7 candidate `8b3799ff`, 1.26.6 candidate `ae18462e` and
 `a0b53d50` over `e68b28ab` fourteen-file candidate are historical;
 their receipts are not rewritten or reused as this candidate's acceptance.
 See [the complete general-runtime private contract](../../docs/WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
 Public targets, pins and delivery remain unchanged by this lane.
 
-Private run [37681533788](https://github.com/Seckcey/8westit_webapp/actions/runs/37681533788)
+Historical 1.26.7 private run [37681533788](https://github.com/Seckcey/8westit_webapp/actions/runs/37681533788)
 succeeded, and the coordinator independently verified the downloaded artifact,
-source archives, signatures and all eleven MSI payloads. This closure returns the
-four activation fields to false/null. The original 2026-10-07 20:06:01 UTC execution
+source archives, signatures and all eleven MSI payloads. The current 1.26.8 source
+adaptation retains all four activation fields at false/null. The original 1.26.7
+2026-10-07 20:06:01 UTC execution
 review, 2026-10-08 00:06:01 UTC expiry and 19:58:42 UTC backend verification remain
-in the signed-run receipt and Git history. Closure does not renew those records.
+in the signed-run receipt and Git history. Those records do not authorize 1.26.8;
+the release owner must retain fresh paired-backend evidence and separately review
+an actual execution window for this source pair.
 See the complete contract above for the verified artifact identities and separate
 CI, staging and user-owned installation status.
 

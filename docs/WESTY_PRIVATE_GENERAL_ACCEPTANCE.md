@@ -1,11 +1,12 @@
 # Private general-runtime signing admission
 
-**Current admission boundary:** the closed policy below records the previously
-signed 1.26.7 source. The proposed 1.26.8 / companion 0.1.4 acceptance repair is
-tracked in [the repair evidence](WESTY_ACCEPTANCE_FAILURES.md) and is not admitted
-by these historical inventories or receipts. A separately reviewed source-pair
-adaptation, current backend evidence and execution window are required before
-signing that candidate. Genuine standing approvals keep their original times.
+**Current admission boundary:** the source policy admits the frozen 1.26.8 /
+companion 0.1.4 acceptance repair described in
+[the repair evidence](WESTY_ACCEPTANCE_FAILURES.md), with signing disabled.
+Its new inventories and independent checker constants bind the exact pair below.
+The release owner must retain current paired-backend evidence and review an actual
+execution window before enabling signing. Genuine standing approvals keep their
+original times. The signed 1.26.7 artifact and its receipts remain historical.
 
 This separate main-controlled adaptation admits one reviewed functional source pair
 for a private Full installer on **8WV-FRANKIE**. It does not modify that product
@@ -13,32 +14,29 @@ candidate, authorize installation, publish a release, or change a fleet target.
 Historical private acceptance records and their original source identities remain
 unchanged.
 
-The ordinary-session launch repair is frozen at
-`8b3799ff1a46871908ca4876652a34253209bd08`: agent **1.26.7**,
-MSI **1.26.7.0**, companion **0.1.3**. This separate admission updates the complete
+The acceptance repair is frozen at
+`96a758c888bd324d0be1769437255d89f4808b2b`: agent **1.26.8**,
+MSI **1.26.8.0**, companion **0.1.4**. This separate admission updates the complete
 ordered raw delta, ancestry, per-file inventory and full/native archive digests,
 the independently reviewed checker constants and the literal workflow checkouts
-together. It includes every intervening signing-policy change; it does not reuse
-the earlier 105-path inventory. The unchanged Safeharbor source was independently
-remeasured. The coordinator must supply a truthful current readiness record bound
+together. It includes every intervening signing-policy change and the complete
+repair delta from the existing baselines. Both repositories were independently
+remeasured from Git objects; the previous inventories and archives were reproduced
+before regeneration. The coordinator must supply a truthful current readiness record bound
 to the newly reviewed pair. Genuine standing human and AI
 material approvals retain their original provenance and times when their scope
 and material fingerprint are unchanged. New coordinator source, execution and
 readiness timestamps must record actual reviews; never rewrite an old receipt or
 invent a fresh human decision. Signing activation remains a distinct
-release-owner action under the existing authorization. This admission was prepared
-and independently reviewed with activation closed before the execution review below.
+release-owner action under the existing authorization. This admission is prepared
+with activation closed for normal review, CI and integration.
 
-The policy is returned to `signingAuthorized: false` with
-`executionApproval`, `backendReadyReceipt` and `expiresAtUtc` all null after the
-verified private run below. The reviewed window originally authorized only this
-frozen pair from **2026-10-07 20:06:01 UTC** to **2026-10-08 00:06:01 UTC**.
-The approval is the coordinator's actual exact-source
-and execution review under Frankie's standing release/repair authorization;
-it is not a new human approval timestamp. Its backend attestation records actual
-verification at **2026-10-07 19:58:42 UTC** and the exact candidate pair. Those
-original records remain in the signed-run receipt and Git history; closure does
-not renew approval or readiness. Any future dispatch requires a separately
+The policy retains `signingAuthorized: false` with `executionApproval`,
+`backendReadyReceipt` and `expiresAtUtc` all null. The historical 1.26.7 window
+ran from **2026-10-07 20:06:01 UTC** to **2026-10-08 00:06:01 UTC** and its backend
+attestation records **2026-10-07 19:58:42 UTC**. Those genuine records remain in
+the old signed-run receipt and Git history, bound to the old pair; they are not
+reused as this candidate's approval or readiness. Any dispatch requires a separately
 reviewed active window and the normal review, CI, merge, live-main and private-lane
 checks. CI uses
 synthetic approvals only inside refusal tests. No test enables the committed policy,
@@ -48,25 +46,31 @@ obtains an OIDC signing identity, installs certificates, or dispatches signing.
 
 | Source | Reviewed baseline | Frozen candidate | Changed paths |
 |---|---|---|---:|
-| Milepost | `054210ee23b012eebfc807793c1643bba8faf363` | `8b3799ff1a46871908ca4876652a34253209bd08` | 120 |
-| Safeharbor | `e8009b62e9807296670f38727d4778f9d442bb51` | `c7c87f2a59e29cdd76e0a2c63a0bdd95c6bdbd26` | 28 |
+| Milepost | `054210ee23b012eebfc807793c1643bba8faf363` | `96a758c888bd324d0be1769437255d89f4808b2b` | 134 |
+| Safeharbor | `e8009b62e9807296670f38727d4778f9d442bb51` | `1da4f750eb5aeb4581bddc96957fdca445132596` | 41 |
 
-The candidate declares agent **1.26.7**, MSI **1.26.7.0**, and companion **0.1.3**.
+The candidate declares agent **1.26.8**, MSI **1.26.8.0**, and companion **0.1.4**.
 Actual executable ProductVersion must also include the exact Milepost commit.
 
-The complete Milepost ancestry contains forty ordered records and nine merges.
+The complete Milepost ancestry contains 52 ordered records and thirteen merges.
 Its canonical evidence uses these exact SHA-256 values:
 
 | Evidence | SHA-256 |
 |---|---|
-| Raw delta | `6f2f414c4fc8873d0ae44b590cc8328e051895a6abb49800ee19741744ec6f12` |
-| Ancestry | `a43ebb0eb9a465538b7816fb76f6e6b6297b700920d65ddb75b69f39e406d9aa` |
-| Per-file inventory | `71fba9c689522c4761bfe0a0ddf4fee03017960b08034be2c5498926d52e63f5` |
-| Full source archive | `759fdda3a7e006e57caffe24a908afa1dd7038502dad45060949d2f0a1e7f29f` |
-| Native source archive | `729eaa5b19db3c26387d8cae1bd7fe7b6e326680c2b083f25de40cb95bbfe5f2` |
+| Raw delta | `60f348255c82e3145a52b3b4a2aa6fbe5cf60b1a87900f5719d908925b7b4b06` |
+| Ancestry | `201aa81c55ad0e1260091220c6a03067d2d1c0629118c8a97bbb15742ecec126` |
+| Per-file inventory | `86a9244af6115e3d8943e1a3f8c80d999140dc58c10009b3c6aaa75801714e7c` |
+| Full source archive | `51d8900b8db7a726ddaa79c4c0c8f45a4ac8346c37a062907114f755de86ff25` |
+| Native source archive | `baeecf1cb2b4665c128affd0f13760304b87205cb6308129287cd1948830243e` |
 
-Safeharbor retains all 28 records and full source archive
-`744ab0c9821aa8a133b551bfe741e4429a7840f5eb936aa608699115a99f7ca1`.
+Safeharbor contains 41 changed paths, six ordered ancestry records and one merge:
+
+| Evidence | SHA-256 |
+|---|---|
+| Raw delta | `4d0836fcedc06c28274a28a1d54543fe6cdecf5156179fc502287951ebea6d3b` |
+| Ancestry | `cb5e2803e85c64c401b16a1ac9fc727c24efe845c91f3fb0f720541d058d74a9` |
+| Per-file inventory | `b3808061a3e297cf1f71d56c20a3e6fa9b6c84e418a5e052f651fd290aa0cf61` |
+| Full source archive | `4c1a62901d916fa62ccc0cf96e09bbc4965e701446986ea658bbd3156c90454f` |
 
 `Test-PrivateAcceptanceCandidate.ps1` contains trusted constants independent of
 the mutable JSON policy: repository, base/head, counts, complete raw Git delta,
@@ -226,7 +230,23 @@ checks still run after the payload comparison.
 
 ## Validation
 
-The 1.26.7 admission passed 181 policy refusal checks, 47 payload checks and
+The closed 1.26.8 adaptation passed 186 policy refusal checks, 47 payload checks
+and 44 runtime checks on both Windows PowerShell 5.1 and PowerShell 7.6.5.
+Eight Node workflow tests and nineteen documentation/hygiene checks passed.
+Actual clean frozen-source checks regenerated and matched the Milepost full and
+native archives in both PowerShell runtimes with signing disabled. The complete
+Safeharbor inventory and archive were separately measured from its exact Git
+objects. These checks do not claim a new live backend attestation, a signed
+1.26.8 artifact, or installed endpoint acceptance.
+
+The refusal fixtures reject the 1.26.7 and 1.26.6 candidates, old versions and
+old backend bindings, as well as omission of an intervening signing-policy path
+even when mutable inventory digests are recomputed. The missing-parent fixture
+removes a parent from each of the thirteen actual Milepost merges and requires
+refusal for every case. Existing signature, runtime, cabinet, private-device,
+manual-main, authorization-window and concurrency checks remain in place.
+
+Historically, the 1.26.7 admission passed 181 policy refusal checks, 47 payload checks and
 47 runtime checks on both Windows PowerShell 5.1 and PowerShell 7. Runtime checks
 included the retained signed executable and both exact notice forms. Eight Node
 workflow tests and nineteen documentation/hygiene checks passed. Actual clean
@@ -235,12 +255,6 @@ PowerShell runtimes, with activation disabled; they also validated the genuine
 source-bound backend attestation's structure and current age without fetching or
 claiming new live backend proof. Source inventories independently matched the
 coordinator's review.
-
-The refusal fixtures explicitly reject the previous candidate, its old versions
-or backend binding, and omission of an intervening signing-policy path even when
-the mutable inventory digests are recomputed. The expanded ancestry changes the
-position of merge records; the missing-parent fixture now removes a parent from
-each of the nine actual merges and requires refusal for every case.
 
 The historical 1.26.6 frozen product passed full manual CI
 [37594991505](https://github.com/Seckcey/8westit_webapp/actions/runs/37594991505):
