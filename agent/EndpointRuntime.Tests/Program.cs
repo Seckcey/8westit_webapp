@@ -764,6 +764,7 @@ internal static class Program
                 Grant("Write-Output 'parallel-one-ready'; Start-Sleep -Seconds 90", root, renewable: true, timeoutSeconds: 0),
                 Grant("Write-Output 'parallel-two-ready'; Start-Sleep -Seconds 90", root, renewable: true, timeoutSeconds: 0) });
             var ready = new HashSet<string>(); var parallelReady = new TaskCompletionSource<bool>(); var parallelStarts = 0;
+            var parallelProgress = new Dictionary<string, TerminalProgress>();
             using (var parallel = new TerminalPeer(args[0], Path.Combine(root, "parallel"), (operation, data, token) =>
             {
                 if (operation == "terminal_poll") return Task.FromResult(new TerminalReply { State = "claimed", Grant = concurrentGrants.Dequeue() });
@@ -771,14 +772,25 @@ internal static class Program
                 if (operation == "terminal_stop") return Task.FromResult(new TerminalReply { State = "stopped" });
                 var fields = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(new JavaScriptSerializer().Serialize(data));
                 var progress = new JavaScriptSerializer().ConvertToType<TerminalProgress>(fields["progress"]);
+                lock (ready) parallelProgress[progress.action_id] = progress;
                 if (progress.stdout.Contains("-ready")) lock (ready) { ready.Add(progress.action_id); if (ready.Count == 2) parallelReady.TrySetResult(true); }
                 return Task.FromResult(new TerminalReply { State = progress.state });
             }))
             {
+                var parallelWatch = Stopwatch.StartNew();
                 var first = parallel.RunOnce(null, null, CancellationToken.None);
                 var second = parallel.RunOnce(null, null, CancellationToken.None);
                 var bothRunning = await Task.WhenAny(parallelReady.Task, Task.Delay(15000)) == parallelReady.Task;
-                var activeCount = parallel.ActiveCount; parallel.Stop();
+                var activeCount = parallel.ActiveCount;
+                lock (ready)
+                {
+                    ThreadPool.GetMinThreads(out var workerThreads, out var ioThreads);
+                    Console.WriteLine("Synthetic peer concurrency before Stop: " + new JavaScriptSerializer().Serialize(new {
+                        bothRunning, activeCount, parallelStarts, ready = ready.Count, first = first.Status.ToString(), second = second.Status.ToString(),
+                        elapsedMs = parallelWatch.ElapsedMilliseconds,
+                        processors = Environment.ProcessorCount, workerThreads, ioThreads, progress = parallelProgress.Values.ToArray() }));
+                }
+                parallel.Stop();
                 await Task.WhenAll(first, second);
                 Check(bothRunning && activeCount == 2 && parallelStarts == 2, "two independent real processes run concurrently through one Companion peer");
                 Check(parallel.ActiveCount == 0 && parallel.Current == null && first.Result != "completed" && second.Result != "completed",
