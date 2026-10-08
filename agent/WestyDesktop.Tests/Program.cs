@@ -29,33 +29,69 @@ internal static class Program
     { var gate = Started(); var action = Action(); var observed = Observation(); change(action, observed);
       Check(gate.Validate(action, observed, Now, false) == reason, reason); }
 
+    private sealed class BrowserNode : IBrowserAddressNode
+    {
+        public string Role { get; set; } = "ControlType.Pane";
+        public string Id { get; set; } = "";
+        public string ClassName { get; set; } = "";
+        public bool Visible { get; set; } = true;
+        public string Value { get; set; }
+        public IEnumerable<IBrowserAddressNode> Children { get; set; } = Array.Empty<IBrowserAddressNode>();
+    }
+    private static void BrowserAddressCases()
+    {
+        var address = new BrowserNode { Role = "ControlType.Edit", Id = "view_1022", Value = "example.com/help" };
+        var document = new BrowserNode { Role = "ControlType.Document", Id = "RootWebArea", Value = "https://example.com/help" };
+        var root = new BrowserNode { Children = new[] { address, document } };
+        var read = BrowserAddress.Read(root, true, () => true);
+        Check(read.Origin == "https://example.com" && read.Url == document.Value, "actual document URL recovers scheme-elided omnibox without inventing HTTPS");
+        document.Value = "http://localhost:8080/help";
+        Check(BrowserAddress.Read(root, true, () => true).Origin == "http://localhost:8080", "actual HTTP and port survive address acquisition");
+        Check(BrowserAddress.Read(root, false, () => true).Reason == "browser_origin_unavailable", "legacy HTTPS origin scope is not widened");
+        address.Value = "https://typed-but-not-visited.example";
+        Check(BrowserAddress.Read(root, true, () => true).Url == document.Value, "editable address is not proof that navigation happened");
+        var spoof = new BrowserNode { Role = "ControlType.Edit", Id = "view_1022", Value = "https://evil.example" };
+        document.Children = Enumerable.Repeat<IBrowserAddressNode>(spoof, 500);
+        Check(BrowserAddress.Read(root, true, () => true).Url == document.Value, "large page and spoofed address IDs cannot starve or replace browser metadata");
+        root.Children = new[] { new BrowserNode { Role = "ControlType.Document", Children = new[] { spoof } } };
+        Check(BrowserAddress.Read(root, true, () => true).Reason == "browser_origin_unavailable", "page-created address control is never trusted");
+        address.Id = "changed-by-browser"; address.Role = "ControlType.ComboBox"; address.Value = "https://example.com/current";
+        root.Children = new[] { new BrowserNode { Role = "ControlType.ToolBar", Children = new[] { address } } };
+        Check(BrowserAddress.Read(root, true, () => true).Url == address.Value, "browser toolbar address supports changed ID and combobox role");
+        address.Value = "example.com/current";
+        Check(BrowserAddress.Read(root, true, () => true).Reason == "browser_origin_unavailable", "scheme-less display alone never fabricates an origin");
+        address.Id = "addressEditBox"; address.Value = "";
+        Check(BrowserAddress.Read(root, true, () => true).Origin == "browser:blank", "verified empty address bar permits existing new-tab navigation");
+        address.Id = "search";
+        Check(BrowserAddress.Read(root, true, () => true).Reason == "browser_origin_unavailable", "empty unrelated toolbar field is not a blank browser tab");
+        document.Value = "https://safeharbor.8westit.com/portal/westy.php"; root.Children = new[] { document };
+        Check(BrowserAddress.Read(root, true, () => true).Reason == "controller_surface", "controller document stays excluded even when its address bar is elided");
+        document.Value = "https://example.com"; document.Visible = false;
+        Check(BrowserAddress.Read(root, true, () => true).Reason == "browser_origin_unavailable", "hidden document is not the current browser surface");
+        document.Visible = true;
+        Check(BrowserAddress.Read(root, true, () => false).Reason == "inactive", "explicit Stop during acquisition cannot produce usable browser facts");
+        root.Children = Enumerable.Repeat<IBrowserAddressNode>(document, 500);
+        Check(BrowserAddress.Read(root, true, () => true).Reason == "browser_origin_unavailable", "truncated browser-chrome discovery never asserts unique URL authority");
+    }
+
     private static async Task Main()
     {
-        var takeover = new TakeoverInput();
-        Check(takeover.Mouse(0x200, 10, 20, 0, false), "unknown baseline fails closed");
-        takeover.Begin(true, 10, 20, new[] { 1, 13 });
-        Check(!takeover.Mouse(0x200, 10, 20, 0, false), "window activation stationary mouse event is not takeover");
-        Check(!takeover.Mouse(0x202, 10, 20, 0, false), "pre-activation held button release is consumed once");
-        Check(takeover.Mouse(0x202, 10, 20, 0, false), "later button release stops");
-        Check(!takeover.Keyboard(0x101, 13, false), "pre-activation held key release is consumed once");
-        Check(takeover.Keyboard(0x101, 13, false), "later key release stops");
-        Check(takeover.Keyboard(0x100, 13, false), "first key press stops without a grace period");
-        Check(takeover.Mouse(0x200, 11, 20, 0, false), "one pixel of real movement stops immediately");
-        foreach (var message in new[] { 0x201, 0x204, 0x207, 0x20A, 0x20E, 0x20B, 0x999 })
-            Check(takeover.Mouse(message, 10, 20, 0, false), "button wheel or ambiguous input stops immediately");
-        Check(!takeover.Mouse(0x200, 30, 40, 0, true), "own injected movement updates cursor baseline");
-        Check(!takeover.Mouse(0x200, 30, 40, 0, false), "stationary followup to own movement is harmless");
-        Check(takeover.Mouse(0x200, 30, 41, 0, false), "real movement after own injection still stops");
-        takeover.Begin(false, 30, 40, null);
-        Check(takeover.Keyboard(0x101, 13, false), "unavailable baseline cannot ignore a release");
-        var activation = new SessionGate(); var baselines = 0;
-        activation.StartingInputObservation += () => { Check(!activation.ObservingOrActing, "baseline precedes active input authority"); baselines++; };
+        BrowserAddressCases();
+        foreach (var reason in new[] { "native_stop", "user_took_over" })
+            Check(CompanionLaunch.PausesNewWork(reason) && CompanionLaunch.StopsAllWork(reason), "explicit control ends all work and pauses new requests: " + reason);
+        foreach (var reason in new[] { "stopped", "result_unknown", "support_busy", "action_expired" })
+            Check(!CompanionLaunch.PausesNewWork(reason) && !CompanionLaunch.StopsAllWork(reason), "task ending does not pause independent computer work: " + reason);
+        foreach (var reason in new[] { "desktop_locked", "session_unavailable", "connection_lost", "companion_closed" })
+            Check(!CompanionLaunch.PausesNewWork(reason) && CompanionLaunch.StopsAllWork(reason), "actual session loss cancels work without fabricating a user pause: " + reason);
+        foreach (var reason in new[] { "observation_busy", "observation_timeout", "observation_cancelled", "select_window_first" })
+            Check(CompanionLaunch.TemporaryObservationFailure(new InvalidOperationException(reason)), "bounded read can recover without abandoning the task: " + reason);
+        Check(!CompanionLaunch.TemporaryObservationFailure(new InvalidOperationException("unauthorized")), "actual authority loss is not a recoverable accessibility read");
+        Check(!CompanionLaunch.ReportsNativeStop("stopped") && !CompanionLaunch.ReportsNativeStop("task_expired"), "server completion and expiry cannot be rewritten as a new native Stop");
+        Check(CompanionLaunch.ReportsNativeStop("native_stop") && CompanionLaunch.ReportsNativeStop("desktop_locked"), "explicit Stop and actual desktop loss still report to the server");
+        var activation = new SessionGate();
         activation.StartFromHumanConsent(Grant(), "123", 45, Now);
-        activation.BeginHumanReview(); activation.EndHumanReview();
-        Check(baselines == 2, "activation and review completion synchronously capture baselines");
-        var unavailable = new SessionGate(); unavailable.StartingInputObservation += () => throw new InvalidOperationException("baseline");
-        try { unavailable.StartFromHumanConsent(Grant(), "123", 45, Now); } catch (InvalidOperationException) { }
-        Check(!unavailable.Active, "failed baseline cannot activate input authority");
+        activation.BeginHumanReview(); Check(!activation.CanObserve(Now), "explicit review still suspends observation");
+        activation.EndHumanReview(); Check(activation.CanObserve(Now), "review completion preserves the task without a passive input monitor");
         var lifetime = new PairingLifetime(Id('a'), Now + 100, Now);
         ConnectionLease connectionLease(long expires = Now + 1800) => new ConnectionLease { version = 1, pairing_id = Id('a'), expires_at = expires, server_unix_ms = Now * 1000 };
         lifetime.Accept(connectionLease(), Now, 100);

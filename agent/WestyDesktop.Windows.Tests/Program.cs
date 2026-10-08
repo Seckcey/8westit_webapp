@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Threading;
@@ -84,45 +83,43 @@ internal static class Program
 
     private static int TakeoverCallbacks(string executable)
     {
-        // Load the built production monitor and gate, without starting the app,
-        // network, broker, service, window control, or injecting any OS input.
+        // Keep the existing CI entrypoint, but exercise explicit production
+        // controls. No passive hooks or injected mouse/keyboard input are used.
         var assembly = Assembly.LoadFrom(Path.GetFullPath(executable));
         var gateType = assembly.GetType("EightWest.Desktop.SessionGate", true);
-        var monitorType = assembly.GetType("EightWest.Desktop.UserTakeoverMonitor", true);
+        Check(assembly.GetType("EightWest.Desktop.UserTakeoverMonitor", false) == null,
+            "production has no passive mouse/keyboard takeover monitor");
+        Check(assembly.GetType("EightWest.Desktop.TakeoverInput", false) == null,
+            "production has no passive input cancellation classifier");
         var grantType = assembly.GetType("EightWest.Desktop.DesktopGrant", true);
         var gate = Activator.CreateInstance(gateType);
-        using (var monitor = (IDisposable)Activator.CreateInstance(monitorType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-            null, new[] { gate }, null))
+        var grant = Activator.CreateInstance(grantType);
+        Action<string, object> set = (name, value) => grantType.GetProperty(name).SetValue(grant, value);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        set("contract", assembly.GetType("EightWest.Desktop.DesktopContract", true).GetField("ControlVersion").GetRawConstantValue());
+        foreach (var name in new[] { "session_id", "task_id", "conversation_id", "epoch" }) set(name, Guid.NewGuid().ToString("N"));
+        set("origin_channel", "companion"); set("subject", "t1u2"); set("display_name", "Synthetic user");
+        set("device_name", "Synthetic explicit control test"); set("intent", "Test deliberate Stop without controlling anything");
+        set("expires_at", now + 60); set("allowed_origins", new string[0]);
+        Action start = () => gateType.GetMethod("StartAuthorizedTask").Invoke(gate, new[] { grant, (object)now });
+        Func<bool> active = () => (bool)gateType.GetProperty("Active").GetValue(gate);
+        var barType = assembly.GetType("EightWest.Desktop.ControlBar", true);
+        Action stop = () => gateType.GetMethod("Stop").Invoke(gate, new object[] { "native_stop" });
+        using (var bar = (Form)Activator.CreateInstance(barType, new object[] { stop }))
         {
-            var grant = Activator.CreateInstance(grantType);
-            Action<string, object> set = (name, value) => grantType.GetProperty(name).SetValue(grant, value);
-            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            set("contract", assembly.GetType("EightWest.Desktop.DesktopContract", true).GetField("ControlVersion").GetRawConstantValue());
-            foreach (var name in new[] { "session_id", "task_id", "conversation_id", "epoch" }) set(name, Guid.NewGuid().ToString("N"));
-            set("origin_channel", "companion"); set("subject", "t1u2"); set("display_name", "Synthetic user");
-            set("device_name", "Synthetic monitor test"); set("intent", "Test input classification without controlling anything");
-            set("expires_at", now + 60); set("allowed_origins", new string[0]);
-            Action start = () => gateType.GetMethod("StartAuthorizedTask").Invoke(gate, new[] { grant, (object)now });
-            Func<bool> active = () => (bool)gateType.GetProperty("Active").GetValue(gate);
-            var mouse = monitorType.GetMethod("Mouse", BindingFlags.Instance | BindingFlags.NonPublic);
-            Action<int, NativeMethods.MouseHook> deliver = (message, sample) =>
-            {
-                var memory = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(NativeMethods.MouseHook)));
-                try { Marshal.StructureToPtr(sample, memory, false); mouse.Invoke(monitor, new[] { (object)0, new IntPtr(message), memory }); }
-                finally { Marshal.FreeHGlobal(memory); }
-            };
-            Check(NativeMethods.GetCursorPos(out var cursor), "actual Windows cursor baseline is available");
-            start(); Check(active(), "production monitor captures a baseline before activating the production gate");
-            deliver(0x200, new NativeMethods.MouseHook { Point = cursor });
-            Check(active(), "production hook callback ignores a stationary activation mouse event");
-            deliver(0x200, new NativeMethods.MouseHook { Point = new NativeMethods.Point { X = cursor.X + 1, Y = cursor.Y } });
-            Check(!active() && (string)gateType.GetProperty("LastReason").GetValue(gate) == "user_took_over", "one-pixel changed hook input immediately stops the production gate");
-            start(); deliver(0x20A, new NativeMethods.MouseHook { Point = cursor });
-            Check(!active(), "wheel input immediately stops the production gate");
-            start(); deliver(0x201, new NativeMethods.MouseHook { Point = cursor });
-            Check(!active(), "new button input immediately stops the production gate");
+            start(); bar.Show(); Application.DoEvents();
+            Check(active(), "opening the production control bar does not stop its grant");
+            var button = (Button)bar.Controls[0];
+            Check(button.Text.StartsWith("Take control"), "the explicit takeover control is visible");
+            button.PerformClick();
+            Check(!active() && (string)gateType.GetProperty("LastReason").GetValue(gate) == "native_stop",
+                "the production Take control button ends the grant explicitly");
+            start();
+            var hotkey = Message.Create(bar.Handle, 0x0312, new IntPtr(1), IntPtr.Zero);
+            barType.GetMethod("WndProc", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(bar, new object[] { hotkey });
+            Check(!active(), "the explicit registered hotkey path still ends control");
         }
-        Console.WriteLine("PASS " + assertions + " Windows production takeover callback assertions (no injected OS input)");
+        Console.WriteLine("PASS " + assertions + " Windows production explicit takeover assertions (no injected OS input)");
         return 0;
     }
 

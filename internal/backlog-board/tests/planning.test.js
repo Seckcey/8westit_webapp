@@ -32,6 +32,18 @@ test('manual planning completion survives a round trip without changing source o
   assert.equal(materialize(edited).length, 13);
 });
 
+test('owner follow-up is additive and does not upgrade the historical readiness checkpoint', () => {
+  assert.equal(checkpoint.at, '2026-10-08T21:10:33Z');
+  assert.equal(checkpoint.version, '1.26.10');
+  assert.deepEqual(findings.slice(0, 7).map(item => item.id), ['WB-001', 'WB-002', 'WB-003', 'WB-004', 'WB-005', 'WB-006', 'Owner report · 1.26.9']);
+  assert.deepEqual(findings.slice(7).map(item => item.id), ['WB-007', 'WB-008', 'WB-009', 'WB-010']);
+  assert.match(findings.find(item => item.id === 'WB-007').meaning, /test was not repeated/);
+  assert.match(findings.find(item => item.id === 'WB-008').meaning, /not an exact operation timestamp/);
+  assert.match(findings.find(item => item.id === 'WB-009').meaning, /do not prove Notepad launched/);
+  assert.match(findings.find(item => item.id === 'WB-010').result, /any MSP or client/);
+  assert.equal(checkpoint.tiers.find(([name]) => name === 'Laptop acceptance')[1], 'Open');
+});
+
 test('rejects source mutation, unknown IDs, invalid status, and incompatible snapshots', () => {
   for (const bad of [
     { ...emptyPlan(), overrides: { 'MP-PRE-001': { outcome: 'overwrite' } } },

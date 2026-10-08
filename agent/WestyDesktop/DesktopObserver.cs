@@ -132,17 +132,24 @@ namespace EightWest.Desktop
             }, () => epoch != null && gate.Grant?.epoch == epoch && gate.CanObserve(DesktopContract.Now));
         }
 
-        private static bool IsBrowserChromeAddress(AutomationElement node, AutomationElement root)
+        private sealed class BrowserNode : IBrowserAddressNode
         {
-            // Web content can imitate an automation ID. A real address control is
-            // outside every page Document and belongs to this selected top-level UI.
-            for (var depth = 0; node != null && depth < 24; depth++)
+            private readonly AutomationElement node;
+            public BrowserNode(AutomationElement value) { node = value; }
+            public string Role => node.Current.ControlType.ProgrammaticName;
+            public string Id => node.Current.AutomationId;
+            public string ClassName => node.Current.ClassName;
+            public bool Visible => !node.Current.IsOffscreen;
+            public string Value => node.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern)
+                ? ((ValuePattern)pattern).Current.Value : null;
+            public IEnumerable<IBrowserAddressNode> Children
             {
-                if (node.Current.ControlType == ControlType.Document) return false;
-                if (node.Equals(root)) return true;
-                node = TreeWalker.ControlViewWalker.GetParent(node);
+                get
+                {
+                    for (var child = TreeWalker.ControlViewWalker.GetFirstChild(node); child != null;
+                        child = TreeWalker.ControlViewWalker.GetNextSibling(child)) yield return new BrowserNode(child);
+                }
             }
-            return false;
         }
 
         private DesktopObservation Observe(WindowChoice target, bool pixels, Func<bool> allowed, bool generalControl)
@@ -173,6 +180,15 @@ namespace EightWest.Desktop
                 var root = AutomationElement.FromHandle(target.Handle);
                 var focused = AutomationElement.FocusedElement;
                 if (focused == null || focused.Current.IsPassword) return Refuse(observation, "sensitive_input", true);
+                if (IsBrowser(target.Application))
+                {
+                    // Acquire browser metadata separately so a large page cannot
+                    // consume the chrome traversal budget before the address bar.
+                    var address = BrowserAddress.Read(new BrowserNode(root), generalControl, allowed);
+                    if (address.Reason != null) return Refuse(observation, address.Reason);
+                    observation.browser_origin = address.Origin;
+                    if (observation is DesktopObservationV2 browserView) browserView.browser_url = address.Url;
+                }
                 var elements = new List<DesktopElement>();
                 var nodes = new Queue<AutomationElement>(); nodes.Enqueue(root);
                 var visited = 0;
@@ -193,19 +209,6 @@ namespace EightWest.Desktop
                                 name = name, left = (int)bounds.Left - rect.Left, top = (int)bounds.Top - rect.Top,
                                 width = (int)bounds.Width, height = (int)bounds.Height });
                             if (observation is DesktopObservationV2 v2 && node.Equals(focused)) v2.focused_reference = visited.ToString();
-                        }
-                        if (IsBrowser(target.Application) && current.ControlType == ControlType.Edit
-                            && (current.AutomationId == "addressEditBox" || current.AutomationId == "view_1022")
-                            && IsBrowserChromeAddress(node, root)
-                            && node.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern))
-                        {
-                            var address = ((ValuePattern)pattern).Current.Value;
-                            if (DesktopContract.IsControllerUrl(address)) return Refuse(observation, "controller_surface");
-                            if (observation is DesktopObservationV2 browserView && address.Length <= 2048 && !address.Any(char.IsControl))
-                                browserView.browser_url = address;
-                            observation.browser_origin = generalControl ? DesktopContract.BrowserOrigin(address) : DesktopContract.Origin(address);
-                            if (generalControl && (address == "" || address == "about:blank" || address == "chrome://newtab/" || address == "edge://newtab/"))
-                                observation.browser_origin = "browser:blank";
                         }
                     }
                     for (var child = TreeWalker.ControlViewWalker.GetFirstChild(node); child != null;

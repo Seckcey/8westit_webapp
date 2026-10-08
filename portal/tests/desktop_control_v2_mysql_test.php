@@ -145,6 +145,28 @@ $p->exec("ALTER TABLE agents ADD COLUMN agent_version VARCHAR(32) NOT NULL DEFAU
 $p->exec("UPDATE agents SET agent_version='1.26.8' WHERE id=1");
 try{$launchSvc($launch);dx_check(false,'old native supports launch');}catch(DesktopRefused $error){dx_check($error->reason==='companion_update_required','old native peer receives an actual upgrade prerequisite');}
 $p->exec("UPDATE agents SET agent_version='1.26.9' WHERE id=1");
+// Historical support ownership is governed by the saved optional execution
+// guard, not an unconditional second fence for every general desktop request.
+// Use a separate synthetic device so earlier unknown-action fixtures stay intact.
+$p->exec("INSERT INTO agents(id,tenant_id,client_id,hostname,display_name,os_name,agent_version) VALUES(99,1,10,'synthetic-control','Synthetic control','Windows','1.26.9')");
+$p->exec("INSERT INTO westy_diag_sessions(id,tenant_id,agent_id,status,closed_at,workflow_key) VALUES(901,1,99,'active',NULL,NULL)");
+$supportBefore=$p->query('SELECT * FROM westy_diag_sessions WHERE id=901')->fetch(PDO::FETCH_ASSOC);
+$guardSupport=static function()use($p,$pair):void{
+    desktop_transaction($p,static function()use($p,$pair):void{
+        $s=desktop_session($p,$pair['pairing_id'],1,10);$s['agent_id']=99;
+        desktop_execution_clear($p,$s,['kind'=>'type']);
+    });
+};
+$guardSupport();dx_check(true,'general desktop default Allow does not deny new work because of active support history');
+$prefs=$shellSvc('terminal_preferences',[]);
+$shellSvc('terminal_preferences',['revision'=>$prefs['revision'],'restrictions'=>$prefs['restrictions'],'execution_guard'=>'deny']);
+try{$guardSupport();dx_check(false,'explicit support-history Deny ignored');}
+catch(DesktopRefused $error){dx_check($error->reason==='support_busy','explicit Deny retains the support hold on new desktop mutations');}
+$prefs=$shellSvc('terminal_preferences',[]);
+$shellSvc('terminal_preferences',['revision'=>$prefs['revision'],'restrictions'=>$prefs['restrictions'],'execution_guard'=>'allow']);
+$guardSupport();
+dx_check($p->query('SELECT * FROM westy_diag_sessions WHERE id=901')->fetch(PDO::FETCH_ASSOC)===$supportBefore,
+    'Allow and Deny never retire, resolve, rewrite or delete the earlier support session');
 $setLaunchRestrictions=static function(array $restrictions)use($shellSvc):void{
     $prefs=$shellSvc('terminal_preferences',[]);
     $shellSvc('terminal_preferences',['revision'=>$prefs['revision'],'restrictions'=>$restrictions]);
