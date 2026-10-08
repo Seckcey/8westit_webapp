@@ -5,6 +5,21 @@ namespace EightWest.Desktop
     // Launching or revealing a window never pairs a device or consents to a task.
     public static class CompanionLaunch
     {
+        public static bool TemporaryConnectionFailure(Exception error)
+            => error is System.IO.IOException || error is System.Net.Http.HttpRequestException
+                || error is System.Threading.Tasks.TaskCanceledException
+                || error is InvalidOperationException && error.Message == "desktop_clock_invalid";
+
+        public static string IdleStatus(bool paired, bool interrupted, bool paused, string commands)
+        {
+            if (interrupted) return "Connection interrupted. Westy is checking the connection. Existing work will not be retried.";
+            if (!paired) return "Waiting for sign-in to finish in this Westy window.";
+            if (paused) return "Computer work is paused. Choose Resume computer checks to allow new requested work.";
+            if (commands == "unavailable") return "Connected to your support account. Computer commands are temporarily unavailable; Westy is checking again.";
+            if (commands != "ready") return "Connected to your support account. Checking computer tools…";
+            return "Connected to your support account. Computer tools are ready for your requests.";
+        }
+
         public const string IdentityRefusalMessage = "Westy could not verify this Windows session. Open Milepost - Westy normally from Start, without Run as administrator. If it still cannot open, contact your support team.";
 
         public static bool TryParse(string[] args, out bool show)

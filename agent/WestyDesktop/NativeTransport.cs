@@ -151,6 +151,10 @@ namespace EightWest.Desktop
                 var requestStarted=Stopwatch.GetTimestamp();var expectedPairing=pairing.pairing_id;
                 using (var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation))
                 {
+                    // Preserve the pairing across temporary service failures. Callers
+                    // may poll presence again; no command/start is retried here.
+                    if ((int)response.StatusCode >= 500 || (int)response.StatusCode == 408 || (int)response.StatusCode == 429)
+                        throw new HttpRequestException("service_temporarily_unavailable");
                     if ((int)response.StatusCode >= 300 && (int)response.StatusCode < 400) throw new InvalidOperationException("redirect_refused");
                     if (response.Content.Headers.ContentLength > 131072) throw new InvalidOperationException("response_too_large");
                     using (var stream = await response.Content.ReadAsStreamAsync())
@@ -187,6 +191,8 @@ namespace EightWest.Desktop
             catch(ArgumentException){throw new InvalidOperationException("invalid_response");}
             if (operation == "connection")
             {
+                if (!success && WireValidation.Reply(value))
+                    throw new InvalidOperationException(value.TryGetValue("reason", out var reason) ? reason as string : "connection_unavailable");
                 if (!success || !WireValidation.Connection(value)) throw new InvalidOperationException("connection_lease_invalid");
                 var connection = serializer.Deserialize<NativeReply>(wire);
                 if (connection.connection != null && connection.connection.pairing_id != pairing)
