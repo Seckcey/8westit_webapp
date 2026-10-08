@@ -7,6 +7,13 @@ require_once __DIR__.'/customer_portal.php';
 require_once __DIR__.'/customer_device_operations.php';
 require_once __DIR__.'/desktop_execution_guard.php';
 
+function desktop_actor_matches(array $stored,array $current): bool
+{
+    foreach(['provider_slug','customer_id','identity_tenant_slug','subject','session_version','role'] as $field)
+        if(($stored[$field]??null)!==($current[$field]??null))return false;
+    return mp_ca_json($stored)===mp_ca_json($current);
+}
+
 function desktop_config(): array
 {
     $config = cfg('desktop_companion',[]);

@@ -75,6 +75,16 @@ internal static class Program
         lifetime.Disconnect(); var deniedDisconnect = false;
         try { lifetime.Accept(connectionLease(), Now, 0); } catch (InvalidOperationException) { deniedDisconnect = true; }
         Check(deniedDisconnect && !lifetime.Active, "disconnect permanently invalidates this transport generation");
+        Check(CompanionLaunch.TemporaryConnectionFailure(new System.Net.Http.HttpRequestException())
+            && CompanionLaunch.TemporaryConnectionFailure(new TaskCanceledException())
+            && CompanionLaunch.TemporaryConnectionFailure(new InvalidOperationException("desktop_clock_invalid")),
+            "temporary transport and delayed clock failures can recover under the same pairing");
+        foreach(var reason in new[]{"revoked","unauthorized","session_expired","pairing_expired","native_pairing_changed","connection_lease_invalid"})
+            Check(!CompanionLaunch.TemporaryConnectionFailure(new InvalidOperationException(reason)), "actual authority or integrity failure still ends pairing: "+reason);
+        Check(!CompanionLaunch.IdleStatus(false,false,false,"checking").Contains("Connected"),"native pairing waits for authenticated bind before connected status");
+        Check(CompanionLaunch.IdleStatus(true,false,false,"unavailable").Contains("temporarily unavailable"),"idle native polling cannot hide failed computer tools");
+        Check(CompanionLaunch.IdleStatus(true,false,true,"ready").Contains("paused"),"Stop is not hidden by successful connection or tool polling");
+        Check(CompanionLaunch.IdleStatus(true,false,false,"ready").Contains("ready"),"successful tool polling restores readiness");
         var connectionWire = new Dictionary<string, object> { ["ok"] = true, ["state"] = "stopped", ["connection"] = new Dictionary<string, object> {
             ["version"] = 1, ["pairing_id"] = Id('a'), ["expires_at"] = Now + 100, ["server_unix_ms"] = Now * 1000 } };
         Check(WireValidation.Connection(connectionWire) && !WireValidation.Reply(connectionWire), "connection metadata is opt-in and rejected by legacy reply parser");

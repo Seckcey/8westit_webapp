@@ -2,6 +2,20 @@
 /** Actual connection renewal/runtime admission over the existing synthetic MySQL harness. */
 declare(strict_types=1);
 require __DIR__.'/endpoint_terminal_mysql_test.php';
+// The in-process harness loads the signed service first. Real native and device
+// requests do not: prove actor matching in a fresh PHP process with each entry.
+foreach(['desktop_native.php','customer_portal.php'] as $entry){
+    $cold='require '.var_export($root.'/lib/tenancy.php',true).';require '.var_export($root.'/lib/'.$entry,true).';'
+        .'require_once '.var_export($root.'/lib/endpoint_terminal.php',true).';'
+        .'$scope='.var_export($shellScope,true).';'
+        .'$row=["tenant_id"=>1,"client_id"=>10,"subject"=>$scope["subject"],"job_id"=>null,"origin_channel"=>"companion","actor_scope_json"=>json_encode($scope)];'
+        .'if(!endpoint_terminal_recovery_owner($row,$scope,["tenant_id"=>1,"client_id"=>10]))exit(2);'
+        .'$other=$scope;$other["subject"]="another-actor";if(endpoint_terminal_recovery_owner($row,$other,["tenant_id"=>1,"client_id"=>10]))exit(3);echo "cold-actor-ok";';
+    $child=proc_open([PHP_BINARY,'-r',$cold],[1=>['pipe','w'],2=>['pipe','w']],$pipes);
+    if(!is_resource($child))throw new RuntimeException('Cold entrypoint process unavailable');
+    $out=stream_get_contents($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);
+    dx_check(proc_close($child)===0&&$out==='cold-actor-ok'&&$err==='', $entry.' independently loads exact actor matching for native recovery and device capabilities');
+}
 $sid=$pair['pairing_id'];$now=time();
 $renew=['session_id'=>$sid,'issued_at'=>$now-60,'authority_expires_at'=>$now+7200,'authority_key'=>str_repeat('a',64)];
 dx_check(dx_denied(fn()=>$shellSvc('renew',$renew)),'legacy native poll cannot opt in to renewal');

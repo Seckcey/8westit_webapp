@@ -3,12 +3,6 @@ declare(strict_types=1);
 require_once __DIR__.'/desktop_sessions.php';
 require_once __DIR__.'/desktop_control_v2.php';
 
-function desktop_actor_matches(array $stored,array $current): bool
-{
-    foreach(['provider_slug','customer_id','identity_tenant_slug','subject','session_version','role'] as $field)
-        if(($stored[$field]??null)!==($current[$field]??null))return false;
-    return mp_ca_json($stored)===mp_ca_json($current);
-}
 function desktop_projection(array $row,?PDO $pdo=null): array
 {
     $result=['session_id'=>$row['session_id'],'device_name'=>$row['device_name'],'task_id'=>$row['task_id'],'conversation_id'=>$row['conversation_id'],

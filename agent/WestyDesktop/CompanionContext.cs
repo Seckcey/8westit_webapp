@@ -46,7 +46,8 @@ namespace EightWest.Desktop
         private readonly TerminalPeer terminal;
         private bool terminalPolling;
         private int terminalRequests;
-        private int connectionFailures;
+        private bool paired, connectionInterrupted, chatNavigationFailed;
+        private string commands = "checking";
 
         public CompanionContext(CompanionInstance instance, bool show)
         {
@@ -59,7 +60,7 @@ namespace EightWest.Desktop
             var menu = new ContextMenuStrip();
             menu.Items.Add("Open Westy", null, (s, e) => ShowChat());
             menu.Items.Add("Stop computer control", null, (s, e) => Stop("native_stop"));
-            menu.Items.Add("Resume computer checks", null, (s,e)=> { checksPaused=false;status.Text="Computer checks can resume under your approval preference."; });
+            menu.Items.Add("Resume computer checks", null, (s,e)=> { checksPaused=false; UpdateIdleStatus(); });
             menu.Items.Add("Exit companion", null, (s, e) => ExitThread());
             tray.ContextMenuStrip = menu; tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowChat(); };
             chat.FormClosing += (s, e) => { if (!exiting) { e.Cancel = true; chat.Hide(); } };
@@ -109,10 +110,15 @@ namespace EightWest.Desktop
         }
 
         private void ShowChat() { chat.Present(); }
+        private void UpdateIdleStatus()
+        {
+            if (connected && !gate.Active && terminal.ActiveCount == 0 && shellCommand == null)
+                status.Text = CompanionLaunch.IdleStatus(paired, connectionInterrupted, checksPaused, commands);
+        }
         private void UpdateConnect() { connect.Enabled = !connecting && !polling && !checkingLease && !shellPolling && terminalRequests == 0 && !exiting; }
         private void Disconnect(string reason)
         {
-            connected = false; transport.Disconnect(); Stop("connection_lost");
+            connected = false; paired = false; transport.Disconnect(); Stop("connection_lost");
             if (web != null) web.Visible = false;
             connect.Visible = true; connect.Text = "Reconnect Westy";
             status.Text = CompanionLaunch.ConnectionMessage(reason); UpdateConnect();
@@ -130,19 +136,27 @@ namespace EightWest.Desktop
                 try
                 {
                     var reply = await transport.Send("connection", new { version = 1 }, timeout.Token);
-                    connectionFailures=0;
-                    if (!exiting && connected && transport.PairingId == expected && reply.state == "revoked") Disconnect("revoked");
+                    if (exiting || !connected || transport.PairingId != expected) return;
+                    if (reply.state == "revoked") { Disconnect("revoked"); return; }
+                    paired = reply.state != "pairing"; connectionInterrupted = false;
+                    if (chatNavigationFailed && web?.CoreWebView2 != null)
+                    {
+                        // Reopen only the fixed GET workspace, never replay a form,
+                        // model turn, terminal input or uncertain command.
+                        chatNavigationFailed = false; web.CoreWebView2.Navigate(transport.PortalUrl);
+                    }
+                    UpdateIdleStatus();
                 }
-                catch(Exception error) when(!shutdown.IsCancellationRequested &&
-                    (error is System.IO.IOException || error is System.Net.Http.HttpRequestException || error is TaskCanceledException))
+                catch(Exception error) when(!shutdown.IsCancellationRequested && CompanionLaunch.TemporaryConnectionFailure(error))
                 {
                     // A brief outage does not replace pairing authority or restart a task.
                     // Every command remains inside its original deadline and Stop token.
-                    if(!exiting && connected && transport.PairingId==expected && ++connectionFailures>=3)Disconnect("connection_lost");
+                    if(!exiting && connected && transport.PairingId==expected)
+                    { connectionInterrupted = true; UpdateIdleStatus(); }
                 }
-                catch
+                catch (Exception error)
                 {
-                    if (!exiting && connected && transport.PairingId == expected) Disconnect("connection_lost");
+                    if (!exiting && connected && transport.PairingId == expected) Disconnect(error.Message);
                 }
                 finally { connectionPolling = false; }
             }
@@ -161,8 +175,8 @@ namespace EightWest.Desktop
                 try { await OpenChat(); if (chatFailed) throw new InvalidOperationException("chat_unavailable"); }
                 catch { throw new InvalidOperationException("webview_unavailable"); }
                 if (exiting) return;
-                connected = true; connectionFailures=0; checksPaused=false;connect.Visible = false;
-                status.Text = "Sign in to connect this computer. Screen access is off.";
+                connected = true; paired = false; connectionInterrupted = false; commands = "checking";
+                checksPaused=false;connect.Visible = false; UpdateIdleStatus();
             }
             catch (Exception error) { if (!exiting) Disconnect(error.Message); }
             finally { connecting = false; if (!exiting) UpdateConnect(); }
@@ -207,8 +221,11 @@ namespace EightWest.Desktop
             { if (!exiting && ReferenceEquals(web, currentWeb)) { chatFailed = true; Disconnect("webview_unavailable"); } };
             web.CoreWebView2.NavigationCompleted += (s, e) =>
             {
-                if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled
-                    && !exiting && ReferenceEquals(web, currentWeb)) { chatFailed = true; Disconnect("connection_unavailable"); }
+                if (!exiting && ReferenceEquals(web, currentWeb) && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
+                {
+                    chatNavigationFailed = !e.IsSuccess;
+                    if (chatNavigationFailed) { connectionInterrupted = true; UpdateIdleStatus(); }
+                }
             };
             web.CoreWebView2.Navigate(portal.AbsoluteUri);
         }
@@ -226,7 +243,8 @@ namespace EightWest.Desktop
                 if (reply.state == "revoked" || reply.state == "expired")
                 { Disconnect(reply.state); return; }
                 if (reply.state == "stopped") { if (gate.Active) Stop(reply.state); return; }
-                if (reply.state == "paired"&&!checksPaused) status.Text = "Connected to your support account. Computer control is off.";
+                if (reply.state != "pairing") paired = true;
+                UpdateIdleStatus();
                 if (reply.grant != null && !gate.Active && reply.grant.task_id != declinedTask)
                     await Consent(reply.grant);
                 if (!gate.CanObserve(DesktopContract.Now)) return;
@@ -290,6 +308,16 @@ namespace EightWest.Desktop
                     lastObservation = result.observation;
                     await transport.Send("result", result, shutdown.Token);
                     if (result.state == "unknown") Stop("result_unknown");
+                }
+            }
+            catch (Exception error) when (!shutdown.IsCancellationRequested && CompanionLaunch.TemporaryConnectionFailure(error))
+            {
+                if (!exiting)
+                {
+                    // An in-flight desktop action keeps its existing receipt/Stop
+                    // boundary. A failed poll does not discard the login or pause
+                    // all future authorized work on the device.
+                    gate.Stop("connection_lost"); connectionInterrupted = true; UpdateIdleStatus();
                 }
             }
             catch (Exception error) { if (!exiting) Disconnect(error.Message); }
@@ -390,7 +418,7 @@ namespace EightWest.Desktop
         }
         private async Task PollTerminal()
         {
-            if (!connected || terminalPolling || terminalRequests >= 20 || shellPolling || polling || checkingLease || shutdown.IsCancellationRequested
+            if (!connected || !paired || terminalPolling || terminalRequests >= 20 || shellPolling || polling || checkingLease || shutdown.IsCancellationRequested
                 || !DesktopObserver.IsDefaultDesktop()) return;
             terminalPolling = true;
             terminalRequests++;
@@ -419,13 +447,15 @@ namespace EightWest.Desktop
                         : "The command stopped. Westy will check its recorded outcome before continuing.";
                 }, shutdown.Token, evidenceOnly: checksPaused);
                 legacy = state == "unsupported" || state == "idle";
+                commands = state == "unsupported" ? "unavailable" : "ready";
             }
-            catch { if (!exiting) status.Text = "Computer commands are unavailable. Existing work has not been retried."; }
+            catch { if (!exiting) commands = "unavailable"; }
             finally
             {
                 releasePolling(); terminalRequests--;
                 if (!exiting && !gate.Active && terminalRequests == 0) { bar.Hide(); chat.StopControl.Visible = false; }
                 if (!exiting) UpdateConnect();
+                if (!exiting) UpdateIdleStatus();
             }
             if (legacy && !checksPaused && terminalRequests == 0) await PollShell();
         }
