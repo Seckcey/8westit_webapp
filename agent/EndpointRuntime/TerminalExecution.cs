@@ -59,7 +59,11 @@ namespace EightWest.Endpoint
                         var wrapper = "$westyScriptPipe=[IO.Pipes.NamedPipeClientStream]::new('.','" + pipeName + "',[IO.Pipes.PipeDirection]::In); $westyScriptPipe.Connect(15000); "
                             + "$westyScriptReader=[IO.StreamReader]::new($westyScriptPipe,[Text.Encoding]::UTF8); $westyScriptBytes=$westyScriptReader.ReadLine(); $westyScriptReader.Dispose(); $westyScriptPipe.Dispose(); "
                             + "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); "
-                            + "try { & ([ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($westyScriptBytes)))); if (-not $?) { exit 1 } } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
+                            // Resolve the standard utility module directly before ordinary
+                            // commands trigger a potentially large module-discovery scan.
+                            // Keep PSModulePath and normal autoload available to the script.
+                            + "try { Import-Module ([IO.Path]::Combine($PSHOME,'Modules','Microsoft.PowerShell.Utility','Microsoft.PowerShell.Utility.psd1')); "
+                            + "& ([ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($westyScriptBytes)))); if (-not $?) { exit 1 } } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
                         var argv = new[] { powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(wrapper)) };
                         await runtime.StartProcess(grant.action_id, argv, cwd, grant.tty, true, timeout.Token);
                         await pipe.WaitForConnectionAsync(timeout.Token);
