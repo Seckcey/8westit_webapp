@@ -1,6 +1,6 @@
 # Private general-runtime signing admission
 
-## Current closed 1.26.10 connection-repair admission
+## Current 1.26.10 connection-repair admission
 
 Frankie's live acceptance of the signed 1.26.9 package failed connection accuracy
 and computer-tool availability and reported a later automatic disconnect. The
@@ -43,9 +43,29 @@ its tree equals the frozen candidate. The receiver replaced only
 `lib/desktop_sessions.php`, retained its prior bytes and release state for rollback,
 and completed the established graceful Apache reload. Configuration stayed
 unchanged; Apache was active and login returned HTTP 200 after deployment.
-Safeharbor's matching `eb7d18515f2d801834b93dab85a06f602a3f4df4` deployment,
-original scheduler restoration and fresh paired readiness remain pending at this
-handoff. The old running job 4446 and unknown history remain unchanged.
+Safeharbor's matching `eb7d18515f2d801834b93dab85a06f602a3f4df4` release is installed.
+Its original report scheduler is active, with the original tenant, client, schedule,
+recipient and genuine delivery-confirmation times preserved; no new mail was sent.
+Configuration stayed unchanged. Its deployed artifact SHA-256 is
+`4a716618fe88af46e6de415c35796d8089f63a592b9ee67c352e6a4c760b82a7`.
+The old running job 4446 and unknown history remain unchanged; Milepost is not
+claimed to be wholly idle.
+
+Fresh root observation at **2026-10-08 20:52:37 UTC** verified Safeharbor's T1 table
+and both trigger definitions; proof SHA-256 is
+`5edfd3d36de7d7be3ea95d3f8a76af82bf353458002727cf2baca8a5b54af941`.
+The application account's trigger count was zero because its visibility is limited;
+the independently pinned root proof established the definitions. No migration was
+applied. Protected original Milepost and Safeharbor migration receipt and intent
+hashes were independently matched at 21:07:57 UTC and 21:08:12 UTC.
+
+Milepost's **20:58:20 UTC** and Safeharbor's **21:02:19 UTC** readiness probes each
+made exactly one successful OpenAI / gpt-6-luna / low request with revision 4 and
+credential version 1. Reviewed runtime pins, actor/customer binding, schema and
+cleanup checks passed before and after the bounded probes. A separate signed-in
+Chrome check at **20:56:56 UTC** observed uncached HTTP 200, the customer-owner
+identity, enabled tools and the target computer in the device list. It sent no
+computer command or chat message and does not establish laptop acceptance.
 
 The suite explicitly assigned current Milepost app coordinator
 `codex:local:01a11ca3-b30d-7890-a5e4-d3d8ec190e1e` to personally review and attest
@@ -53,9 +73,20 @@ this new pair using actual provider, service, actor, schema and cleanup evidence
 and its own real review time. Safeharbor's app coordinator owns the new protected
 schema observation. The prior root attestation and expired execution window are
 historical. Genuine material approval **62**, decided **2026-10-08 16:19:48 UTC**,
-retains that time while its material fingerprint stays unchanged. New readiness
-and execution fields cannot reuse historical observations. Private signing,
-independent artifact verification and staging remain pending; Frankie owns
+retains that time while its material fingerprint stays unchanged. The app
+coordinator personally reviewed the new paired evidence at **21:10:33 UTC**;
+its SHA-256 is `bdb044163437a45bebeee93113682f78459b5e76996e92ad45f4cf583d52bfe5`.
+[PR #634](https://github.com/Seckcey/8westit_webapp/pull/634) temporarily changes
+only `signingAuthorized`, `executionApproval`, `backendReadyReceipt` and
+`expiresAtUtc`, with an execution window ending **2026-10-09 01:10:33 UTC**.
+This is the assigned app owner's new execution review under existing private
+signing authority, with verifier `codex:local:01a11ca3-b30d-7890-a5e4-d3d8ec190e1e`;
+it does not renew material approval 62 or the historical root attestation.
+All frozen source, inventory, archive, version, checker and trust bindings remain
+unchanged. Both PowerShell runtimes passed 200 policy assertions, eight workflow
+checks passed, and actual frozen full/native archives verified. Private signing,
+independent artifact verification and staging remain pending at this checkpoint;
+the four authorization fields must be closed after the verified artifact. Frankie owns
 installation and all live post-release tests. The accepted backup remains sufficient.
 
 ## Historical 1.26.9 admission and failed owner acceptance
