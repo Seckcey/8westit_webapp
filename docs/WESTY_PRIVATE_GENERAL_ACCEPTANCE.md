@@ -1,6 +1,6 @@
 # Private general-runtime signing admission
 
-**Current prepared admission:** [PR #628](https://github.com/Seckcey/8westit_webapp/pull/628)
+**Current 1.26.9 admission:** [PR #628](https://github.com/Seckcey/8westit_webapp/pull/628)
 pins the documented 1.26.9 / companion 0.1.5 local-control source in
 [the capability contract](WESTY_LOCAL_CONTROL.md). Milepost source is
 `954d8f701f2e37be51b276c93635b4c5f3bf357d`; Safeharbor source is
@@ -21,8 +21,10 @@ schema, binding, authenticated service, cleanup and provider evidence at
 The prepared four-hour execution window expires at
 **2026-10-08 20:41:24.5726385 UTC**. This is the release owner's review under
 existing signing authorization, separate from the genuine human decision.
-Activation is pending normal integration; candidate source and trust checks are
-unchanged. Existing unresolved work is retained, not cleared for signing.
+[PR #629](https://github.com/Seckcey/8westit_webapp/pull/629) activates only the
+four execution fields for this reviewed window. Candidate source and trust
+checks are unchanged. Existing unresolved work is retained, not cleared for
+signing. Signing and installer staging remain separate pending results.
 
 The command-startup correction and factual documentation in PR #627 are merged
 at `51913acb9030095d85949aed08ecbd6dfc0e3882`. Full hosted run 37739704678 passed
