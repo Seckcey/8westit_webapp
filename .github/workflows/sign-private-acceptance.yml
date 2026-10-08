@@ -46,7 +46,7 @@ jobs:
       - name: Checkout only the reviewed candidate
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
-          ref: 8b3799ff1a46871908ca4876652a34253209bd08
+          ref: 96a758c888bd324d0be1769437255d89f4808b2b
           path: candidate
           persist-credentials: false
           fetch-depth: 0
@@ -77,7 +77,7 @@ jobs:
       - name: Checkout only the reviewed candidate
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
-          ref: 8b3799ff1a46871908ca4876652a34253209bd08
+          ref: 96a758c888bd324d0be1769437255d89f4808b2b
           path: candidate
           persist-credentials: false
           fetch-depth: 0
@@ -137,7 +137,7 @@ jobs:
       - name: Retain verified private artifact only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: westy-private-8WV-FRANKIE-1.26.7-8b3799ff1a46871908ca4876652a34253209bd08-${{ github.run_id }}
+          name: westy-private-8WV-FRANKIE-1.26.8-96a758c888bd324d0be1769437255d89f4808b2b-${{ github.run_id }}
           path: ${{ runner.temp }}/private-acceptance-output/
           if-no-files-found: error
           retention-days: 7
