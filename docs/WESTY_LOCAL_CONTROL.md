@@ -14,6 +14,23 @@ deployed `e4cadc52ee114f11c06002f428de7c45104d1ce7`. Scheduled reports were
 restored with their original configuration. Private installer signing and
 staging remain pending, as does owner installation and physical acceptance.
 
+The release owner completed backend readiness on October 8. Current material
+approval 62 was recorded through the supported interface at 16:19:48 UTC for
+OpenAI / gpt-6-luna. Actual provider tests passed on Milepost at 16:37:57 UTC and
+Safeharbor at 16:38:09 UTC. Both checks verified the candidate runtime files,
+account binding, installed schema and cleanup readiness before and after the
+provider request. A separate authenticated service check verified the owner,
+enabled tools and authorized computer list. The application account cannot see
+the full Safeharbor trigger definitions; an independently verified root schema
+proof supplied that evidence within its original 30-minute validity window.
+
+These checks did not run laptop commands or establish laptop acceptance.
+Milepost still reported 33 ordinary agent jobs and one historical unknown action;
+the release did not clear or replay them. Original approval 61 and migration
+preservation evidence remain historical and unchanged. The current root readiness
+evidence SHA-256 is
+`80621bab653a2250f7a84ac813ae2c4cb2e63da175f15bc93e61bba5c3deb36c`.
+
 ## Global product behavior
 
 8 West IT 365 is an Allow-first software company. These are product defaults for
