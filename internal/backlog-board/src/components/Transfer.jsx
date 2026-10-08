@@ -2,30 +2,13 @@ import React, { useState } from 'react';
 import { parsePlan, MAX_BYTES } from '../model.js';
 import { downloadJson } from '../storage.js';
 import Dialog from './Dialog.jsx';
-import Icon from './Icon.jsx';
-
 export default function Transfer({ plan, raw, onClose, onImport }) {
-  const [incoming, setIncoming] = useState(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [incoming, setIncoming] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   async function inspect(event) {
     const file = event.target.files?.[0]; setIncoming(null); setError('');
     if (!file) return;
-    try {
-      if (file.size > MAX_BYTES) throw new Error('Planning file is too large (maximum 1 MB).');
-      setIncoming(parsePlan(await file.text()));
-    } catch (failure) { setError(failure.message); }
+    try { if (file.size > MAX_BYTES) throw new Error('This file is too large (maximum 1 MB).'); setIncoming(parsePlan(await file.text())); } catch (failure) { setError(failure.message); }
   }
-  async function apply() {
-    setBusy(true); setError('');
-    try { await onImport(incoming, raw); } catch (failure) { setError(failure.message); } finally { setBusy(false); }
-  }
-  return <Dialog title="Export / Import" onClose={onClose}><div className="drawer-body">
-    <h2>Keep your planning portable</h2><p className="intro">This preview saves to this browser’s local storage. Other browsers, profiles and URLs have separate copies. Clearing site data removes local edits.</p>
-    <section className="transfer-section"><h3>Export planning</h3><p>Download local edits and locally added items. Original requirements and acceptance evidence stay in the source snapshot.</p><button className="button secondary" onClick={() => downloadJson(plan, 'it365-backlog-planning.json')}><Icon name="export" />Export planning JSON</button>{raw && <button className="text-button raw-export" onClick={() => downloadJson(raw, 'it365-backlog-saved-data.json')}>Download saved data as-is</button>}</section>
-    <section className="transfer-section"><h3>Import a saved plan</h3><p>Review the file, then replace this browser’s planning. Export current edits first if you want to keep them. Source requirements and recorded evidence cannot be replaced.</p><label className="file-label">Planning JSON<input type="file" accept=".json,application/json" onChange={inspect} /></label>
-      {incoming && <div className="import-preview"><strong>Ready to import</strong><p>{Object.keys(incoming.overrides).length} source-item planning edits · {incoming.custom.length} local items</p><p>All 13 original requests and the acceptance record will remain unchanged.</p><button className="button primary" disabled={busy} onClick={apply}>{busy ? 'Importing…' : 'Replace local planning'}</button></div>}
-      {error && <p className="error-message" role="alert">{error}</p>}
-    </section><p className="notice">This is a private preview without an account system or shared backend. Anyone able to open this preview can read its seed data; anyone using this browser profile can read its saved planning. Keep private clips, raw logs and credentials out.</p>
-  </div></Dialog>;
+  async function apply() { setBusy(true); setError(''); try { await onImport(incoming, raw); } catch (failure) { setError(failure.message); } finally { setBusy(false); } }
+  return <Dialog title="Save or load a file" onClose={onClose}><div className="drawer-body"><h2>Take your plan with you</h2><p className="intro">Both your edits to original requests and tasks you add are saved in this browser. Use a file to move them to another browser or keep a copy before clearing site data.</p><section className="transfer-section"><h3>Save a copy</h3><p>Download your plan as a file. It includes your edits and added tasks. The original requests and test reports remain part of the board.</p><button className="button secondary" onClick={() => downloadJson(plan, 'it365-backlog-planning.json')}>Download my plan</button>{raw && <details className="raw-export"><summary>Saved-data recovery</summary><p>If the board cannot read your saved data, download the original contents for recovery.</p><button className="text-button" onClick={() => downloadJson(raw, 'it365-backlog-saved-data.json')}>Download saved data as-is</button></details>}</section><section className="transfer-section"><h3>Load a saved plan</h3><p>Choose a plan file from this board. Loading it replaces your current browser’s plan. Save a copy first if you want to keep the current one.</p><label>Choose a plan file<input type="file" accept=".json,application/json" onChange={inspect} /></label>{incoming && <div className="import-preview"><strong>File ready to load</strong><p>{Object.keys(incoming.overrides).length} edited original requests · {incoming.custom.length} added tasks</p><p>All 13 original requests and their test reports will stay unchanged.</p><button className="button primary" disabled={busy} onClick={apply}>{busy ? 'Loading…' : 'Replace my current plan'}</button></div>}{error && <p className="error-message" role="alert">{error}</p>}</section><p className="notice">This website is private and requires sign-in. Your plan still stays in this browser; people using this browser profile may see it. Keep passwords and private records out of task notes.</p></div></Dialog>;
 }
