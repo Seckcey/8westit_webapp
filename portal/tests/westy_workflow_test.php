@@ -49,6 +49,13 @@ register_shutdown_function(static function () use ($tmp): void {
 /* The pure policy was loaded above; copy has identical declarations and is marked included. */
 unlink($tmp.'/lib/westy_workflow_policy.php'); file_put_contents($tmp.'/lib/westy_workflow_policy.php','<?php');
 require $tmp.'/lib/westy_workflow.php';
+$retiredBody=json_encode(['action'=>'claim','expected_version'=>0,'workflow_key'=>'fixture','tenant_slug'=>'fixture','customer_id'=>$customer,'alert_key'=>'alert:6']);
+$retired=['id'=>'fixture','tenant_slug'=>'fixture','customer_id'=>$customer,'alert_id'=>6,'pending_payload'=>$retiredBody,
+    'attempts'=>10,'remote_state'=>'unclaimed','remote_version'=>0,'ticket_id'=>null,'ticket_url'=>null,'last_error'=>'operator_retired:'.hash('sha256',$retiredBody)];
+wf_check(westy_workflow_start_blocker($retired,['status'=>'aborted','closed_at'=>'2026-10-03 02:49:49'])==='historical_retired_handoff','start refuses retired history without reviving its frozen claim');
+wf_check(westy_workflow_start_blocker([],['status'=>'done','closed_at'=>'2026-10-03 02:49:49'])==='historical_closed_handoff','closed history is not a fresh start');
+wf_check(westy_workflow_start_blocker([],['status'=>'active','closed_at'=>null])===null,'existing live workflow remains idempotent');
+wf_check(westy_workflow_start_blocker(array_replace($retired,['last_error'=>'other']),['status'=>'active','closed_at'=>null])===null,'unverified retirement text cannot invent retirement');
 $pdo = new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 $pdo->exec("CREATE TABLE tenants (id INTEGER PRIMARY KEY,slug TEXT,status TEXT); INSERT INTO tenants VALUES(1,'fixture','active'),(2,'other','active');
 CREATE TABLE agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER,is_archived INTEGER,last_seen_at TEXT);

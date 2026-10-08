@@ -1,5 +1,12 @@
 # Private general-runtime signing admission
 
+**Current admission boundary:** the closed policy below records the previously
+signed 1.26.7 source. The proposed 1.26.8 / companion 0.1.4 acceptance repair is
+tracked in [the repair evidence](WESTY_ACCEPTANCE_FAILURES.md) and is not admitted
+by these historical inventories or receipts. A separately reviewed source-pair
+adaptation, current backend evidence and execution window are required before
+signing that candidate. Genuine standing approvals keep their original times.
+
 This separate main-controlled adaptation admits one reviewed functional source pair
 for a private Full installer on **8WV-FRANKIE**. It does not modify that product
 candidate, authorize installation, publish a release, or change a fleet target.

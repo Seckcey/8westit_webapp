@@ -220,7 +220,13 @@ case 'start':
         $existing->execute([$tid, $alertId]);
         $existingSid = (int)$existing->fetchColumn();
         if ($existingSid > 0) {
-            diag_owned_session($pdo, $tid, $existingSid, $uid, $role);
+            $history=diag_owned_session($pdo, $tid, $existingSid, $uid, $role);
+            $workflow=westy_workflow_for_session($pdo,$existingSid);
+            $blocker=$workflow?westy_workflow_start_blocker($workflow,$history):null;
+            if($blocker!==null)json_out(['ok'=>false,'reason'=>$blocker,'historical_session_id'=>$existingSid,
+                'error'=>$blocker==='historical_retired_handoff'
+                    ?'This alert links to a historical handoff that an administrator retired. No new diagnosis or repair started. An operator must review the alert and its outstanding work before another handoff.'
+                    :'This alert already has a closed historical handoff. No new diagnosis or repair started. Review its recorded outcome and the current alert before requesting new work.'],409);
             diag_snapshot($pdo, $tid, $uid, $existingSid, null);
         }
     }

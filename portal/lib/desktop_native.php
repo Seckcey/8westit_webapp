@@ -27,6 +27,13 @@ function desktop_native_dispatch(PDO $pdo,string $capability,array $request): ar
         if(strtotime($row['expires_at'].' UTC')<=time()||in_array($row['state'],['revoked','expired'],true))
             return ['ok'=>true,'state'=>'revoked'];
         $op=$request['operation'];$data=$request['data'];
+        if($op==='connection'){
+            if(!desktop_keys($data,['version'])||$data['version']!==1)throw new DesktopRefused('invalid_request',400);
+            if($row['state']!=='pairing')desktop_connection_presence($pdo,$row);
+            if(strtotime($row['expires_at'].' UTC')<=time())return ['ok'=>true,'state'=>'revoked'];
+            return ['ok'=>true,'state'=>$row['state'],'connection'=>['version'=>1,'pairing_id'=>$row['session_id'],
+                'expires_at'=>strtotime($row['expires_at'].' UTC'),'server_unix_ms'=>(int)ceil(microtime(true)*1000)]];
+        }
         if(str_starts_with($op,'terminal_')){
             require_once __DIR__.'/endpoint_terminal.php';
             return endpoint_terminal_peer($pdo,$agent,$row,$op,$data);
@@ -58,7 +65,7 @@ function desktop_native_dispatch(PDO $pdo,string $capability,array $request): ar
         desktop_authority($pdo,$row,$op!=='observation');
         desktop_control_authority($pdo,$row,json_decode((string)($row['target_json']??'null'),true)['application']??null);
         if($row['task_expires_at']===null||strtotime($row['task_expires_at'].' UTC')<=time()){
-            desktop_stop($pdo,$row,'task_expired');return ['ok'=>true,'state'=>'expired'];
+            desktop_stop($pdo,$row,'task_expired');return ['ok'=>true,'state'=>'stopped'];
         }
         if($row['observation_expires_at']!==null&&strtotime($row['observation_expires_at'].' UTC')<=time()){
             desktop_transient_forget($row['observation_payload']);

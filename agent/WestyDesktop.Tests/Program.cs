@@ -31,6 +31,55 @@ internal static class Program
 
     private static async Task Main()
     {
+        var takeover = new TakeoverInput();
+        Check(takeover.Mouse(0x200, 10, 20, 0, false), "unknown baseline fails closed");
+        takeover.Begin(true, 10, 20, new[] { 1, 13 });
+        Check(!takeover.Mouse(0x200, 10, 20, 0, false), "window activation stationary mouse event is not takeover");
+        Check(!takeover.Mouse(0x202, 10, 20, 0, false), "pre-activation held button release is consumed once");
+        Check(takeover.Mouse(0x202, 10, 20, 0, false), "later button release stops");
+        Check(!takeover.Keyboard(0x101, 13, false), "pre-activation held key release is consumed once");
+        Check(takeover.Keyboard(0x101, 13, false), "later key release stops");
+        Check(takeover.Keyboard(0x100, 13, false), "first key press stops without a grace period");
+        Check(takeover.Mouse(0x200, 11, 20, 0, false), "one pixel of real movement stops immediately");
+        foreach (var message in new[] { 0x201, 0x204, 0x207, 0x20A, 0x20E, 0x20B, 0x999 })
+            Check(takeover.Mouse(message, 10, 20, 0, false), "button wheel or ambiguous input stops immediately");
+        Check(!takeover.Mouse(0x200, 30, 40, 0, true), "own injected movement updates cursor baseline");
+        Check(!takeover.Mouse(0x200, 30, 40, 0, false), "stationary followup to own movement is harmless");
+        Check(takeover.Mouse(0x200, 30, 41, 0, false), "real movement after own injection still stops");
+        takeover.Begin(false, 30, 40, null);
+        Check(takeover.Keyboard(0x101, 13, false), "unavailable baseline cannot ignore a release");
+        var activation = new SessionGate(); var baselines = 0;
+        activation.StartingInputObservation += () => { Check(!activation.ObservingOrActing, "baseline precedes active input authority"); baselines++; };
+        activation.StartFromHumanConsent(Grant(), "123", 45, Now);
+        activation.BeginHumanReview(); activation.EndHumanReview();
+        Check(baselines == 2, "activation and review completion synchronously capture baselines");
+        var unavailable = new SessionGate(); unavailable.StartingInputObservation += () => throw new InvalidOperationException("baseline");
+        try { unavailable.StartFromHumanConsent(Grant(), "123", 45, Now); } catch (InvalidOperationException) { }
+        Check(!unavailable.Active, "failed baseline cannot activate input authority");
+        var lifetime = new PairingLifetime(Id('a'), Now + 100, Now);
+        ConnectionLease connectionLease(long expires = Now + 1800) => new ConnectionLease { version = 1, pairing_id = Id('a'), expires_at = expires, server_unix_ms = Now * 1000 };
+        lifetime.Accept(connectionLease(), Now, 100);
+        Check(lifetime.ExpiresAt == Now + 1800, "authenticated lease refresh changes only connection expiry");
+        foreach (var invalid in new[] { new ConnectionLease { version = 1, pairing_id = Id('b'), expires_at = Now + 1700, server_unix_ms = Now * 1000 },
+            new ConnectionLease { version = 2, pairing_id = Id('a'), expires_at = Now + 1700, server_unix_ms = Now * 1000 },
+            connectionLease(Now + 1801), connectionLease(Now), new ConnectionLease { version = 1, pairing_id = Id('a'), expires_at = Now + 1700, server_unix_ms = Now * 1000 - 1 } })
+        {
+            var refused = false; try { lifetime.Accept(invalid, Now, 100); } catch (InvalidOperationException) { refused = true; }
+            Check(refused && lifetime.ExpiresAt == Now + 1800, "wrong pairing malformed late or excessive lease is refused without mutation");
+        }
+        lifetime.Accept(connectionLease(Now + 50), Now, 100);
+        Check(lifetime.ExpiresAt == Now + 50, "a shorter verified authority deadline is honored");
+        var expiredLease = new PairingLifetime(Id('a'), Now + 1, Now);
+        var deniedExpiry = false; try { expiredLease.Accept(connectionLease(), Now + 1, 0); } catch (InvalidOperationException) { deniedExpiry = true; }
+        Check(deniedExpiry, "expired connection cannot be revived by a delayed reply");
+        lifetime.Disconnect(); var deniedDisconnect = false;
+        try { lifetime.Accept(connectionLease(), Now, 0); } catch (InvalidOperationException) { deniedDisconnect = true; }
+        Check(deniedDisconnect && !lifetime.Active, "disconnect permanently invalidates this transport generation");
+        var connectionWire = new Dictionary<string, object> { ["ok"] = true, ["state"] = "stopped", ["connection"] = new Dictionary<string, object> {
+            ["version"] = 1, ["pairing_id"] = Id('a'), ["expires_at"] = Now + 100, ["server_unix_ms"] = Now * 1000 } };
+        Check(WireValidation.Connection(connectionWire) && !WireValidation.Reply(connectionWire), "connection metadata is opt-in and rejected by legacy reply parser");
+        connectionWire["grant"] = null;
+        Check(!WireValidation.Connection(connectionWire), "connection renewal cannot carry a task grant");
         Check(CompanionLaunch.TryParse(Array.Empty<string>(), out var show) && show, "manual EXE launch opens chat");
         Check(CompanionLaunch.TryParse(new[] { "--show" }, out show) && show, "Start menu opens chat");
         Check(CompanionLaunch.TryParse(new[] { "--background" }, out show) && !show, "logon stays in tray");

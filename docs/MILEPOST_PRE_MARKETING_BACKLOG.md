@@ -18,7 +18,7 @@ Separate held authentication-cache/UID work must not be bundled into this releas
 | MP-PRE-002 | Employees remotely access their own authorized computers from home | P1 | Queued; depends on membership and device authorization; verify supported transport |
 | MP-PRE-003 | Copy button on each Westy response | P2 | Queued for companion UI batch |
 | MP-PRE-004 | Computer-related times use the target computer's local timezone | P1 | Queued; verify device timezone metadata and shared formatting |
-| MP-PRE-005 | Companion stops repeatedly logging out | P0 | Active acceptance worker `01a118a1-2165-7932-bb9f-55df1544ca2c`; tests in progress, corrected live acceptance pending |
+| MP-PRE-005 | Companion stops repeatedly logging out | P0 | Active acceptance worker `01a118a1-2165-7932-bb9f-55df1544ca2c`; [repair PR #621](https://github.com/Seckcey/8westit_webapp/pull/621) in review with focused checks passed; deployment, signing and corrected live acceptance pending |
 | MP-PRE-006 | Westy lists and operates only computers authorized for the signed-in user | P0 | Queued verification/correction; server enforcement as well as picker filtering |
 | MP-PRE-007 | Westy starts and maintains connection at ordinary Windows sign-in | P0 | Queued startup continuity check after current renewal repair |
 | MP-PRE-008 | More supported AI models, requested Sol 6.1, and catalog refresh | P1 | Queued; verify actual provider model identifiers, capabilities and prices |
