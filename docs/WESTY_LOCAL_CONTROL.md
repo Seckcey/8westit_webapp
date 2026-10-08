@@ -1,13 +1,18 @@
 # Westy global local-computer control
 
-Status: implementation handed off for release in
+Status: implementation merged in
 [Milepost PR #625](https://github.com/Seckcey/8westit_webapp/pull/625) and
 [Safeharbor PR #184](https://github.com/Seckcey/8_west_helpdesk/pull/184).
 The candidate is agent **1.26.9**, MSI **1.26.9.0**, companion **0.1.5**.
 The repaired functional pair is frozen at Milepost
 `1324cf78a4db0e17983eeb7d407b60d7840a19d0` and Safeharbor
 `3fe125b5de28bfb5aafe6d6b80495b5569e5925c`, before coordinator documentation.
-This release has not been merged, deployed or signed.
+The corrective runtime and closed signing admission subsequently merged in
+Milepost PRs #627 and #628. Backend deployment is complete: Milepost run
+37743425872 deployed `ee65224dabeefe541cb00846e4867efbb916a0bc`; Safeharbor
+deployed `e4cadc52ee114f11c06002f428de7c45104d1ce7`. Scheduled reports were
+restored with their original configuration. Private installer signing and
+staging remain pending, as does owner installation and physical acceptance.
 
 ## Global product behavior
 
@@ -97,8 +102,9 @@ passed 144 native assertions and all 923 Agent assertions; Windows 2025 passed
 148 native assertions and all 65 actual SYSTEM storage assertions. The checks
 include ordinary unqualified commands, follow-up input, custom module import,
 two distinct live processes together and both processes exiting after Stop.
-These completed job results do not claim the aggregate workflow, deployment,
-private signing or physical laptop acceptance completed.
+The aggregate run completed successfully. Final merged-source push CI
+37742018157 also passed before the backend deployment above. These results do
+not establish private signing or physical laptop acceptance.
 
 Application launch acceptance records OS process creation, not proof that the
 application is ready or that its requested task finished. The model must discover
