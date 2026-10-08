@@ -14,6 +14,7 @@
     <Compile Include="../EightWestAgent/Log.cs" Link="Log.cs" />
     <Compile Include="../WestyDesktop/ServicePeerIdentity.cs" Link="ServicePeerIdentity.cs" />
     <Compile Include="../WestyDesktop/NativeTransport.cs" Link="NativeTransport.cs" />
+    <Compile Include="../WestyDesktop/PairingLifetime.cs" Link="PairingLifetime.cs" />
     <Compile Include="../WestyDesktop/Contract.cs" Link="Contract.cs" />
     <Compile Include="../WestyDesktop/ShellPolicy.cs" Link="ShellPolicy.cs" />
     <Compile Include="../WestyDesktop/ShellDeadline.cs" Link="ShellDeadline.cs" />
