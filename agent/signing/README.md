@@ -98,7 +98,7 @@ portal path invalidates the signature. A signing run does not authorize delivery
 
 ## Private companion acceptance lane
 
-### Closed 1.26.10 connection-repair admission
+### 1.26.10 connection-repair admission
 
 Owner testing of the signed 1.26.9 package failed connection accuracy and computer
 tool availability and reported a later automatic disconnect. The source repair in
@@ -113,7 +113,7 @@ pins Milepost `71b20143bed6760e0faeb70482e1f5a31890c519` and Safeharbor
 `9c5e6b25728a2d4bb28ca8dcd52453155b1a506a`. Its complete inventories contain
 145 Milepost paths, 96 ancestry records and 24 merges, plus 47 Safeharbor paths,
 14 ancestry records and three merges. Independent checker constants and literal
-workflow checkouts bind this exact pair. All four activation fields remain
+workflow checkouts bind this exact pair. PR #632 kept all four activation fields
 false/null. The worker passed 200 policy checks in each PowerShell runtime,
 47 payload checks, 44 runtime checks, eight workflow checks and actual frozen-source
 archive verification. Those checks do not supply current backend readiness.
@@ -123,8 +123,24 @@ installed `44d441439433a3253f5938755f897697dfd32916` at 2026-10-08 20:41:22 UTC;
 its tree matches the frozen Milepost candidate. The receiver changed one runtime
 file, retained the prior file and release state for rollback, and completed its
 normal graceful reload. Configuration remained unchanged and login returned HTTP 200.
-Safeharbor's paired deployment and fresh schema/provider/service evidence remain
-pending at this handoff. No 1.26.10 private artifact or laptop acceptance is claimed.
+Safeharbor's paired release `eb7d18515f2d801834b93dab85a06f602a3f4df4` is installed,
+its original report scheduler is active, and configuration stayed unchanged.
+The fresh root schema observation at 20:52:37 UTC verified the table and both
+trigger definitions. Each backend passed exactly one provider request: Milepost
+at 20:58:20 UTC and Safeharbor at 21:02:19 UTC. The separate authenticated browser
+check at 20:56:56 UTC returned uncached HTTP 200 with tools enabled. Actor,
+schema and cleanup checks passed; original migration receipt hashes matched.
+
+[PR #634](https://github.com/Seckcey/8westit_webapp/pull/634) temporarily activates
+only the four authorization fields after the assigned app coordinator's genuine
+2026-10-08 21:10:33 UTC review, expiring at 2026-10-09 01:10:33 UTC. The new paired
+evidence SHA-256 is `bdb044163437a45bebeee93113682f78459b5e76996e92ad45f4cf583d52bfe5`.
+The source, trust, inventory, version, checker and workflow bindings are unchanged.
+Genuine material approval 62 retains its original 16:19:48 UTC decision time.
+Signing, independent artifact verification and laptop staging are pending at this
+checkpoint. Backend readiness does not establish laptop commands, control, Stop,
+disconnect or alert acceptance. The prior unknown history and job 4446 are preserved;
+Milepost is not claimed to be wholly idle.
 
 The same implementation worker owns the exact new-source policy/checker/test
 adaptation. The suite explicitly
