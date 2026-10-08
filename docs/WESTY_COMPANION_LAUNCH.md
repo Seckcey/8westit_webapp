@@ -1,8 +1,12 @@
 # Windows companion launch and acceptance
 
-The companion launch correction has a verified private Full 1.26.7 artifact.
-The 8 West IT 365 coordinator owns integration/release; installation and later
-live acceptance remain user-owned.
+The companion launch correction has a verified private Full 1.26.7 artifact,
+which the owner installed on 8WV-FRANKIE. Subsequent owner testing found connection,
+control and presentation failures. The proposed **1.26.8 / companion 0.1.4**
+correction is documented in [acceptance findings and repair candidate](WESTY_ACCEPTANCE_FAILURES.md).
+It has no signed artifact or corrected laptop acceptance yet. The 8 West IT 365
+coordinator owns integration/release; installation and later live acceptance
+remain owner-owned.
 
 ## October 7 ordinary-session repair: private 1.26.7
 
@@ -53,9 +57,10 @@ The coordinator independently verified the downloaded MSI, native versions and
 signatures, both source archives and all eleven embedded payload files. The
 four-field signing authorization is returned to its closed state. See
 [private admission and artifact evidence](WESTY_PRIVATE_GENERAL_ACCEPTANCE.md)
-for exact identities and the separate CI/staging status. No installed launch or
-live acceptance is claimed. Historical release evidence below remains tied to its
-original versions.
+for exact identities and the separate CI/staging status. The owner's later
+screenshots demonstrate the 1.26.7 chat opened; they also record the subsequent
+failures linked above. They do not establish complete live acceptance.
+Historical release evidence below remains tied to its original versions.
 
 ## User behavior
 
@@ -154,7 +159,7 @@ task directory, and are removed after use. Coastline can cross-build net48 and
 run the portable suite; Windows synchronization/UI and MSI COM proofs need the
 Windows workflow. No native companion test runs on the user's laptop.
 
-## Remaining release and human acceptance
+## Historical 1.26.3 release preparation and human acceptance
 
 The agent project and runtime fallback now declare candidate **1.26.3**, with
 MSI version **1.26.3.0**, above the installed **1.26.2** on **8WV-FRANKIE**.

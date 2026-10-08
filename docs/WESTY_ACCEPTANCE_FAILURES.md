@@ -1,0 +1,116 @@
+# Westy acceptance findings and repair candidate
+
+The owner installed private Full **1.26.7**, companion **0.1.3**, on
+**8WV-FRANKIE** and then reported the failures below. The correction is proposed
+in [Milepost PR #621](https://github.com/Seckcey/8westit_webapp/pull/621) and
+[Safeharbor PR #183](https://github.com/Seckcey/8_west_helpdesk/pull/183).
+Its functional source is frozen at Milepost
+`179055e5df35d645a535d5e9c6120a1c86c7bcf7` and Safeharbor
+`d9eeec77bb9c7a22e102aca39770abc0c8a32311`, before coordinator documentation.
+It declares agent **1.26.8**, MSI **1.26.8.0**, and companion **0.1.4**.
+Review, normal CI, paired backend deployment and a separately reviewed private
+signing admission remain release gates. No corrected laptop acceptance is claimed.
+
+## Recorded failures
+
+| Finding | Observation | What the evidence establishes |
+|---|---|---|
+| WB-001 / test 4 | Windows temporary-file preview found 104 eligible files, 24.1 MB. Approval later expired, with no cleanup result. A disabled approval showed a technician banner; refreshed status did not show a current technician case. | Preview did not delete files. Expiry alone is expected. The stale banner and approval presentation require correction. |
+| WB-002 / test 4 | A request concerning user temporary files produced a Windows system-temp proposal. | The fixed `C:\Windows\Temp` recipe must not silently substitute for the signed-in user's requested location. |
+| WB-003 / tests 5–6 | Browser windows were listed, but selection stopped. The Notepad connection also stopped. Backend events recorded `user_took_over`. | The owner reports no mouse or keyboard use. The exact triggering input was not retained; a false takeover remains the suspected cause. No browser destination or Notepad edit was completed. |
+| WB-004 / test 7 | Sampling disconnected and showed the connection-expired welcome screen. | Pairing expired during execution. A native process crash is not supported by the retained metadata. |
+| WB-005 / test 7 | Reconnect showed partial output, an unknown outcome, repeated output/Stop cards and an another-tab message. | Repeated cards do not prove repeated execution or another tab. Historical unknown work must remain unknown and must not be replayed. |
+| WB-006 / test 8 | The troubleshooting link opened stopped session 4 with an administrator-retired handoff. | This was historical work, created September 23 and retired October 3. No new laptop diagnosis, repair or recovery was recorded for that test. |
+
+Read-only laptop metadata at **2026-10-07 23:08:26 UTC** found installed agent
+1.26.7.0 and companion 0.1.3.0 sourced from `8b3799ff`, with Westy PID 23132
+running continuously since 22:28:45 UTC. No matching Application/System crash
+events were returned from 22:45 UTC through observation. This does not exclude a
+WebView or server-session failure. These UTC values are audit timestamps, not a
+claim that the companion displayed the computer's local time correctly.
+
+Backend correlation at **23:12:38 UTC** found the original pairing created at
+22:28:53 UTC with expiry at 22:58:53 UTC. The sampling command began at
+22:58:14 UTC, leaving **39 seconds** for a requested **60-second** run. At expiry
+it became `unknown` with reason `shell_expired`, 813 output bytes and no exit
+code. The owner's approximate 20-second disconnect estimate does not change
+the recorded authority cutoff. Preserve that receipt without retrying its command.
+The owner did not press Stop because the task already appeared stopped;
+manual laptop Stop acceptance remains untested. Tests 1–3 have no explicit
+owner pass report in this record.
+
+## Proposed behavior
+
+Connection renewal is separate from task permission. An explicitly approved,
+one-use companion handoff retains the original verified identity and deadline,
+binds them to the regenerated PHP session and exact pairing, and permits only
+bounded connection-expiry updates after current authorization checks. Ordinary
+browser sign-in, a companion marker, legacy polling or a delayed reply cannot
+create renewal authority. The original identity deadline is not extended.
+Renewal does not change a task, grant, epoch, approval, journal or Stop outcome.
+
+The new companion sends a negotiated connection check every five seconds,
+independently of terminal polling. A failed check has a 2.5-second timeout and
+uses the existing fail-closed disconnect behavior. A transient failed check may
+therefore still require reconnection; this patch does not promise uninterrupted
+operation through network failure. Reconnect never replays execution.
+
+Terminal admission requires enough currently authorized lifetime for the full
+requested runtime, both after independent policy review and immediately before
+payload release. Insufficient lifetime returns `connection_expiring`; the server
+does not clip a one-minute request to the remaining lease. Shortened or revoked
+authority and expiry gaps remain refusals.
+
+Input observation captures its cursor and held-input baseline synchronously
+before a task becomes active and after human review. Stationary mouse callbacks
+and the first release of input already held at activation do not create takeover.
+New movement, clicks, wheel input, keys or uncertain input still stop immediately,
+without a grace period. This fixes a demonstrated source behavior; it does not
+prove which event caused the historical laptop stops.
+
+The chat refreshes approvals while awaiting review, explains expiry, and replaces
+stale approval status after receipt refresh. Support-hold wording describes a
+workflow requiring review rather than asserting a technician is currently using
+the computer. The fixed system-temp preview requires an explicit system-temp
+request. User-temp work uses the existing general tools in user context, with
+normal independent review and exact approval for dangerous actions.
+
+Output reads for the same process render one current output/Stop card while
+retaining the original tool history. Access loss, conversation changes, expired
+content and expired conversations have separate explanations. Alert start refuses
+a retired or closed historical handoff and offers its history without reviving it.
+Actual background alert repair remains an owner acceptance limitation.
+
+## Focused validation and release boundaries
+
+The implementation worker reported these checks at the frozen functional pair:
+
+- 176 portable native assertions, six callbacks through the production Windows
+  input monitor, and 919 existing agent assertions.
+- Milepost synthetic MySQL renewal/runtime checks: 241 cumulative assertions;
+  existing desktop-control baseline: 253; workflow checks: 114.
+- Safeharbor renewal policy: 32; real handoff/session checks: 50 cumulative;
+  workspace checks: 136 cumulative, including the production inner approval guard;
+  AI receipt checks: 21.
+- Real PHP HTTP streaming and desktop/mobile UI fixtures, covering timely renewal,
+  expiry gaps, changed identity/provenance, Stop/logout, expired approval and one
+  output card per process.
+
+These are implementation and synthetic integration results, not production or
+laptop acceptance. Containers belong only to this worker's isolated Coastline
+test resources. Ordinary hosted CI and independent review still apply to the
+final PR heads. The existing Milepost material dependencies `ai.php`,
+`westy_diag.php`, `westy_workflow_policy.php` and `endpoint_terminal_policy.php`
+are unchanged by this patch; no new approval-61 timestamp is manufactured.
+
+The coordinator owns documentation, PR integration and serialized release order;
+the Astra/Max implementation worker owns application changes. Source admission
+and private signing stay closed until the exact candidate and actual backend
+readiness are reviewed. Separate UID/cache/JWKS work, unknown device holds and
+unresolved job 4446 are excluded. No fleet publication is authorized.
+
+The owner accepted the existing successful recovery capture and waived separate
+backup verification. Installation and the later command, browser, desktop, Stop
+and alert-repair checks are owner-owned. No additional backup or repeated broad
+manual suite is part of this correction. The remaining product requests are
+tracked separately in [the pre-marketing backlog](MILEPOST_PRE_MARKETING_BACKLOG.md).
