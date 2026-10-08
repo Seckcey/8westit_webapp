@@ -232,6 +232,29 @@ clearing site data; stopping the container alone does not clear it.
 
 ## Validation and limits
 
+### Additive owner follow-up, October 8
+
+The later owner reports append WB-007–010: cleanup passed without a repeat;
+Chrome selection/read reached `browser_origin_unavailable`; Notepad showed
+`support_busy`, an unknown outcome beside Complete, and paused computer checks;
+ordinary mouse/keyboard use must never trigger takeover for any MSP or client.
+Screenshot minutes are report context, not exact operation timestamps. Raw
+screenshots, chat, credentials and device content are not included.
+
+The original thirteen requirements, earlier findings, planning overrides and the
+fixed 21:10:33 UTC readiness checkpoint are unchanged. Cleanup success does not
+erase its older failure records or establish browser/desktop acceptance. The
+Westy repair worker prepares this additive source and hands publication to the
+separately assigned board UX worker for one combined update to the same private
+Site; this repository change alone is not a hosting receipt.
+
+This additive snapshot passed 10 model/storage checks, the production build and
+all 7 existing Chromium flows in isolated Coastline containers. Screenshots,
+video and traces remained disabled. The source snapshot and original checkpoint
+were verified unchanged; no device acceptance actions were run.
+
+### Earlier board validation
+
 Focused checks run in isolated Coastline containers:
 
 ```sh
