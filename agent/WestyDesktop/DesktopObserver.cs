@@ -33,8 +33,7 @@ namespace EightWest.Desktop
         }
         private static readonly HashSet<string> Forbidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "WestyDesktop", "EightWestAgent", "consent", "credentialuibroker", "logonui", "winlogon",
-            "mstsc"
+            "WestyDesktop", "EightWestAgent", "consent", "credentialuibroker", "logonui", "winlogon"
         };
 
         public static bool IsDefaultDesktop()
@@ -202,6 +201,8 @@ namespace EightWest.Desktop
                         {
                             var address = ((ValuePattern)pattern).Current.Value;
                             if (DesktopContract.IsControllerUrl(address)) return Refuse(observation, "controller_surface");
+                            if (observation is DesktopObservationV2 browserView && address.Length <= 2048 && !address.Any(char.IsControl))
+                                browserView.browser_url = address;
                             observation.browser_origin = generalControl ? DesktopContract.BrowserOrigin(address) : DesktopContract.Origin(address);
                             if (generalControl && (address == "" || address == "about:blank" || address == "chrome://newtab/" || address == "edge://newtab/"))
                                 observation.browser_origin = "browser:blank";

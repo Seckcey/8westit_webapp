@@ -86,6 +86,26 @@ namespace EightWest.Desktop
             Stopped?.Invoke(previous, reason);
         }
 
+        public string ClaimLaunch(DesktopAction action, DesktopWindowInventory inventory, long now)
+        {
+            lock (sync)
+            {
+                if (grant == null || grant.contract != DesktopContract.ControlVersion || grant.expires_at <= now || reviewing) return "inactive";
+                if (action == null || action.contract != grant.contract || action.session_id != grant.session_id || action.task_id != grant.task_id
+                    || action.epoch != localEpoch || !DesktopContract.IsId(action.action_id) || action.kind != "launch"
+                    || action.review_decision != "ordinary" || !DesktopContract.IsApplication(action.text) || action.url == null
+                    || action.url.Length > 8192 || action.url.Any(char.IsControl) || action.key != null || action.window != "0"
+                    || action.process_id != 0 || action.x != 0 || action.y != 0 || action.amount != 0) return "invalid_launch";
+                if (consumed.Contains(action.action_id)) return "action_already_claimed";
+                if (actions >= DesktopContract.MaxActions) return "step_limit";
+                if (action.expires_at <= now || action.expires_at > now + 30) return "action_expired";
+                if (inventory == null || inventory.inventory_id != action.observation_id || inventory.observed_at > now
+                    || inventory.observed_at < now - DesktopContract.MaxObservationAgeSeconds) return "window_inventory_stale";
+                consumed.Add(action.action_id); actions++; window = null; process = 0;
+                return null;
+            }
+        }
+
         public bool CanObserve(long now)
         {
             lock (sync) return grant != null && !reviewing && grant.expires_at > now;
@@ -131,21 +151,24 @@ namespace EightWest.Desktop
                 || now - o.observed_at > DesktopContract.MaxObservationAgeSeconds) return "observation_stale";
             if (a.window != window || a.process_id != process || o.window != window || o.process_id != process)
                 return "target_changed";
-            if (!new[] { "click", "double_click", "type", "key", "scroll", "focus", "navigate" }.Contains(a.kind))
+            if (!(grant.contract == DesktopContract.ControlVersion
+                ? new[] { "click", "double_click", "right_click", "middle_click", "type", "key", "scroll", "focus", "navigate" }
+                : new[] { "click", "double_click", "type", "key", "scroll", "focus", "navigate" }).Contains(a.kind))
                 return "unsupported_action";
-            var positioned = a.kind == "click" || a.kind == "double_click" || a.kind == "scroll";
+            var positioned = new[] { "click", "double_click", "right_click", "middle_click", "scroll" }.Contains(a.kind);
             if ((!positioned && (a.x != 0 || a.y != 0)) || (a.kind != "scroll" && a.amount != 0)
                 || (a.kind != "type" && a.text != null) || (a.kind != "key" && a.key != null)
                 || (a.kind != "navigate" && a.url != null) || string.IsNullOrWhiteSpace(a.effect) || a.effect.Length > 600)
                 return "invalid_action";
             if (o.width < 1 || o.height < 1) return "observation_unavailable";
-            if ((a.kind == "click" || a.kind == "double_click" || a.kind == "scroll")
+            if (positioned
                 && (a.x < 0 || a.y < 0 || a.x >= o.width || a.y >= o.height)) return "outside_target";
             if (a.kind == "type" && (string.IsNullOrEmpty(a.text) || a.text.Length > DesktopContract.MaxTextLength
                 || a.text.Any(c => char.IsControl(c) && c != '\n' && c != '\t'))) return "invalid_text";
             if (a.kind == "scroll" && (a.amount == 0 || Math.Abs((long)a.amount) > 8)) return "invalid_scroll";
-            if (a.kind == "key" && !new[] { "TAB", "SHIFT+TAB", "ENTER", "ESC", "UP", "DOWN", "LEFT", "RIGHT",
-                "HOME", "END", "PAGEUP", "PAGEDOWN", "BACKSPACE", "CTRL+A" }.Contains(a.key))
+            if (a.kind == "key" && !(grant.contract == DesktopContract.ControlVersion ? DesktopContract.KeyChord(a.key) != null
+                : new[] { "TAB", "SHIFT+TAB", "ENTER", "ESC", "UP", "DOWN", "LEFT", "RIGHT",
+                "HOME", "END", "PAGEUP", "PAGEDOWN", "BACKSPACE", "CTRL+A" }.Contains(a.key)))
                 return "unsupported_key";
             if (o.browser_origin != null)
             {
@@ -206,7 +229,8 @@ namespace EightWest.Desktop
         {
             if (a == null || b == null || a.window != b.window || a.process_id != b.process_id || a.application != b.application
                 || a.left != b.left || a.top != b.top || a.width != b.width || a.height != b.height || a.dpi != b.dpi
-                || a.browser_origin != b.browser_origin || (a as DesktopObservationV2)?.focused_reference != (b as DesktopObservationV2)?.focused_reference
+                || a.browser_origin != b.browser_origin || (a as DesktopObservationV2)?.browser_url != (b as DesktopObservationV2)?.browser_url
+                || (a as DesktopObservationV2)?.focused_reference != (b as DesktopObservationV2)?.focused_reference
                 || (a as DesktopObservationV2)?.complete != (b as DesktopObservationV2)?.complete) return false;
             var first = a.elements ?? new DesktopElement[0]; var second = b.elements ?? new DesktopElement[0];
             if (first.Length != second.Length) return false;

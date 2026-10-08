@@ -224,10 +224,41 @@ internal static class Program
         choose.review_decision = "ordinary"; choose.review_reason = "Select the observed window.";
         Check(gate.ClaimSelection(choose, inventory, Now) == null, "authorized task selects an observed window without local start approval");
         Check(gate.ClaimSelection(choose, inventory, Now) == "action_already_claimed", "selection cannot replay");
+        Check(DesktopContract.KeyChord("CTRL+SHIFT+V").SequenceEqual(new ushort[] { 17, 16, 86 })
+            && DesktopContract.KeyChord("ALT+F4").SequenceEqual(new ushort[] { 18, 115 })
+            && DesktopContract.KeyChord("WIN+R").SequenceEqual(new ushort[] { 91, 82 }), "normal multi-modifier Windows shortcuts have exact virtual keys");
+        Check(DesktopContract.KeyChord("CTRL+CTRL+A") == null && DesktopContract.KeyChord("SHIFT+") == null
+            && DesktopContract.KeyChord("F25") == null, "malformed key chords cannot leave modifiers pressed");
+        Check(DesktopContract.IsApplication("arbitrary-user-app.exe") && DesktopContract.IsApplication(@"C:\Program Files\Example\program.exe")
+            && DesktopContract.IsApplication(@"\\server\share\program.exe"), "any actual executable name or Windows path can be launched without an app allowlist");
+        Check(!DesktopContract.IsApplication("cmd.exe /c echo wrong") && !DesktopContract.IsApplication("https://example.test/a.exe")
+            && !DesktopContract.IsApplication("script.ps1"), "launch carries an executable separately from literal arguments");
+        var launch = Action(); launch.contract = DesktopContract.ControlVersion; launch.kind = "launch";
+        launch.window = "0"; launch.process_id = 0; launch.x = launch.y = 0; launch.text = "notepad.exe"; launch.url = "";
+        launch.review_decision = "ordinary"; launch.review_reason = "Launch the requested application.";
+        var launchGate = new SessionGate(); launchGate.StartAuthorizedTask(general, Now);
+        launch.observation_id = Id('0');
+        Check(launchGate.ClaimLaunch(launch, inventory, Now) == "window_inventory_stale", "launch must use the actual current native inventory");
+        launch.observation_id = inventory.inventory_id;
+        Check(launchGate.ClaimLaunch(launch, inventory, Now) == null, "authorized launch needs no selected existing window or second confirmation");
+        Check(launchGate.ClaimLaunch(launch, inventory, Now) == "action_already_claimed", "uncertain launch is never replayed");
+        var launchDigest = launch.Fingerprint(); launch.url = "\"changed argument\"";
+        Check(launch.Fingerprint() != launchDigest, "launch arguments participate in its immutable fingerprint");
+        launchGate.Stop("native_stop");
+        Check(!launchGate.InjectIfActive(launch.epoch, Now, () => throw new Exception("late launch")), "Stop wins before application creation");
+        Check(Started().ClaimLaunch(launch, inventory, Now) == "inactive", "legacy v1 does not silently acquire launch authority");
+        var beforeUrl = new DesktopObservationV2 { browser_url = "https://example.test/one" };
+        var afterUrl = new DesktopObservationV2 { browser_url = "https://example.test/two" };
+        Check(!SessionGate.SameReviewedTarget(beforeUrl, afterUrl), "same-origin navigation is a changed target when the actual URL changes");
         var ordinary = Action(); ordinary.contract = DesktopContract.ControlVersion; ordinary.action_id = Id('1');
         ordinary.review_decision = "ordinary"; ordinary.review_reason = "Open ordinary navigation for the task.";
         var view = Observation(); view.browser_origin = "https://another.example";
         Check(gate.Validate(ordinary, view, Now, false) == null, "independently reviewed ordinary click needs no per-button approval");
+        ordinary.kind = "right_click";
+        Check(gate.Validate(ordinary, view, Now, false) == null, "v2 supports ordinary context-menu clicks");
+        ordinary.kind = "key"; ordinary.x = ordinary.y = 0; ordinary.key = "CTRL+SHIFT+V";
+        Check(gate.Validate(ordinary, view, Now, false) == null, "v2 accepts authorized clipboard and editing shortcuts");
+        ordinary.kind = "click"; ordinary.x = 20; ordinary.y = 30; ordinary.key = null;
         ordinary.review_decision = "approval";
         Check(gate.Validate(ordinary, view, Now, false) == "human_approval_required", "consequential server review still requires exact approval");
         gate.ApproveFromHuman(ordinary); var approvedDigest = ordinary.Fingerprint(); ordinary.review_reason += " Changed.";

@@ -227,7 +227,12 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
                     return (int)$prior['id'];
                 }
             }
-            repair_execution_assert_idle($pdo,$agentId);
+            $customerActor=null;
+            if($customerExecution){
+                require_once __DIR__.'/customer_device_operations.php';
+                $customerActor=mp_co_execution_actor($pdo,$execution,$agentId,$payload);
+            }
+            repair_execution_assert_idle($pdo,$agentId,true,null,null,$customerActor);
         }
 
         $sql = 'INSERT INTO jobs (' . implode(', ', $cols) . ') VALUES (' . implode(',', $vals) . ')';

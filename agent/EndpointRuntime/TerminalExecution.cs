@@ -38,7 +38,7 @@ namespace EightWest.Endpoint
             var progress = new TerminalProgress { action_id = grant.action_id, fingerprint = grant.fingerprint, state = "running" };
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
             {
-                timeout.CancelAfter(grant.RemainingMilliseconds);
+                timeout.CancelAfter(grant.ExecutionTimeoutMilliseconds);
                 CodexExecutionRuntime runtime = null;
                 try
                 {
@@ -81,7 +81,7 @@ namespace EightWest.Endpoint
                         progress.stdout = output.Text;
                         progress.stderr = error.Text;
                         progress.truncated |= output.Truncated || error.Truncated;
-                        progress.duration_ms = (int)watch.ElapsedMilliseconds;
+                        progress.duration_ms = watch.ElapsedMilliseconds;
                         if (chunk.Closed)
                         {
                             progress.state = chunk.Exited && chunk.ExitCode.HasValue && chunk.Failure == null ? "completed" : "unknown";
@@ -108,7 +108,7 @@ namespace EightWest.Endpoint
                     progress.sequence++;
                     progress.state = "unknown"; progress.exit_code = null;
                     progress.stdout = output.Text; progress.stderr = error.Text;
-                    progress.duration_ms = (int)Math.Min(900000, watch.ElapsedMilliseconds);
+                    progress.duration_ms = watch.ElapsedMilliseconds;
                     progress.truncated |= output.Truncated || error.Truncated;
                     return progress;
                 }
@@ -143,11 +143,14 @@ namespace EightWest.Endpoint
         public string action_id, run_id, session_id, command, working_directory, execution_context, runtime, fingerprint;
         public bool tty;
         public int timeout_seconds;
+        public int lease_version;
         public long expires_at;
         private readonly Stopwatch age = Stopwatch.StartNew();
         private int initialMilliseconds;
         private string boundFields, boundFingerprint;
-        public int RemainingMilliseconds => Math.Max(0, initialMilliseconds - (int)age.ElapsedMilliseconds);
+        public int RemainingMilliseconds => (int)Math.Max(0L, initialMilliseconds - age.ElapsedMilliseconds);
+        public int ExecutionTimeoutMilliseconds => lease_version == 1
+            ? (timeout_seconds == 0 ? Timeout.Infinite : checked(timeout_seconds * 1000)) : RemainingMilliseconds;
         public static bool IsId(string value) => value != null && value.Length == 32 && value.All(c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'));
         public static TerminalGrant Parse(string payload, string expectedFingerprint, long serverUnixMilliseconds, int roundTripMilliseconds)
         {
@@ -159,6 +162,11 @@ namespace EightWest.Endpoint
             var json = new JavaScriptSerializer { MaxJsonLength = 131072, RecursionLimit = 8 };
             var value = json.Deserialize<Dictionary<string, object>>(payload);
             var keys = new[] { "action_id", "run_id", "session_id", "command", "working_directory", "execution_context", "runtime", "tty", "timeout_seconds", "expires_at" };
+            if (value.TryGetValue("lease_version", out var lease))
+            {
+                if (!(lease is int) || (int)lease != 1) throw new InvalidOperationException("terminal_grant_invalid");
+                keys = keys.Concat(new[] { "lease_version" }).ToArray();
+            }
             if (value.Count != keys.Length || keys.Any(k => !value.ContainsKey(k))) throw new InvalidOperationException("terminal_grant_invalid");
             foreach (var key in new[] { "action_id", "run_id", "session_id", "command", "execution_context", "runtime" })
                 if (!(value[key] is string)) throw new InvalidOperationException("terminal_grant_invalid");
@@ -169,7 +177,8 @@ namespace EightWest.Endpoint
             if (grant.expires_at <= 0 || grant.expires_at > 253402300799L) throw new InvalidOperationException("terminal_clock_invalid");
             var lifetime = grant.expires_at * 1000 - serverUnixMilliseconds;
             if (lifetime <= 0 || lifetime > 900000) throw new InvalidOperationException("terminal_clock_invalid");
-            grant.initialMilliseconds = checked((int)Math.Min((long)grant.timeout_seconds * 1000, lifetime - roundTripMilliseconds));
+            grant.initialMilliseconds = checked((int)(grant.lease_version == 1 ? lifetime - roundTripMilliseconds
+                : Math.Min((long)grant.timeout_seconds * 1000, lifetime - roundTripMilliseconds)));
             grant.boundFields = grant.BoundFields(); grant.boundFingerprint = expectedFingerprint;
             grant.Validate();
             return grant;
@@ -180,10 +189,11 @@ namespace EightWest.Endpoint
                 || !IsId(action_id) || !IsId(run_id) || !IsId(session_id) || runtime != TerminalExecution.Runtime
                 || command == null || string.IsNullOrWhiteSpace(command) || command.Length > 16000 || command.IndexOf('\0') >= 0
                 || (working_directory != null && (!Path.IsPathRooted(working_directory) || working_directory.IndexOf('\0') >= 0))
-                || (execution_context != "user" && execution_context != "system") || timeout_seconds < 1 || timeout_seconds > 900
+                || (execution_context != "user" && execution_context != "system")
+                || (lease_version == 1 ? timeout_seconds < 0 || timeout_seconds > 2147483 : lease_version != 0 || timeout_seconds < 1 || timeout_seconds > 900)
                 || RemainingMilliseconds <= 0 || RemainingMilliseconds > 900000) throw new InvalidOperationException("terminal_grant_invalid");
         }
-        private string BoundFields() => new JavaScriptSerializer().Serialize(new { action_id, run_id, session_id, command, working_directory, execution_context, runtime, tty, timeout_seconds, expires_at });
+        private string BoundFields() => new JavaScriptSerializer().Serialize(new { action_id, run_id, session_id, command, working_directory, execution_context, runtime, tty, timeout_seconds, expires_at, lease_version });
     }
     public sealed class TerminalProgress
     {
@@ -191,7 +201,7 @@ namespace EightWest.Endpoint
         public long sequence, input_sequence;
         public int? exit_code;
         public string stdout = "", stderr = "";
-        public int duration_ms;
+        public long duration_ms;
         public bool truncated;
     }
     public sealed class TerminalControl { public string state; public TerminalInput input; }

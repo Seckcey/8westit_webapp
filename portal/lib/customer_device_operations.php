@@ -178,6 +178,18 @@ function mp_co_insert(PDO $pdo, array $scope, int $agentId, string $recipe, stri
     return $r+['id'=>$id,'provider_slug'=>$scope['provider_slug'],'job_id'=>null,'result_json'=>null,'completed_at'=>null];
 }
 
+/** Resolve the customer actor from the authorized operation before shared job admission. */
+function mp_co_execution_actor(PDO $pdo,array $context,int $agentId,string $payload):array
+{
+    if(!$pdo->inTransaction()||!mp_cp_reference($context['customer_operation']??null))throw new CustomerPortalRefused('operation_unavailable');
+    $r=tenant_query($pdo,'SELECT o.*,t.slug AS provider_slug FROM customer_device_operations o JOIN tenants t ON t.id=o.tenant_id
+        WHERE o.tenant_id=? AND o.reference=? FOR UPDATE',[tenant_require(),$context['customer_operation']])->fetch(PDO::FETCH_ASSOC);
+    if(!$r||(int)$r['agent_id']!==$agentId||$r['state']!=='authorized'||$r['job_id']!==null||$r['approved_at']===null
+        ||!hash_equals($r['script_sha256'],hash('sha256',$payload))
+        ||!hash_equals($r['approval_fingerprint'],(string)($context['fingerprint']??'')))throw new CustomerPortalRefused('operation_unavailable');
+    return ['tenant_id'=>(int)$r['tenant_id'],'client_id'=>(int)$r['client_id']]+mp_co_scope($r);
+}
+
 /** Force receipt creation for customer operations even outside the historical internal pilot. */
 function mp_co_bind_execution(PDO $pdo, array $context, int $agentId, int $jobId, string $payload): void
 {
@@ -247,7 +259,7 @@ function mp_co_start(PDO $pdo, array $config, array $scope, array $input, string
         }
         $r=mp_co_insert($pdo,$s,(int)$agent['id'],$recipe,$hash,$now,null,0,$input['health_reference']??null);
         require_once __DIR__.'/repair_execution.php'; mp_co_authority($pdo,$r,$agent,$now);
-        repair_execution_assert_idle($pdo,(int)$agent['id']);
+        repair_execution_assert_idle($pdo,(int)$agent['id'],false,null,null,$s+$scope);
         if (in_array($recipe,['health','temp_preview'],true)) mp_co_queue($pdo,$r);
         mp_cp_audit($pdo,$s,'operation_requested',$r['reference']);
         return mp_co_projection(mp_co_get($pdo,$s,$r['reference']),$now,$scope);
@@ -462,7 +474,7 @@ function mp_co_eligibility(PDO $pdo,array $scope,array $agent,array $items,int $
     try {
         mp_co_authority($pdo,$authority,$agent,$now);
         // Unlike command creation, listing must not retire reservations or change job history.
-        repair_execution_assert_idle($pdo,(int)$agent['id'],false);
+        repair_execution_assert_idle($pdo,(int)$agent['id'],false,null,null,$scope);
     } catch (PDOException $e) { throw $e; }
     catch (CustomerPortalRefused $e) { return $closed(match($e->reason){'support_busy'=>'support_review','policy_restricted'=>'policy_restricted',default=>'not_available'}); }
     catch (RuntimeException) { return $closed('execution_unresolved'); }

@@ -15,14 +15,28 @@ namespace EightWest.Endpoint
         public bool ApprovalRequired;
         public TerminalGrant Grant;
         public TerminalInput Input;
+        public TerminalRecovery Recovery;
 
         public static TerminalReply Parse(IDictionary<string, object> value, string operation, string context,
             string expectedSession, int elapsedMilliseconds)
         {
-            var allowed = new[] { "ok", "state", "reason", "terminal", "server_unix_ms", "input" };
+            var allowed = new[] { "ok", "state", "reason", "terminal", "server_unix_ms", "input", "recovery" };
             if (value == null || value.Keys.Except(allowed).Any() || !value.TryGetValue("ok", out var ok) || !(ok is bool) || !(bool)ok
                 || !value.TryGetValue("state", out var state) || !(state is string)) throw new InvalidOperationException("terminal_response_invalid");
             var reply = new TerminalReply { State = (string)state };
+            if (value.TryGetValue("recovery", out var recovery))
+            {
+                var fields = recovery as IDictionary<string, object>;
+                if ((operation != "terminal_poll" && operation != "terminal_reconcile") || reply.State != "reconciling" || fields == null || fields.Count != 4
+                    || !fields.TryGetValue("action_id", out var action) || !TerminalGrant.IsId(action as string)
+                    || !fields.TryGetValue("session_id", out var session) || !TerminalGrant.IsId(session as string)
+                    || !fields.TryGetValue("fingerprint", out var fingerprint) || !(fingerprint is string hash)
+                    || hash.Length != 64 || hash.Any(c => !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f'))
+                    || !fields.TryGetValue("execution_context", out var owner) || owner as string != context
+                    || value.ContainsKey("terminal") || value.ContainsKey("input")) throw new InvalidOperationException("terminal_recovery_invalid");
+                reply.Recovery = new TerminalRecovery { ActionId = (string)action, Fingerprint = hash };
+            }
+            else if (reply.State == "reconciling") throw new InvalidOperationException("terminal_recovery_invalid");
             if (value.TryGetValue("terminal", out var raw))
             {
                 var frame = raw as IDictionary<string, object>;
@@ -51,6 +65,8 @@ namespace EightWest.Endpoint
         }
     }
 
+    public sealed class TerminalRecovery { public string ActionId, Fingerprint; }
+
     // Both Windows identities use this state machine. Only their authenticated
     // transport, storage root and human approval surface differ.
     public sealed class TerminalPeer : IDisposable
@@ -58,30 +74,52 @@ namespace EightWest.Endpoint
         public static string InstalledRuntime => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "8 West IT", "Agent", "Runtime", "codex.exe");
         private readonly string executable, storage;
         private readonly Func<string, object, CancellationToken, Task<TerminalReply>> send;
-        private CancellationTokenSource active;
+        private readonly Dictionary<string, CancellationTokenSource> active = new Dictionary<string, CancellationTokenSource>(StringComparer.Ordinal);
+        private readonly Dictionary<string, TerminalGrant> grants = new Dictionary<string, TerminalGrant>(StringComparer.Ordinal);
+        private int stopGeneration;
         private readonly object lifecycle = new object();
         private IDisposable image;
         private bool disposed;
-        public TerminalGrant Current { get; private set; }
+        public TerminalGrant Current { get { lock (lifecycle) return grants.Values.FirstOrDefault(); } }
+        public int ActiveCount { get { lock (lifecycle) return active.Count; } }
         public TerminalPeer(string executable, string storage, Func<string, object, CancellationToken, Task<TerminalReply>> send)
         { this.executable = executable; this.storage = storage; this.send = send; }
-        public void Stop() { active?.Cancel(); }
+        public void Stop()
+        {
+            lock (lifecycle) { stopGeneration++; foreach (var cancellation in active.Values.ToArray()) cancellation.Cancel(); }
+        }
+        // Retry only an immutable progress/result frame. Never retry a claim,
+        // native start or an execution RPC after an ambiguous response.
+        internal async Task<TerminalReply> SendProgress(object data, CancellationToken cancellation)
+        {
+            for(var attempt=0;;attempt++)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                try { return await send("terminal_progress",data,cancellation); }
+                catch(Exception error) when(attempt<2 && !cancellation.IsCancellationRequested
+                    && (error is IOException || error is System.Net.Http.HttpRequestException || error is TaskCanceledException))
+                { await Task.Delay(500*(attempt+1),cancellation); }
+            }
+        }
         public void Dispose()
         {
             lock (lifecycle)
             {
-                disposed = true; active?.Cancel(); image?.Dispose(); image = null;
+                disposed = true; stopGeneration++;
+                foreach (var cancellation in active.Values.ToArray()) cancellation.Cancel();
+                image?.Dispose(); image = null;
             }
         }
 
         public async Task<string> RunOnce(Func<TerminalGrant, string, Task<bool>> approve, Action<TerminalGrant, string> changed,
-            CancellationToken shutdown)
+            CancellationToken shutdown, bool evidenceOnly = false)
         {
-            if (Current != null) throw new InvalidOperationException("terminal_peer_busy");
+            int generation;
             // A valid pinned image must exist before any ready presence is sent.
             lock (lifecycle)
             {
                 if (disposed) throw new ObjectDisposedException(nameof(TerminalPeer));
+                generation = stopGeneration;
                 if (image == null)
                 {
                     try { image = CodexExecutionRuntime.LockVerifiedImage(executable); }
@@ -89,19 +127,43 @@ namespace EightWest.Endpoint
                     { return "unsupported"; }
                 }
             }
-            var claim = await send("terminal_poll", new { runtime = TerminalExecution.Runtime, tty_supported = CodexExecutionRuntime.SupportsTty }, shutdown);
+            var claim = await send(evidenceOnly ? "terminal_reconcile" : "terminal_poll", new { runtime = TerminalExecution.Runtime, tty_supported = CodexExecutionRuntime.SupportsTty, recovery_version = 1 }, shutdown);
+            if (claim.Recovery != null)
+            {
+                var item = claim.Recovery;
+                // Pure evidence delivery. No grant, process/start, stdin or approval.
+                TerminalStorage recovered = null;
+                TerminalProgress result = null;
+                var lease_released = false;
+                try
+                {
+                    recovered = TerminalStorage.OpenRecovery(storage, item.ActionId);
+                    result = recovered.ReadResult(item.Fingerprint);
+                    lease_released = true;
+                }
+                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is InvalidOperationException || error is System.Security.Cryptography.CryptographicException)
+                { /* Missing or locked evidence is unknown, never permission. */ }
+                try {
+                    await send("terminal_recovery", new { action_id = item.ActionId, fingerprint = item.Fingerprint,
+                        lease_released, method = !lease_released ? "no_local_evidence" : result == null ? "released_runtime_lease" : "final_receipt", progress = result }, shutdown);
+                    if (lease_released) recovered.AcknowledgeResult();
+                } finally { recovered?.Dispose(); }
+                return "reconciled";
+            }
+            if (evidenceOnly && claim.Grant != null) throw new InvalidOperationException("terminal_recovery_cannot_execute");
             if (claim.Grant == null) return claim.State;
-            var grant = claim.Grant; Current = grant;
+            var grant = claim.Grant;
             var dispatched = false;
             TerminalStorage storageLease = null;
             using (var cancellation = CancellationTokenSource.CreateLinkedTokenSource(shutdown))
             {
                 lock (lifecycle)
                 {
-                    if (disposed) cancellation.Cancel();
-                    active = cancellation;
+                    if (disposed || stopGeneration != generation) cancellation.Cancel();
+                    if (active.ContainsKey(grant.action_id)) return "busy";
+                    active.Add(grant.action_id, cancellation); grants.Add(grant.action_id, grant);
                 }
-                cancellation.CancelAfter(grant.RemainingMilliseconds);
+                cancellation.CancelAfter(grant.ExecutionTimeoutMilliseconds);
                 try
                 {
                     changed?.Invoke(grant, "claimed");
@@ -123,12 +185,17 @@ namespace EightWest.Endpoint
                     var home = storageLease.RuntimeDirectory;
                     var result = await Task.Run(() => new TerminalExecution(executable, home).Execute(grant, async (progress, token) =>
                     {
-                        var reply = await send("terminal_progress", new { action_id = grant.action_id, fingerprint = grant.fingerprint, progress }, token);
+                        var reply = await SendProgress(new { action_id = grant.action_id, fingerprint = grant.fingerprint, progress }, token);
                         return new TerminalControl { state = reply.State, input = reply.Input };
                     }, cancellation.Token), cancellation.Token);
                     // An immutable result may be delivered once after local Stop. This never
                     // repeats start/input; a lost receipt is an unknown outcome in the portal.
-                    var final = await send("terminal_progress", new { action_id = grant.action_id, fingerprint = grant.fingerprint, progress = result }, shutdown);
+                    // A full disk must not suppress an already available final receipt.
+                    // Failed persistence never authorizes replay; delivery can still settle it.
+                    try { storageLease.SaveResult(result); }
+                    catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is System.Security.Cryptography.CryptographicException) { }
+                    var final = await SendProgress(new { action_id = grant.action_id, fingerprint = grant.fingerprint, progress = result }, shutdown);
+                    if (final.State == "completed") storageLease.AcknowledgeResult();
                     changed?.Invoke(grant, final.State);
                     return final.State;
                 }
@@ -143,7 +210,7 @@ namespace EightWest.Endpoint
                     // immutable, so this cannot replace a confirmed final result.
                     try { await send("terminal_stop", new { action_id = grant.action_id, fingerprint = grant.fingerprint }, shutdown); } catch { }
                     storageLease?.Dispose();
-                    lock (lifecycle) { active = null; Current = null; }
+                    lock (lifecycle) { active.Remove(grant.action_id); grants.Remove(grant.action_id); }
                 }
             }
         }

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/desktop_sessions.php';
 require_once __DIR__.'/endpoint_shell_policy.php';
+require_once __DIR__.'/endpoint_execution_preferences.php';
 
 function endpoint_shell_installed(PDO $pdo): bool
 {
@@ -60,9 +61,10 @@ function endpoint_shell_terminate(PDO $pdo,array $row,string $state,string $even
     $row['state']=$state;$row['finished_at']=gmdate('Y-m-d H:i:s');$row['payload_id']=null;
     endpoint_shell_event($pdo,$row,$event,['state'=>$state]+$details);return $row;
 }
-/** Also called by the privileged service's execution fence. Unknown mutations hold the device. */
-function endpoint_shell_assert_idle(PDO $pdo,int $agentId,?string $except=null): void
+/** The optional customer guard never changes history or grants account/device access. */
+function endpoint_shell_assert_idle(PDO $pdo,int $agentId,?string $except=null,?array $independent=null): void
 {
+    if(endpoint_execution_guard_allows($pdo,$independent))return;
     if(!endpoint_shell_installed($pdo))return;
     $q=tenant_query($pdo,"SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND agent_id=? AND state IN ('queued','claimed','running','unknown') ORDER BY created_at FOR UPDATE",[tenant_require(),$agentId]);
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
@@ -154,9 +156,9 @@ function endpoint_shell_service(PDO $pdo,array $scope,array $binding,string $act
         if(count($sessions)!==1)throw new DesktopRefused(count($sessions)>1?'companion_ambiguous':'companion_offline');
         $session=$sessions[0];desktop_authority($pdo,$session,false,false);
         endpoint_shell_desktop_idle($pdo,$session);
-        endpoint_shell_assert_idle($pdo,(int)$agent['id']);
+        endpoint_shell_assert_idle($pdo,(int)$agent['id'],null,$session);
         // A background job and a companion mutation cannot acquire independent device claims.
-        repair_execution_assert_idle($pdo,(int)$agent['id'],false);
+        repair_execution_assert_idle($pdo,(int)$agent['id'],false,null,null,$session);
         if($input['mode']==='script')desktop_execution_clear($pdo,$session,['kind'=>'type']);
         $count=tenant_query($pdo,'SELECT COUNT(*) FROM endpoint_shell_actions WHERE tenant_id=? AND subject=? AND run_id=?',[$binding['tenant_id'],$scope['subject'],$input['run_id']]);
         if((int)$count->fetchColumn()>=20)throw new DesktopRefused('step_limit');
@@ -265,8 +267,9 @@ function endpoint_shell_native(PDO $pdo,array $session,string $op,array $data): 
     endpoint_shell_authority($pdo,$row,$session,true);
     endpoint_shell_desktop_idle($pdo,$session);
     // Exclude this exact command while holding the same agent lock as background dispatch.
-    endpoint_shell_assert_idle($pdo,(int)$row['agent_id'],$row['action_id']);
-    repair_execution_assert_idle($pdo,(int)$row['agent_id'],false,$row['action_id'],isset($row['job_id'])?(int)$row['job_id']:null);
+    $customer=empty($row['job_id'])?$session:null;
+    endpoint_shell_assert_idle($pdo,(int)$row['agent_id'],$row['action_id'],$customer);
+    repair_execution_assert_idle($pdo,(int)$row['agent_id'],false,$row['action_id'],isset($row['job_id'])?(int)$row['job_id']:null,$customer);
     if(!empty($row['job_id']))endpoint_shell_alert_start($pdo,$row);
     if($row['mode']==='script')desktop_execution_clear($pdo,$session,['kind'=>'type'],null,$row['action_id']);
     tenant_query($pdo,'UPDATE desktop_interactive_sessions SET last_observation_json=NULL WHERE tenant_id=? AND session_id=?',[$row['tenant_id'],$row['session_id']]);
@@ -276,6 +279,7 @@ function endpoint_shell_native(PDO $pdo,array $session,string $op,array $data): 
 }
 function endpoint_shell_desktop_idle(PDO $pdo,array $session):void
 {
+    if(endpoint_execution_guard_allows($pdo,$session))return;
     if($session['observation_request_id']!==null)throw new DesktopRefused('observation_busy');
     $q=tenant_query($pdo,"SELECT action_id FROM desktop_interactive_actions WHERE tenant_id=? AND session_id=? AND state IN ('queued','claimed','unknown') LIMIT 1 FOR UPDATE",[$session['tenant_id'],$session['session_id']]);
     if($q->fetchColumn()!==false)throw new DesktopRefused('execution_unresolved');

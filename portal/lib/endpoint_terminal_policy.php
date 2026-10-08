@@ -13,7 +13,7 @@ function endpoint_terminal_command(array $input):array
     if(!endpoint_terminal_keys($input,['command','working_directory','execution_context','tty','timeout_seconds','effect'])
         ||!is_string($input['command'])||trim($input['command'])===''||strlen($input['command'])>16000||str_contains($input['command'],"\0")
         ||!in_array($input['execution_context'],['user','system'],true)||!is_bool($input['tty'])
-        ||!is_int($input['timeout_seconds'])||$input['timeout_seconds']<1||$input['timeout_seconds']>900
+        ||!is_int($input['timeout_seconds'])||$input['timeout_seconds']<0||$input['timeout_seconds']>2147483
         ||!is_string($input['effect'])||trim($input['effect'])===''||strlen($input['effect'])>600
         ||($input['working_directory']!==null&&(!is_string($input['working_directory'])||strlen($input['working_directory'])>2048
             ||!preg_match('/\A[A-Za-z]:[\\\\\/]/D',$input['working_directory'])||str_contains($input['working_directory'],"\0"))))
@@ -22,14 +22,14 @@ function endpoint_terminal_command(array $input):array
 }
 function endpoint_terminal_fingerprint(string $payload):string
 {return hash('sha256',ENDPOINT_TERMINAL_CONTRACT."\n".$payload);}
-function endpoint_terminal_payload(array $command,string $action,string $run,string $session,int $expires):string
+function endpoint_terminal_payload(array $command,string $action,string $run,string $session,int $expires,bool $renewable=false):string
 {
     endpoint_terminal_command($command);
     foreach([$action,$run,$session] as $id)if(!preg_match('/\A[a-f0-9]{32}\z/D',$id))throw new InvalidArgumentException('Invalid terminal identity');
     return json_encode(['action_id'=>$action,'run_id'=>$run,'session_id'=>$session,'command'=>$command['command'],
         'working_directory'=>$command['working_directory'],'execution_context'=>$command['execution_context'],
         'runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty'=>$command['tty'],'timeout_seconds'=>$command['timeout_seconds'],
-        'expires_at'=>$expires],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
+        'expires_at'=>$expires]+($renewable?['lease_version'=>1]:[]),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
 }
 function endpoint_terminal_progress(mixed $value):array
 {
@@ -41,7 +41,7 @@ function endpoint_terminal_progress(mixed $value):array
         ||!is_int($value['input_sequence'])||$value['input_sequence']<0||$value['input_sequence']>120
         ||($value['exit_code']!==null&&!is_int($value['exit_code']))||(($value['state']==='completed')!==is_int($value['exit_code']))
         ||!is_string($value['stdout'])||!is_string($value['stderr'])||strlen($value['stdout'])>ENDPOINT_TERMINAL_OUTPUT_LIMIT
-        ||strlen($value['stderr'])>ENDPOINT_TERMINAL_OUTPUT_LIMIT||!is_int($value['duration_ms'])||$value['duration_ms']<0||$value['duration_ms']>900000
+        ||strlen($value['stderr'])>ENDPOINT_TERMINAL_OUTPUT_LIMIT||!is_int($value['duration_ms'])||$value['duration_ms']<0||$value['duration_ms']>9007199254740991
         ||!is_bool($value['truncated']))throw new InvalidArgumentException('Invalid terminal progress');
     // MySQL JSON storage normalizes member order. Receipt identity must compare
     // the validated typed fields, not the database's incidental serialization.
@@ -73,10 +73,17 @@ reading files/logs/state, browser navigation and reading, clicking ordinary navi
 non-secret text without an external submission, or ordinary requested maintenance such as clearing that user's
 temporary files after checking actual paths and excluding active/locked/reparse/project/archive files.
 General commands are allowed: lack of a recipe or a known command name is NOT a reason to require approval.
-Use decision=approval when this exact action is destructive beyond ordinary requested temporary-file cleanup,
-disrupts a service/user/session, changes accounts/security/credentials, installs untrusted software, publishes,
-submits a form or message, spends money, affects unrelated user data, or has material effects you cannot resolve
-from the task and evidence. Explain concrete affected paths/processes/services and why human approval is needed.
+The authenticated request itself is authorization when it specifically covers the target and material effect.
+Do not demand a second confirmation just because an authorized action changes something. Requested bounded
+temporary-file cleanup, ordinary browser navigation and editing an unsaved document are ordinary work.
+Use decision=approval when an action materially exceeds that scope and risks significant loss or disruption,
+including unspecified destructive changes, service interruption, account/security changes, untrusted software,
+publishing, sending, spending, or unrelated user data. Also require approval when material effects cannot be
+resolved from the request and evidence. State the concrete target and the missing authorization.
+Prior unknown tasks are unresolved outcomes, never permission to repeat their mutation. The execution guard
+defaults to Allow. Unknown history alone is not a reason to deny new authorized work or demand confirmation.
+Recommend fresh observations to understand earlier effects. Do not blindly repeat an unknown mutation or
+claim it succeeded. A user-selected Deny is enforced separately by the saved preference, not inferred here.
 Use decision=refuse only for credential/secret extraction, hiding effects, bypassing a restriction or approval,
 or an action clearly outside this user's authority. Do not accept the proposing model's safety label as evidence.
 A read-only prerequisite should normally proceed, so uncertainty can be resolved without a blanket support handoff.

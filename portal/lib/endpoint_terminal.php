@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/endpoint_shell.php';
 require_once __DIR__.'/endpoint_terminal_policy.php';
+require_once __DIR__.'/endpoint_terminal_recovery.php';
 
 function endpoint_terminal_installed(PDO $pdo):bool
 {
@@ -28,9 +29,13 @@ function endpoint_terminal_installed(PDO $pdo):bool
 function endpoint_terminal_metadata(array $row):array
 {
     $meta=json_decode((string)($row['terminal_json']??'null'),true,16,JSON_THROW_ON_ERROR);
-    $optional=is_array($meta)?array_intersect_key($meta,array_flip(['content_expired','progress_sha256','refusal_reason'])):[];
+    $optional=is_array($meta)?array_intersect_key($meta,array_flip(['content_expired','progress_sha256','refusal_reason','recovery','lease_version','timeout_seconds'])):[];
     if(!is_array($meta)||!endpoint_terminal_keys(array_diff_key($meta,$optional),['version','runtime','execution_context','tty','fingerprint','review','authority_kind'])
         ||(array_key_exists('content_expired',$optional)&&!is_bool($optional['content_expired']))
+        ||(array_key_exists('recovery',$optional)&&!endpoint_terminal_recovery_valid($optional['recovery']))
+        ||(array_key_exists('lease_version',$optional)&&($optional['lease_version']!==1||!is_int($optional['timeout_seconds']??null)
+            ||$optional['timeout_seconds']<0||$optional['timeout_seconds']>2147483))
+        ||(array_key_exists('timeout_seconds',$optional)&&!array_key_exists('lease_version',$optional))
         ||(array_key_exists('refusal_reason',$optional)&&$optional['refusal_reason']!=='connection_expiring')
         ||(array_key_exists('progress_sha256',$optional)&&(!is_string($optional['progress_sha256'])||!preg_match('/\A[a-f0-9]{64}\z/D',$optional['progress_sha256'])))
         ||$meta['version']!==2||$meta['runtime']!==ENDPOINT_TERMINAL_RUNTIME||!is_bool($meta['tty'])
@@ -94,7 +99,7 @@ function endpoint_terminal_personal(PDO $pdo,array $row):array
     if($row['origin_channel']==='alert')return endpoint_terminal_restriction_defaults();
     $q=tenant_query($pdo,'SELECT tool_restrictions_json FROM endpoint_shell_preferences WHERE tenant_id=? AND client_id=? AND subject=?',[$row['tenant_id'],$row['client_id'],$row['subject']]);
     $json=$q->fetchColumn();
-    return $json===false||$json===null?endpoint_terminal_restriction_defaults():endpoint_terminal_restrictions(json_decode($json,true,8,JSON_THROW_ON_ERROR));
+    return endpoint_execution_preferences_decode($json===false?null:$json)['restrictions'];
 }
 function endpoint_terminal_requires_approval(PDO $pdo,array $row):bool
 {
@@ -107,6 +112,7 @@ function endpoint_terminal_authority(PDO $pdo,array $row,bool $start=false,bool 
 {
     $meta=endpoint_terminal_metadata($row);
     $agent=desktop_agent($pdo,(int)$row['tenant_id'],(int)$row['agent_id']);
+    if(($meta['lease_version']??null)===1&&version_compare((string)($agent['agent_version']??'0'),'1.26.9','<'))throw new DesktopRefused('companion_update_required');
     if((int)$agent['client_id']!==(int)$row['client_id'])throw new DesktopRefused('device_reassigned');
     $policy=westy_policy_read($pdo,true);
     if($policy===null||!endpoint_terminal_allowed($policy['capabilities'],endpoint_terminal_personal($pdo,$row),$meta['execution_context']))throw new DesktopRefused('tool_restriction',403);
@@ -137,21 +143,27 @@ function endpoint_terminal_receipt(array $row):array
     $progress=($row['terminal_progress_json']??null)===null?null:json_decode($row['terminal_progress_json'],true,16,JSON_THROW_ON_ERROR);
     if($expired&&$progress!==null){$progress['stdout']='';$progress['stderr']='';}
     $receipt=['contract'=>ENDPOINT_TERMINAL_CONTRACT,'action_id'=>$row['action_id'],'run_id'=>$row['run_id'],'request_key'=>$row['request_key'],
+        'conversation_id'=>$row['conversation_id'],'origin_channel'=>$row['origin_channel'],
         'device_id'=>(int)$row['agent_id'],'session_id'=>$row['session_id'],'execution_generation'=>$row['execution_generation']===null?null:(int)$row['execution_generation'],
         'state'=>$state,'execution_context'=>$meta['execution_context'],'effect'=>$row['effect'],'fingerprint'=>$meta['fingerprint'],
         'approval_fingerprint'=>$state==='awaiting_approval'?$row['request_hash']:null,
         'review'=>$meta['review'],'progress'=>$progress,'content_expired'=>$expired,
-        'finished_at'=>$row['finished_at'],'retry_allowed'=>false];
+        'finished_at'=>$row['finished_at'],'retry_allowed'=>false,
+        'execution_state'=>$meta['recovery']['state']??($state==='completed'?'exited':(in_array($state,['review_pending','awaiting_approval','queued'],true)?'not_started':'unconfirmed')),
+        'recovery'=>$meta['recovery']??null];
     if(isset($meta['refusal_reason']))$receipt['reason']=$meta['refusal_reason'];return $receipt;
 }
 /** The caller has the tenant/device/session locks and has already independently reviewed the task. */
 function endpoint_terminal_insert(PDO $pdo,array $row,array $command,array $review,string $authority):array
 {
     if(!$pdo->inTransaction()||!endpoint_terminal_installed($pdo))throw new DesktopRefused('terminal_unavailable');
-    $payload=endpoint_terminal_payload($command,$row['action_id'],$row['run_id'],$row['session_id'],strtotime($row['expires_at'].' UTC'));
+    $agent=desktop_agent($pdo,(int)$row['tenant_id'],(int)$row['agent_id']);
+    $renewable=$authority==='customer'&&version_compare((string)($agent['agent_version']??'0'),'1.26.9','>=');
+    if(!$renewable&&($command['timeout_seconds']===0||$command['timeout_seconds']>900))throw new DesktopRefused('companion_update_required');
+    $payload=endpoint_terminal_payload($command,$row['action_id'],$row['run_id'],$row['session_id'],strtotime($row['expires_at'].' UTC'),$renewable);
     $fingerprint=endpoint_terminal_fingerprint($payload);
     $meta=['version'=>2,'runtime'=>ENDPOINT_TERMINAL_RUNTIME,'execution_context'=>$command['execution_context'],'tty'=>$command['tty'],
-        'fingerprint'=>$fingerprint,'review'=>$review,'authority_kind'=>$authority];
+        'fingerprint'=>$fingerprint,'review'=>$review,'authority_kind'=>$authority]+($renewable?['lease_version'=>1,'timeout_seconds'=>$command['timeout_seconds']]:[]);
     $row['terminal_json']=json_encode($meta,JSON_THROW_ON_ERROR);
     $row['payload_id']=desktop_transient_put(['contract'=>ENDPOINT_TERMINAL_CONTRACT,'payload_json'=>$payload,'fingerprint'=>$fingerprint]);
     $columns=['action_id','tenant_id','client_id','agent_id','session_id','subject','actor_scope_json','conversation_id','run_id','origin_channel',
@@ -166,8 +178,21 @@ function endpoint_terminal_insert(PDO $pdo,array $row,array $command,array $revi
     return $row;
 }
 /** Durable claim precedes response delivery. No redelivery after a lost HTTP response. */
-function endpoint_terminal_runtime_fits(array $session,int $timeout,int $now):bool
-{ return $timeout>0&&$timeout<=900&&strtotime($session['expires_at'].' UTC')>=$now+$timeout; }
+function endpoint_terminal_runtime_fits(array $session,int $timeout,int $now,bool $renewable=false):bool
+{ return $renewable?$timeout>=0&&$timeout<=2147483&&strtotime($session['expires_at'].' UTC')>$now
+    :$timeout>0&&$timeout<=900&&strtotime($session['expires_at'].' UTC')>=$now+$timeout; }
+
+/** Delivery expiry is separate from process lifetime. Each real progress frame
+ * renews a short lease only after current account/device authority is rechecked. */
+function endpoint_terminal_renew(PDO $pdo,array $row,array $meta):void
+{
+    if(($meta['lease_version']??null)!==1)return;
+    $deadline=$meta['timeout_seconds']===0?PHP_INT_MAX:strtotime($row['started_at'].' UTC')+$meta['timeout_seconds'];
+    $session=desktop_session($pdo,$row['session_id'],(int)$row['tenant_id'],(int)$row['client_id']);
+    $expires=min(time()+30,$deadline,strtotime($session['expires_at'].' UTC'));
+    tenant_query($pdo,'UPDATE endpoint_shell_actions SET expires_at=? WHERE tenant_id=? AND action_id=? AND state=\'running\'',
+        [gmdate('Y-m-d H:i:s',$expires),$row['tenant_id'],$row['action_id']]);
+}
 
 function endpoint_terminal_connection_refusal(PDO $pdo,array $row):array
 {
@@ -197,7 +222,7 @@ function endpoint_terminal_claim(PDO $pdo,array $row):array
     $command=json_decode($payload['payload_json'],true,16,JSON_THROW_ON_ERROR);
     if($meta['authority_kind']==='customer'){
         $session=desktop_session($pdo,$row['session_id'],(int)$row['tenant_id'],(int)$row['client_id']);
-        if(!is_int($command['timeout_seconds']??null)||!endpoint_terminal_runtime_fits($session,$command['timeout_seconds'],time())){
+        if(!is_int($command['timeout_seconds']??null)||!endpoint_terminal_runtime_fits($session,$command['timeout_seconds'],time(),($meta['lease_version']??null)===1)){
             endpoint_terminal_connection_refusal($pdo,$row);return ['ok'=>true,'state'=>'idle'];
         }
     }
@@ -219,10 +244,12 @@ function endpoint_terminal_start(PDO $pdo,array $row,bool $approved,bool $ttySup
     endpoint_terminal_advertise($pdo,(int)$row['agent_id'],endpoint_terminal_presence((int)$row['tenant_id'],(int)$row['agent_id'],
         $meta['execution_context']==='system'?null:$row['session_id']),$ttySupported);
     endpoint_terminal_authority($pdo,$row,true);
-    endpoint_shell_assert_idle($pdo,(int)$row['agent_id'],$row['action_id']);
-    repair_execution_assert_idle($pdo,(int)$row['agent_id'],false,$row['action_id'],$row['job_id']===null?null:(int)$row['job_id']);
+    $independent=$meta['authority_kind']==='customer'?$row:null;
+    endpoint_shell_assert_idle($pdo,(int)$row['agent_id'],$row['action_id'],$independent);
+    repair_execution_assert_idle($pdo,(int)$row['agent_id'],false,$row['action_id'],$row['job_id']===null?null:(int)$row['job_id'],$independent);
     if($row['job_id']!==null){require_once __DIR__.'/endpoint_shell_alert.php';endpoint_shell_alert_start($pdo,$row);}
     tenant_query($pdo,"UPDATE endpoint_shell_actions SET state='running',started_at=UTC_TIMESTAMP(),terminal_dispatched_at=UTC_TIMESTAMP(),approval_fingerprint=? WHERE tenant_id=? AND action_id=?",[$row['approval_fingerprint'],$row['tenant_id'],$row['action_id']]);
+    endpoint_terminal_renew($pdo,array_replace($row,['started_at'=>gmdate('Y-m-d H:i:s')]),$meta);
     endpoint_shell_event($pdo,$row,'terminal_started',['fingerprint'=>$meta['fingerprint'],'execution_context'=>$meta['execution_context']]);
     return ['ok'=>true,'state'=>'running'];
 }
@@ -260,6 +287,7 @@ function endpoint_terminal_exchange(PDO $pdo,array $row,mixed $input):array
     if($row['state']!=='running')return ['ok'=>true,'state'=>$row['state']];
     try{endpoint_terminal_authority($pdo,$row,true);}
     catch(DesktopRefused|CustomerPortalRefused){endpoint_shell_terminate($pdo,$row,'unknown','terminal_authority_lost');return ['ok'=>true,'state'=>'unknown'];}
+    endpoint_terminal_renew($pdo,$row,$meta);
     $next=$control!==null&&$control['sequence']===$progress['input_sequence']+1&&($control['released']??false)===true
         ?array_intersect_key($control,array_flip(['sequence','write_id','chars'])):null;
     return ['ok'=>true,'state'=>'running','input'=>$next];
@@ -271,13 +299,19 @@ function endpoint_terminal_peer(PDO $pdo,array $agent,?array $session,string $op
     if(!$pdo->inTransaction())throw new LogicException('Terminal peer requires a device transaction');
     if(!endpoint_terminal_installed($pdo))return ['ok'=>true,'state'=>'unsupported'];
     $context=$session===null?'system':'user';
-    if($operation==='terminal_poll'){
-        if((!desktop_keys($input,['runtime'])&&!desktop_keys($input,['runtime','tty_supported']))||$input['runtime']!==ENDPOINT_TERMINAL_RUNTIME
+    if(in_array($operation,['terminal_poll','terminal_reconcile'],true)){
+        $recovery=($input['recovery_version']??null)===1;
+        $poll=$input;unset($poll['recovery_version']);
+        if((array_key_exists('recovery_version',$input)&&!$recovery)||(!desktop_keys($poll,['runtime'])&&!desktop_keys($poll,['runtime','tty_supported']))||$input['runtime']!==ENDPOINT_TERMINAL_RUNTIME
             ||(array_key_exists('tty_supported',$input)&&!is_bool($input['tty_supported'])))throw new DesktopRefused('invalid_request',400);
         $ttySupported=$input['tty_supported']??false;
         $presence=endpoint_terminal_presence((int)$agent['tenant_id'],(int)$agent['id'],$session['session_id']??null);
         if($session!==null)desktop_authority($pdo,$session,false,false);
-        endpoint_terminal_advertise($pdo,(int)$agent['id'],$presence,$ttySupported);
+        if($operation==='terminal_poll')endpoint_terminal_advertise($pdo,(int)$agent['id'],$presence,$ttySupported);
+        if($operation==='terminal_reconcile'){
+            $candidate=$recovery?endpoint_terminal_recovery_candidate($pdo,$agent,$session,$context):null;
+            return $candidate===null?['ok'=>true,'state'=>'idle']:['ok'=>true,'state'=>'reconciling','recovery'=>$candidate];
+        }
         $values=[$agent['tenant_id'],$agent['id'],$context];
         if($session!==null)$values[]=$session['session_id'];
         $rows=tenant_query($pdo,"SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND agent_id=? AND terminal_json IS NOT NULL
@@ -287,6 +321,8 @@ function endpoint_terminal_peer(PDO $pdo,array $agent,?array $session,string $op
             $reply=endpoint_terminal_claim($pdo,$row);
             if($reply['state']!=='idle')return $reply;
         }
+        if($recovery&&($candidate=endpoint_terminal_recovery_candidate($pdo,$agent,$session,$context))!==null)
+            return ['ok'=>true,'state'=>'reconciling','recovery'=>$candidate];
         return ['ok'=>true,'state'=>'idle'];
     }
     $keys=['action_id','fingerprint'];
@@ -298,13 +334,21 @@ function endpoint_terminal_peer(PDO $pdo,array $agent,?array $session,string $op
         }
     }
     elseif($operation==='terminal_progress')$keys[]='progress';
+    elseif($operation==='terminal_recovery')array_push($keys,'lease_released','method','progress');
     elseif($operation!=='terminal_stop')throw new DesktopRefused('unsupported_action',400);
     if(!desktop_keys($input,$keys)||!desktop_id($input['action_id'])||!is_string($input['fingerprint']))throw new DesktopRefused('invalid_request',400);
     $row=tenant_query($pdo,'SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND agent_id=? AND action_id=? FOR UPDATE',[$agent['tenant_id'],$agent['id'],$input['action_id']])->fetch(PDO::FETCH_ASSOC);
     if(!$row||$row['terminal_json']===null)throw new DesktopRefused('action_unavailable');
     $meta=endpoint_terminal_metadata($row);
+    $recovering=$operation==='terminal_recovery'&&$row['job_id']===null
+        &&($session===null?(int)$row['client_id']===(int)$agent['client_id']:
+            endpoint_terminal_recovery_owner($row,json_decode($session['actor_scope_json'],true),$session));
     if($meta['execution_context']!==$context||!hash_equals($meta['fingerprint'],$input['fingerprint'])
-        ||($session!==null&&($row['session_id']!==$session['session_id']||$row['actor_scope_json']!==$session['actor_scope_json'])))throw new DesktopRefused('terminal_result_owner',403);
+        ||($session!==null&&!$recovering&&($row['session_id']!==$session['session_id']||$row['actor_scope_json']!==$session['actor_scope_json'])))throw new DesktopRefused('terminal_result_owner',403);
+    if($operation==='terminal_recovery'){
+        if(!$recovering)throw new DesktopRefused('terminal_result_owner',403);
+        return endpoint_terminal_recovery_record($pdo,$row,$input);
+    }
     if($operation==='terminal_progress')return endpoint_terminal_exchange($pdo,$row,$input['progress']);
     if($operation==='terminal_stop'){
         if(in_array($row['state'],['queued','claimed','running'],true))endpoint_shell_terminate($pdo,$row,$row['state']==='running'?'unknown':'cancelled','terminal_stopped');

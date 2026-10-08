@@ -160,7 +160,10 @@ dx_check(dx_denied(fn()=>$svc('observation',$identity+['request_key'=>$request])
 $parameters=['kind'=>'type','observation_id'=>$observation['observation_id'],'x'=>null,'y'=>null,'amount'=>null,'text'=>'synthetic private typed text','key'=>null,'url'=>null,'effect'=>'Enter synthetic words'];
 $p->exec("INSERT INTO jobs VALUES(1,1,1,'powershell','running',NULL,UTC_TIMESTAMP(),NULL)");
 $p->exec("INSERT INTO repair_executions VALUES(1,1,1,1,NULL,UTC_TIMESTAMP(),UTC_TIMESTAMP()-INTERVAL 1 MINUTE)");
-dx_check(dx_denied(fn()=>$svc('action',$identity+['request_key'=>str_repeat('e',32),'action'=>$parameters])),'delivered unresolved SYSTEM work denies native mutation after consent');
+dx_check(!dx_denied(fn()=>desktop_transaction($p,static function()use($p,$parameters):void{
+    $session=$p->query("SELECT * FROM desktop_interactive_sessions WHERE state='active' LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+    desktop_execution_clear($p,$session,$parameters);
+})),'missing optional guard permits new authorized desktop work despite unresolved history');
 dx_check($native('lease')['state']==='active','unresolved SYSTEM work preserves observation lease');
 $readAction=array_replace($parameters,['kind'=>'focus','text'=>null,'effect'=>'Read selected window']);
 dx_check(!desktop_action_mutates($readAction)&&!desktop_action_mutates(['kind'=>'navigate'])&&!desktop_action_mutates(['kind'=>'scroll']),'read navigation remains eligible during conflict');
@@ -181,6 +184,7 @@ dx_check($svc('result',$identity+['action_id'=>$delivered['action_id']])['state'
 dx_check(dx_denied(fn()=>$native('result',$result)),'result cannot replay');
 $conflictKey=str_repeat('c',32);$blocked=$svc('action',$identity+['request_key'=>$conflictKey,'action'=>$parameters]);
 $p->exec("UPDATE jobs SET status='running',exit_code=NULL,finished_at=NULL WHERE id=1");
+$p->exec("INSERT INTO westy_diag_sessions VALUES(8,1,1,'active',NULL,NULL)");
 $blockedPayload=$p->query("SELECT action_payload FROM desktop_interactive_actions WHERE state='queued'")->fetchColumn();
 $GLOBALS['CONFIG']['desktop_companion']['volatile_directory']=$root;
 try{
@@ -190,6 +194,7 @@ try{
 dx_check($svc('result',$identity+['action_id'=>$blocked['action_id']])['state']==='refused','queued conflict has a terminal refusal receipt');
 dx_check((int)$p->query("SELECT COUNT(*) FROM desktop_interactive_events WHERE event='transient_cleanup_required'")->fetchColumn()===1,'cleanup failure records content-free recovery evidence');
 $p->exec("UPDATE jobs SET status='done',exit_code=0,finished_at=UTC_TIMESTAMP() WHERE id=1");
+$p->exec('DELETE FROM westy_diag_sessions WHERE id=8');
 dx_check($svc('action',$identity+['request_key'=>$conflictKey,'action'=>$parameters])['state']==='refused','cleared conflict cannot replay refused request');
 dx_check(!isset($native('poll')['action']),'recovered storage and cleared conflict never dispatch the original request');
 touch(desktop_transient_directory().'/'.$blockedPayload,time()-31);
@@ -228,7 +233,7 @@ $p->exec('UPDATE westy_alert_workflows SET agent_id=2');
 $queued=$svc('action',$identity+['request_key'=>str_repeat('6',32),'action'=>$parameters]);
 $native('poll');
 $p->exec("UPDATE jobs SET status='running',exit_code=NULL,finished_at=NULL WHERE id=1");
-dx_check($native('lease')['state']==='stopped','new conflict after delivery closes input lease');
+dx_check($native('lease')['state']==='active','default Allow does not stop an authorized task because unresolved history appears');
 $p->exec("UPDATE jobs SET status='done',exit_code=0,finished_at=UTC_TIMESTAMP() WHERE id=1");
 $svc('stop',$identity);
 dx_check($native('lease')['state']==='stopped','portal Stop closes native lease');
