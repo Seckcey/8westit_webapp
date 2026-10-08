@@ -543,13 +543,13 @@ internal static class Program
     }
     private static async Task DiagnoseCmdletInput(string executable, string root)
     {
-        const string command = "[Console]::WriteLine('before-cmdlet:'+ $PID); Write-Output 'ordinary-cmdlet'; [Console]::WriteLine('after-cmdlet'); Start-Sleep -Milliseconds 100; [Console]::WriteLine('after-sleep')";
-        foreach (var nested in new[] { false, true }) foreach (var inputNone in new[] { false, true })
+        foreach (var mode in new[] { "unqualified", "qualified", "explicit-system-module" })
         {
-            var script = nested ? "& ([ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('"
-                + Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) + "'))))" : command;
+            var prefix = "[Console]::WriteLine('before-cmdlet:'+ $PID); [Console]::WriteLine('PSModulePath='+ $env:PSModulePath); ";
+            if (mode == "explicit-system-module") prefix += "Import-Module ([IO.Path]::Combine($PSHOME,'Modules','Microsoft.PowerShell.Utility','Microsoft.PowerShell.Utility.psd1')); [Console]::WriteLine('after-import'); ";
+            var script = prefix + (mode == "qualified" ? "Microsoft.PowerShell.Utility\\Write-Output" : "Write-Output")
+                + " 'ordinary-cmdlet'; [Console]::WriteLine('after-cmdlet'); Start-Sleep -Milliseconds 100; [Console]::WriteLine('after-sleep')";
             var argv = Command(script);
-            if (inputNone) argv = argv.Take(4).Concat(new[] { "-InputFormat", "None" }).Concat(argv.Skip(4)).ToArray();
             var home = Path.Combine(root, "cmdlet-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(home);
             var watch = Stopwatch.StartNew(); var stdout = new StringBuilder(); var stderr = new StringBuilder();
             RuntimeOutput last = null; string failure = null; long? cursor = null;
@@ -572,7 +572,7 @@ internal static class Program
                 catch (Exception error) { failure = error.GetType().Name; }
             }
             Console.WriteLine("Synthetic ordinary cmdlet diagnostic: " + new JavaScriptSerializer().Serialize(new {
-                nested, inputNone, elapsedMs = watch.ElapsedMilliseconds, exited = last?.Exited, closed = last?.Closed,
+                mode, elapsedMs = watch.ElapsedMilliseconds, exited = last?.Exited, closed = last?.Closed,
                 exitCode = last?.ExitCode, failure, stdout = stdout.ToString(), stderr = stderr.ToString() }));
         }
     }
