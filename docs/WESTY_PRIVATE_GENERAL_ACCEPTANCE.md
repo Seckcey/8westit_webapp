@@ -1,25 +1,38 @@
 # Private general-runtime signing admission
 
-**Current prepared admission:** [PR #626](https://github.com/Seckcey/8westit_webapp/pull/626)
+**Current prepared admission:** [PR #628](https://github.com/Seckcey/8westit_webapp/pull/628)
 pins the documented 1.26.9 / companion 0.1.5 local-control source in
 [the capability contract](WESTY_LOCAL_CONTROL.md). Milepost source is
-`233c69e25b65c5afbbdd32e14b53de0d8531d29b`; Safeharbor source is
+`954d8f701f2e37be51b276c93635b4c5f3bf357d`; Safeharbor source is
 `e9e3990c317d0229dcf624e7a538603a2f9810d4`. Functional PRs #625 and #184 are
 merged at `fa9905052e9498d320c9503778ab4c1f880355d3` and
 `e4cadc52ee114f11c06002f428de7c45104d1ce7` respectively. Deployment and a new
 signed installer remain pending; no new laptop acceptance is claimed.
 
+The command-startup correction and factual documentation in PR #627 are merged
+at `51913acb9030095d85949aed08ecbd6dfc0e3882`. Full hosted run 37739704678 passed
+on implementation source `10087237dc70b381c6e6338ffa6c00a5310961ec`; the final
+documented candidate differs only in two documentation files. The preceding
+PR #626 admission and its source hashes are superseded for this new package.
+
 The closed adaptation preserves all private/main-only source and trust checks.
-Its complete inventory covers 142 Milepost paths, 65 ancestry records and 17
+Its complete inventory covers 144 Milepost paths, 75 ancestry records and 19
 merges, plus 44 Safeharbor paths, ten ancestry records and two merges. The native
-archive is `5047b12158bc56d9f95d5659291d834e61bc2ca47420e270a4ac69ac7cd6afc3`.
-Worker evidence passed 191 hermetic policy checks in both PowerShell runtimes,
+archive is `979d2b422924be5cb6346b3401180a46b0b8f29e350d5a19e4739af3348f5636`.
+The full Milepost source archive is
+`f1d91a557c8451daf44999f4b543a6ec296d9cbacce91fd5f3c628f7dc98e78f`.
+Worker evidence passed 193 hermetic policy checks in both PowerShell runtimes,
 eight workflow checks and actual raw-source/delta/ancestry/archive verification.
 `signingAuthorized` is false and the other three activation fields are null.
 Root must review new actual backend/source/schema, provider connection, current
 material approval, actor binding, authenticated service and cleanup evidence
 before a separately recorded activation. Genuine original approvals retain their
 times; the historical evidence below does not attest this new source.
+
+Release helpers bind this exact candidate while preserving the original approval
+times. The schema-proof consumer is provisional until a genuine new root schema
+observation is supplied after deployment; its complete proof suite has not run.
+Synthetic helper checks are not evidence of a working live provider connection.
 
 Frankie accepts the existing working backup and owns installation and all
 post-release testing. No new pre-update backup, separate verification or repeated

@@ -146,3 +146,11 @@ SYSTEM storage assertions on Windows 2025. Ordinary cmdlets, follow-up input,
 custom modules, two live processes and their termination after Stop are covered.
 Backend deployment, signing, installer staging and owner laptop acceptance remain
 separate evidence tiers; these job results alone do not close this release.
+
+The full implementation workflow 37739704678 subsequently completed successfully.
+PR #627 merged the documented candidate `954d8f701f2e37be51b276c93635b4c5f3bf357d`
+at `51913acb9030095d85949aed08ecbd6dfc0e3882`. The separate closed admission in
+PR #628 pins that candidate, replacing the earlier 1.26.9 source and native
+archive. All four signing activation fields remain disabled or null until the
+release owner supplies actual current backend readiness. No new signed artifact
+or physical laptop result is claimed here.
