@@ -98,17 +98,36 @@ portal path invalidates the signature. A signing run does not authorize delivery
 
 ## Private companion acceptance lane
 
-### Pending connection-repair candidate
+### Closed 1.26.10 connection-repair admission
 
 Owner testing of the signed 1.26.9 package failed connection accuracy and computer
 tool availability and reported a later automatic disconnect. The source repair in
-[Milepost PR #631](https://github.com/Seckcey/8westit_webapp/pull/631), paired with
+[Milepost PR #631](https://github.com/Seckcey/8westit_webapp/pull/631) and its
+[cold-load correction #633](https://github.com/Seckcey/8westit_webapp/pull/633), paired with
 [Safeharbor PR #185](https://github.com/Seckcey/8_west_helpdesk/pull/185), targets
 Agent 1.26.10, MSI 1.26.10.0 and Companion 0.1.6. These versions do not inherit
 the older candidate's admission, readiness observation or signing window.
 
+The closed adaptation in [PR #632](https://github.com/Seckcey/8westit_webapp/pull/632)
+pins Milepost `71b20143bed6760e0faeb70482e1f5a31890c519` and Safeharbor
+`9c5e6b25728a2d4bb28ca8dcd52453155b1a506a`. Its complete inventories contain
+145 Milepost paths, 96 ancestry records and 24 merges, plus 47 Safeharbor paths,
+14 ancestry records and three merges. Independent checker constants and literal
+workflow checkouts bind this exact pair. All four activation fields remain
+false/null. The worker passed 200 policy checks in each PowerShell runtime,
+47 payload checks, 44 runtime checks, eight workflow checks and actual frozen-source
+archive verification. Those checks do not supply current backend readiness.
+
+Milepost deployment [37841233438](https://github.com/Seckcey/8westit_webapp/actions/runs/37841233438)
+installed `44d441439433a3253f5938755f897697dfd32916` at 2026-10-08 20:41:22 UTC;
+its tree matches the frozen Milepost candidate. The receiver changed one runtime
+file, retained the prior file and release state for rollback, and completed its
+normal graceful reload. Configuration remained unchanged and login returned HTTP 200.
+Safeharbor's paired deployment and fresh schema/provider/service evidence remain
+pending at this handoff. No 1.26.10 private artifact or laptop acceptance is claimed.
+
 The same implementation worker owns the exact new-source policy/checker/test
-adaptation after the functional pair and versions are frozen. The suite explicitly
+adaptation. The suite explicitly
 assigned the current Milepost app coordinator to review and attest this new
 candidate using fresh backend, provider, actor, schema and cleanup evidence and
 its own actual review time. The app coordinators retain their respective backend
@@ -220,8 +239,8 @@ environment policy, Azure federation, account, certificate profile or trust stor
 Before any execution, the coordinator must separately review the workflow and
 exact candidate, confirm backend readiness and the owner-approved recovery scope, and
 approve a main-committed execution receipt. Activation requires an explicit boolean,
-reviewer/reference/time, a closed root backend attestation and an expiry at most
-24 hours after approval. Backend attestation pins the exact pair, root task identity,
+reviewer/reference/time, a closed backend attestation from the assigned coordinator and an expiry at most
+24 hours after approval. Backend attestation pins the exact pair, assigned reviewer's task identity,
 actual UTC verification less than 24 hours old, and an opaque matching SHA-256
 evidence reference. It is a server-readiness attestation, not a fabricated human
 approval or independently fetched live proof. Actual backend source/schema,
