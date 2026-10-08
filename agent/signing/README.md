@@ -98,7 +98,38 @@ portal path invalidates the signature. A signing run does not authorize delivery
 
 ## Private companion acceptance lane
 
-### 1.26.10 connection-repair admission
+### Current 1.26.11 browser and deliberate takeover preparation
+
+[PR #637](https://github.com/Seckcey/8westit_webapp/pull/637) prepares Agent
+**1.26.11**, Companion **0.1.7** and MSI **1.26.11.0** from frozen Milepost
+`03ef3a0facff47b1b40d0881306b46db6dc07db3`, paired with Safeharbor
+`74e36c17942103227e6e6f144adfaaf6e9a921f8` (PRs #187 and #188). The policy
+remains disabled: `signingAuthorized=false`; `executionApproval`,
+`backendReadyReceipt` and `expiresAtUtc` are null.
+
+The independently reproduced inventories bind 176 Milepost paths, 116 ancestry
+records and 29 merges, plus 47 Safeharbor paths, 21 records and seven merges.
+The full and native archive hashes are recorded in
+[the current preparation evidence](../../docs/WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
+The only admitted deletion is the exact base-tracked `UserTakeoverMonitor.cs`;
+both it and `TakeoverInput.cs` must be absent from Git and the checkout.
+`TakeoverInput.cs` was added after the baseline, so its removal has no net deletion
+record. The 28 backlog-board files are inventoried under their exact directory.
+Independent source hashes, attestor identity, freshness, trust, payload,
+manual-main and signing-concurrency checks remain in force.
+
+Validation passed 216 policy assertions in Windows PowerShell 5.1, eight workflow
+tests (including the unchanged 47 payload and 44 runtime checks), and actual clean
+candidate/full/native archive verification. The 114 current-version guard tests
+passed. Hosted Windows launch passed at the frozen source; remaining full CI,
+merge, paired backend release, fresh readiness review, signing and Frankie's
+laptop acceptance are separate pending steps. No signing or installation occurred
+in this preparation. The accepted backup remains sufficient. Cleanup owner
+acceptance passed; browser/Notepad outcomes and old unknown records remain
+unresolved without replay. Material approval 62 and the previous 21:10:33 UTC
+review retain their original times; neither is a fresh attestation for this pair.
+
+### Historical 1.26.10 connection-repair admission
 
 Owner testing of the signed 1.26.9 package failed connection accuracy and computer
 tool availability and reported a later automatic disconnect. The source repair in

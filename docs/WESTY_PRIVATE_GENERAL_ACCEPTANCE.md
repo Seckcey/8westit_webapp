@@ -1,6 +1,74 @@
 # Private general-runtime signing admission
 
-## Current 1.26.10 connection-repair admission
+## Current 1.26.11 browser and deliberate takeover preparation
+
+[Milepost PR #637](https://github.com/Seckcey/8westit_webapp/pull/637) prepares
+Agent **1.26.11**, MSI **1.26.11.0** and Companion **0.1.7**, paired with merged
+[Safeharbor #187](https://github.com/Seckcey/8_west_helpdesk/pull/187) and
+[#188](https://github.com/Seckcey/8_west_helpdesk/pull/188). The changed binaries
+have a distinct upgrade identity. This is disabled source preparation:
+`signingAuthorized=false`, with `executionApproval`, `backendReadyReceipt` and
+`expiresAtUtc` null. It does not authorize a signing invocation or installation.
+
+| Source | Reviewed baseline | Frozen candidate | Changed paths | Ancestry records / merges |
+|---|---|---|---:|---:|
+| Milepost | `054210ee23b012eebfc807793c1643bba8faf363` | `03ef3a0facff47b1b40d0881306b46db6dc07db3` | 176 | 116 / 29 |
+| Safeharbor | `e8009b62e9807296670f38727d4778f9d442bb51` | `74e36c17942103227e6e6f144adfaaf6e9a921f8` | 47 | 21 / 7 |
+
+The worker and app owners independently reproduced these exact Git inventories
+and canonical archives. The original 1.26.10 archive and inventory pins were
+reproduced first and remain historical evidence.
+
+| Evidence | Milepost SHA-256 |
+|---|---|
+| Raw delta | `b932f2a41c8f24dc67dab04baf15ea7fc5cf9724faec33ff713a0af7d455d174` |
+| Ancestry | `668414f1c010e91a64d192f7444d23e5302699d0cb6c73de0c437eed55930c43` |
+| Per-file inventory | `e34d64de0d089f3e08deb07a1ea9d23f3aa6c4074c84fd1676d08760db821a1e` |
+| Full source archive | `ac62756f17bc15b0ac78db1fabf90548ca7800a992016933792e30225b9da7c4` |
+| Native source archive | `ba0fe2a4d1c8e1984804d5f7330f3e03a6adb265cfda9c49a805e34ed6d41e84` |
+
+Safeharbor's full archive is
+`b364076d3d3466b9785a0518a2c1719466afb2d788d3aecec2e6518228d6673c`;
+its per-file inventory is
+`29306f8b69bfca5e9af76bd7242fcf34d6305c2b57a8b5b2dbc326603b154bec`.
+The allowlist and independent checker bind the complete raw delta and ancestry
+for both repositories. All intervening signing-policy, documentation and 28
+backlog-board source files are included. No schema change was added since the
+previous frozen pair. Held security PRs #610/#181 and tenant-AI PR #588 remain
+excluded.
+
+The sole deletion record is `agent/WestyDesktop/UserTakeoverMonitor.cs`, with its
+exact original blob, zero destination mode/blob/bytes and the empty-content hash.
+No general deletion exception was added. `TakeoverInput.cs` was introduced after
+the original baseline and therefore disappears from the net inventory; both
+passive-hook files must additionally be absent in Git and on disk. The native
+archive includes the new `BrowserAddress.cs`. Old source/version/backend pairs,
+changed inventories, modes, hashes and ancestry continue to be rejected.
+
+Actual checks passed: 114 current-version guards; 216 Windows PowerShell 5.1
+policy assertions; eight workflow checks, including unchanged 47 payload and 44
+runtime checks; and the production source validator against a clean frozen
+checkout with matching full/native archives. Hosted Windows launch passed at
+the frozen source. Safeharbor's merged-source CI passed. Full Milepost CI and
+normal integration remain pending at this preparation checkpoint.
+
+The app coordinators retain paired backend release and private signing ownership.
+The same assigned Milepost attestor must review fresh actual backend/provider,
+actor, schema and cleanup evidence before any future activation. Attestor identity,
+trust and freshness rules are unchanged. Genuine material approval **62** retains
+its **2026-10-08 16:19:48 UTC** decision time. The earlier **21:10:33 UTC** paired
+review and its execution window below are historical and are not retimed or
+reused as fresh evidence for this pair.
+
+Frankie reported cleanup acceptance **passed**; browser navigation and Notepad
+editing failed in the later owner run. Their exact operation receipts remain
+unresolved, and the displayed screenshot times are not execution timestamps.
+No cleanup retry, unknown-action replay, installed-version inference, provider
+probe, signing or laptop test is claimed by this preparation. The accepted backup
+remains sufficient; Frankie owns installation and post-release laptop acceptance.
+The backlog Site publication hold remains in effect.
+
+## Historical 1.26.10 connection-repair admission
 
 Frankie's live acceptance of the signed 1.26.9 package failed connection accuracy
 and computer-tool availability and reported a later automatic disconnect. The

@@ -5,6 +5,22 @@ namespace EightWest.Desktop
     // Launching or revealing a window never pairs a device or consents to a task.
     public static class CompanionLaunch
     {
+        // Only deliberate native controls pause new requests. Server task Stop
+        // still ends its grant, without turning a completed/refused task into a
+        // persistent device-wide pause. Windows/session loss cancels local work.
+        public static bool PausesNewWork(string reason)
+            => reason == "native_stop" || reason == "user_took_over";
+        public static bool ReportsNativeStop(string reason)
+            => reason != "stopped" && reason != "task_expired";
+        public static bool StopsAllWork(string reason)
+            => PausesNewWork(reason) || reason == "desktop_locked" || reason == "session_unavailable"
+                || reason == "connection_lost" || reason == "companion_closed" || reason == "chat_unavailable";
+
+        public static bool TemporaryObservationFailure(Exception error)
+            => error is InvalidOperationException && (error.Message == "observation_busy"
+                || error.Message == "observation_timeout" || error.Message == "observation_cancelled"
+                || error.Message == "select_window_first");
+
         public static bool TemporaryConnectionFailure(Exception error)
             => error is System.IO.IOException || error is System.Net.Http.HttpRequestException
                 || error is System.Threading.Tasks.TaskCanceledException
