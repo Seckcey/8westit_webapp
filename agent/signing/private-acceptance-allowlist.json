@@ -3,22 +3,10 @@
   "kind": "milepost-private-acceptance-authorization",
   "targetComputer": "8WV-FRANKIE",
   "variant": "Full",
-  "signingAuthorized": true,
-  "executionApproval": {
-    "approvedBy": "codex:local:01a11706-186d-7ed3-a321-f68b628eef03",
-    "approvedAtUtc": "2026-10-08T16:41:24.5726385Z",
-    "reference": "westy-1.26.9-execution-review:sha256:80621bab653a2250f7a84ac813ae2c4cb2e63da175f15bc93e61bba5c3deb36c"
-  },
-  "backendReadyReceipt": {
-    "kind": "westy-private-backend-readiness",
-    "verifiedBy": "codex:local:01a11706-186d-7ed3-a321-f68b628eef03",
-    "verifiedAtUtc": "2026-10-08T16:41:24.5726385Z",
-    "evidenceReference": "sha256:80621bab653a2250f7a84ac813ae2c4cb2e63da175f15bc93e61bba5c3deb36c",
-    "evidenceSha256": "80621bab653a2250f7a84ac813ae2c4cb2e63da175f15bc93e61bba5c3deb36c",
-    "milepostSourceCommit": "954d8f701f2e37be51b276c93635b4c5f3bf357d",
-    "safeharborSourceCommit": "e9e3990c317d0229dcf624e7a538603a2f9810d4"
-  },
-  "expiresAtUtc": "2026-10-08T20:41:24.5726385Z",
+  "signingAuthorized": false,
+  "executionApproval": null,
+  "backendReadyReceipt": null,
+  "expiresAtUtc": null,
   "baseCommit": "054210ee23b012eebfc807793c1643bba8faf363",
   "candidateCommit": "954d8f701f2e37be51b276c93635b4c5f3bf357d",
   "agentVersion": "1.26.9",

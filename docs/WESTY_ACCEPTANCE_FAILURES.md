@@ -156,5 +156,10 @@ material approval 62 was recorded at 2026-10-08 16:19:48 UTC, and both actual
 provider connection tests passed at 16:37:57 UTC and 16:38:09 UTC. Historical
 approval 61 remains unchanged. PR #629 activates only the four signing fields
 using the root's 16:41:24.5726385 UTC evidence review and four-hour window.
-No new signed artifact or physical laptop result is claimed here. Original
-unknown outcomes, held security work and unresolved job 4446 remain untouched.
+Private signing run 37812644920 passed. The coordinator independently verified
+the downloaded Full1.26.9 installer, native signatures/source versions and all
+eleven MSI payload files. The laptop staging owner created and verified
+`Westy-Full-1.26.9-37812644920.msi` in Downloads at 2026-10-08 17:12:48 UTC;
+no installer execution or physical acceptance result is claimed. PR #630 closes
+only the temporary signing activation. Original unknown outcomes, held security
+work and unresolved job 4446 remain untouched.

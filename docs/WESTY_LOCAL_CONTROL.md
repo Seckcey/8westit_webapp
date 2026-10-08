@@ -11,8 +11,16 @@ The corrective runtime and closed signing admission subsequently merged in
 Milepost PRs #627 and #628. Backend deployment is complete: Milepost run
 37743425872 deployed `ee65224dabeefe541cb00846e4867efbb916a0bc`; Safeharbor
 deployed `e4cadc52ee114f11c06002f428de7c45104d1ce7`. Scheduled reports were
-restored with their original configuration. Private installer signing and
-staging remain pending, as does owner installation and physical acceptance.
+restored with their original configuration. Private signing run
+[37812644920](https://github.com/Seckcey/8westit_webapp/actions/runs/37812644920)
+completed successfully. The coordinator independently verified the downloaded
+Full installer, its signatures, source versions and all eleven packaged files.
+The laptop owner staged `Westy-Full-1.26.9-37812644920.msi` in
+`C:\Users\FrankGonzalez\Downloads` on **8WV-FRANKIE** at
+2026-10-08 17:12:48 UTC. Its transferred size, hash and timestamped signature
+match the verified artifact. Installation and physical acceptance are owned
+by Frankie. PR #630 closes only the temporary signing window after this run;
+product execution permissions and candidate source are unchanged.
 
 The release owner completed backend readiness on October 8. Current material
 approval 62 was recorded through the supported interface at 16:19:48 UTC for

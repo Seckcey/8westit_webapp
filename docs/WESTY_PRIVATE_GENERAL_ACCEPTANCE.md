@@ -9,8 +9,8 @@ merged at `fa9905052e9498d320c9503778ab4c1f880355d3` and
 `e4cadc52ee114f11c06002f428de7c45104d1ce7` respectively. Deployment is complete:
 Milepost run 37743425872 installed `ee65224dabeefe541cb00846e4867efbb916a0bc`,
 and Safeharbor installed `e4cadc52ee114f11c06002f428de7c45104d1ce7`. Original
-scheduled reports are active. The new private signed installer remains pending;
-no new laptop acceptance is claimed.
+scheduled reports are active. The new private installer is signed and verified;
+laptop staging is complete and no new laptop acceptance is claimed.
 
 Current material approval 62 has its genuine supported-interface timestamp of
 **2026-10-08 16:19:48 UTC**. Both deployed backends passed actual bounded provider
@@ -24,7 +24,51 @@ existing signing authorization, separate from the genuine human decision.
 [PR #629](https://github.com/Seckcey/8westit_webapp/pull/629) activates only the
 four execution fields for this reviewed window. Candidate source and trust
 checks are unchanged. Existing unresolved work is retained, not cleared for
-signing. Signing and installer staging remain separate pending results.
+signing. The verified artifact and actual laptop staging are recorded below.
+[PR #630](https://github.com/Seckcey/8westit_webapp/pull/630) returns
+`signingAuthorized=false` and the three execution fields to null after that run.
+Every other source, inventory, trust and workflow field is unchanged. Genuine
+review/approval times remain in Git history and retained artifact evidence;
+closure does not renew or erase them. The focused closed-policy checks passed
+193 assertions in each PowerShell runtime and eight workflow checks; the
+unchanged native/runtime suite was not repeated for closure.
+
+### Verified private Full 1.26.9 artifact
+
+Private signing run
+[37812644920](https://github.com/Seckcey/8westit_webapp/actions/runs/37812644920)
+completed successfully from trusted main
+`fdc24a65db49df1b2b2d1c4063c277972e2023c8` and the unchanged candidate above.
+Artifact ID `11565547967` is retained privately. The coordinator downloaded the
+271396613-byte archive and matched GitHub SHA-256
+`17bb0f322f56be5af0ff2463d47572017629ec42d2ce47139b735ee5bf6a8977`.
+
+The Full MSI is 114180096 bytes, version **1.26.9.0**, SHA-256
+`f952feefdb4f16f9200b95e9c066297e499b1da64dc1348c29253d0591b6273a`.
+Agent **1.26.9** and Companion **0.1.5** contain the exact candidate commit in
+their ProductVersion. All three have valid timestamped signatures from
+8 West Ventures, LLC, with actual signer
+`FF5D4BEA59F25BD48FF1CE2720C5B9C004B86614`. This current certificate is recorded
+from the artifacts; historical signer fingerprints are not reused.
+
+The native/full source archives match the independent 1.26.9 pins. The actual
+OpenAI runtime and exact license/notice pair also match their trusted pins.
+Independent read-only extraction verified all eleven files in the three MSI
+cabinets, and the MSI hash remained unchanged. Retained root proof has SHA-256
+`14f1b5f0c00007913b698ea6cf55cd357fa486022179ba46089d0a258cbef9f1`.
+No installation, laptop command or live acceptance test was performed.
+The existing backup is accepted; Frankie owns installation and testing.
+The receipt retains `shippingRelease=false` and `installationAuthorized=false`.
+
+At **2026-10-08 17:12:48 UTC**, the existing laptop staging owner created
+`C:\Users\FrankGonzalez\Downloads\Westy-Full-1.26.9-37812644920.msi` on
+**8WV-FRANKIE**. The actual completed transfer receipt reports 114180096 bytes,
+the exact MSI hash above, and the valid timestamped current 8 West signature.
+Older installers were preserved and the file was not executed. The root retained
+the completed operation receipt with SHA-256
+`b6e568f688d155b1fe81499a53be6d769d4f4e5967b93e8e35b928392bb01a68`.
+The staging owner returned to idle hold. Installation and all live laptop tests
+remain Frankie's responsibility.
 
 The command-startup correction and factual documentation in PR #627 are merged
 at `51913acb9030095d85949aed08ecbd6dfc0e3882`. Full hosted run 37739704678 passed
