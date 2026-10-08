@@ -541,6 +541,41 @@ internal static class Program
         finally { peerRuntime?.Dispose(); }
         Check(StorageAcl(canary) == canaryAcl && File.ReadAllText(canaryFile) == "synthetic outside bytes", "storage test leaves outside canary ACL and bytes unchanged");
     }
+    private static async Task DiagnoseCmdletInput(string executable, string root)
+    {
+        const string command = "[Console]::WriteLine('before-cmdlet:'+ $PID); Write-Output 'ordinary-cmdlet'; [Console]::WriteLine('after-cmdlet'); Start-Sleep -Milliseconds 100; [Console]::WriteLine('after-sleep')";
+        foreach (var nested in new[] { false, true }) foreach (var inputNone in new[] { false, true })
+        {
+            var script = nested ? "& ([ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('"
+                + Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) + "'))))" : command;
+            var argv = Command(script);
+            if (inputNone) argv = argv.Take(4).Concat(new[] { "-InputFormat", "None" }).Concat(argv.Skip(4)).ToArray();
+            var home = Path.Combine(root, "cmdlet-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(home);
+            var watch = Stopwatch.StartNew(); var stdout = new StringBuilder(); var stderr = new StringBuilder();
+            RuntimeOutput last = null; string failure = null; long? cursor = null;
+            using (var limit = new CancellationTokenSource(5000))
+            using (var runtime = await CodexExecutionRuntime.Start(executable, home, CancellationToken.None))
+            {
+                try
+                {
+                    await runtime.StartProcess("cmdlet-diagnostic", argv, root, false, true, limit.Token);
+                    while (last == null || !last.Closed)
+                    {
+                        last = await runtime.Read("cmdlet-diagnostic", cursor, 8192, 200, limit.Token);
+                        foreach (var chunk in last.Chunks)
+                        {
+                            cursor = chunk.Sequence;
+                            (chunk.Stream == "stderr" ? stderr : stdout).Append(Encoding.UTF8.GetString(chunk.Bytes));
+                        }
+                    }
+                }
+                catch (Exception error) { failure = error.GetType().Name; }
+            }
+            Console.WriteLine("Synthetic ordinary cmdlet diagnostic: " + new JavaScriptSerializer().Serialize(new {
+                nested, inputNone, elapsedMs = watch.ElapsedMilliseconds, exited = last?.Exited, closed = last?.Closed,
+                exitCode = last?.ExitCode, failure, stdout = stdout.ToString(), stderr = stderr.ToString() }));
+        }
+    }
     private static async Task Run(string[] args)
     {
         if (args.Length == 3 && args[1] == "--storage-system")
@@ -600,6 +635,7 @@ internal static class Program
         Exception primaryFailure = null;
         try
         {
+            await DiagnoseCmdletInput(Path.GetFullPath(args[0]), root);
             await StorageChecks(Path.GetFullPath(args[0]), root, false);
             await StartupChecks(Path.GetFullPath(args[0]), root);
             var wrong = Path.Combine(root, "wrong.exe"); File.WriteAllText(wrong, "not-the-runtime");
@@ -765,8 +801,8 @@ internal static class Program
             Check(actualCapabilityAdvertised, "native presence advertises actual TTY API capability separately from ordinary execution");
             Check(currentStartCapability, "authenticated native start reports current actual TTY capability after any local approval");
             var concurrentGrants = new Queue<TerminalGrant>(new[] {
-                Grant("Write-Output 'parallel-one-pipeline'; [Console]::WriteLine('parallel-one-ready:'+ $PID); Start-Sleep -Seconds 90", root, renewable: true, timeoutSeconds: 0),
-                Grant("Write-Output 'parallel-two-pipeline'; [Console]::WriteLine('parallel-two-ready:'+ $PID); Start-Sleep -Seconds 90", root, renewable: true, timeoutSeconds: 0) });
+                Grant("[Console]::WriteLine('parallel-one-entry:'+ $PID); Write-Output 'parallel-one-pipeline'; [Console]::WriteLine('parallel-one-ready:'+ $PID); Start-Sleep -Seconds 90", root, renewable: true, timeoutSeconds: 0),
+                Grant("[Console]::WriteLine('parallel-two-entry:'+ $PID); Write-Output 'parallel-two-pipeline'; [Console]::WriteLine('parallel-two-ready:'+ $PID); Start-Sleep -Seconds 90", root, renewable: true, timeoutSeconds: 0) });
             var ready = new HashSet<string>(); var parallelReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously); var parallelStarts = 0;
             var parallelProgress = new Dictionary<string, TerminalProgress>();
             var parallelProcesses = new Dictionary<string, Process>();
@@ -781,9 +817,8 @@ internal static class Program
                 lock (ready)
                 {
                     parallelProgress[progress.action_id] = progress;
-                    // PowerShell's object pipeline can buffer Write-Output while a
-                    // script sleeps. A direct console line proves the child reached
-                    // the barrier; hold that exact live process before calling Stop.
+                    // Identify the exact live child after ordinary cmdlet output,
+                    // then prove that Stop terminates both held process identities.
                     var marker = System.Text.RegularExpressions.Regex.Match(progress.stdout, @"parallel-(?:one|two)-ready:([0-9]+)\r?\n");
                     if (progress.state == "running" && marker.Success && !parallelProcesses.ContainsKey(progress.action_id))
                     {
