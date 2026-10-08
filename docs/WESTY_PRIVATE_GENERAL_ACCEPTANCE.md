@@ -1,6 +1,66 @@
 # Private general-runtime signing admission
 
-**Current 1.26.9 admission:** [PR #628](https://github.com/Seckcey/8westit_webapp/pull/628)
+## Current closed 1.26.10 connection-repair admission
+
+Frankie's live acceptance of the signed 1.26.9 package failed connection accuracy
+and computer-tool availability and reported a later automatic disconnect. The
+same Astra worker prepared the repair in [Milepost PR #631](https://github.com/Seckcey/8westit_webapp/pull/631),
+the cold-load correction in [PR #633](https://github.com/Seckcey/8westit_webapp/pull/633),
+and [Safeharbor PR #185](https://github.com/Seckcey/8_west_helpdesk/pull/185).
+The frozen versions are Agent **1.26.10**, MSI **1.26.10.0**, Companion **0.1.6**.
+
+[PR #632](https://github.com/Seckcey/8westit_webapp/pull/632) prepares their exact
+source admission with `signingAuthorized=false` and the three other activation
+fields null. It preserves the existing private Full/8WV-FRANKIE, source, trust,
+payload, freshness, manual-main and signing-concurrency checks.
+
+| Source | Reviewed baseline | Frozen candidate | Changed paths |
+|---|---|---|---:|
+| Milepost | `054210ee23b012eebfc807793c1643bba8faf363` | `71b20143bed6760e0faeb70482e1f5a31890c519` | 145 |
+| Safeharbor | `e8009b62e9807296670f38727d4778f9d442bb51` | `9c5e6b25728a2d4bb28ca8dcd52453155b1a506a` | 47 |
+
+Milepost has 96 ordered ancestry records and 24 merges; Safeharbor has 14 records
+and three merges. The independently bound Milepost evidence is:
+
+| Evidence | SHA-256 |
+|---|---|
+| Raw delta | `d1c7c36f650136ab5ddd1764574c573faf86c72732d444d1b67a9c8e2d0c930f` |
+| Ancestry | `adde452bd95b2c894b39f0962881e60d60e4c5f726dbe776f3879205705c65f5` |
+| Per-file inventory | `10fffe49833c1972137b8af5878024dc3d6041558fc0df63312c5bfc7b43e50a` |
+| Full source archive | `dec1b43274c9f52a0c275d90613fe7ba799c602f46e8ef171fb7501209ece0c7` |
+| Native source archive | `9b630ca3a254d7791b4df4735435b8933be71ec508c971ce340da7963f444e6b` |
+
+Safeharbor's full source archive is
+`489ed6a99bb91320c0eae5cce22a3bb4dfef2156222acf179c7da1597ba3d2c0`.
+The worker's actual closed-policy checks passed 200 assertions in both Windows
+PowerShell 5.1 and PowerShell 7, plus 47 payload, 44 runtime and eight workflow
+checks. Actual clean candidate/full/native archive checks passed and rejected the
+superseded `336f5d5c` source. These checks do not establish live backend readiness.
+
+Milepost deployment [37841233438](https://github.com/Seckcey/8westit_webapp/actions/runs/37841233438)
+installed `44d441439433a3253f5938755f897697dfd32916` at **2026-10-08 20:41:22 UTC**;
+its tree equals the frozen candidate. The receiver replaced only
+`lib/desktop_sessions.php`, retained its prior bytes and release state for rollback,
+and completed the established graceful Apache reload. Configuration stayed
+unchanged; Apache was active and login returned HTTP 200 after deployment.
+Safeharbor's matching `eb7d18515f2d801834b93dab85a06f602a3f4df4` deployment,
+original scheduler restoration and fresh paired readiness remain pending at this
+handoff. The old running job 4446 and unknown history remain unchanged.
+
+The suite explicitly assigned current Milepost app coordinator
+`codex:local:01a11ca3-b30d-7890-a5e4-d3d8ec190e1e` to personally review and attest
+this new pair using actual provider, service, actor, schema and cleanup evidence
+and its own real review time. Safeharbor's app coordinator owns the new protected
+schema observation. The prior root attestation and expired execution window are
+historical. Genuine material approval **62**, decided **2026-10-08 16:19:48 UTC**,
+retains that time while its material fingerprint stays unchanged. New readiness
+and execution fields cannot reuse historical observations. Private signing,
+independent artifact verification and staging remain pending; Frankie owns
+installation and all live post-release tests. The accepted backup remains sufficient.
+
+## Historical 1.26.9 admission and failed owner acceptance
+
+**Historical 1.26.9 admission:** [PR #628](https://github.com/Seckcey/8westit_webapp/pull/628)
 pins the documented 1.26.9 / companion 0.1.5 local-control source in
 [the capability contract](WESTY_LOCAL_CONTROL.md). Milepost source is
 `954d8f701f2e37be51b276c93635b4c5f3bf357d`; Safeharbor source is
@@ -33,7 +93,7 @@ closure does not renew or erase them. The focused closed-policy checks passed
 193 assertions in each PowerShell runtime and eight workflow checks; the
 unchanged native/runtime suite was not repeated for closure.
 
-### Verified private Full 1.26.9 artifact
+### Historically verified private Full 1.26.9 artifact
 
 Private signing run
 [37812644920](https://github.com/Seckcey/8westit_webapp/actions/runs/37812644920)
@@ -48,7 +108,7 @@ The Full MSI is 114180096 bytes, version **1.26.9.0**, SHA-256
 Agent **1.26.9** and Companion **0.1.5** contain the exact candidate commit in
 their ProductVersion. All three have valid timestamped signatures from
 8 West Ventures, LLC, with actual signer
-`FF5D4BEA59F25BD48FF1CE2720C5B9C004B86614`. This current certificate is recorded
+`FF5D4BEA59F25BD48FF1CE2720C5B9C004B86614`. This then-current certificate is recorded
 from the artifacts; historical signer fingerprints are not reused.
 
 The native/full source archives match the independent 1.26.9 pins. The actual
@@ -85,14 +145,14 @@ The full Milepost source archive is
 Worker evidence passed 193 hermetic policy checks in both PowerShell runtimes,
 eight workflow checks and actual raw-source/delta/ancestry/archive verification.
 `signingAuthorized` is false and the other three activation fields are null.
-Root must review new actual backend/source/schema, provider connection, current
+The assigned release coordinator must review new actual backend/source/schema, provider connection, current
 material approval, actor binding, authenticated service and cleanup evidence
 before a separately recorded activation. Genuine original approvals retain their
 times; the historical evidence below does not attest this new source.
 
-Release helpers bind this exact candidate while preserving the original approval
-times. The schema-proof consumer is provisional until a genuine new root schema
-observation is supplied after deployment; its complete proof suite has not run.
+During that release's preparation, helpers bound the candidate while preserving
+original approval times. Its schema-proof consumer was provisional until the
+genuine postdeployment schema observation and complete proof checks were supplied.
 Synthetic helper checks are not evidence of a working live provider connection.
 
 Frankie accepts the existing working backup and owns installation and all
@@ -268,17 +328,20 @@ backup verification. This admission does not reinstate those assistant gates.
 `backendReadyReceipt` is a closed object with exactly:
 
 - `kind`: `westy-private-backend-readiness`.
-- `verifiedBy`: `codex:local:01a11706-186d-7ed3-a321-f68b628eef03`.
-- `verifiedAtUtc`: the root coordinator's actual verification instant in explicit
+- `verifiedBy`: `codex:local:01a11ca3-b30d-7890-a5e4-d3d8ec190e1e`.
+- `verifiedAtUtc`: the assigned app coordinator's actual verification instant in explicit
   UTC, no future value and strictly less than24hours old at each admission.
 - `evidenceSha256`: lowercase64hex digest of the private readiness evidence.
 - `evidenceReference`: exactly `sha256:` followed by that same digest. No URL,
   configuration, backup path, credential or customer data belongs here.
 - `milepostSourceCommit` and `safeharborSourceCommit`: exactly the frozen pair above.
 
-Frankie designated this coordinator on October 7, 2026, and the former coordinator
-recorded the ownership handoff. Only the new identity can attest readiness;
-the retired `codex:local:01a0d6b7-18cb-7741-bc4c-5189ff6a2b24` identity is rejected.
+The verified suite master explicitly handed this new candidate's reviewer and
+attestor role to the current Milepost app coordinator on October 8, 2026.
+Only that assigned identity can attest this new pair. The historical root
+`codex:local:01a11706-186d-7ed3-a321-f68b628eef03` retains its original receipts;
+those receipts cannot attest this candidate. The retired
+`codex:local:01a0d6b7-18cb-7741-bc4c-5189ff6a2b24` identity remains rejected.
 The handoff does not renew an approval, establish backend readiness or enable
 signing. Fresh evidence and the separate execution authorization remain required.
 
@@ -422,7 +485,7 @@ ancestry, mutually changed policy and delta, both repository inventories, missin
 foreign/stale backend attestations, authorization windows, signature/publisher and
 runtime/notice/icon mismatches. Node workflow checks verify the unchanged manual
 and permission boundaries. Actual frozen-source archive and actual upstream-byte
-checks can run read-only without an approval, build, signing or install. Root
+checks can run read-only without an approval, build, signing or install. The assigned coordinator
 reviews the adapter's own exact head and CI before normal integration.
 
 The initial private signing run
