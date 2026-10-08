@@ -191,11 +191,16 @@ internal static class Program
         await Task.Delay(250); GC.Collect(); GC.WaitForPendingFinalizers(); self.Refresh();
         Check(self.HandleCount <= baselineHandles + 2, "repeated failed startup does not leak pipe/process handles (before=" + baselineHandles + ", after=" + self.HandleCount + ")");
     }
-    private static TerminalGrant Grant(string command, string directory, string context = "user", bool tty = false)
+    private static TerminalGrant Grant(string command, string directory, string context = "user", bool tty = false,
+        bool renewable = false, int timeoutSeconds = 60, int startSeconds = 60)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var payload = new JavaScriptSerializer().Serialize(new { action_id = Guid.NewGuid().ToString("N"), run_id = Guid.NewGuid().ToString("N"), session_id = Guid.NewGuid().ToString("N"), command, working_directory = directory,
-            execution_context = context, runtime = TerminalExecution.Runtime, tty, timeout_seconds = 60, expires_at = now / 1000 + 60 });
+            execution_context = context, runtime = TerminalExecution.Runtime, tty, timeout_seconds = timeoutSeconds, expires_at = now / 1000 + startSeconds });
+        if (renewable) {
+            var json = new JavaScriptSerializer(); var fields = json.Deserialize<Dictionary<string, object>>(payload);
+            fields["lease_version"] = 1; payload = json.Serialize(fields);
+        }
         using (var sha = SHA256.Create()) return TerminalGrant.Parse(payload,
             BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(TerminalExecution.Contract + "\n" + payload))).Replace("-", "").ToLowerInvariant(), now, 0);
     }
@@ -457,6 +462,10 @@ internal static class Program
             var duplicateRefused = false;
             try { lease.Claim(grant); } catch (IOException) { duplicateRefused = true; }
             Check(duplicateRefused, "held private receipt cannot replay through CreateNew");
+            var recoveryBusy = false;
+            try { using (TerminalStorage.OpenRecovery(store, grant.action_id)) { } }
+            catch (IOException) { recoveryBusy = true; }
+            Check(recoveryBusy, "recovery cannot take an active execution directory lease");
             var replacementRefused = await Task.Run(() => StorageRenameRefuses(store));
             Check(replacementRefused && Directory.Exists(store) && !Directory.Exists(store + "-replaced"), "held directory identity blocks concurrent rename and junction replacement");
             Process executedRuntime = null;
@@ -471,11 +480,26 @@ internal static class Program
                 Check(result.state == "completed" && result.exit_code == 0 && result.stdout.Contains("private-storage-runtime")
                     && executedRuntime != null && executedRuntime.WaitForExit(1000),
                     "actual runtime completes and its held executor exits with the private directory lease held under " + (system ? "SYSTEM" : "current user"));
+                lease.SaveResult(result);
+                Check(!Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(store, "Receipts", grant.action_id + ".final"))).Contains("private-storage-runtime"),
+                    "retained final output is encrypted for this Windows identity");
             }
             finally { executedRuntime?.Dispose(); }
         }
         Directory.Move(store, store + "-released"); Directory.Move(store + "-released", store);
         Check(Directory.Exists(store), "disposing the storage lease releases all directory handles");
+        using (var recovered = TerminalStorage.OpenRecovery(store, grant.action_id))
+        {
+            var result = recovered.ReadResult(grant.fingerprint);
+            Check(result.state == "completed" && result.exit_code == 0 && result.stdout.Contains("private-storage-runtime"),
+                "reopened private storage recovers the exact final output and exit without execution");
+            var wrongFingerprint = false;
+            try { recovered.ReadResult(new string('0', 64)); } catch (IOException) { wrongFingerprint = true; }
+            Check(wrongFingerprint, "saved output cannot be read with a different command identity");
+            recovered.AcknowledgeResult();
+            Check(recovered.ReadResult(grant.fingerprint) == null && File.Exists(Path.Combine(store, "Receipts", grant.action_id + ".receipt")),
+                "acknowledging output removes retained content while preserving the permanent replay receipt");
+        }
         using (var reused = TerminalStorage.Open(store, Guid.NewGuid().ToString("N")))
             Check(Directory.Exists(reused.RuntimeDirectory), "existing exact private storage remains usable for a fresh action");
         var peerStore = Path.Combine(root, "peer-storage"); var startHeld = false; var finalHeld = false; var stopHeld = false;
@@ -715,7 +739,7 @@ internal static class Program
                 if (operation == "terminal_poll")
                 {
                     var presence = serializer.Deserialize<Dictionary<string, object>>(serializer.Serialize(data));
-                    actualCapabilityAdvertised = presence.Count == 2 && (string)presence["runtime"] == TerminalExecution.Runtime
+                    actualCapabilityAdvertised = presence.Count == 3 && (int)presence["recovery_version"] == 1 && (string)presence["runtime"] == TerminalExecution.Runtime
                         && presence["tty_supported"] is bool && (bool)presence["tty_supported"] == CodexExecutionRuntime.SupportsTty;
                     return Task.FromResult(new TerminalReply { State = "claimed", Grant = peerGrant });
                 }
@@ -736,10 +760,89 @@ internal static class Program
                 "native participant authenticates start, streams output and delivers verified final receipt");
             Check(actualCapabilityAdvertised, "native presence advertises actual TTY API capability separately from ordinary execution");
             Check(currentStartCapability, "authenticated native start reports current actual TTY capability after any local approval");
+            var concurrentGrants = new Queue<TerminalGrant>(new[] {
+                Grant("Write-Output 'parallel-one-ready'; Start-Sleep -Seconds 90", root, renewable: true, timeoutSeconds: 0),
+                Grant("Write-Output 'parallel-two-ready'; Start-Sleep -Seconds 90", root, renewable: true, timeoutSeconds: 0) });
+            var ready = new HashSet<string>(); var parallelReady = new TaskCompletionSource<bool>(); var parallelStarts = 0;
+            using (var parallel = new TerminalPeer(args[0], Path.Combine(root, "parallel"), (operation, data, token) =>
+            {
+                if (operation == "terminal_poll") return Task.FromResult(new TerminalReply { State = "claimed", Grant = concurrentGrants.Dequeue() });
+                if (operation == "terminal_start") { Interlocked.Increment(ref parallelStarts); return Task.FromResult(new TerminalReply { State = "running" }); }
+                if (operation == "terminal_stop") return Task.FromResult(new TerminalReply { State = "stopped" });
+                var fields = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(new JavaScriptSerializer().Serialize(data));
+                var progress = new JavaScriptSerializer().ConvertToType<TerminalProgress>(fields["progress"]);
+                if (progress.stdout.Contains("-ready")) lock (ready) { ready.Add(progress.action_id); if (ready.Count == 2) parallelReady.TrySetResult(true); }
+                return Task.FromResult(new TerminalReply { State = progress.state });
+            }))
+            {
+                var first = parallel.RunOnce(null, null, CancellationToken.None);
+                var second = parallel.RunOnce(null, null, CancellationToken.None);
+                var bothRunning = await Task.WhenAny(parallelReady.Task, Task.Delay(15000)) == parallelReady.Task;
+                var activeCount = parallel.ActiveCount; parallel.Stop();
+                await Task.WhenAll(first, second);
+                Check(bothRunning && activeCount == 2 && parallelStarts == 2, "two independent real processes run concurrently through one Companion peer");
+                Check(parallel.ActiveCount == 0 && parallel.Current == null && first.Result != "completed" && second.Result != "completed",
+                    "one native Stop cancels every owned running process and preserves uncertain outcomes");
+            }
+            var durable = Grant("Start-Sleep -Seconds 7; Write-Output 'past-delivery-expiry'", root, renewable: true, timeoutSeconds: 0, startSeconds: 5);
+            var durableResult = await terminal.Execute(durable, (progress, token) => Task.FromResult(new TerminalControl { state = "running" }), CancellationToken.None);
+            Check(durableResult.state == "completed" && durableResult.stdout.Contains("past-delivery-expiry") && durable.RemainingMilliseconds == 0,
+                "renewable command continues beyond its delivery deadline while actual authority remains active");
+            var limited = Grant("Start-Sleep -Seconds 30", root, renewable: true, timeoutSeconds: 2);
+            var limitedResult = await terminal.Execute(limited, (progress, token) => Task.FromResult(new TerminalControl { state = "running" }), CancellationToken.None);
+            Check(limitedResult.state == "unknown" && limitedResult.duration_ms >= 1500 && limitedResult.duration_ms < 10000,
+                "explicit task timeout still stops the original process without inventing completion");
+            var claimPending = new TaskCompletionSource<TerminalReply>(); var stoppedBeforeClaim = 0;
+            using (var racing = new TerminalPeer(args[0], Path.Combine(root, "claim-stop"), (operation, data, token) =>
+            {
+                if (operation == "terminal_poll") return claimPending.Task;
+                if (operation == "terminal_start") stoppedBeforeClaim++;
+                return Task.FromResult(new TerminalReply { State = "stopped" });
+            }))
+            {
+                var waiting = racing.RunOnce(null, null, CancellationToken.None); racing.Stop();
+                claimPending.SetResult(new TerminalReply { State = "claimed", Grant = Grant("Write-Output 'must-not-start'", root) });
+                Check(await waiting == "cancelled" && stoppedBeforeClaim == 0, "Stop during a pending claim prevents its late response from starting a command");
+            }
             await peer.RunOnce(null, null, CancellationToken.None);
             Check(startCount == 1 && stopCount == 2, "durable native receipt rejects reconnect replay before start");
             Check(!Directory.GetFiles(Path.Combine(root, "peer"), "*.receipt", SearchOption.AllDirectories).Any(p => File.ReadAllText(p).Contains("peer-proof")),
                 "durable receipt does not retain script or output");
+            var retryFrames=0;
+            using(var retryPeer=new TerminalPeer(args[0],Path.Combine(root,"retry"),(operation,data,token)=>{
+                Check(operation=="terminal_progress","transport retry never changes operation to start");
+                if(++retryFrames<3)throw new IOException("synthetic brief outage");
+                return Task.FromResult(new TerminalReply { State="running" });
+            }))
+                Check((await retryPeer.SendProgress(new { sequence=4 },CancellationToken.None)).State=="running"&&retryFrames==3,
+                    "identical progress tolerates two brief network failures without a new execution");
+            var recoveryStore=Path.Combine(root,"recover-final");var recoveryStarts=0;var finalFailures=0;var recoverMode=false;var recoveryAttempts=0;
+            var recoveryGrant=Grant("[Console]::WriteLine('recovered-final-once')",root);
+            using(var recoverPeer=new TerminalPeer(args[0],recoveryStore,(operation,data,token)=>{
+                if(operation=="terminal_poll"||operation=="terminal_reconcile")return Task.FromResult(recoverMode
+                    ?new TerminalReply { State="reconciling",Recovery=new TerminalRecovery { ActionId=recoveryGrant.action_id,Fingerprint=recoveryGrant.fingerprint } }
+                    :new TerminalReply { State="claimed",Grant=recoveryGrant });
+                if(operation=="terminal_start"){recoveryStarts++;return Task.FromResult(new TerminalReply { State="running" });}
+                if(operation=="terminal_stop")return Task.FromResult(new TerminalReply { State="unknown" });
+                var fields=serializer.Deserialize<Dictionary<string,object>>(serializer.Serialize(data));
+                var result=serializer.ConvertToType<TerminalProgress>(fields["progress"]);
+                if(operation=="terminal_recovery"){
+                    Check(result.state=="completed"&&result.exit_code==0&&result.stdout.Contains("recovered-final-once"),"recovery transports the actual retained final output");
+                    if(++recoveryAttempts==1)throw new IOException("synthetic lost recovery response");
+                    return Task.FromResult(new TerminalReply { State="completed" });
+                }
+                if(result.state=="completed"){finalFailures++;throw new IOException("synthetic lost final response");}
+                return Task.FromResult(new TerminalReply { State="running" });
+            })){
+                Check(await recoverPeer.RunOnce(null,null,CancellationToken.None)=="unknown"&&recoveryStarts==1&&finalFailures==3,
+                    "lost final delivery retains one actual execution and a durable result");
+                recoverMode=true;var lost=false;
+                try{await recoverPeer.RunOnce(null,null,CancellationToken.None,true);}catch(IOException){lost=true;}
+                Check(lost&&File.Exists(Path.Combine(recoveryStore,"Receipts",recoveryGrant.action_id+".final")),"lost recovery acknowledgment preserves retained evidence");
+                Check(await recoverPeer.RunOnce(null,null,CancellationToken.None,true)=="reconciled"&&recoveryStarts==1
+                    &&!File.Exists(Path.Combine(recoveryStore,"Receipts",recoveryGrant.action_id+".final")),
+                    "Stop-compatible evidence-only recovery settles output without another start");
+            }
             var wrongContext = false;
             var wirePayload = serializer.Serialize(new { peerGrant.action_id, peerGrant.run_id, peerGrant.session_id, peerGrant.command, peerGrant.working_directory,
                 peerGrant.execution_context, peerGrant.runtime, peerGrant.tty, peerGrant.timeout_seconds, peerGrant.expires_at });

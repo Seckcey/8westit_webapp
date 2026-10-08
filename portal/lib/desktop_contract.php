@@ -71,10 +71,10 @@ function desktop_tool_action(array $input,bool $general=false): array
 {
     if (!desktop_keys($input, ['kind','observation_id','x','y','amount','text','key','url','effect'])
         || !desktop_id($input['observation_id']) || !desktop_text($input['effect'],600)
-        || !in_array($input['kind'], ['click','double_click','type','key','scroll','focus','navigate'], true))
+        || !in_array($input['kind'], $general?['click','double_click','right_click','middle_click','type','key','scroll','focus','navigate']:['click','double_click','type','key','scroll','focus','navigate'], true))
         throw new DesktopRefused('invalid_action',400);
     $used = match ($input['kind']) {
-        'click','double_click' => ['x','y'], 'scroll' => ['x','y','amount'], 'type' => ['text'],
+        'click','double_click','right_click','middle_click' => ['x','y'], 'scroll' => ['x','y','amount'], 'type' => ['text'],
         'key' => ['key'], 'navigate' => ['url'], default => [],
     };
     foreach (['x','y','amount','text','key','url'] as $field) {
@@ -90,10 +90,42 @@ function desktop_tool_action(array $input,bool $general=false): array
         throw new DesktopRefused('invalid_scroll',400);
     // UTF-8 byte bound is deliberately at least as strict as the native UTF-16 bound.
     if ($input['kind'] === 'type' && !desktop_text($input['text'],2000)) throw new DesktopRefused('invalid_text',400);
-    if ($input['kind'] === 'key' && !in_array($input['key'], ['TAB','SHIFT+TAB','ENTER','ESC','UP','DOWN','LEFT','RIGHT',
-        'HOME','END','PAGEUP','PAGEDOWN','BACKSPACE','CTRL+A'],true)) throw new DesktopRefused('unsupported_key',400);
+    if ($input['kind'] === 'key' && !($general?desktop_key_chord($input['key']):in_array($input['key'], ['TAB','SHIFT+TAB','ENTER','ESC','UP','DOWN','LEFT','RIGHT',
+        'HOME','END','PAGEUP','PAGEDOWN','BACKSPACE','CTRL+A'],true))) throw new DesktopRefused('unsupported_key',400);
     if ($input['kind'] === 'navigate' && ($general?desktop_browser_origin($input['url']):desktop_origin($input['url'])) === null) throw new DesktopRefused('navigation_not_allowed',400);
     return $input;
+}
+
+/** Ordinary Windows shortcuts, not a policy list of permitted applications. */
+function desktop_key_chord(mixed $value):bool
+{
+    if(!is_string($value)||strlen($value)>64)return false;
+    $parts=explode('+',$value);$key=array_pop($parts);
+    if(count($parts)!==count(array_unique($parts))||array_diff($parts,['CTRL','SHIFT','ALT','WIN'])!==[])return false;
+    return preg_match('/\A(?:[A-Z0-9]|F(?:[1-9]|1[0-9]|2[0-4])|TAB|ENTER|ESC|SPACE|UP|DOWN|LEFT|RIGHT|HOME|END|PAGEUP|PAGEDOWN|BACKSPACE|DELETE|INSERT|PRINTSCREEN|PAUSE|CAPSLOCK)\z/D',$key)===1;
+}
+
+/** Launch an executable directly in the signed-in user's session; no shell script wrapping. */
+function desktop_launch_parameters(mixed $application,mixed $arguments):array
+{
+    if(!is_string($application)||$application===''||strlen($application)>2048
+        ||preg_match('/[\x00-\x1f"<>|?*]/',$application)||!str_ends_with(strtolower($application),'.exe')
+        ||!(preg_match('/\A[^:\\\\\/]+\z/D',$application)||preg_match('/\A[a-z]:[\\\\\/]/i',$application)||str_starts_with($application,'\\\\'))
+        ||!is_array($arguments)||!array_is_list($arguments)||count($arguments)>64)throw new DesktopRefused('invalid_launch',400);
+    $quoted=[];
+    foreach($arguments as $argument){
+        if(!is_string($argument)||preg_match('/[\x00-\x1f]/',$argument))throw new DesktopRefused('invalid_launch',400);
+        // CommandLineToArgvW quoting: preserve empty strings, quotes and trailing backslashes.
+        $out='"';$slashes=0;
+        foreach(str_split($argument) as $character){
+            if($character==='\\'){$slashes++;continue;}
+            $out.=str_repeat('\\',$character==='"'?$slashes*2+1:$slashes).$character;$slashes=0;
+        }
+        $quoted[]=$out.str_repeat('\\',$slashes*2).'"';
+    }
+    $commandLine=implode(' ',$quoted);
+    if(strlen($commandLine)>8192)throw new DesktopRefused('invalid_launch',400);
+    return ['application'=>$application,'arguments'=>$arguments,'command_line'=>$commandLine];
 }
 
 function desktop_observation(array $input, int $now,bool $general=false): array
@@ -101,6 +133,11 @@ function desktop_observation(array $input, int $now,bool $general=false): array
     $keys=['observation_id','observed_at','window','process_id','application','left','top','width','height',
         'dpi','browser_origin','sensitive','available','reason','elements','image_png'];
     if($general)$keys=array_merge($keys,['focused_reference','complete']);
+    if($general&&array_key_exists('browser_url',$input)){
+        $keys[]='browser_url';
+        if($input['browser_url']!==null&&(!is_string($input['browser_url'])||strlen($input['browser_url'])>2048
+            ||preg_match('/[\x00-\x1f]/',$input['browser_url'])||$input['browser_origin']===null))throw new DesktopRefused('invalid_observation',400);
+    }
     if (!desktop_keys($input,$keys) || !desktop_id($input['observation_id'])
         || !is_int($input['observed_at']) || $input['observed_at'] < $now-30 || $input['observed_at'] > $now+5
         || !is_string($input['window']) || preg_match('/\A[1-9][0-9]{0,18}\z/D',$input['window']) !== 1

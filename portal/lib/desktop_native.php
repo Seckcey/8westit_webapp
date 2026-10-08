@@ -63,7 +63,7 @@ function desktop_native_dispatch(PDO $pdo,string $capability,array $request): ar
             return ['ok'=>true,'state'=>'stopped'];
         }
         desktop_authority($pdo,$row,$op!=='observation');
-        desktop_control_authority($pdo,$row,json_decode((string)($row['target_json']??'null'),true)['application']??null);
+        desktop_control_authority($pdo,$row,in_array($op,['poll','lease'],true)?null:(json_decode((string)($row['target_json']??'null'),true)['application']??null));
         if($row['task_expires_at']===null||strtotime($row['task_expires_at'].' UTC')<=time()){
             desktop_stop($pdo,$row,'task_expired');return ['ok'=>true,'state'=>'stopped'];
         }
@@ -170,7 +170,11 @@ function desktop_native_poll(PDO $pdo,array $row,array $agent): array
             desktop_stop($pdo,$row,'action_expired');return ['ok'=>true,'state'=>'stopped'];
         }
         if($action['state']==='queued'){
-            try{desktop_execution_clear($pdo,$row,json_decode($action['action_json'],true,8,JSON_THROW_ON_ERROR));}
+            try{
+                $metadata=json_decode($action['action_json'],true,8,JSON_THROW_ON_ERROR);
+                desktop_control_authority($pdo,$row,$metadata['application']??(json_decode((string)($row['target_json']??'null'),true)['application']??null));
+                desktop_execution_clear($pdo,$row,$metadata);
+            }
             catch(DesktopRefused|CustomerPortalRefused $error){
                 // Cleanup failure must not roll the refusal back into a queued
                 // command that could dispatch after the conflict clears.

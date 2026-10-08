@@ -35,6 +35,7 @@ $createdServices = [System.Collections.Generic.List[string]]::new()
 $userCreated = $false
 $rootCreated = $false
 $children = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+$clientReads = @{}
 
 function Invoke-Sc([string[]] $ScArguments) {
     # Bypass Windows PowerShell's legacy native argument binder. Preserve literal
@@ -64,25 +65,47 @@ function Invoke-Sc([string[]] $ScArguments) {
 }
 function Run-Client([string] $Mode, [string[]] $Extra = @(), [switch] $Async) {
     $tag = $Mode.TrimStart('-')
-    $outPath = Join-Path $work ($tag + '.out')
-    $errPath = Join-Path $work ($tag + '.err')
     $arguments = @($Mode) + @($Extra | ForEach-Object { '"' + $_ + '"' })
-    $child = Start-Process -FilePath $companionExe -ArgumentList $arguments -Credential $credential -LoadUserProfile `
-        -WorkingDirectory $work -WindowStyle Hidden -PassThru -RedirectStandardOutput $outPath -RedirectStandardError $errPath
+    # Keep the process handle returned by creation. Windows PowerShell 5.1's
+    # redirected Start-Process can return an object without a usable exit code.
+    # The same Users-only credentials and profile still execute every assertion.
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = $companionExe
+    $info.Arguments = $arguments -join ' '
+    $info.WorkingDirectory = $work
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+    $info.UserName = $testUser
+    $info.Domain = $env:COMPUTERNAME
+    $info.Password = $password
+    $info.LoadUserProfile = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $child = [Diagnostics.Process]::Start($info)
     $children.Add($child)
-    # Windows PowerShell's redirected Start-Process object needs its native
-    # handle retained before exit for a reliable ExitCode after WaitForExit.
-    $null = $child.Handle
+    $clientReads[$child.Id] = @{
+        Output = $child.StandardOutput.ReadToEndAsync()
+        Error = $child.StandardError.ReadToEndAsync()
+    }
     if ($Async) { return $child }
     Complete-Client $child $tag
 }
 function Complete-Client([System.Diagnostics.Process] $Child, [string] $Tag) {
     if (-not $Child.WaitForExit(45000)) { throw 'Standard-user fixture timed out.' }
-    $Child.Refresh()
+    $reads = $clientReads[$Child.Id]
+    if (-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($reads.Output, $reads.Error), 5000)) {
+        throw 'Standard-user fixture output did not close.'
+    }
+    [IO.File]::WriteAllText((Join-Path $work ($Tag + '.out')), $reads.Output.GetAwaiter().GetResult())
+    [IO.File]::WriteAllText((Join-Path $work ($Tag + '.err')), $reads.Error.GetAwaiter().GetResult())
     Get-Content -LiteralPath (Join-Path $work ($Tag + '.out'))
     Get-Content -LiteralPath (Join-Path $work ($Tag + '.err'))
-    if ($null -eq $Child.ExitCode) { throw "Standard-user $Tag exit code unavailable." }
-    if ($Child.ExitCode -ne 0) { throw "Standard-user $Tag test failed (exit code $($Child.ExitCode))." }
+    # Invoke the getter explicitly so a native query error cannot become a null
+    # property value through PowerShell's adapter. A nonzero result still fails.
+    $exitCode = $Child.get_ExitCode()
+    if ($null -eq $exitCode) { throw "Standard-user $Tag exit code unavailable." }
+    if ($exitCode -ne 0) { throw "Standard-user $Tag test failed (exit code $exitCode)." }
 }
 
 try {
@@ -136,7 +159,6 @@ try {
     $userCreated = $true
     $user = Get-LocalUser -Name $testUser
     Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user
-    $credential = [pscredential]::new("$env:COMPUTERNAME\$testUser", $password)
     $acl = Get-Acl -LiteralPath $work
     $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($user.SID, 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
     Set-Acl -LiteralPath $work -AclObject $acl

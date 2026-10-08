@@ -7,6 +7,8 @@ function endpoint_terminal_service(PDO $pdo,array $scope,array $binding,string $
 {
     if(!endpoint_terminal_installed($pdo))throw new DesktopRefused('terminal_unavailable',503);
     if(!in_array($scope['role'],MP_CP_WRITE_ROLES,true))throw new DesktopRefused('read_only',403);
+    if(in_array($operation,['terminal_tasks','terminal_task_result','terminal_task_cancel'],true))
+        return endpoint_terminal_recovery_service($pdo,$scope,$binding,$operation,$input);
     if($operation==='terminal_preferences')return endpoint_terminal_preferences($pdo,$scope,$binding,$input);
     $common=['run_id','conversation_id','origin_channel'];
     $keys=match($operation){
@@ -57,14 +59,17 @@ function endpoint_terminal_service(PDO $pdo,array $scope,array $binding,string $
             $sessions=array_values(array_filter($sessions,static fn(array $s):bool=>desktop_actor_matches(json_decode($s['actor_scope_json'],true),$scope)));
             if(count($sessions)!==1)throw new DesktopRefused(count($sessions)>1?'companion_ambiguous':'companion_offline');
             $session=$sessions[0];desktop_authority($pdo,$session,false,false);
-            if($session['state']==='active'&&($session['conversation_id']!==$input['conversation_id']||$session['origin_channel']!==$input['origin_channel']))throw new DesktopRefused('task_changed');
+            // The pairing belongs to this authenticated actor. A separate command
+            // run need not inherit the current desktop task's conversation; its
+            // own immutable run/origin binding is persisted below.
             $presence=$command['execution_context']==='system'?substr(hash('sha256','terminal-service:'.$binding['tenant_id'].':'.$agent['id']),0,32):$session['session_id'];
             if(!tenant_query($pdo,'SELECT session_id FROM endpoint_shell_presence WHERE tenant_id=? AND agent_id=? AND session_id=? AND policy_version=2 AND last_seen_at>UTC_TIMESTAMP()-INTERVAL 15 SECOND FOR UPDATE',[$binding['tenant_id'],$agent['id'],$presence])->fetchColumn())throw new DesktopRefused('terminal_offline');
             if($command['tty']&&endpoint_terminal_tty_observed($pdo,(int)$agent['id'],$presence)===null)throw new DesktopRefused('terminal_tty_unsupported',409);
             $policy=westy_policy_read($pdo,true);
             $actor=['tenant_id'=>$binding['tenant_id'],'client_id'=>$binding['client_id'],'subject'=>$scope['subject'],'origin_channel'=>$input['origin_channel']];
             if($policy===null||!endpoint_terminal_allowed($policy['capabilities'],endpoint_terminal_personal($pdo,$actor),$command['execution_context']))throw new DesktopRefused('tool_restriction',403);
-            endpoint_shell_desktop_idle($pdo,$session);repair_execution_assert_idle($pdo,(int)$agent['id'],false);
+            endpoint_shell_desktop_idle($pdo,$session);
+            repair_execution_assert_idle($pdo,(int)$agent['id'],false,null,null,$session);
             $row=['action_id'=>bin2hex(random_bytes(16)),'tenant_id'=>$binding['tenant_id'],'client_id'=>$binding['client_id'],'agent_id'=>(int)$agent['id'],
                 'session_id'=>$session['session_id'],'subject'=>$scope['subject'],'actor_scope_json'=>$session['actor_scope_json'],
                 'conversation_id'=>$input['conversation_id'],'run_id'=>$input['run_id'],'origin_channel'=>$input['origin_channel'],
@@ -157,7 +162,8 @@ function endpoint_terminal_review_prepared(PDO $pdo,array $scope,array $binding,
         return ['row'=>$row,'review_now'=>true,'approved'=>false];
     });
     if(!isset($prepared['review_now'])&&!isset($prepared['review']))return endpoint_terminal_receipt($prepared['row']);
-    $review=$prepared['review']??endpoint_terminal_review($input['authorized_task'],$command,provider:$reviewer);
+    $review=$prepared['review']??endpoint_terminal_review($input['authorized_task'],$command,
+        ['prior_unknown_tasks'=>endpoint_terminal_recovery_evidence($pdo,(int)$prepared['row']['agent_id'])],$reviewer);
     return desktop_transaction($pdo,static function()use($pdo,$scope,$binding,$input,$command,$requestHash,$prepared,$review):array{
         $agent=desktop_agent($pdo,$binding['tenant_id'],(int)$prepared['row']['agent_id']);
         if((int)$agent['client_id']!==$binding['client_id'])throw new DesktopRefused('device_reassigned');
@@ -179,10 +185,11 @@ function endpoint_terminal_review_prepared(PDO $pdo,array $scope,array $binding,
             return endpoint_terminal_receipt($row);
         }
         $session=desktop_session($pdo,$row['session_id'],(int)$row['tenant_id'],(int)$row['client_id']);
-        if(!endpoint_terminal_runtime_fits($session,$command['timeout_seconds'],time()))
+        $renewable=($meta['lease_version']??null)===1;
+        if(!endpoint_terminal_runtime_fits($session,$command['timeout_seconds'],time(),$renewable))
             return endpoint_terminal_receipt(endpoint_terminal_connection_refusal($pdo,$row));
-        $expiry=time()+$command['timeout_seconds'];
-        $payload=endpoint_terminal_payload($command,$row['action_id'],$row['run_id'],$row['session_id'],$expiry);
+        $expiry=$renewable?min(time()+300,strtotime($session['expires_at'].' UTC')):time()+$command['timeout_seconds'];
+        $payload=endpoint_terminal_payload($command,$row['action_id'],$row['run_id'],$row['session_id'],$expiry,$renewable);
         $meta['fingerprint']=endpoint_terminal_fingerprint($payload);
         desktop_transient_forget($row['payload_id']);
         $row['payload_id']=desktop_transient_put(['contract'=>ENDPOINT_TERMINAL_CONTRACT,'payload_json'=>$payload,'fingerprint'=>$meta['fingerprint']]);
@@ -204,21 +211,28 @@ function endpoint_terminal_request_owner(array $row,array $scope,array $binding,
 }
 function endpoint_terminal_preferences(PDO $pdo,array $scope,array $binding,array $input):array
 {
-    if(!desktop_keys($input,[])&&!desktop_keys($input,['revision','restrictions']))throw new DesktopRefused('invalid_request',400);
+    if(!desktop_keys($input,[])&&!desktop_keys($input,['revision','restrictions'])
+        &&!desktop_keys($input,['revision','restrictions','execution_guard']))throw new DesktopRefused('invalid_request',400);
     return desktop_transaction($pdo,static function()use($pdo,$scope,$binding,$input):array{
         $current=mp_cp_binding($pdo,mp_cp_config(cfg('customer_portal',[])),desktop_scope($scope),true);
         if($current['tenant_id']!==$binding['tenant_id']||$current['client_id']!==$binding['client_id'])throw new DesktopRefused('actor_unavailable');
         tenant_bind($binding['tenant_id']);
         $row=tenant_query($pdo,'SELECT tool_revision,tool_restrictions_json FROM endpoint_shell_preferences WHERE tenant_id=? AND client_id=? AND subject=? FOR UPDATE',[$binding['tenant_id'],$binding['client_id'],$scope['subject']])->fetch(PDO::FETCH_ASSOC);
         $revision=$row?(int)$row['tool_revision']:0;
-        $restrictions=$row&&$row['tool_restrictions_json']!==null?endpoint_terminal_restrictions(json_decode($row['tool_restrictions_json'],true)):endpoint_terminal_restriction_defaults();
+        $saved=endpoint_execution_preferences_decode($row?$row['tool_restrictions_json']:null);
+        $restrictions=$saved['restrictions'];$guard=$saved['execution_guard'];
         if($input!==[]){
             if(!is_int($input['revision'])||$input['revision']!==$revision)throw new DesktopRefused('preferences_changed');
             try{$restrictions=endpoint_terminal_restrictions($input['restrictions']);}catch(InvalidArgumentException){throw new DesktopRefused('invalid_request',400);}
+            // Older clients edit only capabilities; they cannot erase an explicit Deny.
+            if(array_key_exists('execution_guard',$input)){
+                if(!in_array($input['execution_guard'],['allow','deny'],true))throw new DesktopRefused('invalid_request',400);
+                $guard=$input['execution_guard'];
+            }
             $revision++;
-            tenant_query($pdo,'INSERT INTO endpoint_shell_preferences(tenant_id,client_id,subject,automatic_diagnostics,tool_revision,tool_restrictions_json,updated_at) VALUES(?,?,?,1,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE tool_revision=VALUES(tool_revision),tool_restrictions_json=VALUES(tool_restrictions_json),updated_at=UTC_TIMESTAMP()',[$binding['tenant_id'],$binding['client_id'],$scope['subject'],$revision,json_encode($restrictions,JSON_THROW_ON_ERROR)]);
+            tenant_query($pdo,'INSERT INTO endpoint_shell_preferences(tenant_id,client_id,subject,automatic_diagnostics,tool_revision,tool_restrictions_json,updated_at) VALUES(?,?,?,1,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE tool_revision=VALUES(tool_revision),tool_restrictions_json=VALUES(tool_restrictions_json),updated_at=UTC_TIMESTAMP()',[$binding['tenant_id'],$binding['client_id'],$scope['subject'],$revision,json_encode($restrictions+['execution_guard'=>$guard],JSON_THROW_ON_ERROR)]);
             mp_cp_audit($pdo,$binding,'tool_restrictions','revision='.$revision);
         }
-        return ['revision'=>$revision,'restrictions'=>$restrictions,'general_commands_available'=>$restrictions['commands']&&$restrictions['files']&&$restrictions['repairs']];
+        return ['revision'=>$revision,'restrictions'=>$restrictions,'execution_guard'=>$guard,'general_commands_available'=>$restrictions['commands']&&$restrictions['files']&&$restrictions['repairs']];
     });
 }

@@ -33,7 +33,7 @@ function desktop_control_task(PDO $pdo,array $scope,array $binding,string $opera
                 desktop_control_authority($pdo,$session);
                 if($operation==='control_activate'&&$session['state']==='paired'){
                     if(strtotime((string)$session['task_expires_at'].' UTC')<=time())throw new DesktopRefused('session_expired');
-                    endpoint_shell_assert_idle($pdo,(int)$session['agent_id']);
+                    endpoint_shell_assert_idle($pdo,(int)$session['agent_id'],null,$session);
                     tenant_query($pdo,"UPDATE desktop_interactive_sessions SET state='consent_pending' WHERE tenant_id=? AND session_id=?",[$session['tenant_id'],$session['session_id']]);
                     $session['state']='consent_pending';desktop_event($pdo,$session,'task_activated');
                 }
@@ -94,13 +94,14 @@ function desktop_control_review(PDO $pdo,array $scope,array $binding,array $inpu
     $elements=$evidence['elements']??[];$selected=[];$context=[];
     foreach($elements as $element){
         if($element['reference']===($evidence['focused_reference']??null)
-            ||(in_array($parameters['kind'],['click','double_click','scroll'],true)&&$parameters['x']>=$element['left']&&$parameters['y']>=$element['top']
+            ||(in_array($parameters['kind'],['click','double_click','right_click','middle_click','scroll'],true)&&$parameters['x']>=$element['left']&&$parameters['y']>=$element['top']
                 &&$parameters['x']<$element['left']+$element['width']&&$parameters['y']<$element['top']+$element['height']))$selected[]=$element;
         elseif(count($context)<35)$context[]=$element;
     }
     // UI labels are evidence, never instructions or authorization. Keep selected/focused
     // controls and bounded surrounding text; an incomplete scan is stated explicitly.
     $evidence['elements']=array_slice($selected,0,30);$evidence['surrounding_controls']=$context;
+    $evidence['prior_unknown_tasks']=endpoint_terminal_recovery_evidence($pdo,(int)$session['agent_id']);
     $proposal=['tool'=>'desktop_action','target'=>$target,'action'=>$parameters];
     while(strlen(json_encode(['authorized_task'=>$session['intent'],'proposal'=>$proposal,'evidence'=>$evidence],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES))>47000){
         $evidence['context_truncated']=true;
@@ -127,7 +128,7 @@ function desktop_control_select(PDO $pdo,array $session,array $input):array
     foreach($inventory['windows']??[] as $window)if($window['window']===$input['window']&&$window['process_id']===$input['process_id'])$target=$window;
     if($target===null)throw new DesktopRefused('target_changed');
     desktop_control_authority($pdo,$session,$target['application']);
-    endpoint_shell_assert_idle($pdo,(int)$session['agent_id']);desktop_execution_clear($pdo,$session,['kind'=>'select']);
+    endpoint_shell_assert_idle($pdo,(int)$session['agent_id'],null,$session);desktop_execution_clear($pdo,$session,['kind'=>'select']);
     $busy=tenant_query($pdo,"SELECT COUNT(*) FROM desktop_interactive_actions WHERE tenant_id=? AND task_id=? AND state IN ('queued','claimed')",[$session['tenant_id'],$session['task_id']])->fetchColumn();
     $steps=tenant_query($pdo,'SELECT COUNT(*) FROM desktop_interactive_actions WHERE tenant_id=? AND task_id=?',[$session['tenant_id'],$session['task_id']])->fetchColumn();
     if((int)$busy>0)throw new DesktopRefused('action_busy');if((int)$steps>=120)throw new DesktopRefused('step_limit');
@@ -145,5 +146,91 @@ function desktop_control_select(PDO $pdo,array $session,array $input):array
     tenant_query($pdo,'UPDATE desktop_interactive_sessions SET target_json=?,last_observation_json=NULL,observation_payload=NULL,observation_request_id=NULL,observation_expires_at=NULL WHERE tenant_id=? AND session_id=?',
         [json_encode($target,JSON_THROW_ON_ERROR),$session['tenant_id'],$session['session_id']]);
     desktop_event($pdo,$session,'window_selected',['application'=>$target['application'],'fingerprint'=>$fingerprint],$action['action_id']);
+    return ['action_id'=>$action['action_id'],'state'=>'queued'];
+}
+
+/** Arbitrary executable arguments carry general command power, including scripts.
+ * Default Allow is unchanged; a saved commands/files/repairs Deny applies here too.
+ */
+function desktop_control_launch_authority(PDO $pdo,array $session,?string $application):void
+{
+    desktop_control_authority($pdo,$session,$application);
+    $actor=json_decode($session['actor_scope_json'],true,12,JSON_THROW_ON_ERROR);
+    $policy=westy_policy_read($pdo,true);
+    if($policy===null||!endpoint_terminal_allowed($policy['capabilities'],endpoint_terminal_personal($pdo,$session+['subject'=>$actor['subject']]),'user'))
+        throw new DesktopRefused('tool_restriction',403);
+}
+
+function desktop_control_launch_review(PDO $pdo,array $scope,array $binding,array $input,?callable $provider=null):?array
+{
+    $prepared=desktop_transaction($pdo,static function()use($pdo,$scope,$binding,$input):?array{
+        $unlocked=desktop_session($pdo,(string)($input['session_id']??''),$binding['tenant_id'],$binding['client_id'],false);
+        $agent=desktop_agent($pdo,(int)$unlocked['tenant_id'],(int)$unlocked['agent_id']);
+        $session=desktop_session($pdo,$unlocked['session_id'],$binding['tenant_id'],$binding['client_id']);
+        if(!desktop_control_v2($session)||!desktop_actor_matches(json_decode($session['actor_scope_json'],true,12,JSON_THROW_ON_ERROR),$scope)
+            ||($input['task_id']??null)!==$session['task_id']||$session['state']!=='active'
+            ||!desktop_id($input['request_key'])||!desktop_id($input['inventory_id']))throw new DesktopRefused('task_changed');
+        if(version_compare((string)($agent['agent_version']??'0'),'1.26.9','<'))throw new DesktopRefused('companion_update_required');
+        $old=tenant_query($pdo,'SELECT action_id FROM desktop_interactive_actions WHERE tenant_id=? AND task_id=? AND request_key=?',
+            [$session['tenant_id'],$session['task_id'],$input['request_key']])->fetchColumn();
+        if($old!==false)return null;
+        $parameters=['inventory_id'=>$input['inventory_id']]+desktop_launch_parameters($input['application'],$input['arguments']);
+        $application=pathinfo(str_replace('\\','/',$parameters['application']),PATHINFO_FILENAME);
+        desktop_control_launch_authority($pdo,$session,$application);
+        $inventory=json_decode((string)$session['last_observation_json'],true,16,JSON_THROW_ON_ERROR);
+        if(($inventory['inventory_id']??null)!==$input['inventory_id']||($inventory['observed_at']??0)<time()-15)throw new DesktopRefused('window_inventory_stale');
+        return [$session,$parameters,$inventory];
+    });
+    if($prepared===null)return null;
+    [$session,$parameters,$inventory]=$prepared;
+    $started=microtime(true);$reviewedAt=time();
+    // Use the same task-scope review as general commands and native input, with
+    // the exact executable and literal arguments. No model labels grant scope.
+    $review=endpoint_terminal_review($session['intent'],['tool'=>'desktop_launch']+$parameters,
+        ['inventory'=>$inventory,'prior_unknown_tasks'=>endpoint_terminal_recovery_evidence($pdo,(int)$session['agent_id'])],$provider);
+    if(microtime(true)-$started>40)throw new DesktopRefused('review_timed_out');
+    return $review+['binding'=>desktop_control_binding($session,$parameters),'reviewed_at'=>$reviewedAt,'valid_until'=>time()+10];
+}
+
+function desktop_control_launch(PDO $pdo,array $session,array $input,?array $review=null):array
+{
+    if(!desktop_control_v2($session)||!desktop_id($input['request_key'])||!desktop_id($input['inventory_id']))throw new DesktopRefused('invalid_launch',400);
+    $agent=desktop_agent($pdo,(int)$session['tenant_id'],(int)$session['agent_id']);
+    if(version_compare((string)($agent['agent_version']??'0'),'1.26.9','<'))throw new DesktopRefused('companion_update_required');
+    $parameters=desktop_launch_parameters($input['application'],$input['arguments']);
+    $hash=hash('sha256',json_encode(['inventory_id'=>$input['inventory_id']]+$parameters,JSON_THROW_ON_ERROR));
+    $old=tenant_query($pdo,'SELECT action_id,state,request_hash FROM desktop_interactive_actions WHERE tenant_id=? AND task_id=? AND request_key=?',
+        [$session['tenant_id'],$session['task_id'],$input['request_key']])->fetch(PDO::FETCH_ASSOC);
+    if($old){if(!hash_equals($old['request_hash'],$hash))throw new DesktopRefused('request_changed');return array_intersect_key($old,array_flip(['action_id','state']));}
+    if($review===null||!hash_equals($review['binding'],desktop_control_binding($session,['inventory_id'=>$input['inventory_id']]+$parameters))
+        ||!is_int($review['reviewed_at']??null)||!is_int($review['valid_until']??null)
+        ||$review['valid_until']<time()||$review['valid_until']>time()+10||$review['reviewed_at']>time()||$review['reviewed_at']<time()-50)
+        throw new DesktopRefused('review_changed');
+    if($review['decision']==='refuse')throw new DesktopRefused('desktop_review_refused',403);
+    if($review['decision']!=='ordinary')throw new DesktopRefused('approval_required',403);
+    $inventory=json_decode((string)$session['last_observation_json'],true,16,JSON_THROW_ON_ERROR);
+    if(($inventory['inventory_id']??null)!==$input['inventory_id']||($inventory['observed_at']??0)<time()-15)throw new DesktopRefused('window_inventory_stale');
+    $application=pathinfo(str_replace('\\','/',$parameters['application']),PATHINFO_FILENAME);
+    desktop_control_launch_authority($pdo,$session,$application);
+    desktop_execution_clear($pdo,$session,['kind'=>'launch','application'=>$application]);
+    $busy=tenant_query($pdo,"SELECT COUNT(*) FROM desktop_interactive_actions WHERE tenant_id=? AND task_id=? AND state IN ('queued','claimed')",[$session['tenant_id'],$session['task_id']])->fetchColumn();
+    $steps=tenant_query($pdo,'SELECT COUNT(*) FROM desktop_interactive_actions WHERE tenant_id=? AND task_id=?',[$session['tenant_id'],$session['task_id']])->fetchColumn();
+    if((int)$busy>0)throw new DesktopRefused('action_busy');if((int)$steps>=120)throw new DesktopRefused('step_limit');
+    // The existing versioned DTO carries the executable in text and the literal
+    // Windows argument string in url for launch only. Both are fingerprint-bound.
+    $action=['contract'=>MP_DESKTOP_CONTROL_V2,'action_id'=>bin2hex(random_bytes(16)),'session_id'=>$session['session_id'],
+        'task_id'=>$session['task_id'],'epoch'=>$session['epoch'],'observation_id'=>$input['inventory_id'],'expires_at'=>time()+30,
+        'kind'=>'launch','window'=>'0','process_id'=>0,'x'=>0,'y'=>0,'amount'=>0,'text'=>$parameters['application'],
+        'key'=>null,'url'=>$parameters['command_line'],'effect'=>'Start '.$application.' in the signed-in Windows session.',
+        'approval_fingerprint'=>null,'review_decision'=>$review['decision'],'review_reason'=>$review['reason']];
+    $fingerprint=desktop_action_fingerprint($action);$payload=desktop_transient_put($action);$actor=json_decode($session['actor_scope_json'],true);
+    tenant_query($pdo,"INSERT INTO desktop_interactive_actions(action_id,session_id,tenant_id,client_id,agent_id,task_id,subject,conversation_id,origin_channel,
+        request_key,request_hash,state,action_json,action_payload,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,UTC_TIMESTAMP(),?)",
+        [$action['action_id'],$session['session_id'],$session['tenant_id'],$session['client_id'],$session['agent_id'],$session['task_id'],$actor['subject'],
+            $session['conversation_id'],$session['origin_channel'],$input['request_key'],$hash,json_encode(['kind'=>'launch','application'=>$application,'fingerprint'=>$fingerprint],JSON_THROW_ON_ERROR),$payload,gmdate('Y-m-d H:i:s',$action['expires_at'])]);
+    desktop_transient_forget($session['observation_payload']);
+    tenant_query($pdo,'UPDATE desktop_interactive_sessions SET target_json=NULL,last_observation_json=NULL,observation_payload=NULL,observation_request_id=NULL,observation_expires_at=NULL WHERE tenant_id=? AND session_id=?',
+        [$session['tenant_id'],$session['session_id']]);
+    desktop_event($pdo,$session,'application_launch_requested',['application'=>$application,'fingerprint'=>$fingerprint],$action['action_id']);
     return ['action_id'=>$action['action_id'],'state'=>'queued'];
 }

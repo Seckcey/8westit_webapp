@@ -45,6 +45,8 @@ namespace EightWest.Desktop
         private bool shellPolling, shellCheckingLease, checksPaused;
         private readonly TerminalPeer terminal;
         private bool terminalPolling;
+        private int terminalRequests;
+        private int connectionFailures;
 
         public CompanionContext(CompanionInstance instance, bool show)
         {
@@ -66,7 +68,8 @@ namespace EightWest.Desktop
             SystemEvents.SessionSwitch += SessionSwitch;
             gate.Stopped += (previous, reason) =>
             {
-                lastObservation = null; lastInventory = null; target = null; bar.Hide(); chat.StopControl.Visible = false;
+                lastObservation = null; lastInventory = null; target = null;
+                if (terminalRequests == 0) { bar.Hide(); chat.StopControl.Visible = false; }
                 if (previous != null) status.Text = "Computer control stopped. You can continue chatting.";
                 if (previous != null)
                 {
@@ -84,7 +87,7 @@ namespace EightWest.Desktop
         private async Task CheckLease()
         {
             if (terminal.Current != null)
-            { if (!DesktopObserver.IsDefaultDesktop()) Stop("session_unavailable"); return; }
+            { if (!DesktopObserver.IsDefaultDesktop()) Stop("session_unavailable"); }
             if (shellCommand != null) { await CheckShellLease(); return; }
             if (!connected || !gate.Active || checkingLease || shutdown.IsCancellationRequested) return;
             var expected = gate.Grant;
@@ -106,7 +109,7 @@ namespace EightWest.Desktop
         }
 
         private void ShowChat() { chat.Present(); }
-        private void UpdateConnect() { connect.Enabled = !connecting && !polling && !checkingLease && !shellPolling && !terminalPolling && !exiting; }
+        private void UpdateConnect() { connect.Enabled = !connecting && !polling && !checkingLease && !shellPolling && terminalRequests == 0 && !exiting; }
         private void Disconnect(string reason)
         {
             connected = false; transport.Disconnect(); Stop("connection_lost");
@@ -127,7 +130,15 @@ namespace EightWest.Desktop
                 try
                 {
                     var reply = await transport.Send("connection", new { version = 1 }, timeout.Token);
+                    connectionFailures=0;
                     if (!exiting && connected && transport.PairingId == expected && reply.state == "revoked") Disconnect("revoked");
+                }
+                catch(Exception error) when(!shutdown.IsCancellationRequested &&
+                    (error is System.IO.IOException || error is System.Net.Http.HttpRequestException || error is TaskCanceledException))
+                {
+                    // A brief outage does not replace pairing authority or restart a task.
+                    // Every command remains inside its original deadline and Stop token.
+                    if(!exiting && connected && transport.PairingId==expected && ++connectionFailures>=3)Disconnect("connection_lost");
                 }
                 catch
                 {
@@ -140,7 +151,7 @@ namespace EightWest.Desktop
         {
             // Old poll/lease responses must settle before a fresh pairing can
             // replace the transport. Reconnect never retries an action or grant.
-            if (connecting || polling || checkingLease || shellPolling || terminalPolling || exiting) return;
+            if (connecting || polling || checkingLease || shellPolling || terminalRequests != 0 || exiting) return;
             connecting = true;
             connect.Enabled = false; status.Text = "Connecting…";
             try
@@ -150,7 +161,7 @@ namespace EightWest.Desktop
                 try { await OpenChat(); if (chatFailed) throw new InvalidOperationException("chat_unavailable"); }
                 catch { throw new InvalidOperationException("webview_unavailable"); }
                 if (exiting) return;
-                connected = true; checksPaused=false;connect.Visible = false;
+                connected = true; connectionFailures=0; checksPaused=false;connect.Visible = false;
                 status.Text = "Sign in to connect this computer. Screen access is off.";
             }
             catch (Exception error) { if (!exiting) Disconnect(error.Message); }
@@ -204,7 +215,7 @@ namespace EightWest.Desktop
 
         private async Task Poll()
         {
-            if (!connected || polling || shellPolling || terminalPolling || shutdown.IsCancellationRequested) return;
+            if (!connected || polling || shellPolling || shutdown.IsCancellationRequested) return;
             polling = true;
             try
             {
@@ -235,6 +246,14 @@ namespace EightWest.Desktop
                 if (reply.action != null && gate.CanObserve(DesktopContract.Now))
                 {
                     var action = reply.action;
+                    if (action.contract == DesktopContract.ControlVersion && action.kind == "launch")
+                    {
+                        var launched = executor.Launch(action, lastInventory);
+                        lastObservation = null; lastInventory = null; target = null;
+                        await transport.Send("result", launched, shutdown.Token);
+                        if (launched.state == "unknown") Stop("result_unknown");
+                        return;
+                    }
                     if (action.contract == DesktopContract.ControlVersion && action.kind == "select")
                     {
                         var candidate = DesktopObserver.Windows().FirstOrDefault(w => w.Handle.ToInt64().ToString() == action.window && w.ProcessId == action.process_id);
@@ -371,9 +390,12 @@ namespace EightWest.Desktop
         }
         private async Task PollTerminal()
         {
-            if (!connected || checksPaused || terminalPolling || shellPolling || polling || checkingLease || shutdown.IsCancellationRequested
+            if (!connected || terminalPolling || terminalRequests >= 20 || shellPolling || polling || checkingLease || shutdown.IsCancellationRequested
                 || !DesktopObserver.IsDefaultDesktop()) return;
             terminalPolling = true;
+            terminalRequests++;
+            var pollingReleased = false;
+            Action releasePolling = () => { if (!pollingReleased) { pollingReleased = true; terminalPolling = false; } };
             var legacy = false;
             try
             {
@@ -383,6 +405,9 @@ namespace EightWest.Desktop
                     return Task.FromResult(accepted && !checksPaused && DesktopObserver.IsDefaultDesktop());
                 }, (grant, phase) =>
                 {
+                    // A claimed process now has its own runtime/receipt lease. The
+                    // next timer may claim independent work while it keeps running.
+                    if (phase == "claimed") releasePolling();
                     if (exiting) return;
                     if (phase == "claimed" || phase == "running")
                     {
@@ -392,17 +417,17 @@ namespace EightWest.Desktop
                     }
                     else status.Text = phase == "completed" ? "The command returned. Westy is reviewing its output."
                         : "The command stopped. Westy will check its recorded outcome before continuing.";
-                }, shutdown.Token);
+                }, shutdown.Token, evidenceOnly: checksPaused);
                 legacy = state == "unsupported" || state == "idle";
             }
             catch { if (!exiting) status.Text = "Computer commands are unavailable. Existing work has not been retried."; }
             finally
             {
-                terminalPolling = false;
-                if (!exiting && !gate.Active) { bar.Hide(); chat.StopControl.Visible = false; }
+                releasePolling(); terminalRequests--;
+                if (!exiting && !gate.Active && terminalRequests == 0) { bar.Hide(); chat.StopControl.Visible = false; }
                 if (!exiting) UpdateConnect();
             }
-            if (legacy && !checksPaused) await PollShell();
+            if (legacy && !checksPaused && terminalRequests == 0) await PollShell();
         }
         private async Task PollShell()
         {

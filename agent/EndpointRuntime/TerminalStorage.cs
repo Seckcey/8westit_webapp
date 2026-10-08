@@ -6,7 +6,9 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Security.Cryptography;
 using System.Text;
+using System.Web.Script.Serialization;
 
 namespace EightWest.Endpoint
 {
@@ -22,7 +24,7 @@ namespace EightWest.Endpoint
         private bool disposed;
         public string RuntimeDirectory { get; }
 
-        private TerminalStorage(string path, string id)
+        private TerminalStorage(string path, string id, bool recovery = false)
         {
             if (!TerminalGrant.IsId(id)) throw new InvalidOperationException("terminal_storage_invalid");
             using (var token = WindowsIdentity.GetCurrent()) identity = token.User;
@@ -48,15 +50,24 @@ namespace EightWest.Endpoint
                     current = Path.Combine(current, parts[index]);
                     Hold(current, false);
                 }
-                CreatePrivate(full);
-                receipts = Path.Combine(full, "Receipts"); CreatePrivate(receipts);
-                var runtime = Path.Combine(full, "Runtime"); CreatePrivate(runtime);
-                RuntimeDirectory = Path.Combine(runtime, id); CreatePrivate(RuntimeDirectory);
+                if (recovery) Hold(full, true); else CreatePrivate(full);
+                receipts = Path.Combine(full, "Receipts");
+                if (recovery) Hold(receipts, true); else CreatePrivate(receipts);
+                var runtime = Path.Combine(full, "Runtime");
+                if (recovery) Hold(runtime, true); else CreatePrivate(runtime);
+                RuntimeDirectory = Path.Combine(runtime, id);
+                if (recovery) Hold(RuntimeDirectory, true, 0); else CreatePrivate(RuntimeDirectory);
             }
             catch { Dispose(); throw; }
         }
 
         public static TerminalStorage Open(string path, string actionId) => new TerminalStorage(path, actionId);
+
+        // Recovery never creates a directory or a claim. Exclusive action-directory
+        // access fails while a TerminalStorage execution lease or the executor's
+        // working-directory handle remains open. Those handles are non-inheritable;
+        // the owning host closes its kill-on-close process job before this lease.
+        public static TerminalStorage OpenRecovery(string path, string actionId) => new TerminalStorage(path, actionId, true);
 
         internal static bool IsTrustedPrincipal(string sid, string current)
             => sid == current || sid == SystemSid || sid == AdministratorsSid || sid == TrustedInstallerSid;
@@ -98,14 +109,14 @@ namespace EightWest.Endpoint
             return true;
         }
 
-        private void Hold(string path, bool privateChild)
+        private void Hold(string path, bool privateChild, uint sharing = 3)
         {
             // FILE_LIST_DIRECTORY + READ_CONTROL + FILE_READ_ATTRIBUTES. A
             // metadata-only open does not fence an empty directory's rename.
             // Handles are never inherited.
             // Sharing write permits normal child creation; ACL checks independently
             // reject metadata mutation, which sharing flags do not fence.
-            var handle = CreateFile(path, 0x00020081, 3, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+            var handle = CreateFile(path, 0x00020081, sharing, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
             if (handle.IsInvalid) { var error = Marshal.GetLastWin32Error(); handle.Dispose(); throw Failure(error); }
             try
             {
@@ -157,6 +168,84 @@ namespace EightWest.Endpoint
             {
                 var bytes = Encoding.UTF8.GetBytes(grant.fingerprint + "\n" + grant.expires_at + "\n");
                 stream.Write(bytes, 0, bytes.Length); stream.Flush(true);
+            }
+        }
+
+        private byte[] ReadReceipt(string suffix, int limit)
+        {
+            if (disposed) throw new ObjectDisposedException(nameof(TerminalStorage));
+            var handle = CreateFile(Path.Combine(receipts, actionId + suffix), 0x80020000, 1,
+                IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
+            if (handle.IsInvalid) { var error = Marshal.GetLastWin32Error(); handle.Dispose(); throw Failure(error); }
+            using (handle)
+            {
+                if (!GetFileInformationByHandle(handle, out var info) || (info.Attributes & 0x410) != 0
+                    || info.Links != 1 || info.SizeHigh != 0 || info.SizeLow > limit)
+                    throw new IOException("terminal_receipt_invalid");
+                using (var stream = new FileStream(handle, FileAccess.Read))
+                using (var bytes = new MemoryStream())
+                {
+                    var buffer = new byte[4096]; int read;
+                    while ((read = stream.Read(buffer, 0, buffer.Length)) != 0)
+                    { if (bytes.Length + read > limit) throw new IOException("terminal_receipt_invalid"); bytes.Write(buffer, 0, read); }
+                    return bytes.ToArray();
+                }
+            }
+        }
+
+        private long RequireClaim(string fingerprint)
+        {
+            var lines = new UTF8Encoding(false, true).GetString(ReadReceipt(".receipt", 256)).Split('\n');
+            if (fingerprint == null || fingerprint.Length != 64 || lines.Length != 3 || lines[0] != fingerprint
+                || !long.TryParse(lines[1], out var expires) || expires <= 0 || lines[2] != "")
+                throw new IOException("terminal_receipt_owner");
+            return expires;
+        }
+
+        public void SaveResult(TerminalProgress progress)
+        {
+            if (progress == null || progress.action_id != actionId || progress.state == "running")
+                throw new InvalidOperationException("terminal_receipt_invalid");
+            RequireClaim(progress.fingerprint);
+            var json = new JavaScriptSerializer { MaxJsonLength = 512 * 1024, RecursionLimit = 8 }
+                .Serialize(new { saved_at = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), progress });
+            var protectedBytes = ProtectedData.Protect(Encoding.UTF8.GetBytes(json), Encoding.UTF8.GetBytes(actionId + progress.fingerprint), DataProtectionScope.CurrentUser);
+            using (var stream = new FileStream(Path.Combine(receipts, actionId + ".final"), FileMode.CreateNew,
+                FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            { stream.Write(protectedBytes, 0, protectedBytes.Length); stream.Flush(true); }
+        }
+
+        public TerminalProgress ReadResult(string fingerprint)
+        {
+            RequireClaim(fingerprint);
+            byte[] bytes;
+            try { bytes = ReadReceipt(".final", 512 * 1024); }
+            catch (IOException error) when (error.InnerException is Win32Exception native && native.NativeErrorCode == 2) { return null; }
+            var json = new UTF8Encoding(false, true).GetString(ProtectedData.Unprotect(bytes,
+                Encoding.UTF8.GetBytes(actionId + fingerprint), DataProtectionScope.CurrentUser));
+            var serializer = new JavaScriptSerializer { MaxJsonLength = 512 * 1024, RecursionLimit = 8 };
+            var envelope = serializer.Deserialize<Dictionary<string, object>>(json);
+            if (envelope.Count != 2 || !envelope.TryGetValue("saved_at", out var saved) || !(saved is int || saved is long)
+                || !envelope.TryGetValue("progress", out var stored)) throw new IOException("terminal_receipt_invalid");
+            var savedAt = Convert.ToInt64(saved);
+            if (savedAt <= 0 || savedAt > DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 300) throw new IOException("terminal_receipt_invalid");
+            if (DateTimeOffset.UtcNow.ToUnixTimeSeconds() > savedAt + 86400) { AcknowledgeResult(); return null; }
+            var progress = serializer.ConvertToType<TerminalProgress>(stored);
+            if (progress == null || progress.action_id != actionId || progress.fingerprint != fingerprint
+                || (progress.state != "completed" && progress.state != "unknown")) throw new IOException("terminal_receipt_invalid");
+            return progress;
+        }
+
+        public void AcknowledgeResult()
+        {
+            if (disposed) throw new ObjectDisposedException(nameof(TerminalStorage));
+            // Remove only this owned encrypted output file. The permanent claim
+            // and its no-replay identity remain intact. OPEN_REPARSE_POINT avoids
+            // following even a malicious last-moment link at the final filename.
+            using (var handle = CreateFile(Path.Combine(receipts, actionId + ".final"), 0x10000,
+                0, IntPtr.Zero, 3, 0x04200000, IntPtr.Zero))
+            {
+                if (handle.IsInvalid && Marshal.GetLastWin32Error() != 2) throw Failure(Marshal.GetLastWin32Error());
             }
         }
 

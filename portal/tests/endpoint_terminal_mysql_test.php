@@ -171,7 +171,10 @@ $receipt=$shellSvc('terminal_result',$identity);dx_check($receipt['progress']['s
 $foreign=$shellScope;$foreign['subject']='t10u13';dx_check(dx_denied(fn()=>$shellSvc('terminal_result',$identity,$foreign)),'other actor cannot read or control process');
 $cancel=$shellSvc('terminal_cancel',$identity);dx_check($cancel['state']==='unknown','Stop preserves dispatched outcome as unknown');
 dx_check($shellNative('terminal_progress',$command+['progress'=>$progress])['state']==='unknown','Stop revokes running lease even during continued output');
-dx_check(dx_denied(fn()=>$shellSvc('terminal_queue',$terminalInput())),'unknown action fences another command on this device');
+$prefs=$shellSvc('terminal_preferences',[]);
+dx_check($prefs['execution_guard']==='allow','missing execution preference defaults to Allow');
+$shellSvc('terminal_preferences',['revision'=>$prefs['revision'],'restrictions'=>$prefs['restrictions'],'execution_guard'=>'deny']);
+dx_check(dx_denied(fn()=>$shellSvc('terminal_queue',$terminalInput())),'explicit Deny guards another command while its result is unknown');
 $progress['sequence']=2;$progress['state']='completed';$progress['exit_code']=7;
 dx_check($shellNative('terminal_progress',$command+['progress'=>$progress])['state']==='completed','late actual exit may reconcile an unknown outcome');
 dx_check($shellNative('terminal_progress',$command+['progress'=>$progress])['state']==='completed','identical final progress is idempotent');
@@ -236,7 +239,9 @@ $p->prepare('UPDATE endpoint_shell_actions SET finished_at=UTC_TIMESTAMP()-INTER
 endpoint_shell_prune($p,1,100);$stopped=$readTerminal($prepared['action_id']);
 dx_check($stopped['state']==='unknown'&&json_decode($stopped['terminal_control_json'],true)['chars']===''
     &&json_decode($stopped['terminal_control_json'],true)['write_id']===$control['write_id'],'unknown fence survives pruning with input identity intact');
-dx_check(dx_denied(fn()=>$shellSvc('terminal_queue',$terminalInput())),'pruned unknown execution still blocks overlapping work');
+$prefs=$shellSvc('terminal_preferences',[]);
+$shellSvc('terminal_preferences',['revision'=>$prefs['revision'],'restrictions'=>$prefs['restrictions'],'execution_guard'=>'deny']);
+dx_check(dx_denied(fn()=>$shellSvc('terminal_queue',$terminalInput())),'explicit Deny still guards pruned unknown execution');
 dx_check($shellNative('terminal_progress',$command+['progress'=>$progress])['state']==='unknown','same running progress after Stop is reconciled by retained content hash');
 $changed=$progress;$changed['stdout']='different';
 dx_check(dx_denied(fn()=>$shellNative('terminal_progress',$command+['progress'=>$changed])),'same-sequence changed bytes are rejected after pruning');
@@ -246,4 +251,5 @@ $late=$readTerminal($prepared['action_id']);$receipt=endpoint_terminal_receipt($
 dx_check($receipt['content_expired']&&$receipt['progress']['stdout']===''&&$receipt['progress']['exit_code']===3
     &&$late['result_json']===null&&$late['finished_at']===$stopped['finished_at'],'late result preserves outcome and original content deadline without restoring bytes');
 dx_check($shellNative('terminal_progress',$command+['progress'=>$progress])['state']==='completed','late final hash remains replay-safe after expiry');
+require __DIR__.'/endpoint_terminal_recovery_mysql_cases.php';
 echo "PASS $checks terminal v2 database assertions\n";

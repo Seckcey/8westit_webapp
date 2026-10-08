@@ -72,14 +72,14 @@ test('manual and automated dispatch enforce master switches and install capabili
   assert.match(CRON, /patch_agent_supports_action\(\$pdo, \$aid, 'action_winget_install'\)/);
 });
 
-test('agent 1.26.8 retains the 1.16.0 capability boundary for patch installation', () => {
+test('agent 1.26.9 retains the 1.16.0 capability boundary for patch installation', () => {
   for (const key of ['action_patch_install', 'action_winget_install', 'action_patch_reboot']) {
     assert.match(CAPS, new RegExp(`'${key}'[^\\n]*'min_version' => '1\\.16\\.0'`));
     assert.match(WORKER, new RegExp(`"${key}"`));
   }
-  assert.match(CSPROJ, /<Version>1\.26\.8<\/Version>/);
-  assert.match(WIX, /AgentVersion = "1\.26\.8\.0"/);
-  assert.match(WORKER, /return "1\.26\.8";/, 'the assembly-version fallback moves with the release');
+  assert.match(CSPROJ, /<Version>1\.26\.9<\/Version>/);
+  assert.match(WIX, /AgentVersion = "1\.26\.9\.0"/);
+  assert.match(WORKER, /return "1\.26\.9";/, 'the assembly-version fallback moves with the release');
 });
 
 test('periodic scan cadence persists and controlled restart is bounded', () => {

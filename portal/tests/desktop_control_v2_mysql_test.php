@@ -111,4 +111,106 @@ dx_check(dx_denied(fn()=>$enqueue($lateReview)),'Stop during policy review preve
 $shellSvc('control_cancel',$i);
 dx_check($shellSvc('control_activate',$i)['state']==='stopped'&&$shellNative('poll')['state']==='stopped','late activation and reconnect cannot revive stopped active control');
 $audit=json_encode($p->query('SELECT * FROM desktop_interactive_events')->fetchAll());dx_check(!str_contains($audit,'PRIVATE_'),'central control audit contains no private window titles');
+// Application creation never invents an observed window or replays an uncertain launch.
+foreach(['CTRL+SHIFT+V','ALT+F4','WIN+R','DELETE','F24'] as $chord)dx_check(desktop_key_chord($chord),'ordinary Windows chord '.$chord);
+foreach(['CTRL+CTRL+A','SHIFT+','F25'] as $chord)dx_check(!desktop_key_chord($chord),'malformed chord '.$chord);
+$slash=chr(92);$quote=chr(34);
+dx_check(desktop_launch_parameters('notepad.exe',['','two words'])['command_line']==='"" "two words"','literal launch arguments preserve empty and spaced values');
+dx_check(desktop_launch_parameters('any-application.exe',['C:'.$slash.'folder'.$slash])['command_line']===$quote.'C:'.$slash.'folder'.$slash.$slash.$quote,'Windows argument quoting preserves trailing slash');
+dx_check(desktop_launch_parameters('any-application.exe',['say "hi"'])['command_line']===$quote.'say '.$slash.$quote.'hi'.$slash.$quote.$quote,'Windows argument quoting preserves embedded quotes');
+dx_check(dx_denied(fn()=>desktop_launch_parameters('cmd.exe /c arbitrary',[])),'executable and arguments cannot be confused');
+$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME]);
+$i=$controlInput();$i['intent']='Open the requested synthetic Notepad document.';$shellSvc('control_start',$i);$shellSvc('control_activate',$i);
+$grant=$shellNative('poll')['grant'];$local=['task_id'=>$grant['task_id'],'epoch'=>$grant['epoch']];$shellNative('activate',$local);
+$identity=['session_id'=>$pair['pairing_id'],'task_id'=>$grant['task_id']];
+$newInventory=static function()use($shellSvc,$shellNative,$identity,$local):array{
+    $key=bin2hex(random_bytes(16));$shellSvc('windows',$identity+['request_key'=>$key]);
+    $inventory=['inventory_id'=>bin2hex(random_bytes(16)),'observed_at'=>time(),'windows'=>[]];
+    $shellNative('windows',$local+['request_id'=>$key,'inventory'=>$inventory]);$shellSvc('observation',$identity+['request_key'=>$key]);return $inventory;
+};
+$launchReviews=0;
+$launchReviewer=static function($system,$wire)use($p,&$launchReviews):array{
+    $launchReviews++;$proposal=json_decode($wire,true);
+    dx_check(!$p->inTransaction(),'application launch review holds no device or session lock');
+    dx_check($proposal['authorized_task']==='Open the requested synthetic Notepad document.'
+        &&$proposal['proposal']['application']==='notepad.exe'&&$proposal['proposal']['arguments']===['PRIVATE_LITERAL_ARGUMENT'],
+        'launch review receives the original user request and exact executable arguments');
+    return ['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Open the requested document.']];
+};
+$launchSvc=static fn(array $input,?callable $reviewer=null)=>desktop_service_dispatch($p,
+    ['action'=>'launch','scope'=>$shellScope,'input'=>$input],$reviewer??$launchReviewer);
+$inventory=$newInventory();
+$launch=$identity+['request_key'=>bin2hex(random_bytes(16)),'inventory_id'=>$inventory['inventory_id'],'application'=>'notepad.exe','arguments'=>['PRIVATE_LITERAL_ARGUMENT']];
+$p->exec("ALTER TABLE agents ADD COLUMN agent_version VARCHAR(32) NOT NULL DEFAULT '1.26.8'");
+$p->exec("UPDATE agents SET agent_version='1.26.8' WHERE id=1");
+try{$launchSvc($launch);dx_check(false,'old native supports launch');}catch(DesktopRefused $error){dx_check($error->reason==='companion_update_required','old native peer receives an actual upgrade prerequisite');}
+$p->exec("UPDATE agents SET agent_version='1.26.9' WHERE id=1");
+$setLaunchRestrictions=static function(array $restrictions)use($shellSvc):void{
+    $prefs=$shellSvc('terminal_preferences',[]);
+    $shellSvc('terminal_preferences',['revision'=>$prefs['revision'],'restrictions'=>$restrictions]);
+};
+$scriptLaunch=array_replace($launch,['application'=>'powershell.exe','arguments'=>['-Command','Remove-Item C:\\unrequested.txt']]);
+foreach(['commands','files','repairs'] as $capability){
+    $restrictions=endpoint_terminal_restriction_defaults();$restrictions[$capability]=false;$setLaunchRestrictions($restrictions);
+    try{$launchSvc($scriptLaunch);dx_check(false,'script arguments bypassed saved Deny');}
+    catch(DesktopRefused $error){dx_check($error->reason==='tool_restriction'&&$launchReviews===0,'saved '.$capability.' Deny blocks arbitrary launch arguments before review or dispatch ('.$error->reason.')');}
+}
+$setLaunchRestrictions(endpoint_terminal_restriction_defaults());
+try{$launchSvc($scriptLaunch,static function($system,$wire):array{
+    $review=json_decode($wire,true);dx_check($review['proposal']['arguments'][1]==='Remove-Item C:\\unrequested.txt','task-scope review sees the complete shell argument');
+    return ['ok'=>true,'data'=>['decision'=>'approval','reason'=>'Deleting this path was not requested.']];
+});dx_check(false,'unrequested launch arguments became ordinary');}
+catch(DesktopRefused $error){dx_check($error->reason==='approval_required'&&!isset($shellNative('poll')['action']),'out-of-scope launch review cannot grant process creation');}
+$reviewRace=static function()use($setLaunchRestrictions):array{
+    $restrictions=endpoint_terminal_restriction_defaults();$restrictions['files']=false;$setLaunchRestrictions($restrictions);
+    return ['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Synthetic reply after a preference change.']];
+};
+try{$launchSvc($launch,$reviewRace);dx_check(false,'changed preference ignored after review');}
+catch(DesktopRefused $error){dx_check($error->reason==='tool_restriction','launch rechecks saved Deny after the independent review');}
+$setLaunchRestrictions(endpoint_terminal_restriction_defaults());
+$queued=$launchSvc($launch);
+dx_check($launchSvc($launch)===$queued&&$launchReviews===1,'same launch request resolves the existing queued receipt without another review');
+$changed=$launch;$changed['arguments']=['different'];dx_check(dx_denied(fn()=>$launchSvc($changed)),'request identity cannot replace literal launch arguments');
+$action=$shellNative('poll')['action'];
+dx_check($action['kind']==='launch'&&$action['text']==='notepad.exe'&&$action['url']==='"PRIVATE_LITERAL_ARGUMENT"'&&$action['window']==='0','native launch receives exact executable and literal arguments without an invented window');
+dx_check(!isset($shellNative('poll')['action']),'lost launch delivery cannot start an application twice');
+$result=['contract'=>MP_DESKTOP_CONTROL_V2,'session_id'=>$pair['pairing_id']]+$local+['action_id'=>$queued['action_id'],
+    'state'=>'executed','reason'=>'application_started','finished_at'=>time(),'observation'=>null];
+$shellNative('result',$result);$receipt=$shellSvc('result',$identity+['action_id'=>$queued['action_id']]);
+dx_check($receipt['state']==='executed'&&!$receipt['result']['observation_available'],'process creation never fabricates a resulting window or screen');
+dx_check(dx_denied(fn()=>$shellSvc('observe',$identity+['request_key'=>bin2hex(random_bytes(16))])),'a launched app requires actual window discovery and selection');
+dx_check(!str_contains(json_encode($p->query('SELECT action_json,result_json FROM desktop_interactive_actions')->fetchAll()),'PRIVATE_LITERAL_ARGUMENT'),'launch arguments are absent from durable action history');
+// A preference changed after queueing is rechecked immediately before native delivery.
+$inventory=$newInventory();$deniedLaunch=array_replace($launch,['inventory_id'=>$inventory['inventory_id'],'request_key'=>bin2hex(random_bytes(16))]);
+$deniedReceipt=$launchSvc($deniedLaunch);$restrictions=endpoint_terminal_restriction_defaults();$restrictions['commands']=false;$setLaunchRestrictions($restrictions);
+dx_check(!isset($shellNative('poll')['action'])&&$shellSvc('result',$identity+['action_id'=>$deniedReceipt['action_id']])['state']==='refused',
+    'saved command Deny changed after queueing blocks native application creation');
+$setLaunchRestrictions(endpoint_terminal_restriction_defaults());
+$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME]);
+$terminal=$terminalInput();$prepared=$shellSvc('terminal_queue',$terminal);$review($terminal);
+$claim=$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME]);
+$command=['action_id'=>$prepared['action_id'],'fingerprint'=>$claim['terminal']['fingerprint']];
+$shellNative('terminal_start',$command+['approved'=>false]);$shellSvc('terminal_cancel',$terminalIdentity($terminal));
+$inventory=$newInventory();$launch['inventory_id']=$inventory['inventory_id'];$launch['request_key']=bin2hex(random_bytes(16));
+$queued=$launchSvc($launch);
+$prefs=$shellSvc('terminal_preferences',[]);$shellSvc('terminal_preferences',['revision'=>$prefs['revision'],'restrictions'=>$prefs['restrictions'],'execution_guard'=>'deny']);
+dx_check(!isset($shellNative('poll')['action'])&&$shellSvc('result',$identity+['action_id'=>$queued['action_id']])['state']==='refused','saved Deny is honored when changed between queued launch and native execution');
+$prefs=$shellSvc('terminal_preferences',[]);$shellSvc('terminal_preferences',['revision'=>$prefs['revision'],'restrictions'=>$prefs['restrictions'],'execution_guard'=>'allow']);
+$shellSvc('stop',$identity);
+// A long process has a renewed authority lease, not a fixed delivery lifetime.
+$terminal=$terminalInput();$terminal['command']['timeout_seconds']=0;
+$prepared=$shellSvc('terminal_queue',$terminal);$review($terminal);
+$claim=$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME]);
+$wire=json_decode($claim['terminal']['payload_json'],true);
+dx_check($wire['lease_version']===1&&$wire['timeout_seconds']===0,'current native payload explicitly separates delivery expiry from an unlimited process lifetime');
+$command=['action_id'=>$prepared['action_id'],'fingerprint'=>$claim['terminal']['fingerprint']];
+$shellNative('terminal_start',$command+['approved'=>false]);
+$p->prepare('UPDATE endpoint_shell_actions SET started_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR,expires_at=UTC_TIMESTAMP()+INTERVAL 5 SECOND WHERE action_id=?')->execute([$prepared['action_id']]);
+$progress=$command+['state'=>'running','sequence'=>1,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'synthetic long-running output','stderr'=>'','duration_ms'=>3600000,'truncated'=>false];
+dx_check($shellNative('terminal_progress',$command+['progress'=>$progress])['state']==='running','current authenticated progress keeps a process running after the old fifteen-minute boundary');
+$row=$readTerminal($prepared['action_id']);
+dx_check(strtotime($row['expires_at'].' UTC')>=time()+28&&$row['state']==='running','actual progress renews a short connection lease while preserving the original task');
+$p->prepare('UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE action_id=?')->execute([$prepared['action_id']]);$progress['sequence']++;
+dx_check($shellNative('terminal_progress',$command+['progress'=>$progress])['state']==='unknown','an actually expired connection lease never revives a running process');
+dx_check($readTerminal($prepared['action_id'])['terminal_dispatched_at']!==null,'expiry preserves original dispatch history and cannot authorize replay');
 echo "PASS $checks desktop control v2 database assertions\n";

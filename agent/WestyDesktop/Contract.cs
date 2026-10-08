@@ -74,6 +74,34 @@ namespace EightWest.Desktop
         public const int MaxImageBytes = 2 * 1024 * 1024;
         private static readonly Regex IdPattern = new Regex(@"\A[a-f0-9]{32}\z", RegexOptions.CultureInvariant);
         public static bool IsId(string value) => value != null && IdPattern.IsMatch(value);
+        public static bool IsApplication(string value)
+        {
+            return !string.IsNullOrEmpty(value) && value.Length <= 2048 && value.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                && !value.Any(c => char.IsControl(c) || "\"<>|?*".Contains(c))
+                && (value.IndexOfAny(new[] { ':', '\\', '/' }) < 0 || Regex.IsMatch(value, @"\A[a-zA-Z]:[\\/]")
+                    || value.StartsWith(@"\\", StringComparison.Ordinal));
+        }
+        public static ushort[] KeyChord(string value)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length > 64) return null;
+            var parts = value.Split('+'); var codes = new List<ushort>();
+            var modifiers = new Dictionary<string, ushort> { ["CTRL"] = 17, ["SHIFT"] = 16, ["ALT"] = 18, ["WIN"] = 91 };
+            foreach (var part in parts.Take(parts.Length - 1))
+            {
+                if (!modifiers.TryGetValue(part, out var modifier) || codes.Contains(modifier)) return null;
+                codes.Add(modifier);
+            }
+            var key = parts.Last();
+            var names = new Dictionary<string, ushort> { ["TAB"] = 9, ["ENTER"] = 13, ["ESC"] = 27, ["SPACE"] = 32,
+                ["UP"] = 38, ["DOWN"] = 40, ["LEFT"] = 37, ["RIGHT"] = 39, ["HOME"] = 36, ["END"] = 35,
+                ["PAGEUP"] = 33, ["PAGEDOWN"] = 34, ["BACKSPACE"] = 8, ["DELETE"] = 46, ["INSERT"] = 45,
+                ["PRINTSCREEN"] = 44, ["PAUSE"] = 19, ["CAPSLOCK"] = 20 };
+            ushort code;
+            if (key.Length == 1 && ((key[0] >= 'A' && key[0] <= 'Z') || (key[0] >= '0' && key[0] <= '9'))) code = key[0];
+            else if (Regex.IsMatch(key, @"\AF(?:[1-9]|1[0-9]|2[0-4])\z")) code = (ushort)(111 + int.Parse(key.Substring(1)));
+            else if (!names.TryGetValue(key, out code)) return null;
+            codes.Add(code); return codes.ToArray();
+        }
         public static string NewId()
         {
             var bytes = new byte[16];
@@ -209,6 +237,7 @@ namespace EightWest.Desktop
 
     public sealed class DesktopObservationV2 : DesktopObservation
     {
+        public string browser_url { get; set; }
         public string focused_reference { get; set; }
         public bool complete { get; set; }
     }

@@ -1,15 +1,30 @@
-# Westy acceptance findings and repair candidate
+# Westy acceptance findings and release history
 
 The owner installed private Full **1.26.7**, companion **0.1.3**, on
-**8WV-FRANKIE** and then reported the failures below. The correction is proposed
+**8WV-FRANKIE** and then reported the failures below. The first correction merged
 in [Milepost PR #621](https://github.com/Seckcey/8westit_webapp/pull/621) and
 [Safeharbor PR #183](https://github.com/Seckcey/8_west_helpdesk/pull/183).
-Its functional source is frozen at Milepost
-`179055e5df35d645a535d5e9c6120a1c86c7bcf7` and Safeharbor
-`d9eeec77bb9c7a22e102aca39770abc0c8a32311`, before coordinator documentation.
-It declares agent **1.26.8**, MSI **1.26.8.0**, and companion **0.1.4**.
-Review, normal CI, paired backend deployment and a separately reviewed private
-signing admission remain release gates. No corrected laptop acceptance is claimed.
+The final private signing admission binds Milepost source
+`96a758c888bd324d0be1769437255d89f4808b2b` and Safeharbor source
+`1da4f750eb5aeb4581bddc96957fdca445132596`. It produced agent **1.26.8**,
+MSI **1.26.8.0**, and companion **0.1.4**. The paired application releases were
+verified at Milepost `38083a15820bcbadd2ab31a3c026c853e029f0d4` and Safeharbor
+`979f9f2ae7055e029aa467a8784e6e9dd20acdd9`.
+
+[Private signing run 37718271692](https://github.com/Seckcey/8westit_webapp/actions/runs/37718271692)
+succeeded. The coordinator independently verified the signed package and staged
+it on the laptop; the owner retains installation and physical acceptance.
+[PR #624](https://github.com/Seckcey/8westit_webapp/pull/624) closed the signing
+window, with default-branch CI
+[37719924610](https://github.com/Seckcey/8westit_webapp/actions/runs/37719924610)
+successful at `2223fbe099db0460a6e2065e3e1c4d5aff3f6748`.
+No corrected laptop acceptance is claimed.
+
+The owner subsequently reported unresolved-execution refusals for user-temp
+cleanup, browser navigation and Notepad interaction. The current full-control
+follow-up has been handed off for release; no new deployment or signed installer
+is claimed here. See
+[Westy's global local-control requirement](WESTY_LOCAL_CONTROL.md).
 
 ## Recorded failures
 
@@ -39,7 +54,7 @@ The owner did not press Stop because the task already appeared stopped;
 manual laptop Stop acceptance remains untested. Tests 1–3 have no explicit
 owner pass report in this record.
 
-## Proposed behavior
+## Released correction behavior (1.26.8)
 
 Connection renewal is separate from task permission. An explicitly approved,
 one-use companion handoff retains the original verified identity and deadline,
@@ -96,17 +111,18 @@ The implementation worker reported these checks at the frozen functional pair:
   expiry gaps, changed identity/provenance, Stop/logout, expired approval and one
   output card per process.
 
-These are implementation and synthetic integration results, not production or
-laptop acceptance. Containers belong only to this worker's isolated Coastline
-test resources. Ordinary hosted CI and independent review still apply to the
-final PR heads. The existing Milepost material dependencies `ai.php`,
+These are implementation and synthetic integration results, not laptop
+acceptance. Containers belonged only to the worker's isolated Coastline test
+resources. Final PR review, hosted CI and paired backend deployment completed
+for 1.26.8 as recorded above. The existing Milepost material dependencies `ai.php`,
 `westy_diag.php`, `westy_workflow_policy.php` and `endpoint_terminal_policy.php`
 are unchanged by this patch; no new approval-61 timestamp is manufactured.
 
 The coordinator owns documentation, PR integration and serialized release order;
 the Astra/Max implementation worker owns application changes. Source admission
-and private signing stay closed until the exact candidate and actual backend
-readiness are reviewed. Separate UID/cache/JWKS work, unknown device holds and
+and private signing are closed after the verified 1.26.8 package. A subsequent
+candidate requires its own exact source admission and genuine backend readiness.
+Separate UID/cache/JWKS work, unknown device holds and
 unresolved job 4446 are excluded. No fleet publication is authorized.
 
 The owner accepted the existing successful recovery capture and waived separate

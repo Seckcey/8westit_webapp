@@ -9,10 +9,13 @@ terminal_check(endpoint_terminal_command($command)===$command,'general command a
 terminal_reject(fn()=>endpoint_terminal_command($command+['approved'=>true]),'model cannot add its own approval');
 terminal_reject(fn()=>endpoint_terminal_command(array_replace($command,['execution_context'=>'administrator'])),'privilege context is exact');
 terminal_reject(fn()=>endpoint_terminal_command(array_replace($command,['working_directory'=>'relative'])),'relative working directory refused');
-terminal_reject(fn()=>endpoint_terminal_command(array_replace($command,['timeout_seconds'=>901])),'process lifetime remains bounded');
+terminal_check(endpoint_terminal_command(array_replace($command,['timeout_seconds'=>0]))['timeout_seconds']===0,'general commands can run without an arbitrary process lifetime');
+terminal_check(endpoint_terminal_command(array_replace($command,['timeout_seconds'=>3600]))['timeout_seconds']===3600,'task-specific timeout can exceed fifteen minutes');
+terminal_reject(fn()=>endpoint_terminal_command(array_replace($command,['timeout_seconds'=>-1])),'negative timeout is invalid');
 $payload=endpoint_terminal_payload($command,str_repeat('a',32),str_repeat('b',32),str_repeat('c',32),2000000000);
 $changed=endpoint_terminal_payload(array_replace($command,['execution_context'=>'system']),str_repeat('a',32),str_repeat('b',32),str_repeat('c',32),2000000000);
 terminal_check(endpoint_terminal_fingerprint($payload)!==endpoint_terminal_fingerprint($changed),'privilege change invalidates exact grant fingerprint');
+terminal_check(endpoint_terminal_fingerprint(endpoint_terminal_payload($command,str_repeat('a',32),str_repeat('b',32),str_repeat('c',32),2000000000,true))!==endpoint_terminal_fingerprint($payload),'renewable process lease version is fingerprint-bound');
 $tenant=['diagnostics'=>true,'shell_commands'=>true,'file_access'=>true,'low_risk_actions'=>true,'system_tools'=>true];
 $personal=endpoint_terminal_restriction_defaults();
 terminal_check(endpoint_terminal_allowed($tenant,$personal,'user')&&endpoint_terminal_allowed($tenant,$personal,'system'),'default grants allow ordinary user and system execution');
@@ -31,6 +34,7 @@ $self=endpoint_terminal_review('Inspect my temporary files.',$command,[],static 
 terminal_check($self['decision']==='approval','unexpected reviewer fields fail closed');
 $progress=['action_id'=>str_repeat('a',32),'fingerprint'=>str_repeat('b',64),'state'=>'running','sequence'=>1,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'ready','stderr'=>'','duration_ms'=>12,'truncated'=>false];
 terminal_check(endpoint_terminal_progress($progress)===$progress,'running output has no fabricated exit code');
+terminal_check(endpoint_terminal_progress(array_replace($progress,['duration_ms'=>3600000]))['duration_ms']===3600000,'long process duration remains actual evidence');
 terminal_check(endpoint_terminal_progress(array_reverse($progress,true))===$progress,'JSON database member order cannot change a typed receipt');
 terminal_reject(fn()=>endpoint_terminal_progress(array_replace($progress,['exit_code'=>0])),'running process cannot claim success');
 terminal_reject(fn()=>endpoint_terminal_progress(array_replace($progress,['state'=>'completed'])),'completion requires actual exit code');

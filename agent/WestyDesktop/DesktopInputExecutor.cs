@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -15,7 +17,7 @@ namespace EightWest.Desktop
         private readonly SessionGate gate;
         private readonly DesktopObserver observer;
         private readonly HashSet<ushort> heldKeys = new HashSet<ushort>();
-        private bool heldMouse;
+        private uint heldMouse;
         public DesktopInputExecutor(SessionGate gate, DesktopObserver observer)
         { this.gate = gate; this.observer = observer; gate.Stopped += (g, r) => ReleaseKeys(); }
         public Task<bool> ReviewRequired(DesktopAction action, DesktopObservation observation)
@@ -96,12 +98,13 @@ namespace EightWest.Desktop
                         if (!gate.InjectIfActive(action.epoch, DesktopContract.Now, () => NativeMethods.SetForegroundWindow(target.Handle)))
                             throw new OperationCanceledException();
                         break;
-                    case "click": case "double_click":
+                    case "click": case "double_click": case "right_click": case "middle_click":
                         await MouseMove(action, fresh);
                         for (var i = 0; i < (action.kind == "double_click" ? 2 : 1); i++)
                         {
-                            await Mouse(action, 0, 0, 0, 0x0002);
-                            await Mouse(action, 0, 0, 0, 0x0004);
+                            var down = action.kind == "right_click" ? 0x0008u : action.kind == "middle_click" ? 0x0020u : 0x0002u;
+                            await Mouse(action, 0, 0, 0, down);
+                            await Mouse(action, 0, 0, 0, down << 1);
                         }
                         break;
                     case "scroll":
@@ -153,6 +156,34 @@ namespace EightWest.Desktop
             return result;
         }
 
+        public DesktopResult Launch(DesktopAction action, DesktopWindowInventory inventory)
+        {
+            var result = new DesktopResult { contract = action.contract, session_id = action.session_id, task_id = action.task_id,
+                epoch = action.epoch, action_id = action.action_id, state = "refused", finished_at = DesktopContract.Now };
+            result.reason = gate.ClaimLaunch(action, inventory, DesktopContract.Now);
+            if (result.reason != null) return result;
+            try
+            {
+                if (!gate.InjectIfActive(action.epoch, DesktopContract.Now, () =>
+                {
+                    if (!DesktopObserver.IsDefaultDesktop()) throw new OperationCanceledException();
+                    // This process belongs to the interactive user, outside the finite
+                    // terminal job. Literal arguments never pass through cmd/PowerShell.
+                    // CreateProcess reports actual elevation requirements without holding
+                    // the Stop lock while a shell broker waits for a UAC decision.
+                    using (Process.Start(new ProcessStartInfo(action.text, action.url) { UseShellExecute = false })) { }
+                })) throw new OperationCanceledException();
+                result.state = "executed"; result.reason = "application_started";
+            }
+            catch (Win32Exception error) { result.reason = error.NativeErrorCode == 740 ? "elevation_required" : "application_start_failed"; }
+            catch (OperationCanceledException) { result.reason = "stopped_before_launch"; }
+            catch { result.state = "unknown"; result.reason = "launch_not_confirmed"; }
+            result.finished_at = DesktopContract.Now;
+            // OS process creation is not proof of a ready window or completed task.
+            // The caller must discover and select the resulting real window.
+            return result;
+        }
+
         private async Task Send(DesktopAction action, NativeMethods.Input input)
         {
             // Yield between every OS input event so native Stop/takeover can preempt typing.
@@ -164,8 +195,11 @@ namespace EightWest.Desktop
             {
                 if (NativeMethods.SendInput(1, new[] { input }, Marshal.SizeOf(typeof(NativeMethods.Input))) != 1)
                     throw new InvalidOperationException("input_refused");
-                if (input.Type == 0 && (input.Data.Mouse.Flags & 0x0002) != 0) heldMouse = true;
-                if (input.Type == 0 && (input.Data.Mouse.Flags & 0x0004) != 0) heldMouse = false;
+                if (input.Type == 0)
+                {
+                    heldMouse |= input.Data.Mouse.Flags & 0x002a;
+                    heldMouse &= ~((input.Data.Mouse.Flags & 0x0054) >> 1);
+                }
                 if (input.Type == 1 && input.Data.Keyboard.VirtualKey != 0)
                 {
                     if ((input.Data.Keyboard.Flags & 2) == 0) heldKeys.Add(input.Data.Keyboard.VirtualKey);
@@ -200,14 +234,9 @@ namespace EightWest.Desktop
         }
         private async Task Chord(DesktopAction a, string chord)
         {
-            var map = new Dictionary<string, ushort> { ["TAB"] = 9, ["ENTER"] = 13, ["ESC"] = 27,
-                ["UP"] = 38, ["DOWN"] = 40, ["LEFT"] = 37, ["RIGHT"] = 39, ["HOME"] = 36,
-                ["END"] = 35, ["PAGEUP"] = 33, ["PAGEDOWN"] = 34, ["BACKSPACE"] = 8, ["A"] = 65, ["L"] = 76 };
-            var parts = chord.Split('+');
-            if (parts.Length > 1) await Key(a, parts[0] == "CTRL" ? (ushort)17 : (ushort)16, false);
-            var code = map[parts[parts.Length - 1]];
-            await Key(a, code, false); await Key(a, code, true);
-            if (parts.Length > 1) await Key(a, parts[0] == "CTRL" ? (ushort)17 : (ushort)16, true);
+            var codes = DesktopContract.KeyChord(chord) ?? throw new InvalidOperationException("unsupported_key");
+            foreach (var code in codes) await Key(a, code, false);
+            foreach (var code in codes.Reverse()) await Key(a, code, true);
         }
         public void ReleaseKeys()
         {
@@ -219,9 +248,9 @@ namespace EightWest.Desktop
             }
             heldKeys.Clear();
             // Releasing a possibly held button is cleanup, never a new click.
-            if (heldMouse) NativeMethods.SendInput(1, new[] { new NativeMethods.Input { Type = 0, Data = new NativeMethods.InputUnion {
-                Mouse = new NativeMethods.MouseInput { Flags = 0x0004, Extra = new UIntPtr(NativeMethods.InputTag) } } } }, Marshal.SizeOf(typeof(NativeMethods.Input)));
-            heldMouse = false;
+            if (heldMouse != 0) NativeMethods.SendInput(1, new[] { new NativeMethods.Input { Type = 0, Data = new NativeMethods.InputUnion {
+                Mouse = new NativeMethods.MouseInput { Flags = heldMouse << 1, Extra = new UIntPtr(NativeMethods.InputTag) } } } }, Marshal.SizeOf(typeof(NativeMethods.Input)));
+            heldMouse = 0;
         }
     }
 }

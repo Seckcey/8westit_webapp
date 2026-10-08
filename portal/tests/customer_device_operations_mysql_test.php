@@ -66,6 +66,13 @@ function co_poll(?string $credential=null,?string $runtime=null,?array $result=n
 }
 co_feed();$scope=['provider_slug'=>'8west','customer_id'=>$customer,'identity_tenant_slug'=>'alpha','subject'=>'t10u12','session_version'=>'1.1','role'=>'client_owner'];
 $config=mp_cp_config(cfg('customer_portal'));$s=['tenant_id'=>1,'client_id'=>1]+$scope;
+// Historical serialized-work scenarios exercise the user's explicit Deny choice.
+// Missing/default Allow is exercised separately below with real job insertion.
+$preferenceMigration=file_get_contents(__DIR__.'/../db/migrations/endpoint_shell_v1.sql');
+$p->exec($preferenceMigration);$p->exec('ALTER TABLE endpoint_shell_preferences ADD tool_restrictions_json JSON NULL');
+require_once $root.'/lib/endpoint_terminal_policy.php';
+$p->prepare('INSERT INTO endpoint_shell_preferences(tenant_id,client_id,subject,automatic_diagnostics,tool_restrictions_json,updated_at) VALUES(1,1,?,1,?,UTC_TIMESTAMP())')
+    ->execute([$scope['subject'],json_encode(endpoint_terminal_restriction_defaults()+['execution_guard'=>'deny'])]);
 $reference='3:'.hash_hmac('sha256','device:1:'.$customer.':3',$config['secret']);
 $input=['device_reference'=>$reference,'request_key'=>bin2hex(random_bytes(16))];
 tenant_bind(1);check(!repair_execution_required($p,3),'new off-pilot computer starts outside legacy scope');
@@ -101,4 +108,11 @@ co_feed();
 require __DIR__.'/customer_device_operations_scenarios.php';
 require __DIR__.'/customer_device_operations_workflows.php';
 require __DIR__.'/customer_device_operations_http.php';
+// Default Allow reaches the shared jobs boundary without retiring prior work.
+$p->prepare('DELETE FROM endpoint_shell_preferences WHERE tenant_id=1 AND client_id=1 AND subject=?')->execute([$scope['subject']]);
+$allowDevice=co_device();$firstAllowed=co_start_health($allowDevice);tenant_bind(1);
+$priorJob=$p->query('SELECT * FROM jobs WHERE id='.(int)$firstAllowed['job_id'])->fetch();
+$nextAllowed=co_start_health($allowDevice);tenant_bind(1);
+check($nextAllowed['state']==='queued'&&$nextAllowed['job_id']!==$firstAllowed['job_id'],'default Allow admits independent customer work through durable job insertion');
+check($p->query('SELECT * FROM jobs WHERE id='.(int)$firstAllowed['job_id'])->fetch()===$priorJob,'allow-first admission preserves prior job evidence without retiring or replaying it');
 echo "PASS customer device operation scope, explicit approval, durable off-pilot delivery and revocation\n";

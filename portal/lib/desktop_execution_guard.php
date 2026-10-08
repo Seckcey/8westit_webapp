@@ -14,10 +14,11 @@ function desktop_action_mutates(array $action):bool
 
 function desktop_execution_clear(PDO $pdo,array $session,array $action,?callable $ownershipSender=null,?string $shellAction=null):void
 {
-    if(!desktop_action_mutates($action))return;
     if(!$pdo->inTransaction()||tenant_require()!==(int)$session['tenant_id'])throw new DesktopRefused('execution_unavailable',409);
-    try{repair_execution_assert_idle($pdo,(int)$session['agent_id'],false,$shellAction);}
+    try{repair_execution_assert_idle($pdo,(int)$session['agent_id'],false,$shellAction,null,$session);}
     catch(Throwable){throw new DesktopRefused('execution_busy',409);}
+    if(($action['kind']??null)==='launch')desktop_control_launch_authority($pdo,$session,$action['application']??null);
+    if(!desktop_action_mutates($action))return;
     $queue=westy_queue_active($pdo);
     if($queue){
         $q=tenant_query($pdo,"SELECT id FROM westy_alert_queue_items WHERE tenant_id=? AND queue_id=? AND agent_id=? AND status='active' LIMIT 1 FOR UPDATE",

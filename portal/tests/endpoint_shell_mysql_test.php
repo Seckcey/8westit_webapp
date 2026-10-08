@@ -26,7 +26,9 @@ $foreign=$shellScope;$foreign['customer_id']=$uuid(11);$foreign['identity_tenant
 dx_check(dx_denied(fn()=>$shellSvc('shell_result',$common($intent),$foreign)),'foreign customer cannot read receipt');
 $foreign=$shellScope;$foreign['subject']='t10u13';
 dx_check(dx_denied(fn()=>$shellSvc('shell_result',$common($intent),$foreign)),'foreign subject cannot read receipt');
-dx_check(dx_denied(fn()=>$shellSvc('shell_queue',$newInput())),'competing request cannot acquire device');
+$freshRequest=$newInput();$freshAction=$shellSvc('shell_queue',$freshRequest);
+dx_check($freshAction['state']==='queued','default Allow accepts a new independent request while another command is queued');
+$shellSvc('shell_cancel',$common($freshRequest));
 dx_check(dx_denied(fn()=>desktop_transaction($p,static function()use($p):void{desktop_agent($p,1,1);repair_execution_assert_idle($p,1,false);})),'background execution shares companion fence');
 $legacyReply=$shellNative('shell_poll',['policy_version'=>1]);$claimed=$legacyReply['shell'];
 dx_check(array_keys($legacyReply)===['ok','state','shell'],'old companion receives unchanged response shape without timing fields');
@@ -49,7 +51,9 @@ dx_check($claimed['approval_required'],'arbitrary script always requires local a
 dx_check(dx_denied(fn()=>$shellNative('shell_start',$command+['approved'=>false])),'model request cannot approve arbitrary script');
 $shellNative('shell_start',$command+['approved'=>true]);$cancelled=$shellSvc('shell_cancel',$common($script));
 dx_check($cancelled['state']==='unknown'&&$shellNative('shell_lease',$command)['state']==='unknown','Stop preserves ambiguous mutation and revokes lease');
-dx_check(dx_denied(fn()=>$shellSvc('shell_queue',$newInput())),'unknown mutation prevents follow-up execution');
+$followup=$newInput();$followupReceipt=$shellSvc('shell_queue',$followup);
+dx_check($followupReceipt['state']==='queued'&&$shellSvc('shell_result',$common($script))['state']==='unknown','Allow keeps unknown history while accepting a new authorized request');
+$shellSvc('shell_cancel',$common($followup));
 $shellNative('shell_finish',$command+['result'=>$result]);
 dx_check($shellSvc('shell_result',$common($script))['state']==='completed','late real result may reconcile without authorizing new work');
 $intent=$newInput();$shellSvc('shell_queue',$intent);$cancelled=$shellSvc('shell_cancel',$common($intent));
