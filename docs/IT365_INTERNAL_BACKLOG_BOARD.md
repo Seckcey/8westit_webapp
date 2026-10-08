@@ -244,9 +244,12 @@ screenshots, chat, credentials and device content are not included.
 The original thirteen requirements, earlier findings, planning overrides and the
 fixed 21:10:33 UTC readiness checkpoint are unchanged. Cleanup success does not
 erase its older failure records or establish browser/desktop acceptance. The
-Westy repair worker prepares this additive source and hands publication to the
-separately assigned board UX worker for one combined update to the same private
-Site; this repository change alone is not a hosting receipt.
+Westy repair worker prepares this additive source. The board UX worker prepares
+technical source and builds; the Milepost coordinator reviews and integrates
+repository PRs. Suite superintendent `01a11706-186d-7ed3-a321-f68b628eef03`
+maintains factual board content and owns final Site publication and live
+verification under `C:/Users/FrankGonzalez/.codex/coordinators/13854fecdc95cbf027f9f453/it365-pilot.md`.
+This repository change alone is not a hosting receipt.
 
 This additive snapshot passed 10 model/storage checks, the production build and
 all 7 existing Chromium flows in isolated Coastline containers. Screenshots,
