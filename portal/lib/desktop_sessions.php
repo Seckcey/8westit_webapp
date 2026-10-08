@@ -7,12 +7,9 @@ require_once __DIR__.'/customer_portal.php';
 require_once __DIR__.'/customer_device_operations.php';
 require_once __DIR__.'/desktop_execution_guard.php';
 
-function desktop_actor_matches(array $stored,array $current): bool
-{
-    foreach(['provider_slug','customer_id','identity_tenant_slug','subject','session_version','role'] as $field)
-        if(($stored[$field]??null)!==($current[$field]??null))return false;
-    return mp_ca_json($stored)===mp_ca_json($current);
-}
+// Keep the matcher in its existing service file during per-file deployments.
+// The mutual require_once loads declarations once, including for cold callers.
+require_once __DIR__.'/desktop_service.php';
 
 function desktop_config(): array
 {
