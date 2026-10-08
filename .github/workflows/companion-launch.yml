@@ -76,6 +76,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Westy Windows fixture build failed' }
           & ./agent/WestyDesktop.Windows.Tests/bin/Release/net48/WestyDesktop.Windows.Tests.exe "$env:RUNNER_TEMP/westy-launch"
           if ($LASTEXITCODE -ne 0) { throw 'Westy Windows launch tests failed' }
+          & ./agent/WestyDesktop.Windows.Tests/bin/Release/net48/WestyDesktop.Windows.Tests.exe --takeover ./agent/WestyDesktop/bin/Release/net48/WestyDesktop.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Westy production takeover callback tests failed' }
       - name: Verify standard-user service peer trust without signing
         shell: pwsh
         run: |
