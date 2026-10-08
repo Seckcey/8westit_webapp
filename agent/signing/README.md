@@ -101,21 +101,27 @@ portal path invalidates the signature. A signing run does not authorize delivery
 `sign-private-acceptance.yml` is a separate manual, main-only supply lane for
 **8WV-FRANKIE**, not a release or installation workflow. The main-controlled
 `private-acceptance-allowlist.json` defaults to `signingAuthorized: false`.
-The 1.26.9 adaptation in [PR #626](https://github.com/Seckcey/8westit_webapp/pull/626)
-pins documented Milepost `233c69e25b65c5afbbdd32e14b53de0d8531d29b` and
+The 1.26.9 adaptation in [PR #628](https://github.com/Seckcey/8westit_webapp/pull/628)
+pins documented Milepost `954d8f701f2e37be51b276c93635b4c5f3bf357d` and
 Safeharbor `e9e3990c317d0229dcf624e7a538603a2f9810d4`, retaining the same
-baselines below. It covers 142 Milepost files, 65 ancestry records and 17 merges;
+baselines below. It covers 144 Milepost files, 75 ancestry records and 19 merges;
 Safeharbor covers 44 files, ten ancestry records and two merges. Independent
 checker constants bind raw blobs/modes/sizes, deltas, ancestry, inventories and
 canonical full/native archives. The native archive SHA-256 is
-`5047b12158bc56d9f95d5659291d834e61bc2ca47420e270a4ac69ac7cd6afc3`.
+`979d2b422924be5cb6346b3401180a46b0b8f29e350d5a19e4739af3348f5636`.
 The versions are Agent 1.26.9, MSI 1.26.9.0 and Companion 0.1.5.
 All four activation fields remain false/null in the prepared adaptation. The
-worker's 191 policy checks in both PowerShell runtimes, eight workflow checks and
+worker's 193 policy checks in both PowerShell runtimes, eight workflow checks and
 actual source/archive verification passed. These are source checks: new deployed
 backend evidence, genuine root readiness, activation and private signing remain
 separate. The original approval timestamps and previous signed receipts are not
 reused as fresh readiness for this source.
+
+The earlier PR #626 candidate is superseded after the PowerShell startup
+correction in PR #627. Full implementation run 37739704678 passed; the final
+documented candidate retains the exact tested application bytes. The policy
+rejects the previous candidate and backend attestation. The schema-proof helper
+still requires an actual new postdeployment observation, not a historical fixture.
 
 Historical 1.26.8 schema-2 admission pinned Milepost `96a758c888bd324d0be1769437255d89f4808b2b`
 against baseline `054210ee23b012eebfc807793c1643bba8faf363`, paired with Safeharbor
