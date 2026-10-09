@@ -227,7 +227,8 @@ function desktop_native_result(PDO $pdo,array $session,array $data): array
         if(!is_array($data['observation']))throw new DesktopRefused('invalid_observation',400);
         $observation=desktop_observation($data['observation'],time(),desktop_control_v2($session));desktop_observation_target($session,$observation);
     }
-    $receipt=$data;$receipt['observation']=null;$receipt['observation_available']=$observation!==null;
+    $receipt=$data;$receipt['observation']=null;$receipt['observation_available']=($observation['available']??false)===true;
+    $receipt['observation_reason']=$observation['reason']??null;
     // Dispatch text is needed only until the receipt. Retain the command's
     // fingerprint/description rather than raw typed values in the durable ledger.
     tenant_prepare($pdo,'UPDATE desktop_interactive_actions SET state=?,result_json=?,finished_at=UTC_TIMESTAMP() WHERE tenant_id=? AND action_id=?')

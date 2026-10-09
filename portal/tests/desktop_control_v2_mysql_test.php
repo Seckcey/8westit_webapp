@@ -93,7 +93,14 @@ dx_check(!isset($shellNative('poll')['action']),'timed-out review never sends na
 $storeFresh();$recovered=desktop_control_review($p,$shellScope,$binding,$reviewInput,static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Fresh requested navigation.']]);
 $queued=$enqueue($recovered);$action=$shellNative('poll')['action'];
 dx_check($action['observation_id']===$observation['observation_id'],'fresh distinct observation and review recover after timeout');
-$result['action_id']=$queued['action_id'];$result['finished_at']=time();$shellNative('result',$result);
+$result['action_id']=$queued['action_id'];$result['finished_at']=time();$result['state']='executed';$result['reason']=null;
+$result['observation']=array_replace($observation,['observed_at'=>time(),'available'=>false,'reason'=>'observation_unavailable',
+    'elements'=>[],'image_png'=>null,'focused_reference'=>null,'complete'=>false]);
+$shellNative('result',$result);$unseenReceipt=$shellSvc('result',$identity+['action_id'=>$queued['action_id']]);
+dx_check($unseenReceipt['state']==='executed'&&$unseenReceipt['result']['observation_available']===false
+    &&$unseenReceipt['result']['observation_reason']==='observation_unavailable',
+    'OS input acceptance with an unavailable capture never becomes observed task success in durable history');
+dx_check(dx_denied(fn()=>$shellNative('result',$result)),'an unavailable post-input capture cannot replay the claimed action result');
 // A Stop arriving on another connection during a new review cannot be overridden.
 desktop_transaction($p,static function()use($p,$pair,$observation):void{
     $session=desktop_session($p,$pair['pairing_id'],1,10);$fresh=$observation;$fresh['observed_at']=time();desktop_store_observation($p,$session,$fresh,bin2hex(random_bytes(16)));

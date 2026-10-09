@@ -26,6 +26,11 @@ namespace EightWest.Desktop
         [StructLayout(LayoutKind.Sequential)] internal struct MouseHook
         { public Point Point; public uint Data, Flags, Time; public UIntPtr Extra; }
         [StructLayout(LayoutKind.Sequential)] internal struct TokenElevation { public int Elevated; }
+        [StructLayout(LayoutKind.Sequential)] internal struct Message
+        { public IntPtr Window; public uint Id; public UIntPtr WParam; public IntPtr LParam; public uint Time; public Point Point; public uint Private; }
+        [DllImport("kernel32.dll")] internal static extern uint GetCurrentThreadId();
+        [DllImport("user32.dll")] internal static extern bool PeekMessage(out Message message, IntPtr window, uint first, uint last, uint flags);
+        [DllImport("user32.dll")] internal static extern bool PostThreadMessage(uint thread, uint message, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] internal static extern bool GetCursorPos(out Point point);
         [DllImport("user32.dll")] internal static extern short GetAsyncKeyState(int key);

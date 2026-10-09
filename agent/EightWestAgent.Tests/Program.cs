@@ -2512,7 +2512,7 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.26.11", "the agent reports candidate version 1.26.11 (Westy browser, desktop and deliberate takeover repair)");
+            Assert(Worker.Version == "1.26.13", "the agent reports candidate version 1.26.13 (Westy browser, desktop and deliberate takeover repair)");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
