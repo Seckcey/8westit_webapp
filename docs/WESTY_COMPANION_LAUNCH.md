@@ -132,7 +132,8 @@ It has no signing, MSI installation, customer credentials or deployment:
 dotnet build agent/WestyDesktop/WestyDesktop.csproj -c Release
 dotnet run --project agent/WestyDesktop.Tests/WestyDesktop.Tests.csproj -c Release
 dotnet build agent/WestyDesktop.Windows.Tests/WestyDesktop.Windows.Tests.csproj -c Release
-& ./agent/WestyDesktop.Windows.Tests/bin/Release/net48/WestyDesktop.Windows.Tests.exe
+& ./agent/WestyDesktop.Windows.Tests/bin/Release/net48/WestyDesktop.Windows.Tests.exe "$env:TEMP/westy-launch-fixture"
+& ./agent/WestyDesktop.Windows.Tests/bin/Release/net48/WestyDesktop.Windows.Tests.exe --takeover ./agent/WestyDesktop/bin/Release/net48/WestyDesktop.exe
 ./agent/installer/tests/Test-InstallerArchitecture.ps1
 ```
 
@@ -143,6 +144,15 @@ window reopening and synthetic welcome/reconnect images. It never connects to
 an agent/backend. MSI tests inspect unsigned packages without installing them.
 Six altered copies verify refusal of missing payload/feature links, conditional
 components, disabled features, hidden manual launch and absent logon registration.
+
+For the 1.26.14 native candidate, reopen, restore, end-of-move and display/DPI/work-
+area changes also correct an unreachable caption using the nearest work area.
+Valid placement and the existing HWND/WebView are preserved. Synthetic monitor
+geometry and a separate fixture window cover this behavior; actual laptop
+monitor/DPI acceptance remains Frankie's. The five focused native checks and
+their limits are recorded in [the candidate review](WESTY_NATIVE_REVIEW_1_26_14.md).
+This check list is not the complete workflow: `.github/workflows/companion-launch.yml`
+also owns the existing shell, service-peer and unsigned installer checks.
 
 For PR #595 at `7439b4131b58535315eb4267ad31795e902735d5`, the hosted Windows
 launch run `37379371221` passed 110 portable assertions, 25 Windows process,
