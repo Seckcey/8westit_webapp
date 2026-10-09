@@ -1,6 +1,33 @@
 # Internal four-app backlog board
 
-## Tracker simplification candidate (October 9, 2026; not published)
+## Current Site: tracker simplification, version 6 (October 9, 2026)
+
+The tracker simplification is published at the existing private origin:
+https://eight-west-suite-backlog.sugarydaisy2.chatgpt.site. The coordinator's native
+publication receipt records deployment success on October 9, 2026 at 9:54 AM
+Pacific (`2026-10-09T16:54:28.968883Z`). Publication is verified; Frankie's
+acceptance remains separate. At that receipt, the publisher's bounded signed-in
+inspection was still underway.
+
+- GitHub implementation PR: [#664](https://github.com/Seckcey/8westit_webapp/pull/664),
+  merged normally at `2026-10-09T16:49:38Z` as
+  `6dd3791ce224c569d1ae5d921c0a81288288a378`, from reviewed head
+  `a2816debb7ad38ed2d7a0525a3969b866509f8af`.
+- Published Site source: `60eac97e5f71253dcb265e29731f99adfd6eb6fa`.
+- Saved version: `appgprj_6ac80f323ea4819195b28fa5cb27a4f0~appgver_d696c8bb311881918cd5d3456faf2858`.
+- Succeeded deployment: `appgdep_6ac91c0e55748191b867ceed1c1c34c4`.
+- Native archive: 716,800 bytes, 8 files, SHA-256
+  `c769d0ef6a783603930edca6189695e2acf463c327cb50faf4feb42cca6b7622`.
+- Audience remains custom/private, owner access, one allowed user, zero groups
+  and zero external visitors; access-policy revision 1 is unchanged.
+
+MAIN reports verification of all 57 source-file and 8 tested-build hashes and
+retention of the 33 shared tasks and their history. These live-count and mapping
+facts are publisher-reported, not additional worker UI acceptance. The coordinator
+accounted for Windows CRLF versus canonical Git LF when comparing source; raw
+file hashes are not asserted to equal Git blob identities. At the closeout
+handoff, main CI `37961902807` was pending; mobile `37961902790` succeeded at
+`2026-10-09T16:50:16Z` for merge `6dd3791`. Pending CI is not a passing receipt.
 
 Tasks now show their name, one short summary, current planning status and
 **My test results**. Open a task to choose **Pass**, **Fail** or **Not tested**, add
@@ -27,16 +54,16 @@ cached older frontend may reject unfamiliar fields and require a page reload;
 it does not silently remove them. These are synthetic compatibility checks, not
 claims about Frankie's task acceptance or current live data.
 
-Source provenance: supported Sites opening fetched
+Pre-implementation source provenance: supported Sites opening fetched
 `6b6e02d9cc6860d3f63495855fc0937f51c22490` for the existing
 `appgprj_6ac80f323ea4819195b28fa5cb27a4f0`. All shared tracked files matched
 `internal/backlog-board/` at GitHub base
 `220dfcde11b186c85529f6706c1082c7683c5084` byte for byte. The Site-only
 `.openai/hosting.json`, `README.md` and `CALENDAR-GUIDE.md` are retained unchanged;
 the hosting manifest keeps `DB`, `r2: null`, `mcp` and the existing Site identity.
-The native Site metadata read confirmed version 5, the same origin and custom
-private audience. No live plan reads/writes, seed replacement, audience changes
-or source publication were used for worker QA.
+That pre-implementation native Site metadata read confirmed version 5, the same
+origin and custom private audience. No live plan reads/writes, seed replacement,
+audience changes or source publication were used for worker QA.
 
 Focused validation: 35 model/merge/storage checks, 15 synthetic Worker/D1 API
 checks and 17 Chromium UI scenarios passed, with a production build. Browser
@@ -47,16 +74,21 @@ the existing Playwright suite ran in the task-owned Coastline container at
 `http://127.0.0.1:4173` (container loopback only). No host port was published.
 Actual signed-in hosted acceptance remains with the publisher and Frankie.
 
-Worker `01a1217c-59b9-7b51-8123-31a2745c9e07` prepares source on
+Worker `01a1217c-59b9-7b51-8123-31a2745c9e07` prepared source on
 `codex/tracker-simplification`. Milepost coordinator
 `01a1211a-5b8b-7952-a34f-74fa1176fd47` owns normal GitHub review/integration.
-MAIN `01a12151-7a43-7c02-893a-9f87ccbb8705` alone owns Site source push and
-publication. A local candidate archive is a handoff artifact, not a saved Site
-version: the publisher must synchronize the reviewed source, package that exact
-pushed head using the supported helper, preserve the audience, and publish through
-the normal Sites protocol. Nothing in this candidate changes Westy release scope.
+MAIN `01a12151-7a43-7c02-893a-9f87ccbb8705` performed the sole Site source push and
+publication through the supported workflow. The earlier local candidate archives
+remain handoff artifacts; the native saved-version/archive identifiers above are
+the publication evidence. Nothing in this tracker update changes Westy release
+scope. This factual documentation closeout changes no runtime source and needs
+no rebuild or runtime deployment.
 
-## Current shared Site and calendar update
+## Historical shared Site and calendar update: version 4
+
+The following preserves the October 8 calendar publication record. Its references
+to live/current state describe that historical checkpoint; version 6 above is
+the current publication receipt.
 
 Shared saving is live at https://eight-west-suite-backlog.sugarydaisy2.chatgpt.site
 in owner-private Site version 4 (October 8, 2026 at 7:15:48 PM Pacific), Site source
