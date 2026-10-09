@@ -50,7 +50,7 @@ if (!@mkdir($root . '/portal/lib', 0700, true) || !@mkdir($root . '/portal/confi
     fwrite(STDERR, "could not create private fixture tree\n"); exit(2);
 }
 $portal = dirname(__DIR__);
-foreach (['bootstrap.php', 'tenancy.php', 'capabilities.php', 'inventory.php', 'macos_health.php', 'native_contract.php', 'native_telemetry.php'] as $file) {
+foreach (['bootstrap.php', 'tenancy.php', 'capabilities.php', 'inventory.php', 'macos_health.php', 'native_contract.php', 'native_telemetry.php', 'computer_clock.php'] as $file) {
     if (!@copy($portal . '/lib/' . $file, $root . '/portal/lib/' . $file)) {
         fwrite(STDERR, "fixture copy failed\n"); exit(2);
     }

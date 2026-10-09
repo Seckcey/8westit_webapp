@@ -47,6 +47,7 @@
  * count+1, and the key turns a poll/advance race into a loud refusal instead of a doubled probe.
  */
 declare(strict_types=1);
+require_once __DIR__ . '/computer_clock.php';
 require_once __DIR__ . '/capabilities.php';   // mp_agent_job_decision — pure registry, zero deps
 
 // Parallel-slice seams (spec §2/§3). function_exists-first keeps this lib loadable while those
@@ -289,14 +290,15 @@ function westy_diag_device_context(array $agentRow, array $alertRows): string
     $user = trim((string)($agentRow['last_user'] ?? ''));
     if ($user !== '') $line .= ', last signed-in user ' . $user;
 
-    $lines = [$line, 'RECENT ALERTS ON THIS DEVICE (newest first):'];
+    $clock = is_array($agentRow['computer_time'] ?? null) ? $agentRow['computer_time'] : null;
+    $lines = [$line, mp_computer_clock_grounding($clock, time()), 'RECENT ALERTS ON THIS DEVICE (newest first):'];
     if (!$alertRows) {
         $lines[] = '(none)';
     } else {
         foreach (array_slice($alertRows, 0, 10) as $a) {
             $lines[] = '- [' . (string)($a['severity'] ?? '?') . '/' . (string)($a['status'] ?? '?') . '] '
                      . mb_substr(trim((string)($a['message'] ?? '')), 0, 200)
-                     . ' (opened ' . (string)($a['opened_at'] ?? '?') . ')';
+                     . ' (opened ' . mp_computer_clock_format($a['opened_at'] ?? null, $clock) . ')';
         }
     }
     return implode("\n", $lines);

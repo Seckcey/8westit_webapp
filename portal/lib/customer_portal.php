@@ -6,6 +6,7 @@ require_once __DIR__ . '/installer_delivery.php';
 require_once __DIR__ . '/enrollment_evidence.php';
 require_once __DIR__ . '/suite_managed_provider.php';
 require_once __DIR__ . '/customer_access.php';
+require_once __DIR__ . '/computer_clock.php';
 
 const MP_CP_PATH = '/api/svc/customer_portal.php';
 const MP_CP_CONTEXT = 'safeharbor-customer-devices-v1';
@@ -128,7 +129,10 @@ function mp_cp_device_projection(array $row, array $s, string $secret, int $now)
         'platform'=>mb_substr((string)$row['os_name'], 0, 128), 'connection'=>$state['state'],
         'connection_label'=>$state['label'], 'connection_help'=>$state['help'],
         'last_seen_at'=>empty($row['last_seen_at']) ? null : gmdate('Y-m-d\\TH:i:s\\Z', strtotime($row['last_seen_at'] . ' UTC')),
-        'troubleshooting'=>'support_request','hardware'=>mp_cp_device_hardware($row,$now)];
+        'troubleshooting'=>'support_request','hardware'=>mp_cp_device_hardware($row,$now),
+        'computer_time'=>mp_computer_clock_projection(
+            is_string($row['inventory_computer_clock']??null)?json_decode($row['inventory_computer_clock'],true):null,
+            $row['inventory_at']??null,$now)];
 }
 
 /** Persisted inventory is evidence, not a live measurement or arbitrary endpoint data. */
@@ -144,7 +148,8 @@ function mp_cp_device_hardware(array $row,int $now): ?array
 function mp_cp_devices(PDO $pdo, array $s, string $secret, int $after, int $now): array
 {
     $q = tenant_prepare($pdo, 'SELECT a.id,a.hostname,a.display_name,a.os_name,a.enrolled_at,a.last_seen_at,a.heartbeat_secs,i.updated_at AS inventory_at,
-        CASE WHEN JSON_VALID(i.data_json) THEN JSON_UNQUOTE(JSON_EXTRACT(i.data_json,\'$.system.ram_gb\')) END AS inventory_ram_gb
+        CASE WHEN JSON_VALID(i.data_json) THEN JSON_UNQUOTE(JSON_EXTRACT(i.data_json,\'$.system.ram_gb\')) END AS inventory_ram_gb,
+        CASE WHEN JSON_VALID(i.data_json) THEN JSON_EXTRACT(i.data_json,\'$.computer_clock\') END AS inventory_computer_clock
         FROM agents a JOIN clients c ON c.id=a.client_id AND c.tenant_id=?
         LEFT JOIN inventory i ON i.agent_id=a.id
         WHERE a.tenant_id=? AND a.client_id=? AND c.suite_customer_id=? AND a.is_archived=0 AND a.id>? ORDER BY a.id LIMIT 51', $s['tenant_id']);
