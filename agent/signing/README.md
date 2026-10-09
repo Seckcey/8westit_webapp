@@ -98,7 +98,36 @@ portal path invalidates the signature. A signing run does not authorize delivery
 
 ## Private companion acceptance lane
 
-### Current 1.26.11 browser and deliberate takeover delivery
+### Current 1.26.12 control-repair preparation
+
+The closed private lane now binds Agent **1.26.12**, Companion **0.1.8** and MSI
+**1.26.12.0** to frozen Milepost
+`359a3a9df9e39bc2483a825d0da0056f8fd8db9c`, paired with Safeharbor
+`e50ad5198d9267fb1fa469c7a303f365de2b6694`. The native candidate contains the
+reviewed [PR #648](https://github.com/Seckcey/8westit_webapp/pull/648) repair on
+frozen `03ef3a0f`, followed only by version literals, corresponding assertions
+and status documentation. Safeharbor contains the seven
+[PR #194](https://github.com/Seckcey/8_west_helpdesk/pull/194) paths on deployed
+`74e36c17`. Current-main branding, catalog, clock, employee-access and feedback
+changes are excluded from both candidates.
+
+The complete historical-baseline inventories retain **177 Milepost paths,
+118 ancestry records and 29 merges**, plus **48 Safeharbor paths, 22 records
+and seven merges**. The exact single-deletion exception and absence checks for
+both passive takeover files are unchanged. Independent checker constants bind
+the new raw deltas, blob/mode/size inventories and canonical CRLF full/native
+archives. Only literal candidate refs and the artifact name change in the
+workflow; its actions, permissions, preflight, OIDC revalidation, concurrency,
+payload/runtime/icon verification and private output rules are unchanged.
+
+`signingAuthorized` remains **false**; `executionApproval`, `backendReadyReceipt`
+and `expiresAtUtc` remain **null**. No prior authorization or timestamp is copied.
+The assigned app owners must establish the exact paired runtime, current genuine
+readiness and material approval before a separately reviewed activation. Preparing
+these pins does not sign, publish, install or establish physical control acceptance.
+See [the source evidence and remaining gates](../../docs/WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
+
+### Historical 1.26.11 browser and deliberate takeover delivery
 
 [PR #637](https://github.com/Seckcey/8westit_webapp/pull/637) merged Agent
 **1.26.11**, Companion **0.1.7** and MSI **1.26.11.0** from frozen Milepost

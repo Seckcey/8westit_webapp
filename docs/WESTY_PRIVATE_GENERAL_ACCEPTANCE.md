@@ -1,6 +1,75 @@
 # Private general-runtime signing admission
 
-## Current 1.26.11 browser and deliberate takeover delivery
+## Current 1.26.12 control-repair preparation
+
+Agent **1.26.12**, Companion **0.1.8** and MSI **1.26.12.0** identify a new
+private repair candidate. Native `359a3a9d` is frozen `03ef3a0f` plus the reviewed
+[PR #648](https://github.com/Seckcey/8westit_webapp/pull/648) repair and a separate
+version/test/documentation-only commit. Safeharbor `e50ad519` is deployed `74e36c17`
+plus exactly the seven reviewed
+[PR #194](https://github.com/Seckcey/8_west_helpdesk/pull/194) paths. Branding,
+catalog, clock, employee-access, feedback and their schema changes are excluded.
+This pair must not be replaced with current main's application source.
+
+| Source | Retained historical baseline | Frozen candidate | Changed paths | Ancestry records / merges |
+|---|---|---|---:|---:|
+| Milepost | `054210ee23b012eebfc807793c1643bba8faf363` | `359a3a9df9e39bc2483a825d0da0056f8fd8db9c` | 177 | 118 / 29 |
+| Safeharbor | `e8009b62e9807296670f38727d4778f9d442bb51` | `e50ad5198d9267fb1fa469c7a303f365de2b6694` | 48 | 22 / 7 |
+
+| Evidence | Milepost SHA-256 | Safeharbor SHA-256 |
+|---|---|---|
+| Raw delta | `218e7f7b98c05dd7f2d0a2c60d665c5661e11f04c5ee3259ef7d6e6352f9ffa1` | `c78ed7d707aa4871816353d860ed49f230703e27047bcc8ab75cb9be28dcd5c3` |
+| Ancestry | `859de92d8654b9f6dcc0819016e87ed64ae5ae52116f310e802d5164c20ec549` | `50831e756c4e0f718a96e67b2b85cba5aa46462aafcecaf668a6435957a92006` |
+| Per-file inventory | `f16532d340f9981a8f7bda4aa391159bd6306c71456debada0a15fccaeaf0632` | `13f1d9fcfe4393694ca888641b2b77601e7676063587b1b4b344d3c082cfe68e` |
+| Full source archive | `d8afb59396058dd37b5cdcfe8551ec2d3f39818463fb3548d0a381b922fbfe9b` | `731b719180a96a0e55e6517c2cf37aa521207bf6290890da1aa729a00b558e99` |
+
+The native archive SHA-256 is
+`b2ff34bf26dd0b6b496323eb213bcae4c4a880cd423a918e96e6e76ea5d11aac`.
+Archives use explicit `core.autocrlf=true` and `core.eol=crlf`; per-file hashes
+measure raw Git blobs. The inventories retain all intervening historical source
+and signing-policy repairs. The exact `UserTakeoverMonitor.cs` deletion and
+absence of both passive takeover files are still required. Workflow safety,
+independent signature/payload/runtime/icon checks and attestor identity are unchanged.
+
+The policy is closed: `signingAuthorized=false`; `executionApproval`,
+`backendReadyReceipt` and `expiresAtUtc` are null. The original 1.26.11 artifact,
+approval 62 and all historical receipts retain their identities and genuine times.
+No new authorization, readiness timestamp or physical success is inferred.
+
+The actual native candidate passed **238 desktop contract assertions**, **923
+agent assertions**, **114 existing version guards** and a net48 companion build
+with zero warnings/errors. The unchanged Safeharbor candidate passed **502
+control/runs/terminal assertions**, **37 replay checks**, **325 AI delivery
+checks**, **92 ordinary-chat checks with zero failures**, **21 AI receipt checks**
+and app PHP lint. These are source evidence, not a provider or laptop acceptance run.
+
+The closed policy passes **226 assertions in each of Windows PowerShell 5.1 and
+PowerShell 7**, plus **eight workflow checks** including the unchanged **47
+payload** and **44 runtime** checks. The production source checker accepts the
+actual clean native candidate and reproduces both full/native archive hashes;
+the paired Safeharbor raw delta, ancestry and full archive were also reproduced.
+Both unsigned local product versions contain the exact frozen native commit.
+New negatives reject the signed predecessor, unversioned repair, whole next-wave
+main, either stale half of the backend pair, reused versions and substitution of
+the production approval-preparation helper. Source admission still cannot enable
+signing while the policy is closed.
+
+The Milepost candidate's `portal` tree matches recorded production `cc25a818`;
+that source comparison alone does not prove current runtime health. Safeharbor's
+repair runtime release and fresh genuine paired provider/service/actor/schema/
+cleanup evidence remain with the app owners. Exact material approval and the
+assigned attestor's new review must precede a normally integrated activation and
+one separately authorized private signing run. No signing, installer delivery
+or physical test occurs in this preparation.
+
+One owner-run Safeharbor historical read ended at the exact binding gate with
+`exact_binding_unavailable`, returning no historical turn/tool/attempt records.
+It was not retried or broadened; this is an evidence limit, not proof of
+non-execution or current control authority. The prior browser/controller-surface
+and Notepad failure evidence, unknown job 4446 and uncertain execution history
+remain intact. Frankie retains installation and physical acceptance.
+
+## Historical 1.26.11 browser and deliberate takeover delivery
 
 [Milepost PR #637](https://github.com/Seckcey/8westit_webapp/pull/637) merged
 Agent **1.26.11**, MSI **1.26.11.0** and Companion **0.1.7**, paired with merged

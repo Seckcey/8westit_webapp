@@ -29,15 +29,15 @@ test('private authorization pins the complete reviewed source pair and defaults 
     const duration = Date.parse(policy.expiresAtUtc) - Date.parse(policy.executionApproval.approvedAtUtc);
     assert.ok(duration > 0 && duration <= 86400000);
   }
-  assert.equal(policy.candidateCommit, '03ef3a0facff47b1b40d0881306b46db6dc07db3');
+  assert.equal(policy.candidateCommit, '359a3a9df9e39bc2483a825d0da0056f8fd8db9c');
   assert.equal(policy.baseCommit, '054210ee23b012eebfc807793c1643bba8faf363');
   assert.equal(policy.variant, 'Full');
   assert.equal(policy.targetComputer, '8WV-FRANKIE');
   const { createHash } = require('node:crypto');
   const digest = lines => createHash('sha256').update(lines.join('\n') + '\n').digest('hex');
   const expected = {
-    milepost: [176, 'e34d64de0d089f3e08deb07a1ea9d23f3aa6c4074c84fd1676d08760db821a1e', 'b932f2a41c8f24dc67dab04baf15ea7fc5cf9724faec33ff713a0af7d455d174', '668414f1c010e91a64d192f7444d23e5302699d0cb6c73de0c437eed55930c43'],
-    safeharbor: [47, '29306f8b69bfca5e9af76bd7242fcf34d6305c2b57a8b5b2dbc326603b154bec', 'c862d728f19b7b5757db7b5bbb4a1ae77c53539dd9a613708a587e6b5b6344b7', '10615599adacbe3083f4cdb43eb46163acb9f2129d1874cd8bb1e350a3863dfe'],
+    milepost: [177, 'f16532d340f9981a8f7bda4aa391159bd6306c71456debada0a15fccaeaf0632', '218e7f7b98c05dd7f2d0a2c60d665c5661e11f04c5ee3259ef7d6e6352f9ffa1', '859de92d8654b9f6dcc0819016e87ed64ae5ae52116f310e802d5164c20ec549'],
+    safeharbor: [48, '13f1d9fcfe4393694ca888641b2b77601e7676063587b1b4b344d3c082cfe68e', 'c78ed7d707aa4871816353d860ed49f230703e27047bcc8ab75cb9be28dcd5c3', '50831e756c4e0f718a96e67b2b85cba5aa46462aafcecaf668a6435957a92006'],
   };
   for (const [name, [count, inventory, raw, ancestry]] of Object.entries(expected)) {
     const source = policy[name];
@@ -49,7 +49,7 @@ test('private authorization pins the complete reviewed source pair and defaults 
     assert.equal(digest(source.ancestry), ancestry);
     for (const pin of [inventory, raw, ancestry, source.sourceArchiveSha256, source.baseCommit, source.candidateCommit]) assert.ok(checker.includes(pin), pin);
   }
-  assert.equal(policy.safeharbor.candidateCommit, '74e36c17942103227e6e6f144adfaaf6e9a921f8');
+  assert.equal(policy.safeharbor.candidateCommit, 'e50ad5198d9267fb1fa469c7a303f365de2b6694');
 });
 
 test('lane is manual main-only, with no unreviewed actions or write/publication surface', () => {
@@ -76,7 +76,7 @@ test('preflight has no signing identity and sign job repeats main-controlled adm
   assert.match(sign, /needs: preflight/);
   assert.match(sign, /environment: milepost-signing/);
   assert.equal((sign.match(/id-token: write/g) || []).length, 1);
-  assert.equal((executable.match(/ref: 03ef3a0facff47b1b40d0881306b46db6dc07db3/g) || []).length, 2);
+  assert.equal((executable.match(/ref: 359a3a9df9e39bc2483a825d0da0056f8fd8db9c/g) || []).length, 2);
   assert.doesNotMatch(executable, /ref:.*inputs\.candidate/);
   assert.match(sign, /Revalidate immediately before OIDC[\s\S]*Test-PrivateAcceptanceCandidate[\s\S]*uses: azure\/login/);
   assert.match(sign, /Revalidate and build[\s\S]*Test-PrivateAcceptanceCandidate[\s\S]*build-templates\.ps1 -Variant Full -SigningMode Production/);
@@ -101,7 +101,7 @@ test('artifact output follows independent source, signature and extraction verif
 test('real policy helpers reject hostile source, authorization and signature cases without side effects', () => {
   const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
   const output = execFileSync(shell, ['-NoProfile', '-File', path.join(REPO_ROOT, 'agent/signing/PrivateAcceptancePolicy.Tests.ps1')], psOptions);
-  assert.match(output, /216 private acceptance policy checks passed/);
+  assert.match(output, /226 private acceptance policy checks passed/);
 });
 
 test('MSI proof validates exact embedded cabinets before comparing eleven installed file bytes', () => {
