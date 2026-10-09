@@ -2,7 +2,9 @@ using System;
 
 namespace EightWest.Desktop
 {
-    // Launching or revealing a window never pairs a device or consents to a task.
+    // Each launch (manual, --show or the --background logon start) makes one ordinary
+    // Connect through the agent broker, bound only by the person's own signed-in portal
+    // session. Revealing a window never pairs, and launching never consents to a task.
     public static class CompanionLaunch
     {
         // Only deliberate native controls pause new requests. Server task Stop
