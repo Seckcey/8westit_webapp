@@ -3,10 +3,22 @@
   "kind": "milepost-private-acceptance-authorization",
   "targetComputer": "8WV-FRANKIE",
   "variant": "Full",
-  "signingAuthorized": false,
-  "executionApproval": null,
-  "backendReadyReceipt": null,
-  "expiresAtUtc": null,
+  "signingAuthorized": true,
+  "executionApproval": {
+    "approvedBy": "codex:local:01a11ca3-b30d-7890-a5e4-d3d8ec190e1e",
+    "approvedAtUtc": "2026-10-09T01:04:44Z",
+    "reference": "Authorized Westy browser/desktop repair continuation msg_01a11d8c-a1c9-7831-96a9-f7568d4f2ab9; app-owner exact 1.26.11 private signing review; sha256:6211cbd8b3ce833998fbd15581085715c1ac4be27530e57697972c4919dd3a16"
+  },
+  "backendReadyReceipt": {
+    "evidenceSha256": "6211cbd8b3ce833998fbd15581085715c1ac4be27530e57697972c4919dd3a16",
+    "verifiedAtUtc": "2026-10-09T01:04:44Z",
+    "milepostSourceCommit": "03ef3a0facff47b1b40d0881306b46db6dc07db3",
+    "kind": "westy-private-backend-readiness",
+    "safeharborSourceCommit": "74e36c17942103227e6e6f144adfaaf6e9a921f8",
+    "evidenceReference": "sha256:6211cbd8b3ce833998fbd15581085715c1ac4be27530e57697972c4919dd3a16",
+    "verifiedBy": "codex:local:01a11ca3-b30d-7890-a5e4-d3d8ec190e1e"
+  },
+  "expiresAtUtc": "2026-10-09T05:04:44Z",
   "baseCommit": "054210ee23b012eebfc807793c1643bba8faf363",
   "candidateCommit": "03ef3a0facff47b1b40d0881306b46db6dc07db3",
   "agentVersion": "1.26.11",
