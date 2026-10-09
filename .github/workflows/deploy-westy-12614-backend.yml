@@ -68,7 +68,7 @@ jobs:
       - name: Checkout fixed reviewed candidate
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          ref: 8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6
+          ref: d749cd03674e7a13982296f28c5155f323fd67e4
           path: selected-candidate
           persist-credentials: false
           fetch-depth: 0
@@ -98,11 +98,11 @@ jobs:
               throw 'Trusted main checkout changed.'
           }
           $policy = Get-Content ./agent/signing/private-acceptance-allowlist.json -Raw | ConvertFrom-Json
-          if ($policy.candidateCommit -cne '8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6' -or
+          if ($policy.candidateCommit -cne 'd749cd03674e7a13982296f28c5155f323fd67e4' -or
               $policy.safeharbor.candidateCommit -cne 'c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0') {
               throw 'Fixed backend source binding changed.'
           }
-          Assert-PrivateAcceptanceScope $policy '8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6'
+          Assert-PrivateAcceptanceScope $policy 'd749cd03674e7a13982296f28c5155f323fd67e4'
           $proof = Join-Path $env:RUNNER_TEMP 'westy-12614-source-proof'
           New-Item -ItemType Directory -Path $proof -ErrorAction Stop | Out-Null
           Assert-PrivateCandidateSource $policy (Join-Path $env:GITHUB_WORKSPACE 'selected-candidate') $proof
@@ -157,7 +157,7 @@ jobs:
       - name: Checkout fixed reviewed candidate
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          ref: 8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6
+          ref: d749cd03674e7a13982296f28c5155f323fd67e4
           path: selected-candidate
           persist-credentials: false
           fetch-depth: 0
@@ -193,11 +193,11 @@ jobs:
               throw 'Trusted main checkout changed.'
           }
           $policy = Get-Content ./agent/signing/private-acceptance-allowlist.json -Raw | ConvertFrom-Json
-          if ($policy.candidateCommit -cne '8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6' -or
+          if ($policy.candidateCommit -cne 'd749cd03674e7a13982296f28c5155f323fd67e4' -or
               $policy.safeharbor.candidateCommit -cne 'c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0') {
               throw 'Fixed backend source binding changed.'
           }
-          Assert-PrivateAcceptanceScope $policy '8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6'
+          Assert-PrivateAcceptanceScope $policy 'd749cd03674e7a13982296f28c5155f323fd67e4'
           $proof = Join-Path $env:RUNNER_TEMP 'westy-12614-source-proof'
           New-Item -ItemType Directory -Path $proof -ErrorAction Stop | Out-Null
           Assert-PrivateCandidateSource $policy (Join-Path $env:GITHUB_WORKSPACE 'selected-candidate') $proof

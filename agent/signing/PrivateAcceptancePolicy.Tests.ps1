@@ -20,12 +20,12 @@ function Policy {
     $p.executionApproval = [pscustomobject]@{approvedBy='synthetic reviewer';approvedAtUtc='2026-10-04T00:00:00Z';reference='synthetic exact review'}
     $p.backendReadyReceipt = [pscustomobject]@{kind='westy-private-backend-readiness';verifiedBy='codex:local:01a12151-7a43-7c02-893a-9f87ccbb8705';
         verifiedAtUtc='2026-10-04T00:00:00Z';evidenceReference=('sha256:'+('a'*64));evidenceSha256=('a'*64);
-        milepostSourceCommit='8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6';safeharborSourceCommit='c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0'}
+        milepostSourceCommit='d749cd03674e7a13982296f28c5155f323fd67e4';safeharborSourceCommit='c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0'}
     $p.expiresAtUtc = '2026-10-04T02:00:00Z'
     return $p
 }
 function Context {
-    return @{CandidateSha='8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6';ExpectedMainSha=('1'*40);
+    return @{CandidateSha='d749cd03674e7a13982296f28c5155f323fd67e4';ExpectedMainSha=('1'*40);
         RunSha=('1'*40);CurrentMainSha=('1'*40);EventName='workflow_dispatch';Ref='refs/heads/main';
         Repository='Seckcey/8westit_webapp';Confirmation='SIGN PRIVATE 8WV-FRANKIE ONLY';Now=[DateTimeOffset]'2026-10-04T01:00:00Z'}
 }
@@ -402,13 +402,13 @@ Check 'backend freshness boundary measured independently of execution approval' 
 }
 function Proof {
     return [pscustomobject]@{mode='Production';signingProvider='ArtifactSigning';allVerified=$true;
-        buildCommitSha='8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6';artifacts=@([pscustomobject]@{
+        buildCommitSha='d749cd03674e7a13982296f28c5155f323fd67e4';artifacts=@([pscustomobject]@{
             filename='EightWestAgent.exe';sha256=('a'*64);fileSizeBytes=123;certificateThumbprint=('A'*40);
             signingProvider='ArtifactSigning';signatureDigestAlgorithm='SHA256';verificationResult='verified';
             timestampTimeUtc='2026-10-04T01:00:00Z';timestampAuthority='http://timestamp.acs.microsoft.com'})}
 }
 function Signature { return [pscustomobject]@{Status='Valid';TimestampPresent=$true;Publisher='8 West Ventures, LLC';Thumbprint=('A'*40)} }
-function ValidateProof($p,$s) { Assert-PrivateArtifactProof $p $s ('a'*64) 123 '8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6' 'EightWestAgent.exe' }
+function ValidateProof($p,$s) { Assert-PrivateArtifactProof $p $s ('a'*64) 123 'd749cd03674e7a13982296f28c5155f323fd67e4' 'EightWestAgent.exe' }
 Check 'synthetic actual signature and receipt agree' { ValidateProof (Proof) (Signature) }
 foreach ($case in @(@('sha256',('b'*64)),@('fileSizeBytes',124),@('certificateThumbprint',('B'*40)),@('signatureDigestAlgorithm','SHA1'),@('timestampTimeUtc',''),@('verificationResult','unknown'))) {
     Check "artifact refuses changed $($case[0])" { $p=Proof; $p.artifacts[0].($case[0])=$case[1]; Refuses { ValidateProof $p (Signature) } }

@@ -42,11 +42,11 @@ function Get-PrivateReviewedSource([string]$Name) {
         return [pscustomobject]@{
             repository='https://github.com/Seckcey/8westit_webapp.git'
             baseCommit='054210ee23b012eebfc807793c1643bba8faf363'
-            candidateCommit='8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6';fileCount=225
-            rawDeltaSha256='566247ca7dabf771a3d2fa3bb5f8cb9a42ca264d66305db4a2400a8857f480f4'
-            ancestrySha256='f715fcf4d43719b63fea443e5c5bb42ca6ebadee0c23bb94ea12b1e1f2b28709'
-            sourceArchiveSha256='4c6b23c0c9ff1da237ba624e0113e9dbca26c214fe5b6bc12f732111d2334e3a'
-            inventorySha256='4fc77e2a1c195a7932f592eb07a2030df7520584907e9963bfbfcbc7dc70dbfd'
+            candidateCommit='d749cd03674e7a13982296f28c5155f323fd67e4';fileCount=225
+            rawDeltaSha256='189ab6fd9138713c69a095de20d3a3918f158b9fdb6b7811bc8891085208b11a'
+            ancestrySha256='e6f9e2e5fdfafcdec1575c9fb0b4ed27aea148451a5d1035527eefa699d560d0'
+            sourceArchiveSha256='82cb524a5bcabb512471358a4ac3019cfbb0ad5b8f8f109899ba03c62c85dc01'
+            inventorySha256='af2f36bd4165c3378f9e2eecdd37a43fa1d96522deac27fd4de0e1fb26b53d02'
         }
     }
     if ($Name -ceq 'safeharbor') {
@@ -116,9 +116,9 @@ function Assert-PrivateAcceptanceScope($Policy, [string]$CandidateSha) {
     if ($Policy.schemaVersion -ne 2 -or $Policy.kind -cne 'milepost-private-acceptance-authorization' -or
         $Policy.targetComputer -cne '8WV-FRANKIE' -or $Policy.variant -cne 'Full' -or
         $Policy.baseCommit -cne '054210ee23b012eebfc807793c1643bba8faf363' -or
-        $Policy.candidateCommit -cne '8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6' -or $CandidateSha -cne $Policy.candidateCommit -or
+        $Policy.candidateCommit -cne 'd749cd03674e7a13982296f28c5155f323fd67e4' -or $CandidateSha -cne $Policy.candidateCommit -or
         $Policy.agentVersion -cne '1.26.14' -or $Policy.msiVersion -cne '1.26.14.0' -or $Policy.companionVersion -cne '0.1.10' -or
-        $Policy.nativeSourceArchiveSha256 -cne 'b7a6bad94df9008af87dafb4551e726721bcdf832cc73143a9617a9da56b8b8b') { throw 'Candidate is outside the single reviewed acceptance scope.' }
+        $Policy.nativeSourceArchiveSha256 -cne '83868d37e5287e0fd95691a73333ed4811cad97efcdd3795379b567f6413fde6') { throw 'Candidate is outside the single reviewed acceptance scope.' }
     Assert-PrivateSourceInventory $Policy.milepost 'milepost'
     Assert-PrivateSourceInventory $Policy.safeharbor 'safeharbor'
 }
@@ -132,7 +132,7 @@ function Assert-PrivateBackendAttestation($Receipt, [DateTimeOffset]$Now) {
         $Receipt.verifiedBy -cne 'codex:local:01a12151-7a43-7c02-893a-9f87ccbb8705' -or
         $Receipt.evidenceSha256 -isnot [string] -or $Receipt.evidenceSha256 -cnotmatch '\A[a-f0-9]{64}\z' -or
         $Receipt.evidenceReference -isnot [string] -or $Receipt.evidenceReference -cne ('sha256:' + $Receipt.evidenceSha256) -or
-        $Receipt.milepostSourceCommit -cne '8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6' -or
+        $Receipt.milepostSourceCommit -cne 'd749cd03674e7a13982296f28c5155f323fd67e4' -or
         $Receipt.safeharborSourceCommit -cne 'c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0') { throw 'Backend attestation identity is invalid.' }
     $verified = ConvertTo-PrivateUtcTimestamp $Receipt.verifiedAtUtc
     if ($verified -gt $Now -or ($Now - $verified).TotalHours -ge 24) { throw 'Backend attestation is future-dated or stale.' }
@@ -212,7 +212,7 @@ function Assert-PrivateCandidateSource($Policy, [string]$SourceRoot, [string]$Ar
         $gitArguments = @('-c','core.autocrlf=true','-c','core.eol=crlf','archive','--format=tar',"--output=$archive",'HEAD')
         if ($kind -ceq 'native') { $gitArguments += @('agent','tests/repo') }
         Get-PrivateGit $SourceRoot $gitArguments | Out-Null
-        $expected = if ($kind -ceq 'full') { (Get-PrivateReviewedSource 'milepost').sourceArchiveSha256 } else { 'b7a6bad94df9008af87dafb4551e726721bcdf832cc73143a9617a9da56b8b8b' }
+        $expected = if ($kind -ceq 'full') { (Get-PrivateReviewedSource 'milepost').sourceArchiveSha256 } else { '83868d37e5287e0fd95691a73333ed4811cad97efcdd3795379b567f6413fde6' }
         if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected) { throw 'Canonical source archive does not match review.' }
     }
 }

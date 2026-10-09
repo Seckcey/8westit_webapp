@@ -9,13 +9,13 @@ mp_westy12614_refs() { # forward|rollback -> current target changed deleted base
   case "$1" in
     forward)
       printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-        f068406c6e6f07df85d89f073384eee8e31776ea 8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6 4 0 449 \
+        f068406c6e6f07df85d89f073384eee8e31776ea d749cd03674e7a13982296f28c5155f323fd67e4 4 0 449 \
         13a26facdb4771437eb8637f79236be97816716ba951c1dbb639810e592de66f \
         d3c79e16873adb80dd25c5c64901e2b949c2d5ca141360678a425ad3e210069e \
         e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ;;
     rollback)
       printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-        8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6 f068406c6e6f07df85d89f073384eee8e31776ea 4 0 449 \
+        d749cd03674e7a13982296f28c5155f323fd67e4 f068406c6e6f07df85d89f073384eee8e31776ea 4 0 449 \
         b8449f706b8e5e3938072657a26deb3f8695a1ad458ce75d8e49fbf8c932b21e \
         4ed06da65211764fbb5931f2c2079676f7bb2b459e4695f8324c4c309aa98f07 \
         e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ;;

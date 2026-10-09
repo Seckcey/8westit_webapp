@@ -8,20 +8,20 @@
   "backendReadyReceipt": null,
   "expiresAtUtc": null,
   "baseCommit": "054210ee23b012eebfc807793c1643bba8faf363",
-  "candidateCommit": "8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6",
+  "candidateCommit": "d749cd03674e7a13982296f28c5155f323fd67e4",
   "agentVersion": "1.26.14",
   "msiVersion": "1.26.14.0",
   "companionVersion": "0.1.10",
-  "nativeSourceArchiveSha256": "b7a6bad94df9008af87dafb4551e726721bcdf832cc73143a9617a9da56b8b8b",
+  "nativeSourceArchiveSha256": "83868d37e5287e0fd95691a73333ed4811cad97efcdd3795379b567f6413fde6",
   "milepost": {
     "repository": "https://github.com/Seckcey/8westit_webapp.git",
     "baseCommit": "054210ee23b012eebfc807793c1643bba8faf363",
-    "candidateCommit": "8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6",
+    "candidateCommit": "d749cd03674e7a13982296f28c5155f323fd67e4",
     "fileCount": 225,
-    "rawDeltaSha256": "566247ca7dabf771a3d2fa3bb5f8cb9a42ca264d66305db4a2400a8857f480f4",
-    "ancestrySha256": "f715fcf4d43719b63fea443e5c5bb42ca6ebadee0c23bb94ea12b1e1f2b28709",
-    "sourceArchiveSha256": "4c6b23c0c9ff1da237ba624e0113e9dbca26c214fe5b6bc12f732111d2334e3a",
-    "inventorySha256": "4fc77e2a1c195a7932f592eb07a2030df7520584907e9963bfbfcbc7dc70dbfd",
+    "rawDeltaSha256": "189ab6fd9138713c69a095de20d3a3918f158b9fdb6b7811bc8891085208b11a",
+    "ancestrySha256": "e6f9e2e5fdfafcdec1575c9fb0b4ed27aea148451a5d1035527eefa699d560d0",
+    "sourceArchiveSha256": "82cb524a5bcabb512471358a4ac3019cfbb0ad5b8f8f109899ba03c62c85dc01",
+    "inventorySha256": "af2f36bd4165c3378f9e2eecdd37a43fa1d96522deac27fd4de0e1fb26b53d02",
     "ancestry": [
       "a74c5b3879f2fba4b5ad14b055364efe47f4d98f 054210ee23b012eebfc807793c1643bba8faf363",
       "d1266f7961e8020f98e636ee541b46c0689d3ff1 a74c5b3879f2fba4b5ad14b055364efe47f4d98f",
@@ -167,7 +167,8 @@
       "e3afe28ccb9a0b6a4cc1ff17ea2fe42b80caf83d 138a01f0832b459af150ec300077db67592f29a2",
       "177817bead13e7469ada8fa5dcdf253cf1bfd365 e3afe28ccb9a0b6a4cc1ff17ea2fe42b80caf83d",
       "57ef325b505bed64f7a4bd6ae2a6b08bed5fc7f8 177817bead13e7469ada8fa5dcdf253cf1bfd365",
-      "8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6 57ef325b505bed64f7a4bd6ae2a6b08bed5fc7f8"
+      "8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6 57ef325b505bed64f7a4bd6ae2a6b08bed5fc7f8",
+      "d749cd03674e7a13982296f28c5155f323fd67e4 8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6"
     ],
     "files": [
       {
@@ -2286,9 +2287,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "08141605f6d2c76ce0171841a03d623f1ceb87df",
-        "newBlob": "9d4122e2c7986240d53ad3d21f893cf0b28a2cd1",
+        "newBlob": "da221a4e83d5309ac985b346ba10f8c124cdd3c6",
         "bytes": 26350,
-        "sha256": "c8706233bddc311f35aef2b591787901f897e9cc123433b732988196f52a0685"
+        "sha256": "7b25c87d999e271479267380940570230dc0cb55b01790b71077bab558c5e879"
       },
       {
         "path": "tests/repo/snmp_lldp_topology.test.js",
@@ -2316,9 +2317,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "292387767cbb81dd1878461df35fb3379c43cbaa",
-        "newBlob": "842c86205cb6e4236f6c0758dab47d9bc11a4258",
+        "newBlob": "24ae87749da5604f88a3dfb85161a2c8032b0e3b",
         "bytes": 19822,
-        "sha256": "385ebd74fc7754a0ed987972aa254ca1a5ebcdb3759a70f0e7815ce7e128dae2"
+        "sha256": "138b7a2a20cc932cfafea3fcf9862c28af694ce0d74dd9e333d4b163041cf12b"
       },
       {
         "path": "tools/deploy/apply_endpoint_terminal_migration.php",
