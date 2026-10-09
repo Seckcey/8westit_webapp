@@ -113,6 +113,14 @@ function desktop_native_dispatch(PDO $pdo,string $capability,array $request): ar
             $metadata=json_decode((string)$row['last_observation_json'],true);
             if(($metadata['request_kind']??null)!=='windows')throw new DesktopRefused('inventory_unavailable');
             $inventory=desktop_window_inventory($data['inventory'],time());
+            if(($inventory['available']??true)===false){
+                // A read that could not run: consume this one request with the expiry
+                // path's UPDATE, keeping its request_kind=windows metadata. Nothing is
+                // stored or delivered as a window list, so no selection or launch binds.
+                tenant_prepare($pdo,'UPDATE desktop_interactive_sessions SET observation_payload=NULL,observation_request_id=NULL,observation_expires_at=NULL WHERE tenant_id=? AND session_id=?')
+                    ->execute([$row['tenant_id'],$row['session_id']]);
+                desktop_event($pdo,$row,'windows_unavailable',['reason'=>$inventory['reason']]);return ['ok'=>true,'state'=>'active'];
+            }
             $payload=desktop_transient_put($inventory);
             $metadata=$inventory;$metadata['windows']=array_map(static fn(array $window):array=>array_diff_key($window,['title'=>true]),$metadata['windows']);
             tenant_query($pdo,'UPDATE desktop_interactive_sessions SET observation_payload=?,last_observation_json=? WHERE tenant_id=? AND session_id=?',
