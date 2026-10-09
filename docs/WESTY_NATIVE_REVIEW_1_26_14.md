@@ -1,7 +1,9 @@
 # Westy 1.26.14 native candidate review
 
-Status on October 9, 2026: reviewed source and focused local Windows checks;
-release, signing, installation and laptop acceptance remain pending.
+Status on October 9, 2026: the W3 native slice has reviewed source and focused
+local Windows checks. The later lifecycle source is reviewed, with its serial
+correction and final affected checks pending. Release, signing, installation
+and laptop acceptance remain pending.
 
 Claude task T-20261009-03-westy-next-release-control W3 authored three commits
 over `220dfcde11b186c85529f6706c1082c7683c5084`, ending at
@@ -50,7 +52,8 @@ Store Notepad translation, and monitor/DPI changes are hypotheses. An unavailabl
 window inventory still needs a separately acknowledged backend/native response
 lane. Long typing may starve the current UI-thread lease timer; that is a
 diagnosis item, not a demonstrated incident cause or an implemented timer fix.
-Startup/reconnect and task-end lifecycle work remain separate pending claims.
+Startup/reconnect and inventory-response work continue under acknowledged
+lifecycle and backend claims, as recorded in the follow-up below.
 
 Text readback uses before/after occurrence counts in existing local captures.
 It does not export editor content. Autocorrection or delayed application of
@@ -61,3 +64,48 @@ post-release checks.
 
 The accepted recovery backup, frozen 1.26.13 release, held security work and
 unknown job 4446 remain unchanged. No new backup or broad test was performed.
+
+## Lifecycle follow-up: reviewed source, correction still in progress
+
+Claude W6 completed at `fd616e6e518e47a69e75e63d6cfda8058f333324` over the
+accepted W3 head. Its two commits change only `CompanionContext.cs` and
+`CompanionLaunch.cs`. They are integrated unchanged over merged main
+`b0a80417186c6d99d9bbb234d793181f95a0d663` in the superintendent's isolated
+`codex/westy-12614-lifecycle-integration` branch. This integration has not yet
+passed the final native checks.
+
+Task-scoped poll refusals now preserve the signed-in chat. A stale inventory or
+observation response can recover within the task; a replaced task or locked
+desktop ends only the matching control grant. A late response cannot stop a
+newer grant. Undelivered results remain undelivered and are not replayed.
+Actual authentication, expiry and integrity failures retain their existing
+connection handling.
+
+WebView2 GPU, utility and other explicitly recoverable process events preserve
+the connection. A main renderer exit or hang reopens only the fixed workspace
+through the existing connection-check path. Browser-process exit, unknown and
+future failure kinds still expose the existing reconnect flow. Reopening the
+workspace does not replay inference, input, a form or a command.
+
+The same task's serial Max correction, W7, started at 11:55:27 Pacific. It is
+implementing the already mapped startup connection, ordinary connection
+presence while Windows is locked with interactive control stopped, and a
+truthful unavailable window-inventory response. The chosen response consumes
+the bound request without storing a successful inventory; Safeharbor's existing
+unavailable-read path is compatible. Genuine successful zero-window inventory
+remains valid. These corrections and their affected regressions are pending
+the final source handoff; they are not represented as completed here.
+
+Read-only review of the selected Safeharbor source confirms its existing
+nonwaiting turn completion and failed accounting paths call exact-bound Stop.
+It clears a binding only after a matching stopped result and retains an
+unconfirmed identity for recovery. Waiting continuations intentionally retain
+their control task. No speculative replacement of that cleanup is included.
+The earlier owner report of persistent control still requires actual device
+acceptance or a matching trace; source review does not prove its incident cause.
+
+The five affected Windows checks will run on the final serial source, rather
+than repeating unchanged W3 checks before the remaining correction. Frank
+retains actual startup, locked-session, renderer, browser and Notepad testing.
+The version/private packet remains conditional on that corrected source and
+the reviewed compatible backend cut. No new installer or signing is claimed.
