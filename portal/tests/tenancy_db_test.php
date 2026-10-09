@@ -450,6 +450,8 @@ $ddl = [
         tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE customer_device_operations (id BIGINT PRIMARY KEY,
         tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE customer_device_access (id BIGINT PRIMARY KEY,
+        tenant_id INT NOT NULL) ENGINE=InnoDB",
     // Customer security receipts and installation fences participate in the complete owner
     // sweep. Their full schema is exercised by customer_security_orders_mysql_test.php.
     "CREATE TABLE customer_security_orders (id BIGINT PRIMARY KEY,
@@ -517,7 +519,7 @@ foreach (['customer_security_orders', 'customer_security_installations', 'custom
         && $securityOwners['foreign_owner_rows'] > 0);
     $pdo->exec("DELETE FROM $securityTable");
 }
-foreach (['customer_subject_access', 'customer_subject_access_events', 'agent_auto_updates'] as $accessTable) {
+foreach (['customer_subject_access', 'customer_subject_access_events', 'agent_auto_updates', 'customer_device_access'] as $accessTable) {
     $pdo->exec("INSERT INTO $accessTable (id,tenant_id) VALUES (1,2)");
     $accessOwners = mp_pool_preflight_snapshot($pdo);
     t('pool preflight SQL: retained foreign membership or audit prevents house rollback: ' . $accessTable,

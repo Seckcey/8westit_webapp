@@ -105,8 +105,14 @@ da_refused(fn() => $authority(array_replace($session, ['actor_scope_json' => jso
 da_refused(fn() => $authority(array_replace($session, ['actor_scope_json' => json_encode($viewer)])), 'Viewer gained native write authority');
 $rows = $dispatch($owner, 'device_access_list', ['device_reference' => $ref(1), 'after' => 0]);
 da_check(count($rows['items']) === 1 && !isset($rows['items'][0]['token']), 'Owner list leaked token');
+$secondLink = $dispatch($owner, 'device_access_create', ['device_reference' => $ref(1), 'request_key' => bin2hex(random_bytes(16))]);
+$secondGrant = $dispatch($employee, 'device_access_redeem', ['token' => $secondLink['token'], 'display_name' => 'Employee']);
+da_check($secondGrant['state'] === 'active', 'Separately issued link could not be accepted');
 $dispatch($owner, 'device_access_revoke', ['reference' => $grant['reference']]);
 da_check($list($employee)['items'] === [], 'Revocation did not remove computer');
+$revokedRows = $dispatch($owner, 'device_access_list', ['device_reference' => $ref(1), 'after' => 0]);
+da_check(array_column($revokedRows['items'], 'state') === ['revoked', 'revoked'], 'Another accepted link silently retained employee access');
+da_refused(fn() => $dispatch($employee, 'device_access_redeem', ['token' => $secondLink['token'], 'display_name' => 'Employee']), 'Second accepted link restored revoked access');
 da_refused(fn() => $authority($session), 'Revoked assignment retained native authority');
 da_refused(fn() => mp_co_agent($p, $bound($employee), $ref(1), $cfg['secret'], false), 'Revoked direct access allowed');
 da_refused(fn() => $dispatch($employee, 'device_access_redeem', $redeem), 'Redeem replay restored revoked grant');

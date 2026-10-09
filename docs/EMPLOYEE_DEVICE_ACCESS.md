@@ -27,7 +27,10 @@ execution preferences, Stop, recovery, unknown-result history, native elevation
 and account/device boundaries keep their established behavior. This feature
 does not add work-from-home remote access.
 
-Owners can revoke pending links and accepted assignments. Revocation removes
+Owners can revoke pending links and accepted assignments. Revoking accepted
+access closes every active grant for that exact employee and computer, including
+duplicate accepted links. Other employees and pending unclaimed links remain
+separate. Revocation removes
 the computer from the employee's list and blocks direct operation entry and
 subsequent native authority checks. It does not claim to undo work already
 delivered, stop an already running Windows process, or erase execution history.

@@ -71,8 +71,18 @@ function mp_da_dispatch(PDO $pdo, array $config, array $scope, string $action, a
                 // A moved device cannot be managed through the old customer grant.
                 mp_da_owned_agent($pdo, $s, (int)$row['agent_id']);
                 if ($row['revoked_at'] === null) {
-                    tenant_prepare($pdo, 'UPDATE customer_device_access SET revoked_at=? WHERE tenant_id=? AND id=?')
-                        ->execute([gmdate('Y-m-d H:i:s', $now), $s['tenant_id'], $row['id']]);
+                    if ($row['accepted_at'] !== null) {
+                        // "Revoke access" removes every active grant for this exact employee/computer,
+                        // including separately accepted links. Other employees and pending links remain distinct.
+                        tenant_prepare($pdo, 'UPDATE customer_device_access SET revoked_at=?
+                            WHERE tenant_id=? AND client_id=? AND customer_id=? AND agent_id=? AND identity_tenant_slug=?
+                              AND recipient_subject=? AND recipient_identity_tenant_slug=? AND accepted_at IS NOT NULL AND revoked_at IS NULL')
+                            ->execute([gmdate('Y-m-d H:i:s', $now), $s['tenant_id'], $s['client_id'], $s['customer_id'], $row['agent_id'],
+                                $row['identity_tenant_slug'], $row['recipient_subject'], $row['recipient_identity_tenant_slug']]);
+                    } else {
+                        tenant_prepare($pdo, 'UPDATE customer_device_access SET revoked_at=? WHERE tenant_id=? AND id=?')
+                            ->execute([gmdate('Y-m-d H:i:s', $now), $s['tenant_id'], $row['id']]);
+                    }
                     mp_cp_audit($pdo, $s, 'device_access_revoked', $row['reference']);
                     $row['revoked_at'] = gmdate('Y-m-d H:i:s', $now);
                 }
