@@ -351,6 +351,15 @@ namespace EightWest.Desktop
                 // the outstanding server read has its own finite expiry.
                 if (!exiting) status.Text = "The window could not be read yet. Westy can request a fresh view. Take control or Stop remains available.";
             }
+            catch (Exception error) when (!shutdown.IsCancellationRequested && CompanionLaunch.TaskEndReason(error) != null)
+            {
+                // The server replaced this task, or Windows left the default desktop,
+                // before its reply was delivered. End only this task, as the lease and
+                // desktop checks do. The pairing and signed-in chat stay connected.
+                if (!exiting && expected != null && gate.Matches(expected)) Stop(CompanionLaunch.TaskEndReason(error));
+                if (!exiting && deliveringResult)
+                    status.Text = "Computer control stopped. An action receipt could not be delivered; it has not been retried.";
+            }
             catch (Exception error) when (!shutdown.IsCancellationRequested && CompanionLaunch.TemporaryConnectionFailure(error))
             {
                 if (!exiting)
