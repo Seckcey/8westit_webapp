@@ -1,6 +1,75 @@
 # Private general-runtime signing admission
 
-## Current 1.26.12 private control-repair delivery
+## Current 1.26.13 closed preparation
+
+The [current policy](../agent/signing/private-acceptance-allowlist.json) binds
+Agent **1.26.13**, Companion **0.1.9** and MSI **1.26.13.0** to the following
+frozen source pair. All four authorization fields remain closed:
+`signingAuthorized=false`; `executionApproval`, `backendReadyReceipt` and
+`expiresAtUtc` are null. This is preparation, with runtime readiness, signing
+and delivery still pending.
+
+| Source | Retained historical baseline | Frozen candidate | Changed paths | Ancestry records / merges |
+|---|---|---|---:|---:|
+| Milepost | `054210ee23b012eebfc807793c1643bba8faf363` | `f068406c6e6f07df85d89f073384eee8e31776ea` | 210 | 124 / 29 |
+| Safeharbor | `e8009b62e9807296670f38727d4778f9d442bb51` | `d35c657a185e06d54d1012b87fe4fff8f0284a40` | 60 | 25 / 7 |
+
+The cuts add selected branding (Milepost #642 / Safeharbor #189), computer-clock
+context (#645 / #192), the control repairs in
+[Milepost #656](https://github.com/Seckcey/8westit_webapp/pull/656) and
+[Safeharbor #196](https://github.com/Seckcey/8_west_helpdesk/pull/196), and only the
+reviewed network-form encoding and CSV-export fixes in
+[#654](https://github.com/Seckcey/8westit_webapp/pull/654) and
+[#655](https://github.com/Seckcey/8westit_webapp/pull/655). Provider catalog,
+employee access, feedback and its schema changes, and unselected
+UID/cache/auth/JWKS/CI/private work are excluded. Current main is not a substitute
+for either frozen application cut.
+
+Per-file inventory hashes measure raw Git blobs. Full/native source archives use
+explicit `core.autocrlf=true` and `core.eol=crlf`, as required by the unchanged
+source verifier. Linux runtime bytes and Safeharbor's cache-stamped deployment
+artifact need their own comparison. Milepost's full archive is
+`608ed8b081ed6c761dd5d2f0702e18a16549922f53a78694b28b18b022d4c0c0`;
+its native archive is
+`c7a1813da27f19955a8445d810d333c0a2cb556b3a5e5c01763a4be65ee3e960`.
+Safeharbor's full archive is
+`e315739f2735cd6e31236857e304b56a2287385ed7a2247bb75b56cc0c876cf7`.
+The current-main verifier accepted the actual clean source and canonical archive
+bindings. Its exact deletion exception, passive-takeover absence requirements,
+independent inventory/ancestry checks and signing trust rules are unchanged.
+The receipt's ICO pin is the reviewed branding asset
+`453899ae368467c6576144ce9c5693e307d95769ce127877a0f3faa0214c5fff`;
+the actual `portal/public/assets/img/westy-avatar.png` pin remains unchanged.
+
+Source validation passed 271 portable desktop assertions, 14 Windows callback
+and notice assertions, 923 Agent assertions, 114 version guards, 317 Milepost
+control checks, and 529 Safeharbor control checks plus 37 replay checks. The
+Windows fixtures installed no system hooks and generated no real device input.
+The final documentation-only candidate correction leaves tested native trees
+unchanged. These are source checks, not installed-laptop or provider acceptance.
+
+Focused policy validation passed **233 assertions in both Windows PowerShell
+5.1 and PowerShell 7**. All **eight workflow checks** passed, including the
+unchanged **47 payload** and **44 runtime** checks. Previous version, source-pair
+and retired-attestor fixtures remain explicit negative cases. No signing,
+provider request or production operation ran during these checks.
+
+The new candidate attestor is `codex:local:01a11f44-bfa1-7f62-bed3-8f41e3ccfffc`.
+Safeharbor's planned actual schema observer is
+`codex:local:01a11f40-8335-72d3-a8b5-a2b34b48b6e3`; that observation must retain
+its own actual actor, source, time and protected proof. The old schema proof,
+provider results and material approval 62 retain their genuine identities and
+times. They must not be relabeled as fresh observations of this pair.
+
+The agreed release sequence is Safeharbor consumer/backend first, Milepost
+producer/backend next, then private native signing and delivery. Rollback
+restores the previous Milepost projection before reverting the Safeharbor
+consumer. Fresh runtime/configuration, in-flight work,
+artifact, scheduler, schema and readiness review remain with the app owners.
+Frankie owns installation and physical acceptance; the accepted backup is
+retained. Unknown job 4446 and uncertain execution history remain intact.
+
+## Latest delivered 1.26.12 private control-repair package
 
 Agent **1.26.12**, Companion **0.1.8** and MSI **1.26.12.0** identify the signed
 private repair for 8WV-FRANKIE. Native `359a3a9d` is frozen `03ef3a0f` plus the reviewed
