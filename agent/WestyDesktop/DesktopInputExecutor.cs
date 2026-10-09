@@ -35,7 +35,20 @@ namespace EightWest.Desktop
         }
         public Task<bool> ReviewRequired(DesktopAction action, DesktopObservation observation)
         {
-            return observer.Reads.Run(allowed => !allowed() || RequiresHumanReview(action, observation),
+            return observer.Reads.Run(allowed =>
+                {
+                    if (!allowed()) throw new InvalidOperationException("observation_cancelled");
+                    if (action.contract == DesktopContract.ControlVersion) return action.review_decision != "ordinary";
+                    try
+                    {
+                        var json = DesktopReadWorker.Serializer();
+                        return json.Deserialize<bool>(DesktopReadProcess.Run(json.Serialize(new DesktopReadRequest {
+                            operation = "review", action = action, observation = new DesktopObservation {
+                                process_id = observation.process_id, left = observation.left, top = observation.top } }), allowed));
+                    }
+                    catch (Exception error) when (DesktopActionPreparation.ReadFailure(error) != null) { throw; }
+                    catch { return true; } // Keep the legacy unavailable-review result.
+                },
                 () => gate.Grant?.epoch == action.epoch && gate.CanObserve(DesktopContract.Now));
         }
 

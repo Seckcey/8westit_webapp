@@ -36,6 +36,7 @@ namespace EightWest.Desktop
         private DesktopObservation lastObservation;
         private DesktopWindowInventory lastInventory;
         private bool connected, polling, exiting, checkingLease, connecting, chatFailed;
+        private bool desktopActionInFlight;
         private string declinedTask;
         private readonly ShellPolicy shellPolicy = ShellPolicy.Load();
         private readonly ShellJournal shellJournal = new ShellJournal(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "8WestIT", "Westy", "ShellReceipts"));
@@ -101,6 +102,7 @@ namespace EightWest.Desktop
             if (shellCommand != null) { await CheckShellLease(); return; }
             if (!connected || !gate.Active || checkingLease || shutdown.IsCancellationRequested) return;
             var expected = gate.Grant;
+            var recoveryRevision = gate.ConnectionRevision;
             checkingLease = true;
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token))
             {
@@ -116,10 +118,18 @@ namespace EightWest.Desktop
                     if (reply.state == "stopped") { Stop("stopped"); return; }
                     if (reply.state != "active" || expected == null
                         || reply.task_id != expected.task_id || reply.epoch != expected.epoch)
-                        Stop("session_unavailable");
+                    { Stop("session_unavailable"); return; }
+                    if (gate.ConnectionInterrupted && gate.RestoreConnection(expected, DesktopContract.Now, recoveryRevision))
+                    {
+                        connectionInterrupted = false; status.Text = PhysicalInputControl.Notice;
+                        CompanionDiagnostics.Record("lease", "recovered", expected.task_id);
+                    }
                 }
-                catch
+                catch (Exception error) when (!shutdown.IsCancellationRequested && CompanionLaunch.TemporaryConnectionFailure(error))
+                { RecoverDesktopConnection(expected, error, "lease"); }
+                catch (Exception error)
                 {
+                    CompanionDiagnostics.Record("lease", "task_stopped", expected?.task_id, error);
                     var current = gate.Grant;
                     if (!exiting && expected != null && current?.task_id == expected.task_id && current?.epoch == expected.epoch)
                         Stop("connection_lost");
@@ -279,8 +289,12 @@ namespace EightWest.Desktop
             var deliveringResult = false;
             try
             {
-                if (gate.Active && !gate.CanObserve(DesktopContract.Now)) Stop("task_expired");
+                if (gate.Grant != null && gate.Grant.expires_at <= DesktopContract.Now) Stop("task_expired");
                 if (gate.Active && !DesktopObserver.IsDefaultDesktop()) Stop("desktop_locked");
+                // Resume only through an exact active lease. A presence response
+                // or an old poll cannot restore input after an interruption.
+                if (gate.ConnectionInterrupted) return;
+                expected = gate.Grant;
                 var reply = await transport.Send("poll", new { clock_version = 1 }, shutdown.Token);
                 if (exiting || !connected) return;
                 if (reply.state == "revoked" || reply.state == "expired")
@@ -327,6 +341,7 @@ namespace EightWest.Desktop
                 }
                 if (reply.action != null && gate.CanObserve(DesktopContract.Now))
                 {
+                    desktopActionInFlight = true;
                     var action = reply.action;
                     if (action.contract == DesktopContract.ControlVersion && action.kind == "launch")
                     {
@@ -405,16 +420,31 @@ namespace EightWest.Desktop
             }
             catch (Exception error) when (!shutdown.IsCancellationRequested && CompanionLaunch.TemporaryConnectionFailure(error))
             {
-                if (!exiting)
-                {
-                    // An in-flight desktop action keeps its existing receipt/Stop
-                    // boundary. A failed poll does not discard the login or pause
-                    // all future authorized work on the device.
-                    gate.Stop("connection_lost"); connectionInterrupted = true; UpdateIdleStatus();
-                }
+                RecoverDesktopConnection(expected, error, deliveringResult ? "result" : "poll");
             }
-            catch (Exception error) { if (!exiting) Disconnect(error.Message); }
-            finally { polling = false; if (!exiting) UpdateConnect(); }
+            catch (Exception error)
+            {
+                CompanionDiagnostics.Record("poll", "disconnected", expected?.task_id, error);
+                if (!exiting) Disconnect(error.Message);
+            }
+            finally { desktopActionInFlight = false; polling = false; if (!exiting) UpdateConnect(); }
+        }
+
+        private void RecoverDesktopConnection(DesktopGrant expected, Exception error, string operation)
+        {
+            if (exiting || expected != null && !gate.Matches(expected)) return;
+            CompanionDiagnostics.Record(operation, desktopActionInFlight ? "action_interrupted" : "connection_interrupted", expected?.task_id, error);
+            connectionInterrupted = true;
+            // Never resume a partially delivered action or replay its result.
+            // Only observation/presence failures take the recoverable path.
+            if (desktopActionInFlight) { Stop("connection_lost"); return; }
+            if (gate.InterruptConnection(expected))
+            {
+                executor.ReleaseKeys(expected.epoch);
+                lastObservation = null; lastInventory = null;
+                status.Text = "Connection interrupted. Westy is checking this task's connection. Take control or Stop remains available.";
+            }
+            else UpdateIdleStatus();
         }
 
         private async Task Consent(DesktopGrant grant)
