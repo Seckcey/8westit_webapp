@@ -115,6 +115,29 @@ input, **not** that the requested task succeeded. The orchestrator verifies the
 post-action state before telling the user it succeeded. `unknown` is never
 automatically retried. Tool-call/result correlation stays in the server ledger.
 
+The native 1.26.14 candidate qualifies text delivery with local editor readback.
+`executed` with no reason confirms the requested text in the available readback;
+`executed` with `text_not_confirmed` means all input was sent but readback was
+unavailable, and `text_mismatch` means input was sent but the expected text was
+not confirmed. These receipts do not establish completion of the whole task.
+Partial insertion remains `unknown` with `input_not_confirmed`; an explicit Stop
+during delivery remains unknown. Neither result causes automatic retyping.
+Editor content remains on the device; only the verification outcome is reported.
+
+Before claiming input, a newly launched process can be given a bounded readiness
+wait of at most two seconds within the action's existing validity period.
+`target_not_ready` refuses input when that wait expires. Read-slot contention
+gets one bounded wait within the same total 2.5-second read budget. The owning
+read alone releases its slot; timed-out reads are not replaced by overlapping
+captures. `observation_busy`, `observation_timeout` and `observation_cancelled`
+can describe unavailable observations or refused preflight actions. A fresh
+unavailable view preserves its actual reason. Failed post-action capture is
+reported as absent observation with `post_observation_unavailable`.
+
+Safeharbor's paired consumer preserves an optional `action_reason` separately
+from observation and fallback context. Deploy that compatible consumer before
+the candidate native producer. See [candidate review and limits](WESTY_NATIVE_REVIEW_1_26_14.md).
+
 ## Native grant and consent
 
 A server grant contains the contract/session/task/conversation/origin/epoch,
