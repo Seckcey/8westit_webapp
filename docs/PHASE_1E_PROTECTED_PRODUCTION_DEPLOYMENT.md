@@ -1,5 +1,70 @@
 # Phase 1E — Protected GitHub Production Deployment
 
+## Fixed Westy 1.26.13 backend recipe
+
+`.github/workflows/deploy-westy-12613-backend.yml` is a manual, current-main-controlled
+recipe for the reviewed selected backend cut. It does not establish that the cut is
+deployed or that private native signing or installation has occurred. The general
+`deploy-production.yml` workflow and all its executable gates remain unchanged.
+
+| Direction | Required current backend | Target backend | Baseline / changed / deleted files |
+|---|---|---|---|
+| Forward | `cc25a818ba03312d7dd0880b247db24904cf0d1f` | `f068406c6e6f07df85d89f073384eee8e31776ea` | 445 / 13 / 0 |
+| Rollback | `f068406c6e6f07df85d89f073384eee8e31776ea` | `cc25a818ba03312d7dd0880b247db24904cf0d1f` | 449 / 9 / 4 |
+
+The workflow accepts only `expected_main_sha`, the fixed direction, `audit` or
+`deploy` (default `audit`), and the existing deployment confirmation. It accepts no
+candidate ref, arbitrary path, migration, adoption, recovery or remote command.
+The controller SHA must be the run's `github.sha` and the authenticated current
+main tip, with the latest completed push CI successful. The fixed artifact's
+target is checked independently; it is never substituted for that controller SHA.
+
+Both jobs use pinned checkouts with no persisted credentials. They execute the
+release tools and source checker from the trusted main checkout. Before building,
+and again in the protected job before SSH setup, the workflow checks the actual
+clean `f068406c6e6f07df85d89f073384eee8e31776ea` candidate with the existing full
+source inventory, ancestry, blob/mode and canonical archive checks. The reviewed
+Safeharbor binding must remain `d35c657a185e06d54d1012b87fe4fff8f0284a40`.
+This uses only the source-checking functions; private signing admission and its
+four authorization fields do not grant backend deployment permission. A later
+change to the trusted source policy closes this recipe until it is reviewed again.
+Actual Safeharbor runtime verification remains its release owner's responsibility.
+
+The unchanged builder reads fixed Git objects and emits only the reviewed portal
+delta. `tools/deploy/verify_westy_12613_backend.sh` checks both tuples against
+literal SHA-256 pins for all three manifests, exact counts, strict metadata, the
+complete regular-file payload, byte hashes and sizes, and approved Git modes.
+Archive permissions are neutralized during safe capped extraction; the unchanged
+receiver applies the pinned manifest modes. Only the same-run archive and detached
+checksum pass between jobs. Each new build records its actual creation time and
+archive hash; historical local archive hashes are not reused as a new run's receipt.
+
+The protected job repeats the current-main/latest-CI gate, source proof, artifact
+checks and existing `DEPLOY MILEPOST PRODUCTION` confirmation before writing SSH
+secrets. It uses the same `milepost-production` environment, branch restriction,
+read-only token, pinned host keys, shared `milepost-production-deployment` concurrency
+group and fixed `milepost-audit`/`milepost-deploy` receiver. The current private
+repository plan has no required-reviewer environment protection; do not describe
+this as an independent human approval gate.
+
+The release owner must first retain a successful read-only audit for the chosen
+direction and current controller, review its actual run artifact, and establish
+a fresh safe window with the app owners. Source CI and a momentary idle preflight
+are not a production window. Forward order is verified Safeharbor `d35c657`
+consumer, then Milepost `f068406` producer, then separately authorized private
+signing/delivery and Frankie's installation. Reverse order is Milepost `cc25a81`
+before Safeharbor `e50ad51`. Preserve unknown job results; do not clear or replay
+job 4446 to create a window.
+
+Existing receiver controls still require the complete expected runtime baseline,
+unchanged protected configuration, deployment and pilot locks, PHP lint, atomic
+file/state handling, graceful Apache reload, HTTPS health and rollback evidence.
+An abort restores files/state; if reload already occurred, that restoration alone
+does not prove the restored PHP runtime is active. The release owner must perform
+the established approved reload/health recovery. This source recipe authorizes no
+extra backup, schema change, provider call, scheduler mutation, device action or
+fleet release.
+
 > **Standing safe-deployment authorization (Frankie, 2026-09-09).** The assistant may merge and
 > dispatch safe releases within the requested scope without another approval prompt, following
 > the [current workflow rules](../CLAUDE.md#workflow-and-approval-gates). Required tests and exact-main

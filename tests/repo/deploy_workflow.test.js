@@ -3,7 +3,7 @@
 /**
  * PRODUCTION DEPLOYMENT WORKFLOW GUARD — Phase 1E (test-only).
  *
- * `.github/workflows/deploy-production.yml` is the ONLY file that can deploy to production. This guard
+ * `.github/workflows/deploy-production.yml` is the general main deployment workflow. This guard
  * enforces its trust model on every run: manual-only, main-only, the exact protected environment,
  * environment secrets confined to the deploy job, read-only permissions, exact-SHA + green-push-CI gates,
  * pinned actions, strict SSH, a restricted receiver protocol, no untrusted shell interpolation, no
