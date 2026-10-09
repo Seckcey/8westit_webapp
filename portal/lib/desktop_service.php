@@ -116,6 +116,10 @@ function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvi
                     ->execute([$input['request_key'],gmdate('Y-m-d H:i:s',time()+30),$session['tenant_id'],$session['session_id']]);
                 if($action==='windows')tenant_query($pdo,'UPDATE desktop_interactive_sessions SET last_observation_json=? WHERE tenant_id=? AND session_id=?',
                     [json_encode(['request_kind'=>'windows'],JSON_THROW_ON_ERROR),$session['tenant_id'],$session['session_id']]);
+                // A windows request that ended without an inventory leaves only its request_kind marker
+                // (real observations never carry one). Clear it so observe is not routed as windows.
+                if($action==='observe'&&($oldMetadata['request_kind']??null)==='windows')tenant_query($pdo,'UPDATE desktop_interactive_sessions SET last_observation_json=NULL WHERE tenant_id=? AND session_id=?',
+                    [$session['tenant_id'],$session['session_id']]);
                 desktop_event($pdo,$session,'observation_requested',['request_key'=>$input['request_key']]);
             }
             return ['request_key'=>$input['request_key'],'state'=>'pending'];
