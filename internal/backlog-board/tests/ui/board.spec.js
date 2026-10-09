@@ -9,6 +9,41 @@ test.beforeEach(async ({ context }) => { owner = `synthetic-ui-${crypto.randomUU
 async function shared(page) { return (await (await page.request.get('/api/plan')).json()).plan; }
 async function openEdit(page, id) { await card(page, id).click(); await details(page).getByRole('button', { name: 'Edit task', exact: true }).click(); }
 
+test('calendar schedules, reschedules and clears shared tasks, with filters and mobile agenda', async ({ page }) => {
+  await page.goto('/'); await openEdit(page, 'MP-PRE-005');
+  await page.getByLabel('Planned date').fill('2026-10-12'); await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(details(page)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Calendar view' }).click(); await page.getByLabel('Jump to month').fill('2026-10');
+  const agenda = page.getByRole('region', { name: 'Month agenda' });
+  await expect(agenda).toContainText('Oct 12, 2026');
+  await agenda.locator('[data-item-id="MP-PRE-005"]').click(); await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+  await page.getByLabel('Planned date').fill('2026-11-01'); await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(details(page)).toHaveCount(0); await page.getByRole('button', { name: 'Next month' }).click();
+  await expect(agenda).toContainText('Nov 1, 2026');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(agenda.locator('[data-item-id="MP-PRE-005"]')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: 'test-results/calendar-mobile.png', fullPage: true });
+  await agenda.locator('[data-item-id="MP-PRE-005"]').click(); await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+  await page.getByRole('button', { name: 'Clear planned date' }).click(); await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(details(page)).toHaveCount(0); await expect(page.getByRole('region', { name: 'Unscheduled tasks' }).locator('[data-item-id="MP-PRE-005"]')).toBeVisible();
+  expect((await shared(page)).overrides['MP-PRE-005'].scheduledDate).toBe('');
+});
+
+test('calendar reload and different device timezone keep the date and filters use same tasks', async ({ page, browser }) => {
+  await page.goto('/'); await openEdit(page, 'MP-PRE-005'); await page.getByLabel('Planned date').fill('2026-10-12');
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click(); await expect(details(page)).toHaveCount(0);
+  const context = await browser.newContext({ timezoneId: 'Asia/Tokyo', extraHTTPHeaders: { 'oai-authenticated-user-id': owner } });
+  try {
+    const other = await context.newPage(); await other.goto('/'); await other.getByRole('button', { name: 'Calendar view' }).click(); await other.getByLabel('Jump to month').fill('2026-10');
+    await expect(other.getByRole('region', { name: 'Month agenda' })).toContainText('Oct 12, 2026');
+    await other.screenshot({ path: 'test-results/calendar-desktop.png', fullPage: true });
+    await other.getByRole('searchbox').first().fill('no matching task ever');
+    await expect(other.getByRole('region', { name: 'Month agenda' })).toContainText('No tasks scheduled');
+    await expect(other.locator('.calendar-task')).toHaveCount(0);
+  } finally { await context.close(); }
+});
+
 test('an account change cannot save an open draft into another account', async ({ page, context }) => {
   await page.goto('/'); await openEdit(page, 'MP-PRE-005'); await page.getByLabel('Notes', { exact: true }).fill('Original account draft');
   await context.setExtraHTTPHeaders({ 'oai-authenticated-user-id': `other-${owner}` });

@@ -1,7 +1,8 @@
 import { validatePlan } from './model.js';
 import { seedItems } from './data/seed.js';
+import { preserveOmittedDates } from './calendar.js';
 
-const fields = ['status', 'priority', 'owner', 'next', 'notes', 'dependencies'];
+const fields = ['status', 'priority', 'owner', 'next', 'notes', 'dependencies', 'scheduledDate'];
 export const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const clone = value => structuredClone(value);
 const has = (object, key) => Object.hasOwn(object, key);
@@ -9,6 +10,7 @@ const has = (object, key) => Object.hasOwn(object, key);
 // Import has no common baseline. Omitted records/fields can never mean deletion.
 export function reviewImport(current, incoming, makeId = () => `LOCAL-${crypto.randomUUID()}`) {
   validatePlan(current); validatePlan(incoming);
+  incoming = preserveOmittedDates(incoming, { overrides: {}, custom: current.custom });
   const rows = [], mapping = {};
   const currentCustom = new Map(current.custom.map(item => [item.id, item]));
   const collisions = new Set(incoming.custom.filter(item => currentCustom.has(item.id) && !same(item, currentCustom.get(item.id))).map(item => item.id));
@@ -70,9 +72,9 @@ export function reviewEdit(base, desired, current) {
       const before = base.overrides[id]?.[field], after = desired.overrides[id]?.[field], latest = current.overrides[id]?.[field];
       // The existing form materializes every field. An unchanged starting value
       // is not a new local edit merely because it was previously implicit.
-      if (before === undefined && after !== undefined && same(after, seedItems.find(item => item.id === id)?.[field])) continue;
+      if (before === undefined && after !== undefined && same(after, field === 'scheduledDate' ? '' : seedItems.find(item => item.id === id)?.[field])) continue;
       if (same(before, after) || same(after, latest)) continue;
-      const starting = seedItems.find(item => item.id === id)?.[field];
+      const starting = field === 'scheduledDate' ? '' : seedItems.find(item => item.id === id)?.[field];
       const conflict = !same(before === undefined ? starting : before, latest === undefined ? starting : latest);
       rows.push({ key: `override:${id}:${field}`, kind: 'override', id, field, current: latest, incoming: after, conflict, choice: conflict ? '' : 'incoming' });
     }
@@ -86,6 +88,7 @@ export function reviewEdit(base, desired, current) {
       rows.push({ key: `custom:${item.id}`, kind: 'custom', id: item.id, current: latest, incoming: item, conflict: Boolean(latest), choice: latest ? '' : 'incoming' });
     } else {
       for (const field of ['app', 'title', 'outcome', ...fields]) {
+        if (field === 'scheduledDate' && before[field] === undefined && item[field] === '') continue;
         if (same(before[field], item[field]) || same(latest[field], item[field])) continue;
         rows.push({ key: `field:${item.id}:${field}`, kind: 'field', id: item.id, field, current: latest[field], incoming: item[field], conflict: !same(before[field], latest[field]), choice: same(before[field], latest[field]) ? 'incoming' : '' });
       }

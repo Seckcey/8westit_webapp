@@ -1,5 +1,29 @@
 # Internal four-app backlog board
 
+## Current shared Site and calendar update
+
+Shared saving is live at https://eight-west-suite-backlog.sugarydaisy2.chatgpt.site
+in owner-private Site version 3 (October 8, 2026), Site source
+`bd62d68ec8b5a2e353f64a9f46ea2bc64d25e1bd`, deployment
+`appgdep_6ac83cfd16888191a4bcd7c4575629ed` succeeded. D1 binding `DB` and
+`backlog_revisions` were verified. This supersedes the historical pending-release
+wording below; actual signed-in cross-device acceptance remains a separate tier.
+
+The calendar candidate adds a month view, month agenda and unscheduled tasks to
+the same board, filters, task details and shared plan. See
+[the calendar guide](IT365_TASK_CALENDAR.md) for scheduling and superintendent
+access. No database migration, historical rewrite, task seeding, device execution
+or recurring automation is part of this update. Calendar publication follows
+normal review and merge; a source merge alone is not a live-release receipt.
+
+Worker `01a11e50-f683-7953-be97-00f1d122b8ae` owns calendar source in isolated
+`2d88`, branch `codex/suite-task-calendar`. The suite superintendent deliberately
+handed its bounded calendar source/private publication lane to the Milepost
+coordinator, who acknowledged delegation to this actual bound worker. The
+coordinator owns GitHub integration. The root retains factual board upkeep and
+receives the usage handoff and publication lane back after delivery.
+
+
 ## Shared-saving candidate — publication authorized, release pending
 
 The new candidate keeps the existing private Site and its reviewed React board.

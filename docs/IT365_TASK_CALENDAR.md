@@ -1,0 +1,101 @@
+# Suite task calendar
+
+Calendar candidate for the existing [private shared board](https://eight-west-suite-backlog.sugarydaisy2.chatgpt.site).
+Publication and signed-in acceptance are reported separately from source validation.
+
+## Use the calendar
+
+1. Open the Site and sign in with the same ChatGPT account that owns the board.
+2. Choose **Calendar** beside Board and List. App, search, priority, progress and
+   responsible-person filters apply to every view. Use the arrows, **This month**
+   or **Jump to month** to navigate. The agenda lists that month's tasks; the
+   unscheduled list includes matching tasks without a date.
+3. Open an original or added task, choose **Edit task**, set **Planned date** and
+   save. Change that date to reschedule. **Clear planned date**, then save, returns
+   it to Unscheduled. New tasks are unscheduled unless a date is chosen.
+4. Refresh the shared plan to see another session's updates. A stale save offers
+   a review; competing dates require a choice. Unrelated edits are retained.
+   If a save's result is unknown, keep the draft and use **Check this save**.
+
+Dates are all-day planning dates in **America/Los_Angeles (Pacific time)**. There
+is no hour, notification, job or execution trigger. Today follows Pacific time,
+including daylight-saving changes. A chosen date remains the same calendar day
+in every browser timezone. Scheduling does not change task progress, evidence,
+acceptance, worker ownership or authorization to execute work.
+
+## Superintendent access
+
+The signed-in browser supports the complete scheduling flow above. The calendar
+also provides two narrow tools through the existing Site's private plugin:
+
+| Tool | Use |
+| --- | --- |
+| `list_tasks` | Read task IDs, names, apps, owners, progress, priorities, dates, timezone and current revision. Optional app, status, date range and unscheduled filters. App filters include related apps just as the UI does. |
+| `schedule_task` | Set, reschedule or clear one existing task's date. Requires taskId, scheduledDate, expectedRevision and a UUID operationId. |
+
+After publication, use the native Site plugin returned by Sites. If needed, open
+**Plugins → Personal → Created by you**, select the Site plugin and choose
+**Install** or **Connect**. Use the same owner account. No password, token,
+user-ID override, custom OAuth setup or additional public access is needed.
+An installed plugin is not proof of working access: verify with an authenticated
+`list_tasks` call before claiming that the superintendent can use the tools.
+If connection needs Frankie, the browser remains the supported scheduling path.
+
+Read `list_tasks` before scheduling and use its exact `revision` as
+`expectedRevision`. Pass a fresh UUID `operationId` for each new change and a
+literal `YYYY-MM-DD` date; an empty string clears it. If a result is uncertain,
+retry **the same arguments and operationId** to obtain the existing receipt.
+Do not generate a new operation or assume failure. A retry returns the latest
+calendar plus the earlier receipt, so it cannot move the plan backward.
+For `conflict`, read again, review what changed and use a new operation only when
+the intended change still applies. `operation_reused` means that operation ID
+was used with different arguments. There is no force-overwrite tool.
+
+## Compatibility and preservation
+
+The optional `scheduledDate` field extends planning format 1 without changing
+the source snapshot, thirteen original requirements or database schema. Existing
+plans, imports, pending requests and tasks lacking the field remain valid and
+display as unscheduled. Impossible dates and timestamps are rejected; supported
+dates run from 1900-01-01 through 9999-12-31.
+
+Older API callers and imported task records omit dates. Their omissions preserve
+dates already saved; an explicit empty string clears a date. Import review never
+interprets omitted tasks or original-task fields as deletion. Choosing an older
+custom task's incoming version retains its shared date if the older record lacks
+one. Explicit differing dates follow the existing import conflict choices.
+Resetting an original task's edits explicitly clears a scheduled date too.
+
+Both API and MCP use the same owner-scoped, append-only revisions, conditional
+insert and operation receipts. MCP accepts only the Sites dispatcher's trusted
+authenticated identity, never a caller-selected account. The owner-private
+audience remains enforced by Sites. Tool discovery contains no plan data. The
+stateless POST `/mcp` supports initialize, ping, tools/list and tools/call; it
+does not provide generic database or plan replacement access. Browser API saves
+retain same-origin checks; MCP accepts authenticated OAuth calls without a
+browser Origin and rejects a foreign Origin when supplied. Missing identity is
+401. No service credential manufactures a user identity.
+
+Existing migration files, user rows, imports and revision history remain intact.
+No production synthetic task/date is created for testing. Rollback must preserve
+the database and use a calendar-compatible reader: the historical version 3
+validator predates date fields and cannot read a plan containing them.
+
+## Validation
+
+Focused coverage includes calendar dates and leap years, Pacific midnight/DST,
+old-plan compatibility, import omission preservation, schedule/reschedule/clear,
+reset, same-field conflicts, different-field merges, owner isolation, MCP
+discovery/validation, exact retry receipts, simultaneous browser/MCP updates,
+second-device timezone, filters and mobile layout. Server and browser tests run
+with synthetic D1 data in a task-specific Coastline container. No laptop,
+provider, installer or production application tests belong to this change.
+
+Validation on October 8, 2026: **54 passed** (27 model/merge/storage, 13
+Worker/API/MCP and 14 browser checks), plus the production build and diff check.
+The exact candidate was tested on verified `ssh coastline` in
+`/srv/8west/tests/calendar-01a11e50`; both task QA containers were stopped and
+removed after their outputs were retained. No host port, persistent test volume
+or desktop container was used. The initial reset regression was fixed and the
+entire board suite passed on the final source. Dependencies and lockfile are
+unchanged. The original data and applied migrations have no diff.
