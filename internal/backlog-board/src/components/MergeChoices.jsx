@@ -1,7 +1,7 @@
 import React from 'react';
 import { seedItems } from '../data/seed.js';
 import { titleFor } from '../presentation.js';
-const labels = { status: 'Progress', priority: 'Priority', owner: 'Responsible person', next: 'Next step', notes: 'Notes', dependencies: 'Waiting on', title: 'Task name', outcome: 'Desired result', app: 'App' };
+const labels = { scheduledDate: 'Planned date', status: 'Progress', priority: 'Priority', owner: 'Responsible person', next: 'Next step', notes: 'Notes', dependencies: 'Waiting on', title: 'Task name', outcome: 'Desired result', app: 'App' };
 const display = value => value === undefined ? 'Starting plan / no saved value' : typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value || '(empty)');
 export default function MergeChoices({ review, choices, setChoices, importing = false }) {
   if (!review.rows.length) return <p>This plan is already represented in the shared board. No changes are needed.</p>;

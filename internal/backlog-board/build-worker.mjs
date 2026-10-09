@@ -18,12 +18,12 @@ await collect('dist/client'); assets['/'] = assets['/index.html'];
 await build({ entryPoints: ['server/worker.js'], outfile: 'dist/server/index.js', bundle: true, format: 'esm', platform: 'browser', target: 'es2022', plugins: [{ name: 'board-assets', setup(builder) { builder.onResolve({ filter: /^board-assets$/ }, () => ({ path: 'board-assets', namespace: 'board' })); builder.onLoad({ filter: /.*/, namespace: 'board' }, () => ({ contents: `export const assets = ${JSON.stringify(assets)}`, loader: 'js' })); } }] });
 await mkdir('dist/.openai', { recursive: true });
 // No Site identity here. The sole publisher preserves it in the managed checkout.
-let hosting = { d1: 'DB', r2: null };
+let hosting = { d1: 'DB', r2: null, capabilities: ['mcp'] };
 try {
   const source = JSON.parse(await readFile('.openai/hosting.json', 'utf8'));
   if (source.static) throw new Error('Publisher must deliberately convert the same Site from static to Worker mode.');
   if (source.d1 !== 'DB') throw new Error('The Worker requires the logical DB binding.');
-  hosting = source;
+  hosting = { ...source, capabilities: [...new Set([...(source.capabilities || []), 'mcp'])] };
 } catch (error) { if (error.code !== 'ENOENT') throw error; }
 await writeFile('dist/.openai/hosting.json', JSON.stringify(hosting) + '\n');
 await cp('drizzle', 'dist/.openai/drizzle', { recursive: true });
