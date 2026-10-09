@@ -1,5 +1,10 @@
 # Phase 1E — Protected GitHub Production Deployment
 
+The [October 9 migration-tooling corrections](deployment/MIGRATION_TOOLING_2026_10_09.md)
+describe generated-expression certification and the older jobs-ENUM applier's
+pre-ALTER compatibility check. They do not apply a migration; the unchanged shell
+wrapper's before-backup behavior remains a separate open item.
+
 ## Fixed Westy 1.26.13 backend recipe
 
 `.github/workflows/deploy-westy-12613-backend.yml` is a manual, current-main-controlled
