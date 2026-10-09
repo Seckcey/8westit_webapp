@@ -202,3 +202,7 @@ reviewed. Source preparation does not establish deployment, provider readiness,
 signing or laptop acceptance. Existing unknown execution history and job 4446
 are preserved. The accepted backup and Frank's installation and testing remain
 the release agreement.
+
+The final-head database and mobile CI attempts stopped during container initialization because Docker Hub rate-limited the hosted runners; their application tests did not run. The same packet worker made only two MySQL image registry-prefix changes and the matching existing workflow assertion under the acknowledged three-hunk grant. MySQL 8.0.46 and the full original image digest, test steps, health checks, permissions and deadlines remain unchanged. All 32 existing workflow checks passed. Main independently verified every other byte was preserved and integrated the frozen worker commit 8f025d0516983ff874407bd72787411d7e8582e7 unchanged.
+
+The Google-hosted cache resolved the exact pinned image in an actual read-only Coastline observation. Cache persistence and direct-reference availability are not guaranteed; actual normal GitHub CI must prove the route before merge. This CI-only recovery does not change the reviewed Claude Companion implementation, functional source d749cd03674e7a13982296f28c5155f323fd67e4, Safeharbor source c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0, measured release artifacts or closed signing authorization. Google cache guidance: https://docs.cloud.google.com/artifact-registry/docs/pull-cached-dockerhub-images.
