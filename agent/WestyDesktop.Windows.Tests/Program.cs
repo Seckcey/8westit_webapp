@@ -89,8 +89,97 @@ internal static class Program
                 Capture(window, Path.Combine(args[0], "westy-reconnect.png"));
             }
         }
+        ReachableCases();
+        PlacementCases();
         Console.WriteLine("PASS " + assertions + " Windows companion launch assertions");
         return 0;
+    }
+
+    // The pure placement rule with synthetic work areas, so monitor removal,
+    // offsets, negative coordinates and taskbar sides need no real hardware.
+    private static void ReachableCases()
+    {
+        var minimum = new Size(360, 480);
+        var primary = new Rectangle(0, 0, 1920, 1040);
+        Func<Rectangle, Rectangle[], Rectangle, Rectangle> reach = (window, areas, nearest)
+            => CompanionWindow.Reachable(window, 31, minimum, areas, nearest);
+        Check(reach(new Rectangle(700, -500, 436, 679), new[] { primary }, primary) == new Rectangle(700, 0, 436, 679),
+            "a window left on a removed upper monitor moves straight down into the remaining work area");
+        var lower = new Rectangle(1920, 300, 1280, 984);
+        Check(reach(new Rectangle(2000, 100, 436, 679), new[] { primary, lower }, lower) == new Rectangle(2000, 300, 436, 679),
+            "a caption above a lower-offset monitor's work area moves into that monitor");
+        Check(reach(new Rectangle(2000, 400, 436, 679), new[] { primary, lower }, lower) == new Rectangle(2000, 400, 436, 679),
+            "a reachable caption on a lower-offset monitor is kept");
+        var leftMonitor = new Rectangle(-1920, 0, 1920, 1040);
+        Check(reach(new Rectangle(-1500, 100, 436, 679), new[] { leftMonitor, primary }, leftMonitor) == new Rectangle(-1500, 100, 436, 679)
+            && reach(new Rectangle(-1500, -200, 436, 679), new[] { leftMonitor, primary }, leftMonitor) == new Rectangle(-1500, 0, 436, 679),
+            "negative virtual coordinates are kept when reachable and corrected when not");
+        var topTaskbar = new Rectangle(0, 40, 1920, 1040);
+        Check(reach(new Rectangle(100, 10, 436, 679), new[] { topTaskbar }, topTaskbar) == new Rectangle(100, 40, 436, 679),
+            "a caption under a top taskbar moves below it");
+        var leftTaskbar = new Rectangle(60, 0, 1860, 1080);
+        Check(reach(new Rectangle(20, 100, 436, 679), new[] { leftTaskbar }, leftTaskbar) == new Rectangle(60, 100, 436, 679),
+            "a caption under a left taskbar moves beside it");
+        var right = new Rectangle(1920, 0, 1920, 1040);
+        Check(reach(new Rectangle(1700, 100, 436, 679), new[] { primary, right }, primary) == new Rectangle(1700, 100, 436, 679),
+            "a caption straddling two monitors with both ends reachable is kept");
+        var shorter = new Rectangle(1920, 0, 1280, 700);
+        Check(reach(new Rectangle(1800, 690, 436, 300), new[] { primary, shorter }, primary) == new Rectangle(1484, 690, 436, 300),
+            "a close button over the gap below a shorter monitor is brought back into reach");
+        Check(reach(new Rectangle(100, 10, 500, 1300), new[] { primary }, primary) == new Rectangle(100, 10, 500, 1300),
+            "a reachable caption keeps the user's size even when taller than the work area");
+        Check(reach(new Rectangle(100, -20, 500, 1300), new[] { primary }, primary) == new Rectangle(100, 0, 500, 1040),
+            "only a dimension larger than the work area shrinks, then the window shifts inside");
+        var tiny = new Rectangle(0, 0, 300, 400);
+        Check(reach(new Rectangle(50, -50, 400, 500), new[] { tiny }, tiny) == new Rectangle(0, 0, 360, 480),
+            "a work area smaller than the minimum size keeps the top-left corner in reach");
+        Check(CompanionWindow.Reachable(new Rectangle(-7, 0, 974, 1047), 31, minimum, new[] { primary }, primary, 8)
+            == new Rectangle(-7, 0, 974, 1047), "a snapped or edge-flush window's invisible resize border does not count against its caption");
+    }
+
+    // Real window placements on this machine's own work area, through the
+    // production restore and reopen paths, on a separate window instance.
+    private static void PlacementCases()
+    {
+        using (var window = new CompanionWindow())
+        {
+            window.Present(); Application.DoEvents();
+            var handle = window.Handle; var size = window.Size;
+            var area = Screen.FromRectangle(window.Bounds).WorkingArea;
+            var offTop = new Point(area.Left + 100, area.Top - 60);
+            window.Location = offTop; window.Hide(); window.Present(); Application.DoEvents();
+            Check(CaptionReachable(window) && window.Size == size && window.Handle == handle,
+                "an off-top window reopens with its caption reachable, the same size and the same window");
+            window.Location = offTop; window.WindowState = FormWindowState.Minimized; Application.DoEvents();
+            window.Present(); Application.DoEvents();
+            Check(window.WindowState == FormWindowState.Normal && CaptionReachable(window) && window.Size == size && window.Handle == handle,
+                "minimize then reopen restores an off-top window with its caption reachable");
+            window.Location = offTop; window.WindowState = FormWindowState.Minimized; Application.DoEvents();
+            window.WindowState = FormWindowState.Normal; Application.DoEvents();
+            Check(CaptionReachable(window) && window.Size == size && window.Handle == handle,
+                "a restore without Present (taskbar or Alt+Tab) still brings the caption into reach");
+            var valid = new Rectangle(area.Left + 40, area.Top + 40, 500, 600);
+            window.Bounds = valid; window.WindowState = FormWindowState.Minimized; Application.DoEvents();
+            window.Present(); Application.DoEvents();
+            Check(window.Bounds == valid && window.Handle == handle, "a valid user placement and size are kept across minimize and reopen");
+            window.Bounds = new Rectangle(area.Left + 20, area.Top - 100, 500, area.Height + 200); Application.DoEvents();
+            Check(window.Height > area.Height, "fixture window is taller than its work area with an unreachable caption");
+            window.Hide(); window.Present(); Application.DoEvents();
+            Check(CaptionReachable(window) && window.Height == Math.Max(window.MinimumSize.Height, area.Height) && window.Width == 500,
+                "an oversized unreachable window shrinks only its height to the work area and is never below its minimum");
+            window.Bounds = valid; window.WindowState = FormWindowState.Minimized; Application.DoEvents();
+            window.Hide(); window.Present(); Application.DoEvents();
+            Check(window.Visible && !NativeMethods.IsIconic(window.Handle) && window.WindowState == FormWindowState.Normal
+                && window.Bounds == valid && window.Handle == handle, "a window hidden while minimized reopens visible, restored and reachable");
+        }
+    }
+    private static bool CaptionReachable(Form window)
+    {
+        var client = window.RectangleToScreen(window.ClientRectangle);
+        var caption = client.Top - window.Top;
+        var areas = Screen.AllScreens.Select(screen => screen.WorkingArea).ToArray();
+        return caption > 0 && new[] { client.Left, client.Right - caption }.All(x =>
+            areas.Any(area => area.Contains(new Rectangle(x, window.Top, caption, caption))));
     }
 
     private static int TakeoverCallbacks(string executable)
