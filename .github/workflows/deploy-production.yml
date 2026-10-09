@@ -1,8 +1,8 @@
 name: Milepost Production Deployment
 
 # =====================================================================================================
-# MANUAL-ONLY production deployment (Phase 1E). This is the ONLY place a Milepost portal deployment
-# happens, and it is deliberately SEPARATE from the test-only .github/workflows/ci.yml.
+# MANUAL-ONLY general main deployment (Phase 1E), separate from the test-only ci.yml.
+# The reviewed fixed Westy 1.26.13 pair has its own deploy-westy-12613-backend.yml workflow.
 #
 # There is intentionally NO push, pull_request, pull_request_target, schedule, release, or workflow_run
 # trigger: production is never deployed automatically, and deployment code never runs in a pull-request
