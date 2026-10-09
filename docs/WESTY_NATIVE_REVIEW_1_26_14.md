@@ -206,3 +206,38 @@ the release agreement.
 The final-head database and mobile CI attempts stopped during container initialization because Docker Hub rate-limited the hosted runners; their application tests did not run. The same packet worker made only two MySQL image registry-prefix changes and the matching existing workflow assertion under the acknowledged three-hunk grant. MySQL 8.0.46 and the full original image digest, test steps, health checks, permissions and deadlines remain unchanged. All 32 existing workflow checks passed. Main independently verified every other byte was preserved and integrated the frozen worker commit 8f025d0516983ff874407bd72787411d7e8582e7 unchanged.
 
 The Google-hosted cache resolved the exact pinned image in an actual read-only Coastline observation. Cache persistence and direct-reference availability are not guaranteed; actual normal GitHub CI must prove the route before merge. This CI-only recovery does not change the reviewed Claude Companion implementation, functional source d749cd03674e7a13982296f28c5155f323fd67e4, Safeharbor source c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0, measured release artifacts or closed signing authorization. Google cache guidance: https://docs.cloud.google.com/artifact-registry/docs/pull-cached-dockerhub-images.
+## Merged CI and first backend deployment
+
+PR #668 merged to `b239fab304456c418489872f4f98ebb506b77730` on October 9.
+Its final reviewed head and the merged main passed the normal database, mobile
+and Windows launch gates. Merged-main CI run `37994131083` completed all thirteen
+jobs successfully; mobile `37994131088` and launch `37994131122` also passed.
+The image registry-prefix correction therefore has actual CI evidence, while
+its future cache availability remains outside this release's guarantees.
+
+The protected Milepost audit `37995429201` and single deployment `37995606377`
+succeeded. The running source is the reviewed `d749cd03` candidate, with exactly
+four changed files, no deletions and all 449 baseline files verified. Configuration
+and receiver inputs were preserved, and the existing exclusive release custody
+was physically released after the successful postflight.
+
+A separate bounded, actual OpenAI connection test passed at
+`2026-10-09T21:59:05Z`, using the existing gpt-6-luna selection. Current material
+approval, actor binding, runtime dependency hashes and cleanup readiness passed
+before and after that request. The original approval time was preserved. Existing
+unresolved history and queued/running jobs remain; this is not a global idle claim.
+
+Safeharbor's matching runtime and schema, final paired readiness, private signing
+and installer delivery remain separate pending stages at this checkpoint. Frank
+owns installation and live browser/desktop acceptance; source and server results
+do not demonstrate installed laptop behavior or full Codex-equivalent capability.
+
+### Actual paired readiness and restored services — October 9, 15:26 Pacific
+
+Both deployed backend releases now have an actual bounded provider connection result: Milepost `d749cd03674e7a13982296f28c5155f323fd67e4` at `2026-10-09T21:59:05Z` and Safeharbor `c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0` at `2026-10-09T22:24:59Z`. Each made one provider request and passed as the actual application user with OpenAI / gpt-6-luna / Low, selection revision 4 and credential version 1. The genuine current material approval remains decision 62 at `2026-10-08T16:19:48Z`; these checks did not create a new approval.
+
+Safeharbor's exact forward installation, feedback schema, retained history, three root-defined feedback triggers and original-state restoration were reviewed in full. All 95 files in its final evidence index independently match their recorded sizes and SHA-256 digests. Accounts, web configuration, background launchers, cleanup timers and scheduled reports were restored; the executor's normal SSH process exited successfully and its physical release custody was absent at `2026-10-09T22:17:29Z`. No recovery overlay was invoked.
+
+Safeharbor's application user cannot inspect full root trigger definitions. The final readiness checker instead consumed the separately reviewed, protected 30-field root schema proof from `2026-10-09T22:09:46Z`, with its existing 1,800-second freshness check passing before and after the actual provider call. That proof describes read-only inspectors, not the separate feedback migration. Current actor binding, runtime file pins, material approval and cleanup readiness passed. Signed-in portal identity and enabled chat controls were observed separately through the supported browser at `2026-10-09T22:19:34.753Z`; no computer task or laptop acceptance was performed.
+
+The main coordinator's paired evidence digest is `0300e20d54e04fb92879cdea9fce0e5fb5c29dc7f6c4fd609fdc27adc5472357`, reviewed at `2026-10-09T22:26:08Z`. The readiness helpers certify their explicitly pinned components; separate executor receipts establish complete deployed release identity. Milepost job 4446, queued/unknown work and the held security claims remain preserved. The separately owned ID catalog segment, private signing, delivery and Frankie's live testing remain distinct outcomes.

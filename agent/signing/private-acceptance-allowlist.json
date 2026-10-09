@@ -3,10 +3,22 @@
   "kind": "milepost-private-acceptance-authorization",
   "targetComputer": "8WV-FRANKIE",
   "variant": "Full",
-  "signingAuthorized": false,
-  "executionApproval": null,
-  "backendReadyReceipt": null,
-  "expiresAtUtc": null,
+  "signingAuthorized": true,
+  "executionApproval": {
+    "approvedBy": "Frankie Gonzalez",
+    "approvedAtUtc": "2026-10-09T16:32:20.946Z",
+    "reference": "01a12182-29d2-74a1-aab9-e5b47c38468a"
+  },
+  "backendReadyReceipt": {
+    "kind": "westy-private-backend-readiness",
+    "verifiedBy": "codex:local:01a12151-7a43-7c02-893a-9f87ccbb8705",
+    "verifiedAtUtc": "2026-10-09T22:26:08Z",
+    "evidenceReference": "sha256:0300e20d54e04fb92879cdea9fce0e5fb5c29dc7f6c4fd609fdc27adc5472357",
+    "evidenceSha256": "0300e20d54e04fb92879cdea9fce0e5fb5c29dc7f6c4fd609fdc27adc5472357",
+    "milepostSourceCommit": "d749cd03674e7a13982296f28c5155f323fd67e4",
+    "safeharborSourceCommit": "c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0"
+  },
+  "expiresAtUtc": "2026-10-10T16:32:20.946Z",
   "baseCommit": "054210ee23b012eebfc807793c1643bba8faf363",
   "candidateCommit": "d749cd03674e7a13982296f28c5155f323fd67e4",
   "agentVersion": "1.26.14",
