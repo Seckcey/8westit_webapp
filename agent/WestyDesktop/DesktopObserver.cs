@@ -24,12 +24,24 @@ namespace EightWest.Desktop
 
     internal sealed class DesktopObserver
     {
-        internal readonly BoundedDesktopReads Reads = new BoundedDesktopReads();
-        public System.Threading.Tasks.Task<DesktopObservation> ObserveAsync(WindowChoice target, bool pixels, SessionGate gate)
+        internal readonly BoundedDesktopReads Reads;
+        public DesktopObserver(int readBudgetMilliseconds = 2500) { Reads = new BoundedDesktopReads(readBudgetMilliseconds); }
+        public async System.Threading.Tasks.Task<DesktopObservation> ObserveAsync(WindowChoice target, bool pixels, SessionGate gate)
         {
-            var epoch = gate.Grant?.epoch;
-            return Reads.Run(allowed => Observe(target, pixels, allowed, gate.Grant?.contract == DesktopContract.ControlVersion),
-                () => epoch != null && gate.Grant?.epoch == epoch && gate.CanObserve(DesktopContract.Now));
+            var grant = gate.Grant;
+            var epoch = grant?.epoch;
+            var generalControl = grant?.contract == DesktopContract.ControlVersion;
+            try
+            {
+                return await Reads.Run(allowed => Observe(target, pixels, allowed, generalControl),
+                    () => epoch != null && gate.Grant?.epoch == epoch && gate.CanObserve(DesktopContract.Now));
+            }
+            catch (InvalidOperationException error) when (DesktopActionPreparation.ReadFailure(error) != null)
+            {
+                // A busy, timed out or cancelled read is an honest unavailable view
+                // of this target, so a pending request is answered, never left open.
+                return Refuse(Identity(target, generalControl), error.Message);
+            }
         }
         private static readonly HashSet<string> Forbidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -152,13 +164,20 @@ namespace EightWest.Desktop
             }
         }
 
-        private DesktopObservation Observe(WindowChoice target, bool pixels, Func<bool> allowed, bool generalControl)
+        // The target identity every capture and refusal reports.
+        private static DesktopObservation Identity(WindowChoice target, bool generalControl)
         {
             DesktopObservation observation = generalControl ? new DesktopObservationV2() : new DesktopObservation();
             observation.observation_id = DesktopContract.NewId(); observation.observed_at = DesktopContract.Now;
             observation.window = target.Handle.ToInt64().ToString(); observation.process_id = target.ProcessId;
             observation.application = target.Application; observation.available = false;
             observation.browser_origin = IsBrowser(target.Application) ? "" : null; observation.elements = new DesktopElement[0];
+            return observation;
+        }
+
+        private DesktopObservation Observe(WindowChoice target, bool pixels, Func<bool> allowed, bool generalControl)
+        {
+            var observation = Identity(target, generalControl);
             if (!allowed()) return Refuse(observation, "inactive");
             if (!IsDefaultDesktop()) return Refuse(observation, "desktop_locked");
             if (Forbidden.Contains(target.Application) || !IsOrdinaryProcess(target.ProcessId))
@@ -177,6 +196,9 @@ namespace EightWest.Desktop
                 if (observation.width < 32 || observation.height < 32 || observation.width > 7680 || observation.height > 4320)
                     return Refuse(observation, "capture_bounds");
                 observation.dpi = (int)NativeMethods.GetDpiForWindow(target.Handle);
+                // Each single UIA call below can be slow; an abandoned or stopped
+                // read ends here rather than holding the slot for it.
+                if (!allowed()) return Refuse(observation, "inactive");
                 var root = AutomationElement.FromHandle(target.Handle);
                 var focused = AutomationElement.FocusedElement;
                 if (focused == null || focused.Current.IsPassword) return Refuse(observation, "sensitive_input", true);
