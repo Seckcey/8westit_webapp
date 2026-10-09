@@ -98,7 +98,7 @@ portal path invalidates the signature. A signing run does not authorize delivery
 
 ## Private companion acceptance lane
 
-### Current 1.26.12 control-repair preparation
+### Current 1.26.12 private control-repair delivery
 
 The closed private lane now binds Agent **1.26.12**, Companion **0.1.8** and MSI
 **1.26.12.0** to frozen Milepost
@@ -120,12 +120,33 @@ archives. Only literal candidate refs and the artifact name change in the
 workflow; its actions, permissions, preflight, OIDC revalidation, concurrency,
 payload/runtime/icon verification and private output rules are unchanged.
 
-`signingAuthorized` remains **false**; `executionApproval`, `backendReadyReceipt`
-and `expiresAtUtc` remain **null**. No prior authorization or timestamp is copied.
-The assigned app owners must establish the exact paired runtime, current genuine
-readiness and material approval before a separately reviewed activation. Preparing
-these pins does not sign, publish, install or establish physical control acceptance.
-See [the source evidence and remaining gates](../../docs/WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
+The app owners verified Milepost runtime `cc25a818` and deployed Safeharbor
+`e50ad519`, restored the original report schedule and reviewed paired readiness
+at **2026-10-09 05:03:46 UTC**. Material approval 62 retains its actual
+**2026-10-08 16:19:48 UTC** decision; the attestor review is a separate event.
+Existing provider results retain their original source and times; no AI-provider
+request was repeated for this repair.
+
+[Private run 37887789857](https://github.com/Seckcey/8westit_webapp/actions/runs/37887789857)
+completed successfully at **05:19:49 UTC**, attempt 1, from trusted main
+`6ff485e61a2fb02e37bbc6502714f1453e3d7606`. Artifact `11597217241` was
+independently checked at **05:26:36 UTC**: the exact eighteen-file bundle,
+three valid timestamped signatures, source archives and versions, all eleven
+actual MSI payloads, upstream runtime/notices and compiled icons match.
+The Full MSI is **114192384 bytes**, SHA-256
+`2dfa3c65afc73ad0cdcb78991dd04057e53b94285c2452d7f3a2e20d7b508874`.
+
+[PR #651](https://github.com/Seckcey/8westit_webapp/pull/651) restores the four
+temporary fields: `signingAuthorized=false`; `executionApproval`,
+`backendReadyReceipt` and `expiresAtUtc` are null. Every other policy value and
+source/workflow/helper pin is preserved. The signed artifact retains the actual
+authorization and readiness evidence. The existing laptop owner staged
+`Westy-Full-1.26.12-37887789857.msi` in `C:\Users\FrankGonzalez\Downloads`
+on 8WV-FRANKIE at **05:33:35 UTC**. Its independently rechecked size/hash,
+timestamped signature and read-only MSI version match; the file was created
+without overwrite and was not run. Frankie owns installation and live testing,
+with the accepted backup retained. Physical control acceptance remains pending.
+See [the delivery evidence and remaining limits](../../docs/WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
 
 ### Historical 1.26.11 browser and deliberate takeover delivery
 

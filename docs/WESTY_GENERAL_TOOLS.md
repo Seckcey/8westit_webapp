@@ -87,7 +87,7 @@ A reservation rollback can leave a private volatile payload without a SQL action
 
 ## Validation status
 
-### October 8 observation, approval and completion follow-up (source candidate)
+### October 8 observation, approval and completion follow-up (private package)
 
 The follow-up reserves Agent **1.26.12**, Companion **0.1.8** and MSI
 **1.26.12.0**. It starts from the frozen 1.26.11 source
@@ -100,7 +100,8 @@ seven reviewed paths from
 [PR #194](https://github.com/Seckcey/8_west_helpdesk/pull/194).
 Branding, catalog, clock, employee-access and feedback changes reserved for the
 later release are excluded. The signed 1.26.11 package and its receipts remain
-unchanged; these source versions do not establish a new package or installation.
+unchanged. The separately verified private 1.26.12 package is described below;
+source checks and private delivery do not establish installation or acceptance.
 
 After a slow independent review, native preflight captures the target again and
 checks its fresh age and unchanged identity/geometry. The original reviewed
@@ -108,14 +109,32 @@ observation is never retimed or replaced. A valid action classified as needing
 human approval reaches the existing exact-action dialog; input still requires
 the final fresh, one-use claim with matching approval fingerprint, expiry and
 Stop checks. The production preparation path passes 238 synthetic desktop
-contract assertions and a clean net48 build. These are source checks; the real
-browser/native application acceptance and a new signed package remain pending.
+contract assertions and a clean net48 build. These are source checks; real
+browser/native application acceptance remains with Frankie.
 
 Safeharbor preserves the public execution receipt when its private observation
 expires. Final output is saved before exact task-bound control cleanup; missing
 or replaced bindings keep truthful stop uncertainty without replaying paid output
 or input. Earlier confirmed Stop receipts remain confirmed. Controller-surface
 protection, explicit Stop and unknown execution history are unchanged.
+
+Safeharbor's exact repair is deployed at `e50ad519`; the original report schedule
+is restored. Milepost remains at audited runtime `cc25a818`, whose portal source
+matches the native candidate. Paired runtime, service, schema and cleanup evidence
+was reviewed at **2026-10-09 05:03:46 UTC**. Existing provider results retain their
+original times and sources; no provider request was repeated for this repair.
+[Private run 37887789857](https://github.com/Seckcey/8westit_webapp/actions/runs/37887789857)
+succeeded at **05:19:49 UTC**. Independent review verified all three signatures,
+versions, source archives and all eleven actual embedded Full MSI files.
+The MSI is **114192384 bytes**, SHA-256
+`2dfa3c65afc73ad0cdcb78991dd04057e53b94285c2452d7f3a2e20d7b508874`.
+The signing policy is closed again through
+[PR #651](https://github.com/Seckcey/8westit_webapp/pull/651), preserving all source
+and workflow pins. The existing laptop owner staged the exact MSI in Downloads
+on 8WV-FRANKIE at **05:33:35 UTC**, rechecked its size/hash/signature/version
+and did not run it. Frankie installs and tests it. The earlier browser/Notepad failures and unknown job 4446
+remain evidence, with no replay or clearance. Full control parity is unproven.
+See [the detailed delivery record](WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
 
 ### Historical October 8 browser, desktop and takeover repair
 
