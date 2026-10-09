@@ -2,7 +2,7 @@
 
 Status on October 9, 2026: the W3 native slice and W7 lifecycle correction have
 reviewed source and focused local Windows checks. The final backend
-observation-routing correction and database CI remain pending. Release, signing,
+observation-routing correction is reviewed and PHP lint passes; database CI remains pending. Release, signing,
 installation and laptop acceptance remain pending.
 
 Claude task T-20261009-03-westy-next-release-control W3 authored three commits
@@ -138,7 +138,26 @@ browser/Notepad behavior remain the owner's acceptance checks.
 W7 also identified a confirmed source interaction: a failed or expired windows
 request leaves `request_kind=windows`, and the next targeted observation is
 therefore polled as a window inventory. The narrow request-creation correction
-has been requested from the Milepost owner and must be completed before final
-backend freeze. No unrelated execution guard, endpoint busy rule or historical
+is now complete in the W9 source described below. No unrelated execution guard, endpoint busy rule or historical
 job is changed to address it. The optional additional hidden-handle fixture is
 not added; the owner retains that live check.
+
+## W9 observation routing correction
+
+W9 finished at 13:02:27 Pacific on October 9, source
+`0c5c438e5a5a3f04dfa980bf54d78a01aa0919f9`. Main reviewed both complete
+diffs and integrated them unchanged. Four added service lines clear only the
+stale windows-request marker when creating a new targeted observation. Live
+observation metadata and review evidence, windows requests, same-key retries,
+expiry handling and every other action remain unchanged. The existing database
+fixture adds ten checks for live-evidence preservation and observation routing
+after unavailable or expired window-list requests.
+
+PHP lint passed for desktop_service.php, desktop_control_v2.php,
+desktop_native.php and desktop_control_v2_mysql_test.php at that exact source.
+The affected MySQL CI still must execute before normal integration. Native
+source is unchanged from the five passing W7 checks and those checks are not
+repeated. The pre-existing short NULL-metadata interval can return invalid_request
+instead of observation_stale; both dispatch no action. This patch preserves that
+existing behavior and the current idempotency contract. No new guard, historical
+job change, production deployment or device acceptance is implied.
