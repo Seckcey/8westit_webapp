@@ -152,7 +152,9 @@ observed result nor a successful empty list. Successful responses retain exactly
 An older backend can refuse the new unavailable form once without logging the
 Companion out or replaying the request. A later targeted observation must be
 routed as an observation, regardless of an earlier failed inventory request;
-that final backend correction remains pending in this source review.
+that final backend correction is implemented in the reviewed W9 request-creation
+hunk and its focused MySQL fixture passes 344 desktop-control assertions. Normal
+GitHub integration and installed-device acceptance remain separate.
 
 A server grant contains the contract/session/task/conversation/origin/epoch,
 authenticated `subject`, display-only `display_name`, `device_name`, `intent`,
