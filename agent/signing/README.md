@@ -131,8 +131,9 @@ The planned Safeharbor schema observer is
 `signingAuthorized=false`; `executionApproval`, `backendReadyReceipt` and
 `expiresAtUtc` remain null. Fresh runtime/readiness evidence, private signing
 and delivery are pending. The agreed backend order is Safeharbor consumer first,
-then Milepost producer, followed by native installation; rollback restores the
-Milepost producer before Safeharbor. Source verification does not establish
+then Milepost producer, followed by private native signing and delivery; Frankie
+owns installation. Rollback restores the previous Milepost projection before
+reverting the Safeharbor consumer. Source verification does not establish
 runtime, provider or physical acceptance. See the
 [current preparation record](../../docs/WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
 

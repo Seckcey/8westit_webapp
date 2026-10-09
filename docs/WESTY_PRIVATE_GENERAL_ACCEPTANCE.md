@@ -62,8 +62,9 @@ provider results and material approval 62 retain their genuine identities and
 times. They must not be relabeled as fresh observations of this pair.
 
 The agreed release sequence is Safeharbor consumer/backend first, Milepost
-producer/backend next, then the native package. Rollback restores the Milepost
-producer before Safeharbor. Fresh runtime/configuration, in-flight work,
+producer/backend next, then private native signing and delivery. Rollback
+restores the previous Milepost projection before reverting the Safeharbor
+consumer. Fresh runtime/configuration, in-flight work,
 artifact, scheduler, schema and readiness review remain with the app owners.
 Frankie owns installation and physical acceptance; the accepted backup is
 retained. Unknown job 4446 and uncertain execution history remain intact.
