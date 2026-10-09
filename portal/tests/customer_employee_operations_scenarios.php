@@ -1,6 +1,10 @@
 <?php
 /** Appended after the unchanged owner/history tests; actual agent polling, no device execution. */
 declare(strict_types=1);
+// Other migration suites reuse the owner suite as a pre-employee schema fixture.
+// Exercise the new migration only in this suite's direct entry point; never
+// change the historical prerequisite schema handed to those existing suites.
+if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== realpath(__DIR__.'/customer_device_operations_mysql_test.php')) return;
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/2026-10-09_customer_device_access.sql'));
 $employeeScope=array_replace($scope,['subject'=>'t10u999','role'=>'client_staff']);
 $employeeFeed=json_encode(['generated_at'=>gmdate('Y-m-d\TH:i:s\Z'),'count'=>0,'revoked'=>[],
