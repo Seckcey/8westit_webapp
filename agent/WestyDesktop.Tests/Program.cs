@@ -324,19 +324,74 @@ internal static class Program
         var delayed = Action(); delayed.contract = DesktopContract.ControlVersion; delayed.action_id = Id('3');
         delayed.expires_at = Now + 65; delayed.review_decision = "ordinary"; delayed.review_reason = "Open requested navigation.";
         var reviewed = Observation(); var fresh = Observation(); fresh.observation_id = Id('4'); fresh.observed_at = Now + 40;
+        Check(gate.Validate(delayed, reviewed, Now + 40, false) == "observation_stale",
+            "original preflight capture remains stale after slow review");
+        Check(gate.ValidateReviewed(delayed, reviewed, fresh, Now + 40, false) == null,
+            "reviewed v2 preflight reaches its fresh unchanged capture after a slow review");
+        Check(reviewed.observed_at == Now && gate.ValidateReviewed(delayed, reviewed, fresh, Now + 40, false) == null,
+            "preflight neither retimes evidence nor consumes the action");
         Check(gate.Claim(delayed, reviewed, Now + 40, false) == "observation_stale", "slow review never makes its old capture fresh");
         Check(gate.ClaimReviewed(delayed, reviewed, reviewed, Now + 40, false) == "target_changed", "review cannot relabel the original capture as new");
         fresh.left = 1;
+        Check(gate.ValidateReviewed(delayed, reviewed, fresh, Now + 40, false) == "target_changed", "preflight rejects a moved target");
         Check(gate.ClaimReviewed(delayed, reviewed, fresh, Now + 40, false) == "target_changed", "moved window after review refuses stale coordinates");
         fresh.left = 0; fresh.observed_at = Now;
+        Check(gate.ValidateReviewed(delayed, reviewed, fresh, Now + 40, false) == "observation_stale", "preflight rejects an expired new capture");
         Check(gate.ClaimReviewed(delayed, reviewed, fresh, Now + 40, false) == "observation_stale", "replacement capture must itself be fresh");
         fresh.observed_at = Now + 40; fresh.sensitive = true;
+        Check(gate.ValidateReviewed(delayed, reviewed, fresh, Now + 40, false) == "observation_unavailable", "preflight rejects a new sensitive field");
         Check(gate.ClaimReviewed(delayed, reviewed, fresh, Now + 40, false) == "observation_unavailable", "new password field refuses reviewed input");
         fresh.sensitive = false;
         Check(gate.ClaimReviewed(delayed, reviewed, fresh, Now + 40, false) == null, "fresh unchanged local capture permits delayed independently reviewed action");
+        Check(gate.ValidateReviewed(delayed, reviewed, fresh, Now + 40, false) == "action_already_claimed", "preflight preserves one-use execution receipts");
         Check(gate.ClaimReviewed(delayed, reviewed, fresh, Now + 40, false) == "action_already_claimed", "refreshed action cannot replay");
         delayed.action_id = Id('5'); gate.Stop("user_took_over");
+        Check(gate.ValidateReviewed(delayed, reviewed, fresh, Now + 40, false) == "inactive", "Stop wins over a pending fresh preflight");
         Check(gate.ClaimReviewed(delayed, reviewed, fresh, Now + 40, false) == "inactive", "Stop during review wins over fresh local capture");
+        // Exercise the same preparation sequence used by CompanionContext, with
+        // synthetic captures and a fake native dialog; no window or input opens.
+        foreach (var scenario in new[] { "approved", "denied", "stopped", "expired", "expired_in_dialog", "changed", "changed_approval", "replayed" })
+        {
+            var preparationGate = new SessionGate(); preparationGate.StartAuthorizedTask(general, Now);
+            preparationGate.ClaimSelection(choose, inventory, Now);
+            var proposed = Action(); proposed.contract = DesktopContract.ControlVersion; proposed.action_id = Id('6');
+            proposed.expires_at = Now + 65; proposed.review_decision = "approval"; proposed.review_reason = "Review this exact synthetic action.";
+            var original = Observation(); var current = Observation(); current.observation_id = Id('7'); current.observed_at = Now + 40;
+            long preparationNow = Now + 40; var dialogs = 0; var captures = 0;
+            if (scenario == "expired") proposed.expires_at = preparationNow;
+            if (scenario == "changed") current.left = 1;
+            if (scenario == "replayed")
+            {
+                preparationGate.ApproveFromHuman(proposed);
+                Check(preparationGate.ClaimReviewed(proposed, original, current, preparationNow, true) == null, "fixture consumes its prior exact action once");
+            }
+            var prepared = await DesktopActionPreparation.Prepare(preparationGate, proposed, original,
+                () => { captures++; return Task.FromResult<DesktopObservation>(current); }, () => Task.FromResult(true),
+                () =>
+                {
+                    dialogs++; preparationGate.BeginHumanReview();
+                    if (scenario == "stopped") preparationGate.Stop("native_stop");
+                    var accepted = scenario != "denied" && preparationGate.Active;
+                    if (accepted) preparationGate.ApproveFromHuman(proposed);
+                    if (scenario == "expired_in_dialog") preparationNow = proposed.expires_at;
+                    preparationGate.EndHumanReview(); return Task.FromResult(accepted);
+                }, () => preparationNow);
+            if (scenario == "expired" || scenario == "changed" || scenario == "replayed")
+            {
+                Check(dialogs == 0 && prepared == (scenario == "expired" ? "action_expired" : scenario == "changed" ? "target_changed" : "action_already_claimed"),
+                    "production preparation keeps a non-approval refusal: " + scenario);
+                continue;
+            }
+            Check(dialogs == 1 && captures == 1, "production preparation reaches one exact dialog after a genuine fresh capture: " + scenario);
+            Check(prepared == (scenario == "denied" || scenario == "stopped" ? "approval_declined" : null), "production preparation respects the dialog result: " + scenario);
+            if (scenario == "changed_approval") proposed.review_reason += " Changed.";
+            current.observed_at = preparationNow;
+            var claimed = preparationGate.ClaimReviewed(proposed, original, current, preparationNow, true);
+            var expected = scenario == "stopped" ? "inactive" : scenario == "expired_in_dialog" ? "action_expired"
+                : scenario == "denied" || scenario == "changed_approval" ? "human_approval_required" : null;
+            Check(claimed == expected, "final claim still enforces approval, Stop and expiry after preparation: " + scenario);
+            if (scenario == "approved") Check(preparationGate.ClaimReviewed(proposed, original, current, preparationNow, true) == "action_already_claimed", "approved production flow remains one use");
+        }
         long monotonic = 1000; var serverClock = new DesktopServerClock(() => monotonic, 1000);
         var serverMilliseconds = 1791302400000L;
         serverClock.Bind(Id('a')); serverClock.Sample(Id('a'), serverMilliseconds, 800, 1000);
