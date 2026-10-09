@@ -68,13 +68,14 @@ function mp_co_authority(PDO $pdo, array $row, array $agent, int $now, bool $exe
     require_once __DIR__.'/repair_execution.php';
     if (!$pdo->inTransaction() || !mp_co_enabled() || !repair_execution_enabled()
         || (str_starts_with((string)($row['recipe']??''),'temp_')&&!mp_co_temp_enabled())
-        || !in_array($row['issuer_role'],MP_CP_WRITE_ROLES,true) || $row['expires_at']<=gmdate('Y-m-d H:i:s',$now)
+        || !in_array($row['issuer_role'],MP_CP_OPERATE_ROLES,true) || $row['expires_at']<=gmdate('Y-m-d H:i:s',$now)
         || (int)$row['agent_id']!==(int)$agent['id'] || (int)$row['client_id']!==(int)$agent['client_id']
         || !empty($agent['is_archived']) || !empty($agent['isolated'])) throw new CustomerPortalRefused('operation_unavailable');
     $scope=mp_co_scope($row); mp_cp_authorized($scope,null,$now);
     try { $bound=mp_cp_binding($pdo,mp_cp_config(cfg('customer_portal',[])),$scope,true); }
     finally { tenant_bind((int)$row['tenant_id']); }
     if ($bound['tenant_id']!==(int)$row['tenant_id'] || $bound['client_id']!==(int)$row['client_id']) throw new CustomerPortalRefused('customer_unavailable');
+    mp_da_require($pdo,$bound,(int)$agent['id'],true);
     $capability=match($row['recipe']??'health') {
         'temp_preview','temp_cleanup'=>'temporary_cleanup','spooler_restart'=>'print_repair',default=>'diagnostics',
     };
@@ -123,6 +124,7 @@ function mp_co_agent(PDO $pdo, array $scope, string $reference, string $secret, 
     $q=$pdo->prepare('SELECT * FROM agents WHERE tenant_id=? AND client_id=? AND id=? AND is_archived=0'.($lock?' FOR UPDATE':''));
     $q->execute([$scope['tenant_id'],$scope['client_id'],(int)$m[1]]);$agent=$q->fetch(PDO::FETCH_ASSOC);
     if (!$agent) throw new CustomerPortalRefused('device_unavailable',404);
+    mp_da_require($pdo,$scope,(int)$agent['id'],$lock);
     return $agent;
 }
 
@@ -240,7 +242,7 @@ function mp_co_start(PDO $pdo, array $config, array $scope, array $input, string
 {
     if(!in_array($recipe,['health','spooler_restart','temp_preview'],true))throw new CustomerPortalRefused('operation_unavailable');
     if($recipe==='temp_preview'&&!mp_co_temp_enabled())throw new CustomerPortalRefused('operation_unavailable');
-    if (!in_array($scope['role'],MP_CP_WRITE_ROLES,true)) throw new CustomerPortalRefused('role_forbidden');
+    if (!in_array($scope['role'],MP_CP_OPERATE_ROLES,true)) throw new CustomerPortalRefused('role_forbidden');
     $s=mp_cp_binding($pdo,$config,$scope);
     return tenant_scope($s['tenant_id'],static fn()=>mp_active_tenant_write($pdo,$s['tenant_id'],static function()use($pdo,$config,$scope,$s,$input,$recipe,$now):array{
         $hash=hash('sha256',implode(':',[$scope['provider_slug'],$scope['customer_id'],$scope['subject'],$input['request_key']]));
@@ -268,10 +270,11 @@ function mp_co_start(PDO $pdo, array $config, array $scope, array $input, string
 
 function mp_co_approve(PDO $pdo, array $config, array $scope, array $input, int $now): array
 {
-    if (!in_array($scope['role'],MP_CP_WRITE_ROLES,true)) throw new CustomerPortalRefused('role_forbidden');
+    if (!in_array($scope['role'],MP_CP_OPERATE_ROLES,true)) throw new CustomerPortalRefused('role_forbidden');
     $s=mp_cp_binding($pdo,$config,$scope);
     return tenant_scope($s['tenant_id'],static fn()=>mp_active_tenant_write($pdo,$s['tenant_id'],static function()use($pdo,$scope,$s,$input,$now):array{
         $r=mp_co_get($pdo,$s,$input['reference']);
+        mp_da_require($pdo,$s,(int)$r['agent_id'],true);
         if ($r['issuer_subject']!==$scope['subject'] || $r['issuer_session_version']!==$scope['session_version']
             || $r['issuer_role']!==$scope['role']
             || !mp_ca_same_receipt($r,$scope)
@@ -331,7 +334,7 @@ function mp_co_job(PDO $pdo, array $r, ?int $jobId): ?array
 /** Revoke only undelivered commands. A delivered command retains its execution fence. */
 function mp_co_cancel(PDO $pdo,array $config,array $scope,array $input,int $now): array
 {
-    if(!mp_co_workspace_enabled()||!in_array($scope['role'],MP_CP_WRITE_ROLES,true))throw new CustomerPortalRefused('operation_unavailable');
+    if(!mp_co_workspace_enabled()||!in_array($scope['role'],MP_CP_OPERATE_ROLES,true))throw new CustomerPortalRefused('operation_unavailable');
     $s=mp_cp_binding($pdo,$config,$scope);
     return tenant_scope($s['tenant_id'],static fn()=>mp_active_tenant_write($pdo,$s['tenant_id'],static function()use($pdo,$s,$scope,$input,$now):array{
         $r=mp_co_get($pdo,$s,$input['reference']);
@@ -464,7 +467,7 @@ function mp_co_list(PDO $pdo, array $scope, int $now, string $reference): array
 function mp_co_eligibility(PDO $pdo,array $scope,array $agent,array $items,int $now):array
 {
     $closed=static fn(string $reason):array=>['can_check'=>false,'can_propose_repair'=>false,'reason'=>$reason];
-    if (!in_array($scope['role'],MP_CP_WRITE_ROLES,true)) return $closed('read_only');
+    if (!in_array($scope['role'],MP_CP_OPERATE_ROLES,true)) return $closed('read_only');
     if (strtotime((string)$agent['last_seen_at'].' UTC')<$now-300 || !empty($agent['isolated'])) return $closed('not_available');
     foreach ($items as $item) if(in_array($item['state'],['queued','authorized','verifying','cancel_requested'],true)) return $closed('in_progress');
     $authority=['tenant_id'=>$scope['tenant_id'],'client_id'=>$scope['client_id'],'agent_id'=>$agent['id'],

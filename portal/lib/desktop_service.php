@@ -68,7 +68,7 @@ function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvi
             // Pairing also checks the current actor, customer assignment and policy
             // inside the transaction before attaching identity to native authority.
             desktop_authority($pdo,array_replace($session,['actor_scope_json'=>json_encode($scope,JSON_THROW_ON_ERROR)]),false,null);
-            if(!in_array($scope['role'],MP_CP_WRITE_ROLES,true))throw new DesktopRefused('read_only',403);
+            if(!in_array($scope['role'],MP_CP_OPERATE_ROLES,true))throw new DesktopRefused('read_only',403);
             if(strtotime($session['expires_at'].' UTC')<=time())throw new DesktopRefused('session_expired',403);
             if($session['state']!=='pairing'){
                 $old=json_decode((string)$session['actor_scope_json'],true);

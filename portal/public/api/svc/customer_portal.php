@@ -26,6 +26,8 @@ try {
     $result = tenant_scope($scope['tenant_id'], static function () use ($config, $request, $scope): array {
         return match ($request['action']) {
             'devices' => mp_cp_devices(db(), $scope, $config['secret'], $request['input']['after'], time()),
+            'device_access_list','device_access_create','device_access_redeem','device_access_revoke'
+                => mp_da_dispatch(db(), $config, $request['scope'], $request['action'], $request['input'], time()),
             'enrollments' => ['items'=>mp_cp_enrollments(db(), $scope, time())],
             'enrollment_create' => mp_cp_enrollment_create(db(), $config, $request['scope'], $request['input'], time()),
             'operations' => mp_co_list(db(), $scope, time(), $request['input']['device_reference']),

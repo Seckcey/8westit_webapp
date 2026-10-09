@@ -7,6 +7,7 @@ require_once __DIR__ . '/enrollment_evidence.php';
 require_once __DIR__ . '/suite_managed_provider.php';
 require_once __DIR__ . '/customer_access.php';
 require_once __DIR__ . '/computer_clock.php';
+require_once __DIR__ . '/customer_device_access.php';
 
 const MP_CP_PATH = '/api/svc/customer_portal.php';
 const MP_CP_CONTEXT = 'safeharbor-customer-devices-v1';
@@ -75,6 +76,7 @@ function mp_cp_request(string $body): array
     if (!is_array($r) || !suite_revocation_exact_keys($r, ['action', 'scope', 'input'])
         || !in_array($r['action'], ['devices', 'enrollments', 'enrollment_create', 'enrollment_download', 'enrollment_revoke',
             'operations','health_start','temp_start','repair_propose','repair_approve','operation_cancel',
+            'device_access_list','device_access_create','device_access_redeem','device_access_revoke',
             'security_orders','security_review','security_accept','security_continue','security_install','security_refresh'], true)
         || !is_array($r['scope']) || !suite_revocation_exact_keys($r['scope'],
             array_key_exists('access',$r['scope'])
@@ -95,6 +97,10 @@ function mp_cp_request(string $body): array
         'enrollment_create' => ['request_key', 'platform'],
         'enrollment_download', 'enrollment_revoke' => ['reference'],
         'devices' => ['after'],
+        'device_access_list' => ['device_reference','after'],
+        'device_access_create' => ['device_reference','request_key'],
+        'device_access_redeem' => ['token','display_name'],
+        'device_access_revoke' => ['reference'],
         'operations','security_orders' => ['device_reference'],
         'health_start','temp_start','security_review' => ['request_key','device_reference'],
         'repair_propose' => ['request_key','device_reference','health_reference'],
@@ -106,7 +112,11 @@ function mp_cp_request(string $body): array
     if ($r['action'] === 'enrollment_create' && (!mp_cp_reference($r['input']['request_key'])
         || $r['input']['platform'] !== 'windows')) throw new CustomerPortalRefused('unsupported_platform', 422);
     if (array_key_exists('reference', $r['input']) && !mp_cp_reference($r['input']['reference'])) throw new CustomerPortalRefused('invalid_request', 400);
-    if ($r['action'] === 'devices' && (!is_int($r['input']['after']) || $r['input']['after'] < 0)) throw new CustomerPortalRefused('invalid_request', 400);
+    if (in_array($r['action'], ['devices','device_access_list'], true) && (!is_int($r['input']['after']) || $r['input']['after'] < 0)) throw new CustomerPortalRefused('invalid_request', 400);
+    if ($r['action'] === 'device_access_redeem' && (!is_string($r['input']['token'])
+        || !preg_match('/\A[a-f0-9]{64}\z/D', $r['input']['token']) || !is_string($r['input']['display_name'])
+        || trim($r['input']['display_name']) === '' || strlen($r['input']['display_name']) > 190
+        || preg_match('/[\x00-\x1f\x7f]/', $r['input']['display_name']))) throw new CustomerPortalRefused('invalid_request', 400);
     foreach (['request_key','health_reference'] as $key) {
         if (array_key_exists($key,$r['input']) && !mp_cp_reference($r['input'][$key])) throw new CustomerPortalRefused('invalid_request',400);
     }
@@ -147,19 +157,21 @@ function mp_cp_device_hardware(array $row,int $now): ?array
 
 function mp_cp_devices(PDO $pdo, array $s, string $secret, int $after, int $now): array
 {
+    $access = mp_da_filter($s);
     $q = tenant_prepare($pdo, 'SELECT a.id,a.hostname,a.display_name,a.os_name,a.enrolled_at,a.last_seen_at,a.heartbeat_secs,i.updated_at AS inventory_at,
         CASE WHEN JSON_VALID(i.data_json) THEN JSON_UNQUOTE(JSON_EXTRACT(i.data_json,\'$.system.ram_gb\')) END AS inventory_ram_gb,
         CASE WHEN JSON_VALID(i.data_json) THEN JSON_EXTRACT(i.data_json,\'$.computer_clock\') END AS inventory_computer_clock
         FROM agents a JOIN clients c ON c.id=a.client_id AND c.tenant_id=?
         LEFT JOIN inventory i ON i.agent_id=a.id
-        WHERE a.tenant_id=? AND a.client_id=? AND c.suite_customer_id=? AND a.is_archived=0 AND a.id>? ORDER BY a.id LIMIT 51', $s['tenant_id']);
-    $q->execute([$s['tenant_id'], $s['tenant_id'], $s['client_id'], $s['customer_id'], $after]);
+        WHERE a.tenant_id=? AND a.client_id=? AND c.suite_customer_id=? AND a.is_archived=0 AND a.id>? AND ' . $access['sql'] . ' ORDER BY a.id LIMIT 51', $s['tenant_id']);
+    $q->execute([$s['tenant_id'], $s['tenant_id'], $s['client_id'], $s['customer_id'], $after, ...$access['params']]);
     $rows = $q->fetchAll(PDO::FETCH_ASSOC); $more = count($rows) > 50; $rows = array_slice($rows, 0, 50);
     foreach ($rows as $row) {
         $check = tenant_prepare($pdo, 'SELECT a.id FROM agents a JOIN clients c ON c.id=a.client_id AND c.tenant_id=?
             WHERE a.tenant_id=? AND a.client_id=? AND a.id=? AND a.is_archived=0 AND c.suite_customer_id=?', $s['tenant_id']);
         $check->execute([$s['tenant_id'], $s['tenant_id'], $s['client_id'], $row['id'], $s['customer_id']]);
         if (!$check->fetchColumn()) throw new CustomerPortalRefused('customer_unavailable');
+        mp_da_require($pdo, $s, (int)$row['id']);
     }
     require_once __DIR__.'/desktop_service.php';
     $project=static function()use($pdo,$s,$secret,$now,$rows,$more):array{

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "1.0.0",
+  "module": "customer_device_access",
+  "scope": "source-candidate",
+  "migrationId": "customer_device_access",
+  "payload": "portal/db/migrations/2026-10-09_customer_device_access.sql",
+  "sha256": "a3718a1f95f71de4d4af79c1030c0a90ed876df12dc21340a8ff4d2675fe7d8d",
+  "sizeBytes": 2366,
+  "tables": [
+    "customer_device_access"
+  ],
+  "alters": [
+    "customer_device_operations.ck_cdo_role"
+  ],
+  "prerequisiteMigration": "customer_device_operations",
+  "releaseStatus": "protected application and readiness support pending; no live application authorized"
+}

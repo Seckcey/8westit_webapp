@@ -76,7 +76,7 @@ function endpoint_terminal_tty_observed(PDO $pdo,int $agent,string $peer):?int
 function endpoint_terminal_capabilities(PDO $pdo,array $scope,int $agent):array
 {
     $empty=['tty_supported'=>false,'observed_at'=>null,'expires_at'=>null];$result=['user'=>$empty,'system'=>$empty];
-    if(!in_array($scope['role'],MP_CP_WRITE_ROLES,true))return $result;
+    if(!in_array($scope['role'],MP_CP_OPERATE_ROLES,true))return $result;
     $sessions=tenant_query($pdo,"SELECT * FROM desktop_interactive_sessions WHERE tenant_id=? AND client_id=? AND agent_id=?
         AND state IN ('paired','stopped','active') AND expires_at>UTC_TIMESTAMP() AND last_native_at>UTC_TIMESTAMP()-INTERVAL 15 SECOND",
         [$scope['tenant_id'],$scope['client_id'],$agent])->fetchAll(PDO::FETCH_ASSOC);
