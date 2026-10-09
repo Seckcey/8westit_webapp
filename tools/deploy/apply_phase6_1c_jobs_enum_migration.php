@@ -21,9 +21,16 @@
  * an ENUM widen rewrites no job history; every existing job is preserved. The row count is reported
  * for the receipt but is NOT an acceptance criterion.
  *
+ * The pinned ALTER re-declares the WHOLE sixteen-value ENUM, so `apply` reads the live column BEFORE
+ * running it (mp_pre_alter_outcome): only the exact pre-migration or post-migration column is
+ * compatible. A live ENUM that already appends newer values after these sixteen is SUPERSEDED, and
+ * anything else is REFUSED — both exit non-zero with nothing changed, so this older migration can
+ * never shrink a newer ENUM, disturb an ordinal, or record success over either.
+ *
  * Subcommands (all read-only except `apply`):
  *   introspect --portal-root P                      -> JSON schema/row-count snapshot (no mutation)
- *   apply      --portal-root P --migration-file F   -> verify pin, run the ALTER, re-introspect
+ *   apply      --portal-root P --migration-file F   -> verify pin, classify the live ENUM, run the ALTER
+ *                                                     only when compatible, re-introspect
  *
  * Exit 0 on success (JSON on stdout). Non-zero + a safe one-line reason on stderr otherwise.
  */
@@ -68,6 +75,57 @@ function mp_compare_job_type_enum(string $exp, ?string $act): array {
     if ($act === null) return ['jobs.job_type column absent'];
     if (strcasecmp($act, $exp) !== 0) return ['jobs.job_type enum mismatch'];
     return [];
+}
+
+/**
+ * The exact PRE-migration jobs.job_type ENUM this migration was written against: the fourteen
+ * production job kinds evidenced via SHOW COLUMNS on 2026-08-01 (the drill-2 state).
+ */
+function mp_previous_job_type_enum(): string {
+    return "enum('powershell','cmd','restart','message','rustdesk_refresh','patch_scan','patch_install','patch_rollback','winget_scan','winget_install','rustdesk_update','lan_scan','wol_send','lan_deploy')";
+}
+
+/** The ordered values of an enum('…',…) COLUMN_TYPE (lowercased), or null when it is not a well-formed ENUM. */
+function mp_enum_values(string $columnType): ?array {
+    $item = "'(?:[^']|'')*'";
+    if (preg_match("/^enum\\(($item(?:,$item)*)\\)\$/D", strtolower(trim($columnType)), $m) !== 1) return null;
+    preg_match_all("/'((?:[^']|'')*)'/", $m[1], $values);
+    return array_map(static function (string $v): string { return str_replace("''", "'", $v); }, $values[1]);
+}
+
+/**
+ * Classify the live jobs.job_type column BEFORE the pinned ALTER runs. An ENUM's ordinal positions
+ * are what stored job rows reference, and this ALTER re-declares the whole sixteen-value list, so it
+ * may run only where that appends values or re-states them unchanged. Deterministic, side-effect free.
+ *
+ *   compatible  exact pre-migration ENUM (the ALTER appends exactly the two isolation kinds), or the
+ *               exact post-migration ENUM (the ALTER is a no-op re-declaration) — NOT NULL DEFAULT
+ *               'powershell' in both cases, so nothing but the value list can change
+ *   superseded  these sixteen values in order PLUS newer appended ones (e.g. 'bitdefender_install',
+ *               'linux_operation'): a later migration owns this column now, and this ALTER would drop
+ *               its values (or, outside strict mode, rewrite their rows to '')
+ *   refused     anything else: absent, not an ENUM, reordered, a dropped value, another prefix, a
+ *               divergent list, or different nullability/default — never rewritten without review
+ *
+ * @param array{type:string,nullable:bool,default:?string}|null $column
+ * @return array{outcome:string,reason:string}
+ */
+function mp_pre_alter_outcome(?array $column): array {
+    if ($column === null) return ['outcome' => 'refused', 'reason' => 'jobs.job_type column absent'];
+    $actual = mp_enum_values((string)($column['type'] ?? ''));
+    if ($actual === null) return ['outcome' => 'refused', 'reason' => 'jobs.job_type is not an ENUM'];
+    $expected = mp_enum_values(mp_expected_job_type_enum());
+    if (count($actual) > count($expected) && array_slice($actual, 0, count($expected)) === $expected) {
+        return ['outcome' => 'superseded', 'reason' => 'jobs.job_type already appends newer values after this migration\'s sixteen'];
+    }
+    $shapeOk = ($column['nullable'] ?? true) === false && ($column['default'] ?? null) === 'powershell';
+    if ($shapeOk && $actual === $expected) {
+        return ['outcome' => 'compatible', 'reason' => 'jobs.job_type is already the exact post-migration ENUM'];
+    }
+    if ($shapeOk && $actual === mp_enum_values(mp_previous_job_type_enum())) {
+        return ['outcome' => 'compatible', 'reason' => 'jobs.job_type is the exact pre-migration ENUM'];
+    }
+    return ['outcome' => 'refused', 'reason' => 'jobs.job_type is neither the exact pre-migration nor post-migration column'];
 }
 
 /** Extract the executable section (first "SET NAMES utf8mb4;" .. EOF) of a migration file's text. */
@@ -144,6 +202,22 @@ function mp_actual_job_type_enum(PDO $pdo, string $schema): ?string {
     $st->execute([$schema, MP_MIG_TABLE, 'job_type']);
     $v = $st->fetchColumn();
     return $v === false ? null : strtolower((string)$v);
+}
+
+/** The live jobs.job_type type, nullability and default for mp_pre_alter_outcome(), or null when absent. */
+function mp_actual_job_type_column(PDO $pdo, string $schema): ?array {
+    $st = $pdo->prepare(
+        'SELECT COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?'
+    );
+    $st->execute([$schema, MP_MIG_TABLE, 'job_type']);
+    $row = $st->fetch();
+    if (!is_array($row)) return null;
+    return [
+        'type'     => strtolower((string)$row['COLUMN_TYPE']),
+        'nullable' => strtoupper((string)$row['IS_NULLABLE']) === 'YES',
+        'default'  => $row['COLUMN_DEFAULT'] === null ? null : (string)$row['COLUMN_DEFAULT'],
+    ];
 }
 
 function mp_row_count(PDO $pdo, string $table): int {
@@ -279,6 +353,20 @@ if ($sub === 'apply') {
     // The ALTER requires the existing jobs table (portal base schema); refuse cleanly when absent.
     if (!mp_table_exists($pdo, $schema, MP_MIG_TABLE)) {
         mp_fail('the jobs table is absent — the portal base schema must exist first');
+    }
+
+    // Read the live ENUM BEFORE the ALTER. The pinned statement re-declares the whole sixteen-value
+    // list; run it only where that cannot shrink a newer ENUM or move any stored ordinal.
+    try {
+        $pre = mp_pre_alter_outcome(mp_actual_job_type_column($pdo, $schema));
+    } catch (Throwable $e) {
+        mp_fail('database introspection failed');
+    }
+    if ($pre['outcome'] === 'superseded') {
+        mp_fail('SUPERSEDED: ' . $pre['reason'] . '; this older ALTER would drop them — nothing was changed');
+    }
+    if ($pre['outcome'] !== 'compatible') {
+        mp_fail('REFUSED: ' . $pre['reason'] . ' — nothing was changed; manual review required');
     }
 
     // Execute the pinned, checksum-verified statements. The ENUM widen rewrites no job rows and is
