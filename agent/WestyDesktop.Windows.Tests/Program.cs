@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Runtime.Serialization;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Threading;
@@ -91,7 +93,8 @@ internal static class Program
     private static int TakeoverCallbacks(string executable)
     {
         // Keep the existing CI entrypoint, but exercise explicit production
-        // controls. No passive hooks or injected mouse/keyboard input are used.
+        // controls and simulated callback structs. No hooks are installed and
+        // no mouse/keyboard input is sent to the operating system.
         var assembly = Assembly.LoadFrom(Path.GetFullPath(executable));
         var gateType = assembly.GetType("EightWest.Desktop.SessionGate", true);
         Check(assembly.GetType("EightWest.Desktop.UserTakeoverMonitor", false) == null,
@@ -114,10 +117,18 @@ internal static class Program
         Action stop = () => gateType.GetMethod("Stop").Invoke(gate, new object[] { "native_stop" });
         using (var bar = (Form)Activator.CreateInstance(barType, new object[] { stop }))
         {
+            barType.GetProperty("Controlling").SetValue(bar, true);
+            Check(((Label)bar.Controls[1]).Text == "Press ESCAPE to take control and cancel the task.",
+                "active control displays the exact Escape handoff notice");
+            var parameters = (CreateParams)barType.GetProperty("CreateParams", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(bar);
+            Check((parameters.ExStyle & 0x08000000) != 0
+                && (bool)barType.GetProperty("ShowWithoutActivation", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(bar),
+                "control notice never requests activation or keyboard focus");
             start(); bar.Show(); Application.DoEvents();
             Check(active(), "opening the production control bar does not stop its grant");
             var button = (Button)bar.Controls[0];
             Check(button.Text.StartsWith("Take control"), "the explicit takeover control is visible");
+            Check(button.Text == "Take control · Escape", "exclusive control advertises its available cancellation key");
             button.PerformClick();
             Check(!active() && (string)gateType.GetProperty("LastReason").GetValue(gate) == "native_stop",
                 "the production Take control button ends the grant explicitly");
@@ -126,6 +137,40 @@ internal static class Program
             barType.GetMethod("WndProc", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(bar, new object[] { hotkey });
             Check(!active(), "the explicit registered hotkey path still ends control");
         }
+        // Exercise the actual native callback, including flag/tag interpretation,
+        // with synthetic memory. Bypass its constructor to avoid OS hook setup.
+        var hookType = assembly.GetType("EightWest.Desktop.NativePhysicalInputControl", true);
+        var hook = FormatterServices.GetUninitializedObject(hookType);
+        hookType.GetField("gate", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(hook, gate);
+        var keyboard = hookType.GetMethod("Keyboard", BindingFlags.NonPublic | BindingFlags.Instance);
+        var mouse = hookType.GetMethod("Mouse", BindingFlags.NonPublic | BindingFlags.Instance);
+        var memory = Marshal.AllocHGlobal(Math.Max(Marshal.SizeOf(typeof(NativeMethods.KeyboardHook)), Marshal.SizeOf(typeof(NativeMethods.MouseHook))));
+        try
+        {
+            start();
+            var key = new NativeMethods.KeyboardHook { Key = 65 };
+            Marshal.StructureToPtr(key, memory, false);
+            Check((IntPtr)keyboard.Invoke(hook, new object[] { 0, new IntPtr(0x0100), memory }) == new IntPtr(1),
+                "production hook consumes physical typing during active control");
+            key.Key = 27; key.Flags = 0x10; key.Extra = new UIntPtr(NativeMethods.InputTag);
+            Marshal.StructureToPtr(key, memory, false);
+            keyboard.Invoke(hook, new object[] { 0, new IntPtr(0x0100), memory });
+            var input = gateType.GetProperty("Input").GetValue(gate);
+            Check((bool)input.GetType().GetProperty("Active").GetValue(input), "injected Escape keeps production control active");
+            Marshal.StructureToPtr(new NativeMethods.MouseHook(), memory, false);
+            Check((IntPtr)mouse.Invoke(hook, new object[] { 0, new IntPtr(0x0200), memory }) == new IntPtr(1),
+                "production hook consumes physical mouse movement during active control");
+            key.Flags = 0; key.Extra = UIntPtr.Zero; Marshal.StructureToPtr(key, memory, false);
+            Check((IntPtr)keyboard.Invoke(hook, new object[] { 0, new IntPtr(0x0100), memory }) == new IntPtr(1)
+                && !(bool)input.GetType().GetProperty("Active").GetValue(input),
+                "production Escape callback releases input before any UI continuation");
+            var injected = false;
+            Check(!(bool)gateType.GetMethod("InjectIfActive").Invoke(gate, new object[] {
+                grantType.GetProperty("epoch").GetValue(grant), now, new Action(() => injected = true) }) && !injected,
+                "Escape closes the real injection gate while the UI Stop callback is pending");
+            stop();
+        }
+        finally { Marshal.FreeHGlobal(memory); }
         Console.WriteLine("PASS " + assertions + " Windows production explicit takeover assertions (no injected OS input)");
         return 0;
     }

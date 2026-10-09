@@ -25,6 +25,7 @@ namespace EightWest.Desktop
         private Button connect => chat.Connect;
         private readonly ControlBar bar;
         private readonly DesktopInputExecutor executor;
+        private readonly NativePhysicalInputControl physicalInput;
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1000 };
         private readonly System.Windows.Forms.Timer leaseTimer = new System.Windows.Forms.Timer { Interval = 500 };
         private readonly System.Windows.Forms.Timer launchTimer = new System.Windows.Forms.Timer { Interval = 200 };
@@ -54,6 +55,7 @@ namespace EightWest.Desktop
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".westy-terminal"), SendTerminal);
             executor = new DesktopInputExecutor(gate, observer);
             bar = new ControlBar(() => Stop("native_stop"));
+            physicalInput = new NativePhysicalInputControl(gate, bar, Stop, executor.ReleaseKeys);
             tray = new NotifyIcon { Icon = chat.Icon, Text = "Westy Companion", Visible = true };
             var menu = new ContextMenuStrip();
             menu.Items.Add("Open Westy", null, (s, e) => ShowChat());
@@ -68,6 +70,7 @@ namespace EightWest.Desktop
             gate.Stopped += (previous, reason) =>
             {
                 lastObservation = null; lastInventory = null; target = null;
+                bar.Controlling = false;
                 if (terminalRequests == 0) { bar.Hide(); chat.StopControl.Visible = false; }
                 if (previous != null) status.Text = "Computer control stopped. You can continue chatting.";
                 if (previous != null)
@@ -80,7 +83,7 @@ namespace EightWest.Desktop
                 }
             };
             timer.Tick += async (s, e) => await Poll(); timer.Start();
-            leaseTimer.Tick += async (s, e) => await CheckLease(); leaseTimer.Start();
+            leaseTimer.Tick += async (s, e) => { gate.Input.Pulse(gate.Grant?.epoch); await CheckLease(); }; leaseTimer.Start();
             shellTimer.Tick += async (s, e) => await PollTerminal(); shellTimer.Start();
             launchTimer.Tick += (s, e) => { if (instance.TakeShowRequest()) ShowChat(); }; launchTimer.Start();
             connectionTimer.Tick += async (s, e) => await CheckConnection(); connectionTimer.Start();
@@ -245,6 +248,8 @@ namespace EightWest.Desktop
         {
             if (!connected || polling || shellPolling || shutdown.IsCancellationRequested) return;
             polling = true;
+            DesktopGrant expected = null;
+            var deliveringResult = false;
             try
             {
                 if (gate.Active && !gate.CanObserve(DesktopContract.Now)) Stop("task_expired");
@@ -259,17 +264,22 @@ namespace EightWest.Desktop
                 if (reply.grant != null && !gate.Active && reply.grant.task_id != declinedTask)
                     await Consent(reply.grant);
                 if (!gate.CanObserve(DesktopContract.Now)) return;
+                expected = gate.Grant;
                 if (reply.windows)
                 {
-                    lastInventory = await observer.InventoryAsync(gate);
-                    await transport.Send("windows", new { task_id = gate.Grant.task_id, epoch = gate.Grant.epoch,
+                    var inventory = await observer.InventoryAsync(gate);
+                    if (!gate.Matches(expected)) return;
+                    lastInventory = inventory;
+                    await transport.Send("windows", new { task_id = expected.task_id, epoch = expected.epoch,
                         request_id = reply.observation_request_id, inventory = lastInventory }, shutdown.Token);
                 }
                 if (reply.observe)
                 {
                     if (target == null) throw new InvalidOperationException("select_window_first");
-                    lastObservation = await observer.ObserveAsync(target, true, gate);
-                    await transport.Send("observation", new { task_id = gate.Grant.task_id, epoch = gate.Grant.epoch,
+                    var observation = await observer.ObserveAsync(target, true, gate);
+                    if (!gate.Matches(expected)) return;
+                    lastObservation = observation;
+                    await transport.Send("observation", new { task_id = expected.task_id, epoch = expected.epoch,
                         request_id = reply.observation_request_id, observation = lastObservation }, shutdown.Token);
                 }
                 if (reply.action != null && gate.CanObserve(DesktopContract.Now))
@@ -279,6 +289,7 @@ namespace EightWest.Desktop
                     {
                         var launched = executor.Launch(action, lastInventory);
                         lastObservation = null; lastInventory = null; target = null;
+                        deliveringResult = true;
                         await transport.Send("result", launched, shutdown.Token);
                         if (launched.state == "unknown") Stop("result_unknown");
                         return;
@@ -287,22 +298,24 @@ namespace EightWest.Desktop
                     {
                         var candidate = DesktopObserver.Windows().FirstOrDefault(w => w.Handle.ToInt64().ToString() == action.window && w.ProcessId == action.process_id);
                         var selected = await executor.Select(candidate, action, lastInventory);
-                        if (selected.state == "executed") { target = candidate; lastObservation = selected.observation; bar.Text = "Westy is controlling " + target.Application; }
+                        if (selected.state == "executed" && gate.Matches(expected)) { target = candidate; lastObservation = selected.observation; bar.Text = "Westy is controlling " + target.Application; }
+                        deliveringResult = true;
                         await transport.Send("result", selected, shutdown.Token);
                         if (selected.state == "unknown") Stop("result_unknown");
                         return;
                     }
-                    var reason = await DesktopActionPreparation.Prepare(gate, action, lastObservation,
-                        () => observer.ObserveAsync(target, false, gate),
-                        () => executor.ReviewRequired(action, lastObservation), async () =>
+                    var actionTarget = target; var reviewed = lastObservation;
+                    var reason = await DesktopActionPreparation.Prepare(gate, action, reviewed,
+                        () => observer.ObserveAsync(actionTarget, false, gate),
+                        () => executor.ReviewRequired(action, reviewed), async () =>
                     {
                         gate.BeginHumanReview();
-                        var accepted = MessageBox.Show(bar, "Westy's description: " + action.effect + "\n\nReview: " + action.review_reason + "\n\nApplication: " + target.Application
+                        var accepted = MessageBox.Show(bar, "Westy's description: " + action.effect + "\n\nReview: " + action.review_reason + "\n\nApplication: " + actionTarget.Application
                             + "\nAction: " + action.kind + "\nCoordinates: " + action.x + ", " + action.y
                             + "\nKey: " + action.key + "\nURL: " + action.url + "\nText: " + action.text
                             + "\n\nApprove this exact action once?", "Westy needs your approval",
-                            MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
-                        if (accepted && gate.Active)
+                            MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+                        if (accepted && gate.Matches(expected))
                         {
                             gate.ApproveFromHuman(action);
                             await transport.Send("approval", new { task_id = action.task_id, action_id = action.action_id,
@@ -311,17 +324,25 @@ namespace EightWest.Desktop
                         else { accepted = false; }
                         // Let the approval dialog finish before returning focus to the target.
                         await Task.Delay(200, shutdown.Token);
-                        if (gate.Active) NativeMethods.SetForegroundWindow(target.Handle);
+                        if (gate.Matches(expected) && target != null) NativeMethods.SetForegroundWindow(target.Handle);
                         gate.EndHumanReview();
                         return accepted;
                     }, () => DesktopContract.Now);
-                    var result = reason == null ? await executor.Execute(target, action, lastObservation)
+                    var result = reason == null ? await executor.Execute(actionTarget, action, reviewed)
                         : new DesktopResult { contract = action.contract, session_id = action.session_id, task_id = action.task_id,
                             epoch = action.epoch, action_id = action.action_id, state = "refused", reason = reason, finished_at = DesktopContract.Now };
-                    lastObservation = result.observation;
+                    if (gate.Matches(expected)) lastObservation = result.observation;
+                    deliveringResult = true;
                     await transport.Send("result", result, shutdown.Token);
                     if (result.state == "unknown") Stop("result_unknown");
                 }
+            }
+            catch (Exception) when (expected != null && !gate.Matches(expected))
+            {
+                // An asynchronous result/read can return after Escape, Stop or
+                // server completion. It cannot replace the grant or log us out.
+                if (!exiting && deliveringResult)
+                    status.Text = "Computer control stopped. An action receipt could not be delivered; it has not been retried.";
             }
             catch (Exception error) when (!shutdown.IsCancellationRequested && CompanionLaunch.TemporaryObservationFailure(error))
             {
@@ -354,9 +375,12 @@ namespace EightWest.Desktop
                 var activated = await transport.Send("activate", new { task_id = grant.task_id, epoch = grant.epoch }, shutdown.Token);
                 if (activated.state != "active" || exiting || !connected || checksPaused) return;
                 gate.StartAuthorizedTask(grant, DesktopContract.Now);
+                if (!physicalInput.Ready) { Stop("session_unavailable"); return; }
+                physicalInput.Begin();
                 lastObservation = null; lastInventory = null; target = null;
+                bar.Controlling = true;
                 bar.Text = "Westy is working on your requested task"; bar.Show(); chat.StopControl.Visible = true;
-                status.Text = "Computer control active for this task. Choose Take control or Stop to end it.";
+                status.Text = PhysicalInputControl.Notice;
                 return;
             }
             using (var dialog = new ConsentDialog(grant))
@@ -377,9 +401,12 @@ namespace EightWest.Desktop
             if (!connected || exiting) return;
             if (!NativeMethods.SetForegroundWindow(target.Handle)) throw new InvalidOperationException("target_unavailable");
             gate.StartFromHumanConsent(grant, target.Handle.ToInt64().ToString(), target.ProcessId, DesktopContract.Now);
+            if (!physicalInput.Ready) { Stop("session_unavailable"); return; }
+            physicalInput.Begin();
+            bar.Controlling = true;
             bar.Text = "Westy is controlling " + target.Application; bar.Show();
             chat.StopControl.Visible = true;
-            status.Text = "Computer control active. Stop here or in the portal.";
+            status.Text = PhysicalInputControl.Notice;
         }
 
         private void Stop(string reason)
@@ -568,7 +595,7 @@ namespace EightWest.Desktop
         }
         protected override void ExitThreadCore()
         {
-            exiting = true; Stop("companion_closed"); shutdown.Cancel(); terminal.Dispose(); timer.Stop(); timer.Dispose();
+            exiting = true; Stop("companion_closed"); physicalInput.Dispose(); shutdown.Cancel(); terminal.Dispose(); timer.Stop(); timer.Dispose();
             leaseTimer.Stop(); leaseTimer.Dispose();
             shellTimer.Stop(); shellTimer.Dispose();
             launchTimer.Stop(); launchTimer.Dispose();
@@ -581,14 +608,20 @@ namespace EightWest.Desktop
     internal sealed class ControlBar : Form
     {
         private readonly Action stop;
+        private readonly Label notice = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter };
+        private readonly Button button = new Button { Dock = DockStyle.Bottom, Height = 28, TabStop = false };
+        public bool Controlling { set {
+            notice.Text = value ? PhysicalInputControl.Notice : "Westy is running computer work. Take control to stop.";
+            button.Text = value ? "Take control · Escape" : "Take control · Ctrl+Alt+F12";
+        } }
         protected override bool ShowWithoutActivation => true;
         protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000; return p; } }
         public ControlBar(Action stop)
         {
-            this.stop = stop; Text = "Westy computer control"; Size = new Size(370, 80); TopMost = true;
+            this.stop = stop; Text = "Westy computer control"; Size = new Size(500, 100); TopMost = true;
             FormBorderStyle = FormBorderStyle.FixedToolWindow; ShowInTaskbar = false;
-            var button = new Button { Text = "Take control · Ctrl+Alt+F12", Dock = DockStyle.Fill };
             button.Click += (s, e) => stop(); Controls.Add(button);
+            Controls.Add(notice); Controlling = false;
             var ignored = Handle; NativeMethods.RegisterHotKey(Handle, 1, 0x0001 | 0x0002 | 0x4000, 0x7B);
             FormClosing += (s, e) =>
             {

@@ -1,6 +1,93 @@
 # Westy global local-computer control
 
-## Connection repair after 1.26.9 owner testing
+## Proposed 1.26.13 control repair
+
+Source versions are Agent **1.26.13**, Companion **0.1.9**, MSI **1.26.13.0**.
+They are above the frozen signed 1.26.12/0.1.8 pair. This source change does not
+establish a new deployment, signed installer, installed laptop version or physical
+acceptance. The prior private artifacts and accepted backup remain separate.
+
+During an active desktop task, ordinary physical keyboard and mouse input is
+blocked and the non-activating bar says **Press ESCAPE to take control and cancel
+the task.** Physical Escape immediately releases input and prevents further tagged
+synthetic presses, including while an existing approval dialog is open. A delayed
+review or heartbeat cannot revive that task. Synthetic Escape remains ordinary
+task input. Human review permits physical input; Stop, task end, disconnect and
+process exit release control. A separate watchdog also releases input after three
+seconds without the UI heartbeat. Terminal-only work retains its ordinary input
+and existing Stop control. The bar does not request editor focus.
+
+Observed controls now use stable UI Automation runtime references. Typing checks
+the same focused editor, and pointer actions check the control at their coordinates,
+while retaining window/process/geometry/browser URL checks. Unrelated status-bar
+or tab-caption updates no longer invalidate that editor. Providers without runtime
+identity retain the previous complete-tree comparison. Chrome's actual rendered
+new-tab URLs (`chrome://new-tab-page/` and `chrome://new-tab-page-third-party/`)
+are recognized as new tabs before navigation; the observed URL is retained.
+These URLs are defined in [Chromium's browser constants](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/common/webui_url_constants.h).
+
+A read that finishes after Stop cannot repopulate the old session or disconnect
+the signed-in chat. A post-input observation timeout retains the executed-input
+receipt with unavailable visual evidence; it does not claim the requested task
+succeeded or repeat input. Durable backend receipts record the observation's
+actual `available` value and its reason, rather than treating any non-null object
+as an observed result. The paired Safeharbor repair attempts exact task cleanup
+even if saving the paid attempt's final result fails, preserving the original
+error, reserved charge, prior receipts and any unconfirmed Stop identity.
+
+Focused source validation passed: 271 portable desktop assertions, 14 production
+callback/bar assertions using synthetic structs without installing hooks or sending
+OS input, clean Companion builds, 923 Agent assertions, 114 affected version
+fixture tests, and 317 cumulative Milepost control MySQL
+assertions. The paired Safeharbor fixture reproduced the old failure before the
+repair and passed 529 cumulative control assertions plus 37 replay assertions.
+Database checks used isolated Coastline containers; the passing paired runs held
+the existing heavy-test mutex through cleanup. Late owner screenshots have no
+independently correlated loaded-version receipt here, so these source regressions
+are not presented as proven causes of those particular laptop runs.
+
+The integration branch includes other mainline source. The release owner must
+review an explicit candidate based on the frozen control source plus selected
+branding, local-time, security and repair deltas. Integration into main alone does
+not select employee schema, provider catalog, feedback schema or private signing
+policy changes for deployment.
+
+## Historical 1.26.11 browser and deliberate takeover delivery
+
+[Milepost PR #637](https://github.com/Seckcey/8westit_webapp/pull/637) and
+[Safeharbor PRs #187](https://github.com/Seckcey/8_west_helpdesk/pull/187) and
+[#188](https://github.com/Seckcey/8_west_helpdesk/pull/188) preserve the actual
+browser-owned document URL when Chrome omits its scheme from the omnibox.
+Ordinary mouse and keyboard activity no longer revoke control through passive
+takeover hooks. The explicit Take control button, hotkey and Stop remain available.
+The saved optional execution guard controls general desktop support-history holds;
+unknown history remains unknown without replay. Stale lease responses cannot stop
+a newer grant, and recoverable reads or ordinary task endings do not fabricate
+a user pause. Windows account, device and elevation boundaries remain in force.
+
+The frozen pair is Milepost `03ef3a0facff47b1b40d0881306b46db6dc07db3` and
+Safeharbor `74e36c17942103227e6e6f144adfaaf6e9a921f8`, Agent **1.26.11**,
+Companion **0.1.7**, MSI **1.26.11.0**. The paired backend is deployed at Milepost
+`cc25a818ba03312d7dd0880b247db24904cf0d1f` and the Safeharbor commit above.
+Private signing [37868845558](https://github.com/Seckcey/8westit_webapp/actions/runs/37868845558)
+completed successfully, and the coordinator independently verified the actual
+signatures, versions, source archives and all eleven packaged payloads.
+The unchanged Full MSI is 114192384 bytes, SHA-256
+`e418aba17db8e3b021fbea0be18c9d78595cdd3092be7311759930ca46b53f89`.
+[PR #641](https://github.com/Seckcey/8westit_webapp/pull/641) closes the temporary
+signing fields; it does not change product execution permissions or frozen source.
+
+The existing laptop owner staged the unchanged
+`Westy-Full-1.26.11-37868845558.msi` in Downloads on 8WV-FRANKIE at
+**2026-10-09 01:34:55 UTC**, verifying its actual hash, valid timestamped signature
+and read-only MSI version without running it. Frankie owns
+installation and all live post-release testing; no successful browser/Notepad,
+Stop or physical acceptance is inferred from build, signing or staging evidence.
+The accepted backup remains sufficient, and historical job 4446 and unknown
+operations are preserved. Exact runtime, readiness, package and delivery evidence
+is in [the private release record](WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
+
+## Historical 1.26.10 connection repair after 1.26.9 owner testing
 
 Owner testing of the signed 1.26.9 package failed: the first connection could
 appear successful before native binding completed, computer tools were unavailable,

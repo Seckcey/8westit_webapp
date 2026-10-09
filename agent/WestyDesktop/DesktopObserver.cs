@@ -205,10 +205,18 @@ namespace EightWest.Desktop
                         {
                             var name = current.Name ?? "";
                             if (name.Length > 160) name = name.Substring(0, 160);
-                            elements.Add(new DesktopElement { reference = visited.ToString(), role = current.ControlType.ProgrammaticName,
+                            var runtimeId = node.GetRuntimeId();
+                            // UIA runtime identity survives unrelated tree insertions;
+                            // a breadth-first ordinal does not identify an editor.
+                            string reference;
+                            if (runtimeId == null || runtimeId.Length == 0) reference = "p" + visited;
+                            else using (var hash = System.Security.Cryptography.SHA256.Create())
+                                    reference = BitConverter.ToString(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(
+                                        string.Join(":", runtimeId)))).Replace("-", "").Substring(0, 16).ToLowerInvariant();
+                            elements.Add(new DesktopElement { reference = reference, role = current.ControlType.ProgrammaticName,
                                 name = name, left = (int)bounds.Left - rect.Left, top = (int)bounds.Top - rect.Top,
                                 width = (int)bounds.Width, height = (int)bounds.Height });
-                            if (observation is DesktopObservationV2 v2 && node.Equals(focused)) v2.focused_reference = visited.ToString();
+                            if (observation is DesktopObservationV2 v2 && node.Equals(focused)) v2.focused_reference = reference;
                         }
                     }
                     for (var child = TreeWalker.ControlViewWalker.GetFirstChild(node); child != null;
@@ -222,6 +230,9 @@ namespace EightWest.Desktop
                 if (observation is DesktopObservationV2 detailed) detailed.complete = nodes.Count == 0;
                 else if (nodes.Count > 0) return Refuse(observation, "observation_incomplete");
                 observation.elements = elements.ToArray();
+                // The focused editor is a fact from this capture, not an earlier
+                // instant while an accessibility provider was still responding.
+                if (!focused.Equals(AutomationElement.FocusedElement)) return Refuse(observation, "target_changed");
                 if (IsBrowser(target.Application) && observation.browser_origin == "")
                     return Refuse(observation, "browser_origin_unavailable");
                 if (pixels)
