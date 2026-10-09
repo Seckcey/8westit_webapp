@@ -37,4 +37,10 @@ clock_check(!array_key_exists('injected',mp_computer_clock_normalize($raw+['inje
 clock_check(mp_inventory_normalize(['computer_clock'=>$raw])['computer_clock']===$raw,'routine inventory retains clock evidence');
 clock_check(!isset(mp_inventory_normalize(['computer_clock'=>['bad'=>'data']])['computer_clock']),'bad optional evidence does not break inventory');
 clock_check(!isset(mp_inventory_normalize([])['computer_clock']),'legacy inventory remains valid');
+clock_check(mp_computer_clock_format('2026-11-01 08:30:00',$pacific)==='2026-11-01 01:30:00 -07:00 (America/Los_Angeles)','human receipt formats DST event offset');
+clock_check(mp_computer_clock_format('2026-11-01 09:30:00',$pacific)==='2026-11-01 01:30:00 -08:00 (America/Los_Angeles)','repeated hour stays distinguishable');
+clock_check(str_contains(mp_computer_clock_format('2026-07-01 12:00:00',null),'UTC (computer timezone unavailable)'),'human UTC fallback explicit');
+clock_check(mp_computer_clock_format('2026-07-01',$pacific)==='Time unavailable','calendar date is not an instant');
+clock_check(str_contains(mp_computer_clock_grounding($pacific,$now),'2026-07-01 05:00:00 -07:00'),'model gets deterministic selected-computer time');
+clock_check(str_contains(mp_computer_clock_grounding(null,$now),'label all human-readable timestamps UTC'),'model unknown-zone fallback explicit');
 echo "$checks computer clock checks passed\n";

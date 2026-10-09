@@ -66,3 +66,27 @@ function mp_computer_clock_projection(mixed $value, mixed $receivedAt, int $now)
         'expires_at'=>gmdate('Y-m-d\TH:i:s\Z', $received + MP_COMPUTER_CLOCK_MAX_AGE),
         'server_now'=>gmdate('Y-m-d\TH:i:s\Z', $now), 'source'=>'agent_inventory'];
 }
+
+/** User-facing conversion only. The original stored timestamp is never rewritten. */
+function mp_computer_clock_format(mixed $value, ?array $clock): string
+{
+    if (is_string($value) && preg_match('/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/D', $value)) {
+        $value = str_replace(' ', 'T', $value).'Z';
+    }
+    $instant = mp_computer_clock_timestamp($value);
+    if ($instant === null) return 'Time unavailable';
+    $zone = $clock['timezone'] ?? null;
+    if (!is_string($zone) || !in_array($zone, timezone_identifiers_list(DateTimeZone::ALL_WITH_BC), true)) {
+        return gmdate('Y-m-d H:i:s', $instant).' UTC (computer timezone unavailable)';
+    }
+    return (new DateTimeImmutable('@'.$instant))->setTimezone(new DateTimeZone($zone))->format('Y-m-d H:i:s P').' ('.$zone.')';
+}
+
+function mp_computer_clock_grounding(?array $clock, int $now): string
+{
+    return 'TIME CONTEXT FOR THIS COMPUTER: '.mp_computer_clock_format(gmdate('Y-m-d\TH:i:s\Z',$now),$clock)
+        .($clock===null?'. Computer timezone is unavailable; label all human-readable timestamps UTC.'
+            :'. Use this computer timezone for all human-readable time references, with the offset at each event instant; zone last reported '
+                .mp_computer_clock_format($clock['observed_at'],$clock).'. This is a reported timezone, not a live reading of the computer clock.')
+        .' Never substitute browser, account, tenant or server timezone. Internal receipts stay UTC. Do not run a command just to obtain time. Calendar-only dates are unchanged.';
+}
