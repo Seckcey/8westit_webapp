@@ -177,3 +177,28 @@ excludes the separate employee activation; its preserved device-role constant
 is the deployed pre-feature baseline. A new private controller, matching
 backend deployment and signing remain pending. The existing backup is accepted
 and Frank retains installation and live acceptance.
+
+## Final current-version fixtures and private backend controller
+
+The final functional candidate is
+`d749cd03674e7a13982296f28c5155f323fd67e4`. Two additional existing current-version
+assertions in the SNMP and Windows hotfix fixtures now match 1.26.14; their
+31 focused tests passed. All other assertions and the earlier 83 passing version
+tests remain unchanged. The native diff from Claude W7's final source is only
+the companion project version, 0.1.9 to 0.1.10. Claude's implementation and W9's
+reviewed observation correction are retained.
+
+The separate 1.26.14 backend workflow uses current reviewed main and its latest
+successful push CI as its controller. Its artifact is restricted to the reviewed
+`f068406c6e6f07df85d89f073384eee8e31776ea` to `d749cd03` source pair, with
+four changed files, no deletions and 449 baseline files in each direction.
+It preserves the existing protected receiver, confirmation, source, manifest,
+metadata, payload and recovery checks. The historical 1.26.13 route is unchanged.
+
+The new private signing controller binds the complete measured Milepost and
+Safeharbor source inventories and native/full archives. Its four activation
+fields remain closed until genuine matching runtime and backend readiness are
+reviewed. Source preparation does not establish deployment, provider readiness,
+signing or laptop acceptance. Existing unknown execution history and job 4446
+are preserved. The accepted backup and Frank's installation and testing remain
+the release agreement.
