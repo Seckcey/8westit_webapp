@@ -96,8 +96,10 @@ and the Companion later disconnected without an owner action. The source repair 
 [the loading correction in PR #633](https://github.com/Seckcey/8westit_webapp/pull/633)
 are paired with
 [Safeharbor PR #185](https://github.com/Seckcey/8_west_helpdesk/pull/185).
-Its next private package targets Agent **1.26.10**, MSI **1.26.10.0** and
-Companion **0.1.6**. It is not yet a signed or accepted laptop release.
+That private package targets Agent **1.26.10**, MSI **1.26.10.0** and
+Companion **0.1.6**. It was subsequently signed and staged; its historical
+delivery is recorded in [the private release record](WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
+Signing and staging do not establish physical laptop acceptance.
 
 A fresh native/customer request could call `desktop_actor_matches` without
 loading its definition. The repair lets the shared desktop-session dependency
