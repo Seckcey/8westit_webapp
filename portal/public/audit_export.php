@@ -10,6 +10,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/csv_export.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/audit_trail.php';
 
@@ -59,17 +60,17 @@ header('Content-Disposition: attachment; filename="milepost-audit-trail-' . gmda
 header('Cache-Control: no-store');
 
 $out = fopen('php://output', 'w');
-fputcsv($out, ['generated_utc', gmdate('Y-m-d H:i:s'), 'window_days', (string)$f['days'],
+mp_csv_export_row($out, ['generated_utc', gmdate('Y-m-d H:i:s'), 'window_days', (string)$f['days'],
                'row_cap', (string)MP_AUDIT_EXPORT_LIMIT]);
-fputcsv($out, ['when_utc', 'user', 'computer', 'action', 'detail', 'ip']);
+mp_csv_export_row($out, ['when_utc', 'user', 'computer', 'action', 'detail', 'ip']);
 if ($events === []) {
-    fputcsv($out, ['# no audit events matched this window/filter — OR the reader was unavailable; an empty export proves nothing']);
+    mp_csv_export_row($out, ['# no audit events matched this window/filter — OR the reader was unavailable; an empty export proves nothing']);
 } else {
     foreach ($events as $ev) {
-        fputcsv($out, [$ev['ts'], $ev['user'], $ev['agent'], $ev['action'], $ev['detail'], $ev['ip']]);
+        mp_csv_export_row($out, [$ev['ts'], $ev['user'], $ev['agent'], $ev['action'], $ev['detail'], $ev['ip']]);
     }
     if (count($events) === MP_AUDIT_EXPORT_LIMIT) {
-        fputcsv($out, ['# row cap reached (' . MP_AUDIT_EXPORT_LIMIT . ') — narrow the window or filters for the remainder']);
+        mp_csv_export_row($out, ['# row cap reached (' . MP_AUDIT_EXPORT_LIMIT . ') — narrow the window or filters for the remainder']);
     }
 }
 fclose($out);

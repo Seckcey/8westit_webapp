@@ -8,6 +8,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/csv_export.php';
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/vuln.php';
@@ -78,15 +79,15 @@ header('Content-Disposition: attachment; filename="milepost-compliance-evidence-
 header('Cache-Control: no-store');
 
 $out = fopen('php://output', 'w');
-fputcsv($out, ['generated_utc', gmdate('Y-m-d H:i:s'), 'client', (string)$client['name'], 'framework',
+mp_csv_export_row($out, ['generated_utc', gmdate('Y-m-d H:i:s'), 'client', (string)$client['name'], 'framework',
     (string)$fwMeta['name'], 'window_days', (string)$days, 'evidence_label', compliance_evidence_label()]);
-fputcsv($out, ['framework', 'control_ref', 'control_source', 'area_key', 'area_title', 'evidence_state',
+mp_csv_export_row($out, ['framework', 'control_ref', 'control_source', 'area_key', 'area_title', 'evidence_state',
     'signals_present', 'signals_absent', 'what_milepost_saw', 'limits']);
 
 if (!$sourced) {
-    fputcsv($out, ['# the control mapping for this framework has not been sourced — Milepost shows no mapping rather than an unverified one']);
+    mp_csv_export_row($out, ['# the control mapping for this framework has not been sourced — Milepost shows no mapping rather than an unverified one']);
 } elseif ($agents === []) {
-    fputcsv($out, ['# this client has no active devices, or the device reader was unavailable — an empty export cannot tell those apart and proves nothing']);
+    mp_csv_export_row($out, ['# this client has no active devices, or the device reader was unavailable — an empty export cannot tell those apart and proves nothing']);
 } else {
     // No row cap constant is needed here — the catalog bounds the row count.
     $registry = compliance_signal_registry();
@@ -109,7 +110,7 @@ if (!$sourced) {
             }
         }
 
-        fputcsv($out, [
+        mp_csv_export_row($out, [
             (string)$fwMeta['name'],
             implode('; ', $refIds),
             implode('; ', $refSources),
