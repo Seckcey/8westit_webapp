@@ -18,6 +18,7 @@ namespace EightWest.Agent
                 ["disks"]    = Disks(),
                 ["network"]  = Network(),
                 ["software"] = Software(),
+                ["computer_clock"] = ComputerClock.Collect(),
             };
             return inv;
         }
