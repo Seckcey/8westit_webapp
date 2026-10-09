@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace EightWest.Desktop
@@ -15,8 +16,10 @@ namespace EightWest.Desktop
             Dock = DockStyle.Fill, Padding = new Padding(8), FlatStyle = FlatStyle.Flat };
         internal readonly Button StopControl = new Button { Text = "Stop computer control", AutoSize = true,
             Dock = DockStyle.Fill, Padding = new Padding(8), Visible = false, FlatStyle = FlatStyle.Flat };
+        private const int WmDpiChanged = 0x02E0, WmDisplayChange = 0x007E, WmSettingChange = 0x001A, SpiSetWorkArea = 0x002F;
         private readonly Image brandLogo;
         private bool placed;
+        private FormWindowState lastState;
 
         internal CompanionWindow()
         {
@@ -69,8 +72,70 @@ namespace EightWest.Desktop
                 Location = new Point(Math.Max(area.Left, area.Right - Width - 16), Math.Max(area.Top, area.Bottom - Height - 16));
                 placed = true;
             }
-            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-            Show(); Activate();
+            // A hidden window is corrected before it appears. One hidden while
+            // minimized is restored by its real HWND state, then corrected.
+            if (!Visible) CorrectPlacement();
+            Show();
+            if (WindowState == FormWindowState.Minimized || NativeMethods.IsIconic(Handle)) WindowState = FormWindowState.Normal;
+            KeepReachable();
+            Activate();
+        }
+
+        // Valid: a caption-height square at each top corner of the caption (inside
+        // the side frames, so DWM's invisible resize borders do not count) lies in
+        // some work area. That placement, even one spanning monitors, is returned
+        // unchanged. Otherwise it is clamped into the nearest work area: only a
+        // dimension larger than that area shrinks, never below the minimum, then
+        // it shifts inside. If the minimum is larger, the top-left corner wins.
+        internal static Rectangle Reachable(Rectangle window, int captionHeight, Size minimum,
+            Rectangle[] workAreas, Rectangle nearestWorkArea, int frame = 0)
+        {
+            var size = Math.Max(1, captionHeight); var inset = Math.Max(0, frame);
+            var left = new Rectangle(window.Left + inset, window.Top, size, size);
+            var right = new Rectangle(window.Right - inset - size, window.Top, size, size);
+            if (workAreas.Any(area => area.Contains(left)) && workAreas.Any(area => area.Contains(right))) return window;
+            var width = window.Width > nearestWorkArea.Width ? Math.Max(minimum.Width, nearestWorkArea.Width) : window.Width;
+            var height = window.Height > nearestWorkArea.Height ? Math.Max(minimum.Height, nearestWorkArea.Height) : window.Height;
+            return new Rectangle(Math.Max(nearestWorkArea.Left, Math.Min(window.Left, nearestWorkArea.Right - width)),
+                Math.Max(nearestWorkArea.Top, Math.Min(window.Top, nearestWorkArea.Bottom - height)), width, height);
+        }
+
+        // Posted and resize-time checks act only on the shown, normal window.
+        private void KeepReachable() { if (Visible) CorrectPlacement(); }
+
+        // Moves or shrinks only a placement whose caption ends are unreachable.
+        // Setting Bounds neither activates nor recreates the window, so the HWND,
+        // WebView, profile and conversation stay. Nothing here takes focus.
+        private void CorrectPlacement()
+        {
+            if (IsDisposed || !IsHandleCreated || WindowState != FormWindowState.Normal || NativeMethods.IsIconic(Handle)) return;
+            var bounds = Bounds; var client = RectangleToScreen(ClientRectangle);
+            var reachable = Reachable(bounds, client.Top - bounds.Top, MinimumSize,
+                Screen.AllScreens.Select(screen => screen.WorkingArea).ToArray(), Screen.FromRectangle(bounds).WorkingArea,
+                client.Left - bounds.Left);
+            if (reachable != bounds) Bounds = reachable;
+        }
+
+        // An OS restore (taskbar, Alt+Tab) never calls Present. Check after the
+        // restore's own size and position messages: a posted message, not a delay.
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            var restored = lastState == FormWindowState.Minimized && WindowState == FormWindowState.Normal;
+            lastState = WindowState;
+            if (restored && IsHandleCreated) BeginInvoke(new Action(KeepReachable));
+        }
+
+        // A finished user move or resize; never mid-drag.
+        protected override void OnResizeEnd(EventArgs e) { base.OnResizeEnd(e); KeepReachable(); }
+
+        // DPI, display and work-area changes can leave the caption outside every
+        // work area. Check after Windows has applied its own adjustment.
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if ((m.Msg == WmDpiChanged || m.Msg == WmDisplayChange || (m.Msg == WmSettingChange && m.WParam == new IntPtr(SpiSetWorkArea)))
+                && IsHandleCreated && !IsDisposed) BeginInvoke(new Action(KeepReachable));
         }
 
         protected override void Dispose(bool disposing)
