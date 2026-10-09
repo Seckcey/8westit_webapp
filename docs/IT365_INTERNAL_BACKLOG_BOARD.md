@@ -1,13 +1,15 @@
 # Internal four-app backlog board
 
-## Shared-saving candidate — publication held
+## Shared-saving candidate — publication authorized, release pending
 
 The new candidate keeps the existing private Site and its reviewed React board.
 It adds owner-authenticated shared planning in a Sites Worker backed by D1. It
-is **prepared source, not a live release**. Frankie paused Site updates in
-message `01a11dcd-c3e4-7270-98b2-43598e584bdb`; only his explicit readiness lifts
-that hold. The current published version remains the original browser-local
-board until the suite publisher records a successful new deployment.
+is **prepared source, not a live release**. Frankie paused Site updates on
+October 8, 2026 in message `01a11dcd-c3e4-7270-98b2-43598e584bdb`. Later that day,
+his direct message `01a11df6-a627-7d30-9b7f-3f3f94eaa392`, "go ahead and publish.
+Ill check everything", lifted that hold. Publication is authorized, but this
+shared-saving candidate still awaits the sole publisher's deployment and live
+verification receipts. Source readiness does not establish hosted behavior.
 
 Worker `01a11dd0-fa4f-7b41-9eb2-98c4266f7dbd` owns this candidate in isolated
 worktree `5fab`, branch `codex/backlog-shared-saving`, based on the deliberately
@@ -15,7 +17,8 @@ released UX head `998dc1bcf62199757767fa00d2556610f6db860e` (PR #638).
 The Milepost coordinator owns normal documentation review and PR integration.
 Suite superintendent `01a11706-186d-7ed3-a321-f68b628eef03` alone owns the managed
 Site checkout, factual updates, source push, version save, migration/deployment
-and live verification. Source merge does not lift the publication hold.
+and live verification. Source merge alone does not establish deployment or live
+acceptance.
 
 ### What the candidate does
 
@@ -124,7 +127,7 @@ schema or metadata files and needs no guessed static-asset binding. Generated
 logical hosting metadata declares `d1: "DB"`, `r2: null`, with migrations under
 `dist/.openai/drizzle`. No Site identity or credentials are added to this repo.
 
-After the hold is explicitly lifted, the sole publisher must open/reuse the
+With publication authorized, the sole publisher must open/reuse the
 existing Site through the supported source workflow, preserve project
 `appgprj_6ac80f323ea4819195b28fa5cb27a4f0` and owner-private audience, deliberately
 remove the old manifest's `static` configuration, set logical D1 binding `DB`,
