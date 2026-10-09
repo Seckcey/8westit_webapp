@@ -97,6 +97,45 @@ No production synthetic task/date is created for testing. Rollback must preserve
 the database and use a calendar-compatible reader: the historical version 3
 validator predates date fields and cannot read a plan containing them.
 
+## All Apps assignment (source update; publication pending)
+
+When this update is published, **Add task → App → All Apps** assigns one task
+across Milepost, 8 West ID, Safeharbor and Coastmark. Added tasks can switch
+between All Apps and an individual app through **Edit task**. Original source
+requests retain their recorded app assignments, and the form's existing default
+app is unchanged.
+
+An All Apps task appears once in All tasks and on each app's page, including
+Board, List, Calendar and Unscheduled. It retains one task ID, progress,
+responsible person and planned date; editing it from any view updates that same
+task. Other filters still apply. Saving, refreshing, file export/import and
+conflict review preserve the assignment.
+
+The planning-format-1 custom-task `app` field accepts the additional value `all`.
+No source snapshot, database migration or dependency change is required. The
+calendar tool's `list_tasks` response uses `app: "all"` for these tasks. Each
+existing individual-app filter includes them; omitting `app` still returns all
+matching tasks without duplication. `schedule_task` operates on their single
+existing task ID as usual. The filter input enum remains the four individual
+apps; `all` is an assignment value, not an additional filter option.
+
+Publish the matching frontend and Worker together. A pre-update validator cannot
+read a plan containing `app: "all"`, so any rollback must retain support for that
+value and preserve all saved revisions. This source change is not proof of Site
+publication or signed-in production acceptance; the publisher must record the
+new version and deployment receipt separately.
+
+Focused validation on October 8, 2026 passed **58 checks** (29 model/storage/
+merge, 14 Worker/API/MCP and 15 Chromium browser checks), plus the production
+build. Coverage includes All Apps create/reload/edit, scheduled and unscheduled
+views, all four app filters, reassignment, import round-trip, unrelated concurrent
+edits and competing assignment choices. The initial new merge test used the
+wrong conflict-choice key; correcting that test yielded the passing full suite
+without a change to merge behavior. Tests used synthetic data on verified
+`ssh coastline`, `/srv/8west/tests/all-apps-01a11f4a`, with disposable container
+`it365-all-apps-qa-01a11f4a`, no host ports and no persistent database or volume.
+The container was removed after the run. Live Site data was not modified.
+
 ## Validation
 
 Focused coverage includes calendar dates and leap years, Pacific midnight/DST,

@@ -9,6 +9,46 @@ test.beforeEach(async ({ context }) => { owner = `synthetic-ui-${crypto.randomUU
 async function shared(page) { return (await (await page.request.get('/api/plan')).json()).plan; }
 async function openEdit(page, id) { await card(page, id).click(); await details(page).getByRole('button', { name: 'Edit task', exact: true }).click(); }
 
+test('All Apps can be added, reloaded, filtered in every view and reassigned', async ({ page }) => {
+  const errors = []; page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/'); await expect(card(page, 'MP-PRE-005')).toBeVisible();
+  await page.getByRole('button', { name: 'Add task', exact: true }).click();
+  await page.getByLabel('Task name').fill('Suite-wide review');
+  await page.getByLabel('What should happen?', { exact: true }).fill('Review every app together');
+  await page.getByLabel('App', { exact: true }).selectOption({ label: 'All Apps' });
+  await details(page).getByRole('button', { name: 'Add task', exact: true }).click();
+  await expect(details(page)).toHaveCount(0);
+  const task = (await shared(page)).custom.find(item => item.title === 'Suite-wide review');
+  expect(task.app).toBe('all'); expect(task.scheduledDate).toBe('');
+  await page.reload(); await expect(card(page, task.id)).toHaveCount(1);
+  await expect(card(page, task.id)).toContainText('All Apps');
+  await page.getByRole('button', { name: 'Calendar view' }).click();
+  await expect(page.getByRole('region', { name: 'Unscheduled tasks' }).locator(`[data-item-id="${task.id}"]`)).toContainText('All Apps');
+  await page.getByRole('button', { name: 'Board view' }).click();
+  await openEdit(page, task.id); await expect(page.getByLabel('App', { exact: true })).toHaveValue('all');
+  await page.getByLabel('Planned date').fill('2026-10-20');
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click(); await expect(details(page)).toHaveCount(0);
+  for (const app of ['Milepost', '8 West ID', 'Safeharbor', 'Coastmark']) {
+    await page.getByRole('button', { name: app, exact: true }).click();
+    await expect(page.getByRole('region', { name: `${app} tasks`, exact: true }).locator(`[data-item-id="${task.id}"]`)).toHaveCount(1);
+    await expect(card(page, task.id)).toHaveCount(1);
+    await page.getByRole('button', { name: 'List view' }).click();
+    await expect(page.locator('tr').filter({ hasText: 'Suite-wide review' })).toContainText('All Apps');
+    await page.getByRole('button', { name: 'Calendar view' }).click(); await page.getByLabel('Jump to month').fill('2026-10');
+    await expect(page.getByRole('region', { name: 'Month agenda' }).locator(`[data-item-id="${task.id}"]`)).toHaveCount(1);
+    await page.getByRole('button', { name: 'Board view' }).click();
+  }
+  await openEdit(page, task.id); await page.getByLabel('App', { exact: true }).selectOption('coastmark');
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click(); await expect(details(page)).toHaveCount(0);
+  await page.getByRole('button', { name: '8 West ID', exact: true }).click(); await expect(card(page, task.id)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Coastmark', exact: true }).click(); await openEdit(page, task.id);
+  await expect(page.getByLabel('Planned date')).toHaveValue('2026-10-20');
+  await page.getByLabel('App', { exact: true }).selectOption('all');
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click(); await expect(details(page)).toHaveCount(0);
+  await page.reload(); await expect(card(page, task.id)).toContainText('All Apps');
+  expect((await shared(page)).custom).toHaveLength(1); expect(errors).toEqual([]);
+});
+
 test('calendar schedules, reschedules and clears shared tasks, with filters and mobile agenda', async ({ page }) => {
   await page.goto('/'); await openEdit(page, 'MP-PRE-005');
   await page.getByLabel('Planned date').fill('2026-10-12'); await page.getByRole('button', { name: 'Save changes', exact: true }).click();

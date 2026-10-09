@@ -5,6 +5,22 @@ import { reviewImport, applyImport, reviewEdit, applyEdit } from '../src/merge.j
 const custom = (id, extra = {}) => ({ id: `LOCAL-${id.repeat(8)}-${id.repeat(4)}-${id.repeat(4)}-${id.repeat(4)}-${id.repeat(12)}`, app: 'coastmark', title: `Task ${id}`, outcome: 'Keep it', status: 'Planned', priority: 'P2', owner: '', next: '', notes: '', dependencies: [], ...extra });
 const field = (plan, id, values) => updateItem(plan, id, { ...materialize(plan).find(item => item.id === id), ...values });
 
+test('All Apps imports and concurrent app edits retain existing merge semantics', () => {
+  const task = custom('a', { app: 'all', scheduledDate: '2026-10-20' });
+  const base = applyImport(reviewImport(emptyPlan(), { ...emptyPlan(), custom: [task] })).plan;
+  assert.deepEqual(base.custom, [task]);
+  const desired = field(base, task.id, { app: 'coastmark' });
+  const unrelated = field(base, task.id, { notes: 'Other browser' });
+  const merged = applyEdit(reviewEdit(base, desired, unrelated));
+  assert.equal(merged.custom[0].app, 'coastmark');
+  assert.equal(merged.custom[0].notes, 'Other browser');
+  assert.equal(merged.custom[0].scheduledDate, task.scheduledDate);
+  const competing = field(base, task.id, { app: 'id' });
+  const review = reviewEdit(base, desired, competing);
+  assert.throws(() => applyEdit(review), /Choose/);
+  assert.equal(applyEdit(review, { [`field:${task.id}:app`]: 'current' }).custom[0].app, 'id');
+});
+
 test('legacy import retains absent shared tasks and fields and requires divergent choices', () => {
   const current = { ...emptyPlan(), overrides: { 'MP-PRE-005': { notes: 'Shared', owner: 'Shared owner' } }, custom: [custom('a')] };
   const incoming = { ...emptyPlan(), overrides: { 'MP-PRE-005': { notes: 'Laptop', next: 'Next from laptop' } }, custom: [custom('b')] };

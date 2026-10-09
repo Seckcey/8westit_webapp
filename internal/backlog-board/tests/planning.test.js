@@ -78,6 +78,24 @@ test('search and app filters include shared dependencies without duplicating uni
   assert.equal(filterItems(items, { ...filters, app: 'coastmark' }).length, 0);
 });
 
+test('All Apps survives save/load and reassignment while matching each app once', () => {
+  const id = 'LOCAL-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  const plan = updateItem(emptyPlan(), id, { ...draft('MP-PRE-001'), app: 'all', title: 'Suite review', outcome: 'Review all apps', scheduledDate: '2026-10-20' });
+  const saved = commitPlan(plan, '', memory());
+  const loaded = readPlan(memory(JSON.stringify(saved))).plan;
+  assert.equal(loaded.custom[0].app, 'all');
+  assert.equal(loaded.custom[0].scheduledDate, '2026-10-20');
+  const filters = { query: '', priority: '', status: '', owner: '' };
+  for (const app of ['', 'milepost', 'id', 'safeharbor', 'coastmark']) {
+    assert.equal(filterItems(materialize(loaded), { ...filters, app }).filter(item => item.id === id).length, 1);
+  }
+  assert.equal(filterItems(materialize(loaded), { ...filters, app: 'id', status: 'Blocked' }).some(item => item.id === id), false);
+  const reassigned = updateItem(loaded, id, { ...loaded.custom[0], app: 'coastmark' });
+  assert.equal(filterItems(materialize(reassigned), { ...filters, app: 'id' }).some(item => item.id === id), false);
+  assert.equal(reassigned.custom[0].scheduledDate, '2026-10-20');
+  assert.throws(() => updateItem(loaded, id, { ...loaded.custom[0], app: 'unknown' }), /Unknown app/);
+});
+
 test('corrupt or inaccessible storage is reported and never silently overwritten', () => {
   const storage = memory('{bad json');
   const read = readPlan(storage);
