@@ -22,7 +22,7 @@ finding IDs, not two independently fixed audit exporters. Compliance catalog
 rows use the same helper as their metadata. These are exactly three covered
 public scripts. Other exports, integrations, generated downloads, and future
 writers are outside this bounded change and have not been certified safe by it.
-The shared remediation ledger is owned by the coordinator and is unchanged.
+The shared remediation ledger remains under the held security owner's existing claim and is unchanged.
 
 ## Behavior
 
