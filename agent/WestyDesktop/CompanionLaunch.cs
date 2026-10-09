@@ -16,10 +16,22 @@ namespace EightWest.Desktop
             => PausesNewWork(reason) || reason == "desktop_locked" || reason == "session_unavailable"
                 || reason == "connection_lost" || reason == "companion_closed" || reason == "chat_unavailable";
 
+        // A bounded read that failed, or a read reply the server refused because its
+        // request already expired or was replaced, changed nothing on this computer.
+        // The task and login continue; a later read can recover.
         public static bool TemporaryObservationFailure(Exception error)
             => error is InvalidOperationException && (error.Message == "observation_busy"
                 || error.Message == "observation_timeout" || error.Message == "observation_cancelled"
-                || error.Message == "select_window_first");
+                || error.Message == "select_window_first"
+                || error.Message == "inventory_unavailable" || error.Message == "observation_unavailable");
+
+        // A task-bound reply refused because the server's current task changed, or
+        // a read that found Windows off the default desktop, ends only that task,
+        // with the Stop the lease and the desktop checks already use. Not login loss.
+        public static string TaskEndReason(Exception error)
+            => !(error is InvalidOperationException) ? null
+                : error.Message == "task_changed" ? "session_unavailable"
+                : error.Message == "desktop_locked" ? "desktop_locked" : null;
 
         public static bool TemporaryConnectionFailure(Exception error)
             => error is System.IO.IOException || error is System.Net.Http.HttpRequestException
