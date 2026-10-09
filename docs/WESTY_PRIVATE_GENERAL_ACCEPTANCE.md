@@ -1,6 +1,6 @@
 # Private general-runtime signing admission
 
-## Verified private 1.26.13 package and pending delivery
+## Latest delivered 1.26.13 private package
 
 The private Full package for **8WV-FRANKIE** is built and independently verified:
 Agent **1.26.13**, Companion **0.1.9** and x64 MSI **1.26.13.0**, bound to the
@@ -8,14 +8,36 @@ frozen `f068406c`/`d35c657a` source pair below. The
 [current policy](../agent/signing/private-acceptance-allowlist.json) now closes
 the temporary signing authority: `signingAuthorized=false`; `executionApproval`,
 `backendReadyReceipt` and `expiresAtUtc` are null. The artifact and its original
-authorization are retained for private delivery.
+authorization are retained with the verified delivery evidence.
 
-**Laptop delivery is pending.** After artifact verification, the existing staging
-owner's fresh read of the designated remote host failed. The suite lead is
-coordinating reconnection with Frankie; a successful remote CreateNew copy
-receipt is still pending. The installer has not been delivered or installed,
-and physical acceptance is not established. The earlier **1.26.12** package
-remains the latest delivered private version.
+**Laptop delivery is verified.** The existing staging owner created the new file
+on physical **8WV-FRANKIE** and verified the final copy at
+**2026-10-09T14:09:27.5866823Z**:
+
+`C:/Users/FrankGonzalez/Downloads/Westy-Full-1.26.13-37938173802.msi`
+
+The copied file is **116,875,264 bytes**, SHA-256
+`803a5fb2513c76cd2a6d72d158731a8d38fe2006efc1aba12b80a3f98adcf65f`.
+Its signature is **Valid**, from **8 West Ventures, LLC**, with thumbprint
+`B3567B019D5736855E5682C9184E4227979925A0` and a timestamp present.
+Read-only MSI inspection returned ProductVersion **1.26.13.0** and template
+**x64;1033**. The native command and transfer both exited **0**. The staging
+command used exclusive CreateNew creation and flush, followed by independent
+verification of the copied file's hash, size and signature.
+
+The initial remote-read/reconnection failure was resolved before this successful
+copy. **1.26.13 is now the latest delivered private version.** The actual receipt
+records `Executed=false` and `Status=IDLE_HOLD`; installation and physical
+acceptance remain pending with Frankie. Delivery does not establish full Codex
+parity. The retained delivery receipt SHA-256 is
+`2819ecf87e53966deb711334492dcaae8b2343e5ea5de31a661cbf3051442953`.
+
+[PR #662](https://github.com/Seckcey/8westit_webapp/pull/662) closed the temporary
+signing authorization at `2880c83ec402a998d8ef160adaad43042708c32a`.
+The closed policy's raw Git SHA-256 is
+`ea7f1aeb3ed356f0bb62e8510a6957de59cd859279a76a0659ad7fc4cbaee5bf`,
+identical to its pre-activation bytes. The delivered artifact retains the
+original authorization and genuine timestamps described below.
 
 [PR #661](https://github.com/Seckcey/8westit_webapp/pull/661) restored the original
 window at trusted main `75259ce732b2ead80a099d587f000cd50c2b12de`. The recovered
@@ -84,8 +106,8 @@ identical original approval and readiness fields while their existing window
 remained valid. It did not renew provider, schema, material approval or human
 authorization timestamps. The unchanged private-repository requirement applied
 to the recovered signing attempt. The deployed `f068406c`/`d35c657a`
-backend pair remains in place. The recovered signing run is verified above;
-laptop delivery remains pending.
+backend pair remains in place. The recovered signing run and laptop delivery
+are verified above; installation and physical acceptance remain pending.
 
 | Source | Retained historical baseline | Frozen candidate | Changed paths | Ancestry records / merges |
 |---|---|---|---:|---:|
@@ -205,7 +227,7 @@ it did not claim global idleness.
 This closure after the verified build restores exactly the pre-activation policy
 bytes by changing only the four existing fields. Source inventories, archives,
 workflow, admission helpers, signature/payload/runtime checks and trust rules
-remain unchanged. The verified artifact is retained for private delivery under
+remain unchanged. The verified artifact and delivery evidence are retained under
 the existing staging and release owners; the app owner retains normal review,
 integration and delivery ownership. Rollback
 restores the previous Milepost projection before reverting the Safeharbor
@@ -213,7 +235,7 @@ consumer. Frankie owns installation and physical acceptance; the accepted backup
 is retained. Unknown job 4446 and uncertain execution history remain intact.
 These observations do not establish installed-laptop acceptance or full Codex parity.
 
-## Latest delivered 1.26.12 private control-repair package
+## Historical delivered 1.26.12 private control-repair package
 
 Agent **1.26.12**, Companion **0.1.8** and MSI **1.26.12.0** identify the signed
 private repair for 8WV-FRANKIE. Native `359a3a9d` is frozen `03ef3a0f` plus the reviewed
