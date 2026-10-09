@@ -73,6 +73,27 @@ test('the applier expects the SAME ENUM the migration writes (expectation ⇄ DD
   assert.match(APPLIER, /mp_compare_job_type_enum\(mp_expected_job_type_enum\(\), \$actual\)/, 'the snapshot must compare the live ENUM to the exact expectation');
 });
 
+test('apply classifies the LIVE ENUM before the ALTER — an old migration can never shrink a newer one', () => {
+  // The pinned ALTER re-declares the whole sixteen-value list. Run against the 17-value (Bitdefender)
+  // or 19-value (native operations) ENUM it would drop values and still report the exact 16 as success.
+  const apply = APPLIER.slice(APPLIER.indexOf("if ($sub === 'apply') {"));
+  assert.ok(apply.length > 0 && APPLIER.includes("if ($sub === 'apply') {"), 'the apply subcommand must exist');
+  const classify = apply.indexOf('mp_pre_alter_outcome(mp_actual_job_type_column($pdo, $schema))');
+  const execute = apply.indexOf('foreach ($statements as $stmt) { $pdo->exec($stmt); }');
+  assert.ok(classify > 0, 'apply must classify the live jobs.job_type column');
+  assert.ok(execute > classify, 'the classification must happen BEFORE any pinned statement executes');
+  const guard = apply.slice(classify, execute);
+  assert.match(guard, /if \(\$pre\['outcome'\] === 'superseded'\) \{\s*mp_fail\('SUPERSEDED: /,
+    'a superseded ENUM must exit non-zero before the ALTER, never record success');
+  assert.match(guard, /if \(\$pre\['outcome'\] !== 'compatible'\) \{\s*mp_fail\('REFUSED: /,
+    'anything not compatible must be refused before the ALTER');
+  assert.doesNotMatch(guard, /mp_emit\(/, 'no success JSON may be emitted on the pre-ALTER path');
+  // The compatible set is exactly the evidenced pre-state and the exact post-state; nothing broader.
+  const preLive = EXPECTED_ENUM.replace(",'host_isolate','host_isolate_lift')", ')');
+  assert.ok(APPLIER.includes(`return "${preLive}";`), 'mp_previous_job_type_enum() must pin the exact fourteen-value pre-state');
+  assert.doesNotMatch(MIG, /bitdefender_install|linux_operation/, 'the pinned SQL itself is unchanged and knows no newer value');
+});
+
 test('the hermetic fixture suite exists and passes (no canned truth)', (t) => {
   const fixture = 'tools/deploy/tests/jobs_enum_migration_fixture_tests.php';
   assert.ok(fs.existsSync(path.join(REPO_ROOT, fixture)), 'the fixture suite must exist');

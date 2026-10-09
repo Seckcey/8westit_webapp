@@ -95,6 +95,43 @@ test('the database, not the application, prevents two overlapping deployments', 
   assert.match(sql, /UNIQUE KEY uq_bitdefender_deploy_active_agent \(tenant_id, active_agent_id\)/);
 });
 
+test('the contract certifies the generated containment EXPRESSION, not just the STORED flag', () => {
+  // A STORED GENERATED flag says nothing about WHICH states release the endpoint. Introspection must
+  // read the expression and compare it exactly against the pinned server rendering.
+  assert.match(contract,
+    /SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA,COLLATION_NAME,GENERATION_EXPRESSION FROM information_schema\.COLUMNS/,
+    'bdd_table_signature must select GENERATION_EXPRESSION');
+  assert.match(contract, /\(string\)\(\$column\['GENERATION_EXPRESSION'\] \?\? ''\)/,
+    'the introspected expression must reach bdd_column()');
+  assert.match(contract,
+    /'active_agent_id' => bdd_column\('int unsigned', true, null, 'stored generated', '', MP_BDD_ACTIVE_AGENT_GENERATION\)/,
+    'the expected active_agent_id must carry the pinned expression');
+  const pinned = contract.match(/const MP_BDD_ACTIVE_AGENT_GENERATION = <<<'SQL'\n(.*)\nSQL;/);
+  assert.ok(pinned, 'the expression must be pinned as an exact nowdoc literal');
+  assert.equal(pinned[1],
+    "(case when (`state` in (_utf8mb4\\'succeeded\\',_utf8mb4\\'failed\\',_utf8mb4\\'canceled\\',_utf8mb4\\'unknown\\')) then NULL else `agent_id` end)",
+    'the pin must be MySQL 8.0\'s information_schema rendering, verbatim');
+  // Tie the pin to the payload: same tokens once MySQL's rendering artifacts are removed.
+  const tokens = (expression) => {
+    const raw = expression.replace(/\\'/g, "'").match(/'(?:[^']|'')*'|`[^`]*`|[A-Za-z0-9_]+|\S/g) || [];
+    const out = [];
+    raw.forEach((token, i) => {
+      if (token === '(' || token === ')') return;
+      if (token[0] === "'") { out.push(token); return; }
+      const word = token.replace(/`/g, '').toLowerCase();
+      if (word === '_utf8mb4' && raw[i + 1] && raw[i + 1][0] === "'") return;
+      out.push(word);
+    });
+    return out.join(' ');
+  };
+  const payload = sql.match(/active_agent_id INT UNSIGNED GENERATED ALWAYS AS \(([\s\S]*?)\)\s*STORED/);
+  assert.ok(payload, 'the payload must still define the generated column');
+  assert.equal(tokens(payload[1]),
+    "case when state in 'succeeded' , 'failed' , 'canceled' , 'unknown' then null else agent_id end");
+  assert.equal(tokens(pinned[1]), tokens(payload[1]),
+    'the pinned rendering must be the same expression the payload creates');
+});
+
 test('PHP lint and the pure verifier pass', (t) => {
   try {
     for (const file of [
