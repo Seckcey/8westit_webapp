@@ -62,6 +62,13 @@ internal static class Program
             window.Show(); Application.DoEvents();
             Check(window.Visible && window.Connect.Visible, "manual launch has a visible connection path");
             Check(!window.StopControl.Visible, "opening UI grants no computer control");
+            Check(window.Text == "Westy Companion", "native window uses the Companion product name");
+            var logo = (PictureBox)window.Controls.Find("westy-brand-logo", true)[0];
+            Check(logo.Image != null && logo.Image.Width == 2172 && logo.Image.Height == 724,
+                "authentic horizontal logo is embedded at its original dimensions");
+            Check(((Bitmap)logo.Image).GetPixel(0, 0).A == 0 && logo.SizeMode == PictureBoxSizeMode.Zoom,
+                "logo transparency and aspect ratio are retained");
+            Check(window.Icon != null, "Companion window and tray icon resource is available");
             var original = window.Handle;
             window.Hide(); window.Present(); Application.DoEvents();
             Check(window.Visible && window.Handle == original, "manual reopen preserves the same window");
@@ -139,7 +146,7 @@ internal static class Program
     }
     private static void CheckLayout(CompanionWindow window)
     {
-        foreach (var control in new Control[] { window.Connect, window.Status,
+        foreach (var control in new Control[] { window.Connect, window.Status, window.Controls.Find("westy-brand-logo", true)[0],
             window.Controls.Find("welcome-description", true)[0] })
         {
             var corner = window.PointToClient(control.PointToScreen(new Point(control.Width, control.Height)));

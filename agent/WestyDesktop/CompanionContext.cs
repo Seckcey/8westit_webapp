@@ -54,7 +54,7 @@ namespace EightWest.Desktop
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".westy-terminal"), SendTerminal);
             executor = new DesktopInputExecutor(gate, observer);
             bar = new ControlBar(() => Stop("native_stop"));
-            tray = new NotifyIcon { Icon = chat.Icon, Text = "Milepost — Westy", Visible = true };
+            tray = new NotifyIcon { Icon = chat.Icon, Text = "Westy Companion", Visible = true };
             var menu = new ContextMenuStrip();
             menu.Items.Add("Open Westy", null, (s, e) => ShowChat());
             menu.Items.Add("Stop computer control", null, (s, e) => Stop("native_stop"));

@@ -15,7 +15,7 @@
   <ItemGroup>
     <Compile Include="../EndpointRuntime/*.cs" Link="EndpointRuntime/%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../portal/resources/endpoint-shell-policy.json" LogicalName="EightWest.Desktop.ShellPolicy.json" />
-    <EmbeddedResource Include="../../portal/public/assets/img/westy-avatar.png" LogicalName="EightWest.Desktop.WestyAvatar.png" />
+    <EmbeddedResource Include="Branding/westy-horizontal-logo-v1.png" LogicalName="EightWest.Desktop.WestyLogo.png" />
     <EmbeddedResource Include="westy.ico" LogicalName="EightWest.Desktop.Westy.ico" />
     <Compile Include="../EightWestAgent/DesktopCompanionTrust.cs" Link="DesktopCompanionTrust.cs" />
     <Compile Include="../EightWestAgent/DesktopPairingIdentity.cs" Link="DesktopPairingIdentity.cs" />
