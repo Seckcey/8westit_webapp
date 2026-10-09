@@ -98,9 +98,47 @@ portal path invalidates the signature. A signing run does not authorize delivery
 
 ## Private companion acceptance lane
 
-### Current 1.26.12 private control-repair delivery
+### Current 1.26.13 closed preparation
 
-The closed private lane now binds Agent **1.26.12**, Companion **0.1.8** and MSI
+The [closed policy](private-acceptance-allowlist.json) now binds Agent **1.26.13**,
+Companion **0.1.9** and MSI **1.26.13.0** to Milepost
+`f068406c6e6f07df85d89f073384eee8e31776ea`, paired with Safeharbor
+`d35c657a185e06d54d1012b87fe4fff8f0284a40`. These frozen cuts add the selected
+branding and computer-clock changes, the control repairs in
+[Milepost #656](https://github.com/Seckcey/8westit_webapp/pull/656) and
+[Safeharbor #196](https://github.com/Seckcey/8_west_helpdesk/pull/196), and the
+bounded Milepost fixes in [#654](https://github.com/Seckcey/8westit_webapp/pull/654)
+and [#655](https://github.com/Seckcey/8westit_webapp/pull/655). Catalog,
+employee-access, feedback/schema and unselected UID/cache/auth/JWKS/CI/private
+work remain excluded.
+
+The complete historical-baseline inventories contain **210 Milepost paths,
+124 ancestry records and 29 merges**, plus **60 Safeharbor paths, 25 records
+and seven merges**. Per-file hashes measure raw Git blobs; source archives use
+the unchanged explicit `core.autocrlf=true` / `core.eol=crlf` contract. Linux
+deployment artifacts and Safeharbor cache stamping require separate byte checks.
+The receipt pins the reviewed new ICO while retaining the original avatar pin;
+all source, payload, runtime, signature and compiled-icon checks remain in force.
+
+Focused validation passed **233 policy checks in each of Windows PowerShell 5.1
+and PowerShell 7**, plus **eight workflow checks**, including the unchanged
+**47 payload** and **44 runtime** checks. The actual clean candidate passed the
+current-main source verifier. These checks do not activate signing.
+
+The candidate attestor is `codex:local:01a11f44-bfa1-7f62-bed3-8f41e3ccfffc`.
+The planned Safeharbor schema observer is
+`codex:local:01a11f40-8335-72d3-a8b5-a2b34b48b6e3`, a distinct role.
+`signingAuthorized=false`; `executionApproval`, `backendReadyReceipt` and
+`expiresAtUtc` remain null. Fresh runtime/readiness evidence, private signing
+and delivery are pending. The agreed backend order is Safeharbor consumer first,
+then Milepost producer, followed by native installation; rollback restores the
+Milepost producer before Safeharbor. Source verification does not establish
+runtime, provider or physical acceptance. See the
+[current preparation record](../../docs/WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
+
+### Latest delivered 1.26.12 private control-repair package
+
+The delivered private lane bound Agent **1.26.12**, Companion **0.1.8** and MSI
 **1.26.12.0** to frozen Milepost
 `359a3a9df9e39bc2483a825d0da0056f8fd8db9c`, paired with Safeharbor
 `e50ad5198d9267fb1fa469c7a303f365de2b6694`. The native candidate contains the
@@ -108,7 +146,7 @@ reviewed [PR #648](https://github.com/Seckcey/8westit_webapp/pull/648) repair on
 frozen `03ef3a0f`, followed only by version literals, corresponding assertions
 and status documentation. Safeharbor contains the seven
 [PR #194](https://github.com/Seckcey/8_west_helpdesk/pull/194) paths on deployed
-`74e36c17`. Current-main branding, catalog, clock, employee-access and feedback
+`74e36c17`. Then-current main's branding, catalog, clock, employee-access and feedback
 changes are excluded from both candidates.
 
 The complete historical-baseline inventories retain **177 Milepost paths,

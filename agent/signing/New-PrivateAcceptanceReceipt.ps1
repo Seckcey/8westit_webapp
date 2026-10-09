@@ -62,7 +62,7 @@ function Get-PrivateRuntimeProof([string]$Executable, [string]$License, [string]
 }
 
 function Assert-PrivateIconPins([string]$IconSha256, [string]$AvatarSha256) {
-    if ($IconSha256 -cne '1eafbdb0aa8ffccc2f91bbe5ef41539e3b0668a514b62932732efc95d7aed7eb' -or
+    if ($IconSha256 -cne '453899ae368467c6576144ce9c5693e307d95769ce127877a0f3faa0214c5fff' -or
         $AvatarSha256 -cne '5aa937b51bf74a8b468f951cc813423377a80f821c02837fab1ab2d43681a422') { throw 'Reviewed icon source changed.' }
 }
 
