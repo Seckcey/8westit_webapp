@@ -292,8 +292,9 @@ namespace EightWest.Desktop
                         if (selected.state == "unknown") Stop("result_unknown");
                         return;
                     }
-                    var reason = gate.Validate(action, lastObservation, DesktopContract.Now, false);
-                    if (reason == null && await executor.ReviewRequired(action, lastObservation))
+                    var reason = await DesktopActionPreparation.Prepare(gate, action, lastObservation,
+                        () => observer.ObserveAsync(target, false, gate),
+                        () => executor.ReviewRequired(action, lastObservation), async () =>
                     {
                         gate.BeginHumanReview();
                         var accepted = MessageBox.Show(bar, "Westy's description: " + action.effect + "\n\nReview: " + action.review_reason + "\n\nApplication: " + target.Application
@@ -307,12 +308,13 @@ namespace EightWest.Desktop
                             await transport.Send("approval", new { task_id = action.task_id, action_id = action.action_id,
                                 epoch = action.epoch, fingerprint = action.Fingerprint() }, shutdown.Token);
                         }
-                        else { reason = "approval_declined"; }
+                        else { accepted = false; }
                         // Let the approval dialog finish before returning focus to the target.
                         await Task.Delay(200, shutdown.Token);
                         if (gate.Active) NativeMethods.SetForegroundWindow(target.Handle);
                         gate.EndHumanReview();
-                    }
+                        return accepted;
+                    }, () => DesktopContract.Now);
                     var result = reason == null ? await executor.Execute(target, action, lastObservation)
                         : new DesktopResult { contract = action.contract, session_id = action.session_id, task_id = action.task_id,
                             epoch = action.epoch, action_id = action.action_id, state = "refused", reason = reason, finished_at = DesktopContract.Now };
