@@ -1,14 +1,16 @@
 # Private general-runtime signing admission
 
-## Current 1.26.11 browser and deliberate takeover preparation
+## Current 1.26.11 browser and deliberate takeover delivery
 
-[Milepost PR #637](https://github.com/Seckcey/8westit_webapp/pull/637) prepares
+[Milepost PR #637](https://github.com/Seckcey/8westit_webapp/pull/637) merged
 Agent **1.26.11**, MSI **1.26.11.0** and Companion **0.1.7**, paired with merged
 [Safeharbor #187](https://github.com/Seckcey/8_west_helpdesk/pull/187) and
 [#188](https://github.com/Seckcey/8_west_helpdesk/pull/188). The changed binaries
-have a distinct upgrade identity. This is disabled source preparation:
+have a distinct upgrade identity. Its source preparation initially kept
 `signingAuthorized=false`, with `executionApproval`, `backendReadyReceipt` and
-`expiresAtUtc` null. It does not authorize a signing invocation or installation.
+`expiresAtUtc` null. The actual readiness, single private signing run and subsequent
+four-field closure are recorded below. Neither source preparation nor staging
+establishes installation or physical acceptance.
 
 | Source | Reviewed baseline | Frozen candidate | Changed paths | Ancestry records / merges |
 |---|---|---|---:|---:|
@@ -50,7 +52,7 @@ policy assertions; eight workflow checks, including unchanged 47 payload and 44
 runtime checks; and the production source validator against a clean frozen
 checkout with matching full/native archives. Hosted Windows launch passed at
 the frozen source. Safeharbor's merged-source CI passed. Full Milepost CI and
-normal integration remain pending at this preparation checkpoint.
+normal integration were pending at that historical preparation checkpoint.
 
 The app coordinators retain paired backend release and private signing ownership.
 The same assigned Milepost attestor must review fresh actual backend/provider,
@@ -66,7 +68,99 @@ unresolved, and the displayed screenshot times are not execution timestamps.
 No cleanup retry, unknown-action replay, installed-version inference, provider
 probe, signing or laptop test is claimed by this preparation. The accepted backup
 remains sufficient; Frankie owns installation and post-release laptop acceptance.
-The backlog Site publication hold remains in effect.
+Frankie subsequently lifted the Site hold. The private
+[four-app dashboard](https://eight-west-suite-backlog.sugarydaisy2.chatgpt.site/)
+is published with shared saving; actual signed-in cross-browser save/read acceptance
+remains separate and open.
+
+### Actual paired runtime, readiness and private artifact
+
+Milepost deployment [37863915759](https://github.com/Seckcey/8westit_webapp/actions/runs/37863915759)
+installed `cc25a818ba03312d7dd0880b247db24904cf0d1f` at **2026-10-09 00:17:01 UTC**.
+Only the reviewed desktop execution-guard file changed in the deployed runtime;
+configuration and session code stayed unchanged. Safeharbor's matching
+`74e36c17942103227e6e6f144adfaaf6e9a921f8` release completed its graceful Apache
+segment at **00:27:56 UTC** and restored its original report scheduler at
+**00:28:23 UTC**. Both app health checks passed. Original schedules, recipient,
+confirmation times and protected migration receipts remain intact; no new mail
+or schema migration was performed for this release.
+
+The actual Milepost **00:35:07 UTC** and Safeharbor **00:56:15 UTC** readiness
+checks each made exactly one successful OpenAI / gpt-6-luna / low request,
+revision 4 and credential version 1. Source pins, actor/customer bindings,
+schema and cleanup checks passed before and after each request. Safeharbor's
+genuine root schema proof was observed at **00:30:07 UTC** and consumed at
+age **1568 seconds**, within its 1800-second window. Its SHA-256 is
+`b5cdffe541dff5d9b69a695fcab03a32b6b0f3fc5280facc94f481078116bff7`.
+That historical proof expired at **01:00:07 UTC** for any new invocation;
+the successful recorded check is not retimed or replayed. Limited application-account
+trigger visibility was not treated as missing trigger definitions.
+
+At **01:03:05 UTC**, the authenticated customer portal showed Frankie Gonzalez,
+enabled AI/tools and 8WV-FRANKIE in its computer list. Actual service/device responses
+were HTTP 200 and uncached; no document-response status was captured. This check
+sent no chat message or computer command. Current protected original migration
+receipt and intent hashes were independently matched at **01:03:37 UTC**.
+Milepost retained 33 ordinary agent jobs and one historical unknown action;
+no whole-server idle claim or job 4446 replay was made.
+
+The assigned app attestor personally reviewed the complete paired evidence at
+**01:04:44 UTC**, SHA-256
+`6211cbd8b3ce833998fbd15581085715c1ac4be27530e57697972c4919dd3a16`.
+Genuine material approval 62 retains **2026-10-08 16:19:48 UTC**.
+[PR #640](https://github.com/Seckcey/8westit_webapp/pull/640) activated only the
+four temporary fields and merged normally at **01:12:33 UTC** to trusted main
+`46eed352ab7ed1af9cc98c560fc00a4ab4ffafd8`, with expiry **05:04:44 UTC**.
+Its exact-head CI and mobile checks passed. Merged-main
+[CI 37868648221](https://github.com/Seckcey/8westit_webapp/actions/runs/37868648221)
+initially failed the Windows synthetic-junction ten-second timeout. One targeted
+retry of that job passed, and attempt 2 completed successfully. The original
+failure remains recorded; no source or assertion was weakened.
+
+[Private signing run 37868845558](https://github.com/Seckcey/8westit_webapp/actions/runs/37868845558)
+was dispatched exactly once and completed successfully at **01:20:02 UTC**, attempt 1.
+Artifact **11589533059** contains eighteen files. Independent verification at
+**01:22:27 UTC** matched the trusted-main authorization, the retained full/native
+source archives, all three actual valid timestamped signatures and all eleven
+extracted MSI payloads. MSI ProductVersion is **1.26.11.0**; native ProductVersion
+values contain the exact frozen Milepost commit. The actual pinned OpenAI runtime,
+complete license/notice pair, RustDesk vendor/pin and icon checks passed without
+running the installer.
+
+| Signed file | Bytes | SHA-256 |
+|---|---:|---|
+| Full MSI | 114192384 | `e418aba17db8e3b021fbea0be18c9d78595cdd3092be7311759930ca46b53f89` |
+| Agent | 530232 | `1c21c616624dabaa10736a98903e8f5a9a11de32dfdfc960f6e58a2b1c9c5407` |
+| Companion | 586040 | `1daf11d8c7b27aa9c900854dfd4f8de5e6a8e013d6e9aff28309b564fd1a5eeb` |
+
+All three use signer `FF5D4BEA59F25BD48FF1CE2720C5B9C004B86614`,
+8 West Ventures, LLC. The raw private receipt SHA-256 is
+`dc1567bda5ef5e1a39c5a072aad7f856fb55c8f201d04fb89f2a34169161981c`;
+the independent verification record is
+`9039062160cbe23235ffbd7b987c192ea38ea478cb632b2bb20317de7c0aec02`.
+GitHub reports archive digest
+`136157014bf878cdcaf122d6f72d1b18ddd88f1879e21a6dec4bf684ac9b680c`;
+that ZIP digest was not independently measured by the app coordinator.
+
+[PR #641](https://github.com/Seckcey/8westit_webapp/pull/641) closes only
+`signingAuthorized`, `executionApproval`, `backendReadyReceipt` and `expiresAtUtc`
+and restores the exact pre-activation policy bytes. The existing 216 Windows
+PowerShell 5.1 policy checks passed. Candidate, inventory, checker, workflow,
+version, trust and all other policy values are unchanged. The three factual docs
+record delivery separately from historical preparation; this change needs no
+backend redeployment or additional signing invocation.
+
+The existing laptop owner staged `Westy-Full-1.26.11-37868845558.msi` in
+`C:\Users\FrankGonzalez\Downloads` on **8WV-FRANKIE** at
+**2026-10-09 01:34:55.9703326 UTC**. Actual staged size and SHA-256 match the table;
+Authenticode is Valid with the same publisher, signer and timestamp certificate,
+and read-only MSI ProductVersion is 1.26.11.0. Exclusive `CreateNew` staging did
+not overwrite another file; old 1.26.10 and all history are preserved. The
+installer was not executed. Frankie owns installation and all post-release tests.
+Existing backup acceptance,
+old unknown actions, previous acceptance failures and private artifact history
+remain unchanged. The receipt retains `shippingRelease=false` and
+`installationAuthorized=false`; no fleet publication or laptop acceptance is claimed.
 
 ## Historical 1.26.10 connection-repair admission
 

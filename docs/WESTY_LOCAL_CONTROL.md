@@ -1,6 +1,41 @@
 # Westy global local-computer control
 
-## Connection repair after 1.26.9 owner testing
+## Current 1.26.11 browser and deliberate takeover delivery
+
+[Milepost PR #637](https://github.com/Seckcey/8westit_webapp/pull/637) and
+[Safeharbor PRs #187](https://github.com/Seckcey/8_west_helpdesk/pull/187) and
+[#188](https://github.com/Seckcey/8_west_helpdesk/pull/188) preserve the actual
+browser-owned document URL when Chrome omits its scheme from the omnibox.
+Ordinary mouse and keyboard activity no longer revoke control through passive
+takeover hooks. The explicit Take control button, hotkey and Stop remain available.
+The saved optional execution guard controls general desktop support-history holds;
+unknown history remains unknown without replay. Stale lease responses cannot stop
+a newer grant, and recoverable reads or ordinary task endings do not fabricate
+a user pause. Windows account, device and elevation boundaries remain in force.
+
+The frozen pair is Milepost `03ef3a0facff47b1b40d0881306b46db6dc07db3` and
+Safeharbor `74e36c17942103227e6e6f144adfaaf6e9a921f8`, Agent **1.26.11**,
+Companion **0.1.7**, MSI **1.26.11.0**. The paired backend is deployed at Milepost
+`cc25a818ba03312d7dd0880b247db24904cf0d1f` and the Safeharbor commit above.
+Private signing [37868845558](https://github.com/Seckcey/8westit_webapp/actions/runs/37868845558)
+completed successfully, and the coordinator independently verified the actual
+signatures, versions, source archives and all eleven packaged payloads.
+The unchanged Full MSI is 114192384 bytes, SHA-256
+`e418aba17db8e3b021fbea0be18c9d78595cdd3092be7311759930ca46b53f89`.
+[PR #641](https://github.com/Seckcey/8westit_webapp/pull/641) closes the temporary
+signing fields; it does not change product execution permissions or frozen source.
+
+The existing laptop owner staged the unchanged
+`Westy-Full-1.26.11-37868845558.msi` in Downloads on 8WV-FRANKIE at
+**2026-10-09 01:34:55 UTC**, verifying its actual hash, valid timestamped signature
+and read-only MSI version without running it. Frankie owns
+installation and all live post-release testing; no successful browser/Notepad,
+Stop or physical acceptance is inferred from build, signing or staging evidence.
+The accepted backup remains sufficient, and historical job 4446 and unknown
+operations are preserved. Exact runtime, readiness, package and delivery evidence
+is in [the private release record](WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
+
+## Historical 1.26.10 connection repair after 1.26.9 owner testing
 
 Owner testing of the signed 1.26.9 package failed: the first connection could
 appear successful before native binding completed, computer tools were unavailable,
@@ -9,8 +44,10 @@ and the Companion later disconnected without an owner action. The source repair 
 [the loading correction in PR #633](https://github.com/Seckcey/8westit_webapp/pull/633)
 are paired with
 [Safeharbor PR #185](https://github.com/Seckcey/8_west_helpdesk/pull/185).
-Its next private package targets Agent **1.26.10**, MSI **1.26.10.0** and
-Companion **0.1.6**. It is not yet a signed or accepted laptop release.
+That private package targets Agent **1.26.10**, MSI **1.26.10.0** and
+Companion **0.1.6**. It was subsequently signed and staged; its historical
+delivery is recorded in [the private release record](WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
+Signing and staging do not establish physical laptop acceptance.
 
 A fresh native/customer request could call `desktop_actor_matches` without
 loading its definition. The repair lets the shared desktop-session dependency
