@@ -26,7 +26,10 @@ namespace EightWest.Desktop
         private static bool ValidValue(string value)
             => value != null && value.Length <= 2048 && !value.Any(char.IsControl);
         private static string OriginOf(string value, bool general)
-            => general && (value == "" || value == "about:blank" || value == "chrome://newtab/" || value == "edge://newtab/")
+            // Chromium exposes its rendered NTP URL, which differs from the
+            // virtual chrome://newtab/ shown by browser navigation chrome.
+            => general && (value == "" || value == "about:blank" || value == "chrome://newtab/" || value == "edge://newtab/"
+                || value == "chrome://new-tab-page/" || value == "chrome://new-tab-page-third-party/")
                 ? "browser:blank" : general ? DesktopContract.BrowserOrigin(value) : DesktopContract.Origin(value);
 
         public static BrowserAddress Read(IBrowserAddressNode root, bool general, Func<bool> allowed)

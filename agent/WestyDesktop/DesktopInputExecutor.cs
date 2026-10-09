@@ -17,9 +17,12 @@ namespace EightWest.Desktop
         private readonly SessionGate gate;
         private readonly DesktopObserver observer;
         private readonly HashSet<ushort> heldKeys = new HashSet<ushort>();
+        private readonly HashSet<ushort> heldUnicode = new HashSet<ushort>();
+        private readonly object heldSync = new object();
+        private string heldEpoch;
         private uint heldMouse;
         public DesktopInputExecutor(SessionGate gate, DesktopObserver observer)
-        { this.gate = gate; this.observer = observer; gate.Stopped += (g, r) => ReleaseKeys(); }
+        { this.gate = gate; this.observer = observer; gate.Stopped += (g, r) => ReleaseKeys(g?.epoch); }
         public Task<bool> ReviewRequired(DesktopAction action, DesktopObservation observation)
         {
             return observer.Reads.Run(allowed => !allowed() || RequiresHumanReview(action, observation),
@@ -83,7 +86,7 @@ namespace EightWest.Desktop
             // Fresh facts verify the old observation's geometry; never silently reinterpret
             // coordinates against a moved/resized window or different page.
             var fresh = await observer.ObserveAsync(target, false, gate);
-            if (!fresh.available || !SessionGate.SameReviewedTarget(previous, fresh))
+            if (!fresh.available || !SessionGate.SameReviewedTarget(previous, fresh, action))
             { result.reason = fresh.reason ?? "target_changed"; return result; }
             var review = await ReviewRequired(action, fresh);
             var reason = action.contract == DesktopContract.ControlVersion
@@ -95,7 +98,11 @@ namespace EightWest.Desktop
                 switch (action.kind)
                 {
                     case "focus":
-                        if (!gate.InjectIfActive(action.epoch, DesktopContract.Now, () => NativeMethods.SetForegroundWindow(target.Handle)))
+                        if (!gate.InjectIfActive(action.epoch, DesktopContract.Now, () =>
+                        {
+                            if (!NativeMethods.SetForegroundWindow(target.Handle) || NativeMethods.GetForegroundWindow() != target.Handle)
+                                throw new InvalidOperationException("focus_not_confirmed");
+                        }))
                             throw new OperationCanceledException();
                         break;
                     case "click": case "double_click": case "right_click": case "middle_click":
@@ -121,12 +128,16 @@ namespace EightWest.Desktop
             }
             catch (OperationCanceledException) { result.state = "unknown"; result.reason = "stopped_during_input"; }
             catch { result.state = "unknown"; result.reason = "input_not_confirmed"; }
-            finally { ReleaseKeys(); }
-            if (gate.CanObserve(DesktopContract.Now)) result.observation = await observer.ObserveAsync(target, true, gate);
-            result.finished_at = DesktopContract.Now;
+            finally { ReleaseKeys(action.epoch); }
             // OS acceptance of input is not task completion. The server evaluates the
             // post-action observation; missing observation is returned honestly.
-            return result;
+            return await DesktopActionPreparation.CompleteResult(result, async () =>
+            {
+                // Allow the target's input queue to process the final key-up
+                // before taking a new view; this does not assert completion.
+                await Task.Delay(150);
+                return await observer.ObserveAsync(target, true, gate);
+            }, () => gate.Grant?.epoch == action.epoch && gate.CanObserve(DesktopContract.Now), () => DesktopContract.Now);
         }
 
         public async Task<DesktopResult> Select(WindowChoice target, DesktopAction action, DesktopWindowInventory inventory)
@@ -149,11 +160,10 @@ namespace EightWest.Desktop
                 await Task.Delay(150);
                 if (NativeMethods.GetForegroundWindow() != target.Handle) throw new InvalidOperationException("focus_not_confirmed");
                 result.state = "executed";
-                result.observation = await observer.ObserveAsync(target, true, gate);
             }
             catch { result.state = "unknown"; result.reason = "selection_not_confirmed"; }
-            result.finished_at = DesktopContract.Now;
-            return result;
+            return await DesktopActionPreparation.CompleteResult(result, () => observer.ObserveAsync(target, true, gate),
+                () => result.state == "executed" && gate.Grant?.epoch == action.epoch && gate.CanObserve(DesktopContract.Now), () => DesktopContract.Now);
         }
 
         public DesktopResult Launch(DesktopAction action, DesktopWindowInventory inventory)
@@ -193,17 +203,26 @@ namespace EightWest.Desktop
                 throw new OperationCanceledException();
             if (!gate.InjectIfActive(action.epoch, DesktopContract.Now, () =>
             {
-                if (NativeMethods.SendInput(1, new[] { input }, Marshal.SizeOf(typeof(NativeMethods.Input))) != 1)
-                    throw new InvalidOperationException("input_refused");
-                if (input.Type == 0)
+                lock (heldSync)
                 {
-                    heldMouse |= input.Data.Mouse.Flags & 0x002a;
-                    heldMouse &= ~((input.Data.Mouse.Flags & 0x0054) >> 1);
-                }
-                if (input.Type == 1 && input.Data.Keyboard.VirtualKey != 0)
-                {
-                    if ((input.Data.Keyboard.Flags & 2) == 0) heldKeys.Add(input.Data.Keyboard.VirtualKey);
-                    else heldKeys.Remove(input.Data.Keyboard.VirtualKey);
+                    if (NativeMethods.SendInput(1, new[] { input }, Marshal.SizeOf(typeof(NativeMethods.Input))) != 1)
+                        throw new InvalidOperationException("input_refused");
+                    heldEpoch = action.epoch;
+                    if (input.Type == 0)
+                    {
+                        heldMouse |= input.Data.Mouse.Flags & 0x002a;
+                        heldMouse &= ~((input.Data.Mouse.Flags & 0x0054) >> 1);
+                    }
+                    if (input.Type == 1 && input.Data.Keyboard.VirtualKey != 0)
+                    {
+                        if ((input.Data.Keyboard.Flags & 2) == 0) heldKeys.Add(input.Data.Keyboard.VirtualKey);
+                        else heldKeys.Remove(input.Data.Keyboard.VirtualKey);
+                    }
+                    if (input.Type == 1 && (input.Data.Keyboard.Flags & 4) != 0)
+                    {
+                        if ((input.Data.Keyboard.Flags & 2) == 0) heldUnicode.Add(input.Data.Keyboard.Scan);
+                        else heldUnicode.Remove(input.Data.Keyboard.Scan);
+                    }
                 }
             })) throw new OperationCanceledException();
         }
@@ -238,19 +257,31 @@ namespace EightWest.Desktop
             foreach (var code in codes) await Key(a, code, false);
             foreach (var code in codes.Reverse()) await Key(a, code, true);
         }
-        public void ReleaseKeys()
+        public void ReleaseKeys(string epoch)
         {
-            foreach (var key in heldKeys.ToArray())
+            lock (heldSync)
             {
-                var input = new NativeMethods.Input { Type = 1, Data = new NativeMethods.InputUnion {
-                    Keyboard = new NativeMethods.KeyboardInput { VirtualKey = key, Flags = 2, Extra = new UIntPtr(NativeMethods.InputTag) } } };
-                NativeMethods.SendInput(1, new[] { input }, Marshal.SizeOf(typeof(NativeMethods.Input)));
+                if (epoch == null || heldEpoch != epoch) return;
+                foreach (var key in heldKeys.ToArray())
+                {
+                    var input = new NativeMethods.Input { Type = 1, Data = new NativeMethods.InputUnion {
+                        Keyboard = new NativeMethods.KeyboardInput { VirtualKey = key, Flags = 2, Extra = new UIntPtr(NativeMethods.InputTag) } } };
+                    NativeMethods.SendInput(1, new[] { input }, Marshal.SizeOf(typeof(NativeMethods.Input)));
+                }
+                heldKeys.Clear();
+                foreach (var character in heldUnicode.ToArray())
+                {
+                    var input = new NativeMethods.Input { Type = 1, Data = new NativeMethods.InputUnion {
+                        Keyboard = new NativeMethods.KeyboardInput { Scan = character, Flags = 6, Extra = new UIntPtr(NativeMethods.InputTag) } } };
+                    NativeMethods.SendInput(1, new[] { input }, Marshal.SizeOf(typeof(NativeMethods.Input)));
+                }
+                heldUnicode.Clear();
+                // Releasing a possibly held button is cleanup, never a new click.
+                if (heldMouse != 0) NativeMethods.SendInput(1, new[] { new NativeMethods.Input { Type = 0, Data = new NativeMethods.InputUnion {
+                    Mouse = new NativeMethods.MouseInput { Flags = heldMouse << 1, Extra = new UIntPtr(NativeMethods.InputTag) } } } }, Marshal.SizeOf(typeof(NativeMethods.Input)));
+                heldMouse = 0;
+                heldEpoch = null;
             }
-            heldKeys.Clear();
-            // Releasing a possibly held button is cleanup, never a new click.
-            if (heldMouse != 0) NativeMethods.SendInput(1, new[] { new NativeMethods.Input { Type = 0, Data = new NativeMethods.InputUnion {
-                Mouse = new NativeMethods.MouseInput { Flags = heldMouse << 1, Extra = new UIntPtr(NativeMethods.InputTag) } } } }, Marshal.SizeOf(typeof(NativeMethods.Input)));
-            heldMouse = 0;
         }
     }
 }

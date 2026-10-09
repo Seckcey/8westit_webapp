@@ -50,6 +50,14 @@ internal static class Program
         Check(BrowserAddress.Read(root, false, () => true).Reason == "browser_origin_unavailable", "legacy HTTPS origin scope is not widened");
         address.Value = "https://typed-but-not-visited.example";
         Check(BrowserAddress.Read(root, true, () => true).Url == document.Value, "editable address is not proof that navigation happened");
+        address.Value = ""; address.Id = "updated-address-id";
+        foreach (var newTab in new[] { "chrome://new-tab-page/", "chrome://new-tab-page-third-party/" })
+        {
+            document.Value = newTab;
+            var blank = BrowserAddress.Read(root, true, () => true);
+            Check(blank.Origin == "browser:blank" && blank.Url == newTab, "Chromium's actual new-tab document is usable before a destination exists: " + newTab);
+        }
+        document.Value = "http://localhost:8080/help";
         var spoof = new BrowserNode { Role = "ControlType.Edit", Id = "view_1022", Value = "https://evil.example" };
         document.Children = Enumerable.Repeat<IBrowserAddressNode>(spoof, 500);
         Check(BrowserAddress.Read(root, true, () => true).Url == document.Value, "large page and spoofed address IDs cannot starve or replace browser metadata");
@@ -74,9 +82,102 @@ internal static class Program
         Check(BrowserAddress.Read(root, true, () => true).Reason == "browser_origin_unavailable", "truncated browser-chrome discovery never asserts unique URL authority");
     }
 
+    private static async Task ControlRepairCases()
+    {
+        long clock = 0;
+        var input = new PhysicalInputControl(() => clock);
+        var cancelled = new List<string>();
+        input.Cancelled += (epoch, reason) => cancelled.Add(epoch + ":" + reason);
+        Check(!input.SuppressKeyboard(65, false, false, false) && !input.SuppressMouse(false, false, false),
+            "idle Companion leaves ordinary physical input alone");
+        input.Start("task-one");
+        Check(input.SuppressKeyboard(65, false, false, false) && input.SuppressMouse(false, false, false),
+            "active control blocks physical typing and pointer input");
+        Check(!input.SuppressKeyboard(65, false, true, true) && !input.SuppressMouse(true, true, false),
+            "tagged synthetic input reaches its target while control is active");
+        Check(!input.SuppressKeyboard(27, false, true, true) && input.Active && cancelled.Count == 0,
+            "Westy's synthetic Escape does not cancel the task");
+        Check(!input.SuppressKeyboard(65, false, true, false), "other injected accessibility input is not mistaken for physical input");
+        Check(input.SuppressKeyboard(27, false, false, false) && cancelled.SequenceEqual(new[] { "task-one:user_took_over" }),
+            "physical Escape cancels once at the hook boundary");
+        Check(!input.Active && !input.CanInject("task-one") && !input.SuppressMouse(false, false, false)
+            && !input.SuppressKeyboard(65, false, false, false), "Escape restores physical input before the UI handles cancellation");
+        Check(input.SuppressKeyboard(65, false, true, true) && input.SuppressMouse(true, true, false)
+            && !input.SuppressKeyboard(65, true, true, true) && !input.SuppressMouse(true, true, true),
+            "queued synthetic presses stop after Escape but key and button releases still clean up");
+        input.Pulse("task-one"); input.Resume("task-one");
+        Check(!input.Active, "late UI pulse and approval cannot resurrect escaped control");
+        input.Start("task-two"); input.Pause("task-two");
+        Check(!input.SuppressKeyboard(65, false, false, false) && !input.CanInject("task-two"),
+            "a real human approval dialog receives physical input without synthetic typing");
+        input.Resume("task-two"); clock = PhysicalInputControl.HeartbeatMilliseconds;
+        input.CheckHeartbeat();
+        Check(!input.Active && cancelled.Last() == "task-two:connection_lost", "stalled UI releases input without another key or mouse event");
+        input.Pulse("task-two"); Check(!input.Active, "a delayed heartbeat cannot revive a stalled task");
+        input.Start("review-task"); input.Pause("review-task");
+        Check(!input.SuppressKeyboard(27, false, false, false) && cancelled.Last() == "review-task:user_took_over",
+            "Escape cancels during human review and reaches the dialog's Cancel key");
+        input.Resume("review-task"); input.Pulse("review-task");
+        Check(!input.Active && !input.CanInject("review-task"), "late review completion cannot revive the escaped task");
+        PhysicalInputControl racing = null; var renewDuringRead = false;
+        racing = new PhysicalInputControl(() => {
+            if (renewDuringRead) { renewDuringRead = false; racing.Pulse("racing-task"); }
+            return 0;
+        });
+        racing.Start("racing-task"); renewDuringRead = true;
+        racing.SuppressKeyboard(27, false, false, false);
+        Check(!racing.Active, "a heartbeat between hook observation and cancellation cannot swallow Escape");
+        input.Start("task-three"); clock += 1000; input.Pulse("old-task"); clock += 2000;
+        Check(!input.Active, "a stale task cannot renew the current control lease");
+        foreach (var reason in new[] { "stopped", "result_unknown", "native_stop", "connection_lost", "session_unavailable", "companion_closed" })
+        {
+            var gate = Started(); var expected = gate.Grant;
+            gate.Stop(reason);
+            Check(!gate.Input.Active && !gate.Matches(expected) && !gate.InjectIfActive(expected.epoch, Now, () => { }),
+                "terminal lifecycle releases input and invalidates pending continuations: " + reason);
+        }
+        var previous = new DesktopObservationV2 { observation_id = Id('1'), observed_at = Now, available = true,
+            window = "123", process_id = 45, application = "notepad", width = 600, height = 400, dpi = 96,
+            focused_reference = "aabbccddeeff0011", complete = true, elements = new[] {
+                new DesktopElement { reference = "aabbccddeeff0011", role = "ControlType.Edit", name = "Document", left = 0, top = 30, width = 590, height = 330 },
+                new DesktopElement { reference = "0000000000000002", role = "ControlType.Text", name = "Ln 1, Col 1", left = 0, top = 370, width = 80, height = 20 } } };
+        var fresh = new DesktopObservationV2 { observation_id = Id('2'), observed_at = Now + 1, available = true,
+            window = "123", process_id = 45, application = "notepad", width = 600, height = 400, dpi = 96,
+            focused_reference = previous.focused_reference, complete = true, elements = new[] {
+                new DesktopElement { reference = "0000000000000003", role = "ControlType.Text", name = "Unsaved tab", width = 100, height = 20 },
+                previous.elements[0], new DesktopElement { reference = "0000000000000002", role = "ControlType.Text", name = "Ln 1, Col 2", left = 0, top = 370, width = 80, height = 20 } } };
+        var typing = Action(); typing.contract = DesktopContract.ControlVersion; typing.kind = "type"; typing.x = typing.y = 0; typing.text = "Hello, world.";
+        Check(!SessionGate.SameReviewedTarget(previous, fresh), "fixture reproduces the old whole-tree target_changed refusal");
+        Check(SessionGate.SameReviewedTarget(previous, fresh, typing), "typing keeps the same native editor through status and tab changes");
+        fresh.focused_reference = "0000000000000003";
+        Check(!SessionGate.SameReviewedTarget(previous, fresh, typing), "typing refuses an actual focus change");
+        fresh.focused_reference = previous.focused_reference; fresh.left = 1;
+        Check(!SessionGate.SameReviewedTarget(previous, fresh, typing), "target comparison still detects movement");
+        fresh.left = 0; typing.kind = "click"; typing.x = 20; typing.y = 50; typing.text = null;
+        Check(SessionGate.SameReviewedTarget(previous, fresh, typing), "unrelated tree insertion does not change the clicked editor");
+        fresh.elements = new[] { new DesktopElement { reference = "0000000000000004", role = "ControlType.Button", name = "Overlay", left = 10, top = 40, width = 50, height = 25 }, previous.elements[0] };
+        Check(!SessionGate.SameReviewedTarget(previous, fresh, typing), "a different control covering the click point refuses the old coordinates");
+        var executed = new DesktopResult { state = "executed", action_id = Id('4') };
+        await DesktopActionPreparation.CompleteResult(executed,
+            () => Task.FromException<DesktopObservation>(new InvalidOperationException("observation_timeout")), () => true, () => Now);
+        Check(executed.state == "executed" && executed.observation == null && executed.reason == "post_observation_unavailable"
+            && executed.finished_at == Now, "a post-input UIA timeout retains an honest executed-input receipt without claiming a resulting screen");
+        var unknown = new DesktopResult { state = "unknown", reason = "stopped_during_input" };
+        await DesktopActionPreparation.CompleteResult(unknown, () => throw new Exception("must not capture after Stop"), () => false, () => Now);
+        Check(unknown.state == "unknown" && unknown.reason == "stopped_during_input", "receipt completion never turns uncertain input into success");
+        var pending = new TaskCompletionSource<DesktopObservation>(); var stoppedGate = Started(); var oldGrant = stoppedGate.Grant;
+        var finish = DesktopActionPreparation.CompleteResult(new DesktopResult { state = "executed" }, () => pending.Task,
+            () => stoppedGate.Matches(oldGrant), () => Now);
+        stoppedGate.Stop("stopped"); pending.SetException(new InvalidOperationException("observation_cancelled"));
+        var stoppedResult = await finish;
+        Check(!stoppedGate.Matches(oldGrant) && stoppedResult.state == "executed" && stoppedResult.observation == null,
+            "Stop during an outstanding read preserves the action receipt and rejects its old session continuation");
+    }
+
     private static async Task Main()
     {
         BrowserAddressCases();
+        await ControlRepairCases();
         foreach (var reason in new[] { "native_stop", "user_took_over" })
             Check(CompanionLaunch.PausesNewWork(reason) && CompanionLaunch.StopsAllWork(reason), "explicit control ends all work and pauses new requests: " + reason);
         foreach (var reason in new[] { "stopped", "result_unknown", "support_busy", "action_expired" })

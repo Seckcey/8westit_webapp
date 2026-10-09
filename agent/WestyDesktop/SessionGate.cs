@@ -18,6 +18,7 @@ namespace EightWest.Desktop
         private readonly HashSet<string> approvals = new HashSet<string>(StringComparer.Ordinal);
         private int actions;
         private bool reviewing;
+        public PhysicalInputControl Input { get; } = new PhysicalInputControl();
         public string LastReason { get; private set; } = "inactive";
         public bool Active { get { lock (sync) return grant != null; } }
         public DesktopGrant Grant { get { lock (sync) return grant?.Snapshot(); } }
@@ -37,6 +38,7 @@ namespace EightWest.Desktop
                 window = targetWindow;
                 process = targetProcess;
                 consumed.Clear(); approvals.Clear(); actions = 0; reviewing = false; LastReason = "active";
+                Input.Start(localEpoch);
             }
         }
 
@@ -49,6 +51,7 @@ namespace EightWest.Desktop
                 if (grant != null) throw new InvalidOperationException("session_busy");
                 grant = value.Snapshot(); localEpoch = value.epoch; window = null; process = 0;
                 consumed.Clear(); approvals.Clear(); actions = 0; reviewing = false; LastReason = "active";
+                Input.Start(localEpoch);
             }
         }
 
@@ -78,6 +81,7 @@ namespace EightWest.Desktop
             lock (sync)
             {
                 previous = grant;
+                Input.Release();
                 grant = null; localEpoch = null; reviewing = false; approvals.Clear(); LastReason = reason;
             }
             Stopped?.Invoke(previous, reason);
@@ -108,12 +112,18 @@ namespace EightWest.Desktop
             lock (sync) return grant != null && !reviewing && grant.expires_at > now;
         }
 
-        public void BeginHumanReview() { lock (sync) { if (grant != null) reviewing = true; } }
+        public bool Matches(DesktopGrant expected)
+        {
+            lock (sync) return expected != null && grant != null && grant.session_id == expected.session_id
+                && grant.task_id == expected.task_id && localEpoch == expected.epoch;
+        }
+        public void BeginHumanReview() { lock (sync) { if (grant != null) { reviewing = true; Input.Pause(localEpoch); } } }
         public void EndHumanReview()
         {
             lock (sync)
             {
                 reviewing = false;
+                if (grant != null) Input.Resume(localEpoch);
             }
         }
 
@@ -216,7 +226,7 @@ namespace EightWest.Desktop
         {
             if (action?.contract != DesktopContract.ControlVersion || reviewed == null || !reviewed.available || reviewed.sensitive
                 || reviewed.observation_id != action.observation_id || fresh == null || fresh.observation_id == reviewed.observation_id
-                || fresh.observed_at < reviewed.observed_at || !SameReviewedTarget(reviewed, fresh)) return "target_changed";
+                || fresh.observed_at < reviewed.observed_at || !SameReviewedTarget(reviewed, fresh, action)) return "target_changed";
             return ValidateLocked(action, fresh, now, review, reviewed.observation_id);
         }
 
@@ -231,12 +241,31 @@ namespace EightWest.Desktop
             }
         }
 
-        public static bool SameReviewedTarget(DesktopObservation a, DesktopObservation b)
+        public static bool SameReviewedTarget(DesktopObservation a, DesktopObservation b, DesktopAction action = null)
         {
             if (a == null || b == null || a.window != b.window || a.process_id != b.process_id || a.application != b.application
                 || a.left != b.left || a.top != b.top || a.width != b.width || a.height != b.height || a.dpi != b.dpi
-                || a.browser_origin != b.browser_origin || (a as DesktopObservationV2)?.browser_url != (b as DesktopObservationV2)?.browser_url
-                || (a as DesktopObservationV2)?.focused_reference != (b as DesktopObservationV2)?.focused_reference
+                || a.browser_origin != b.browser_origin || (a as DesktopObservationV2)?.browser_url != (b as DesktopObservationV2)?.browser_url) return false;
+            if (action?.contract == DesktopContract.ControlVersion && a is DesktopObservationV2 av && b is DesktopObservationV2 bv)
+            {
+                if (action.kind == "type" || action.kind == "key")
+                {
+                    var left = (a.elements ?? new DesktopElement[0]).FirstOrDefault(e => e.reference == av.focused_reference);
+                    var right = (b.elements ?? new DesktopElement[0]).FirstOrDefault(e => e.reference == bv.focused_reference);
+                    // Stable native runtime references bind the actual editor; a
+                    // changing status bar or tab caption is not another editor.
+                    if (StableReference(av.focused_reference) && StableReference(bv.focused_reference))
+                        return av.focused_reference == bv.focused_reference
+                            && SameElement(left, right, left?.role != "ControlType.Edit" && left?.role != "ControlType.Document");
+                }
+                if (new[] { "click", "double_click", "right_click", "middle_click", "scroll" }.Contains(action.kind))
+                {
+                    var left = At(a, action.x, action.y); var right = At(b, action.x, action.y);
+                    if (StableReference(left?.reference) && StableReference(right?.reference)) return SameElement(left, right, true);
+                }
+                if (action.kind == "navigate" || action.kind == "focus") return true;
+            }
+            if ((a as DesktopObservationV2)?.focused_reference != (b as DesktopObservationV2)?.focused_reference
                 || (a as DesktopObservationV2)?.complete != (b as DesktopObservationV2)?.complete) return false;
             var first = a.elements ?? new DesktopElement[0]; var second = b.elements ?? new DesktopElement[0];
             if (first.Length != second.Length) return false;
@@ -246,11 +275,21 @@ namespace EightWest.Desktop
             return true;
         }
 
+        private static DesktopElement At(DesktopObservation observation, int x, int y)
+            => (observation.elements ?? new DesktopElement[0]).Where(e => x >= e.left && y >= e.top
+                && x < (long)e.left + e.width && y < (long)e.top + e.height)
+                .OrderBy(e => (long)e.width * e.height).FirstOrDefault();
+        private static bool StableReference(string reference) => reference?.Length == 16
+            && reference.All(c => c >= '0' && c <= '9' || c >= 'a' && c <= 'f');
+        private static bool SameElement(DesktopElement a, DesktopElement b, bool compareName)
+            => a != null && b != null && a.reference == b.reference && a.role == b.role && !a.password && !b.password
+                && (!compareName || a.name == b.name) && a.left == b.left && a.top == b.top && a.width == b.width && a.height == b.height;
+
         public bool InjectIfActive(string epoch, long now, Action inject)
         {
             lock (sync)
             {
-                if (grant == null || reviewing || grant.expires_at <= now || epoch != localEpoch) return false;
+                if (grant == null || reviewing || grant.expires_at <= now || epoch != localEpoch || !Input.CanInject(epoch)) return false;
                 inject(); return true;
             }
         }
