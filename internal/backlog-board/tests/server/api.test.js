@@ -55,6 +55,30 @@ test('MCP requires trusted identity, narrow tool arguments and supports discover
   assert.equal((await mcp(a, 'tools/call', { name: 'list_tasks' })).value.tasks.length, 13);
 });
 
+test('All Apps API persistence, MCP filters and scheduling use one shared task', async () => {
+  const a = account(), id = `LOCAL-${crypto.randomUUID()}`;
+  const task = { id, app: 'all', title: 'Suite review', outcome: 'Review all four apps', status: 'Planned', priority: 'P2', owner: 'Reviewer', next: '', notes: '', dependencies: [], scheduledDate: '' };
+  const first = await request(a, change(a, '', { ...emptyPlan(), custom: [task] }));
+  assert.equal(first.status, 200);
+  assert.deepEqual((await request(a)).data.plan.custom, [task]);
+  for (const app of [undefined, 'milepost', 'id', 'safeharbor', 'coastmark']) {
+    const listed = await mcp(a, 'tools/call', { name: 'list_tasks', arguments: app ? { app } : {} });
+    assert.equal(listed.body.result.isError, false);
+    assert.deepEqual(listed.value.tasks.filter(item => item.id === id).map(item => item.app), ['all']);
+  }
+  const scheduled = await mcp(a, 'tools/call', { name: 'schedule_task', arguments: { taskId: id, scheduledDate: '2026-10-20', expectedRevision: first.data.plan.revision, operationId: crypto.randomUUID() } });
+  assert.equal(scheduled.body.result.isError, false);
+  const current = (await request(a)).data.plan;
+  assert.deepEqual(current.custom, [{ ...task, scheduledDate: '2026-10-20' }]);
+  const dated = await mcp(a, 'tools/call', { name: 'list_tasks', arguments: { app: 'id', from: '2026-10-20', through: '2026-10-20' } });
+  assert.deepEqual(dated.value.tasks.map(item => item.id), [id]);
+  const revised = { ...current, custom: [{ ...current.custom[0], app: 'coastmark' }] };
+  assert.equal((await request(a, change(a, current.revision, revised))).status, 200);
+  const idView = await mcp(a, 'tools/call', { name: 'list_tasks', arguments: { app: 'id' } });
+  assert.equal(idView.value.tasks.some(item => item.id === id), false);
+  assert.equal((await request(account())).data.plan.custom.length, 0);
+});
+
 test('MCP schedule/reschedule/clear uses same board, isolates owners, retries safely and rejects stale conflicts', async () => {
   const a = account(), b = account();
   const args = { taskId: 'MP-PRE-005', scheduledDate: '2026-10-12', expectedRevision: '', operationId: crypto.randomUUID() };

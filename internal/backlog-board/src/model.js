@@ -1,4 +1,5 @@
-import { apps, priorities, statuses, seedItems, SEED_VERSION } from './data/seed.js';
+import { priorities, statuses, seedItems, SEED_VERSION } from './data/seed.js';
+import { appAssignments, matchesApp } from './app-assignment.js';
 import { validDate } from './calendar.js';
 
 export const STORAGE_KEY = 'it365:backlog-planning:v1';
@@ -50,7 +51,7 @@ export function validatePlan(raw) {
   const custom = raw.custom.map(item => {
     exactKeys(item, customFields);
     if (typeof item.id !== 'string' || !/^LOCAL-[a-f0-9-]{36}$/.test(item.id) || ids.has(item.id)) throw new Error('Invalid or duplicate local item ID.');
-    if (!apps.some(app => app.id === item.app)) throw new Error('Unknown app.');
+    if (!appAssignments.some(app => app.id === item.app)) throw new Error('Unknown app.');
     for (const key of ['title', 'outcome']) {
       if (typeof item[key] !== 'string' || !item[key].trim() || item[key].length > textLimits[key]) throw new Error(`${key} is required (maximum ${textLimits[key]} characters).`);
     }
@@ -103,7 +104,7 @@ export function updateItem(plan, id, draft) {
 export function filterItems(items, filters) {
   const query = filters.query.trim().toLowerCase();
   return items.filter(item =>
-    (!filters.app || item.app === filters.app || item.relatedApps.includes(filters.app)) &&
+    matchesApp(item, filters.app) &&
     (!filters.priority || item.priority === filters.priority) &&
     (!filters.status || item.status === filters.status) &&
     (!filters.owner || item.owner === filters.owner) &&

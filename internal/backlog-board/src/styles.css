@@ -25,6 +25,7 @@ code, .item-id { font-family: var(--mono); overflow-wrap: anywhere; }
 .nav-button.selected { background: #e7efff; color: #0759d8; font-weight: 650; }
 .nav-label { display: block; font-size: .75rem; font-weight: 650; letter-spacing: 1.3px; color: #586b87; margin: 28px 12px 9px; }
 .app-dot { display: inline-block; width: 12px; height: 12px; border-radius: 3px; flex-shrink: 0; background: #1682ff; }
+.app-dot.all { background: #526584; }
 .app-dot.id { background: #8155cb; }.app-dot.safeharbor { background: #119da4; }.app-dot.coastmark { background: #e4a31b; }
 .sidebar-bottom { border-top: 1px solid var(--line); margin-top: 30px; padding-top: 16px; }
 .storage-note { display: flex; align-items: start; gap: 8px; padding: 16px 12px; font-size: .75rem; color: #586b87; }

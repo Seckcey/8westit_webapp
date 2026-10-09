@@ -1,5 +1,6 @@
 import { apps, statuses } from '../src/data/seed.js';
 import { materialize, validatePlan } from '../src/model.js';
+import { matchesApp } from '../src/app-assignment.js';
 import { CALENDAR_TIMEZONE, validDate } from '../src/calendar.js';
 import { titleFor } from '../src/presentation.js';
 import { boundedJson, digest, saveRequest, snapshot } from './plan-service.js';
@@ -48,8 +49,8 @@ export async function handleMcp(request, env, owner) {
     const current = await snapshot(env.DB, owner);
     if (name === 'list_tasks') {
       const view = compact(current.plan);
-      const related = new Map(materialize(current.plan).map(item => [item.id, item.relatedApps]));
-      view.tasks = view.tasks.filter(item => (!args.app || item.app === args.app || related.get(item.id).includes(args.app)) && (!args.status || item.status === args.status) && (args.unscheduled === undefined || !item.scheduledDate === args.unscheduled) && (!args.from || item.scheduledDate && item.scheduledDate >= args.from) && (!args.through || item.scheduledDate && item.scheduledDate <= args.through));
+      const items = new Map(materialize(current.plan).map(item => [item.id, item]));
+      view.tasks = view.tasks.filter(item => matchesApp(items.get(item.id), args.app) && (!args.status || item.status === args.status) && (args.unscheduled === undefined || !item.scheduledDate === args.unscheduled) && (!args.from || item.scheduledDate && item.scheduledDate >= args.from) && (!args.through || item.scheduledDate && item.scheduledDate <= args.through));
       return result(view);
     }
     const plan = structuredClone(current.plan);
