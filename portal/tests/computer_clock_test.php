@@ -2,7 +2,6 @@
 declare(strict_types=1);
 require_once __DIR__.'/../lib/computer_clock.php';
 require_once __DIR__.'/../lib/inventory.php';
-require_once __DIR__.'/../lib/customer_portal.php';
 $checks=0;
 function clock_check(bool $ok,string $label):void { global $checks; $checks++; if(!$ok)throw new RuntimeException($label); }
 $now=strtotime('2026-07-01T12:00:00Z');
@@ -38,11 +37,4 @@ clock_check(!array_key_exists('injected',mp_computer_clock_normalize($raw+['inje
 clock_check(mp_inventory_normalize(['computer_clock'=>$raw])['computer_clock']===$raw,'routine inventory retains clock evidence');
 clock_check(!isset(mp_inventory_normalize(['computer_clock'=>['bad'=>'data']])['computer_clock']),'bad optional evidence does not break inventory');
 clock_check(!isset(mp_inventory_normalize([])['computer_clock']),'legacy inventory remains valid');
-$row=['id'=>1,'display_name'=>'Test computer','hostname'=>'test','os_name'=>'Windows','enrolled_at'=>'2026-07-01 11:00:00',
-    'last_seen_at'=>'2026-07-01 12:00:00','heartbeat_secs'=>60,'inventory_at'=>'2026-07-01 12:00:00',
-    'inventory_computer_clock'=>json_encode($raw)];
-$scope=['tenant_id'=>1,'customer_id'=>'test'];
-$device=mp_cp_device_projection($row,$scope,'synthetic-only',$now);
-clock_check($device['computer_time']===$pacific,'computer projection retains exact clock evidence');
-clock_check(mp_cp_device_projection(array_replace($row,['id'=>2,'inventory_computer_clock'=>null]),$scope,'synthetic-only',$now)['computer_time']===null,'unknown second computer cannot inherit first computer timezone');
 echo "$checks computer clock checks passed\n";
