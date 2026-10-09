@@ -1,13 +1,10 @@
 services:
-  preview:
-    build: .
+  qa:
+    build:
+      context: .
+      dockerfile: Dockerfile.qa
     network_mode: bridge
-    ports:
-      - "127.0.0.1:${BACKLOG_PORT:-14419}:4173"
     init: true
-    read_only: true
-    tmpfs:
-      - /tmp
-    mem_limit: 192m
-    cpus: 0.5
+    mem_limit: 1g
+    cpus: 2
     restart: "no"

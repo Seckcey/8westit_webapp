@@ -1,5 +1,208 @@
 # Internal four-app backlog board
 
+## Shared-saving candidate — publication authorized, release pending
+
+The new candidate keeps the existing private Site and its reviewed React board.
+It adds owner-authenticated shared planning in a Sites Worker backed by D1. It
+is **prepared source, not a live release**. Frankie paused Site updates on
+October 8, 2026 in message `01a11dcd-c3e4-7270-98b2-43598e584bdb`. Later that day,
+his direct message `01a11df6-a627-7d30-9b7f-3f3f94eaa392`, "go ahead and publish.
+Ill check everything", lifted that hold. Publication is authorized, but this
+shared-saving candidate still awaits the sole publisher's deployment and live
+verification receipts. Source readiness does not establish hosted behavior.
+
+Worker `01a11dd0-fa4f-7b41-9eb2-98c4266f7dbd` owns this candidate in isolated
+worktree `5fab`, branch `codex/backlog-shared-saving`, based on the deliberately
+released UX head `998dc1bcf62199757767fa00d2556610f6db860e` (PR #638).
+The Milepost coordinator owns normal documentation review and PR integration.
+Suite superintendent `01a11706-186d-7ed3-a321-f68b628eef03` alone owns the managed
+Site checkout, factual updates, source push, version save, migration/deployment
+and live verification. Source merge alone does not establish deployment or live
+acceptance.
+
+Integration record (October 8, 2026): PR #638 merged into main at
+`9fc9a72acac8230f4b4706e737d2d7b6b3939667`. Normal merge
+`631b5c800cc4c66443f49368c2e58dd6adb13771` reconciles this same PR #639 branch with
+that exact base and preserves frozen commits `407b6145322e72d4e6e2b85095ba3c3100864d37`
+and `8de759c7e90d41ca8d95f2e19b8f3e14b25c1a90`. The merge required no conflict
+resolution and changed neither the board package nor this guide. Package tree
+`ae986c265286f8dba49c94caf9449ecb17a553e2` remains identical to the tested source;
+the existing 43-check, build and audit evidence remains applicable without a
+repeat. This documentation addendum records the reconciliation. The earlier
+source/build archives and receipts remain unchanged; current-head CI and
+coordinator integration are separate gates.
+
+### What the candidate does
+
+- A signed-in browser loads the owner's current shared plan. Saving a task
+  persists it on the server; another browser using the same account sees it on
+  load, when the page regains focus, or through **Refresh shared plan**. There is
+  no recurring job or continuous polling. A loading or unavailable response is
+  never presented as an empty saved board.
+- **Original request**, **Added by you**, the plain-language details/forms,
+  unique overview counts, manual progress and all original evidence retain the
+  reviewed UX. The thirteen IDs, full requirements, `source.json`, seed history,
+  dated update and fixed historical checkpoint are unchanged.
+- A stale save opens **Review changed plan**. Changes to other fields are kept;
+  divergent values require a choice. Resetting an original task is an explicit
+  removal of its override, including during conflict review. A second concurrent
+  save can require a fresh review; there is no force-overwrite operation.
+- A failed or unknown save retains its exact request, baseline and operation ID
+  as temporary recovery data in the tab's session storage, bound to its original
+  account. **Check this save** repeats that operation idempotently; it cannot
+  create another task. A receipt for an earlier operation is distinguished from
+  the latest head so checking it cannot roll the board backward. Draft download
+  remains available. If browser storage is inaccessible, the draft remains in
+  memory with a warning to keep the page open/download it; tab/session recovery
+  is then unavailable. Corrupt recovery text is not overwritten.
+- Plans and export files keep format `1` / source snapshot `2026-10-08.1`, with
+  the existing 250-task/1 MB limits and dependency validation. Planning still
+  cannot change requirements, test results, release state or work ownership.
+
+### Bring older browser plans together
+
+The candidate reads but never writes or clears `it365:backlog-planning:v1`.
+It does not silently migrate anything. On each browser that contains older
+work, open **Save or load a file** and **Review this browser's old plan**. For
+another browser/origin, export there and choose the file here. Invalid old text
+can still be downloaded exactly as stored for recovery.
+
+The merge preview shows additions and differences. Incoming omissions never
+delete shared tasks or fields. Divergent original-task fields require **Keep
+shared version** or **Use incoming version**. Different custom tasks with the
+same ID also offer **Keep both as separate tasks**. Keep-both assigns a new ID
+once per review and remaps only accepted incoming dependencies; retained shared
+references keep their original targets. The entire result must still pass
+missing/self/cycle checks. Skip an incoming value or revise a choice if the
+combined links would form a cycle.
+
+Applying the reviewed result uses the exact shared revision that was reviewed.
+If it changed meanwhile, the incoming plan is retained for a fresh review.
+An owner-scoped import fingerprint and ID mapping are recorded atomically with
+the accepted revision, preventing the same exact plan from being added twice.
+That fingerprint includes plan metadata; edited/new exports are new inputs and
+receive another explicit review. An import does not delete older files or the
+original browser data. This candidate provides additive imports, not deletion
+through replacement files.
+
+### Storage and authenticated access
+
+`server/worker.js` requires the documented Sites dispatcher identity header
+`oai-authenticated-user-id` for every route. All database reads and writes use
+that server-resolved identity, never a client-selected owner. The client account
+field only binds recovery requests to their original identity. It is not an
+authorization credential. Owner-private Site access remains a required, separate
+platform control; the app's per-user rows also prevent another identity from
+reading or overwriting the owner's plan. No custom auth provider, public access,
+account enrollment or service-token bypass was added.
+
+The Worker validates Origin and JSON content type for writes, bounds request and
+stored-plan sizes, uses bound SQL parameters, and returns no-store responses.
+Storage failures return an unavailable result rather than empty data. Diagnostics
+use a fixed event name and contain no SQL values, account identity or task text.
+Production trust depends on the Sites dispatcher controlling the identity
+header; it must never be deployed directly on an untrusted public HTTP origin.
+
+`db/schema.ts` and generated `drizzle/0000_fixed_darwin.sql` define one new
+append-only `backlog_revisions` table. A single conditional SQL statement compares
+the expected current revision and appends the validated new plan, unique
+operation receipt and optional import receipt together. Unique indexes enforce
+owner/operation and owner/import identities. Read-then-unconditional-write is
+not used. Revision history is retained; no pruning, destructive migration,
+runtime schema initialization, automatic backfill or live import is included.
+Plan export remains available, but this does not claim an independently tested
+backup/restore service or indefinite platform retention.
+
+### Hosting choice and publisher handoff
+
+The installed Sites contract supports durable structured D1 state, prepared SQL,
+stable per-Site user identity and conversion of the same Site from static output
+to a Worker. Cloudflare documents transactional D1 batches and SQLite-compatible
+queries ([D1 API](https://developers.cloudflare.com/d1/worker-api/d1-database/),
+[SQL](https://developers.cloudflare.com/d1/sql-api/sql-statements/)). The 1 MB plan
+limit fits below the documented 2 MB maximum row size
+([D1 limits](https://developers.cloudflare.com/d1/platform/limits/)).
+
+Keeping Sites preserves the URL, origin and existing sign-in/audience, with no
+new production VM service, port, tunnel or separate authentication system.
+Coastline offers more server control but adds service/storage/auth operational
+ownership that this small board does not need. This is a capability comparison,
+not a performance benchmark. Root's read-only metadata check confirmed the same
+Site active/owner-private at version 1 with sign-in configured, one owner and no
+editors/groups/external visitors. Future Worker binding, auth forwarding, D1
+provisioning and hosted cross-device behavior are still unverified release gates.
+
+The build retains Vite/React and emits public assets in `dist/client` plus a
+Cloudflare-compatible ESM Worker at `dist/server/index.js`. The small assets are
+bundled into the Worker's explicit route map; it does not expose repository,
+schema or metadata files and needs no guessed static-asset binding. Generated
+logical hosting metadata declares `d1: "DB"`, `r2: null`, with migrations under
+`dist/.openai/drizzle`. No Site identity or credentials are added to this repo.
+
+With publication authorized, the sole publisher must open/reuse the
+existing Site through the supported source workflow, preserve project
+`appgprj_6ac80f323ea4819195b28fa5cb27a4f0` and owner-private audience, deliberately
+remove the old manifest's `static` configuration, set logical D1 binding `DB`,
+and build/package the reviewed source and migrations. `build-worker.mjs` rejects
+a stale static manifest. Preserve applied migration files and their metadata;
+publishing may apply schema before Worker upload, so a failed publish must be
+checked before retrying. No real browser plan is imported automatically.
+
+Retain the existing version/source as the publication rollback reference.
+Reverting the old static UI does not migrate newer shared planning back into
+browser-local storage; avoid accepting writes through two divergent versions.
+The release owner must preserve/export the shared state and review migration
+status before selecting recovery. Worker rollback alone does not undo schema.
+Native deployment success and actual signed-in load/save across two browsers
+must be recorded separately from these synthetic tests. No such receipt is
+claimed here.
+
+### Synthetic validation and resource limits
+
+Only the claimed Coastline directory
+`/srv/8west/tests/backlog-shared-01a11dd0` and container prefix
+`it365-backlog-shared-01a11dd0` are used, with 1 GiB RAM / 2 CPU ceilings and no
+published ports or tunnel. D1 and browser profiles are synthetic/disposable.
+Docker Desktop, production databases, real browser storage, screenshots, video,
+traces, laptop execution and scheduled jobs are outside these tests.
+
+The first completed run passed 16 model/merge/legacy checks, 8 actual
+Miniflare/workerd D1 API checks, the production build and all 10 Chromium flows.
+Browser checks covered separate signed-in contexts and identity isolation,
+lost-response recovery with a newer head, duplicate-ID merge and dependency
+remapping, full original wording/evidence, older-plan preservation/export,
+ordinary add/edit/filter flows, stale conflicts/reset and mobile keyboard/200%
+text sizing. Browser plugin was not available; the existing Playwright workflow
+ran in the authorized synthetic container. Screenshots remain disabled by owner
+instruction, so this is functional/DOM evidence rather than pixel sign-off.
+The final candidate passed **22 model/merge/recovery checks, 9 D1 API checks and
+12 Chromium flows**, plus the production build. Added regressions cover
+implicit starting values during concurrent first edits, transitive duplicate-ID
+links, save metadata at the 1 MB boundary, account switching and browser storage
+denial. The first new concurrency test exposed a false-conflict case; the helper
+was corrected before the final passing run. Exact source/build hashes and
+command receipts are recorded in the worker handoff. The package audit reports zero
+known vulnerabilities after pinned test-tool dependency corrections.
+
+`npm test`, `npm run build`, `npm run test:server` and `npm run test:ui` are the
+package checks. The UI adapter `preview-server.mjs` requires
+`BACKLOG_SYNTHETIC=1`, uses local Miniflare scratch D1 and is never deployed.
+It accepts injected test identity only because it runs inside the no-port test
+container; it must not be published as an authentication service. `compose.yaml`
+now defines a disposable `qa` service with the same limits and no ports.
+The Dockerfiles are test/build helpers, not Coastline production deployment.
+Use the exact lockfile, generate/review migrations only when schema changes,
+and stop only the task's test containers after use. No host-wide cleanup is
+authorized. Required GitHub checks and coordinator integration remain separate.
+
+## Historical browser-local design and delivery records
+
+The remainder preserves the earlier implementation and its actual receipts.
+Its browser-local saving, static publication instructions, preview commands and
+test counts describe those earlier versions. The candidate behavior and future
+publisher procedure above supersede those instructions; no historical receipt
+is upgraded to shared-saving or current production acceptance.
+
 The standalone board in [`internal/backlog-board`](../internal/backlog-board/) is
 a private planning board for Milepost, 8 West ID, Safeharbor and Coastmark. It
 does not connect to application APIs, control a computer, assign a worker or

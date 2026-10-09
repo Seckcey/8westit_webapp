@@ -4,7 +4,73 @@ import { seedItems, findings, checkpoint } from '../../src/data/seed.js';
 import { titleFor } from '../../src/presentation.js';
 const card = (page, id) => page.locator(`.item-card[data-item-id="${id}"]`);
 const details = page => page.getByRole('dialog');
+let owner;
+test.beforeEach(async ({ context }) => { owner = `synthetic-ui-${crypto.randomUUID()}`; await context.setExtraHTTPHeaders({ 'oai-authenticated-user-id': owner }); });
+async function shared(page) { return (await (await page.request.get('/api/plan')).json()).plan; }
 async function openEdit(page, id) { await card(page, id).click(); await details(page).getByRole('button', { name: 'Edit task', exact: true }).click(); }
+
+test('an account change cannot save an open draft into another account', async ({ page, context }) => {
+  await page.goto('/'); await openEdit(page, 'MP-PRE-005'); await page.getByLabel('Notes', { exact: true }).fill('Original account draft');
+  await context.setExtraHTTPHeaders({ 'oai-authenticated-user-id': `other-${owner}` });
+  const refreshed = page.waitForResponse(response => response.url().endsWith('/api/plan') && response.request().method() === 'GET');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await refreshed;
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(details(page).getByRole('alert')).toContainText('account changed');
+  expect((await shared(page)).overrides).toEqual({});
+  await expect(page.getByLabel('Notes', { exact: true })).toHaveValue('Original account draft');
+});
+
+test('blocked browser storage does not prevent loading or saving the server-backed plan', async ({ page }) => {
+  await page.addInitScript(() => { for (const name of ['localStorage','sessionStorage']) Object.defineProperty(window,name,{ get() { throw new DOMException('Storage disabled','SecurityError'); } }); });
+  await page.goto('/'); await openEdit(page,'MP-PRE-005'); await page.getByLabel('Notes',{exact:true}).fill('Saved without browser storage');
+  await page.getByRole('button',{name:'Save changes',exact:true}).click(); await expect(details(page)).toHaveCount(0);
+  expect((await shared(page)).overrides['MP-PRE-005'].notes).toBe('Saved without browser storage');
+  await page.reload(); await card(page,'MP-PRE-005').click(); await expect(details(page).getByText('Saved without browser storage',{exact:true})).toBeVisible();
+});
+
+test('separate browsers see saved tasks and the owner boundary remains private', async ({ page, browser }) => {
+  const second = await browser.newContext({ extraHTTPHeaders: { 'oai-authenticated-user-id': owner } });
+  const stranger = await browser.newContext({ extraHTTPHeaders: { 'oai-authenticated-user-id': `other-${owner}` } });
+  try {
+    await page.goto('/'); await page.getByRole('button', { name: 'Add task', exact: true }).click();
+    await page.getByLabel('Task name', { exact: true }).fill('Across my devices'); await page.getByLabel('What should happen?').fill('Read from the second browser');
+    await details(page).getByRole('button', { name: 'Add task', exact: true }).click(); await expect(details(page)).toHaveCount(0);
+    const two = await second.newPage(); await two.goto('http://127.0.0.1:4173/');
+    await expect(two.locator('.item-card').filter({ hasText: 'Across my devices' })).toHaveCount(1);
+    const other = await stranger.newPage(); await other.goto('http://127.0.0.1:4173/');
+    await expect(other.locator('.item-card')).toHaveCount(13); await expect(other.locator('.item-card').filter({ hasText: 'Across my devices' })).toHaveCount(0);
+  } finally { await second.close(); await stranger.close(); }
+});
+test('lost save response survives reload and checking shows a newer head', async ({ page }) => {
+  await page.goto('/'); await openEdit(page, 'MP-PRE-005'); await page.getByLabel('Notes', { exact: true }).fill('Saved despite dropped response');
+  await page.route('**/api/plan', async route => { if (route.request().method() === 'POST') { await route.fetch(); await route.abort('failed'); } else await route.continue(); });
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(details(page).getByRole('alert')).toContainText('could not be confirmed'); await page.unroute('**/api/plan');
+  const before = await shared(page);
+  const later = { ...before, overrides: { ...before.overrides, 'MP-PRE-005': { ...before.overrides['MP-PRE-005'], owner: 'Newer browser owner' } } };
+  const response = await page.request.post('/api/plan', { headers: { Origin: 'http://127.0.0.1:4173' }, data: { account: owner, operationId: crypto.randomUUID(), expectedRevision: before.revision, plan: later } }); expect(response.ok()).toBe(true);
+  await page.reload(); await expect(page.getByRole('button', { name: 'Check this save' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Check this save' }).click(); await expect(page.getByText('The earlier save was confirmed. The latest shared plan is shown.')).toBeVisible();
+  await card(page, 'MP-PRE-005').click(); await expect(details(page).getByText('Newer browser owner', { exact: true })).toBeVisible(); await expect(details(page).getByText('Saved despite dropped response', { exact: true })).toBeVisible();
+  expect((await shared(page)).revision).not.toBe(before.revision);
+});
+test('duplicate imported task IDs offer keep both and remap incoming references', async ({ page }) => {
+  const id = 'LOCAL-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  const item = { id, app: 'coastmark', title: 'Desktop task', outcome: 'Keep desktop work', status: 'Planned', priority: 'P2', owner: '', next: '', notes: '', dependencies: [] };
+  const first = { ...emptyPlan(), custom: [item] };
+  await page.goto('/'); await expect(card(page, 'MP-PRE-005')).toBeVisible();
+  await page.getByRole('button', { name: 'Save or load a file', exact: true }).click();
+  await page.getByLabel('Choose a plan file').setInputFiles({ name: 'first.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(first)) });
+  await page.getByRole('button', { name: 'Merge into shared board' }).click(); await expect(details(page)).toHaveCount(0);
+  const second = { ...emptyPlan(), custom: [{ ...item, title: 'Laptop task', outcome: 'Keep laptop work' }, { ...item, id: 'LOCAL-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', title: 'Laptop follow-up', dependencies: [id] }] };
+  await page.getByRole('button', { name: 'Save or load a file', exact: true }).click();
+  await page.getByLabel('Choose a plan file').setInputFiles({ name: 'second.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(second)) });
+  await page.getByRole('button', { name: 'Merge into shared board' }).click(); await expect(details(page).getByRole('alert')).toContainText('Choose what to keep');
+  await page.getByLabel(`Keep custom:${id}`, { exact: true }).selectOption('both'); await page.getByRole('button', { name: 'Merge into shared board' }).click(); await expect(details(page)).toHaveCount(0);
+  const plan = await shared(page), laptop = plan.custom.find(item => item.title === 'Laptop task');
+  expect(plan.custom).toHaveLength(3); expect(laptop.id).not.toBe(id); expect(plan.custom.find(item => item.title === 'Laptop follow-up').dependencies).toEqual([laptop.id]);
+  await page.reload(); await page.getByRole('button', { name: 'Coastmark', exact: true }).click(); await expect(page.locator('.item-card')).toHaveCount(3);
+});
 
 test('all original requests have readable names, view-first details and intact full references', async ({ page }) => {
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
@@ -38,27 +104,31 @@ test('overview counts tasks once and app views explain connected work and empty 
   await expect(page.locator('.item-card')).toHaveCount(0);
   await page.getByRole('button', { name: 'About this board', exact: true }).click();
   await expect(details(page).getByText(/both kinds of task/)).toBeVisible();
-  await expect(details(page).getByText(/Signing in does not copy/)).toBeVisible();
+  await expect(details(page).getByText(/Older browser plans are kept separately/)).toBeVisible();
 });
 
-test('old browser plans survive load, unrelated edit, reload and file round-trip without migrations', async ({ page }) => {
+test('old browser plan is explicitly merged and remains untouched through edits and export', async ({ page }) => {
   const custom = { id: 'LOCAL-11111111-1111-4111-8111-111111111111', app: 'coastmark', title: 'Existing personal task', outcome: 'Keep my older plan', priority: 'P3', status: 'Blocked', owner: 'Frankie', next: 'Retain exact next wording', notes: 'Exact old notes', dependencies: ['MP-PRE-001'] };
   const old = { ...emptyPlan(), revision: 'old-revision', overrides: { 'MP-PRE-005': { status: 'Complete (planning)', owner: 'Older responsible person', next: 'My original next step', notes: '<img src=x onerror=alert(1)>', dependencies: [] } }, custom: [custom] };
-  await page.goto('/'); await page.evaluate(({key,old}) => localStorage.setItem(key, JSON.stringify(old)), { key: STORAGE_KEY, old }); await page.reload();
+  await page.goto('/'); await page.evaluate(({ key, old }) => localStorage.setItem(key, JSON.stringify(old)), { key: STORAGE_KEY, old }); await page.reload();
+  await expect(card(page, custom.id)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Review older plan', exact: true }).click();
+  await page.getByRole('button', { name: 'Review this browser’s old plan', exact: true }).click();
+  await page.getByRole('button', { name: 'Merge into shared board' }).click(); await expect(details(page)).toHaveCount(0);
   expect(JSON.parse(await page.evaluate(key => localStorage.getItem(key), STORAGE_KEY))).toEqual(old);
   await expect(card(page, custom.id)).toContainText('Added by you');
   await card(page, 'MP-PRE-005').click(); await expect(details(page).getByText('My original next step', { exact: true })).toBeVisible();
   await expect(details(page).locator('img')).toHaveCount(0); await page.keyboard.press('Escape');
-  await openEdit(page, 'MP-PRE-003'); await details(page).getByLabel('Priority', { exact: true }).selectOption('P1'); await details(page).getByRole('button', { name: 'Save changes', exact: true }).click();
-  await page.reload(); const after = JSON.parse(await page.evaluate(key => localStorage.getItem(key), STORAGE_KEY));
+  await openEdit(page, 'MP-PRE-003'); await details(page).getByLabel('Priority', { exact: true }).selectOption('P1'); await details(page).getByRole('button', { name: 'Save changes', exact: true }).click(); await expect(details(page)).toHaveCount(0);
+  await page.reload(); const after = await shared(page);
   expect(after.custom).toEqual(old.custom); expect(after.overrides['MP-PRE-005']).toEqual(old.overrides['MP-PRE-005']);
   await page.getByRole('button', { name: 'Save or load a file', exact: true }).click();
   const downloading = page.waitForEvent('download'); await page.getByRole('button', { name: 'Download my plan', exact: true }).click();
   const download = await downloading; expect(download.suggestedFilename()).toBe('it365-backlog-planning.json');
-  const stream = await download.createReadStream(); const chunks = []; for await (const chunk of stream) chunks.push(chunk); const exported = JSON.parse(Buffer.concat(chunks).toString()); expect(exported).toEqual(after);
+  const stream = await download.createReadStream(); const chunks = []; for await (const chunk of stream) chunks.push(chunk); expect(JSON.parse(Buffer.concat(chunks).toString())).toEqual(after);
   await page.getByLabel('Choose a plan file').setInputFiles({ name: 'old.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(old)) });
-  await page.getByRole('button', { name: 'Replace my current plan', exact: true }).click(); await expect(details(page)).toHaveCount(0);
-  const restored = JSON.parse(await page.evaluate(key => localStorage.getItem(key), STORAGE_KEY)); expect(restored.custom).toEqual(old.custom); expect(restored.overrides).toEqual(old.overrides);
+  await expect(details(page).getByRole('alert')).toContainText('already merged');
+  expect(JSON.parse(await page.evaluate(key => localStorage.getItem(key), STORAGE_KEY))).toEqual(old);
 });
 
 test('simple add, optional waiting-on chooser, edit, search and progress filters work', async ({ page }) => {
@@ -94,17 +164,21 @@ test('plain test summaries preserve every original record and historical report'
   await page.getByText('Original documents & testing limits', { exact: true }).click(); await expect(details(page).getByText(/Manual laptop Stop acceptance remains untested/)).toBeVisible();
 });
 
-test('invalid imports and stale tabs preserve existing plans; cancel and reset are explicit', async ({ page, context }) => {
-  await page.goto('/'); await page.getByRole('button', { name: 'Save or load a file', exact: true }).click();
+test('invalid imports and concurrent edits preserve data; conflicts, cancel and reset are explicit', async ({ page, context }) => {
+  await page.goto('/'); await expect(card(page, 'MP-PRE-005')).toBeVisible(); await page.getByRole('button', { name: 'Save or load a file', exact: true }).click();
   await page.getByLabel('Choose a plan file').setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...emptyPlan(), overrides: { 'MP-PRE-005': { outcome: 'Accepted' } } })) });
   await expect(page.getByRole('alert')).toContainText('Source evidence cannot be imported'); await page.keyboard.press('Escape');
   const other = await context.newPage(); await other.goto('/'); for (const tab of [page, other]) await openEdit(tab, 'MP-PRE-005');
-  await page.getByLabel('Notes', { exact: true }).fill('Saved in first tab'); await page.getByRole('button', { name: 'Save changes', exact: true }).click();
-  await other.getByLabel('Notes', { exact: true }).fill('Stale change'); await other.getByRole('button', { name: 'Save changes', exact: true }).click(); await expect(other.getByRole('alert')).toContainText('changed in another tab');
-  expect(JSON.parse(await page.evaluate(key => localStorage.getItem(key), STORAGE_KEY)).overrides['MP-PRE-005'].notes).toBe('Saved in first tab');
+  await page.getByLabel('Notes', { exact: true }).fill('Saved in first tab'); await page.getByRole('button', { name: 'Save changes', exact: true }).click(); await expect(details(page)).toHaveCount(0);
+  await other.getByLabel('Notes', { exact: true }).fill('Stale change'); await other.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(other.getByRole('heading', { name: 'The shared plan changed', exact: true })).toBeVisible();
+  expect((await shared(page)).overrides['MP-PRE-005'].notes).toBe('Saved in first tab');
+  await other.getByLabel('Keep override:MP-PRE-005:notes', { exact: true }).selectOption('current');
+  await other.getByRole('button', { name: 'Save reviewed changes' }).click(); await expect(details(other)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Refresh shared plan' }).click(); await expect(page.getByRole('button', { name: 'Refresh shared plan' })).toBeEnabled();
   await card(page, 'MP-PRE-005').click(); await page.getByRole('button', { name: 'Edit task', exact: true }).click(); await page.getByLabel('Notes', { exact: true }).fill('Discard me'); await page.getByRole('button', { name: 'Cancel', exact: true }).click(); await expect(details(page).getByText('Saved in first tab', { exact: true })).toBeVisible();
   await details(page).getByText('Original wording & reference details', { exact: true }).click(); await page.getByRole('button', { name: 'Reset my edits to the starting plan' }).click(); await expect(details(page)).toHaveCount(0);
-  expect(JSON.parse(await page.evaluate(key => localStorage.getItem(key), STORAGE_KEY)).overrides['MP-PRE-005']).toBeUndefined();
+  expect((await shared(page)).overrides['MP-PRE-005']).toBeUndefined();
 });
 
 test('mobile and doubled text keep controls usable; keyboard stays inside the dialog and restores focus', async ({ page }) => {

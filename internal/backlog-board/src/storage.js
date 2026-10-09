@@ -1,8 +1,9 @@
 import { emptyPlan, parsePlan, STORAGE_KEY, validatePlan, MAX_BYTES } from './model.js';
 
-export function readPlan(storage = localStorage) {
+export function readPlan(storage) {
   let raw = null;
   try {
+    storage ??= localStorage;
     raw = storage.getItem(STORAGE_KEY);
     return { plan: raw ? parsePlan(raw) : emptyPlan(), error: '', raw };
   } catch (error) {

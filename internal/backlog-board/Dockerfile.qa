@@ -1,9 +1,10 @@
-FROM node:24-alpine
-RUN apk add --no-cache chromium
+FROM node:24-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends chromium ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /board
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY . .
 RUN npm test && npm run build
 ENV PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium
-CMD ["npm", "run", "test:ui"]
+ENV BACKLOG_SYNTHETIC=1
+CMD ["sh", "-c", "npm run test:server && npm run test:ui"]

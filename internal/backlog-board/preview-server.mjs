@@ -1,23 +1,19 @@
-// Serve only the built static directory. There is no write API or authentication.
+// Synthetic tests only. This adapter is never bundled or deployed to Sites.
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
-import { resolve, extname, sep } from 'node:path';
-
-const root = resolve('dist');
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
-createServer(async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
-  if (!['GET', 'HEAD'].includes(req.method)) { res.writeHead(405); res.end(); return; }
+import { readFile, readdir } from 'node:fs/promises';
+import { Miniflare } from 'miniflare';
+if (process.env.BACKLOG_SYNTHETIC !== '1') throw new Error('Use BACKLOG_SYNTHETIC=1 only in the isolated synthetic test container.');
+const runtime = new Miniflare({ modules: true, scriptPath: 'dist/server/index.js', compatibilityDate: '2026-05-15', d1Databases: { DB: 'backlog-synthetic-ui' } });
+const db = await runtime.getD1Database('DB');
+for (const file of (await readdir('drizzle')).filter(file => file.endsWith('.sql')).sort()) {
+  for (const statement of (await readFile(`drizzle/${file}`, 'utf8')).split('--> statement-breakpoint').filter(value => value.trim())) await db.prepare(statement).run();
+}
+const server = createServer(async (req, res) => {
   try {
-    const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
-    const path = resolve(root, `.${pathname === '/' ? '/index.html' : pathname}`);
-    if (!path.startsWith(root + sep)) { res.writeHead(404); res.end(); return; }
-    const body = await readFile(path);
-    res.setHeader('Content-Type', types[extname(path)] || 'application/octet-stream');
-    res.writeHead(200);
-    res.end(req.method === 'HEAD' ? undefined : body);
-  } catch { res.writeHead(404); res.end('Not found'); }
-}).listen(4173, '0.0.0.0', () => console.log('Internal backlog preview listening on 4173; publish loopback only.'));
+    const parts = []; for await (const part of req) parts.push(part);
+    const response = await runtime.dispatchFetch(`http://127.0.0.1:4173${req.url}`, { method: req.method, headers: req.headers, ...(!['GET', 'HEAD'].includes(req.method) ? { body: Buffer.concat(parts) } : {}) });
+    res.writeHead(response.status, Object.fromEntries(response.headers)); res.end(Buffer.from(await response.arrayBuffer()));
+  } catch { res.writeHead(500); res.end('Synthetic preview unavailable'); }
+});
+server.listen(4173, '127.0.0.1');
+for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, async () => { server.close(); await runtime.dispose(); process.exit(0); });
