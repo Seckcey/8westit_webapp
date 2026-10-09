@@ -206,3 +206,28 @@ the release agreement.
 The final-head database and mobile CI attempts stopped during container initialization because Docker Hub rate-limited the hosted runners; their application tests did not run. The same packet worker made only two MySQL image registry-prefix changes and the matching existing workflow assertion under the acknowledged three-hunk grant. MySQL 8.0.46 and the full original image digest, test steps, health checks, permissions and deadlines remain unchanged. All 32 existing workflow checks passed. Main independently verified every other byte was preserved and integrated the frozen worker commit 8f025d0516983ff874407bd72787411d7e8582e7 unchanged.
 
 The Google-hosted cache resolved the exact pinned image in an actual read-only Coastline observation. Cache persistence and direct-reference availability are not guaranteed; actual normal GitHub CI must prove the route before merge. This CI-only recovery does not change the reviewed Claude Companion implementation, functional source d749cd03674e7a13982296f28c5155f323fd67e4, Safeharbor source c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0, measured release artifacts or closed signing authorization. Google cache guidance: https://docs.cloud.google.com/artifact-registry/docs/pull-cached-dockerhub-images.
+## Merged CI and first backend deployment
+
+PR #668 merged to `b239fab304456c418489872f4f98ebb506b77730` on October 9.
+Its final reviewed head and the merged main passed the normal database, mobile
+and Windows launch gates. Merged-main CI run `37994131083` completed all thirteen
+jobs successfully; mobile `37994131088` and launch `37994131122` also passed.
+The image registry-prefix correction therefore has actual CI evidence, while
+its future cache availability remains outside this release's guarantees.
+
+The protected Milepost audit `37995429201` and single deployment `37995606377`
+succeeded. The running source is the reviewed `d749cd03` candidate, with exactly
+four changed files, no deletions and all 449 baseline files verified. Configuration
+and receiver inputs were preserved, and the existing exclusive release custody
+was physically released after the successful postflight.
+
+A separate bounded, actual OpenAI connection test passed at
+`2026-10-09T21:59:05Z`, using the existing gpt-6-luna selection. Current material
+approval, actor binding, runtime dependency hashes and cleanup readiness passed
+before and after that request. The original approval time was preserved. Existing
+unresolved history and queued/running jobs remain; this is not a global idle claim.
+
+Safeharbor's matching runtime and schema, final paired readiness, private signing
+and installer delivery remain separate pending stages at this checkpoint. Frank
+owns installation and live browser/desktop acceptance; source and server results
+do not demonstrate installed laptop behavior or full Codex-equivalent capability.
