@@ -1,23 +1,25 @@
 # Private general-runtime signing admission
 
-## Current 1.26.13 closed after signing preflight failure
+## Current 1.26.13 original signing window restored
 
 The [current policy](../agent/signing/private-acceptance-allowlist.json) retains
 Agent **1.26.13**, Companion **0.1.9** and MSI **1.26.13.0** with the following
-frozen source pair and private Full target **8WV-FRANKIE**. The temporary window
-is now closed: `signingAuthorized=false`; `executionApproval`,
-`backendReadyReceipt` and `expiresAtUtc` are null. Backend deployment and the
-paired readiness review are complete. There is no signed 1.26.13 installer,
-delivery or physical acceptance evidence.
+frozen source pair and private Full target **8WV-FRANKIE**. The original window
+is restored: `signingAuthorized=true`, with the identical original
+`executionApproval` and seven-key `backendReadyReceipt`. The genuine admission
+and readiness time remains **2026-10-09 12:13:13 UTC**; `expiresAtUtc` remains
+**2026-10-10T12:13:13Z**. Backend deployment and the paired readiness review are
+complete. The recovered signed build, artifact verification and delivery remain
+pending; no signed 1.26.13 installer or physical acceptance is claimed.
 
 [PR #659](https://github.com/Seckcey/8westit_webapp/pull/659) activated the exact
 reviewed packet at trusted main `a9d7b38e13d11275ff249bdc9439430f2fe30713`.
 The original app admission was **2026-10-09 12:13:13 UTC**, with expiry
 **2026-10-10 12:13:13 UTC**, under Frankie's existing release authorization.
 Those genuine approval and readiness values remain in Git history and the
-retained evidence; closure does not renew them.
+retained evidence; neither closure nor reactivation renews them.
 
-The single private signing attempt,
+The first private signing attempt,
 [run 37931900250, attempt 1](https://github.com/Seckcey/8westit_webapp/actions/runs/37931900250),
 used that exact main and failed preflight at **2026-10-09 12:43:42 UTC**.
 The unchanged `Test-PrivateAcceptanceCandidate.ps1:229` requires a private
@@ -26,10 +28,22 @@ repository, but GitHub reported `Seckcey/8westit_webapp` as public
 private repository." The sign job was skipped; no signing identity, build,
 signed installer or run artifact was produced. The retained failure log SHA-256
 is `a236c5f7085071a3fee1c5680d3357550ccc95c791948e17ed88b7ecc659b13f`.
-No retry, guard change or repository visibility change was performed. Private
-signing remains blocked pending an authorized resolution of that prerequisite;
-this closure does not authorize another signing lane or cancel the release work.
-The deployed `f068406c`/`d35c657a` backend pair remains in place.
+[PR #660](https://github.com/Seckcey/8westit_webapp/pull/660) then closed the four
+authorization fields at `8c2e75ec18105df53b00925a09233c0394d793fc`. That closure
+performed no retry, guard change or repository visibility change. The failed
+attempt and its zero-artifact result remain historical facts.
+
+Frankie subsequently reported that the repository was private (message
+`01a120cb-26aa-7a33-9d64-41c9fcd3645e`), and the current release owner resumed
+the existing private signing lane. An independent GitHub API observation at
+**2026-10-09 13:17:17 UTC** confirmed `private=true`,
+`visibility=private` and default branch `main` at the same `8c2e75ec` commit.
+The worker made no repository visibility change. This reactivation restores the
+identical original approval and readiness fields while their existing window
+remains valid. It does not renew provider, schema, material approval or human
+authorization timestamps. The unchanged private-repository requirement still
+applies to the recovered signing attempt. The deployed `f068406c`/`d35c657a`
+backend pair remains in place; recovered signing and delivery are still pending.
 
 | Source | Retained historical baseline | Frozen candidate | Changed paths | Ancestry records / merges |
 |---|---|---|---:|---:|
@@ -75,22 +89,31 @@ Preparation validation passed **233 assertions in both Windows PowerShell
 unchanged **47 payload** and **44 runtime** checks. Previous version, source-pair
 and retired-attestor fixtures remain explicit negative cases.
 
-For the preceding activation, the existing **233 policy assertions** passed in each
+For the first activation, the existing **233 policy assertions** passed in each
 PowerShell runtime, along with the one affected static policy/inventory check.
 The actual proposed policy also passed the existing authorization validator with
 the current UTC clock in both runtimes, using local supplied workflow context.
 This was not a workflow dispatch. Unchanged payload/runtime suites were not
 repeated locally; no signing, provider request or production operation ran.
 
-For this closure, all **233 existing policy assertions** passed in each of
+For the subsequent closure, all **233 existing policy assertions** passed in each of
 Windows PowerShell 5.1 and PowerShell 7, with empty stderr. The one affected
 static policy/inventory check passed. Both runtimes confirmed the actual four
 closed values and the unchanged validator's exact "Private acceptance signing
-is DISABLED." refusal. The resulting policy matches the original pre-activation
-bytes exactly; all 210 Milepost and 60 Safeharbor inventory rows are unchanged.
+is DISABLED." refusal. That closed policy matched the original pre-activation
+bytes exactly; all 210 Milepost and 60 Safeharbor inventory rows were unchanged.
 The unchanged payload/runtime suites were not repeated locally. No signing
 workflow, manual retry, provider request or production operation was performed
 for closure. Ordinary GitHub CI is reported separately.
+
+For this reactivation, all **233 existing policy assertions** passed in each of
+Windows PowerShell 5.1 and PowerShell 7, with empty stderr; the one affected
+static policy/inventory check also passed. The existing pure policy validator
+accepted the actual proposed fields at **2026-10-09 13:18:32 UTC** in both
+runtimes with supplied local workflow context and the actual current clock.
+This does not claim a workflow dispatch or a new full source admission. Original
+approval/readiness timestamps and expiry are unchanged. Unchanged payload/runtime
+suites were not repeated locally; ordinary hosted CI is reported separately.
 
 Safeharbor's `d35c657a` consumer was deployed first, with its original report
 schedule restored. Milepost's `f068406c` producer followed in successful
@@ -128,11 +151,12 @@ Material approval **62** retains its genuine **2026-10-08 16:19:48 UTC** decisio
 The Milepost observation preserved 33 Agent jobs and one unknown endpoint result;
 it did not claim global idleness.
 
-This closure restores exactly the pre-activation policy bytes by changing only
-the four existing activation fields. Source inventories, archives, workflow,
+This reactivation restores exactly the original reviewed activation bytes by
+changing only the four existing fields. Source inventories, archives, workflow,
 admission helpers, signature/payload/runtime checks and trust rules remain
-unchanged. The app owner retains normal review and integration; signing and
-delivery remain blocked on the private-repository prerequisite above. Rollback
+unchanged. The app owner retains normal review and integration, the recovered
+private signing attempt, signature/payload verification, private delivery and
+subsequent closure. Rollback
 restores the previous Milepost projection before reverting the Safeharbor
 consumer. Frankie owns installation and physical acceptance; the accepted backup
 is retained. Unknown job 4446 and uncertain execution history remain intact.
