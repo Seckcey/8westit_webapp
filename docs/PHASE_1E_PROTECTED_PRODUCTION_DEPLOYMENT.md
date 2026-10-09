@@ -1,5 +1,10 @@
 # Phase 1E — Protected GitHub Production Deployment
 
+The [October 9 migration-tooling corrections](deployment/MIGRATION_TOOLING_2026_10_09.md)
+describe generated-expression certification and the older jobs-ENUM applier's
+pre-ALTER compatibility check. They do not apply a migration; the unchanged shell
+wrapper's before-backup behavior remains a separate open item.
+
 > **Standing safe-deployment authorization (Frankie, 2026-09-09).** The assistant may merge and
 > dispatch safe releases within the requested scope without another approval prompt, following
 > the [current workflow rules](../CLAUDE.md#workflow-and-approval-gates). Required tests and exact-main
