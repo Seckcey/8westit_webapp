@@ -8,20 +8,20 @@
   "backendReadyReceipt": null,
   "expiresAtUtc": null,
   "baseCommit": "054210ee23b012eebfc807793c1643bba8faf363",
-  "candidateCommit": "03ef3a0facff47b1b40d0881306b46db6dc07db3",
-  "agentVersion": "1.26.11",
-  "msiVersion": "1.26.11.0",
-  "companionVersion": "0.1.7",
-  "nativeSourceArchiveSha256": "ba0fe2a4d1c8e1984804d5f7330f3e03a6adb265cfda9c49a805e34ed6d41e84",
+  "candidateCommit": "359a3a9df9e39bc2483a825d0da0056f8fd8db9c",
+  "agentVersion": "1.26.12",
+  "msiVersion": "1.26.12.0",
+  "companionVersion": "0.1.8",
+  "nativeSourceArchiveSha256": "b2ff34bf26dd0b6b496323eb213bcae4c4a880cd423a918e96e6e76ea5d11aac",
   "milepost": {
     "repository": "https://github.com/Seckcey/8westit_webapp.git",
     "baseCommit": "054210ee23b012eebfc807793c1643bba8faf363",
-    "candidateCommit": "03ef3a0facff47b1b40d0881306b46db6dc07db3",
-    "fileCount": 176,
-    "rawDeltaSha256": "b932f2a41c8f24dc67dab04baf15ea7fc5cf9724faec33ff713a0af7d455d174",
-    "ancestrySha256": "668414f1c010e91a64d192f7444d23e5302699d0cb6c73de0c437eed55930c43",
-    "sourceArchiveSha256": "ac62756f17bc15b0ac78db1fabf90548ca7800a992016933792e30225b9da7c4",
-    "inventorySha256": "e34d64de0d089f3e08deb07a1ea9d23f3aa6c4074c84fd1676d08760db821a1e",
+    "candidateCommit": "359a3a9df9e39bc2483a825d0da0056f8fd8db9c",
+    "fileCount": 177,
+    "rawDeltaSha256": "218e7f7b98c05dd7f2d0a2c60d665c5661e11f04c5ee3259ef7d6e6352f9ffa1",
+    "ancestrySha256": "859de92d8654b9f6dcc0819016e87ed64ae5ae52116f310e802d5164c20ec549",
+    "sourceArchiveSha256": "d8afb59396058dd37b5cdcfe8551ec2d3f39818463fb3548d0a381b922fbfe9b",
+    "inventorySha256": "f16532d340f9981a8f7bda4aa391159bd6306c71456debada0a15fccaeaf0632",
     "ancestry": [
       "a74c5b3879f2fba4b5ad14b055364efe47f4d98f 054210ee23b012eebfc807793c1643bba8faf363",
       "d1266f7961e8020f98e636ee541b46c0689d3ff1 a74c5b3879f2fba4b5ad14b055364efe47f4d98f",
@@ -138,7 +138,9 @@
       "fb84715bf68a458e479779d67c4869926cea6ecd 062648a4660e1f1024ff15fb0286c76b3cf8d03b",
       "ea38ae4c65af60c630e923c347f88a7a73b299d6 fb84715bf68a458e479779d67c4869926cea6ecd",
       "ec8a5672038f899d2c7ea72e94f7ad08190d9470 ea38ae4c65af60c630e923c347f88a7a73b299d6",
-      "03ef3a0facff47b1b40d0881306b46db6dc07db3 ec8a5672038f899d2c7ea72e94f7ad08190d9470"
+      "03ef3a0facff47b1b40d0881306b46db6dc07db3 ec8a5672038f899d2c7ea72e94f7ad08190d9470",
+      "0143bda1f1761efe59cb06619576ca36c88e5a57 03ef3a0facff47b1b40d0881306b46db6dc07db3",
+      "359a3a9df9e39bc2483a825d0da0056f8fd8db9c 0143bda1f1761efe59cb06619576ca36c88e5a57"
     ],
     "files": [
       {
@@ -187,9 +189,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "3b8ebeb154d18b7a57bb90f1181c2a47e6f1ce5d",
-        "newBlob": "559bf6d9e1d247eca3439b35295fdb714141760a",
-        "bytes": 425110,
-        "sha256": "96594427eef5cb28d72184887372f408c59741e87841c2430065142fd978643d"
+        "newBlob": "14706e360530469a980a808be02589a3e2abb719",
+        "bytes": 425106,
+        "sha256": "1b4737c632211af6d2ee3f5937b4fb622374234273f03d6f648dac3e1091eada"
       },
       {
         "path": "agent/EightWestAgent/EightWestAgent.csproj",
@@ -197,9 +199,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "2252736a0fb64491ebf068fe030a64c0718a05f2",
-        "newBlob": "e32027ee273ee4dd3349345bec44306bf1097733",
+        "newBlob": "b50d4ad46dcaca808ca6f3e21c393890ad65304e",
         "bytes": 1806,
-        "sha256": "8ac67f08b06cbbd82b091066782c0b22116c85b42119c3fb0d24185ac602637a"
+        "sha256": "6cd0a7fc1b9469717908050eaef9324e54d2027b1ee57e10d05aaf1d1e5e40bf"
       },
       {
         "path": "agent/EightWestAgent/EndpointTerminalWorker.cs",
@@ -217,9 +219,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "46c7cb06b34493f558d29795fcd559a4c467586e",
-        "newBlob": "2771e8555729ac45507637f5fe498297f7122431",
+        "newBlob": "126ebe8176de017e9c2e661d98f39a7e5caaba70",
         "bytes": 141359,
-        "sha256": "a7e34547c6ee8dbd95600a652fb09734b75218f2de9a0b3f084d32db4017f6a4"
+        "sha256": "1c89abacd86da5ea56c7e1a05f786016d422bad1da925179c31d967066294326"
       },
       {
         "path": "agent/EndpointRuntime.Tests/EndpointRuntime.Tests.csproj",
@@ -397,9 +399,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "e197d7543235c25403b72ebeed1506816ac9b771",
-        "newBlob": "e7e4c6f5215fd97f99536ce0b6a4a88f3b87389e",
-        "bytes": 35565,
-        "sha256": "b6c1a76d3687e9ab4de9843842bcb0123343c0e76e45abf067c6d5e0f11de88e"
+        "newBlob": "f40f21d6865654132be80ef9078a6d64519195b2",
+        "bytes": 40565,
+        "sha256": "dbbf7e28d9dd24bb687ea8e388ee2294017b6f8ff060223db9c3fa0f44fc1662"
       },
       {
         "path": "agent/WestyDesktop.Tests/WestyDesktop.Tests.csproj",
@@ -407,9 +409,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "522fcbe6db350bcc57ea35e077502c3617436393",
-        "newBlob": "a515bb784bb29e78f16967d04d94e2728af7ac79",
-        "bytes": 706,
-        "sha256": "b5affa58e23616524c910826cc98cc6a667ed75531ba535ab203d876bc4aa4e4"
+        "newBlob": "8529c64b97dfd973e27f3b82d34c6093fffb5f0f",
+        "bytes": 811,
+        "sha256": "e219567529ba8c6478fa307f616f4111ba33f5c5b57d3dafb611b41a8bb14d8d"
       },
       {
         "path": "agent/WestyDesktop.Windows.Tests/Program.cs",
@@ -447,9 +449,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "9b49ef029a09b89e1354a4c1810dd41c8f0d7911",
-        "newBlob": "13de5cc724f4b792da2a47f4b8dc709305367835",
-        "bytes": 38500,
-        "sha256": "4a24cd5de8131ae22381438f61762c539b05a9f57941a4e3c35d1218ebf95be4"
+        "newBlob": "30c932daed85f73b128bafcc5b5badff96820639",
+        "bytes": 38628,
+        "sha256": "ed0011ab474fc6c764ba4c94a4d2a60c779f429fc1bb20ef2c421b8d4e5c1926"
       },
       {
         "path": "agent/WestyDesktop/CompanionLaunch.cs",
@@ -470,6 +472,16 @@
         "newBlob": "45a4a2b1808bbbfb8f66fa2c9c8b86065804e821",
         "bytes": 15910,
         "sha256": "861dc1f4005de7d66900a98d5344e2fc6fa2b13a1cc4f780c9cf2c895220b25c"
+      },
+      {
+        "path": "agent/WestyDesktop/DesktopActionPreparation.cs",
+        "status": "A",
+        "oldMode": "000000",
+        "newMode": "100644",
+        "oldBlob": "0000000000000000000000000000000000000000",
+        "newBlob": "a0d830e0466670fdc80977296bfd11c360366ecc",
+        "bytes": 1420,
+        "sha256": "2d9c9dd8e92d2ce78c001e27cffe4f2edf5b8c4dc1aaeaf4615a4cd5e4c7d764"
       },
       {
         "path": "agent/WestyDesktop/DesktopInputExecutor.cs",
@@ -537,9 +549,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "c595818c21637ff3bcfd75c49eba92d18a467423",
-        "newBlob": "9f9a618646d76455312883e0979439a5d3c01b7d",
-        "bytes": 15266,
-        "sha256": "7bc3d8ca06aa7e0cc589d3b2c39dac476e99f59aa3ec3a878b27d40abaa1dfc9"
+        "newBlob": "7f3dfe5d457b328eb1f6d73442ed7f43f36768bd",
+        "bytes": 15755,
+        "sha256": "ce97469c6621965f83b520b8c01c9a2d3efe3b56a52b5593f20938f599ae7605"
       },
       {
         "path": "agent/WestyDesktop/TerminalApprovalDialog.cs",
@@ -567,9 +579,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "61b931374593507f79e347ed1fb573b3d66a4bd0",
-        "newBlob": "b0c377a4b1e53366b91fcdaf2cbc427bd4a4e24e",
+        "newBlob": "d5cb3868b0e8d77680987cd0eb79124dbb2f8811",
         "bytes": 1809,
-        "sha256": "b9ac879d50aba11152fd5450c90b1b7b7ef109db8077a9e3343f7b8d50854902"
+        "sha256": "e3092fd32c701adb7ffd9a49fe5b1ba52880f37e57e52671a2e246ee9b700106"
       },
       {
         "path": "agent/WestyDesktop/WireValidation.cs",
@@ -607,9 +619,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "cf192253cd0ef6595cfde5f14687198e572e03a0",
-        "newBlob": "17813165e57e507192e80b03bb3164518fe2016b",
+        "newBlob": "62e5185d142515af5824e546f934cbcd6a3149de",
         "bytes": 16153,
-        "sha256": "769e9cc06ce136b5b4fd404a0c26ba9678eb56ebc215d661979a7a51dc2bf232"
+        "sha256": "b84db1ee4fbf6b588e7ab30aeeabdda62a4457830924e68ef84d05ac7f945d78"
       },
       {
         "path": "agent/installer/tests/Invoke-CrossArchitectureUpgradeTest.ps1",
@@ -787,9 +799,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "bd2228ba6b9b8bd78abec224d7a1131bcb9224b3",
-        "newBlob": "2386b2d95daca484eba123484c31bd6bda7602ce",
-        "bytes": 18322,
-        "sha256": "f831c6fbd0c042887ffc90cf655b3babdb1095bc5b7c2f394ceb576e62373914"
+        "newBlob": "3c663e465a0343e785bace8dd3844ffc6680e0cc",
+        "bytes": 20208,
+        "sha256": "40f889efe115024bbcc228b76f12f53c2017168bb748e5671eddea8d7a1f177e"
       },
       {
         "path": "docs/WESTY_LOCAL_CONTROL.md",
@@ -1717,9 +1729,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "951938e1e06e473e6920068ed94286daedf991c8",
-        "newBlob": "b639127ad39f8d7e0d726b7f430a49b02607c3ea",
+        "newBlob": "b989218755dd6be3669db735ab91f280b856cb17",
         "bytes": 5007,
-        "sha256": "e47bcd06781e2383f5031f615fd941dd899784f3a7f0e70a778ac9342a22a203"
+        "sha256": "9db88640d20c5686df7898c9be3a0dc361af18b30f9af4233ed11be466a1153c"
       },
       {
         "path": "tests/repo/phase1_6_job_mint.test.js",
@@ -1747,9 +1759,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "fa8afff01bb26eefefe19931713a68f7c11afc96",
-        "newBlob": "549375542f5e91fe754ce2a0af0f72228d27fa49",
+        "newBlob": "e2a8f4292e2374a8659b9b6c70d792f23ae2384a",
         "bytes": 7053,
-        "sha256": "344504531443940204cd983c3e50f9c36a2c6e70268bfe45be1d22c1dfe42f44"
+        "sha256": "a2f98ceabeced47302b14f4e9c5d60d15158d4e1ec3c314ed1f826bb6c511b35"
       },
       {
         "path": "tests/repo/phase6_1a_av_posture.test.js",
@@ -1757,9 +1769,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "1ae809899c115ee3f447e3d28a12ea359b6618c3",
-        "newBlob": "2a44849d65e03e358ce8b80ec28edd27ada144f2",
+        "newBlob": "d31950bbc98a46c7bcdce9a8cf335805cdd8b7db",
         "bytes": 10170,
-        "sha256": "961bb2244420db4438428a662700c18781277bca7ad68bdf7fe932acf002b886"
+        "sha256": "e460bc324f1fafc159a56c379d651b04da118ec4c6e74f94111d820c03112964"
       },
       {
         "path": "tests/repo/phase6_1b_b4_agent_fixes.test.js",
@@ -1767,9 +1779,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "9354c41f3b00ee8f3bb34145256900ab18cfe55d",
-        "newBlob": "040eac38ed4f640f1f7dd99bfe44b9650a30b08e",
+        "newBlob": "07e7a59d1373b86c809bf741f81c771272310384",
         "bytes": 8150,
-        "sha256": "980cbdddc1f330817689d2641d421d153c3ad961683f6076ea459d60fa7ebba1"
+        "sha256": "129cd5798cccbfc771f000163147fea1eddb214bc8fb33099faca13478de5871"
       },
       {
         "path": "tests/repo/phase6_1c_isolation.test.js",
@@ -1777,9 +1789,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "8b0b9791f7a1590336d981dcb30f9c219fa0d9b1",
-        "newBlob": "770aed0be6006765c483f42c5020673d391024fc",
+        "newBlob": "a33616e8d7990f2dd47000fd985506f926aec08a",
         "bytes": 34194,
-        "sha256": "44b17db8ca2568354f82bb395712464d4c4664cb9e01f54ca2debf267ea74144"
+        "sha256": "4bbe615a3d70056aa716c71d9cadb7c16a381f349cc14650ffac994fdb6732b9"
       },
       {
         "path": "tests/repo/phase6_1f_bitdefender_deployment.test.js",
@@ -1787,9 +1799,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "abca5aa66af725d15c537acaeb5b7d253271e340",
-        "newBlob": "37f168ea3a7a9f81497dd0eec57306f3d0454518",
+        "newBlob": "7c88b7c3ba21fca002bd52f2ea828579511fbadf",
         "bytes": 31162,
-        "sha256": "1374247c186776a4f19901215b9594b7db008a0f518cb81a6e1d647a8aa10a67"
+        "sha256": "afadb62e5def1e84ea0ac0af9076e58da005e6606e951b9277ad7cfbc948a7a9"
       },
       {
         "path": "tests/repo/phase6_r3_capabilities.test.js",
@@ -1797,9 +1809,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "80f0d6fb17914f0193eaa832438cb71b919423d6",
-        "newBlob": "e2e67c4114945d44b7a9c67e895058ded7d1fa2e",
+        "newBlob": "52333b345e4b00cf3cd56690416032719a311546",
         "bytes": 13415,
-        "sha256": "e8eefc6582079cfb96876e03e799d41243d4045939465d6f7eba61fe34b843af"
+        "sha256": "427cf690eb23023f0f1da3a0256b9c97cf3cfcf103f3385214efc72939a364dd"
       },
       {
         "path": "tests/repo/private_acceptance_signing_workflow.test.js",
@@ -1817,9 +1829,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "08141605f6d2c76ce0171841a03d623f1ceb87df",
-        "newBlob": "3eb329a7198a20265bf0f63a04b202fda4504498",
+        "newBlob": "f25d41f340360772574c0df934d9ba1ae8a49525",
         "bytes": 26350,
-        "sha256": "0792ab59d03c45971c606c87c73238984d0a5214772975319b5cf0dae0f64128"
+        "sha256": "5274a482b80737aec8cde6cb33cb2de7f958a5496c56690ec2231dc0db3a26d7"
       },
       {
         "path": "tests/repo/snmp_lldp_topology.test.js",
@@ -1837,9 +1849,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "292387767cbb81dd1878461df35fb3379c43cbaa",
-        "newBlob": "54e0c546337d47c772355bf5c6cf5d2b326b3f02",
+        "newBlob": "e1e2285320966298cd3226322ed411d7996b96d6",
         "bytes": 19822,
-        "sha256": "fb25608527f73acf16a664c5084440cc85f283e4d9f1b3dae993e398df82ba05"
+        "sha256": "6abe9dab26b5a78c7af24d74d93771e2777dbc066447991fa72b0fe60724daee"
       },
       {
         "path": "tools/deploy/apply_endpoint_terminal_migration.php",
@@ -1906,12 +1918,12 @@
   "safeharbor": {
     "repository": "https://github.com/Seckcey/8_west_helpdesk.git",
     "baseCommit": "e8009b62e9807296670f38727d4778f9d442bb51",
-    "candidateCommit": "74e36c17942103227e6e6f144adfaaf6e9a921f8",
-    "fileCount": 47,
-    "rawDeltaSha256": "c862d728f19b7b5757db7b5bbb4a1ae77c53539dd9a613708a587e6b5b6344b7",
-    "ancestrySha256": "10615599adacbe3083f4cdb43eb46163acb9f2129d1874cd8bb1e350a3863dfe",
-    "sourceArchiveSha256": "b364076d3d3466b9785a0518a2c1719466afb2d788d3aecec2e6518228d6673c",
-    "inventorySha256": "29306f8b69bfca5e9af76bd7242fcf34d6305c2b57a8b5b2dbc326603b154bec",
+    "candidateCommit": "e50ad5198d9267fb1fa469c7a303f365de2b6694",
+    "fileCount": 48,
+    "rawDeltaSha256": "c78ed7d707aa4871816353d860ed49f230703e27047bcc8ab75cb9be28dcd5c3",
+    "ancestrySha256": "50831e756c4e0f718a96e67b2b85cba5aa46462aafcecaf668a6435957a92006",
+    "sourceArchiveSha256": "731b719180a96a0e55e6517c2cf37aa521207bf6290890da1aa729a00b558e99",
+    "inventorySha256": "13f1d9fcfe4393694ca888641b2b77601e7676063587b1b4b344d3c082cfe68e",
     "ancestry": [
       "814678de84b38776aeec41b63dd45449752b588f e8009b62e9807296670f38727d4778f9d442bb51",
       "268fecbcfad42beacc57274fe2a04cf9f6dbe00e 814678de84b38776aeec41b63dd45449752b588f",
@@ -1933,7 +1945,8 @@
       "5b7887b9fbf595c8147e907d1bccee7e6e5751aa 55dc426219c50eeb759dee2366e0ff1db50618b2",
       "36f1f21bcaa702a6d1df43ecb72a26501b7d6d3c 55dc426219c50eeb759dee2366e0ff1db50618b2 5b7887b9fbf595c8147e907d1bccee7e6e5751aa",
       "ce081be5ba2867b4fb14a3f4ce462f1eaa06a242 36f1f21bcaa702a6d1df43ecb72a26501b7d6d3c",
-      "74e36c17942103227e6e6f144adfaaf6e9a921f8 36f1f21bcaa702a6d1df43ecb72a26501b7d6d3c ce081be5ba2867b4fb14a3f4ce462f1eaa06a242"
+      "74e36c17942103227e6e6f144adfaaf6e9a921f8 36f1f21bcaa702a6d1df43ecb72a26501b7d6d3c ce081be5ba2867b4fb14a3f4ce462f1eaa06a242",
+      "e50ad5198d9267fb1fa469c7a303f365de2b6694 74e36c17942103227e6e6f144adfaaf6e9a921f8"
     ],
     "files": [
       {
@@ -2002,9 +2015,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "21b20a90e957e07ba8aa773e33a6ce19c5dd6a12",
-        "newBlob": "ef2085864b5f92cbe27e1a078750ba8edc2bda74",
-        "bytes": 35822,
-        "sha256": "302fe4ba0b2e0bbfaf330f3d49f84b86d4b9ea4d1c080cc9893dd7928ea10c99"
+        "newBlob": "d78b525d75277dea64d7a772cb8b043a05e71632",
+        "bytes": 35842,
+        "sha256": "b5e3c455c4d047ab6dd9b97382f0380fd34f3271f6f1655db778421ac1a6c1a1"
       },
       {
         "path": "app/lib/portal_westy_control.php",
@@ -2012,9 +2025,9 @@
         "oldMode": "000000",
         "newMode": "100644",
         "oldBlob": "0000000000000000000000000000000000000000",
-        "newBlob": "f93bc0ba486ca00894a7016072facc2484bf87de",
-        "bytes": 4542,
-        "sha256": "bd701668f0aef8bced4b652de4154a626dbe8905ad01e3db2bf4b623153fc491"
+        "newBlob": "c3675fb72927800fdb3322668ebf9757544d1d69",
+        "bytes": 7096,
+        "sha256": "19c558703761125fb10d8f45ff010478f82ee2d10ac1191e5e9d746acfb4ed52"
       },
       {
         "path": "app/lib/portal_westy_desktop.php",
@@ -2062,9 +2075,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "ec32815f58cb898ff4dae3e78fbf2e74cdeb5117",
-        "newBlob": "f28ed124b07c63ea5b51741c920cde78a8990fbf",
-        "bytes": 12708,
-        "sha256": "485cd77da9b17529a4c54ffa50f27e4052d5d568141a22a75ed066630110df9e"
+        "newBlob": "f61d4e844b42aa400573cd000f56d211640df302",
+        "bytes": 17241,
+        "sha256": "5f6234c67272f1132d03759c16d47d997ba72c3b49d94b934a2bd9a5632011a7"
       },
       {
         "path": "app/lib/portal_westy_tenant_ai.php",
@@ -2272,9 +2285,9 @@
         "oldMode": "000000",
         "newMode": "100644",
         "oldBlob": "0000000000000000000000000000000000000000",
-        "newBlob": "411c60121c282c9a39955bc4dd010f8cfa749a05",
-        "bytes": 13363,
-        "sha256": "994e137d30d10ac3fe954952944ffcb4fd264040ee66426bea69348a48a26d32"
+        "newBlob": "27d5f2fb4cbc3cf908a5502a3c39a118fd02c756",
+        "bytes": 27178,
+        "sha256": "c5f35e5f3428569f9fd057e3200f71f919c0f71fbd92deff5db162b0c9eb0cf5"
       },
       {
         "path": "app/tests/portal_westy_mysql_test.php",
@@ -2297,14 +2310,24 @@
         "sha256": "7a04d54b59b4bd3b01dbd09d6883f723d65223d376b7258449b45ff59670346d"
       },
       {
+        "path": "app/tests/portal_westy_replay_test.php",
+        "status": "A",
+        "oldMode": "000000",
+        "newMode": "100644",
+        "oldBlob": "0000000000000000000000000000000000000000",
+        "newBlob": "42d5a6866bac4ee11ece7fd7c1e1089d97d1e03f",
+        "bytes": 2925,
+        "sha256": "32a64ff5cbae03a3e3c32c1b963dde9f386b895509cdb111d828575a0c1d7d3c"
+      },
+      {
         "path": "app/tests/portal_westy_runs_mysql_test.php",
         "status": "M",
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "798a3d0b8533b1d794c089447d5ffb0bb00d74e5",
-        "newBlob": "6a0861fbdfd958edb800e7edf3a6a09a567052c7",
-        "bytes": 21835,
-        "sha256": "34dbd4619c26bedb2da130b7f1c9c035ad198c09d757df80f0ac43995def6455"
+        "newBlob": "b4ba9c6c09ec6b9ec88dcf9e274baf721bd9ea6d",
+        "bytes": 21884,
+        "sha256": "2ce134f709dddb9044ad8ffc5b2dd9c736cfcf5c8d3fa21be8402cf82ab1dbe6"
       },
       {
         "path": "app/tests/portal_westy_terminal_mysql_test.php",
@@ -2362,9 +2385,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "f2fc7a4ee95e7e9139757faf738f2b3605cd4736",
-        "newBlob": "e574df2f486c7be0b03168ecf7d1a1b8f3a9b77e",
-        "bytes": 20321,
-        "sha256": "d56824295c7191bb56ae0b4c2288cd48a19ea140a434c7dfa9a073da9e6020fa"
+        "newBlob": "fd308e825c13cc368142fa53d6ebbf6da2ac02ca",
+        "bytes": 21528,
+        "sha256": "7618c1a55f45401ae4db238eb1f09cfe0ab68d12a2fee285a0721bd3a8a9f4a1"
       },
       {
         "path": "docs/customer-workspace.md",
