@@ -1,16 +1,23 @@
 # Suite task calendar
 
-The calendar is published on the existing [private shared board](https://eight-west-suite-backlog.sugarydaisy2.chatgpt.site).
+The calendar and All Apps assignment are published on the existing
+[private shared board](https://eight-west-suite-backlog.sugarydaisy2.chatgpt.site).
+Version 5 added All Apps on October 8, 2026; its publication receipt is recorded
+under **All Apps assignment** below.
+
+## Original calendar publication (version 4)
+
 Site version 4 deployed successfully on October 8, 2026 at 7:15:48 PM Pacific
-(`2026-10-09T02:15:48.690535Z`). Native Site source is
+(`2026-10-09T02:15:48.690535Z`). Its native Site source was
 `da9643f74eb9c49948160f6a732c0331b6f3b8a3`; deployment is
 `appgdep_6ac84e4a7e288191942bbe2d619b7e9d`. PR #643 merged as
 `c700d25f5adef70e7157e1545c83e7b77c133fbf`, retaining the tested package tree
 `1660306d2d0e24cf1085da4d5cab049d48bfccc5`.
 
-The private audience remains one owner, no editors or external visitors, and no
-scheduled jobs. All 22 revision identities read before publication remained
-among 31 afterward; newer owner activity was retained. Native row reads truncate
+At that version 4 publication, the private audience was one owner, no editors or
+external visitors, and no scheduled jobs. All 22 revision identities read before
+publication remained among 31 afterward; newer owner activity was retained.
+These counts are historical version 4 evidence. Native row reads truncate
 most plan JSON values, so complete latest task contents and signed-in scheduling
 acceptance are not claimed from those reads. The worker issued no live plan or
 date write and returned the publication lane after sending the superintendent
@@ -97,9 +104,9 @@ No production synthetic task/date is created for testing. Rollback must preserve
 the database and use a calendar-compatible reader: the historical version 3
 validator predates date fields and cannot read a plan containing them.
 
-## All Apps assignment (source update; publication pending)
+## All Apps assignment (published in version 5)
 
-When this update is published, **Add task → App → All Apps** assigns one task
+**Add task → App → All Apps** assigns one task
 across Milepost, 8 West ID, Safeharbor and Coastmark. Added tasks can switch
 between All Apps and an individual app through **Edit task**. Original source
 requests retain their recorded app assignments, and the form's existing default
@@ -119,11 +126,50 @@ matching tasks without duplication. `schedule_task` operates on their single
 existing task ID as usual. The filter input enum remains the four individual
 apps; `all` is an assignment value, not an additional filter option.
 
-Publish the matching frontend and Worker together. A pre-update validator cannot
-read a plan containing `app: "all"`, so any rollback must retain support for that
-value and preserve all saved revisions. This source change is not proof of Site
-publication or signed-in production acceptance; the publisher must record the
-new version and deployment receipt separately.
+The matching frontend and Worker were published together. A pre-update validator
+cannot read a plan containing `app: "all"`, so any rollback must retain support
+for that value and preserve all saved revisions.
+
+The existing Site publisher reported version **5** successfully deployed on
+October 8, 2026 at **11:44:51 PM Pacific**
+(`2026-10-09T06:44:51.325559Z`) at the same
+[private shared board URL](https://eight-west-suite-backlog.sugarydaisy2.chatgpt.site).
+
+| Publication identity | Receipt |
+| --- | --- |
+| Site | `appgprj_6ac80f323ea4819195b28fa5cb27a4f0` |
+| Saved version | `appgver_e17f6fba4ba081918e97afdba2b971da` (version 5) |
+| Native Site source | `6b6e02d9cc6860d3f63495855fc0937f51c22490` |
+| Deployment | `appgdep_6ac88d58cc408191aaa84bc58270b182` — succeeded |
+| Repository integration | [PR #652](https://github.com/Seckcey/8westit_webapp/pull/652), squash commit `9d634aa5a100278d2d453715fd05cf4e63335706` |
+| Tested board source tree | `7081e0eaac4717273ae735a440d3d6c67309fb5d` |
+
+The merged repository tree matches the tested implementation commit
+`e60fff1228d7edf03cdda6d174287553b7201db2`. The publisher verified all 51 source
+file hashes and reused the existing Coastline build image
+`sha256:c054291f1ae4db779c115bd462e5aa6ddc4ec27c0ee2824936e17f9129449051`,
+without rebuilding or rerunning tests. The native Site source commit is a
+separate publication identity from the repository squash commit.
+
+The publisher reported owner-private access, schema, seed, runtime secrets,
+saved plans and revision history unchanged. Publication used no synthetic live
+writes. `has_mcp=true` and environment revision 0 were reported; this confirms
+provisioning, not an installed or working plugin connection. Signed-in user and
+cross-device acceptance of All Apps remain unverified. The historical version 4
+revision counts above are not a new version 5 retention readback.
+
+The implementation PR's final selected CI checks passed before merge. Separately,
+[main CI run 37893767578](https://github.com/Seckcey/8westit_webapp/actions/runs/37893767578)
+at `9d634aa5a100278d2d453715fd05cf4e63335706` initially exceeded its 20-minute limit
+during the Westy browser Chromium apt installation; the job was cancelled and
+its CI gate consequently failed. This was an installation timeout, not an
+executed contract-test failure. Attempt 2 of that same run completed successfully
+on October 9, 2026 at **12:07:14 AM Pacific** (`2026-10-09T07:07:14Z`). The targeted
+retry retained the 11 previously successful jobs and reran only the browser job
+and CI gate, which both passed (`113710777780` and `113711177078`, respectively).
+[Mobile run 37893767564](https://github.com/Seckcey/8westit_webapp/actions/runs/37893767564)
+also passed at that same commit. The final main CI and mobile receipts are green;
+the first attempt remains part of the run's history.
 
 Focused validation on October 8, 2026 passed **58 checks** (29 model/storage/
 merge, 14 Worker/API/MCP and 15 Chromium browser checks), plus the production
@@ -136,7 +182,7 @@ without a change to merge behavior. Tests used synthetic data on verified
 `it365-all-apps-qa-01a11f4a`, no host ports and no persistent database or volume.
 The container was removed after the run. Live Site data was not modified.
 
-## Validation
+## Original calendar validation (version 4)
 
 Focused coverage includes calendar dates and leap years, Pacific midnight/DST,
 old-plan compatibility, import omission preservation, schedule/reschedule/clear,
