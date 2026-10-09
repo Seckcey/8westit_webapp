@@ -147,7 +147,10 @@ namespace EightWest.Desktop
             // Independent of command polling: a running terminal must not prevent
             // current authority/presence checks or connection metadata renewal.
             if (!connected || connectionPolling || connecting || exiting) return;
-            if (!DesktopObserver.IsDefaultDesktop()) { Stop("desktop_locked"); return; }
+            // Off the default desktop (lock, UAC, screen saver) all computer work stops, as
+            // before, but the ordinary signed-in connection and presence continue. Expiry,
+            // revocation and integrity failures below still disconnect.
+            if (!DesktopObserver.IsDefaultDesktop()) Stop("desktop_locked");
             var expected = transport.PairingId; connectionPolling = true;
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token))
             {
