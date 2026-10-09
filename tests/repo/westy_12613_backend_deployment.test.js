@@ -227,7 +227,7 @@ test('actual workflow main gate refuses a stale controller, failing latest CI, u
   const controller = 'a'.repeat(40);
   const gate = runBlock('deploy', 'Verify current main and latest push CI');
   const invoke = changes => shell('export PATH="$1:$PATH"; shift\n' + gate, [unix(bin)], {
-    env: { ...process.env, GH_TOKEN: 'local-fixture-only', GITHUB_REF: 'refs/heads/main',
+    env: { ...process.env, GH_TOKEN: 'test', GITHUB_REF: 'refs/heads/main',
       GITHUB_SHA: controller, GITHUB_REPOSITORY: 'Seckcey/8westit_webapp', EXPECTED_SHA: controller,
       FAKE_MAIN: controller, FAKE_CI: 'success', MP_DEPLOY_MODE: 'audit', WESTY_DIRECTION: 'forward', ...changes },
   });
