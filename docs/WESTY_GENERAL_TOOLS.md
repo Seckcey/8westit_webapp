@@ -87,7 +87,37 @@ A reservation rollback can leave a private volatile payload without a SQL action
 
 ## Validation status
 
-### October 8 browser, desktop and takeover repair (source candidate)
+### October 8 observation, approval and completion follow-up (source candidate)
+
+The follow-up reserves Agent **1.26.12**, Companion **0.1.8** and MSI
+**1.26.12.0**. It starts from the frozen 1.26.11 source
+`03ef3a0facff47b1b40d0881306b46db6dc07db3`, adds the reviewed native control
+repair from [PR #648](https://github.com/Seckcey/8westit_webapp/pull/648), and
+updates only version literals, their existing assertions and this status.
+The matching Safeharbor candidate is
+`e50ad5198d9267fb1fa469c7a303f365de2b6694`: deployed `74e36c17` plus the
+seven reviewed paths from
+[PR #194](https://github.com/Seckcey/8_west_helpdesk/pull/194).
+Branding, catalog, clock, employee-access and feedback changes reserved for the
+later release are excluded. The signed 1.26.11 package and its receipts remain
+unchanged; these source versions do not establish a new package or installation.
+
+After a slow independent review, native preflight captures the target again and
+checks its fresh age and unchanged identity/geometry. The original reviewed
+observation is never retimed or replaced. A valid action classified as needing
+human approval reaches the existing exact-action dialog; input still requires
+the final fresh, one-use claim with matching approval fingerprint, expiry and
+Stop checks. The production preparation path passes 238 synthetic desktop
+contract assertions and a clean net48 build. These are source checks; the real
+browser/native application acceptance and a new signed package remain pending.
+
+Safeharbor preserves the public execution receipt when its private observation
+expires. Final output is saved before exact task-bound control cleanup; missing
+or replaced bindings keep truthful stop uncertainty without replaying paid output
+or input. Earlier confirmed Stop receipts remain confirmed. Controller-surface
+protection, explicit Stop and unknown execution history are unchanged.
+
+### Historical October 8 browser, desktop and takeover repair
 
 This repair reserves Agent **1.26.11**, Companion **0.1.7** and MSI **1.26.11.0**
 for the next private candidate. MSI upgrades remove strictly older versions, so
@@ -99,15 +129,6 @@ task. Use the existing floating **Take control** button, **Ctrl+Alt+F12**, or an
 explicit **Stop** control to end it. Windows lock/logoff, secure desktops, account
 and device authorization, and elevation boundaries remain enforced. A changed
 foreground window requires fresh target selection; old coordinates are not reused.
-
-After a slow independent review, native preflight captures the target again and
-checks its fresh age and unchanged identity/geometry. The original reviewed
-observation is never retimed or replaced. A valid action classified as needing
-human approval reaches the existing exact-action dialog; input still requires
-the final fresh, one-use claim with matching approval fingerprint, expiry and
-Stop checks. The production preparation path passes 238 synthetic desktop
-contract assertions and a clean net48 build. These are source checks; the real
-browser/native application acceptance and a new signed package remain pending.
 
 Only explicit native Stop/takeover pauses future computer requests. A completed
 or refused desktop task, unknown desktop result, expired task, or bounded UI
