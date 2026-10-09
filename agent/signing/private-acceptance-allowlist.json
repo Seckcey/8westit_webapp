@@ -3,10 +3,22 @@
   "kind": "milepost-private-acceptance-authorization",
   "targetComputer": "8WV-FRANKIE",
   "variant": "Full",
-  "signingAuthorized": false,
-  "executionApproval": null,
-  "backendReadyReceipt": null,
-  "expiresAtUtc": null,
+  "signingAuthorized": true,
+  "executionApproval": {
+    "approvedBy": "codex:local:01a11f44-bfa1-7f62-bed3-8f41e3ccfffc",
+    "approvedAtUtc": "2026-10-09T12:13:13Z",
+    "reference": "Frankie authorized release1.26.13 via suite01a11f77 human-message01a11f9c-495d-7e50-ae2b-6e6331ca4334; current app privately admits exact f068/d35/8WV-FRANKIE Full only after independent evidence review"
+  },
+  "backendReadyReceipt": {
+    "kind": "westy-private-backend-readiness",
+    "verifiedBy": "codex:local:01a11f44-bfa1-7f62-bed3-8f41e3ccfffc",
+    "verifiedAtUtc": "2026-10-09T12:13:13Z",
+    "evidenceReference": "sha256:10eeff9b611bf3898e03c3b0ca3405541a4b31fc9e12244b2f7b205f018e9481",
+    "evidenceSha256": "10eeff9b611bf3898e03c3b0ca3405541a4b31fc9e12244b2f7b205f018e9481",
+    "milepostSourceCommit": "f068406c6e6f07df85d89f073384eee8e31776ea",
+    "safeharborSourceCommit": "d35c657a185e06d54d1012b87fe4fff8f0284a40"
+  },
+  "expiresAtUtc": "2026-10-10T12:13:13Z",
   "baseCommit": "054210ee23b012eebfc807793c1643bba8faf363",
   "candidateCommit": "f068406c6e6f07df85d89f073384eee8e31776ea",
   "agentVersion": "1.26.13",
