@@ -33,6 +33,25 @@ namespace EightWest.Desktop
                 : error.Message == "task_changed" ? "session_unavailable"
                 : error.Message == "desktop_locked" ? "desktop_locked" : null;
 
+        // WebView2 ProcessFailedKind name -> chat recovery. WebView2 recreates GPU,
+        // utility and helper processes itself, and a frame renderer never holds the
+        // top-level chat. A main-frame renderer that exited or stopped responding
+        // reopens the fixed workspace. Only a browser-process exit, or a kind not
+        // known here, closes the chat and its pairing.
+        public static string ChatProcessFailure(string kind)
+        {
+            switch (kind)
+            {
+                case "GpuProcessExited": case "UtilityProcessExited": case "SandboxHelperProcessExited":
+                case "PpapiPluginProcessExited": case "PpapiBrokerProcessExited": case "FrameRenderProcessExited":
+                    return "recovered";
+                case "RenderProcessExited": case "RenderProcessUnresponsive":
+                    return "reopen";
+                default:
+                    return "close";
+            }
+        }
+
         public static bool TemporaryConnectionFailure(Exception error)
             => error is System.IO.IOException || error is System.Net.Http.HttpRequestException
                 || error is System.Threading.Tasks.TaskCanceledException

@@ -232,7 +232,14 @@ namespace EightWest.Desktop
             };
             web.CoreWebView2.FrameNavigationStarting += (s, e) => e.Cancel = true;
             web.CoreWebView2.ProcessFailed += (s, e) =>
-            { if (!exiting && ReferenceEquals(web, currentWeb)) { chatFailed = true; Disconnect("webview_unavailable"); } };
+            {
+                if (exiting || !ReferenceEquals(web, currentWeb)) return;
+                var failure = CompanionLaunch.ChatProcessFailure(e.ProcessFailedKind.ToString());
+                if (failure == "close") { chatFailed = true; Disconnect("webview_unavailable"); }
+                // As after a failed navigation, the next connection check reopens only
+                // the fixed workspace. The pairing and any computer work continue.
+                else if (failure == "reopen") { chatNavigationFailed = true; connectionInterrupted = true; UpdateIdleStatus(); }
+            };
             web.CoreWebView2.NavigationCompleted += (s, e) =>
             {
                 if (!exiting && ReferenceEquals(web, currentWeb) && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
