@@ -26,14 +26,17 @@ namespace EightWest.Desktop
     {
         internal readonly BoundedDesktopReads Reads;
         public DesktopObserver(int readBudgetMilliseconds = 2500) { Reads = new BoundedDesktopReads(readBudgetMilliseconds); }
-        public async System.Threading.Tasks.Task<DesktopObservation> ObserveAsync(WindowChoice target, bool pixels, SessionGate gate)
+        // text is a typed edit's requested text, or null. Its count in the
+        // focused editor is the only readback that leaves this read.
+        public async System.Threading.Tasks.Task<DesktopObservation> ObserveAsync(WindowChoice target, bool pixels, SessionGate gate,
+            string text = null, Action<int> occurrences = null)
         {
             var grant = gate.Grant;
             var epoch = grant?.epoch;
             var generalControl = grant?.contract == DesktopContract.ControlVersion;
             try
             {
-                return await Reads.Run(allowed => Observe(target, pixels, allowed, generalControl),
+                return await Reads.Run(allowed => Observe(target, pixels, allowed, generalControl, text, occurrences),
                     () => epoch != null && gate.Grant?.epoch == epoch && gate.CanObserve(DesktopContract.Now));
             }
             catch (InvalidOperationException error) when (DesktopActionPreparation.ReadFailure(error) != null)
@@ -175,7 +178,26 @@ namespace EightWest.Desktop
             return observation;
         }
 
-        private DesktopObservation Observe(WindowChoice target, bool pixels, Func<bool> allowed, bool generalControl)
+        // Reads the focused editor once for a typed edit: its value, otherwise its
+        // document text up to the cap. Password fields are never read. The
+        // content stays inside this read; only the requested text's count leaves.
+        private static int EditorOccurrences(AutomationElement focused, string text, Func<bool> allowed)
+        {
+            try
+            {
+                if (!allowed() || focused.Current.IsPassword) return -1;
+                string content = null;
+                if (focused.TryGetCurrentPattern(ValuePattern.Pattern, out var value)) content = ((ValuePattern)value).Current.Value;
+                // A document editor can expose an empty value; its text is the document.
+                if (string.IsNullOrEmpty(content) && focused.TryGetCurrentPattern(TextPattern.Pattern, out var document))
+                    content = ((TextPattern)document).DocumentRange.GetText(DesktopActionPreparation.ReadbackLimit + 1);
+                return allowed() ? DesktopActionPreparation.Occurrences(content, text) : -1;
+            }
+            catch { return -1; }
+        }
+
+        private DesktopObservation Observe(WindowChoice target, bool pixels, Func<bool> allowed, bool generalControl,
+            string text, Action<int> occurrences)
         {
             var observation = Identity(target, generalControl);
             if (!allowed()) return Refuse(observation, "inactive");
@@ -255,6 +277,8 @@ namespace EightWest.Desktop
                 // The focused editor is a fact from this capture, not an earlier
                 // instant while an accessibility provider was still responding.
                 if (!focused.Equals(AutomationElement.FocusedElement)) return Refuse(observation, "target_changed");
+                // The readback uses the same focused editor this capture just confirmed.
+                if (text != null && occurrences != null) occurrences(EditorOccurrences(focused, text, allowed));
                 if (IsBrowser(target.Application) && observation.browser_origin == "")
                     return Refuse(observation, "browser_origin_unavailable");
                 if (pixels)

@@ -14,6 +14,42 @@ namespace EightWest.Desktop
         public static string ReadFailure(Exception error)
             => error is InvalidOperationException && IsReadFailure(error.Message) ? error.Message : null;
 
+        // A5.3: delivery and verification are separate facts. Delivery alone
+        // decides the state: only fully confirmed delivery is executed, and no
+        // readback upgrades partial, uncertain or stopped input. For a typed
+        // edit (readback is null for other actions) the readback qualifies
+        // executed input: unavailable is text_not_confirmed (input was sent,
+        // the edit is unverified); a known mismatch is text_mismatch (the
+        // requested edit failed or is unverified). Nothing is ever retyped.
+        public static string InputOutcome(string delivery, string readback, out string reason)
+        {
+            if (delivery == "stopped") { reason = "stopped_during_input"; return "unknown"; }
+            if (delivery != "confirmed") { reason = "input_not_confirmed"; return "unknown"; }
+            reason = readback == null || readback == "confirmed" ? null
+                : readback == "mismatch" ? "text_mismatch" : "text_not_confirmed";
+            return "executed";
+        }
+
+        // Occurrences of the requested text in the focused editor before and
+        // after typing (-1 = not read). Only a new occurrence confirms the edit;
+        // a fully read editor without the text is a known mismatch.
+        public static string Readback(int before, int after)
+            => after == 0 ? "mismatch" : after > 0 && before >= 0 && after > before ? "confirmed" : "unavailable";
+
+        // Editor content is compared on this device only and never stored or
+        // sent. Longer content is not read; line endings compare as typed.
+        public const int ReadbackLimit = 65536;
+        public static int Occurrences(string content, string text)
+        {
+            if (content == null || string.IsNullOrEmpty(text) || content.Length > ReadbackLimit) return -1;
+            content = Lines(content); text = Lines(text);
+            var count = 0;
+            for (var at = content.IndexOf(text, StringComparison.Ordinal); at >= 0;
+                at = content.IndexOf(text, at + text.Length, StringComparison.Ordinal)) count++;
+            return count;
+        }
+        private static string Lines(string value) => value.Replace("\r\n", "\n").Replace('\r', '\n');
+
         // Input acceptance and its following read are different facts. A timed
         // out UIA provider must not throw away an already claimed input receipt.
         public static async Task<DesktopResult> CompleteResult(DesktopResult result,
