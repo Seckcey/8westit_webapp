@@ -1,13 +1,15 @@
 # Private general-runtime signing admission
 
-## Current 1.26.13 closed preparation
+## Current 1.26.13 private signing authorization
 
 The [current policy](../agent/signing/private-acceptance-allowlist.json) binds
 Agent **1.26.13**, Companion **0.1.9** and MSI **1.26.13.0** to the following
-frozen source pair. All four authorization fields remain closed:
-`signingAuthorized=false`; `executionApproval`, `backendReadyReceipt` and
-`expiresAtUtc` are null. This is preparation, with runtime readiness, signing
-and delivery still pending.
+frozen source pair. The temporary authorization permits only the private Full
+package for **8WV-FRANKIE**: `signingAuthorized=true`, with the exact reviewed
+`executionApproval` and `backendReadyReceipt`. The app owner admitted this packet
+at **2026-10-09 12:13:13 UTC** under Frankie's existing release authorization;
+`expiresAtUtc` is **2026-10-10T12:13:13Z**. Backend deployment and paired readiness
+are complete. Private signing, artifact verification and delivery remain pending.
 
 | Source | Retained historical baseline | Frozen candidate | Changed paths | Ancestry records / merges |
 |---|---|---|---:|---:|
@@ -48,26 +50,62 @@ Windows fixtures installed no system hooks and generated no real device input.
 The final documentation-only candidate correction leaves tested native trees
 unchanged. These are source checks, not installed-laptop or provider acceptance.
 
-Focused policy validation passed **233 assertions in both Windows PowerShell
+Preparation validation passed **233 assertions in both Windows PowerShell
 5.1 and PowerShell 7**. All **eight workflow checks** passed, including the
 unchanged **47 payload** and **44 runtime** checks. Previous version, source-pair
-and retired-attestor fixtures remain explicit negative cases. No signing,
-provider request or production operation ran during these checks.
+and retired-attestor fixtures remain explicit negative cases.
 
-The new candidate attestor is `codex:local:01a11f44-bfa1-7f62-bed3-8f41e3ccfffc`.
-Safeharbor's planned actual schema observer is
-`codex:local:01a11f40-8335-72d3-a8b5-a2b34b48b6e3`; that observation must retain
-its own actual actor, source, time and protected proof. The old schema proof,
-provider results and material approval 62 retain their genuine identities and
-times. They must not be relabeled as fresh observations of this pair.
+For this activation, the existing **233 policy assertions** passed again in each
+PowerShell runtime, along with the one affected static policy/inventory check.
+The actual proposed policy also passed the existing authorization validator with
+the current UTC clock in both runtimes, using local supplied workflow context.
+This was not a workflow dispatch. Unchanged payload/runtime suites were not
+repeated locally; no signing, provider request or production operation ran.
 
-The agreed release sequence is Safeharbor consumer/backend first, Milepost
-producer/backend next, then private native signing and delivery. Rollback
+Safeharbor's `d35c657a` consumer was deployed first, with its original report
+schedule restored. Milepost's `f068406c` producer followed in successful
+[run 37926284358](https://github.com/Seckcey/8westit_webapp/actions/runs/37926284358).
+The new run archive is
+`a751be566aafbf3c74773c77edb7468c8d4a4fee0180d9e92a0fc66ecf392c18`,
+generated at **2026-10-09 11:51:31 UTC**. The actual receiver applied 13 changed
+paths and no deletions, completed one graceful reload at **11:52:04 UTC**, and
+recorded deployment receipt
+`adc0bbebdabc0046fffdccffa832faa5f9e2fc57e347d3dc19cca7908335593b`.
+All 449 deployed Milepost files matched the exact source inventory, bytes, sizes
+and modes. Configuration and receiver controls stayed unchanged; the application
+health check returned HTTP 200 without a redirect. Owned deployment temporary
+paths and locks were observed cleared after the operation.
+
+The current attestor, `codex:local:01a11f44-bfa1-7f62-bed3-8f41e3ccfffc`, sealed
+the paired readiness evidence at **2026-10-09 12:13:13 UTC**, SHA-256
+`10eeff9b611bf3898e03c3b0ca3405541a4b31fc9e12244b2f7b205f018e9481`.
+Its 16 referenced records include the deployed source/configuration, current
+actor bindings, material approval, cleanup and schema observations. Safeharbor's
+actual schema observer was `codex:local:01a11f40-8335-72d3-a8b5-a2b34b48b6e3`:
+root proof from **11:44:23 UTC** was successfully consumed at **12:03:38 UTC**
+within its original 1,800-second lifetime. Application visibility of zero
+triggers did not establish trigger absence. That successful consumption is
+retained evidence; the expired proof must not be retimed or invoked again.
+
+The genuine successful one-request provider probes remain dated **00:35:07 UTC**
+for Milepost and **00:56:15 UTC** for Safeharbor. Complete provider and identity
+support source scopes, configuration and the selected provider/model/effort,
+revision and credential version were independently compared with the current
+pair. No new provider request or fresh `f068406c`/`d35c657a` provider success is
+claimed. Current authenticated service and device requests at **12:10:03 UTC**
+returned uncached HTTP 200, with AI/tools enabled and 8WV-FRANKIE present.
+Material approval **62** retains its genuine **2026-10-08 16:19:48 UTC** decision.
+The Milepost observation preserved 33 Agent jobs and one unknown endpoint result;
+it did not claim global idleness.
+
+Only the four existing activation fields change. Source inventories, archives,
+workflow, admission helpers, signature/payload/runtime checks and trust rules
+remain unchanged. The app owner retains normal integration, private signing,
+artifact verification, delivery and subsequent four-field closure. Rollback
 restores the previous Milepost projection before reverting the Safeharbor
-consumer. Fresh runtime/configuration, in-flight work,
-artifact, scheduler, schema and readiness review remain with the app owners.
-Frankie owns installation and physical acceptance; the accepted backup is
-retained. Unknown job 4446 and uncertain execution history remain intact.
+consumer. Frankie owns installation and physical acceptance; the accepted backup
+is retained. Unknown job 4446 and uncertain execution history remain intact.
+These observations do not establish installed-laptop acceptance or full Codex parity.
 
 ## Latest delivered 1.26.12 private control-repair package
 
@@ -125,7 +163,7 @@ main, either stale half of the backend pair, reused versions and substitution of
 the production approval-preparation helper. Source admission still cannot enable
 signing while the policy is closed.
 
-Milepost remains at `cc25a818ba03312d7dd0880b247db24904cf0d1f`. The actual
+At the 1.26.12 checkpoint, Milepost was at `cc25a818ba03312d7dd0880b247db24904cf0d1f`. The actual
 445-file runtime audit passed at **04:27 UTC** with no file changes; its `portal`
 tree also matches the native candidate. Safeharbor's exact `e50ad519` cut completed
 at **04:48 UTC**, followed by one graceful Apache reload and restoration of the
