@@ -98,19 +98,20 @@ portal path invalidates the signature. A signing run does not authorize delivery
 
 ## Private companion acceptance lane
 
-### Current 1.26.11 browser and deliberate takeover preparation
+### Current 1.26.11 browser and deliberate takeover delivery
 
-[PR #637](https://github.com/Seckcey/8westit_webapp/pull/637) prepares Agent
+[PR #637](https://github.com/Seckcey/8westit_webapp/pull/637) merged Agent
 **1.26.11**, Companion **0.1.7** and MSI **1.26.11.0** from frozen Milepost
 `03ef3a0facff47b1b40d0881306b46db6dc07db3`, paired with Safeharbor
-`74e36c17942103227e6e6f144adfaaf6e9a921f8` (PRs #187 and #188). The policy
-remains disabled: `signingAuthorized=false`; `executionApproval`,
-`backendReadyReceipt` and `expiresAtUtc` are null.
+`74e36c17942103227e6e6f144adfaaf6e9a921f8` (PRs #187 and #188). After the single
+verified signing run, [PR #641](https://github.com/Seckcey/8westit_webapp/pull/641)
+restores the four temporary fields: `signingAuthorized=false`; `executionApproval`,
+`backendReadyReceipt` and `expiresAtUtc` are null. All other policy bytes are preserved.
 
 The independently reproduced inventories bind 176 Milepost paths, 116 ancestry
 records and 29 merges, plus 47 Safeharbor paths, 21 records and seven merges.
 The full and native archive hashes are recorded in
-[the current preparation evidence](../../docs/WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
+[the current delivery evidence](../../docs/WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
 The only admitted deletion is the exact base-tracked `UserTakeoverMonitor.cs`;
 both it and `TakeoverInput.cs` must be absent from Git and the checkout.
 `TakeoverInput.cs` was added after the baseline, so its removal has no net deletion
@@ -121,13 +122,26 @@ manual-main and signing-concurrency checks remain in force.
 Validation passed 216 policy assertions in Windows PowerShell 5.1, eight workflow
 tests (including the unchanged 47 payload and 44 runtime checks), and actual clean
 candidate/full/native archive verification. The 114 current-version guard tests
-passed. Hosted Windows launch passed at the frozen source; remaining full CI,
-merge, paired backend release, fresh readiness review, signing and Frankie's
-laptop acceptance are separate pending steps. No signing or installation occurred
-in this preparation. The accepted backup remains sufficient. Cleanup owner
-acceptance passed; browser/Notepad outcomes and old unknown records remain
-unresolved without replay. Material approval 62 and the previous 21:10:33 UTC
-review retain their original times; neither is a fresh attestation for this pair.
+passed. The paired backend is deployed at Milepost `cc25a818ba03312d7dd0880b247db24904cf0d1f`
+and Safeharbor `74e36c17942103227e6e6f144adfaaf6e9a921f8`. Actual provider,
+service, actor, schema and cleanup evidence was reviewed at **2026-10-09 01:04:44 UTC**.
+Material approval 62 and previous reviews retain their genuine times.
+
+[Private run 37868845558](https://github.com/Seckcey/8westit_webapp/actions/runs/37868845558)
+completed successfully at **01:20:02 UTC** from trusted main
+`46eed352ab7ed1af9cc98c560fc00a4ab4ffafd8`. Artifact `11589533059` was independently
+verified at **01:22:27 UTC**: all three signatures and timestamps, source versions
+and archives, and all eleven actual embedded MSI payloads match their receipts.
+The Full MSI is **114192384 bytes**, SHA-256
+`e418aba17db8e3b021fbea0be18c9d78595cdd3092be7311759930ca46b53f89`.
+The existing laptop owner staged `Westy-Full-1.26.11-37868845558.msi` in
+`C:\Users\FrankGonzalez\Downloads` on 8WV-FRANKIE at **01:34:55 UTC**.
+Actual staged size/hash, timestamped signature and read-only MSI version match.
+The file was created without overwrite. Frankie owns installation and all
+post-release tests; the accepted backup remains sufficient.
+Cleanup owner acceptance passed on the prior package; browser/Notepad outcomes
+and old unknown records remain unresolved without replay. No fleet publication
+or physical acceptance is implied by private signing or staging.
 
 ### Historical 1.26.10 connection-repair admission
 
