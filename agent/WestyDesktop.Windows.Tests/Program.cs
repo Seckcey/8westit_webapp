@@ -265,6 +265,8 @@ internal static class Program
         finally { Marshal.FreeHGlobal(memory); }
         ReadSlotRefusals(assembly, gate, start, stop);
         InputBatches(assembly, gate, start, stop);
+        ProcessFailureKinds(assembly, executable);
+        InventoryWire(assembly);
         Console.WriteLine("PASS " + assertions + " Windows production explicit takeover assertions (no injected OS input)");
         return 0;
     }
@@ -350,6 +352,61 @@ internal static class Program
                 "after Stop the injection fence refuses a batch before SendInput");
         }
         finally { insertLimit = int.MaxValue; if ((bool)Property(gate, "Active")) stop(); }
+    }
+
+    // D2 against the WebView2 SDK shipped beside the production exe: every kind it defines
+    // keeps its reviewed chat recovery, and a kind a later runtime adds (an undefined value
+    // names itself by number in ProcessFailedKind.ToString()) fails closed to Disconnect.
+    private static void ProcessFailureKinds(Assembly assembly, string executable)
+    {
+        var core = Assembly.LoadFrom(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(executable)), "Microsoft.Web.WebView2.Core.dll"));
+        var kindType = core.GetType("Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind", true);
+        var classify = assembly.GetType("EightWest.Desktop.CompanionLaunch", true).GetMethod("ChatProcessFailure");
+        Func<string, string> recovery = kind => (string)classify.Invoke(null, new object[] { kind });
+        var reviewed = new Dictionary<string, string> {
+            ["GpuProcessExited"] = "recovered", ["UtilityProcessExited"] = "recovered", ["SandboxHelperProcessExited"] = "recovered",
+            ["PpapiPluginProcessExited"] = "recovered", ["PpapiBrokerProcessExited"] = "recovered", ["FrameRenderProcessExited"] = "recovered",
+            ["RenderProcessExited"] = "reopen", ["RenderProcessUnresponsive"] = "reopen",
+            ["BrowserProcessExited"] = "close", ["UnknownProcessExited"] = "close" };
+        var shipped = Enum.GetNames(kindType);
+        Check(shipped.OrderBy(k => k, StringComparer.Ordinal).SequenceEqual(reviewed.Keys.OrderBy(k => k, StringComparer.Ordinal)),
+            "the shipped WebView2 SDK defines exactly the ten reviewed process-failure kinds");
+        foreach (var kind in shipped)
+            Check(recovery(kind) == reviewed[kind], "a shipped WebView2 process failure keeps its reviewed chat recovery: " + kind);
+        var future = Enum.ToObject(kindType, Enum.GetValues(kindType).Cast<object>().Max(value => Convert.ToInt64(value)) + 1).ToString();
+        Check(recovery(future) == "close", "a process-failure kind a later runtime adds fails closed to the existing Disconnect");
+    }
+
+    // R2 wire shapes through the production DTOs and the serializer the production transport
+    // uses: a genuine zero-window success keeps exactly its three legacy keys with windows: [],
+    // and an unreadable list is exactly available:false, its reason and its time.
+    private static void InventoryWire(Assembly assembly)
+    {
+        var web = Assembly.Load(assembly.GetReferencedAssemblies().Single(name => name.Name == "System.Web.Extensions"));
+        var serializerType = web.GetType("System.Web.Script.Serialization.JavaScriptSerializer", true);
+        var serializer = Activator.CreateInstance(serializerType);
+        var serialize = serializerType.GetMethod("Serialize", new[] { typeof(object) });
+        var parse = serializerType.GetMethod("DeserializeObject", new[] { typeof(string) });
+        Func<object, IDictionary<string, object>> wire = value
+            => (IDictionary<string, object>)parse.Invoke(serializer, new[] { serialize.Invoke(serializer, new[] { value }) });
+        Func<IDictionary<string, object>, string> keys = value => string.Join(",", value.Keys.OrderBy(k => k, StringComparer.Ordinal));
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var inventoryType = assembly.GetType("EightWest.Desktop.DesktopWindowInventory", true);
+        var legacy = Activator.CreateInstance(inventoryType);
+        inventoryType.GetProperty("inventory_id").SetValue(legacy, Guid.NewGuid().ToString("N"));
+        inventoryType.GetProperty("observed_at").SetValue(legacy, now);
+        inventoryType.GetProperty("windows").SetValue(legacy, Array.CreateInstance(assembly.GetType("EightWest.Desktop.DesktopWindow", true), 0));
+        var zero = wire(legacy);
+        Check(keys(zero) == "inventory_id,observed_at,windows" && zero["windows"] is object[] listed && listed.Length == 0,
+            "a genuine zero-window inventory stays the exact legacy three-key success with windows: []");
+        var unavailableType = assembly.GetType("EightWest.Desktop.DesktopWindowsUnavailable", true);
+        var unavailable = Activator.CreateInstance(unavailableType);
+        unavailableType.GetProperty("reason").SetValue(unavailable, "observation_busy");
+        unavailableType.GetProperty("observed_at").SetValue(unavailable, now);
+        var refused = wire(unavailable);
+        Check(keys(refused) == "available,observed_at,reason" && refused["available"] is bool available && !available
+            && (string)refused["reason"] == "observation_busy" && Convert.ToInt64(refused["observed_at"]) == now,
+            "an unreadable window list is exactly available:false, its reason and its time: no id, windows or titles");
     }
 
     // Leading arguments; optional trailing parameters keep their defaults.
