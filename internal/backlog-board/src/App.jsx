@@ -24,7 +24,7 @@ export default function App() {
   const version = useRef(0), sending = useRef(false), pending = useRef(recovery.value);
   const items = materialize(saved?.plan || emptyPlan());
   const query = filters.query.trim().toLowerCase();
-  const filtered = filterItems(items, { ...filters, query: '' }).filter(item => !query || [item.id, item.title, item.outcome, item.owner, item.next, item.notes, titleFor(item), summaryFor(item), nextFor(item), ...item.dependencies].join(' ').toLowerCase().includes(query));
+  const filtered = filterItems(items, { ...filters, query: '' }).filter(item => !query || [item.id, item.title, item.outcome, item.owner, item.next, item.notes, item.myTests?.notes, titleFor(item), summaryFor(item), nextFor(item), ...item.dependencies].join(' ').toLowerCase().includes(query));
   const owners = [...new Set(items.map(item => item.owner))].filter(Boolean).sort();
   const selectedApp = apps.find(app => app.id === filters.app);
   const hasFollowup = findings.some(finding => finding.id === 'WB-007');

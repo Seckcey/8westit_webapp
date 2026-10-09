@@ -2,7 +2,8 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { Miniflare } from 'miniflare';
-import { emptyPlan } from '../../src/model.js';
+import { emptyPlan, materialize, updateItem } from '../../src/model.js';
+import { blankTest } from '../../src/test-results.js';
 
 let runtime, db;
 before(async () => {
@@ -14,6 +15,20 @@ before(async () => {
 });
 after(async () => { await runtime?.dispose(); });
 const account = () => `synthetic-${crypto.randomUUID()}`;
+test('test results round-trip and older API saves retain tests, unknown fields and history', async () => {
+  const a = account(), id = 'MP-PRE-005';
+  const plan = updateItem(emptyPlan(), id, { ...materialize(emptyPlan()).find(item => item.id === id), myTests: { ...blankTest(), status: 'Pass', notes: 'Synthetic API check' } });
+  plan.futurePlan = { keep: true }; plan.overrides[id].futureTask = 'keep';
+  const first = await request(a, change(a, '', plan)); assert.equal(first.status, 200);
+  const old = await request(a, change(a, first.data.plan.revision, { ...emptyPlan(), overrides: { [id]: { notes: 'Older save' } } }));
+  assert.equal(old.status, 200);
+  const loaded = (await request(a)).data.plan;
+  assert.deepEqual(loaded.overrides[id].myTests, plan.overrides[id].myTests);
+  assert.deepEqual(loaded.futurePlan, plan.futurePlan); assert.equal(loaded.overrides[id].futureTask, 'keep');
+  const stale = await request(a, change(a, first.data.plan.revision, plan));
+  assert.equal(stale.status, 409); assert.equal(stale.data.code, 'conflict');
+  assert.deepEqual(stale.data.plan.overrides[id].myTests, plan.overrides[id].myTests);
+});
 async function mcp(owner, method, params = {}, extra = {}) {
   const response = await runtime.dispatchFetch('https://board.test/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(owner ? { 'oai-authenticated-user-id': owner } : {}), ...extra }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
   const body = await response.json();

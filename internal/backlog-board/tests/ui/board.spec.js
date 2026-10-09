@@ -100,7 +100,7 @@ test('blocked browser storage does not prevent loading or saving the server-back
   await page.goto('/'); await openEdit(page,'MP-PRE-005'); await page.getByLabel('Notes',{exact:true}).fill('Saved without browser storage');
   await page.getByRole('button',{name:'Save changes',exact:true}).click(); await expect(details(page)).toHaveCount(0);
   expect((await shared(page)).overrides['MP-PRE-005'].notes).toBe('Saved without browser storage');
-  await page.reload(); await card(page,'MP-PRE-005').click(); await expect(details(page).getByText('Saved without browser storage',{exact:true})).toBeVisible();
+  await page.reload(); await card(page,'MP-PRE-005').click(); await details(page).getByText('Details', { exact: true }).click(); await expect(details(page).getByText('Saved without browser storage',{exact:true})).toBeVisible();
 });
 
 test('separate browsers see saved tasks and the owner boundary remains private', async ({ page, browser }) => {
@@ -126,7 +126,7 @@ test('lost save response survives reload and checking shows a newer head', async
   const response = await page.request.post('/api/plan', { headers: { Origin: 'http://127.0.0.1:4173' }, data: { account: owner, operationId: crypto.randomUUID(), expectedRevision: before.revision, plan: later } }); expect(response.ok()).toBe(true);
   await page.reload(); await expect(page.getByRole('button', { name: 'Check this save' })).toBeEnabled();
   await page.getByRole('button', { name: 'Check this save' }).click(); await expect(page.getByText('The earlier save was confirmed. The latest shared plan is shown.')).toBeVisible();
-  await card(page, 'MP-PRE-005').click(); await expect(details(page).getByText('Newer browser owner', { exact: true })).toBeVisible(); await expect(details(page).getByText('Saved despite dropped response', { exact: true })).toBeVisible();
+  await card(page, 'MP-PRE-005').click(); await details(page).getByText('Details', { exact: true }).click(); await expect(details(page).getByText('Newer browser owner', { exact: true })).toBeVisible(); await expect(details(page).getByText('Saved despite dropped response', { exact: true })).toBeVisible();
   expect((await shared(page)).revision).not.toBe(before.revision);
 });
 test('duplicate imported task IDs offer keep both and remap incoming references', async ({ page }) => {
@@ -155,8 +155,9 @@ test('all original requests have readable names, view-first details and intact f
   for (const item of seedItems) {
     await card(page, item.id).click();
     await expect(details(page).getByRole('heading', { name: titleFor(item), exact: true })).toBeVisible();
-    await expect(details(page).locator('input, select, textarea')).toHaveCount(0);
-    await details(page).getByText('Original wording & reference details', { exact: true }).click();
+    await expect(details(page).getByLabel('Test result', { exact: true })).toHaveValue('Not tested');
+    await expect(details(page).getByLabel('Test notes', { exact: true })).toHaveValue('');
+    await details(page).getByText('Details', { exact: true }).click();
     await expect(details(page).getByText(item.id, { exact: true })).toBeVisible();
     await expect(details(page).getByText(item.outcome, { exact: true })).toBeVisible();
     for (const requirement of item.requirements) await expect(details(page).getByText(requirement, { exact: true })).toBeVisible();
@@ -191,8 +192,8 @@ test('old browser plan is explicitly merged and remains untouched through edits 
   await page.getByRole('button', { name: 'Review this browser’s old plan', exact: true }).click();
   await page.getByRole('button', { name: 'Merge into shared board' }).click(); await expect(details(page)).toHaveCount(0);
   expect(JSON.parse(await page.evaluate(key => localStorage.getItem(key), STORAGE_KEY))).toEqual(old);
-  await expect(card(page, custom.id)).toContainText('Added by you');
-  await card(page, 'MP-PRE-005').click(); await expect(details(page).getByText('My original next step', { exact: true })).toBeVisible();
+  await expect(card(page, custom.id)).toContainText('My test results');
+  await card(page, 'MP-PRE-005').click(); await details(page).getByText('Details', { exact: true }).click(); await expect(details(page).getByText('My original next step', { exact: true })).toBeVisible();
   await expect(details(page).locator('img')).toHaveCount(0); await page.keyboard.press('Escape');
   await openEdit(page, 'MP-PRE-003'); await details(page).getByLabel('Priority', { exact: true }).selectOption('P1'); await details(page).getByRole('button', { name: 'Save changes', exact: true }).click(); await expect(details(page)).toHaveCount(0);
   await page.reload(); const after = await shared(page);
@@ -213,6 +214,7 @@ test('simple add, optional waiting-on chooser, edit, search and progress filters
   await page.getByText('Choose tasks to wait for', { exact: true }).click(); await page.getByLabel('Find a task', { exact: true }).fill('accounts');
   await page.getByRole('checkbox', { name: titleFor(seedItems[0]), exact: true }).check(); await page.getByRole('button', { name: 'Add task', exact: true }).last().click();
   await expect(page.locator('.item-card')).toHaveCount(1); await page.locator('.item-card').click();
+  await details(page).getByText('Details', { exact: true }).click();
   await expect(details(page).getByRole('button', { name: /Give employees their own accounts/ })).toBeVisible();
   await page.getByRole('button', { name: 'Edit task', exact: true }).click(); await details(page).getByLabel('Progress', { exact: true }).selectOption('Complete (planning)');
   await page.getByRole('button', { name: 'Save changes', exact: true }).click(); await expect(details(page)).toHaveCount(0); await page.reload();
@@ -223,7 +225,7 @@ test('simple add, optional waiting-on chooser, edit, search and progress filters
 });
 
 test('plain test summaries preserve every original record and historical report', async ({ page }) => {
-  await page.goto('/'); await expect(card(page, 'MP-PRE-005')).toContainText('Finish the 1.26.11 repair');
+  await page.goto('/'); await card(page, 'MP-PRE-005').click(); await details(page).getByText('Details', { exact: true }).click(); await expect(details(page)).toContainText('Finish the 1.26.11 repair');
   await page.goto('/'); await page.getByRole('button', { name: 'Test results', exact: true }).click();
   await expect(details(page).getByText('Temporary-file cleanup worked', { exact: true })).toBeVisible();
   const current = details(page).getByRole('region', { name: 'Latest recorded update' });
@@ -251,8 +253,8 @@ test('invalid imports and concurrent edits preserve data; conflicts, cancel and 
   await other.getByLabel('Keep override:MP-PRE-005:notes', { exact: true }).selectOption('current');
   await other.getByRole('button', { name: 'Save reviewed changes' }).click(); await expect(details(other)).toHaveCount(0);
   await page.getByRole('button', { name: 'Refresh shared plan' }).click(); await expect(page.getByRole('button', { name: 'Refresh shared plan' })).toBeEnabled();
-  await card(page, 'MP-PRE-005').click(); await page.getByRole('button', { name: 'Edit task', exact: true }).click(); await page.getByLabel('Notes', { exact: true }).fill('Discard me'); await page.getByRole('button', { name: 'Cancel', exact: true }).click(); await expect(details(page).getByText('Saved in first tab', { exact: true })).toBeVisible();
-  await details(page).getByText('Original wording & reference details', { exact: true }).click(); await page.getByRole('button', { name: 'Reset my edits to the starting plan' }).click(); await expect(details(page)).toHaveCount(0);
+  await card(page, 'MP-PRE-005').click(); await page.getByRole('button', { name: 'Edit task', exact: true }).click(); await page.getByLabel('Notes', { exact: true }).fill('Discard me'); await page.getByRole('button', { name: 'Cancel', exact: true }).click(); await details(page).getByText('Details', { exact: true }).click(); await expect(details(page).getByText('Saved in first tab', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Reset my edits to the starting plan' }).click(); await expect(details(page)).toHaveCount(0);
   expect((await shared(page)).overrides['MP-PRE-005']).toBeUndefined();
 });
 

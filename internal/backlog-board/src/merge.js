@@ -1,8 +1,9 @@
-import { validatePlan } from './model.js';
+import { preserveTests, mergeTestHistory } from './test-results.js';
+import { validatePlan, preserveExtensions } from './model.js';
 import { seedItems } from './data/seed.js';
 import { preserveOmittedDates } from './calendar.js';
 
-const fields = ['status', 'priority', 'owner', 'next', 'notes', 'dependencies', 'scheduledDate'];
+const fields = ['status', 'priority', 'owner', 'next', 'notes', 'dependencies', 'scheduledDate', 'myTests'];
 export const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const clone = value => structuredClone(value);
 const has = (object, key) => Object.hasOwn(object, key);
@@ -10,8 +11,12 @@ const has = (object, key) => Object.hasOwn(object, key);
 // Import has no common baseline. Omitted records/fields can never mean deletion.
 export function reviewImport(current, incoming, makeId = () => `LOCAL-${crypto.randomUUID()}`) {
   validatePlan(current); validatePlan(incoming);
-  incoming = preserveOmittedDates(incoming, { overrides: {}, custom: current.custom });
+  incoming = preserveTests(preserveOmittedDates(incoming, { overrides: {}, custom: current.custom }), { overrides: {}, custom: current.custom });
   const rows = [], mapping = {};
+  for (const [field, value] of Object.entries(incoming)) {
+    if (['version', 'seedVersion', 'revision', 'updatedAt', 'overrides', 'custom'].includes(field) || same(current[field], value)) continue;
+    rows.push({ key: `plan:${field}`, kind: 'plan', id: 'Plan', field, current: current[field], incoming: value, conflict: has(current, field), choice: has(current, field) ? '' : 'incoming' });
+  }
   const currentCustom = new Map(current.custom.map(item => [item.id, item]));
   const collisions = new Set(incoming.custom.filter(item => currentCustom.has(item.id) && !same(item, currentCustom.get(item.id))).map(item => item.id));
   // Any accepted keep-both choice can affect equal tasks farther down the graph.
@@ -56,11 +61,13 @@ export function applyImport(review, choices = {}) {
       const item = { ...clone(row.incoming), id: choice === 'both' ? acceptedMapping[row.id] : row.id, dependencies: remap(row.incoming.dependencies) };
       const index = result.custom.findIndex(value => value.id === item.id);
       if (index < 0) result.custom.push(item); else result.custom[index] = item;
+    } else if (row.kind === 'plan') {
+      result[row.field] = clone(row.incoming);
     } else {
       result.overrides[row.id] = { ...result.overrides[row.id], [row.field]: row.field === 'dependencies' ? remap(row.incoming) : clone(row.incoming) };
     }
   }
-  return { plan: validatePlan(result), mapping: acceptedMapping };
+  return { plan: validatePlan(preserveExtensions(preserveTests(result, review.current), review.current)), mapping: acceptedMapping };
 }
 
 // Normal edits DO have a baseline: a removed override is an intentional reset.
@@ -114,5 +121,10 @@ export function applyEdit(review, choices = {}) {
       if (Object.keys(overrides).length) result.overrides[row.id] = overrides; else delete result.overrides[row.id];
     }
   }
-  return validatePlan(result);
+  // Keep both submitted histories even when the reviewer chooses the shared result.
+  for (const row of review.rows) if (row.field === 'myTests' && row.incoming) {
+    const item = row.kind === 'field' ? result.custom.find(item => item.id === row.id) : result.overrides[row.id];
+    if (item?.myTests) item.myTests = mergeTestHistory(item.myTests, row.incoming);
+  }
+  return validatePlan(preserveTests(result, review.current));
 }

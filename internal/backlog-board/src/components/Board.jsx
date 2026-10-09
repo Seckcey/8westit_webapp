@@ -1,18 +1,18 @@
 import React from 'react';
 import { apps, priorityNames } from '../data/seed.js';
 import { appName, assignedToApp } from '../app-assignment.js';
-import { groupFor, nextFor, originFor, ownerFor, statusLabels, titleFor } from '../presentation.js';
+import { groupFor, statusLabels, summaryFor, titleFor } from '../presentation.js';
+import { testsFor } from '../test-results.js';
 import Icon from './Icon.jsx';
 
 export function Priority({ value }) { return <span className={`priority ${value.toLowerCase()}`}>{priorityNames[value]}</span>; }
 export function ItemCard({ item, onOpen }) {
   return <button className="item-card" onClick={() => onOpen(item)} aria-label={`Open ${titleFor(item)}`} data-item-id={item.id}>
-    <span className="card-app"><span className={`app-dot ${item.app}`} />{appName(item.app)}<span className="origin-label">{originFor(item)}</span></span>
+    <span className="card-app"><span className={`app-dot ${item.app}`} />{appName(item.app)}</span>
     <strong>{titleFor(item)}</strong>
-    <span className="item-tags"><Priority value={item.priority} /><span className={`status-badge ${item.status === 'Acceptance pending' ? 'pending' : ''}`}>{statusLabels[item.status]}</span></span>
-    <span className="item-owner"><Icon name="person" size={15} />{ownerFor(item)}</span>
-    <span className="card-next"><b>Next:</b> {nextFor(item)}</span>
-    {item.dependencies.length > 0 && <span className="dependency-count"><Icon name="link" size={15} />Waiting on {item.dependencies.length} {item.dependencies.length === 1 ? 'task' : 'tasks'}</span>}
+    <span className="card-summary">{summaryFor(item)}</span>
+    <span className="status-badge">{statusLabels[item.status]}</span>
+    <span className="card-test"><b>My test results</b><span className={`test-status test-${testsFor(item).status.toLowerCase().replace(' ', '-')}`}>{testsFor(item).status}</span><span className="test-edit">Edit result & notes</span></span>
   </button>;
 }
 const groups = [ ['todo', 'To do', 'Not started yet'], ['active', 'In progress', 'Work is underway'], ['review', 'Needs attention', 'Waiting, testing or review'], ['done', 'Done in my plan', 'Your plan; test results are separate'] ];
@@ -35,5 +35,5 @@ export default function Board({ items, appFilter, onOpen, onCreate }) {
   })}</div>;
 }
 export function ItemList({ items, onOpen }) {
-  return <div className="table-scroll"><table className="item-table"><caption className="sr-only">Tasks in this view</caption><thead><tr><th>Task</th><th>App</th><th>Priority</th><th>Progress</th><th>Responsible</th><th>Waiting on</th></tr></thead><tbody>{items.map(item => <tr key={item.id}><td><button onClick={() => onOpen(item)} className="table-item" data-item-id={item.id}><strong>{titleFor(item)}</strong><span className="origin-label">{originFor(item)}</span></button></td><td>{appName(item.app)}</td><td><Priority value={item.priority} /></td><td>{statusLabels[item.status]}</td><td>{ownerFor(item)}</td><td>{item.dependencies.length ? `${item.dependencies.length} tasks` : 'Nothing listed'}</td></tr>)}</tbody></table>{!items.length && <div className="empty-lane"><strong>No matching tasks</strong><p>Try a different search or clear your filters.</p></div>}</div>;
+  return <div className="table-scroll"><table className="item-table"><caption className="sr-only">Tasks in this view</caption><thead><tr><th>Task</th><th>App</th><th>Current status</th><th>My test results</th></tr></thead><tbody>{items.map(item => <tr key={item.id}><td><button onClick={() => onOpen(item)} className="table-item" data-item-id={item.id}><strong>{titleFor(item)}</strong><span>{summaryFor(item)}</span></button></td><td>{appName(item.app)}</td><td>{statusLabels[item.status]}</td><td><button className="text-button" onClick={() => onOpen(item)} aria-label={`Edit my test results for ${titleFor(item)}`}>{testsFor(item).status} · Edit</button></td></tr>)}</tbody></table>{!items.length && <div className="empty-lane"><strong>No matching tasks</strong><p>Try a different search or clear your filters.</p></div>}</div>;
 }
