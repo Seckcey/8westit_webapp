@@ -23,6 +23,11 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "--read-slot-repro") return DesktopReadCases.Reproduce();
+        if (args.Length == 2 && args[0] == "--read-provider") return DesktopReadCases.Provider(args[1]);
+        if (args.Length >= 1 && args[0] == "--read-isolation") return DesktopReadCases.Isolation(args.Length > 1 ? args[1] : null);
+        if (args.Length == 1 && args[0] == "--read-client") { DesktopReadCases.Client(); return Environment.ExitCode; }
+        if (args.Length == 2 && args[0] == "--connection-recovery") return DesktopConnectionCases.Run(args[1]);
         if (args.Length == 2 && args[0] == "--takeover") return TakeoverCallbacks(args[1]);
         // A second copy of this test executable exercises real cross-process
         // Windows events. It never instantiates the companion, broker or agent.

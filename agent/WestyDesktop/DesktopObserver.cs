@@ -200,6 +200,56 @@ namespace EightWest.Desktop
             string text, Action<int> occurrences)
         {
             var observation = Identity(target, generalControl);
+            try
+            {
+                var json = DesktopReadWorker.Serializer();
+                var wire = DesktopReadProcess.Run(json.Serialize(new DesktopReadRequest { operation = "observe",
+                    window = target.Handle.ToInt64().ToString(), process = target.ProcessId, application = target.Application,
+                    general = generalControl, text = text }), allowed);
+                var reply = json.Deserialize<Dictionary<string, object>>(wire);
+                var captured = generalControl ? json.ConvertToType<DesktopObservationV2>(reply["observation"])
+                    : json.ConvertToType<DesktopObservation>(reply["observation"]);
+                if (captured == null) throw new InvalidOperationException("observation_unavailable");
+                observation = captured;
+                if (!allowed()) return Refuse(observation, "inactive");
+                if (!observation.available) return observation;
+                if (text != null && occurrences != null) occurrences(json.ConvertToType<int>(reply["occurrences"]));
+                if (pixels)
+                {
+                    // Only the authoritative parent captures pixels, after the
+                    // read process exited and the original task is still current.
+                    if (!CaptureTargetUnchanged(target, observation) || !allowed()) return Refuse(observation, "target_changed");
+                    using (var bitmap = new Bitmap(observation.width, observation.height))
+                    using (var graphics = Graphics.FromImage(bitmap))
+                    using (var stream = new MemoryStream())
+                    {
+                        graphics.CopyFromScreen(observation.left, observation.top, 0, 0, bitmap.Size, CopyPixelOperation.SourceCopy);
+                        if (!allowed() || !CaptureTargetUnchanged(target, observation)) return Refuse(observation, "target_changed");
+                        bitmap.Save(stream, ImageFormat.Png);
+                        if (stream.Length > DesktopContract.MaxImageBytes) return Refuse(observation, "capture_too_large");
+                        observation.image_png = Convert.ToBase64String(stream.ToArray());
+                    }
+                }
+                return observation;
+            }
+            catch (Exception error) when (DesktopActionPreparation.ReadFailure(error) != null) { throw; }
+            catch { return Refuse(observation, "observation_unavailable"); }
+        }
+
+        private static bool CaptureTargetUnchanged(WindowChoice target, DesktopObservation observation)
+        {
+            NativeMethods.GetWindowThreadProcessId(target.Handle, out var process);
+            return process == target.ProcessId && IsDefaultDesktop() && IsOrdinaryProcess(target.ProcessId)
+                && NativeMethods.GetForegroundWindow() == target.Handle && !NativeMethods.IsIconic(target.Handle)
+                && NativeMethods.GetWindowRect(target.Handle, out var rect) && rect.Left == observation.left && rect.Top == observation.top
+                && rect.Right - rect.Left == observation.width && rect.Bottom - rect.Top == observation.height
+                && NativeMethods.GetDpiForWindow(target.Handle) == observation.dpi;
+        }
+
+        internal static DesktopObservation ReadAccessibility(WindowChoice target, Func<bool> allowed, bool generalControl,
+            string text, Action<int> occurrences)
+        {
+            var observation = Identity(target, generalControl);
             if (!allowed()) return Refuse(observation, "inactive");
             if (!IsDefaultDesktop()) return Refuse(observation, "desktop_locked");
             if (Forbidden.Contains(target.Application) || !IsOrdinaryProcess(target.ProcessId))
@@ -281,23 +331,6 @@ namespace EightWest.Desktop
                 if (text != null && occurrences != null) occurrences(EditorOccurrences(focused, text, allowed));
                 if (IsBrowser(target.Application) && observation.browser_origin == "")
                     return Refuse(observation, "browser_origin_unavailable");
-                if (pixels)
-                {
-                    if (!allowed()) return Refuse(observation, "inactive");
-                    // Only the human-selected visible window bounds are captured. No background
-                    // recorder, file write, clipboard access, or screen stream exists.
-                    using (var bitmap = new Bitmap(observation.width, observation.height))
-                    using (var graphics = Graphics.FromImage(bitmap))
-                    using (var stream = new MemoryStream())
-                    {
-                        graphics.CopyFromScreen(rect.Left, rect.Top, 0, 0, bitmap.Size, CopyPixelOperation.SourceCopy);
-                        if (!allowed() || NativeMethods.GetForegroundWindow() != target.Handle || !IsDefaultDesktop())
-                            return Refuse(observation, "target_changed");
-                        bitmap.Save(stream, ImageFormat.Png);
-                        if (stream.Length > DesktopContract.MaxImageBytes) return Refuse(observation, "capture_too_large");
-                        observation.image_png = Convert.ToBase64String(stream.ToArray());
-                    }
-                }
                 observation.available = true; observation.reason = null;
                 return observation;
             }

@@ -18,11 +18,15 @@ namespace EightWest.Desktop
         private readonly HashSet<string> approvals = new HashSet<string>(StringComparer.Ordinal);
         private int actions;
         private bool reviewing;
+        private bool connectionInterrupted;
+        private long connectionRevision;
         public PhysicalInputControl Input { get; } = new PhysicalInputControl();
         public string LastReason { get; private set; } = "inactive";
         public bool Active { get { lock (sync) return grant != null; } }
         public DesktopGrant Grant { get { lock (sync) return grant?.Snapshot(); } }
-        public bool ObservingOrActing { get { lock (sync) return grant != null && !reviewing; } }
+        public bool ObservingOrActing { get { lock (sync) return grant != null && !reviewing && !connectionInterrupted; } }
+        public bool ConnectionInterrupted { get { lock (sync) return connectionInterrupted; } }
+        public long ConnectionRevision { get { lock (sync) return connectionRevision; } }
         public event Action<DesktopGrant, string> Stopped;
 
         // Only called by the native human consent button, never a WebView message.
@@ -37,7 +41,7 @@ namespace EightWest.Desktop
                 localEpoch = value.epoch;
                 window = targetWindow;
                 process = targetProcess;
-                consumed.Clear(); approvals.Clear(); actions = 0; reviewing = false; LastReason = "active";
+                consumed.Clear(); approvals.Clear(); actions = 0; reviewing = false; connectionInterrupted = false; LastReason = "active";
                 Input.Start(localEpoch);
             }
         }
@@ -50,7 +54,7 @@ namespace EightWest.Desktop
                     throw new InvalidOperationException("invalid_task_grant");
                 if (grant != null) throw new InvalidOperationException("session_busy");
                 grant = value.Snapshot(); localEpoch = value.epoch; window = null; process = 0;
-                consumed.Clear(); approvals.Clear(); actions = 0; reviewing = false; LastReason = "active";
+                consumed.Clear(); approvals.Clear(); actions = 0; reviewing = false; connectionInterrupted = false; LastReason = "active";
                 Input.Start(localEpoch);
             }
         }
@@ -59,7 +63,7 @@ namespace EightWest.Desktop
         {
             lock (sync)
             {
-                if (grant == null || grant.contract != DesktopContract.ControlVersion || grant.expires_at <= now || reviewing) return "inactive";
+                if (grant == null || grant.contract != DesktopContract.ControlVersion || grant.expires_at <= now || reviewing || connectionInterrupted) return "inactive";
                 if (action == null || action.contract != grant.contract || action.session_id != grant.session_id || action.task_id != grant.task_id
                     || action.epoch != localEpoch || !DesktopContract.IsId(action.action_id) || action.kind != "select"
                     || action.review_decision != "ordinary" || action.text != null || action.url != null || action.key != null
@@ -82,7 +86,7 @@ namespace EightWest.Desktop
             {
                 previous = grant;
                 Input.Release();
-                grant = null; localEpoch = null; reviewing = false; approvals.Clear(); LastReason = reason;
+                grant = null; localEpoch = null; reviewing = false; connectionInterrupted = false; approvals.Clear(); LastReason = reason;
             }
             Stopped?.Invoke(previous, reason);
         }
@@ -91,7 +95,7 @@ namespace EightWest.Desktop
         {
             lock (sync)
             {
-                if (grant == null || grant.contract != DesktopContract.ControlVersion || grant.expires_at <= now || reviewing) return "inactive";
+                if (grant == null || grant.contract != DesktopContract.ControlVersion || grant.expires_at <= now || reviewing || connectionInterrupted) return "inactive";
                 if (action == null || action.contract != grant.contract || action.session_id != grant.session_id || action.task_id != grant.task_id
                     || action.epoch != localEpoch || !DesktopContract.IsId(action.action_id) || action.kind != "launch"
                     || action.review_decision != "ordinary" || !DesktopContract.IsApplication(action.text) || action.url == null
@@ -109,7 +113,7 @@ namespace EightWest.Desktop
 
         public bool CanObserve(long now)
         {
-            lock (sync) return grant != null && !reviewing && grant.expires_at > now;
+            lock (sync) return grant != null && !reviewing && !connectionInterrupted && grant.expires_at > now;
         }
 
         public bool Matches(DesktopGrant expected)
@@ -117,13 +121,34 @@ namespace EightWest.Desktop
             lock (sync) return expected != null && grant != null && grant.session_id == expected.session_id
                 && grant.task_id == expected.task_id && localEpoch == expected.epoch;
         }
+        // A failed read/presence request is not a task cancellation. Retain its
+        // identity and deadline, release physical control, and wait for the
+        // existing lease endpoint to confirm this exact still-active grant.
+        public bool InterruptConnection(DesktopGrant expected)
+        {
+            lock (sync)
+            {
+                if (!Matches(expected)) return false;
+                connectionInterrupted = true; connectionRevision++; Input.Pause(localEpoch); return true;
+            }
+        }
+        public bool RestoreConnection(DesktopGrant expected, long now, long revision)
+        {
+            lock (sync)
+            {
+                if (!Matches(expected) || grant.expires_at <= now || revision != connectionRevision) return false;
+                connectionInterrupted = false;
+                if (!reviewing) Input.Resume(localEpoch);
+                return true;
+            }
+        }
         public void BeginHumanReview() { lock (sync) { if (grant != null) { reviewing = true; Input.Pause(localEpoch); } } }
         public void EndHumanReview()
         {
             lock (sync)
             {
                 reviewing = false;
-                if (grant != null) Input.Resume(localEpoch);
+                if (grant != null && !connectionInterrupted) Input.Resume(localEpoch);
             }
         }
 
@@ -145,6 +170,7 @@ namespace EightWest.Desktop
         private string ValidateLocked(DesktopAction a, DesktopObservation o, long now, bool review, string reviewedObservationId = null)
         {
             if (grant == null || grant.expires_at <= now) return "inactive";
+            if (connectionInterrupted) return "connection_interrupted";
             if (reviewing) return "human_review_pending";
             if (a == null || a.contract != grant.contract || !DesktopContract.IsId(a.action_id)
                 || a.session_id != grant.session_id || a.task_id != grant.task_id || a.epoch != localEpoch)
@@ -289,7 +315,7 @@ namespace EightWest.Desktop
         {
             lock (sync)
             {
-                if (grant == null || reviewing || grant.expires_at <= now || epoch != localEpoch || !Input.CanInject(epoch)) return false;
+                if (grant == null || reviewing || connectionInterrupted || grant.expires_at <= now || epoch != localEpoch || !Input.CanInject(epoch)) return false;
                 inject(); return true;
             }
         }

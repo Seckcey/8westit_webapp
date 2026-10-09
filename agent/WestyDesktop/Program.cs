@@ -10,6 +10,12 @@ namespace EightWest.Desktop
         [STAThread]
         private static void Main(string[] args)
         {
+            if (args != null && args.Length == 1 && args[0] == "--desktop-read")
+            {
+                if (Environment.UserInteractive && DesktopObserver.IsOrdinaryProcess(Process.GetCurrentProcess().Id))
+                    DesktopReadProcess.Serve(DesktopReadWorker.Read);
+                return;
+            }
             if (!CompanionLaunch.TryParse(args, out var show)) return;
             try
             {
