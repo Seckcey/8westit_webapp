@@ -214,6 +214,15 @@ namespace EightWest.Desktop
         public long observed_at { get; set; }
         public DesktopWindow[] windows { get; set; }
     }
+    // The answer to one windows request whose read could not run (observation_busy,
+    // observation_timeout or observation_cancelled). Never an empty inventory: it has no
+    // id, windows or titles, so no selection or launch can bind to it.
+    public sealed class DesktopWindowsUnavailable
+    {
+        public bool available => false;
+        public string reason { get; set; }
+        public long observed_at { get; set; }
+    }
 
     public class DesktopObservation
     {

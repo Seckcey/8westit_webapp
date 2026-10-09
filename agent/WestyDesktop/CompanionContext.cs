@@ -294,11 +294,27 @@ namespace EightWest.Desktop
                 expected = gate.Grant;
                 if (reply.windows)
                 {
-                    var inventory = await observer.InventoryAsync(gate);
-                    if (!gate.Matches(expected)) return;
-                    lastInventory = inventory;
-                    await transport.Send("windows", new { task_id = expected.task_id, epoch = expected.epoch,
-                        request_id = reply.observation_request_id, inventory = lastInventory }, shutdown.Token);
+                    object answer;
+                    try
+                    {
+                        var inventory = await observer.InventoryAsync(gate);
+                        if (!gate.Matches(expected)) return;
+                        lastInventory = inventory; answer = inventory;
+                    }
+                    // A read that could not run answers this one current request truthfully:
+                    // never an empty list, and lastInventory is left as it was.
+                    catch (InvalidOperationException error) when (DesktopActionPreparation.ReadFailure(error) != null && gate.Matches(expected))
+                    { answer = new DesktopWindowsUnavailable { reason = DesktopActionPreparation.ReadFailure(error), observed_at = DesktopContract.Now }; }
+                    try
+                    {
+                        await transport.Send("windows", new { task_id = expected.task_id, epoch = expected.epoch,
+                            request_id = reply.observation_request_id, inventory = answer }, shutdown.Token);
+                    }
+                    // A server without this form refuses it once; its request then expires as
+                    // before. That is not a logout, and nothing is resent.
+                    catch (InvalidOperationException error) when (answer is DesktopWindowsUnavailable && error.Message == "invalid_inventory") { }
+                    if (answer is DesktopWindowsUnavailable && !exiting)
+                        status.Text = "The window list could not be read yet. Westy can request it again. Take control or Stop remains available.";
                 }
                 if (reply.observe)
                 {
