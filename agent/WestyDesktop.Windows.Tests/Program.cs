@@ -2,12 +2,14 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using EightWest.Desktop;
 
@@ -171,8 +173,71 @@ internal static class Program
             stop();
         }
         finally { Marshal.FreeHGlobal(memory); }
+        ReadSlotRefusals(assembly, gate, start, stop);
         Console.WriteLine("PASS " + assertions + " Windows production explicit takeover assertions (no injected OS input)");
         return 0;
+    }
+
+    // Leading arguments; optional trailing parameters keep their defaults.
+    private static object[] Arguments(MethodBase method, params object[] given)
+        => method.GetParameters().Select((parameter, i) => i < given.Length ? given[i] : Type.Missing).ToArray();
+    private static object Property(object value, string name) => value.GetType().GetProperty(name).GetValue(value);
+    // Production async methods run from the thread pool, so their awaits never
+    // need this STA thread's message loop. Each wait is bounded.
+    private static object Await(Func<object> start)
+    {
+        Task inner = null;
+        Check(Task.Run(() => { inner = (Task)start(); }).Wait(10000) && inner.Wait(10000), "production call completes within its bound");
+        return Property(inner, "Result");
+    }
+
+    // A synthetic read holds the production read slot, so no accessibility
+    // provider is read. The busy slot must give an honest unavailable view and
+    // a refused pre-claim receipt; no input is sent.
+    private static void ReadSlotRefusals(Assembly assembly, object gate, Action start, Action stop)
+    {
+        var observerType = assembly.GetType("EightWest.Desktop.DesktopObserver", true);
+        var observer = Activator.CreateInstance(observerType, new object[] { 300 });
+        var reads = observerType.GetField("Reads", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(observer);
+        var run = reads.GetType().GetMethod("Run").MakeGenericMethod(typeof(bool));
+        var hold = new ManualResetEventSlim(); var holding = new ManualResetEventSlim();
+        var blocking = Task.Run(() => (Task)run.Invoke(reads, new object[] {
+            new Func<Func<bool>, bool>(allowed => { holding.Set(); return hold.Wait(10000); }), new Func<bool>(() => true) }));
+        Check(holding.Wait(5000), "fixture read holds the production read slot");
+        var choiceType = assembly.GetType("EightWest.Desktop.WindowChoice", true);
+        var target = Activator.CreateInstance(choiceType);
+        var process = Process.GetCurrentProcess().Id;
+        choiceType.GetProperty("Handle").SetValue(target, new IntPtr(123));
+        choiceType.GetProperty("ProcessId").SetValue(target, process);
+        choiceType.GetProperty("Application").SetValue(target, "notepad");
+        try
+        {
+            start();
+            var observe = observerType.GetMethod("ObserveAsync");
+            var view = Await(() => observe.Invoke(observer, Arguments(observe, target, true, gate)));
+            Check(!(bool)Property(view, "available") && (string)Property(view, "reason") == "observation_busy"
+                && Property(view, "image_png") == null && ((Array)Property(view, "elements")).Length == 0,
+                "a held read slot answers observe with an unavailable view carrying no pixels or elements");
+            Check((string)Property(view, "window") == "123" && (int)Property(view, "process_id") == process
+                && (string)Property(view, "application") == "notepad", "the unavailable view keeps the target identity");
+            var executorType = assembly.GetType("EightWest.Desktop.DesktopInputExecutor", true);
+            var create = executorType.GetConstructors()[0];
+            var executor = create.Invoke(Arguments(create, gate, observer));
+            var actionType = assembly.GetType("EightWest.Desktop.DesktopAction", true);
+            var action = Activator.CreateInstance(actionType);
+            var grant = Property(gate, "Grant");
+            foreach (var name in new[] { "contract", "session_id", "task_id", "epoch" })
+                actionType.GetProperty(name).SetValue(action, Property(grant, name));
+            actionType.GetProperty("action_id").SetValue(action, Guid.NewGuid().ToString("N"));
+            actionType.GetProperty("kind").SetValue(action, "click");
+            actionType.GetProperty("expires_at").SetValue(action, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 20);
+            var execute = executorType.GetMethod("Execute");
+            var receipt = Await(() => execute.Invoke(executor, new object[] { target, action, null }));
+            Check((string)Property(receipt, "state") == "refused" && (string)Property(receipt, "reason") == "observation_busy",
+                "a read-slot failure before the claim returns a refused receipt instead of leaving the action claimed");
+        }
+        finally { stop(); hold.Set(); }
+        try { blocking.Wait(5000); } catch (AggregateException) { /* The fixture read itself timed out, as intended. */ }
     }
 
     private static void Child(string name, string action)

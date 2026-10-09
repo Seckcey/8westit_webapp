@@ -83,12 +83,20 @@ namespace EightWest.Desktop
         {
             var result = new DesktopResult { contract = action.contract, session_id = action.session_id, task_id = action.task_id,
                 epoch = action.epoch, action_id = action.action_id, state = "refused", finished_at = DesktopContract.Now };
-            // Fresh facts verify the old observation's geometry; never silently reinterpret
-            // coordinates against a moved/resized window or different page.
-            var fresh = await observer.ObserveAsync(target, false, gate);
-            if (!fresh.available || !SessionGate.SameReviewedTarget(previous, fresh, action))
-            { result.reason = fresh.reason ?? "target_changed"; return result; }
-            var review = await ReviewRequired(action, fresh);
+            DesktopObservation fresh; bool review;
+            try
+            {
+                // Fresh facts verify the old observation's geometry; never silently reinterpret
+                // coordinates against a moved/resized window or different page.
+                fresh = await observer.ObserveAsync(target, false, gate);
+                if (!fresh.available || !SessionGate.SameReviewedTarget(previous, fresh, action))
+                { result.reason = fresh.reason ?? "target_changed"; return result; }
+                review = await ReviewRequired(action, fresh);
+            }
+            // A bounded read failure before the claim is a truthful refusal. It
+            // never escapes to leave the server action claimed with no receipt.
+            catch (Exception error) when (DesktopActionPreparation.ReadFailure(error) != null)
+            { result.reason = error.Message; return result; }
             var reason = action.contract == DesktopContract.ControlVersion
                 ? gate.ClaimReviewed(action, previous, fresh, DesktopContract.Now, review)
                 : gate.Claim(action, previous, DesktopContract.Now, review);
