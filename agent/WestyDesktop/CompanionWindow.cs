@@ -15,30 +15,30 @@ namespace EightWest.Desktop
             Dock = DockStyle.Fill, Padding = new Padding(8), FlatStyle = FlatStyle.Flat };
         internal readonly Button StopControl = new Button { Text = "Stop computer control", AutoSize = true,
             Dock = DockStyle.Fill, Padding = new Padding(8), Visible = false, FlatStyle = FlatStyle.Flat };
-        private readonly Image avatar;
+        private readonly Image brandLogo;
         private bool placed;
 
         internal CompanionWindow()
         {
-            Text = "Milepost — Westy";
+            Text = "Westy Companion";
             AutoScaleMode = AutoScaleMode.Dpi;
             ClientSize = new Size(420, 640); MinimumSize = new Size(360, 480);
             StartPosition = FormStartPosition.Manual;
             Font = new Font("Segoe UI", 10);
             BackColor = Color.FromArgb(18, 29, 43); ForeColor = Color.FromArgb(235, 240, 245);
-            using (var source = typeof(CompanionWindow).Assembly.GetManifestResourceStream("EightWest.Desktop.WestyAvatar.png"))
-                if (source != null) { using (var image = Image.FromStream(source)) avatar = new Bitmap(image); }
+            using (var source = typeof(CompanionWindow).Assembly.GetManifestResourceStream("EightWest.Desktop.WestyLogo.png"))
+                if (source != null) { using (var image = Image.FromStream(source)) brandLogo = new Bitmap(image); }
             using (var source = typeof(CompanionWindow).Assembly.GetManifestResourceStream("EightWest.Desktop.Westy.ico"))
                 if (source != null) { using (var icon = new Icon(source)) Icon = (Icon)icon.Clone(); }
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            var header = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(14, 10, 8, 8), WrapContents = false };
-            header.Controls.Add(new PictureBox { Image = avatar, SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(44, 44), Margin = new Padding(0, 0, 10, 0) });
-            header.Controls.Add(new Label { Text = "Westy", AutoSize = true, Font = new Font("Segoe UI Semibold", 17), Margin = new Padding(0, 2, 10, 0) });
-            header.Controls.Add(new Label { Text = "Milepost support", AutoSize = true, ForeColor = Color.FromArgb(160, 178, 196), Margin = new Padding(0, 12, 0, 0) });
+            var header = new Panel { Dock = DockStyle.Fill, Padding = new Padding(14, 8, 14, 8) };
+            header.Controls.Add(new PictureBox { Name = "westy-brand-logo", Image = brandLogo,
+                AccessibleName = "Westy Companion — 8 West IT", AccessibleRole = AccessibleRole.Graphic,
+                SizeMode = PictureBoxSizeMode.Zoom, Dock = DockStyle.Fill, TabStop = false });
             var welcome = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(26), ColumnCount = 1, RowCount = 4 };
             welcome.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             welcome.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
@@ -75,7 +75,7 @@ namespace EightWest.Desktop
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { avatar?.Dispose(); Icon?.Dispose(); }
+            if (disposing) { brandLogo?.Dispose(); Icon?.Dispose(); }
             base.Dispose(disposing);
         }
     }
