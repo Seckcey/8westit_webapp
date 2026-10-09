@@ -160,11 +160,16 @@ revision counts above are not a new version 5 retention readback.
 
 The implementation PR's final selected CI checks passed before merge. Separately,
 [main CI run 37893767578](https://github.com/Seckcey/8westit_webapp/actions/runs/37893767578)
-at `9d634aa5a100278d2d453715fd05cf4e63335706` was cancelled after the Westy browser
-Chromium installation stalled, and its CI gate consequently failed.
+at `9d634aa5a100278d2d453715fd05cf4e63335706` initially exceeded its 20-minute limit
+during the Westy browser Chromium apt installation; the job was cancelled and
+its CI gate consequently failed. This was an installation timeout, not an
+executed contract-test failure. Attempt 2 of that same run completed successfully
+on October 9, 2026 at **12:07:14 AM Pacific** (`2026-10-09T07:07:14Z`). The targeted
+retry retained the 11 previously successful jobs and reran only the browser job
+and CI gate, which both passed (`113710777780` and `113711177078`, respectively).
 [Mobile run 37893767564](https://github.com/Seckcey/8westit_webapp/actions/runs/37893767564)
-passed at that same commit. Main CI is not recorded as green; the coordinator
-owns reconciliation of that separate receipt.
+also passed at that same commit. The final main CI and mobile receipts are green;
+the first attempt remains part of the run's history.
 
 Focused validation on October 8, 2026 passed **58 checks** (29 model/storage/
 merge, 14 Worker/API/MCP and 15 Chromium browser checks), plus the production
