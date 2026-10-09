@@ -88,8 +88,9 @@ static policy/inventory check passed. Both runtimes confirmed the actual four
 closed values and the unchanged validator's exact "Private acceptance signing
 is DISABLED." refusal. The resulting policy matches the original pre-activation
 bytes exactly; all 210 Milepost and 60 Safeharbor inventory rows are unchanged.
-No workflow, payload/runtime suite, signing, provider or production operation was
-repeated for closure.
+The unchanged payload/runtime suites were not repeated locally. No signing
+workflow, manual retry, provider request or production operation was performed
+for closure. Ordinary GitHub CI is reported separately.
 
 Safeharbor's `d35c657a` consumer was deployed first, with its original report
 schedule restored. Milepost's `f068406c` producer followed in successful
