@@ -13,4 +13,5 @@ test('actual device projection keeps computers separate', () => {
     cwd: path.resolve(__dirname, '../..'), encoding: 'utf8'
   });
   assert.match(result, /3 actual device projection clock checks passed/);
+  assert.match(result, /5 actual diagnostic time and tenant-isolation checks passed/);
 });

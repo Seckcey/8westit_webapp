@@ -77,6 +77,7 @@ or live provider configuration change is part of this implementation task.
 
 Run `php portal/tests/computer_clock_test.php`,
 `node --test tests/repo/computer_clock.test.js`,
+`php portal/tests/computer_clock_projection_test.php`,
 `php portal/tests/inventory_test.php`, and
 `pwsh -File agent/EightWestAgent.Tests/ComputerClock.Tests.ps1`.
 Build `agent/EightWestAgent/EightWestAgent.csproj` in Release configuration.
@@ -84,3 +85,10 @@ The synthetic checks cover UTC, Windows and IANA zones, half-hour offsets, both
 DST boundaries and the repeated fall hour, different selected computers,
 unknown/malformed/stale/skewed evidence, server-zone independence, and legacy
 inventory. No endpoint clock/timezone or production data is changed by these tests.
+
+The actual device projection and diagnostics driver run in a disposable config
+copy and SQLite memory database. A different tenant is refused before the
+inventory query; missing inventory remains unknown. Technician diagnostics
+receive a deterministic current-time context and localized alert-opened times.
+Their fixed system prompt, approval fingerprint, dispatch, and UTC history are
+unchanged. The existing diagnostics and workflow-driver suites remain required.

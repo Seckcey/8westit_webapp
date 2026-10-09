@@ -34,3 +34,21 @@ if($second['computer_time']!==null||$second['reference']===$device['reference'])
 $stale=mp_cp_device_projection($row,$scope,'synthetic-only',$now+28801);
 if($stale['computer_time']!==null)throw new RuntimeException('Stale clock exposed');
 echo "3 actual device projection clock checks passed\n";
+require $root.'/lib/westy_diag_driver.php';
+$pdo=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+$pdo->exec('CREATE TABLE agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,is_archived INTEGER,hostname TEXT,display_name TEXT,os_name TEXT,os_version TEXT,agent_version TEXT,last_user TEXT,capabilities_json TEXT)');
+$pdo->exec("INSERT INTO agents VALUES(1,1,0,'fixture','Fixture','Windows','','','','[]')");
+// No inventory table exists yet: a different tenant must exit before any inventory read.
+if(diag_load_agent($pdo,2,1)!==null)throw new RuntimeException('Wrong tenant reached inventory');
+$pdo->exec('CREATE TABLE inventory(agent_id INTEGER PRIMARY KEY,data_json TEXT,updated_at TEXT)');
+if(diag_load_agent($pdo,1,1)['computer_time']!==null)throw new RuntimeException('Missing inventory inherited a zone');
+$current=time();$raw['observed_at']=gmdate('Y-m-d\TH:i:s\Z',$current);
+$raw['utc_offset_seconds']=(new DateTimeZone('America/Los_Angeles'))->getOffset(new DateTimeImmutable('@'.$current));
+$pdo->prepare('INSERT INTO inventory VALUES(?,?,?)')->execute([1,json_encode(['computer_clock'=>$raw]),gmdate('Y-m-d H:i:s',$current)]);
+$agent=diag_load_agent($pdo,1,1);
+if($agent['computer_time']['timezone']!=='America/Los_Angeles')throw new RuntimeException('Scoped diagnostic zone missing');
+$context=westy_diag_device_context($agent,[['severity'=>'warning','status'=>'open','message'=>'Synthetic alert','opened_at'=>'2026-11-01 09:30:00']]);
+if(!str_contains($context,'2026-11-01 01:30:00 -08:00 (America/Los_Angeles)'))throw new RuntimeException('Alert time not localized');
+$unknown=westy_diag_device_context(['id'=>2],[]);
+if(!str_contains($unknown,'computer timezone unavailable'))throw new RuntimeException('Diagnostic UTC fallback missing');
+echo "5 actual diagnostic time and tenant-isolation checks passed\n";
