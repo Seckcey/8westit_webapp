@@ -1,10 +1,25 @@
 # Westy 1.26.14 native candidate review
 
-Status on October 9, 2026: the W3 native slice and W7 lifecycle correction have
-reviewed source and focused local Windows checks. The final backend
-observation-routing correction is reviewed; PHP lint and its focused MySQL check
-pass. Normal GitHub CI, release and signing,
-installation and laptop acceptance remain pending.
+Current release status on October 9, 2026: Claude's reviewed companion and
+backend corrections passed focused checks and normal GitHub integration. The
+compatible Milepost, Safeharbor and ID catalog runtimes are deployed. Private
+Full 1.26.14 is signed, independently verified and delivered to Downloads on
+8WV-FRANKIE. PR #670 closes its temporary signing authorization; the repository
+remains private. Frankie reports installing it and failing live browser and
+Notepad acceptance: browser inspection was unavailable, and Notepad failed at
+window inventory before launch. The release is not accepted and no all-clear
+is claimed. The sections below preserve earlier source-review checkpoints;
+the final release and delivery evidence appears at the end.
+
+Read-only incident evidence places one native HTTP 503 immediately before the
+Notepad task stopped with `connection_lost`; no observation request was recorded
+for that task. The browser attempt completed after `desktop_open` without a
+window-inventory call. These are distinct failure paths. An isolated Windows
+fixture also reproduced a UI Automation read retaining the shared read slot
+after timeout; that defect is not proven to have caused either owner attempt.
+The existing Astra Max repair worker is correcting measured native failures
+and adding bounded content-free tool-availability diagnostics. Source checks
+and signing of 1.26.14 do not establish working control on the laptop.
 
 Claude task T-20261009-03-westy-next-release-control W3 authored three commits
 over `220dfcde11b186c85529f6706c1082c7683c5084`, ending at
