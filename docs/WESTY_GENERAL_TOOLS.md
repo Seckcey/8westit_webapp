@@ -100,6 +100,15 @@ explicit **Stop** control to end it. Windows lock/logoff, secure desktops, accou
 and device authorization, and elevation boundaries remain enforced. A changed
 foreground window requires fresh target selection; old coordinates are not reused.
 
+After a slow independent review, native preflight captures the target again and
+checks its fresh age and unchanged identity/geometry. The original reviewed
+observation is never retimed or replaced. A valid action classified as needing
+human approval reaches the existing exact-action dialog; input still requires
+the final fresh, one-use claim with matching approval fingerprint, expiry and
+Stop checks. The production preparation path passes 238 synthetic desktop
+contract assertions and a clean net48 build. These are source checks; the real
+browser/native application acceptance and a new signed package remain pending.
+
 Only explicit native Stop/takeover pauses future computer requests. A completed
 or refused desktop task, unknown desktop result, expired task, or bounded UI
 Automation read failure does not turn on the persistent “Resume computer checks”

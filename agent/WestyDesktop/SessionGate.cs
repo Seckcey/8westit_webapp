@@ -207,14 +207,24 @@ namespace EightWest.Desktop
         // A slow independent review does not lengthen observation freshness. The
         // native caller captures again, compares the exact reviewed target, then
         // claims using the NEW capture's age. Neither capture is rewritten.
+        public string ValidateReviewed(DesktopAction action, DesktopObservation reviewed, DesktopObservation fresh, long now, bool review)
+        {
+            lock (sync) return ValidateReviewedLocked(action, reviewed, fresh, now, review);
+        }
+
+        private string ValidateReviewedLocked(DesktopAction action, DesktopObservation reviewed, DesktopObservation fresh, long now, bool review)
+        {
+            if (action?.contract != DesktopContract.ControlVersion || reviewed == null || !reviewed.available || reviewed.sensitive
+                || reviewed.observation_id != action.observation_id || fresh == null || fresh.observation_id == reviewed.observation_id
+                || fresh.observed_at < reviewed.observed_at || !SameReviewedTarget(reviewed, fresh)) return "target_changed";
+            return ValidateLocked(action, fresh, now, review, reviewed.observation_id);
+        }
+
         public string ClaimReviewed(DesktopAction action, DesktopObservation reviewed, DesktopObservation fresh, long now, bool review)
         {
             lock (sync)
             {
-                if (action?.contract != DesktopContract.ControlVersion || reviewed == null || !reviewed.available || reviewed.sensitive
-                    || reviewed.observation_id != action.observation_id || fresh == null || fresh.observation_id == reviewed.observation_id
-                    || fresh.observed_at < reviewed.observed_at || !SameReviewedTarget(reviewed, fresh)) return "target_changed";
-                var reason = ValidateLocked(action, fresh, now, review, reviewed.observation_id);
+                var reason = ValidateReviewedLocked(action, reviewed, fresh, now, review);
                 if (reason != null) return reason;
                 consumed.Add(action.action_id); approvals.Remove(action.Fingerprint()); actions++;
                 return null;

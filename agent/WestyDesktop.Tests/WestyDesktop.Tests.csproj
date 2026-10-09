@@ -4,6 +4,7 @@
     <Compile Include="../WestyDesktop/Contract.cs" Link="Contract.cs" />
     <Compile Include="../WestyDesktop/WireValidation.cs" Link="WireValidation.cs" />
     <Compile Include="../WestyDesktop/SessionGate.cs" Link="SessionGate.cs" />
+    <Compile Include="../WestyDesktop/DesktopActionPreparation.cs" Link="DesktopActionPreparation.cs" />
     <Compile Include="../WestyDesktop/CompanionLaunch.cs" Link="CompanionLaunch.cs" />
     <Compile Include="../WestyDesktop/BrowserAddress.cs" Link="BrowserAddress.cs" />
     <Compile Include="../WestyDesktop/PairingLifetime.cs" Link="PairingLifetime.cs" />
