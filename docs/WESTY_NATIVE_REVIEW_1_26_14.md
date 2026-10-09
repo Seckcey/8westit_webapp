@@ -2,7 +2,8 @@
 
 Status on October 9, 2026: the W3 native slice and W7 lifecycle correction have
 reviewed source and focused local Windows checks. The final backend
-observation-routing correction is reviewed and PHP lint passes; database CI remains pending. Release, signing,
+observation-routing correction is reviewed; PHP lint and its focused MySQL check
+pass. Normal GitHub CI, release and signing,
 installation and laptop acceptance remain pending.
 
 Claude task T-20261009-03-westy-next-release-control W3 authored three commits
@@ -155,9 +156,24 @@ after unavailable or expired window-list requests.
 
 PHP lint passed for desktop_service.php, desktop_control_v2.php,
 desktop_native.php and desktop_control_v2_mysql_test.php at that exact source.
-The affected MySQL CI still must execute before normal integration. Native
+The focused CI-form fixture subsequently passed on the selected narrow source
+`57ef325b505bed64f7a4bd6ae2a6b08bed5fc7f8`: 344 desktop-control assertions,
+including the chained authority, shell and terminal checks. It used verified
+Coastline PHP 8.3.6, MySQL 8.0.46 and a genuine no-swap tmpfs with synthetic data;
+the two isolated containers were stopped and removed. Normal GitHub CI remains
+a separate integration gate. Native
 source is unchanged from the five passing W7 checks and those checks are not
 repeated. The pre-existing short NULL-metadata interval can return invalid_request
 instead of observation_stale; both dispatch no action. This patch preserves that
 existing behavior and the current idempotency contract. No new guard, historical
 job change, production deployment or device acceptance is implied.
+
+The version-only source is frozen at
+`8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6`: Agent 1.26.14, Companion 0.1.10
+and MSI 1.26.14.0. Exactly twelve version/fallback/assertion files changed;
+the seven existing Node fixtures passed 83 tests. The superintendent reviewed
+the full literal-only diff and integrated it unchanged. This functional source
+excludes the separate employee activation; its preserved device-role constant
+is the deployed pre-feature baseline. A new private controller, matching
+backend deployment and signing remain pending. The existing backup is accepted
+and Frank retains installation and live acceptance.
