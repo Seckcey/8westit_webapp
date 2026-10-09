@@ -88,6 +88,11 @@ namespace EightWest.Desktop
             launchTimer.Tick += (s, e) => { if (instance.TakeShowRequest()) ShowChat(); }; launchTimer.Start();
             connectionTimer.Tick += async (s, e) => await CheckConnection(); connectionTimer.Start();
             if (show) ShowChat();
+            // Every launch, including the hidden --background logon start, makes one ordinary
+            // Connect through the agent broker, exactly as the button does. Only the person's
+            // own signed-in portal session in this window binds it; without one the portal shows
+            // its sign-in here. A failure shows Reconnect. Nothing is retried.
+            _ = Connect();
         }
         private async Task CheckLease()
         {
@@ -204,6 +209,11 @@ namespace EightWest.Desktop
             var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "8WestIT", "Westy", "WebView", Process.GetCurrentProcess().SessionId.ToString());
             Directory.CreateDirectory(profile);
+            // A --background start connects before the chat window was ever shown, when it and
+            // its panels have no window handles. WinForms would then create the WebView2 control
+            // under its message-only parking window, a parent WebView2 documents as never
+            // visible. Create the hidden window's own handles first; nothing is shown or focused.
+            CreateHandles(chat.Content);
             web = new WebView2 { Dock = DockStyle.Fill };
             chat.Content.Controls.Add(web); web.BringToFront();
             var environment = await CoreWebView2Environment.CreateAsync(null, profile);
@@ -249,6 +259,13 @@ namespace EightWest.Desktop
                 }
             };
             web.CoreWebView2.Navigate(portal.AbsoluteUri);
+        }
+        // Parent before child, so each handle is created inside its real (hidden) parent.
+        private static void CreateHandles(Control control)
+        {
+            if (control == null || control.IsHandleCreated) return;
+            CreateHandles(control.Parent);
+            _ = control.Handle;
         }
 
         private async Task Poll()
