@@ -1,7 +1,20 @@
 # Suite task calendar
 
-Calendar candidate for the existing [private shared board](https://eight-west-suite-backlog.sugarydaisy2.chatgpt.site).
-Publication and signed-in acceptance are reported separately from source validation.
+The calendar is published on the existing [private shared board](https://eight-west-suite-backlog.sugarydaisy2.chatgpt.site).
+Site version 4 deployed successfully on October 8, 2026 at 7:15:48 PM Pacific
+(`2026-10-09T02:15:48.690535Z`). Native Site source is
+`da9643f74eb9c49948160f6a732c0331b6f3b8a3`; deployment is
+`appgdep_6ac84e4a7e288191942bbe2d619b7e9d`. PR #643 merged as
+`c700d25f5adef70e7157e1545c83e7b77c133fbf`, retaining the tested package tree
+`1660306d2d0e24cf1085da4d5cab049d48bfccc5`.
+
+The private audience remains one owner, no editors or external visitors, and no
+scheduled jobs. All 22 revision identities read before publication remained
+among 31 afterward; newer owner activity was retained. Native row reads truncate
+most plan JSON values, so complete latest task contents and signed-in scheduling
+acceptance are not claimed from those reads. The worker issued no live plan or
+date write and returned the publication lane after sending the superintendent
+the Site link and usage instructions.
 
 ## Use the calendar
 
@@ -33,7 +46,10 @@ also provides two narrow tools through the existing Site's private plugin:
 | `list_tasks` | Read task IDs, names, apps, owners, progress, priorities, dates, timezone and current revision. Optional app, status, date range and unscheduled filters. App filters include related apps just as the UI does. |
 | `schedule_task` | Set, reschedule or clear one existing task's date. Requires taskId, scheduledDate, expectedRevision and a UUID operationId. |
 
-After publication, use the native Site plugin returned by Sites. If needed, open
+Use the native **8 West IT 365 · Suite backlog** plugin provisioned by Sites
+(`plugin_asdk_app_sites_a136a781ecc481919d5191d9e5be79a4`). The original request
+chat displayed its Install/Connect suggestion once; installed or connected
+access has not yet been verified. If needed, open
 **Plugins → Personal → Created by you**, select the Site plugin and choose
 **Install** or **Connect**. Use the same owner account. No password, token,
 user-ID override, custom OAuth setup or additional public access is needed.
@@ -92,7 +108,7 @@ with synthetic D1 data in a task-specific Coastline container. No laptop,
 provider, installer or production application tests belong to this change.
 
 Validation on October 8, 2026: **54 passed** (27 model/merge/storage, 13
-Worker/API/MCP and 14 browser checks), plus the production build and diff check.
+Worker/API/MCP and 14 browser checks), plus the production build.
 The exact candidate was tested on verified `ssh coastline` in
 `/srv/8west/tests/calendar-01a11e50`; both task QA containers were stopped and
 removed after their outputs were retained. No host port, persistent test volume
