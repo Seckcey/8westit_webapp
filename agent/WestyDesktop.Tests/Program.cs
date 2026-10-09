@@ -125,6 +125,44 @@ internal static class Program
         Check(await Fails(inflight) == "observation_cancelled", "an in-flight read's late result is refused after Stop");
     }
 
+    // A5.3 delivered-versus-verified outcomes are pure decisions over facts.
+    private static void InputOutcomeCases()
+    {
+        string reason;
+        Check(DesktopActionPreparation.InputOutcome("confirmed", "confirmed", out reason) == "executed" && reason == null,
+            "all events delivered and the text read back is executed with no reason");
+        Check(DesktopActionPreparation.InputOutcome("confirmed", "unavailable", out reason) == "executed" && reason == "text_not_confirmed",
+            "delivered input without a readback is executed but text_not_confirmed");
+        Check(DesktopActionPreparation.InputOutcome("confirmed", "mismatch", out reason) == "executed" && reason == "text_mismatch",
+            "a known readback mismatch reports a failed or unverified edit, never success");
+        foreach (var readback in new[] { "confirmed", "unavailable", "mismatch", null })
+        {
+            Check(DesktopActionPreparation.InputOutcome("uncertain", readback, out reason) == "unknown" && reason == "input_not_confirmed",
+                "partial or uncertain delivery stays unknown whatever the readback: " + (readback ?? "none"));
+            Check(DesktopActionPreparation.InputOutcome("stopped", readback, out reason) == "unknown" && reason == "stopped_during_input",
+                "Stop during input stays unknown whatever the readback: " + (readback ?? "none"));
+        }
+        Check(DesktopActionPreparation.InputOutcome("confirmed", null, out reason) == "executed" && reason == null,
+            "an action without typed text keeps its executed receipt");
+        Check(DesktopActionPreparation.Readback(0, 1) == "confirmed" && DesktopActionPreparation.Readback(1, 2) == "confirmed",
+            "a new occurrence of the requested text confirms the edit");
+        Check(DesktopActionPreparation.Readback(0, 0) == "mismatch" && DesktopActionPreparation.Readback(1, 0) == "mismatch"
+            && DesktopActionPreparation.Readback(-1, 0) == "mismatch", "a fully read editor without the requested text is a known mismatch");
+        Check(DesktopActionPreparation.Readback(1, 1) == "unavailable", "text that was already present cannot confirm a new edit");
+        Check(DesktopActionPreparation.Readback(-1, 1) == "unavailable" && DesktopActionPreparation.Readback(0, -1) == "unavailable",
+            "an unread editor never confirms the edit");
+        var requested = "Westy desktop interaction test";
+        Check(DesktopActionPreparation.Occurrences("Westy tttttttttt", requested) == 0
+            && DesktopActionPreparation.Readback(0, DesktopActionPreparation.Occurrences("Westy tttttttttt", requested)) == "mismatch",
+            "the reported repeated-character result is detected as a known mismatch of the requested edit");
+        Check(DesktopActionPreparation.Occurrences(requested, requested) == 1
+            && DesktopActionPreparation.Occurrences("x " + requested + " " + requested, requested) == 2, "occurrences are counted exactly");
+        Check(DesktopActionPreparation.Occurrences("one\r\ntwo\rthree", "one\ntwo\nthree") == 1, "editor line endings compare as typed");
+        Check(DesktopActionPreparation.Occurrences(null, requested) == -1
+            && DesktopActionPreparation.Occurrences(new string('a', DesktopActionPreparation.ReadbackLimit + 1), "a") == -1,
+            "unread or over-limit editor content is never evidence");
+    }
+
     private static async Task ControlRepairCases()
     {
         long clock = 0;
@@ -237,6 +275,7 @@ internal static class Program
         BrowserAddressCases();
         await ControlRepairCases();
         await ReadSlotCases();
+        InputOutcomeCases();
         foreach (var reason in new[] { "native_stop", "user_took_over" })
             Check(CompanionLaunch.PausesNewWork(reason) && CompanionLaunch.StopsAllWork(reason), "explicit control ends all work and pauses new requests: " + reason);
         foreach (var reason in new[] { "stopped", "result_unknown", "support_busy", "action_expired" })

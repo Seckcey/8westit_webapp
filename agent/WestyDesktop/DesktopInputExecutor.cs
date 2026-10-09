@@ -14,15 +14,25 @@ namespace EightWest.Desktop
 {
     internal sealed class DesktopInputExecutor
     {
+        // A newly started target may take this long, within its action's own
+        // expiry, to reach its first input-idle state before input is claimed.
+        private const int ReadinessMilliseconds = 2000;
         private readonly SessionGate gate;
         private readonly DesktopObserver observer;
+        private readonly Func<NativeMethods.Input[], uint> sender;
         private readonly HashSet<ushort> heldKeys = new HashSet<ushort>();
         private readonly HashSet<ushort> heldUnicode = new HashSet<ushort>();
         private readonly object heldSync = new object();
         private string heldEpoch;
         private uint heldMouse;
-        public DesktopInputExecutor(SessionGate gate, DesktopObserver observer)
-        { this.gate = gate; this.observer = observer; gate.Stopped += (g, r) => ReleaseKeys(g?.epoch); }
+        // Every OS input batch, cleanup included, goes through sender. Tests
+        // substitute it to observe batches; production always calls SendInput.
+        public DesktopInputExecutor(SessionGate gate, DesktopObserver observer, Func<NativeMethods.Input[], uint> sender = null)
+        {
+            this.gate = gate; this.observer = observer;
+            this.sender = sender ?? (events => NativeMethods.SendInput((uint)events.Length, events, Marshal.SizeOf(typeof(NativeMethods.Input))));
+            gate.Stopped += (g, r) => ReleaseKeys(g?.epoch);
+        }
         public Task<bool> ReviewRequired(DesktopAction action, DesktopObservation observation)
         {
             return observer.Reads.Run(allowed => !allowed() || RequiresHumanReview(action, observation),
@@ -83,12 +93,19 @@ namespace EightWest.Desktop
         {
             var result = new DesktopResult { contract = action.contract, session_id = action.session_id, task_id = action.task_id,
                 epoch = action.epoch, action_id = action.action_id, state = "refused", finished_at = DesktopContract.Now };
+            // A target still starting up is refused before any claim or input,
+            // and before the fresh view that the claim relies on.
+            if (!await TargetReady(target, action)) { result.reason = "target_not_ready"; return result; }
+            // A typed edit is read back from the same focused editor before and
+            // after typing. Only counts of the requested text leave each read.
+            var typed = action.kind == "type" ? action.text : null;
+            int before = -1, after = -1;
             DesktopObservation fresh; bool review;
             try
             {
                 // Fresh facts verify the old observation's geometry; never silently reinterpret
                 // coordinates against a moved/resized window or different page.
-                fresh = await observer.ObserveAsync(target, false, gate);
+                fresh = await observer.ObserveAsync(target, false, gate, typed, count => before = count);
                 if (!fresh.available || !SessionGate.SameReviewedTarget(previous, fresh, action))
                 { result.reason = fresh.reason ?? "target_changed"; return result; }
                 review = await ReviewRequired(action, fresh);
@@ -101,6 +118,7 @@ namespace EightWest.Desktop
                 ? gate.ClaimReviewed(action, previous, fresh, DesktopContract.Now, review)
                 : gate.Claim(action, previous, DesktopContract.Now, review);
             if (reason != null) { result.reason = reason; return result; }
+            var delivery = "uncertain";
             try
             {
                 switch (action.kind)
@@ -132,20 +150,27 @@ namespace EightWest.Desktop
                         await Chord(action, "CTRL+L"); await Type(action, action.url); await Chord(action, "ENTER"); break;
                     default: throw new InvalidOperationException("unsupported_action");
                 }
-                result.state = "executed";
+                delivery = "confirmed";
             }
-            catch (OperationCanceledException) { result.state = "unknown"; result.reason = "stopped_during_input"; }
-            catch { result.state = "unknown"; result.reason = "input_not_confirmed"; }
+            catch (OperationCanceledException) { delivery = "stopped"; }
+            catch { /* A refused or partially inserted batch is uncertain delivery. */ }
             finally { ReleaseKeys(action.epoch); }
+            var verify = typed != null && delivery == "confirmed";
             // OS acceptance of input is not task completion. The server evaluates the
             // post-action observation; missing observation is returned honestly.
-            return await DesktopActionPreparation.CompleteResult(result, async () =>
+            await DesktopActionPreparation.CompleteResult(result, async () =>
             {
                 // Allow the target's input queue to process the final key-up
                 // before taking a new view; this does not assert completion.
                 await Task.Delay(150);
-                return await observer.ObserveAsync(target, true, gate);
+                return await observer.ObserveAsync(target, true, gate, verify ? typed : null, count => after = count);
             }, () => gate.Grant?.epoch == action.epoch && gate.CanObserve(DesktopContract.Now), () => DesktopContract.Now);
+            // Delivery alone decides the state; a typed edit's readback only
+            // qualifies executed input (A5.3). Uncertain input is never executed.
+            result.state = DesktopActionPreparation.InputOutcome(delivery,
+                typed == null ? null : DesktopActionPreparation.Readback(before, after), out var qualified);
+            result.reason = qualified ?? result.reason;
+            return result;
         }
 
         public async Task<DesktopResult> Select(WindowChoice target, DesktopAction action, DesktopWindowInventory inventory)
@@ -202,37 +227,70 @@ namespace EightWest.Desktop
             return result;
         }
 
-        private async Task Send(DesktopAction action, NativeMethods.Input input)
+        // Readiness, not a delay: WaitForInputIdle returns at once for a process
+        // past its first input-idle state and waits only while a newly started
+        // target is still initializing. It runs off the UI thread, so Stop and
+        // the lease pulse stay live. False only when the bounded wait timed out.
+        private static Task<bool> TargetReady(WindowChoice target, DesktopAction action)
         {
-            // Yield between every OS input event so native Stop/takeover can preempt typing.
+            var remaining = (action.expires_at - DesktopContract.Now) * 1000;
+            // An expired action is refused by its own claim, before any input.
+            if (remaining <= 0) return Task.FromResult(true);
+            var wait = (int)Math.Min(ReadinessMilliseconds, remaining);
+            return Task.Run(() =>
+            {
+                try { using (var process = Process.GetProcessById(target.ProcessId)) return process.WaitForInputIdle(wait); }
+                // No message loop to wait on (a console window), an exited process or
+                // no access: this probe never fails the action. The fresh observation
+                // and per-event checks decide instead.
+                catch (Exception) { return true; }
+            });
+        }
+
+        private async Task Send(DesktopAction action, NativeMethods.Input[] events)
+        {
+            // Yield between every OS input batch so native Stop/takeover can preempt typing.
             await Task.Yield();
             if (action.expires_at <= DesktopContract.Now || !DesktopObserver.IsDefaultDesktop()
                 || NativeMethods.GetForegroundWindow().ToInt64().ToString() != action.window)
                 throw new OperationCanceledException();
+            Inject(action, events);
+        }
+
+        // One SendInput batch under the Stop fence; Windows never interleaves other
+        // input inside it. A partial insert is uncertain delivery: the inserted
+        // downs stay recorded as held, so ReleaseKeys still sends their ups.
+        internal void Inject(DesktopAction action, NativeMethods.Input[] events)
+        {
             if (!gate.InjectIfActive(action.epoch, DesktopContract.Now, () =>
             {
                 lock (heldSync)
                 {
-                    if (NativeMethods.SendInput(1, new[] { input }, Marshal.SizeOf(typeof(NativeMethods.Input))) != 1)
-                        throw new InvalidOperationException("input_refused");
-                    heldEpoch = action.epoch;
-                    if (input.Type == 0)
-                    {
-                        heldMouse |= input.Data.Mouse.Flags & 0x002a;
-                        heldMouse &= ~((input.Data.Mouse.Flags & 0x0054) >> 1);
-                    }
-                    if (input.Type == 1 && input.Data.Keyboard.VirtualKey != 0)
-                    {
-                        if ((input.Data.Keyboard.Flags & 2) == 0) heldKeys.Add(input.Data.Keyboard.VirtualKey);
-                        else heldKeys.Remove(input.Data.Keyboard.VirtualKey);
-                    }
-                    if (input.Type == 1 && (input.Data.Keyboard.Flags & 4) != 0)
-                    {
-                        if ((input.Data.Keyboard.Flags & 2) == 0) heldUnicode.Add(input.Data.Keyboard.Scan);
-                        else heldUnicode.Remove(input.Data.Keyboard.Scan);
-                    }
+                    var inserted = (int)Math.Min(sender(events), (uint)events.Length);
+                    if (inserted > 0) heldEpoch = action.epoch;
+                    for (var i = 0; i < inserted; i++) Track(events[i]);
+                    if (inserted != events.Length) throw new InvalidOperationException("input_refused");
                 }
             })) throw new OperationCanceledException();
+        }
+
+        private void Track(NativeMethods.Input input)
+        {
+            if (input.Type == 0)
+            {
+                heldMouse |= input.Data.Mouse.Flags & 0x002a;
+                heldMouse &= ~((input.Data.Mouse.Flags & 0x0054) >> 1);
+            }
+            if (input.Type == 1 && input.Data.Keyboard.VirtualKey != 0)
+            {
+                if ((input.Data.Keyboard.Flags & 2) == 0) heldKeys.Add(input.Data.Keyboard.VirtualKey);
+                else heldKeys.Remove(input.Data.Keyboard.VirtualKey);
+            }
+            if (input.Type == 1 && (input.Data.Keyboard.Flags & 4) != 0)
+            {
+                if ((input.Data.Keyboard.Flags & 2) == 0) heldUnicode.Add(input.Data.Keyboard.Scan);
+                else heldUnicode.Remove(input.Data.Keyboard.Scan);
+            }
         }
 
         private async Task MouseMove(DesktopAction action, DesktopObservation observation)
@@ -246,47 +304,52 @@ namespace EightWest.Desktop
         }
         private async Task Mouse(DesktopAction a, int x, int y, uint data, uint flags)
         {
-            await Send(a, new NativeMethods.Input { Type = 0, Data = new NativeMethods.InputUnion {
-                Mouse = new NativeMethods.MouseInput { X = x, Y = y, Data = data, Flags = flags, Extra = new UIntPtr(NativeMethods.InputTag) } } });
+            await Send(a, new[] { new NativeMethods.Input { Type = 0, Data = new NativeMethods.InputUnion {
+                Mouse = new NativeMethods.MouseInput { X = x, Y = y, Data = data, Flags = flags, Extra = new UIntPtr(NativeMethods.InputTag) } } } });
         }
-        private async Task Key(DesktopAction a, ushort code, bool up, bool unicode = false)
-        {
-            await Send(a, new NativeMethods.Input { Type = 1, Data = new NativeMethods.InputUnion {
+        internal static NativeMethods.Input KeyEvent(ushort code, bool up, bool unicode)
+            => new NativeMethods.Input { Type = 1, Data = new NativeMethods.InputUnion {
                 Keyboard = new NativeMethods.KeyboardInput { VirtualKey = unicode ? (ushort)0 : code,
-                    Scan = unicode ? code : (ushort)0, Flags = (up ? 2u : 0u) | (unicode ? 4u : 0u), Extra = new UIntPtr(NativeMethods.InputTag) } } });
+                    Scan = unicode ? code : (ushort)0, Flags = (up ? 2u : 0u) | (unicode ? 4u : 0u), Extra = new UIntPtr(NativeMethods.InputTag) } } };
+        // One SendInput batch per character: its down, then its up. A surrogate
+        // pair sends both downs, then both ups, so no code point is split. The
+        // downs, in order, are exactly the requested text.
+        internal static IEnumerable<NativeMethods.Input[]> TextBatches(string text)
+        {
+            for (var i = 0; i < text.Length; i++)
+            {
+                if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+                {
+                    yield return new[] { KeyEvent(text[i], false, true), KeyEvent(text[i + 1], false, true),
+                        KeyEvent(text[i], true, true), KeyEvent(text[i + 1], true, true) };
+                    i++;
+                }
+                else yield return new[] { KeyEvent(text[i], false, true), KeyEvent(text[i], true, true) };
+            }
         }
         private async Task Type(DesktopAction a, string text)
         {
-            foreach (var character in text) { await Key(a, character, false, true); await Key(a, character, true, true); }
+            // Expiry, desktop, foreground and the Stop fence are checked before every character.
+            foreach (var events in TextBatches(text)) await Send(a, events);
         }
         private async Task Chord(DesktopAction a, string chord)
         {
             var codes = DesktopContract.KeyChord(chord) ?? throw new InvalidOperationException("unsupported_key");
-            foreach (var code in codes) await Key(a, code, false);
-            foreach (var code in codes.Reverse()) await Key(a, code, true);
+            foreach (var code in codes) await Send(a, new[] { KeyEvent(code, false, false) });
+            foreach (var code in codes.Reverse()) await Send(a, new[] { KeyEvent(code, true, false) });
         }
         public void ReleaseKeys(string epoch)
         {
             lock (heldSync)
             {
                 if (epoch == null || heldEpoch != epoch) return;
-                foreach (var key in heldKeys.ToArray())
-                {
-                    var input = new NativeMethods.Input { Type = 1, Data = new NativeMethods.InputUnion {
-                        Keyboard = new NativeMethods.KeyboardInput { VirtualKey = key, Flags = 2, Extra = new UIntPtr(NativeMethods.InputTag) } } };
-                    NativeMethods.SendInput(1, new[] { input }, Marshal.SizeOf(typeof(NativeMethods.Input)));
-                }
+                foreach (var key in heldKeys.ToArray()) sender(new[] { KeyEvent(key, true, false) });
                 heldKeys.Clear();
-                foreach (var character in heldUnicode.ToArray())
-                {
-                    var input = new NativeMethods.Input { Type = 1, Data = new NativeMethods.InputUnion {
-                        Keyboard = new NativeMethods.KeyboardInput { Scan = character, Flags = 6, Extra = new UIntPtr(NativeMethods.InputTag) } } };
-                    NativeMethods.SendInput(1, new[] { input }, Marshal.SizeOf(typeof(NativeMethods.Input)));
-                }
+                foreach (var character in heldUnicode.ToArray()) sender(new[] { KeyEvent(character, true, true) });
                 heldUnicode.Clear();
                 // Releasing a possibly held button is cleanup, never a new click.
-                if (heldMouse != 0) NativeMethods.SendInput(1, new[] { new NativeMethods.Input { Type = 0, Data = new NativeMethods.InputUnion {
-                    Mouse = new NativeMethods.MouseInput { Flags = heldMouse << 1, Extra = new UIntPtr(NativeMethods.InputTag) } } } }, Marshal.SizeOf(typeof(NativeMethods.Input)));
+                if (heldMouse != 0) sender(new[] { new NativeMethods.Input { Type = 0, Data = new NativeMethods.InputUnion {
+                    Mouse = new NativeMethods.MouseInput { Flags = heldMouse << 1, Extra = new UIntPtr(NativeMethods.InputTag) } } } });
                 heldMouse = 0;
                 heldEpoch = null;
             }

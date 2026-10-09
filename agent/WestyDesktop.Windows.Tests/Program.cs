@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -174,8 +175,92 @@ internal static class Program
         }
         finally { Marshal.FreeHGlobal(memory); }
         ReadSlotRefusals(assembly, gate, start, stop);
+        InputBatches(assembly, gate, start, stop);
         Console.WriteLine("PASS " + assertions + " Windows production explicit takeover assertions (no injected OS input)");
         return 0;
+    }
+
+    // Stands in for SendInput through the production seam, bound to the
+    // production Input type. It records each batch and inserts at most
+    // insertLimit events. Nothing reaches the operating system.
+    private static readonly List<string> sent = new List<string>();
+    private static int insertLimit = int.MaxValue;
+    private static uint FakeSend<T>(T[] events)
+    {
+        lock (sent) sent.Add(string.Join(" ", events.Select(e => Describe(e))));
+        return (uint)Math.Min(events.Length, insertLimit);
+    }
+    private static Delegate FakeSender(Assembly assembly)
+    {
+        var input = assembly.GetType("EightWest.Desktop.NativeMethods+Input", true);
+        return Delegate.CreateDelegate(typeof(Func<,>).MakeGenericType(input.MakeArrayType(), typeof(uint)),
+            typeof(Program).GetMethod("FakeSend", BindingFlags.NonPublic | BindingFlags.Static).MakeGenericMethod(input));
+    }
+    private static string Describe(object input)
+    {
+        Func<object, string, object> field = (value, name) => value.GetType().GetField(name).GetValue(value);
+        var keyboard = field(field(input, "Data"), "Keyboard");
+        var flags = (uint)field(keyboard, "Flags");
+        var tagged = (uint)field(input, "Type") == 1 && (UIntPtr)field(keyboard, "Extra") == new UIntPtr(NativeMethods.InputTag);
+        return (tagged ? "" : "untagged:") + ((flags & 2) != 0 ? "up:" : "down:")
+            + ((flags & 4) != 0 ? "U+" + ((ushort)field(keyboard, "Scan")).ToString("X4") : "VK" + (ushort)field(keyboard, "VirtualKey"));
+    }
+    private static string Thrown(Action call)
+    {
+        try { call(); return null; }
+        catch (TargetInvocationException error)
+        { return error.InnerException is OperationCanceledException ? "cancelled" : error.InnerException.Message; }
+    }
+
+    // Production key delivery through the SendInput seam: one batch per
+    // character, the Stop fence, and partial-insert cleanup by ReleaseKeys.
+    private static void InputBatches(Assembly assembly, object gate, Action start, Action stop)
+    {
+        var executorType = assembly.GetType("EightWest.Desktop.DesktopInputExecutor", true);
+        var observer = Activator.CreateInstance(assembly.GetType("EightWest.Desktop.DesktopObserver", true), new object[] { 2500 });
+        var executor = executorType.GetConstructors()[0].Invoke(new object[] { gate, observer, FakeSender(assembly) });
+        var batches = executorType.GetMethod("TextBatches", BindingFlags.NonPublic | BindingFlags.Static);
+        var inject = executorType.GetMethod("Inject", BindingFlags.NonPublic | BindingFlags.Instance);
+        var release = executorType.GetMethod("ReleaseKeys");
+        Func<string, Array[]> split = text => ((System.Collections.IEnumerable)batches.Invoke(null, new object[] { text })).Cast<Array>().ToArray();
+        Func<Array, string> shape = batch => string.Join(" ", batch.Cast<object>().Select(Describe));
+        Check(split("Wé💻").Select(shape).SequenceEqual(new[] { "down:U+0057 up:U+0057", "down:U+00E9 up:U+00E9",
+            "down:U+D83D down:U+DCBB up:U+D83D up:U+DCBB" }),
+            "each character is one tagged batch of its down then up; a surrogate pair is both downs then both ups");
+        var requested = "Westy desktop interaction test, 💻!";
+        var downs = split(requested).SelectMany(batch => batch.Cast<object>()).Select(Describe)
+            .Where(e => e.StartsWith("down:U+")).Select(e => (char)Convert.ToUInt16(e.Substring(7), 16)).ToArray();
+        Check(new string(downs) == requested, "the batches' downs reproduce the requested text exactly, once each");
+        var actionType = assembly.GetType("EightWest.Desktop.DesktopAction", true);
+        var action = Activator.CreateInstance(actionType);
+        try
+        {
+            start();
+            var epoch = Property(Property(gate, "Grant"), "epoch");
+            actionType.GetProperty("epoch").SetValue(action, epoch);
+            lock (sent) sent.Clear();
+            insertLimit = int.MaxValue;
+            inject.Invoke(executor, new object[] { action, split("t")[0] });
+            release.Invoke(executor, new object[] { epoch });
+            Check(sent.SequenceEqual(new[] { "down:U+0074 up:U+0074" }),
+                "a character's down and up reach SendInput as one batch and leave nothing held");
+            insertLimit = 1;
+            Check(Thrown(() => inject.Invoke(executor, new object[] { action, split("t")[0] })) == "input_refused",
+                "a partially inserted batch fails as unconfirmed input");
+            insertLimit = int.MaxValue;
+            release.Invoke(executor, new object[] { epoch });
+            Check(sent.Last() == "up:U+0074" && sent.Count == 3, "ReleaseKeys sends the up of a partial batch's inserted down");
+            insertLimit = 3;
+            Check(Thrown(() => inject.Invoke(executor, new object[] { action, split("💻")[0] })) == "input_refused",
+                "a partially inserted surrogate pair fails as unconfirmed input");
+            insertLimit = int.MaxValue;
+            release.Invoke(executor, new object[] { epoch });
+            Check(sent.Last() == "up:U+DCBB" && sent.Count == 5, "ReleaseKeys sends only the still-held down's up");
+            stop();
+            Check(Thrown(() => inject.Invoke(executor, new object[] { action, split("t")[0] })) == "cancelled" && sent.Count == 5,
+                "after Stop the injection fence refuses a batch before SendInput");
+        }
+        finally { insertLimit = int.MaxValue; if ((bool)Property(gate, "Active")) stop(); }
     }
 
     // Leading arguments; optional trailing parameters keep their defaults.
@@ -221,8 +306,8 @@ internal static class Program
             Check((string)Property(view, "window") == "123" && (int)Property(view, "process_id") == process
                 && (string)Property(view, "application") == "notepad", "the unavailable view keeps the target identity");
             var executorType = assembly.GetType("EightWest.Desktop.DesktopInputExecutor", true);
-            var create = executorType.GetConstructors()[0];
-            var executor = create.Invoke(Arguments(create, gate, observer));
+            var executor = executorType.GetConstructors()[0].Invoke(new object[] { gate, observer, FakeSender(assembly) });
+            lock (sent) sent.Clear();
             var actionType = assembly.GetType("EightWest.Desktop.DesktopAction", true);
             var action = Activator.CreateInstance(actionType);
             var grant = Property(gate, "Grant");
@@ -233,8 +318,8 @@ internal static class Program
             actionType.GetProperty("expires_at").SetValue(action, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 20);
             var execute = executorType.GetMethod("Execute");
             var receipt = Await(() => execute.Invoke(executor, new object[] { target, action, null }));
-            Check((string)Property(receipt, "state") == "refused" && (string)Property(receipt, "reason") == "observation_busy",
-                "a read-slot failure before the claim returns a refused receipt instead of leaving the action claimed");
+            Check((string)Property(receipt, "state") == "refused" && (string)Property(receipt, "reason") == "observation_busy" && sent.Count == 0,
+                "a read-slot failure before the claim returns a refused receipt, sends no input and leaves nothing claimed");
         }
         finally { stop(); hold.Set(); }
         try { blocking.Wait(5000); } catch (AggregateException) { /* The fixture read itself timed out, as intended. */ }
