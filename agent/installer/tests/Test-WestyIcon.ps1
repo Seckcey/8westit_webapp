@@ -8,7 +8,11 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\..')).Path
 $iconPath = Join-Path $repoRoot 'agent\WestyDesktop\westy.ico'
-$avatarPath = Join-Path $repoRoot 'portal\public\assets\img\westy-avatar.png'
+$avatarPath = Join-Path $repoRoot 'agent\WestyDesktop\Branding\westy-1.png'
+if ((Get-FileHash -LiteralPath $avatarPath -Algorithm SHA256).Hash -ine
+    '86300229fb0792f20e67ca0bb3e9be7c4decb3a43c059f05ebd098256cb6df35') {
+    throw 'Companion mascot differs from the approved SharePoint source.'
+}
 Add-Type -AssemblyName System.Drawing
 if (-not ('WestyIconArtifact' -as [type])) {
     Add-Type -TypeDefinition @'
@@ -100,7 +104,17 @@ if ([BitConverter]::ToUInt16($ico, 0) -ne 0 -or [BitConverter]::ToUInt16($ico, 2
     [BitConverter]::ToUInt16($ico, 4) -ne $sizes.Count) { throw 'Invalid multi-size Westy ICO directory.' }
 $frames = [WestyIconArtifact]::Frames((Resolve-Path -LiteralPath $ExePath).Path)
 if ($frames.Count -ne $sizes.Count) { throw 'Executable icon lost a required size.' }
-$avatar = [Drawing.Bitmap]::new($avatarPath)
+$original = [Drawing.Bitmap]::new($avatarPath)
+$avatar = [Drawing.Bitmap]::new(256, 256, [Drawing.Imaging.PixelFormat]::Format32bppArgb)
+try {
+    if ($original.Width -ne 512 -or $original.Height -ne 512) { throw 'Unexpected Companion mascot dimensions.' }
+    $graphics = [Drawing.Graphics]::FromImage($avatar)
+    try {
+        $graphics.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $graphics.PixelOffsetMode = [Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+        $graphics.DrawImage($original, [Drawing.Rectangle]::new(0, 0, 256, 256))
+    } finally { $graphics.Dispose() }
+} finally { $original.Dispose() }
 try {
     for ($i = 0; $i -lt $sizes.Count; $i++) {
         $entry = 6 + 16*$i
