@@ -20,6 +20,18 @@ Site checkout, factual updates, source push, version save, migration/deployment
 and live verification. Source merge alone does not establish deployment or live
 acceptance.
 
+Integration record (October 8, 2026): PR #638 merged into main at
+`9fc9a72acac8230f4b4706e737d2d7b6b3939667`. Normal merge
+`631b5c800cc4c66443f49368c2e58dd6adb13771` reconciles this same PR #639 branch with
+that exact base and preserves frozen commits `407b6145322e72d4e6e2b85095ba3c3100864d37`
+and `8de759c7e90d41ca8d95f2e19b8f3e14b25c1a90`. The merge required no conflict
+resolution and changed neither the board package nor this guide. Package tree
+`ae986c265286f8dba49c94caf9449ecb17a553e2` remains identical to the tested source;
+the existing 43-check, build and audit evidence remains applicable without a
+repeat. This documentation addendum records the reconciliation. The earlier
+source/build archives and receipts remain unchanged; current-head CI and
+coordinator integration are separate gates.
+
 ### What the candidate does
 
 - A signed-in browser loads the owner's current shared plan. Saving a task
