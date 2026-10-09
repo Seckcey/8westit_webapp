@@ -14,6 +14,11 @@ before(async () => {
 });
 after(async () => { await runtime?.dispose(); });
 const account = () => `synthetic-${crypto.randomUUID()}`;
+async function mcp(owner, method, params = {}, extra = {}) {
+  const response = await runtime.dispatchFetch('https://board.test/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(owner ? { 'oai-authenticated-user-id': owner } : {}), ...extra }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+  const body = await response.json();
+  return { status: response.status, body, value: body.result?.content ? JSON.parse(body.result.content[0].text) : body.result };
+}
 const change = (owner, expectedRevision = '', plan = emptyPlan(), extra = {}) => ({ account: owner, operationId: crypto.randomUUID(), expectedRevision, plan, ...extra });
 async function request(owner, body, headers = {}) {
   const response = await runtime.dispatchFetch('https://board.test/api/plan', { method: body ? 'POST' : 'GET', headers: { ...(owner ? { 'oai-authenticated-user-id': owner } : {}), ...(body ? { Origin: 'https://board.test', 'Content-Type': 'application/json' } : {}), ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -27,6 +32,55 @@ test('requires identity and keeps account data separate', async () => {
   assert.deepEqual((await request(b)).data.plan, emptyPlan());
   assert.equal((await request(b, change(a, '', plan))).status, 400);
   assert.equal((await request(a)).data.plan.overrides['MP-PRE-005'].notes, 'Owner A only');
+});
+
+test('legacy API omissions preserve dates, explicit clear works, invalid dates cannot commit', async () => {
+  const a = account(), first = change(a, '', { ...emptyPlan(), overrides: { 'MP-PRE-005': { scheduledDate: '2026-10-12' } } });
+  assert.equal((await request(a, first)).status, 200);
+  const old = change(a, first.operationId, { ...emptyPlan(), overrides: { 'MP-PRE-005': { notes: 'Old client' } } });
+  const saved = await request(a, old); assert.equal(saved.data.plan.overrides['MP-PRE-005'].scheduledDate, '2026-10-12');
+  const invalid = change(a, old.operationId, { ...saved.data.plan, overrides: { 'MP-PRE-005': { scheduledDate: '2026-02-29' } } });
+  assert.equal((await request(a, invalid)).status, 400);
+  const clear = change(a, old.operationId, { ...saved.data.plan, overrides: { 'MP-PRE-005': { scheduledDate: '' } } });
+  assert.equal((await request(a, clear)).data.plan.overrides['MP-PRE-005'].scheduledDate, '');
+});
+
+test('MCP requires trusted identity, narrow tool arguments and supports discovery without private content', async () => {
+  assert.equal((await mcp(null, 'tools/list')).status, 401);
+  const a = account();
+  const init = await mcp(a, 'initialize'); assert.equal(init.value.protocolVersion, '2025-03-26');
+  const listed = await mcp(a, 'tools/list'); assert.deepEqual(listed.value.tools.map(tool => tool.name), ['list_tasks', 'schedule_task']);
+  assert.equal((await mcp(a, 'tools/call', { name: 'list_tasks', arguments: { account: 'other' } })).body.result.isError, true);
+  assert.equal((await mcp(a, 'tools/call', { name: 'list_tasks' }, { Origin: 'https://other.test' })).status, 403);
+  assert.equal((await mcp(a, 'tools/call', { name: 'list_tasks' })).value.tasks.length, 13);
+});
+
+test('MCP schedule/reschedule/clear uses same board, isolates owners, retries safely and rejects stale conflicts', async () => {
+  const a = account(), b = account();
+  const args = { taskId: 'MP-PRE-005', scheduledDate: '2026-10-12', expectedRevision: '', operationId: crypto.randomUUID() };
+  const schedule = value => mcp(a, 'tools/call', { name: 'schedule_task', arguments: value });
+  const first = await schedule(args); assert.equal(first.body.result.isError, false);
+  assert.equal((await request(a)).data.plan.overrides[args.taskId].scheduledDate, args.scheduledDate);
+  assert.deepEqual((await request(b)).data.plan, emptyPlan());
+  const changed = { ...args, scheduledDate: '2026-10-14', expectedRevision: args.operationId, operationId: crypto.randomUUID() };
+  assert.equal((await schedule(changed)).body.result.isError, false);
+  const replay = await schedule(args); assert.equal(replay.value.receipt.replayed, true); assert.equal(replay.value.revision, changed.operationId);
+  assert.equal((await schedule({ ...args, scheduledDate: '' })).value.code, 'operation_reused');
+  assert.equal((await schedule({ ...args, operationId: crypto.randomUUID() })).value.code, 'conflict');
+  const filtered = await mcp(a, 'tools/call', { name: 'list_tasks', arguments: { from: '2026-10-14', through: '2026-10-14' } });
+  assert.deepEqual(filtered.value.tasks.map(item => item.id), [args.taskId]);
+  assert.equal((await schedule({ ...changed, expectedRevision: changed.operationId, operationId: crypto.randomUUID(), scheduledDate: '' })).body.result.isError, false);
+  const listed = await mcp(a, 'tools/call', { name: 'list_tasks', arguments: { unscheduled: true } }); assert.equal(listed.value.tasks.length, 13);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS count FROM backlog_revisions WHERE owner_id = ?').bind(a).first()).count, 3);
+});
+
+test('simultaneous MCP and UI updates have one winner with all existing task data retained', async () => {
+  const a = account(), baseline = change(a, '', { ...emptyPlan(), overrides: { 'MP-PRE-005': { notes: 'Keep this note' } } });
+  const start = await request(a, baseline);
+  const ui = change(a, baseline.operationId, { ...start.data.plan, overrides: { 'MP-PRE-005': { notes: 'Keep this note', scheduledDate: '2026-10-15' } } });
+  const results = await Promise.all([request(a, ui), mcp(a, 'tools/call', { name: 'schedule_task', arguments: { taskId: 'MP-PRE-005', scheduledDate: '2026-10-16', expectedRevision: baseline.operationId, operationId: crypto.randomUUID() } })]);
+  assert.equal(Number(results[0].status === 200) + Number(!results[1].body.result.isError), 1);
+  assert.equal((await request(a)).data.plan.overrides['MP-PRE-005'].notes, 'Keep this note');
 });
 test('rejects cross-origin writes and unsupported source mutation without creating records', async () => {
   const a = account();

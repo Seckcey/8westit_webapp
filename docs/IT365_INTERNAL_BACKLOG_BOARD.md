@@ -1,15 +1,45 @@
 # Internal four-app backlog board
 
-## Shared-saving candidate — publication authorized, release pending
+## Current shared Site and calendar update
 
-The new candidate keeps the existing private Site and its reviewed React board.
+Shared saving is live at https://eight-west-suite-backlog.sugarydaisy2.chatgpt.site
+in owner-private Site version 4 (October 8, 2026 at 7:15:48 PM Pacific), Site source
+`da9643f74eb9c49948160f6a732c0331b6f3b8a3`, deployment
+`appgdep_6ac84e4a7e288191942bbe2d619b7e9d` succeeded. D1 binding `DB` and
+`backlog_revisions` were verified. This supersedes the historical pending-release
+wording below; actual signed-in cross-device acceptance remains a separate tier.
+
+The published calendar adds a month view, month agenda and unscheduled tasks to
+the same board, filters, task details and shared plan. See
+[the calendar guide](IT365_TASK_CALENDAR.md) for scheduling and superintendent
+access. No database migration, historical rewrite, task seeding, device execution
+or recurring automation is part of this update. PR #643 merged as
+`c700d25f5adef70e7157e1545c83e7b77c133fbf` before native publication; 54 focused
+checks and the production build passed. The original request chat displayed the
+private plugin's Install/Connect step. Authenticated tool access still needs
+connection and a read-only `list_tasks` verification.
+
+Worker `01a11e50-f683-7953-be97-00f1d122b8ae` completed calendar source in isolated
+`2d88`, branch `codex/suite-task-calendar`. The suite superintendent deliberately
+handed its bounded calendar source/private publication lane to the Milepost
+coordinator, who acknowledged delegation to this actual bound worker. The
+coordinator completed GitHub integration. The root retains factual board upkeep
+and received the usage handoff; the worker returned the bounded publication lane
+after delivery. Revision identity preservation is verified, while native row
+truncation limits claims about complete latest plan contents and signed-in use.
+
+
+## Historical shared-saving candidate before Site version 3
+
+The earlier candidate kept the existing private Site and its reviewed React board.
 It adds owner-authenticated shared planning in a Sites Worker backed by D1. It
-is **prepared source, not a live release**. Frankie paused Site updates on
+was prepared source at this assessment. Frankie paused Site updates on
 October 8, 2026 in message `01a11dcd-c3e4-7270-98b2-43598e584bdb`. Later that day,
 his direct message `01a11df6-a627-7d30-9b7f-3f3f94eaa392`, "go ahead and publish.
 Ill check everything", lifted that hold. Publication is authorized, but this
-shared-saving candidate still awaits the sole publisher's deployment and live
-verification receipts. Source readiness does not establish hosted behavior.
+shared-saving candidate subsequently deployed as version 3; the version 4
+calendar release above is current. Source readiness alone does not establish
+hosted behavior.
 
 Worker `01a11dd0-fa4f-7b41-9eb2-98c4266f7dbd` owns this candidate in isolated
 worktree `5fab`, branch `codex/backlog-shared-saving`, based on the deliberately

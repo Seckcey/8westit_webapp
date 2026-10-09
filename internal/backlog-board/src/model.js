@@ -1,9 +1,10 @@
 import { apps, priorities, statuses, seedItems, SEED_VERSION } from './data/seed.js';
+import { validDate } from './calendar.js';
 
 export const STORAGE_KEY = 'it365:backlog-planning:v1';
 export const MAX_BYTES = 1_000_000;
 const seeds = new Set(seedItems.map(item => item.id));
-const editable = ['status', 'priority', 'owner', 'next', 'notes', 'dependencies'];
+const editable = ['status', 'priority', 'owner', 'next', 'notes', 'dependencies', 'scheduledDate'];
 const customFields = ['id', 'app', 'title', 'outcome', ...editable];
 const textLimits = { owner: 100, next: 1000, notes: 8000, title: 160, outcome: 2000 };
 export const emptyPlan = () => ({ version: 1, seedVersion: SEED_VERSION, revision: '', updatedAt: null, overrides: {}, custom: [] });
@@ -16,10 +17,11 @@ function fields(value, required = false) {
   const result = {};
   for (const key of editable) {
     if (!(key in value)) {
-      if (required) throw new Error(`Missing ${key}.`);
+      if (required && key !== 'scheduledDate') throw new Error(`Missing ${key}.`);
       continue;
     }
     const field = value[key];
+    if (key === 'scheduledDate' && !validDate(field)) throw new Error('Choose a real planned date from 1900 to 9999, or clear it.');
     if (key === 'priority' && !priorities.includes(field)) throw new Error('Choose a valid priority.');
     if (key === 'status' && !statuses.includes(field)) throw new Error('Choose a valid planning status.');
     if (key === 'dependencies') {
@@ -82,8 +84,8 @@ export function parsePlan(text) {
 
 export function materialize(plan) {
   return [
-    ...seedItems.map(item => ({ ...item, ...plan.overrides[item.id], edited: Boolean(plan.overrides[item.id]) })),
-    ...plan.custom.map(item => ({ ...item, custom: true, relatedApps: [], requirements: [], edited: true })),
+    ...seedItems.map(item => ({ scheduledDate: '', ...item, ...plan.overrides[item.id], edited: Boolean(plan.overrides[item.id]) })),
+    ...plan.custom.map(item => ({ scheduledDate: '', ...item, custom: true, relatedApps: [], requirements: [], edited: true })),
   ];
 }
 
@@ -112,5 +114,7 @@ export function filterItems(items, filters) {
 export function resetItem(plan, id) {
   const overrides = { ...plan.overrides };
   delete overrides[id];
+  // Explicit clear distinguishes a current reset from a date-unaware old client.
+  if (plan.overrides[id]?.scheduledDate) overrides[id] = { scheduledDate: '' };
   return validatePlan({ ...plan, overrides });
 }
