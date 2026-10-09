@@ -56,6 +56,15 @@ function desktop_control_authority(PDO $pdo,array $session,?string $application=
 }
 function desktop_window_inventory(array $input,int $now):array
 {
+    // A native read that could not run answers with exactly this form. It has no
+    // id or windows, so it can never be stored or delivered as a window list.
+    if(array_key_exists('available',$input)){
+        if(!desktop_keys($input,['available','reason','observed_at'])||$input['available']!==false
+            ||!in_array($input['reason'],['observation_busy','observation_timeout','observation_cancelled'],true)
+            ||!is_int($input['observed_at'])||$input['observed_at']<$now-15||$input['observed_at']>$now+5)
+            throw new DesktopRefused('invalid_inventory',400);
+        return $input;
+    }
     if(!desktop_keys($input,['inventory_id','observed_at','windows'])||!desktop_id($input['inventory_id'])
         ||!is_int($input['observed_at'])||$input['observed_at']<$now-15||$input['observed_at']>$now+5
         ||!is_array($input['windows'])||!array_is_list($input['windows'])||count($input['windows'])>100)throw new DesktopRefused('invalid_inventory',400);
