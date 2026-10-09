@@ -23,7 +23,6 @@ namespace EightWest.Desktop
         public DesktopGrant Grant { get { lock (sync) return grant?.Snapshot(); } }
         public bool ObservingOrActing { get { lock (sync) return grant != null && !reviewing; } }
         public event Action<DesktopGrant, string> Stopped;
-        public event Action StartingInputObservation;
 
         // Only called by the native human consent button, never a WebView message.
         public void StartFromHumanConsent(DesktopGrant value, string targetWindow, int targetProcess, long now)
@@ -33,7 +32,6 @@ namespace EightWest.Desktop
                 if (value == null || !value.Valid(now) || string.IsNullOrEmpty(targetWindow) || targetProcess <= 0)
                     throw new InvalidOperationException("invalid_consent");
                 if (grant != null) throw new InvalidOperationException("session_busy");
-                StartingInputObservation?.Invoke();
                 grant = value.Snapshot();
                 localEpoch = value.epoch;
                 window = targetWindow;
@@ -49,7 +47,6 @@ namespace EightWest.Desktop
                 if (value == null || value.contract != DesktopContract.ControlVersion || !value.Valid(now))
                     throw new InvalidOperationException("invalid_task_grant");
                 if (grant != null) throw new InvalidOperationException("session_busy");
-                StartingInputObservation?.Invoke();
                 grant = value.Snapshot(); localEpoch = value.epoch; window = null; process = 0;
                 consumed.Clear(); approvals.Clear(); actions = 0; reviewing = false; LastReason = "active";
             }
@@ -116,7 +113,6 @@ namespace EightWest.Desktop
         {
             lock (sync)
             {
-                if (grant != null && reviewing) StartingInputObservation?.Invoke();
                 reviewing = false;
             }
         }

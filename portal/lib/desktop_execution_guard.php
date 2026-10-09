@@ -18,6 +18,10 @@ function desktop_execution_clear(PDO $pdo,array $session,array $action,?callable
     try{repair_execution_assert_idle($pdo,(int)$session['agent_id'],false,$shellAction,null,$session);}
     catch(Throwable){throw new DesktopRefused('execution_busy',409);}
     if(($action['kind']??null)==='launch')desktop_control_launch_authority($pdo,$session,$action['application']??null);
+    // Case/diagnostic history is not current input ownership. V2 customer work
+    // honors the same explicit Allow/Deny preference as terminal/repair work.
+    // This neither changes a case nor replays or resolves an older execution.
+    if(desktop_control_v2($session)&&endpoint_execution_guard_allows($pdo,$session))return;
     if(!desktop_action_mutates($action))return;
     $queue=westy_queue_active($pdo);
     if($queue){

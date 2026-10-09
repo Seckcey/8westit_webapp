@@ -25,7 +25,6 @@ namespace EightWest.Desktop
         private Button connect => chat.Connect;
         private readonly ControlBar bar;
         private readonly DesktopInputExecutor executor;
-        private readonly UserTakeoverMonitor takeover;
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1000 };
         private readonly System.Windows.Forms.Timer leaseTimer = new System.Windows.Forms.Timer { Interval = 500 };
         private readonly System.Windows.Forms.Timer launchTimer = new System.Windows.Forms.Timer { Interval = 200 };
@@ -55,7 +54,6 @@ namespace EightWest.Desktop
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".westy-terminal"), SendTerminal);
             executor = new DesktopInputExecutor(gate, observer);
             bar = new ControlBar(() => Stop("native_stop"));
-            takeover = new UserTakeoverMonitor(gate);
             tray = new NotifyIcon { Icon = chat.Icon, Text = "Milepost — Westy", Visible = true };
             var menu = new ContextMenuStrip();
             menu.Items.Add("Open Westy", null, (s, e) => ShowChat());
@@ -75,7 +73,10 @@ namespace EightWest.Desktop
                 if (previous != null)
                 {
                     declinedTask = previous.task_id;
-                    if (connected && !shutdown.IsCancellationRequested) _ = ReportStop(previous, reason);
+                    // The server owns completion/expiry receipts. Do not send
+                    // those internal states as an unsupported native Stop reason.
+                    if (connected && !shutdown.IsCancellationRequested && CompanionLaunch.ReportsNativeStop(reason))
+                        _ = ReportStop(previous, reason);
                 }
             };
             timer.Tick += async (s, e) => await Poll(); timer.Start();
@@ -100,11 +101,21 @@ namespace EightWest.Desktop
                 {
                     var reply = await transport.Send("lease", new { }, timeout.Token);
                     if (exiting || !connected) return;
+                    // A delayed lease response for the previous task cannot end
+                    // a newer grant. A server-ended task is not session loss.
+                    var current = gate.Grant;
+                    if (expected == null || current?.task_id != expected.task_id || current?.epoch != expected.epoch) return;
+                    if (reply.state == "stopped") { Stop("stopped"); return; }
                     if (reply.state != "active" || expected == null
                         || reply.task_id != expected.task_id || reply.epoch != expected.epoch)
                         Stop("session_unavailable");
                 }
-                catch { if (!exiting) Stop("connection_lost"); }
+                catch
+                {
+                    var current = gate.Grant;
+                    if (!exiting && expected != null && current?.task_id == expected.task_id && current?.epoch == expected.epoch)
+                        Stop("connection_lost");
+                }
                 finally { checkingLease = false; if (!exiting) UpdateConnect(); }
             }
         }
@@ -236,8 +247,8 @@ namespace EightWest.Desktop
             polling = true;
             try
             {
-                if (gate.Active && (!gate.CanObserve(DesktopContract.Now) || !DesktopObserver.IsDefaultDesktop()))
-                    Stop("session_unavailable");
+                if (gate.Active && !gate.CanObserve(DesktopContract.Now)) Stop("task_expired");
+                if (gate.Active && !DesktopObserver.IsDefaultDesktop()) Stop("desktop_locked");
                 var reply = await transport.Send("poll", new { clock_version = 1 }, shutdown.Token);
                 if (exiting || !connected) return;
                 if (reply.state == "revoked" || reply.state == "expired")
@@ -297,7 +308,7 @@ namespace EightWest.Desktop
                                 epoch = action.epoch, fingerprint = action.Fingerprint() }, shutdown.Token);
                         }
                         else { reason = "approval_declined"; }
-                        // Let the user's button-up finish before re-enabling takeover monitoring.
+                        // Let the approval dialog finish before returning focus to the target.
                         await Task.Delay(200, shutdown.Token);
                         if (gate.Active) NativeMethods.SetForegroundWindow(target.Handle);
                         gate.EndHumanReview();
@@ -309,6 +320,13 @@ namespace EightWest.Desktop
                     await transport.Send("result", result, shutdown.Token);
                     if (result.state == "unknown") Stop("result_unknown");
                 }
+            }
+            catch (Exception error) when (!shutdown.IsCancellationRequested && CompanionLaunch.TemporaryObservationFailure(error))
+            {
+                // A bounded accessibility read has no OS mutation to replay.
+                // Leave the task/connection intact so its next read can recover;
+                // the outstanding server read has its own finite expiry.
+                if (!exiting) status.Text = "The window could not be read yet. Westy can request a fresh view. Take control or Stop remains available.";
             }
             catch (Exception error) when (!shutdown.IsCancellationRequested && CompanionLaunch.TemporaryConnectionFailure(error))
             {
@@ -336,7 +354,7 @@ namespace EightWest.Desktop
                 gate.StartAuthorizedTask(grant, DesktopContract.Now);
                 lastObservation = null; lastInventory = null; target = null;
                 bar.Text = "Westy is working on your requested task"; bar.Show(); chat.StopControl.Visible = true;
-                status.Text = "Computer control active for this task. Move the mouse, press a key, or choose Stop to take over.";
+                status.Text = "Computer control active for this task. Choose Take control or Stop to end it.";
                 return;
             }
             using (var dialog = new ConsentDialog(grant))
@@ -364,10 +382,16 @@ namespace EightWest.Desktop
 
         private void Stop(string reason)
         {
-            checksPaused=true;
-            terminal.Stop();
+            // Task completion, a lost receipt or a connection error is not a
+            // user choice to pause every future computer request.
+            if (CompanionLaunch.PausesNewWork(reason))
+            {
+                checksPaused = true;
+                if (connected) _ = PauseChecks();
+            }
             gate.Stop(reason);
-            if(connected)_=PauseChecks();
+            if (!CompanionLaunch.StopsAllWork(reason)) return;
+            terminal.Stop();
             if(shellCommand != null)
             {
                 shellCancellation?.Cancel();
@@ -547,7 +571,7 @@ namespace EightWest.Desktop
             shellTimer.Stop(); shellTimer.Dispose();
             launchTimer.Stop(); launchTimer.Dispose();
             connectionTimer.Stop(); connectionTimer.Dispose();
-            SystemEvents.SessionSwitch -= SessionSwitch; takeover.Dispose(); tray.Visible = false; tray.Dispose();
+            SystemEvents.SessionSwitch -= SessionSwitch; tray.Visible = false; tray.Dispose();
             bar.Dispose(); chat.Close(); web?.Dispose(); transport.Dispose(); shutdown.Dispose(); base.ExitThreadCore();
         }
     }
@@ -561,7 +585,7 @@ namespace EightWest.Desktop
         {
             this.stop = stop; Text = "Westy computer control"; Size = new Size(370, 80); TopMost = true;
             FormBorderStyle = FormBorderStyle.FixedToolWindow; ShowInTaskbar = false;
-            var button = new Button { Text = "Stop control · Ctrl+Alt+F12", Dock = DockStyle.Fill };
+            var button = new Button { Text = "Take control · Ctrl+Alt+F12", Dock = DockStyle.Fill };
             button.Click += (s, e) => stop(); Controls.Add(button);
             var ignored = Handle; NativeMethods.RegisterHotKey(Handle, 1, 0x0001 | 0x0002 | 0x4000, 0x7B);
             FormClosing += (s, e) =>
@@ -588,7 +612,7 @@ namespace EightWest.Desktop
             FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterScreen;
             var text = new Label { Dock = DockStyle.Top, Height = 195, Padding = new Padding(12), Text =
                 grant.display_name + " · " + grant.device_name + "\n\n" + grant.intent
-                + "\n\nChoose the window Westy may observe and control. Its visible pixels and controls will be sent to your organization's AI provider. Hide sensitive content first. You handle passwords, MFA and administrator prompts. Move the mouse or press a key to take over." };
+                + "\n\nChoose the window Westy may observe and control. Its visible pixels and controls will be sent to your organization's AI provider. Hide sensitive content first. You handle passwords, MFA and administrator prompts. Choose Take control or Stop to end control." };
             windows.Items.AddRange(DesktopObserver.Windows().ToArray());
             if (windows.Items.Count > 0) windows.SelectedIndex = 0;
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, FlowDirection = FlowDirection.RightToLeft };
