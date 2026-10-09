@@ -1,9 +1,9 @@
 # Private general-runtime signing admission
 
-## Current 1.26.12 control-repair preparation
+## Current 1.26.12 private control-repair delivery
 
-Agent **1.26.12**, Companion **0.1.8** and MSI **1.26.12.0** identify a new
-private repair candidate. Native `359a3a9d` is frozen `03ef3a0f` plus the reviewed
+Agent **1.26.12**, Companion **0.1.8** and MSI **1.26.12.0** identify the signed
+private repair for 8WV-FRANKIE. Native `359a3a9d` is frozen `03ef3a0f` plus the reviewed
 [PR #648](https://github.com/Seckcey/8westit_webapp/pull/648) repair and a separate
 version/test/documentation-only commit. Safeharbor `e50ad519` is deployed `74e36c17`
 plus exactly the seven reviewed
@@ -31,10 +31,12 @@ and signing-policy repairs. The exact `UserTakeoverMonitor.cs` deletion and
 absence of both passive takeover files are still required. Workflow safety,
 independent signature/payload/runtime/icon checks and attestor identity are unchanged.
 
-The policy is closed: `signingAuthorized=false`; `executionApproval`,
-`backendReadyReceipt` and `expiresAtUtc` are null. The original 1.26.11 artifact,
-approval 62 and all historical receipts retain their identities and genuine times.
-No new authorization, readiness timestamp or physical success is inferred.
+Following the one signing run, [PR #651](https://github.com/Seckcey/8westit_webapp/pull/651)
+closes the policy: `signingAuthorized=false`; `executionApproval`,
+`backendReadyReceipt` and `expiresAtUtc` are null. Every other policy value remains
+identical to the reviewed preparation. The original 1.26.11 artifact, approval 62
+and historical receipts retain their identities and genuine times. The new
+artifact preserves the actual temporary execution review and paired readiness.
 
 The actual native candidate passed **238 desktop contract assertions**, **923
 agent assertions**, **114 existing version guards** and a net48 companion build
@@ -54,13 +56,48 @@ main, either stale half of the backend pair, reused versions and substitution of
 the production approval-preparation helper. Source admission still cannot enable
 signing while the policy is closed.
 
-The Milepost candidate's `portal` tree matches recorded production `cc25a818`;
-that source comparison alone does not prove current runtime health. Safeharbor's
-repair runtime release and fresh genuine paired provider/service/actor/schema/
-cleanup evidence remain with the app owners. Exact material approval and the
-assigned attestor's new review must precede a normally integrated activation and
-one separately authorized private signing run. No signing, installer delivery
-or physical test occurs in this preparation.
+Milepost remains at `cc25a818ba03312d7dd0880b247db24904cf0d1f`. The actual
+445-file runtime audit passed at **04:27 UTC** with no file changes; its `portal`
+tree also matches the native candidate. Safeharbor's exact `e50ad519` cut completed
+at **04:48 UTC**, followed by one graceful Apache reload and restoration of the
+original report schedule. Current deployed artifact/configuration, actor binding,
+material approval, cleanup, schema and authenticated service/AI-selection evidence
+were reviewed at **2026-10-09 05:03:46 UTC**. Genuine root schema proof was
+consumed once at **04:58:57 UTC**; application trigger visibility was not treated
+as trigger absence. Paired evidence SHA-256:
+`76076c6b70cc8c4c6f9eb871e32848697539f66e9dcbd98f315ce97d57a4e082`.
+
+The retained one-request provider results are from **00:35:07 UTC** on native
+`03ef3a0f`/Milepost `cc25a818` and **00:56:15 UTC** on Safeharbor `74e36c17`.
+Their original source and times are unchanged. Current runtime/configuration,
+provider implementation and OpenAI / `gpt-6-luna` / Low selection were verified;
+the new read-only reviews made **zero AI-provider requests**. This does not claim
+a fresh provider inference on the repair source. Material approval 62 retains its
+actual **2026-10-08 16:19:48 UTC** human decision.
+
+[Private run 37887789857](https://github.com/Seckcey/8westit_webapp/actions/runs/37887789857)
+completed **SUCCESS at 05:19:49 UTC**, attempt 1, from trusted main
+`6ff485e61a2fb02e37bbc6502714f1453e3d7606`. Exactly one private artifact,
+`11597217241`, was retained. Its independently downloaded eighteen files and all
+eleven actual embedded MSI payloads passed review at **05:26:36 UTC**. Agent and
+Companion product versions contain native `359a3a9d`; MSI version is `1.26.12.0`.
+All three actual signatures are valid, timestamped and issued to 8 West Ventures,
+LLC; source archive, upstream Codex/RustDesk/notices and MSI/EXE icon pins match.
+The Full MSI is **114192384 bytes**, SHA-256
+`2dfa3c65afc73ad0cdcb78991dd04057e53b94285c2452d7f3a2e20d7b508874`.
+Independent verification receipt SHA-256:
+`8d9033809ba719002e289a60b86d296ea5478a49e1e11f0dbfcc98771f76d459`.
+GitHub's artifact archive digest describes the archive, not the MSI.
+
+The existing laptop owner staged
+`C:\Users\FrankGonzalez\Downloads\Westy-Full-1.26.12-37887789857.msi` on actual
+8WV-FRANKIE at **05:33:35 UTC**. The destination was created with `CreateNew`,
+then actual size/hash, valid timestamped publisher signature and read-only
+MSI `1.26.12.0` were independently rechecked. The receipt records **Executed=false**;
+old packages and the installed version are preserved. Frankie owns installation
+and live testing; the accepted backup is retained.
+No fleet publication, native/Windows service restart, elevation or physical
+acceptance is implied by this signing result.
 
 One owner-run Safeharbor historical read ended at the exact binding gate with
 `exact_binding_unavailable`, returning no historical turn/tool/attempt records.
