@@ -6,7 +6,7 @@ require_once __DIR__.'/endpoint_terminal.php';
 function endpoint_terminal_service(PDO $pdo,array $scope,array $binding,string $operation,array $input):array
 {
     if(!endpoint_terminal_installed($pdo))throw new DesktopRefused('terminal_unavailable',503);
-    if(!in_array($scope['role'],MP_CP_WRITE_ROLES,true))throw new DesktopRefused('read_only',403);
+    if(!in_array($scope['role'],MP_CP_OPERATE_ROLES,true))throw new DesktopRefused('read_only',403);
     if(in_array($operation,['terminal_tasks','terminal_task_result','terminal_task_cancel'],true))
         return endpoint_terminal_recovery_service($pdo,$scope,$binding,$operation,$input);
     if($operation==='terminal_preferences')return endpoint_terminal_preferences($pdo,$scope,$binding,$input);

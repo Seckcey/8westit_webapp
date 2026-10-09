@@ -152,6 +152,7 @@ function tenant_scoped_tables(): array
         'customer_security_installations',
         'customer_security_orders',
         'customer_subject_access',
+        'customer_device_access',
         'customer_subject_access_events',
         'desktop_interactive_actions',
         'desktop_interactive_events',

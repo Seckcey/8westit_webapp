@@ -97,7 +97,7 @@ function endpoint_shell_authority(PDO $pdo,array $row,array $session,bool $start
 function endpoint_shell_service(PDO $pdo,array $scope,array $binding,string $action,array $input): array
 {
     if(!endpoint_shell_installed($pdo))throw new DesktopRefused('shell_unavailable',503);
-    if(!in_array($scope['role'],MP_CP_WRITE_ROLES,true))throw new DesktopRefused('read_only',403);
+    if(!in_array($scope['role'],MP_CP_OPERATE_ROLES,true))throw new DesktopRefused('read_only',403);
     if($action==='shell_preferences'){
         if(!desktop_keys($input,[])&&!desktop_keys($input,['automatic_diagnostics']))throw new DesktopRefused('invalid_request',400);
         if($input!==[]){

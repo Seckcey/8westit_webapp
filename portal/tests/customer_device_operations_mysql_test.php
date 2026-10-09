@@ -115,4 +115,5 @@ $priorJob=$p->query('SELECT * FROM jobs WHERE id='.(int)$firstAllowed['job_id'])
 $nextAllowed=co_start_health($allowDevice);tenant_bind(1);
 check($nextAllowed['state']==='queued'&&$nextAllowed['job_id']!==$firstAllowed['job_id'],'default Allow admits independent customer work through durable job insertion');
 check($p->query('SELECT * FROM jobs WHERE id='.(int)$firstAllowed['job_id'])->fetch()===$priorJob,'allow-first admission preserves prior job evidence without retiring or replaying it');
+require __DIR__.'/customer_employee_operations_scenarios.php';
 echo "PASS customer device operation scope, explicit approval, durable off-pilot delivery and revocation\n";

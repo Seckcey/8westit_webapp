@@ -74,7 +74,8 @@ function desktop_authority(PDO $pdo,array $session,bool $control=false,?bool $sc
     try { $binding=mp_cp_binding($pdo,mp_cp_config(cfg('customer_portal',[])),$scope,true); }
     finally { tenant_bind((int)$session['tenant_id']); }
     if ($binding['tenant_id']!==(int)$session['tenant_id'] || $binding['client_id']!==(int)$session['client_id']
-        || !in_array($scope['role'],MP_CP_WRITE_ROLES,true)) throw new DesktopRefused('actor_unavailable',403);
+        || !in_array($scope['role'],MP_CP_OPERATE_ROLES,true)) throw new DesktopRefused('actor_unavailable',403);
+    mp_da_require($pdo,$binding,(int)$session['agent_id'],true);
     if($screen===true)desktop_policy($pdo,$control);
     elseif($screen===false) {
         require_once __DIR__.'/westy_capability_policy.php';
