@@ -1,0 +1,71 @@
+# Westy desktop read and connection recovery
+
+Frankie's installed Full 1.26.14 failed browser and Notepad control. The exact
+Notepad task activated at 22:59:57 UTC on October 9 and stopped with
+connection_lost at 23:00:04, immediately after one native HTTP 503. No observation
+request was recorded for that task. The response body and original server
+exception were not retained, so this evidence does not identify the server's
+503 cause.
+
+The previous native poll/lease failure path permanently stopped an active task
+on a temporary connection error. The correction retains that task during a
+temporary read/presence failure, pauses input, and restores it only after a fresh
+active lease matches the same task, epoch and connection revision. An older
+in-flight lease, explicit Stop, expired or mismatched identity, or an uncertain
+in-flight action does not restore or replay work.
+
+Separately, a real isolated Windows UI Automation provider reproduced a read
+that stayed blocked after its timeout and kept the shared read slot occupied.
+Later reads returned observation_busy until that provider returned. This latent
+source defect is not proven to have caused the historical browser or Notepad
+attempts. The correction runs the UI Automation read in a disposable process
+using the shipped Companion executable. The parent terminates only its exact
+read child and waits for exit before releasing the slot. Screenshots, input and
+task authority stay in the parent. The existing 2.5-second shared read budget
+is unchanged, and a five-second child lifetime bounds an orphan if the parent
+exits. Bounded UTF-8 pipes preserve Unicode; no user application is terminated.
+
+Content-free local diagnostics use the signed-in user's
+LocalAppData/8WestIT/Westy/companion.log, bounded by a 256 KiB rollover. Records
+contain fixed operation/reason fields, validated task IDs, HTTP status and
+exception type/HRESULT. They contain no URLs, commands, typed text, window
+titles, screenshots, authentication material or exception messages/stacks.
+Diagnostic failure does not stop a task.
+
+## Frozen source and actual focused checks
+
+Authored source: 7801d38bb0ac8a855fb2fae1bda2caaec42cf14f over
+974dc3fbfa21f1e4b1c80a53d7d2e54744b98d37. Unchanged mechanical integration:
+4d8f0c42 over the documentation-only 837733e7 main checkpoint. Thirteen native
+runtime and focused-fixture files change; no application backend, schema,
+provider, prompt, permission preference, version or signing-policy edit is
+included in this source slice.
+
+Actual worker checks passed: both native and Windows fixture builds with zero
+warnings/errors; 323 desktop contract assertions; 42 production takeover
+assertions; production poll/lease HTTP 503 recovery with fresh-lease, stale-lease,
+Stop, wrong-epoch and uncertain-action cases; and the isolated real UI Automation
+provider timeout followed by a fresh read while the original provider remains
+held. Unicode accents, Japanese, emoji and combining marks round-tripped. The
+actual shipped WinExe reader entrypoint returned the expected refusal for its
+own hidden nonforeground target. All seven exact read children exited, peak
+concurrency was one, and no test/reader process remained in that worktree.
+
+These checks used owned hidden fixtures and recording senders. No OS input was
+injected into user applications, no paid provider was called, and no laptop
+acceptance, screenshot, backup or unknown-action replay occurred.
+
+## Remaining release and acceptance work
+
+Normal integration, the final patch version, private signing and delivery remain
+pending. The browser's historical provider request did not retain its offered
+tool names, so browser failure attribution remains open. Safeharbor's separately
+reviewed bounded tool-availability diagnostics and a real request are intended
+to establish that fact. The existing laptop Codex chat has demonstrated its
+own official browser interface and native window inventory; that capability
+does not establish working Westy control.
+
+The accepted recovery backup, held MP610/SH181 work and unknown job 4446 remain
+unchanged. Ordinary authorized user work remains allowed by default. Explicit
+Stop/Take control, account/device access and actual Windows elevation boundaries
+remain in force. No all-clear or completed Codex parity is claimed.
