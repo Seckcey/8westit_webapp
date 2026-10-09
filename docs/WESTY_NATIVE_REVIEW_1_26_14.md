@@ -241,3 +241,24 @@ Safeharbor's exact forward installation, feedback schema, retained history, thre
 Safeharbor's application user cannot inspect full root trigger definitions. The final readiness checker instead consumed the separately reviewed, protected 30-field root schema proof from `2026-10-09T22:09:46Z`, with its existing 1,800-second freshness check passing before and after the actual provider call. That proof describes read-only inspectors, not the separate feedback migration. Current actor binding, runtime file pins, material approval and cleanup readiness passed. Signed-in portal identity and enabled chat controls were observed separately through the supported browser at `2026-10-09T22:19:34.753Z`; no computer task or laptop acceptance was performed.
 
 The main coordinator's paired evidence digest is `0300e20d54e04fb92879cdea9fce0e5fb5c29dc7f6c4fd609fdc27adc5472357`, reviewed at `2026-10-09T22:26:08Z`. The readiness helpers certify their explicitly pinned components; separate executor receipts establish complete deployed release identity. Milepost job 4446, queued/unknown work and the held security claims remain preserved. The separately owned ID catalog segment, private signing, delivery and Frankie's live testing remain distinct outcomes.
+
+### Private Full 1.26.14 signed and independently verified
+
+Private signing run [38000102174](https://github.com/Seckcey/8westit_webapp/actions/runs/38000102174) succeeded at `2026-10-09T22:39:49Z` from trusted main `f9a848ba1dd1d77dfbd4d994eff1e14df664ae1d` and the reviewed Claude companion candidate `d749cd03674e7a13982296f28c5155f323fd67e4`. The companion, portable runtime and Windows fixture trees retain Claude W7's accepted implementation; the sole companion difference is version 0.1.9 to 0.1.10. Claude W9's bounded backend correction is retained. Codex supplied the release version and private controller bindings.
+
+| Release part | Verified identity |
+| --- | --- |
+| Agent | 1.26.14, source d749cd03674e7a13982296f28c5155f323fd67e4 |
+| Companion | 0.1.10, same source |
+| Private Full MSI | 1.26.14.0, x64, 116887552 bytes |
+| Milepost runtime | d749cd03674e7a13982296f28c5155f323fd67e4 |
+| Safeharbor runtime | c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0 |
+| ID catalog runtime | daf40d67203d64a043c2e3adc7313d4c603eadd7 |
+
+The MSI SHA-256 is `1396c8966b56b4f077386c57373c15437b7b56b8efbe720f917631679dab9dfd`. MAIN independently checked the actual downloaded Agent, Companion and MSI signatures: all Valid, timestamped, published by 8 West Ventures, LLC, with leaf thumbprint `B3567B019D5736855E5682C9184E4227979925A0`. Full and native source archives match the reviewed pins. Read-only MSI extraction verified all 11 packaged files against the signed/downloaded files and retained receipt, including the pinned OpenAI runtime, license and notice. No installer was executed during verification. The independent evidence digest is `3a61c479e8d1b1960d4ca24f409863d821345835ddc40364929edc562869a829`, measured at `2026-10-09T22:41:56.3440957Z`.
+
+ID catalog exposure followed both compatible consumers. Its 313 tracked files match the candidate, all three contracts match `9a8dfa1bcb347924307e9abf9593efa7fb4901540f3b23e071c981b40a3a8f05`, and the current Luna / Low / revision 4 selection, credentials and original approval remain unchanged. The executor restored the original timers/services and physically released its own custody at `2026-10-09T22:33:23Z`; all 16 evidence-index references independently match. Recovery retains the actual previous 853139 release; inverse order restores ID exposure before incompatible consumers.
+
+Final trusted-main CI [38000035552](https://github.com/Seckcey/8westit_webapp/actions/runs/38000035552) succeeded at `2026-10-09T22:47:18Z`, with its selected Windows build, ConPTY and Authenticode checks passing. Unselected jobs are recorded as skipped. Earlier full candidate/backend checks remain separate evidence. The closure changes only signingAuthorized to false and the other three authorization fields to null, exactly restoring the pre-activation policy bytes. Source inventories, historical approvals, payload and signature checks remain intact. The repository stays PRIVATE after the release by Frankie's explicit instruction.
+
+The existing laptop owner handles unchanged private file delivery to `C:\Users\FrankGonzalez\Downloads\Westy-Full-1.26.14-38000102174.msi`; delivery is pending at this checkpoint. Frankie owns installation and browser/Notepad, connection, Stop/task-end control and repair acceptance. The accepted backup remains sufficient. Installer/source/runtime readiness does not establish those physical results or complete Codex control parity. Existing failed tests, unknown outcomes and job 4446 remain preserved; no additional backup or broad acceptance run was started.
