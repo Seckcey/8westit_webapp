@@ -391,7 +391,8 @@ layout_header('Network', $user);
       $canDeployForm = $isAdmin && $deployOn && $sender !== null && $deployables && !empty($depsByClient[$nodeClient]);
       if ($canDeployForm): ?>
       <form method="post" class="inline-form lan-deploy-form" id="<?= e($formId) ?>"
-            onsubmit="return confirm('Push-install the Milepost agent on the target machine(s)? They enroll under this client. Runs from <?= e($sender['hostname'] ?: ('agent #' . $sender['id'])) ?>.');">
+            data-sender-hostname="<?= e($sender['hostname'] ?: ('agent #' . $sender['id'])) ?>"
+            onsubmit="return confirm('Push-install the Milepost agent on the target machine(s)? They enroll under this client. Runs from ' + this.dataset.senderHostname + '.');">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="action" value="deploy">
         <input type="hidden" name="client_id" value="<?= $nodeClient ?>">
