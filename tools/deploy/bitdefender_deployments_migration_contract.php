@@ -34,6 +34,19 @@ const MP_BDD_EXPECTED_JOB_TYPE = "enum('powershell','cmd','restart','message','r
     . "'rustdesk_update','lan_scan','wol_send','lan_deploy','host_isolate','host_isolate_lift',"
     . "'bitdefender_install')";
 
+/**
+ * The EXACT information_schema.COLUMNS.GENERATION_EXPRESSION MySQL 8.0 reports for active_agent_id
+ * once the payload's CASE expression is created under SET NAMES utf8mb4: lowercased keywords,
+ * backticked identifiers, each predicate parenthesized, `_utf8mb4` introducers and backslash-escaped
+ * quotes. The same server rendering is pinned verbatim for customer_security_installations in
+ * customer_security_orders_migration_catalog.json. Compared exactly — no normalization — because this
+ * expression IS the containment rule: a terminal state missing from the list, or THEN/ELSE swapped,
+ * would silently let two live deployments target one endpoint, or none at all.
+ */
+const MP_BDD_ACTIVE_AGENT_GENERATION = <<<'SQL'
+(case when (`state` in (_utf8mb4\'succeeded\',_utf8mb4\'failed\',_utf8mb4\'canceled\',_utf8mb4\'unknown\')) then NULL else `agent_id` end)
+SQL;
+
 function bdd_normalize_sql(string $sql): string
 {
     return str_replace(["\r\n", "\r"], "\n", $sql);
@@ -134,11 +147,13 @@ function bdd_normalize_extra(string $extra): string
     return strtolower(trim((string)(preg_replace('/\s+/', ' ', $extra) ?? '')));
 }
 
-function bdd_column(string $type, bool $nullable, mixed $default, string $extra = '', string $collation = ''): array
+/** $generation is the raw GENERATION_EXPRESSION; '' for every column that is not generated. */
+function bdd_column(string $type, bool $nullable, mixed $default, string $extra = '', string $collation = '', string $generation = ''): array
 {
     return [
         'type' => strtolower($type), 'nullable' => $nullable, 'default' => bdd_normalize_default($default),
         'extra' => bdd_normalize_extra($extra), 'collation' => strtolower($collation),
+        'generation' => trim($generation),
     ];
 }
 
@@ -170,8 +185,9 @@ function bdd_expected_deployment_columns(): array
         'installer_exit_code' => bdd_column('int', true, null),
         'endpoint_ref' => bdd_column('varchar(35)', true, null, '', $ci),
         'match_confidence' => bdd_column('varchar(16)', false, 'none', '', $ci),
-        // The containment column: NULL in every terminal state, the agent id otherwise.
-        'active_agent_id' => bdd_column('int unsigned', true, null, 'stored generated'),
+        // The containment column: NULL in every terminal state, the agent id otherwise. The
+        // expression itself is pinned, not just the STORED GENERATED flag.
+        'active_agent_id' => bdd_column('int unsigned', true, null, 'stored generated', '', MP_BDD_ACTIVE_AGENT_GENERATION),
         'created_at' => bdd_column('datetime', false, 'current_timestamp', 'default_generated'),
         'updated_at' => bdd_column('datetime', false, 'current_timestamp', 'default_generated'),
     ];
@@ -273,12 +289,13 @@ function bdd_table_signature(PDO $pdo, string $schema, string $table): array
     $row = $meta->fetch();
     $signature['meta'] = ['engine' => strtolower((string)$row['ENGINE']), 'collation' => strtolower((string)$row['TABLE_COLLATION'])];
 
-    $columns = $pdo->prepare('SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA,COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY ORDINAL_POSITION');
+    $columns = $pdo->prepare('SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA,COLLATION_NAME,GENERATION_EXPRESSION FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY ORDINAL_POSITION');
     $columns->execute([$schema, $table]);
     foreach ($columns->fetchAll() as $column) {
         $signature['columns'][(string)$column['COLUMN_NAME']] = bdd_column(
             (string)$column['COLUMN_TYPE'], (string)$column['IS_NULLABLE'] === 'YES',
-            $column['COLUMN_DEFAULT'], (string)$column['EXTRA'], (string)($column['COLLATION_NAME'] ?? '')
+            $column['COLUMN_DEFAULT'], (string)$column['EXTRA'], (string)($column['COLLATION_NAME'] ?? ''),
+            (string)($column['GENERATION_EXPRESSION'] ?? '')
         );
     }
 
@@ -341,6 +358,9 @@ function bdd_signature_errors(array $signature, array $columns, array $indexes, 
         $actual = $signature['columns'][$name] ?? null;
         if ($actual === null) { $errors[] = "column $name is missing"; continue; }
         if ($actual !== $expected) $errors[] = "column $name does not match the expected definition";
+        if (($actual['generation'] ?? null) !== ($expected['generation'] ?? null)) {
+            $errors[] = "column $name generated expression does not match the expected definition";
+        }
     }
     foreach (array_keys($signature['columns'] ?? []) as $name) {
         if (!array_key_exists($name, $columns)) $errors[] = "column $name is unexpected";

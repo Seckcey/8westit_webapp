@@ -77,8 +77,8 @@ foreach ([
 /* ── the containment column and the tenancy keys are exact ─────────────────────────────────── */
 
 bdd_verify_check(
-    bdd_expected_deployment_columns()['active_agent_id'] === bdd_column('int unsigned', true, null, 'stored generated'),
-    'the generated containment column is pinned as STORED and nullable'
+    bdd_expected_deployment_columns()['active_agent_id'] === bdd_column('int unsigned', true, null, 'stored generated', '', MP_BDD_ACTIVE_AGENT_GENERATION),
+    'the generated containment column is pinned as STORED, nullable, and with its exact expression'
 );
 bdd_verify_check(
     bdd_expected_deployment_indexes()['uq_bitdefender_deploy_active_agent'] === bdd_index(['tenant_id', 'active_agent_id'], true),
@@ -92,6 +92,134 @@ bdd_verify_check(
     bdd_expected_deployment_columns()['ticket_hash'] === bdd_column('char(64)', false, null, '', 'utf8mb4_0900_ai_ci'),
     'the one-shot ticket is stored only as a 64-character hash'
 );
+
+/* ── the generated containment expression is certified, not just the STORED flag ───────────── */
+
+/**
+ * Test-only token view of an expression: drops MySQL's rendering artifacts (keyword case,
+ * backticks, backslash-escaped quotes, `_utf8mb4` introducers, parentheses) so the pinned server
+ * rendering can be tied to the payload text. The runtime comparison never uses this; it is exact.
+ */
+function bdd_test_expression_tokens(string $expression): string
+{
+    preg_match_all("/'(?:[^']|'')*'|`[^`]*`|[A-Za-z0-9_]+|\\S/", str_replace("\\'", "'", $expression), $m);
+    $tokens = $m[0];
+    $out = [];
+    foreach ($tokens as $i => $token) {
+        if ($token === '(' || $token === ')') continue;
+        if ($token[0] === "'") { $out[] = $token; continue; }
+        $token = strtolower(trim($token, '`'));
+        if ($token === '_utf8mb4' && isset($tokens[$i + 1]) && $tokens[$i + 1][0] === "'") continue;
+        $out[] = $token;
+    }
+    return implode(' ', $out);
+}
+
+$payloadExpression = preg_match('/active_agent_id INT UNSIGNED GENERATED ALWAYS AS \((.*?)\)\s*STORED/s', $sql, $gm) === 1 ? $gm[1] : '';
+bdd_verify_check(
+    $payloadExpression !== ''
+    && bdd_test_expression_tokens($payloadExpression) === "case when state in 'succeeded' , 'failed' , 'canceled' , 'unknown' then null else agent_id end"
+    && bdd_test_expression_tokens(MP_BDD_ACTIVE_AGENT_GENERATION) === bdd_test_expression_tokens($payloadExpression),
+    'the pinned server rendering of active_agent_id is the same expression the payload creates'
+);
+$plainColumns = array_filter(
+    array_merge(bdd_expected_deployment_columns(), array_combine(
+        array_map(static fn(string $n): string => "events.$n", array_keys(bdd_expected_event_columns())),
+        array_values(bdd_expected_event_columns())
+    )),
+    static fn(array $c, string $n): bool => $n !== 'active_agent_id',
+    ARRAY_FILTER_USE_BOTH
+);
+bdd_verify_check(
+    array_unique(array_column($plainColumns, 'generation')) === ['']
+    && bdd_expected_deployment_columns()['active_agent_id']['generation'] === MP_BDD_ACTIVE_AGENT_GENERATION,
+    'every other column in both tables is pinned as NOT generated'
+);
+
+/** Statement double for the hermetic introspection fake below. */
+final class BddFakeStatement
+{
+    /** @param list<array<string,mixed>> $rows */
+    public function __construct(private array $rows, private mixed $column = false) {}
+    public function execute(?array $params = null): bool { return true; }
+    public function fetch(): mixed { return $this->rows[0] ?? false; }
+    public function fetchAll(): array { return $this->rows; }
+    public function fetchColumn(): mixed { return $this->column; }
+}
+
+/**
+ * No database: answers bdd_table_signature()'s information_schema queries with rows shaped like
+ * MySQL 8.0's. Like a real server it returns GENERATION_EXPRESSION only when the query selects it,
+ * so an introspection query that forgot the column would hand back no expression and fail below.
+ */
+final class BddFakePdo extends PDO
+{
+    /** @param list<array<string,mixed>> $columnRows */
+    public function __construct(private array $columnRows) {}
+
+    #[\ReturnTypeWillChange]
+    public function prepare(string $query, array $options = [])
+    {
+        if (str_contains($query, 'SELECT COUNT(*) FROM information_schema.TABLES')) return new BddFakeStatement([], 1);
+        if (str_contains($query, 'SELECT ENGINE,TABLE_COLLATION')) {
+            return new BddFakeStatement([['ENGINE' => 'InnoDB', 'TABLE_COLLATION' => 'utf8mb4_0900_ai_ci']]);
+        }
+        if (str_contains($query, 'FROM information_schema.COLUMNS')) {
+            $selected = str_contains($query, 'GENERATION_EXPRESSION');
+            return new BddFakeStatement(array_map(static function (array $row) use ($selected): array {
+                if (!$selected) unset($row['GENERATION_EXPRESSION']);
+                return $row;
+            }, $this->columnRows));
+        }
+        return new BddFakeStatement([]);
+    }
+}
+
+/** information_schema.COLUMNS rows for the deployment ledger, with active_agent_id's raw rendering. */
+function bdd_test_column_rows(string $activeAgentGeneration): array
+{
+    $rows = [];
+    foreach (bdd_expected_deployment_columns() as $name => $c) {
+        $rows[] = [
+            'COLUMN_NAME' => $name,
+            'COLUMN_TYPE' => $c['type'],
+            'IS_NULLABLE' => $c['nullable'] ? 'YES' : 'NO',
+            'COLUMN_DEFAULT' => $c['default'] === 'current_timestamp' ? 'CURRENT_TIMESTAMP' : $c['default'],
+            'EXTRA' => strtoupper($c['extra']),
+            'COLLATION_NAME' => $c['collation'] === '' ? null : $c['collation'],
+            'GENERATION_EXPRESSION' => $name === 'active_agent_id' ? $activeAgentGeneration : '',
+        ];
+    }
+    return $rows;
+}
+
+// Written out independently of the contract constant: the rendering MySQL 8.0 reports, in the same
+// form already pinned for customer_security_installations.active_agent_id.
+$liveRendering = "(case when (`state` in (_utf8mb4\\'succeeded\\',_utf8mb4\\'failed\\',_utf8mb4\\'canceled\\',_utf8mb4\\'unknown\\')) then NULL else `agent_id` end)";
+$introspect = static fn(string $generation): array => bdd_table_signature(
+    new BddFakePdo(bdd_test_column_rows($generation)), 'synthetic', MP_BDD_DEPLOYMENTS_TABLE
+);
+$exactSignature = $introspect($liveRendering);
+bdd_verify_check(
+    ($exactSignature['columns']['active_agent_id']['generation'] ?? null) === MP_BDD_ACTIVE_AGENT_GENERATION
+    && bdd_signature_errors($exactSignature, bdd_expected_deployment_columns(), [], []) === [],
+    'introspection reads GENERATION_EXPRESSION and the exact server rendering certifies the ledger columns'
+);
+$generationError = 'column active_agent_id generated expression does not match the expected definition';
+foreach ([
+    'a terminal state missing from the NULL list' => str_replace(",_utf8mb4\\'unknown\\'", '', $liveRendering),
+    'an extra state added to the NULL list' => str_replace("_utf8mb4\\'unknown\\'", "_utf8mb4\\'unknown\\',_utf8mb4\\'installing\\'", $liveRendering),
+    'THEN and ELSE swapped' => str_replace('then NULL else `agent_id`', 'then `agent_id` else NULL', $liveRendering),
+    'a different source column' => str_replace('`agent_id`', '`tenant_id`', $liveRendering),
+    'a negated predicate' => str_replace('`state` in (', '`state` not in (', $liveRendering),
+    'a different literal charset' => str_replace('_utf8mb4', '_latin1', $liveRendering),
+    'no expression at all' => '',
+] as $label => $mutated) {
+    bdd_verify_check(
+        in_array($generationError, bdd_signature_errors($introspect($mutated), bdd_expected_deployment_columns(), [], []), true),
+        "a live active_agent_id with $label is refused"
+    );
+}
 
 /* ── no column anywhere may hold an installation link ──────────────────────────────────────── */
 
