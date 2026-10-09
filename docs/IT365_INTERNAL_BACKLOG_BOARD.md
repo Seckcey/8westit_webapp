@@ -1,5 +1,61 @@
 # Internal four-app backlog board
 
+## Tracker simplification candidate (October 9, 2026; not published)
+
+Tasks now show their name, one short summary, current planning status and
+**My test results**. Open a task to choose **Pass**, **Fail** or **Not tested**, add
+test notes and choose **Save test results**. Board, list and calendar use the same
+tasks. Long wording, dependencies, notes, technical evidence and previous test
+entries are under the keyboard-accessible, initially collapsed **Details**.
+The full stored outcome remains intact even when its display summary is shortened.
+
+`myTests` is an optional planning field containing `status`, `notes` and `history`.
+It uses the existing authenticated revision/receipt save protocol and D1 JSON
+records; no schema migration or production data rewrite is required. Old plans
+keep the same version, seed version and task IDs and display Not tested without
+inventing a result from historical evidence. Changed results append a UUID/time
+entry. Progress changes and task reset preserve test results and history. The
+existing 1 MB plan limit still applies; exceeding it reports a failed save rather
+than trimming history.
+
+Older saves/imports that omit test records retain current records. Unknown
+planning extensions and extra test metadata are preserved; protected original
+source/evidence fields remain read-only. Conflicting results require an explicit
+choice and retain both submitted histories. Existing import review, Keep both,
+recovery, export, All Apps, search and calendar behavior remain supported. A
+cached older frontend may reject unfamiliar fields and require a page reload;
+it does not silently remove them. These are synthetic compatibility checks, not
+claims about Frankie's task acceptance or current live data.
+
+Source provenance: supported Sites opening fetched
+`6b6e02d9cc6860d3f63495855fc0937f51c22490` for the existing
+`appgprj_6ac80f323ea4819195b28fa5cb27a4f0`. All shared tracked files matched
+`internal/backlog-board/` at GitHub base
+`220dfcde11b186c85529f6706c1082c7683c5084` byte for byte. The Site-only
+`.openai/hosting.json`, `README.md` and `CALENDAR-GUIDE.md` are retained unchanged;
+the hosting manifest keeps `DB`, `r2: null`, `mcp` and the existing Site identity.
+The native Site metadata read confirmed version 5, the same origin and custom
+private audience. No live plan reads/writes, seed replacement, audience changes
+or source publication were used for worker QA.
+
+Focused validation: 35 model/merge/storage checks, 15 synthetic Worker/D1 API
+checks and 17 Chromium UI scenarios passed, with a production build. Browser
+coverage includes desktop 1536 x 1024, mobile 390 x 844, doubled text, keyboard
+Details/focus, result save/reload, two-browser conflicts, original wording,
+All Apps, calendar, export and recovery. The Browser plugin was unavailable;
+the existing Playwright suite ran in the task-owned Coastline container at
+`http://127.0.0.1:4173` (container loopback only). No host port was published.
+Actual signed-in hosted acceptance remains with the publisher and Frankie.
+
+Worker `01a1217c-59b9-7b51-8123-31a2745c9e07` prepares source on
+`codex/tracker-simplification`. Milepost coordinator
+`01a1211a-5b8b-7952-a34f-74fa1176fd47` owns normal GitHub review/integration.
+MAIN `01a12151-7a43-7c02-893a-9f87ccbb8705` alone owns Site source push and
+publication. A local candidate archive is a handoff artifact, not a saved Site
+version: the publisher must synchronize the reviewed source, package that exact
+pushed head using the supported helper, preserve the audience, and publish through
+the normal Sites protocol. Nothing in this candidate changes Westy release scope.
+
 ## Current shared Site and calendar update
 
 Shared saving is live at https://eight-west-suite-backlog.sugarydaisy2.chatgpt.site

@@ -105,3 +105,14 @@ summary { cursor: pointer; font-size: .875rem; font-weight: 600; color: #38577f;
 .merge-values>div { min-width:0; }
 .merge-values pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; font-size:.875rem; background:#f6f8fc; padding:.75rem; max-height:18rem; overflow:auto; }
 @media(max-width:540px) { .merge-values { grid-template-columns:1fr; } }
+
+/* The task summary stays short; detailed records are available on demand. */
+.card-summary { color:#405573; font-size:.875rem; line-height:1.55; overflow-wrap:anywhere; }
+.item-card > .status-badge { align-self:flex-start; }
+.card-test { display:flex; flex-wrap:wrap; align-items:center; gap:7px; border-top:1px solid var(--line); padding-top:12px; font-size:.875rem; }
+.card-test b { font-weight:600; }.test-edit { flex-basis:100%; color:#075edb; }
+.test-status { padding:3px 6px; border-radius:4px; background:#eff3f8; color:#405879; }.test-pass { background:#e9f7f2; color:#217157; }.test-fail { background:#ffebed; color:#a62c41; }
+.my-tests { padding:18px; background:#f5f8fd; border:1px solid var(--line); border-radius:8px; margin-bottom:22px; }.my-tests .field-help { margin-bottom:0; }
+.task-details { border-top:1px solid var(--line); margin-top:18px; }.task-details > summary { font-size:1rem; padding:14px 0; }
+.test-history { margin-top:24px; }.test-history ol { padding-left:20px; }.test-history li { margin-bottom:16px; font-size:.875rem; }.test-history p { margin-top:6px; }
+.table-item { max-width:560px; }.table-item > span { color:#526584; line-height:1.5; }

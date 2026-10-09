@@ -32,7 +32,13 @@ const nextCopy = {
   'Map alert, computer, diagnostic and history workflows for a Westy navigation tab.': 'Plan where alerts, computers, troubleshooting and past work belong in the Westy tab.',
 };
 export const titleFor = item => item.custom ? item.title : taskCopy[item.id]?.[0] || item.title;
-export const summaryFor = item => item.custom ? item.outcome : taskCopy[item.id]?.[1] || item.outcome;
+// A display excerpt only; the full outcome remains in Details and storage.
+export const summaryFor = item => {
+  const text = (item.custom ? item.outcome : taskCopy[item.id]?.[1] || item.outcome).replace(/\s+/g, ' ').trim();
+  const sentence = text.match(/^.*?[.!?](?:\s|$)/)?.[0].trim() || text;
+  if (sentence.length <= 180) return sentence;
+  return `${sentence.slice(0, 177).replace(/\s+\S*$/, '')}…`;
+};
 export const nextFor = item => nextCopy[item.next] || item.next || 'No next step added yet.';
 export const ownerFor = item => item.owner === 'Unassigned' || !item.owner ? 'Not assigned yet' : item.owner;
 export const originFor = item => item.custom ? 'Added by you' : 'Original request';

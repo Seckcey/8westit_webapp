@@ -1,4 +1,5 @@
-import { MAX_BYTES, validatePlan } from '../src/model.js';
+import { preserveTests } from '../src/test-results.js';
+import { MAX_BYTES, validatePlan, preserveExtensions } from '../src/model.js';
 import { head, receipt, imported, importDigests, insertRevision } from './database.js';
 import { preserveOmittedDates } from '../src/calendar.js';
 
@@ -49,7 +50,7 @@ export async function saveRequest(db, owner, input, hash) {
   }
   if (input.importDigest && await imported(db, owner, input.importDigest)) return json({ ...await snapshot(db, owner), code: 'already_imported', error: 'This exact file was already merged. It has not been added twice.' }, 409);
   const current = await head(db, owner);
-  const plan = validatePlan({ ...preserveOmittedDates(input.plan, current), revision: input.operationId, updatedAt: new Date().toISOString() });
+  const plan = validatePlan({ ...preserveExtensions(preserveTests(preserveOmittedDates(input.plan, current), current), current), revision: input.operationId, updatedAt: new Date().toISOString() });
   if (new TextEncoder().encode(JSON.stringify(plan)).length > MAX_BYTES) return json({ error: 'The plan needs a little more room for save details. Shorten a note before saving.', code: 'invalid' }, 400);
   if (await insertRevision(db, owner, input, hash, plan)) return json({ ...await snapshot(db, owner), receipt: { operationId: input.operationId, savedAt: plan.updatedAt, replayed: false } });
   // A simultaneous duplicate request may have won the conditional insert.
