@@ -92,6 +92,7 @@ require $root.'/lib/westy_diag_driver.php';
 tenant_bind(1); $p=db(); $other=new PDO($dsn.';dbname='.$schema,$config['db']['user'],$config['db']['pass'],$options);
 $other->exec('SET innodb_lock_wait_timeout=1');
 $ddl=[
+"CREATE TABLE inventory (agent_id INT UNSIGNED PRIMARY KEY,data_json LONGTEXT,updated_at DATETIME)",
 "CREATE TABLE tenants (id INT UNSIGNED PRIMARY KEY,status VARCHAR(20),slug VARCHAR(100))",
 "CREATE TABLE users (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,is_active INT,role VARCHAR(20),westy_permission VARCHAR(10))",
 "CREATE TABLE clients (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,suite_customer_id CHAR(36))",

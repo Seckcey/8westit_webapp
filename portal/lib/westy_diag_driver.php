@@ -97,6 +97,16 @@ function diag_load_agent(PDO $pdo, int $tid, int $agentId): ?array
     );
     $st->execute([$agentId, $tid]);
     $row = $st->fetch();
+    if (is_array($row)) {
+        // Inventory inherits the agent identity proven above; never query it for an unscoped ID.
+        $inventory = $pdo->prepare('SELECT data_json, updated_at FROM inventory WHERE agent_id = ?');
+        $inventory->execute([$agentId]);
+        $sample = $inventory->fetch();
+        $data = is_array($sample) ? json_decode((string)$sample['data_json'], true) : null;
+        $row['computer_time'] = mp_computer_clock_projection(
+            is_array($data) ? ($data['computer_clock'] ?? null) : null,
+            is_array($sample) ? $sample['updated_at'] : null, time());
+    }
     return is_array($row) ? $row : null;
 }
 
