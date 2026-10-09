@@ -82,6 +82,87 @@ internal static class Program
         Check(BrowserAddress.Read(root, true, () => true).Reason == "browser_origin_unavailable", "truncated browser-chrome discovery never asserts unique URL authority");
     }
 
+    private static async Task<string> Fails(Task task)
+    {
+        try { await task; return null; } catch (InvalidOperationException error) { return error.Message; }
+    }
+
+    // The production read slot with small synthetic budgets. Reads are plain
+    // delegates, so no window or accessibility provider is involved.
+    private static async Task ReadSlotCases()
+    {
+        var sync = new object(); var running = 0; var peak = 0;
+        Func<ManualResetEventSlim, int, Func<Func<bool>, int>> read = (hold, value) => allowed =>
+        {
+            lock (sync) { running++; peak = Math.Max(peak, running); }
+            try { hold?.Wait(10000); return value; }
+            finally { lock (sync) running--; }
+        };
+        var reads = new BoundedDesktopReads(1000);
+        var slow = new ManualResetEventSlim();
+        Check(await Fails(reads.Run(read(slow, 1), () => true)) == "observation_timeout",
+            "a read that outlives its budget still reports observation_timeout");
+        var next = reads.Run(read(null, 2), () => true);
+        Check(!next.IsCompleted, "the next read waits for the in-flight read instead of overlapping or stealing it");
+        slow.Set();
+        Check(await next == 2 && peak == 1, "the next read recovers once the abandoned read completes, never concurrently");
+        reads = new BoundedDesktopReads(400);
+        var stuck = new ManualResetEventSlim(); var stole = false;
+        Check(await Fails(reads.Run(read(stuck, 3), () => true)) == "observation_timeout", "a hung read times out within its budget");
+        Check(await Fails(reads.Run(allowed => stole = true, () => true)) == "observation_busy" && !stole,
+            "a read still in flight when the shared budget ends is observation_busy; its slot is never stolen or overlapped");
+        stuck.Set();
+        Check(await reads.Run(read(null, 4), () => true) == 4 && peak == 1,
+            "only the abandoned read's own completion releases the slot for a later read");
+        reads = new BoundedDesktopReads(1000);
+        var stopGate = Started(); var stopGrant = stopGate.Grant; var held = new ManualResetEventSlim(); var ranAfterStop = false;
+        Func<bool> authority = () => stopGate.Matches(stopGrant) && stopGate.CanObserve(Now);
+        var inflight = reads.Run(read(held, 5), authority);
+        var waiting = reads.Run(allowed => ranAfterStop = true, authority);
+        stopGate.Stop("native_stop"); held.Set();
+        Check(await Fails(waiting) == "observation_cancelled" && !ranAfterStop,
+            "Stop during the wait cancels the next read before its delegate runs");
+        Check(await Fails(inflight) == "observation_cancelled", "an in-flight read's late result is refused after Stop");
+    }
+
+    // A5.3 delivered-versus-verified outcomes are pure decisions over facts.
+    private static void InputOutcomeCases()
+    {
+        string reason;
+        Check(DesktopActionPreparation.InputOutcome("confirmed", "confirmed", out reason) == "executed" && reason == null,
+            "all events delivered and the text read back is executed with no reason");
+        Check(DesktopActionPreparation.InputOutcome("confirmed", "unavailable", out reason) == "executed" && reason == "text_not_confirmed",
+            "delivered input without a readback is executed but text_not_confirmed");
+        Check(DesktopActionPreparation.InputOutcome("confirmed", "mismatch", out reason) == "executed" && reason == "text_mismatch",
+            "a known readback mismatch reports a failed or unverified edit, never success");
+        foreach (var readback in new[] { "confirmed", "unavailable", "mismatch", null })
+        {
+            Check(DesktopActionPreparation.InputOutcome("uncertain", readback, out reason) == "unknown" && reason == "input_not_confirmed",
+                "partial or uncertain delivery stays unknown whatever the readback: " + (readback ?? "none"));
+            Check(DesktopActionPreparation.InputOutcome("stopped", readback, out reason) == "unknown" && reason == "stopped_during_input",
+                "Stop during input stays unknown whatever the readback: " + (readback ?? "none"));
+        }
+        Check(DesktopActionPreparation.InputOutcome("confirmed", null, out reason) == "executed" && reason == null,
+            "an action without typed text keeps its executed receipt");
+        Check(DesktopActionPreparation.Readback(0, 1) == "confirmed" && DesktopActionPreparation.Readback(1, 2) == "confirmed",
+            "a new occurrence of the requested text confirms the edit");
+        Check(DesktopActionPreparation.Readback(0, 0) == "mismatch" && DesktopActionPreparation.Readback(1, 0) == "mismatch"
+            && DesktopActionPreparation.Readback(-1, 0) == "mismatch", "a fully read editor without the requested text is a known mismatch");
+        Check(DesktopActionPreparation.Readback(1, 1) == "unavailable", "text that was already present cannot confirm a new edit");
+        Check(DesktopActionPreparation.Readback(-1, 1) == "unavailable" && DesktopActionPreparation.Readback(0, -1) == "unavailable",
+            "an unread editor never confirms the edit");
+        var requested = "Westy desktop interaction test";
+        Check(DesktopActionPreparation.Occurrences("Westy tttttttttt", requested) == 0
+            && DesktopActionPreparation.Readback(0, DesktopActionPreparation.Occurrences("Westy tttttttttt", requested)) == "mismatch",
+            "the reported repeated-character result is detected as a known mismatch of the requested edit");
+        Check(DesktopActionPreparation.Occurrences(requested, requested) == 1
+            && DesktopActionPreparation.Occurrences("x " + requested + " " + requested, requested) == 2, "occurrences are counted exactly");
+        Check(DesktopActionPreparation.Occurrences("one\r\ntwo\rthree", "one\ntwo\nthree") == 1, "editor line endings compare as typed");
+        Check(DesktopActionPreparation.Occurrences(null, requested) == -1
+            && DesktopActionPreparation.Occurrences(new string('a', DesktopActionPreparation.ReadbackLimit + 1), "a") == -1,
+            "unread or over-limit editor content is never evidence");
+    }
+
     private static async Task ControlRepairCases()
     {
         long clock = 0;
@@ -172,12 +253,29 @@ internal static class Program
         var stoppedResult = await finish;
         Check(!stoppedGate.Matches(oldGrant) && stoppedResult.state == "executed" && stoppedResult.observation == null,
             "Stop during an outstanding read preserves the action receipt and rejects its old session continuation");
+        foreach (var slot in new[] { "observation_busy", "observation_timeout", "observation_cancelled" })
+        {
+            var receipt = new DesktopResult { state = "executed", action_id = Id('4') };
+            await DesktopActionPreparation.CompleteResult(receipt, () => Task.FromResult<DesktopObservation>(new DesktopObservationV2 {
+                observation_id = Id('5'), observed_at = Now, window = "123", process_id = 45, application = "notepad", available = false, reason = slot }),
+                () => true, () => Now);
+            Check(receipt.state == "executed" && receipt.observation == null && receipt.reason == "post_observation_unavailable",
+                "a post-action read-slot failure is never attached where it would hold the server observation slot: " + slot);
+        }
+        var refusedView = new DesktopResult { state = "executed", action_id = Id('4') };
+        await DesktopActionPreparation.CompleteResult(refusedView, () => Task.FromResult<DesktopObservation>(new DesktopObservation {
+            observation_id = Id('5'), observed_at = Now, window = "123", process_id = 45, available = false, reason = "target_changed" }),
+            () => true, () => Now);
+        Check(refusedView.observation?.reason == "target_changed" && refusedView.reason == "post_observation_unavailable",
+            "an actual refused view of the target is still returned for server evaluation");
     }
 
     private static async Task Main()
     {
         BrowserAddressCases();
         await ControlRepairCases();
+        await ReadSlotCases();
+        InputOutcomeCases();
         foreach (var reason in new[] { "native_stop", "user_took_over" })
             Check(CompanionLaunch.PausesNewWork(reason) && CompanionLaunch.StopsAllWork(reason), "explicit control ends all work and pauses new requests: " + reason);
         foreach (var reason in new[] { "stopped", "result_unknown", "support_busy", "action_expired" })
@@ -451,7 +549,13 @@ internal static class Program
         Check(gate.ClaimReviewed(delayed, reviewed, fresh, Now + 40, false) == "inactive", "Stop during review wins over fresh local capture");
         // Exercise the same preparation sequence used by CompanionContext, with
         // synthetic captures and a fake native dialog; no window or input opens.
-        foreach (var scenario in new[] { "approved", "denied", "stopped", "expired", "expired_in_dialog", "changed", "changed_approval", "replayed" })
+        // Non-approval refusals return before any dialog. A busy, timed out or
+        // cancelled read is its own reason, never an escape or target_changed.
+        var refusals = new Dictionary<string, string> { ["expired"] = "action_expired", ["changed"] = "target_changed",
+            ["replayed"] = "action_already_claimed", ["busy"] = "observation_busy", ["capture_timeout"] = "observation_timeout",
+            ["review_busy"] = "observation_busy" };
+        foreach (var scenario in new[] { "approved", "denied", "stopped", "expired", "expired_in_dialog", "changed", "changed_approval", "replayed",
+            "busy", "capture_timeout", "review_busy" })
         {
             var preparationGate = new SessionGate(); preparationGate.StartAuthorizedTask(general, Now);
             preparationGate.ClaimSelection(choose, inventory, Now);
@@ -461,13 +565,21 @@ internal static class Program
             long preparationNow = Now + 40; var dialogs = 0; var captures = 0;
             if (scenario == "expired") proposed.expires_at = preparationNow;
             if (scenario == "changed") current.left = 1;
+            if (scenario == "busy") { current.available = false; current.reason = "observation_busy"; }
+            if (scenario == "review_busy") proposed.review_decision = "ordinary";
             if (scenario == "replayed")
             {
                 preparationGate.ApproveFromHuman(proposed);
                 Check(preparationGate.ClaimReviewed(proposed, original, current, preparationNow, true) == null, "fixture consumes its prior exact action once");
             }
             var prepared = await DesktopActionPreparation.Prepare(preparationGate, proposed, original,
-                () => { captures++; return Task.FromResult<DesktopObservation>(current); }, () => Task.FromResult(true),
+                () =>
+                {
+                    captures++;
+                    return scenario == "capture_timeout" ? Task.FromException<DesktopObservation>(new InvalidOperationException("observation_timeout"))
+                        : Task.FromResult<DesktopObservation>(current);
+                },
+                () => scenario == "review_busy" ? Task.FromException<bool>(new InvalidOperationException("observation_busy")) : Task.FromResult(true),
                 () =>
                 {
                     dialogs++; preparationGate.BeginHumanReview();
@@ -477,10 +589,9 @@ internal static class Program
                     if (scenario == "expired_in_dialog") preparationNow = proposed.expires_at;
                     preparationGate.EndHumanReview(); return Task.FromResult(accepted);
                 }, () => preparationNow);
-            if (scenario == "expired" || scenario == "changed" || scenario == "replayed")
+            if (refusals.TryGetValue(scenario, out var refusal))
             {
-                Check(dialogs == 0 && prepared == (scenario == "expired" ? "action_expired" : scenario == "changed" ? "target_changed" : "action_already_claimed"),
-                    "production preparation keeps a non-approval refusal: " + scenario);
+                Check(dialogs == 0 && prepared == refusal, "production preparation keeps a non-approval refusal: " + scenario);
                 continue;
             }
             Check(dialogs == 1 && captures == 1, "production preparation reaches one exact dialog after a genuine fresh capture: " + scenario);

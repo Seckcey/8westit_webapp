@@ -24,12 +24,27 @@ namespace EightWest.Desktop
 
     internal sealed class DesktopObserver
     {
-        internal readonly BoundedDesktopReads Reads = new BoundedDesktopReads();
-        public System.Threading.Tasks.Task<DesktopObservation> ObserveAsync(WindowChoice target, bool pixels, SessionGate gate)
+        internal readonly BoundedDesktopReads Reads;
+        public DesktopObserver(int readBudgetMilliseconds = 2500) { Reads = new BoundedDesktopReads(readBudgetMilliseconds); }
+        // text is a typed edit's requested text, or null. Its count in the
+        // focused editor is the only readback that leaves this read.
+        public async System.Threading.Tasks.Task<DesktopObservation> ObserveAsync(WindowChoice target, bool pixels, SessionGate gate,
+            string text = null, Action<int> occurrences = null)
         {
-            var epoch = gate.Grant?.epoch;
-            return Reads.Run(allowed => Observe(target, pixels, allowed, gate.Grant?.contract == DesktopContract.ControlVersion),
-                () => epoch != null && gate.Grant?.epoch == epoch && gate.CanObserve(DesktopContract.Now));
+            var grant = gate.Grant;
+            var epoch = grant?.epoch;
+            var generalControl = grant?.contract == DesktopContract.ControlVersion;
+            try
+            {
+                return await Reads.Run(allowed => Observe(target, pixels, allowed, generalControl, text, occurrences),
+                    () => epoch != null && gate.Grant?.epoch == epoch && gate.CanObserve(DesktopContract.Now));
+            }
+            catch (InvalidOperationException error) when (DesktopActionPreparation.ReadFailure(error) != null)
+            {
+                // A busy, timed out or cancelled read is an honest unavailable view
+                // of this target, so a pending request is answered, never left open.
+                return Refuse(Identity(target, generalControl), error.Message);
+            }
         }
         private static readonly HashSet<string> Forbidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -152,13 +167,39 @@ namespace EightWest.Desktop
             }
         }
 
-        private DesktopObservation Observe(WindowChoice target, bool pixels, Func<bool> allowed, bool generalControl)
+        // The target identity every capture and refusal reports.
+        private static DesktopObservation Identity(WindowChoice target, bool generalControl)
         {
             DesktopObservation observation = generalControl ? new DesktopObservationV2() : new DesktopObservation();
             observation.observation_id = DesktopContract.NewId(); observation.observed_at = DesktopContract.Now;
             observation.window = target.Handle.ToInt64().ToString(); observation.process_id = target.ProcessId;
             observation.application = target.Application; observation.available = false;
             observation.browser_origin = IsBrowser(target.Application) ? "" : null; observation.elements = new DesktopElement[0];
+            return observation;
+        }
+
+        // Reads the focused editor once for a typed edit: its value, otherwise its
+        // document text up to the cap. Password fields are never read. The
+        // content stays inside this read; only the requested text's count leaves.
+        private static int EditorOccurrences(AutomationElement focused, string text, Func<bool> allowed)
+        {
+            try
+            {
+                if (!allowed() || focused.Current.IsPassword) return -1;
+                string content = null;
+                if (focused.TryGetCurrentPattern(ValuePattern.Pattern, out var value)) content = ((ValuePattern)value).Current.Value;
+                // A document editor can expose an empty value; its text is the document.
+                if (string.IsNullOrEmpty(content) && focused.TryGetCurrentPattern(TextPattern.Pattern, out var document))
+                    content = ((TextPattern)document).DocumentRange.GetText(DesktopActionPreparation.ReadbackLimit + 1);
+                return allowed() ? DesktopActionPreparation.Occurrences(content, text) : -1;
+            }
+            catch { return -1; }
+        }
+
+        private DesktopObservation Observe(WindowChoice target, bool pixels, Func<bool> allowed, bool generalControl,
+            string text, Action<int> occurrences)
+        {
+            var observation = Identity(target, generalControl);
             if (!allowed()) return Refuse(observation, "inactive");
             if (!IsDefaultDesktop()) return Refuse(observation, "desktop_locked");
             if (Forbidden.Contains(target.Application) || !IsOrdinaryProcess(target.ProcessId))
@@ -177,6 +218,9 @@ namespace EightWest.Desktop
                 if (observation.width < 32 || observation.height < 32 || observation.width > 7680 || observation.height > 4320)
                     return Refuse(observation, "capture_bounds");
                 observation.dpi = (int)NativeMethods.GetDpiForWindow(target.Handle);
+                // Each single UIA call below can be slow; an abandoned or stopped
+                // read ends here rather than holding the slot for it.
+                if (!allowed()) return Refuse(observation, "inactive");
                 var root = AutomationElement.FromHandle(target.Handle);
                 var focused = AutomationElement.FocusedElement;
                 if (focused == null || focused.Current.IsPassword) return Refuse(observation, "sensitive_input", true);
@@ -233,6 +277,8 @@ namespace EightWest.Desktop
                 // The focused editor is a fact from this capture, not an earlier
                 // instant while an accessibility provider was still responding.
                 if (!focused.Equals(AutomationElement.FocusedElement)) return Refuse(observation, "target_changed");
+                // The readback uses the same focused editor this capture just confirmed.
+                if (text != null && occurrences != null) occurrences(EditorOccurrences(focused, text, allowed));
                 if (IsBrowser(target.Application) && observation.browser_origin == "")
                     return Refuse(observation, "browser_origin_unavailable");
                 if (pixels)
