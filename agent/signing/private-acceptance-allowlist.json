@@ -3,22 +3,10 @@
   "kind": "milepost-private-acceptance-authorization",
   "targetComputer": "8WV-FRANKIE",
   "variant": "Full",
-  "signingAuthorized": true,
-  "executionApproval": {
-    "approvedBy": "codex:local:01a11ca3-b30d-7890-a5e4-d3d8ec190e1e",
-    "approvedAtUtc": "2026-10-09T05:03:46Z",
-    "reference": "ONE private Full signing run for 8WV-FRANKIE, Agent 1.26.12 / Companion 0.1.8 / MSI 1.26.12.0, exact pinned source pair 359/e50. Coordinator execution review under Frankie's existing scoped repair/private-release authority. Material approval 62 remains the genuine 2026-10-08T16:19:48Z decision; this is not a new human click. Close activation after this run. Installation and physical acceptance remain Frankie-owned."
-  },
-  "backendReadyReceipt": {
-    "kind": "westy-private-backend-readiness",
-    "verifiedBy": "codex:local:01a11ca3-b30d-7890-a5e4-d3d8ec190e1e",
-    "verifiedAtUtc": "2026-10-09T05:03:46Z",
-    "evidenceReference": "sha256:76076c6b70cc8c4c6f9eb871e32848697539f66e9dcbd98f315ce97d57a4e082",
-    "evidenceSha256": "76076c6b70cc8c4c6f9eb871e32848697539f66e9dcbd98f315ce97d57a4e082",
-    "milepostSourceCommit": "359a3a9df9e39bc2483a825d0da0056f8fd8db9c",
-    "safeharborSourceCommit": "e50ad5198d9267fb1fa469c7a303f365de2b6694"
-  },
-  "expiresAtUtc": "2026-10-09T07:03:46Z",
+  "signingAuthorized": false,
+  "executionApproval": null,
+  "backendReadyReceipt": null,
+  "expiresAtUtc": null,
   "baseCommit": "054210ee23b012eebfc807793c1643bba8faf363",
   "candidateCommit": "359a3a9df9e39bc2483a825d0da0056f8fd8db9c",
   "agentVersion": "1.26.12",
