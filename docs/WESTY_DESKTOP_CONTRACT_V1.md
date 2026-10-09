@@ -140,6 +140,20 @@ the candidate native producer. See [candidate review and limits](WESTY_NATIVE_RE
 
 ## Native grant and consent
 
+The reviewed 1.26.14 `windows` response also accepts exactly
+`{available:false, reason, observed_at}` when the reason is `observation_busy`,
+`observation_timeout` or `observation_cancelled`. Its timestamp has the same
+15-second past / 5-second future bound as a successful inventory. The current
+task, epoch, unanswered request and authority checks remain required. The server
+consumes that request without storing an inventory, records only the reason
+token, and the consumer receives `observation_unavailable`. This is neither an
+observed result nor a successful empty list. Successful responses retain exactly
+`inventory_id`, `observed_at` and `windows`, including genuine zero-window lists.
+An older backend can refuse the new unavailable form once without logging the
+Companion out or replaying the request. A later targeted observation must be
+routed as an observation, regardless of an earlier failed inventory request;
+that final backend correction remains pending in this source review.
+
 A server grant contains the contract/session/task/conversation/origin/epoch,
 authenticated `subject`, display-only `display_name`, `device_name`, `intent`,
 `expires_at`, and `allowed_origins`. A grant alone cannot start observation or

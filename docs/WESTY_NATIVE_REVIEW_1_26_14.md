@@ -1,9 +1,9 @@
 # Westy 1.26.14 native candidate review
 
-Status on October 9, 2026: the W3 native slice has reviewed source and focused
-local Windows checks. The later lifecycle source is reviewed, with its serial
-correction and final affected checks pending. Release, signing, installation
-and laptop acceptance remain pending.
+Status on October 9, 2026: the W3 native slice and W7 lifecycle correction have
+reviewed source and focused local Windows checks. The final backend
+observation-routing correction and database CI remain pending. Release, signing,
+installation and laptop acceptance remain pending.
 
 Claude task T-20261009-03-westy-next-release-control W3 authored three commits
 over `220dfcde11b186c85529f6706c1082c7683c5084`, ending at
@@ -65,7 +65,7 @@ post-release checks.
 The accepted recovery backup, frozen 1.26.13 release, held security work and
 unknown job 4446 remain unchanged. No new backup or broad test was performed.
 
-## Lifecycle follow-up: reviewed source, correction still in progress
+## Earlier W6 lifecycle review and W7 assignment
 
 Claude W6 completed at `fd616e6e518e47a69e75e63d6cfda8058f333324` over the
 accepted W3 head. Its two commits change only `CompanionContext.cs` and
@@ -109,3 +109,36 @@ than repeating unchanged W3 checks before the remaining correction. Frank
 retains actual startup, locked-session, renderer, browser and Notepad testing.
 The version/private packet remains conditional on that corrected source and
 the reviewed compatible backend cut. No new installer or signing is claimed.
+
+## W7 completed source and focused checks
+
+W7 finished at 12:27:04 Pacific, source
+`4feb56ebce3ffb86541645cef32522f3fa12bc71`, with eight changed files over W6.
+The five commits are mechanically integrated unchanged in the same isolated
+lifecycle integration branch at
+`461bcfca34b4c32a661869bcb64c1f5de5528409`. Complete native, test and three
+backend file bytes match the reviewed worker head. No push, merge or deployment
+is implied by that integration.
+
+All five affected Windows checks passed on October 9: Companion and Windows
+fixture Release builds each had zero warnings/errors; the portable suite passed
+323 assertions, the window fixture passed 50, and the production reflection,
+recording-sender, SDK-kind and serializer fixture passed 42. Logs are retained
+in `Documents/Codex/2026-10-09/westy-12614-main/w7-native-checks`. No injected
+OS input, customer session, laptop installer, extra backup or broad retest was
+used. The three affected PHP files and database fixture still require normal CI.
+
+The reviewed changes connect once at ordinary and enabled hidden startup,
+create real hidden parent handles before WebView initialization, preserve
+ordinary authenticated presence during lock while stopping all interactive work,
+and consume an unavailable window-inventory answer without a fake empty success
+or a replay. Installed hidden-window rendering, sign-in, long lock and actual
+browser/Notepad behavior remain the owner's acceptance checks.
+
+W7 also identified a confirmed source interaction: a failed or expired windows
+request leaves `request_kind=windows`, and the next targeted observation is
+therefore polled as a window inventory. The narrow request-creation correction
+has been requested from the Milepost owner and must be completed before final
+backend freeze. No unrelated execution guard, endpoint busy rule or historical
+job is changed to address it. The optional additional hidden-handle fixture is
+not added; the owner retains that live check.
