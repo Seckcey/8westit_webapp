@@ -12,6 +12,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/macos_health.php';
 require_once __DIR__ . '/native_telemetry.php';
+require_once __DIR__ . '/computer_clock.php';
 
 const MP_INVENTORY_MAX_ENCODED_BYTES = 1_500_000;
 const MP_INVENTORY_MAX_DISKS = 256;
@@ -363,6 +364,8 @@ function mp_inventory_normalize(
             'software'
         ),
     ];
+    $clock = mp_computer_clock_normalize($data['computer_clock'] ?? null);
+    if ($clock !== null) $out['computer_clock'] = $clock;
     if (($data['schema'] ?? null) === 'milepost.inventory.v1') $out = ['schema' => 'milepost.inventory.v1'] + $out;
     if (array_key_exists('linux_health', $data)) {
         if ($platform !== 'linux' || !$linuxHealthAdvertised) {

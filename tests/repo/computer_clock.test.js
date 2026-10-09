@@ -1,0 +1,10 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const path = require('node:path');
+test('endpoint clock normalization and DST behavior', () => {
+  const result = execFileSync('php', ['portal/tests/computer_clock_test.php'], {
+    cwd: path.resolve(__dirname, '../..'), encoding: 'utf8'
+  });
+  assert.match(result, /computer clock checks passed/);
+});
