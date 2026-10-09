@@ -231,3 +231,13 @@ Safeharbor's matching runtime and schema, final paired readiness, private signin
 and installer delivery remain separate pending stages at this checkpoint. Frank
 owns installation and live browser/desktop acceptance; source and server results
 do not demonstrate installed laptop behavior or full Codex-equivalent capability.
+
+### Actual paired readiness and restored services — October 9, 15:26 Pacific
+
+Both deployed backend releases now have an actual bounded provider connection result: Milepost `d749cd03674e7a13982296f28c5155f323fd67e4` at `2026-10-09T21:59:05Z` and Safeharbor `c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0` at `2026-10-09T22:24:59Z`. Each made one provider request and passed as the actual application user with OpenAI / gpt-6-luna / Low, selection revision 4 and credential version 1. The genuine current material approval remains decision 62 at `2026-10-08T16:19:48Z`; these checks did not create a new approval.
+
+Safeharbor's exact forward installation, feedback schema, retained history, three root-defined feedback triggers and original-state restoration were reviewed in full. All 95 files in its final evidence index independently match their recorded sizes and SHA-256 digests. Accounts, web configuration, background launchers, cleanup timers and scheduled reports were restored; the executor's normal SSH process exited successfully and its physical release custody was absent at `2026-10-09T22:17:29Z`. No recovery overlay was invoked.
+
+Safeharbor's application user cannot inspect full root trigger definitions. The final readiness checker instead consumed the separately reviewed, protected 30-field root schema proof from `2026-10-09T22:09:46Z`, with its existing 1,800-second freshness check passing before and after the actual provider call. That proof describes read-only inspectors, not the separate feedback migration. Current actor binding, runtime file pins, material approval and cleanup readiness passed. Signed-in portal identity and enabled chat controls were observed separately through the supported browser at `2026-10-09T22:19:34.753Z`; no computer task or laptop acceptance was performed.
+
+The main coordinator's paired evidence digest is `0300e20d54e04fb92879cdea9fce0e5fb5c29dc7f6c4fd609fdc27adc5472357`, reviewed at `2026-10-09T22:26:08Z`. The readiness helpers certify their explicitly pinned components; separate executor receipts establish complete deployed release identity. Milepost job 4446, queued/unknown work and the held security claims remain preserved. The separately owned ID catalog segment, private signing, delivery and Frankie's live testing remain distinct outcomes.
