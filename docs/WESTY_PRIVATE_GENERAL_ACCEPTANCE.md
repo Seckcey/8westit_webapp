@@ -1,16 +1,57 @@
 # Private general-runtime signing admission
 
-## Current 1.26.13 original signing window restored
+## Verified private 1.26.13 package and pending delivery
 
-The [current policy](../agent/signing/private-acceptance-allowlist.json) retains
-Agent **1.26.13**, Companion **0.1.9** and MSI **1.26.13.0** with the following
-frozen source pair and private Full target **8WV-FRANKIE**. The original window
-is restored: `signingAuthorized=true`, with the identical original
-`executionApproval` and seven-key `backendReadyReceipt`. The genuine admission
-and readiness time remains **2026-10-09 12:13:13 UTC**; `expiresAtUtc` remains
-**2026-10-10T12:13:13Z**. Backend deployment and the paired readiness review are
-complete. The recovered signed build, artifact verification and delivery remain
-pending; no signed 1.26.13 installer or physical acceptance is claimed.
+The private Full package for **8WV-FRANKIE** is built and independently verified:
+Agent **1.26.13**, Companion **0.1.9** and x64 MSI **1.26.13.0**, bound to the
+frozen `f068406c`/`d35c657a` source pair below. The
+[current policy](../agent/signing/private-acceptance-allowlist.json) now closes
+the temporary signing authority: `signingAuthorized=false`; `executionApproval`,
+`backendReadyReceipt` and `expiresAtUtc` are null. The artifact and its original
+authorization are retained for private delivery.
+
+**Laptop delivery is pending.** After artifact verification, the existing staging
+owner's fresh read of the designated remote host failed. The suite lead is
+coordinating reconnection with Frankie; a successful remote CreateNew copy
+receipt is still pending. The installer has not been delivered or installed,
+and physical acceptance is not established. The earlier **1.26.12** package
+remains the latest delivered private version.
+
+[PR #661](https://github.com/Seckcey/8westit_webapp/pull/661) restored the original
+window at trusted main `75259ce732b2ead80a099d587f000cd50c2b12de`. The recovered
+[private run 37938173802, attempt 1](https://github.com/Seckcey/8westit_webapp/actions/runs/37938173802)
+succeeded at **2026-10-09 13:41:52 UTC**, producing artifact **11619241797**.
+Its **278,657,894-byte** ZIP matched GitHub's SHA-256:
+`e719526cdc5ee814011240437dbe50f5caf0da400cfea2dd15067dcddd81f0c9`.
+
+The app owner independently verified the actual downloaded package at
+**2026-10-09 13:52:21 UTC**:
+
+| Verified file | Version | Bytes | SHA-256 |
+|---|---|---:|---|
+| Full x64 MSI | 1.26.13.0 | 116,875,264 | `803a5fb2513c76cd2a6d72d158731a8d38fe2006efc1aba12b80a3f98adcf65f` |
+| Agent | 1.26.13 | 530,744 | `015cd072a9478a749a1a4e291c7de21feeb93deee48c2ca0d2517008a7e9b8a8` |
+| Companion | 0.1.9 | 1,969,456 | `61e691c1dc298495ebe0722ea6d125e41aa7ac0200105b4782a77f43edccc65c` |
+
+All three have valid timestamped signatures from **8 West Ventures, LLC**, with
+the same signer thumbprint `B3567B019D5736855E5682C9184E4227979925A0`.
+Both native ProductVersion values contain the exact `f068406c` candidate.
+The exact 18 regular artifact files and all 11 embedded MSI payloads were
+verified, along with the two pinned source archives, trusted runtime and vendor
+signatures, notices and native/MSI icons. The artifact's complete authorization
+matches the original reviewed packet: admission and readiness remain
+**2026-10-09 12:13:13 UTC**, and the recorded expiry remains
+**2026-10-10 12:13:13 UTC**. The receipt retains `shippingRelease=false` and
+`installationAuthorized=false`; installation and physical acceptance belong to Frankie.
+
+Independent verification record SHA-256:
+`d79ed7cded5516761853575a615a7abd97fe885f53ac9e21e6cc0c0f258f64da`.
+Raw private acceptance receipt SHA-256:
+`447fb9a6014d6dd5f424821023c74cf1e398aab7c2c5ab3ca7e925b98c3fc518`.
+The initial local JSON comparison rejected equivalent certificate timestamp
+spellings before MSI extraction. Comparing typed DateTimeOffset values confirmed
+the same genuine instants. Raw receipts, source, helpers and timestamps were
+unchanged, and the recovered workflow remained attempt 1.
 
 [PR #659](https://github.com/Seckcey/8westit_webapp/pull/659) activated the exact
 reviewed packet at trusted main `a9d7b38e13d11275ff249bdc9439430f2fe30713`.
@@ -38,12 +79,13 @@ Frankie subsequently reported that the repository was private (message
 the existing private signing lane. An independent GitHub API observation at
 **2026-10-09 13:17:17 UTC** confirmed `private=true`,
 `visibility=private` and default branch `main` at the same `8c2e75ec` commit.
-The worker made no repository visibility change. This reactivation restores the
+The worker made no repository visibility change. That reactivation restored the
 identical original approval and readiness fields while their existing window
-remains valid. It does not renew provider, schema, material approval or human
-authorization timestamps. The unchanged private-repository requirement still
-applies to the recovered signing attempt. The deployed `f068406c`/`d35c657a`
-backend pair remains in place; recovered signing and delivery are still pending.
+remained valid. It did not renew provider, schema, material approval or human
+authorization timestamps. The unchanged private-repository requirement applied
+to the recovered signing attempt. The deployed `f068406c`/`d35c657a`
+backend pair remains in place. The recovered signing run is verified above;
+laptop delivery remains pending.
 
 | Source | Retained historical baseline | Frozen candidate | Changed paths | Ancestry records / merges |
 |---|---|---|---:|---:|
@@ -96,8 +138,8 @@ the current UTC clock in both runtimes, using local supplied workflow context.
 This was not a workflow dispatch. Unchanged payload/runtime suites were not
 repeated locally; no signing, provider request or production operation ran.
 
-For the subsequent closure, all **233 existing policy assertions** passed in each of
-Windows PowerShell 5.1 and PowerShell 7, with empty stderr. The one affected
+For the closure after the failed preflight, all **233 existing policy assertions**
+passed in Windows PowerShell 5.1 and PowerShell 7, with empty stderr. The one affected
 static policy/inventory check passed. Both runtimes confirmed the actual four
 closed values and the unchanged validator's exact "Private acceptance signing
 is DISABLED." refusal. That closed policy matched the original pre-activation
@@ -106,7 +148,7 @@ The unchanged payload/runtime suites were not repeated locally. No signing
 workflow, manual retry, provider request or production operation was performed
 for closure. Ordinary GitHub CI is reported separately.
 
-For this reactivation, all **233 existing policy assertions** passed in each of
+For reactivation, all **233 existing policy assertions** passed in each of
 Windows PowerShell 5.1 and PowerShell 7, with empty stderr; the one affected
 static policy/inventory check also passed. The existing pure policy validator
 accepted the actual proposed fields at **2026-10-09 13:18:32 UTC** in both
@@ -114,6 +156,15 @@ runtimes with supplied local workflow context and the actual current clock.
 This does not claim a workflow dispatch or a new full source admission. Original
 approval/readiness timestamps and expiry are unchanged. Unchanged payload/runtime
 suites were not repeated locally; ordinary hosted CI is reported separately.
+
+For closure after the verified build, all **233 existing policy assertions**
+passed in both Windows PowerShell 5.1 and PowerShell 7 with empty stderr. The one
+affected static policy/inventory check passed. Both runtimes confirmed the four
+actual closed fields and the existing validator's exact "Private acceptance
+signing is DISABLED." refusal. The policy exactly matches its pre-activation
+bytes, including all 210 Milepost and 60 Safeharbor inventory rows. Unchanged
+payload/runtime suites were not repeated locally; ordinary GitHub CI is reported
+separately. No signing workflow, provider or production operation ran for closure.
 
 Safeharbor's `d35c657a` consumer was deployed first, with its original report
 schedule restored. Milepost's `f068406c` producer followed in successful
@@ -151,12 +202,12 @@ Material approval **62** retains its genuine **2026-10-08 16:19:48 UTC** decisio
 The Milepost observation preserved 33 Agent jobs and one unknown endpoint result;
 it did not claim global idleness.
 
-This reactivation restores exactly the original reviewed activation bytes by
-changing only the four existing fields. Source inventories, archives, workflow,
-admission helpers, signature/payload/runtime checks and trust rules remain
-unchanged. The app owner retains normal review and integration, the recovered
-private signing attempt, signature/payload verification, private delivery and
-subsequent closure. Rollback
+This closure after the verified build restores exactly the pre-activation policy
+bytes by changing only the four existing fields. Source inventories, archives,
+workflow, admission helpers, signature/payload/runtime checks and trust rules
+remain unchanged. The verified artifact is retained for private delivery under
+the existing staging and release owners; the app owner retains normal review,
+integration and delivery ownership. Rollback
 restores the previous Milepost projection before reverting the Safeharbor
 consumer. Frankie owns installation and physical acceptance; the accepted backup
 is retained. Unknown job 4446 and uncertain execution history remain intact.
