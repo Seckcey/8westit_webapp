@@ -135,6 +135,89 @@ $newInventory=static function()use($shellSvc,$shellNative,$identity,$local):arra
     $inventory=['inventory_id'=>bin2hex(random_bytes(16)),'observed_at'=>time(),'windows'=>[]];
     $shellNative('windows',$local+['request_id'=>$key,'inventory'=>$inventory]);$shellSvc('observation',$identity+['request_key'=>$key]);return $inventory;
 };
+// R2: a native read that could not run answers its one windows request with exactly
+// {available:false,reason,observed_at}. The request is consumed as on expiry and keeps its
+// request_kind=windows metadata; nothing is stored or delivered as a window list.
+$refusedWith=static function(callable $run):?string{try{$run();return null;}catch(DesktopRefused $error){return $error->reason;}};
+$unavailableKey=bin2hex(random_bytes(16));$shellSvc('windows',$identity+['request_key'=>$unavailableKey]);
+dx_check($shellNative('poll')['windows']===true,'native peer receives a windows request it can answer as unavailable');
+$unavailable=['available'=>false,'reason'=>'observation_busy','observed_at'=>time()];
+foreach([['windows'=>[]]+$unavailable,['inventory_id'=>bin2hex(random_bytes(16))]+$unavailable,['available'=>true]+$unavailable,
+    ['reason'=>'PRIVATE_FREE_TEXT']+$unavailable,['observed_at'=>time()-16]+$unavailable] as $malformed)
+    dx_check($refusedWith(fn()=>$shellNative('windows',$local+['request_id'=>$unavailableKey,'inventory'=>$malformed]))==='invalid_inventory'
+        &&$shellNative('poll')['windows']===true,'only the exact unavailable form is accepted; a malformed answer leaves its request pending');
+dx_check($shellNative('windows',$local+['request_id'=>$unavailableKey,'inventory'=>$unavailable])===['ok'=>true,'state'=>'active'],
+    'the exact unavailable form answers its current request');
+dx_check($refusedWith(fn()=>$shellSvc('observation',$identity+['request_key'=>$unavailableKey]))==='observation_unavailable',
+    'the consumer read is refused at once and never completes as a window list');
+dx_check($refusedWith(fn()=>$shellNative('windows',$local+['request_id'=>$unavailableKey,'inventory'=>$unavailable]))==='inventory_unavailable',
+    'a consumed request accepts no second answer');
+$after=$shellNative('poll');dx_check($after['windows']===false&&$after['observe']===false,'a consumed request is no longer pending for the native peer');
+dx_check($refusedWith(fn()=>$shellSvc('select',$identity+['request_key'=>bin2hex(random_bytes(16)),'inventory_id'=>bin2hex(random_bytes(16)),
+    'window'=>'123','process_id'=>45]))==='window_inventory_stale','no selection can bind to an unavailable answer');
+$consumed=$p->prepare('SELECT last_observation_json,observation_payload,observation_request_id,observation_expires_at FROM desktop_interactive_sessions WHERE session_id=?');
+$consumed->execute([$pair['pairing_id']]);$consumed=$consumed->fetch(PDO::FETCH_ASSOC);
+dx_check(json_decode((string)$consumed['last_observation_json'],true)===['request_kind'=>'windows']&&$consumed['observation_payload']===null
+    &&$consumed['observation_request_id']===null&&$consumed['observation_expires_at']===null,'the request is consumed as on expiry and keeps only its request_kind=windows metadata');
+foreach(['observation_timeout','observation_cancelled'] as $failure){
+    $failureKey=bin2hex(random_bytes(16));$shellSvc('windows',$identity+['request_key'=>$failureKey]);
+    $shellNative('windows',$local+['request_id'=>$failureKey,'inventory'=>['available'=>false,'reason'=>$failure,'observed_at'=>time()]]);
+    dx_check($refusedWith(fn()=>$shellSvc('observation',$identity+['request_key'=>$failureKey]))==='observation_unavailable',
+        'each closed read-failure reason is accepted and refused to the consumer: '.$failure);
+}
+$events=$p->prepare("SELECT details_json FROM desktop_interactive_events WHERE task_id=? AND event='windows_unavailable' ORDER BY id");
+$events->execute([$grant['task_id']]);
+dx_check(array_map(static fn(string $details):array=>json_decode($details,true),$events->fetchAll(PDO::FETCH_COLUMN))
+    ===[['reason'=>'observation_busy'],['reason'=>'observation_timeout'],['reason'=>'observation_cancelled']],
+    'each unavailable answer records one redacted event with only its closed reason');
+dx_check(!str_contains(json_encode($p->query('SELECT details_json FROM desktop_interactive_events')->fetchAll())
+    .json_encode($p->query('SELECT last_observation_json FROM desktop_interactive_sessions')->fetchAll()),'PRIVATE_FREE_TEXT'),'a refused free-text reason is never stored');
+$zeroKey=bin2hex(random_bytes(16));$shellSvc('windows',$identity+['request_key'=>$zeroKey]);
+$zero=['inventory_id'=>bin2hex(random_bytes(16)),'observed_at'=>time(),'windows'=>[]];
+$shellNative('windows',$local+['request_id'=>$zeroKey,'inventory'=>$zero]);
+dx_check($shellSvc('observation',$identity+['request_key'=>$zeroKey])===['state'=>'completed','observation'=>$zero],
+    'after an unavailable answer a genuine zero-window list is still the unchanged legacy success');
+// F2: a windows request that ends without a window list (an unavailable answer or expiry) keeps
+// its request_kind=windows marker. A later observe of the selected window must still reach the
+// native peer as observe and complete as an observation. Live observation metadata is kept.
+$routing=static function()use($shellNative):array{
+    $poll=$shellNative('poll');return [$poll['observation_request_id']??null,$poll['observe']??null,$poll['windows']??null];
+};
+$capture=static fn():array=>array_replace($observation,['observation_id'=>bin2hex(random_bytes(16)),'observed_at'=>time()]);
+$observationDelivered=static function(string $key)use($shellSvc,$shellNative,$identity,$local,$capture):bool{
+    $sent=$capture();$shellNative('observation',$local+['request_id'=>$key,'observation'=>$sent]);
+    return $shellSvc('observation',$identity+['request_key'=>$key])===['state'=>'completed','observation'=>$sent];
+};
+$targetKey=bin2hex(random_bytes(16));$shellSvc('windows',$identity+['request_key'=>$targetKey]);
+dx_check($routing()===[$targetKey,false,true],'a windows request still reaches the native peer as windows');
+$targetList=['inventory_id'=>bin2hex(random_bytes(16)),'observed_at'=>time(),'windows'=>[['window'=>'123','process_id'=>45,'application'=>'notepad','title'=>'Synthetic document']]];
+$shellNative('windows',$local+['request_id'=>$targetKey,'inventory'=>$targetList]);
+dx_check($shellSvc('observation',$identity+['request_key'=>$targetKey])===['state'=>'completed','observation'=>$targetList],'a successful window list is still delivered exactly');
+$selected=$shellSvc('select',$identity+['request_key'=>bin2hex(random_bytes(16)),'inventory_id'=>$targetList['inventory_id'],'window'=>'123','process_id'=>45]);
+dx_check($shellNative('poll')['action']['kind']==='select','a successful window list still binds a selection for the native peer');
+$shellNative('result',['contract'=>MP_DESKTOP_CONTROL_V2,'session_id'=>$pair['pairing_id']]+$local+['action_id'=>$selected['action_id'],
+    'state'=>'executed','reason'=>null,'finished_at'=>time(),'observation'=>$capture()]);
+$shellSvc('observation',$identity+['request_key'=>$selected['action_id']]);
+$storedMetadata=static function()use($p,$pair){
+    $q=$p->prepare('SELECT last_observation_json FROM desktop_interactive_sessions WHERE session_id=?');$q->execute([$pair['pairing_id']]);return $q->fetchColumn();
+};
+$live=$storedMetadata();$reviewHandle=json_decode((string)$live,true)['review_payload']??null;
+$liveKey=bin2hex(random_bytes(16));$shellSvc('observe',$identity+['request_key'=>$liveKey]);
+dx_check(desktop_id($reviewHandle)&&is_file(desktop_transient_directory().'/'.$reviewHandle)&&$storedMetadata()===$live,
+    'a new observe keeps live observation metadata and its review evidence exactly');
+dx_check($routing()===[$liveKey,true,false]&&$observationDelivered($liveKey),'an observe after a live observation is routed and completed as an observation');
+$failedKey=bin2hex(random_bytes(16));$shellSvc('windows',$identity+['request_key'=>$failedKey]);
+dx_check($routing()===[$failedKey,false,true],'a windows request that replaces a live observation still reaches the native peer as windows');
+$shellNative('windows',$local+['request_id'=>$failedKey,'inventory'=>['available'=>false,'reason'=>'observation_busy','observed_at'=>time()]]);
+$observeKey=bin2hex(random_bytes(16));$shellSvc('observe',$identity+['request_key'=>$observeKey]);
+dx_check($routing()===[$observeKey,true,false],'after an unavailable windows answer a targeted observe reaches the native peer as observe, not windows');
+dx_check($refusedWith(fn()=>$shellNative('windows',$local+['request_id'=>$observeKey,'inventory'=>['inventory_id'=>bin2hex(random_bytes(16)),'observed_at'=>time(),'windows'=>[]]]))==='inventory_unavailable'
+    &&$observationDelivered($observeKey),'that observe request accepts no window list and the consumer receives an observation');
+$expiredKey=bin2hex(random_bytes(16));$shellSvc('windows',$identity+['request_key'=>$expiredKey]);
+$p->prepare('UPDATE desktop_interactive_sessions SET observation_expires_at=? WHERE session_id=?')->execute([gmdate('Y-m-d H:i:s',time()-60),$pair['pairing_id']]);
+dx_check($routing()===[null,false,false],'an expired windows request is no longer pending for the native peer');
+$observeKey=bin2hex(random_bytes(16));$shellSvc('observe',$identity+['request_key'=>$observeKey]);
+dx_check($routing()===[$observeKey,true,false]&&$observationDelivered($observeKey),'after an expired windows request a targeted observe is routed and completed as an observation');
 $launchReviews=0;
 $launchReviewer=static function($system,$wire)use($p,&$launchReviews):array{
     $launchReviews++;$proposal=json_decode($wire,true);

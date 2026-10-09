@@ -12,11 +12,35 @@ const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { REPO_ROOT } = require('./_helpers');
 
-const WF = '.github/workflows/deploy-westy-12613-backend.yml';
-const VERIFY = 'tools/deploy/verify_westy_12613_backend.sh';
-const OLD = 'cc25a818ba03312d7dd0880b247db24904cf0d1f';
-const CANDIDATE = 'f068406c6e6f07df85d89f073384eee8e31776ea';
-const SH = 'd35c657a185e06d54d1012b87fe4fff8f0284a40';
+// Keep the historical route against its historical trusted controller. The new
+// route runs the same boundary checks against the current, closed controller.
+const routes = [
+  {
+    version: '1.26.13', id: '12613',
+    old: 'cc25a818ba03312d7dd0880b247db24904cf0d1f',
+    candidate: 'f068406c6e6f07df85d89f073384eee8e31776ea',
+    safeharbor: 'd35c657a185e06d54d1012b87fe4fff8f0284a40',
+    forward: ['13', '0', '445'], rollback: ['9', '4', '449'],
+    policyController: 'b0a80417186c6d99d9bbb234d793181f95a0d663',
+    payload: 'files/lib/computer_clock.php',
+  },
+  {
+    version: '1.26.14', id: '12614',
+    old: 'f068406c6e6f07df85d89f073384eee8e31776ea',
+    candidate: 'd749cd03674e7a13982296f28c5155f323fd67e4',
+    safeharbor: 'c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0',
+    forward: ['4', '0', '449'], rollback: ['4', '0', '449'],
+    policyController: null,
+    payload: 'files/lib/desktop_control_v2.php',
+  },
+];
+
+for (const route of routes) test.describe('fixed backend route ' + route.version, () => {
+const WF = '.github/workflows/deploy-westy-' + route.id + '-backend.yml';
+const VERIFY = 'tools/deploy/verify_westy_' + route.id + '_backend.sh';
+const OLD = route.old;
+const CANDIDATE = route.candidate;
+const SH = route.safeharbor;
 const read = rel => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const unix = value => value.replaceAll('\\', '/').replace(/^([A-Za-z]):\//, (_, drive) => '/' + drive.toLowerCase() + '/');
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
@@ -62,10 +86,10 @@ test.before(() => {
   assert.ok(bash, 'Bash is required for the actual artifact verifier');
   assert.ok(pwsh, 'PowerShell is required for the actual source-checking run block');
   ok(run('php', ['-v']));
-  for (const sha of [OLD, CANDIDATE]) {
+  for (const sha of [OLD, CANDIDATE, route.policyController].filter(Boolean)) {
     ok(run('git', ['cat-file', '-e', sha + '^{commit}']));
   }
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'westy-12613-route-test-'));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'westy-' + route.id + '-route-test-'));
   archives = {};
   for (const [direction, current, target] of [['forward', OLD, CANDIDATE], ['rollback', CANDIDATE, OLD]]) {
     const out = path.join(root, direction);
@@ -77,7 +101,7 @@ test.before(() => {
 test.after(() => {
   if (root) {
     assert.equal(path.dirname(root), path.resolve(os.tmpdir()));
-    assert.ok(path.basename(root).startsWith('westy-12613-route-test-'));
+    assert.ok(path.basename(root).startsWith('westy-' + route.id + '-route-test-'));
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
@@ -115,7 +139,7 @@ test('both proof passes and existing confirmation precede the first SSH secret',
   const deploy = job('deploy');
   const boundary = deploy.indexOf('secrets.MILEPOST_SSH_PRIVATE_KEY');
   assert.ok(boundary > 0);
-  for (const marker of ['validate_gate.sh', 'Assert-PrivateCandidateSource', 'verify_westy_12613_backend.sh verify', 'confirm_deploy.sh']) {
+  for (const marker of ['validate_gate.sh', 'Assert-PrivateCandidateSource', path.basename(VERIFY) + ' verify', 'confirm_deploy.sh']) {
     assert.ok(deploy.indexOf(marker) > 0 && deploy.indexOf(marker) < boundary, marker);
   }
   assert.ok(deploy.indexOf('ssh_setup.sh') < deploy.indexOf('run_remote.sh'));
@@ -138,8 +162,8 @@ test('fixed tuples cannot be replaced by environment values or additional argume
   const refs = direction => run(bash, [verifier, 'refs', direction], {
     env: { ...process.env, EXPECTED_CURRENT_SHA: 'a'.repeat(40), TARGET_SHA: 'b'.repeat(40) },
   });
-  assert.deepEqual(ok(refs('forward')).split('\t').slice(0, 5), [OLD, CANDIDATE, '13', '0', '445']);
-  assert.deepEqual(ok(refs('rollback')).split('\t').slice(0, 5), [CANDIDATE, OLD, '9', '4', '449']);
+  assert.deepEqual(ok(refs('forward')).split('\t').slice(0, 5), [OLD, CANDIDATE, ...route.forward]);
+  assert.deepEqual(ok(refs('rollback')).split('\t').slice(0, 5), [CANDIDATE, OLD, ...route.rollback]);
   for (const direction of ['', 'Forward', 'main', CANDIDATE, 'forward;exit 0']) refuse(refs(direction));
   refuse(run(bash, [verifier, 'refs', 'forward', CANDIDATE]));
   const imported = shell('before="$(set +o)"; source "$1"; after="$(set +o)"; [[ "$before" == "$after" ]]', [verifier], { cwd: root });
@@ -177,8 +201,8 @@ test('metadata source, counts, shape, duplicates and malformed JSON are refused'
   const cases = [
     ['target', obj => { obj.targetSha = OLD; }],
     ['current', obj => { obj.expectedCurrentSha = CANDIDATE; }],
-    ['count', obj => { obj.changedCount = 12; }],
-    ['type', obj => { obj.baselineCount = '445'; }],
+    ['count', obj => { obj.changedCount = Number(route.forward[0]) - 1; }],
+    ['type', obj => { obj.baselineCount = route.forward[2]; }],
     ['extra', obj => { obj.unreviewed = true; }],
     ['missing', obj => { delete obj.kind; }],
   ];
@@ -204,7 +228,7 @@ test('changed modes, baseline drift, deletion drift, payload tampering and extra
     });
     refuse(verify('forward', archive), /manifest differs/);
   }
-  const payload = 'files/lib/computer_clock.php';
+  const payload = route.payload;
   refuse(verify('forward', mutation('payload', dir => fs.appendFileSync(path.join(dir, payload), '\nchanged\n'))), /sha256 mismatch/);
   refuse(verify('forward', mutation('missing-payload', dir => fs.unlinkSync(path.join(dir, payload)))), /staged file missing/);
   refuse(verify('forward', mutation('extra-payload', dir => fs.writeFileSync(path.join(dir, 'files/lib/unreviewed.php'), '<?php'))), /payload set/);
@@ -247,7 +271,14 @@ test('actual source proof accepts the fixed clean candidate and refuses controll
   const selected = path.join(workspace, 'selected-candidate');
   fs.mkdirSync(path.join(trusted, 'agent/signing'), { recursive: true });
   for (const name of ['Test-PrivateAcceptanceCandidate.ps1', 'private-acceptance-allowlist.json']) {
-    fs.copyFileSync(path.join(REPO_ROOT, 'agent/signing', name), path.join(trusted, 'agent/signing', name));
+    const destination = path.join(trusted, 'agent/signing', name);
+    if (route.policyController) {
+      const historical = run('git', ['show', route.policyController + ':agent/signing/' + name]);
+      ok(historical);
+      fs.writeFileSync(destination, historical.stdout);
+    } else {
+      fs.copyFileSync(path.join(REPO_ROOT, 'agent/signing', name), destination);
+    }
   }
   ok(run('git', ['init', '-q', trusted]));
   ok(run('git', ['-C', trusted, 'add', '.']));
@@ -278,4 +309,6 @@ test('actual source proof accepts the fixed clean candidate and refuses controll
   ok(run('git', ['-C', trusted, 'add', '.']));
   ok(run('git', ['-C', trusted, '-c', 'user.name=Local Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'changed policy fixture']));
   refuse(invoke({ GITHUB_SHA: ok(run('git', ['-C', trusted, 'rev-parse', 'HEAD'])) }), /Fixed backend source binding changed/);
+});
+
 });

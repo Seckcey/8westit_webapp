@@ -287,6 +287,23 @@ internal static class Program
         Check(!CompanionLaunch.TemporaryObservationFailure(new InvalidOperationException("unauthorized")), "actual authority loss is not a recoverable accessibility read");
         Check(!CompanionLaunch.ReportsNativeStop("stopped") && !CompanionLaunch.ReportsNativeStop("task_expired"), "server completion and expiry cannot be rewritten as a new native Stop");
         Check(CompanionLaunch.ReportsNativeStop("native_stop") && CompanionLaunch.ReportsNativeStop("desktop_locked"), "explicit Stop and actual desktop loss still report to the server");
+        // D1: a refused stale read reply or a replaced task ends at most that task. True
+        // authority, integrity and expiry refusals keep the existing Disconnect.
+        foreach (var reason in new[] { "inventory_unavailable", "observation_unavailable" })
+            Check(CompanionLaunch.TemporaryObservationFailure(new InvalidOperationException(reason)), "a refused stale read reply keeps the task and login: " + reason);
+        Check(CompanionLaunch.TaskEndReason(new InvalidOperationException("task_changed")) == "session_unavailable",
+            "a reply for a task the server replaced ends only that task, as a lease mismatch does");
+        Check(CompanionLaunch.TaskEndReason(new InvalidOperationException("desktop_locked")) == "desktop_locked",
+            "an inventory read off the default desktop ends the task as the poll lock check does");
+        foreach (var reason in new[] { "revoked", "unauthorized", "session_expired", "pairing_expired", "native_pairing_changed", "connection_lease_invalid", "actor_unavailable", "invalid_response" })
+            Check(CompanionLaunch.TaskEndReason(new InvalidOperationException(reason)) == null && !CompanionLaunch.TemporaryObservationFailure(new InvalidOperationException(reason)),
+                "authority, integrity and expiry refusals still end the pairing: " + reason);
+        Check(CompanionLaunch.TaskEndReason(new System.Net.Http.HttpRequestException("task_changed")) == null
+            && CompanionLaunch.TaskEndReason(new InvalidOperationException("future_refusal")) == null,
+            "only the two typed task-scoped refusals end a task; any other error keeps its existing handling");
+        foreach (var reason in new[] { "session_unavailable", "desktop_locked" })
+            Check(!CompanionLaunch.PausesNewWork(reason) && CompanionLaunch.ReportsNativeStop(reason),
+                "a task-scoped end neither pauses new work nor hides the Stop from the server: " + reason);
         var activation = new SessionGate();
         activation.StartFromHumanConsent(Grant(), "123", 45, Now);
         activation.BeginHumanReview(); Check(!activation.CanObserve(Now), "explicit review still suspends observation");
@@ -463,6 +480,12 @@ internal static class Program
         Check(!gate.InjectIfActive(Id('d'), Now, () => throw new Exception("late input")), "atomic stop fence");
         var general = Grant(); general.contract = DesktopContract.ControlVersion; general.allowed_origins = Array.Empty<string>();
         gate = new SessionGate(); gate.StartAuthorizedTask(general, Now);
+        // R2: an unreadable window list is its own wire type. The success type keeps exactly
+        // its three keys, so a genuine zero-window list and older servers see no change.
+        Func<Type, string> wireKeys = type => string.Join(",", type.GetProperties().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal));
+        Check(wireKeys(typeof(DesktopWindowInventory)) == "inventory_id,observed_at,windows", "a window inventory keeps exactly its legacy three wire keys");
+        Check(wireKeys(typeof(DesktopWindowsUnavailable)) == "available,observed_at,reason" && !new DesktopWindowsUnavailable().available,
+            "an unreadable window list carries only available:false, its reason and its time: never an id, windows or titles");
         var inventory = new DesktopWindowInventory { inventory_id = Id('e'), observed_at = Now,
             windows = new[] { new DesktopWindow { window = "123", process_id = 45, application = "notepad", title = "Synthetic" } } };
         var choose = Action(); choose.contract = DesktopContract.ControlVersion; choose.kind = "select"; choose.x = choose.y = 0;

@@ -71,6 +71,15 @@ out. Opening it again reveals the same window and conversation. The tray's
 At Windows logon, the existing `8WestWesty` Run entry uses `--background` so the
 tray appears without opening a window. The manual shortcut uses `--show`.
 
+In the reviewed 1.26.14 candidate, each manual, `--show` or enabled
+`--background` launch makes one ordinary connection through the existing agent
+broker. An existing authenticated portal session can bind silently; otherwise
+sign-in waits in the Westy window. A failed attempt exposes Reconnect. Startup
+does not start a computer task or retry a previous action. Hidden startup creates
+the real window's handles before initializing WebView2, without showing or
+activating the window. These are source behaviors; installed startup acceptance
+remains with the owner.
+
 The native welcome, connection status and reconnect button remain usable before
 the chat loads. Revoked/expired pairings and failed WebView navigation expose
 Reconnect. Reconnection waits for preceding native polls/leases to settle and

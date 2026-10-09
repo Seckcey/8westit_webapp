@@ -88,6 +88,11 @@ namespace EightWest.Desktop
             launchTimer.Tick += (s, e) => { if (instance.TakeShowRequest()) ShowChat(); }; launchTimer.Start();
             connectionTimer.Tick += async (s, e) => await CheckConnection(); connectionTimer.Start();
             if (show) ShowChat();
+            // Every launch, including the hidden --background logon start, makes one ordinary
+            // Connect through the agent broker, exactly as the button does. Only the person's
+            // own signed-in portal session in this window binds it; without one the portal shows
+            // its sign-in here. A failure shows Reconnect. Nothing is retried.
+            _ = Connect();
         }
         private async Task CheckLease()
         {
@@ -142,7 +147,10 @@ namespace EightWest.Desktop
             // Independent of command polling: a running terminal must not prevent
             // current authority/presence checks or connection metadata renewal.
             if (!connected || connectionPolling || connecting || exiting) return;
-            if (!DesktopObserver.IsDefaultDesktop()) { Stop("desktop_locked"); return; }
+            // Off the default desktop (lock, UAC, screen saver) all computer work stops, as
+            // before, but the ordinary signed-in connection and presence continue. Expiry,
+            // revocation and integrity failures below still disconnect.
+            if (!DesktopObserver.IsDefaultDesktop()) Stop("desktop_locked");
             var expected = transport.PairingId; connectionPolling = true;
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token))
             {
@@ -204,6 +212,11 @@ namespace EightWest.Desktop
             var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "8WestIT", "Westy", "WebView", Process.GetCurrentProcess().SessionId.ToString());
             Directory.CreateDirectory(profile);
+            // A --background start connects before the chat window was ever shown, when it and
+            // its panels have no window handles. WinForms would then create the WebView2 control
+            // under its message-only parking window, a parent WebView2 documents as never
+            // visible. Create the hidden window's own handles first; nothing is shown or focused.
+            CreateHandles(chat.Content);
             web = new WebView2 { Dock = DockStyle.Fill };
             chat.Content.Controls.Add(web); web.BringToFront();
             var environment = await CoreWebView2Environment.CreateAsync(null, profile);
@@ -232,7 +245,14 @@ namespace EightWest.Desktop
             };
             web.CoreWebView2.FrameNavigationStarting += (s, e) => e.Cancel = true;
             web.CoreWebView2.ProcessFailed += (s, e) =>
-            { if (!exiting && ReferenceEquals(web, currentWeb)) { chatFailed = true; Disconnect("webview_unavailable"); } };
+            {
+                if (exiting || !ReferenceEquals(web, currentWeb)) return;
+                var failure = CompanionLaunch.ChatProcessFailure(e.ProcessFailedKind.ToString());
+                if (failure == "close") { chatFailed = true; Disconnect("webview_unavailable"); }
+                // As after a failed navigation, the next connection check reopens only
+                // the fixed workspace. The pairing and any computer work continue.
+                else if (failure == "reopen") { chatNavigationFailed = true; connectionInterrupted = true; UpdateIdleStatus(); }
+            };
             web.CoreWebView2.NavigationCompleted += (s, e) =>
             {
                 if (!exiting && ReferenceEquals(web, currentWeb) && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
@@ -242,6 +262,13 @@ namespace EightWest.Desktop
                 }
             };
             web.CoreWebView2.Navigate(portal.AbsoluteUri);
+        }
+        // Parent before child, so each handle is created inside its real (hidden) parent.
+        private static void CreateHandles(Control control)
+        {
+            if (control == null || control.IsHandleCreated) return;
+            CreateHandles(control.Parent);
+            _ = control.Handle;
         }
 
         private async Task Poll()
@@ -267,11 +294,27 @@ namespace EightWest.Desktop
                 expected = gate.Grant;
                 if (reply.windows)
                 {
-                    var inventory = await observer.InventoryAsync(gate);
-                    if (!gate.Matches(expected)) return;
-                    lastInventory = inventory;
-                    await transport.Send("windows", new { task_id = expected.task_id, epoch = expected.epoch,
-                        request_id = reply.observation_request_id, inventory = lastInventory }, shutdown.Token);
+                    object answer;
+                    try
+                    {
+                        var inventory = await observer.InventoryAsync(gate);
+                        if (!gate.Matches(expected)) return;
+                        lastInventory = inventory; answer = inventory;
+                    }
+                    // A read that could not run answers this one current request truthfully:
+                    // never an empty list, and lastInventory is left as it was.
+                    catch (InvalidOperationException error) when (DesktopActionPreparation.ReadFailure(error) != null && gate.Matches(expected))
+                    { answer = new DesktopWindowsUnavailable { reason = DesktopActionPreparation.ReadFailure(error), observed_at = DesktopContract.Now }; }
+                    try
+                    {
+                        await transport.Send("windows", new { task_id = expected.task_id, epoch = expected.epoch,
+                            request_id = reply.observation_request_id, inventory = answer }, shutdown.Token);
+                    }
+                    // A server without this form refuses it once; its request then expires as
+                    // before. That is not a logout, and nothing is resent.
+                    catch (InvalidOperationException error) when (answer is DesktopWindowsUnavailable && error.Message == "invalid_inventory") { }
+                    if (answer is DesktopWindowsUnavailable && !exiting)
+                        status.Text = "The window list could not be read yet. Westy can request it again. Take control or Stop remains available.";
                 }
                 if (reply.observe)
                 {
@@ -350,6 +393,15 @@ namespace EightWest.Desktop
                 // Leave the task/connection intact so its next read can recover;
                 // the outstanding server read has its own finite expiry.
                 if (!exiting) status.Text = "The window could not be read yet. Westy can request a fresh view. Take control or Stop remains available.";
+            }
+            catch (Exception error) when (!shutdown.IsCancellationRequested && CompanionLaunch.TaskEndReason(error) != null)
+            {
+                // The server replaced this task, or Windows left the default desktop,
+                // before its reply was delivered. End only this task, as the lease and
+                // desktop checks do. The pairing and signed-in chat stay connected.
+                if (!exiting && expected != null && gate.Matches(expected)) Stop(CompanionLaunch.TaskEndReason(error));
+                if (!exiting && deliveringResult)
+                    status.Text = "Computer control stopped. An action receipt could not be delivered; it has not been retried.";
             }
             catch (Exception error) when (!shutdown.IsCancellationRequested && CompanionLaunch.TemporaryConnectionFailure(error))
             {

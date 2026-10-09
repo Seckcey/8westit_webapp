@@ -24,20 +24,20 @@ test('private authorization pins the complete reviewed source pair and defaults 
   } else {
     assert.deepEqual(Object.keys(policy.executionApproval).sort(), ['approvedAtUtc', 'approvedBy', 'reference']);
     assert.deepEqual(Object.keys(policy.backendReadyReceipt).sort(), ['evidenceReference', 'evidenceSha256', 'kind', 'milepostSourceCommit', 'safeharborSourceCommit', 'verifiedAtUtc', 'verifiedBy']);
-    assert.equal(policy.backendReadyReceipt.verifiedBy, 'codex:local:01a11f44-bfa1-7f62-bed3-8f41e3ccfffc');
+    assert.equal(policy.backendReadyReceipt.verifiedBy, 'codex:local:01a12151-7a43-7c02-893a-9f87ccbb8705');
     assert.equal(policy.backendReadyReceipt.evidenceReference, 'sha256:' + policy.backendReadyReceipt.evidenceSha256);
     const duration = Date.parse(policy.expiresAtUtc) - Date.parse(policy.executionApproval.approvedAtUtc);
     assert.ok(duration > 0 && duration <= 86400000);
   }
-  assert.equal(policy.candidateCommit, 'f068406c6e6f07df85d89f073384eee8e31776ea');
+  assert.equal(policy.candidateCommit, 'd749cd03674e7a13982296f28c5155f323fd67e4');
   assert.equal(policy.baseCommit, '054210ee23b012eebfc807793c1643bba8faf363');
   assert.equal(policy.variant, 'Full');
   assert.equal(policy.targetComputer, '8WV-FRANKIE');
   const { createHash } = require('node:crypto');
   const digest = lines => createHash('sha256').update(lines.join('\n') + '\n').digest('hex');
   const expected = {
-    milepost: [210, '4a1fd9e877fb88595b6b7aa7021c7af7cc29ffc9040c8b35ba19dec81694e3b4', 'f2078f62695e7d32ba7b9fe8a59ca85471dbc29fd6d1c82e0c2374302847e04a', '8d33ee969ce5fc241f21c3e6ff8e70c09368c11c841aa33da7eea57586191230'],
-    safeharbor: [60, '3f708bdc41b3a284075630d2a9d634a38859d2877a96f274fa13a670e6a955b3', 'd85a2ca45970b2b79d96db9281d6a53a63c70ff6c94f9e658b18d43cd497e2a0', '28a7f987a0b14ec1c78a4fb3ff23dd5a980fbc9cea4109fa2d83e0c1e2b6b175'],
+    milepost: [225, 'af2f36bd4165c3378f9e2eecdd37a43fa1d96522deac27fd4de0e1fb26b53d02', '189ab6fd9138713c69a095de20d3a3918f158b9fdb6b7811bc8891085208b11a', 'e6f9e2e5fdfafcdec1575c9fb0b4ed27aea148451a5d1035527eefa699d560d0'],
+    safeharbor: [72, '0f80104cde62ab94cba54e7cdda0207a37bb9a535ff1fb0b146e26624afb5a10', '844adc492340c632032a9e663cdb4e39ba701b6b78b05fb5c9f5e787c7ad851c', '1d0b0d1baba133a3d4b318d7552b8ac8fb841b97cf795a5a7e78a811d18c72d4'],
   };
   for (const [name, [count, inventory, raw, ancestry]] of Object.entries(expected)) {
     const source = policy[name];
@@ -49,7 +49,7 @@ test('private authorization pins the complete reviewed source pair and defaults 
     assert.equal(digest(source.ancestry), ancestry);
     for (const pin of [inventory, raw, ancestry, source.sourceArchiveSha256, source.baseCommit, source.candidateCommit]) assert.ok(checker.includes(pin), pin);
   }
-  assert.equal(policy.safeharbor.candidateCommit, 'd35c657a185e06d54d1012b87fe4fff8f0284a40');
+  assert.equal(policy.safeharbor.candidateCommit, 'c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0');
 });
 
 test('lane is manual main-only, with no unreviewed actions or write/publication surface', () => {
@@ -76,7 +76,7 @@ test('preflight has no signing identity and sign job repeats main-controlled adm
   assert.match(sign, /needs: preflight/);
   assert.match(sign, /environment: milepost-signing/);
   assert.equal((sign.match(/id-token: write/g) || []).length, 1);
-  assert.equal((executable.match(/ref: f068406c6e6f07df85d89f073384eee8e31776ea/g) || []).length, 2);
+  assert.equal((executable.match(/ref: d749cd03674e7a13982296f28c5155f323fd67e4/g) || []).length, 2);
   assert.doesNotMatch(executable, /ref:.*inputs\.candidate/);
   assert.match(sign, /Revalidate immediately before OIDC[\s\S]*Test-PrivateAcceptanceCandidate[\s\S]*uses: azure\/login/);
   assert.match(sign, /Revalidate and build[\s\S]*Test-PrivateAcceptanceCandidate[\s\S]*build-templates\.ps1 -Variant Full -SigningMode Production/);
@@ -101,7 +101,7 @@ test('artifact output follows independent source, signature and extraction verif
 test('real policy helpers reject hostile source, authorization and signature cases without side effects', () => {
   const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
   const output = execFileSync(shell, ['-NoProfile', '-File', path.join(REPO_ROOT, 'agent/signing/PrivateAcceptancePolicy.Tests.ps1')], psOptions);
-  assert.match(output, /233 private acceptance policy checks passed/);
+  assert.match(output, /240 private acceptance policy checks passed/);
 });
 
 test('MSI proof validates exact embedded cabinets before comparing eleven installed file bytes', () => {

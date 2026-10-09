@@ -288,6 +288,7 @@ const SHELLCHECK_SCRIPTS = Object.freeze([
   'tools/deploy/validate_gate.sh',
   'tools/deploy/verify_archive.sh',
   'tools/deploy/verify_westy_12613_backend.sh',
+  'tools/deploy/verify_westy_12614_backend.sh',
   'tools/linux-release/build-release.sh',
   'tools/linux-release/prepare-stage.sh',
   'tools/linux-release/publish-stage.sh',
@@ -660,7 +661,7 @@ test("the only database service is the tenancy job's digest-pinned, secret-free 
   // synthetic fixtures). Everywhere else the Phase 1B rule stands unchanged.
   const dbJob = jobBlock(CODE, 'portal-db-tenancy');
   assert.ok(dbJob.length > 0, 'the portal-db-tenancy job must exist — the executed tenancy suite needs its MySQL');
-  assert.match(dbJob, /image:\s*mysql:8\.0\.46@sha256:[0-9a-f]{64}/,
+  assert.match(dbJob, /image:\s*mirror\.gcr\.io\/library\/mysql:8\.0\.46@sha256:[0-9a-f]{64}/,
     "the MySQL image must be digest-pinned at production's 8.0.46 — a floating tag is mutable supply chain");
   assert.ok(!/\$\{\{\s*secrets/.test(dbJob),
     'the DB job must reference no secret — its throwaway root password is deliberately a public literal');

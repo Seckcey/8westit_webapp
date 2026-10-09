@@ -1,5 +1,26 @@
 # Westy global local-computer control
 
+## Reviewed 1.26.14 lifecycle and inventory candidate
+
+Each ordinary or enabled startup launch connects once through the existing
+broker and authenticated portal profile. Missing sign-in remains visible in
+Westy; failed connection exposes Reconnect. While Windows is locked, ordinary
+authenticated presence continues but desktop input, screen control, terminal
+and shell work stop. Actual expiry, revocation and integrity failures retain
+their existing connection handling. No new task, renewed authority or action
+replay follows from a launch or a recovered WebView renderer.
+
+Unavailable window inventories receive a truthful unavailable result and do not
+become empty successful inventories. The final backend observation-routing correction
+is reviewed, PHP lint passes and its focused MySQL fixture passes 344 assertions.
+Normal GitHub CI remains separate. The five affected Windows checks passed on the
+reviewed lifecycle source: clean builds, 323 portable assertions, 50 window
+assertions and 42 production callback/serialization assertions without injected
+OS input. These checks do not establish installed browser or Notepad acceptance.
+See [the exact source review](WESTY_NATIVE_REVIEW_1_26_14.md). The frozen versions
+are Agent **1.26.14**, Companion **0.1.10** and MSI **1.26.14.0**. The private
+packet, paired deployment, signing and laptop acceptance remain separate stages.
+
 ## Proposed 1.26.13 control repair
 
 Source versions are Agent **1.26.13**, Companion **0.1.9**, MSI **1.26.13.0**.

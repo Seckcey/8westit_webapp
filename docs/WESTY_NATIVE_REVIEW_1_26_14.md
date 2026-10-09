@@ -1,7 +1,10 @@
 # Westy 1.26.14 native candidate review
 
-Status on October 9, 2026: reviewed source and focused local Windows checks;
-release, signing, installation and laptop acceptance remain pending.
+Status on October 9, 2026: the W3 native slice and W7 lifecycle correction have
+reviewed source and focused local Windows checks. The final backend
+observation-routing correction is reviewed; PHP lint and its focused MySQL check
+pass. Normal GitHub CI, release and signing,
+installation and laptop acceptance remain pending.
 
 Claude task T-20261009-03-westy-next-release-control W3 authored three commits
 over `220dfcde11b186c85529f6706c1082c7683c5084`, ending at
@@ -50,7 +53,8 @@ Store Notepad translation, and monitor/DPI changes are hypotheses. An unavailabl
 window inventory still needs a separately acknowledged backend/native response
 lane. Long typing may starve the current UI-thread lease timer; that is a
 diagnosis item, not a demonstrated incident cause or an implemented timer fix.
-Startup/reconnect and task-end lifecycle work remain separate pending claims.
+Startup/reconnect and inventory-response work continue under acknowledged
+lifecycle and backend claims, as recorded in the follow-up below.
 
 Text readback uses before/after occurrence counts in existing local captures.
 It does not export editor content. Autocorrection or delayed application of
@@ -61,3 +65,144 @@ post-release checks.
 
 The accepted recovery backup, frozen 1.26.13 release, held security work and
 unknown job 4446 remain unchanged. No new backup or broad test was performed.
+
+## Earlier W6 lifecycle review and W7 assignment
+
+Claude W6 completed at `fd616e6e518e47a69e75e63d6cfda8058f333324` over the
+accepted W3 head. Its two commits change only `CompanionContext.cs` and
+`CompanionLaunch.cs`. They are integrated unchanged over merged main
+`b0a80417186c6d99d9bbb234d793181f95a0d663` in the superintendent's isolated
+`codex/westy-12614-lifecycle-integration` branch. This integration has not yet
+passed the final native checks.
+
+Task-scoped poll refusals now preserve the signed-in chat. A stale inventory or
+observation response can recover within the task; a replaced task or locked
+desktop ends only the matching control grant. A late response cannot stop a
+newer grant. Undelivered results remain undelivered and are not replayed.
+Actual authentication, expiry and integrity failures retain their existing
+connection handling.
+
+WebView2 GPU, utility and other explicitly recoverable process events preserve
+the connection. A main renderer exit or hang reopens only the fixed workspace
+through the existing connection-check path. Browser-process exit, unknown and
+future failure kinds still expose the existing reconnect flow. Reopening the
+workspace does not replay inference, input, a form or a command.
+
+The same task's serial Max correction, W7, started at 11:55:27 Pacific. It is
+implementing the already mapped startup connection, ordinary connection
+presence while Windows is locked with interactive control stopped, and a
+truthful unavailable window-inventory response. The chosen response consumes
+the bound request without storing a successful inventory; Safeharbor's existing
+unavailable-read path is compatible. Genuine successful zero-window inventory
+remains valid. These corrections and their affected regressions are pending
+the final source handoff; they are not represented as completed here.
+
+Read-only review of the selected Safeharbor source confirms its existing
+nonwaiting turn completion and failed accounting paths call exact-bound Stop.
+It clears a binding only after a matching stopped result and retains an
+unconfirmed identity for recovery. Waiting continuations intentionally retain
+their control task. No speculative replacement of that cleanup is included.
+The earlier owner report of persistent control still requires actual device
+acceptance or a matching trace; source review does not prove its incident cause.
+
+The five affected Windows checks will run on the final serial source, rather
+than repeating unchanged W3 checks before the remaining correction. Frank
+retains actual startup, locked-session, renderer, browser and Notepad testing.
+The version/private packet remains conditional on that corrected source and
+the reviewed compatible backend cut. No new installer or signing is claimed.
+
+## W7 completed source and focused checks
+
+W7 finished at 12:27:04 Pacific, source
+`4feb56ebce3ffb86541645cef32522f3fa12bc71`, with eight changed files over W6.
+The five commits are mechanically integrated unchanged in the same isolated
+lifecycle integration branch at
+`461bcfca34b4c32a661869bcb64c1f5de5528409`. Complete native, test and three
+backend file bytes match the reviewed worker head. No push, merge or deployment
+is implied by that integration.
+
+All five affected Windows checks passed on October 9: Companion and Windows
+fixture Release builds each had zero warnings/errors; the portable suite passed
+323 assertions, the window fixture passed 50, and the production reflection,
+recording-sender, SDK-kind and serializer fixture passed 42. Logs are retained
+in `Documents/Codex/2026-10-09/westy-12614-main/w7-native-checks`. No injected
+OS input, customer session, laptop installer, extra backup or broad retest was
+used. The three affected PHP files and database fixture still require normal CI.
+
+The reviewed changes connect once at ordinary and enabled hidden startup,
+create real hidden parent handles before WebView initialization, preserve
+ordinary authenticated presence during lock while stopping all interactive work,
+and consume an unavailable window-inventory answer without a fake empty success
+or a replay. Installed hidden-window rendering, sign-in, long lock and actual
+browser/Notepad behavior remain the owner's acceptance checks.
+
+W7 also identified a confirmed source interaction: a failed or expired windows
+request leaves `request_kind=windows`, and the next targeted observation is
+therefore polled as a window inventory. The narrow request-creation correction
+is now complete in the W9 source described below. No unrelated execution guard, endpoint busy rule or historical
+job is changed to address it. The optional additional hidden-handle fixture is
+not added; the owner retains that live check.
+
+## W9 observation routing correction
+
+W9 finished at 13:02:27 Pacific on October 9, source
+`0c5c438e5a5a3f04dfa980bf54d78a01aa0919f9`. Main reviewed both complete
+diffs and integrated them unchanged. Four added service lines clear only the
+stale windows-request marker when creating a new targeted observation. Live
+observation metadata and review evidence, windows requests, same-key retries,
+expiry handling and every other action remain unchanged. The existing database
+fixture adds ten checks for live-evidence preservation and observation routing
+after unavailable or expired window-list requests.
+
+PHP lint passed for desktop_service.php, desktop_control_v2.php,
+desktop_native.php and desktop_control_v2_mysql_test.php at that exact source.
+The focused CI-form fixture subsequently passed on the selected narrow source
+`57ef325b505bed64f7a4bd6ae2a6b08bed5fc7f8`: 344 desktop-control assertions,
+including the chained authority, shell and terminal checks. It used verified
+Coastline PHP 8.3.6, MySQL 8.0.46 and a genuine no-swap tmpfs with synthetic data;
+the two isolated containers were stopped and removed. Normal GitHub CI remains
+a separate integration gate. Native
+source is unchanged from the five passing W7 checks and those checks are not
+repeated. The pre-existing short NULL-metadata interval can return invalid_request
+instead of observation_stale; both dispatch no action. This patch preserves that
+existing behavior and the current idempotency contract. No new guard, historical
+job change, production deployment or device acceptance is implied.
+
+The version-only source is frozen at
+`8e00fe3ea29b36de3e1d0b01f1ab9c532390f4b6`: Agent 1.26.14, Companion 0.1.10
+and MSI 1.26.14.0. Exactly twelve version/fallback/assertion files changed;
+the seven existing Node fixtures passed 83 tests. The superintendent reviewed
+the full literal-only diff and integrated it unchanged. This functional source
+excludes the separate employee activation; its preserved device-role constant
+is the deployed pre-feature baseline. A new private controller, matching
+backend deployment and signing remain pending. The existing backup is accepted
+and Frank retains installation and live acceptance.
+
+## Final current-version fixtures and private backend controller
+
+The final functional candidate is
+`d749cd03674e7a13982296f28c5155f323fd67e4`. Two additional existing current-version
+assertions in the SNMP and Windows hotfix fixtures now match 1.26.14; their
+31 focused tests passed. All other assertions and the earlier 83 passing version
+tests remain unchanged. The native diff from Claude W7's final source is only
+the companion project version, 0.1.9 to 0.1.10. Claude's implementation and W9's
+reviewed observation correction are retained.
+
+The separate 1.26.14 backend workflow uses current reviewed main and its latest
+successful push CI as its controller. Its artifact is restricted to the reviewed
+`f068406c6e6f07df85d89f073384eee8e31776ea` to `d749cd03` source pair, with
+four changed files, no deletions and 449 baseline files in each direction.
+It preserves the existing protected receiver, confirmation, source, manifest,
+metadata, payload and recovery checks. The historical 1.26.13 route is unchanged.
+
+The new private signing controller binds the complete measured Milepost and
+Safeharbor source inventories and native/full archives. Its four activation
+fields remain closed until genuine matching runtime and backend readiness are
+reviewed. Source preparation does not establish deployment, provider readiness,
+signing or laptop acceptance. Existing unknown execution history and job 4446
+are preserved. The accepted backup and Frank's installation and testing remain
+the release agreement.
+
+The final-head database and mobile CI attempts stopped during container initialization because Docker Hub rate-limited the hosted runners; their application tests did not run. The same packet worker made only two MySQL image registry-prefix changes and the matching existing workflow assertion under the acknowledged three-hunk grant. MySQL 8.0.46 and the full original image digest, test steps, health checks, permissions and deadlines remain unchanged. All 32 existing workflow checks passed. Main independently verified every other byte was preserved and integrated the frozen worker commit 8f025d0516983ff874407bd72787411d7e8582e7 unchanged.
+
+The Google-hosted cache resolved the exact pinned image in an actual read-only Coastline observation. Cache persistence and direct-reference availability are not guaranteed; actual normal GitHub CI must prove the route before merge. This CI-only recovery does not change the reviewed Claude Companion implementation, functional source d749cd03674e7a13982296f28c5155f323fd67e4, Safeharbor source c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0, measured release artifacts or closed signing authorization. Google cache guidance: https://docs.cloud.google.com/artifact-registry/docs/pull-cached-dockerhub-images.

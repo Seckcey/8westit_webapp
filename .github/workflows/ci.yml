@@ -228,6 +228,7 @@ jobs:
             'tools/deploy/validate_gate.sh'
             'tools/deploy/verify_archive.sh'
             'tools/deploy/verify_westy_12613_backend.sh'
+            'tools/deploy/verify_westy_12614_backend.sh'
             'tools/linux-release/build-release.sh'
             'tools/linux-release/prepare-stage.sh'
             'tools/linux-release/publish-stage.sh'
@@ -660,7 +661,7 @@ jobs:
     timeout-minutes: 15
     services:
       mysql:
-        image: mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        image: mirror.gcr.io/library/mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
         env:
           MYSQL_ROOT_PASSWORD: milepost-ci-throwaway
         ports:
