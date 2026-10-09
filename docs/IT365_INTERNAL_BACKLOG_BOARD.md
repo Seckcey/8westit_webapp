@@ -11,38 +11,49 @@ Sites reports deployment success and owner-only access; the former Coastline
 preview and Windows tunnel have been stopped. The Site does not depend on either
 machine remaining online. Application planning remains browser-local.
 
+The usability changes documented below are a reviewed source candidate until the
+suite superintendent records their publication. The initial live version's
+receipt remains in the historical delivery record below.
+
 ## Use the board
 
-- Switch between four app columns and a single list. App navigation includes
-  that app's owned items and its linked dependencies. Shared links do not create
-  duplicate requests or transfer ownership.
-- Search IDs, titles, requested outcomes, owners, next actions, notes and
-  dependency IDs. Combine priority, planning status and owner filters. Items
-  sort by priority, then stable ID; **Clear filters** retains the selected app.
-- Open an item to read the original request, full requirements and relevant
-  observed results. Edit its planning status, priority, owner, next action,
-  notes and dependencies, then select **Save planning changes**. Cancel, Escape
-  and close discard unsaved edits. Save before opening a dependency.
-- **New item** creates an explicitly local item for an app. Source items cannot
-  be renamed, reassigned to another app, deleted, or replaced through editing
-  or importing. A local item's title, app and requested outcome can be edited.
-- **Restore this item's source planning** removes that source item's local
-  overrides. It does not modify source requirements or observed evidence.
-- **Export / Import** downloads planning JSON and validates a selected file
-  before replacing local planning. Export existing edits first when retaining
-  both versions matters. The saved-data download preserves the exact stored
-  text for recovery, even if a stored file is invalid.
+- **All tasks** shows each task once, grouped as **To do**, **In progress**,
+  **Needs attention** or **Done in my plan**. Needs attention includes waiting,
+  testing and review. **List** offers the same tasks in a table.
+- Choose an app to see its own tasks and a separately labelled section for work
+  in other apps that affects it. Those related cards are the same tasks, not
+  additional requests. Empty views do not mean that an app has no other work.
+- Search readable task names, original wording, reference numbers, people, next
+  steps and notes. **Filter tasks** opens priority, progress and responsible-person
+  choices. **Clear filters** retains the selected app.
+- Open a task to read its purpose, progress, responsible person, next step,
+  waiting-on tasks and test results. Select **Edit task** to change the plan.
+  **Save changes** saves it; Cancel, Escape and close discard unsaved edits.
+- **Add task** starts with a name, desired result, app, progress and priority.
+  Person, next step and notes are optional. **Choose tasks to wait for** opens a
+  searchable checklist only when needed. Selected tasks are shown first.
+- **Original request** means one of the 13 initial requirements. Its permanent
+  `MP-PRE-XXX` number and full wording live under **Original wording & reference
+  details**. **Added by you** means a browser-created task (previously called a
+  local item). Planning edits to **both** kinds are saved only in this browser.
+- Original requests keep their names, app and requirements. Added tasks allow
+  name, app and desired-result edits. **Reset my edits to the starting plan**,
+  inside reference details, removes only that original task's planning edits.
+- **Test results** shows readable summaries, with every original report available
+  under **Original test record**. The old timestamped progress report remains
+  available separately and is not presented as the current release state.
+- **Save or load a file** downloads a plan or reviews a compatible file before
+  replacing the current browser plan. Download first when retaining both matters.
+  **Saved-data recovery** downloads the exact stored text, including invalid data.
+- **About this board** explains task origins, saving, progress and app connections.
 
-Select **Complete (planning)** to manually record finished planning work on a
-source item or a locally added item. It persists through reload and JSON transfer
-and can be selected in the status filter. No item completes automatically from
-deployment, signing or a provider result. **Complete (planning)** and **Ready for
-review** are not proof of implementation, deployment or owner acceptance; original
-requirements, observed results and the open laptop acceptance record are unchanged.
-Editing an owner name is a planning annotation, not a coordination handoff.
-Circular, self-referencing and missing dependencies are rejected as invalid
-planning data. Local additions can be removed through a reviewed JSON import;
-the first preview has no delete control.
+**Done in my plan** is the display label for the unchanged stored value
+`Complete (planning)`. It persists through reloads and file transfers. It never
+changes test results or proves implementation, release or successful laptop use.
+Editing a responsible person's name does not assign work or transfer ownership.
+Waiting-on links remain until edited, even when a linked task is marked done.
+Circular, self-referencing and missing links are rejected. Added tasks can be
+removed through a reviewed file import; there is no separate delete control.
 
 ## Persistence and access limits
 
@@ -69,9 +80,7 @@ The hosted Site is **owner-private**. Its verified custom access policy includes
 only Frankie as owner, no editors, groups or external visitors. This protects the
 hosted page but does not synchronize planning. Anyone using the same browser
 profile can read its saved planning. Do not place credentials, private clips,
-raw command logs or sensitive customer data in notes or exports. The unchanged
-application's historical "preview" and "without an account system" wording
-describes its own local-storage model; Sites adds the hosting access boundary.
+raw command logs or sensitive customer data in notes or exports. The interface now clearly states that the Site requires sign-in while planning remains saved only in this browser.
 
 ### Sites delivery record
 
@@ -90,7 +99,7 @@ describes its own local-storage model; Sites adds the hosting access boundary.
   Sites identity, credentials or generated deployment output.
 - The original browser plan was exported before handoff and verified to have
   zero overrides and zero local items. No import was needed. Original-origin
-  browser storage was not cleared. Future transfers use Export / Import.
+  browser storage was not cleared. Future transfers use Save or load a file.
 - The native Site status establishes publication; opening the hosted URL in
   the existing Codex tab was queued. No screenshot or additional hosted browser
   acceptance is claimed.
@@ -159,20 +168,23 @@ vanilla-JavaScript frontend. Its package, lockfile and configuration are inside
 - `preview-server.mjs`: static files only, no mutation API; no-store responses and
   a restrictive content policy. Only `dist` is served, never repository files.
 
-The concept uses white surfaces, cool gray canvas `#f6f8fc`, navy `#142448`, blue
-`#0868f5`, a system sans-serif family, monospaced source IDs, a 202px navigation
-rail, open app lanes and a right-side detail drawer. App colors distinguish
-Milepost, ID, Safeharbor and Coastmark. Below 1180px the board uses two columns;
-below 540px it uses one. The detail dialog has keyboard focus containment,
-Escape/close behavior and focus restoration. Reduced motion is respected.
+The interface preserves the white surfaces, cool gray canvas `#f6f8fc`, navy
+`#142448`, blue `#0868f5` and app colors from the original design. A 214px app rail
+leads to progress columns, readable task cards and a right-side detail drawer.
+Below 1400px the overview uses two columns; below 540px it uses one. App navigation
+wraps on small screens. Main text is 16px, regular labels at least 14px and only
+secondary references use 12px. Text enlargement and reduced motion are supported.
+The native dialog contains keyboard focus, closes with Escape and restores focus.
+No imagery, screenshots, recordings or new dependencies are introduced.
 
-The generated concept was inspected with `view_image`; no raster assets ship in
-the app. Real source priorities replace illustrative concept labels, all thirteen
-items are present, the initial board opens without a drawer, and mobile navigation
-becomes a horizontal app selector. These are intentional adaptations to the real
-source data and usable viewport. All labels and controls are native HTML.
+`src/presentation.js` supplies readable titles, summaries and display labels.
+Stored status/priority values, browser key, source version and import format are
+unchanged. `src/model.js`, `src/storage.js` and `src/data/source.json` are unchanged.
+Full original wording stays in expandable records. Plain-language next-step
+translations apply only to exact known starting strings; other saved text is
+shown as entered. No read-only visit rewrites an existing plan.
 
-## Optional development preview: run only on the test host
+## Historical initial preview setup and cleanup
 
 Container builds, tests and previews belong on `ssh coastline`. Do not start
 Docker Desktop. Copy only this package to a separate task directory. Use a
@@ -230,7 +242,7 @@ Do not stop unidentified SSH processes, prune shared Docker resources or remove
 another task's network, volume, directory or lock. Export browser planning before
 clearing site data; stopping the container alone does not clear it.
 
-## Validation and limits
+## Historical initial-board validation and limits
 
 ### Additive owner follow-up, October 8
 
@@ -301,3 +313,84 @@ remain separate PR gates. This worker leaves the PR open and performs no merge,
 default-branch push, suite application production deployment, signing or laptop
 operation. The separately authorized owner-private Sites publication is recorded
 above and does not establish suite release or laptop acceptance.
+
+## Usability sweep validation and publication handoff
+
+Worker `01a11dab-aa4a-71f0-a141-01df0c9cb206` owns the isolated UX source and
+review package. The suite superintendent owns the final Site source checkout,
+push, publication and live verification; the Milepost coordinator owns normal
+repository documentation review and integration. No Site publication was made
+by this UX worker. The attempted separate opener was cancelled at its input
+prompt before receiving a credential or cloning source; its empty folder remains.
+
+- Exact incoming evidence: repair commit `062648a4660e1f1024ff15fb0286c76b3cf8d03b`,
+  deliberately handed off and reviewed. It adds WB-007 through WB-010 and a
+  preservation check. The UX changes leave those records intact.
+- Production build and all **10 model/storage checks passed** on Coastline.
+- **7 changed browser flows passed** in Chromium: every original request and full
+  wording; unique overview counts and connected/empty app views; old-plan load,
+  unrelated edit, reload and download/import round-trip; new task with optional
+  waiting-on link and progress/search/list filters; all original test records and
+  historical report; invalid imports, stale tabs, cancel/reset; mobile keyboard,
+  focus restoration and doubled text size.
+- Desktop viewport: 1536×1024. Mobile viewport: 390×844. Page and dialog horizontal
+  overflow checks pass on mobile at normal and 200% text size. No runtime or
+  console errors in the all-original-request flow.
+- Initial checks found form-label ambiguity and initial/tab-wrap focus issues;
+  these were corrected. Test harnesses now await completed asynchronous saves,
+  imports and resets before checking storage or reloading. Text enlargement uses
+  a browser style property; the preview content policy is unchanged.
+- No screenshots, video or traces were generated. No physical laptop testing or
+  real saved user data was used. Pixel-level visual sign-off, screen-reader use,
+  Firefox, Safari, real mobile devices and hosted interactions remain unverified.
+- Container resources: `/srv/8west/tests/backlog-ux-01a11dab`, image
+  `it365-backlog-ux-qa:01a11dab`, disposable container
+  `it365-backlog-ux-qa-01a11dab`, 1 GiB RAM / 2 CPUs. The container runs the static
+  preview internally with no host ports, database or volume. Synthetic browser
+  data is disposable. No tunnel or long-running preview was started; candidate
+  loopback port 14429 was never bound. Owned test containers use `--rm`.
+
+Reproduce in a newly claimed test-host directory with the same source:
+
+```sh
+docker build -f Dockerfile.qa -t it365-backlog-ux-qa:01a11dab .
+docker run --rm --name it365-backlog-ux-qa-01a11dab --memory 1g --cpus 2 it365-backlog-ux-qa:01a11dab
+```
+
+The two last affected tests were rerun against the unchanged built product with
+the corrected test file mounted read-only; both passed. The other five had
+already passed against that same product. Source, test and artifact hashes in the
+handoff packet bind these results; unchanged passed checks were not rerun merely
+for a single all-green transcript.
+
+The publisher must reuse Site `appgprj_6ac80f323ea4819195b28fa5cb27a4f0` and its
+existing manifest (`static.directory: "dist"`). Copy the reviewed package and
+matching built `dist` into its supported source checkout, preserve project identity
+and owner-private access, then use the normal Sites source/package/save/deploy
+workflow. Do not publish test artifacts, screenshots, this operational packet or
+credentials. The origin and browser key remain unchanged, so existing plans need
+no transfer or migration. Add the new native publication receipt only after the
+root publisher verifies it; repository merge or build success is not publication.
+
+### Final dated content correction
+
+The final content review adds a separate **Coordinator update · Oct 8, 2026**:
+private 1.26.10 delivery is complete; cleanup has an owner pass; browser work
+failed, Notepad remains uncertain and deliberate-only takeover still needs laptop
+proof. At that reported point, Safeharbor PR #187 was merged as `36f1f21` with
+main checks passed but its runtime still old; Milepost PR #637 at `ec8` had been
+reviewed with merge/release pending. This is an attributed report, not a live
+release monitor or an assertion about the laptop's installed version.
+
+The current starting next step for MP-PRE-005 now calls for the 1.26.11 repair,
+both server updates, private installer signing/preparation for delivery, then
+Frankie's installation and live testing. Existing saved next-step overrides take
+precedence exactly as before; no browser data is rewritten or migrated. The
+21:10:33 UTC historical checkpoint, all original requirements and WB history
+remain unchanged and separate from this dated update.
+
+Validation for this content-only correction: **11 model/storage checks**, the
+production build and **2 affected Chromium flows** passed (old-plan preservation
+and file round-trip; current next step, dated update and all historical records).
+Other unchanged UX checks retain their earlier passing evidence. Same isolated
+Coastline resources and cleanup policy; root remains the sole Site publisher.

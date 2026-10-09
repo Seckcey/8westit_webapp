@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { seedItems, findings, checkpoint } from '../src/data/seed.js';
+import { seedItems, findings, checkpoint, currentUpdate } from '../src/data/seed.js';
 import { emptyPlan, materialize, parsePlan, updateItem, validatePlan, filterItems } from '../src/model.js';
 import { commitPlan, importPlan, readPlan } from '../src/storage.js';
 
@@ -105,4 +105,24 @@ test('reviewed import can recover corrupt data but refuses a stale replacement',
   assert.equal(readPlan(storage).plan.revision, repaired.revision);
   assert.throws(() => importPlan(emptyPlan(), 'corrupt', storage), /changed/);
   assert.throws(() => parsePlan('x'.repeat(1_000_001)), /too large/);
+});
+
+test('updated starting next step preserves old overrides and keeps delivery separate from laptop proof', () => {
+  assert.match(draft('MP-PRE-005').next, /1\.26\.11 repair/);
+  assert.match(draft('MP-PRE-005').next, /both apps’ servers/);
+  assert.match(currentUpdate.delivery, /1\.26\.10 installer delivery is complete/);
+  assert.match(currentUpdate.delivery, /does not confirm/);
+  assert.match(currentUpdate.repair, /running server has not received/);
+  assert.match(currentUpdate.references, /merge and release pending/);
+  assert.match(currentUpdate.laptop, /Notepad result is uncertain/);
+  const oldNext = 'Finish the private 1.26.10 signing handoff, then owner installation and laptop acceptance.';
+  const oldPlan = { ...emptyPlan(), overrides: { 'MP-PRE-005': { next: oldNext, notes: 'Keep my plan', status: 'Complete (planning)' } } };
+  const storage = memory(JSON.stringify(oldPlan));
+  const read = readPlan(storage);
+  assert.deepEqual(read.plan, oldPlan);
+  assert.equal(materialize(read.plan).find(item => item.id === 'MP-PRE-005').next, oldNext);
+  assert.equal(storage.getItem(), JSON.stringify(oldPlan));
+  assert.equal(checkpoint.at, '2026-10-08T21:10:33Z');
+  assert.equal(checkpoint.tiers.find(([name]) => name === 'Private signing')[1], 'Pending');
+  assert.equal(checkpoint.tiers.find(([name]) => name === 'Laptop acceptance')[1], 'Open');
 });
