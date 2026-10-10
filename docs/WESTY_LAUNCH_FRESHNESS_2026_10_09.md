@@ -54,8 +54,47 @@ receiver. Both application routes returned HTTP 200 and Safeharbor reporting
 was restored with its original delivery evidence. Those deployed repairs do
 not include this pending launch-freshness change or a new native package.
 
-The separate control-bar placement, connection-renewal and typing investigations
-retain their own claims and evidence. They are not included in this source slice.
+PR #679 also contains the separately reviewed control-bar corrections described
+in [the Companion launch guide](WESTY_COMPANION_LAUNCH.md#control-placement-and-launch-follow-up).
+It merged as `7409b31f517e4576fc87ad18003851ce4a36135a`, from reviewed head
+`ef0d48abad33bfa0e50bcbaafc95630468ed0347`. That head passed Windows launch run
+`38027854676`, database and repository run `38027854692`, and mobile run
+`38027854674`. Typing corruption remains a separate unresolved investigation.
 MAIN retains documentation, normal integration and the single private release.
-The accepted backup, held security work and uncertain historical executions are
-unchanged.
+The accepted backup, held security work and uncertain historical executions are unchanged.
+
+## One-file backend delivery
+
+The manual **Launch Freshness Fixed Backend Deployment** workflow
+(`.github/workflows/deploy-launch-freshness-backend.yml`) carries only
+`portal/lib/desktop_control_v2.php`. Its fixed forward pair is the deployed
+`f7522b44a2d4380238400b6f8cff63af64a6c168` to
+`4f0cab0f7f6a20ddc3470bb9924e4c2d7527d537`. The latter is a one-file child of
+the live base, with the exact PHP bytes reviewed and merged in PR #679.
+This keeps ten other deployable paths in current main outside this delivery.
+
+Both forward and rollback packets contain one changed file, no deletions and
+450 baseline entries. Rollback restores `4f0cab0f` to `f7522b44`, preserving the
+already deployed manual-admin repair. The existing receiver, configuration,
+release lock and recovery procedure remain unchanged. No schema migration or
+native installer is included.
+
+Run the workflow on current main with `expected_main_sha` set to that exact
+commit, `direction: forward` and `mode: audit` first. The controller verifies the
+exact PR #679 head and merge, matching backend bytes, successful product-merge
+push CI and Windows launch runs, and successful current-controller push CI.
+Pending or failed newer runs do not qualify. Both jobs revalidate those facts;
+the delivery job also uses the existing production environment and deployment
+confirmation. Artifacts are built and transferred within the same workflow run.
+
+After a successful audit, the release owner checks live activity and ownership
+again before using `mode: deploy` and the existing confirmation
+`DEPLOY MILEPOST PRODUCTION`. Verify the receiver's recorded target, live PHP
+hash and application route afterward. An inverse delivery uses `direction:
+rollback`, first audited against the actual `4f0cab0f` baseline. The workflow's
+default remains a read-only audit; integration of the controller is not evidence
+that either direction has run.
+
+The server correction and the new native launch implementation are both needed
+for the complete behavior. This delivery does not change signing authorization,
+installed Full 1.26.16, laptop acceptance or unresolved execution history.
