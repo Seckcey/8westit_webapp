@@ -7,7 +7,25 @@ signing creates **no public trust** and is not production signing. The wider-rol
 client-by-client only** under Frankie's 2026-08-10 ruling: Frankie must explicitly approve each named
 client, and a successful signing run never authorizes rollout.
 
-## Latest delivered corrective package: Full 1.26.15; owner acceptance failed
+## Prepared corrective candidate: Full 1.26.16
+
+Frozen source `5ee83951ef8c7df21cecba0027513483c46d4246` prepares Agent 1.26.16,
+Companion 0.1.12 and Full 1.26.16.0. It corrects the observed child-clock skew
+and bare browser executable lookup failures in installed 1.26.15. Its native
+archive SHA-256 is `c9146dac89d55e89e6f79161de2d5dc2e106c8a245843e99a9aec7561006c937`.
+The cumulative reviewed delta from `d749cd03` contains 22 paths; the incremental
+delta from installed `93cfa3dd` contains 12. The paired Safeharbor source remains
+`a357c917`, and neither application backend is changed by this correction.
+
+The exact candidate passed the two production-path regressions. Closed signing
+checks passed 246 cases in both PowerShell editions, with the independent source,
+ancestry, inventory and canonical archive checks retained. The four execution
+authorization fields remain closed until MAIN completes its actual source and
+backend-evidence review. This packet has not yet been signed or delivered;
+successful laptop control is unproven. See the
+[desktop recovery report](../../docs/WESTY_DESKTOP_RECOVERY_2026_10_09.md).
+
+## Delivered Full 1.26.15; owner acceptance failed
 
 Frankie's installed Full 1.26.14 failed desktop and browser acceptance. The new
 closed private packet binds Agent **1.26.15**, Companion **0.1.11** and Full

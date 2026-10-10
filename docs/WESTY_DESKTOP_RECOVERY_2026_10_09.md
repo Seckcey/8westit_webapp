@@ -193,3 +193,42 @@ These are distinct from the historical 1.26.14 failures above. The same sole
 Astra Max worker owns the demonstrated native clock and executable-resolution
 corrections. The repository and signing window remain private and closed.
 
+## Prepared 1.26.16 correction
+
+Frozen native source 5ee83951ef8c7df21cecba0027513483c46d4246 is directly over
+installed 93cfa3dd through the functional correction and version commits. It
+prepares Agent 1.26.16, Companion 0.1.12 and Full 1.26.16.0. The incremental
+12-path delta is entirely under agent/: three runtime files, four regression
+fixture files and five version lines. The cumulative reviewed delta from d749
+contains 22 paths. Milepost's deployed backend remains d749; Safeharbor remains
+a357. No backend deployment is required for these two native fixes.
+
+The parent observer retains its authenticated server-clock capture-start time
+when accepting the disposable reader's result. The child has no pairing clock
+sample. Its local wall clock must not replace that timestamp. The correction
+includes elapsed reading time in the observation's age; it does not refresh an
+old observation at completion or enlarge the existing 15-second freshness limit.
+
+A bare application name can now resolve to the executable image of a matching
+window in the current inventory. The native reader confirms the window's process,
+same Windows session and application name. Explicit paths stay as requested;
+unmatched or ambiguous names retain ordinary process lookup. The existing task
+and input checks still apply immediately before a single direct launch. Arguments
+are passed literally, without a command shell or a speculative launch retry.
+
+Actual old-source runs failed both new regression cases. On the exact corrected
+build, the real reader retained parent capture time with clock offsets of plus
+and minus nine seconds and one day; retained observations still expired. The
+production launch path started an owned hidden fixture outside PATH once and
+preserved literal argument punctuation. Stale or mismatched inventory, repeated
+claims and Stop did not launch it. Portable contracts passed 334 checks; all
+seven owned isolation readers exited; explicit takeover and connection recovery
+checks also passed. These are focused source checks, not laptop acceptance.
+
+Closed-packet verification matched the clean source, five ancestry records,
+22-path inventory and canonical archives. Policy checks passed 246 cases in
+each of PowerShell 7 and Windows PowerShell 5.1; 122 affected repository checks
+passed. Evidence is retained under westy-desktop-availability-01a122ef/private-12616.
+Signing and delivery of this candidate remain pending. The unexplained later
+native_stop and its unknown click remain recorded separately and unchanged.
+
