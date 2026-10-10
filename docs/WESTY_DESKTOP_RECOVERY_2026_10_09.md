@@ -66,6 +66,12 @@ The dependency correction additionally passed clean peer, native and Windows
 fixture builds; 101 peer-policy, 40 pairing-identity and 45 Windows launch
 assertions, plus the affected contract/takeover and HTTP 503 cases. The full
 synthetic named-service peer scenario remains a disposable hosted-runner CI gate.
+The version bump exposed nine current-build fixtures still pinned to 1.26.14.
+The worker's separate 84101620d49b84bbf5db71a2e4c3b689a0206915 corrects only 13
+version literal/description lines, preserving historical capability minima and
+all assertion structures. The actual nine affected files plus private workflow
+contracts passed 122 checks against the exact integrated native/version source
+and closed packet. The final hosted repository checks remain a merge gate.
 
 These checks used owned hidden fixtures and recording senders. No OS input was
 injected into user applications, no paid provider was called, and no laptop
