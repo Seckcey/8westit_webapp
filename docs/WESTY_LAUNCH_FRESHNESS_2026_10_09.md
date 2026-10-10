@@ -87,6 +87,13 @@ Pending or failed newer runs do not qualify. Both jobs revalidate those facts;
 the delivery job also uses the existing production environment and deployment
 confirmation. Artifacts are built and transferred within the same workflow run.
 
+The workflow token explicitly needs read access to contents, Actions and pull
+requests for these evidence checks. Audit `38031493221` stopped with HTTP 403
+while reading PR #679, before artifact delivery or any production operation.
+The permission correction grants only the missing pull-request read scope;
+all source pins, CI checks and receiver controls remain unchanged. A successful
+audit with the corrected hosted token is still required before deployment.
+
 After a successful audit, the release owner checks live activity and ownership
 again before using `mode: deploy` and the existing confirmation
 `DEPLOY MILEPOST PRODUCTION`. Verify the receiver's recorded target, live PHP
