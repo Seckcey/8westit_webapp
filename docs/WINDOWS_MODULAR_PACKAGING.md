@@ -95,6 +95,13 @@ prefetch files stay confined for diagnosis and existing backoff applies; no gene
 added. MSI metadata checks and mocked flow tests are **not** proof of a successful installed upgrade,
 repair, same-version replacement, or rollback on a customer computer.
 
+The updater checks an existing cache's ownership, regular path and applicable/child-inherited mutation
+grants **before** tightening the legacy vendor directory, then rechecks the chain afterward. A parent
+DACL rewrite can propagate to unprotected children; a later check alone cannot prove the old cache
+was never writable or revoke a previously opened handle. Vendor tightening preserves child files,
+but inherited child ACLs can change. It does not promise unchanged descendant access. Actual acceptance
+must verify Agent state/log access and the signed-in user's Companion path, as well as source retention.
+
 Windows Installer does not automatically retrieve missing external cabinets for an MSI installed
 from a local file. Prefetching beside the MSI is therefore required. See Microsoft's
 [internet installation behavior](https://learn.microsoft.com/en-us/windows/win32/msi/downloading-an-installation-from-the-internet)

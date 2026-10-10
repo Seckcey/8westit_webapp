@@ -87,15 +87,21 @@ namespace EightWest.Agent
             var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
             CheckDirectory(programData, true);
             var vendor = Path.Combine(programData,"8WestIT");
+            var root = Path.Combine(vendor,"InstallerCache");
             // Match the existing bootstrap's bounded legacy-vendor handling. Older installs can
             // legitimately grant child creation here; reject takeover before protecting this one
             // ancestor. Preserve Agent state/logs and never adopt a writable repair-source cache.
             if (Directory.Exists(vendor)) {
                 CheckDirectory(vendor,true);
+                // Inspect BEFORE changing the parent DACL: Windows may propagate that change to
+                // existing unprotected children and hide a prior unsafe inherited grant. Revoking
+                // an ACE would not revoke a handle acquired while that repair cache was writable.
+                if (Directory.Exists(root)) CheckDirectory(root,false);
+                else if (File.Exists(root)) throw new IOException("package_cache_collision");
                 Directory.SetAccessControl(vendor,NewAcl());
             } else Directory.CreateDirectory(vendor,NewAcl());
             CheckDirectory(vendor,false);
-            var root = Path.Combine(vendor,"InstallerCache"); EnsureDirectory(root);
+            EnsureDirectory(root);
             var directory = Path.Combine(root,"milepost-package-" + Text(p,"catalog_sha256") + "-" + Guid.NewGuid().ToString("N"));
             if (Directory.Exists(directory) || File.Exists(directory)) throw new IOException("package_cache_collision");
             Directory.CreateDirectory(directory, NewAcl()); CheckDirectory(directory,false);

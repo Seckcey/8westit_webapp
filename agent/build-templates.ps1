@@ -161,6 +161,24 @@ function Invoke-MilepostSigner([string]$ArtifactPath, [string]$ReceiptName) {
   if ($LASTEXITCODE -ne 0) { throw "Signing $ArtifactPath failed." }
 }
 
+# A receipt identifies the exact source and the native binaries, not provider behavior or customer
+# acceptance. Dirty development builds produce measurements only; runtime rejects their catalog.
+$repoRoot = Split-Path -Parent $root
+$actualHead = (& git -C $repoRoot rev-parse HEAD).Trim()
+$packageSource = if ($BuildCommitSha) { $BuildCommitSha } else { $actualHead }
+if ($packageSource -cnotmatch '^[a-f0-9]{40}$' -or $packageSource -cne $actualHead) { throw 'Package source must be this exact checkout HEAD.' }
+$sourceClean = @(& git -C $repoRoot status --porcelain --untracked-files=normal).Count -eq 0
+if ($signing -and -not $sourceClean) { throw 'Signed customer packages require a clean reviewed source checkout.' }
+function Get-MpPackageSourceHash {
+  $sourceInventory = @(& git -C $repoRoot ls-files agent portal/lib portal/public portal/resources | ForEach-Object {
+    $path = Join-Path $repoRoot $_
+    if (Test-Path -LiteralPath $path -PathType Leaf) { $_ + ' ' + (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
+  }) -join "`n"
+  $hasher = [Security.Cryptography.SHA256]::Create()
+  try { return ([BitConverter]::ToString($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($sourceInventory)))).Replace('-','').ToLowerInvariant() } finally { $hasher.Dispose() }
+}
+$inventoryHash = Get-MpPackageSourceHash
+
 Write-Host "==> Building agent ($Configuration)" -ForegroundColor Cyan
 dotnet build $proj -c $Configuration --nologo
 if ($LASTEXITCODE -ne 0) { throw 'Agent build failed.' }
@@ -220,20 +238,6 @@ if ($needRustDesk) {
   Write-Host "==> Lite-only build: RustDesk is NOT downloaded or bundled." -ForegroundColor Gray
 }
 
-# A receipt identifies the exact source and the native binaries, not provider behavior or customer
-# acceptance. Dirty development builds produce measurements only; runtime rejects their catalog.
-$repoRoot = Split-Path -Parent $root
-$actualHead = (& git -C $repoRoot rev-parse HEAD).Trim()
-$packageSource = if ($BuildCommitSha) { $BuildCommitSha } else { $actualHead }
-if ($packageSource -cnotmatch '^[a-f0-9]{40}$' -or $packageSource -cne $actualHead) { throw 'Package source must be this exact checkout HEAD.' }
-$sourceClean = @(& git -C $repoRoot status --porcelain --untracked-files=normal).Count -eq 0
-if ($signing -and -not $sourceClean) { throw 'Signed customer packages require a clean reviewed source checkout.' }
-$sourceInventory = @(& git -C $repoRoot ls-files agent portal/lib portal/public portal/resources | ForEach-Object {
-  $path = Join-Path $repoRoot $_
-  if (Test-Path -LiteralPath $path -PathType Leaf) { $_ + ' ' + (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
-}) -join "`n"
-$hasher = [Security.Cryptography.SHA256]::Create()
-try { $inventoryHash = ([BitConverter]::ToString($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($sourceInventory)))).Replace('-','').ToLowerInvariant() } finally { $hasher.Dispose() }
 $runtimeReceipt = Get-Content -LiteralPath (Join-Path $root 'EndpointRuntime/runtime.json') -Raw | ConvertFrom-Json
 $features = [ordered]@{ included=@('agent','westy','execution')
   agent_exe_sha256=(Get-FileHash -LiteralPath $agentExe -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -318,6 +322,13 @@ foreach ($m in $builtMsis) {
       digestAlgorithm=$(if ($signing) { 'SHA256' } else { '' }); timestamp=$(if ($signature.TimeStamperCertificate) { 'rfc3161' } else { $null }) } }
 }
 }
+# Do not bless source that changed while the build was running. Native signing receipts alone
+# cannot establish that the completed media came from one unchanged reviewed source inventory.
+$unchanged = ((& git -C $repoRoot rev-parse HEAD).Trim() -ceq $packageSource) -and
+  (@(& git -C $repoRoot status --porcelain --untracked-files=normal).Count -eq 0) -and
+  ((Get-MpPackageSourceHash) -ceq $inventoryHash)
+$catalog.source_clean = $sourceClean -and $unchanged
+if ($signing -and -not $catalog.source_clean) { throw 'Source changed during the signed build; no publishable package catalog will be emitted.' }
 $catalogPath = Join-Path $packageRoot 'windows-package-catalog.json'
 [IO.File]::WriteAllText($catalogPath, ($catalog | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
 Write-Host ("Package catalog: {0} SHA256={1}. Publishable only with both layouts/variants, clean source and valid timestamped signatures." -f $catalogPath, (Get-FileHash -LiteralPath $catalogPath -Algorithm SHA256).Hash.ToLowerInvariant())
