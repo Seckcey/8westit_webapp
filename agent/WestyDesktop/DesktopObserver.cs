@@ -156,6 +156,7 @@ namespace EightWest.Desktop
             public string Id => node.Current.AutomationId;
             public string ClassName => node.Current.ClassName;
             public bool Visible => !node.Current.IsOffscreen;
+            public bool HasKeyboardFocus => node.Current.HasKeyboardFocus;
             public string Value => node.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern)
                 ? ((ValuePattern)pattern).Current.Value : null;
             public IEnumerable<IBrowserAddressNode> Children
@@ -284,6 +285,8 @@ namespace EightWest.Desktop
                     // Acquire browser metadata separately so a large page cannot
                     // consume the chrome traversal budget before the address bar.
                     var address = BrowserAddress.Read(new BrowserNode(root), generalControl, allowed);
+                    CompanionDiagnostics.RecordBrowserAddress(address, observation.observation_id, target.Handle.ToInt64(),
+                        target.ProcessId, target.Application, NativeMethods.GetForegroundWindow() == target.Handle);
                     if (address.Reason != null) return Refuse(observation, address.Reason);
                     observation.browser_origin = address.Origin;
                     if (observation is DesktopObservationV2 browserView) browserView.browser_url = address.Url;
