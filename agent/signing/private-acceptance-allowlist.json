@@ -8,26 +8,28 @@
   "backendReadyReceipt": null,
   "expiresAtUtc": null,
   "baseCommit": "d749cd03674e7a13982296f28c5155f323fd67e4",
-  "candidateCommit": "5ee83951ef8c7df21cecba0027513483c46d4246",
-  "agentVersion": "1.26.16",
-  "msiVersion": "1.26.16.0",
-  "companionVersion": "0.1.12",
-  "nativeSourceArchiveSha256": "c9146dac89d55e89e6f79161de2d5dc2e106c8a245843e99a9aec7561006c937",
+  "candidateCommit": "bae174d40683238b9841c6bcec974b5d45d3c2d0",
+  "agentVersion": "1.26.17",
+  "msiVersion": "1.26.17.0",
+  "companionVersion": "0.1.13",
+  "nativeSourceArchiveSha256": "5279c28e892ac0eb6acac856246b82ddca8cdc31ffcaa84024fd640bc9faa0ce",
   "milepost": {
     "repository": "https://github.com/Seckcey/8westit_webapp.git",
     "baseCommit": "d749cd03674e7a13982296f28c5155f323fd67e4",
-    "candidateCommit": "5ee83951ef8c7df21cecba0027513483c46d4246",
-    "fileCount": 22,
-    "rawDeltaSha256": "53c0b581662ec4158d36832adb868d8246c835366669fa8bb46c9fa558711a3f",
-    "ancestrySha256": "fe2f6aee797f7f98c39acc4eccd84921c79147c6ff84628bb2516dd86620ee54",
-    "sourceArchiveSha256": "073fc59f3b29fbf50cedb0aa36c023ab1bed721678ae9a0d9cbd6ee7a7895788",
-    "inventorySha256": "a35f3e179bfa76aa951c537c2981eb97bef95abaf2df5798040271b2c993be76",
+    "candidateCommit": "bae174d40683238b9841c6bcec974b5d45d3c2d0",
+    "fileCount": 34,
+    "rawDeltaSha256": "bca3afd0cc183c4440052a0c0b36efdc6a487b290c5ed3ff9c99965c7a268756",
+    "ancestrySha256": "ff8cda7c80d57ab605d35a637c1bdc9eb9438461dbe8a51353f9e89344e4d6f2",
+    "sourceArchiveSha256": "3fada435f62cf8b8339ea6d072563966f6cde99d62e5cb0e643803a83f9ffd57",
+    "inventorySha256": "e4fc9283323ba67749e821cfd05e1ea80f9b3a821ee502b0793a2c36233fdc0a",
     "ancestry": [
       "1bf070eee8a18d04f9c89472bf44eba148e4a6da d749cd03674e7a13982296f28c5155f323fd67e4",
       "663c2adca486ba843a37f8d9bfe2e15c94138ad1 1bf070eee8a18d04f9c89472bf44eba148e4a6da",
       "93cfa3dd2703e2795b5bab219fa935c957373e26 663c2adca486ba843a37f8d9bfe2e15c94138ad1",
       "0c0d243da06d62e10ca83cb4523701392f76c12e 93cfa3dd2703e2795b5bab219fa935c957373e26",
-      "5ee83951ef8c7df21cecba0027513483c46d4246 0c0d243da06d62e10ca83cb4523701392f76c12e"
+      "5ee83951ef8c7df21cecba0027513483c46d4246 0c0d243da06d62e10ca83cb4523701392f76c12e",
+      "834e51278af6528677fc16698126349331f3170b 5ee83951ef8c7df21cecba0027513483c46d4246",
+      "bae174d40683238b9841c6bcec974b5d45d3c2d0 834e51278af6528677fc16698126349331f3170b"
     ],
     "files": [
       {
@@ -36,9 +38,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "49aae3380f9e7d418ed8f3696a8955ed29b9394d",
-        "newBlob": "3c64c89095c3fcee0c0f7b6d4d122327fe698e88",
-        "bytes": 425102,
-        "sha256": "984260ad5aa5cf1f93a9342c245909eeb54bf5008046a7ff75270ed611b65e7d"
+        "newBlob": "fab1ddd41dc1e1ce2c63b7bb7414cdc30dfd2904",
+        "bytes": 425109,
+        "sha256": "f81e0dc5b7728844a5c55ea9a684e57e0e2dfc57c8b25efcb888ac866299652d"
       },
       {
         "path": "agent/EightWestAgent/EightWestAgent.csproj",
@@ -46,9 +48,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "97ebe96865108dd3d9022a697b574b72c6e831cd",
-        "newBlob": "2c6b364b04a571b85a93541aca2c93fc4235f4db",
+        "newBlob": "3f8286ae7cd721ee4c868ecd14fd63c32e246d86",
         "bytes": 1806,
-        "sha256": "ec1bfa327e5d1fc867f71bf2b0dc303a40a21475a654846d26cd2e7f83fa1d69"
+        "sha256": "1234cac73f9e22df98fceb0b96d831429edbd4af334883736a17dae957c48a82"
       },
       {
         "path": "agent/EightWestAgent/Worker.cs",
@@ -56,9 +58,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "cdfc3b188b1d5d465fddfa60f256c018585df1b9",
-        "newBlob": "c1ed84307857d56f91e2a11c1dd7afd1f8aaf924",
+        "newBlob": "3a0896ff0dabbcef2faad2154154418e44ffbbf3",
         "bytes": 141359,
-        "sha256": "66b0c875c73fafb8b5fc5648aeb3ee572dd808826547656f5dd9f6adda048e4b"
+        "sha256": "b644baab7338c88fb802c62d1884a0059735774fc0cbd8fc81b83dba904f7a69"
       },
       {
         "path": "agent/WestyDesktop.Peer.Tests/WestyDesktop.Peer.Tests.csproj",
@@ -76,9 +78,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "a2397ce7eb28c4f7b25d71172ced143e891a660f",
-        "newBlob": "923e58daa7692d8729adb3f43f30eb0deaedf405",
-        "bytes": 63199,
-        "sha256": "2a6b5c01616aad3e5aaf047b97b577ca826a35c7f4b3c5d32df13144b3aac7b1"
+        "newBlob": "c2b013242691702f59907a4ae9d2f4403fc24329",
+        "bytes": 67446,
+        "sha256": "bc8f1b844508aabeab0fc6407d63a03986436f3a43ba143154788b555e8d4428"
       },
       {
         "path": "agent/WestyDesktop.Tests/WestyDesktop.Tests.csproj",
@@ -89,6 +91,56 @@
         "newBlob": "1ba6f5597a6e81da42b7496ff6c41b800a1ee42f",
         "bytes": 1086,
         "sha256": "6c2fc58b7782bf87a63540037927fcf50922b6e6b7d0227badce358f52ec3591"
+      },
+      {
+        "path": "agent/WestyDesktop.Ui.Tests/PointerApproachCases.cs",
+        "status": "A",
+        "oldMode": "000000",
+        "newMode": "100644",
+        "oldBlob": "0000000000000000000000000000000000000000",
+        "newBlob": "866eeb5a8bad9ae97fb3709a0f95c71d66bda0cf",
+        "bytes": 18704,
+        "sha256": "4e783cdbeb11878a9cca4b79decc3b0272a4320ad33090600f170aa70ab305fa"
+      },
+      {
+        "path": "agent/WestyDesktop.Ui.Tests/PointerBoundaryCases.cs",
+        "status": "A",
+        "oldMode": "000000",
+        "newMode": "100644",
+        "oldBlob": "0000000000000000000000000000000000000000",
+        "newBlob": "3479e614618ff5d37969f68bc9bbeef2af549944",
+        "bytes": 19925,
+        "sha256": "d58540d97a523024746cfc93747e2fc1a7e9cc9246ea9084dcbba5ebb8f1843f"
+      },
+      {
+        "path": "agent/WestyDesktop.Ui.Tests/PositionedMouseCases.cs",
+        "status": "A",
+        "oldMode": "000000",
+        "newMode": "100644",
+        "oldBlob": "0000000000000000000000000000000000000000",
+        "newBlob": "dfe11b1de7a0647dc63e73b9e9f8e1100c19a2ce",
+        "bytes": 7278,
+        "sha256": "5992b000ef95da411cbd20c2bf35b43df7ce6806d81223f5211db2fd0568bcb7"
+      },
+      {
+        "path": "agent/WestyDesktop.Ui.Tests/Program.cs",
+        "status": "A",
+        "oldMode": "000000",
+        "newMode": "100644",
+        "oldBlob": "0000000000000000000000000000000000000000",
+        "newBlob": "7e7c57d9a56bf4ece23c99792fa97538944ca2f7",
+        "bytes": 25792,
+        "sha256": "a0df7d9e06b71ea1775df44da6c2990d96e9cc7d201d84f3aa2e5b40d2de8c43"
+      },
+      {
+        "path": "agent/WestyDesktop.Ui.Tests/WestyDesktop.Ui.Tests.csproj",
+        "status": "A",
+        "oldMode": "000000",
+        "newMode": "100644",
+        "oldBlob": "0000000000000000000000000000000000000000",
+        "newBlob": "dd7c1b6039eebd2d4cc8f6afa1af5d05ca50d052",
+        "bytes": 530,
+        "sha256": "5a8dc784a82d85c7f47f908f24c79d9c08fac1d6c541eba8c8466d8fa0820deb"
       },
       {
         "path": "agent/WestyDesktop.Windows.Tests/DesktopConnectionCases.cs",
@@ -106,9 +158,19 @@
         "oldMode": "000000",
         "newMode": "100644",
         "oldBlob": "0000000000000000000000000000000000000000",
-        "newBlob": "eac3e25cddff2e0077ce778b1249ae2f09daf917",
-        "bytes": 21689,
-        "sha256": "e6f61068b54590fc221384866c8d5dc4fab9fcfaf522b1739a2cfe016ffd4268"
+        "newBlob": "d8767c066551cdbdfb285b3a55eab8b703b00ac3",
+        "bytes": 24159,
+        "sha256": "e8e58079da46896079109a61b4266d3c18cfeeb5407a6002775b3f1a68113bc8"
+      },
+      {
+        "path": "agent/WestyDesktop.Windows.Tests/NativeTextInsertionCases.cs",
+        "status": "A",
+        "oldMode": "000000",
+        "newMode": "100644",
+        "oldBlob": "0000000000000000000000000000000000000000",
+        "newBlob": "9d16a8a0ff8c937af4566ddb5340ca46c8a99287",
+        "bytes": 5279,
+        "sha256": "81537a313b9722e4d210b56983f1d0d9cd4b6a7ee2ccce4134c2c05050762a65"
       },
       {
         "path": "agent/WestyDesktop.Windows.Tests/Program.cs",
@@ -116,9 +178,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "e36a5cb13a66960306d64394439841201f41e23d",
-        "newBlob": "82fc487a5287c6b03806e6f0f9bbf33df31b4c87",
-        "bytes": 36447,
-        "sha256": "11d5a526e0b71d408c636654bc5b2e78e7e71d30cfe5cee9809c8302f328768b"
+        "newBlob": "c7b0ae6570e9e2ea6099e4e7bcffebf446c7fb9f",
+        "bytes": 36531,
+        "sha256": "0fc356cedd78d0d45b943d797b7a17956179c22f44c9113c0bb501b4d1939cb2"
       },
       {
         "path": "agent/WestyDesktop.Windows.Tests/WestyDesktop.Windows.Tests.csproj",
@@ -136,9 +198,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "553bd0155b70e83908cbd2e220af73f67f70ee21",
-        "newBlob": "ea9dc9fe2308f93af91413590e96d85ab64eaf5b",
-        "bytes": 46450,
-        "sha256": "c3d499884561442dd9e87e901b19f6ca6c689e0ebda712d61edb8ca894aef8c1"
+        "newBlob": "84f4d03668776c09c26cb64cb8347fa7de33f135",
+        "bytes": 44553,
+        "sha256": "6f1c1f25ec562f77a0a988e34352af907c30a0fd03f97c129e8b01532a8fcf75"
       },
       {
         "path": "agent/WestyDesktop/CompanionDiagnostics.cs",
@@ -151,14 +213,54 @@
         "sha256": "51ff181e33ec56d26d3ecbaa20ce9ef834beab0bc0b820317e6902afb804f333"
       },
       {
+        "path": "agent/WestyDesktop/CompanionWindow.cs",
+        "status": "M",
+        "oldMode": "100644",
+        "newMode": "100644",
+        "oldBlob": "403663b6d29ca29efa937a6ad3b8db8391baadec",
+        "newBlob": "171a45d1d2f2bbd4485c2f7f3758e1094a31cc05",
+        "bytes": 10285,
+        "sha256": "d93e9f5447224cf4162d9f35936c3dfc5591712b3b4d45e6fcf802c5777f1ff8"
+      },
+      {
+        "path": "agent/WestyDesktop/ControlBar.cs",
+        "status": "A",
+        "oldMode": "000000",
+        "newMode": "100644",
+        "oldBlob": "0000000000000000000000000000000000000000",
+        "newBlob": "26d8a19b4111dd42e93453d8b602b1c0a61181bf",
+        "bytes": 11630,
+        "sha256": "a3f9652178ed29f8765f636a62f440981ae36e1f381e5f23d087a9ee11b31cea"
+      },
+      {
+        "path": "agent/WestyDesktop/ControlBarMouse.cs",
+        "status": "A",
+        "oldMode": "000000",
+        "newMode": "100644",
+        "oldBlob": "0000000000000000000000000000000000000000",
+        "newBlob": "efa7892001a36e6ccf1f58b508e2c048c0605116",
+        "bytes": 4833,
+        "sha256": "270d2002d874f284bbef9182f511bdd87ef05c88f11963cbcd7620af502449d2"
+      },
+      {
+        "path": "agent/WestyDesktop/ControlBarPointerBatch.cs",
+        "status": "A",
+        "oldMode": "000000",
+        "newMode": "100644",
+        "oldBlob": "0000000000000000000000000000000000000000",
+        "newBlob": "afdf410f4cbe967e657dd67aa22488205e3eb6e6",
+        "bytes": 4038,
+        "sha256": "15bb753d51f7d2a07d6670960dc5103cc1e72b3ccd3580df9e2fd12e10cee9aa"
+      },
+      {
         "path": "agent/WestyDesktop/DesktopInputExecutor.cs",
         "status": "M",
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "bc42037e4827ff2051db18487c72373bdf236022",
-        "newBlob": "f77f9f395321ae33ed8c9a18cf4d8a26c3094a9c",
-        "bytes": 23497,
-        "sha256": "75da65b5b52c3dfaddb6f38fb26d294cfe50a753e3e01ad913ba4bf3f758fcf7"
+        "newBlob": "c35f199901f4161f9312fe4a2444c5c00d463aaa",
+        "bytes": 29936,
+        "sha256": "79c34186516c9d3d2b8f18db86b1b56681961928046e2e5b69bac3451c76d540"
       },
       {
         "path": "agent/WestyDesktop/DesktopLaunch.cs",
@@ -176,9 +278,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "c07d915c5ab70f125e57602c081033207f77a377",
-        "newBlob": "2129839ee61bd799598a5185a50b75a7b46a19db",
-        "bytes": 21681,
-        "sha256": "89024aa4cc8fd6835fe9df5f0ec5a295853aa25166e5a2ef695f58f15c8f4a9b"
+        "newBlob": "2225c120365d23d6d5b4a1a2b22e0aec6b21d8d9",
+        "bytes": 21726,
+        "sha256": "3a60ed7faeca64db93854eedc479e73bdc984d60e1cbbf1739f3adb717a440db"
       },
       {
         "path": "agent/WestyDesktop/DesktopReadProcess.cs",
@@ -201,6 +303,16 @@
         "sha256": "b19066920a3f6b7a93b887cca949aec6e42f9dbbac1bc7cdcbc10f10a732626a"
       },
       {
+        "path": "agent/WestyDesktop/NativeTextInsertion.cs",
+        "status": "A",
+        "oldMode": "000000",
+        "newMode": "100644",
+        "oldBlob": "0000000000000000000000000000000000000000",
+        "newBlob": "338fcae771eded58e7ad5b1ee0360c6a54857e27",
+        "bytes": 6376,
+        "sha256": "48d748b8ec660924f2aa0b517f9ca10b33121a4dd05837591a1965054770327a"
+      },
+      {
         "path": "agent/WestyDesktop/NativeTransport.cs",
         "status": "M",
         "oldMode": "100644",
@@ -209,6 +321,16 @@
         "newBlob": "27631be717f3996c424254a429d0468ebac87d5c",
         "bytes": 17544,
         "sha256": "faabd8e9dfd645582ea682b8376df66db5f2ab0e417ff1040c00fbe4739ad47e"
+      },
+      {
+        "path": "agent/WestyDesktop/PhysicalInputControl.Windows.cs",
+        "status": "M",
+        "oldMode": "100644",
+        "newMode": "100644",
+        "oldBlob": "aef902f542c613559105e8f99f2a6c7a5804af8b",
+        "newBlob": "778aaea4346ebf7606607a5f804bde8c5c017012",
+        "bytes": 7440,
+        "sha256": "edacfb10b86fb93025c3a42639827859a2c4e1812e258f64aa30b0f09e7bbf1f"
       },
       {
         "path": "agent/WestyDesktop/Program.cs",
@@ -226,9 +348,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "2898ac385ce7f53dac8e00569b510e328da26e21",
-        "newBlob": "3c77355c885b683c13149f742da64dd715a4e193",
-        "bytes": 20231,
-        "sha256": "50d0dbf711727d6a22ebd875cbe199a6168e7b95595c4d66e04f2938f9055bac"
+        "newBlob": "49f2c7dbbf75bcb3a264d42e2ce8f2b2c8042037",
+        "bytes": 20793,
+        "sha256": "b6c0f9c6cf519ffa954a3eee3115c67cd9ea5db3e5cf620a7827c49629a20cfe"
       },
       {
         "path": "agent/WestyDesktop/WestyDesktop.csproj",
@@ -236,9 +358,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "0becf87e13552ee679e5df261ce65cd129520ddf",
-        "newBlob": "9d1f0cf140ac21aebb8e979b45b957f4a9c05b1f",
+        "newBlob": "e882fead9a051e8c8c43dc60225cf4416047af3d",
         "bytes": 1798,
-        "sha256": "fdd955ce8bf3b726022b0f215d2c84517d1cb8056d53ced629bfac40a1817260"
+        "sha256": "21da3563d536676af805300d95b2089284b90941fc1a1eb90ad6db54754d4c1e"
       },
       {
         "path": "agent/installer/Product.wxs",
@@ -246,36 +368,80 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "011e1a81d0446935ad9da70a0de4dd80b7bdbb8e",
-        "newBlob": "7b09efc47d9567d7d08d210d6fabd83c4fadcf97",
+        "newBlob": "88f3e5ad4de2ddd1843abf9215ea21d29bfecc73",
         "bytes": 16153,
-        "sha256": "c05c82c96499ba9c9935bcb9f679c981ccf4a889162273ee0e4fcd0c08117b41"
+        "sha256": "7a8ad0fe3c24f8266984a2efe94d2a2e71eaeb6f6d52da1b628ae60778a81a43"
       }
     ]
   },
   "safeharbor": {
     "repository": "https://github.com/Seckcey/8_west_helpdesk.git",
     "baseCommit": "c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0",
-    "candidateCommit": "a357c91748384750d15c40650805db2c5d6e22e3",
-    "fileCount": 6,
-    "rawDeltaSha256": "0bc7b147c187a8a16cd9e548eb0d05a3eb1478168b8fc94154702334e220313c",
-    "ancestrySha256": "004796ba335c2753fc39cc0372b96b24ecb2e6ed5ba4172021ebc12f47775c4d",
-    "sourceArchiveSha256": "6e1f3d3cfa45283297047ee75a916618548e13a5d9aa40f7d56b82af40aadde5",
-    "inventorySha256": "e03bb041db21f568e6ebd8bc723ad7c16ce1abc2a19b912906db97c55214ff04",
+    "candidateCommit": "4b1ff4fdf7efc4519f140de78f4d2cde6494c6bc",
+    "fileCount": 16,
+    "rawDeltaSha256": "1acaf340491cd4ad78e9213fe65fff5eb90f8b507883eb1a34d2a59f89c2a989",
+    "ancestrySha256": "d9dd4071d55ec4295b5451bfff62e36381c0ee019ede8ad10e00dc1c8fcf7f36",
+    "sourceArchiveSha256": "82f036863054724c5eb887595458373b9b19b0f21d839009867603c46a44e631",
+    "inventorySha256": "e510a893b04a3987bf9d4c5fdb5237d37ec330ab2e5888689369877b2e63e72b",
     "ancestry": [
       "428f37054c5b88c0310fe64db653c963b71a8b11 c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0",
       "159953aae0d623c56c9ba1532deedd274112278a 428f37054c5b88c0310fe64db653c963b71a8b11",
-      "a357c91748384750d15c40650805db2c5d6e22e3 159953aae0d623c56c9ba1532deedd274112278a"
+      "a357c91748384750d15c40650805db2c5d6e22e3 159953aae0d623c56c9ba1532deedd274112278a",
+      "2a2cd18c22cff5b33d08e01787320ce70e50a7c6 a357c91748384750d15c40650805db2c5d6e22e3",
+      "9d1c23c254ab9358d8cf9a7c1422856898d5a74f 2a2cd18c22cff5b33d08e01787320ce70e50a7c6",
+      "9fad2cce5ef3bba6781f6ade512a03701384d80e 9d1c23c254ab9358d8cf9a7c1422856898d5a74f",
+      "4b1ff4fdf7efc4519f140de78f4d2cde6494c6bc 9fad2cce5ef3bba6781f6ade512a03701384d80e"
     ],
     "files": [
+      {
+        "path": "app/lib/portal_desktop_controls.php",
+        "status": "M",
+        "oldMode": "100644",
+        "newMode": "100644",
+        "oldBlob": "56edbe81628508e9fb5eb64d2daf5d5384a2d6bb",
+        "newBlob": "70bf6e6d744639eb093bfc31749fd3af260cda82",
+        "bytes": 1248,
+        "sha256": "456ccc9f79aecd791110f5ae01380d992d73b62a230b4264ec95a6e6e7b38100"
+      },
+      {
+        "path": "app/lib/portal_westy.php",
+        "status": "M",
+        "oldMode": "100644",
+        "newMode": "100644",
+        "oldBlob": "819f52b6238272762b3636eb4f5bc8128dc14419",
+        "newBlob": "1eb6accdbc22d2f3e25900fe3d28dbefdd45070f",
+        "bytes": 37128,
+        "sha256": "d0ca601405f95d427b8869e1f326222d1bfd03ab35a911c39064b404be090330"
+      },
+      {
+        "path": "app/lib/portal_westy_control.php",
+        "status": "M",
+        "oldMode": "100644",
+        "newMode": "100644",
+        "oldBlob": "c3675fb72927800fdb3322668ebf9757544d1d69",
+        "newBlob": "e14c11665dbc6a8c14d3ef59ac6e724b14938b40",
+        "bytes": 7938,
+        "sha256": "58d8ffc13c7bad5773a4e9f25687b9ccb6811125013517123ee70817ccd4eb39"
+      },
       {
         "path": "app/lib/portal_westy_desktop.php",
         "status": "M",
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "fca6230ce2371ab270ff5b559573b13a6f3593d0",
-        "newBlob": "61b91863a968990456393d5ce75d3e204a1c6971",
-        "bytes": 20964,
-        "sha256": "8b714059e4b080c70b8f6a0f94d18d4ef557ae02d0dac955de719e31904fd2f5"
+        "newBlob": "372bbe60d8cdb196a0eec4d490bea3eecfdea2ab",
+        "bytes": 23050,
+        "sha256": "8fa490993ef80dcdb82fe04c912d50783306d349545d4f9ac4e7c9fc81907484"
+      },
+      {
+        "path": "app/lib/portal_westy_runs.php",
+        "status": "M",
+        "oldMode": "100644",
+        "newMode": "100644",
+        "oldBlob": "e525240fa6f393f1f82ec1b63e5310147958f550",
+        "newBlob": "b74dc590ab919291352c2c827cfca727a2ae6be4",
+        "bytes": 19387,
+        "sha256": "2c2373b5210a7fa70971a1925875b25ed98b2244a0217084e127894eab30e0e4"
       },
       {
         "path": "app/lib/portal_westy_tenant_ai.php",
@@ -283,9 +449,19 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "99c4359389a01184b9791af330b1d4878cc0501d",
-        "newBlob": "f0be74f8ca10d61121e543970d51cd25e0c23824",
-        "bytes": 23696,
-        "sha256": "376e63e706ee393fc77f8c86fc976504ce950863a720d2940a539270fba8b9fc"
+        "newBlob": "72862ea0dd7e33c7dbc3679002009289d319c098",
+        "bytes": 30248,
+        "sha256": "177db6c92ef3913a8e2b5c822db7a95b1568b64f9928c0178c2cec60e4f6c4a8"
+      },
+      {
+        "path": "app/public/assets/js/portal-westy.js",
+        "status": "M",
+        "oldMode": "100644",
+        "newMode": "100644",
+        "oldBlob": "4b598cbb094db6fcd2d1371329c8bfc15a377ac0",
+        "newBlob": "bd7b93ede777bfc5ba89317b9e119160bbe78990",
+        "bytes": 58558,
+        "sha256": "7a5ad0a6b075b412a7f72820ced1612d2c6197a7e6589057f495285476c8ab08"
       },
       {
         "path": "app/tests/portal_westy_control_mysql_test.php",
@@ -293,9 +469,19 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "e343463763d88e67045ed0e1c94854c2f937de7e",
-        "newBlob": "f38e5cbbc491d5922fb33cf65a575fd522799c0f",
-        "bytes": 35989,
-        "sha256": "37c7e616c521706cbe5e7322356ea88cad0b4d2365d09d925f236b9278537007"
+        "newBlob": "8761fe457bbcdf62ee574a801f7b4441a3efbd34",
+        "bytes": 48115,
+        "sha256": "b45af7fcbb9b7600331c99b328d10476b9b1c0a9c9de6fc298444cff14975898"
+      },
+      {
+        "path": "app/tests/portal_westy_desktop_continuation_test.php",
+        "status": "A",
+        "oldMode": "000000",
+        "newMode": "100644",
+        "oldBlob": "0000000000000000000000000000000000000000",
+        "newBlob": "397c6a3ad310550a93447245b1e11e228b91949e",
+        "bytes": 34941,
+        "sha256": "33c1ea6d1d4bcdbd8ab4b9245ce99b711e50a36ce5e76d31d9505aea4efbb1c6"
       },
       {
         "path": "app/tests/portal_westy_desktop_diagnostics_test.php",
@@ -326,6 +512,46 @@
         "newBlob": "af8aace6cab81c31ea34fa624a5d9865ed9dd88f",
         "bytes": 3541,
         "sha256": "fa6be3514b5d3a94a9ba8a62085cc397e2927eae20473739d5fec03656d05cfd"
+      },
+      {
+        "path": "tools/shots/desktop-availability.mjs",
+        "status": "M",
+        "oldMode": "100644",
+        "newMode": "100644",
+        "oldBlob": "7fae7272c07189299508df6180fd66b1a5531074",
+        "newBlob": "c2697924ad3ce20b447a20da1bdb257bd66d0388",
+        "bytes": 11034,
+        "sha256": "9ae53d3eafecb1842e52affeadf056670e27a034691d9734d4e860bbc7c69b93"
+      },
+      {
+        "path": "tools/shots/desktop-renewal-cache.test.mjs",
+        "status": "A",
+        "oldMode": "000000",
+        "newMode": "100644",
+        "oldBlob": "0000000000000000000000000000000000000000",
+        "newBlob": "d6e47ba16fc08d504ff95a59b3a3522a7b02d850",
+        "bytes": 10308,
+        "sha256": "545b60f5f8f9e0378f89cc917fec62b581e9e22dc9a90d428b601c014b109e57"
+      },
+      {
+        "path": "tools/shots/fixtures/portal-desktop-pre-renewal.js",
+        "status": "A",
+        "oldMode": "000000",
+        "newMode": "100644",
+        "oldBlob": "0000000000000000000000000000000000000000",
+        "newBlob": "b7f7e18ec489e402dc39654df7a806ae7a2d64d2",
+        "bytes": 7379,
+        "sha256": "8eeddd067b70fa2c4019ddd8e1a39b8ff1ce3bc4561bb5917cb72bb9229101fd"
+      },
+      {
+        "path": "tools/shots/portal-desktop-cleanup.test.mjs",
+        "status": "A",
+        "oldMode": "000000",
+        "newMode": "100644",
+        "oldBlob": "0000000000000000000000000000000000000000",
+        "newBlob": "241646811db0f01544d8180a7ad60a96a0e43ea5",
+        "bytes": 8072,
+        "sha256": "d231a26b8076c45ce2118c94036b16661b051cba8c00e97035642b38973539fe"
       }
     ]
   }
