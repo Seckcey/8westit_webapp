@@ -52,8 +52,11 @@ test('launch workflow retains the protected receiver gates and independently ver
   }
   for (const script of ['build_release.sh', 'confirm_deploy.sh', 'ssh_setup.sh', 'run_remote.sh']) assert.ok(w.includes(script));
   assert.doesNotMatch(w, /inputs\.(?:source|target|candidate|artifact)|run-id:|repository:|signingAuthorized|agent\/signing/);
-  assert.match(w, /actions: read/);
-  assert.match(w, /contents: read/);
+  const permissions = w.match(/^permissions:\n((?: {2}[a-z-]+: [a-z]+\n)+)/m);
+  assert.ok(permissions, 'explicit workflow permissions are required');
+  assert.deepEqual(Object.fromEntries(permissions[1].trim().split('\n').map(line => line.trim().split(/:\s*/))), {
+    contents: 'read', actions: 'read', 'pull-requests': 'read',
+  });
   assert.match(w, /needs: validate/);
   for (const action of w.matchAll(/uses:\s*([^@\s]+)@([^\s]+)/g)) assert.match(action[2], /^[a-f0-9]{40}$/);
   assert.match(w, /actions\/upload-artifact@/);
