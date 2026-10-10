@@ -31,11 +31,14 @@ is unchanged, and a five-second child lifetime bounds an orphan if the parent
 exits. Bounded UTF-8 pipes preserve Unicode; no user application is terminated.
 
 Content-free local diagnostics use the signed-in user's
-LocalAppData/8WestIT/Westy/companion.log, bounded by a 256 KiB rollover. Records
+LocalAppData/8WestIT/Westy/companion.log. Before appending, a file larger than
+256 KiB is truncated; there is no separate rollover file. Records
 contain fixed operation/reason fields, validated task IDs, HTTP status and
 exception type/HRESULT. They contain no URLs, commands, typed text, window
 titles, screenshots, authentication material or exception messages/stacks.
-Diagnostic failure does not stop a task.
+Diagnostic failure does not stop a task. The file is created only when a
+diagnostic event is recorded; ordinary successful or refused desktop receipts
+do not necessarily create it. An absent file is not proof of a crash or outage.
 
 ## Frozen source and actual focused checks
 

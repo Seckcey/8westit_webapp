@@ -36,8 +36,9 @@ backend review and the existing main-committed execution window can activate it.
 Private signing run 38014012325 succeeded, the package was independently verified
 and delivered, and the execution window was closed through PR674. Frankie then
 reported failed browser and Notepad tests on the installed package. The exact
-receipts and demonstrated remaining defects are recorded in
-`docs/WESTY_DESKTOP_RECOVERY_2026_10_09.md`; working laptop control is unproven.
+receipts and demonstrated remaining defects are recorded in the
+[desktop recovery report](../../docs/WESTY_DESKTOP_RECOVERY_2026_10_09.md);
+working laptop control is unproven.
 Milepost remains
 private. The accepted backup, Frankie-owned installation/acceptance, held
 MP610/SH181 work and unknown job4446 remain unchanged; historical receipts below
