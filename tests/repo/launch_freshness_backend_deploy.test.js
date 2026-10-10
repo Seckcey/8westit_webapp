@@ -15,7 +15,7 @@ const base = 'f7522b44a2d4380238400b6f8cff63af64a6c168';
 const candidate = '4f0cab0f7f6a20ddc3470bb9924e4c2d7527d537';
 const productHead = 'ef0d48abad33bfa0e50bcbaafc95630468ed0347';
 const productMerge = '7409b31f517e4576fc87ad18003851ce4a36135a';
-const backendHash = 'f4f7557543ce04a7c588d1bc9f71efb821295f4d820a003ff0f1eaa8347a79ad';
+const backendDigest = 'f4f7557543ce04a7c588d1bc9f71efb821295f4d820a003ff0f1eaa8347a79ad';
 const toBash = p => p.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, drive) => '/' + drive.toLowerCase());
 
 test('launch delivery fixes one file in either direction and rejects caller-selected identities', () => {
@@ -71,7 +71,7 @@ test('source and archive checks pin the full one-file commit and every payload f
   assert.match(s, /archive payload set differs from review/);
   assert.ok(s.includes(productHead));
   assert.ok(s.includes(productMerge));
-  assert.ok(s.includes(backendHash));
+  assert.ok(s.includes(backendDigest));
   assert.doesNotMatch(s, /private-acceptance|signingAuthorized|deploy_private|sudo/);
 });
 
@@ -102,8 +102,8 @@ function fixture(t, options = {}) {
   const hash = crypto.createHash('sha256').update(payload).digest('hex');
   let script = read(verifier);
   assert.equal(script.split(productMerge).length - 1, 1);
-  assert.equal(script.split(backendHash).length - 1, 1);
-  script = script.replace(productMerge, merge).replace(backendHash, options.wrongHash ? '0'.repeat(64) : hash);
+  assert.equal(script.split(backendDigest).length - 1, 1);
+  script = script.replace(productMerge, merge).replace(backendDigest, options.wrongHash ? '0'.repeat(64) : hash);
   fs.mkdirSync(path.join(repo, 'tools/deploy'), { recursive: true });
   fs.writeFileSync(path.join(repo, verifier), script);
   fs.writeFileSync(path.join(repo, 'tools/deploy/lib.sh'), read('tools/deploy/lib.sh'));
@@ -131,7 +131,7 @@ function fixture(t, options = {}) {
   };
   const env = {
     ...process.env, GITHUB_REPOSITORY: 'Seckcey/8westit_webapp', GITHUB_REF: 'refs/heads/main',
-    GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_SHA: controller, GH_TOKEN: 'synthetic-offline-token',
+    GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_SHA: controller, GH_TOKEN: 'EXAMPLE_TOKEN',
     MOCK_PRODUCT_SHA: merge, MOCK_CONTROLLER_SHA: controller, MOCK_FAIL: options.apiFailure || '',
     ...options.env,
   };
