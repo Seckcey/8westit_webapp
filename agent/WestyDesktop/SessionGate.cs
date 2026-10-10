@@ -91,7 +91,7 @@ namespace EightWest.Desktop
             Stopped?.Invoke(previous, reason);
         }
 
-        public string ClaimLaunch(DesktopAction action, DesktopWindowInventory inventory, long now)
+        public string ClaimLaunch(DesktopAction action, DesktopWindowInventory reviewed, DesktopWindowInventory fresh, long now)
         {
             lock (sync)
             {
@@ -104,8 +104,14 @@ namespace EightWest.Desktop
                 if (consumed.Contains(action.action_id)) return "action_already_claimed";
                 if (actions >= DesktopContract.MaxActions) return "step_limit";
                 if (action.expires_at <= now || action.expires_at > now + 30) return "action_expired";
-                if (inventory == null || inventory.inventory_id != action.observation_id || inventory.observed_at > now
-                    || inventory.observed_at < now - DesktopContract.MaxObservationAgeSeconds) return "window_inventory_stale";
+                // The authenticated action stays bound to the reviewed inventory.
+                // A slow review never refreshes it: a distinct new native capture
+                // supplies the current window/process evidence used for launch.
+                if (reviewed == null || reviewed.inventory_id != action.observation_id || reviewed.windows == null
+                    || reviewed.observed_at > now || fresh == null || fresh.windows == null
+                    || !DesktopContract.IsId(fresh.inventory_id) || fresh.inventory_id == reviewed.inventory_id
+                    || fresh.observed_at < reviewed.observed_at || fresh.observed_at > now
+                    || fresh.observed_at < now - DesktopContract.MaxObservationAgeSeconds) return "window_inventory_stale";
                 consumed.Add(action.action_id); actions++; window = null; process = 0;
                 return null;
             }

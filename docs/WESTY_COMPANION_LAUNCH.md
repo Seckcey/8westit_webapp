@@ -209,3 +209,28 @@ no replay after reconnect still require human acceptance. Separately authorized
 read-only checks and an exact-approved safe repair must retain category limits
 and matching central audit receipts. Human login/MFA stays with the user.
 Synthetic launch checks do not establish these provider/endpoint outcomes.
+
+## Control placement and launch follow-up
+
+The follow-up source integrates native launch freshness (`46f2fff4`) and the
+control placement corrections (`87b7faaf`, `6bc4805e`, `9e477d97`). The control
+bar starts as a compact panel at the lower-right edge of the current work area.
+Its label can be dragged without activating the bar or moving keyboard focus.
+The Companion constrains its minimum size to the available work area so a small
+or scaled display can keep the title and Close button reachable.
+
+Physical pointer movement can approach the control bar without ending Westy's
+task. An accepted press or drag on the bar takes precedence over the next task
+mouse batch. The mouse callback uses a separate receipt without waiting for the
+session lock held by injection; uncertain or partial delivery is retained rather
+than replayed. Keyboard handling, explicit Stop, task deadlines and typing helpers
+are unchanged by the placement correction.
+
+The combined source at `de2f0bdc` builds without warnings or errors and passes
+348 portable contract assertions, 245 private-desktop UI assertions and 61
+existing caption/restore/takeover assertions. Those private tests reproduce the
+old press race and hook lock conflict. They do not prove real device timing,
+mixed-DPI placement, screenshot composition or reliable Notepad text delivery.
+A newly signed package and controlled laptop acceptance remain pending; installed
+Full 1.26.16 is still the separate `5ee83951` build. The reported typing corruption
+remains under investigation.

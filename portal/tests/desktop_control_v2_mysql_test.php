@@ -52,13 +52,24 @@ dx_check($observed['observation']['complete']===false&&$observed['observation'][
 // extend capture age; the native gate requires a new unchanged capture before input.
 $reviewInput=$identity+['request_key'=>bin2hex(random_bytes(16)),'action'=>['observation_id'=>$observation['observation_id'],
     'kind'=>'click','x'=>20,'y'=>30,'amount'=>null,'text'=>null,'key'=>null,'url'=>null,'effect'=>'Open synthetic navigation']];
-$reviewStarted=time();
-$slowReview=desktop_control_review($p,$shellScope,$binding,$reviewInput,static function()use($p):array{
+$reviewStarted=time();$reviewProviderStarted=null;$reviewDelaySeconds=null;
+$slowReview=desktop_control_review($p,$shellScope,$binding,$reviewInput,static function()use($p,&$reviewProviderStarted,&$reviewDelaySeconds):array{
+    $reviewProviderStarted=time();
     dx_check(!$p->inTransaction(),'independent control review holds no ownership transaction');
+    $delayStarted=hrtime(true);
     sleep(16);
+    $reviewDelaySeconds=(hrtime(true)-$delayStarted)/1000000000;
     return ['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Open the requested synthetic navigation.']];
 });
-dx_check(time()-$reviewStarted>=16&&$slowReview['reviewed_at']===$reviewStarted,'review starting against fresh evidence may finish after its original capture expires');
+$reviewFinished=time();
+// Database reads before the review timestamp may cross a clock second. Bound it
+// before the provider starts; a timestamp renewed after the delay must still fail.
+dx_check(is_int($slowReview['reviewed_at'])&&$slowReview['reviewed_at']>=$reviewStarted
+    &&$slowReview['reviewed_at']<=$reviewProviderStarted&&$reviewDelaySeconds>=16
+    &&$reviewFinished-$slowReview['reviewed_at']>=16,
+    'review starting against fresh evidence may finish after its original capture expires; times='.json_encode([
+        'caller_started'=>$reviewStarted,'provider_started'=>$reviewProviderStarted,'reviewed_at'=>$slowReview['reviewed_at'],
+        'finished'=>$reviewFinished,'delay_seconds'=>$reviewDelaySeconds],JSON_THROW_ON_ERROR));
 $enqueue=static function(array $r)use($p,$pair,&$reviewInput):array{return desktop_transaction($p,static function()use($p,$pair,$reviewInput,$r):array{
     $session=desktop_session($p,$pair['pairing_id'],1,10);return desktop_queue_action($p,$session,$reviewInput,$r);
 });};
@@ -218,13 +229,21 @@ $p->prepare('UPDATE desktop_interactive_sessions SET observation_expires_at=? WH
 dx_check($routing()===[null,false,false],'an expired windows request is no longer pending for the native peer');
 $observeKey=bin2hex(random_bytes(16));$shellSvc('observe',$identity+['request_key'=>$observeKey]);
 dx_check($routing()===[$observeKey,true,false]&&$observationDelivered($observeKey),'after an expired windows request a targeted observe is routed and completed as an observation');
-$launchReviews=0;
-$launchReviewer=static function($system,$wire)use($p,&$launchReviews):array{
+$launchReviews=0;$launchReviewDelay=0;$reviewedLaunchInventory=null;
+$launchReviewer=static function($system,$wire)use($p,$shellNative,&$launchReviews,&$launchReviewDelay,&$reviewedLaunchInventory):array{
     $launchReviews++;$proposal=json_decode($wire,true);
     dx_check(!$p->inTransaction(),'application launch review holds no device or session lock');
     dx_check($proposal['authorized_task']==='Open the requested synthetic Notepad document.'
         &&$proposal['proposal']['application']==='notepad.exe'&&$proposal['proposal']['arguments']===['PRIVATE_LITERAL_ARGUMENT'],
         'launch review receives the original user request and exact executable arguments');
+    $reviewedLaunchInventory=$proposal['evidence']['inventory'];
+    if($launchReviewDelay>0){
+        sleep($launchReviewDelay);
+        // Native connection checks continue independently during paid review.
+        // Model that presence without replacing the reviewed inventory or age.
+        dx_check($shellNative('connection',['version'=>1])['state']==='active',
+            'native connection presence stays active during delayed launch review');
+    }
     return ['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Open the requested document.']];
 };
 $launchSvc=static fn(array $input,?callable $reviewer=null)=>desktop_service_dispatch($p,
@@ -280,7 +299,13 @@ $reviewRace=static function()use($setLaunchRestrictions):array{
 try{$launchSvc($launch,$reviewRace);dx_check(false,'changed preference ignored after review');}
 catch(DesktopRefused $error){dx_check($error->reason==='tool_restriction','launch rechecks saved Deny after the independent review');}
 $setLaunchRestrictions(endpoint_terminal_restriction_defaults());
+$launchReviewDelay=18;
 $queued=$launchSvc($launch);
+$launchReviewDelay=0;
+dx_check(time()-$reviewedLaunchInventory['observed_at']>=18
+    &&$reviewedLaunchInventory['inventory_id']===$inventory['inventory_id']
+    &&$reviewedLaunchInventory['observed_at']===$inventory['observed_at'],
+    '18-second independent review queues the same immutable launch evidence without renewing its timestamp');
 dx_check($launchSvc($launch)===$queued&&$launchReviews===1,'same launch request resolves the existing queued receipt without another review');
 $changed=$launch;$changed['arguments']=['different'];dx_check(dx_denied(fn()=>$launchSvc($changed)),'request identity cannot replace literal launch arguments');
 $action=$shellNative('poll')['action'];
