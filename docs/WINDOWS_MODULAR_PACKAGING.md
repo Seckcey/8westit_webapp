@@ -7,8 +7,9 @@ selection, enrollment ownership, paid entitlements, customer identity, or runtim
 ## Release identity and dependencies
 
 The release versions are Agent **1.26.19**, MSI **1.26.19.0**, and Companion **0.1.15**. The Companion
-patch accounts for the running-version label in PR #691, native source head
-`50895bcb60fa580f006ae653ffabf89267b0241d`. The final reviewed source used for signing must contain
+patch accounts for the running-version label in PR #691, including its screen-reader version text,
+at native source head `0264ad3a6cbfeac648111b8607d5644cbe563983` (CompanionWindow blob
+`afdc975a3445a7798c08a7bf0c40a469d5538e15`). The final reviewed source used for signing must contain
 both that change and this packaging change. This packaging branch does not copy or edit the label.
 The pinned upstream execution runtime remains Codex **0.160.1**, byte-for-byte unchanged.
 
@@ -37,14 +38,16 @@ This change does not introduce a paid-module store or silently remove included t
 The modular core must be **less than 25,000,000 bytes**, checked on the actual MSI. The separately
 downloaded modules still consume network/disk space. The complete installation is not under 25 MB.
 
-An initial unsigned development build on 2026-10-10 measured the following. These are provisional
-engineering measurements from dirty source, before final version/metadata changes and PR #691
-integration, not signed customer artifacts or release hashes:
+An unsigned build on 2026-10-10 from clean source
+`35065eee4e86c5e1ca413b2dd4cd862884029163` measured the following. The actual MSI Upgrade/action
+sequence, Media/File/component mappings and sealed source/version/feature/payload properties passed
+inspection for all four choices. These are engineering measurements before PR #691 integration,
+not signed customer artifacts or release hashes:
 
 | Artifact | Bytes |
 | --- | ---: |
-| Modular Lite core | 4,526,080 |
-| Modular Full core | 4,526,080 |
+| Modular Lite core | 4,530,176 |
+| Modular Full core | 4,530,176 |
 | Execution cabinet | 88,295,129 |
 | Full remote cabinet | 23,956,678 |
 | Embedded Lite bridge | 92,905,472 |
@@ -52,6 +55,10 @@ integration, not signed customer artifacts or release hashes:
 
 Final signed sizes and hashes must come from the final build catalog and signing receipts. Signing
 changes MSI/executable bytes, so a development hash cannot be promoted as a release hash.
+The unsigned measurement catalog SHA-256 is
+`c5d10daf64e74e944e1210f5a1ea769173b8bee501d7e800340e4090b57560fc`; each signature status is
+`NotSigned` and serving rejects it. Subsequent comment/documentation changes do not claim a new
+binary measurement, and source-only version labels do not prove the Companion label was installed.
 
 ## Compatibility and one installation transaction
 

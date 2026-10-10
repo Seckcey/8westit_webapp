@@ -232,7 +232,7 @@
       <!-- Bundled RustDesk client (only when built with -d BundleRustDesk=1).
            The agent runs it silently on first start, so the install is
            self-contained. The "lite" template omits it (agent downloads on
-           first run) for a ~1 MB installer. -->
+           first run). Both variants retain Agent, Westy and the included execution runtime. -->
       <?ifdef BundleRustDesk ?>
       <Component Id="cmpRustDeskSetup" Guid="97CE959D-5121-47A0-9E0B-C3D380960FB8" Bitness="always64">
         <?ifdef ModularPackage ?>

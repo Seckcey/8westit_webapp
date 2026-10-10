@@ -220,7 +220,7 @@ namespace EightWest.Agent
                 // FINDING FIX: do NOT silently retry every cycle. Record an escalating verify
                 // failure so the SAME target is suppressed for a growing window (≥5 min, up to
                 // 6 h). A transient bad byte still retries soon; a persistent mismatch (bad
-                // template, AV/proxy rewrite) cannot re-download the 24 MB MSI every heartbeat
+                // template, AV/proxy rewrite) cannot re-download the full embedded MSI every heartbeat
                 // nor flood the portal audit_log.
                 Log.Warn($"Updater: SHA-256 mismatch for {target} (expected {expectedSha}, got {actual}); deleting and backing off.");
                 try { File.Delete(msi); } catch { }
