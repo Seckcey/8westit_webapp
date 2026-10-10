@@ -52,9 +52,13 @@ internal static class PointerBoundaryCases
         internal readonly object Gate, Input, Executor, Action, Observation;
         internal readonly List<Array> Calls = new List<Array>();
         internal readonly List<int> Decisions = new List<int>();
-        internal Action BeforeInput, AfterInput;
+        internal readonly List<string> Diagnostics = new List<string>();
+        internal Action BeforeInput, AfterInput, DuringDiagnostic;
         internal int Inserted = int.MaxValue, Reported = -1, Stops;
-        internal bool OmitCallbacks;
+        internal bool OmitCallbacks, DwordTags;
+        internal bool DiagnosticsOutsideLocks = true;
+        private readonly PropertyInfo diagnosticSink;
+        private readonly object previousDiagnosticSink;
         private readonly object hook;
         private readonly object filter;
         private readonly CallbackThread callbacks = new CallbackThread();
@@ -70,6 +74,21 @@ internal static class PointerBoundaryCases
             Target.Show(); Target.Activate();
             Gate = Activator.CreateInstance(assembly.GetType("EightWest.Desktop.SessionGate", true));
             Input = Gate.GetType().GetProperty("Input").GetValue(Gate);
+            diagnosticSink = assembly.GetType("EightWest.Desktop.CompanionDiagnostics", true).GetProperty("Sink", BindingFlags.Static | BindingFlags.NonPublic);
+            previousDiagnosticSink = diagnosticSink.GetValue(null);
+            diagnosticSink.SetValue(null, (Action<string>)(line =>
+            {
+                Diagnostics.Add(line);
+                DuringDiagnostic?.Invoke();
+                DiagnosticsOutsideLocks &= callbacks.Run(() =>
+                {
+                    var sessionLock = Gate.GetType().GetField("sync", Hidden).GetValue(Gate);
+                    var inputLock = Executor.GetType().GetField("heldSync", Hidden).GetValue(Executor);
+                    if (!Monitor.TryEnter(sessionLock)) return 0;
+                    try { if (!Monitor.TryEnter(inputLock)) return 0; Monitor.Exit(inputLock); return 1; }
+                    finally { Monitor.Exit(sessionLock); }
+                }) == 1;
+            }));
             var grant = Activator.CreateInstance(assembly.GetType("EightWest.Desktop.DesktopGrant", true));
             Set(grant, "contract", assembly.GetType("EightWest.Desktop.DesktopContract").GetField("ControlVersion").GetRawConstantValue());
             foreach (var name in new[] { "session_id", "task_id", "conversation_id", "epoch" }) Set(grant, name, Guid.NewGuid().ToString("N"));
@@ -97,7 +116,9 @@ internal static class PointerBoundaryCases
                         var mouse = Mouse(values.GetValue(i)); var flags = (uint)Field(mouse, "Flags");
                         var message = (flags & 1) != 0 ? 0x0200 : (flags & 2) != 0 ? 0x0201 : (flags & 4) != 0 ? 0x0202
                             : (flags & 8) != 0 ? 0x0204 : (flags & 16) != 0 ? 0x0205 : (flags & 32) != 0 ? 0x0207 : (flags & 64) != 0 ? 0x0208 : 0x020A;
-                        Decisions.Add(Callback(message, new Point(120, 140), true, (UIntPtr)Field(mouse, "Extra")));
+                        var tag = (UIntPtr)Field(mouse, "Extra");
+                        if (DwordTags) tag = new UIntPtr((uint)(tag.ToUInt64() & uint.MaxValue));
+                        Decisions.Add(Callback(message, new Point(120, 140), true, tag));
                     }
                 var after = AfterInput; AfterInput = null; after?.Invoke();
                 return (uint)(Reported < 0 ? count : Reported);
@@ -109,6 +130,7 @@ internal static class PointerBoundaryCases
             Action = Activator.CreateInstance(assembly.GetType("EightWest.Desktop.DesktopAction", true));
             Observation = Activator.CreateInstance(assembly.GetType("EightWest.Desktop.DesktopObservation", true));
             Set(Action, "epoch", epoch); Set(Action, "kind", "click"); Set(Action, "x", 40); Set(Action, "y", 40);
+            Set(Action, "task_id", grant.GetType().GetProperty("task_id").GetValue(grant)); Set(Action, "action_id", Guid.NewGuid().ToString("N"));
             Set(Observation, "left", Target.Left); Set(Observation, "top", Target.Top);
         }
         internal int Callback(int message, Point point, bool injected = false, UIntPtr tag = default(UIntPtr))
@@ -156,8 +178,101 @@ internal static class PointerBoundaryCases
         public void Dispose()
         {
             BeforeInput = AfterInput = null; OmitCallbacks = false; Inserted = int.MaxValue; Reported = -1;
-            Call(Gate, "Stop", "fixture_closed"); Bar.Dispose(); Target.Dispose(); callbacks.Dispose(); Pump();
+            Call(Gate, "Stop", "fixture_closed"); Bar.Dispose(); Target.Dispose(); callbacks.Dispose();
+            diagnosticSink.SetValue(null, previousDiagnosticSink); Pump();
         }
+    }
+
+    internal static int Confirmation(Assembly assembly, bool baseline)
+    {
+        if (baseline)
+        {
+            using (var f = new Fixture(assembly))
+            {
+                var batchType = assembly.GetType("EightWest.Desktop.ControlBarPointerBatch", true);
+                object pending = null;
+                f.BeforeInput = () => pending = batchType.GetField("current", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+                f.DwordTags = true; f.Refused();
+                Check(f.Calls.Count == 1 && f.Calls[0].Length == 3 && f.Decisions.Count == 3 && f.Decisions.TrueForAll(value => value == 0),
+                    "frozen private17 passes move/down/up but rejects confirmation when Windows drops the tag's high DWORD");
+                var tag = (UIntPtr)Field(Mouse(f.Calls[0].GetValue(0)), "Extra");
+                Check(tag.ToUInt64() > uint.MaxValue, "the frozen sender depends on a 64-bit tag");
+                var receipt = batchType.GetField("receipt", Hidden).GetValue(pending);
+                Check((int)receipt.GetType().GetField("Seen", Hidden).GetValue(receipt) == 0
+                    && (uint)receipt.GetType().GetField("Passed", Hidden).GetValue(receipt) == 0
+                    && !(bool)receipt.GetType().GetField("Vetoed", Hidden).GetValue(receipt), "frozen batch records zero confirmations despite three passed input events");
+                Console.WriteLine("FROZEN COUNTERS inserted=3 seen=0 passed=0 vetoed=false; all three simulated input events passed.");
+            }
+            Console.WriteLine("REPRODUCED private17 input_refused after all three callback events passed with the observed DWORD tag truncation; no OS input.");
+            return assertions;
+        }
+        foreach (var kind in new[] { "click", "double_click", "right_click", "middle_click", "scroll" })
+        using (var f = new Fixture(assembly))
+        {
+            var batchType = assembly.GetType("EightWest.Desktop.ControlBarPointerBatch", true);
+            object pending = null;
+            f.BeforeInput = () => pending = batchType.GetField("current", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            f.DwordTags = true; Set(f.Action, "kind", kind); Set(f.Action, "amount", -2);
+            Check(f.Try() && f.Calls.Count == 1 && f.Decisions.TrueForAll(value => value == 0), kind + " confirms one complete DWORD-tagged batch");
+            if (kind == "click")
+            {
+                var receipt = batchType.GetField("receipt", Hidden).GetValue(pending);
+                Check((int)receipt.GetType().GetField("Seen", Hidden).GetValue(receipt) == 3
+                    && (uint)receipt.GetType().GetField("Passed", Hidden).GetValue(receipt) == 7,
+                    "corrected click retains all three hook acknowledgements across the DWORD boundary");
+                Console.WriteLine("CORRECTED COUNTERS inserted=3 seen=3 passed=7 vetoed=false; one confirmed simulated batch.");
+            }
+            foreach (var value in f.Calls[0])
+                Check(((UIntPtr)Field(Mouse(value), "Extra")).ToUInt64() <= uint.MaxValue, kind + " identity survives the observed Windows tag boundary");
+            Check(f.Diagnostics.Count == 0 && f.Active, "normal confirmation neither logs a failure nor releases the task");
+        }
+        using (var f = new Fixture(assembly))
+        {
+            f.DwordTags = true; Check(f.Try(), "first DWORD-tagged batch delivered");
+            var old = (UIntPtr)Field(Mouse(f.Calls[0].GetValue(0)), "Extra");
+            f.BeforeInput = () => Check(f.Callback(0x0202, new Point(120, 140), true, old) == 1,
+                "a closed batch cannot borrow the next batch's receipt or later capture");
+            Check(f.Try() && (UIntPtr)Field(Mouse(f.Calls[1].GetValue(0)), "Extra") != old, "next batch uses a distinct DWORD identity");
+            Check(f.Callback(0x0200, new Point(120, 140), true, new UIntPtr(0x76543210)) == 0,
+                "unrelated injected tags retain the existing policy instead of being claimed by a broad prefix");
+        }
+        using (var f = new Fixture(assembly))
+        {
+            f.DwordTags = true; f.Inserted = 2; f.Refused();
+            Check(f.Diagnostics.Count == 1 && f.Diagnostics[0].Contains("expected=3 inserted=2 seen=2 passed=3 vetoed=false")
+                && f.DiagnosticsOutsideLocks, "partial delivery logs exact numeric evidence after sender/session locks unwind");
+            f.Inserted = int.MaxValue; f.Release();
+            Check(f.Calls.Count == 2 && f.Calls[1].Length == 1 && (uint)Field(Mouse(f.Calls[1].GetValue(0)), "Flags") == 4,
+                "partial DWORD-tagged input stays uncertain and keeps its required button-up cleanup");
+        }
+        using (var f = new Fixture(assembly))
+        {
+            f.DwordTags = true; f.OmitCallbacks = true; f.Refused();
+            Check(f.Calls.Count == 1 && f.Diagnostics.Count == 1 && f.Diagnostics[0].Contains("expected=3 inserted=3 seen=0 passed=0 vetoed=false"),
+                "missing acknowledgement remains uncertain, records its evidence and never repeats the click");
+        }
+        using (var f = new Fixture(assembly))
+        {
+            f.DwordTags = true; f.BeforeInput = () => Call(f.Input, "Release");
+            try { f.Try(); throw new Exception("released DWORD-tagged batch was confirmed"); }
+            catch (TargetInvocationException error) { Check(error.InnerException is OperationCanceledException, "Stop still cancels DWORD-tagged injection"); }
+            Check(f.Decisions.Count == 3 && f.Decisions[0] == 1 && f.Decisions[1] == 1 && f.Decisions[2] == 0
+                && f.Diagnostics.Count == 1 && f.Diagnostics[0].Contains("reason=stopped"), "DWORD tags retain the Stop policy and release event");
+        }
+        using (var f = new Fixture(assembly))
+        {
+            const string content = "DO_NOT_LOG_TYPED_TEXT_OR_URL";
+            f.BeforeInput = () => { throw new InvalidOperationException(content); };
+            f.DuringDiagnostic = () => Check(f.Callback(0x0201, new Point(120, 140), true,
+                (UIntPtr)Field(Mouse(f.Calls[0].GetValue(0)), "Extra")) == 1,
+                "failed batch closes before diagnostic I/O can delay or admit a late event");
+            try { f.Try(); throw new Exception("sender exception was swallowed"); }
+            catch (TargetInvocationException error) { Check(error.InnerException.Message == content, "diagnostics preserve the original sender exception"); }
+            Check(f.Diagnostics.Count == 1 && !f.Diagnostics[0].Contains(content) && f.Diagnostics[0].Contains("inserted=-1")
+                && f.DiagnosticsOutsideLocks, "failure evidence excludes exception messages and input contents");
+        }
+        Console.WriteLine("PASS " + assertions + " pointer confirmation/tag/diagnostic assertions; Windows DWORD transport simulated from the local raw probe, no OS input.");
+        return assertions;
     }
 
     internal static int Reproduce(Assembly assembly)

@@ -21,6 +21,12 @@ namespace EightWest.Desktop
             { Seen = seen; Passed = passed; Vetoed = vetoed; Closed = closed; }
         }
         private static ControlBarPointerBatch current;
+        // Mouse input can arrive at WH_MOUSE_LL with only the low DWORD of
+        // dwExtraInfo preserved, even in a 64-bit process. Keep identity there.
+        // A process-specific start reduces collisions between companions;
+        // the issued range also recognizes abandoned batches without claiming
+        // unrelated tags sharing a short prefix. Never wrap/reuse an identity.
+        private static readonly uint tagBase = 0x80000000u | (unchecked((uint)Guid.NewGuid().GetHashCode()) & 0x3fffffffu);
         private static int sequence;
         private readonly ControlBar[] bars;
         private readonly long[] revisions;
@@ -32,10 +38,14 @@ namespace EightWest.Desktop
             bars = Application.OpenForms.OfType<ControlBar>().Where(bar => bar.Visible).ToArray();
             if (bars.Any(bar => bar.InvokeRequired)) throw new InvalidOperationException("control_bar_thread");
             revisions = bars.Select(bar => bar.PointerRevision).ToArray();
-            Tag = new UIntPtr(((ulong)NativeMethods.InputTag << 32) | unchecked((uint)Interlocked.Increment(ref sequence)));
+            Tag = new UIntPtr(checked(tagBase + (uint)Interlocked.Increment(ref sequence)));
             if (Interlocked.CompareExchange(ref current, this, null) != null) throw new InvalidOperationException("pointer_batch_busy");
         }
-        internal static bool IsTag(UIntPtr tag) => tag.ToUInt64() >> 32 == NativeMethods.InputTag;
+        internal static bool IsTag(UIntPtr tag)
+        {
+            var value = tag.ToUInt64();
+            return value <= uint.MaxValue && value > tagBase && value <= (ulong)tagBase + (uint)Volatile.Read(ref sequence);
+        }
         internal static bool Suppress(UIntPtr tag, bool policySuppresses)
         {
             var batch = Volatile.Read(ref current);

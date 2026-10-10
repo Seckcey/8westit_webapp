@@ -21,6 +21,7 @@ internal static class PointerApproachCases
     private static int assertions;
     private static object gate, input, hook;
     private static MethodInfo mouse;
+    private static Func<UIntPtr, bool> pointerTag;
     private static Form target, bar;
     private static IntPtr mouseHook, keyboardHook, scratch;
     private static HookCallback mouseCallback, keyboardCallback;
@@ -66,6 +67,8 @@ internal static class PointerApproachCases
                 timer.Start();
                 Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
                 var assembly = Assembly.LoadFrom(executable);
+                pointerTag = (Func<UIntPtr, bool>)Delegate.CreateDelegate(typeof(Func<UIntPtr, bool>),
+                    assembly.GetType("EightWest.Desktop.ControlBarPointerBatch", true).GetMethod("IsTag", BindingFlags.Static | BindingFlags.NonPublic));
                 Check(Environment.UserInteractive && Process.GetCurrentProcess().SessionId != 0
                     && (bool)assembly.GetType("EightWest.Desktop.DesktopObserver", true)
                         .GetMethod("IsDefaultDesktop", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).Invoke(null, null),
@@ -194,7 +197,7 @@ internal static class PointerApproachCases
         if (code < 0) return CallNextHookEx(mouseHook, code, message, data);
         var value = (MouseData)Marshal.PtrToStructure(data, typeof(MouseData));
         var tag = value.Extra.ToUInt64();
-        var ours = (value.Flags & 1) != 0 && (tag == Carrier || ((tag == NativeTag || tag >> 32 == NativeTag) && sendingNative));
+        var ours = (value.Flags & 1) != 0 && (tag == Carrier || ((tag == NativeTag || pointerTag(value.Extra)) && sendingNative));
         if (!ours) { Interrupt("outside mouse activity; fixture stopped without suppressing it"); return CallNextHookEx(mouseHook, code, message, data); }
         if (GetForegroundWindow() != target.Handle || interrupted != null) { Interrupt("owned input lost foreground"); return new IntPtr(1); }
         if (value.Extra.ToUInt64() == Carrier)
