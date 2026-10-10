@@ -42,9 +42,12 @@ runtime and focused-fixture files change. Follow-up source
 CompanionDiagnostics source in Peer.Tests; unchanged integration is 970646e5.
 The first hosted launch run found that fixture dependency, which is corrected
 before normal merge. Fourteen native runtime and fixture files change in total;
-no application backend, schema,
-provider, prompt, permission preference, version or signing-policy edit is
-included in this source slice.
+no application backend, schema, provider, prompt, permission preference or
+signing-policy edit is included in this source slice. The subsequent five-line
+version source 93cfa3dd2703e2795b5bab219fa935c957373e26, integrated unchanged as
+ad10e81e, prepares Agent 1.26.15, Companion 0.1.11 and Full 1.26.15.0. The frozen
+installed-base runtime candidate is 93cfa3dd over d749cd03; unrelated current-main
+employee-access and backlog changes are excluded from the corrective installer.
 
 Actual worker checks passed: both native and Windows fixture builds with zero
 warnings/errors; 323 desktop contract assertions; 42 production takeover
@@ -66,8 +69,8 @@ acceptance, screenshot, backup or unknown-action replay occurred.
 
 ## Remaining release and acceptance work
 
-Normal integration, the final patch version, private signing and delivery remain
-pending. A single subsequent laptop browser request at 23:58:38.944 UTC reached
+Normal integration, private signing and delivery remain pending. A single
+subsequent laptop browser request at 23:58:38.944 UTC reached
 window inventory and Chrome selection. Its executed selection receipt recorded
 post_observation_unavailable with the specific observation reason
 controller_surface. The server completed the response and stopped the task at
