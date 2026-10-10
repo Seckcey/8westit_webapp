@@ -384,5 +384,7 @@ MAIN is completing only this private patch through the existing release
 process. Extra diagnostics and manual test rounds are stopped. After this
 release is ready for Frankie to test, work pauses until he responds. Source
 checks do not establish installed browser or Notepad acceptance; the actual
-release and delivery evidence belongs in `WESTY_PRIVATE_1_26_18.md`.
+release and download evidence belongs in `WESTY_PRIVATE_1_26_18.md`. Frankie
+will download the private GitHub package and handle installation and testing;
+MAIN will not deliver, stage or install this patch on the laptop.
 
