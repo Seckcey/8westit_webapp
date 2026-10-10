@@ -24,6 +24,12 @@ confirmation assertions, 64 pointer boundary assertions and clean native
 builds. The original source reproduces both corrected source defects. The
 local Windows marker observation is separate from laptop acceptance.
 
+The single read-only laptop browser probe already completed before the owner's
+hold arrived. Its 11:14:37-38 PDT snapshot classified the Example Domain window
+as available and the controller window as excluded under both versions. It did
+not reproduce the earlier browser failure or establish that the browser fix
+resolves it. No additional probe or live task was run after the hold.
+
 The owner directed no additional checks, tooling or manual test rounds. MAIN
 will finish this patch through the existing private release process, then stop
 until Frankie responds. The accepted backup remains sufficient, unknown job
