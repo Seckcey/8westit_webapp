@@ -20,17 +20,22 @@ namespace EightWest.Desktop
         private readonly SessionGate gate;
         private readonly DesktopObserver observer;
         private readonly Func<NativeMethods.Input[], uint> sender;
+        private readonly NativeTextInsertion.Sender textSender;
         private readonly HashSet<ushort> heldKeys = new HashSet<ushort>();
         private readonly HashSet<ushort> heldUnicode = new HashSet<ushort>();
         private readonly object heldSync = new object();
         private string heldEpoch;
         private uint heldMouse;
-        // Every OS input batch, cleanup included, goes through sender. Tests
+        // Every keyboard/mouse batch, cleanup included, goes through sender. Tests
         // substitute it to observe batches; production always calls SendInput.
         public DesktopInputExecutor(SessionGate gate, DesktopObserver observer, Func<NativeMethods.Input[], uint> sender = null)
+            : this(gate, observer, sender, null) { }
+        internal DesktopInputExecutor(SessionGate gate, DesktopObserver observer, Func<NativeMethods.Input[], uint> sender,
+            NativeTextInsertion.Sender textSender)
         {
             this.gate = gate; this.observer = observer;
             this.sender = sender ?? (events => NativeMethods.SendInput((uint)events.Length, events, Marshal.SizeOf(typeof(NativeMethods.Input))));
+            this.textSender = textSender ?? NativeTextInsertion.ReplaceSelection;
             gate.Stopped += (g, r) => ReleaseKeys(g?.epoch);
         }
         public Task<bool> ReviewRequired(DesktopAction action, DesktopObservation observation)
@@ -112,6 +117,9 @@ namespace EightWest.Desktop
             // A typed edit is read back from the same focused editor before and
             // after typing. Only counts of the requested text leave each read.
             var typed = action.kind == "type" ? action.text : null;
+            // Bind the native focused child before the fresh observation/readback.
+            // Unsupported controls retain the existing keyboard delivery path.
+            var nativeText = typed == null ? null : NativeTextInsertion.Capture(target.Handle, (uint)target.ProcessId);
             int before = -1, after = -1;
             DesktopObservation fresh; bool review;
             try
@@ -148,7 +156,7 @@ namespace EightWest.Desktop
                     case "scroll":
                         await PositionedMouse(action, fresh);
                         break;
-                    case "type": await Type(action, action.text); break;
+                    case "type": await Type(action, action.text, nativeText); break;
                     case "key": await Chord(action, action.key); break;
                     case "navigate":
                         await Chord(action, "CTRL+L"); await Type(action, action.url); await Chord(action, "ENTER"); break;
@@ -441,8 +449,17 @@ namespace EightWest.Desktop
                 else yield return new[] { KeyEvent(text[i], false, true), KeyEvent(text[i], true, true) };
             }
         }
-        private async Task Type(DesktopAction a, string text)
+        private async Task Type(DesktopAction a, string text, NativeTextInsertion.Target native = null)
         {
+            if (native != null)
+            {
+                // Keep the UI/connection pulse running during the bounded send.
+                // Once attempted, failure stays uncertain; never type it again.
+                await Task.Run(() => NativeTextInsertion.Deliver(gate, a,
+                    () => DesktopObserver.IsDefaultDesktop() && native.Current(),
+                    () => textSender(native.Editor, text, NativeTextInsertion.TimeoutMilliseconds)));
+                return;
+            }
             // Expiry, desktop, foreground and the Stop fence are checked before every character.
             foreach (var events in TextBatches(text)) await Send(a, events);
         }

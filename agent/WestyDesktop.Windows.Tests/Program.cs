@@ -37,6 +37,7 @@ internal static class Program
         if (args.Length == 1 && args[0] == "--read-client") { DesktopReadCases.Client(); return Environment.ExitCode; }
         if (args.Length == 2 && args[0] == "--connection-recovery") return DesktopConnectionCases.Run(args[1]);
         if (args.Length == 2 && args[0] == "--takeover") return TakeoverCallbacks(args[1]);
+        if (args.Length == 2 && args[0] == "--native-text") return NativeTextInsertionCases.Run(args[1]);
         // A second copy of this test executable exercises real cross-process
         // Windows events. It never instantiates the companion, broker or agent.
         if (args.Length == 3 && args[0] == "--secondary")
