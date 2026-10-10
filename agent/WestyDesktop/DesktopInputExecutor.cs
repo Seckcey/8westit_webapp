@@ -374,15 +374,17 @@ namespace EightWest.Desktop
                 if (!ControlBar.PreparePointer(point)) return false;
                 for (var i = 0; i < events.Length; i++) events[i].Data.Mouse.Extra = batch.Tag;
                 var delivered = false;
+                var inserted = -1;
+                ControlBarPointerBatch.Receipt receipt = null;
                 // Mouse-only accounting needs the hook receipt: a vetoed partial
                 // down was never forwarded, so sending its cleanup up could end
                 // the user's bar gesture. Shared Inject/typing stay unchanged.
-                if (!gate.InjectIfActive(action.epoch, DesktopContract.Now, () =>
+                Action injectMouse = () =>
                 {
                     lock (heldSync)
                     {
-                        var inserted = (int)Math.Min(sender(events), (uint)events.Length);
-                        var receipt = batch.Finish(inserted);
+                        inserted = (int)Math.Min(sender(events), (uint)events.Length);
+                        receipt = batch.Finish(inserted);
                         for (var i = 0; i < inserted; i++)
                         {
                             // Unobserved accepted events retain conservative
@@ -402,7 +404,22 @@ namespace EightWest.Desktop
                         if (!allVetoed && receipt.Passed != (1u << events.Length) - 1) throw new InvalidOperationException("input_refused");
                         delivered = !allVetoed;
                     }
-                })) throw new OperationCanceledException();
+                };
+                try
+                {
+                    if (!gate.InjectIfActive(action.epoch, DesktopContract.Now, injectMouse)) throw new OperationCanceledException();
+                }
+                catch (Exception error)
+                {
+                    // Close before diagnostic I/O so a failed sender's late
+                    // events cannot enter capture while the log is being written.
+                    batch.Dispose();
+                    // Log after the injection/session locks have unwound. Do not
+                    // swallow the failure, change the result, or retry the click.
+                    CompanionDiagnostics.RecordPointer(action.task_id, action.action_id, events.Length,
+                        inserted, receipt?.Seen ?? 0, receipt?.Passed ?? 0, receipt?.Vetoed ?? false, error);
+                    throw;
+                }
                 return delivered;
             }
         }

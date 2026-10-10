@@ -26,6 +26,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--pointer-tag-probe") return PointerTagProbe.Run();
         if (args.Length == 2 && args[0] == "--default-pointer")
             return PointerApproachCases.Run(Path.GetFullPath(args[1]));
         // No SwitchDesktop, input injection, hooks, broker, installed companion,
@@ -82,6 +83,8 @@ internal static class Program
             { PointerBoundaryCases.Reproduce(production); return 0; }
             if (args.Length == 2 && args[1] == "--pointer-boundary")
             { PointerBoundaryCases.Run(production); return 0; }
+            if (args.Length == 2 && (args[1] == "--pointer-confirmation" || args[1] == "--pointer-confirmation-baseline"))
+            { PointerBoundaryCases.Confirmation(production, args[1] == "--pointer-confirmation-baseline"); return 0; }
             if (args.Length == 3 && args[1] == "--existing")
             {
                 var existing = Assembly.LoadFrom(Path.GetFullPath(args[2])).GetType("Program", true);
