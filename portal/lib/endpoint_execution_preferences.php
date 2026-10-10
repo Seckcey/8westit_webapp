@@ -25,6 +25,14 @@ function endpoint_execution_guard_allows(PDO $pdo, ?array $actor): bool
     $subject=$scope['subject']??null;
     if ($tenant!==tenant_require() || $client<1 || !is_string($subject) || $subject==='')
         throw new LogicException('Execution preference requires authenticated customer scope');
+    return endpoint_execution_guard_subject_allows($pdo,$client,$subject);
+}
+
+/** Read only. The caller has already authenticated this subject for the current tenant/client. */
+function endpoint_execution_guard_subject_allows(PDO $pdo,int $client,string $subject): bool
+{
+    $tenant=tenant_require();
+    if($client<1||$subject==='')throw new LogicException('Execution preference requires an identified subject');
     try {
         $json=tenant_query($pdo,'SELECT tool_restrictions_json FROM endpoint_shell_preferences WHERE tenant_id=? AND client_id=? AND subject=?'
             .($pdo->inTransaction()?' FOR UPDATE':''),[$tenant,$client,$subject])->fetchColumn();

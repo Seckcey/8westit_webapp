@@ -124,6 +124,10 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
     if (($cq->fetchColumn()?:null)!==($r['customer_id']??null)) return false;
     if (!hash_equals($r['script_sha256'],hash('sha256',(string)$job['payload']))) return false;
     $kind=$r['owner_kind'];
+    if($kind==='operator'&&($r['subject_id']??null)!==null){
+        require_once __DIR__.'/manual_admin_commands.php';
+        return manual_admin_command_authorized($pdo,$r,$job,$agent);
+    }
     if (in_array($kind,['automation','schedule','westy'],true) && !repair_execution_enabled()) return false;
     // A customer receipt uses an impossible legacy automation identity. Older releases refuse it
     // as automation 0; the existing durable device fence still forces claim-time authorization.
