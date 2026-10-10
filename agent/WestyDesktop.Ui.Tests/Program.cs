@@ -26,6 +26,8 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--default-pointer")
+            return PointerApproachCases.Run(Path.GetFullPath(args[1]));
         // No SwitchDesktop, input injection, hooks, broker, installed companion,
         // network, or user's windows. All HWND tests live on a private desktop.
         if (args.Length > 0 && args[0] == "--isolated")
@@ -85,7 +87,7 @@ internal static class Program
                 Console.WriteLine("PASS existing caption/restore/takeover focused methods on the isolated desktop.");
                 return 0;
             }
-            Geometry(); Chat(); Bar();
+            Geometry(); Chat(); Bar(); assertions += PositionedMouseCases.Run(production);
             Console.WriteLine("PASS " + assertions + " focused UI assertions on an isolated desktop; no physical-input acceptance claim.");
             return 0;
     }
@@ -235,7 +237,9 @@ internal static class Program
         Check(route(0x0200, outside, false, true, "a") == false, "owned capture keeps the gesture when pointer leaves bar");
         Check(route(0x0202, outside, false, true, "a") == false, "owned press receives its matching release through capture");
         button.Capture = false;
-        Check(route(0x0200, outside, false, true, "a") == null, "outside suppression resumes immediately after release");
+        Check(route(0x0200, outside, false, true, "a") == false, "ordinary motion remains possible after release without ending control");
+        Check(route(0x020A, outside, false, true, "a") == null && route(0x0201, outside, false, true, "a") == null,
+            "outside wheel and buttons still retain suppression while ordinary motion passes");
         Check(route(0x0201, inside, false, true, "a") == false, "second owned gesture begins");
         button.Capture = true; route(0x0200, inside, false, true, "a"); bar.Hide(); Pump();
         Check(route(0x0202, outside, false, false, null) == true, "hide/Stop drains pending release instead of leaking to another app");
@@ -265,12 +269,33 @@ internal static class Program
                 return ((IntPtr)Call(hook, "Mouse", 0, new IntPtr(message), memory)).ToInt32();
             };
             Check(callback(outside, 0x0201) == 1, "actual hook suppresses outside physical press");
+            Check(callback(outside, 0x0200) == 0 && (bool)input.GetType().GetProperty("Active").GetValue(input),
+                "hook policy passes ordinary outside motion and keeps the lease active; not a hardware movement test");
             Check(callback(inside, 0x0201) == 0, "actual hook passes owned button press"); button.Capture = true;
             Check(callback(inside, 0x0202) == 0, "actual hook passes owned button release"); button.Capture = false;
             Marshal.StructureToPtr(new KeyboardData { Key = 0x1b }, memory, false);
             Check(((IntPtr)Call(hook, "Keyboard", 0, new IntPtr(0x0100), memory)).ToInt32() == 1
                 && !(bool)input.GetType().GetProperty("Active").GetValue(input), "Escape still immediately releases the synthetic input lease");
         } finally { Marshal.FreeHGlobal(memory); }
+        var prepare = bar.GetType().GetMethod("PreparePointer", Static);
+        Func<Point, bool> preparePoint = point => (bool)prepare.Invoke(null, new object[] { point });
+        inside = button.PointToScreen(new Point(10, 10));
+        var oldBounds = bar.Bounds;
+        route(0x0201, inside, false, true, "c");
+        Check(!preparePoint(inside) && bar.Bounds == oldBounds, "a pending physical press blocks task pointer input before UI capture begins");
+        button.Capture = true;
+        Check(!preparePoint(inside), "a captured button blocks task pointer input");
+        route(0x0202, inside, false, true, "c");
+        Check(!preparePoint(inside), "capture still protects the queued release after the hook has passed it");
+        button.Capture = false;
+        var focus = GetFocus();
+        Check(preparePoint(inside) && !bar.Bounds.Contains(inside), "released bar moves clear of the exact task point before a mouse batch");
+        Check(GetFocus() == focus, "clearing a task point does not steal focus");
+        inside = button.PointToScreen(new Point(10, 10));
+        notice.Capture = true; oldBounds = bar.Bounds;
+        Check(!preparePoint(outside) && bar.Bounds == oldBounds, "an owned drag blocks all task mouse batches without releasing the user's capture");
+        notice.Capture = false;
+        Check(preparePoint(outside), "mouse preparation resumes when the user releases the drag");
         route(0x0201, inside, false, true, "c"); button.Capture = true; route(0x0200, inside, false, true, "c");
         bar.Dispose();
         Check(route(0x0202, outside, false, true, "c") == true, "destroyed bar drains old release deterministically");

@@ -41,26 +41,34 @@ namespace EightWest.Desktop
                 {
                     var deliver = !cancelled && (capture != IntPtr.Zero || hit);
                     pressed = false; cancelled = false; pressedWindow = pressedCapture = IntPtr.Zero; pressedEpoch = null;
+                    bar.PhysicalGesture = false;
                     return !deliver;
                 }
                 if (message == 0x0201) return true;
-                if (!cancelled && message == 0x0200 && (capture != IntPtr.Zero || hit)) return false;
+                if (message == 0x0200 && active) return false;
                 return null;
             }
+            // A pointer outside the bar must be able to approach it. This does
+            // not release/end the task or permit an outside button/wheel event.
+            // Positioned automation is one atomic batch and waits for an owned
+            // gesture; it must not rely on freezing the user's pointer here.
+            if (message == 0x0200 && active) return false;
             if (!active || !hit) return null;
-            if (message == 0x0200) return false;
             if (message == 0x0201)
             {
                 pressed = true; pressedWindow = window; pressedEpoch = epoch; pressedCapture = IntPtr.Zero;
+                bar.PhysicalGesture = true;
                 return false;
             }
-            // A release without an owned press, wheels, other buttons and all
-            // events outside the visible bar retain ordinary suppression.
+            // A release without an owned press, wheels and other buttons
+            // outside the visible bar retain ordinary suppression.
             return null;
         }
 
         private static bool Owned(IntPtr candidate, IntPtr window)
             => candidate != IntPtr.Zero && GetAncestor(candidate, 2) == window;
+        internal static bool HasOwnedCapture(IntPtr window)
+            => window != IntPtr.Zero && Owned(CaptureOwner(NativeMethods.GetWindowThreadProcessId(window, out _)), window);
         private static IntPtr CaptureOwner(uint thread)
         {
             var info = new GuiThreadInfo { Size = Marshal.SizeOf(typeof(GuiThreadInfo)) };

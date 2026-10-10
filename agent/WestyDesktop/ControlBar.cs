@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -29,7 +30,9 @@ namespace EightWest.Desktop
         private bool placed, dragging, correcting, arranging;
         private Point dragOrigin, windowOrigin;
         private long visibleHandle;
+        private int physicalGesture;
         internal IntPtr VisibleHandle => new IntPtr(Interlocked.Read(ref visibleHandle));
+        internal bool PhysicalGesture { get => Volatile.Read(ref physicalGesture) != 0; set => Volatile.Write(ref physicalGesture, value ? 1 : 0); }
         internal bool CaptureExclusionRequested { get; private set; }
 
         public bool Controlling { set {
@@ -107,6 +110,30 @@ namespace EightWest.Desktop
         {
             if (!dragging) return;
             dragging = false; notice.Capture = false; Place();
+        }
+
+        // Called on the companion UI thread immediately before a positioned
+        // input batch, without yielding between this check and Inject. Never
+        // let a task click/scroll be captured by, or hit, this control surface.
+        internal static bool PreparePointer(Point point)
+        {
+            foreach (var bar in Application.OpenForms.OfType<ControlBar>().Where(form => form.Visible))
+            {
+                if (bar.InvokeRequired) throw new InvalidOperationException("control_bar_thread");
+                if (bar.PhysicalGesture || ControlBarMouse.HasOwnedCapture(bar.VisibleHandle)) return false;
+                if (!bar.Bounds.Contains(point)) continue;
+                var area = Screen.FromControl(bar).WorkingArea;
+                var margin = 8 * Math.Max(96, (int)NativeMethods.GetDpiForWindow(bar.Handle)) / 96;
+                var candidates = new[] { new Point(area.Left, area.Top), new Point(area.Right, area.Top),
+                    new Point(area.Left, area.Bottom), new Point(area.Right, area.Bottom) }
+                    .Select(corner => EdgeBounds(new Rectangle(corner, bar.Size), area, margin, false))
+                    .Where(bounds => !bounds.Contains(point))
+                    .OrderBy(bounds => Math.Abs((long)bounds.X - bar.Left) + Math.Abs((long)bounds.Y - bar.Top)).ToArray();
+                if (candidates.Length == 0) return false;
+                bar.Bounds = candidates[0];
+                if (bar.Bounds.Contains(point)) return false;
+            }
+            return true;
         }
         protected override void OnLayout(LayoutEventArgs e)
         {
