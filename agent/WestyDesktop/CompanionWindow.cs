@@ -42,6 +42,13 @@ namespace EightWest.Desktop
             header.Controls.Add(new PictureBox { Name = "westy-brand-logo", Image = brandLogo,
                 AccessibleName = "Westy Companion — 8 West IT", AccessibleRole = AccessibleRole.Graphic,
                 SizeMode = PictureBoxSizeMode.Zoom, Dock = DockStyle.Fill, TabStop = false });
+            var runningVersion = typeof(CompanionWindow).Assembly.GetName().Version;
+            var versionText = "Companion " + (runningVersion == null ? "version unavailable" : runningVersion.ToString(3));
+            header.Controls.Add(new Label { Name = "westy-running-version",
+                Text = versionText, AccessibleName = "Running Westy " + versionText,
+                AutoSize = true, Dock = DockStyle.Bottom,
+                TextAlign = ContentAlignment.MiddleRight, ForeColor = Color.FromArgb(181, 196, 210),
+                Font = new Font("Segoe UI", 8), TabStop = false });
             var welcome = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(26), ColumnCount = 1, RowCount = 4 };
             welcome.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             welcome.RowStyles.Add(new RowStyle(SizeType.Percent, 40));

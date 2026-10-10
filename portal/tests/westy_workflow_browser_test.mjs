@@ -90,6 +90,56 @@ function layout_header(string $title, array $user): void {
 function layout_footer(): void { echo '</main></body></html>'; }
 `;
 
+/* Actual hub page and query functions; only authentication/shell/service dependencies are synthetic. */
+const hubPhpShell = `<?php
+declare(strict_types=1);
+function enforce_https(): void {}
+function require_login(): array { return ['id'=>9,'role'=>($_GET['fixture_role'] ?? 'tech')]; }
+function tenant_require(): int { return 7; }
+function tenant_prepare(PDO $pdo,string $sql,?int $tenant=null): PDOStatement { return $pdo->prepare($sql); }
+function db(): PDO {
+    static $pdo;
+    if ($pdo) return $pdo;
+    $pdo=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+    $pdo->exec("CREATE TABLE clients(id INTEGER,tenant_id INTEGER,name TEXT);
+      CREATE TABLE agents(id INTEGER,tenant_id INTEGER,client_id INTEGER,is_archived INTEGER,hostname TEXT,display_name TEXT,
+        os_name TEXT,capabilities_json TEXT,last_seen_at TEXT,heartbeat_secs INTEGER);
+      CREATE TABLE westy_diag_sessions(id INTEGER,tenant_id INTEGER,user_id INTEGER,agent_id INTEGER,problem TEXT,status TEXT,created_at TEXT,closed_at TEXT);
+      CREATE TABLE jobs(id INTEGER,agent_id INTEGER,job_type TEXT,status TEXT,exit_code INTEGER,created_at TEXT);
+      INSERT INTO clients VALUES(1,7,'Demo client'),(2,8,'Other tenant');
+      INSERT INTO agents VALUES
+        (71,7,1,0,'DEMO-01','Front desk computer','Windows 11','{}',NULL,60),
+        (72,7,1,0,'DEMO-02','Offline computer','Windows 11','{}',NULL,60),
+        (73,8,2,0,'OTHER','Other tenant computer','Windows 11','{}',NULL,60),
+        (74,7,1,1,'RETIRED','Retired computer','Windows 11','{}',NULL,60);
+      INSERT INTO westy_diag_sessions VALUES
+        (101,7,9,71,'Printer question <img src=x onerror=alert(1)>','aborted','2026-10-10 12:00:00',NULL),
+        (102,7,8,71,'Another operator question','done','2026-10-10 12:00:00',NULL),
+        (103,7,9,72,'Offline question','error','2026-10-10 12:00:00',NULL),
+        (104,8,9,73,'Other tenant question','done','2026-10-10 12:00:00',NULL),
+        (105,7,9,74,'Retired question','done','2026-10-10 12:00:00',NULL);
+      INSERT INTO jobs VALUES(1,71,'powershell','unknown',NULL,'2026-10-10 12:00:00'),
+        (2,72,'patch_scan','error',1,'2026-10-10 12:00:00'),
+        (3,73,'powershell','done',0,'2026-10-10 12:00:00'),
+        (4,74,'powershell','done',0,'2026-10-10 12:00:00');");
+    $pdo->prepare('UPDATE westy_diag_sessions SET problem=problem || ? WHERE id=101')->execute([' '.str_repeat('LongReference',20)]);
+    if (isset($_GET['fixture_missing_storage'])) $pdo->exec('DROP TABLE westy_diag_sessions; DROP TABLE jobs');
+    return $pdo;
+}
+function e($s): string { return htmlspecialchars((string)$s,ENT_QUOTES,'UTF-8'); }
+function client_dashboard_positive_id($id): ?int { return is_string($id)&&preg_match('/^[1-9][0-9]*$/D',$id)?(int)$id:null; }
+function agent_is_online(array $a): bool { return (int)$a['id']===71; }
+function mp_agent_supports_capability(array $a,string $capability): bool { return true; }
+function alerts_list(string $status,int $limit,bool $attention): array {
+    return [['id'=>42,'agent_id'=>71,'display_name'=>'Front desk computer','hostname'=>'DEMO-01',
+        'message'=>'Printer warning <img src=x onerror=alert(1)>','severity'=>'warning','status'=>'open']];
+}
+function layout_header(string $title,array $user): void {
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Westy hub synthetic fixture</title><link rel="stylesheet" href="assets/w365/w365.css"><link rel="stylesheet" href="assets/css/app.css"><link rel="stylesheet" href="assets/css/experience.css"></head><body><main class="container">';
+}
+function layout_footer(): void { echo '</main></body></html>'; }
+`;
+
 function probe(classification = 'read_only') {
   const script = classification === 'read_only'
     ? "Get-Service -Name Spooler | Select-Object Name,Status # <img src=x onerror=alert(1)>"
@@ -116,8 +166,8 @@ function snapshot(overrides = {}) {
 const mime = { '.css':'text/css; charset=utf-8', '.js':'text/javascript; charset=utf-8',
   '.png':'image/png', '.svg':'image/svg+xml', '.woff2':'font/woff2' };
 
-function renderPage(query) {
-  const rendered = spawnSync(PHP, [path.join(fixtureRoot, 'render.php'), query], {
+function renderPage(query, renderer = 'render.php') {
+  const rendered = spawnSync(PHP, [path.join(fixtureRoot, renderer), query], {
     encoding: 'utf8', cwd: fixtureRoot, timeout: 15000,
     env: { ...process.env, MP_BROWSER_FIXTURE: '1' },
   });
@@ -128,7 +178,7 @@ function renderPage(query) {
   return rendered.stdout;
 }
 
-async function newFixture({ width = 1440, query = 'alert_id=42', initial = snapshot(), afterApprove = snapshot({status:'active',pending:null}), refusedPoll = false } = {}) {
+async function newFixture({ width = 1440, query = 'alert_id=42', initial = snapshot(), afterApprove = snapshot({status:'active',pending:null}), refusedPoll = false, hub = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   const page = await context.newPage();
   await page.clock.install();
@@ -142,7 +192,7 @@ async function newFixture({ width = 1440, query = 'alert_id=42', initial = snaps
       && message.location().url.endsWith('/api/assistant_diag.php')) return;
     errors.push(message.text());
   });
-  const html = renderPage(query);
+  const html = renderPage(query, hub ? 'hub-render.php' : 'render.php');
   await page.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -152,6 +202,9 @@ async function newFixture({ width = 1440, query = 'alert_id=42', initial = snaps
     }
     if (url.pathname === '/westy_diag.php' && request.method() === 'GET') {
       return route.fulfill({contentType:'text/html; charset=utf-8',body:html});
+    }
+    if (hub && url.pathname === '/westy.php' && request.method() === 'GET') {
+      return route.fulfill({contentType:'text/html; charset=utf-8',body:renderPage(url.search.slice(1),'hub-render.php')});
     }
     if (url.pathname === '/api/assistant_diag.php' && request.method() === 'POST') {
       const body = new URLSearchParams(request.postData() || '');
@@ -174,7 +227,7 @@ async function newFixture({ width = 1440, query = 'alert_id=42', initial = snaps
     unexpectedRequests.push(`${request.method()} ${url.pathname}`);
     return route.fulfill({status:404,body:''});
   });
-  await page.goto(`http://milepost.fixture/westy_diag.php?${query}`);
+  await page.goto(`http://milepost.fixture/${hub ? 'westy' : 'westy_diag'}.php?${query}`);
   return { context, page, requests, setSnapshot: value => { current = value; } };
 }
 
@@ -196,12 +249,49 @@ try {
   await writeFile(path.join(fixtureRoot,'portal','public','westy_diag.php'),await readFile(path.join(PUBLIC,'westy_diag.php')));
   await writeFile(path.join(fixtureRoot,'render.php'),"<?php parse_str($argv[1] ?? '', $_GET); $_SERVER['REQUEST_METHOD']='GET'; $_SESSION=[]; require __DIR__.'/portal/public/westy_diag.php';");
 
+  await mkdir(path.join(fixtureRoot,'hub','lib'),{recursive:true});
+  await mkdir(path.join(fixtureRoot,'hub','public'),{recursive:true});
+  await writeFile(path.join(fixtureRoot,'hub','lib','render.php'),hubPhpShell);
+  await writeFile(path.join(fixtureRoot,'hub','lib','native_management.php'),"<?php function mp_native_job_visibility_sql(): string { return '1=1'; }");
+  for (const file of ['westy_hub.php','activity_events.php']) {
+    await writeFile(path.join(fixtureRoot,'hub','lib',file),await readFile(path.join(PORTAL,'lib',file)));
+  }
+  await writeFile(path.join(fixtureRoot,'hub','public','westy.php'),await readFile(path.join(PUBLIC,'westy.php')));
+  await writeFile(path.join(fixtureRoot,'hub-render.php'),"<?php parse_str($argv[1] ?? '', $_GET); $_SERVER['REQUEST_METHOD']='GET'; require __DIR__.'/hub/public/westy.php';");
+  check('actual hub refuses customer roles before device/history reads',renderPage('fixture_role=client_staff','hub-render.php')==='Westy is available only to authorized support staff.');
+  for (const id of ['73','74','999','-1','71x']) {
+    check('actual hub refuses unavailable direct computer '+id,renderPage('agent_id='+id,'hub-render.php')==='Computer not found.');
+  }
+  const missing = renderPage('fixture_missing_storage=1','hub-render.php');
+  check('missing history storage renders unavailable instead of empty success',missing.includes('Saved diagnostics are unavailable')&&missing.includes('Task history is unavailable')&&!missing.includes('No saved diagnostic sessions found'));
+
   const denied = renderPage('fixture_role=viewer&alert_id=42');
   check('the actual page refuses customer roles before rendering controls',denied.includes('only to authorized support staff')&&!denied.includes('wd-start-form'));
   const unknownAlert = renderPage('alert_id=99');
   check('an unavailable alert does not render a device or troubleshooting controls',unknownAlert==='Alert not found.');
 
   browser = await chromium.launch({headless:true});
+  for (const width of [1440,390]) {
+    const hub = await newFixture({hub:true,width,query:''});
+    await hub.page.getByRole('heading',{name:'Saved diagnostics',exact:true}).waitFor();
+    const body = await hub.page.locator('main').innerText();
+    check('hub '+width+' shows own sessions and truthful stopped/unknown states',body.includes('aborted')&&body.includes('Unknown')&&!body.includes('Another operator question'));
+    check('hub '+width+' excludes other tenants and retired devices',!body.includes('Other tenant')&&!body.includes('Retired'));
+    check('hub '+width+' treats alert/query markup as text',await hub.page.locator('main img').count()===0&&body.includes('<img src=x onerror=alert(1)>'));
+    check('hub '+width+' fits the viewport',await hub.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await hub.page.screenshot({path:path.join(SCREENSHOTS,'westy-hub-'+width+'.png'),fullPage:true});
+    await hub.page.getByRole('link',{name:'Front desk computer',exact:true}).click();
+    await hub.page.locator('#westy-selected').waitFor();
+    check('hub '+width+' selection filters recent histories',!(await hub.page.locator('#westy-queries').innerText()).includes('Offline question'));
+    check('hub '+width+' links the selected existing diagnostics route',await hub.page.getByRole('link',{name:'Ask Westy about this computer'}).getAttribute('href')==='westy_diag.php?agent_id=71');
+    await hub.page.locator('#westy-search').fill('No matching computer');
+    await hub.page.getByRole('button',{name:'Search',exact:true}).click();
+    await hub.page.getByText('No permitted computers match this search.').waitFor();
+    check('hub '+width+' search does not dispatch a command',hub.requests.length===0);
+    await hub.context.close();
+  }
+  const adminHub = renderPage('fixture_role=admin','hub-render.php');
+  check('hub administrator retains existing permitted session visibility',adminHub.includes('Another operator question')&&!adminHub.includes('Other tenant question'));
   const disabled = await newFixture({query:'alert_id=42&fixture_enabled=0'});
   await disabled.page.getByText(/This client is not in the approved Westy scope\./).waitFor();
   check('a disabled client integration cannot start a workflow',await disabled.page.locator('#wd-start').isDisabled()&&disabled.requests.length===0);
