@@ -26,6 +26,14 @@ internal static class Program
         if (args.Length > 0 && args[0] == "--read-slot-repro") return DesktopReadCases.Reproduce();
         if (args.Length == 2 && args[0] == "--read-provider") return DesktopReadCases.Provider(args[1]);
         if (args.Length >= 1 && args[0] == "--read-isolation") return DesktopReadCases.Isolation(args.Length > 1 ? args[1] : null);
+        if (args.Length == 2 && args[0] == "--read-clock") return DesktopReadCases.Clock(args[1]);
+        if (args.Length == 2 && args[0] == "--launch-resolution") return DesktopReadCases.Launch(args[1]);
+        if (args.Length == 3 && args[0] == "--launch-proof")
+        {
+            using (var file = new StreamWriter(new FileStream(args[1], FileMode.CreateNew, FileAccess.Write, FileShare.Read)))
+                file.Write(Process.GetCurrentProcess().Id + "\n" + args[2]);
+            return 0;
+        }
         if (args.Length == 1 && args[0] == "--read-client") { DesktopReadCases.Client(); return Environment.ExitCode; }
         if (args.Length == 2 && args[0] == "--connection-recovery") return DesktopConnectionCases.Run(args[1]);
         if (args.Length == 2 && args[0] == "--takeover") return TakeoverCallbacks(args[1]);

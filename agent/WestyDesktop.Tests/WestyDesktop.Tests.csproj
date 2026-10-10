@@ -6,6 +6,7 @@
     <Compile Include="../WestyDesktop/SessionGate.cs" Link="SessionGate.cs" />
     <Compile Include="../WestyDesktop/PhysicalInputControl.cs" Link="PhysicalInputControl.cs" />
     <Compile Include="../WestyDesktop/DesktopActionPreparation.cs" Link="DesktopActionPreparation.cs" />
+    <Compile Include="../WestyDesktop/DesktopLaunch.cs" Link="DesktopLaunch.cs" />
     <Compile Include="../WestyDesktop/BoundedDesktopReads.cs" Link="BoundedDesktopReads.cs" />
     <Compile Include="../WestyDesktop/CompanionLaunch.cs" Link="CompanionLaunch.cs" />
     <Compile Include="../WestyDesktop/BrowserAddress.cs" Link="BrowserAddress.cs" />
