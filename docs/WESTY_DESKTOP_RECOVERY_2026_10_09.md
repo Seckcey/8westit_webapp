@@ -1,6 +1,6 @@
 # Westy desktop read and connection recovery
 
-**Current acceptance: failed.** After installing private Full 1.26.15, Frankie
+**Current acceptance: 1.26.15 failed; 1.26.16 pending.** After installing private Full 1.26.15, Frankie
 reported that the browser did nothing and Notepad opened without entering text.
 The signed package and earlier source checks did not establish working desktop
 or browser control. The exact new failures are recorded below.
@@ -251,4 +251,38 @@ cleanup health. The real prior provider probes keep their original 00:53:10Z and
 is claimed. A fresh root plan-only schema read returns T1, four rows and the
 unchanged content digest. Evidence is private under westy-12616-main. This review
 does not establish a working installed 1.26.16 browser or Notepad request.
+
+## Verified private 1.26.16 package and delegated laptop work
+
+The corrected ordinary-user hosted run 38019015809, job 114115644360,
+passed the actual reader-clock and executable-resolution regressions, service
+peer checks and MSI wiring. PR675 merged as 1afceeb8; its temporary signing
+authorization PR676 merged as 24d59ba3. Current-main CI38019980494 and mobile
+38019980479 both passed. The earlier elevated-reader CI failure remains in the
+evidence; it was corrected by moving the tests into the existing ordinary-user
+harness, without changing the frozen native candidate.
+
+Private signing run38020711720 succeeded on trusted main
+24d59ba340fb100250ca9a13aea012c2c1560241 and native
+5ee83951ef8c7df21cecba0027513483c46d4246. The Full x64 MSI is 1.26.16.0,
+116,903,936 bytes, SHA-256
+`b197a27c3413667ddbbdf052e65a01f1d5c57214dbd7d39eccb97e565e6d1df3`.
+Agent 1.26.16 and Companion 0.1.12 carry that exact source commit. All three
+have valid timestamped 8 West Ventures, LLC signatures, with matching native
+peer signer `B3567B019D5736855E5682C9184E4227979925A0`.
+
+MAIN independently verified the downloaded source archives, native versions,
+signatures and all eleven extracted MSI payload files. Its retained record is
+westy-12616-main/downloaded-artifact-verification-38020711720.json, SHA-256
+`bb3272e8a518ac580604d7a12f92dd31eda1ad9876030372f881d65d3b3dbf72`.
+The private artifact is not a fleet release. The accompanying policy change
+closes only the four temporary signing fields and preserves the reviewed pins.
+
+Frankie subsequently delegated unattended laptop installation and focused live
+testing to MAIN, including use of the existing Milepost agent. This supersedes
+the earlier owner-only testing allocation for this repair. The accepted backup
+remains sufficient. MAIN uses the existing laptop operational session and the
+same sole Astra Max source worker. Installation and successful browser/Notepad
+tasks through Westy are still pending at this checkpoint; direct Codex control
+does not establish Westy acceptance. Unknown prior actions remain unreplayed.
 
