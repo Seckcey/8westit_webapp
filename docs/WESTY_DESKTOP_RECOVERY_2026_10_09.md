@@ -116,3 +116,38 @@ Scheduled reports were restored with their original settings and genuine
 provider/recipient timestamps. Native signing, delivery and laptop acceptance
 remain separate pending steps.
 
+## Subsequent private signing and verification
+
+The native repair normal-merged through PR672 at
+4c356b8de04ecfb44df9dbd5f8a82b98633ebab7. The four-field private authorization
+normal-merged through PR673 at 4aa21e36ddaaf58680e57fda0d8619068282f925.
+Current-main CI38013247508 passed, including actual Windows 2025 runtime
+concurrency, ConPTY input/exit/Stop and SYSTEM storage. The earlier main4c
+readiness-deadline failure remains retained; an unchanged-runtime repeat passed
+without changing assertions, deadlines or source. Its exact host cause is not
+established.
+
+Private signing run38014012325 succeeded for frozen native
+93cfa3dd2703e2795b5bab219fa935c957373e26 and reviewed/deployed Safeharbor
+a357c91748384750d15c40650805db2c5d6e22e3. The Full x64 MSI is 1.26.15.0;
+Agent is 1.26.15 and Companion is 0.1.11, both carrying the frozen native source
+commit. Its SHA-256 is
+0a8c1f90017b31fa2fbfc613919d0d9b6dafe378cf712997e1eb76b93a231b41
+and size is 116903936 bytes. Agent, Companion and MSI have valid timestamped
+8 West Ventures, LLC signatures with matching native peer signer
+B3567B019D5736855E5682C9184E4227979925A0.
+
+The workflow independently verified source, signatures and all eleven extracted
+MSI payload files. MAIN verified the downloaded artifact again using the trusted
+read-only MSI model/payload helpers, matching source archives, pinned runtime and
+RustDesk bytes, native source versions and actual signatures. Evidence is retained
+under Documents/Codex/2026-10-09/westy-12615-main, including
+downloaded-artifact-verification-38014012325.json. The private GitHub artifact
+is retained for seven days; there is no fleet publication or automatic installation.
+
+The execution authorization is returned to its original closed four-field values
+after signing. The repository remains private. The accepted backup and existing
+held/unknown work remain unchanged. Installation and real browser/Notepad/control
+acceptance on 8WV-FRANKIE remain with Frankie; neither this signed artifact nor
+the separately demonstrated Codex controls establishes working Westy parity.
+
