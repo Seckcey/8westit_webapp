@@ -1,6 +1,15 @@
 # Private general-runtime signing admission
 
-## Latest delivered 1.26.13 private package
+## Current correction
+
+Private Full1.26.16 signing run38020711720 succeeded and MAIN independently
+verified the downloaded package. Installation and live Westy acceptance remain
+pending. See [the current desktop recovery record](WESTY_DESKTOP_RECOVERY_2026_10_09.md)
+for exact source, artifact, CI and delegated laptop-testing evidence. The policy
+change accompanying that record closes the temporary 1.26.16 signing fields;
+the earlier packages and approval history below remain historical evidence.
+
+## Historical delivered 1.26.13 private package
 
 The private Full package for **8WV-FRANKIE** is built and independently verified:
 Agent **1.26.13**, Companion **0.1.9** and x64 MSI **1.26.13.0**, bound to the
