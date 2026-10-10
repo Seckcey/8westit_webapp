@@ -230,14 +230,20 @@ dx_check($routing()===[null,false,false],'an expired windows request is no longe
 $observeKey=bin2hex(random_bytes(16));$shellSvc('observe',$identity+['request_key'=>$observeKey]);
 dx_check($routing()===[$observeKey,true,false]&&$observationDelivered($observeKey),'after an expired windows request a targeted observe is routed and completed as an observation');
 $launchReviews=0;$launchReviewDelay=0;$reviewedLaunchInventory=null;
-$launchReviewer=static function($system,$wire)use($p,&$launchReviews,&$launchReviewDelay,&$reviewedLaunchInventory):array{
+$launchReviewer=static function($system,$wire)use($p,$shellNative,&$launchReviews,&$launchReviewDelay,&$reviewedLaunchInventory):array{
     $launchReviews++;$proposal=json_decode($wire,true);
     dx_check(!$p->inTransaction(),'application launch review holds no device or session lock');
     dx_check($proposal['authorized_task']==='Open the requested synthetic Notepad document.'
         &&$proposal['proposal']['application']==='notepad.exe'&&$proposal['proposal']['arguments']===['PRIVATE_LITERAL_ARGUMENT'],
         'launch review receives the original user request and exact executable arguments');
     $reviewedLaunchInventory=$proposal['evidence']['inventory'];
-    if($launchReviewDelay>0)sleep($launchReviewDelay);
+    if($launchReviewDelay>0){
+        sleep($launchReviewDelay);
+        // Native connection checks continue independently during paid review.
+        // Model that presence without replacing the reviewed inventory or age.
+        dx_check($shellNative('connection',['version'=>1])['state']==='active',
+            'native connection presence stays active during delayed launch review');
+    }
     return ['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Open the requested document.']];
 };
 $launchSvc=static fn(array $input,?callable $reviewer=null)=>desktop_service_dispatch($p,
