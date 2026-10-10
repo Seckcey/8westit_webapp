@@ -112,3 +112,26 @@ The retirement removes the workflow, helper and its two inventory entries
 plus only the nine-line 12614 route entry; no surviving release verifier,
 private policy, source pin or native fixture is edited. PR Actions are the
 authoritative execution proof for the moved Linux PHP/MySQL steps.
+
+The first grouped-PR run
+[38083738426](https://github.com/Seckcey/8westit_webapp/actions/runs/38083738426)
+passed the actual mobile checks (152 Intune/capability, 42 SQLite and 42 MySQL)
+but failed the existing `linux_agent_portal.test.js` ordering contract: the
+Linux write-fence suite must remain the final database test. The initially
+added mobile step followed that suite. The corrective commit moves only the
+new mobile step before the existing executed isolation block; the existing
+Linux test and every original invocation stay unchanged and Linux stays last.
+This is the reason for one corrective push in the same PR. The first failed
+run remains evidence; the corrected head needs its ordinary CI proof.
+The affected workflow and Linux portal guard checks pass locally, 40/40,
+after relocation. A byte comparison confirms that the entire new mobile
+block moved unchanged and all original CI steps/order were preserved.
+
+The first run's repository-guard log also contains 21 missing
+`repair_observation.php` warnings from the isolated alert-state fixture at
+`alerts.php:350`. The successful baseline main guard job `114289076616`
+contains the same 21 warnings. Those source/fixture files are unchanged here;
+the copied fixture omits that optional helper and the existing catch permits
+ordinary monitoring tests to continue. This is a pre-existing fixture warning,
+not a second failed check or a claim of warning-free validation. No runtime or
+fixture repair is included in the cleanup.

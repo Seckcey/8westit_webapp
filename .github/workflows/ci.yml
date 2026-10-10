@@ -704,6 +704,19 @@ jobs:
           mysql --protocol=tcp -h 127.0.0.1 -uroot -pmilepost-ci-throwaway -e 'CREATE DATABASE signup_test_milepost CHARACTER SET utf8mb4 COLLATE utf8mb4_bin'
           sudo --preserve-env=CUSTOMER_SIGNUP_TEST_DSN,CUSTOMER_SIGNUP_TEST_PASS php portal/tests/customer_signup_db_test.php
 
+      - name: Run real MySQL customer mobile isolation checks
+        shell: bash
+        env:
+          MILEPOST_TEST_DB_HOST: 127.0.0.1
+          MILEPOST_TEST_DB_PORT: '3306'
+          MILEPOST_TEST_DB_USER: root
+          MILEPOST_TEST_DB_PASS: milepost-ci-throwaway
+          MILEPOST_TEST_DB_NAME: milepost_mobile_test
+          MILEPOST_TEST_DB_ALLOW_DROP: 'YES'
+        run: |
+          set -euo pipefail
+          php portal/tests/customer_mobile_test.php
+
       - name: Run the two-tenant executed isolation suite (PHP + MySQL 8.0.46)
         shell: bash
         env:
@@ -812,19 +825,6 @@ jobs:
           php portal/tests/snmp_interfaces_db_test.php
           php portal/tests/snmp_lldp_topology_db_test.php
           php portal/tests/linux_inventory_db_test.php
-
-      - name: Run real MySQL customer mobile isolation checks
-        shell: bash
-        env:
-          MILEPOST_TEST_DB_HOST: 127.0.0.1
-          MILEPOST_TEST_DB_PORT: '3306'
-          MILEPOST_TEST_DB_USER: root
-          MILEPOST_TEST_DB_PASS: milepost-ci-throwaway
-          MILEPOST_TEST_DB_NAME: milepost_mobile_test
-          MILEPOST_TEST_DB_ALLOW_DROP: 'YES'
-        run: |
-          set -euo pipefail
-          php portal/tests/customer_mobile_test.php
 
   agent-linux:
     name: Linux agent native tests + packages
