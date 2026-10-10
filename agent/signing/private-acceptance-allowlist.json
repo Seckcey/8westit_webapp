@@ -3,10 +3,22 @@
   "kind": "milepost-private-acceptance-authorization",
   "targetComputer": "8WV-FRANKIE",
   "variant": "Full",
-  "signingAuthorized": false,
-  "executionApproval": null,
-  "backendReadyReceipt": null,
-  "expiresAtUtc": null,
+  "signingAuthorized": true,
+  "executionApproval": {
+    "approvedBy": "codex:local:01a12151-7a43-7c02-893a-9f87ccbb8705",
+    "approvedAtUtc": "2026-10-10T07:22:27Z",
+    "reference": "MAIN review under Frankie standing private-signing authority and explicit unattended Westy repair/testing authority. Full1.26.17/bae174d4 with reviewedSH4b1 and liveMP4f0,8WV-FRANKIE only. Accepted backup retained. Original human approval01a12182-29d2-74a1-aab9-e5b47c38468a and material approval62 remain genuine, not retimed."
+  },
+  "backendReadyReceipt": {
+    "kind": "westy-private-backend-readiness",
+    "verifiedBy": "codex:local:01a12151-7a43-7c02-893a-9f87ccbb8705",
+    "verifiedAtUtc": "2026-10-10T07:22:27Z",
+    "evidenceReference": "sha256:95ec012ba16b86d3fb5282faf6260789dc061120b16f01037c9a204e74869141",
+    "evidenceSha256": "95ec012ba16b86d3fb5282faf6260789dc061120b16f01037c9a204e74869141",
+    "milepostSourceCommit": "bae174d40683238b9841c6bcec974b5d45d3c2d0",
+    "safeharborSourceCommit": "4b1ff4fdf7efc4519f140de78f4d2cde6494c6bc"
+  },
+  "expiresAtUtc": "2026-10-10T09:22:27Z",
   "baseCommit": "d749cd03674e7a13982296f28c5155f323fd67e4",
   "candidateCommit": "bae174d40683238b9841c6bcec974b5d45d3c2d0",
   "agentVersion": "1.26.17",

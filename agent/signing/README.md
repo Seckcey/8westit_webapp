@@ -7,7 +7,17 @@ signing creates **no public trust** and is not production signing. The wider-rol
 client-by-client only** under Frankie's 2026-08-10 ruling: Frankie must explicitly approve each named
 client, and a successful signing run never authorizes rollout.
 
-## Prepared corrective candidate: Full 1.26.16
+## Current private candidate: Full 1.26.17
+
+The [1.26.17 release record](../../docs/WESTY_PRIVATE_1_26_17.md) describes the
+reviewed typing, launch and control-bar repairs, paired backend deployment,
+fresh connection evidence and outstanding installed acceptance. The immutable
+native candidate is `bae174d40683238b9841c6bcec974b5d45d3c2d0`. The temporary
+MAIN signing window ends at 2026-10-10 09:22:27 UTC; actual signing still requires
+the exact reviewed main commit and the existing private workflow checks.
+No fleet rollout is authorized.
+
+## Historical corrective candidate: Full 1.26.16
 
 Frankie's installed Full 1.26.15 failed desktop and browser acceptance: Chrome
 did not launch, and Notepad opened but the requested work did not complete. The
