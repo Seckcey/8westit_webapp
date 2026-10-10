@@ -160,9 +160,10 @@ namespace EightWest.Agent
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             var request = (HttpWebRequest)WebRequest.Create(url);
             request.Method="GET"; request.AllowAutoRedirect=false; request.Timeout=120000; request.ReadWriteTimeout=120000;
+            request.UserAgent="EightWestAgent/" + Worker.Version;
             request.Headers["Authorization"]="Bearer " + bearer;
             using (var response=(HttpWebResponse)request.GetResponse()) {
-                Require(response.StatusCode == HttpStatusCode.OK && response.ContentLength == expectedSize);
+                Require(response.StatusCode == HttpStatusCode.OK && (response.ContentLength < 0 || response.ContentLength == expectedSize));
                 using (var input=response.GetResponseStream())
                 using (var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
                     Require(input!=null); var buffer=new byte[65536]; long total=0; int read;
