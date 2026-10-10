@@ -3,10 +3,22 @@
   "kind": "milepost-private-acceptance-authorization",
   "targetComputer": "8WV-FRANKIE",
   "variant": "Full",
-  "signingAuthorized": false,
-  "executionApproval": null,
-  "backendReadyReceipt": null,
-  "expiresAtUtc": null,
+  "signingAuthorized": true,
+  "executionApproval": {
+    "approvedBy": "codex:local:01a12151-7a43-7c02-893a-9f87ccbb8705",
+    "approvedAtUtc": "2026-10-10T01:10:52Z",
+    "reference": "MAIN operator release review under Frankie standing private-signing authority and explicit sole-Astra-Max Westy repair. Full1.26.15/93cfa3dd+a357c917 for8WV-FRANKIE only. Accepted backup retained; Frankie owns install/live acceptance. Original owner approval reference01a12182-29d2-74a1-aab9-e5b47c38468a remains genuine, not retimed."
+  },
+  "backendReadyReceipt": {
+    "kind": "westy-private-backend-readiness",
+    "verifiedBy": "codex:local:01a12151-7a43-7c02-893a-9f87ccbb8705",
+    "verifiedAtUtc": "2026-10-10T01:08:35Z",
+    "evidenceReference": "sha256:081c0b64e684cb64b440475855c6c39a3bf6cc4faece705775fa3a9e18bd6526",
+    "evidenceSha256": "081c0b64e684cb64b440475855c6c39a3bf6cc4faece705775fa3a9e18bd6526",
+    "milepostSourceCommit": "93cfa3dd2703e2795b5bab219fa935c957373e26",
+    "safeharborSourceCommit": "a357c91748384750d15c40650805db2c5d6e22e3"
+  },
+  "expiresAtUtc": "2026-10-10T03:10:52Z",
   "baseCommit": "d749cd03674e7a13982296f28c5155f323fd67e4",
   "candidateCommit": "93cfa3dd2703e2795b5bab219fa935c957373e26",
   "agentVersion": "1.26.15",
