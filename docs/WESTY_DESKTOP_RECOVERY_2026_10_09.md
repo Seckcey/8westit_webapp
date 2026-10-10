@@ -102,3 +102,17 @@ The accepted recovery backup, held MP610/SH181 work and unknown job 4446 remain
 unchanged. Ordinary authorized user work remains allowed by default. Explicit
 Stop/Take control, account/device access and actual Windows elevation boundaries
 remain in force. No all-clear or completed Codex parity is claimed.
+
+The final closed 1.26.15 policy also exposed a historical backend-route fixture
+that loaded the current allowlist. The worker's separate 0f78b67be8a75a0046baac2834668cbecc302f22
+pins the 1.26.14 case to its genuine closed controller 5b66a331270d8b5b9dd61452080f94af15fdd0b9.
+It changes one controller pin and two comment lines; both actual 1.26.13/1.26.14
+source-proof cases pass, including controller, dirty-source, wrong-source and
+policy-drift refusals. Current signing controls and application sources remain
+unchanged. Safeharbor's separately reviewed a357c917 browser recovery was
+installed on October 10 at approximately 00:49 UTC under the existing release
+locks; the full deployed artifact is e527150e6cdb4ce032933a8a0e819d91671f26ec5d2d4dfec6dacff111ce4d29.
+Scheduled reports were restored with their original settings and genuine
+provider/recipient timestamps. Native signing, delivery and laptop acceptance
+remain separate pending steps.
+
