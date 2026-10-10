@@ -345,7 +345,7 @@ namespace EightWest.Desktop
                     var action = reply.action;
                     if (action.contract == DesktopContract.ControlVersion && action.kind == "launch")
                     {
-                        var launched = executor.Launch(action, lastInventory);
+                        var launched = await executor.Launch(action, lastInventory);
                         lastObservation = null; lastInventory = null; target = null;
                         deliveringResult = true;
                         await transport.Send("result", launched, shutdown.Token);
@@ -685,38 +685,6 @@ namespace EightWest.Desktop
             SystemEvents.SessionSwitch -= SessionSwitch; tray.Visible = false; tray.Dispose();
             bar.Dispose(); chat.Close(); web?.Dispose(); transport.Dispose(); shutdown.Dispose(); base.ExitThreadCore();
         }
-    }
-
-    internal sealed class ControlBar : Form
-    {
-        private readonly Action stop;
-        private readonly Label notice = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter };
-        private readonly Button button = new Button { Dock = DockStyle.Bottom, Height = 28, TabStop = false };
-        public bool Controlling { set {
-            notice.Text = value ? PhysicalInputControl.Notice : "Westy is running computer work. Take control to stop.";
-            button.Text = value ? "Take control · Escape" : "Take control · Ctrl+Alt+F12";
-        } }
-        protected override bool ShowWithoutActivation => true;
-        protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000; return p; } }
-        public ControlBar(Action stop)
-        {
-            this.stop = stop; Text = "Westy computer control"; Size = new Size(500, 100); TopMost = true;
-            FormBorderStyle = FormBorderStyle.FixedToolWindow; ShowInTaskbar = false;
-            button.Click += (s, e) => stop(); Controls.Add(button);
-            Controls.Add(notice); Controlling = false;
-            var ignored = Handle; NativeMethods.RegisterHotKey(Handle, 1, 0x0001 | 0x0002 | 0x4000, 0x7B);
-            FormClosing += (s, e) =>
-            {
-                stop();
-                // The user can close the bar repeatedly across consented tasks.
-                // Keep its Stop/hotkey handle alive until the companion disposes it.
-                if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
-            };
-        }
-        protected override void WndProc(ref Message message)
-        { if (message.Msg == 0x0312) stop(); base.WndProc(ref message); }
-        protected override void Dispose(bool disposing)
-        { if (IsHandleCreated) NativeMethods.UnregisterHotKey(Handle, 1); base.Dispose(disposing); }
     }
 
     internal sealed class ConsentDialog : Form

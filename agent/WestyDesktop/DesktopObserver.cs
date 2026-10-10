@@ -140,10 +140,11 @@ namespace EightWest.Desktop
             return Reads.Run(allowed =>
             {
                 if (!allowed() || !IsDefaultDesktop()) throw new InvalidOperationException("desktop_locked");
+                var observedAt = DesktopContract.Now;
                 var windows = Windows().Select(w => new DesktopWindow { window = w.Handle.ToInt64().ToString(),
                     process_id = w.ProcessId, application = w.Application, title = w.Title }).ToArray();
                 if (!allowed()) throw new InvalidOperationException("inactive");
-                return new DesktopWindowInventory { inventory_id = DesktopContract.NewId(), observed_at = DesktopContract.Now, windows = windows };
+                return new DesktopWindowInventory { inventory_id = DesktopContract.NewId(), observed_at = observedAt, windows = windows };
             }, () => epoch != null && gate.Grant?.epoch == epoch && gate.CanObserve(DesktopContract.Now));
         }
 

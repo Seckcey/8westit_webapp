@@ -37,6 +37,7 @@ internal static class Program
         if (args.Length == 1 && args[0] == "--read-client") { DesktopReadCases.Client(); return Environment.ExitCode; }
         if (args.Length == 2 && args[0] == "--connection-recovery") return DesktopConnectionCases.Run(args[1]);
         if (args.Length == 2 && args[0] == "--takeover") return TakeoverCallbacks(args[1]);
+        if (args.Length == 2 && args[0] == "--native-text") return NativeTextInsertionCases.Run(args[1]);
         // A second copy of this test executable exercises real cross-process
         // Windows events. It never instantiates the companion, broker or agent.
         if (args.Length == 3 && args[0] == "--secondary")
@@ -144,8 +145,8 @@ internal static class Program
         Check(reach(new Rectangle(100, -20, 500, 1300), new[] { primary }, primary) == new Rectangle(100, 0, 500, 1040),
             "only a dimension larger than the work area shrinks, then the window shifts inside");
         var tiny = new Rectangle(0, 0, 300, 400);
-        Check(reach(new Rectangle(50, -50, 400, 500), new[] { tiny }, tiny) == new Rectangle(0, 0, 360, 480),
-            "a work area smaller than the minimum size keeps the top-left corner in reach");
+        Check(reach(new Rectangle(50, -50, 400, 500), new[] { tiny }, tiny) == new Rectangle(0, 0, 300, 400),
+            "a work area smaller than the old minimum keeps both caption and Close in reach");
         Check(CompanionWindow.Reachable(new Rectangle(-7, 0, 974, 1047), 31, minimum, new[] { primary }, primary, 8)
             == new Rectangle(-7, 0, 974, 1047), "a snapped or edge-flush window's invisible resize border does not count against its caption");
     }
@@ -175,7 +176,7 @@ internal static class Program
             window.Bounds = valid; window.WindowState = FormWindowState.Minimized; Application.DoEvents();
             window.Present(); Application.DoEvents();
             Check(window.Bounds == valid && window.Handle == handle, "a valid user placement and size are kept across minimize and reopen");
-            window.Bounds = new Rectangle(area.Left + 20, area.Top - 100, 500, area.Height + 200); Application.DoEvents();
+            window.Bounds = new Rectangle(area.Left + 20, area.Top - 100, 500, area.Height + 200);
             Check(window.Height > area.Height, "fixture window is taller than its work area with an unreachable caption");
             window.Hide(); window.Present(); Application.DoEvents();
             Check(CaptionReachable(window) && window.Height == Math.Max(window.MinimumSize.Height, area.Height) && window.Width == 500,

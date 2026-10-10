@@ -20,17 +20,22 @@ namespace EightWest.Desktop
         private readonly SessionGate gate;
         private readonly DesktopObserver observer;
         private readonly Func<NativeMethods.Input[], uint> sender;
+        private readonly NativeTextInsertion.Sender textSender;
         private readonly HashSet<ushort> heldKeys = new HashSet<ushort>();
         private readonly HashSet<ushort> heldUnicode = new HashSet<ushort>();
         private readonly object heldSync = new object();
         private string heldEpoch;
         private uint heldMouse;
-        // Every OS input batch, cleanup included, goes through sender. Tests
+        // Every keyboard/mouse batch, cleanup included, goes through sender. Tests
         // substitute it to observe batches; production always calls SendInput.
         public DesktopInputExecutor(SessionGate gate, DesktopObserver observer, Func<NativeMethods.Input[], uint> sender = null)
+            : this(gate, observer, sender, null) { }
+        internal DesktopInputExecutor(SessionGate gate, DesktopObserver observer, Func<NativeMethods.Input[], uint> sender,
+            NativeTextInsertion.Sender textSender)
         {
             this.gate = gate; this.observer = observer;
             this.sender = sender ?? (events => NativeMethods.SendInput((uint)events.Length, events, Marshal.SizeOf(typeof(NativeMethods.Input))));
+            this.textSender = textSender ?? NativeTextInsertion.ReplaceSelection;
             gate.Stopped += (g, r) => ReleaseKeys(g?.epoch);
         }
         public Task<bool> ReviewRequired(DesktopAction action, DesktopObservation observation)
@@ -112,6 +117,9 @@ namespace EightWest.Desktop
             // A typed edit is read back from the same focused editor before and
             // after typing. Only counts of the requested text leave each read.
             var typed = action.kind == "type" ? action.text : null;
+            // Bind the native focused child before the fresh observation/readback.
+            // Unsupported controls retain the existing keyboard delivery path.
+            var nativeText = typed == null ? null : NativeTextInsertion.Capture(target.Handle, (uint)target.ProcessId);
             int before = -1, after = -1;
             DesktopObservation fresh; bool review;
             try
@@ -145,19 +153,10 @@ namespace EightWest.Desktop
                             throw new OperationCanceledException();
                         break;
                     case "click": case "double_click": case "right_click": case "middle_click":
-                        await MouseMove(action, fresh);
-                        for (var i = 0; i < (action.kind == "double_click" ? 2 : 1); i++)
-                        {
-                            var down = action.kind == "right_click" ? 0x0008u : action.kind == "middle_click" ? 0x0020u : 0x0002u;
-                            await Mouse(action, 0, 0, 0, down);
-                            await Mouse(action, 0, 0, 0, down << 1);
-                        }
-                        break;
                     case "scroll":
-                        await MouseMove(action, fresh);
-                        await Mouse(action, 0, 0, unchecked((uint)(action.amount * 120)), 0x0800);
+                        await PositionedMouse(action, fresh);
                         break;
-                    case "type": await Type(action, action.text); break;
+                    case "type": await Type(action, action.text, nativeText); break;
                     case "key": await Chord(action, action.key); break;
                     case "navigate":
                         await Chord(action, "CTRL+L"); await Type(action, action.url); await Chord(action, "ENTER"); break;
@@ -212,17 +211,31 @@ namespace EightWest.Desktop
                 () => result.state == "executed" && gate.Grant?.epoch == action.epoch && gate.CanObserve(DesktopContract.Now), () => DesktopContract.Now);
         }
 
-        public DesktopResult Launch(DesktopAction action, DesktopWindowInventory inventory)
+        public async Task<DesktopResult> Launch(DesktopAction action, DesktopWindowInventory reviewed,
+            Func<Task<DesktopWindowInventory>> capture = null)
         {
             var result = new DesktopResult { contract = action.contract, session_id = action.session_id, task_id = action.task_id,
                 epoch = action.epoch, action_id = action.action_id, state = "refused", finished_at = DesktopContract.Now };
-            result.reason = gate.ClaimLaunch(action, inventory, DesktopContract.Now);
+            DesktopWindowInventory fresh;
+            try
+            {
+                // The original inventory may have aged during independent review.
+                // Only a new bounded OS capture can supply launch-time evidence.
+                // The optional delegate is the disposable-fixture test seam; no
+                // transport/model value can supply it.
+                fresh = await (capture == null ? observer.InventoryAsync(gate) : capture());
+            }
+            catch (InvalidOperationException error) when (DesktopActionPreparation.ReadFailure(error) != null
+                || error.Message == "desktop_locked" || error.Message == "inactive")
+            { result.reason = error.Message; result.finished_at = DesktopContract.Now; return result; }
+            result.finished_at = DesktopContract.Now;
+            result.reason = gate.ClaimLaunch(action, reviewed, fresh, DesktopContract.Now);
             if (result.reason != null) return result;
             try
             {
                 // Process metadata reads do not hold the input/Stop lock. The
                 // existing injection check below still rechecks this exact task.
-                var application = DesktopLaunch.ResolveApplication(action.text, inventory, ReadWindowExecutable);
+                var application = DesktopLaunch.ResolveApplication(action.text, fresh, ReadWindowExecutable);
                 if (!gate.InjectIfActive(action.epoch, DesktopContract.Now, () =>
                 {
                     if (!DesktopObserver.IsDefaultDesktop()) throw new OperationCanceledException();
@@ -330,19 +343,91 @@ namespace EightWest.Desktop
             }
         }
 
-        private async Task MouseMove(DesktopAction action, DesktopObservation observation)
+        internal static NativeMethods.Input[] PositionedMouseBatch(DesktopAction action, DesktopObservation observation, System.Drawing.Rectangle screen)
         {
-            var screen = SystemInformation.VirtualScreen;
             var x = observation.left + action.x;
             var y = observation.top + action.y;
             if (!screen.Contains(x, y) || screen.Width <= 1 || screen.Height <= 1) throw new InvalidOperationException("outside_screen");
-            await Mouse(action, (int)(((long)x - screen.Left) * 65535 / (screen.Width - 1)),
-                (int)(((long)y - screen.Top) * 65535 / (screen.Height - 1)), 0, 0x8000 | 0x4000 | 0x0001);
+            var events = new List<NativeMethods.Input> { MouseEvent((int)(((long)x - screen.Left) * 65535 / (screen.Width - 1)),
+                (int)(((long)y - screen.Top) * 65535 / (screen.Height - 1)), 0, 0x8000 | 0x4000 | 0x0001) };
+            if (action.kind == "scroll") events.Add(MouseEvent(0, 0, unchecked((uint)(action.amount * 120)), 0x0800));
+            else
+            {
+                if (action.kind != "click" && action.kind != "double_click" && action.kind != "right_click" && action.kind != "middle_click")
+                    throw new InvalidOperationException("unsupported_action");
+                var down = action.kind == "right_click" ? 0x0008u : action.kind == "middle_click" ? 0x0020u : 0x0002u;
+                for (var i = 0; i < (action.kind == "double_click" ? 2 : 1); i++)
+                { events.Add(MouseEvent(0, 0, 0, down)); events.Add(MouseEvent(0, 0, 0, down << 1)); }
+            }
+            return events.ToArray();
         }
-        private async Task Mouse(DesktopAction a, int x, int y, uint data, uint flags)
+        private static NativeMethods.Input MouseEvent(int x, int y, uint data, uint flags)
+            => new NativeMethods.Input { Type = 0, Data = new NativeMethods.InputUnion {
+                Mouse = new NativeMethods.MouseInput { X = x, Y = y, Data = data, Flags = flags, Extra = new UIntPtr(NativeMethods.InputTag) } } };
+
+        internal bool TryPositionedMouse(DesktopAction action, DesktopObservation observation)
         {
-            await Send(a, new[] { new NativeMethods.Input { Type = 0, Data = new NativeMethods.InputUnion {
-                Mouse = new NativeMethods.MouseInput { X = x, Y = y, Data = data, Flags = flags, Extra = new UIntPtr(NativeMethods.InputTag) } } } });
+            var events = PositionedMouseBatch(action, observation, SystemInformation.VirtualScreen);
+            var point = new System.Drawing.Point(observation.left + action.x, observation.top + action.y);
+            using (var batch = new ControlBarPointerBatch())
+            {
+                if (!ControlBar.PreparePointer(point)) return false;
+                for (var i = 0; i < events.Length; i++) events[i].Data.Mouse.Extra = batch.Tag;
+                var delivered = false;
+                // Mouse-only accounting needs the hook receipt: a vetoed partial
+                // down was never forwarded, so sending its cleanup up could end
+                // the user's bar gesture. Shared Inject/typing stay unchanged.
+                if (!gate.InjectIfActive(action.epoch, DesktopContract.Now, () =>
+                {
+                    lock (heldSync)
+                    {
+                        var inserted = (int)Math.Min(sender(events), (uint)events.Length);
+                        var receipt = batch.Finish(inserted);
+                        for (var i = 0; i < inserted; i++)
+                        {
+                            // Unobserved accepted events retain conservative
+                            // held-input cleanup and an uncertain outcome.
+                            if (i < receipt.Seen && (receipt.Passed & (1u << i)) == 0) continue;
+                            var recorded = events[i];
+                            // An unobserved up cannot clear a known/possible
+                            // down: closing this batch suppresses late events.
+                            if (i >= receipt.Seen) recorded.Data.Mouse.Flags &= ~0x0054u;
+                            heldEpoch = action.epoch; Track(recorded);
+                        }
+                        // Every event witnessed and vetoed is known zero
+                        // delivery even if the OS reports fewer insertions.
+                        var allVetoed = receipt.Vetoed && receipt.Seen == events.Length && receipt.Passed == 0;
+                        if (!allVetoed && (inserted != events.Length || receipt.Seen != inserted)) throw new InvalidOperationException("input_refused");
+                        if (!gate.Input.CanInject(action.epoch)) throw new OperationCanceledException();
+                        if (!allVetoed && receipt.Passed != (1u << events.Length) - 1) throw new InvalidOperationException("input_refused");
+                        delivered = !allVetoed;
+                    }
+                })) throw new OperationCanceledException();
+                return delivered;
+            }
+        }
+
+        private async Task PositionedMouse(DesktopAction action, DesktopObservation observation)
+        {
+            await Task.Yield();
+            while (true)
+            {
+                // Same deadline/desktop/foreground checks as Send, plus the
+                // existing Stop/epoch fence while yielding to a user's gesture.
+                var foreground = NativeMethods.GetForegroundWindow();
+                if (action.expires_at <= DesktopContract.Now || !DesktopObserver.IsDefaultDesktop()
+                    || foreground.ToInt64().ToString() != action.window
+                    || gate.Grant?.epoch != action.epoch || !gate.CanObserve(DesktopContract.Now))
+                    throw new OperationCanceledException();
+                // A real user gesture can last longer than one message turn.
+                // Never apply the old point after the target moves or changes DPI.
+                if (!NativeMethods.GetWindowRect(foreground, out var rect) || rect.Left != observation.left || rect.Top != observation.top
+                    || rect.Right - rect.Left != observation.width || rect.Bottom - rect.Top != observation.height
+                    || NativeMethods.GetDpiForWindow(foreground) != observation.dpi)
+                    throw new OperationCanceledException();
+                if (TryPositionedMouse(action, observation)) return;
+                await Task.Delay(15);
+            }
         }
         internal static NativeMethods.Input KeyEvent(ushort code, bool up, bool unicode)
             => new NativeMethods.Input { Type = 1, Data = new NativeMethods.InputUnion {
@@ -364,8 +449,17 @@ namespace EightWest.Desktop
                 else yield return new[] { KeyEvent(text[i], false, true), KeyEvent(text[i], true, true) };
             }
         }
-        private async Task Type(DesktopAction a, string text)
+        private async Task Type(DesktopAction a, string text, NativeTextInsertion.Target native = null)
         {
+            if (native != null)
+            {
+                // Keep the UI/connection pulse running during the bounded send.
+                // Once attempted, failure stays uncertain; never type it again.
+                await Task.Run(() => NativeTextInsertion.Deliver(gate, a,
+                    () => DesktopObserver.IsDefaultDesktop() && native.Current(),
+                    () => textSender(native.Editor, text, NativeTextInsertion.TimeoutMilliseconds)));
+                return;
+            }
             // Expiry, desktop, foreground and the Stop fence are checked before every character.
             foreach (var events in TextBatches(text)) await Send(a, events);
         }

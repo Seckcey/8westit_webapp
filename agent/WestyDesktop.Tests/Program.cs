@@ -297,8 +297,51 @@ internal static class Program
             "an actual refused view of the target is still returned for server evaluation");
     }
 
-    private static async Task Main()
+    private static void LaunchFreshnessCases()
     {
+        var grant = Grant(); grant.contract = DesktopContract.ControlVersion; grant.allowed_origins = Array.Empty<string>();
+        var action = Action(); action.contract = DesktopContract.ControlVersion; action.kind = "launch";
+        action.window = "0"; action.process_id = 0; action.x = action.y = 0; action.text = "chrome.exe";
+        action.url = "\"--new-window\" \"https://example.com/\""; action.review_decision = "ordinary";
+        action.review_reason = "Open the requested ordinary page.";
+        var reviewed = new DesktopWindowInventory { inventory_id = action.observation_id, observed_at = Now - 18,
+            windows = new[] { new DesktopWindow { window = "123", process_id = 45, application = "chrome" } } };
+        DesktopWindowInventory Fresh() => new DesktopWindowInventory { inventory_id = Id('1'), observed_at = Now,
+            windows = Array.Empty<DesktopWindow>() };
+        SessionGate Start() { var value = new SessionGate(); value.StartAuthorizedTask(grant, Now); return value; }
+        var gate = Start(); var fresh = Fresh(); var fingerprint = action.Fingerprint();
+        Check(gate.ClaimLaunch(action, reviewed, reviewed, Now) == "window_inventory_stale", "an expired reviewed inventory cannot stand in for new launch evidence");
+        Check(gate.ClaimLaunch(action, reviewed, null, Now) == "window_inventory_stale", "missing launch capture refuses before consuming the action");
+        fresh.observed_at = Now - 16;
+        Check(gate.ClaimLaunch(action, reviewed, fresh, Now) == "window_inventory_stale", "a new inventory ID does not refresh old launch evidence");
+        fresh = Fresh(); fresh.observed_at = Now + 1;
+        Check(gate.ClaimLaunch(action, reviewed, fresh, Now) == "window_inventory_stale", "future launch capture cannot claim an action");
+        fresh = Fresh(); fresh.inventory_id = reviewed.inventory_id;
+        Check(gate.ClaimLaunch(action, reviewed, fresh, Now) == "window_inventory_stale", "retiming the reviewed inventory is not a fresh capture");
+        fresh = Fresh(); fresh.windows = null;
+        Check(gate.ClaimLaunch(action, reviewed, fresh, Now) == "window_inventory_stale", "unavailable inventory is not a genuine zero-window capture");
+        fresh = Fresh(); action.observation_id = Id('2');
+        Check(gate.ClaimLaunch(action, reviewed, fresh, Now) == "window_inventory_stale", "new evidence cannot replace the original review binding");
+        action.observation_id = reviewed.inventory_id;
+        Check(gate.ClaimLaunch(action, reviewed, fresh, Now) == null, "18-second review can launch using distinct fresh evidence, including an actual empty inventory");
+        Check(reviewed.observed_at == Now - 18 && fresh.observed_at == Now && action.Fingerprint() == fingerprint,
+            "launch preparation preserves both capture times and the exact reviewed action fingerprint");
+        Check(gate.ClaimLaunch(action, reviewed, fresh, Now) == "action_already_claimed", "fresh evidence cannot replay a claimed launch");
+        gate = Start(); gate.Stop("native_stop");
+        Check(gate.ClaimLaunch(action, reviewed, fresh, Now) == "inactive", "Stop while acquiring launch evidence prevents the claim");
+        gate = Start(); gate.InterruptConnection(gate.Grant);
+        Check(gate.ClaimLaunch(action, reviewed, fresh, Now) == "inactive", "interrupted task cannot use a completed launch capture");
+        gate = Start(); action.expires_at = Now;
+        Check(gate.ClaimLaunch(action, reviewed, fresh, Now) == "action_expired", "fresh evidence cannot extend the action deadline");
+        action.expires_at = Now + 20; action.task_id = Id('3');
+        Check(gate.ClaimLaunch(action, reviewed, fresh, Now) == "invalid_launch", "late evidence cannot authorize a different task");
+    }
+
+    private static async Task Main(string[] args)
+    {
+        LaunchFreshnessCases();
+        if (args.Length == 1 && args[0] == "--launch-freshness")
+        { Console.WriteLine("PASS " + assertions + " launch freshness assertions"); return; }
         BrowserAddressCases();
         LaunchResolutionCases();
         await ControlRepairCases();
@@ -533,16 +576,17 @@ internal static class Program
         launch.window = "0"; launch.process_id = 0; launch.x = launch.y = 0; launch.text = "notepad.exe"; launch.url = "";
         launch.review_decision = "ordinary"; launch.review_reason = "Launch the requested application.";
         var launchGate = new SessionGate(); launchGate.StartAuthorizedTask(general, Now);
+        var launchInventory = new DesktopWindowInventory { inventory_id = Id('9'), observed_at = Now, windows = inventory.windows };
         launch.observation_id = Id('0');
-        Check(launchGate.ClaimLaunch(launch, inventory, Now) == "window_inventory_stale", "launch must use the actual current native inventory");
+        Check(launchGate.ClaimLaunch(launch, inventory, launchInventory, Now) == "window_inventory_stale", "launch must use the actual current native inventory");
         launch.observation_id = inventory.inventory_id;
-        Check(launchGate.ClaimLaunch(launch, inventory, Now) == null, "authorized launch needs no selected existing window or second confirmation");
-        Check(launchGate.ClaimLaunch(launch, inventory, Now) == "action_already_claimed", "uncertain launch is never replayed");
+        Check(launchGate.ClaimLaunch(launch, inventory, launchInventory, Now) == null, "authorized launch needs no selected existing window or second confirmation");
+        Check(launchGate.ClaimLaunch(launch, inventory, launchInventory, Now) == "action_already_claimed", "uncertain launch is never replayed");
         var launchDigest = launch.Fingerprint(); launch.url = "\"changed argument\"";
         Check(launch.Fingerprint() != launchDigest, "launch arguments participate in its immutable fingerprint");
         launchGate.Stop("native_stop");
         Check(!launchGate.InjectIfActive(launch.epoch, Now, () => throw new Exception("late launch")), "Stop wins before application creation");
-        Check(Started().ClaimLaunch(launch, inventory, Now) == "inactive", "legacy v1 does not silently acquire launch authority");
+        Check(Started().ClaimLaunch(launch, inventory, launchInventory, Now) == "inactive", "legacy v1 does not silently acquire launch authority");
         var beforeUrl = new DesktopObservationV2 { browser_url = "https://example.test/one" };
         var afterUrl = new DesktopObservationV2 { browser_url = "https://example.test/two" };
         Check(!SessionGate.SameReviewedTarget(beforeUrl, afterUrl), "same-origin navigation is a changed target when the actual URL changes");
