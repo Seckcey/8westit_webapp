@@ -198,6 +198,8 @@ require_once __DIR__.'/../../tools/deploy/customer_device_access_migration_contr
             $admin->exec("GRANT SELECT ON `$schema`.customer_device_access TO '$runtimeUser'@'%'");
             $runtime=$connect($schema,$runtimeUser,'synthetic-only');
             da_check($refused(fn()=>cda_runtime_readiness($runtime,$final)),'Read-only runtime falsely reported INSERT/UPDATE readiness');
+            $admin->exec("GRANT INSERT,UPDATE(revoked_at) ON `$schema`.customer_device_access TO '$runtimeUser'@'%'");
+            da_check($refused(fn()=>cda_runtime_readiness($runtime,$final)),'Revoke-only runtime falsely reported assignment acceptance readiness');
             $admin->exec("GRANT INSERT,UPDATE ON `$schema`.customer_device_access TO '$runtimeUser'@'%'");
             da_check(cda_runtime_readiness($runtime,$final)['ready'],'Restricted runtime privileges failed read-only readiness');
             da_check($m->query('SELECT * FROM customer_device_access ORDER BY id')->fetchAll()===$grants,'Readiness changed assignment rows');

@@ -99,7 +99,7 @@ function cda_runtime_readiness(PDO $runtime,array $plan):array {
     foreach([
         'EXPLAIN SELECT * FROM customer_device_access WHERE id=0',
         "EXPLAIN INSERT INTO customer_device_access (tenant_id,client_id,customer_id,agent_id,identity_tenant_slug,reference,request_hash,token_hash,creator_scope_json,created_at,expires_at) SELECT 0,0,'',0,'','','','','{}',UTC_TIMESTAMP(),UTC_TIMESTAMP() WHERE FALSE",
-        'EXPLAIN UPDATE customer_device_access SET revoked_at=revoked_at WHERE id=0',
+        'EXPLAIN UPDATE customer_device_access SET recipient_subject=recipient_subject,recipient_identity_tenant_slug=recipient_identity_tenant_slug,recipient_name=recipient_name,accepted_at=accepted_at,revoked_at=revoked_at WHERE id=0',
     ] as $sql)$runtime->query($sql)->fetchAll();
     return ['ready'=>true,'schema_sha256'=>$plan['schema_sha256'],'privileges'=>['SELECT','INSERT','UPDATE'],'method'=>'EXPLAIN only; no grants or row changes'];
 }
