@@ -37,7 +37,12 @@ Diagnostic failure does not stop a task.
 Authored source: 7801d38bb0ac8a855fb2fae1bda2caaec42cf14f over
 974dc3fbfa21f1e4b1c80a53d7d2e54744b98d37. Unchanged mechanical integration:
 4d8f0c42 over the documentation-only 837733e7 main checkpoint. Thirteen native
-runtime and focused-fixture files change; no application backend, schema,
+runtime and focused-fixture files change. Follow-up source
+2cbd014b0618e12c5a1449559784e61550c7d599 adds only the missing linked
+CompanionDiagnostics source in Peer.Tests; unchanged integration is 970646e5.
+The first hosted launch run found that fixture dependency, which is corrected
+before normal merge. Fourteen native runtime and fixture files change in total;
+no application backend, schema,
 provider, prompt, permission preference, version or signing-policy edit is
 included in this source slice.
 
@@ -50,6 +55,10 @@ held. Unicode accents, Japanese, emoji and combining marks round-tripped. The
 actual shipped WinExe reader entrypoint returned the expected refusal for its
 own hidden nonforeground target. All seven exact read children exited, peak
 concurrency was one, and no test/reader process remained in that worktree.
+The dependency correction additionally passed clean peer, native and Windows
+fixture builds; 101 peer-policy, 40 pairing-identity and 45 Windows launch
+assertions, plus the affected contract/takeover and HTTP 503 cases. The full
+synthetic named-service peer scenario remains a disposable hosted-runner CI gate.
 
 These checks used owned hidden fixtures and recording senders. No OS input was
 injected into user applications, no paid provider was called, and no laptop
@@ -58,7 +67,15 @@ acceptance, screenshot, backup or unknown-action replay occurred.
 ## Remaining release and acceptance work
 
 Normal integration, the final patch version, private signing and delivery remain
-pending. The browser's historical provider request did not retain its offered
+pending. A single subsequent laptop browser request at 23:58:38.944 UTC reached
+window inventory and Chrome selection. Its executed selection receipt recorded
+post_observation_unavailable with the specific observation reason
+controller_surface. The server completed the response and stopped the task at
+23:59:22, while the UI still displayed Select window / Working at 00:06:17.675.
+These are distinct failures under the same repair assignment; this native slice
+does not claim to correct either of them.
+
+The browser's historical provider request did not retain its offered
 tool names, so browser failure attribution remains open. Safeharbor's separately
 reviewed bounded tool-availability diagnostics and a real request are intended
 to establish that fact. The existing laptop Codex chat has demonstrated its
