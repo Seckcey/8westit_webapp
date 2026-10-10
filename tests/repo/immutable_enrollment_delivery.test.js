@@ -5,9 +5,9 @@
  *
  * Enforces the Phase 1D invariants on every run: the immutable path never byte-patches an MSI, never
  * leaks the raw enrollment key into URLs / HTML / JS / the generated CMD / audit details, only accepts
- * the install ticket from the Authorization header, resolves artifacts through the signing manifest
- * with size/SHA verification, keeps production in legacy mode by default, and does not touch agent C#,
- * Product.wxs, migrations, table structure, or agent_update.php behavior.
+ * the install ticket from the Authorization header, resolves artifacts through release-pinned evidence
+ * with size/SHA verification, and keeps production in legacy mode by default. Modular media preserves
+ * these trust boundaries while allowing the explicitly approved Agent and MSI packaging changes.
  *
  * Assertions are STRUCTURAL/behavioral, not isolated word searches. Reads files only.
  */
@@ -62,10 +62,22 @@ test('immutable endpoints accept the ticket only via the Authorization header', 
   for (const ep of [MANIFEST_EP, ARTIFACT_EP]) {
     const s = read(ep);
     assert.ok(/id_extract_install_ticket\(\$_SERVER\)/.test(s), `${ep} must extract the ticket from $_SERVER`);
-    for (const bad of ['$_GET', '$_POST', '$_REQUEST', '$_COOKIE']) {
+    for (const bad of ['$_POST', '$_REQUEST', '$_COOKIE']) {
       assert.ok(!s.includes(bad), `${ep} must not read the ticket from ${bad}`);
     }
+    const selectors = [...s.matchAll(/\$_GET\['([^']+)'\]/g)].map(m => m[1]);
+    assert.ok(selectors.every(k => (ep === MANIFEST_EP ? ['packages'] : ['catalog', 'module']).includes(k)),
+      `${ep} may read only noncredential package selectors`);
   }
+  assert.match(read(MANIFEST_EP), /mp_wp_require\(\$_GET === \[\] \|\| \$_GET === \['packages' => '1'\]\)/,
+    'manifest query accepts only the exact capability flag or an old bootstrap with no query');
+  const packages = read('portal/lib/windows_package.php');
+  assert.match(packages, /id_keys_exact\(\$query, \['catalog', 'layout', 'variant', 'module'\]\)/,
+    'artifact query is a closed noncredential tuple');
+  assert.match(packages, /\$query\['catalog'\].*\$p\['catalog_sha256'\]/,
+    'the tuple is bound to the server-selected catalog');
+  assert.match(packages, /in_array\(\$query\['module'\], array_merge\(\['core'\], array_column\(\$p\['payloads'\], 'module'\)\), true\)/,
+    'only modules in the authorized variant may be selected');
   // The extractor itself reads only the Authorization headers, never request params.
   const lib = read(LIB);
   const fn = lib.slice(lib.indexOf('function id_extract_install_ticket'));
@@ -167,8 +179,16 @@ test('immutable delivery consumes the RELEASE evidence record (not the policy-on
   const flat = mep.replace(/\s+/g, ' ');
   assert.ok(!/id_manifest_response\([^;]*\$meta\['sha256'\][^;]*\)/.test(flat),
     "the manifest response must NOT advertise the runtime-computed \\$meta['sha256'] as the trust anchor");
-  // The artifact endpoint streams verbatim (readfile), never patches.
+  // Legacy still streams verbatim; catalog media streams the descriptor whose bytes were verified.
   assert.ok(/readfile\(/.test(read(ARTIFACT_EP)), 'the artifact endpoint must stream verbatim via readfile');
+  for (const ep of [ARTIFACT_EP, AGENT_UPDATE]) {
+    const s = read(ep);
+    assert.match(s, /\$handle = mp_wp_open\(/, 'open and verify the selected pinned artifact');
+    assert.match(s, /fpassthru\(\$handle\)/, 'stream that same handle without a pathname reopen');
+    assert.ok(s.indexOf('mp_wp_request_matches($_GET') < s.indexOf('$handle = mp_wp_open('), 'authorize the exact selector before opening');
+  }
+  assert.match(read(ARTIFACT_EP), /id_row_is_valid\(\$fresh, time\(\)\)[\s\S]*mp_cp_enrollment_guard\(db\(\), \$fresh, time\(\)\)/,
+    'recheck enrollment validity and customer ownership after hashing large modules');
 });
 
 test('the drift monitor accepts only evidence the live manifest would accept', () => {
@@ -226,9 +246,12 @@ test('bootstrap URLs are bound to the ORIGINAL trusted portal base', () => {
   const body = tm.slice(0, tm.indexOf("\n}"));
   assert.ok(/portal_url\)? -ne \$trustedBase/.test(body), 'portal_url must equal the CMD-supplied trusted base');
   assert.ok(/artifact_url\)? -ne \$expectedArtifactUrl/.test(body) && /\$expectedArtifactUrl = \$trustedBase \+ '\/installer_artifact\.php'/.test(body),
-    'artifact_url must equal exactly <trusted base>/installer_artifact.php');
+    'legacy artifact URL remains the exact endpoint, with only a validated modular URL replacement');
   assert.ok(/UserInfo\)? -ne ''/.test(body) && /Query\)? -ne ''/.test(body) && /Fragment\)? -ne ''/.test(body),
-    'the artifact URL must reject userinfo/query/fragment');
+    'the artifact URL must reject userinfo/fragment and unapproved legacy queries');
+  assert.match(body, /Test-MpPackageManifest -Manifest \$Manifest -PortalBaseUrl \$trustedBase/);
+  assert.match(boot, /\$a\.url -cne \(Get-MpPackageUrl -Base \$PortalBaseUrl -Package \$p -Module \$name\)/,
+    'every cabinet URL must exactly match the trusted origin, catalog, layout, variant and known module');
 });
 
 test('immutable mode fails closed on a weak app_secret, and enforces the exclusive expiry + nonce length', () => {
@@ -253,46 +276,16 @@ test('documentation states the policy manifest is NOT the artifact evidence (cor
   }
 });
 
-/* ── 7. No agent C#, Product.wxs, migration, or table-structure change ────────────────────────── */
+/* ── 7. No enrollment migration or table-structure change ───────────────────────────────────── */
 
-test('no agent runtime C#, Product.wxs, or migration is changed by this branch', (t) => {
+test('immutable delivery changes require no enrollment migration', (t) => {
   const changed = changedFiles();
   if (changed === null) { t.skip('git unavailable — cannot compute the change set'); return; }
-  // This branch-scope freeze omitted its own Phase 1D sprint-marker gate, so it imposed a PERMANENT
-  // repository-wide migration freeze that false-failed every later sprint adding a migration (e.g. Phase
-  // 4A.4's mandated automation_approval_decisions table). Gate it on the Phase 1D marker: it still fully
-  // forbids an agent-C#/Product.wxs/migration change WITHIN a Phase 1D diff, and self-skips on other sprints.
-  // (Authorized narrow correction — Phase 4A.4.)
+  // Retain the migration boundary. The old Phase 1D Agent/Product freeze was historical scope,
+  // and cannot prohibit the approved modular updater and MSI media changes in this release.
   if (!changed.includes(PHP_TEST)) { t.skip('not the Phase 1D change set'); return; }
-  // The 1.21.2 emergency fixes the immutable launcher and the optional RustDesk runtime together.
-  // Keep that exception closed over the exact reviewed runtime paths and two independent regression
-  // markers; any other agent C#, Product.wxs sibling, or migration still reaches the original freeze.
-  const emergencyMarkers = [
-    'tests/repo/windows_agent_hotfix.test.js',
-    'tests/repo/rustdesk_relay_lifecycle.test.js',
-  ];
-  const emergencyAllowed = new Set([
-    'agent/EightWestAgent/AgentState.cs',
-    'agent/EightWestAgent/RustDeskManager.cs',
-    'agent/EightWestAgent/Worker.cs',
-    'agent/installer/Product.wxs',
-  ]);
-  if (emergencyMarkers.every((f) => changed.includes(f))) {
-    const emergencyForbidden = changed.filter((f) =>
-      (/^agent\/EightWestAgent\/.*\.cs$/.test(f) ||
-       /Product\.wxs$/.test(f) ||
-       /^portal\/db\/migrations\//.test(f)) &&
-      !emergencyAllowed.has(f));
-    assert.deepEqual(emergencyForbidden, [],
-      'the 1.21.2 emergency may modify only its exact reviewed agent/Product paths and no migration: ' +
-      emergencyForbidden.join(', '));
-    return;
-  }
-  const forbidden = changed.filter((f) =>
-    /^agent\/EightWestAgent\/.*\.cs$/.test(f) ||
-    /Product\.wxs$/.test(f) ||
-    /^portal\/db\/migrations\//.test(f));
-  assert.deepEqual(forbidden, [], 'Phase 1D must not modify agent C#, Product.wxs, or a migration: ' + forbidden.join(', '));
+  const forbidden = changed.filter((f) => /^portal\/db\/migrations\//.test(f));
+  assert.deepEqual(forbidden, [], 'immutable delivery must not modify migrations: ' + forbidden.join(', '));
 });
 
 test('the enrollment_keys table structure is unchanged (Phase 1D needs no schema change)', () => {
@@ -305,16 +298,19 @@ test('the enrollment_keys table structure is unchanged (Phase 1D needs no schema
   assert.ok(!/ALTER TABLE\s+enrollment_keys/i.test(schema), 'no ALTER TABLE enrollment_keys may be added');
 });
 
-/* ── 8. agent_update.php has no behavioral change ─────────────────────────────────────────────── */
+/* ── 8. Authenticated updates preserve immutable bytes and current release authority ─────────── */
 
-test('agent_update.php still streams verbatim and gained only a comment', () => {
+test('agent_update.php preserves the legacy path and verifies catalog descriptors before streaming', () => {
   const s = read(AGENT_UPDATE);
   assert.ok(/readfile\(\$tpl\)/.test(s), 'agent_update.php must still stream the template verbatim (readfile)');
   assert.ok(/require_agent\(\)/.test(s), 'agent_update.php must still require agent auth');
-  // It must not adopt any immutable-delivery behavior or byte-patching.
-  assert.ok(!/installer_delivery/.test(s), 'agent_update.php must not depend on the immutable delivery library');
   assert.ok(!/substr_replace/.test(s), 'agent_update.php must not byte-patch');
-  assert.ok(!/\bid_[a-z_]+\(/.test(s), 'agent_update.php must not call immutable-delivery functions');
+  assert.match(s, /\$fresh = agent_update_resolve_current\(db\(\), \$agent\)/,
+    'recheck current customer, target, variant, holds and busy work after hashing');
+  assert.match(s, /\$fresh !== null && \$fresh === \$directive/,
+    'an earlier heartbeat or artifact selector cannot retain revoked update authority');
+  assert.match(s, /isset\(\$_GET\['catalog'\]\).*isset\(\$_GET\['module'\]\).*isset\(\$_GET\['layout'\]\)/,
+    'stale package selectors cannot fall through to the legacy artifact');
 });
 
 /* ── 9. New PHP and Pester suites are wired into CI ───────────────────────────────────────────── */

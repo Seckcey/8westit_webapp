@@ -574,6 +574,35 @@ namespace EightWest.Agent.Tests
             Assert(!UpdateGuards.IsAllowedUpdateUrl("", "https://support.8westit.com"),
                 "an empty url is rejected");
 
+            Console.WriteLine("== Modular update package (pure; no download/install) ==");
+            var packagePrefix = "https://support.8westit.com/api/agent_update.php?catalog=" + new string('a',64) + "&layout=modular&variant=lite&module=";
+            var packagePayload = new Dictionary<string,object> { ["module"]="execution", ["filename"]="milepost-execution.cab", ["bytes"]=2048,
+                ["sha256"]=new string('b',64), ["url"]=packagePrefix + "execution" };
+            var packageVersions = new Dictionary<string,object> { ["agent"]="1.26.20", ["msi"]="1.26.20.0", ["companion"]="0.1.14", ["executor"]="0.160.1" };
+            var packageFeatures = new Dictionary<string,object> { ["included"]=new object[]{"agent","westy","execution"},
+                ["agent_exe_sha256"]=new string('b',64), ["companion_exe_sha256"]=new string('c',64),
+                ["executor_sha256"]=new string('d',64), ["source_inventory_sha256"]=new string('e',64) };
+            var packageRecord = new Dictionary<string,object> { ["schema"]="milepost.windows-packages.v1", ["layout"]="modular", ["variant"]="lite",
+                ["catalog_sha256"]=new string('a',64), ["source_commit"]=new string('f',40), ["bytes"]=4096,
+                ["versions"]=packageVersions, ["features"]=packageFeatures, ["payloads"]=new object[]{packagePayload} };
+            var packageDirective = new Dictionary<string,object> { ["target_version"]="1.26.20", ["variant"]="lite", ["url"]=packagePrefix + "core", ["sha256"]=new string('b',64),
+                ["package"]=packageRecord, ["authenticode"]=new Dictionary<string,object>{["required"]=true,["expected_publisher"]="8 West Ventures, LLC",["allowed_thumbprints"]=new object[]{new string('A',40)}} };
+            Assert(WindowsPackageUpdate.IsValid(packageDirective,"https://support.8westit.com"),"valid included-runtime module plan accepted");
+            packagePayload["url"]="https://other.example/payload";
+            Assert(!WindowsPackageUpdate.IsValid(packageDirective,"https://support.8westit.com"),"module credentials cannot go off origin");
+            packagePayload["url"]=packagePrefix+"execution"; packagePayload["filename"]="../other.cab";
+            Assert(!WindowsPackageUpdate.IsValid(packageDirective,"https://support.8westit.com"),"cabinet path traversal refused");
+            packagePayload["filename"]="milepost-execution.cab"; packagePayload["bytes"]="2048";
+            Assert(!WindowsPackageUpdate.IsValid(packageDirective,"https://support.8westit.com"),"payload length must be an integer");
+            packagePayload["bytes"]=2048; packageVersions["msi"]="1.26.19.0";
+            Assert(!WindowsPackageUpdate.IsValid(packageDirective,"https://support.8westit.com"),"MSI and advertised target cannot diverge");
+            packageVersions["msi"]="1.26.20.0"; packageRecord["payloads"]=new object[]{packagePayload,packagePayload};
+            Assert(!WindowsPackageUpdate.IsValid(packageDirective,"https://support.8westit.com"),"unexpected duplicate or unselected module refused");
+            packageRecord["payloads"]=new object[]{packagePayload}; packageFeatures["included"]=new object[]{"agent"};
+            Assert(!WindowsPackageUpdate.IsValid(packageDirective,"https://support.8westit.com"),"removing Westy from the package receipt is refused");
+            packageFeatures["included"]=new object[]{"agent","westy","execution"}; packageRecord["bytes"]=25000000;
+            Assert(!WindowsPackageUpdate.IsValid(packageDirective,"https://support.8westit.com"),"25 MB starter threshold is strict");
+
             Console.WriteLine("== Auto-update backoff (pure reads; bounds crash & re-download loops) ==");
             var backoff = new AgentState { LastUpdateAttemptVersion = "1.7.0", LastUpdateAttemptAtUtc = DateTime.UtcNow.ToString("o") };
             Assert(backoff.ShouldSkipUpdateForBackoff("1.7.0", TimeSpan.FromHours(6)),
@@ -2512,7 +2541,7 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.26.18", "the agent reports candidate version 1.26.18 (Westy native launch, control bar, and text insertion)");
+            Assert(Worker.Version == "1.26.19", "the agent reports candidate version 1.26.19 (preserved native features and modular delivery)");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;

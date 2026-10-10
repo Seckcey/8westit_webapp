@@ -13,6 +13,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
+require_once __DIR__ . '/../lib/windows_package.php';
 require_once __DIR__ . '/../lib/customer_portal.php';
 enforce_https();
 
@@ -43,8 +44,38 @@ $row = $stmt->fetch() ?: null;
 if (!id_row_is_valid($row, time())) { $fail(); }
 if (!mp_cp_enrollment_guard(db(), $row, time())) { $fail(); }
 
-// Artifact selection comes ONLY from the row's variant + the signing manifest, never the request.
+// Variant authority comes from enrollment. The request may select only a module in that exact
+// pinned catalog/variant; the legacy path retains its signing-manifest classification.
 $variant  = id_variant_for_row($row);
+$handle = null;
+try {
+    $raw = cfg('installer_delivery', []);
+    $catalog = mp_wp_load(APP_ROOT, is_array($raw) ? $raw : []);
+    if ($catalog !== null) {
+        $layout = isset($_GET['catalog']) ? 'modular' : 'embedded';
+        $package = mp_wp_package($catalog, $layout, $variant);
+        if ($layout === 'modular') mp_wp_require(mp_wp_request_matches($_GET, $package));
+        else mp_wp_require($_GET === []); // legacy bootstrap is intentionally the full-size bridge
+        $module = $layout === 'modular' ? $_GET['module'] : 'core';
+        $artifact = mp_wp_artifact($package, $module);
+        $handle = mp_wp_open(APP_ROOT . '/installers/packages', mp_wp_relative($package, $artifact), $artifact);
+        // Recheck enrollment after hashing large media and before returning a single byte.
+        $stmt->execute([$rowId]); $fresh = $stmt->fetch() ?: null;
+        mp_wp_require(id_verify_install_ticket($subkey, $ticket, time()) === $rowId
+            && id_row_is_valid($fresh, time()) && id_variant_for_row($fresh) === $variant
+            && $fresh['key_value'] === $row['key_value'] && ($fresh['client_id'] ?? null) === ($row['client_id'] ?? null)
+            && mp_cp_enrollment_guard(db(), $fresh, time()));
+        foreach (id_no_store_headers() as $h) header($h);
+        header('Content-Type: application/octet-stream');
+        header('Content-Disposition: attachment; filename="' . $artifact['filename'] . '"');
+        header('Content-Length: ' . $artifact['bytes']);
+        fpassthru($handle); fclose($handle); exit;
+    }
+    mp_wp_require($_GET === []);
+} catch (Throwable $e) {
+    if (is_resource($handle)) fclose($handle);
+    $fail();
+}
 $manifest = id_read_signing_manifest(id_signing_manifest_candidates(APP_ROOT));
 if ($manifest === null || id_manifest_installer_record($manifest, $variant) === null) { $fail(); }
 

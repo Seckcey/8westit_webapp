@@ -101,7 +101,23 @@ namespace EightWest.Agent
                 }
                 try
                 {
-                    DownloadVerifyAndLaunch(target, url, sha256, state);
+                    if (directive.ContainsKey("package"))
+                    {
+                        string packageMsi;
+                        try
+                        {
+                            packageMsi = WindowsPackageUpdate.Prepare(directive, cfg.PortalUrl, state.AuthToken);
+                        }
+                        catch (Exception)
+                        {
+                            state.RecordVerifyFailure(target);
+                            Log.Warn("Updater: package download or verification failed; preserving installed files and backing off.");
+                            return;
+                        }
+                        state.ResetVerifyFailure();
+                        LaunchVerifiedInstaller(packageMsi, target, state);
+                    }
+                    else DownloadVerifyAndLaunch(target, url, sha256, state);
                 }
                 finally
                 {
@@ -214,6 +230,13 @@ namespace EightWest.Agent
             // Clean verify: clear any prior verify-failure backoff for a fresh future cycle.
             state.ResetVerifyFailure();
             Log.Info($"Updater: download verified (sha256 {actual}).");
+
+            LaunchVerifiedInstaller(msi, target, state);
+        }
+
+        private static void LaunchVerifiedInstaller(string msi, string target, AgentState state)
+        {
+            var dir = Path.GetDirectoryName(msi);
 
             // (3) Record the attempt BEFORE launching, so a crash-loop is bounded.
             state.RecordUpdateAttempt(target);

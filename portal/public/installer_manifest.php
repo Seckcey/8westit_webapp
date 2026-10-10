@@ -5,14 +5,16 @@
  *
  * Ticket-authenticated. Returns the minimal machine-readable record the bootstrap needs: the real
  * enrollment key, the exact HTTPS artifact URL, SHA-256, byte size, variant, portal URL, and the
- * configured Authenticode policy. The artifact is resolved ONLY from trusted config + the signing
- * manifest — never from the request. Failures are generic (they never distinguish malformed /
+ * configured Authenticode policy. The artifact is resolved ONLY from trusted config + release
+ * evidence (the pinned package catalog when configured). The query selects only the supported
+ * media layout, never an arbitrary artifact. Failures are generic (they never distinguish malformed /
  * expired / revoked / unknown / unauthorized, and never reveal whether a deployment exists), and
  * the ticket and enrollment key are never logged, audited, or echoed in an error.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
+require_once __DIR__ . '/../lib/windows_package.php';
 require_once __DIR__ . '/../lib/customer_portal.php';
 enforce_https();
 
@@ -57,6 +59,33 @@ if (!id_row_is_valid($row, time())) { $fail('enrollment key row missing, inactiv
 if (!mp_cp_enrollment_guard(db(), $row, time())) { $fail('customer enrollment authority unavailable'); }
 $variant = id_variant_for_row($row);
 
+try {
+    mp_wp_require($_GET === [] || $_GET === ['packages' => '1']);
+    $raw = cfg('installer_delivery', []);
+    $catalog = mp_wp_load(APP_ROOT, is_array($raw) ? $raw : []);
+} catch (Throwable $e) { $fail('published package catalog unavailable'); }
+if ($catalog !== null) {
+    try {
+        // Previously downloaded bootstrap files understand only embedded MSI media.
+        $layout = ($_GET['packages'] ?? '') === '1' ? 'modular' : 'embedded';
+        $package = mp_wp_package($catalog, $layout, $variant);
+        mp_wp_verify_files(APP_ROOT, $package);
+        // Module hashing can outlast enrollment revocation; recheck before releasing the key.
+        $stmt->execute([$rowId]); $fresh = $stmt->fetch() ?: null;
+        mp_wp_require(id_verify_install_ticket($subkey, $ticket, time()) === $rowId
+            && id_row_is_valid($fresh, time()) && id_variant_for_row($fresh) === $variant
+            && $fresh['key_value'] === $row['key_value'] && ($fresh['client_id'] ?? null) === ($row['client_id'] ?? null)
+            && mp_cp_enrollment_guard(db(), $fresh, time()));
+        $row = $fresh;
+        $baseUrl = rtrim((string)cfg('base_url', ''), '/');
+        $resp = id_manifest_response((string)$row['key_value'], $baseUrl . '/installer_artifact.php',
+            $package['sha256'], $package['bytes'], $variant, $baseUrl, $deliveryCfg);
+        mp_wp_require($resp !== null);
+        if ($layout === 'modular') $resp['artifact_url'] = mp_wp_url($baseUrl, '/installer_artifact.php', $package, 'core');
+        $resp['package'] = mp_wp_wire($package, $baseUrl, '/installer_artifact.php');
+    } catch (Throwable $e) { $fail('published package verification unavailable'); }
+} else {
+
 // Classification: the signing manifest authorizes this variant's filename as a first-party installer.
 $manifest = id_read_signing_manifest(id_signing_manifest_candidates(APP_ROOT));
 if ($manifest === null || id_manifest_installer_record($manifest, $variant) === null) { $fail('signing manifest missing, or it does not authorize variant ' . $variant); }
@@ -87,6 +116,7 @@ $resp = id_manifest_response(
     $deliveryCfg
 );
 if ($resp === null) { $fail('manifest response failed field/policy validation'); }                              // validate every field (+ policy completeness)
+}
 
 // Customer setup requires an ownership preflight and evidence after MSI completion. Staff links
 // retain their established installer behavior; this marker grants no extra enrollment authority.

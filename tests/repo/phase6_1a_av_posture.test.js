@@ -123,7 +123,7 @@ test('the worker wiring advertises, applies, and re-applies the directive every 
   assert.match(COLLECTOR, /AddAvPostureSeries\(series\);/, 'the collector frames include the AV series');
   assert.match(COLLECTOR, /if \(!_avPostureEnabled\) return;/, 'disabled => zero av_* samples');
   assert.match(COLLECTOR, /_avPostureCache = AvPosture\.Sample\(\);/, 'WMI is queried only on the directive cadence');
-  assert.match(CSPROJ, /<Version>1\.26\.18<\/Version>/, 'the sensor shipped in agent 1.10.0; the current build is private acceptance agent 1.26.18');
+  assert.match(CSPROJ, /<Version>1\.26\.19<\/Version>/, 'the sensor shipped in agent 1.10.0; the current build is private acceptance agent 1.26.19');
   assert.match(HARNESS, /AvPosture\.ParseDirective/, 'the harness exercises the parse seam');
   assert.match(HARNESS, /AvPosture\.DecideSamples/, 'the harness exercises the honesty rule');
   assert.match(HARNESS, /caps\.Length == 23/, 'the harness pins the advertised set at 23 after adding the 2D Bitdefender installer');
@@ -141,7 +141,7 @@ test('the Mac agent remains outside 6.1a while its later M1 remote capability st
 
 test('CI runs the hermetic suite and pins the moved assertion count', () => {
   assert.match(CI, /php portal\/tests\/av_posture_test\.php/, 'ci.yml must run the 6.1a hermetic suite');
-  assert.match(CI, /ALL 923 ASSERTIONS PASSED/, 'ci.yml must pin the live assertion count at 923 after the Bitdefender 2D installer');
+  assert.match(CI, /ALL 931 ASSERTIONS PASSED/, 'ci.yml must pin the live assertion count at 931 after the modular package cases');
   assert.ok(fs.existsSync(path.join(REPO_ROOT, 'docs/PHASE_6_1A_AV_POSTURE_SENSOR.md')), 'the 6.1a spec ships');
   for (const phrase of [/SENSING ONLY/i, /fail/i, /honest/i]) {
     assert.match(SPEC, phrase, `spec doctrine missing: ${phrase}`);

@@ -14,6 +14,7 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 require_once __DIR__ . '/../lib/installer_delivery.php';
 require_once __DIR__ . '/../lib/mac_installer.php';
+require_once __DIR__ . '/../lib/windows_package.php';
 
 $PASS = 0; $FAIL = 0;
 function t(string $name, bool $cond): void
@@ -559,6 +560,85 @@ $normalizedPolicy = $signingPolicy;
 $normalizedPolicy['allowed_thumbprints'] = [strtolower(str_repeat('A', 40))];
 $normalizedPolicy['expected_publisher'] = '8 west it, llc';
 t('certificate and publisher comparison matches Windows case normalization', id_signing_policy_findings($EV, $normalizedPolicy) === []);
+
+/* Modular catalog admission and exact-module byte delivery. Synthetic media only. */
+$wp = ['schema'=>MP_WP_SCHEMA, 'source_commit'=>str_repeat('a',40), 'source_clean'=>true,
+    'versions'=>['agent'=>'1.26.19','msi'=>'1.26.19.0','companion'=>'0.1.14','executor'=>'0.160.1'],
+    'features'=>['included'=>['agent','westy','execution'], 'agent_exe_sha256'=>str_repeat('b',64),
+        'companion_exe_sha256'=>str_repeat('c',64), 'executor_sha256'=>str_repeat('d',64), 'source_inventory_sha256'=>str_repeat('e',64)],
+    'packages'=>[]];
+$wpPolicy = ['require_authenticode'=>true,'expected_publisher'=>'8 West Ventures, LLC','allowed_thumbprints'=>[str_repeat('A',40)]];
+$wpFiles = []; $wpDirs = [];
+foreach (['embedded','modular'] as $layout) foreach (['lite','full'] as $variant) {
+    $contents = "synthetic-$layout-$variant";
+    $p = ['filename'=>id_installer_filename($variant),'bytes'=>strlen($contents),'sha256'=>hash('sha256',$contents),'payloads'=>[],
+        'signature'=>['status'=>'Valid','digestAlgorithm'=>'SHA256','timestamp'=>'synthetic-test-only',
+            'signerSubject'=>'CN=8 West Ventures, LLC','thumbprint'=>str_repeat('A',40)]];
+    if ($layout==='modular') foreach (($variant==='full'?['execution','remote']:['execution']) as $module) {
+        $p['payloads'][]=['module'=>$module,'filename'=>'milepost-'.$module.'.cab','bytes'=>strlen($contents),'sha256'=>hash('sha256',$contents)];
+    }
+    $wp['packages'][$layout][$variant]=$p;
+    $dir=$tmp.'/installers/packages/'.$wp['source_commit'].'/'.$layout.'/'.$variant;
+    mkdir($dir,0700,true); $wpDirs[]=$dir;
+    foreach (array_merge([$p],$p['payloads']) as $a) { $path=$dir.'/'.$a['filename'];file_put_contents($path,$contents);$wpFiles[]=$path; }
+}
+$wpAccepts=static function(array $value,array $policy) : bool {try{mp_wp_validate($value,$policy);return true;}catch(Throwable){return false;}};
+t('valid signed catalog preserves all included features in four package choices', $wpAccepts($wp,$wpPolicy));
+foreach (['source_clean','signature','module','size','version','feature','path'] as $case) {
+    $bad=$wp;
+    if($case==='source_clean')$bad['source_clean']=false;
+    if($case==='signature')$bad['packages']['modular']['lite']['signature']['status']='NotSigned';
+    if($case==='module')$bad['packages']['modular']['lite']['payloads'][]=$wp['packages']['modular']['full']['payloads'][1];
+    if($case==='size')$bad['packages']['modular']['full']['bytes']=25000000;
+    if($case==='version')$bad['versions']['msi']='1.26.18.0';
+    if($case==='feature')$bad['features']['included']=['agent'];
+    if($case==='path')$bad['packages']['modular']['full']['payloads'][0]['filename']='../execution.cab';
+    t('catalog refuses '.$case.' without weakening legacy delivery', !$wpAccepts($bad,$wpPolicy));
+}
+$wrongPin=$wpPolicy;$wrongPin['allowed_thumbprints']=[str_repeat('B',40)];
+t('catalog refuses an otherwise valid signer outside current policy',!$wpAccepts($wp,$wrongPin));
+$wpJson=json_encode($wp,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+file_put_contents($tmp.'/installers/windows-package-catalog.json',$wpJson);
+$wpPolicy['package_catalog_sha256']=hash('sha256',$wpJson);
+$loaded=mp_wp_load($tmp,$wpPolicy);
+$p=mp_wp_package($loaded,'modular','lite');
+mp_wp_verify_files($tmp,$p);
+t('new-install module plan and updater plan share exact catalog/source',mp_wp_wire($p,'https://example.test','/installer_artifact.php')['catalog_sha256']===mp_wp_wire($p,'https://example.test','/api/agent_update.php')['catalog_sha256']);
+t('Lite selects only the included executor cabinet',count($p['payloads'])===1 && $p['payloads'][0]['module']==='execution');
+$remoteRefused=false;try{mp_wp_artifact($p,'remote');}catch(Throwable){$remoteRefused=true;}
+t('a request cannot add Full remote media to a Lite enrollment',$remoteRefused);
+$artifact=mp_wp_artifact($p,'execution');
+$handle=mp_wp_open($tmp.'/installers/packages',mp_wp_relative($p,$artifact),$artifact);
+t('streamed bytes are the exact bytes verified on the same descriptor',stream_get_contents($handle)==='synthetic-modular-lite');fclose($handle);
+$stale=['catalog'=>str_repeat('f',64),'layout'=>'modular','variant'=>'lite','module'=>'core'];
+t('stale release request cannot silently fetch the latest candidate',!mp_wp_request_matches($stale,$p));
+$selector=['catalog'=>$p['catalog_sha256'],'layout'=>'modular','variant'=>'lite','module'=>'core'];
+t('only an exact catalog and module tuple is accepted',mp_wp_request_matches($selector,$p));
+foreach (['ticket'=>'credential','path'=>'../core.msi','url'=>'https://other.example/core'] as $field=>$value) {
+    t('request rejects extra '.$field.' selector',!mp_wp_request_matches($selector+[$field=>$value],$p));
+}
+foreach (['../core','remote','',[]] as $module) {
+    $bad=$selector;$bad['module']=$module;
+    t('request rejects malformed or unselected module',!mp_wp_request_matches($bad,$p));
+}
+$updates=['enabled'=>true,'target_version'=>'1.26.19'];
+t('drift report validates all four package sets and the enabled target',mp_wp_drift_findings($tmp,$wpPolicy,$updates)===[]);
+t('drift report rejects target mismatch',(mp_wp_drift_findings($tmp,$wpPolicy,['enabled'=>true,'target_version'=>'1.26.20'])[0]['kind']??'')==='package_target');
+$badPolicy=$wpPolicy;$badPolicy['allowed_thumbprints']=[str_repeat('F',40)];
+t('drift report uses the same signer policy as serving',(mp_wp_drift_findings($tmp,$badPolicy,$updates)[0]['kind']??'')==='package_catalog');
+file_put_contents($tmp.'/installers/packages/'.mp_wp_relative($p,$artifact),'tampered');
+$refused=false;try{mp_wp_verify_files($tmp,$p);}catch(Throwable){$refused=true;}
+t('tampered required module prevents candidate advertisement',$refused);
+t('drift report names the exact damaged layout and variant',(mp_wp_drift_findings($tmp,$wpPolicy,$updates)[0]['variant']??'')==='modular/lite');
+file_put_contents($tmp.'/installers/windows-package-catalog.json',$wpJson.' ');
+$refused=false;try{mp_wp_load($tmp,$wpPolicy);}catch(Throwable){$refused=true;}
+t('catalog itself is pinned independently of on-disk payloads',$refused);
+t('no publication preserves existing enrollment behavior',mp_wp_load($tmp,[])===null);
+foreach($wpFiles as $path)unlink($path);
+foreach($wpDirs as $dir)rmdir($dir);
+foreach(['embedded','modular'] as $layout)rmdir($tmp.'/installers/packages/'.$wp['source_commit'].'/'.$layout);
+rmdir($tmp.'/installers/packages/'.$wp['source_commit']);rmdir($tmp.'/installers/packages');
+unlink($tmp.'/installers/windows-package-catalog.json');
 
 /* cleanup */
 @unlink($tmp . '/installers/agent-template-lite.msi');

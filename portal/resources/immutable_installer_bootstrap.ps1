@@ -22,7 +22,7 @@ param(
 Set-StrictMode -Version Latest
 
 $Script:AUTH_SCHEME = 'Milepost-Install'
-$Script:MANIFEST_PATH = '/installer_manifest.php'
+$Script:MANIFEST_PATH = '/installer_manifest.php?packages=1'
 $Script:CACHE_VENDOR = '8WestIT'
 $Script:CACHE_NAME = 'InstallerCache'
 $Script:RESULT_LOG_NAME = 'MilepostInstallerResult.log'
@@ -956,13 +956,19 @@ function Test-MpManifest {
     $baseUri = $null
     try { $baseUri = Assert-MpHttpsUrl $trustedBase } catch { return $false }
     $expectedArtifactUrl = $trustedBase + '/installer_artifact.php'
+    $modular = $false
+    if ($Manifest.PSObject.Properties.Name -contains 'package') {
+        if (-not (Test-MpPackageManifest -Manifest $Manifest -PortalBaseUrl $trustedBase)) { return $false }
+        $modular = $Manifest.package.layout -ceq 'modular'
+        if ($modular) { $expectedArtifactUrl = Get-MpPackageUrl -Base $trustedBase -Package $Manifest.package -Module core }
+    }
     if (([string]$Manifest.portal_url) -ne $trustedBase) { return $false }
     if (([string]$Manifest.artifact_url) -ne $expectedArtifactUrl) { return $false }
-    # Defensive re-parse of the artifact URL: https, no userinfo/query/fragment, exact host/port.
+    # Only the exact validated catalog/module query is allowed; no userinfo/fragment or other origin.
     $au = $null
     try { $au = Assert-MpHttpsUrl ([string]$Manifest.artifact_url) } catch { return $false }
     if (($au.UserInfo) -ne '') { return $false }
-    if (($au.Query) -ne '') { return $false }
+    if (-not $modular -and ($au.Query) -ne '') { return $false }
     if (($au.Fragment) -ne '') { return $false }
     if (($au.Host) -ne ($baseUri.Host)) { return $false }
     if (($au.Port) -ne ($baseUri.Port)) { return $false }
@@ -982,6 +988,119 @@ function Test-MpManifest {
         if ($valid.Count -lt 1) { return $false }
     }
     return $true
+}
+
+function Get-MpPackageUrl {
+    param([string]$Base, $Package, [string]$Module)
+    return $Base.TrimEnd('/') + '/installer_artifact.php?catalog=' + $Package.catalog_sha256 +
+        '&layout=' + $Package.layout + '&variant=' + $Package.variant + '&module=' + $Module
+}
+
+function Test-MpPackageManifest {
+    param($Manifest, [string]$PortalBaseUrl)
+    try {
+        $p = $Manifest.package
+        if ($p.schema -cne 'milepost.windows-packages.v1' -or @('modular','embedded') -cnotcontains $p.layout -or
+            $p.variant -cne $Manifest.variant -or $p.catalog_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+            $p.source_commit -cnotmatch '^[a-f0-9]{40}$' -or $p.bytes -ne $Manifest.bytes -or
+            $Manifest.authenticode.required -isnot [bool] -or -not $Manifest.authenticode.required) { return $false }
+        foreach ($name in @('agent','companion','executor')) {
+            if ($p.versions.$name -isnot [string] -or $p.versions.$name -cnotmatch '^\d+\.\d+\.\d+$') { return $false }
+        }
+        if ($p.versions.msi -cne ($p.versions.agent + '.0') -or [version]$p.versions.agent -lt [version]'1.26.19') { return $false }
+        if (($p.features.included -join ',') -cne 'agent,westy,execution') { return $false }
+        foreach ($name in @('agent_exe_sha256','companion_exe_sha256','executor_sha256','source_inventory_sha256')) {
+            if ($p.features.$name -isnot [string] -or $p.features.$name -cnotmatch '^[a-f0-9]{64}$') { return $false }
+        }
+        $names = @()
+        if ($p.layout -ceq 'modular') {
+            if ($Manifest.bytes -ge 25000000) { return $false }
+            $names = @('execution'); if ($p.variant -ceq 'full') { $names += 'remote' }
+        }
+        if ($p.payloads -isnot [array] -or $p.payloads.Count -ne $names.Count) { return $false }
+        for ($i=0; $i -lt $names.Count; $i++) {
+            $a = $p.payloads[$i]; $name = $names[$i]
+            if ($a.module -cne $name -or $a.filename -cne ('milepost-' + $name + '.cab') -or
+                ($a.bytes -isnot [int] -and $a.bytes -isnot [long]) -or $a.bytes -le 0 -or $a.bytes -gt 536870912 -or
+                $a.sha256 -isnot [string] -or $a.sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+                $a.url -cne (Get-MpPackageUrl -Base $PortalBaseUrl -Package $p -Module $name)) { return $false }
+        }
+        return $true
+    } catch { return $false }
+}
+
+# Reading an MSI property does not execute its actions. Signed MSI bytes bind every external media
+# digest and the native feature receipt; the transport catalog cannot silently change either.
+function Get-MpPackageProperty {
+    param([string]$MsiPath, [ValidateSet('MP_PACKAGE_PAYLOADS','MP_PACKAGE_SOURCE','MP_PACKAGE_FEATURES','MP_PACKAGE_VERSIONS','MP_PACKAGE_LAYOUT','ProductVersion')][string]$Name)
+    $installer = $null; $db = $null; $view = $null; $record = $null
+    try {
+        $installer = New-Object -ComObject WindowsInstaller.Installer
+        $db = $installer.OpenDatabase($MsiPath, 0)
+        $view = $db.OpenView("SELECT ``Value`` FROM ``Property`` WHERE ``Property``='$Name'")
+        $null = $view.Execute(); $record = $view.Fetch()
+        if ($null -eq $record) { throw 'Package metadata missing.' }
+        return [string]$record.StringData(1)
+    } finally {
+        if ($view) { $null = $view.Close() }
+        foreach ($item in @($record,$view,$db,$installer)) {
+            if ($item) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($item) }
+        }
+    }
+}
+
+function Assert-MpPackageSeal {
+    param([string]$MsiPath, $Package)
+    if ((Get-MpPackageProperty -MsiPath $MsiPath -Name MP_PACKAGE_SOURCE) -cne $Package.source_commit) { throw 'Package source mismatch.' }
+    $versions = ConvertFrom-Json -InputObject (Get-MpPackageProperty -MsiPath $MsiPath -Name MP_PACKAGE_VERSIONS)
+    foreach ($name in @('agent','msi','companion','executor')) {
+        if ($versions.$name -cne $Package.versions.$name) { throw 'Package version mismatch.' }
+    }
+    $layout = if ($Package.layout -ceq 'modular') { 'modular-v1' } else { 'embedded' }
+    if ((Get-MpPackageProperty -MsiPath $MsiPath -Name ProductVersion) -cne $versions.msi -or
+        (Get-MpPackageProperty -MsiPath $MsiPath -Name MP_PACKAGE_LAYOUT) -cne $layout) { throw 'Package identity mismatch.' }
+    $sealed = @(ConvertFrom-Json -InputObject (Get-MpPackageProperty -MsiPath $MsiPath -Name MP_PACKAGE_PAYLOADS))
+    if ($sealed.Count -ne $Package.payloads.Count) { throw 'Package modules mismatch.' }
+    for ($i=0; $i -lt $sealed.Count; $i++) {
+        foreach ($name in @('module','filename','bytes','sha256')) {
+            if ($sealed[$i].$name -cne $Package.payloads[$i].$name) { throw 'Package payload mismatch.' }
+        }
+    }
+    $features = ConvertFrom-Json -InputObject (Get-MpPackageProperty -MsiPath $MsiPath -Name MP_PACKAGE_FEATURES)
+    if (($features.included -join ',') -cne 'agent,westy,execution') { throw 'Package features mismatch.' }
+    foreach ($name in @('agent_exe_sha256','companion_exe_sha256','executor_sha256','source_inventory_sha256')) {
+        if ($features.$name -cne $Package.features.$name) { throw 'Package features mismatch.' }
+    }
+}
+
+function Assert-MpPackageFiles {
+    param([string]$Directory, $Manifest)
+    Assert-MpRegularPath -Path $Directory -ExpectedType Directory
+    Assert-MpProtectedAcl -Path $Directory -ExpectedType Directory
+    $core = [pscustomobject]@{ filename='download.msi'; bytes=$Manifest.bytes; sha256=$Manifest.sha256 }
+    foreach ($a in (@($core) + @($Manifest.package.payloads))) {
+        $path = Join-Path $Directory $a.filename
+        Assert-MpRegularPath -Path $path -ExpectedType File
+        Assert-MpProtectedAcl -Path $path -ExpectedType File
+        if ((Get-MpFileLength -Path $path) -ne $a.bytes -or (Get-MpFileSha256 -Path $path) -cne $a.sha256) { throw 'Package media changed.' }
+    }
+    $msi = Join-Path $Directory 'download.msi'
+    if (-not (Test-MpSignaturePolicy -Signature (Get-MpAuthenticode -Path $msi) -Authenticode $Manifest.authenticode)) { throw 'Package signature changed.' }
+    Assert-MpPackageSeal -MsiPath $msi -Package $Manifest.package
+}
+
+function Publish-MpVerifiedPackage {
+    param([string]$StagingDirectory, [string]$CacheRoot, $Manifest)
+    $paths = Assert-MpInstallerCacheChain -CacheRoot $CacheRoot
+    if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($StagingDirectory)) -ine $paths.Cache -or
+        [IO.Path]::GetFileName($StagingDirectory) -cnotmatch '^\.staging-[a-f0-9]{32}$') { throw 'Invalid package staging path.' }
+    Assert-MpPackageFiles -Directory $StagingDirectory -Manifest $Manifest
+    $suffix = Get-MpRandomInstallerCacheSuffix
+    if ($suffix -cnotmatch '^[a-f0-9]{32}$') { throw 'Invalid package cache suffix.' }
+    $destination = Join-Path $CacheRoot ('milepost-package-' + $Manifest.package.catalog_sha256 + '-' + $suffix)
+    [IO.Directory]::Move($StagingDirectory, $destination) # atomic, fails on collision; no source replacement
+    Assert-MpPackageFiles -Directory $destination -Manifest $Manifest
+    return Join-Path $destination 'download.msi'
 }
 
 function ConvertTo-MpThumb([string]$Value) {
@@ -1104,7 +1223,6 @@ function Invoke-MilepostImmutableInstall {
         Write-Host 'Milepost: downloading the signed installer...'
         $null = Invoke-MpArtifactDownload -Url ([string]$manifest.artifact_url) -Ticket $Ticket -OutFile $downloadedMsi
         # Customer setup retains the ticket only in this process for scope/evidence checks.
-        if (-not $customerVerification) { $Ticket = $null }
         $env:MP_TICKET = ''
         Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
 
@@ -1132,11 +1250,33 @@ function Invoke-MilepostImmutableInstall {
         $stage = 'artifact_verification'
         Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
 
+        $modular = $manifest.PSObject.Properties.Name -contains 'package' -and $manifest.package.layout -ceq 'modular'
+        if ($modular) {
+            Assert-MpPackageSeal -MsiPath $downloadedMsi -Package $manifest.package
+            Set-MpInstallerFileAcl -Path $downloadedMsi
+            foreach ($payload in $manifest.package.payloads) {
+                $stage = 'artifact_download'
+                $payloadPath = Join-Path $work $payload.filename
+                $null = Invoke-MpArtifactDownload -Url $payload.url -Ticket $Ticket -OutFile $payloadPath
+                Set-MpInstallerFileAcl -Path $payloadPath
+                $stage = 'artifact_size'
+                if ((Get-MpFileLength -Path $payloadPath) -ne $payload.bytes) { throw 'Module download size mismatch.' }
+                $stage = 'artifact_hash'
+                if ((Get-MpFileSha256 -Path $payloadPath) -cne $payload.sha256) { throw 'Module download hash mismatch.' }
+            }
+        }
+        if (-not $customerVerification) { $Ticket = $null }
+
         $stage = 'cache_promotion'
         $Script:LAST_INSTALL_STAGE = $stage
         Write-MpInstallerResult -Path $resultLog -Stage $stage -Status started -ExitCode 0
-        $cachedMsi = Publish-MpVerifiedInstaller -StagingPath $downloadedMsi -CacheRoot $cacheRoot `
-            -Sha256 $sha -Bytes $len
+        if ($modular) {
+            $cachedMsi = Publish-MpVerifiedPackage -StagingDirectory $work -CacheRoot $cacheRoot -Manifest $manifest
+            $work = $null # retain MSI AND every cabinet as the exact repair source
+        } else {
+            $cachedMsi = Publish-MpVerifiedInstaller -StagingPath $downloadedMsi -CacheRoot $cacheRoot `
+                -Sha256 $sha -Bytes $len
+        }
         Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
 
         if ($customerVerification) {
@@ -1152,8 +1292,13 @@ function Invoke-MilepostImmutableInstall {
         Write-Host 'Milepost: installing the agent...'
         # This is intentionally adjacent to the Windows Installer API call: re-read every protected
         # ancestor plus the file ACL, size, hash, and signing policy after cache promotion.
-        Assert-MpCachedInstallerReady -MsiPath $cachedMsi -CacheRoot $cacheRoot -Sha256 $sha `
-            -Bytes $len -Authenticode $manifest.authenticode
+        if ($modular) {
+            $null = Assert-MpInstallerCacheChain -CacheRoot $cacheRoot
+            Assert-MpPackageFiles -Directory (Split-Path -Parent $cachedMsi) -Manifest $manifest
+        } else {
+            Assert-MpCachedInstallerReady -MsiPath $cachedMsi -CacheRoot $cacheRoot -Sha256 $sha `
+                -Bytes $len -Authenticode $manifest.authenticode
+        }
         $code = Invoke-MpInstaller -MsiPath $cachedMsi -EnrollKey ([string]$manifest.enrollment_key) -PortalUrl ([string]$manifest.portal_url)
         $manifest.enrollment_key = $null
         $failureCode = [int]$code

@@ -76,5 +76,5 @@ test('the portal makes the stall an operator-visible WARNING that auto-resolves'
 });
 
 test('the version pin moved with the release', () => {
-  assert.match(CSPROJ, /<Version>1\.26\.18<\/Version>/, 'agent 1.26.18 retains the relay lifecycle repair');
+  assert.match(CSPROJ, /<Version>1\.26\.19<\/Version>/, 'agent 1.26.19 retains the relay lifecycle repair');
 });

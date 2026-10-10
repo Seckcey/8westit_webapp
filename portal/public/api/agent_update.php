@@ -6,11 +6,13 @@
  * enrollment key is needed — the agent authenticates with its existing bearer token (the same
  * token heartbeat.php uses), and its state.json identity/token survives the MSI MajorUpgrade.
  *
- * CRITICAL: this streams the template VERBATIM (readfile). Unlike download.php it does NOT
+ * CRITICAL: this streams verified bytes VERBATIM (readfile for legacy, an already verified open
+ * descriptor for catalog packages). Unlike download.php it does NOT
  * byte-patch the enrollment key in — any mutation would change the bytes and break the agent's
  * SHA-256 check against the RELEASE-PINNED hash (config 'agent_update.expected_sha256').
  *
- * TRUST ANCHOR: bytes are served ONLY while they match that config pin (config.php lives
+ * TRUST ANCHOR: bytes are served ONLY while they match that config pin, or the operator-pinned
+ * package catalog when configured (config.php lives
  * outside the docroot and is never app-writable). This endpoint never self-computes a digest
  * and trusts it — missing/invalid pin or a byte mismatch is a generic 404, audited. So a
  * tampered installers/ tree alone can no longer push code to the fleet.
@@ -40,6 +42,32 @@ if (!in_array($variant, ['lite', 'full'], true)) json_err('Invalid variant');
 // an earlier heartbeat is not continuing authorization for a later download.
 $directive = agent_update_resolve_current(db(), $agent);
 if ($directive === null || $directive['variant'] !== $variant) json_err('Update unavailable', 404);
+
+if (isset($directive['package'])) {
+    $handle = null;
+    try {
+        $raw = cfg('installer_delivery', []);
+        $catalog = mp_wp_load(APP_ROOT, is_array($raw) ? $raw : []);
+        mp_wp_require($catalog !== null);
+        $p = mp_wp_package($catalog, $directive['package']['layout'], $variant);
+        mp_wp_require(mp_wp_request_matches($_GET, $p)
+            && $p['catalog_sha256'] === $directive['package']['catalog_sha256']);
+        $artifact = mp_wp_artifact($p, $_GET['module']);
+        $handle = mp_wp_open(APP_ROOT . '/installers/packages', mp_wp_relative($p, $artifact), $artifact);
+        $fresh = agent_update_resolve_current(db(), $agent);
+        mp_wp_require($fresh !== null && $fresh === $directive);
+        header('Content-Type: application/octet-stream');
+        header('Cache-Control: no-store');
+        header('Content-Length: ' . $artifact['bytes']);
+        header('X-Content-Type-Options: nosniff');
+        fpassthru($handle); fclose($handle); exit;
+    } catch (Throwable $e) {
+        if (is_resource($handle)) fclose($handle);
+        json_err('Update unavailable', 404);
+    }
+}
+// A stale modular request cannot be answered with a different legacy release.
+if (isset($_GET['catalog']) || isset($_GET['module']) || isset($_GET['layout'])) json_err('Update unavailable', 404);
 
 $tpl = APP_ROOT . '/installers/agent-template-' . $variant . '.msi';
 if (!is_file($tpl)) {
