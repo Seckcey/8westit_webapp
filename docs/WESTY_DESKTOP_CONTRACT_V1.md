@@ -104,6 +104,13 @@ Unavailable observations carry no screenshot or UI text. The native process
 returns `browser_origin_unavailable` rather than guessing an address from a
 window title. Browser compatibility is subject to real Windows acceptance.
 
+The current native correction gives one completely read, visible top-level
+document priority over unfocused browser address fields. An actual controller
+document or a focused controller-valued address remains excluded; incomplete
+reads do not establish document authority. The native `browser-address.log`
+records fixed source classifications and target identifiers without page content
+or URLs. This acquisition rule does not change the legacy v1 permission scope.
+
 The provider receives the image through its typed image-input facility, not as
 ordinary base64 text. The adapter owns provider-specific continuation/call IDs;
 the desktop transport does not receive provider replay state or credentials.

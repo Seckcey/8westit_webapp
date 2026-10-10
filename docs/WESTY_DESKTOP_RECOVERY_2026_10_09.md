@@ -356,3 +356,33 @@ window. Source integration, receiver audit/deployment and a successful live
 admin command are separate outcomes. None is claimed completed by this prepared
 candidate record. The accepted laptop backup remains sufficient.
 
+## Current native browser and pointer correction
+
+The private 1.26.18 patch combines browser source `3e304015` and pointer source
+`76aa940d`. A complete ordinary browser document now takes priority over
+unfocused browser fields that contain controller URLs. The original source
+failed that regression; the correction passed 373 contract assertions. The
+private 1.26.17 receipts did not retain the selected window's metadata, so this
+source defect is not proof of the exact historical laptop cause.
+
+A single earlier local Windows diagnostic showed that the upper 32 bits of
+the mouse input marker were discarded. Private 1.26.17 could consequently send
+a click without recognizing its confirmation. The correction uses identities
+that fit in the preserved 32 bits and closes failed batches before logging.
+The completed 41 confirmation and 64 boundary assertions preserve truthful
+partial/unknown results, Stop, Take control, and no automatic replay. Those
+checks preceded the owner's instruction to add no further checks or tooling.
+
+Existing `companion.log` failure records now include fixed pointer labels,
+validated task/action IDs and numeric delivery counters, within its existing
+256-KiB convention. The separate `browser-address.log` records fixed metadata
+classifications and numeric target identifiers, truncating above 64 KiB before
+the next append. Neither records typed text, URLs, page contents or exception
+messages. The two workers' source builds succeeded with no warnings or errors.
+
+MAIN is completing only this private patch through the existing release
+process. Extra diagnostics and manual test rounds are stopped. After this
+release is ready for Frankie to test, work pauses until he responds. Source
+checks do not establish installed browser or Notepad acceptance; the actual
+release and delivery evidence belongs in `WESTY_PRIVATE_1_26_18.md`.
+

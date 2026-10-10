@@ -10,6 +10,7 @@
     <Compile Include="../WestyDesktop/BoundedDesktopReads.cs" Link="BoundedDesktopReads.cs" />
     <Compile Include="../WestyDesktop/CompanionLaunch.cs" Link="CompanionLaunch.cs" />
     <Compile Include="../WestyDesktop/BrowserAddress.cs" Link="BrowserAddress.cs" />
+    <Compile Include="../WestyDesktop/CompanionDiagnostics.cs" Link="CompanionDiagnostics.cs" />
     <Compile Include="../WestyDesktop/PairingLifetime.cs" Link="PairingLifetime.cs" />
   </ItemGroup>
 </Project>

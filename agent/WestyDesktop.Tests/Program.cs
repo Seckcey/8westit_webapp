@@ -35,11 +35,13 @@ internal static class Program
         public string Id { get; set; } = "";
         public string ClassName { get; set; } = "";
         public bool Visible { get; set; } = true;
+        public bool HasKeyboardFocus { get; set; }
         public string Value { get; set; }
         public IEnumerable<IBrowserAddressNode> Children { get; set; } = Array.Empty<IBrowserAddressNode>();
     }
     private static void BrowserAddressCases()
     {
+        BrowserAddressRegressionCases.Run(Check);
         var address = new BrowserNode { Role = "ControlType.Edit", Id = "view_1022", Value = "example.com/help" };
         var document = new BrowserNode { Role = "ControlType.Document", Id = "RootWebArea", Value = "https://example.com/help" };
         var root = new BrowserNode { Children = new[] { address, document } };
