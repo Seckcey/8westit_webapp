@@ -24,15 +24,6 @@ const routes = [
     policyController: 'b0a80417186c6d99d9bbb234d793181f95a0d663',
     payload: 'files/lib/computer_clock.php',
   },
-  {
-    version: '1.26.14', id: '12614',
-    old: 'f068406c6e6f07df85d89f073384eee8e31776ea',
-    candidate: 'd749cd03674e7a13982296f28c5155f323fd67e4',
-    safeharbor: 'c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0',
-    forward: ['4', '0', '449'], rollback: ['4', '0', '449'],
-    policyController: '5b66a331270d8b5b9dd61452080f94af15fdd0b9',
-    payload: 'files/lib/desktop_control_v2.php',
-  },
 ];
 
 for (const route of routes) test.describe('fixed backend route ' + route.version, () => {

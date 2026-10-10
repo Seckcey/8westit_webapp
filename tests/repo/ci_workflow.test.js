@@ -290,7 +290,6 @@ const SHELLCHECK_SCRIPTS = Object.freeze([
   'tools/deploy/verify_launch_freshness_backend.sh',
   'tools/deploy/verify_manual_admin_backend.sh',
   'tools/deploy/verify_westy_12613_backend.sh',
-  'tools/deploy/verify_westy_12614_backend.sh',
   'tools/linux-release/build-release.sh',
   'tools/linux-release/prepare-stage.sh',
   'tools/linux-release/publish-stage.sh',
@@ -688,6 +687,35 @@ test("the only database service is the tenancy job's digest-pinned, secret-free 
 });
 
 /* ── 14. No error swallowing ────────────────────────────────────────────────────────────────────── */
+
+test('mobile isolation keeps both database engines and provider checks in the selected portal jobs', () => {
+  const php = jobBlock(CODE, 'php-lint');
+  const db = jobBlock(CODE, 'portal-db-tenancy');
+  for (const command of ['intune_management_test.php', 'customer_mobile_test.php']) {
+    assert.equal(php.split('php portal/tests/' + command).length - 1, 1);
+  }
+  // Without a DB host the unchanged mobile suite selects SQLite. Job-wide DB
+  // variables here would accidentally run MySQL twice and lose SQLite coverage.
+  assert.doesNotMatch(php, /MILEPOST_TEST_DB_/);
+  const sqlite = php.replace(/\r\n/g, '\n').match(/      - name: Run customer mobile provider and SQLite isolation checks\n([\s\S]*?)(?=^      - |$(?![\s\S]))/m)?.[1];
+  assert.ok(sqlite, 'the pure/SQLite mobile step must remain present');
+  assert.doesNotMatch(sqlite, /^\s*if:/m, 'portal selection must retain provider and SQLite coverage');
+  const mobile = db.replace(/\r\n/g, '\n').match(/      - name: Run real MySQL customer mobile isolation checks\n([\s\S]*?)(?=^      - |$(?![\s\S]))/m)?.[1];
+  assert.ok(mobile, 'the real-MySQL mobile step must remain present');
+  assert.doesNotMatch(mobile, /^\s*if:/m, 'portal selection must not omit a shared-identity mobile dependency');
+  for (const pin of [
+    /MILEPOST_TEST_DB_HOST: 127\.0\.0\.1/,
+    /MILEPOST_TEST_DB_PORT: '3306'/,
+    /MILEPOST_TEST_DB_USER: root/,
+    /MILEPOST_TEST_DB_PASS: milepost-ci-throwaway/,
+    /MILEPOST_TEST_DB_NAME: milepost_mobile_test/,
+    /MILEPOST_TEST_DB_ALLOW_DROP: 'YES'/,
+    /set -euo pipefail\n\s+php portal\/tests\/customer_mobile_test\.php/,
+  ]) assert.match(mobile, pin);
+  assert.equal(db.split('php portal/tests/customer_mobile_test.php').length - 1, 1);
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, '.github/workflows/mobile.yml')), false,
+    'the consolidated coverage must not retain a second unconditional MySQL workflow');
+});
 
 test('no mechanism turns a failing test green', () => {
   assert.ok(!/continue-on-error/i.test(CODE), '`continue-on-error` must not be used — a failing test must fail the build');

@@ -14,7 +14,18 @@ function classify(paths, sha = '') {
   for (const file of paths) {
     // Do not normalize an unexpected path into an apparently harmless one.
     if (typeof file !== 'string' || !file || /[\\\x00-\x1f]/.test(file) || file.startsWith('/') || file.split('/').some(p => p === '.' || p === '..')) return full('unrecognized path', sha);
-    if (/^(?:docs\/.*\.md|(?:README|NEXT|DEPLOYMENT|CLAUDE)\.md|agent(?:-mac|-linux)?\/README\.md)$/.test(file) || file === 'tests/repo/production_evidence.json') continue;
+    if (/^(?:docs\/.*\.md|(?:README|NEXT|DEPLOYMENT|CLAUDE)\.md|agent(?:-mac|-linux)?\/README\.md)$/.test(file) || file === 'agent/signing/README.md' || file === 'tests/repo/production_evidence.json') continue;
+    // These manual controllers build fixed PHP packets or sign Windows artifacts.
+    // Repository guards still inspect every workflow, source pin and test on every run.
+    // Other workflow/test changes remain shared inputs and require full validation.
+    if (file === '.github/workflows/sign-private-acceptance.yml') { plan.windows = true; continue; }
+    if ([
+      '.github/workflows/deploy-manual-admin-backend.yml',
+      '.github/workflows/deploy-launch-freshness-backend.yml',
+      'tests/repo/westy_12613_backend_deployment.test.js',
+      'tests/repo/manual_admin_backend_deploy.test.js',
+      'tests/repo/launch_freshness_backend_deploy.test.js',
+    ].includes(file)) { plan.portal = true; plan.deploy = true; continue; }
     if (/^(?:\.github\/|tools\/ci\/|tests\/repo\/|scripts\/|portal\/config\/|realtime\/deploy\/)/.test(file) || /(?:^|\/)(?:package(?:-lock)?\.json|go\.(?:mod|sum)|global\.json|Directory\.[^/]+|[^/]+\.sln)$/.test(file)) return full('shared build, configuration or test input', sha);
     if (/^(?:tools\/deploy\/|portal\/db\/)/.test(file)) { plan.deploy = true; plan.portal = true; continue; }
     if (file.startsWith('agent/')) { plan.windows = true; continue; }
