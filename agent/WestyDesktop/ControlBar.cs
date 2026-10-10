@@ -30,12 +30,38 @@ namespace EightWest.Desktop
         private bool placed, dragging, correcting, arranging;
         private Point dragOrigin, windowOrigin;
         private long visibleHandle;
-        private int physicalGesture;
+        private long pointerRevision;
+        private int physicalGesture, queuedReleases;
+        private string controlEpoch;
         internal IntPtr VisibleHandle => new IntPtr(Interlocked.Read(ref visibleHandle));
-        internal bool PhysicalGesture { get => Volatile.Read(ref physicalGesture) != 0; set => Volatile.Write(ref physicalGesture, value ? 1 : 0); }
+        internal long PointerRevision => Interlocked.Read(ref pointerRevision);
+        internal string ControlEpoch => Volatile.Read(ref controlEpoch);
+        internal bool PhysicalGesture => Volatile.Read(ref physicalGesture) != 0 || Volatile.Read(ref queuedReleases) != 0;
+        internal void BeginPhysicalGesture()
+        {
+            Interlocked.Increment(ref pointerRevision);
+            Volatile.Write(ref physicalGesture, 1);
+        }
+        internal void EndPhysicalGesture(bool delivered)
+        {
+            // A passed up is still pending on the UI queue. Do not open the
+            // pointer path until that queue has processed the matching up.
+            if (delivered) Interlocked.Increment(ref queuedReleases);
+            Volatile.Write(ref physicalGesture, 0);
+        }
+        private void AcknowledgePhysicalRelease(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            int pending;
+            do { pending = Volatile.Read(ref queuedReleases); if (pending == 0) return; }
+            while (Interlocked.CompareExchange(ref queuedReleases, pending - 1, pending) != pending);
+        }
         internal bool CaptureExclusionRequested { get; private set; }
 
         public bool Controlling { set {
+            // Hook callbacks must never read SessionGate.Grant: injection holds
+            // its lock while SendInput calls back to the separate hook thread.
+            Interlocked.Exchange(ref controlEpoch, value ? Guid.NewGuid().ToString("N") : null);
             notice.Text = value ? PhysicalInputControl.Notice : "Westy is running computer work. Take control to stop.";
             button.Text = value ? "Take control · Escape" : "Take control · Ctrl+Alt+F12";
         } }
@@ -64,6 +90,8 @@ namespace EightWest.Desktop
             };
             notice.MouseUp += (s, e) => { if (e.Button == MouseButtons.Left) EndDrag(); };
             notice.MouseCaptureChanged += (s, e) => { if (!notice.Capture) EndDrag(); };
+            button.MouseUp += AcknowledgePhysicalRelease; notice.MouseUp += AcknowledgePhysicalRelease;
+            MouseUp += AcknowledgePhysicalRelease;
             Controlling = false; ResumeLayout(true);
             var ignored = Handle;
             FormClosing += (s, e) => {
@@ -112,9 +140,8 @@ namespace EightWest.Desktop
             dragging = false; notice.Capture = false; Place();
         }
 
-        // Called on the companion UI thread immediately before a positioned
-        // input batch, without yielding between this check and Inject. Never
-        // let a task click/scroll be captured by, or hit, this control surface.
+        // UI preparation is not an input fence: a hook-thread press can follow
+        // this read. ControlBarPointerBatch arbitrates again at input delivery.
         internal static bool PreparePointer(Point point)
         {
             foreach (var bar in Application.OpenForms.OfType<ControlBar>().Where(form => form.Visible))
@@ -149,7 +176,7 @@ namespace EightWest.Desktop
         protected override void OnVisibleChanged(EventArgs e)
         {
             Interlocked.Exchange(ref visibleHandle, Visible && IsHandleCreated ? Handle.ToInt64() : 0);
-            if (Visible) Place(); else EndDrag();
+            if (Visible) Place(); else { Interlocked.Exchange(ref queuedReleases, 0); EndDrag(); }
             base.OnVisibleChanged(e);
         }
         protected override void OnHandleCreated(EventArgs e)
@@ -163,7 +190,7 @@ namespace EightWest.Desktop
         }
         protected override void OnHandleDestroyed(EventArgs e)
         {
-            Interlocked.Exchange(ref visibleHandle, 0); CaptureExclusionRequested = false;
+            Interlocked.Exchange(ref visibleHandle, 0); Interlocked.Exchange(ref queuedReleases, 0); CaptureExclusionRequested = false;
             NativeMethods.UnregisterHotKey(Handle, 1); base.OnHandleDestroyed(e);
         }
         protected override void WndProc(ref Message message)

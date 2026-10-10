@@ -108,8 +108,20 @@ namespace EightWest.Desktop
             {
                 var value = (NativeMethods.MouseHook)Marshal.PtrToStructure(data, typeof(NativeMethods.MouseHook));
                 var kind = message.ToInt32();
+                if ((value.Flags & 1) != 0 && ControlBarPointerBatch.IsTag(value.Extra))
+                {
+                    var suppress = gate.Input.SuppressMouse(true, true,
+                        kind == 0x0202 || kind == 0x0205 || kind == 0x0208 || kind == 0x020c);
+                    if (ControlBarPointerBatch.Suppress(value.Extra, suppress)) return new IntPtr(1);
+                    return NativeMethods.CallNextHookEx(mouse, code, message, data);
+                }
+                // Positioned batches have their own tag. A legacy-tagged left
+                // up here is cleanup; a later physical bar press now owns that
+                // button and must receive its own up instead of this one.
+                if ((value.Flags & 1) != 0 && value.Extra == new UIntPtr(NativeMethods.InputTag)
+                    && kind == 0x0202 && barMouse?.PhysicalGesture == true) return new IntPtr(1);
                 var barDecision = barMouse?.Filter(kind, new System.Drawing.Point(value.Point.X, value.Point.Y),
-                    (value.Flags & 1) != 0, gate.Input.Active, gate.Grant?.epoch);
+                    (value.Flags & 1) != 0, gate.Input.Active, barMouse.ControlEpoch);
                 if (barDecision ?? gate.Input.SuppressMouse((value.Flags & 1) != 0, value.Extra == new UIntPtr(NativeMethods.InputTag),
                     kind == 0x0202 || kind == 0x0205 || kind == 0x0208 || kind == 0x020c)) return new IntPtr(1);
             }

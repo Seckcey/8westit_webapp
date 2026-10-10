@@ -357,9 +357,50 @@ namespace EightWest.Desktop
             => new NativeMethods.Input { Type = 0, Data = new NativeMethods.InputUnion {
                 Mouse = new NativeMethods.MouseInput { X = x, Y = y, Data = data, Flags = flags, Extra = new UIntPtr(NativeMethods.InputTag) } } };
 
+        internal bool TryPositionedMouse(DesktopAction action, DesktopObservation observation)
+        {
+            var events = PositionedMouseBatch(action, observation, SystemInformation.VirtualScreen);
+            var point = new System.Drawing.Point(observation.left + action.x, observation.top + action.y);
+            using (var batch = new ControlBarPointerBatch())
+            {
+                if (!ControlBar.PreparePointer(point)) return false;
+                for (var i = 0; i < events.Length; i++) events[i].Data.Mouse.Extra = batch.Tag;
+                var delivered = false;
+                // Mouse-only accounting needs the hook receipt: a vetoed partial
+                // down was never forwarded, so sending its cleanup up could end
+                // the user's bar gesture. Shared Inject/typing stay unchanged.
+                if (!gate.InjectIfActive(action.epoch, DesktopContract.Now, () =>
+                {
+                    lock (heldSync)
+                    {
+                        var inserted = (int)Math.Min(sender(events), (uint)events.Length);
+                        var receipt = batch.Finish(inserted);
+                        for (var i = 0; i < inserted; i++)
+                        {
+                            // Unobserved accepted events retain conservative
+                            // held-input cleanup and an uncertain outcome.
+                            if (i < receipt.Seen && (receipt.Passed & (1u << i)) == 0) continue;
+                            var recorded = events[i];
+                            // An unobserved up cannot clear a known/possible
+                            // down: closing this batch suppresses late events.
+                            if (i >= receipt.Seen) recorded.Data.Mouse.Flags &= ~0x0054u;
+                            heldEpoch = action.epoch; Track(recorded);
+                        }
+                        // Every event witnessed and vetoed is known zero
+                        // delivery even if the OS reports fewer insertions.
+                        var allVetoed = receipt.Vetoed && receipt.Seen == events.Length && receipt.Passed == 0;
+                        if (!allVetoed && (inserted != events.Length || receipt.Seen != inserted)) throw new InvalidOperationException("input_refused");
+                        if (!gate.Input.CanInject(action.epoch)) throw new OperationCanceledException();
+                        if (!allVetoed && receipt.Passed != (1u << events.Length) - 1) throw new InvalidOperationException("input_refused");
+                        delivered = !allVetoed;
+                    }
+                })) throw new OperationCanceledException();
+                return delivered;
+            }
+        }
+
         private async Task PositionedMouse(DesktopAction action, DesktopObservation observation)
         {
-            var point = new System.Drawing.Point(observation.left + action.x, observation.top + action.y);
             await Task.Yield();
             while (true)
             {
@@ -376,13 +417,9 @@ namespace EightWest.Desktop
                     || rect.Right - rect.Left != observation.width || rect.Bottom - rect.Top != observation.height
                     || NativeMethods.GetDpiForWindow(foreground) != observation.dpi)
                     throw new OperationCanceledException();
-                if (ControlBar.PreparePointer(point)) break;
+                if (TryPositionedMouse(action, observation)) return;
                 await Task.Delay(15);
             }
-            // No await here: this UI thread cannot start bar capture between
-            // PreparePointer and Inject. Move and button/wheel events share one
-            // SendInput array, so physical movement cannot redirect the click.
-            Inject(action, PositionedMouseBatch(action, observation, SystemInformation.VirtualScreen));
         }
         internal static NativeMethods.Input KeyEvent(ushort code, bool up, bool unicode)
             => new NativeMethods.Input { Type = 1, Data = new NativeMethods.InputUnion {

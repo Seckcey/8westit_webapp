@@ -13,6 +13,8 @@ namespace EightWest.Desktop
         private string pressedEpoch;
         private bool pressed, cancelled;
         internal ControlBarMouse(ControlBar bar) { this.bar = bar; }
+        internal string ControlEpoch => bar.ControlEpoch;
+        internal bool PhysicalGesture => bar.PhysicalGesture;
 
         // null leaves the existing input policy in charge; true suppresses.
         internal bool? Filter(int message, Point point, bool injected, bool active, string epoch)
@@ -41,7 +43,7 @@ namespace EightWest.Desktop
                 {
                     var deliver = !cancelled && (capture != IntPtr.Zero || hit);
                     pressed = false; cancelled = false; pressedWindow = pressedCapture = IntPtr.Zero; pressedEpoch = null;
-                    bar.PhysicalGesture = false;
+                    bar.EndPhysicalGesture(deliver);
                     return !deliver;
                 }
                 if (message == 0x0201) return true;
@@ -57,7 +59,7 @@ namespace EightWest.Desktop
             if (message == 0x0201)
             {
                 pressed = true; pressedWindow = window; pressedEpoch = epoch; pressedCapture = IntPtr.Zero;
-                bar.PhysicalGesture = true;
+                bar.BeginPhysicalGesture();
                 return false;
             }
             // A release without an owned press, wheels and other buttons

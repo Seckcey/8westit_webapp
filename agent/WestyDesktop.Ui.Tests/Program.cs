@@ -78,6 +78,10 @@ internal static class Program
                 return 0;
             }
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
+            if (args.Length == 2 && args[1] == "--pointer-boundary-baseline")
+            { PointerBoundaryCases.Reproduce(production); return 0; }
+            if (args.Length == 2 && args[1] == "--pointer-boundary")
+            { PointerBoundaryCases.Run(production); return 0; }
             if (args.Length == 3 && args[1] == "--existing")
             {
                 var existing = Assembly.LoadFrom(Path.GetFullPath(args[2])).GetType("Program", true);
@@ -87,7 +91,7 @@ internal static class Program
                 Console.WriteLine("PASS existing caption/restore/takeover focused methods on the isolated desktop.");
                 return 0;
             }
-            Geometry(); Chat(); Bar(); assertions += PositionedMouseCases.Run(production);
+            Geometry(); Chat(); Bar(); assertions += PositionedMouseCases.Run(production); assertions += PointerBoundaryCases.Run(production);
             Console.WriteLine("PASS " + assertions + " focused UI assertions on an isolated desktop; no physical-input acceptance claim.");
             return 0;
     }
@@ -219,6 +223,10 @@ internal static class Program
         var filter = Activator.CreateInstance(filterType, Hidden | BindingFlags.Public, null, new object[] { bar }, null);
         Func<int, Point, bool, bool, string, bool?> route = (message, point, injected, active, epoch)
             => (bool?)Call(filter, "Filter", message, point, injected, active, epoch);
+        // These policy-only calls do not post an actual UI message. Explicitly
+        // acknowledge simulated consumption; PointerBoundaryCases queues real
+        // private HWND messages and checks the pending interval separately.
+        Action consumedUp = () => Call(bar, "AcknowledgePhysicalRelease", bar, new MouseEventArgs(MouseButtons.Left, 1, 10, 10, 0));
         var inside = button.PointToScreen(new Point(10, 10)); var outside = target.PointToScreen(new Point(30, 30));
         Check(route(0x0201, outside, false, true, "a") == null, "outside press retains physical suppression");
         target.Capture = true;
@@ -236,7 +244,7 @@ internal static class Program
         button.Capture = true;
         Check(route(0x0200, outside, false, true, "a") == false, "owned capture keeps the gesture when pointer leaves bar");
         Check(route(0x0202, outside, false, true, "a") == false, "owned press receives its matching release through capture");
-        button.Capture = false;
+        button.Capture = false; consumedUp();
         Check(route(0x0200, outside, false, true, "a") == false, "ordinary motion remains possible after release without ending control");
         Check(route(0x020A, outside, false, true, "a") == null && route(0x0201, outside, false, true, "a") == null,
             "outside wheel and buttons still retain suppression while ordinary motion passes");
@@ -253,7 +261,7 @@ internal static class Program
         var grip = notice.PointToScreen(new Point(12, 12));
         route(0x0201, grip, false, true, "b"); notice.Capture = true;
         Check(route(0x0200, outside, false, true, "b") == false, "grip drag may leave bar while the owned control holds capture");
-        Check(route(0x0202, outside, false, true, "b") == false, "grip drag delivers release"); notice.Capture = false;
+        Check(route(0x0202, outside, false, true, "b") == false, "grip drag delivers release"); notice.Capture = false; consumedUp();
         // Exercise production Mouse/Keyboard with actual bar HWNDs and synthetic
         // hook structs. Bypassing constructor avoids installing hooks/watchdog.
         var gateType = production.GetType("EightWest.Desktop.SessionGate", true);
@@ -272,7 +280,7 @@ internal static class Program
             Check(callback(outside, 0x0200) == 0 && (bool)input.GetType().GetProperty("Active").GetValue(input),
                 "hook policy passes ordinary outside motion and keeps the lease active; not a hardware movement test");
             Check(callback(inside, 0x0201) == 0, "actual hook passes owned button press"); button.Capture = true;
-            Check(callback(inside, 0x0202) == 0, "actual hook passes owned button release"); button.Capture = false;
+            Check(callback(inside, 0x0202) == 0, "actual hook passes owned button release"); button.Capture = false; consumedUp();
             Marshal.StructureToPtr(new KeyboardData { Key = 0x1b }, memory, false);
             Check(((IntPtr)Call(hook, "Keyboard", 0, new IntPtr(0x0100), memory)).ToInt32() == 1
                 && !(bool)input.GetType().GetProperty("Active").GetValue(input), "Escape still immediately releases the synthetic input lease");
@@ -287,7 +295,7 @@ internal static class Program
         Check(!preparePoint(inside), "a captured button blocks task pointer input");
         route(0x0202, inside, false, true, "c");
         Check(!preparePoint(inside), "capture still protects the queued release after the hook has passed it");
-        button.Capture = false;
+        button.Capture = false; consumedUp();
         var focus = GetFocus();
         Check(preparePoint(inside) && !bar.Bounds.Contains(inside), "released bar moves clear of the exact task point before a mouse batch");
         Check(GetFocus() == focus, "clearing a task point does not steal focus");

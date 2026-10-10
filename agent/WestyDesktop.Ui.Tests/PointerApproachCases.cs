@@ -193,7 +193,8 @@ internal static class PointerApproachCases
     {
         if (code < 0) return CallNextHookEx(mouseHook, code, message, data);
         var value = (MouseData)Marshal.PtrToStructure(data, typeof(MouseData));
-        var ours = (value.Flags & 1) != 0 && (value.Extra.ToUInt64() == Carrier || (value.Extra.ToUInt64() == NativeTag && sendingNative));
+        var tag = value.Extra.ToUInt64();
+        var ours = (value.Flags & 1) != 0 && (tag == Carrier || ((tag == NativeTag || tag >> 32 == NativeTag) && sendingNative));
         if (!ours) { Interrupt("outside mouse activity; fixture stopped without suppressing it"); return CallNextHookEx(mouseHook, code, message, data); }
         if (GetForegroundWindow() != target.Handle || interrupted != null) { Interrupt("owned input lost foreground"); return new IntPtr(1); }
         if (value.Extra.ToUInt64() == Carrier)
