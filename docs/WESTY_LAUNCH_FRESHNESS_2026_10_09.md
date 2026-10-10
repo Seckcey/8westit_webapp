@@ -43,8 +43,16 @@ original aged inventory, then calls the real native connection operation during
 the reviewer callback. The isolated before/after reproduction retained identical
 inventory and live task state; only fresh presence removed that refusal. Stale
 presence still refuses. This is fixture evidence, not a full database pass.
-Hosted Windows launch run `38025240262` passed the original source candidate;
-full hosted database validation of the corrected final head remains pending.
+Hosted Windows launch run `38025240262` passed the original source candidate.
+The corrected head `e6bb46b8` subsequently passed hosted database/repository run
+`38025831806` and Windows launch run `38025831823`. These results apply to that
+reviewed source head; they do not establish installation or laptop acceptance.
+
+The separate fixed backend repairs were deployed on October 9: Milepost
+`f7522b44` through run `38027103894`, and Safeharbor `9d1c23c2` through its existing
+receiver. Both application routes returned HTTP 200 and Safeharbor reporting
+was restored with its original delivery evidence. Those deployed repairs do
+not include this pending launch-freshness change or a new native package.
 
 The separate control-bar placement, connection-renewal and typing investigations
 retain their own claims and evidence. They are not included in this source slice.
