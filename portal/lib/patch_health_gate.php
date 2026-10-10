@@ -10,8 +10,8 @@
  *
  * DEFAULT OFF, fail-closed: the gate exists only when config.php `patch.rollout_health_gate` is
  * present with `enabled => true`. Absent/malformed config parses to null → the cron's advance
- * behaviour is byte-identical to before this slice. The gate only ever HOLDS a promotion (checked
- * again next tick); it never halts, rolls back, or mutates state — the existing max_failure_pct
+ * decisions are unchanged. The gate only ever HOLDS a promotion (checked
+ * again next tick); it never halts, rolls back, or changes rollout state — the existing max_failure_pct
  * auto-halt and the manual recourse are unchanged.
  */
 declare(strict_types=1);
@@ -54,4 +54,58 @@ function mp_ring_gate_verdict(array $gcfg, array $severities): array
         return ['blocked' => true, 'reason' => "$other active alert(s) on this ring"];
     }
     return ['blocked' => false, 'reason' => ''];
+}
+
+/** Decode only our bounded audit payload; legacy/malformed evidence is not a hold. */
+function mp_ring_gate_observation_decode(int $rolloutId, string $detail): ?array
+{
+    $prefix = "rollout#$rolloutId ";
+    if (!str_starts_with($detail, $prefix)) return null;
+    $event = json_decode(substr($detail, strlen($prefix)), true);
+    if (!is_array($event) || !in_array($event['state'] ?? null, ['held', 'released'], true)) return null;
+    foreach (['ring', 'ring_started_at', 'started_at', 'observed_at', 'reason'] as $key) {
+        if (!isset($event[$key]) || !is_string($event[$key])) return null;
+    }
+    foreach (['started_at', 'observed_at'] as $key) {
+        $ts = strtotime($event[$key] . ' UTC');
+        if ($ts === false || gmdate('Y-m-d H:i:s', $ts) !== $event[$key]) return null;
+    }
+    if ($event['started_at'] > $event['observed_at']) return null;
+    return $event;
+}
+
+/** Display evidence only. A ring start identifies an episode; it is NEVER its hold start. */
+function mp_ring_gate_observation_next(?array $previous, array $rollout, string $ring, array $verdict, string $observedAt): ?array
+{
+    $sameHold = $previous !== null && $previous['state'] === 'held'
+        && $previous['ring'] === $ring
+        && $previous['ring_started_at'] === (string)($rollout['ring_started_at'] ?? '');
+    if (!$verdict['blocked'] && !$sameHold) return null;
+    $state = $verdict['blocked'] ? 'held' : 'released';
+    $reason = $verdict['blocked'] ? (string)$verdict['reason'] : 'Promotion is no longer held at the existing advance point.';
+    if ($sameHold && $state === 'held' && $previous['reason'] === $reason) return null;
+    return [
+        'state' => $state, 'ring' => $ring,
+        'ring_started_at' => (string)($rollout['ring_started_at'] ?? ''),
+        'started_at' => $sameHold ? $previous['started_at'] : $observedAt,
+        'observed_at' => $observedAt, 'reason' => $reason,
+    ];
+}
+
+/** Last recorded decision, not a new health evaluation or authority to promote. */
+function mp_ring_gate_observation_view(?array $latest, array $rollout, int $nowTs): array
+{
+    if ($latest === null) return ['state' => 'not_recorded', 'held' => false, 'started_at' => null, 'age_seconds' => null, 'reason' => '', 'action' => 'Hold start is unknown until a health-gate decision is recorded.'];
+    $held = $latest['state'] === 'held' && ($rollout['status'] ?? '') === 'running'
+        && $latest['ring'] === (string)($rollout['current_ring'] ?? '')
+        && $latest['ring_started_at'] === (string)($rollout['ring_started_at'] ?? '');
+    $end = $held ? $nowTs : strtotime($latest['observed_at'] . ' UTC');
+    return [
+        'state' => $held ? 'held' : ($latest['state'] === 'released' ? 'released' : 'inactive'),
+        'held' => $held, 'started_at' => $latest['started_at'],
+        // A paused/stopped/advanced plan has no current hold age. Its evidence remains in history.
+        'age_seconds' => ($held || $latest['state'] === 'released') ? max(0, $end - strtotime($latest['started_at'] . ' UTC')) : null,
+        'reason' => $latest['reason'], 'recorded_at' => $latest['observed_at'],
+        'action' => $held ? 'Review active alerts for this stage. Acknowledging an alert does not clear it. The existing health gate checks again on the next rollout tick.' : 'No current hold is asserted by this record. Review the plan status and retained history.',
+    ];
 }
