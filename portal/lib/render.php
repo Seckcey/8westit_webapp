@@ -178,6 +178,7 @@ function mp_nav_active(): string
         'terminal.php' => 'clients.php', 'computers.php' => 'clients.php',
         'client.php' => 'clients.php',
         'security.php' => 'bitdefender.php',
+        'westy_diag.php' => 'westy.php', 'westy_queue.php' => 'westy.php',
         'deploy.php' => 'clients.php', 'enroll-keys.php' => 'clients.php',
         'client_report.php' => 'reports.php',
         'automation_review.php' => 'automation.php', 'automation_closeout.php' => 'automation.php',
@@ -410,6 +411,7 @@ function layout_header(
     <?php mp_nav_link('reports.php', 'reports', 'Reports', $mpActive); ?>
     <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)): ?>
       <?php mp_nav_link('bitdefender.php', 'security', 'Bitdefender', $mpActive); ?>
+      <?php mp_nav_link('westy.php', 'assistant', 'Westy', $mpActive); ?>
     <?php endif; ?>
     <?php $mpAdvancedPages = ['noc.php', 'baselines.php', 'alerts.php', 'patches.php', 'software.php', 'network.php', 'android_devices.php', 'automation.php', 'automation_assistant.php', 'users.php', 'tenants.php', 'policies.php', 'audit_trail.php']; ?>
     <details class="nav-advanced"<?= in_array($mpActive, $mpAdvancedPages, true) ? ' open' : '' ?>>
