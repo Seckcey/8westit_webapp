@@ -96,8 +96,14 @@ namespace EightWest.Agent
                 // Inspect BEFORE changing the parent DACL: Windows may propagate that change to
                 // existing unprotected children and hide a prior unsafe inherited grant. Revoking
                 // an ACE would not revoke a handle acquired while that repair cache was writable.
-                if (Directory.Exists(root)) CheckDirectory(root,false);
-                else if (File.Exists(root)) throw new IOException("package_cache_collision");
+                try {
+                    // Exists follows the target and can miss a broken reparse point. Inspect the
+                    // entry itself before changing its parent's inheritable security descriptor.
+                    var attributes = File.GetAttributes(root);
+                    Require((attributes & FileAttributes.Directory) != 0 && (attributes & FileAttributes.ReparsePoint) == 0);
+                    CheckDirectory(root,false);
+                } catch (FileNotFoundException) { }
+                catch (DirectoryNotFoundException) { }
                 Directory.SetAccessControl(vendor,NewAcl());
             } else Directory.CreateDirectory(vendor,NewAcl());
             CheckDirectory(vendor,false);
