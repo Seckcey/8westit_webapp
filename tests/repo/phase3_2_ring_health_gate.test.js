@@ -2,9 +2,9 @@
 /**
  * Phase 3.2 slice — health-gated ring promotion guard.
  *
- * Runs the hermetic gate suite (portal/tests/patch_health_gate_test.php — pure, DB-FREE) in CI,
+ * Runs the hermetic gate suite (pure decisions + synthetic SQLite audit/tick fixtures) in CI,
  * and statically pins the safety posture: DEFAULT OFF (gated on a fail-closed parsed config), the
- * gate can only HOLD a promotion at the single ring-advance point (never halt, never mutate,
+ * gate can only HOLD a promotion at the single ring-advance point (never halt, never change rollout state,
  * never touch targets/jobs), the max_failure_pct auto-halt is untouched, and the sample config
  * ships the example commented out.
  */
@@ -13,6 +13,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const vm = require('node:vm');
 const { REPO_ROOT } = require('./_helpers');
 
 const IN_CI = process.env.GITHUB_ACTIONS === 'true';
@@ -51,7 +52,7 @@ test('the cron gate is default-off, hold-only, and placed at the single advance 
   assert.match(CRON, /\$gcfg = mp_ring_gate_config\(cfg\('patch', \[\]\)\)/, 'the cron must parse config through the pure lib');
   assert.match(CRON, /if \(\$gcfg !== null && \$total > 0\) \{/, 'the gate must be config-gated (absent = byte-identical)');
   assert.match(CRON, /promotion HELD by health gate/, 'a held promotion must be logged honestly');
-  // Hold-only: the gate block must contain no writes — it reads severities and returns.
+  // Hold-only: the gate records display evidence but cannot change rollout/target/job state.
   const gateBlock = CRON.slice(CRON.indexOf('mp_ring_gate_config'), CRON.indexOf('promotion HELD'));
   for (const forbidden of [/UPDATE\s/i, /INSERT\s/i, /DELETE\s/i, /status='halted'/]) {
     assert.doesNotMatch(gateBlock, forbidden, 'the gate may only HOLD — it must not write or halt');
@@ -61,8 +62,51 @@ test('the cron gate is default-off, hold-only, and placed at the single advance 
   assert.match(CRON, /al\.status IN \('open','acked'\)/, 'the gate must consider ACTIVE alerts (open + acked)');
 });
 
+test('observation is tenant-bound audit evidence and the UI cannot override promotion', () => {
+  const patch = readN('portal/lib/patch.php');
+  const data = readN('portal/public/patches_data.php');
+  const ui = readN('portal/public/patches.php');
+  assert.match(patch, /audit_log WHERE tenant_id=\? AND action='patch_rollout_health_gate' AND detail LIKE \? ORDER BY id DESC LIMIT 20/);
+  assert.match(patch, /mp_audit_write\(\$pdo, tenant_require\(\), null, null, 'patch_rollout_health_gate', \$detail, '', true\)/);
+  assert.match(CRON, /if \(\$verdict\['blocked'\]\) \{\s*patch_rollout_health_observe[\s\S]*?promotion HELD[\s\S]*?return;/);
+  const release = CRON.indexOf("['blocked' => false, 'reason' => '']");
+  assert.ok(release > CRON.indexOf('promotion HELD') && release < CRON.indexOf('$next = (string)$rings'), 'release evidence only at existing promotion');
+  assert.match(data, /'health_gate'\s*=> patch_rollout_health_view/);
+  assert.match(ui, /Held for health/);
+  assert.match(ui, /first observed/);
+  assert.match(ui, /Health-gate history unavailable; current hold state is unknown/);
+  assert.match(ui, /if \(ro.status === 'running' && !gate.held\)/, 'maintenance-window note must not obscure health hold');
+  assert.doesNotMatch(ui, /innerHTML/, 'audit reasons must render as text');
+  assert.doesNotMatch(ui, /action: ['"](?:unhold|override|health_gate)/, 'no new health override action');
+});
+
 test('the sample config ships the gate OFF (commented example only)', () => {
   assert.match(SAMPLE, /'rollout_health_gate' =>/, 'the sample must document the gate');
   const line = SAMPLE.split('\n').find((l) => l.includes("'rollout_health_gate' =>"));
   assert.ok(line && /^\s*\/\//.test(line), 'the gate example must be COMMENTED OUT — absent = OFF is the shipped default');
+});
+
+test('actual rollout renderer shows held evidence, unknown state and retained history safely', () => {
+  const ui = readN('portal/public/patches.php');
+  const render = ui.slice(ui.indexOf('function renderRollouts()'), ui.indexOf('function renderSchedules()'));
+  const el = (tag, cls, text = '') => ({tag, cls, textContent: text, children: [], appendChild(child) { this.children.push(child); }});
+  const root = el('div');
+  const ro = { name: 'Synthetic plan', status: 'running', scope_label: 'Synthetic tenant', current_ring: 'canary', ring_order: ['canary', 'early'], progress: {verified: 1}, total: 1, window_resolvable: false };
+  const context = { el, $: () => root, ADMIN: false, RO_STATUS_TAG: {}, stageLbl: x => x, data: {rollouts: []} };
+  vm.createContext(context); vm.runInContext(render, context);
+  const flatten = node => [node.textContent, ...node.children.flatMap(flatten)].join(' ');
+  const draw = gate => { root.children = []; context.data.rollouts = [{...ro, health_gate: gate}]; context.renderRollouts(); return flatten(root); };
+  const reason = '<img src=x onerror=alert(1)> 2 active critical alert(s)';
+  const history = [{state: 'held', ring: 'canary', observed_at: '2026-10-10 12:00:00', started_at: '2026-10-10 12:00:00', reason}];
+  let text = draw({held: true, state: 'held', reason, age_seconds: 300, started_at: '2026-10-10 12:00:00', action: 'Review active alerts.', history});
+  assert.match(text, /Held for health/); assert.match(text, /Observed for 5 min/);
+  assert.ok(text.includes(reason), 'reason is literal text, never interpreted HTML');
+  assert.match(text, /Health-gate history/); assert.match(text, /Review alerts/);
+  assert.doesNotMatch(text, /No matching maintenance window/);
+  text = draw({held: false, state: 'inactive', history});
+  assert.doesNotMatch(text, /Held for health|Observed for/); assert.match(text, /Health-gate history/);
+  text = draw({held: false, state: 'unavailable', history: []});
+  assert.match(text, /current hold state is unknown/);
+  text = draw({held: false, state: 'not_recorded', history: []});
+  assert.match(text, /any earlier hold start is unknown/);
 });

@@ -1,6 +1,6 @@
 <?php
 /**
- * Phase 3.2 — health-gated ring promotion: portal unit tests. CLI only. HERMETIC and DB-FREE.
+ * Phase 3.2 — health-gated ring promotion: hermetic decisions and synthetic SQLite audit/tick tests.
  *
  *   php portal/tests/patch_health_gate_test.php
  *
@@ -48,6 +48,115 @@ $v2 = mp_ring_gate_verdict($any, ['warning']);
 t('D: a single warning holds in any mode', $v2['blocked'] === true && strpos($v2['reason'], '1 active alert') === 0);
 $v3 = mp_ring_gate_verdict($any, ['critical', 'warning']);
 t('D: criticals still reported as criticals in any mode', $v3['blocked'] === true && strpos($v3['reason'], '1 active critical') === 0);
+
+/* Observations cannot invent a start or turn retained history into an active hold. */
+$ro = ['id'=>42, 'status'=>'running', 'current_ring'=>'canary', 'ring_started_at'=>'2026-10-01 00:00:00'];
+$first = mp_ring_gate_observation_next(null, $ro, 'canary', $v, '2026-10-10 12:00:00');
+t('E: hold start is actual observation, never ring start', $first['started_at'] === '2026-10-10 12:00:00');
+t('E: repeated same verdict is deduplicated', mp_ring_gate_observation_next($first, $ro, 'canary', $v, '2026-10-10 12:01:00') === null);
+$changed = mp_ring_gate_observation_next($first, $ro, 'canary', $v2, '2026-10-10 12:02:00');
+t('E: reason changes retain first observed start', $changed['started_at'] === $first['started_at'] && $changed['reason'] === $v2['reason']);
+$view = mp_ring_gate_observation_view($changed, $ro, strtotime('2026-10-10 12:05:00 UTC'));
+t('E: held age and recovery guidance are truthful', $view['held'] && $view['age_seconds'] === 300 && str_contains($view['action'], 'Acknowledging'));
+$released = mp_ring_gate_observation_next($changed, $ro, 'canary', ['blocked'=>false, 'reason'=>''], '2026-10-10 12:06:00');
+$view = mp_ring_gate_observation_view($released, $ro, strtotime('2026-10-10 14:00:00 UTC'));
+t('E: release freezes episode duration, never asserts active hold', !$view['held'] && $view['age_seconds'] === 360);
+$again = mp_ring_gate_observation_next($released, $ro, 'canary', $v, '2026-10-10 12:07:00');
+t('E: a later hold starts a new episode', $again['started_at'] === '2026-10-10 12:07:00');
+foreach (['paused','halted','completed'] as $status) {
+    $view = mp_ring_gate_observation_view($first, array_replace($ro, ['status'=>$status]), time());
+    t("E: $status preserves evidence without asserting current hold/age", !$view['held'] && $view['age_seconds'] === null && $view['started_at'] === $first['started_at']);
+}
+t('E: changed ring does not inherit hold', !mp_ring_gate_observation_view($first, array_replace($ro, ['current_ring'=>'early']), time())['held']);
+t('E: no history means unknown start/age, not clear health', mp_ring_gate_observation_view(null, $ro, time())['started_at'] === null && mp_ring_gate_observation_view(null, $ro, time())['state'] === 'not_recorded');
+t('E: malformed or foreign record rejected', mp_ring_gate_observation_decode(42, 'rollout#43 {}') === null && mp_ring_gate_observation_decode(42, 'rollout#42 {') === null);
+$detail = 'rollout#42 ' . json_encode($first);
+t('E: bounded audit round trip', strlen($detail) < 512 && mp_ring_gate_observation_decode(42, $detail) === $first);
+$bad = $first; $bad['started_at'] = '2026-02-31 00:00:00';
+t('E: invalid timestamp cannot invent age', mp_ring_gate_observation_decode(42, 'rollout#42 ' . json_encode($bad)) === null);
+
+/* Exercise actual patch audit adapters and locked tick against synthetic rows only.
+   Extract named functions to avoid bootstrapping real config, sessions, cron or databases. */
+if (!extension_loaded('pdo_sqlite')) { fwrite(STDERR, "pdo_sqlite required for health observation tests\n"); exit(2); }
+$bootstrap = file_get_contents(dirname(__DIR__) . '/lib/bootstrap.php');
+$start = strpos($bootstrap, 'function mp_audit_has_tenant_column(');
+$end = strpos($bootstrap, 'function audit(', $start);
+eval(substr($bootstrap, $start, $end - $start));
+$patch = file_get_contents(dirname(__DIR__) . '/lib/patch.php');
+$start = strpos($patch, 'function patch_rollout_health_history(');
+$end = strpos($patch, 'function patch_rollout_schedules_list(', $start);
+eval(substr($patch, $start, $end - $start));
+$cron = file_get_contents(dirname(__DIR__) . '/cron/patch_rollout.php');
+$start = strpos($cron, 'function patch_rollout_tick(');
+$end = strpos($cron, 'function patch_target_step(', $start);
+eval(substr($cron, $start, $end - $start));
+$testTenant = 1; $testConfig = [];
+function tenant_require(): int { return $GLOBALS['testTenant']; }
+function tenant_prepare(PDO $pdo, string $sql): PDOStatement { return $pdo->prepare($sql); }
+function tenant_query(PDO $pdo, string $sql, array $bind): PDOStatement { $st=$pdo->prepare($sql); $st->execute($bind); return $st; }
+function cfg(string $key, mixed $default): mixed { return $GLOBALS['testConfig']; }
+function patch_ring_agents(array $ro, string $ring): array { return []; }
+function patch_target_step(PDO $pdo, array $ro, array $target, int $now): void { /* already verified fixture */ }
+function mp_feature_config_scope(mixed $cfg): array { return []; }
+function mp_feature_scoped_clients(PDO $pdo, array $scope, int $tenant): ?array { return null; }
+class HealthFixturePDO extends PDO {
+    public function prepare(string $query, array $options = []): PDOStatement|false { return parent::prepare(str_replace(' FOR UPDATE', '', $query), $options); }
+}
+$pdo = new HealthFixturePDO('sqlite::memory:');
+$pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$pdo->exec('CREATE TABLE audit_log (id INTEGER PRIMARY KEY, tenant_id INTEGER, user_id INTEGER, agent_id INTEGER, action TEXT, detail TEXT, ip TEXT)');
+$pdo->exec('CREATE TABLE patch_rollouts (id INTEGER PRIMARY KEY, tenant_id INTEGER, status TEXT, current_ring TEXT, ring_started_at TEXT)');
+$pdo->exec('CREATE TABLE patch_rollout_targets (id INTEGER PRIMARY KEY, rollout_id INTEGER, agent_id INTEGER, ring TEXT, state TEXT)');
+$pdo->exec('CREATE TABLE alerts (agent_id INTEGER, severity TEXT, status TEXT)');
+$pdo->exec("INSERT INTO patch_rollouts VALUES (42,1,'running','canary','2026-10-01 00:00:00')");
+$pdo->exec("INSERT INTO patch_rollout_targets VALUES (1,42,99,'canary','verified')");
+$pdo->exec("INSERT INTO alerts VALUES (99,'critical','open')");
+$ro += ['ring_order'=>'["canary","early"]', 'advance_after_min'=>0, 'max_failure_pct'=>20];
+$testConfig = ['rollout_health_gate'=>['enabled'=>true]];
+$failures=0; $lines=[]; $line=static function(string $s) use (&$lines): void { $lines[]=$s; };
+$now=gmdate('Y-m-d H:i:s'); $nowTs=strtotime($now.' UTC');
+$pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failures); $pdo->commit();
+t('F: actual blocked tick records hold without promotion', $pdo->query('SELECT current_ring FROM patch_rollouts')->fetchColumn() === 'canary' && patch_rollout_health_view($pdo,$ro,$nowTs)['held']);
+$pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failures); $pdo->commit();
+t('F: actual repeated tick does not flood audit', (int)$pdo->query('SELECT COUNT(*) FROM audit_log')->fetchColumn() === 1);
+$pdo->exec("UPDATE alerts SET severity='warning'");
+$testConfig['rollout_health_gate']['block_on']='any';
+$pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failures); $pdo->commit();
+$history=patch_rollout_health_view($pdo,$ro,$nowTs);
+t('F: actual reason change retained with same start', count($history['history']) === 2 && str_contains($history['reason'],'active alert(s)') && $history['history'][0]['started_at'] === $history['history'][1]['started_at']);
+$pdo->exec("UPDATE alerts SET status='acked'");
+$pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failures); $pdo->commit();
+t('F: acknowledged alert still holds', $pdo->query('SELECT current_ring FROM patch_rollouts')->fetchColumn() === 'canary');
+$pdo->exec("UPDATE alerts SET status='closed'");
+$pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failures); $pdo->commit();
+$history=patch_rollout_health_view($pdo,$ro,$nowTs);
+t('F: actual clear tick promotes and retains release+hold history', $pdo->query('SELECT current_ring FROM patch_rollouts')->fetchColumn() === 'early' && $history['state'] === 'released' && count($history['history']) === 3);
+$testTenant=2;
+t('F: other tenant cannot read hold evidence', patch_rollout_health_view($pdo,$ro,$nowTs)['state'] === 'not_recorded');
+$testTenant=1;
+$pdo->exec("CREATE TRIGGER refuse_health_audit BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT,'fixture audit refusal'); END");
+$pdo->exec("UPDATE patch_rollouts SET current_ring='canary'");
+$pdo->exec("UPDATE alerts SET status='open',severity='critical'");
+$pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failures); $pdo->commit();
+t('F: audit write refusal still holds on the original verdict', $pdo->query('SELECT current_ring FROM patch_rollouts')->fetchColumn() === 'canary' && (int)$pdo->query('SELECT COUNT(*) FROM audit_log')->fetchColumn() === 3);
+$pdo->exec('DROP TRIGGER refuse_health_audit');
+$pdo->exec("UPDATE patch_rollouts SET current_ring='canary'");
+$pdo->exec("UPDATE alerts SET status='open',severity='critical'");
+$testConfig=[];
+$pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failures); $pdo->commit();
+t('F: default-off still promotes despite critical alerts', $pdo->query('SELECT current_ring FROM patch_rollouts')->fetchColumn() === 'early');
+$pdo->exec("UPDATE patch_rollouts SET current_ring='canary'");
+$pdo->exec("UPDATE patch_rollout_targets SET state='failed'");
+$testConfig=['rollout_health_gate'=>['enabled'=>true]];
+$pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failures); $pdo->commit();
+t('F: failure threshold still halts before health gate', $pdo->query('SELECT status FROM patch_rollouts')->fetchColumn() === 'halted');
+$pdo->exec('DROP TABLE audit_log');
+t('F: unavailable audit is reported as unknown, not healthy', patch_rollout_health_view($pdo,$ro,$nowTs)['state'] === 'unavailable');
+$pdo->exec("UPDATE patch_rollouts SET status='running',current_ring='canary'");
+$pdo->exec("UPDATE patch_rollout_targets SET state='verified'");
+$pdo->exec("UPDATE alerts SET status='closed'");
+$pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failures); $pdo->commit();
+t('F: audit outage does not add a promotion guard', $pdo->query('SELECT current_ring FROM patch_rollouts')->fetchColumn() === 'early');
 
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 3.2 HEALTH-GATE TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }
