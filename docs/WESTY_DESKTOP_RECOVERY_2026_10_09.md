@@ -71,9 +71,12 @@ pending. A single subsequent laptop browser request at 23:58:38.944 UTC reached
 window inventory and Chrome selection. Its executed selection receipt recorded
 post_observation_unavailable with the specific observation reason
 controller_surface. The server completed the response and stopped the task at
-23:59:22, while the UI still displayed Select window / Working at 00:06:17.675.
-These are distinct failures under the same repair assignment; this native slice
-does not claim to correct either of them.
+23:59:22. Accessibility reported Select window / Working at 00:06:17.675, but a
+visual comparison at 00:16:05.763 showed connected status, the composer and Send
+arrow, with no active-control or Stop warning, while accessibility still reported
+the old pending state. That stale accessibility view does not establish a stuck
+Companion UI or leaked control. The actual browser receipt/recovery defect is
+under the same repair assignment; this native slice does not claim to correct it.
 
 The browser's historical provider request did not retain its offered
 tool names, so browser failure attribution remains open. Safeharbor's separately
