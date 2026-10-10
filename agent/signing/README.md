@@ -12,10 +12,13 @@ client, and a successful signing run never authorizes rollout.
 The [1.26.17 release record](../../docs/WESTY_PRIVATE_1_26_17.md) describes the
 reviewed typing, launch and control-bar repairs, paired backend deployment,
 fresh connection evidence and outstanding installed acceptance. The immutable
-native candidate is `bae174d40683238b9841c6bcec974b5d45d3c2d0`. The temporary
-MAIN signing window ends at 2026-10-10 09:22:27 UTC; actual signing still requires
-the exact reviewed main commit and the existing private workflow checks.
-No fleet rollout is authorized.
+native candidate is `bae174d40683238b9841c6bcec974b5d45d3c2d0`. Private signing
+run `38035081595` succeeded on 2026-10-10 at 07:41:46 UTC from trusted main
+`bca25a5dd750c8c59a68c9c74de00de2f8a92699`. MAIN independently verified the
+downloaded MSI, signatures, source archives and all 11 extracted payloads.
+The accompanying policy closes the four temporary authorization fields; every
+other source and trust pin is preserved. Installation and actual Westy browser
+and Notepad acceptance remain pending. No fleet rollout is authorized.
 
 ## Historical corrective candidate: Full 1.26.16
 

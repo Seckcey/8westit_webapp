@@ -6,8 +6,11 @@ The current [private Full 1.26.17 candidate](WESTY_PRIVATE_1_26_17.md) combines
 the reviewed typing, launch and control-bar repairs with the separately deployed
 Milepost/Safeharbor backend pair. MAIN's fresh 07:22:27 UTC backend attestation
 records real successful provider/service probes, unchanged material approval,
-account bindings, schema and cleanup evidence. The source-bound signing window
-expires at 09:22:27 UTC. This is preparation, not a signed or installed result.
+account bindings, schema and cleanup evidence. Private signing run `38035081595`
+succeeded at 07:41:46 UTC. MAIN independently verified the downloaded package
+and all 11 extracted payloads. The accompanying policy closes the four temporary
+signing fields while preserving the source and trust pins. Installation and
+actual browser/Notepad acceptance remain pending; no fleet rollout is authorized.
 
 ## Prior Full 1.26.16
 

@@ -61,8 +61,39 @@ SHA-256 `95ec012ba16b86d3fb5282faf6260789dc061120b16f01037c9a204e74869141`.
 The raw Milepost helper retains its historical source labels; its 13 file pins
 and successful connection evidence are distinguished from the separately
 verified current deployment. Safeharbor's 17 file pins match the new backend.
-The private signing authorization expires at 09:22:27 UTC and must be closed
-after the reviewed run. Original human approval times have not been changed.
+The private signing authorization was issued for 07:22:27-09:22:27 UTC. The
+accompanying closure restores `signingAuthorized=false` and sets
+`executionApproval`, `backendReadyReceipt` and `expiresAtUtc` to null after the
+successful reviewed run. Every other policy value is unchanged. Original human
+approval times have not been changed.
+
+## Signed private package
+
+[Private signing run 38035081595](https://github.com/Seckcey/8westit_webapp/actions/runs/38035081595)
+completed successfully at 2026-10-10 07:41:46 UTC. Its trusted main was
+`bca25a5dd750c8c59a68c9c74de00de2f8a92699`, the normal squash of reviewed PR #683.
+All selected PR checks passed, including full CI `38034298884`, Windows launch
+`38034298984` and mobile `38034298864`. Existing path selection skipped the
+broader native suites; those are not represented as hosted passes.
+
+MAIN downloaded the private artifact and independently verified the following:
+
+| Item | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Full MSI 1.26.17.0 x64 | 116,924,416 | `45ee6a9e9f32e5246ffc7c349cf55d68314892e0835d9f747a8212e8e7c62d3e` |
+| Agent 1.26.17 | 530,744 | `6724b2bb56fab23d37df2b7e55e0d0957f2d4384cd01bee4d0b30317b3319969` |
+| Companion 0.1.13 | 2,003,768 | `3846bf0c24bff00996829ec210908c2a40b8012e34cdb67c1daf24b565a7679c` |
+
+All three signatures are valid and timestamped for `8 West Ventures, LLC`,
+certificate thumbprint `C8C4C3CFDC63199A463BB9F0EC8F534B09AEF4CE`. Both native
+product versions contain the exact selected source commit. All 11 extracted
+MSI payloads match the independently hashed build files. The pinned Codex
+runtime, notice files and both canonical source archives also match.
+The repository remains private. This proves the package, not installation or
+the requested browser and desktop behavior. The signing receipt's
+`installationAuthorized=false` means signing itself grants no installation
+authority; Frankie's later direct delegation separately authorizes the bounded
+update and focused laptop testing through the existing operator.
 
 ## Validation and acceptance boundary
 
