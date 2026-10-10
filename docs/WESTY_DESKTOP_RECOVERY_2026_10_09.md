@@ -232,3 +232,22 @@ passed. Evidence is retained under westy-desktop-availability-01a122ef/private-1
 Signing and delivery of this candidate remain pending. The unexplained later
 native_stop and its unknown click remain recorded separately and unchanged.
 
+The first hosted run of the newly added clock regression (38018276370,
+job 114113361393) failed because the ordinary-user reader was invoked by the
+hosted administrator. It returned observation_unavailable; the timestamp already
+matched the authenticated parent. Existing ordinary-user and elevated-token
+behavior is intentional. The same source worker is correcting only CI placement
+into the existing Users-only client harness, preserving the actual reader and
+launch assertions. This failed run is retained; a corrected hosted pass remains
+required before integration.
+
+MAIN's new backend review at 2026-10-10T02:55:36Z records the new native source
+separately from unchanged deployed backends. All 30 current runtime file pins
+match. Fresh read-only observations confirm the original material decision 62,
+current identity-service configuration, actor binding, schema state and actual
+cleanup health. The real prior provider probes keep their original 00:53:10Z and
+01:04:53Z timestamps; no new paid provider request or relabeled old attestation
+is claimed. A fresh root plan-only schema read returns T1, four rows and the
+unchanged content digest. Evidence is private under westy-12616-main. This review
+does not establish a working installed 1.26.16 browser or Notepad request.
+
