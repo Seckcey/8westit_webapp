@@ -20,12 +20,12 @@ function Policy {
     $p.executionApproval = [pscustomobject]@{approvedBy='synthetic reviewer';approvedAtUtc='2026-10-04T00:00:00Z';reference='synthetic exact review'}
     $p.backendReadyReceipt = [pscustomobject]@{kind='westy-private-backend-readiness';verifiedBy='codex:local:01a12151-7a43-7c02-893a-9f87ccbb8705';
         verifiedAtUtc='2026-10-04T00:00:00Z';evidenceReference=('sha256:'+('a'*64));evidenceSha256=('a'*64);
-        milepostSourceCommit='9dd51331b6c5916f31cad74c11a178f3cd791168';safeharborSourceCommit='4b1ff4fdf7efc4519f140de78f4d2cde6494c6bc'}
+        milepostSourceCommit='6ff48db4f5baf8e2a2baadb01e78bc820c490f52';safeharborSourceCommit='4b1ff4fdf7efc4519f140de78f4d2cde6494c6bc'}
     $p.expiresAtUtc = '2026-10-04T02:00:00Z'
     return $p
 }
 function Context {
-    return @{CandidateSha='9dd51331b6c5916f31cad74c11a178f3cd791168';ExpectedMainSha=('1'*40);
+    return @{CandidateSha='6ff48db4f5baf8e2a2baadb01e78bc820c490f52';ExpectedMainSha=('1'*40);
         RunSha=('1'*40);CurrentMainSha=('1'*40);EventName='workflow_dispatch';Ref='refs/heads/main';
         Repository='Seckcey/8westit_webapp';Confirmation='SIGN PRIVATE 8WV-FRANKIE ONLY';Now=[DateTimeOffset]'2026-10-04T01:00:00Z'}
 }
@@ -315,7 +315,7 @@ Check 'the production executable resolver cannot be replaced in policy and delta
 }
 Check 'exact 37 native paths with reviewed modes and installed-base ancestry pass' {
     $p=Policy; Assert-PrivateDelta $p (RawDelta $p) $p.milepost.ancestry
-    if (@($p.milepost.files | Where-Object { $_.newMode -cne '100644' -or !$_.path.StartsWith('agent/') }).Count -or @($p.milepost.files | Where-Object status -CEQ 'D').Count -ne 0 -or $p.milepost.ancestry.Count -ne 10 -or @($p.milepost.ancestry | Where-Object { ($_ -split ' ').Count -ne 2 }).Count) { throw 'Fixture lost the actual reviewed modes or installed-base ancestry.' }
+    if (@($p.milepost.files | Where-Object { $_.newMode -cne '100644' -or !$_.path.StartsWith('agent/') }).Count -or @($p.milepost.files | Where-Object status -CEQ 'D').Count -ne 0 -or $p.milepost.ancestry.Count -ne 11 -or @($p.milepost.ancestry | Where-Object { ($_ -split ' ').Count -ne 2 }).Count) { throw 'Fixture lost the actual reviewed modes or installed-base ancestry.' }
 }
 Check 'extra candidate path refused' { $p=Policy; Refuses { Assert-PrivateDelta $p (@(RawDelta $p)+':extra') $p.milepost.ancestry } }
 Check 'missing candidate path refused' { $p=Policy; Refuses { Assert-PrivateDelta $p @((RawDelta $p)[0..35]) $p.milepost.ancestry } }
@@ -329,7 +329,7 @@ Check 'missing parent from each reviewed installed-base commit refuses' {
         $a=@($p.milepost.ancestry); $a[$i]=($a[$i] -split ' ')[0]
         Refuses { Assert-PrivateDelta $p (RawDelta $p) $a }; $tested++
     }
-    if ($tested -ne 10) { throw 'Fixture must exercise every reviewed parent.' }
+    if ($tested -ne 11) { throw 'Fixture must exercise every reviewed parent.' }
 }
 Check 'both passive takeover sources must be absent from Git and the checkout' {
     $temporaryBase=[IO.Path]::GetFullPath([IO.Path]::GetTempPath())
@@ -427,13 +427,13 @@ Check 'backend freshness boundary measured independently of execution approval' 
 }
 function Proof {
     return [pscustomobject]@{mode='Production';signingProvider='ArtifactSigning';allVerified=$true;
-        buildCommitSha='9dd51331b6c5916f31cad74c11a178f3cd791168';artifacts=@([pscustomobject]@{
+        buildCommitSha='6ff48db4f5baf8e2a2baadb01e78bc820c490f52';artifacts=@([pscustomobject]@{
             filename='EightWestAgent.exe';sha256=('a'*64);fileSizeBytes=123;certificateThumbprint=('A'*40);
             signingProvider='ArtifactSigning';signatureDigestAlgorithm='SHA256';verificationResult='verified';
             timestampTimeUtc='2026-10-04T01:00:00Z';timestampAuthority='http://timestamp.acs.microsoft.com'})}
 }
 function Signature { return [pscustomobject]@{Status='Valid';TimestampPresent=$true;Publisher='8 West Ventures, LLC';Thumbprint=('A'*40)} }
-function ValidateProof($p,$s) { Assert-PrivateArtifactProof $p $s ('a'*64) 123 '9dd51331b6c5916f31cad74c11a178f3cd791168' 'EightWestAgent.exe' }
+function ValidateProof($p,$s) { Assert-PrivateArtifactProof $p $s ('a'*64) 123 '6ff48db4f5baf8e2a2baadb01e78bc820c490f52' 'EightWestAgent.exe' }
 Check 'synthetic actual signature and receipt agree' { ValidateProof (Proof) (Signature) }
 foreach ($case in @(@('sha256',('b'*64)),@('fileSizeBytes',124),@('certificateThumbprint',('B'*40)),@('signatureDigestAlgorithm','SHA1'),@('timestampTimeUtc',''),@('verificationResult','unknown'))) {
     Check "artifact refuses changed $($case[0])" { $p=Proof; $p.artifacts[0].($case[0])=$case[1]; Refuses { ValidateProof $p (Signature) } }

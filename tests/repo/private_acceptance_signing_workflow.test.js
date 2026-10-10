@@ -29,14 +29,14 @@ test('private authorization pins the complete reviewed source pair and defaults 
     const duration = Date.parse(policy.expiresAtUtc) - Date.parse(policy.executionApproval.approvedAtUtc);
     assert.ok(duration > 0 && duration <= 86400000);
   }
-  assert.equal(policy.candidateCommit, '9dd51331b6c5916f31cad74c11a178f3cd791168');
+  assert.equal(policy.candidateCommit, '6ff48db4f5baf8e2a2baadb01e78bc820c490f52');
   assert.equal(policy.baseCommit, 'd749cd03674e7a13982296f28c5155f323fd67e4');
   assert.equal(policy.variant, 'Full');
   assert.equal(policy.targetComputer, '8WV-FRANKIE');
   const { createHash } = require('node:crypto');
   const digest = lines => createHash('sha256').update(lines.join('\n') + '\n').digest('hex');
   const expected = {
-    milepost: [37, '5ba224ef8e06006ad6b9e542a04a198d43f83a75e1e87dab23179defe42b654f', '1a5a1809710c0d7233a80dabbbf4284075dafdac95c23a04609fac50f75041de', 'c4d96275ffe851c274b849ede4214eff4d3e0037b33f163ff3e7e1b02088c0f1'],
+    milepost: [37, '82aea5cfdd5fe63d5b07d7ee7799042884b60a91a3b20cc2d227ea4558743e2f', '2fce10e1f5d90fd26adf1418c12f39dc73e02ae74ce9cff941b44b6965d86fa8', 'cd1049e646c6c6f561635418466fcb6aa63bdfc5ce5161a6a9f5baa70c7f5805'],
     safeharbor: [16, 'e510a893b04a3987bf9d4c5fdb5237d37ec330ab2e5888689369877b2e63e72b', '1acaf340491cd4ad78e9213fe65fff5eb90f8b507883eb1a34d2a59f89c2a989', 'd9dd4071d55ec4295b5451bfff62e36381c0ee019ede8ad10e00dc1c8fcf7f36'],
   };
   for (const [name, [count, inventory, raw, ancestry]] of Object.entries(expected)) {
@@ -76,7 +76,7 @@ test('preflight has no signing identity and sign job repeats main-controlled adm
   assert.match(sign, /needs: preflight/);
   assert.match(sign, /environment: milepost-signing/);
   assert.equal((sign.match(/id-token: write/g) || []).length, 1);
-  assert.equal((executable.match(/ref: 9dd51331b6c5916f31cad74c11a178f3cd791168/g) || []).length, 2);
+  assert.equal((executable.match(/ref: 6ff48db4f5baf8e2a2baadb01e78bc820c490f52/g) || []).length, 2);
   assert.doesNotMatch(executable, /ref:.*inputs\.candidate/);
   assert.match(sign, /Revalidate immediately before OIDC[\s\S]*Test-PrivateAcceptanceCandidate[\s\S]*uses: azure\/login/);
   assert.match(sign, /Revalidate and build[\s\S]*Test-PrivateAcceptanceCandidate[\s\S]*build-templates\.ps1 -Variant Full -SigningMode Production/);

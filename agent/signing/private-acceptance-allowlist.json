@@ -8,20 +8,20 @@
   "backendReadyReceipt": null,
   "expiresAtUtc": null,
   "baseCommit": "d749cd03674e7a13982296f28c5155f323fd67e4",
-  "candidateCommit": "9dd51331b6c5916f31cad74c11a178f3cd791168",
+  "candidateCommit": "6ff48db4f5baf8e2a2baadb01e78bc820c490f52",
   "agentVersion": "1.26.18",
   "msiVersion": "1.26.18.0",
   "companionVersion": "0.1.14",
-  "nativeSourceArchiveSha256": "a5a638bbb3d9f10b68503326291700b1e7ed7a2e5c22afcba7a1bf4b08a5737e",
+  "nativeSourceArchiveSha256": "68f3326e9f56915ed38e6610c83e3a257eaa82cff3c519e40bcfdf280f060435",
   "milepost": {
     "repository": "https://github.com/Seckcey/8westit_webapp.git",
     "baseCommit": "d749cd03674e7a13982296f28c5155f323fd67e4",
-    "candidateCommit": "9dd51331b6c5916f31cad74c11a178f3cd791168",
+    "candidateCommit": "6ff48db4f5baf8e2a2baadb01e78bc820c490f52",
     "fileCount": 37,
-    "rawDeltaSha256": "1a5a1809710c0d7233a80dabbbf4284075dafdac95c23a04609fac50f75041de",
-    "ancestrySha256": "c4d96275ffe851c274b849ede4214eff4d3e0037b33f163ff3e7e1b02088c0f1",
-    "sourceArchiveSha256": "74a60e5e91749ec08f50188927c71b70ced6a55bfd7aa3fb0883ad848f561764",
-    "inventorySha256": "5ba224ef8e06006ad6b9e542a04a198d43f83a75e1e87dab23179defe42b654f",
+    "rawDeltaSha256": "2fce10e1f5d90fd26adf1418c12f39dc73e02ae74ce9cff941b44b6965d86fa8",
+    "ancestrySha256": "cd1049e646c6c6f561635418466fcb6aa63bdfc5ce5161a6a9f5baa70c7f5805",
+    "sourceArchiveSha256": "8f871d1a2a9e30a59e6a692aae428def695127891274985b6fe3510f8ef21d66",
+    "inventorySha256": "82aea5cfdd5fe63d5b07d7ee7799042884b60a91a3b20cc2d227ea4558743e2f",
     "ancestry": [
       "1bf070eee8a18d04f9c89472bf44eba148e4a6da d749cd03674e7a13982296f28c5155f323fd67e4",
       "663c2adca486ba843a37f8d9bfe2e15c94138ad1 1bf070eee8a18d04f9c89472bf44eba148e4a6da",
@@ -32,7 +32,8 @@
       "bae174d40683238b9841c6bcec974b5d45d3c2d0 834e51278af6528677fc16698126349331f3170b",
       "b1a3312b40b2fbf993030e4b12033256f8cb236a bae174d40683238b9841c6bcec974b5d45d3c2d0",
       "c321ce14e9321876a61661c7356fbd8426a081e4 b1a3312b40b2fbf993030e4b12033256f8cb236a",
-      "9dd51331b6c5916f31cad74c11a178f3cd791168 c321ce14e9321876a61661c7356fbd8426a081e4"
+      "9dd51331b6c5916f31cad74c11a178f3cd791168 c321ce14e9321876a61661c7356fbd8426a081e4",
+      "6ff48db4f5baf8e2a2baadb01e78bc820c490f52 9dd51331b6c5916f31cad74c11a178f3cd791168"
     ],
     "files": [
       {
@@ -71,9 +72,9 @@
         "oldMode": "100644",
         "newMode": "100644",
         "oldBlob": "a70c2d09f78d316ee1af08f889f28196b8b5fcce",
-        "newBlob": "39c22aa28b4e4a22112ba4fd5640ce40c498e2bb",
-        "bytes": 2033,
-        "sha256": "3d95736122196387e2dd7f64f1c61a8097f0039f75ff1ae9ebf44be6acab086b"
+        "newBlob": "3d2bfd1187d96c0c8fddcfc3956c980db513f0ee",
+        "bytes": 2118,
+        "sha256": "bb3c15b7696ef0bcaf0faaeba8fe59962e65e00adfd5935957cf786f811f40d0"
       },
       {
         "path": "agent/WestyDesktop.Tests/BrowserAddressRegressionCases.cs",
