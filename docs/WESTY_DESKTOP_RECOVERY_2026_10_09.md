@@ -1,5 +1,10 @@
 # Westy desktop read and connection recovery
 
+**Current acceptance: failed.** After installing private Full 1.26.15, Frankie
+reported that the browser did nothing and Notepad opened without entering text.
+The signed package and earlier source checks did not establish working desktop
+or browser control. The exact new failures are recorded below.
+
 Frankie's installed Full 1.26.14 failed browser and Notepad control. The exact
 Notepad task activated at 22:59:57 UTC on October 9 and stopped with
 connection_lost at 23:00:04, immediately after one native HTTP 503. No observation
@@ -150,4 +155,38 @@ after signing. The repository remains private. The accepted backup and existing
 held/unknown work remain unchanged. Installation and real browser/Notepad/control
 acceptance on 8WV-FRANKIE remain with Frankie; neither this signed artifact nor
 the separately demonstrated Codex controls establishes working Westy parity.
+
+## Owner's 1.26.15 failures, October 9 at 7:05-7:08 p.m. Pacific
+
+Passive laptop evidence confirmed signed Agent 1.26.15 and Companion 0.1.11
+files from 93cfa3dd, with both processes starting after installation. Their
+hashes matched the delivered package. This is disk identity and process evidence,
+not an independent measurement of the loaded image. No matching application-error
+event appeared in the bounded read; the optional Companion diagnostic log was
+absent and the ordinary-user connection could not read the protected Agent log.
+
+The browser task 469d0321107a9c8add5dcf8c81d4c4c6 selected Chrome and received
+controller_surface. The unavailable observation was consumed, and a stale
+inventory was refreshed. The fallback launch then passed the bare application
+name chrome and returned application_start_failed. There was no verified
+navigation, heading, information-link click or destination.
+
+The Notepad task 139244af97ccddeb3d5a12cee7c7adeb launched Notepad, selected its
+window and completed an initial click. Complete available observations carried
+timestamps approximately nine seconds older than their server completion times.
+The requested typing was refused as observation_stale. A fresh read followed;
+the later click 638322fa9974ac8695a2f87063302132 became unknown when a native_stop
+arrived at 7:07:39 p.m. Pacific. Whether that stop was an owner action remains
+unconfirmed. It is not evidence that the click executed, and it must not be
+replayed. A subsequent open reported desktop_upgrade_required despite the
+session's control_version 2; that message does not prove the installed binary
+needed an upgrade.
+
+The actual provider-boundary records offered all six desktop control tools
+throughout both active tasks. Availability changed to inactive only after the
+stop. Retained evidence is in westy-12615-main/owner-failed-*; Safeharbor turns
+53 and 54 and session 9e5efc559ba6769a9238eef8fa328ac4 identify these attempts.
+These are distinct from the historical 1.26.14 failures above. The same sole
+Astra Max worker owns the demonstrated native clock and executable-resolution
+corrections. The repository and signing window remain private and closed.
 

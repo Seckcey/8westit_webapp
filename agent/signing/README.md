@@ -7,7 +7,7 @@ signing creates **no public trust** and is not production signing. The wider-rol
 client-by-client only** under Frankie's 2026-08-10 ruling: Frankie must explicitly approve each named
 client, and a successful signing run never authorizes rollout.
 
-## Current corrective candidate: Full 1.26.15
+## Latest delivered corrective package: Full 1.26.15; owner acceptance failed
 
 Frankie's installed Full 1.26.14 failed desktop and browser acceptance. The new
 closed private packet binds Agent **1.26.15**, Companion **0.1.11** and Full
@@ -33,7 +33,12 @@ CRLF and are separate evidence.
 The packet starts with `signingAuthorized=false`; `executionApproval`,
 `backendReadyReceipt` and `expiresAtUtc` are null. Only a genuine fresh paired
 backend review and the existing main-committed execution window can activate it.
-Signing, delivery and working laptop control remain pending. Milepost remains
+Private signing run 38014012325 succeeded, the package was independently verified
+and delivered, and the execution window was closed through PR674. Frankie then
+reported failed browser and Notepad tests on the installed package. The exact
+receipts and demonstrated remaining defects are recorded in
+`docs/WESTY_DESKTOP_RECOVERY_2026_10_09.md`; working laptop control is unproven.
+Milepost remains
 private. The accepted backup, Frankie-owned installation/acceptance, held
 MP610/SH181 work and unknown job4446 remain unchanged; historical receipts below
 retain their original sources and timestamps.
