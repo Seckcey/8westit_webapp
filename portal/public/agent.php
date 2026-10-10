@@ -102,16 +102,21 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             // RT-first with a guaranteed polling floor — the shared orchestration
             // (lib/job_dispatch.php): pre-claimed RT mint + push when the agent is connected,
             // guarded demotion on non-delivery, plain polling mint when offline.
-            $d = mp_job_dispatch_rt(db(), $id, (int)$user['id'], $type, $payload);
-            if ($d['path'] === 'realtime') {
-                audit((int)$user['id'], $id, 'queue_job', "type=$type via=realtime job={$d['job_id']}");
-                $_SESSION['mp_flash'] = ['ok', 'Command sent in real time — running now on the agent.'];
-            } elseif ($d['path'] === 'rt_fallback') {
-                audit((int)$user['id'], $id, 'queue_job', "type=$type via=poll(rt_fallback) job={$d['job_id']}");
-                $_SESSION['mp_flash'] = ['ok', 'Command queued. It will run on the next agent check-in.'];
-            } else {
-                audit((int)$user['id'], $id, 'queue_job', "type=$type via=poll");
-                $_SESSION['mp_flash'] = ['ok', 'Command queued. It will run on the next agent check-in.'];
+            try {
+                $commandOptions = $type === 'restart' ? [] : ['execution'=>['kind'=>'operator','subject_id'=>(int)$user['id']]];
+                $d = mp_job_dispatch_rt(db(), $id, (int)$user['id'], $type, $payload, $commandOptions);
+                if ($d['path'] === 'realtime') {
+                    audit((int)$user['id'], $id, 'queue_job', "type=$type via=realtime job={$d['job_id']}");
+                    $_SESSION['mp_flash'] = ['ok', 'Command sent in real time — running now on the agent.'];
+                } elseif ($d['path'] === 'rt_fallback') {
+                    audit((int)$user['id'], $id, 'queue_job', "type=$type via=poll(rt_fallback) job={$d['job_id']}");
+                    $_SESSION['mp_flash'] = ['ok', 'Command queued. It will run on the next agent check-in.'];
+                } else {
+                    audit((int)$user['id'], $id, 'queue_job', "type=$type via=poll");
+                    $_SESSION['mp_flash'] = ['ok', 'Command queued. It will run on the next agent check-in.'];
+                }
+            } catch (MpManualCommandRefused $error) {
+                $_SESSION['mp_flash'] = ['err', $error->getMessage()];
             }
         }
       }

@@ -286,3 +286,73 @@ same sole Astra Max source worker. Installation and successful browser/Notepad
 tasks through Westy are still pending at this checkpoint; direct Codex control
 does not establish Westy acceptance. Unknown prior actions remain unreplayed.
 
+## Installed 1.26.16 and live observations, October 9 evening
+
+Frankie installed the signed Full 1.26.16 package at 9:10:07 p.m. Pacific
+(2026-10-10T04:10:07Z). Windows Installer reports success. The installed Agent
+1.26.16 and Companion 0.1.12 hashes and valid signatures match the verified
+private artifact; the service is running and Milepost receives the 1.26.16
+heartbeat. The operational session detected Frankie's installer and did not
+launch a second installation. The prepared service-side installation command
+was never queued or executed and must not be submitted now.
+
+Frankie reports that Notepad succeeded on one of two attempts and that Chrome
+reached https://www.iana.org/help/example-domains. These are meaningful owner
+observations, not a claim of repeatable acceptance. Native receipts include
+`text_mismatch` and executed actions whose following observation was unavailable.
+The existing laptop operator is assigned focused tests through Westy, using
+passive observation during active tasks. Direct Codex input must not complete or
+correct the tested work. Frankie has delegated laptop control while away and
+authorized email only when a concrete hands-on step is needed.
+
+Two additional Astra Max workers have separately scoped native launch-freshness
+and Safeharbor refusal/cleanup repairs. Those candidates are independent of the
+installed package and are not yet deployed. Other development remains on hold.
+
+## Manual admin command recovery candidate
+
+The supported admin console POST at 2026-10-10T03:48:26Z failed with
+`DesktopRefused: execution_unresolved` before inserting a job. The failure came
+from missing authenticated admin context in the manual dispatch path; it was
+not an executed installer failure. The correction supplies and rechecks the
+actual admin identity, honors the existing Allow/Deny preference, preserves
+active-command conflicts, and reports typed admission failures in the UI.
+Earlier unknown history, including job 4446, is not changed or replayed.
+
+The normal source is `865c240a7504d7d07c24e5eab4b1eda8b89cbdfa` on base
+`ba956785ba48b1be80b04bb5ee78ed9c98d57c5e`. The deployable candidate is the
+separate single-parent commit `f7522b44a2d4380238400b6f8cff63af64a6c168`,
+based on actual live `d749cd03674e7a13982296f28c5155f323fd67e4`. It changes
+only these five production files: `endpoint_execution_preferences.php`,
+`jobs.php`, `manual_admin_commands.php`, `repair_execution.php`, and
+`public/agent.php`. The first four are under `portal/lib`; the public page is
+under `portal`. The sixteen unrelated, undeployed customer-access/schema paths
+on main are excluded. No native, signing-policy or schema change is included.
+
+Both candidates passed 170 real MySQL checks, including 28 new manual-admin
+cases. Restoring the old production blobs reproduced the reported failure.
+PHP lint and focused Node checks passed. The optional broader terminal fixture
+did not reach assertions because the Coastline Docker daemon rejected its
+required `noswap` tmpfs option; that limitation is retained. Normal hosted CI
+remains a separate integration gate. Test containers and the task's test volume
+were removed after their logs were retained.
+
+The new `deploy-manual-admin-backend.yml` controller accepts only the fixed
+forward or inverse source pair, defaults to a read-only receiver audit, and
+retains current-main push-CI, production-environment, confirmation, serialized
+release and restricted-receiver checks. Publish the frozen candidate as well as
+the normal integration branch. After normal merge and green current-main CI,
+run the audit with that exact main SHA, inspect the receiver's result, then
+deploy in an owned quiet window. The artifact verifier checks the complete
+five-file source scope, payload inventory and pinned manifests; local forward
+and inverse archives passed and eight deliberate tampering cases were refused.
+The old backend controller and private signing policy remain unchanged.
+
+Rollback uses the fixed inverse to d749 and requires no queued or running new
+manual-admin commands: old d749 does not understand the new claim-time admin
+authorization. Use supported cancellation for any such new commands and confirm
+they have stopped; never clear historical unknown work to manufacture a quiet
+window. Source integration, receiver audit/deployment and a successful live
+admin command are separate outcomes. None is claimed completed by this prepared
+candidate record. The accepted laptop backup remains sufficient.
+

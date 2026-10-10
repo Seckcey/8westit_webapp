@@ -1,5 +1,26 @@
 # Westy global local-computer control
 
+## Manual admin command admission
+
+The authenticated admin's **Run a command** action on a computer now binds the
+actual submitting admin to its execution receipt. An unset execution guard means
+Allow: earlier unknown command history does not prevent a new, independent
+authorized command. The existing saved Deny preference remains effective.
+Background dispatch and the customer command path keep their existing handling.
+
+The agent's delivery claim rechecks the admin's active role, tenant, device,
+persisted submitter and saved preference. A command that is actually queued or
+running still produces a busy result. Typed admission failures appear on the page
+instead of an uncaught HTTP 500. Stop, expiry and one-time delivery remain in
+effect. Admission does not settle, delete, expire or replay older unknown work.
+This correction requires no database migration or native installer update.
+
+The normal and exact live-base candidates each passed 170 checks against a
+disposable MySQL database, including 28 new admission, delivery and history
+preservation cases. This is source validation; the supported live admin path
+still needs verification after its separate backend deployment. See
+[the recovery and release record](WESTY_DESKTOP_RECOVERY_2026_10_09.md).
+
 ## Reviewed 1.26.14 lifecycle and inventory candidate
 
 Each ordinary or enabled startup launch connects once through the existing
