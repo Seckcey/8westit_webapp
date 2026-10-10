@@ -10,6 +10,40 @@ namespace EightWest.Desktop
     {
         private static readonly object sync = new object();
         internal static Action<string> Sink { get; set; }
+        internal static void RecordBrowserAddress(BrowserAddress address, string observation, long window, int process,
+            string application, bool foregroundMatch)
+        {
+            try
+            {
+                if (address == null) return;
+                var line = DateTime.UtcNow.ToString("O") + " operation=browser_address"
+                    + (DesktopContract.IsId(observation) ? " observation=" + observation : "")
+                    + " window=" + window + " process_id=" + process
+                    + " application=" + (application == "chrome" || application == "msedge" ? application : "other")
+                    + " foreground_match=" + (foregroundMatch ? "true" : "false")
+                    + " reason=" + (address.Reason ?? "available") + " decision=" + address.Decision
+                    + " complete=" + (address.Complete ? "true" : "false") + " visited_nodes=" + address.VisitedNodes
+                    + " document_urls=" + address.DocumentUrls + " known_address_urls=" + address.KnownAddressUrls
+                    + " toolbar_address_urls=" + address.ToolbarAddressUrls
+                    + " controller_document_nodes=" + address.ControllerDocuments
+                    + " controller_known_address_nodes=" + address.ControllerKnownAddresses
+                    + " controller_toolbar_address_nodes=" + address.ControllerToolbarAddresses
+                    + " focused_controller_address_nodes=" + address.FocusedControllerAddresses
+                    + " first_controller_source=" + address.FirstControllerSource + " first_controller_node=" + address.FirstControllerNode
+                    + " first_focused_controller_source=" + address.FirstFocusedControllerSource
+                    + " first_focused_controller_node=" + address.FirstFocusedControllerNode;
+                if (Sink != null) { Sink(line); return; }
+                lock (sync)
+                {
+                    var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "8WestIT", "Westy");
+                    Directory.CreateDirectory(directory);
+                    var path = Path.Combine(directory, "browser-address.log");
+                    if (File.Exists(path) && new FileInfo(path).Length > 64 * 1024) File.WriteAllText(path, "");
+                    File.AppendAllText(path, line + Environment.NewLine);
+                }
+            }
+            catch { /* Diagnostics must never stop a task. */ }
+        }
         internal static void Record(string operation, string reason, string task = null, Exception error = null, int status = 0)
         {
             try
