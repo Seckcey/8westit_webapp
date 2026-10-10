@@ -36,6 +36,29 @@ const JS = read('portal/public/assets/js/westy_diag.js');
 const ACCOUNT = read('portal/public/account.php');
 const CSS = read('portal/public/assets/css/app.css');
 
+test('Westy hub reuses operator authority, scoped reads and existing action destinations', () => {
+  const hub = read('portal/public/westy.php');
+  const service = read('portal/lib/westy_hub.php');
+  const nav = read('portal/lib/render.php');
+  assert.match(nav, /mp_nav_link\('bitdefender\.php'[^\n]+\n\s*<\?php mp_nav_link\('westy\.php'/);
+  assert.match(nav, /'westy_diag\.php' => 'westy\.php', 'westy_queue\.php' => 'westy\.php'/);
+  assert.match(hub, /require_login\(\)/);
+  assert.match(hub, /\['admin','tech'\]/);
+  assert.ok(hub.indexOf('http_response_code(403)') < hub.indexOf('$pdo = db()'));
+  assert.match(hub, /REQUEST_METHOD.*!== 'GET'/);
+  assert.match(hub, /mp_westy_hub_device\(\$pdo,\$tenantId,\$agentId\)/);
+  assert.match(hub, /\$agentId && !\$selected/);
+  assert.match(service, /a\.tenant_id=\? AND a\.id=\? AND a\.is_archived=0/);
+  assert.match(service, /s\.tenant_id=\?/);
+  assert.match(service, /\$owner = \(\$user\['role'\] \?\? ''\) === 'admin' \? '' : ' AND s\.user_id=\?'/);
+  assert.match(service, /mp_native_job_visibility_sql\(\)/);
+  assert.doesNotMatch(service, /j\.(?:payload|output)|\b(?:INSERT|UPDATE|DELETE)\b/);
+  assert.match(hub, /alerts_list\('active',200,true\)/);
+  assert.match(hub, /Saved diagnostics/);
+  assert.match(hub, /Quick chat replies remain in the existing chat window/);
+  assert.doesNotMatch(hub, /<script|method="post"|assistant_apply/);
+});
+
 test('page discipline: auth, internal roles, CSRF, tenant seam, capability-filtered picker', () => {
   assert.match(PAGE, /require_login\(\)/, 'session auth required');
   assert.match(PAGE, /in_array\(\$role, \['admin', 'tech'\], true\)/, 'internal roles only');

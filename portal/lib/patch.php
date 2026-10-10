@@ -13,6 +13,7 @@ require_once __DIR__ . '/policy.php';   // effective_policy_for_agent() for patc
 require_once __DIR__ . '/winget.php';   // winget_status() for the rollout's winget track (one-way dep)
 require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/patch_schedule.php';
+require_once __DIR__ . '/patch_health_gate.php';
 
 function patch_enabled(): bool
 {
@@ -300,6 +301,53 @@ function patch_rollouts_list(): array
     try { return tenant_query(db(), 'SELECT * FROM patch_rollouts WHERE tenant_id = ? ORDER BY created_at DESC', [tenant_require()])->fetchAll(); }
     catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no rollouts"
     catch (Throwable $e) { return []; }
+}
+
+/** Existing append-only audit storage; all evidence reads are bound to the acting tenant. */
+function patch_rollout_health_history(PDO $pdo, int $rolloutId): array
+{
+    // audit_log is tenant-stamped but intentionally outside tenant_scoped_tables(); use
+    // the ordinary audit-reader pattern with an explicit mandatory tenant predicate.
+    $tenantId = tenant_require();
+    $st = $pdo->prepare(
+        "SELECT detail FROM audit_log WHERE tenant_id=? AND action='patch_rollout_health_gate' AND detail LIKE ? ORDER BY id DESC LIMIT 20"
+    );
+    $st->execute([$tenantId, "rollout#$rolloutId %"]);
+    return $st->fetchAll();
+}
+
+/** Best-effort observation inside the already locked rollout tick; never a promotion decision. */
+function patch_rollout_health_observe(PDO $pdo, array $rollout, string $ring, array $verdict, string $observedAt): void
+{
+    try {
+        $rows = patch_rollout_health_history($pdo, (int)$rollout['id']);
+        $previous = isset($rows[0]) ? mp_ring_gate_observation_decode((int)$rollout['id'], (string)$rows[0]['detail']) : null;
+        $event = mp_ring_gate_observation_next($previous, $rollout, $ring, $verdict, $observedAt);
+        if ($event === null) return;
+        $detail = 'rollout#' . (int)$rollout['id'] . ' ' . json_encode($event, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        if (mb_strlen($detail) > 512) throw new RuntimeException('health observation exceeds audit storage');
+        mp_audit_write($pdo, tenant_require(), null, null, 'patch_rollout_health_gate', $detail, '', true);
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+    catch (Throwable $e) { error_log('patch health-gate observation unavailable'); }
+}
+
+function patch_rollout_health_view(PDO $pdo, array $rollout, int $nowTs): array
+{
+    try {
+        $rows = patch_rollout_health_history($pdo, (int)$rollout['id']);
+        $latest = isset($rows[0]) ? mp_ring_gate_observation_decode((int)$rollout['id'], (string)$rows[0]['detail']) : null;
+        $view = mp_ring_gate_observation_view($latest, $rollout, $nowTs);
+        if ($rows && $latest === null) $view['state'] = 'unavailable';
+        $view['history'] = [];
+        foreach ($rows as $row) {
+            $event = mp_ring_gate_observation_decode((int)$rollout['id'], (string)$row['detail']);
+            if ($event !== null) $view['history'][] = $event;
+        }
+        return $view;
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+    catch (Throwable $e) {
+        return ['state' => 'unavailable', 'held' => false, 'started_at' => null, 'age_seconds' => null, 'reason' => '', 'action' => 'Hold history is unavailable. Check the rollout service and audit storage.', 'history' => []];
+    }
 }
 
 /** Recurring patch-plan templates for the bound tenant. Pre-migration tolerant for the UI. */

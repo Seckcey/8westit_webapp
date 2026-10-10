@@ -150,4 +150,39 @@ $dynamicAlert = ['tenant_slug'=>'msp','suite_customer_id'=>$customer,'agent_id'=
 wf_check(westy_workflow_readiness($dynamicAlert,$dynamic,true,true)===[],'current managed-provider authority grants readiness without per-device scope');
 wf_check(westy_workflow_readiness($dynamicAlert,$dynamic,true,false)===['managed_access_unavailable'],'failed dynamic authority cannot fall back to old allowlist readiness');
 wf_check(in_array('storage_unavailable',westy_workflow_readiness($dynamicAlert,$dynamic,false,true),true),'managed scope never bypasses missing storage');
+/* Hub queries use the same real tenant seam, with separate synthetic storage. */
+require_once __DIR__ . '/../lib/westy_hub.php';
+$hub = new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+$hub->exec("CREATE TABLE agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER,is_archived INTEGER,
+    hostname TEXT,display_name TEXT,os_name TEXT,capabilities_json TEXT,last_seen_at TEXT,heartbeat_secs INTEGER);
+CREATE TABLE clients(id INTEGER PRIMARY KEY,tenant_id INTEGER,name TEXT);
+CREATE TABLE westy_diag_sessions(id INTEGER PRIMARY KEY,tenant_id INTEGER,user_id INTEGER,agent_id INTEGER,
+    problem TEXT,status TEXT,created_at TEXT,closed_at TEXT);
+INSERT INTO clients VALUES(3,1,'Demo client'),(4,2,'Other client');
+INSERT INTO agents VALUES
+    (4,1,3,0,'DESK','Front desk','Windows','{}',NULL,60),
+    (5,2,4,0,'OTHER','Other computer','Windows','{}',NULL,60),
+    (6,1,3,1,'RETIRED','Retired computer','Windows','{}',NULL,60),
+    (7,1,4,0,'BROKEN','Broken customer binding','Windows','{}',NULL,60);
+INSERT INTO westy_diag_sessions VALUES
+    (10,1,9,4,'Own question','aborted','2026-10-10 12:00:00',NULL),
+    (11,1,8,4,'Other operator question','error','2026-10-10 12:00:00',NULL),
+    (12,2,9,5,'Other tenant question','done','2026-10-10 12:00:00',NULL),
+    (13,1,9,6,'Retired question','done','2026-10-10 12:00:00',NULL),
+    (14,1,9,7,'Broken binding question','done','2026-10-10 12:00:00',NULL);");
+tenant_scope(1,static function () use ($hub): void {
+    wf_check(array_column(mp_westy_hub_devices($hub,1,''),'id')===[4],'hub list excludes other tenants, retired devices and broken client bindings');
+    wf_check(count(mp_westy_hub_devices($hub,1,'Demo client'))===1,'hub search uses the existing customer label');
+    wf_check(mp_westy_hub_devices($hub,1,"' OR 1=1 --")===[],'hub search is a bound value');
+    wf_check(mp_westy_hub_device($hub,1,4)['id']===4,'direct selection resolves current permitted computer');
+    foreach ([5,6,7,999] as $id) wf_check(mp_westy_hub_device($hub,1,$id)===null,'direct selection excludes unavailable computer '.$id);
+    $alerts=array_map(static fn(int $id): array=>['agent_id'=>$id],[4,5,6,7]);
+    wf_check(array_column(mp_westy_hub_alerts($hub,1,$alerts,0),'agent_id')===[4],'existing alerts recheck the same current computer/client boundaries');
+    wf_check(mp_westy_hub_alerts($hub,1,$alerts,5)===[],'direct selection cannot expose another tenant alert');
+    $tech=['id'=>9,'role'=>'tech']; $admin=['id'=>9,'role'=>'admin'];
+    wf_check(array_column(mp_westy_hub_sessions($hub,1,$tech,0),'id')===[10],'technician sees only own permitted sessions');
+    wf_check(array_column(mp_westy_hub_sessions($hub,1,$admin,0),'id')===[11,10],'administrator sees permitted tenant sessions');
+    wf_check(mp_westy_hub_sessions($hub,1,$admin,5)===[],'selected other-tenant computer cannot expose history');
+    wf_check(mp_westy_hub_sessions($hub,1,$tech,4)[0]['status']==='aborted','stopped diagnostic state remains stored evidence');
+});
 echo "Westy workflow: $passed passed.\n";
