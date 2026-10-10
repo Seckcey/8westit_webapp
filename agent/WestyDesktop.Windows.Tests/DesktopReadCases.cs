@@ -117,12 +117,12 @@ internal static class DesktopReadCases
         internal readonly EventWaitHandle Entered, Release;
         internal readonly Process Process;
         internal readonly long Handle;
-        internal Fixture(bool held)
+        internal Fixture(bool held, string executable = null)
         {
             var name = "Local\\WestyReadFixture-" + Guid.NewGuid().ToString("N");
             Entered = new EventWaitHandle(false, EventResetMode.ManualReset, name + "-entered");
             Release = new EventWaitHandle(!held, EventResetMode.ManualReset, name + "-release");
-            Process = System.Diagnostics.Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,
+            Process = System.Diagnostics.Process.Start(new ProcessStartInfo(executable ?? Assembly.GetExecutingAssembly().Location,
                 "--read-provider " + name) { UseShellExecute = false, CreateNoWindow = true,
                     RedirectStandardInput = true, RedirectStandardOutput = true });
             var ready = Process.StandardOutput.ReadLineAsync();
@@ -140,6 +140,137 @@ internal static class DesktopReadCases
     {
         try { using (var process = Process.GetProcessById(id)) return process.HasExited; }
         catch (ArgumentException) { return true; }
+    }
+
+    internal static int Clock(string executable)
+    {
+        // Load the actual companion's observer and launch its real reader. The
+        // hidden fixture cannot be focused, captured, or receive input. Only the
+        // parent gets a synthetic authenticated clock; the child has wall time.
+        var assembly = Assembly.LoadFrom(System.IO.Path.GetFullPath(executable));
+        var contract = assembly.GetType("EightWest.Desktop.DesktopContract", true);
+        var clock = contract.GetField("Clock", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+        var clockType = clock.GetType();
+        var observerType = assembly.GetType("EightWest.Desktop.DesktopObserver", true);
+        var observer = Activator.CreateInstance(observerType, new object[] { 2500 });
+        var capture = observerType.GetMethod("Observe", BindingFlags.Instance | BindingFlags.NonPublic);
+        using (var fixture = new Fixture(false))
+        {
+            var target = Activator.CreateInstance(assembly.GetType("EightWest.Desktop.WindowChoice", true));
+            target.GetType().GetProperty("Handle").SetValue(target, new IntPtr(fixture.Handle));
+            target.GetType().GetProperty("ProcessId").SetValue(target, fixture.Process.Id);
+            target.GetType().GetProperty("Application").SetValue(target, "WestyDesktop.Windows.Tests");
+            foreach (var skew in new[] { -9L, 9L, -86400L, 86400L })
+            {
+                var pairing = Guid.NewGuid().ToString("N");
+                clockType.GetMethod("Bind").Invoke(clock, new object[] { pairing });
+                var ticks = Stopwatch.GetTimestamp();
+                var server = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - skew * 1000;
+                clockType.GetMethod("Sample").Invoke(clock, new object[] { pairing, server, ticks, ticks });
+                var before = (long)clockType.GetProperty("Now").GetValue(clock);
+                var result = capture.Invoke(observer, new object[] { target, false, (Func<bool>)(() => true), true, null, null });
+                var observed = (long)result.GetType().GetProperty("observed_at").GetValue(result);
+                var reason = (string)result.GetType().GetProperty("reason").GetValue(result);
+                var after = (long)clockType.GetProperty("Now").GetValue(clock);
+                Console.WriteLine("Reader clock: local_skew_seconds=" + skew + " parent_before=" + before
+                    + " observed=" + observed + " parent_after=" + after + " reason=" + reason);
+                if (reason != "target_changed") throw new Exception("Real reader did not return the hidden target refusal");
+                if (observed < before || observed > after)
+                    throw new Exception("Reader replaced authenticated capture time with its unsynchronized wall clock");
+                // Retaining this view cannot renew it when the parent clock advances.
+                var later = Stopwatch.GetTimestamp();
+                clockType.GetMethod("Sample").Invoke(clock, new object[] { pairing, (after + 16) * 1000, later, later });
+                if ((long)clockType.GetProperty("Now").GetValue(clock) - observed < 16)
+                    throw new Exception("Old capture did not retain its original age");
+            }
+        }
+        Console.WriteLine("PASS: real child observations keep parent capture time with skew in both directions; old views still expire");
+        return 0;
+    }
+
+    internal static int Launch(string executable)
+    {
+        var assembly = Assembly.LoadFrom(System.IO.Path.GetFullPath(executable));
+        object Make(string name) => Activator.CreateInstance(assembly.GetType("EightWest.Desktop." + name, true));
+        void Set(object value, string name, object field) => value.GetType().GetProperty(name).SetValue(value, field);
+        object Get(object value, string name) => value.GetType().GetProperty(name).GetValue(value);
+        var directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "WestyLaunch-" + Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(directory);
+        var application = "WestyLaunch-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+        var copy = System.IO.Path.Combine(directory, application + ".exe");
+        var receipt = System.IO.Path.Combine(directory, "literal argument receipt.txt");
+        System.IO.File.Copy(Assembly.GetExecutingAssembly().Location, copy);
+        try
+        {
+            using (var fixture = new Fixture(false, copy))
+            {
+                var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                var grant = Make("DesktopGrant");
+                foreach (var name in new[] { "session_id", "task_id", "conversation_id", "epoch" }) Set(grant, name, Guid.NewGuid().ToString("N"));
+                Set(grant, "contract", "westy-desktop-v2"); Set(grant, "expires_at", now + 300);
+                Set(grant, "origin_channel", "companion"); Set(grant, "subject", "t2u3"); Set(grant, "display_name", "Fixture");
+                Set(grant, "device_name", "Synthetic Windows fixture"); Set(grant, "intent", "Launch the owned fixture once");
+                Set(grant, "allowed_origins", new string[0]);
+                var gate = Make("SessionGate");
+                gate.GetType().GetMethod("StartAuthorizedTask").Invoke(gate, new[] { grant, (object)now });
+                var observer = Activator.CreateInstance(assembly.GetType("EightWest.Desktop.DesktopObserver", true), new object[] { 2500 });
+                var executor = Activator.CreateInstance(assembly.GetType("EightWest.Desktop.DesktopInputExecutor", true), new[] { gate, observer, null });
+                var window = Make("DesktopWindow");
+                Set(window, "window", fixture.Handle.ToString()); Set(window, "process_id", fixture.Process.Id); Set(window, "application", application);
+                var image = executor.GetType().GetMethod("ReadWindowExecutable", BindingFlags.Static | BindingFlags.NonPublic);
+                if (image != null)
+                {
+                    if ((string)image.Invoke(null, new[] { window }) != copy) throw new Exception("Actual same-session image was not resolved");
+                    Set(window, "window", "1");
+                    if (image.Invoke(null, new[] { window }) != null) throw new Exception("Changed window identity supplied an image");
+                    Set(window, "window", fixture.Handle.ToString()); Set(window, "application", "different");
+                    if (image.Invoke(null, new[] { window }) != null) throw new Exception("Different application supplied an image");
+                    Set(window, "application", application);
+                }
+                var inventory = Make("DesktopWindowInventory");
+                Set(inventory, "inventory_id", Guid.NewGuid().ToString("N")); Set(inventory, "observed_at", now);
+                var windows = Array.CreateInstance(window.GetType(), 1); windows.SetValue(window, 0); Set(inventory, "windows", windows);
+                var action = Make("DesktopAction");
+                foreach (var name in new[] { "contract", "session_id", "task_id", "epoch" }) Set(action, name, Get(grant, name));
+                Set(action, "action_id", Guid.NewGuid().ToString("N")); Set(action, "observation_id", Get(inventory, "inventory_id"));
+                Set(action, "expires_at", now + 30); Set(action, "kind", "launch"); Set(action, "window", "0");
+                Set(action, "text", application + ".exe"); Set(action, "review_decision", "ordinary");
+                const string literal = "literal & punctuation %PATH%";
+                Set(action, "url", "--launch-proof \"" + receipt + "\" \"" + literal + "\"");
+                object Run() => executor.GetType().GetMethod("Launch").Invoke(executor, new[] { action, inventory });
+                void Refused(string reason)
+                {
+                    var result = Run();
+                    if ((string)Get(result, "state") != "refused" || (string)Get(result, "reason") != reason)
+                        throw new Exception("Expected launch refusal: " + reason);
+                }
+                Set(inventory, "observed_at", now - 16); Refused("window_inventory_stale");
+                Set(inventory, "observed_at", now); Set(action, "observation_id", Guid.NewGuid().ToString("N")); Refused("window_inventory_stale");
+                if (System.IO.File.Exists(receipt)) throw new Exception("Stale/mismatched inventory launched a process");
+                Set(action, "observation_id", Get(inventory, "inventory_id"));
+                var launched = Run();
+                Console.WriteLine("Actual bare-name launch: state=" + Get(launched, "state") + " reason=" + Get(launched, "reason"));
+                if ((string)Get(launched, "state") != "executed") throw new Exception("Actual process image did not launch outside PATH");
+                if (!SpinWait.SpinUntil(() => System.IO.File.Exists(receipt) && new System.IO.FileInfo(receipt).Length > 0, 5000))
+                    throw new Exception("Launched fixture did not return its literal-argument receipt");
+                var content = System.IO.File.ReadAllText(receipt); var split = content.IndexOf('\n');
+                if (split < 1 || content.Substring(split + 1) != literal) throw new Exception("Launch reinterpreted literal arguments");
+                try { using (var child = Process.GetProcessById(int.Parse(content.Substring(0, split))))
+                    if (!child.WaitForExit(5000)) throw new Exception("Owned launch child did not exit"); }
+                catch (ArgumentException) { /* The recorded child already exited. */ }
+                Refused("action_already_claimed");
+                gate.GetType().GetMethod("Stop").Invoke(gate, new object[] { "native_stop" });
+                Set(action, "action_id", Guid.NewGuid().ToString("N")); Refused("inactive");
+                if (System.IO.File.ReadAllText(receipt) != content) throw new Exception("One-shot launch was repeated");
+            }
+            Console.WriteLine("PASS: actual non-PATH executable resolves from the same-session window; stale/mismatched inventory, replay and Stop refuse; literal arguments preserved");
+            return 0;
+        }
+        finally
+        {
+            if (System.IO.File.Exists(receipt)) System.IO.File.Delete(receipt);
+            System.IO.File.Delete(copy); System.IO.Directory.Delete(directory);
+        }
     }
 
     internal static int Isolation(string executable = null)

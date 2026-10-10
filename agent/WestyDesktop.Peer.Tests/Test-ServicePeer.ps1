@@ -19,6 +19,8 @@ $fixtureExe = Join-Path $PSScriptRoot 'bin/Release/net48/WestyDesktop.Peer.Tests
 if (-not (Test-Path -LiteralPath $fixtureExe)) { throw 'Build the fixture first.' }
 $productionCompanion = Join-Path $PSScriptRoot '../WestyDesktop/bin/Release/net48/WestyDesktop.exe'
 if (-not (Test-Path -LiteralPath $productionCompanion)) { throw 'Build the production companion first.' }
+$desktopFixture = Join-Path $PSScriptRoot '../WestyDesktop.Windows.Tests/bin/Release/net48/WestyDesktop.Windows.Tests.exe'
+if (-not (Test-Path -LiteralPath $desktopFixture)) { throw 'Build the desktop fixture first.' }
 $installRoot = Join-Path $env:ProgramFiles '8 West IT'
 $agentDir = Join-Path $installRoot 'Agent'
 $agentExe = Join-Path $agentDir 'EightWestAgent.exe'
@@ -63,14 +65,14 @@ function Invoke-Sc([string[]] $ScArguments) {
     }
     finally { $command.Dispose() }
 }
-function Run-Client([string] $Mode, [string[]] $Extra = @(), [switch] $Async) {
+function Run-Client([string] $Mode, [string[]] $Extra = @(), [switch] $Async, [string] $Executable = $companionExe) {
     $tag = $Mode.TrimStart('-')
     $arguments = @($Mode) + @($Extra | ForEach-Object { '"' + $_ + '"' })
     # Keep the process handle returned by creation. Windows PowerShell 5.1's
     # redirected Start-Process can return an object without a usable exit code.
     # The same Users-only credentials and profile still execute every assertion.
     $info = [Diagnostics.ProcessStartInfo]::new()
-    $info.FileName = $companionExe
+    $info.FileName = $Executable
     $info.Arguments = $arguments -join ' '
     $info.WorkingDirectory = $work
     $info.UseShellExecute = $false
@@ -163,6 +165,11 @@ try {
     $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($user.SID, 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
     Set-Acl -LiteralPath $work -AclObject $acl
     Run-Client '--ordinary-process-identity' @($guardAssembly, [string]$PID)
+    # Hosted Windows runs elevated; the real reader and launch resolver must
+    # retain their ordinary-user guard. Run their unchanged assertions with
+    # this same Users-only token/profile, after the production identity checks.
+    Run-Client '--read-clock' @($productionCompanion) -Executable $desktopFixture
+    Run-Client '--launch-resolution' @($productionCompanion) -Executable $desktopFixture
     # Credential process launches can share the caller's desktop logon SID.
     # Direct LogonUser plus bounded impersonation supplies the real distinct SID;
     # both the compiled guard and these checks execute under .NET Framework.

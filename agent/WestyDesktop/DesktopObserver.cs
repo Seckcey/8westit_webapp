@@ -210,6 +210,10 @@ namespace EightWest.Desktop
                 var captured = generalControl ? json.ConvertToType<DesktopObservationV2>(reply["observation"])
                     : json.ConvertToType<DesktopObservation>(reply["observation"]);
                 if (captured == null) throw new InvalidOperationException("observation_unavailable");
+                // The disposable child has no authenticated clock sample. Keep
+                // the parent's capture-start time, including time spent reading;
+                // completion must neither import wall-clock skew nor renew a view.
+                captured.observed_at = observation.observed_at;
                 observation = captured;
                 if (!allowed()) return Refuse(observation, "inactive");
                 if (!observation.available) return observation;

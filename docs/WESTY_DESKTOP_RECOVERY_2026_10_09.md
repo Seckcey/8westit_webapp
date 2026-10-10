@@ -1,5 +1,10 @@
 # Westy desktop read and connection recovery
 
+**Current acceptance: failed.** After installing private Full 1.26.15, Frankie
+reported that the browser did nothing and Notepad opened without entering text.
+The signed package and earlier source checks did not establish working desktop
+or browser control. The exact new failures are recorded below.
+
 Frankie's installed Full 1.26.14 failed browser and Notepad control. The exact
 Notepad task activated at 22:59:57 UTC on October 9 and stopped with
 connection_lost at 23:00:04, immediately after one native HTTP 503. No observation
@@ -26,11 +31,14 @@ is unchanged, and a five-second child lifetime bounds an orphan if the parent
 exits. Bounded UTF-8 pipes preserve Unicode; no user application is terminated.
 
 Content-free local diagnostics use the signed-in user's
-LocalAppData/8WestIT/Westy/companion.log, bounded by a 256 KiB rollover. Records
+LocalAppData/8WestIT/Westy/companion.log. Before appending, a file larger than
+256 KiB is truncated; there is no separate rollover file. Records
 contain fixed operation/reason fields, validated task IDs, HTTP status and
 exception type/HRESULT. They contain no URLs, commands, typed text, window
 titles, screenshots, authentication material or exception messages/stacks.
-Diagnostic failure does not stop a task.
+Diagnostic failure does not stop a task. The file is created only when a
+diagnostic event is recorded; ordinary successful or refused desktop receipts
+do not necessarily create it. An absent file is not proof of a crash or outage.
 
 ## Frozen source and actual focused checks
 
@@ -150,4 +158,97 @@ after signing. The repository remains private. The accepted backup and existing
 held/unknown work remain unchanged. Installation and real browser/Notepad/control
 acceptance on 8WV-FRANKIE remain with Frankie; neither this signed artifact nor
 the separately demonstrated Codex controls establishes working Westy parity.
+
+## Owner's 1.26.15 failures, October 9 at 7:05-7:08 p.m. Pacific
+
+Passive laptop evidence confirmed signed Agent 1.26.15 and Companion 0.1.11
+files from 93cfa3dd, with both processes starting after installation. Their
+hashes matched the delivered package. This is disk identity and process evidence,
+not an independent measurement of the loaded image. No matching application-error
+event appeared in the bounded read; the optional Companion diagnostic log was
+absent and the ordinary-user connection could not read the protected Agent log.
+
+The browser task 469d0321107a9c8add5dcf8c81d4c4c6 selected Chrome and received
+controller_surface. The unavailable observation was consumed, and a stale
+inventory was refreshed. The fallback launch then passed the bare application
+name chrome and returned application_start_failed. There was no verified
+navigation, heading, information-link click or destination.
+
+The Notepad task 139244af97ccddeb3d5a12cee7c7adeb launched Notepad, selected its
+window and completed an initial click. Complete available observations carried
+timestamps approximately nine seconds older than their server completion times.
+The requested typing was refused as observation_stale. A fresh read followed;
+the later click 638322fa9974ac8695a2f87063302132 became unknown when a native_stop
+arrived at 7:07:39 p.m. Pacific. Whether that stop was an owner action remains
+unconfirmed. It is not evidence that the click executed, and it must not be
+replayed. A subsequent open reported desktop_upgrade_required despite the
+session's control_version 2; that message does not prove the installed binary
+needed an upgrade.
+
+The actual provider-boundary records offered all six desktop control tools
+throughout both active tasks. Availability changed to inactive only after the
+stop. Retained evidence is in westy-12615-main/owner-failed-*; Safeharbor turns
+53 and 54 and session 9e5efc559ba6769a9238eef8fa328ac4 identify these attempts.
+These are distinct from the historical 1.26.14 failures above. The same sole
+Astra Max worker owns the demonstrated native clock and executable-resolution
+corrections. The repository and signing window remain private and closed.
+
+## Prepared 1.26.16 correction
+
+Frozen native source 5ee83951ef8c7df21cecba0027513483c46d4246 is directly over
+installed 93cfa3dd through the functional correction and version commits. It
+prepares Agent 1.26.16, Companion 0.1.12 and Full 1.26.16.0. The incremental
+12-path delta is entirely under agent/: three runtime files, four regression
+fixture files and five version lines. The cumulative reviewed delta from d749
+contains 22 paths. Milepost's deployed backend remains d749; Safeharbor remains
+a357. No backend deployment is required for these two native fixes.
+
+The parent observer retains its authenticated server-clock capture-start time
+when accepting the disposable reader's result. The child has no pairing clock
+sample. Its local wall clock must not replace that timestamp. The correction
+includes elapsed reading time in the observation's age; it does not refresh an
+old observation at completion or enlarge the existing 15-second freshness limit.
+
+A bare application name can now resolve to the executable image of a matching
+window in the current inventory. The native reader confirms the window's process,
+same Windows session and application name. Explicit paths stay as requested;
+unmatched or ambiguous names retain ordinary process lookup. The existing task
+and input checks still apply immediately before a single direct launch. Arguments
+are passed literally, without a command shell or a speculative launch retry.
+
+Actual old-source runs failed both new regression cases. On the exact corrected
+build, the real reader retained parent capture time with clock offsets of plus
+and minus nine seconds and one day; retained observations still expired. The
+production launch path started an owned hidden fixture outside PATH once and
+preserved literal argument punctuation. Stale or mismatched inventory, repeated
+claims and Stop did not launch it. Portable contracts passed 334 checks; all
+seven owned isolation readers exited; explicit takeover and connection recovery
+checks also passed. These are focused source checks, not laptop acceptance.
+
+Closed-packet verification matched the clean source, five ancestry records,
+22-path inventory and canonical archives. Policy checks passed 246 cases in
+each of PowerShell 7 and Windows PowerShell 5.1; 122 affected repository checks
+passed. Evidence is retained under westy-desktop-availability-01a122ef/private-12616.
+Signing and delivery of this candidate remain pending. The unexplained later
+native_stop and its unknown click remain recorded separately and unchanged.
+
+The first hosted run of the newly added clock regression (38018276370,
+job 114113361393) failed because the ordinary-user reader was invoked by the
+hosted administrator. It returned observation_unavailable with the parent's
+refusal timestamp; this did not establish that the child clock test ran. Existing
+ordinary-user and elevated-token behavior is intentional. The same source worker
+corrected only CI placement into the existing Users-only client harness,
+preserving the actual reader and launch assertions. Both unchanged cases passed
+locally on the frozen build. This failed hosted run is retained; a corrected
+hosted pass remains required before integration.
+
+MAIN's new backend review at 2026-10-10T02:55:36Z records the new native source
+separately from unchanged deployed backends. All 30 current runtime file pins
+match. Fresh read-only observations confirm the original material decision 62,
+current identity-service configuration, actor binding, schema state and actual
+cleanup health. The real prior provider probes keep their original 00:53:10Z and
+01:04:53Z timestamps; no new paid provider request or relabeled old attestation
+is claimed. A fresh root plan-only schema read returns T1, four rows and the
+unchanged content digest. Evidence is private under westy-12616-main. This review
+does not establish a working installed 1.26.16 browser or Notepad request.
 
