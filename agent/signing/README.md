@@ -7,7 +7,16 @@ signing creates **no public trust** and is not production signing. The wider-rol
 client-by-client only** under Frankie's 2026-08-10 ruling: Frankie must explicitly approve each named
 client, and a successful signing run never authorizes rollout.
 
-## Current private candidate: Full 1.26.17
+## Current private candidate: Full 1.26.18
+
+The [1.26.18 release record](../../docs/WESTY_PRIVATE_1_26_18.md) tracks the
+current browser-address and pointer-confirmation correction. It retains the
+private 1.26.17 source scope and changes only those two repairs and the required
+version bindings. No backend deployment, additional diagnostic round or new
+backup is part of this patch. MAIN will complete the existing private release
+process and stop for Frankie to test; installed acceptance is not yet claimed.
+
+## Previous private candidate: Full 1.26.17
 
 The [1.26.17 release record](../../docs/WESTY_PRIVATE_1_26_17.md) describes the
 reviewed typing, launch and control-bar repairs, paired backend deployment,
