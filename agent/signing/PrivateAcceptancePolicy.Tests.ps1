@@ -20,12 +20,12 @@ function Policy {
     $p.executionApproval = [pscustomobject]@{approvedBy='synthetic reviewer';approvedAtUtc='2026-10-04T00:00:00Z';reference='synthetic exact review'}
     $p.backendReadyReceipt = [pscustomobject]@{kind='westy-private-backend-readiness';verifiedBy='codex:local:01a12151-7a43-7c02-893a-9f87ccbb8705';
         verifiedAtUtc='2026-10-04T00:00:00Z';evidenceReference=('sha256:'+('a'*64));evidenceSha256=('a'*64);
-        milepostSourceCommit='d749cd03674e7a13982296f28c5155f323fd67e4';safeharborSourceCommit='c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0'}
+        milepostSourceCommit='93cfa3dd2703e2795b5bab219fa935c957373e26';safeharborSourceCommit='a357c91748384750d15c40650805db2c5d6e22e3'}
     $p.expiresAtUtc = '2026-10-04T02:00:00Z'
     return $p
 }
 function Context {
-    return @{CandidateSha='d749cd03674e7a13982296f28c5155f323fd67e4';ExpectedMainSha=('1'*40);
+    return @{CandidateSha='93cfa3dd2703e2795b5bab219fa935c957373e26';ExpectedMainSha=('1'*40);
         RunSha=('1'*40);CurrentMainSha=('1'*40);EventName='workflow_dispatch';Ref='refs/heads/main';
         Repository='Seckcey/8westit_webapp';Confirmation='SIGN PRIVATE 8WV-FRANKIE ONLY';Now=[DateTimeOffset]'2026-10-04T01:00:00Z'}
 }
@@ -265,10 +265,10 @@ foreach ($case in @(@('milepostSourceCommit','71b20143bed6760e0faeb70482e1f5a318
         Refuses { Assert-PrivateAcceptancePolicy $p @c }
     }
 }
-Check 'omitted intervening signing-policy source cannot authenticate a reduced inventory' {
+Check 'omitted peer fixture source cannot authenticate a reduced inventory' {
     $p=Policy
-    $p.milepost.files=@($p.milepost.files | Where-Object path -NE 'agent/signing/New-PrivateAcceptanceReceipt.ps1')
-    if ($p.milepost.files.Count -ne 224) { throw 'Fixture did not remove the reviewed signing-policy path.' }
+    $p.milepost.files=@($p.milepost.files | Where-Object path -NE 'agent/WestyDesktop.Peer.Tests/WestyDesktop.Peer.Tests.csproj')
+    if ($p.milepost.files.Count -ne 18) { throw 'Fixture did not remove the reviewed peer fixture path.' }
     $p.milepost.fileCount=$p.milepost.files.Count
     $p.milepost.rawDeltaSha256=Get-PrivateLinesSha256 @($p.milepost.files | ForEach-Object { ":$($_.oldMode) $($_.newMode) $($_.oldBlob) $($_.newBlob) $($_.status)`t$($_.path)" })
     $p.milepost.inventorySha256=Get-PrivateLinesSha256 @($p.milepost.files | ForEach-Object { "$($_.path)`t$($_.status)`t$($_.oldMode)`t$($_.newMode)`t$($_.oldBlob)`t$($_.newBlob)`t$($_.bytes)`t$($_.sha256)" })
@@ -283,30 +283,30 @@ foreach ($version in @('2',[double]2,$true)) {
 function RawDelta($p) {
     return @($p.milepost.files | ForEach-Object { ":$($_.oldMode) $($_.newMode) $($_.oldBlob) $($_.newBlob) $($_.status)`t$($_.path)" })
 }
-Check 'the production approval preparation helper cannot be replaced in policy and delta together' {
-    $p=Policy; $helper=@($p.milepost.files | Where-Object path -CEQ 'agent/WestyDesktop/DesktopActionPreparation.cs')
-    if ($helper.Count -ne 1) { throw 'The complete source inventory must include the production preparation helper.' }
+Check 'the production isolated reader cannot be replaced in policy and delta together' {
+    $p=Policy; $helper=@($p.milepost.files | Where-Object path -CEQ 'agent/WestyDesktop/DesktopReadProcess.cs')
+    if ($helper.Count -ne 1) { throw 'The complete source inventory must include the production isolated reader.' }
     $helper[0].newBlob='2'*40; $helper[0].sha256='3'*64
     Refuses { Assert-PrivateSourceInventory $p.milepost 'milepost' }
     Refuses { Assert-PrivateDelta $p (RawDelta $p) $p.milepost.ancestry }
 }
-Check 'exact 225 paths with reviewed modes and merge ancestry pass' {
+Check 'exact 19 native paths with reviewed modes and installed-base ancestry pass' {
     $p=Policy; Assert-PrivateDelta $p (RawDelta $p) $p.milepost.ancestry
-    if (@($p.milepost.files | Where-Object { $_.status -cne 'D' -and $_.newMode -cne '100644' }).Count -or @($p.milepost.files | Where-Object status -CEQ 'D').Count -ne 1 -or @($p.milepost.ancestry | Where-Object { ($_ -split ' ').Count -eq 3 }).Count -ne 29) { throw 'Fixture lost the actual reviewed modes or merge evidence.' }
+    if (@($p.milepost.files | Where-Object { $_.newMode -cne '100644' -or !$_.path.StartsWith('agent/') }).Count -or @($p.milepost.files | Where-Object status -CEQ 'D').Count -ne 0 -or $p.milepost.ancestry.Count -ne 3 -or @($p.milepost.ancestry | Where-Object { ($_ -split ' ').Count -ne 2 }).Count) { throw 'Fixture lost the actual reviewed modes or installed-base ancestry.' }
 }
 Check 'extra candidate path refused' { $p=Policy; Refuses { Assert-PrivateDelta $p (@(RawDelta $p)+':extra') $p.milepost.ancestry } }
-Check 'missing candidate path refused' { $p=Policy; Refuses { Assert-PrivateDelta $p @((RawDelta $p)[0..223]) $p.milepost.ancestry } }
+Check 'missing candidate path refused' { $p=Policy; Refuses { Assert-PrivateDelta $p @((RawDelta $p)[0..17]) $p.milepost.ancestry } }
 Check 'changed actual blob refused' { $p=Policy; $d=RawDelta $p; $d[0]=$d[0].Replace($p.milepost.files[0].newBlob,('2'*40)); Refuses { Assert-PrivateDelta $p $d $p.milepost.ancestry } }
 Check 'changed actual mode refused' { $p=Policy; $d=RawDelta $p; $d[0]=$d[0].Replace(':100644 100644',':100644 100755'); Refuses { Assert-PrivateDelta $p $d $p.milepost.ancestry } }
 Check 'unreviewed ancestor refused' { $p=Policy; $a=@($p.milepost.ancestry); $a[0]=$a[0].Replace(($a[0] -split ' ')[0],('2'*40)); Refuses { Assert-PrivateDelta $p (RawDelta $p) $a } }
-Check 'missing parent from each reviewed merge refuses' {
+Check 'missing parent from each reviewed installed-base commit refuses' {
     $p=Policy; $tested=0
     for ($i=0; $i -lt $p.milepost.ancestry.Count; $i++) {
-        if (($p.milepost.ancestry[$i] -split ' ').Count -ne 3) { continue }
-        $a=@($p.milepost.ancestry); $a[$i]=($a[$i] -split ' ')[0..1] -join ' '
+        if (($p.milepost.ancestry[$i] -split ' ').Count -ne 2) { throw 'Unexpected reviewed ancestry shape.' }
+        $a=@($p.milepost.ancestry); $a[$i]=($a[$i] -split ' ')[0]
         Refuses { Assert-PrivateDelta $p (RawDelta $p) $a }; $tested++
     }
-    if ($tested -ne 29) { throw 'Fixture must exercise every reviewed merge.' }
+    if ($tested -ne 3) { throw 'Fixture must exercise every reviewed parent.' }
 }
 Check 'both passive takeover sources must be absent from Git and the checkout' {
     $temporaryBase=[IO.Path]::GetFullPath([IO.Path]::GetTempPath())
@@ -330,17 +330,19 @@ Check 'both passive takeover sources must be absent from Git and the checkout' {
 }
 foreach ($case in @(@('path','agent/WestyDesktop/Other.cs'),@('status','M'),@('oldMode','100755'),
     @('oldBlob',('2'*40)),@('newMode','100644'),@('newBlob',('2'*40)),@('bytes',1),@('sha256',('2'*64)))) {
-    Check "passive hook deletion refuses changed $($case[0])" {
-        $p=Policy; $removed=@($p.milepost.files | Where-Object status -CEQ 'D')
-        if ($removed.Count -ne 1) { throw 'Expected exactly one reviewed base-tracked deletion.' }
+    Check "unreviewed passive hook deletion refuses changed $($case[0])" {
+        $p=Policy
+        if (@($p.milepost.files | Where-Object status -CEQ 'D').Count) { throw 'Installed-base candidate must not contain a deletion.' }
+        $removed=@([pscustomobject]@{path='agent/WestyDesktop/UserTakeoverMonitor.cs';status='D';oldMode='100644';newMode='000000';oldBlob='9a068e739238eccf1855a319e0418742967d57ba';newBlob=('0'*40);bytes=0;sha256='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'})
+        $p.milepost.files[0]=$removed[0]
         $removed[0].($case[0])=$case[1]
         Refuses { Assert-PrivateSourceInventory $p.milepost 'milepost' }
     }
 }
-Check 'unrelated internal source cannot replace a reviewed backlog path' {
-    $p=Policy; $board=@($p.milepost.files | Where-Object path -CLike 'internal/backlog-board/*')
-    if ($board.Count -ne 28) { throw 'Expected the complete reviewed backlog source.' }
-    $board[0].path='internal/unreviewed/source.js'
+Check 'unselected backlog source cannot replace a reviewed native path' {
+    $p=Policy
+    if (@($p.milepost.files | Where-Object path -CLike 'internal/*').Count) { throw 'Backlog is outside this installed-base repair.' }
+    $p.milepost.files[0].path='internal/backlog-board/app.js'
     Refuses { Assert-PrivateSourceInventory $p.milepost 'milepost' }
 }
 foreach ($repo in @('milepost','safeharbor')) {
@@ -402,13 +404,13 @@ Check 'backend freshness boundary measured independently of execution approval' 
 }
 function Proof {
     return [pscustomobject]@{mode='Production';signingProvider='ArtifactSigning';allVerified=$true;
-        buildCommitSha='d749cd03674e7a13982296f28c5155f323fd67e4';artifacts=@([pscustomobject]@{
+        buildCommitSha='93cfa3dd2703e2795b5bab219fa935c957373e26';artifacts=@([pscustomobject]@{
             filename='EightWestAgent.exe';sha256=('a'*64);fileSizeBytes=123;certificateThumbprint=('A'*40);
             signingProvider='ArtifactSigning';signatureDigestAlgorithm='SHA256';verificationResult='verified';
             timestampTimeUtc='2026-10-04T01:00:00Z';timestampAuthority='http://timestamp.acs.microsoft.com'})}
 }
 function Signature { return [pscustomobject]@{Status='Valid';TimestampPresent=$true;Publisher='8 West Ventures, LLC';Thumbprint=('A'*40)} }
-function ValidateProof($p,$s) { Assert-PrivateArtifactProof $p $s ('a'*64) 123 'd749cd03674e7a13982296f28c5155f323fd67e4' 'EightWestAgent.exe' }
+function ValidateProof($p,$s) { Assert-PrivateArtifactProof $p $s ('a'*64) 123 '93cfa3dd2703e2795b5bab219fa935c957373e26' 'EightWestAgent.exe' }
 Check 'synthetic actual signature and receipt agree' { ValidateProof (Proof) (Signature) }
 foreach ($case in @(@('sha256',('b'*64)),@('fileSizeBytes',124),@('certificateThumbprint',('B'*40)),@('signatureDigestAlgorithm','SHA1'),@('timestampTimeUtc',''),@('verificationResult','unknown'))) {
     Check "artifact refuses changed $($case[0])" { $p=Proof; $p.artifacts[0].($case[0])=$case[1]; Refuses { ValidateProof $p (Signature) } }

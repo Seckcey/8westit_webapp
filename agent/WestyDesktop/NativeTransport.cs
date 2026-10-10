@@ -154,7 +154,10 @@ namespace EightWest.Desktop
                     // Preserve the pairing across temporary service failures. Callers
                     // may poll presence again; no command/start is retried here.
                     if ((int)response.StatusCode >= 500 || (int)response.StatusCode == 408 || (int)response.StatusCode == 429)
+                    {
+                        CompanionDiagnostics.Record(operation, "http_failure", status: (int)response.StatusCode);
                         throw new HttpRequestException("service_temporarily_unavailable");
+                    }
                     if ((int)response.StatusCode >= 300 && (int)response.StatusCode < 400) throw new InvalidOperationException("redirect_refused");
                     if (response.Content.Headers.ContentLength > 131072) throw new InvalidOperationException("response_too_large");
                     using (var stream = await response.Content.ReadAsStreamAsync())

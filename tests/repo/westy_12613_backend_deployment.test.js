@@ -12,8 +12,8 @@ const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { REPO_ROOT } = require('./_helpers');
 
-// Keep the historical route against its historical trusted controller. The new
-// route runs the same boundary checks against the current, closed controller.
+// Keep each fixed historical route against its closed trusted controller.
+// Current private signing controls are covered by their separate fixtures.
 const routes = [
   {
     version: '1.26.13', id: '12613',
@@ -30,7 +30,7 @@ const routes = [
     candidate: 'd749cd03674e7a13982296f28c5155f323fd67e4',
     safeharbor: 'c0bab8901e7fbfcb25275dfa7696a9b7c66c93e0',
     forward: ['4', '0', '449'], rollback: ['4', '0', '449'],
-    policyController: null,
+    policyController: '5b66a331270d8b5b9dd61452080f94af15fdd0b9',
     payload: 'files/lib/desktop_control_v2.php',
   },
 ];

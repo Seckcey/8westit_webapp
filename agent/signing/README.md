@@ -7,6 +7,37 @@ signing creates **no public trust** and is not production signing. The wider-rol
 client-by-client only** under Frankie's 2026-08-10 ruling: Frankie must explicitly approve each named
 client, and a successful signing run never authorizes rollout.
 
+## Current corrective candidate: Full 1.26.15
+
+Frankie's installed Full 1.26.14 failed desktop and browser acceptance. The new
+closed private packet binds Agent **1.26.15**, Companion **0.1.11** and Full
+**1.26.15.0** to native source `93cfa3dd2703e2795b5bab219fa935c957373e26`,
+directly over installed `d749cd03`. Its exact 19-path native delta contains the
+reviewed read isolation, temporary-connection recovery, peer-fixture dependency
+and five version lines. Unrelated employee-access and backlog features are not
+part of that installer source cut.
+
+The paired Safeharbor source is `a357c91748384750d15c40650805db2c5d6e22e3`,
+over accepted `c0bab890`. Its six-path delta contains bounded provider-tool
+diagnostics, consumption of unavailable attached observations, existing-tool
+browser recovery and focused regressions. It preserves the deployed base's
+account/device boundaries and does not require unrelated main-only helpers.
+
+The existing admission verifier retains independent source, ancestry, inventory
+and canonical-archive pins; signature, timestamp, payload, identity, main-head,
+backend-review and private-repository checks are unchanged. Focused packet
+checks passed **240 PowerShell cases** and **8 Node workflow tests**. Linux
+runtime pins use the exact LF Git blobs; Windows signing archives use canonical
+CRLF and are separate evidence.
+
+The packet starts with `signingAuthorized=false`; `executionApproval`,
+`backendReadyReceipt` and `expiresAtUtc` are null. Only a genuine fresh paired
+backend review and the existing main-committed execution window can activate it.
+Signing, delivery and working laptop control remain pending. Milepost remains
+private. The accepted backup, Frankie-owned installation/acceptance, held
+MP610/SH181 work and unknown job4446 remain unchanged; historical receipts below
+retain their original sources and timestamps.
+
 ## Files
 
 | File | Purpose |
