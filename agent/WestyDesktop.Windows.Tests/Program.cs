@@ -85,8 +85,8 @@ internal static class Program
             var version = (Label)window.Controls.Find("westy-running-version", true)[0];
             Check(version.Visible && version.Text == "Companion " + typeof(CompanionWindow).Assembly.GetName().Version.ToString(3),
                 "visible version comes from the running Companion assembly");
-            Check(version.AccessibleName == "Running Westy Companion version",
-                "running version has an accessible label");
+            Check(version.AccessibilityObject.Name == "Running Westy " + version.Text,
+                "screen readers receive the actual running version number");
             var logo = (PictureBox)window.Controls.Find("westy-brand-logo", true)[0];
             Check(logo.Image != null && logo.Image.Width == 2172 && logo.Image.Height == 724,
                 "authentic horizontal logo is embedded at its original dimensions");
