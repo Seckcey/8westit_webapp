@@ -1,0 +1,248 @@
+{
+  "assignment_table": {
+    "exists": true,
+    "meta": {
+      "engine": "innodb",
+      "collation": "utf8mb4_0900_ai_ci"
+    },
+    "columns": {
+      "id": {
+        "type": "bigint unsigned",
+        "nullable": false,
+        "default": null,
+        "extra": "auto_increment",
+        "collation": ""
+      },
+      "tenant_id": {
+        "type": "int unsigned",
+        "nullable": false,
+        "default": null,
+        "extra": "",
+        "collation": ""
+      },
+      "client_id": {
+        "type": "int unsigned",
+        "nullable": false,
+        "default": null,
+        "extra": "",
+        "collation": ""
+      },
+      "customer_id": {
+        "type": "char(36)",
+        "nullable": false,
+        "default": null,
+        "extra": "",
+        "collation": "ascii_bin"
+      },
+      "agent_id": {
+        "type": "int unsigned",
+        "nullable": false,
+        "default": null,
+        "extra": "",
+        "collation": ""
+      },
+      "identity_tenant_slug": {
+        "type": "varchar(63)",
+        "nullable": false,
+        "default": null,
+        "extra": "",
+        "collation": "ascii_bin"
+      },
+      "reference": {
+        "type": "char(32)",
+        "nullable": false,
+        "default": null,
+        "extra": "",
+        "collation": "ascii_bin"
+      },
+      "request_hash": {
+        "type": "char(64)",
+        "nullable": false,
+        "default": null,
+        "extra": "",
+        "collation": "ascii_bin"
+      },
+      "token_hash": {
+        "type": "char(64)",
+        "nullable": false,
+        "default": null,
+        "extra": "",
+        "collation": "ascii_bin"
+      },
+      "creator_scope_json": {
+        "type": "json",
+        "nullable": false,
+        "default": null,
+        "extra": "",
+        "collation": ""
+      },
+      "recipient_subject": {
+        "type": "varchar(128)",
+        "nullable": true,
+        "default": null,
+        "extra": "",
+        "collation": "ascii_bin"
+      },
+      "recipient_identity_tenant_slug": {
+        "type": "varchar(63)",
+        "nullable": true,
+        "default": null,
+        "extra": "",
+        "collation": "ascii_bin"
+      },
+      "recipient_name": {
+        "type": "varchar(190)",
+        "nullable": true,
+        "default": null,
+        "extra": "",
+        "collation": "utf8mb4_0900_ai_ci"
+      },
+      "created_at": {
+        "type": "datetime",
+        "nullable": false,
+        "default": null,
+        "extra": "",
+        "collation": ""
+      },
+      "expires_at": {
+        "type": "datetime",
+        "nullable": false,
+        "default": null,
+        "extra": "",
+        "collation": ""
+      },
+      "accepted_at": {
+        "type": "datetime",
+        "nullable": true,
+        "default": null,
+        "extra": "",
+        "collation": ""
+      },
+      "revoked_at": {
+        "type": "datetime",
+        "nullable": true,
+        "default": null,
+        "extra": "",
+        "collation": ""
+      }
+    },
+    "indexes": {
+      "PRIMARY": {
+        "unique": true,
+        "type": "BTREE",
+        "visible": true,
+        "columns": [
+          "id"
+        ]
+      },
+      "fk_cda_agent": {
+        "unique": false,
+        "type": "BTREE",
+        "visible": true,
+        "columns": [
+          "agent_id"
+        ]
+      },
+      "fk_cda_client": {
+        "unique": false,
+        "type": "BTREE",
+        "visible": true,
+        "columns": [
+          "client_id"
+        ]
+      },
+      "ix_cda_subject": {
+        "unique": false,
+        "type": "BTREE",
+        "visible": true,
+        "columns": [
+          "tenant_id",
+          "client_id",
+          "agent_id",
+          "recipient_subject",
+          "revoked_at"
+        ]
+      },
+      "uq_cda_reference": {
+        "unique": true,
+        "type": "BTREE",
+        "visible": true,
+        "columns": [
+          "reference"
+        ]
+      },
+      "uq_cda_request": {
+        "unique": true,
+        "type": "BTREE",
+        "visible": true,
+        "columns": [
+          "tenant_id",
+          "client_id",
+          "request_hash"
+        ]
+      },
+      "uq_cda_token": {
+        "unique": true,
+        "type": "BTREE",
+        "visible": true,
+        "columns": [
+          "token_hash"
+        ]
+      }
+    },
+    "foreign_keys": {
+      "fk_cda_agent": {
+        "columns": [
+          "agent_id"
+        ],
+        "referenced_schema": "@schema@",
+        "referenced_table": "agents",
+        "referenced_columns": [
+          "id"
+        ],
+        "update_rule": "NO ACTION",
+        "delete_rule": "NO ACTION"
+      },
+      "fk_cda_client": {
+        "columns": [
+          "client_id"
+        ],
+        "referenced_schema": "@schema@",
+        "referenced_table": "clients",
+        "referenced_columns": [
+          "id"
+        ],
+        "update_rule": "NO ACTION",
+        "delete_rule": "NO ACTION"
+      },
+      "fk_cda_tenant": {
+        "columns": [
+          "tenant_id"
+        ],
+        "referenced_schema": "@schema@",
+        "referenced_table": "tenants",
+        "referenced_columns": [
+          "id"
+        ],
+        "update_rule": "NO ACTION",
+        "delete_rule": "NO ACTION"
+      }
+    },
+    "checks": {
+      "ck_cda_expiry": {
+        "enforced": true,
+        "clause": "((`expires_at` > `created_at`) and (timestampdiff(SECOND,`created_at`,`expires_at`) <= 172800))"
+      },
+      "ck_cda_recipient": {
+        "enforced": true,
+        "clause": "(((`accepted_at` is null) and (`recipient_subject` is null) and (`recipient_identity_tenant_slug` is null) and (`recipient_name` is null)) or ((`accepted_at` is not null) and (`recipient_subject` is not null) and (`recipient_identity_tenant_slug` is not null) and (`recipient_name` is not null)))"
+      }
+    },
+    "triggers": [],
+    "generated": []
+  },
+  "employee_role_check": {
+    "enforced": true,
+    "clause": "(`issuer_role` in (_ascii\\'client_owner\\',_ascii\\'client_admin\\',_ascii\\'client_staff\\'))"
+  }
+}

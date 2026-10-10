@@ -71,10 +71,17 @@ list; owners must issue appropriate access before those accounts can operate.
 Do not create broad automatic grants to preserve the former business-wide view.
 
 The existing protected customer-operation verifier describes the old schema.
-A reviewed protected migration/application and readiness path for the new
-payload remains a **release gate**. This source assignment does not authorize
-live DDL, rewriting historical migration pins, or bypassing that operator.
-Runtime privileges need SELECT/INSERT/UPDATE on `customer_device_access`.
+The separate `apply_customer_device_access_migration.php` operator now supplies
+an exact reviewed-plan, durable-receipt application and read-only verification
+path for the new payload. Its catalog also checks the existing workspace and
+customer-subject-access operation schema and immutable receipt trigger. See
+[the source manifest, protected procedure and rollback boundary](EMPLOYEE_DEVICE_ACCESS_RELEASE.md).
+Its live application and verification remain a **release gate**. This source
+assignment does not authorize live DDL or rewrite historical migration pins.
+Runtime privileges need SELECT/INSERT/UPDATE on `customer_device_access`; the
+operator verifies them with EXPLAIN through the runtime's existing connection
+and does not issue grants. The original module descriptor is retained as the
+historical source-candidate record; it is not an application receipt.
 
 Preserve the assignment table, accepted identities and execution/audit records
 during rollback. An older runtime does not enforce employee assignments, so
