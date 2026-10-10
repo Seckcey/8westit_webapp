@@ -227,12 +227,21 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
                     return (int)$prior['id'];
                 }
             }
-            $customerActor=null;
-            if($customerExecution){
-                require_once __DIR__.'/customer_device_operations.php';
-                $customerActor=mp_co_execution_actor($pdo,$execution,$agentId,$payload);
+            if(($execution['kind']??null)==='operator'&&array_key_exists('subject_id',$execution)){
+                require_once __DIR__.'/manual_admin_commands.php';
+                // Only the explicit authenticated admin route supplies this operator provenance.
+                // No posted preference or caller-provided customer actor can select Allow.
+                if($createdBy===null||$createdBy<1||$execution['subject_id']!==$createdBy
+                    ||array_diff(array_keys($execution),['kind','subject_id']))throw new MpManualCommandRefused('actor_changed');
+                manual_admin_command_assert_idle($pdo,$agentId,$createdBy);
+            }else{
+                $customerActor=null;
+                if($customerExecution){
+                    require_once __DIR__.'/customer_device_operations.php';
+                    $customerActor=mp_co_execution_actor($pdo,$execution,$agentId,$payload);
+                }
+                repair_execution_assert_idle($pdo,$agentId,true,null,null,$customerActor);
             }
-            repair_execution_assert_idle($pdo,$agentId,true,null,null,$customerActor);
         }
 
         $sql = 'INSERT INTO jobs (' . implode(', ', $cols) . ') VALUES (' . implode(',', $vals) . ')';

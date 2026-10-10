@@ -465,4 +465,5 @@ check(denied(static fn()=>repair_execution_required(db(),3)),'unknown rollout sc
 unset($GLOBALS['CONFIG']['repair_execution']['scope']);
 check(repair_execution_required($p,3),'existing all-device mode stays compatible');
 require __DIR__.'/repair_recipe_scenarios.php';
+require __DIR__.'/manual_admin_command_mysql_cases.php';
 echo "$pass checks passed\n";
