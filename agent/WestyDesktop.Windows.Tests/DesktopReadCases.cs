@@ -188,6 +188,9 @@ internal static class DesktopReadCases
         return 0;
     }
 
+    private static Func<Task<T>> LaunchCapture<T>(Func<object> capture)
+        => () => Task.FromResult((T)capture());
+
     internal static int Launch(string executable)
     {
         var assembly = Assembly.LoadFrom(System.IO.Path.GetFullPath(executable));
@@ -228,8 +231,15 @@ internal static class DesktopReadCases
                     Set(window, "application", application);
                 }
                 var inventory = Make("DesktopWindowInventory");
-                Set(inventory, "inventory_id", Guid.NewGuid().ToString("N")); Set(inventory, "observed_at", now);
-                var windows = Array.CreateInstance(window.GetType(), 1); windows.SetValue(window, 0); Set(inventory, "windows", windows);
+                Set(inventory, "inventory_id", Guid.NewGuid().ToString("N")); Set(inventory, "observed_at", now - 18);
+                Set(inventory, "windows", Array.CreateInstance(window.GetType(), 0));
+                // The owned hidden window is the only capture fixture. This tests
+                // the production async launch path without enumerating the user's
+                // desktop or changing foreground/input. Path resolution must use
+                // this new evidence, not the older empty reviewed inventory.
+                var fresh = Make("DesktopWindowInventory");
+                Set(fresh, "inventory_id", Guid.NewGuid().ToString("N")); Set(fresh, "observed_at", now);
+                var windows = Array.CreateInstance(window.GetType(), 1); windows.SetValue(window, 0); Set(fresh, "windows", windows);
                 var action = Make("DesktopAction");
                 foreach (var name in new[] { "contract", "session_id", "task_id", "epoch" }) Set(action, name, Get(grant, name));
                 Set(action, "action_id", Guid.NewGuid().ToString("N")); Set(action, "observation_id", Get(inventory, "inventory_id"));
@@ -237,20 +247,40 @@ internal static class DesktopReadCases
                 Set(action, "text", application + ".exe"); Set(action, "review_decision", "ordinary");
                 const string literal = "literal & punctuation %PATH%";
                 Set(action, "url", "--launch-proof \"" + receipt + "\" \"" + literal + "\"");
-                object Run() => executor.GetType().GetMethod("Launch").Invoke(executor, new[] { action, inventory });
+                Exception captureError = null; Action duringCapture = null; var captures = 0;
+                Func<object> capture = () => { captures++; if (captureError != null) throw captureError; duringCapture?.Invoke(); return fresh; };
+                var captureDelegate = typeof(DesktopReadCases).GetMethod("LaunchCapture", BindingFlags.Static | BindingFlags.NonPublic)
+                    .MakeGenericMethod(inventory.GetType()).Invoke(null, new object[] { capture });
+                object Run()
+                {
+                    var pending = (Task)executor.GetType().GetMethod("Launch").Invoke(executor, new[] { action, inventory, captureDelegate });
+                    pending.GetAwaiter().GetResult();
+                    return pending.GetType().GetProperty("Result").GetValue(pending);
+                }
                 void Refused(string reason)
                 {
                     var result = Run();
                     if ((string)Get(result, "state") != "refused" || (string)Get(result, "reason") != reason)
                         throw new Exception("Expected launch refusal: " + reason);
                 }
-                Set(inventory, "observed_at", now - 16); Refused("window_inventory_stale");
-                Set(inventory, "observed_at", now); Set(action, "observation_id", Guid.NewGuid().ToString("N")); Refused("window_inventory_stale");
-                if (System.IO.File.Exists(receipt)) throw new Exception("Stale/mismatched inventory launched a process");
+                foreach (var reason in new[] { "observation_busy", "observation_timeout", "observation_cancelled", "desktop_locked" })
+                { captureError = new InvalidOperationException(reason); Refused(reason); }
+                captureError = null;
+                Set(fresh, "observed_at", now - 16); Refused("window_inventory_stale");
+                Set(fresh, "observed_at", now); Set(fresh, "inventory_id", Get(inventory, "inventory_id")); Refused("window_inventory_stale");
+                Set(fresh, "inventory_id", Guid.NewGuid().ToString("N"));
+                Set(action, "observation_id", Guid.NewGuid().ToString("N")); Refused("window_inventory_stale");
+                Set(action, "observation_id", Get(inventory, "inventory_id"));
+                duringCapture = () => gate.GetType().GetMethod("Stop").Invoke(gate, new object[] { "native_stop" });
+                Refused("inactive"); duringCapture = null;
+                gate.GetType().GetMethod("StartAuthorizedTask").Invoke(gate, new[] { grant, (object)now });
+                if (System.IO.File.Exists(receipt)) throw new Exception("Failed/stale/mismatched capture or Stop launched a process");
                 Set(action, "observation_id", Get(inventory, "inventory_id"));
                 var launched = Run();
                 Console.WriteLine("Actual bare-name launch: state=" + Get(launched, "state") + " reason=" + Get(launched, "reason"));
                 if ((string)Get(launched, "state") != "executed") throw new Exception("Actual process image did not launch outside PATH");
+                if ((long)Get(inventory, "observed_at") != now - 18 || captures != 9)
+                    throw new Exception("Launch skipped its new capture or renewed the original evidence");
                 if (!SpinWait.SpinUntil(() => System.IO.File.Exists(receipt) && new System.IO.FileInfo(receipt).Length > 0, 5000))
                     throw new Exception("Launched fixture did not return its literal-argument receipt");
                 var content = System.IO.File.ReadAllText(receipt); var split = content.IndexOf('\n');
@@ -263,7 +293,7 @@ internal static class DesktopReadCases
                 Set(action, "action_id", Guid.NewGuid().ToString("N")); Refused("inactive");
                 if (System.IO.File.ReadAllText(receipt) != content) throw new Exception("One-shot launch was repeated");
             }
-            Console.WriteLine("PASS: actual non-PATH executable resolves from the same-session window; stale/mismatched inventory, replay and Stop refuse; literal arguments preserved");
+            Console.WriteLine("PASS: slow-reviewed launch acquires distinct evidence and resolves the actual non-PATH same-session image once; failed/stale/retimed/mismatched capture, replay and Stop refuse; literal arguments preserved");
             return 0;
         }
         finally

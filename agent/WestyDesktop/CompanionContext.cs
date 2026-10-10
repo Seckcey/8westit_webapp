@@ -345,7 +345,7 @@ namespace EightWest.Desktop
                     var action = reply.action;
                     if (action.contract == DesktopContract.ControlVersion && action.kind == "launch")
                     {
-                        var launched = executor.Launch(action, lastInventory);
+                        var launched = await executor.Launch(action, lastInventory);
                         lastObservation = null; lastInventory = null; target = null;
                         deliveringResult = true;
                         await transport.Send("result", launched, shutdown.Token);

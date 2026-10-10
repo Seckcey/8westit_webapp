@@ -212,17 +212,31 @@ namespace EightWest.Desktop
                 () => result.state == "executed" && gate.Grant?.epoch == action.epoch && gate.CanObserve(DesktopContract.Now), () => DesktopContract.Now);
         }
 
-        public DesktopResult Launch(DesktopAction action, DesktopWindowInventory inventory)
+        public async Task<DesktopResult> Launch(DesktopAction action, DesktopWindowInventory reviewed,
+            Func<Task<DesktopWindowInventory>> capture = null)
         {
             var result = new DesktopResult { contract = action.contract, session_id = action.session_id, task_id = action.task_id,
                 epoch = action.epoch, action_id = action.action_id, state = "refused", finished_at = DesktopContract.Now };
-            result.reason = gate.ClaimLaunch(action, inventory, DesktopContract.Now);
+            DesktopWindowInventory fresh;
+            try
+            {
+                // The original inventory may have aged during independent review.
+                // Only a new bounded OS capture can supply launch-time evidence.
+                // The optional delegate is the disposable-fixture test seam; no
+                // transport/model value can supply it.
+                fresh = await (capture == null ? observer.InventoryAsync(gate) : capture());
+            }
+            catch (InvalidOperationException error) when (DesktopActionPreparation.ReadFailure(error) != null
+                || error.Message == "desktop_locked" || error.Message == "inactive")
+            { result.reason = error.Message; result.finished_at = DesktopContract.Now; return result; }
+            result.finished_at = DesktopContract.Now;
+            result.reason = gate.ClaimLaunch(action, reviewed, fresh, DesktopContract.Now);
             if (result.reason != null) return result;
             try
             {
                 // Process metadata reads do not hold the input/Stop lock. The
                 // existing injection check below still rechecks this exact task.
-                var application = DesktopLaunch.ResolveApplication(action.text, inventory, ReadWindowExecutable);
+                var application = DesktopLaunch.ResolveApplication(action.text, fresh, ReadWindowExecutable);
                 if (!gate.InjectIfActive(action.epoch, DesktopContract.Now, () =>
                 {
                     if (!DesktopObserver.IsDefaultDesktop()) throw new OperationCanceledException();
