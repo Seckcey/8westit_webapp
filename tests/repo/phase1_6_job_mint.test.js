@@ -166,6 +166,8 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // Legacy reconciliation must seed already-delivered jobs, which cannot be minted through
   // the live queue. This CLI suite creates a new synthetic MySQL schema and copied config.
   'portal/tests/repair_execution_mysql_test.php',
+  // Included only by that guarded disposable suite; seeds a historical unknown, never a live job.
+  'portal/tests/manual_admin_command_mysql_cases.php',
   // Native ownership tests seed an already-running Windows job in a scratch MySQL schema
   // to prove the generic result path stays usable while native job types remain fenced.
   'portal/tests/native_operations_mysql_test.php',
@@ -232,6 +234,17 @@ test('the case-recall job fixture remains CLI-only and in-memory', () => {
   assert.match(source, /PHP_SAPI !== 'cli'/);
   assert.match(source, /new PDO\('sqlite::memory:'/);
   assert.doesNotMatch(source, /require[^;]*(?:bootstrap|config)|\bdb\(/);
+});
+
+test('manual admin unknown-history fixtures remain inside the guarded repair database', () => {
+  const source = readN('portal/tests/manual_admin_command_mysql_cases.php');
+  assert.match(readN('portal/tests/repair_execution_mysql_test.php'), /require __DIR__\.'\/manual_admin_command_mysql_cases.php';/);
+  assert.match(source, /PHP_SAPI!=='cli'/);
+  assert.match(source, /MILEPOST_TEST_DB_ALLOW_DROP/);
+  assert.match(source, /\^milepost_\[a-z0-9_\]\*test\[a-z0-9_\]\*\$/);
+  assert.equal((stripPhpComments(source).match(/INSERT INTO jobs/gi) || []).length, 1);
+  assert.match(source, /mp_job_dispatch_rt\(/);
+  assert.match(source, /repair_execution_claim\(/);
 });
 
 test('no production PHP outside jobs.php contains a raw jobs INSERT', () => {

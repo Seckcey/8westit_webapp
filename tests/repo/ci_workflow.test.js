@@ -287,6 +287,7 @@ const SHELLCHECK_SCRIPTS = Object.freeze([
   'tools/deploy/tests/run_scenarios.sh',
   'tools/deploy/validate_gate.sh',
   'tools/deploy/verify_archive.sh',
+  'tools/deploy/verify_manual_admin_backend.sh',
   'tools/deploy/verify_westy_12613_backend.sh',
   'tools/deploy/verify_westy_12614_backend.sh',
   'tools/linux-release/build-release.sh',
