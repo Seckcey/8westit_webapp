@@ -9,8 +9,11 @@ records real successful provider/service probes, unchanged material approval,
 account bindings, schema and cleanup evidence. Private signing run `38035081595`
 succeeded at 07:41:46 UTC. MAIN independently verified the downloaded package
 and all 11 extracted payloads. The accompanying policy closes the four temporary
-signing fields while preserving the source and trust pins. Installation and
-actual browser/Notepad acceptance remain pending; no fleet rollout is authorized.
+signing fields while preserving the source and trust pins. Installation on
+8WV-FRANKIE succeeded at 07:54:25 UTC with no reboot and preserved device
+identity/configuration. Actual browser/Notepad acceptance failed on their
+requested action steps; both tasks released control automatically. The exact
+outcomes are recorded in the release record. No fleet rollout is authorized.
 
 ## Prior Full 1.26.16
 

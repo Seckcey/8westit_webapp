@@ -17,8 +17,12 @@ run `38035081595` succeeded on 2026-10-10 at 07:41:46 UTC from trusted main
 `bca25a5dd750c8c59a68c9c74de00de2f8a92699`. MAIN independently verified the
 downloaded MSI, signatures, source archives and all 11 extracted payloads.
 The accompanying policy closes the four temporary authorization fields; every
-other source and trust pin is preserved. Installation and actual Westy browser
-and Notepad acceptance remain pending. No fleet rollout is authorized.
+other source and trust pin is preserved. Installation on 8WV-FRANKIE succeeded
+at 2026-10-10 07:54:25 UTC with no reboot and preserved identity/configuration.
+Actual Westy browser and Notepad tests failed on 2026-10-10: navigation reached
+Example Domain but did not follow its link, and Notepad remained blank. Both
+tasks released control automatically. Focused diagnosis continues; no fleet
+rollout is authorized.
 
 ## Historical corrective candidate: Full 1.26.16
 
