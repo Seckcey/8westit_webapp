@@ -234,12 +234,13 @@ native_stop and its unknown click remain recorded separately and unchanged.
 
 The first hosted run of the newly added clock regression (38018276370,
 job 114113361393) failed because the ordinary-user reader was invoked by the
-hosted administrator. It returned observation_unavailable; the timestamp already
-matched the authenticated parent. Existing ordinary-user and elevated-token
-behavior is intentional. The same source worker is correcting only CI placement
-into the existing Users-only client harness, preserving the actual reader and
-launch assertions. This failed run is retained; a corrected hosted pass remains
-required before integration.
+hosted administrator. It returned observation_unavailable with the parent's
+refusal timestamp; this did not establish that the child clock test ran. Existing
+ordinary-user and elevated-token behavior is intentional. The same source worker
+corrected only CI placement into the existing Users-only client harness,
+preserving the actual reader and launch assertions. Both unchanged cases passed
+locally on the frozen build. This failed hosted run is retained; a corrected
+hosted pass remains required before integration.
 
 MAIN's new backend review at 2026-10-10T02:55:36Z records the new native source
 separately from unchanged deployed backends. All 30 current runtime file pins
