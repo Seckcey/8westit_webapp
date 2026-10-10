@@ -7,14 +7,18 @@ signing creates **no public trust** and is not production signing. The wider-rol
 client-by-client only** under Frankie's 2026-08-10 ruling: Frankie must explicitly approve each named
 client, and a successful signing run never authorizes rollout.
 
-## Current private candidate: Full 1.26.18
+## Current signed private package: Full 1.26.18
 
 The [1.26.18 release record](../../docs/WESTY_PRIVATE_1_26_18.md) tracks the
 current browser-address and pointer-confirmation correction. It retains the
 private 1.26.17 source scope and changes only those two repairs and the required
 version bindings. No backend deployment, additional diagnostic round or new
-backup is part of this patch. MAIN will complete the existing private release
-process and stop for Frankie to test; installed acceptance is not yet claimed.
+backup is part of this patch. Signing run `38077424018` succeeded; MAIN verified
+the downloaded signatures, source archives and all 11 packaged payloads. The
+four temporary authorization fields are closed again. Frankie will download
+the private GitHub artifact linked in the release record, install it on the
+laptop and test it. MAIN has not delivered or installed it and stops after
+closeout; installed acceptance remains pending.
 
 ## Previous private candidate: Full 1.26.17
 
@@ -30,7 +34,7 @@ other source and trust pin is preserved. Installation on 8WV-FRANKIE succeeded
 at 2026-10-10 07:54:25 UTC with no reboot and preserved identity/configuration.
 Actual Westy browser and Notepad tests failed on 2026-10-10: navigation reached
 Example Domain but did not follow its link, and Notepad remained blank. Both
-tasks released control automatically. Focused diagnosis continues; no fleet
+tasks released control automatically. The next correction is private 1.26.18; no fleet
 rollout is authorized.
 
 ## Historical corrective candidate: Full 1.26.16
