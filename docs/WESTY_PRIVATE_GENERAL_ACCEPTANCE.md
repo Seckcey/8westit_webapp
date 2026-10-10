@@ -2,9 +2,19 @@
 
 ## Current correction
 
+The current [private Full 1.26.17 candidate](WESTY_PRIVATE_1_26_17.md) combines
+the reviewed typing, launch and control-bar repairs with the separately deployed
+Milepost/Safeharbor backend pair. MAIN's fresh 07:22:27 UTC backend attestation
+records real successful provider/service probes, unchanged material approval,
+account bindings, schema and cleanup evidence. The source-bound signing window
+expires at 09:22:27 UTC. This is preparation, not a signed or installed result.
+
+## Prior Full 1.26.16
+
 Private Full1.26.16 signing run38020711720 succeeded and MAIN independently
-verified the downloaded package. Installation and live Westy acceptance remain
-pending. See [the current desktop recovery record](WESTY_DESKTOP_RECOVERY_2026_10_09.md)
+verified the downloaded package. Installation was subsequently confirmed;
+browser and Notepad acceptance remained incomplete. See
+[the desktop recovery record](WESTY_DESKTOP_RECOVERY_2026_10_09.md)
 for exact source, artifact, CI and delegated laptop-testing evidence. The policy
 change accompanying that record closes the temporary 1.26.16 signing fields;
 the earlier packages and approval history below remain historical evidence.
