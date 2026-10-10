@@ -43,11 +43,15 @@ CompanionDiagnostics source in Peer.Tests; unchanged integration is 970646e5.
 The first hosted launch run found that fixture dependency, which is corrected
 before normal merge. Fourteen native runtime and fixture files change in total;
 no application backend, schema, provider, prompt, permission preference or
-signing-policy edit is included in this source slice. The subsequent five-line
+signing-policy edit is included in the native repair itself. The subsequent five-line
 version source 93cfa3dd2703e2795b5bab219fa935c957373e26, integrated unchanged as
 ad10e81e, prepares Agent 1.26.15, Companion 0.1.11 and Full 1.26.15.0. The frozen
 installed-base runtime candidate is 93cfa3dd over d749cd03; unrelated current-main
 employee-access and backlog changes are excluded from the corrective installer.
+The separately reviewed closed signing-control source 7d363753551cfb3661c1613ddfcb7bb6cf48ddfc
+is integrated unchanged as 93fd1820. It binds that exact native source and the
+Safeharbor a357c917 cut, preserving existing admission checks and disabled
+execution fields. The signing README records the separate packet checks.
 
 Actual worker checks passed: both native and Windows fixture builds with zero
 warnings/errors; 323 desktop contract assertions; 42 production takeover
