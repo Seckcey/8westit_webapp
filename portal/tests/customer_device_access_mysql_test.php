@@ -129,3 +129,89 @@ da_check(MP_CP_WRITE_ROLES === ['client_owner', 'client_admin'], 'Enrollment/pur
 $audit = implode('', $p->query('SELECT detail FROM audit_log')->fetchAll(PDO::FETCH_COLUMN));
 da_check(!str_contains($audit, $link['token']), 'Audit leaked access credential');
 echo "PASS $checks employee device assignment and native authority assertions\n";
+
+// Exercise the protected successor with its exact existing operation schema in separate synthetic databases.
+require_once __DIR__.'/../../tools/deploy/customer_device_access_migration_contract.php';
+(static function()use($config,$base,$root):void{
+    $db=$config['db'];
+    $connect=static fn(string $schema,string $user='root',string $pass=''):PDO=>new PDO(
+        'mysql:host='.$db['host'].';port='.$db['port'].';dbname='.$schema.';charset=utf8mb4',
+        $user==='root'?$db['user']:$user,$user==='root'?$db['pass']:$pass,
+        [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);
+    $refused=static function(callable $run):bool{try{$run();return false;}catch(Throwable){return true;}};
+    foreach(['utf8mb4_0900_ai_ci','utf8mb4_unicode_ci'] as $collation){
+        $schema=$base.'_cda_'.bin2hex(random_bytes(4));$admin=$connect($db['name']);
+        $admin->exec('CREATE DATABASE `'.$schema.'` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci');
+        $runtimeUser='cda_test_'.bin2hex(random_bytes(6));$runtimeCreated=false;
+        try{
+            $m=$connect($schema);
+            foreach(['tenants','clients','agents'] as $table){$m->exec('CREATE TABLE '.$table.'(id INT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');$m->exec('INSERT INTO '.$table.' VALUES(1)');}
+            $m->exec(file_get_contents(__DIR__.'/../db/migrations/2026-10-03_customer_device_operations.sql'));
+            da_check($refused(fn()=>cda_plan($m)),'Protected employee plan admitted pre-workspace/pre-membership operations');
+            $m->exec(file_get_contents(__DIR__.'/../db/migrations/2026-10-04_customer_workspace_recipes.sql'));
+            [$subjectStatements]=csa_payload();
+            foreach($subjectStatements as $sql)if(str_starts_with($sql,'ALTER TABLE customer_device_operations ')
+                ||str_starts_with($sql,'CREATE TRIGGER cdo_customer_access_immutable '))$m->exec($sql);
+            $m->exec('ALTER DATABASE `'.$schema.'` DEFAULT CHARACTER SET utf8mb4 COLLATE '.$collation);
+            $m->exec("INSERT INTO customer_device_operations(tenant_id,client_id,agent_id,customer_id,identity_tenant_slug,issuer_subject,issuer_session_version,issuer_role,reference,request_hash,recipe,script_sha256,approval_fingerprint,state,created_at,expires_at) VALUES(1,1,1,'00000000-0000-4000-8000-000000000001','alpha','t1u1','1.1','client_owner',REPEAT('1',32),REPEAT('2',64),'health',REPEAT('3',64),REPEAT('4',64),'completed','2026-10-10 00:00:00','2026-10-10 00:05:00')");
+            $history=$m->query('SELECT * FROM customer_device_operations ORDER BY id')->fetchAll();
+            $plan=cda_plan($m);
+            da_check(!$plan['complete']&&$plan['completed_statements']===0&&$plan['target']['schema']===$schema,'Pristine plan target/state mismatch');
+            da_check($refused(fn()=>cda_apply($m,str_repeat('0',64),static function(){})),'Wrong plan authorized DDL');
+            $peer=$connect($schema);$q=$peer->prepare('SELECT GET_LOCK(?,0)');$q->execute([CDA_LOCK]);
+            try{da_check($refused(fn()=>cda_apply($m,$plan['sha256'],static function(){})),'Competing migration lock was bypassed');}
+            finally{$q=$peer->prepare('SELECT RELEASE_LOCK(?)');$q->execute([CDA_LOCK]);}
+            $events=[];
+            da_check($refused(fn()=>cda_apply($m,$plan['sha256'],static function(array $event)use(&$events):void{
+                $events[]=$event;if(($event['completed_statements']??0)===1)throw new RuntimeException('Synthetic receipt interruption after CREATE');
+            })),'Synthetic partial migration did not stop');
+            $partial=cda_plan($m);
+            da_check($partial['completed_statements']===1&&!$partial['complete']&&$partial['assignment_collation']==='utf8mb4_0900_ai_ci','Exact charset-selected collation prefix was not recognized: '.json_encode($partial));
+            da_check($refused(fn()=>cda_apply($m,$plan['sha256'],static function(){})),'Stale pristine plan authorized resume');
+            $m->exec('ALTER TABLE customer_device_access ADD unexpected INT NULL');
+            da_check($refused(fn()=>cda_plan($m)),'Unexpected assignment schema accepted');
+            $m->exec('ALTER TABLE customer_device_access DROP COLUMN unexpected');
+            $m->exec("INSERT INTO customer_device_access(tenant_id,client_id,customer_id,agent_id,identity_tenant_slug,reference,request_hash,token_hash,creator_scope_json,created_at,expires_at) VALUES(1,1,'00000000-0000-4000-8000-000000000001',1,'alpha',REPEAT('a',32),REPEAT('b',64),REPEAT('c',64),'{}','2026-10-10 00:00:00','2026-10-12 00:00:00')");
+            da_check($refused(fn()=>cda_plan($m)),'Populated partial assignment table accepted');
+            $m->exec('DELETE FROM customer_device_access'); // synthetic pending row only, before any accepted grant
+            $partial=cda_plan($m);
+            $portal=$root.'/protected-'.bin2hex(random_bytes(4));mkdir($portal.'/config',0700,true);
+            $fixtureConfig=['db'=>array_replace($db,['name'=>$schema])];
+            file_put_contents($portal.'/config/config.php','<?php return '.var_export($fixtureConfig,true).';');
+            $cli=static function(array $args)use($portal):array{
+                $process=proc_open([PHP_BINARY,__DIR__.'/../../tools/deploy/apply_customer_device_access_migration.php','--portal-root='.$portal,...$args],
+                    [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+                fclose($pipes[0]);$out=stream_get_contents($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);
+                return ['exit'=>proc_close($process),'out'=>json_decode($out,true),'error'=>$err];
+            };
+            $receipt=$portal.'/resume.jsonl';
+            $result=$cli(['--mode=apply','--plan='.$partial['sha256'],'--receipt='.$receipt]);
+            da_check($result['exit']===0&&$result['out']['result']['complete'],'Real protected CLI failed exact resume: '.$result['error']);
+            da_check((fileperms($receipt)&0777)===0600&&str_contains(file_get_contents($receipt),'"event":"complete"'),'Missing private durable completion receipt');
+            da_check($cli(['--mode=apply','--plan='.$partial['sha256'],'--receipt='.$receipt])['exit']!==0,'Existing receipt was overwritten');
+            da_check($m->query('SELECT * FROM customer_device_operations ORDER BY id')->fetchAll()===$history,'Protected migration changed legacy operation history');
+            $m->exec("INSERT INTO customer_device_access(tenant_id,client_id,customer_id,agent_id,identity_tenant_slug,reference,request_hash,token_hash,creator_scope_json,recipient_subject,recipient_identity_tenant_slug,recipient_name,created_at,expires_at,accepted_at) VALUES(1,1,'00000000-0000-4000-8000-000000000001',1,'alpha',REPEAT('d',32),REPEAT('e',64),REPEAT('f',64),'{}','t1u2','alpha','Employee','2026-10-10 00:00:00','2026-10-12 00:00:00','2026-10-10 00:01:00')");
+            $grants=$m->query('SELECT * FROM customer_device_access ORDER BY id')->fetchAll();$final=cda_plan($m);
+            $replay=[];cda_apply($m,$final['sha256'],static function(array $event)use(&$replay):void{$replay[]=$event;});
+            da_check(array_column($replay,'event')===['begin','complete']&&$m->query('SELECT * FROM customer_device_access ORDER BY id')->fetchAll()===$grants,'Final verification replay changed assignments or ran DDL');
+            $admin->exec("CREATE USER '$runtimeUser'@'%' IDENTIFIED BY 'synthetic-only'");$runtimeCreated=true;
+            $admin->exec("GRANT SELECT ON `$schema`.customer_device_access TO '$runtimeUser'@'%'");
+            $runtime=$connect($schema,$runtimeUser,'synthetic-only');
+            da_check($refused(fn()=>cda_runtime_readiness($runtime,$final)),'Read-only runtime falsely reported INSERT/UPDATE readiness');
+            $admin->exec("GRANT INSERT,UPDATE ON `$schema`.customer_device_access TO '$runtimeUser'@'%'");
+            da_check(cda_runtime_readiness($runtime,$final)['ready'],'Restricted runtime privileges failed read-only readiness');
+            da_check($m->query('SELECT * FROM customer_device_access ORDER BY id')->fetchAll()===$grants,'Readiness changed assignment rows');
+            $runtimeConfig=$fixtureConfig;$runtimeConfig['db']['user']=$runtimeUser;$runtimeConfig['db']['pass']='synthetic-only';
+            $runtimePortal=$portal.'/runtime';mkdir($runtimePortal.'/config',0700,true);file_put_contents($runtimePortal.'/config/config.php','<?php return '.var_export($runtimeConfig,true).';');
+            da_check($cli(['--mode=verify','--runtime-portal-root='.$runtimePortal])['out']['runtime_readiness']['ready']??false,'CLI did not verify runtime readiness');
+            $wrong=$final;$wrong['target']['schema']='another_test';
+            da_check($refused(fn()=>cda_runtime_readiness($runtime,$wrong)),'Another database target accepted');
+            $m->exec('DROP TRIGGER cdo_customer_access_immutable');
+            da_check($refused(fn()=>cda_plan($m)),'Missing historical immutable receipt trigger accepted');
+        }finally{
+            if($runtimeCreated)$admin->exec("DROP USER '$runtimeUser'@'%'");
+            $admin->exec('DROP DATABASE `'.$schema.'`');
+        }
+    }
+})();
+echo "PASS $checks total employee access and protected migration assertions\n";
