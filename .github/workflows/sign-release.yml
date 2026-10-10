@@ -14,8 +14,8 @@ name: Milepost Release Signing
 #     environment. The six identifiers (tenant/client/subscription + endpoint/account/profile) are
 #     non-secret environment VARIABLES; there is no `secrets.` reference anywhere in this file.
 #     No PFX, no client secret, no key material - the private key never leaves Azure's HSM.
-#   - OUTPUT IS WORKFLOW ARTIFACTS ONLY: signed exe + both signed template MSIs + per-artifact
-#     receipts + the Phase 1D immutable-artifact evidence. This workflow has NO production-server
+#   - OUTPUT IS WORKFLOW ARTIFACTS ONLY: signed executables + four signed package MSIs + hash-bound
+#     cabinets/catalog, embedded template aliases, receipts + Phase 1D evidence. NO production-server
 #     access: no SSH, no deploy step, nothing is placed on any server. The founders place artifacts
 #     by hand, and ONLY behind the Phase 1D immutable delivery path - a production-signed template
 #     must never be served through the byte-patched legacy mode (the patch breaks the signature).
@@ -204,15 +204,22 @@ jobs:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           $ErrorActionPreference = 'Stop'
-          ./agent/build-templates.ps1 -Variant Both -SigningMode Production -Provider ArtifactSigning `
+          ./agent/build-templates.ps1 -Variant Both -PackageLayout Both -SigningMode Production -Provider ArtifactSigning `
             -ArtifactSigningMetadataPath $env:MP_SIGN_META -TrustedSigningDlibPath $env:MP_DLIB `
             -TimestampUrl 'http://timestamp.acs.microsoft.com' `
             -ReceiptDir agent/dist/receipts -BuildCommitSha $env:EXPECTED_SHA
+          # Preserve complete single-MSI aliases for existing evidence/consumers. Copy only;
+          # the archived signed originals and their catalog remain byte-for-byte unchanged.
+          foreach ($variant in @('lite', 'full')) {
+            Copy-Item -LiteralPath "agent/dist/packages/$env:EXPECTED_SHA/embedded/$variant/agent-template-$variant.msi" `
+              -Destination "agent/dist/templates/agent-template-$variant.msi" -Force
+          }
 
       - name: Fail-closed version interlock (built EXE + signed MSIs)
         shell: pwsh
         env:
           EXPECTED_VERSION: ${{ inputs.expected_version }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           $ErrorActionPreference = 'Stop'
           $expected = $env:EXPECTED_VERSION
@@ -229,6 +236,104 @@ jobs:
           $workerReportedVersion = "$($assemblyVersion.Major).$($assemblyVersion.Minor).$([Math]::Max(0, $assemblyVersion.Build))"
           if ($workerReportedVersion -cne $expected) {
             throw "REFUSED: built Worker reported version '$workerReportedVersion' does not equal expected_version '$expected'."
+          }
+
+          # Dot-source only: the existing bootstrap defines its readers without running
+          # enrollment, elevation, downloads or installation. Inspect the signed bytes.
+          . ./portal/resources/immutable_installer_bootstrap.ps1
+          $packageRoot = "agent/dist/packages/$env:EXPECTED_SHA"
+          $catalog = Get-Content -LiteralPath "$packageRoot/windows-package-catalog.json" -Raw | ConvertFrom-Json
+          if ($catalog.schema -cne 'milepost.windows-packages.v1' -or $catalog.source_clean -isnot [bool] -or
+              -not $catalog.source_clean -or $catalog.source_commit -cne $env:EXPECTED_SHA -or
+              (& git rev-parse HEAD).Trim() -cne $env:EXPECTED_SHA -or
+              @(& git status --porcelain --untracked-files=normal).Count -ne 0) {
+            throw 'REFUSED: package catalog must identify this exact clean source.'
+          }
+          if ((@($catalog.packages.PSObject.Properties.Name | Sort-Object) -join ',') -cne 'embedded,modular') {
+            throw 'REFUSED: package catalog must contain exactly both layouts.'
+          }
+          $companion = 'agent/WestyDesktop/bin/Release/net48/WestyDesktop.exe'
+          $companionVersion = ((Get-Item -LiteralPath $companion).VersionInfo.ProductVersion -split '\+')[0].Trim()
+          [xml]$companionProject = Get-Content 'agent/WestyDesktop/WestyDesktop.csproj' -Raw
+          $runtime = Get-Content 'agent/EndpointRuntime/runtime.json' -Raw | ConvertFrom-Json
+          if ($catalog.versions.agent -cne $expected -or $catalog.versions.msi -cne $expectedMsi -or
+              $catalog.versions.companion -cne $companionVersion -or
+              $companionVersion -cne [string]$companionProject.Project.PropertyGroup.Version -or
+              $catalog.versions.executor -cne $runtime.release) {
+            throw 'REFUSED: catalog versions differ from the approved source and built executables.'
+          }
+          $runtimePath = Join-Path 'agent/EndpointRuntime/bin/pinned' $runtime.filename
+          if ((Get-Item -LiteralPath $runtimePath).Length -ne $runtime.size -or
+              (Get-FileHash -LiteralPath $runtimePath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $runtime.sha256) {
+            throw 'REFUSED: included runtime differs from its existing upstream receipt.'
+          }
+          if (($catalog.features.included -join ',') -cne 'agent,westy,execution' -or
+              $catalog.features.agent_exe_sha256 -cne (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -or
+              $catalog.features.companion_exe_sha256 -cne (Get-FileHash -LiteralPath $companion -Algorithm SHA256).Hash.ToLowerInvariant() -or
+              $catalog.features.executor_sha256 -cne $runtime.sha256) {
+            throw 'REFUSED: catalog included features or native hashes differ from the built payloads.'
+          }
+          $sourceInventory = @(& git ls-files agent portal/lib portal/public portal/resources | ForEach-Object {
+            if (Test-Path -LiteralPath $_ -PathType Leaf) { $_ + ' ' + (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant() }
+          }) -join "`n"
+          $hasher = [Security.Cryptography.SHA256]::Create()
+          try { $inventoryHash = ([BitConverter]::ToString($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($sourceInventory)))).Replace('-','').ToLowerInvariant() }
+          finally { $hasher.Dispose() }
+          if ($catalog.features.source_inventory_sha256 -cne $inventoryHash) {
+            throw 'REFUSED: package source inventory changed.'
+          }
+          $manifest = Get-Content 'agent/signing/signing-manifest.json' -Raw | ConvertFrom-Json
+          $publisher = [string]$manifest.signingPolicy.firstPartyPublisherSubjectContains
+          if ([string]::IsNullOrWhiteSpace($publisher)) { throw 'REFUSED: existing publisher policy is empty.' }
+          foreach ($layout in @('embedded', 'modular')) {
+            if ((@($catalog.packages.$layout.PSObject.Properties.Name | Sort-Object) -join ',') -cne 'full,lite') {
+              throw 'REFUSED: package layout must contain exactly Lite and Full.'
+            }
+            foreach ($variant in @('lite', 'full')) {
+              $package = $catalog.packages.$layout.$variant
+              $directory = "$packageRoot/$layout/$variant"
+              $msi = "$directory/agent-template-$variant.msi"
+              $modules = @(if ($layout -eq 'modular') { 'execution'; if ($variant -eq 'full') { 'remote' } })
+              if ($package.filename -cne "agent-template-$variant.msi" -or $package.payloads.Count -ne $modules.Count) {
+                throw 'REFUSED: package filename or required module count differs.'
+              }
+              for ($i = 0; $i -lt $modules.Count; $i++) {
+                if ($package.payloads[$i].module -cne $modules[$i] -or
+                    $package.payloads[$i].filename -cne "milepost-$($modules[$i]).cab") {
+                  throw 'REFUSED: package module identity differs.'
+                }
+              }
+              foreach ($artifact in (@($package) + @($package.payloads))) {
+                $file = Join-Path $directory $artifact.filename
+                if (($artifact.bytes -isnot [int] -and $artifact.bytes -isnot [long]) -or
+                    $artifact.bytes -le 0 -or $artifact.bytes -gt 536870912 -or
+                    (Get-Item -LiteralPath $file).Length -ne $artifact.bytes -or
+                    (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $artifact.sha256) {
+                  throw 'REFUSED: package artifact bytes or SHA-256 differ from the catalog.'
+                }
+              }
+              if ($layout -eq 'modular' -and $package.bytes -ge 25000000) { throw 'REFUSED: modular core is not below 25 MB.' }
+              $signature = Get-AuthenticodeSignature -LiteralPath $msi
+              if ([string]$signature.Status -cne 'Valid' -or $null -eq $signature.SignerCertificate -or
+                  $null -eq $signature.TimeStamperCertificate -or
+                  $signature.SignerCertificate.Subject.IndexOf($publisher, [StringComparison]::OrdinalIgnoreCase) -lt 0 -or
+                  $package.signature.status -cne [string]$signature.Status -or
+                  $package.signature.signerSubject -cne $signature.SignerCertificate.Subject -or
+                  $package.signature.thumbprint -cne $signature.SignerCertificate.Thumbprint -or
+                  $package.signature.digestAlgorithm -cne 'SHA256' -or $package.signature.timestamp -cne 'rfc3161') {
+                throw 'REFUSED: package signature, publisher or timestamp differs from actual signed media.'
+              }
+              $package | Add-Member NoteProperty source_commit $catalog.source_commit
+              $package | Add-Member NoteProperty versions $catalog.versions
+              $package | Add-Member NoteProperty features $catalog.features
+              $package | Add-Member NoteProperty layout $layout
+              Assert-MpPackageSeal -MsiPath $msi -Package $package
+              ./agent/Test-MilepostMsi.ps1 -MsiPath $msi -ExpectedVersion $expectedMsi
+              if ($layout -eq 'embedded' -and
+                  (Get-FileHash -LiteralPath "agent/dist/templates/agent-template-$variant.msi" -Algorithm SHA256).Hash.ToLowerInvariant() -cne $package.sha256) {
+                throw 'REFUSED: canonical single-MSI alias is not the embedded compatibility bridge.'
+              }
+            }
           }
 
           $windowsInstaller = New-Object -ComObject WindowsInstaller.Installer
@@ -263,13 +368,21 @@ jobs:
 
       - name: Independent verify pass (signtool verify /pa /all /v on every artifact)
         shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $archivedMsis = @(foreach ($layout in @('embedded', 'modular')) {
+            foreach ($variant in @('lite', 'full')) {
+              "agent/dist/packages/$env:EXPECTED_SHA/$layout/$variant/agent-template-$variant.msi"
+            }
+          })
           ./agent/signing/Invoke-MilepostAuthenticode.ps1 -Mode Verify -Artifact @(
             'agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe',
             'agent/WestyDesktop/bin/Release/net48/WestyDesktop.exe',
             'agent/dist/templates/agent-template-lite.msi',
             'agent/dist/templates/agent-template-full.msi'
+            $archivedMsis
           )
 
       - name: Immutable-artifact evidence (portal-schema anchored, per signed template)
@@ -283,16 +396,28 @@ jobs:
 
       - name: Release summary (log markers + digests)
         shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $packageRoot = "agent/dist/packages/$env:EXPECTED_SHA"
+          $packageFiles = @("$packageRoot/windows-package-catalog.json") + @(foreach ($layout in @('embedded', 'modular')) {
+            foreach ($variant in @('lite', 'full')) {
+              "$packageRoot/$layout/$variant/agent-template-$variant.msi"
+              if ($layout -eq 'modular') {
+                "$packageRoot/$layout/$variant/milepost-execution.cab"
+                if ($variant -eq 'full') { "$packageRoot/$layout/$variant/milepost-remote.cab" }
+              }
+            }
+          })
           foreach ($f in @('agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe',
                            'agent/WestyDesktop/bin/Release/net48/WestyDesktop.exe',
                            'agent/dist/templates/agent-template-lite.msi',
-                           'agent/dist/templates/agent-template-full.msi')) {
+                           'agent/dist/templates/agent-template-full.msi') + $packageFiles) {
             $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLowerInvariant()
-            Write-Host ("ARTIFACT {0}  sha256={1}" -f (Split-Path $f -Leaf), $h)
+            Write-Host ("ARTIFACT {0}  bytes={1}  sha256={2}" -f $f, (Get-Item -LiteralPath $f).Length, $h)
           }
-          Write-Host 'SIGN RELEASE OK - every artifact signed, timestamped, and verified; receipts + evidence emitted.'
+          Write-Host 'SIGN RELEASE OK - executables and four MSIs signed, timestamped and verified; cabinet hashes, catalog, receipts and embedded evidence emitted.'
           Write-Host 'Nothing was deployed or published: signed templates are for the Phase 1D immutable delivery path'
           Write-Host 'only, and the wider-rollout gate stays CLOSED.'
 
@@ -308,4 +433,5 @@ jobs:
             agent/dist/templates/agent-template-lite.msi
             agent/dist/templates/agent-template-full.msi
             agent/dist/templates/immutable-artifact-evidence.json
+            agent/dist/packages/${{ inputs.expected_sha }}/
             agent/dist/receipts/

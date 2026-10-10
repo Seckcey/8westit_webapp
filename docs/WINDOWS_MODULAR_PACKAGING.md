@@ -133,6 +133,25 @@ building the next layout. It refuses to replace an existing release directory. T
 are prefixed with their layout so one layout cannot overwrite another's receipt. Existing executable
 receipts and signing calls retain their paths and behavior. No bytes are modified after MSI signing.
 
+The existing manual `.github/workflows/sign-release.yml` is the normal customer signing lane. Its
+build uses both layouts and both variants, then independently inspects all four archived MSIs and
+their catalog: exact clean source, versions, native/runtime hashes, included features, payload sizes
+and hashes, actual publisher/signature/timestamp evidence, MSI seals and the modular core size.
+The existing signature verifier also checks both first-party executables and all four archived MSIs.
+The bootstrap is imported only as a library for reading MSI properties; no enrollment or installation
+runs during validation. The workflow's source approval, manual confirmation, signing environment,
+OIDC, manifest policy and signing order remain unchanged.
+
+After signing, the workflow copies the archived **embedded** pair back to the canonical template
+filenames. The existing two-template validation, immutable-artifact evidence and upload therefore
+continue to describe complete single-MSI compatibility bridges. These aliases are identical signed
+copies; they are not modular cores. The uploaded workflow artifact also retains the complete
+`agent/dist/packages/<source-commit>/` directory, including the catalog, all four MSIs and every
+required cabinet, plus existing signing receipts. Summary digests use complete paths and byte counts
+to distinguish each layout/variant. The catalog and cabinets are hash-bound records/media, not
+individually Authenticode-signed artifacts. Workflow output still requires separate promotion and
+both customer acceptance paths; it neither publishes a release nor changes rollout settings.
+
 The separately authorized release executor must:
 
 1. Freeze the fully integrated source, including PR #691, existing employee-access dependencies and
