@@ -52,13 +52,24 @@ dx_check($observed['observation']['complete']===false&&$observed['observation'][
 // extend capture age; the native gate requires a new unchanged capture before input.
 $reviewInput=$identity+['request_key'=>bin2hex(random_bytes(16)),'action'=>['observation_id'=>$observation['observation_id'],
     'kind'=>'click','x'=>20,'y'=>30,'amount'=>null,'text'=>null,'key'=>null,'url'=>null,'effect'=>'Open synthetic navigation']];
-$reviewStarted=time();
-$slowReview=desktop_control_review($p,$shellScope,$binding,$reviewInput,static function()use($p):array{
+$reviewStarted=time();$reviewProviderStarted=null;$reviewDelaySeconds=null;
+$slowReview=desktop_control_review($p,$shellScope,$binding,$reviewInput,static function()use($p,&$reviewProviderStarted,&$reviewDelaySeconds):array{
+    $reviewProviderStarted=time();
     dx_check(!$p->inTransaction(),'independent control review holds no ownership transaction');
+    $delayStarted=hrtime(true);
     sleep(16);
+    $reviewDelaySeconds=(hrtime(true)-$delayStarted)/1000000000;
     return ['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Open the requested synthetic navigation.']];
 });
-dx_check(time()-$reviewStarted>=16&&$slowReview['reviewed_at']===$reviewStarted,'review starting against fresh evidence may finish after its original capture expires');
+$reviewFinished=time();
+// Database reads before the review timestamp may cross a clock second. Bound it
+// before the provider starts; a timestamp renewed after the delay must still fail.
+dx_check(is_int($slowReview['reviewed_at'])&&$slowReview['reviewed_at']>=$reviewStarted
+    &&$slowReview['reviewed_at']<=$reviewProviderStarted&&$reviewDelaySeconds>=16
+    &&$reviewFinished-$slowReview['reviewed_at']>=16,
+    'review starting against fresh evidence may finish after its original capture expires; times='.json_encode([
+        'caller_started'=>$reviewStarted,'provider_started'=>$reviewProviderStarted,'reviewed_at'=>$slowReview['reviewed_at'],
+        'finished'=>$reviewFinished,'delay_seconds'=>$reviewDelaySeconds],JSON_THROW_ON_ERROR));
 $enqueue=static function(array $r)use($p,$pair,&$reviewInput):array{return desktop_transaction($p,static function()use($p,$pair,$reviewInput,$r):array{
     $session=desktop_session($p,$pair['pairing_id'],1,10);return desktop_queue_action($p,$session,$reviewInput,$r);
 });};
