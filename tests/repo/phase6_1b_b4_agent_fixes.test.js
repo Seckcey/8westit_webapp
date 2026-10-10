@@ -108,5 +108,5 @@ test('F9 (b4.2): a canary slot falls back to a working root instead of starving'
 });
 
 test('the version pin moved with the release', () => {
-  assert.match(CSPROJ, /<Version>1\.26\.17<\/Version>/, 'agent 1.26.17 retains the relay lifecycle repair');
+  assert.match(CSPROJ, /<Version>1\.26\.18<\/Version>/, 'agent 1.26.18 retains the relay lifecycle repair');
 });
