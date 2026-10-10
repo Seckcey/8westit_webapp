@@ -59,7 +59,9 @@ in [the Companion launch guide](WESTY_COMPANION_LAUNCH.md#control-placement-and-
 It merged as `7409b31f517e4576fc87ad18003851ce4a36135a`, from reviewed head
 `ef0d48abad33bfa0e50bcbaafc95630468ed0347`. That head passed Windows launch run
 `38027854676`, database and repository run `38027854692`, and mobile run
-`38027854674`. Typing corruption remains a separate unresolved investigation.
+`38027854674`. The separate [native text insertion repair](WESTY_NATIVE_TEXT_INSERTION_2026_10_10.md)
+has since passed an owned three-step laptop diagnostic; installed-product
+acceptance remains pending.
 MAIN retains documentation, normal integration and the single private release.
 The accepted backup, held security work and uncertain historical executions are unchanged.
 
