@@ -220,6 +220,9 @@ namespace EightWest.Desktop
             if (result.reason != null) return result;
             try
             {
+                // Process metadata reads do not hold the input/Stop lock. The
+                // existing injection check below still rechecks this exact task.
+                var application = DesktopLaunch.ResolveApplication(action.text, inventory, ReadWindowExecutable);
                 if (!gate.InjectIfActive(action.epoch, DesktopContract.Now, () =>
                 {
                     if (!DesktopObserver.IsDefaultDesktop()) throw new OperationCanceledException();
@@ -227,7 +230,7 @@ namespace EightWest.Desktop
                     // terminal job. Literal arguments never pass through cmd/PowerShell.
                     // CreateProcess reports actual elevation requirements without holding
                     // the Stop lock while a shell broker waits for a UAC decision.
-                    using (Process.Start(new ProcessStartInfo(action.text, action.url) { UseShellExecute = false })) { }
+                    using (Process.Start(new ProcessStartInfo(application, action.url) { UseShellExecute = false })) { }
                 })) throw new OperationCanceledException();
                 result.state = "executed"; result.reason = "application_started";
             }
@@ -238,6 +241,27 @@ namespace EightWest.Desktop
             // OS process creation is not proof of a ready window or completed task.
             // The caller must discover and select the resulting real window.
             return result;
+        }
+
+        private static string ReadWindowExecutable(DesktopWindow window)
+        {
+            try
+            {
+                if (!long.TryParse(window.window, out var handle) || handle <= 0) return null;
+                NativeMethods.GetWindowThreadProcessId(new IntPtr(handle), out var owner);
+                if (owner != window.process_id) return null;
+                using (var process = Process.GetProcessById(window.process_id))
+                using (var self = Process.GetCurrentProcess())
+                {
+                    if (process.SessionId != self.SessionId || !DesktopObserver.IsOrdinaryProcess(process.Id)
+                        || !string.Equals(process.ProcessName, window.application, StringComparison.OrdinalIgnoreCase)) return null;
+                    var path = process.MainModule?.FileName;
+                    return process.HasExited ? null : path;
+                }
+            }
+            catch (Exception error) when (error is ArgumentException || error is InvalidOperationException
+                || error is Win32Exception || error is UnauthorizedAccessException)
+            { return null; }
         }
 
         // Readiness, not a delay: WaitForInputIdle returns at once for a process

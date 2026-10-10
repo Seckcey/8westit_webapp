@@ -82,6 +82,33 @@ internal static class Program
         Check(BrowserAddress.Read(root, true, () => true).Reason == "browser_origin_unavailable", "truncated browser-chrome discovery never asserts unique URL authority");
     }
 
+    private static void LaunchResolutionCases()
+    {
+        var inventory = new DesktopWindowInventory { windows = new[] {
+            new DesktopWindow { window = "101", process_id = 10, application = "chrome" },
+            new DesktopWindow { window = "102", process_id = 11, application = "Notepad" } } };
+        var reads = 0;
+        string Read(DesktopWindow window) { reads++; return @"C:\Actual Browser\chrome.exe"; }
+        Check(DesktopLaunch.ResolveApplication("chrome.exe", inventory, Read) == @"C:\Actual Browser\chrome.exe" && reads == 1,
+            "bare browser launch resolves only its matching inventory process image");
+        Check(DesktopLaunch.ResolveApplication("CHROME.EXE", inventory, Read) == @"C:\Actual Browser\chrome.exe",
+            "Windows executable name matching is case insensitive");
+        reads = 0;
+        Check(DesktopLaunch.ResolveApplication(@"D:\Chosen\chrome.exe", inventory, Read) == @"D:\Chosen\chrome.exe" && reads == 0,
+            "explicit requested executable path is never substituted");
+        Check(DesktopLaunch.ResolveApplication("other.exe", inventory, Read) == "other.exe" && reads == 0,
+            "unmatched application retains ordinary process lookup without probing unrelated windows");
+        foreach (var missing in new[] { null, "", "chrome.exe", @"relative\chrome.exe", @"C:\Other\different.exe" })
+            Check(DesktopLaunch.ResolveApplication("chrome.exe", inventory, _ => missing) == "chrome.exe",
+                "unavailable or mismatched process image does not invent a launch path");
+        inventory.windows = new[] { inventory.windows[0], new DesktopWindow { window = "103", process_id = 12, application = "chrome" } };
+        Check(DesktopLaunch.ResolveApplication("chrome.exe", inventory, Read) == @"C:\Actual Browser\chrome.exe",
+            "multiple windows from the same executable resolve consistently");
+        Check(DesktopLaunch.ResolveApplication("chrome.exe", inventory, window => window.process_id == 10
+            ? @"C:\First\chrome.exe" : @"D:\Second\chrome.exe") == "chrome.exe",
+            "ambiguous live images keep ordinary process lookup rather than selecting an invented target");
+    }
+
     private static async Task<string> Fails(Task task)
     {
         try { await task; return null; } catch (InvalidOperationException error) { return error.Message; }
@@ -273,6 +300,7 @@ internal static class Program
     private static async Task Main()
     {
         BrowserAddressCases();
+        LaunchResolutionCases();
         await ControlRepairCases();
         await ReadSlotCases();
         InputOutcomeCases();
