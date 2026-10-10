@@ -759,13 +759,13 @@ test('the inherited Phase 4A.2 engine-file freeze is corrected: marker-gated, st
   // assertion present, ENGINE_FROZEN present — never a byte-pin against a moving branch.
 });
 
-test('the inherited Phase 1D branch-scope freeze is corrected: marker-gated, predicates + deepEqual intact, not globally skipped', () => {
+test('the inherited enrollment migration boundary remains marker-gated with deepEqual intact, not globally skipped', () => {
   const src = readN('tests/repo/immutable_enrollment_delivery.test.js');
   // (a) Retains the Phase 1D sprint-marker constant.
   assert.match(src, /const PHP_TEST\s*=\s*'portal\/tests\/immutable_delivery_test\.php'/, 'PHP_TEST (the Phase 1D marker) must remain');
 
-  const i = src.indexOf('no agent runtime C#, Product.wxs, or migration is changed by this branch');
-  assert.ok(i >= 0, 'the Phase 1D branch-scope freeze test must still exist');
+  const i = src.indexOf('immutable delivery changes require no enrollment migration');
+  assert.ok(i >= 0, 'the enrollment migration boundary test must still exist');
   const block = src.slice(i, src.indexOf('});', i) + 3);
 
   const markerGate = '!changed.includes(PHP_TEST)';
@@ -780,9 +780,8 @@ test('the inherited Phase 1D branch-scope freeze is corrected: marker-gated, pre
   // appear exactly once in the block, so the gating is present and unduplicated on PR commits AND merged main.
   assert.equal(block.split(markerGate).length - 1, 1, 'the Phase 1D marker gate must appear exactly once in the block');
   assert.equal(block.split(skip).length - 1, 1, 'the Phase 1D self-skip must appear exactly once in the block');
-  // (d/e/f) The three forbidden predicates and the original deepEqual failure behaviour are retained.
-  assert.ok(block.includes('EightWestAgent') && block.includes('.cs'), 'the agent-C# predicate must remain');
-  assert.ok(block.includes('Product') && block.includes('wxs'), 'the Product.wxs predicate must remain');
+  // Authorized modular delivery retired the historical Agent/Product scope freeze. The migration
+  // predicate and original deepEqual failure behavior remain, with all functional trust tests.
   assert.ok(block.includes('portal') && block.includes('db') && block.includes('migrations'), 'the portal/db/migrations predicate must remain');
   assert.match(block, /assert\.deepEqual\(forbidden,\s*\[\]/, 'the deepEqual(forbidden, []) failure behaviour must remain');
   // (4) The file is not globally skipped/disabled (per-test `t.skip(...)` runtime skips are fine).

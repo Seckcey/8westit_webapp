@@ -101,7 +101,23 @@ namespace EightWest.Agent
                 }
                 try
                 {
-                    DownloadVerifyAndLaunch(target, url, sha256, state);
+                    if (directive.ContainsKey("package"))
+                    {
+                        string packageMsi;
+                        try
+                        {
+                            packageMsi = WindowsPackageUpdate.Prepare(directive, cfg.PortalUrl, state.AuthToken);
+                        }
+                        catch (Exception)
+                        {
+                            state.RecordVerifyFailure(target);
+                            Log.Warn("Updater: package download or verification failed; preserving installed files and backing off.");
+                            return;
+                        }
+                        state.ResetVerifyFailure();
+                        LaunchVerifiedInstaller(packageMsi, target, state);
+                    }
+                    else DownloadVerifyAndLaunch(target, url, sha256, state);
                 }
                 finally
                 {
@@ -204,7 +220,7 @@ namespace EightWest.Agent
                 // FINDING FIX: do NOT silently retry every cycle. Record an escalating verify
                 // failure so the SAME target is suppressed for a growing window (≥5 min, up to
                 // 6 h). A transient bad byte still retries soon; a persistent mismatch (bad
-                // template, AV/proxy rewrite) cannot re-download the 24 MB MSI every heartbeat
+                // template, AV/proxy rewrite) cannot re-download the full embedded MSI every heartbeat
                 // nor flood the portal audit_log.
                 Log.Warn($"Updater: SHA-256 mismatch for {target} (expected {expectedSha}, got {actual}); deleting and backing off.");
                 try { File.Delete(msi); } catch { }
@@ -214,6 +230,13 @@ namespace EightWest.Agent
             // Clean verify: clear any prior verify-failure backoff for a fresh future cycle.
             state.ResetVerifyFailure();
             Log.Info($"Updater: download verified (sha256 {actual}).");
+
+            LaunchVerifiedInstaller(msi, target, state);
+        }
+
+        private static void LaunchVerifiedInstaller(string msi, string target, AgentState state)
+        {
+            var dir = Path.GetDirectoryName(msi);
 
             // (3) Record the attempt BEFORE launching, so a crash-loop is bounded.
             state.RecordUpdateAttempt(target);

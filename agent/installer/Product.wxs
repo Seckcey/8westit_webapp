@@ -29,11 +29,13 @@
        via -d AgentVersion=x.y.z.0 — the default below exists only so a direct `wix build` still
        compiles. WHY THIS IS LOAD-BEARING (2026-08-01): with Version pinned identical across
        builds, every auto-update installed a BRAND-NEW product (new ProductCode, same version —
-       MajorUpgrade only removes strictly OLDER versions) and Add/Remove Programs stacked entries
+       the former MajorUpgrade removed only strictly OLDER versions) and Add/Remove Programs stacked entries
        (7 on FRANKIE_DESKTOP). Stamping the real version makes the next update a true major
-       upgrade that sweeps every stale entry in one pass. -->
+       upgrade that sweeps stale entries. Modular media additionally permits replacement of this
+       SAME version. MSI compares only the first three components; future code releases must advance
+       one of those, never only the fourth. This setting does not establish source identity. -->
   <?ifndef AgentVersion ?>
-  <?define AgentVersion = "1.26.18.0" ?>
+  <?define AgentVersion = "1.26.19.0" ?>
   <?endif?>
 
   <?ifndef RuntimeBin ?>
@@ -61,9 +63,24 @@
          inside the new install transaction, after InstallInitialize, so any later x64 failure
          rolls the removal back instead of leaving the endpoint without Milepost. The x64 file
          keypaths move to Program Files, so the replacement components deliberately use new GUIDs. -->
-    <MajorUpgrade Schedule="afterInstallInitialize"
+    <!-- Embedded and modular media can share a release version. A customer reinstall must remove
+         that same-version product inside this transaction, not register a second Agent instance.
+         The automatic updater still accepts strictly newer versions only. -->
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer version of the Milepost Agent is already installed." />
+    <!-- Modular delivery changes media only: the installed features, component identities,
+         upgrade transaction and configuration preservation remain identical. -->
+    <?ifdef ModularPackage ?>
+    <Media Id="1" Cabinet="core.cab" EmbedCab="yes" />
+    <Media Id="2" Cabinet="milepost-execution.cab" EmbedCab="no" />
+    <?ifdef BundleRustDesk ?>
+    <Media Id="3" Cabinet="milepost-remote.cab" EmbedCab="no" />
+    <?endif?>
+    <Property Id="MP_PACKAGE_LAYOUT" Value="modular-v1" />
+    <?else?>
     <MediaTemplate EmbedCab="yes" />
+    <Property Id="MP_PACKAGE_LAYOUT" Value="embedded" />
+    <?endif?>
     <Launch Condition="VersionNT64" Message="Milepost Agent 1.21.1 and later require 64-bit Windows." />
 
     <!-- Supplied on the msiexec command line (or baked in by the build script). -->
@@ -215,10 +232,14 @@
       <!-- Bundled RustDesk client (only when built with -d BundleRustDesk=1).
            The agent runs it silently on first start, so the install is
            self-contained. The "lite" template omits it (agent downloads on
-           first run) for a ~1 MB installer. -->
+           first run). Both variants retain Agent, Westy and the included execution runtime. -->
       <?ifdef BundleRustDesk ?>
       <Component Id="cmpRustDeskSetup" Guid="97CE959D-5121-47A0-9E0B-C3D380960FB8" Bitness="always64">
+        <?ifdef ModularPackage ?>
+        <File Id="RustDeskSetup" Source="rustdesk-setup.exe" KeyPath="yes" DiskId="3" />
+        <?else?>
         <File Id="RustDeskSetup" Source="rustdesk-setup.exe" KeyPath="yes" />
+        <?endif?>
       </Component>
       <?endif?>
 
@@ -229,14 +250,19 @@
     <!-- Both ordinary-user and SYSTEM tools use these identical unmodified,
          hash-pinned upstream bytes. The MSI never signs or launches the runtime. -->
     <ComponentGroup Id="EndpointRuntimeComponents" Directory="RUNTIMEFOLDER">
+      <?ifdef ModularPackage ?>
+      <?define ExecutionDisk = "2" ?>
+      <?else?>
+      <?define ExecutionDisk = "1" ?>
+      <?endif?>
       <Component Id="cmpCodexRuntime" Guid="*" Bitness="always64">
-        <File Id="CodexRuntimeExe" Source="$(var.RuntimeBin)\codex.exe" KeyPath="yes" />
+        <File Id="CodexRuntimeExe" Source="$(var.RuntimeBin)\codex.exe" KeyPath="yes" DiskId="$(var.ExecutionDisk)" />
       </Component>
       <Component Id="cmpCodexLicense" Guid="*" Bitness="always64">
-        <File Id="CodexRuntimeLicense" Source="$(var.RuntimeBin)\LICENSE" KeyPath="yes" />
+        <File Id="CodexRuntimeLicense" Source="$(var.RuntimeBin)\LICENSE" KeyPath="yes" DiskId="$(var.ExecutionDisk)" />
       </Component>
       <Component Id="cmpCodexNotice" Guid="*" Bitness="always64">
-        <File Id="CodexRuntimeNotice" Source="$(var.RuntimeBin)\NOTICE" KeyPath="yes" />
+        <File Id="CodexRuntimeNotice" Source="$(var.RuntimeBin)\NOTICE" KeyPath="yes" DiskId="$(var.ExecutionDisk)" />
       </Component>
     </ComponentGroup>
     <ComponentGroup Id="WestyComponents" Directory="WESTYFOLDER">

@@ -976,7 +976,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Pinned runtime contract tests failed' }
           } finally { Write-EndpointProcessSnapshot 'after-runtime-tests' }
 
-      - name: Run the assertion harness (all 923 must pass)
+      - name: Run the assertion harness (all 931 must pass)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -988,8 +988,8 @@ jobs:
           finally { Write-EndpointProcessSnapshot 'after-legacy-agent-tests' }
           $output | ForEach-Object { Write-Host $_ }
           if ($code -ne 0) { throw "Assertion harness exited $code (expected 0)" }
-          if (-not ($output -match 'ALL 923 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 923 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          if (-not ($output -match 'ALL 931 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 931 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
       - name: Prove system temp cleanup boundaries (Windows PowerShell)

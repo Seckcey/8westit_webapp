@@ -63,6 +63,62 @@ BeforeAll {
         foreach ($k in $Override.Keys) { $m[$k] = $Override[$k] }
         return [pscustomobject]$m
     }
+
+    function New-PackageManifest {
+        $m = New-Manifest @{ authenticode=[pscustomobject]@{ required=$true; expected_publisher='8 West IT, LLC'; allowed_thumbprints=@(('C'*40)) } }
+        $p = [pscustomobject]@{ schema='milepost.windows-packages.v1'; layout='modular'; variant='lite'; catalog_sha256=('a'*64); source_commit=('f'*40); bytes=2048
+            versions=[pscustomobject]@{ agent='1.26.19'; msi='1.26.19.0'; companion='0.1.14'; executor='0.160.1' }
+            features=[pscustomobject]@{ included=@('agent','westy','execution');agent_exe_sha256=('b'*64);companion_exe_sha256=('c'*64);executor_sha256=('d'*64);source_inventory_sha256=('e'*64) }
+            payloads=@([pscustomobject]@{module='execution';filename='milepost-execution.cab';bytes=2048;sha256=$script:Sha;url=''}) }
+        $p.payloads[0].url = Get-MpPackageUrl -Base $script:Portal -Package $p -Module execution
+        $m | Add-Member -NotePropertyName package -NotePropertyValue $p
+        $m.artifact_url = Get-MpPackageUrl -Base $script:Portal -Package $p -Module core
+        return $m
+    }
+}
+
+Describe 'Modular package manifest and signed media binding' {
+    It 'accepts exactly the included runtime and a same-origin pinned candidate' {
+        Test-MpManifest -Manifest (New-PackageManifest) -PortalBaseUrl $script:Portal | Should -BeTrue
+    }
+    It 'rejects a module from another origin, variant or release' {
+        foreach ($url in @('https://other.example/cab', ($script:Portal+'/installer_artifact.php?catalog='+('f'*64)+'&layout=modular&variant=lite&module=execution'))) {
+            $m=New-PackageManifest; $m.package.payloads[0].url=$url
+            Test-MpManifest -Manifest $m -PortalBaseUrl $script:Portal | Should -BeFalse
+        }
+    }
+    It 'rejects path traversal, duplicate modules, version skew and omitted Westy' {
+        $m=New-PackageManifest; $m.package.payloads[0].filename='../execution.cab'
+        Test-MpManifest -Manifest $m -PortalBaseUrl $script:Portal | Should -BeFalse
+        $m=New-PackageManifest; $m.package.payloads+=@($m.package.payloads[0])
+        Test-MpManifest -Manifest $m -PortalBaseUrl $script:Portal | Should -BeFalse
+        $m=New-PackageManifest; $m.package.versions.msi='1.26.18.0'
+        Test-MpManifest -Manifest $m -PortalBaseUrl $script:Portal | Should -BeFalse
+        $m=New-PackageManifest; $m.package.features.included=@('agent')
+        Test-MpManifest -Manifest $m -PortalBaseUrl $script:Portal | Should -BeFalse
+    }
+    It 'requires Authenticode for every modular plan' {
+        $m=New-PackageManifest; $m.authenticode.required=$false
+        Test-MpManifest -Manifest $m -PortalBaseUrl $script:Portal | Should -BeFalse
+    }
+    It 'compares cabinet and feature hashes to metadata sealed in the MSI' {
+        $script:SealedManifest=New-PackageManifest
+        Mock Get-MpPackageProperty {
+            switch($Name) {
+                MP_PACKAGE_SOURCE { $script:SealedManifest.package.source_commit }
+                MP_PACKAGE_FEATURES { $script:SealedManifest.package.features | ConvertTo-Json -Depth 5 -Compress }
+                MP_PACKAGE_VERSIONS { $script:SealedManifest.package.versions | ConvertTo-Json -Depth 5 -Compress }
+                MP_PACKAGE_LAYOUT { 'modular-v1' }
+                ProductVersion { $script:SealedManifest.package.versions.msi }
+                MP_PACKAGE_PAYLOADS { ConvertTo-Json -InputObject @($script:SealedManifest.package.payloads) -Depth 5 -Compress }
+            }
+        }
+        { Assert-MpPackageSeal -MsiPath 'C:\synthetic\core.msi' -Package $script:SealedManifest.package } | Should -Not -Throw
+        $different=New-PackageManifest; $different.package.payloads[0].sha256=('f'*64)
+        { Assert-MpPackageSeal -MsiPath 'C:\synthetic\core.msi' -Package $different.package } | Should -Throw '*payload mismatch*'
+        $different=New-PackageManifest; $different.package.versions.companion='0.1.99'
+        { Assert-MpPackageSeal -MsiPath 'C:\synthetic\core.msi' -Package $different.package } | Should -Throw '*version mismatch*'
+    }
 }
 
 Describe 'Ticket + URL shape validation' {
@@ -1179,6 +1235,32 @@ Describe 'End-to-end install flow (all seams mocked)' {
         Mock Wait-MpCustomerEnrollment { 'connected_new' }
     }
 
+    It 'fetches only the selected cabinets before one transactional install and retains all repair media' {
+        Mock Invoke-MpManifestRequest { New-PackageManifest }
+        Mock Set-MpInstallerFileAcl { }
+        Mock Assert-MpPackageSeal { }
+        Mock Assert-MpPackageFiles { }
+        Mock Publish-MpVerifiedPackage { 'C:\ProgramData\8WestIT\InstallerCache\milepost-package-synthetic\download.msi' }
+        Mock Invoke-MpInstaller {
+            Should -Invoke Invoke-MpArtifactDownload -Times 2 -Exactly
+            Should -Invoke Invoke-MpArtifactDownload -Times 1 -Exactly -ParameterFilter { $Url -like '*module=execution' -and $Ticket -eq $script:Ticket }
+            0
+        }
+        Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket | Should -Be 0
+        Should -Invoke Invoke-MpInstaller -Times 1 -Exactly
+        Should -Invoke Publish-MpVerifiedInstaller -Times 0 -Exactly
+        Should -Invoke Remove-MpPath -Times 0 -Exactly
+    }
+    It 'never starts MSI when a selected cabinet is missing or has wrong bytes' {
+        Mock Invoke-MpManifestRequest { New-PackageManifest }
+        Mock Set-MpInstallerFileAcl { }
+        Mock Assert-MpPackageSeal { }
+        Mock Get-MpFileSha256 { if ($Path -like '*.cab') { 'f'*64 } else { $script:Sha } }
+        { Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket } | Should -Throw '*Module download hash mismatch*'
+        Should -Invoke Invoke-MpInstaller -Times 0 -Exactly
+        Should -Invoke Publish-MpVerifiedInstaller -Times 0 -Exactly
+    }
+
     It 'blocks a mismatched retained customer before downloading or installing' {
         Mock Invoke-MpManifestRequest { New-Manifest @{customer_enrollment_verification=$true} }
         Mock Invoke-MpEnrollmentCheck { throw 'Customer enrollment verification was refused or unavailable.' }
@@ -1252,7 +1334,7 @@ Describe 'End-to-end install flow (all seams mocked)' {
 
     It 'requests the manifest with the ticket and downloads via the Authorization header (no query creds)' {
         Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket
-        Should -Invoke -Exactly -CommandName Invoke-MpManifestRequest -Times 1 -ParameterFilter { $Ticket -eq $script:Ticket -and $Url -eq "$script:Portal/installer_manifest.php" }
+        Should -Invoke -Exactly -CommandName Invoke-MpManifestRequest -Times 1 -ParameterFilter { $Ticket -eq $script:Ticket -and $Url -eq "$script:Portal/installer_manifest.php?packages=1" }
         Should -Invoke -Exactly -CommandName Invoke-MpArtifactDownload -Times 1 -ParameterFilter { $Ticket -eq $script:Ticket -and $Url -eq "$script:Portal/installer_artifact.php" -and $Url -notmatch '\?' }
     }
 

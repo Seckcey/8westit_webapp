@@ -14,7 +14,8 @@
  *   - returns null if the variant's template MSI is missing on disk (never advertise an
  *     update we cannot serve);
  *   - TRUST ANCHOR: the advertised sha256 must equal the release-pinned 'expected_sha256'
- *     from config — never merely the hash of whatever file currently sits in installers/.
+ *     from config, or the operator-pinned package catalog when configured — never merely
+ *     the hash of whatever file currently sits in installers/.
  *     No valid pin (or a mismatch) => advertise nothing (fail closed), so a tampered or
  *     accidentally-swapped template can never produce a matching advertised hash.
  *
@@ -101,6 +102,30 @@ function resolve_agent_update(array $agentRow): ?array
     // Variant from config, validated against the known templates.
     $variant = (string)($au['variant'] ?? 'lite');
     if (!in_array($variant, ['lite', 'full'], true)) $variant = 'lite';
+
+    // One published identity feeds both enrollment and updates. Old clients retain a single-MSI
+    // bridge; only clients that implement prefetch receive detached media. A broken pinned catalog
+    // does not silently fall back to whatever template happens to be on disk.
+    try {
+        $raw = cfg('installer_delivery', []);
+        $catalog = null;
+        if (is_array($raw) && array_key_exists('package_catalog_sha256', $raw)) {
+            require_once __DIR__ . '/windows_package.php';
+            $catalog = mp_wp_load(APP_ROOT, $raw);
+        }
+        if ($catalog !== null) {
+            if ($catalog['versions']['agent'] !== $target) return null;
+            $layout = version_compare($current, MP_WP_CLIENT_VERSION, '>=') ? 'modular' : 'embedded';
+            $p = mp_wp_package($catalog, $layout, $variant);
+            mp_wp_verify_files(APP_ROOT, $p);
+            $base = rtrim((string)cfg('base_url', ''), '/');
+            return ['target_version' => $target, 'url' => mp_wp_url($base, '/api/agent_update.php', $p, 'core'),
+                'sha256' => $p['sha256'], 'variant' => $variant,
+                'package' => mp_wp_wire($p, $base, '/api/agent_update.php'),
+                'authenticode' => ['required' => true, 'expected_publisher' => $raw['expected_publisher'] ?? '8 West Ventures, LLC',
+                    'allowed_thumbprints' => id_delivery_config($raw)['allowed_thumbprints']]];
+        }
+    } catch (Throwable $e) { return null; }
 
     // Never advertise an update we cannot serve.
     $tpl = APP_ROOT . '/installers/agent-template-' . $variant . '.msi';

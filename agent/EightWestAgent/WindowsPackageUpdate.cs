@@ -1,0 +1,234 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Security.Principal;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
+
+namespace EightWest.Agent
+{
+    /// <summary>Windows package media only. No enrollment, job, entitlement or runtime execution changes.</summary>
+    public static class WindowsPackageUpdate
+    {
+        private const long MaximumBytes = 536870912;
+        private static readonly string[] FeatureHashes = { "agent_exe_sha256", "companion_exe_sha256", "executor_sha256", "source_inventory_sha256" };
+        private static readonly string[] PayloadFields = { "module", "filename", "bytes", "sha256" };
+        private static readonly SecurityIdentifier SystemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+        private static readonly SecurityIdentifier AdminSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        private static readonly SecurityIdentifier CreatorSid = new SecurityIdentifier(WellKnownSidType.CreatorOwnerSid, null);
+
+        private static Dictionary<string, object> Object(Dictionary<string, object> d, string key)
+        { return d.TryGetValue(key, out var v) && v is Dictionary<string, object> result ? result : throw new InvalidDataException("package_shape"); }
+        private static string Text(Dictionary<string, object> d, string key)
+        { return d.TryGetValue(key, out var v) && v is string s ? s : throw new InvalidDataException("package_shape"); }
+        private static IList List(Dictionary<string, object> d, string key)
+        { return d.TryGetValue(key, out var v) && v is IList result ? result : throw new InvalidDataException("package_shape"); }
+        private static long Size(Dictionary<string, object> d, string key)
+        {
+            if (!d.TryGetValue(key, out var v) || !(v is int || v is long)) throw new InvalidDataException("package_size");
+            var size = Convert.ToInt64(v);
+            return size > 0 && size <= MaximumBytes ? size : throw new InvalidDataException("package_size");
+        }
+        private static bool Digest(string value) => Regex.IsMatch(value, "\\A[a-f0-9]{64}\\z");
+        private static void Require(bool condition) { if (!condition) throw new InvalidDataException("package_verification"); }
+        private static string Url(string portal, Dictionary<string, object> p, string module)
+        { return portal.TrimEnd('/') + "/api/agent_update.php?catalog=" + Text(p,"catalog_sha256") + "&layout=" + Text(p,"layout") + "&variant=" + Text(p,"variant") + "&module=" + module; }
+
+        /// <summary>Pure validation. There is no fallback from a malformed package to a single-MSI launch.</summary>
+        public static bool IsValid(Dictionary<string, object> directive, string portal)
+        {
+            try { Validate(directive, portal); return true; } catch { return false; }
+        }
+        private static void Validate(Dictionary<string, object> directive, string portal)
+        {
+            Require(Uri.TryCreate(portal, UriKind.Absolute, out var origin) && origin.Scheme == "https"
+                && origin.UserInfo == "" && origin.Query == "" && origin.Fragment == "");
+            var p = Object(directive,"package");
+            Require(Text(p,"schema") == "milepost.windows-packages.v1" && Digest(Text(p,"catalog_sha256"))
+                && Regex.IsMatch(Text(p,"source_commit"), "\\A[a-f0-9]{40}\\z") && Digest(Text(directive,"sha256")));
+            var layout = Text(p,"layout"); var variant = Text(p,"variant");
+            Require((layout == "modular" || layout == "embedded") && (variant == "lite" || variant == "full")
+                && Text(directive,"variant") == variant && Text(directive,"url") == Url(portal,p,"core"));
+            var size = Size(p,"bytes"); Require(layout != "modular" || size < 25000000);
+            var versions = Object(p,"versions");
+            foreach (var name in new[] { "agent", "companion", "executor" }) Require(Regex.IsMatch(Text(versions,name), "\\A[0-9]+\\.[0-9]+\\.[0-9]+\\z"));
+            Require(Text(versions,"agent") == Text(directive,"target_version") && Text(versions,"msi") == Text(versions,"agent") + ".0"
+                && Version.Parse(Text(versions,"agent")) >= new Version(1,26,19));
+            var features = Object(p,"features"); var included = List(features,"included");
+            Require(included.Count == 3 && Equals(included[0],"agent") && Equals(included[1],"westy") && Equals(included[2],"execution"));
+            foreach (var name in FeatureHashes) Require(Digest(Text(features,name)));
+            var auth = Object(directive,"authenticode");
+            Require(auth.TryGetValue("required", out var required) && required is bool && (bool)required
+                && !string.IsNullOrWhiteSpace(Text(auth,"expected_publisher")));
+            var thumbs = List(auth,"allowed_thumbprints"); Require(thumbs.Count > 0);
+            foreach (var thumb in thumbs) Require(thumb is string s && Regex.IsMatch(s,"\\A[A-F0-9]{40}\\z"));
+            var payloads = List(p,"payloads"); var count = layout == "embedded" ? 0 : variant == "full" ? 2 : 1;
+            Require(payloads.Count == count);
+            for (var i=0; i<count; i++) {
+                var a = payloads[i] as Dictionary<string,object>; Require(a != null);
+                var name = i == 0 ? "execution" : "remote";
+                Require(Text(a,"module") == name && Text(a,"filename") == "milepost-" + name + ".cab"
+                    && Digest(Text(a,"sha256")) && Text(a,"url") == Url(portal,p,name)); Size(a,"bytes");
+            }
+        }
+
+        /// <summary>All files are fetched and verified before msiexec can stop the old service.</summary>
+        public static string Prepare(Dictionary<string, object> directive, string portal, string bearer)
+        {
+            Validate(directive,portal);
+            var p = Object(directive,"package");
+            var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            CheckDirectory(programData, true);
+            var vendor = Path.Combine(programData,"8WestIT");
+            var root = Path.Combine(vendor,"InstallerCache");
+            // Match the existing bootstrap's bounded legacy-vendor handling. Older installs can
+            // legitimately grant child creation here; reject takeover before protecting this one
+            // ancestor. Preserve Agent state/logs and never adopt a writable repair-source cache.
+            if (Directory.Exists(vendor)) {
+                CheckDirectory(vendor,true);
+                // Inspect BEFORE changing the parent DACL: Windows may propagate that change to
+                // existing unprotected children and hide a prior unsafe inherited grant. Revoking
+                // an ACE would not revoke a handle acquired while that repair cache was writable.
+                try {
+                    // Exists follows the target and can miss a broken reparse point. Inspect the
+                    // entry itself before changing its parent's inheritable security descriptor.
+                    var attributes = File.GetAttributes(root);
+                    Require((attributes & FileAttributes.Directory) != 0 && (attributes & FileAttributes.ReparsePoint) == 0);
+                    CheckDirectory(root,false);
+                } catch (FileNotFoundException) { }
+                catch (DirectoryNotFoundException) { }
+                Directory.SetAccessControl(vendor,NewAcl());
+            } else Directory.CreateDirectory(vendor,NewAcl());
+            CheckDirectory(vendor,false);
+            EnsureDirectory(root);
+            var directory = Path.Combine(root,"milepost-package-" + Text(p,"catalog_sha256") + "-" + Guid.NewGuid().ToString("N"));
+            if (Directory.Exists(directory) || File.Exists(directory)) throw new IOException("package_cache_collision");
+            Directory.CreateDirectory(directory, NewAcl()); CheckDirectory(directory,false);
+            // A failed attempt retains its confined files for diagnosis; never erase other installs'
+            // repair sources or retry an uncertain installer execution. Backoff remains with Updater.
+            var msi = Path.Combine(directory,"download.msi");
+            Download(Text(directive,"url"), bearer, msi, Size(p,"bytes"), Text(directive,"sha256"));
+            VerifySignature(msi,Object(directive,"authenticode"));
+            VerifySeal(msi,p);
+            foreach (Dictionary<string,object> a in List(p,"payloads"))
+                Download(Text(a,"url"), bearer, Path.Combine(directory,Text(a,"filename")),Size(a,"bytes"),Text(a,"sha256"));
+            CheckDirectory(programData,true); CheckDirectory(vendor,false); CheckDirectory(root,false); CheckDirectory(directory,false);
+            VerifyBytes(msi,Size(p,"bytes"),Text(directive,"sha256"));
+            VerifySignature(msi,Object(directive,"authenticode")); VerifySeal(msi,p);
+            foreach (Dictionary<string,object> a in List(p,"payloads")) VerifyBytes(Path.Combine(directory,Text(a,"filename")),Size(a,"bytes"),Text(a,"sha256"));
+            return msi; // directory remains the product's repair source
+        }
+
+        private static DirectorySecurity NewAcl()
+        {
+            var acl = new DirectorySecurity(); acl.SetOwner(SystemSid); acl.SetAccessRuleProtection(true,false);
+            foreach (var sid in new[] { SystemSid, AdminSid }) acl.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
+            return acl;
+        }
+        private static void EnsureDirectory(string path)
+        {
+            if (!Directory.Exists(path)) Directory.CreateDirectory(path,NewAcl());
+            CheckDirectory(path,false);
+        }
+        private static void CheckDirectory(string path, bool sharedParent)
+        {
+            var d = new DirectoryInfo(path); Require(d.Exists && (d.Attributes & FileAttributes.ReparsePoint) == 0);
+            for (var ancestor=d.Parent; ancestor!=null; ancestor=ancestor.Parent) Require((ancestor.Attributes & FileAttributes.ReparsePoint) == 0);
+            var acl = d.GetAccessControl(); var owner = (SecurityIdentifier)acl.GetOwner(typeof(SecurityIdentifier));
+            Require(owner.Equals(SystemSid) || owner.Equals(AdminSid));
+            long mutation = (long)(FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership) | 0x10000000;
+            if (!sharedParent) mutation |= (long)FileSystemRights.Write | 0x40000000;
+            foreach (FileSystemAccessRule rule in acl.GetAccessRules(true,true,typeof(SecurityIdentifier))) {
+                if (rule.AccessControlType != AccessControlType.Allow) continue;
+                var sid = (SecurityIdentifier)rule.IdentityReference;
+                if (sid.Equals(SystemSid) || sid.Equals(AdminSid) || sid.Equals(CreatorSid)) continue;
+                bool applies = (rule.PropagationFlags & PropagationFlags.InheritOnly) == 0;
+                bool propagates = rule.InheritanceFlags != InheritanceFlags.None;
+                Require(!(applies || propagates) || ((long)rule.FileSystemRights & mutation) == 0);
+            }
+        }
+        private static void Download(string url, string bearer, string path, long expectedSize, string digest)
+        {
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            var request = (HttpWebRequest)WebRequest.Create(url);
+            request.Method="GET"; request.AllowAutoRedirect=false; request.Timeout=120000; request.ReadWriteTimeout=120000;
+            request.UserAgent="EightWestAgent/" + Worker.Version;
+            request.Headers["Authorization"]="Bearer " + bearer;
+            using (var response=(HttpWebResponse)request.GetResponse()) {
+                Require(response.StatusCode == HttpStatusCode.OK && (response.ContentLength < 0 || response.ContentLength == expectedSize));
+                using (var input=response.GetResponseStream())
+                using (var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
+                    Require(input!=null); var buffer=new byte[65536]; long total=0; int read;
+                    while ((read=input.Read(buffer,0,buffer.Length))>0) { total+=read; Require(total<=expectedSize); output.Write(buffer,0,read); }
+                    Require(total==expectedSize);
+                }
+            }
+            VerifyBytes(path,expectedSize,digest);
+        }
+        private static void VerifyBytes(string path, long size, string expected)
+        {
+            Require((File.GetAttributes(path) & FileAttributes.ReparsePoint)==0);
+            using (var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+            using (var hash=SHA256.Create()) Require(input.Length==size && BitConverter.ToString(hash.ComputeHash(input)).Replace("-","").ToLowerInvariant()==expected);
+        }
+        private static void VerifySeal(string msi, Dictionary<string,object> p)
+        {
+            Require(Property(msi,"MP_PACKAGE_SOURCE")==Text(p,"source_commit"));
+            var json=new JavaScriptSerializer { MaxJsonLength=65536 };
+            var versions=json.Deserialize<Dictionary<string,object>>(Property(msi,"MP_PACKAGE_VERSIONS"));
+            foreach(var name in new[] { "agent", "msi", "companion", "executor" }) Require(Text(versions,name)==Text(Object(p,"versions"),name));
+            Require(Property(msi,"ProductVersion")==Text(versions,"msi")
+                && Property(msi,"MP_PACKAGE_LAYOUT")== (Text(p,"layout")=="modular" ? "modular-v1" : "embedded"));
+            var payloads=json.DeserializeObject(Property(msi,"MP_PACKAGE_PAYLOADS")) as IList;
+            var expected=List(p,"payloads"); Require(payloads!=null && payloads.Count==expected.Count);
+            for(var i=0;i<expected.Count;i++) {
+                var a=payloads[i] as Dictionary<string,object>; var b=(Dictionary<string,object>)expected[i]; Require(a!=null);
+                foreach(var key in PayloadFields) Require(a.ContainsKey(key) && Convert.ToString(a[key],System.Globalization.CultureInfo.InvariantCulture)==Convert.ToString(b[key],System.Globalization.CultureInfo.InvariantCulture));
+            }
+            var features=json.Deserialize<Dictionary<string,object>>(Property(msi,"MP_PACKAGE_FEATURES"));
+            foreach(var key in FeatureHashes) Require(Text(features,key)==Text(Object(p,"features"),key));
+            var included=List(features,"included"); Require(included.Count==3 && Equals(included[0],"agent") && Equals(included[1],"westy") && Equals(included[2],"execution"));
+        }
+        private static string Property(string path,string name)
+        {
+            uint db=0,view=0,row=0;
+            try {
+                Require(MsiOpenDatabase(path,IntPtr.Zero,out db)==0);
+                Require(MsiDatabaseOpenView(db,"SELECT `Value` FROM `Property` WHERE `Property`='"+name+"'",out view)==0 && MsiViewExecute(view,0)==0 && MsiViewFetch(view,out row)==0);
+                uint length=65536; var value=new StringBuilder((int)length); Require(MsiRecordGetString(row,1,value,ref length)==0); return value.ToString();
+            } finally { if(row!=0)MsiCloseHandle(row); if(view!=0)MsiCloseHandle(view); if(db!=0)MsiCloseHandle(db); }
+        }
+        [DllImport("msi.dll",CharSet=CharSet.Unicode,EntryPoint="MsiOpenDatabaseW")] private static extern uint MsiOpenDatabase(string path,IntPtr persist,out uint db);
+        [DllImport("msi.dll",CharSet=CharSet.Unicode,EntryPoint="MsiDatabaseOpenViewW")] private static extern uint MsiDatabaseOpenView(uint db,string query,out uint view);
+        [DllImport("msi.dll")] private static extern uint MsiViewExecute(uint view,uint record);
+        [DllImport("msi.dll")] private static extern uint MsiViewFetch(uint view,out uint record);
+        [DllImport("msi.dll",CharSet=CharSet.Unicode,EntryPoint="MsiRecordGetStringW")] private static extern uint MsiRecordGetString(uint record,uint field,StringBuilder value,ref uint length);
+        [DllImport("msi.dll")] private static extern uint MsiCloseHandle(uint handle);
+
+        private static void VerifySignature(string path,Dictionary<string,object> policy)
+        {
+            var file=new TrustFile { Size=(uint)Marshal.SizeOf(typeof(TrustFile)),Path=path };
+            var pointer=Marshal.AllocHGlobal(Marshal.SizeOf(typeof(TrustFile))); Marshal.StructureToPtr(file,pointer,false);
+            var data=new TrustData { Size=(uint)Marshal.SizeOf(typeof(TrustData)),UI=2,Revocation=1,Choice=1,File=pointer,StateAction=1,Flags=0x80 };
+            var action=new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+            try { Require(WinVerifyTrust(new IntPtr(-1),ref action,ref data)==0); }
+            finally { data.StateAction=2; WinVerifyTrust(new IntPtr(-1),ref action,ref data); Marshal.DestroyStructure(pointer,typeof(TrustFile)); Marshal.FreeHGlobal(pointer); }
+            using (var cert=new X509Certificate2(X509Certificate.CreateFromSignedFile(path))) {
+                Require(cert.Subject.IndexOf(Text(policy,"expected_publisher"),StringComparison.OrdinalIgnoreCase)>=0);
+                bool allowed=false; foreach(string pin in List(policy,"allowed_thumbprints")) if(string.Equals(pin,cert.Thumbprint,StringComparison.OrdinalIgnoreCase))allowed=true;
+                Require(allowed); // release pins permit deliberate certificate rotation, not only the old agent leaf
+            }
+        }
+        [DllImport("wintrust.dll",CharSet=CharSet.Unicode,ExactSpelling=true)] private static extern int WinVerifyTrust(IntPtr window,ref Guid action,ref TrustData data);
+        [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] private struct TrustFile { public uint Size; [MarshalAs(UnmanagedType.LPWStr)] public string Path; public IntPtr File,Subject; }
+        [StructLayout(LayoutKind.Sequential)] private struct TrustData { public uint Size; public IntPtr Policy,Sip; public uint UI,Revocation,Choice; public IntPtr File; public uint StateAction; public IntPtr State,Url; public uint Flags,Context; public IntPtr Signature; }
+    }
+}

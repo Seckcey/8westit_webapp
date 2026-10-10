@@ -39,16 +39,21 @@ $stamp = gmdate('Y-m-d H:i:s') . 'Z';
 
 // Dormant unless immutable delivery is the serving mode — in legacy mode there is no evidence file
 // to be out of step with, and inventing a failure there would be noise.
-$cfg = id_delivery_config(cfg('installer_delivery'));
+$rawDelivery = cfg('installer_delivery', []);
+$cfg = id_delivery_config($rawDelivery);
 if (($cfg['mode'] ?? '') !== 'immutable') {
     echo "[$stamp] installer drift: delivery mode is not 'immutable' — nothing to check.\n";
     exit(0);
 }
 
+$au = cfg('agent_update', []);
+if (is_array($rawDelivery) && array_key_exists('package_catalog_sha256', $rawDelivery)) {
+    require_once __DIR__ . '/../lib/windows_package.php';
+    $findings = mp_wp_drift_findings(APP_ROOT, $rawDelivery, is_array($au) ? $au : []);
+} else {
 $evidence = id_read_artifact_evidence(id_artifact_evidence_candidates(APP_ROOT)) ?? [];
 
 // The release pins, if any. A variant with no pin is not drift.
-$au = cfg('agent_update', []);
 $pins = (is_array($au) && isset($au['expected_sha256']) && is_array($au['expected_sha256']))
     ? $au['expected_sha256'] : [];
 
@@ -70,9 +75,10 @@ $findings = array_merge(
     id_drift_findings($evidence, $pins, $actual),
     id_signing_policy_findings($evidence, $cfg)
 );
+}
 
 if ($findings === []) {
-    echo "[$stamp] installer drift: OK — every installer matches its evidence record, release hash pin, and required signing policy.\n";
+    echo "[$stamp] installer drift: OK — every selected installer and module matches its pinned release evidence and required signing policy.\n";
     exit(0);
 }
 

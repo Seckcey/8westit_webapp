@@ -96,6 +96,22 @@ function Test-MilepostMsi {
             }
         }
 
+        # A same-release embedded/modular transition is a major upgrade, inside the transaction.
+        # MSI ignores the fourth version component. Reject lower first-three versions as before.
+        $upgrade = @(Get-MpMsiRows -Database $database -Query 'SELECT `VersionMin`,`VersionMax`,`Attributes`,`ActionProperty` FROM `Upgrade`')
+        $replace = @($upgrade | Where-Object { $_.Values[3] -ceq 'WIX_UPGRADE_DETECTED' })
+        $newer = @($upgrade | Where-Object { $_.Values[3] -ceq 'WIX_DOWNGRADE_DETECTED' })
+        if ($replace.Count -ne 1 -or $replace[0].Values[1] -cne $productVersion -or
+            ([int]$replace[0].Values[2] -band 512) -eq 0 -or ([int]$replace[0].Values[2] -band 2) -ne 0 -or
+            $newer.Count -ne 1 -or $newer[0].Values[0] -cne $productVersion -or
+            ([int]$newer[0].Values[2] -band 256) -ne 0 -or ([int]$newer[0].Values[2] -band 2) -eq 0) {
+            throw 'REFUSED: MSI must replace same-version media and detect strictly newer products.'
+        }
+        $initialize = [int](Get-MpMsiScalar -Database $database -Query "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action``='InstallInitialize'")
+        $remove = [int](Get-MpMsiScalar -Database $database -Query "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action``='RemoveExistingProducts'")
+        $process = [int](Get-MpMsiScalar -Database $database -Query "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action``='ProcessComponents'")
+        if ($remove -le $initialize -or $remove -ge $process) { throw 'REFUSED: old-product removal must remain inside the new install transaction before component changes.' }
+
         $directories = @(Get-MpMsiRows -Database $database `
             -Query 'SELECT `Directory`,`Directory_Parent`,`DefaultDir` FROM `Directory`')
         $parents = @{}
@@ -212,6 +228,31 @@ function Test-MilepostMsi {
         if ($flatActions -notmatch 'Wix4ExecServiceConfig_X64') {
             throw 'REFUSED: MSI does not contain the expected x64 WiX service-config action.'
         }
+
+        # Detached media retains exactly the same installed components. Verify the real Media/File
+        # mapping plus pre-sign hashes, not just the source XML or the small MSI's size.
+        $layoutRows = @(Get-MpMsiRows -Database $database -Query "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='MP_PACKAGE_LAYOUT'")
+        $layout = if ($layoutRows.Count -eq 1) { $layoutRows[0].Values[0] } else { 'embedded' }
+        if ($layout -eq 'modular-v1') {
+            if ((Get-Item -LiteralPath $resolved).Length -ge 25000000) { throw 'REFUSED: modular starter exceeds 25,000,000 bytes.' }
+            $sealed = @(ConvertFrom-Json -InputObject (Get-MpMsiScalar -Database $database -Query "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='MP_PACKAGE_PAYLOADS'"))
+            $media = @(Get-MpMsiRows -Database $database -Query 'SELECT `DiskId`,`LastSequence`,`Cabinet` FROM `Media` ORDER BY `DiskId`')
+            if ($media.Count -ne ($sealed.Count + 1) -or $media[0].Values[2] -cne '#core.cab' -or $sealed.Count -lt 1 -or $sealed.Count -gt 2) { throw 'REFUSED: unexpected modular media.' }
+            for ($i=0; $i -lt $sealed.Count; $i++) {
+                $p = $sealed[$i]; $name = if ($i -eq 0) { 'execution' } else { 'remote' }
+                if ($p.module -cne $name -or $p.filename -cne ('milepost-' + $name + '.cab') -or $media[$i+1].Values[2] -cne $p.filename) { throw 'REFUSED: module cabinet selection changed.' }
+                $cab = Join-Path (Split-Path -Parent $resolved) $p.filename
+                if ((Get-Item -LiteralPath $cab).Length -ne $p.bytes -or (Get-FileHash -LiteralPath $cab -Algorithm SHA256).Hash.ToLowerInvariant() -cne $p.sha256) { throw 'REFUSED: cabinet does not match its sealed hash.' }
+            }
+            $executionFirst = [int]$media[0].Values[1]; $executionLast = [int]$media[1].Values[1]
+            foreach ($id in @('CodexRuntimeExe','CodexRuntimeLicense','CodexRuntimeNotice')) {
+                $seq = [int](Get-MpMsiScalar -Database $database -Query "SELECT ``Sequence`` FROM ``File`` WHERE ``File``='$id'")
+                if ($seq -le $executionFirst -or $seq -gt $executionLast) { throw 'REFUSED: execution file is not in its selected cabinet.' }
+            }
+            foreach ($id in @('EightWestAgentExe','WestyDesktopExe')) {
+                if ([int](Get-MpMsiScalar -Database $database -Query "SELECT ``Sequence`` FROM ``File`` WHERE ``File``='$id'") -gt $executionFirst) { throw 'REFUSED: Agent and Westy must remain in the starter.' }
+            }
+        } elseif ($layout -ne 'embedded') { throw 'REFUSED: unknown package layout.' }
 
         return [pscustomobject]@{
             Path = $resolved

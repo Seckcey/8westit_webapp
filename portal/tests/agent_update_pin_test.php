@@ -64,7 +64,7 @@ if (!@mkdir($root, 0700, true)
 echo "MP_TEMP_ROOT=$root\n";   // repo-guard convention: asserted gone after the process exits.
 
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'update.php', 'capabilities.php'] as $f) {
+foreach (['bootstrap.php', 'update.php', 'capabilities.php', 'windows_package.php', 'installer_delivery.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 
@@ -192,6 +192,40 @@ t('below flag => still opted in', update_optin_consumed('1.6.1', '1.7.0') === fa
 t('empty flag => nothing to consume', update_optin_consumed('1.8.0', '') === false);
 t('null flag => nothing to consume', update_optin_consumed('1.8.0', null) === false);
 t('empty reported version => not consumed', update_optin_consumed('', '1.7.0') === false);
+
+/* The single-MSI bridge and modular updater consume one immutable release identity. */
+$catalog=['schema'=>'milepost.windows-packages.v1','source_clean'=>true,'source_commit'=>str_repeat('a',40),
+    'versions'=>['agent'=>'1.26.20','msi'=>'1.26.20.0','companion'=>'0.1.14','executor'=>'0.160.1'],
+    'features'=>['included'=>['agent','westy','execution'],'agent_exe_sha256'=>str_repeat('a',64),'companion_exe_sha256'=>str_repeat('b',64),
+        'executor_sha256'=>str_repeat('c',64),'source_inventory_sha256'=>str_repeat('d',64)],'packages'=>[]];
+foreach(['embedded','modular'] as $layout)foreach(['lite','full'] as $variant){
+    $bytes="fixture-$layout-$variant";
+    $p=['filename'=>'agent-template-'.$variant.'.msi','bytes'=>strlen($bytes),'sha256'=>hash('sha256',$bytes),'payloads'=>[],
+        'signature'=>['status'=>'Valid','digestAlgorithm'=>'SHA256','timestamp'=>'synthetic','signerSubject'=>'CN=8 West Ventures, LLC','thumbprint'=>str_repeat('A',40)]];
+    if($layout==='modular')foreach(($variant==='full'?['execution','remote']:['execution'])as$module)
+        $p['payloads'][]=['module'=>$module,'filename'=>'milepost-'.$module.'.cab','bytes'=>strlen($bytes),'sha256'=>hash('sha256',$bytes)];
+    $dir=$root.'/portal/installers/packages/'.$catalog['source_commit'].'/'.$layout.'/'.$variant;mkdir($dir,0700,true);
+    foreach(array_merge([$p],$p['payloads'])as$a)file_put_contents($dir.'/'.$a['filename'],$bytes);
+    $catalog['packages'][$layout][$variant]=$p;
+}
+$encoded=json_encode($catalog,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+file_put_contents($root.'/portal/installers/windows-package-catalog.json',$encoded);
+$CONFIG['installer_delivery']=['package_catalog_sha256'=>hash('sha256',$encoded),'require_authenticode'=>true,
+    'expected_publisher'=>'8 West Ventures, LLC','allowed_thumbprints'=>[str_repeat('A',40)]];
+$setAu(['enabled'=>true,'target_version'=>'1.26.20','variant'=>'full','fleet_wide'=>false]);
+$old=['agent_version'=>'1.26.18','target_version'=>'1.26.20'];
+$capable=['agent_version'=>'1.26.19','target_version'=>'1.26.20'];
+$bridge=test_resolve_agent_update($old);$modern=test_resolve_agent_update($capable);
+t('old updater gets an embedded bridge with no cabinets',$bridge['package']['layout']==='embedded'&&$bridge['package']['payloads']===[]);
+t('capable updater gets both Full module cabinets',$modern['package']['layout']==='modular'&&count($modern['package']['payloads'])===2);
+t('both routes bind the same candidate catalog and versions',$bridge['package']['catalog_sha256']===$modern['package']['catalog_sha256']&&$bridge['target_version']==='1.26.20');
+t('canary admission remains required with a catalog',test_resolve_agent_update(['agent_version'=>'1.26.19','target_version'=>''])===null);
+t('explicit update hold still prevents module delivery',test_resolve_agent_update($capable+['update_held'=>1])===null);
+$CONFIG['agent_update']['target_version']='1.26.21';$CONFIG['agent_update']['fleet_wide']=true;
+t('a catalog cannot relabel old bytes as a newer version',test_resolve_agent_update($capable)===null);
+$CONFIG['agent_update']['target_version']='1.26.20';
+$CONFIG['installer_delivery']['package_catalog_sha256']=str_repeat('f',64);
+t('a broken published catalog cannot fall back to legacy templates',test_resolve_agent_update($old)===null);
 
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);
