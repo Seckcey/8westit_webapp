@@ -95,6 +95,45 @@ the requested browser and desktop behavior. The signing receipt's
 authority; Frankie's later direct delegation separately authorizes the bounded
 update and focused laptop testing through the existing operator.
 
+## Installation on 8WV-FRANKIE
+
+Milepost device 4 command `10813` requested the reviewed one-use scheduler action
+once. Its independent installer finished at 2026-10-10 07:54:25.0784114 UTC
+(12:54 AM Pacific) with MSI exit code 0 and no reboot. The final receipt reports
+`installed-local-checks-passed`, verified binaries, preserved enrolled identity
+and configuration, the expected service running, and no error. MAIN read that
+complete protected receipt through read-only command `10815`; the earlier full
+reader command `10814` had an intentionally truncated console preview and was
+not treated as complete evidence.
+
+The laptop operator independently verified the installed Agent and Companion
+hashes, full source-bearing versions and valid new signer. The accepted recovery
+backup remains retained. The remote interface could not reach the tray Exit
+command, so MAIN used the owner's unattended update authority for one normal
+stop of the positively identified idle Companion, after confirming an empty
+draft and exact process identity. This was recorded as a process-stop fallback,
+not a tray exit; no force or process-tree termination occurred. All existing
+unsaved Notepad tabs and other applications were preserved.
+
+The ordinary-user Companion reconnected. Its first two actual product tests
+failed on the requested action steps:
+
+| Test on 2026-10-10 | Actual outcome |
+| --- | --- |
+| Chrome, submitted 08:00:12.106 UTC; terminal observed 08:02:19.722 UTC | Two new Chrome tabs remained at `https://example.com/`, title `Example Domain`. Westy reported unavailable page controls and did not verify/follow the link. |
+| Notepad, submitted 08:03:00.107 UTC; control released by 08:04:26.003 UTC | Two outcome-unknown entries and two additional blank tabs. The selected tab contained 0 characters; neither requested phrase was present. |
+
+Both tasks released control automatically without the operator pressing Stop.
+Caption Close was accessible; Companion was connected and idle at
+08:05:19.205 UTC (1:05 AM Pacific). Existing V3-V6 unsaved tabs remained present.
+The operator did not assist the requested browser or editing actions or replay
+an uncertain action. These results establish control-release improvement, not
+successful browser or Notepad acceptance. Correlation of the saved native and
+backend action receipts continues; unresolved outcomes remain preserved.
+MAIN retrieved the operator's acceptance receipt unchanged and independently
+verified SHA-256
+`69aa8001d766bbbf32285d23f874e9c35a47a16d0e1169d14c45c4d6e478ce1f`.
+
 ## Validation and acceptance boundary
 
 The source worker passed five builds, 348 portable contracts, 10 native insertion
@@ -111,8 +150,8 @@ readback at 120 DPI. It used an isolated diagnostic grant and the reviewed
 insertion code; it was not a signed 1.26.17 product test. Signed 1.26.16 was
 restored afterward. The later geometry-only archive was not the executed test.
 
-Before claiming acceptance, install the verified private package and exercise
-Westy's actual browser and Notepad prompts, confirm the reached page and edited
-text, and observe control ending on task completion or explicit Stop. Preserve
+Before claiming acceptance of a correction, exercise Westy's actual browser and
+Notepad prompts on the verified installed package, confirm the reached page and
+edited text, and observe control ending on task completion or explicit Stop. Preserve
 existing unsaved documents and previous unknown outcomes. The accepted laptop
 backup remains sufficient; no additional pre-installation backup is required.
