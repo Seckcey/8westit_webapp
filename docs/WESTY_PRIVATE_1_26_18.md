@@ -18,29 +18,36 @@ Frozen worker sources are browser `3e30401592709ba4a32beea61d521b8c6809a8c4`
 and pointer `76aa940d907b72b74276e38a915aaf0454ed95f1`. MAIN mechanically combined
 them as `411deb20894e84d93781eb7293f02fc318ad1ea9`; both diagnostic methods were
 preserved by the automatic merge. Selected private source is
-`9dd51331b6c5916f31cad74c11a178f3cd791168`, based on installed private17
-`bae174d4`. It contains 17 incremental paths; the cumulative review from
-`d749cd03` contains 37 paths and 10 parent records. Agent is 1.26.18, MSI is
+`6ff48db4f5baf8e2a2baadb01e78bc820c490f52`, based on installed private17
+`bae174d4`. It contains 18 incremental paths; the cumulative review from
+`d749cd03` contains 37 paths and 11 parent records. Agent is 1.26.18, MSI is
 1.26.18.0 and Companion is 0.1.14. Normal controls `00ea68ec` were mechanically
 integrated as `aacb4a3b`, with exact runtime, installer and affected native-test
 equality to the selected source.
 
+Existing hosted launch check `38075902951` exposed a missing BrowserAddress
+compile link in the peer fixture. The one-line correction and updated source
+pins (`8b8c7c97`, `d7037c5f`) were integrated as `419ded95`, `576a3b4f`.
+The fixture then built with no warnings or errors. Product runtime blobs are
+unchanged by this correction; no new test case or tooling was added. The normal
+branch retains its earlier standard-user `Test-ServicePeer.ps1` harness.
+
 MAIN independently reproduced the full source archive
-`74a60e5e91749ec08f50188927c71b70ced6a55bfd7aa3fb0883ad848f561764`
+`8f871d1a2a9e30a59e6a692aae428def695127891274985b6fe3510f8ef21d66`
 and native archive
-`a5a638bbb3d9f10b68503326291700b1e7ed7a2e5c22afcba7a1bf4b08a5737e`.
+`68f3326e9f56915ed38e6610c83e3a257eaa82cff3c519e40bcfdf280f060435`.
 Existing package builds succeeded; existing release fixtures passed 246 policy
 and 122 repository checks. No new test cases were added during packaging.
 
-The actual MAIN candidate review at 2026-10-10 18:27:26 UTC binds this source to
+The actual MAIN candidate review at 2026-10-10 18:34:57 UTC binds this source to
 the unchanged deployed Milepost `4f0cab0f` and Safeharbor `4b1ff4fd`. Private
 attestation SHA-256 is
-`a4e6d0f4431dc5bac560eccd7b0c07d58a2bbbd663e11a3f052a31d568e07801`.
+`b4bc27edc5e768286aadc38d03a854c651335a7558c2c4019606a9293874aee4`.
 It retains the genuine provider observations at 07:18:49 and 07:21:05 UTC and
 schema observation at 07:18:14 UTC. These were not rerun or retimed; the schema
 proof's short freshness condition was satisfied in the original invocation.
 Material approval 62 remains dated 2026-10-08 16:19:48 UTC. The operator signing
-window is 18:27:26-20:27:26 UTC under existing owner authority, not a new human
+window is 18:34:57-20:27:26 UTC under existing owner authority, not a new human
 approval. Only the four existing activation fields are temporarily opened.
 
 Existing evidence includes 373 browser contract assertions, 41 pointer
