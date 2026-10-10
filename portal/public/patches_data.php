@@ -80,6 +80,7 @@ foreach (patch_rollouts_list() as $ro) {
         'scope_label'       => $label((string)$ro['scope_type'], $ro['scope_id'] !== null ? (int)$ro['scope_id'] : null),
         'current_ring'      => (string)$ro['current_ring'],
         'status'            => (string)$ro['status'],
+        'health_gate'       => patch_rollout_health_view($pdo, $ro, $nowTs),
         'ring_order'        => json_decode((string)$ro['ring_order'], true) ?: [],
         'window'            => $ro['window_id'] !== null ? ($wmap[(int)$ro['window_id']] ?? ('#' . $ro['window_id'])) : null,
         'window_resolvable' => $winResolvable,

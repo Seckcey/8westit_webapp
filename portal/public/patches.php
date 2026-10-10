@@ -237,12 +237,33 @@ foreach (($compliance ?: []) as $c) {
       tr.appendChild(el('td', null, ro.name));
       tr.appendChild(el('td', 'muted', ro.scope_label));
       tr.appendChild(el('td', 'muted', stageLbl(ro.current_ring) + ' / ' + (ro.ring_order || []).map(stageLbl).join(' → ')));
-      const st = el('td'); st.appendChild(el('span', 'tag ' + (RO_STATUS_TAG[ro.status] || 'tag-st-acked'), ro.status)); tr.appendChild(st);
+      const gate = ro.health_gate || {};
+      const st = el('td'); st.appendChild(el('span', 'tag ' + (gate.held ? 'tag-st-acked' : (RO_STATUS_TAG[ro.status] || 'tag-st-acked')), gate.held ? 'Held for health' : ro.status)); tr.appendChild(st);
       const p = ro.progress || {};
       const inprog = (p.pending || 0) + (p.installing || 0) + (p.installed || 0);
       const progTd = el('td', 'muted small', `${p.verified || 0} verified · ${p.failed || 0} failed · ${inprog} in progress · of ${ro.total}`);
+      if (gate.held) {
+        progTd.appendChild(el('div', 'muted small', 'Last recorded health-gate decision'));
+        progTd.appendChild(el('div', null, gate.reason));
+        const age = gate.age_seconds == null ? 'Age unknown' : `Observed for ${Math.floor(gate.age_seconds / 60)} min`;
+        progTd.appendChild(el('div', 'muted small', `${age} · first observed ${gate.started_at || 'unknown'} UTC`));
+        progTd.appendChild(el('div', 'muted small', gate.action));
+        const alerts = el('a', null, 'Review alerts'); alerts.href = 'alerts.php'; progTd.appendChild(alerts);
+      } else if (gate.state === 'unavailable') {
+        progTd.appendChild(el('div', 'muted small', 'Health-gate history unavailable; current hold state is unknown.'));
+      } else if (gate.state === 'not_recorded') {
+        progTd.appendChild(el('div', 'muted small', 'No health-gate observations recorded; any earlier hold start is unknown.'));
+      }
+      if ((gate.history || []).length) {
+        const history = el('details'), summary = el('summary', null, 'Health-gate history (latest 20 records)');
+        history.appendChild(summary);
+        for (const event of gate.history) {
+          history.appendChild(el('div', 'muted small', `${event.observed_at} UTC · ${stageLbl(event.ring)} · ${event.state === 'held' ? 'Hold observed' : 'Hold released'} · ${event.reason} · first observed ${event.started_at} UTC`));
+        }
+        progTd.appendChild(history);
+      }
       // Explain why a running rollout may not be progressing: it only installs inside a maintenance window.
-      if (ro.status === 'running') {
+      if (ro.status === 'running' && !gate.held) {
         let note = '';
         if (!ro.window_resolvable)   note = 'No matching maintenance window is available';
         else if (!ro.window_active)  note = 'Waiting for maintenance window';

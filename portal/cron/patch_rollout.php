@@ -208,9 +208,9 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
     if ($complete && ($total === 0 || $baked)) {
         $idx = array_search($ring, $rings, true);
         if ($idx !== false && $idx + 1 < count($rings)) {
-            // Health gate (DEFAULT OFF — `patch.rollout_health_gate` absent = byte-identical):
+            // Health gate (DEFAULT OFF — absent config leaves promotion decisions unchanged):
             // HOLD the promotion while this ring's devices carry active alerts. Re-checked every
-            // tick; never halts or mutates state — max_failure_pct auto-halt is unchanged.
+            // tick; never changes rollout state — max_failure_pct auto-halt is unchanged.
             $gcfg = mp_ring_gate_config(cfg('patch', []));
             if ($gcfg !== null) {
                 $patchSettings = cfg('patch', []);
@@ -230,10 +230,14 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
                 $sv->execute([$roId, $ring]);
                 $verdict = mp_ring_gate_verdict($gcfg, array_column($sv->fetchAll(), 'severity'));
                 if ($verdict['blocked']) {
+                    patch_rollout_health_observe($pdo, $ro, $ring, $verdict, gmdate('Y-m-d H:i:s'));
                     $line("rollout $roId: ring '$ring' complete but promotion HELD by health gate: {$verdict['reason']}");
                     return;
                 }
             }
+            // Record release only when the existing advance path is actually reached. This
+            // includes disabled/out-of-scope gates and empty rings; no new eligibility choice.
+            patch_rollout_health_observe($pdo, $ro, $ring, ['blocked' => false, 'reason' => ''], gmdate('Y-m-d H:i:s'));
             $next = (string)$rings[$idx + 1];
             tenant_query($pdo, "UPDATE patch_rollouts SET current_ring=?, ring_started_at=? WHERE id=? AND tenant_id=? AND status='running'", [$next, $now, $roId, tenant_require()]);
             $line("rollout $roId: ring '$ring' done ({$by['verified']} ok / {$by['failed']} failed) → advance to '$next'");
