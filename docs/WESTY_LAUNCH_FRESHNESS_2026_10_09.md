@@ -33,7 +33,18 @@ second boundary and the original 16-second wait. The corrected fixture bounds
 review time between caller entry and provider entry, measures at least 16 seconds
 of actual delay, rejects retimed evidence and prints all timing samples on failure.
 The original wait, observation bindings, stale-evidence and expiry assertions
-remain. Full hosted database validation of the final candidate is still pending.
+remain.
+
+Hosted run `38025240304` passed that earlier assertion, then exposed a separate
+fixture omission: its new 18-second launch review supplied no native presence
+updates, so the unchanged 15-second presence guard correctly returned
+`desktop_unavailable`. Follow-up `d5379d43` retains the real 18-second delay and
+original aged inventory, then calls the real native connection operation during
+the reviewer callback. The isolated before/after reproduction retained identical
+inventory and live task state; only fresh presence removed that refusal. Stale
+presence still refuses. This is fixture evidence, not a full database pass.
+Hosted Windows launch run `38025240262` passed the original source candidate;
+full hosted database validation of the corrected final head remains pending.
 
 The separate control-bar placement, connection-renewal and typing investigations
 retain their own claims and evidence. They are not included in this source slice.
