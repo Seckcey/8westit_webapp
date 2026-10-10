@@ -9,58 +9,63 @@ client, and a successful signing run never authorizes rollout.
 
 ## Prepared corrective candidate: Full 1.26.16
 
-Frozen source `5ee83951ef8c7df21cecba0027513483c46d4246` prepares Agent 1.26.16,
-Companion 0.1.12 and Full 1.26.16.0. It corrects the observed child-clock skew
-and bare browser executable lookup failures in installed 1.26.15. Its native
-archive SHA-256 is `c9146dac89d55e89e6f79161de2d5dc2e106c8a245843e99a9aec7561006c937`.
-The cumulative reviewed delta from `d749cd03` contains 22 paths; the incremental
-delta from installed `93cfa3dd` contains 12. The paired Safeharbor source remains
-`a357c917`, and neither application backend is changed by this correction.
+Frankie's installed Full 1.26.15 failed desktop and browser acceptance: Chrome
+did not launch, and Notepad opened but the requested work did not complete. The
+new closed private packet binds Agent **1.26.16**, Companion **0.1.12** and Full
+**1.26.16.0** to native source `5ee83951ef8c7df21cecba0027513483c46d4246`,
+derived directly from installed `93cfa3dd2703e2795b5bab219fa935c957373e26`.
 
-The exact candidate passed the two production-path regressions. Closed signing
-checks passed 246 cases in both PowerShell editions, with the independent source,
-ancestry, inventory and canonical archive checks retained. The four execution
-authorization fields remain closed until MAIN completes its actual source and
-backend-evidence review. This packet has not yet been signed or delivered;
-successful laptop control is unproven. See the
-[desktop recovery report](../../docs/WESTY_DESKTOP_RECOVERY_2026_10_09.md).
+The two corrections preserve the authenticated parent capture-start time when
+an isolated UI Automation reader returns an observation, and resolve a bare
+executable name from the actual image of a matching window process in the fresh
+inventory and the same Windows session. Explicit executable paths and ordinary
+CreateProcess fallback remain supported. Observation expiry is unchanged;
+capture completion does not renew an old view. Stop, Take control, action
+history and one-shot execution remain in force.
 
-## Delivered Full 1.26.15; owner acceptance failed
+The incremental change from installed `93cfa3dd` is exactly **12 native paths**:
+the two fixes, their focused regressions and five version lines. The complete
+review inventory remains anchored at `d749cd03` and contains **22 native paths**
+and **five ancestry records**, preserving the previous read-isolation and
+connection-recovery fixes. Unrelated employee-access and backlog features are
+outside this installer source cut.
 
-Frankie's installed Full 1.26.14 failed desktop and browser acceptance. The new
-closed private packet binds Agent **1.26.15**, Companion **0.1.11** and Full
-**1.26.15.0** to native source `93cfa3dd2703e2795b5bab219fa935c957373e26`,
-directly over installed `d749cd03`. Its exact 19-path native delta contains the
-reviewed read isolation, temporary-connection recovery, peer-fixture dependency
-and five version lines. Unrelated employee-access and backlog features are not
-part of that installer source cut.
-
-The paired Safeharbor source is `a357c91748384750d15c40650805db2c5d6e22e3`,
-over accepted `c0bab890`. Its six-path delta contains bounded provider-tool
-diagnostics, consumption of unavailable attached observations, existing-tool
-browser recovery and focused regressions. It preserves the deployed base's
-account/device boundaries and does not require unrelated main-only helpers.
+Milepost backend source remains `d749cd03674e7a13982296f28c5155f323fd67e4`.
+The paired Safeharbor source remains `a357c91748384750d15c40650805db2c5d6e22e3`,
+with its existing six-path review from `c0bab890`; this correction contains no
+backend or Safeharbor changes. Existing provider, runtime and owner-approval
+evidence retains its original source identity and actual timestamps. A receipt
+for native `93cfa3dd` does not attest to the new `5ee83951` candidate.
 
 The existing admission verifier retains independent source, ancestry, inventory
 and canonical-archive pins; signature, timestamp, payload, identity, main-head,
-backend-review and private-repository checks are unchanged. Focused packet
-checks passed **240 PowerShell cases** and **8 Node workflow tests**. Linux
-runtime pins use the exact LF Git blobs; Windows signing archives use canonical
-CRLF and are separate evidence.
+backend-review and private-repository checks are unchanged. Linux runtime pins
+use exact LF Git blobs; Windows signing archives use canonical CRLF and remain
+separate evidence. Actual production-code regressions reproduce both failures
+against the previous source and pass against this candidate using owned hidden
+fixtures. They do not establish laptop acceptance.
+
+The native source archive SHA-256 is
+`c9146dac89d55e89e6f79161de2d5dc2e106c8a245843e99a9aec7561006c937`.
+Closed policy checks passed 246 cases in each of PowerShell 7 and Windows
+PowerShell 5.1; 122 affected repository checks passed. The exact source,
+ancestry, inventory and archive checks passed independently.
 
 The packet starts with `signingAuthorized=false`; `executionApproval`,
-`backendReadyReceipt` and `expiresAtUtc` are null. Only a genuine fresh paired
-backend review and the existing main-committed execution window can activate it.
-Private signing run 38014012325 succeeded, the package was independently verified
-and delivered, and the execution window was closed through PR674. Frankie then
-reported failed browser and Notepad tests on the installed package. The exact
-receipts and demonstrated remaining defects are recorded in the
-[desktop recovery report](../../docs/WESTY_DESKTOP_RECOVERY_2026_10_09.md);
-working laptop control is unproven.
-Milepost remains
-private. The accepted backup, Frankie-owned installation/acceptance, held
-MP610/SH181 work and unknown job4446 remain unchanged; historical receipts below
-retain their original sources and timestamps.
+`backendReadyReceipt` and `expiresAtUtc` are null. The release owner must review
+the new candidate against the genuine unchanged runtime evidence before opening
+the existing main-committed execution window. Signing, delivery and working
+laptop control remain pending. Milepost remains private. The accepted backup,
+Frankie-owned installation/acceptance, held MP610/SH181 work and unknown job4446
+remain unchanged. The later Notepad click with an unknown result after
+`native_stop` remains unreplayed and its origin is not attributed. The sections
+below retain historical receipts and their original sources and timestamps.
+
+For the preceding Full 1.26.15, private signing run 38014012325 succeeded,
+the package was independently verified and delivered, and PR674 closed the
+execution window. Frankie then reported failed browser and Notepad acceptance.
+The exact receipts and remaining defects are recorded in the
+[desktop recovery report](../../docs/WESTY_DESKTOP_RECOVERY_2026_10_09.md).
 
 ## Files
 
