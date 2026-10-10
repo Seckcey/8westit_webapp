@@ -1,5 +1,17 @@
 # Westy 1.26.14 native candidate review
 
+## October 10 tooling status
+
+The fixed 1.26.14 backend workflow and its verifier were retired during the
+1.26.19 check/tooling cleanup. Their current-main source checks required the
+old Milepost `d749cd03` / Safeharbor `c0bab890` policy pair; the private policy
+now binds `6ff48db4` / `4b1ff4fd`, so neither direction was usable on current
+main. The release receipts and historical procedure below remain evidence
+of the completed 1.26.14 operation, not a currently available deployment route.
+The separately hash-bound launch-freshness (`4f0cab0f` -> `f7522b44`) and
+manual-admin (`f7522b44` -> `d749cd03`) inverse controllers remain unchanged.
+See [the cleanup audit](CI_CHECK_TOOLING_AUDIT_2026_10_10.md) for scope and gates.
+
 Current release status on October 9, 2026: Claude's reviewed companion and
 backend corrections passed focused checks and normal GitHub integration. The
 compatible Milepost, Safeharbor and ID catalog runtimes are deployed. Private

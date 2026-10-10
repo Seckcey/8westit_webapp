@@ -9,7 +9,25 @@ const only = (files, scopes) => {
   assert.deepEqual(SCOPES.filter(k => plan[k]), scopes);
 };
 test('documentation and release evidence run static checks without native or migration work', () => {
-  only(['docs/MILEPOST_PRODUCT_ROADMAP.md', 'README.md', 'NEXT.md', 'DEPLOYMENT.md', 'CLAUDE.md', 'tests/repo/production_evidence.json'], []);
+  only(['docs/MILEPOST_PRODUCT_ROADMAP.md', 'README.md', 'NEXT.md', 'DEPLOYMENT.md', 'CLAUDE.md', 'agent/signing/README.md', 'tests/repo/production_evidence.json'], []);
+});
+
+test('known private signing and fixed PHP controllers retain their affected proofs', () => {
+  only(['.github/workflows/sign-private-acceptance.yml'], ['windows']);
+  only(['agent/signing/private-acceptance-allowlist.json'], ['windows']);
+  only(['agent/signing/Test-PrivateAcceptanceCandidate.ps1'], ['windows']);
+  for (const file of [
+    '.github/workflows/deploy-manual-admin-backend.yml',
+    '.github/workflows/deploy-launch-freshness-backend.yml',
+    'tests/repo/westy_12613_backend_deployment.test.js',
+    'tests/repo/manual_admin_backend_deploy.test.js',
+    'tests/repo/launch_freshness_backend_deploy.test.js',
+  ]) only([file], ['portal', 'deploy']);
+  only(['.github/workflows/deploy-manual-admin-backend.yml', 'agent/WestyDesktop/Program.cs'], ['portal', 'windows', 'deploy']);
+  // New controllers and unreviewed test dependencies must never inherit this exception.
+  all(classify(['.github/workflows/deploy-new-backend.yml']));
+  all(classify(['.github/workflows/deploy-westy-12614-backend.yml']));
+  all(classify(['tests/repo/new_backend_deploy.test.js']));
 });
 test('ordinary UI and server changes retain portal checks', () => {
   only(['portal/public/home.php', 'portal/public/assets/css/app.css'], ['portal']);

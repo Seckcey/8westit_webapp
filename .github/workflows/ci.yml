@@ -230,7 +230,6 @@ jobs:
             'tools/deploy/verify_launch_freshness_backend.sh'
             'tools/deploy/verify_manual_admin_backend.sh'
             'tools/deploy/verify_westy_12613_backend.sh'
-            'tools/deploy/verify_westy_12614_backend.sh'
             'tools/linux-release/build-release.sh'
             'tools/linux-release/prepare-stage.sh'
             'tools/linux-release/publish-stage.sh'
@@ -653,6 +652,13 @@ jobs:
           php portal/tests/logbook_export_test.php
           php portal/tests/central_devices_test.php
 
+      - name: Run customer mobile provider and SQLite isolation checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/intune_management_test.php
+          php portal/tests/customer_mobile_test.php
+
   portal-db-tenancy:
     name: Two-tenant DB isolation suite
     needs: scope
@@ -806,6 +812,19 @@ jobs:
           php portal/tests/snmp_interfaces_db_test.php
           php portal/tests/snmp_lldp_topology_db_test.php
           php portal/tests/linux_inventory_db_test.php
+
+      - name: Run real MySQL customer mobile isolation checks
+        shell: bash
+        env:
+          MILEPOST_TEST_DB_HOST: 127.0.0.1
+          MILEPOST_TEST_DB_PORT: '3306'
+          MILEPOST_TEST_DB_USER: root
+          MILEPOST_TEST_DB_PASS: milepost-ci-throwaway
+          MILEPOST_TEST_DB_NAME: milepost_mobile_test
+          MILEPOST_TEST_DB_ALLOW_DROP: 'YES'
+        run: |
+          set -euo pipefail
+          php portal/tests/customer_mobile_test.php
 
   agent-linux:
     name: Linux agent native tests + packages

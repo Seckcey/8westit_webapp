@@ -187,7 +187,13 @@ automatically removes management or uninstalls the Milepost Mac agent.
   signed-request separation/replay, stale identity and mid-call revocation tests.
   The same file runs against a disposable MySQL server with the existing
   `MILEPOST_TEST_DB_*` test guard/environment.
-- `.github/workflows/mobile.yml` executes the pure, SQLite and real-MySQL checks.
+- `.github/workflows/ci.yml` executes the pure and SQLite checks in `php-lint`
+  and real-MySQL checks in `portal-db-tenancy`, sharing its existing disposable
+  MySQL service. Every portal change selects these jobs, including shared
+  identity, tenant, provider, configuration and database dependencies. Static
+  guards and the aggregate `ci-gate` run on every PR/main push; manual or
+  unavailable selection requests all checks. Unrelated native/prose changes
+  no longer start a separate mobile database workflow.
 - Safeharbor has corresponding closed-response, binding, signed-request and
   renderer tests and an isolated desktop/mobile browser verification.
 
