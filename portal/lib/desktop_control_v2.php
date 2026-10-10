@@ -187,12 +187,13 @@ function desktop_control_launch_review(PDO $pdo,array $scope,array $binding,arra
         $application=pathinfo(str_replace('\\','/',$parameters['application']),PATHINFO_FILENAME);
         desktop_control_launch_authority($pdo,$session,$application);
         $inventory=json_decode((string)$session['last_observation_json'],true,16,JSON_THROW_ON_ERROR);
-        if(($inventory['inventory_id']??null)!==$input['inventory_id']||($inventory['observed_at']??0)<time()-15)throw new DesktopRefused('window_inventory_stale');
-        return [$session,$parameters,$inventory];
+        $reviewedAt=time();
+        if(($inventory['inventory_id']??null)!==$input['inventory_id']||($inventory['observed_at']??0)<$reviewedAt-15)throw new DesktopRefused('window_inventory_stale');
+        return [$session,$parameters,$inventory,$reviewedAt];
     });
     if($prepared===null)return null;
-    [$session,$parameters,$inventory]=$prepared;
-    $started=microtime(true);$reviewedAt=time();
+    [$session,$parameters,$inventory,$reviewedAt]=$prepared;
+    $started=microtime(true);
     // Use the same task-scope review as general commands and native input, with
     // the exact executable and literal arguments. No model labels grant scope.
     $review=endpoint_terminal_review($session['intent'],['tool'=>'desktop_launch']+$parameters,
@@ -218,7 +219,10 @@ function desktop_control_launch(PDO $pdo,array $session,array $input,?array $rev
     if($review['decision']==='refuse')throw new DesktopRefused('desktop_review_refused',403);
     if($review['decision']!=='ordinary')throw new DesktopRefused('approval_required',403);
     $inventory=json_decode((string)$session['last_observation_json'],true,16,JSON_THROW_ON_ERROR);
-    if(($inventory['inventory_id']??null)!==$input['inventory_id']||($inventory['observed_at']??0)<time()-15)throw new DesktopRefused('window_inventory_stale');
+    // This is the unchanged evidence the review started against, not a renewed
+    // capture. Native launch must acquire a separate fresh inventory before its
+    // one-use claim and resolve the executable from that current evidence.
+    if(($inventory['inventory_id']??null)!==$input['inventory_id']||($inventory['observed_at']??0)<$review['reviewed_at']-15)throw new DesktopRefused('window_inventory_stale');
     $application=pathinfo(str_replace('\\','/',$parameters['application']),PATHINFO_FILENAME);
     desktop_control_launch_authority($pdo,$session,$application);
     desktop_execution_clear($pdo,$session,['kind'=>'launch','application'=>$application]);
