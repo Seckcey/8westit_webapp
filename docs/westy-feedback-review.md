@@ -1,0 +1,105 @@
+# Westy reply feedback review
+
+Source candidate for MP-PRE-012. Production release and signed-in owner testing
+remain separate gates.
+
+Open **Westy → Reply feedback** in Milepost's existing operator hub. Apply the
+model, unknown model-build, task, outcome, reaction and inclusive UTC date
+filters. Choose an order and use the previous/next links to review up to 50
+responses per page. Opening the ordinary hub does not fetch feedback until
+the review link or filters are used.
+
+Each row shows the latest saved reaction to one response, including a cleared
+reaction and its revision. The original append-only reaction history remains in
+Safeharbor. Dates describe reactions, not the time a provider generated output.
+“Reply completed” and “Reply interrupted” describe the stored reply state;
+they do not establish that a device task succeeded or a problem was repaired.
+
+Recorded context includes a useful task/outcome summary, the saved conversation,
+operation and response references, provider/model, catalog and AI-setting revision,
+and expiry. These are recorded receipts, not the current model settings.
+The existing receipts do not record precise provider model builds: model version
+stays null/Unknown and the Unknown filter selects those records.
+
+The current Safeharbor source has no proven authorized, appropriately redacted
+staff projection of private prompt/reply text. The response therefore includes
+a safe recorded summary and an explicit reason that private text is unavailable
+for this review. It never infers conversation access from an operator role or a
+matching subject alone. No raw prompt, reply, tool/command output, screenshot,
+credential, recovery code or original context payload enters this wire or CSV.
+This feature does not start training, call a model provider, or change reactions.
+
+## Export
+
+**Export up to 1,000 matches** exports the filtered set from its first match,
+using the same order and authorized projection as the review. It uses one
+bounded source read, avoiding row shifts between network requests when a user
+edits a reaction. Limits are disclosed before download: 1,000 rows and 4 MiB of
+CSV, whichever comes first. Narrow the filters when the export is truncated.
+
+The CSV includes the actual exported count, row cap, truncation flag, applied
+filters and order with each row. The response also provides
+`X-Feedback-Exported-Count`, `X-Feedback-Row-Cap` and `X-Feedback-Truncated`.
+All free text is escaped for CSV and guarded against spreadsheet formulas,
+including formulas after leading whitespace. Large identifiers remain strings.
+CSV is assembled in memory before download; a failed read cannot produce a
+partial success file. No export copy is saved on the application server.
+
+## Access, retention and service contract
+
+Milepost requires its existing admin/tech support session and the original,
+current 8 West ID suite token matching the pinned subject, tenant and role.
+Local password sessions cannot borrow another identity's suite token.
+Safeharbor independently verifies that same token using its existing issuer,
+product, staff-role, MFA and signed authorization-feed policy. Existing shared
+suite-token audience rules are reused unchanged; no OIDC token substitution,
+service-role grant, new secret or authentication-file change is introduced.
+
+The read-only POST callback at
+`https://support.8westit.com/westy_feedback_scope.php` accepts only
+`{"contract":"westy-feedback-scope-v1"}` and the original bearer token.
+It resolves the existing subject row, explicitly checks its active state and
+unchanged role, resolves the signed active tenant, and applies the existing
+admin/tech client visibility: current `clients.suite_customer_id` values within
+that tenant. It returns only `ok`, `contract`, `subject`, `tenant_slug` and
+`customer_ids`. More than 10,000 UUIDs makes the scope unavailable, rather than
+silently incomplete. No session, account or profile is created or updated.
+
+Safeharbor's canonical POST
+`https://safeharbor.8westit.com/api/westy_feedback_review.php` uses contract
+`westy-feedback-review-v1`, closed filters, a fixed sort allowlist, and an
+explicit `list` or `export` action. Review pages are bounded to 50 rows; export
+is page one with at most 1,000 rows. Safeharbor checks the current Milepost UUID
+scope before its query and again before output, intersecting its own active
+customer bindings and lifecycle. Milepost rechecks its actor and client UUIDs
+before presenting or downloading results. Both transports use fixed canonical
+HTTPS destinations, verified TLS and no redirects; tokens are never put in
+URLs, logs, HTML or exports. Read failures remain visibly unavailable.
+
+Expired or erased parent conversations and feedback are excluded. Existing
+Safeharbor expiry, exact-scope erasure, immutable snapshots and reaction history
+remain authoritative. There is no new store, schema or deletion UI. A downloaded
+CSV is a separate copy and follows the operator's retention/deletion process.
+
+## Validation and release handoff
+
+`php portal/tests/westy_chat_test.php` runs the existing chat checks and focused
+consumer/filter/render/CSV regressions. Its included scope fixture exercises
+the actual issuer verifier, tenancy seam, role/MFA and revocation helpers with
+synthetic signed tokens and an isolated SQLite database. It covers two tenants,
+inactive users, changed role during a read, incompatible/expired/forged tokens,
+revocation, unknown authority and bounded scope. Temporary fixture files are
+removed on shutdown; no production data, network service or container is used.
+The existing tenancy resolver guard registers only this audited bearer callback
+and checks its verified-subject lookup and current authority flow.
+
+Integrate the corresponding Safeharbor review API under its existing owner.
+The Milepost callback must be available before Safeharbor invokes it. MAIN owns
+the combined compatible backend release and any signing; this worker does not
+deploy or touch installer/native/remote/telemetry files.
+
+After release, Frankie can edit and clear a reaction in the existing customer
+workspace, reload it, then review the permitted record in the Milepost hub.
+Check model/Unknown build, reaction/date filters, paging and CSV count/truncation
+against the visible safe summary. These signed-in checks remain pending; source
+tests and a merged PR do not establish live or customer acceptance.
