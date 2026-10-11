@@ -2,10 +2,14 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/westy_hub.php';
+require_once __DIR__ . '/../lib/westy_feedback.php';
+require_once __DIR__ . '/../lib/westy_feedback_render.php';
 require_once __DIR__ . '/../lib/native_management.php';
 require_once __DIR__ . '/../lib/activity_events.php';
 
 enforce_https();
+header('Cache-Control: no-store, private');
+header('Referrer-Policy: no-referrer');
 $user = require_login();
 if (!in_array($user['role'] ?? '', ['admin','tech'], true)) {
     http_response_code(403); exit('Westy is available only to authorized support staff.');
@@ -30,6 +34,21 @@ catch (PDOException $error) { $sessionsUnavailable = true; }
 try { $jobs = mp_westy_hub_jobs($pdo,$tenantId,$agentId); }
 catch (TenantScopeMissing|TenantNotScoped $error) { throw $error; }
 catch (PDOException $error) { $jobsUnavailable = true; }
+$feedbackQuery = mp_feedback_query([]); $feedbackData = null; $feedbackError = null;
+try {
+    $feedbackQuery = mp_feedback_query($_GET);
+    // Load on the review link or filter submission; ordinary hub navigation stays a local read.
+    if (array_filter(array_keys($_GET),static fn($key): bool => is_string($key) && str_starts_with($key,'fb_'))) {
+        $feedbackActor = mp_feedback_current_actor($user,$tenantId);
+        $feedbackData = mp_feedback_read($feedbackActor,$feedbackQuery);
+        $freshUser = require_login();
+        if (mp_feedback_current_actor($freshUser,tenant_require())!==$feedbackActor) throw new MpFeedbackException('scope_changed',409);
+        mp_feedback_check_customers($feedbackData,mp_feedback_scope_customers($pdo,$tenantId));
+    }
+} catch (InvalidArgumentException $error) { $feedbackError = $error->getMessage(); }
+catch (MpFeedbackException $error) { $feedbackData = null; $feedbackError = mp_feedback_error_message($error->reason); }
+catch (RuntimeException $error) { $feedbackData = null; $feedbackError = mp_feedback_error_message($error->getMessage()); }
+catch (Throwable) { $feedbackData = null; $feedbackError = mp_feedback_error_message('feedback_unavailable'); }
 $name = static fn(array $row): string => trim((string)($row['display_name'] ?? '')) ?: (string)$row['hostname'];
 layout_header('Westy',$user);
 ?>
@@ -37,7 +56,7 @@ layout_header('Westy',$user);
 <div class="page-head"><h2>Westy</h2><a class="btn-sm btn-ghost" href="work_queue.php">Needs attention</a></div>
 <p class="page-sub">Choose a computer, ask Westy for help, and follow the work already underway.</p>
 <nav class="filters" aria-label="Westy sections">
-  <a href="#westy-computers">Computers</a> · <a href="#westy-alerts">Alerts</a> · <a href="#westy-queries">Saved diagnostics</a> · <a href="#westy-tasks">Tasks &amp; history</a>
+  <a href="#westy-computers">Computers</a> · <a href="#westy-alerts">Alerts</a> · <a href="#westy-queries">Saved diagnostics</a> · <a href="#westy-tasks">Tasks &amp; history</a> · <a href="westy.php?fb_sort=date_desc#westy-feedback">Reply feedback</a>
 </nav>
 <?php if ($selected): ?>
 <section class="card" aria-labelledby="westy-selected">
@@ -97,5 +116,6 @@ layout_header('Westy',$user);
   </li><?php endforeach; ?></ul>
   <?php if ($selected): ?><a href="agent.php?id=<?= $agentId ?>&amp;tab=timeline">Open this computer’s full activity</a><?php endif; ?>
 </section>
+<?php mp_feedback_render($feedbackQuery,$feedbackData,$feedbackError); ?>
 </div>
 <?php layout_footer(); ?>

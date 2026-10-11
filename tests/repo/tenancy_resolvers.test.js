@@ -86,6 +86,8 @@ const RESOLVER_CALLERS = new Set([
   // Read-only customer setup verification; only the existing verified-ticket key-id resolver.
   'portal/lib/installer_enrollment.php',
   'portal/public/installer_manifest.php',
+  // Audited original-suite-bearer callback: resolve one subject before its tenant is known.
+  'portal/lib/westy_feedback.php',
 ]);
 
 /** Files allowed to call tenant_registry_lookup() (the tenants-table reader). */
@@ -207,6 +209,28 @@ test('native desktop discovery is one capability digest and verifies pairing bef
   assert.match(code, /tenant_resolve_by\('desktop_native_capability',hash\('sha256',\$capability\),\$pdo\)/);
   assert.match(code, /hash_equals\(\$row\['session_id'\],\$pairing\)/);
   assert.ok(code.indexOf("hash_equals($row['session_id'],$pairing)") < code.indexOf('tenant_bind('));
+});
+
+test('feedback scope resolves one verified bearer subject and preserves current authority without provisioning', () => {
+  const code = stripComments(readN('portal/lib/westy_feedback.php'));
+  const calls = [...code.matchAll(/tenant_resolve_by\s*\(\s*([^),]*)/g)].map(m => m[1].trim());
+  assert.deepEqual(calls, ["'suite_subject'"], 'only this one audited pre-tenant subject lookup is admitted');
+  const start = code.indexOf('function mp_feedback_scope_actor(');
+  const end = code.indexOf('\nfunction ', start + 1);
+  assert.ok(start >= 0 && end > start);
+  const scope = code.slice(start, end);
+  assert.ok(scope.indexOf('suite_jwt_verify_configured(') < scope.indexOf('tenant_resolve_by('));
+  assert.match(scope, /tenant_resolve_by\('suite_subject',\$claims\['sub'\],\$pdo\)/);
+  assert.match(scope, /\(int\)\$user\['is_active'\]!==1/);
+  assert.match(scope, /\$user\['role'\]!==\$role/);
+  assert.match(scope, /suite_sso_local_role\(\$claims\['8west:role'\]/);
+  assert.match(scope, /auth_tenant_row\(\$tenantId,\$pdo\)/);
+  assert.match(scope, /\$tenant\['slug'\]!==\$claims\['8west:tenant'\]/);
+  for (const helper of ['auth_tenant_access_decision', 'suite_sso_session_version_claim', 'suite_revocation_decision', 'suite_mfa_policy_evaluate']) {
+    assert.ok(scope.includes(`${helper}(`), `${helper} remains part of existing authority admission`);
+  }
+  assert.doesNotMatch(scope, /suite_sso_attempt|session_start_secure|INSERT\s+INTO|UPDATE\s+users|\$_SESSION\s*(?:=|\[[^\]]+\]\s*=)/,
+    'the callback reads current authority; it cannot provision accounts or fabricate a PHP session');
 });
 
 test('tenant_resolve_by is called only from the allowlisted files, with literal registry names', () => {

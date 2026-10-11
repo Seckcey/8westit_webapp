@@ -81,5 +81,7 @@ t('I: markup loads westy.js and offers deliberate navigation to the command appr
 $GLOBALS['stubUser'] = ['id' => 2, 'role' => 'tech', 'username' => 't'];
 t('J: tech (internal, non-admin) also gets the bubble', str_contains(render_capture(), 'id="westy-root"'));
 
+require __DIR__ . '/westy_feedback_test.php';
+
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL > 0 ? 1 : 0);
