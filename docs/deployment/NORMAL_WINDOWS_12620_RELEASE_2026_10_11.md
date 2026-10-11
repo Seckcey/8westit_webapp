@@ -87,11 +87,14 @@ its restored report controls, and ID source `dc070075a2511c06bf1b42ec21c094bc4d7
 original owner-history DDL complete. These are backend/schema release receipts, not signed-in
 feedback, invitation, owner-flow or provider acceptance.
 
-The real-time runtime matches frozen `2b71fb0`; its retained image is
+The 12 deployed real-time JavaScript source files match frozen `2b71fb0` after accounting for
+the Windows archive's LF-to-CRLF normalization; this is not a claim of raw Git LF byte identity.
+The retained runtime image is
 `sha256:3c2bf0efe4d4139fa5302d9f40a0372308bb232ba488f6ab6cfd85bdda026132`.
 The closeout snapshot reports healthy, `portal_reachable=true` and six connections, with both
 existing networks retained. That connection count is a snapshot, not proof of telemetry delivery
-to a particular customer. Existing hbbs/hbbr/npm staff RustDesk and Plenipo services were preserved.
+to a particular customer. Existing hbbs/hbbr/npm staff RustDesk services were preserved;
+unrelated services were not touched. The actual container inventory contained no current Plenipo container.
 The AWS executor released its own real-time mutex and removed only its hash-matched export tar.
 
 MAIN's root holder session exited zero. Its owned PIDs `4187881`, `4187882` and `4187883` were
