@@ -62,6 +62,72 @@ function Get-MpMsiScalar {
     return [string]$rows[0].Values[0]
 }
 
+function Write-MpMsiStream {
+    param($Database, [string]$Query, [string]$Destination)
+    $view = $Database.OpenView($Query)
+    $record = $null
+    $output = $null
+    try {
+        $null = $view.Execute()
+        $record = $view.Fetch()
+        if ($null -eq $record -or $record.FieldCount() -ne 1) { throw 'REFUSED: expected one MSI stream.' }
+        $output = [IO.File]::Open($Destination, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        do {
+            # msiReadStreamBytes: one byte per BSTR character. Latin1 preserves
+            # exactly those byte values; ANSI translation would corrupt the PE.
+            $chunk = [string]$record.ReadStream(1, 65536, 1)
+            if ($chunk.Length -gt 0) {
+                $bytes = [Text.Encoding]::GetEncoding(28591).GetBytes($chunk)
+                $output.Write($bytes, 0, $bytes.Length)
+            }
+        } while ($chunk.Length -gt 0)
+        if ($null -ne $view.Fetch()) { throw 'REFUSED: MSI stream is ambiguous.' }
+    }
+    finally {
+        if ($output) { $output.Dispose() }
+        try { $null = $view.Close() } catch { }
+        foreach ($item in @($record,$view)) {
+            if ($null -ne $item -and [Runtime.InteropServices.Marshal]::IsComObject($item)) {
+                [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($item)
+            }
+        }
+    }
+}
+
+function Test-MpCompanionHelperBytes {
+    param($Database, [string]$MsiPath)
+    $sequence = [int](Get-MpMsiScalar -Database $Database -Query "SELECT ``Sequence`` FROM ``File`` WHERE ``File``='EightWestAgentExe'")
+    $media = @(Get-MpMsiRows -Database $Database -Query 'SELECT `LastSequence`,`Cabinet` FROM `Media` ORDER BY `DiskId`')
+    $cabinet = $null
+    foreach ($row in $media) { if ([int]$row.Values[0] -ge $sequence) { $cabinet = [string]$row.Values[1]; break } }
+    if ([string]::IsNullOrEmpty($cabinet) -or $cabinet -notmatch '^#?[A-Za-z0-9_.-]+\.cab$') { throw 'REFUSED: Agent cabinet selection is invalid.' }
+    $taskRoot = Join-Path ([IO.Path]::GetTempPath()) ('MilepostHelperProof-' + [Guid]::NewGuid().ToString('N'))
+    $null = New-Item -ItemType Directory -Path $taskRoot
+    $helper = Join-Path $taskRoot 'helper.exe'
+    $cab = Join-Path $taskRoot 'payload.cab'
+    $agent = Join-Path $taskRoot 'EightWestAgentExe'
+    try {
+        Write-MpMsiStream -Database $Database -Query "SELECT ``Data`` FROM ``Binary`` WHERE ``Name``='CompanionUpdateHelper'" -Destination $helper
+        if ($cabinet.StartsWith('#')) {
+            $stream = $cabinet.Substring(1)
+            Write-MpMsiStream -Database $Database -Query "SELECT ``Data`` FROM ``_Streams`` WHERE ``Name``='$stream'" -Destination $cab
+        } else {
+            Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $MsiPath) $cabinet) -Destination $cab
+        }
+        & (Join-Path $env:SystemRoot 'System32\expand.exe') '-F:EightWestAgentExe' $cab $taskRoot | Out-Null
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $agent -PathType Leaf)) { throw 'REFUSED: cannot extract exact Agent cabinet member for helper provenance.' }
+        if ((Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $agent -Algorithm SHA256).Hash) {
+            throw 'REFUSED: lifecycle Binary helper differs from the packaged Agent executable.'
+        }
+    }
+    finally {
+        # Three exact proof files; never install the MSI or recursively remove a
+        # computed folder. Unexpected contents remain visible as a failure.
+        foreach ($file in @($helper,$cab,$agent)) { if (Test-Path -LiteralPath $file -PathType Leaf) { Remove-Item -LiteralPath $file } }
+        [IO.Directory]::Delete($taskRoot, $false)
+    }
+}
+
 function Test-MilepostMsi {
     [CmdletBinding()]
     param(
@@ -111,6 +177,24 @@ function Test-MilepostMsi {
         $remove = [int](Get-MpMsiScalar -Database $database -Query "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action``='RemoveExistingProducts'")
         $process = [int](Get-MpMsiScalar -Database $database -Query "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action``='ProcessComponents'")
         if ($remove -le $initialize -or $remove -ge $process) { throw 'REFUSED: old-product removal must remain inside the new install transaction before component changes.' }
+        $sequenceRows = @(Get-MpMsiRows -Database $database -Query 'SELECT `Action`,`Condition`,`Sequence` FROM `InstallExecuteSequence`')
+        $sequenceByName = @{}
+        foreach ($row in $sequenceRows) {
+            if ($sequenceByName.ContainsKey($row.Values[0])) { throw 'REFUSED: duplicate installer action.' }
+            $sequenceByName[$row.Values[0]] = $row
+        }
+        $orderedActions = @('InstallInitialize','CloseCompanionBeforeMaintenance','InstallExecute','RemoveExistingProducts',
+            'ProcessComponents','StopServices','DeleteServices','RemoveFiles','InstallFiles','InstallFinalize')
+        $previousSequence = -1
+        foreach ($action in $orderedActions) {
+            if (-not $sequenceByName.ContainsKey($action)) { throw "REFUSED: missing lifecycle sequence action $action." }
+            $number = [int]$sequenceByName[$action].Values[2]
+            if ($number -le $previousSequence) { throw 'REFUSED: Companion exit must actually execute before old-product/service/file changes.' }
+            $previousSequence = $number
+        }
+        if ($sequenceByName.CloseCompanionBeforeMaintenance.Values[1] -cne 'NOT UPGRADINGPRODUCTCODE') {
+            throw 'REFUSED: nested old-product uninstall must skip the lifecycle close action.'
+        }
 
         $directories = @(Get-MpMsiRows -Database $database `
             -Query 'SELECT `Directory`,`Directory_Parent`,`DefaultDir` FROM `Directory`')
@@ -231,6 +315,10 @@ function Test-MilepostMsi {
 
         $customActions = @(Get-MpMsiRows -Database $database `
             -Query 'SELECT `Action`,`Source`,`Target` FROM `CustomAction`')
+        $closeAction = @(Get-MpMsiRows -Database $database -Query "SELECT ``Type``,``Source``,``Target`` FROM ``CustomAction`` WHERE ``Action``='CloseCompanionBeforeMaintenance'")
+        if ($closeAction.Count -ne 1 -or ($closeAction[0].Values -join '|') -cne '3074|CompanionUpdateHelper|--close-companion-for-update') {
+            throw 'REFUSED: lifecycle close must be a checked synchronous deferred non-impersonating incoming Binary EXE.'
+        }
         $flatActions = (($customActions | ForEach-Object { $_.Values -join '|' }) -join "`n")
         if ($flatActions -match '_X86') {
             throw 'REFUSED: MSI contains an x86 WiX custom action/helper.'
@@ -265,6 +353,7 @@ function Test-MilepostMsi {
             }
         } elseif ($layout -ne 'embedded') { throw 'REFUSED: unknown package layout.' }
 
+        Test-MpCompanionHelperBytes -Database $database -MsiPath $resolved
         return [pscustomobject]@{
             Path = $resolved
             Architecture = 'x64'

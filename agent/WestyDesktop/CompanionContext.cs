@@ -87,7 +87,11 @@ namespace EightWest.Desktop
             timer.Tick += async (s, e) => await Poll(); timer.Start();
             leaseTimer.Tick += async (s, e) => { await CheckLease(); }; leaseTimer.Start();
             shellTimer.Tick += async (s, e) => await PollTerminal(); shellTimer.Start();
-            launchTimer.Tick += (s, e) => { if (instance.TakeShowRequest()) ShowChat(); }; launchTimer.Start();
+            launchTimer.Tick += (s, e) =>
+            {
+                if (instance.TakeUpdateRequest()) { ExitThread(); return; }
+                if (instance.TakeShowRequest()) ShowChat();
+            }; launchTimer.Start();
             connectionTimer.Tick += async (s, e) => await CheckConnection(); connectionTimer.Start();
             inventoryTimer.Tick += async (s, e) =>
             {
@@ -637,6 +641,7 @@ namespace EightWest.Desktop
         }
         protected override void ExitThreadCore()
         {
+            if (exiting) return;
             inventoryTimer.Stop(); inventoryTimer.Dispose();
             exiting = true; Stop("companion_closed"); shutdown.Cancel();
             cuaCleanup.GetAwaiter().GetResult(); // bounded end_session/EOF before the UI thread exits

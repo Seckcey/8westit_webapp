@@ -11,6 +11,10 @@
     <Compile Include="../EndpointRuntime/CodexExecutionRuntime.cs" Link="CodexExecutionRuntime.cs" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
     <Compile Include="../WestyDesktop/CompanionInstance.cs" Link="CompanionInstance.cs" />
+    <Compile Include="../WestyDesktop/CompanionUpdateSignal.cs" Link="CompanionUpdateSignal.cs" />
+    <Compile Include="../EightWestAgent/CompanionUpdateShutdown.cs" Link="CompanionUpdateShutdown.cs" />
+    <Compile Include="../EightWestAgent/CompanionUpdateSession.cs" Link="CompanionUpdateSession.cs" />
+    <Compile Include="../EightWestAgent/CompanionUpdateTray.cs" Link="CompanionUpdateTray.cs" />
     <Compile Include="../WestyDesktop/CompanionWindow.cs" Link="CompanionWindow.cs" />
     <Compile Include="../WestyDesktop/CompanionLaunch.cs" Link="CompanionLaunch.cs" />
     <Compile Include="../WestyDesktop/NativeMethods.cs" Link="NativeMethods.cs" />

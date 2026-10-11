@@ -14,6 +14,18 @@ namespace EightWest.Agent
 
         private static void Main(string[] args)
         {
+            // The incoming MSI uses its own reviewed binary before replacing installed
+            // files. Maintenance never starts the service, worker or diagnostics pipeline.
+            if (args.Length == 1 && args[0] == "--close-companion-for-update")
+            {
+                Environment.ExitCode = CompanionUpdateShutdown.Run();
+                return;
+            }
+            if (args.Length > 0 && args[0] == "--close-companion-user")
+            {
+                Environment.ExitCode = CompanionUpdateTray.Run(args);
+                return;
+            }
             RuntimeDiagnostics.InstallProcessHandlers();
             int pid = 0;
             try { using (var process = Process.GetCurrentProcess()) pid = process.Id; } catch { }

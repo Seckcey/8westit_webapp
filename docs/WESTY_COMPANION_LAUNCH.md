@@ -94,6 +94,27 @@ or approvals. Native artwork reuses the existing Westy avatar.
 
 ## Existing integration
 
+### Automatic close for installer maintenance
+
+The incoming MSI requests normal Companion exit before product removal or replacement. New
+Companion instances expose a PID/creation-bound shutdown event to their exact Windows user and
+SYSTEM. The existing launch timer consumes that request before a show request and calls the same
+`ExitThread` path as **Exit companion**. Cleanup still stops control, ends/disposes its owned Cua
+session, cancels transport work and disposes its windows; persistent profile and task receipts remain.
+
+An already-loaded legacy version has no new event. The installer uses a helper with that process's
+exact ordinary-user primary token to invoke its existing tray Exit through supported UI Automation.
+The helper verifies notification identity and the resulting menu's owning PID, including hidden icons,
+and restores only an overflow container it opened. It sends no keyboard sequence, cursor move or
+arbitrary click and injects no application code. An unavailable or unsupported notification UI produces
+a bounded update failure before product changes. The installer never force-kills or relaunches Companion
+as SYSTEM. Reopen with the existing Start shortcut or next logon after maintenance or rollback.
+
+The future event and owned legacy-menu fixtures have separate evidence from published 0.1.16.
+Hosted CI compiles/inspects the new maintenance fixture; actual SYSTEM delivery and installed
+legacy-to-new acceptance remain **Not performed / Not tested** for Frankie's post-release acceptance.
+Source fixtures do not establish installed acceptance; existing signing/publication gates remain unchanged.
+
 The signed companion still pairs through `DesktopPairingBroker`, which verifies
 its path, publisher, Windows SID/logon and session. Agent bearer tokens and AI
 keys never enter the UI. WebView host objects/messages remain disabled.

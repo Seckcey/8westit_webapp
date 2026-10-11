@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <Compile Include="../EndpointRuntime/*.cs" Link="EndpointRuntime/%(Filename)%(Extension)" />
+    <Compile Include="../WestyDesktop/CompanionUpdateSignal.cs" Link="CompanionUpdateSignal.cs" />
     <Reference Include="System.ServiceProcess" />
     <Reference Include="System.Management" />
     <Reference Include="System.Configuration.Install" />
