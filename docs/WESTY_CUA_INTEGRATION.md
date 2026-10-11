@@ -125,13 +125,74 @@ requires the Cua advertisement endpoint. Preserve compatible backend source or
 roll back the native package as well; older Companions remain supported by the
 new servers. No fleet publication is authorized by this PR.
 
-The source version labels are still Agent 1.26.19 / Companion 0.1.15 and must
-receive fresh versions from MAIN before a new package is released. Existing
-frozen private-acceptance receipts/allowlists describe the previous exact source
-and 11-file payload set. They are deliberately unchanged. MAIN must admit the
-new exact source and 14-file payload set, regenerate its inventories/hashes,
-and complete normal private signing/serving gates. Historical evidence must not
-be rewritten to make the new package pass.
+## Normal 1.26.20 release preparation
+
+MAIN allocated Agent **1.26.20**, MSI **1.26.20.0** and Companion **0.1.16** for
+the next combined release. The source declarations and existing version
+assertions agree. These are candidate labels, not a signed or published release.
+The published [normal 1.26.19 release](deployment/NORMAL_WINDOWS_12619_RELEASE_2026_10_10.md)
+remains unchanged. Final source and package inventory must be frozen only after
+the remaining MeshCentral employee-access source and any agreed delivery
+dependencies are integrated. This preparation records no final package hashes,
+sizes, signing receipt or admission timestamps.
+
+Use the existing normal release path from 1.26.19:
+
+- `.github/workflows/sign-release.yml` accepts an exact current-main SHA and
+  expected Agent version. It invokes `build-templates.ps1` with both Lite/Full
+  variants and both embedded/modular layouts. First-party executables are signed
+  before packaging; all four MSIs are signed afterward. Embedded aliases,
+  cabinets, catalog, normal receipts and immutable-artifact evidence are emitted.
+- `agent/signing/signing-manifest.json` already classifies `cua-driver-exe` as
+  required third-party content with `neverResign`. `CuaRuntime/Fetch-Runtime.ps1`
+  validates its pinned size/hash and original valid Cua AI, Inc. signature on
+  every fetch/reuse. It supplies the existing execution cabinet along with the
+  two source-controlled notices. No Cua manifest or signing-workflow change is
+  needed for the currently integrated packaging source.
+- The existing catalog keeps the `agent`, `westy`, `execution` feature set and
+  Codex executor version. It binds source inventory and cabinet hashes; it does
+  not add a separate Cua version/hash field or a per-file Cua signature receipt.
+  Actual extracted Cua bytes and vendor signature still need verification in
+  the final signed artifact. Cabinets and the catalog are hash-bound; they are
+  not separately Authenticode-signed.
+
+The current WiX `File` inventory is **13 files for Lite and 14 for Full** in
+either layout. These counts describe the current source, not a final signed
+1.26.20 package or a fixed inventory for the pending MeshCentral integration.
+
+| Current package group | Files | Modular location |
+| --- | ---: | --- |
+| `EightWestAgent.exe`, `SharpSnmpLib.dll` | 2 | Core MSI |
+| Companion EXE/config and three WebView2 DLLs | 5 | Core MSI |
+| Codex EXE, license and notice | 3 | Execution cabinet |
+| Cua EXE, license and notice | 3 | Execution cabinet |
+| Existing RustDesk installer, Full only | 1 | Remote cabinet |
+
+The existing `Test-MilepostMsi.ps1` checks Cua's exact three file/component
+identities, protected directory, x64 membership, size and execution-media
+placement. The normal pipeline has no eleven-file private-receipt interlock.
+Historical private allowlists and receipts remain unchanged and must not be
+refreshed or repurposed to authorize this normal release.
+
+Remaining MAIN release checklist:
+
+1. Integrate the remaining remote source, resolve any package-file overlap, and
+   review the exact final Milepost/Safeharbor combination. Reconcile the actual
+   final file inventory and run the existing required checks at that source.
+2. At the agreed source freeze, use the normal signing workflow with that exact
+   current-main SHA and `expected_version=1.26.20`. Verify the emitted Agent,
+   Companion and MSI versions, first-party signatures/timestamps, catalog source
+   identity and all four package variants. Keep Cua's original vendor signature.
+3. Inspect the actual MSI/cabinet contents against the final source and runtime
+   pins, including Cua's executable and notices. Derive hashes, sizes and
+   timestamp evidence from those final artifacts and preserve their normal
+   receipts. Earlier unsigned measurements and private receipts are not release
+   evidence for these bytes.
+4. Follow the existing normal publication procedure: publish a new immutable
+   directory keyed by the final source, then its catalog and reviewed activation
+   configuration. Preserve the published 1.26.19 media and existing rollout
+   controls. Verify actual serving and both update/package-creator delivery
+   paths before claiming the new package is available and accepted.
 
 MAIN's laptop acceptance must exercise both the Milepost update and package
 creator paths, signed-in native and browser work with verified text/URL changes,
