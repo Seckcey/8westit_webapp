@@ -130,11 +130,18 @@ function mp_cp_request(string $body): array
 function mp_cp_reference(mixed $value): bool
 { return is_string($value) && preg_match('/^[a-f0-9]{32}$/D', $value) === 1; }
 
+/** A reference identifies a device; current membership and device grants authorize it. */
+function mp_cp_device_reference(int $agentId, array $binding, string $secret): string
+{
+    return $agentId . ':' . hash_hmac('sha256',
+        'device:' . $binding['tenant_id'] . ':' . $binding['customer_id'] . ':' . $agentId, $secret);
+}
+
 function mp_cp_device_projection(array $row, array $s, string $secret, int $now): array
 {
     $state = mp_enrollment_connection_state($row, $now);
     $id = (int)$row['id'];
-    $ref = $id . ':' . hash_hmac('sha256', 'device:' . $s['tenant_id'] . ':' . $s['customer_id'] . ':' . $id, $secret);
+    $ref = mp_cp_device_reference($id, $s, $secret);
     return ['reference'=>$ref, 'label'=>mb_substr(trim((string)$row['display_name']) ?: (string)$row['hostname'], 0, 128),
         'platform'=>mb_substr((string)$row['os_name'], 0, 128), 'connection'=>$state['state'],
         'connection_label'=>$state['label'], 'connection_help'=>$state['help'],
