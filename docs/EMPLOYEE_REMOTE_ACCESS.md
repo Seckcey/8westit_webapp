@@ -34,13 +34,21 @@ belong in device lists, URLs, logs or reusable browser storage.
 
 ## Transport decision required
 
-The source does not establish a deployed Pro license or another employee-session
-provider. The existing deployment record explicitly distinguishes historical
-repository claims from verified runtime evidence. An SSH alias alone does not
-establish the current relay inventory or ownership. The actual relay product,
-version, configured Pro API and license therefore remain unknown here. No relay
-host was entered, and no license purchase, live provider change, credential reset,
-real connection or endpoint action was made for this source work.
+Frankie identified the AWS resource named `app-relay` as the relay VPS on
+October 10, 2026. He confirmed there is no RustDesk Pro license and excludes
+paying for RustDesk; reasonable paid alternatives are welcome. This supersedes
+the earlier proposal to verify an existing Pro license.
+
+The saved October 2 coordination record reports `app-relay-aws` telemetry and
+the relay DNS move to `3.101.1.156`. It also records that a trusted SSH path and
+the new relay key were not verified. The current saved `milepost-rt` SSH alias
+still targets the historical Linode address; it must not be treated as AWS
+`app-relay`. No current AWS instance ID, region/account mapping or established
+trusted access was found in the bounded saved-record check. The actual running
+relay image and version remain unverified. The existing deployment record is
+historical evidence, not a current AWS access receipt. No relay host was entered,
+and no purchase, provider change, credential reset, real connection or endpoint
+action was made for this source work.
 
 The bounded OSS alternative assessment found:
 
@@ -63,22 +71,61 @@ Reusing the current staff password, changing global password modes or stopping
 the entire RustDesk service would not meet the shared-computer contract. No such
 source or device change was made.
 
-The first option is to verify an already licensed supported RustDesk Pro
-integration, including its actual API contract, identity mapping and active
-session termination. The vendor documents user/device access control and
-central administration, but those pages alone do not prove that changing a grant
-ends an active session. A second option is an owner-selected supported remote
-access provider. An independent transport would require separate scope and
-delivery work. None is represented here as an implemented employee session.
+The current OSS integration cannot deliver the required selective lifecycle
+through an established supported interface. Adding a portal session row or a
+temporary endpoint password would not fill that gap. The assessment does not
+claim that every possible future OSS extension is impossible; a new bridge or
+transport is additional implementation and acceptance work.
+
+## Two concrete alternatives
+
+The bounded comparison considers one paid service and one free software route.
+Neither has been purchased, installed, enrolled or integrated.
+
+| Option | Verified interface and remaining fit | Recurring price basis | Integration footprint |
+| --- | --- | --- | --- |
+| Splashtop Enterprise Remote Access | Published Open API can set a specific user's computer permissions, identify active sessions and disconnect a selected session ID. Subscription entitlement and actual end/reconnect behavior still need validation. | Enterprise is quote based. The public Pro comparison price is US $8.25 per user/month, billed $99 annually, but Pro is not the API-enabled implementation price. Obtain an Enterprise end-user quote including Open API, tenant administration and required SSO. | Vendor-hosted service, Streamer on work computers, employee viewer/accounts, and a Milepost adapter for identity, device mapping, grant updates, session start/end and verified receipts. No replacement RustDesk relay is needed for this option. |
+| Self-hosted MeshCentral | Apache 2.0 software with a browser desktop and MeshAgent. Its published MeshCtrl device-sharing command can remove one share ID; pinned upstream relay code closes connections for that share and enforces expiry. A share URL is a bearer credential, not authenticated employee identity or a one-use grant by itself. | No software subscription fee. Hosting capacity, bandwidth, patching, monitoring and operational work remain costs; capacity on AWS `app-relay` has not been established. | A separate maintained server/TLS/database and endpoint agent, plus a Milepost broker that owns each share, maps it to the employee/customer/device grant, controls authenticated launch, removes it on end/revoke, and reconciles termination/reconnect receipts. This is a provider integration, not an existing-agent switch. |
+
+For the owner's paid-service decision, Splashtop Enterprise is the more direct
+fit because it documents both permission management and active-session
+disconnection. Recommend evaluating that exact API-enabled subscription if its
+written quote is reasonable. Do not substitute the cheaper Pro plan or assume
+API permission changes themselves end an active connection. The adapter must
+remove the relevant device permission, disconnect every active session owned by
+that employee/device grant, and verify closure and denied reconnection while
+other staff sessions remain usable.
+
+MeshCentral is the concrete free alternative if self-hosted operation is
+preferred. The selective share-removal mechanism is materially stronger evidence
+than RustDesk's endpoint-wide password controls, but a guest name does not prove
+employee identity. A version-pinned proof must establish authenticated launch,
+share ownership and replay behavior, selective teardown, expiry, revocation and
+other-user isolation before it can be called a fit. Do not distribute reusable
+share links as the finished employee feature. Neither option authorizes a new
+platform deployment or an independent remote engine in this PR.
+
+The next decision is a bounded integration scope for the selected provider,
+including tenant/account ownership, employee count and commercial entitlements
+where applicable. Real start/end/revoke acceptance remains required. This PR
+delivers the local-computer contract independently and records the remote-access
+gap; it does not silently redefine an employee assignment as a remote session.
 
 References checked October 10, 2026:
 
 - [RustDesk Server OSS](https://rustdesk.com/docs/en/self-host/rustdesk-server-oss/)
-- [RustDesk Pro access control](https://rustdesk.com/docs/en/self-host/rustdesk-server-pro/permissions/)
-- [RustDesk Pro web console](https://rustdesk.com/docs/en/self-host/rustdesk-server-pro/console/)
 - [RustDesk client settings and command line](https://rustdesk.com/docs/en/client/)
 - [RustDesk password modes](https://rustdesk.com/docs/en/self-host/client-configuration/advanced-settings/#verification-method)
 - [Upstream connection-manager Close handling](https://github.com/rustdesk/rustdesk/blob/master/src/server/connection.rs)
+- [Splashtop pricing and Enterprise quote basis](https://www.splashtop.com/pricing)
+- [Splashtop Open API subscription eligibility](https://support-splashtopbusiness.splashtop.com/hc/en-us/articles/16772899906459-Splashtop-Open-APIs)
+- [Splashtop Open API reference, permission and session endpoints](https://files.splashtop.com/doc/Splashtop_Open_API.pdf)
+- [MeshCentral documentation and browser/agent model](https://docs.meshcentral.com/)
+- [MeshCtrl administration guide](https://docs.meshcentral.com/meshctrl/)
+- [Pinned MeshCtrl device-sharing interface](https://github.com/Ylianst/MeshCentral/blob/029b7338ecfeeacc65da3b5a1a4cc069baeb2f65/meshctrl.js#L970)
+- [Pinned MeshCentral share removal](https://github.com/Ylianst/MeshCentral/blob/029b7338ecfeeacc65da3b5a1a4cc069baeb2f65/meshuser.js#L4404)
+- [Pinned MeshCentral relay removal and expiry](https://github.com/Ylianst/MeshCentral/blob/029b7338ecfeeacc65da3b5a1a4cc069baeb2f65/meshrelay.js#L175)
+- [MeshCentral Apache 2.0 license](https://github.com/Ylianst/MeshCentral/blob/029b7338ecfeeacc65da3b5a1a4cc069baeb2f65/LICENSE)
 - [Milepost runtime evidence record](deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md)
 
 ## Authenticated local-computer default
