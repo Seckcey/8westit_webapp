@@ -1,5 +1,14 @@
 # Milepost — Authoritative Product Roadmap
 
+> **October 11 portal telemetry repair:** protected deployment
+> [38169469258](https://github.com/Seckcey/8westit_webapp/actions/runs/38169469258)
+> applied portal source `40473617d4f39de8f7c17782dad406a1f91b53cd` at 12:47:44 Pacific.
+> The deployed helper now returns the expected browser WebSocket URL without the PHP warning.
+> [Runtime evidence and remaining acceptance](ENDPOINT_LIVE_TELEMETRY.md#october-11-portal-repair-deployment)
+> separate that readiness from Frankie's visible one-to-two-second streaming, which remains pending.
+> The [published 1.26.20 package](deployment/NORMAL_WINDOWS_12620_RELEASE_2026_10_11.md),
+> Agent 1.26.20 and Companion 0.1.16 remain unchanged.
+
 > **October 10 normal Windows 1.26.19 release:** the
 > [published release receipt](deployment/NORMAL_WINDOWS_12619_RELEASE_2026_10_10.md) records
 > exact source, CI, normal signing, paired runtime prerequisites and serving proof. Agent 1.26.19
@@ -16,7 +25,7 @@ The operational Bitdefender scope includes customer creation and mapping, packag
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-10-10 Pacific.
+Last revised: 2026-10-11 Pacific.
 
 ### October 7 pre-marketing work
 
