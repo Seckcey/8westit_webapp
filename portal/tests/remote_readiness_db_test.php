@@ -90,6 +90,8 @@ $libFiles = [
     'policy.php',
     'remote_readiness.php',
     'render.php',
+    'suite_managed_provider.php',
+    'tenant_branding.php',
     'suite_apps.php',
     'suite_preferences.php',
     'suite_revocation.php',

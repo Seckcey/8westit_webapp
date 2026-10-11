@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../../lib/bootstrap.php';
 require_once __DIR__ . '/../../../lib/suite_managed_provider.php';
 require_once __DIR__ . '/../../../lib/tenant_branding_service.php';
+enforce_https();
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');

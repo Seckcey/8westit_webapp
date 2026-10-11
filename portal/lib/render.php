@@ -396,7 +396,7 @@ function layout_header(
 <header class="topbar">
   <a class="brand" href="index.php">
     <?php $mpBrand = mp_brand_descriptor($u); ?>
-    <img src="<?= e($mpBrand['src']) ?>" alt="<?= e($mpBrand['alt']) ?>" class="brand-logo suite-brand-logo" width="1802" height="487"
+    <img src="<?= e($mpBrand['src']) ?>" alt="<?= e($mpBrand['alt']) ?>" class="brand-logo suite-brand-logo" width="1802" height="487"<?= $mpBrand['src']==='/tenant-brand-logo.php' ? ' style="aspect-ratio:1802/487;object-fit:contain"' : '' ?>
          onerror="this.style.display='none';this.nextElementSibling.style.display='flex';">
     <span class="brand-fallback">
       <span class="badge">8</span>

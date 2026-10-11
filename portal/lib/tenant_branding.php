@@ -82,9 +82,8 @@ function mp_brand_write(PDO $pdo, int $actorId, ?string $bytes): int
             throw new RuntimeException('Current company administrator required.');
         }
         // The unique tenant PK serializes concurrent replacements, including an absent row.
-        $sql = $mysql ? 'INSERT INTO tenant_settings (tenant_id) VALUES (?) ON DUPLICATE KEY UPDATE tenant_id=tenant_id'
-            : 'INSERT INTO tenant_settings (tenant_id) VALUES (?) ON CONFLICT(tenant_id) DO NOTHING';
-        $q = tenant_prepare($pdo, $sql, $tenantId);
+        $q = $mysql ? tenant_prepare($pdo, 'INSERT INTO tenant_settings (tenant_id) VALUES (?) ON DUPLICATE KEY UPDATE tenant_id=tenant_id', $tenantId)
+            : tenant_prepare($pdo, 'INSERT INTO tenant_settings (tenant_id) VALUES (?) ON CONFLICT(tenant_id) DO NOTHING', $tenantId);
         $q->execute([$tenantId]);
         $q = tenant_prepare($pdo, 'SELECT brand_revision FROM tenant_settings WHERE tenant_id=?' . ($mysql ? ' FOR UPDATE' : ''), $tenantId);
         $q->execute([$tenantId]);
