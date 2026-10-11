@@ -7,10 +7,20 @@ signing creates **no public trust** and is not production signing. The wider-rol
 client-by-client only** under Frankie's 2026-08-10 ruling: Frankie must explicitly approve each named
 client, and a successful signing run never authorizes rollout.
 
-## Current signed private package: Full 1.26.18
+## Next normal release: 1.26.20 source preparation
 
-The [1.26.18 release record](../../docs/WESTY_PRIVATE_1_26_18.md) tracks the
-current browser-address and pointer-confirmation correction. It retains the
+The [Cua release handoff](../../docs/WESTY_CUA_INTEGRATION.md#normal-12620-release-preparation)
+records allocated Agent 1.26.20 / MSI 1.26.20.0 / Companion 0.1.16, current
+Lite/Full payload inventory and the remaining native/signing checklist. Use the
+normal `sign-release.yml` path established by the
+[published 1.26.19 release](../../docs/deployment/NORMAL_WINDOWS_12619_RELEASE_2026_10_10.md).
+Final source and package evidence await the remaining remote integration.
+Historical private allowlists and receipts below are not the admission path.
+
+## Historical signed private package: Full 1.26.18
+
+The [1.26.18 release record](../../docs/WESTY_PRIVATE_1_26_18.md) records the
+browser-address and pointer-confirmation correction. It retains the
 private 1.26.17 source scope and changes only those two repairs and the required
 version bindings. No backend deployment, additional diagnostic round or new
 backup is part of this patch. Signing run `38077424018` succeeded; MAIN verified
