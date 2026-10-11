@@ -4,6 +4,12 @@ This source change separates large Windows installer media while preserving the 
 Westy Companion and included execution runtime. It does not publish a release or change fleet
 selection, enrollment ownership, paid entitlements, customer identity, or runtime control policy.
 
+**Published release checkpoint (October 10, 2026 Pacific):** the
+[normal 1.26.19 release receipt](deployment/NORMAL_WINDOWS_12619_RELEASE_2026_10_10.md)
+records final source `b2c3009`, signed catalog/media, actual publication and serving verification.
+Fleet-wide rollout remains disabled for the temporary Frankie test phase. Both real customer paths
+still need Frankie-initiated acceptance; the unsigned measurements below are historical engineering evidence.
+
 ## Release identity and dependencies
 
 The release versions are Agent **1.26.19**, MSI **1.26.19.0**, and Companion **0.1.15**. The Companion
