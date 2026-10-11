@@ -5,6 +5,8 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/alerts.php';
 require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/remote_readiness.php';
+require_once __DIR__ . '/suite_managed_provider.php';
+require_once __DIR__ . '/tenant_branding.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
 if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261010a');
@@ -393,7 +395,8 @@ function layout_header(
 <a class="skip-link" href="#main-content">Skip to main content</a>
 <header class="topbar">
   <a class="brand" href="index.php">
-    <img src="assets/brand/milepost-logo-horizontal-transparent-20260909.png" alt="Milepost — 8 West IT 365" class="brand-logo suite-brand-logo" width="1802" height="487"
+    <?php $mpBrand = mp_brand_descriptor($u); ?>
+    <img src="<?= e($mpBrand['src']) ?>" alt="<?= e($mpBrand['alt']) ?>" class="brand-logo suite-brand-logo" width="1802" height="487"
          onerror="this.style.display='none';this.nextElementSibling.style.display='flex';">
     <span class="brand-fallback">
       <span class="badge">8</span>
@@ -413,7 +416,7 @@ function layout_header(
       <?php mp_nav_link('bitdefender.php', 'security', 'Bitdefender', $mpActive); ?>
       <?php mp_nav_link('westy.php', 'assistant', 'Westy', $mpActive); ?>
     <?php endif; ?>
-    <?php $mpAdvancedPages = ['noc.php', 'baselines.php', 'alerts.php', 'patches.php', 'software.php', 'network.php', 'android_devices.php', 'automation.php', 'automation_assistant.php', 'users.php', 'tenants.php', 'policies.php', 'audit_trail.php']; ?>
+    <?php $mpAdvancedPages = ['noc.php', 'baselines.php', 'alerts.php', 'patches.php', 'software.php', 'network.php', 'android_devices.php', 'automation.php', 'automation_assistant.php', 'users.php', 'tenants.php', 'branding.php', 'policies.php', 'audit_trail.php']; ?>
     <details class="nav-advanced"<?= in_array($mpActive, $mpAdvancedPages, true) ? ' open' : '' ?>>
     <summary><?= mp_nav_icon('fixes') ?><span>Advanced tools</span><span class="nav-chevron" aria-hidden="true">⌄</span></summary>
     <div class="nav-advanced-links">
@@ -436,6 +439,7 @@ function layout_header(
       <span class="nav-sec">Admin</span>
       <?php mp_nav_link('users.php', 'users', 'Users', $mpActive); ?>
       <?php mp_nav_link('tenants.php', 'tenants', 'Tenants', $mpActive); ?>
+      <?php mp_nav_link('branding.php', 'settings', 'Company branding', $mpActive); ?>
       <?php mp_nav_link('policies.php', 'policies', 'Policies', $mpActive); ?>
       <?php mp_nav_link('audit_trail.php', 'audit', 'Audit&nbsp;Trail', $mpActive); ?>
     <?php endif; ?>

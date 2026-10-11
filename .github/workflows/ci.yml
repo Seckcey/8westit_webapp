@@ -733,6 +733,7 @@ jobs:
           php portal/tests/android_management_mysql_test.php
           php portal/tests/native_operations_mysql_test.php
           php portal/tests/agent_update_policy_mysql_test.php
+          php portal/tests/tenant_branding_mysql_test.php
           php portal/tests/android_operations_mysql_test.php
           php portal/tests/bitdefender_deployments_migration_mysql_test.php
           php portal/tests/bitdefender_customer_deployments_migration_mysql_test.php

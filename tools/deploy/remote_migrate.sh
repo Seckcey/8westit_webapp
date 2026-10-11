@@ -225,6 +225,7 @@ case "$MIG_ID" in
   "$MPM_ID_ANDROID_DEVICE_MANAGEMENT") APPLIER="$HERE/apply_android_device_management_migration.php" ;;
   "$MPM_ID_NATIVE_AGENT_OPERATIONS") APPLIER="$HERE/apply_native_agent_operations_migration.php" ;;
   "$MPM_ID_AGENT_UPDATE_POLICY") APPLIER="$HERE/apply_agent_update_policy_migration.php" ;;
+  "$MPM_ID_TENANT_BRANDING") APPLIER="$HERE/apply_tenant_branding_migration.php" ;;
   "$MPM_ID_ANDROID_DEVICE_OPERATIONS") APPLIER="$HERE/apply_android_device_operations_migration.php" ;;
   "$MPM_ID_UNIFI_NETWORK") APPLIER="$HERE/apply_unifi_network_migration.php" ;;
   "$MPM_ID_UNIFI_ACCOUNT_SITES") APPLIER="$HERE/apply_unifi_account_sites_migration.php" ;;
@@ -329,7 +330,10 @@ if [[ "$MODE" == "audit" ]]; then
   mp_log "  target commit: $TARGET_SHA"
   mp_log "  table        : $TABLE"
   mp_log "  payload      : $BASENAME (verified against pinned full + executable checksums)"
-  if [[ "$MIG_ID" == "$MPM_ID_AGENT_UPDATE_POLICY" ]]; then
+  if [[ "$MIG_ID" == "$MPM_ID_TENANT_BRANDING" ]]; then
+    mp_log "  action       : would add six branding columns to exact T-6 tenant_settings after verified backup and pre-DDL intent"
+    mp_log "  scope        : existing rows and alert settings preserved; no logo, enrollment or consumer key is activated"
+  elif [[ "$MIG_ID" == "$MPM_ID_AGENT_UPDATE_POLICY" ]]; then
     mp_log "  action       : would add four durable device-policy columns and the empty automatic native update receipt table after verified backup and pre-DDL intent"
     mp_log "  scope        : no target, hold, job or global setting is changed; intentional exceptions must be seeded before rollout activation"
   elif [[ "$MIG_ID" == "$MPM_ID_ENDPOINT_SHELL" ]]; then
@@ -1866,6 +1870,17 @@ elif [[ "$MIG_ID" == "$MPM_ID_CUSTOMER_DEVICE_OPERATIONS" || "$MIG_ID" == "$MPM_
   [[ "$PRE_RECOVERY_STATE" == "S0" && "$PRE_EXISTS" == "false" && "$PRE_SCHEMA_OK" == "false" \
      && "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
      && "$PRE_ROWS" == "0" ]] || mp_die "REFUSED: operations migration requires pristine S0; partial or unreceipted state needs review"
+elif [[ "$MIG_ID" == "$MPM_ID_TENANT_BRANDING" ]]; then
+  if (find_strong_migration_receipt "$MIG_ID" >/dev/null); then
+    [[ "$PRE_RECOVERY_STATE" == "S1" && "$PRE_EXISTS" == "true" && "$PRE_SCHEMA_OK" == "true" \
+       && "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+       && "$PRE_ROWS" =~ ^[0-9]+$ ]] || mp_die "REFUSED: receipted branding schema drift; manual review required"
+    mp_log "MIGRATION ALREADY APPLIED: exact branding schema and matching receipt; tenant settings preserved."
+    exit 0
+  fi
+  [[ "$PRE_RECOVERY_STATE" == "S0" && "$PRE_EXISTS" == "true" && "$PRE_SCHEMA_OK" == "false" \
+     && "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
+     && "$PRE_ROWS" =~ ^[0-9]+$ ]] || mp_die "REFUSED: branding requires exact T-6 and pristine branding S0; unreceipted or partial state needs review"
 elif [[ "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" ]]; then
   # A receipted exact S2 may legitimately contain enrolled enterprises/devices later. Before the first
   # receipt, only pristine S0 is admitted; any one-table prefix or schema mismatch requires manual review.
@@ -2320,6 +2335,17 @@ if [[ "$MIG_ID" == "$MPM_ID_ENDPOINT_SHELL" || "$MIG_ID" == "$MPM_ID_DESKTOP_SES
       && ($j["table_exists"]??false)===true && ($j["partial_create_ok"]??true)===false
       && ($j["row_count"]??-1)===0 ? 0 : 1);' \
     || mp_die "operations migration exact empty postflight failed; retain verified backup"
+fi
+if [[ "$MIG_ID" == "$MPM_ID_TENANT_BRANDING" ]]; then
+  # This ALTER preserves an existing settings table; it must never require or erase an empty table.
+  # shellcheck disable=SC2016
+  printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '
+    $j=json_decode(stream_get_contents(STDIN),true);
+    exit(($j["schema_ok"]??false)===true && ($j["drift"]??true)===false
+      && ($j["recovery_state"]??"")==="S1" && ($j["prerequisites_ok"]??false)===true
+      && ($j["table_exists"]??false)===true && ($j["partial_create_ok"]??true)===false
+      && ($j["row_count"]??-1)===(int)$argv[1] ? 0 : 1);' "$PRE_ROWS" \
+    || mp_die "branding migration exact row-preserving postflight failed; retain verified backup"
 fi
 if [[ "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" ]]; then
   # The first protected apply must finish at exact empty S2 before its receipt becomes authority.
