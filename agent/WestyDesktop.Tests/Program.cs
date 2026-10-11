@@ -20,27 +20,20 @@ internal static class Program
         method = "tools/call", params_json = "{}" };
     private static void Main()
     {
-        foreach (var reason in new[] { "native_stop", "user_took_over" })
+        foreach (var reason in new[] { "native_stop" })
             Check(CompanionLaunch.PausesNewWork(reason) && CompanionLaunch.StopsAllWork(reason), "explicit control ends all work and pauses new requests: " + reason);
         foreach (var reason in new[] { "stopped", "result_unknown", "support_busy", "action_expired" })
             Check(!CompanionLaunch.PausesNewWork(reason) && !CompanionLaunch.StopsAllWork(reason), "task ending does not pause independent computer work: " + reason);
         foreach (var reason in new[] { "desktop_locked", "session_unavailable", "connection_lost", "companion_closed" })
             Check(!CompanionLaunch.PausesNewWork(reason) && CompanionLaunch.StopsAllWork(reason), "actual session loss cancels work without fabricating a user pause: " + reason);
-        foreach (var reason in new[] { "observation_busy", "observation_timeout", "observation_cancelled", "select_window_first" })
-            Check(CompanionLaunch.TemporaryObservationFailure(new InvalidOperationException(reason)), "bounded read can recover without abandoning the task: " + reason);
-        Check(!CompanionLaunch.TemporaryObservationFailure(new InvalidOperationException("unauthorized")), "actual authority loss is not a recoverable accessibility read");
         Check(!CompanionLaunch.ReportsNativeStop("stopped") && !CompanionLaunch.ReportsNativeStop("task_expired"), "server completion and expiry cannot be rewritten as a new native Stop");
         Check(CompanionLaunch.ReportsNativeStop("native_stop") && CompanionLaunch.ReportsNativeStop("desktop_locked"), "explicit Stop and actual desktop loss still report to the server");
-        // D1: a refused stale read reply or a replaced task ends at most that task. True
-        // authority, integrity and expiry refusals keep the existing Disconnect.
-        foreach (var reason in new[] { "inventory_unavailable", "observation_unavailable" })
-            Check(CompanionLaunch.TemporaryObservationFailure(new InvalidOperationException(reason)), "a refused stale read reply keeps the task and login: " + reason);
         Check(CompanionLaunch.TaskEndReason(new InvalidOperationException("task_changed")) == "session_unavailable",
             "a reply for a task the server replaced ends only that task, as a lease mismatch does");
         Check(CompanionLaunch.TaskEndReason(new InvalidOperationException("desktop_locked")) == "desktop_locked",
-            "an inventory read off the default desktop ends the task as the poll lock check does");
+            "leaving the default desktop ends the task as the poll lock check does");
         foreach (var reason in new[] { "revoked", "unauthorized", "session_expired", "pairing_expired", "native_pairing_changed", "connection_lease_invalid", "actor_unavailable", "invalid_response" })
-            Check(CompanionLaunch.TaskEndReason(new InvalidOperationException(reason)) == null && !CompanionLaunch.TemporaryObservationFailure(new InvalidOperationException(reason)),
+            Check(CompanionLaunch.TaskEndReason(new InvalidOperationException(reason)) == null,
                 "authority, integrity and expiry refusals still end the pairing: " + reason);
         Check(CompanionLaunch.TaskEndReason(new System.Net.Http.HttpRequestException("task_changed")) == null
             && CompanionLaunch.TaskEndReason(new InvalidOperationException("future_refusal")) == null,

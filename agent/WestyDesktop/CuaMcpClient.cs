@@ -54,10 +54,8 @@ namespace EightWest.Desktop
         internal static CuaMcpClient Start(DesktopGrant grant)
         {
             VerifyBinary(InstalledPath);
+            // StartRoot owns hidden-process flags and byte-exact stdio pipes.
             var info = new ProcessStartInfo(InstalledPath, "mcp --direct --grant existing-profile") {
-                UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
-                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-                StandardOutputEncoding = new UTF8Encoding(false, true), StandardErrorEncoding = Encoding.UTF8,
                 WorkingDirectory = Path.GetDirectoryName(InstalledPath)
             };
             // Keep existing upstream managed/user policy. The explicit direct

@@ -35,7 +35,7 @@ uses the existing execution cabinet in modular packages and the existing
 embedded cabinet in bridge packages. It adds no service or startup entry, and
 the MSI never runs it.
 
-An unsigned embedded Lite development comparison using the same Agent/Codex
+An initial unsigned embedded Lite development comparison using the same Agent/Codex
 inputs measured 92,909,568 bytes before and 102,539,264 bytes with Cua, a
 9,629,696-byte increase (about 10.36%). This is a package-size measurement, not
 a signed release artifact; final versioning, source and signing can change its
@@ -95,12 +95,12 @@ turn an earlier unconfirmed outcome into a success.
 
 Local/isolated validation covers:
 
-- Companion build with zero warnings; 239 portable authority/clock assertions.
+- Companion build with zero warnings; 231 portable authority/clock assertions.
 - 17 stdio/lifecycle assertions using owned fake children, including UTF-8
   console/preamble isolation through the existing anonymous-pipe launcher,
   a two-million-character reply, session injection, preserved driver errors,
   response IDs, serialization, blocked writes, Stop and cleanup uncertainty.
-- 108 peer policy/wire assertions, plus 114 UI assertions on a separate test desktop
+- 112 peer policy/wire assertions, plus 114 UI assertions on a separate test desktop
   for control-bar layout, Stop callbacks and capture exclusion.
 - The existing real-MySQL desktop/terminal suite on Coastline with Cua queue,
   actor/epoch, category Deny, one-time delivery, privacy and unknown-result cases.
@@ -137,3 +137,67 @@ MAIN's laptop acceptance must exercise both the Milepost update and package
 creator paths, signed-in native and browser work with verified text/URL changes,
 fresh-token recovery, explicit Stop, cleanup and continued chat/terminal use.
 A successful launch, pointer movement or tool receipt alone is insufficient.
+
+## Cleanup review of the October 8–10 Companion additions
+
+The cleanup is part of this same Cua change. References and actual callers were
+checked against the recent read-recovery, browser-address, text-insertion,
+positioned-input and control-bar work, rather than deleting code by age.
+
+Removed:
+
+- The old observer/UIA/browser-address engine; detached screen-read worker and
+  its single-provider queue; native text insertion, action preparation and
+  executable launching; physical-input monitoring and pointer-batch arbitration.
+- Their window, observation, element, action, approval-fingerprint and result
+  data types; unused keyboard/application/origin/controller helpers; old
+  observation limits and read-recovery exception handling. Cua owns those
+  observation/input semantics now.
+- Browser/pointer-specific diagnostic writers, the unused diagnostic test sink,
+  obsolete read/hook/pointer fixtures and test entry points, and unused source
+  links. Live task/result/cleanup diagnostics remain bounded and content-free.
+- `UIAutomationClient`, `UIAutomationTypes` and `WindowsBase` references. No
+  new NuGet dependency or test framework was introduced.
+
+Retained because they still have real consumers:
+
+- `TerminalPeer` and `CodexExecutionRuntime`, including mandatory job containment
+  for commands. Cua reuses only the byte-exact pipe launcher through an explicit
+  root-only entry point; it does not replace the command executor. The shell
+  fallback and its approval/journal remain reachable from `PollTerminal`.
+- Sign-in/pairing and actor/device/task/clock validation; ordinary-user/logon and
+  default-desktop checks; launch-once, hidden startup, WebView recovery and the
+  existing MSI/update/signature gates. Historical private release evidence and
+  frozen signing policies are preserved.
+- The working window-caption, resize/DPI and control-bar placement fixes, real
+  Stop controls, running-version label and branding. `Branding/westy-1.png` is
+  still required by the icon validation fixture; it is not an orphaned asset.
+- One opaque legacy-request marker, sufficient to stop an unsupported stale
+  task without retaining an executable legacy action model or logging the user
+  out. A reply cannot mix a Cua call with a legacy action/observation request.
+- Safeharbor and server legacy tools for older installed Companions. Removing
+  those would break a supported rollout path and is outside this replacement.
+
+Measured against source base `ca50e6c1c615f454292a6a3379b6b96ac2d44586`:
+
+| Measure | Before | After cleanup | Change |
+| --- | ---: | ---: | ---: |
+| Companion C# files | 33 | 23 | -10 |
+| Companion C# source lines | 4,913 | 2,708 | -2,205 |
+| C# files in the four existing Companion test projects | 14 | 7 | -7 |
+| C# lines in those fixtures | 3,813 | 1,394 | -2,419 |
+| Release `WestyDesktop.exe` bytes | 1,995,264 | 1,911,808 | -83,456 |
+
+Line counts include blanks/comments, exclude generated files, and describe those
+directories rather than all server/packaging changes. The small shared pipe
+launcher extension is outside the Companion directory. The package comparison
+above predates the final cleanup; the final signed package size remains a release
+measurement. The separate Cua executable still adds 35,312,976 uncompressed
+bytes. The final focused build is zero-warning net48/x64; there is no measured
+runtime-memory or clean-build timing claim.
+
+Cleanup reuses the existing checks: 231 task/connection/Cua assertions, 112 peer
+policy/wire assertions and 17 stdio/lifecycle assertions pass. Eight obsolete
+legacy-read/takeover assertions were removed and four real wire-refusal cases
+cover the remaining compatibility marker. No working feature or necessary
+current-engine test was removed to reduce counts.

@@ -342,7 +342,7 @@ namespace EightWest.Desktop
                             { result = CuaResult.For(command, "refused", reason: "tool_restriction"); }
                             catch (Exception error)
                             {
-                                CompanionDiagnostics.Record("cua", "action_interrupted", expected.task_id, error);
+                                CompanionDiagnostics.Record("cua", dispatched ? "action_interrupted" : "runtime_unavailable", expected.task_id, error);
                                 if (!dispatched && cua != null) { var failed = cua; cua = null; await EndCua(failed, expected.task_id); }
                                 result = CuaResult.For(command, dispatched ? "unknown" : "refused",
                                     reason: dispatched ? "cua_interrupted" : "cua_runtime_unavailable");
@@ -355,7 +355,7 @@ namespace EightWest.Desktop
                     await transport.Send("cua_result", result, shutdown.Token);
                     if (result.state == "unknown") Stop("result_unknown");
                 }
-                else if (reply.action != null || reply.observe || reply.windows)
+                else if (reply.LegacyDesktopRequested)
                 {
                     // Old tools cannot be translated into new targets or guessed
                     // Cua tokens. The server/model must use the advertised engine.
@@ -369,13 +369,6 @@ namespace EightWest.Desktop
                 // server completion. It cannot replace the grant or log us out.
                 if (!exiting && deliveringResult)
                     status.Text = "Computer control stopped. An action receipt could not be delivered; it has not been retried.";
-            }
-            catch (Exception error) when (!shutdown.IsCancellationRequested && CompanionLaunch.TemporaryObservationFailure(error))
-            {
-                // A bounded accessibility read has no OS mutation to replay.
-                // Leave the task/connection intact so its next read can recover;
-                // the outstanding server read has its own finite expiry.
-                if (!exiting) status.Text = "The window could not be read yet. Westy can request a fresh view. Take control or Stop remains available.";
             }
             catch (Exception error) when (!shutdown.IsCancellationRequested && CompanionLaunch.TaskEndReason(error) != null)
             {
@@ -404,7 +397,7 @@ namespace EightWest.Desktop
             CompanionDiagnostics.Record(operation, desktopActionInFlight ? "action_interrupted" : "connection_interrupted", expected?.task_id, error);
             connectionInterrupted = true;
             // Never resume a partially delivered action or replay its result.
-            // Only observation/presence failures take the recoverable path.
+            // Only presence/poll failures take the recoverable path.
             if (desktopActionInFlight) { Stop("connection_lost"); return; }
             if (gate.InterruptConnection(expected))
             {

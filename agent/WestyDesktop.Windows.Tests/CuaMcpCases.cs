@@ -24,8 +24,6 @@ internal static class CuaMcpCases
     private static CuaMcpClient Start(out EndpointRuntimeProcess child)
     {
         child = EndpointRuntimeProcess.StartRoot(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, "--fake-cua") {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true,
-            StandardOutputEncoding = new UTF8Encoding(false, true),
             WorkingDirectory = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)
         });
         return CuaMcpClient.ForTest(child, "owned-fixture");

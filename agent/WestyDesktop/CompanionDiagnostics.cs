@@ -9,19 +9,17 @@ namespace EightWest.Desktop
     internal static class CompanionDiagnostics
     {
         private static readonly object sync = new object();
-        internal static Action<string> Sink { get; set; }
         internal static void Record(string operation, string reason, string task = null, Exception error = null, int status = 0)
         {
             try
             {
-                var operations = new[] { "poll", "lease", "connection", "activate", "windows", "observation", "result", "stop", "read", "cua" };
-                var reasons = new[] { "http_failure", "transport_failure", "connection_interrupted", "action_interrupted", "task_stopped", "disconnected", "recovered", "cleanup_unconfirmed", "runtime_unavailable" };
+                var operations = new[] { "poll", "lease", "connection", "activate", "result", "stop", "cua", "cua_ready", "cua_result" };
+                var reasons = new[] { "http_failure", "connection_interrupted", "action_interrupted", "task_stopped", "disconnected", "recovered", "cleanup_unconfirmed", "runtime_unavailable" };
                 var line = DateTime.UtcNow.ToString("O") + " operation=" + (operations.Contains(operation) ? operation : "other")
                     + " reason=" + (reasons.Contains(reason) ? reason : "unclassified")
                     + (DesktopContract.IsId(task) ? " task=" + task : "")
                     + (status >= 100 && status <= 599 ? " http_status=" + status : "")
                     + (error == null ? "" : " exception=" + error.GetType().Name + " hresult=" + error.HResult.ToString("X8"));
-                if (Sink != null) { Sink(line); return; }
                 lock (sync)
                 {
                     var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "8WestIT", "Westy");

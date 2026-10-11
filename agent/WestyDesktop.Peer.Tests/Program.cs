@@ -187,6 +187,15 @@ internal static class Program
         }
         var extra = payload(); ((Dictionary<string, object>)extra["cua"])["untrusted"] = true;
         Refuses(() => parse(extra), "invalid_response");
+        var legacy = payload(); legacy.Remove("cua"); legacy["action"] = new Dictionary<string, object>();
+        Check(parse(legacy).LegacyDesktopRequested, "old input is only an unsupported-protocol marker, never an executable action");
+        foreach (var kind in new[] { "observe", "windows" })
+        {
+            legacy = payload(); legacy.Remove("cua"); legacy[kind] = true;
+            Check(parse(legacy).LegacyDesktopRequested, "old observations use the same task-stop marker");
+        }
+        var mixed = payload(); mixed["action"] = new Dictionary<string, object>();
+        Refuses(() => parse(mixed), "invalid_response");
     }
     private static void ShellWire()
     {
