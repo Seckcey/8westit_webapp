@@ -3,8 +3,13 @@
 This source change covers LOCAL-877371b6-968f-46f9-af76-9f1cd6055440 and
 LOCAL-c28967d6-2483-425b-8037-6f1acacbb7df. Source checks and unsigned builds do not prove
 deployment, signing, installation, customer delivery, or physical endpoint acceptance.
-The combined release owner integrates the frozen Cua PR #694 first, then this dependent
-endpoint change, and owns the final package and release sequence. No schema migration is needed.
+The combined release owner integrated Cua PR #694 and this dependent endpoint change into
+frozen source `2b71fb06702f3898311527c0dfec7f4c98eea428`. The
+[normal 1.26.20 publication receipt](deployment/NORMAL_WINDOWS_12620_RELEASE_2026_10_11.md)
+records the deployed portal/real-time source and signed Agent 1.26.20 / Companion 0.1.16 packages.
+Publication and the existing serving check passed October 11, 2026 Pacific. Actual endpoint
+delivery, installed/running inventory and live viewing remain **Needs testing** by Frankie.
+No telemetry schema migration was needed.
 
 ## What people see
 
@@ -31,7 +36,8 @@ again as a new history sample. The existing online/offline presence writer is re
 The agent continues using the existing `milepost.v1` WSS connection. Updated Windows agents
 advertise `min_metrics_interval: 2` in hello and accept a two-second cadence only while somebody
 is viewing their usage or Companion inventory. Other agents retain their five-second minimum.
-No Agent, Companion, installer or offered-package version is changed by this PR. Actual sampling
+The original telemetry PR did not change Agent, Companion, installer or offered-package versions;
+the combined published versions are recorded above. Actual sampling
 and network delay can exceed the requested interval: two seconds is a requested cadence, not a
 guaranteed end-to-end delivery time or evidence of customer acceptance.
 
@@ -102,7 +108,10 @@ gauges, reconnect data separation, private identity removal, installed/running d
 browser hide/age lifecycle, and strict pipe report/pair shapes. Existing Agent, Companion and
 peer projects compile without changing their project/version/build definitions.
 
-The release still needs normal exact-head CI and coordinator review after #694 integration,
-the combined backend/package release, and Frankie's package creator/customer delivery and
-endpoint update testing. No production command, device push/install, signing, new backup,
-Downloads copy, held blue indicator, Cua engine change, or held security change is part of this PR.
+Final-source CI and the combined backend/package publication passed at `2b71fb0`; the release
+receipt identifies their exact runs. The deployed real-time closeout snapshot was healthy with
+portal reachability and six connections on both existing networks. That snapshot does not prove
+fresh samples, cadence, history, version inventory or reconnect behavior on Frankie's endpoint.
+The real package-creator/customer installation and Milepost update paths, followed by visible live
+usage and Companion checks, remain pending. No unattended device push/install or Downloads copy
+was used to establish acceptance. The held blue indicator and security work remain outside this change.

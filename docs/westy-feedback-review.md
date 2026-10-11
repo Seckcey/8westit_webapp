@@ -1,7 +1,11 @@
 # Westy reply feedback review
 
-Source candidate for MP-PRE-012. Production release and signed-in owner testing
-remain separate gates.
+MP-PRE-012's backend is published in the
+[normal 1.26.20 release](deployment/NORMAL_WINDOWS_12620_RELEASE_2026_10_11.md): Milepost source
+`2b71fb06702f3898311527c0dfec7f4c98eea428` and compatible Safeharbor source
+`497a765dbf9233f44dc9290a7a31674d3c1f134e`. Owner receipts record deployment and restored
+Safeharbor report controls. Signed-in owner review/export and provider behavior remain **Needs testing**;
+backend release and package publication do not establish that acceptance.
 
 Open **Westy → Reply feedback** in Milepost's existing operator hub. Apply the
 model, unknown model-build, task, outcome, reaction and inclusive UTC date
@@ -93,13 +97,13 @@ removed on shutdown; no production data, network service or container is used.
 The existing tenancy resolver guard registers only this audited bearer callback
 and checks its verified-subject lookup and current authority flow.
 
-Integrate the corresponding Safeharbor review API under its existing owner.
-The Milepost callback must be available before Safeharbor invokes it. MAIN owns
-the combined compatible backend release and any signing; this worker does not
-deploy or touch installer/native/remote/telemetry files.
+MAIN's combined release deployed the Milepost callback and compatible Safeharbor consumer under
+their existing owners. The callback-before-consumer dependency remains part of recovery planning.
+The receipt linked above records actual source/publication evidence; this documentation closeout
+does not redeploy either application or change installer/native/remote/telemetry files.
 
 After release, Frankie can edit and clear a reaction in the existing customer
 workspace, reload it, then review the permitted record in the Milepost hub.
 Check model/Unknown build, reaction/date filters, paging and CSV count/truncation
 against the visible safe summary. These signed-in checks remain pending; source
-tests and a merged PR do not establish live or customer acceptance.
+tests, deployed source and a published package do not establish signed-in customer acceptance.
