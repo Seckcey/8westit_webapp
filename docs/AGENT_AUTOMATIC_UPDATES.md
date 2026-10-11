@@ -41,6 +41,23 @@ If a device reconnects after a newer release appears, only a system job with `st
 
 ## Failure and operator recovery
 
+The incoming Windows MSI closes installed Westy Companion processes before removing or replacing
+the product. Both the customer installer and the endpoint updater use that MSI. Equipped Companion
+versions consume a protected process-specific shutdown event and run their existing exit cleanup.
+An already-running legacy version uses its existing **Exit companion** tray action through an exact
+same-user UI Automation helper. The installer checks the retained process, executable path, creation
+time, user, logon and session; it does not terminate Companion or replay interrupted work.
+
+The close attempt has a 45-second orchestration deadline. An inaccessible user shell, identity mismatch,
+helper failure or unconfirmed exit fails the MSI at `CloseCompanionBeforeMaintenance`, before old-product
+removal and service/file changes. Companion instances already closed during a failed attempt stay closed;
+reopen through **Milepost - Westy** in Start or the next logon. Existing update holds, job gates, result
+tracking and retry backoff remain. A close failure does not block other authorized Westy work.
+
+This source change is not included in the previously published 1.26.20 / Companion 0.1.16 evidence.
+Unsigned builds and owned Windows fixtures prove source behavior only. SYSTEM delivery, actual MSI
+execution/rollback and a signed installed legacy-to-new update are separate release/acceptance gates.
+
 The device's update section displays the latest automatic request and job status. `queued` means waiting for an allowed claim, `running` means handed to the endpoint, and `done`/`error` describe the endpoint result. Confirm the newly reported agent version before calling an update complete. An `expired` job that was picked up can represent uncertain execution and blocks further automatic admission on that device.
 
 There is no automatic retry of a failed or uncertain request for the same version. An administrator must inspect Activity and the actual endpoint, resolve the cause and, only when execution is understood, use the existing explicit native **Upgrade Milepost agent** operation. Do not reset statuses, delete receipts, clear an old running job or invent a second job to force progress. A newer signed version can proceed after prior work is safely terminal; unknown execution still needs review.

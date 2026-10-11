@@ -63,13 +63,14 @@
 
     <!-- The accidental 1.21.0 package was an Intel package whose components were nevertheless
          marked always64; its file keypaths still resolved under Program Files (x86). Remove it
-         inside the new install transaction, after InstallInitialize, so any later x64 failure
+         inside the new install transaction, after the early InstallExecute has completed
+         Companion exit and before component changes, so any later x64 failure
          rolls the removal back instead of leaving the endpoint without Milepost. The x64 file
          keypaths move to Program Files, so the replacement components deliberately use new GUIDs. -->
     <!-- Embedded and modular media can share a release version. A customer reinstall must remove
          that same-version product inside this transaction, not register a second Agent instance.
          The automatic updater still accepts strictly newer versions only. -->
-    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
+    <MajorUpgrade Schedule="afterInstallExecute" AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer version of the Milepost Agent is already installed." />
     <!-- Modular delivery changes media only: the installed features, component identities,
          upgrade transaction and configuration preservation remain identical. -->
@@ -137,7 +138,16 @@
                   Execute="commit"
                   Impersonate="no"
                   Return="ignore" />
+    <Binary Id="CompanionUpdateHelper" SourceFile="EightWestAgent.exe" />
+    <CustomAction Id="CloseCompanionBeforeMaintenance" BinaryRef="CompanionUpdateHelper"
+                  ExeCommand="--close-companion-for-update" Execute="deferred"
+                  Impersonate="no" Return="check" />
     <InstallExecuteSequence>
+      <!-- Deferred actions are queued. Flush only the lifecycle action here,
+           before old-product removal and any component/service/file script. -->
+      <Custom Action="CloseCompanionBeforeMaintenance" Sequence="1510"
+              Condition="NOT UPGRADINGPRODUCTCODE" />
+      <InstallExecute After="CloseCompanionBeforeMaintenance" />
       <Custom Action="MarkPortalDefaultedForLegacyFile" After="AppSearch"
               Condition='NOT EXISTINGPORTAL32 AND NOT EXISTINGPORTAL64 AND PORTAL = "https://support.8westit.com"' />
       <Custom Action="PreserveEnrollKey32" After="MarkPortalDefaultedForLegacyFile"

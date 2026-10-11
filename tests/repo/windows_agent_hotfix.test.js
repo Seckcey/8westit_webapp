@@ -47,7 +47,7 @@ test('the product is a true x64 major upgrade with protected enrollment logging'
   assert.match(PRODUCT, /<\?error[^?]+-arch x64/);
   assert.match(PRODUCT, /StandardDirectory Id="ProgramFiles64Folder"/);
   assert.doesNotMatch(PRODUCT, /StandardDirectory Id="ProgramFilesFolder"/);
-  assert.match(PRODUCT, /MajorUpgrade Schedule="afterInstallInitialize"/);
+  assert.match(PRODUCT, /MajorUpgrade Schedule="afterInstallExecute"/);
   assert.match(PRODUCT, /<Launch Condition="VersionNT64"/);
   assert.match(PRODUCT, /Property Id="ENROLLKEY" Secure="yes" Hidden="yes"/);
   assert.match(PRODUCT, /RegistrySearch[^>]+Bitness="always64"/);

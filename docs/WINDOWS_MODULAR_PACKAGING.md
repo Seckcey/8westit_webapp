@@ -74,6 +74,25 @@ binary measurement, and source-only version labels do not prove the Companion la
 
 ## Compatibility and one installation transaction
 
+The next Windows package source includes automatic Companion close in the common MSI, covering
+both the immutable customer bootstrap and already-installed endpoint updater. The MSI embeds the
+same incoming Agent executable used in its installed payload; the validator compares their actual
+bytes. A checked synchronous deferred SYSTEM action runs at sequence 1510. An explicit early
+`InstallExecute` at 1511 executes that close action before `RemoveExistingProducts` at 1512; component,
+service and file operations follow, and normal `InstallFinalize` executes the remaining script. The
+`MajorUpgrade` schedule is therefore `afterInstallExecute`, with the execute action deliberately early.
+Merely queuing a deferred action before removal would not establish close-before-removal behavior.
+
+The helper signals an available exact-process lifecycle event or invokes the legacy process's existing
+ordinary-user tray Exit, waits for confirmed exit and rescans. Failed close stops this transaction before
+removal; later transaction failure retains MSI rollback. A closed Companion remains closed after rollback
+and can be reopened from Start or next logon. Profile, receipts and the existing component/configuration
+preservation remain. No forced process termination or SYSTEM Companion launch is added.
+
+Current evidence is unsigned compiled MSI order/type/embedded-helper provenance and owned source
+fixtures. Actual SYSTEM-to-user delivery, execution/rollback/nested-uninstall evidence and signed installed
+legacy-to-new acceptance remain required. This does not change the frozen published 1.26.20 identity above.
+
 Previously installed agents understand only a single MSI download. When their reported version is
 below 1.26.19, the existing authenticated update route selects the **embedded compatibility bridge**.
 This necessary first upgrade is full-size; it must not be called modular or advertised as under 25 MB.

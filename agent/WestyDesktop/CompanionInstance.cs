@@ -11,6 +11,7 @@ namespace EightWest.Desktop
     {
         private readonly Mutex mutex;
         private readonly EventWaitHandle show;
+        private readonly EventWaitHandle updateClose;
         public bool IsPrimary { get; }
 
         internal CompanionInstance(string name)
@@ -31,15 +32,18 @@ namespace EightWest.Desktop
                 show = new EventWaitHandle(false, EventResetMode.AutoReset, prefix + ".show", out _, eventSecurity);
                 try { IsPrimary = mutex.WaitOne(0); }
                 catch (AbandonedMutexException) { IsPrimary = true; }
+                if (IsPrimary) updateClose = CompanionUpdateSignal.TryCreate();
             }
             catch { show?.Dispose(); mutex.Dispose(); throw; }
         }
 
         public void RequestShow() { show.Set(); }
         public bool TakeShowRequest() { return IsPrimary && show.WaitOne(0); }
+        public bool TakeUpdateRequest() { return IsPrimary && updateClose != null && updateClose.WaitOne(0); }
         public void Dispose()
         {
             if (IsPrimary) mutex.ReleaseMutex();
+            updateClose?.Dispose();
             show.Dispose(); mutex.Dispose();
         }
     }
