@@ -27,6 +27,8 @@ internal static class Program
         if (args.Length == 1 && args[0] == "--cua") return CuaMcpCases.Run().GetAwaiter().GetResult();
         // A second copy of this test executable exercises real cross-process
         // Windows events. It never instantiates the companion, broker or agent.
+        int updateChildCode;
+        if (CompanionUpdateCases.TryChild(args, out updateChildCode)) return updateChildCode;
         if (args.Length == 3 && args[0] == "--secondary")
         {
             using (var other = new CompanionInstance(args[1]))
@@ -62,6 +64,7 @@ internal static class Program
                 "only the current user receives the activation event ACL");
         }
         using (var reopened = new CompanionInstance(name)) Check(reopened.IsPrimary, "exit releases ownership");
+        CompanionUpdateCases.Run();
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
         using (var window = new CompanionWindow())
         {
