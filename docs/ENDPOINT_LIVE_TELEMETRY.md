@@ -11,6 +11,10 @@ Publication and the existing serving check passed October 11, 2026 Pacific. Actu
 delivery, installed/running inventory and live viewing remain **Needs testing** by Frankie.
 No telemetry schema migration was needed.
 
+The portal received the later [October 11 repair below](#october-11-portal-repair-deployment)
+at source `40473617d4f39de8f7c17782dad406a1f91b53cd`. The published Agent/Companion package
+and real-time backend source remain the original `2b71fb0` release recorded above.
+
 ## What people see
 
 The Windows computer page keeps current CPU, memory and disk space readings in place and adds
@@ -74,13 +78,32 @@ ticket and the page's WSS CSP source. Existing portal requests then used the HTT
 The repair changes the regex delimiter to `~`, retaining the same configured WSS route and
 URL rules. The existing PHP telemetry fixture exercises the real helper, treats warnings as
 failures, and checks valid routes, disabled integration, and rejected credentials/query/fragment.
-Source validation of this repair does not establish its deployment or Frankie's actual visible
-one-to-two-second sampling; the release owner and endpoint acceptance remain separate.
+The deployment evidence below records the repair's runtime readiness. Frankie's actual visible
+one-to-two-second sampling remains an owner acceptance check.
 
 Linux and Mac collectors currently use separate authenticated native telemetry at sixty-second
 intervals (`agent-linux/telemetry.go`, `agent-mac/native_telemetry.go`). Their native summaries,
 history and missing-reading states are retained. They do not advertise this Windows WSS fast
 cadence, and this change does not manufacture fast samples or Companion versions for them.
+
+## October 11 portal repair deployment
+
+MAIN verified the protected portal release on October 11, 2026 Pacific:
+
+| Evidence | Result |
+| --- | --- |
+| [Repair PR #702](https://github.com/Seckcey/8westit_webapp/pull/702) | Merged to `40473617d4f39de8f7c17782dad406a1f91b53cd`; the portal runtime diff from `2b71fb0` changes only the regex delimiter in `lib/realtime.php` |
+| [Exact main CI 38168475794](https://github.com/Seckcey/8westit_webapp/actions/runs/38168475794) | Succeeded at `40473617`, including the executed PHP/MySQL two-tenant suite and container cleanup |
+| [Protected deployment 38169469258](https://github.com/Seckcey/8westit_webapp/actions/runs/38169469258) | Succeeded; receiver receipt at 12:47:44 Pacific records target `40473617`, expected prior source `2b71fb0`, one changed file and zero deletions; `current.sha` matches the target |
+| Configuration and rollback | Actual configuration checksum matches the receipt; receiver rollback `msxMoE` retains prior source `2b71fb0` and the replaced `lib/realtime.php` |
+| Deployed URL helper | `rt_metrics_ws_url()` returns `wss://rt.8westit.com/agent?view=metrics` with realtime already enabled and no PHP warning |
+| Visible streaming acceptance | **Pending.** Frankie's original failed observation remains recorded; the tracker is Ready to review after the deployed readiness check |
+
+The operation changed no configuration, schema, feature switch, real-time backend, Agent or
+Companion package. Agent 1.26.20 and Companion 0.1.16 remain the published versions. The repair
+restores browser stream eligibility; signed-in viewer delivery, visible cadence and customer
+acceptance still require their own evidence. Future production work requires fresh ownership,
+lock, drift and rollback checks even though this release window has closed.
 
 ## Installed versus running Companion
 
