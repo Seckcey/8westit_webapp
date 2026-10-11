@@ -27,6 +27,8 @@ new endpoint file that is not added here — or that matches no known auth class
 | `public-special` | Documented per-endpoint mechanism | The closed list below. Anything else unauthenticated is a contract violation. |
 | `customer-portal-service` | Dedicated Safeharbor HMAC via `mp_cp_auth()` | Exact POST/body signature, 60-second timestamp and durable replay nonce; separate secret and allowed provider. Current signed identity authorization and immutable customer binding are independently checked. Enrollment mutations require customer owner/admin. |
 | `suite-feedback-scope` | Original configured suite bearer via `mp_feedback_scope_reply()` | Only `westy_feedback_scope.php`: HTTPS read-only POST, bounded closed contract, existing issuer verification and current active staff/tenant/role/product/MFA/revocation checks before and after reading existing client visibility. No caller-supplied authority, session creation, account provisioning or new credential. |
+| `tenant-brand-media` | Current browser session and provider via `current_user()` / `mp_brand_current_provider()` | Only `tenant-brand-logo.php`; HTTPS GET with no query selectors, tenant-scoped read, private no-store binary raster or the fixed default logo. No mutation. |
+| `tenant-branding-service` | Dedicated app-specific branding HMAC via `mp_brand_service()` | Only `api/svc/tenant-branding.php`; HTTPS, 512-byte request limit (513-byte bounded read), separate configured read keys, lazy database after authentication, current enrolled provider and durable replay check. Signed bounded raster response; no RT credential or domain mutation. |
 
 ## Endpoint inventory
 
@@ -35,6 +37,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | Endpoint | Class | Purpose |
 |---|---|---|
 | `account.php` | session-page | Own-account settings (password change). |
+| `tenant-brand-logo.php` | tenant-brand-media | GET-only private logo for the current signed-in tenant and current enrolled provider; no browser provider, tenant or revision selector. Missing logo or ineligible context uses the fixed default. |
 | `agent_update_policy.php` | session-page | POST-only, CSRF-protected hold/resume. Current active admin, tenant/device ownership and policy revision rechecked under lock; mutation and audit commit together. |
 | `agent.php` | session-page | Device detail page (workspace/classic) + operator actions. |
 | `bitdefender.php` | session-page | Branded Bitdefender workspace for authenticated admin/tech users. Canonical GET tab/client selection; tenant/client inventory and receipt queries. A separate default-off client/company connection permits admin-only, CSRF-checked POST with exact confirmation and a dedicated gateway identity. Customer UUID comes from the owned client record; browser tenant/customer/actor overrides are refused. No installation, product purchase, or billing mutation. |
@@ -76,6 +79,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | Endpoint | Class | Purpose |
 |---|---|---|
 | `audit_export.php` | session-page-admin | Audit-trail CSV export (read-only; same filters as the page; capped, honest-empty). |
+| `branding.php` | session-page-admin | Current own-tenant administrator upload/reset with CSRF and current enrolled provider rechecked under lock; raster validation, revision and metadata-only audit commit atomically. |
 | `android_devices.php` | session-page-admin | Customer-owned Android inventory, setup, policy/enrollment forms, operations and security alerts. Page reads do not contact Google or dispatch work; the dedicated CSRF-protected actions below require explicit admin submissions. |
 | `api/admin/android_status.php` | session-page-admin | GET-only tenant-owned connection status. No credential, token or provider payload is returned. |
 | `api/admin/android_mapping.php` | session-page-admin | POST-only, CSRF-protected local enterprise mapping. Rechecks active tenant and locked canonical customer against the trusted operator binding. Creates no Google object. |
@@ -175,6 +179,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `api/svc/job_result.php` | service | Job result persistence from the RT channel. |
 | `api/svc/metrics_snapshot.php` | service | Throttled, batched live-metrics persistence — the RT backend's only write path. |
 | `api/svc/tenant_provision.php` | provisioning-service | Default-off 8 West ID MSP registry admission. Exact `{correlation_id,slug,name}` contract; 201 create, 200 exact active retry, fixed 400/401/409/503 refusals. Reserved slugs refuse; retries never reactivate suspended/closed tenants. |
+| `api/svc/tenant-branding.php` | tenant-branding-service | Closed app-specific signed branding read with a 512-byte exact request, lazy database, current enrolled provider, durable replay protection and signed bounded raster response. Separate read keys; no RT service authentication. |
 | `api/svc/verify_agent.php` | service | Agent credential verification for RT connects. |
 | `api/svc/customer_portal.php` | customer-portal-service | Customer-scoped device status, single-use Windows enrollment grants and separately gated [customer-approved computer checks](../CUSTOMER_DEVICE_DIAGNOSTICS.md). Closed actions and projections; independent identity/binding checks before and after each operation. See [customer device self-service](../CUSTOMER_DEVICE_SELF_SERVICE.md). |
 | `api/svc/customer_mobile.php` | customer-mobile-service | Read-only mobile status, enrollment guidance and support. `mp_mobile_auth()` uses the customer portal credential with a separate `safeharbor-customer-mobile-v1` POST/path/body signature, timestamp and durable nonce; `mp_mobile_handle()` rechecks current identity and immutable customer binding before and after reads. No device commands or customer/provider writes. See [mobile management](../CUSTOMER_MOBILE_MANAGEMENT.md). |

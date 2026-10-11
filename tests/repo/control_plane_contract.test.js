@@ -31,6 +31,7 @@ const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replac
 const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
 
 const CLASSES = new Set([
+  'tenant-brand-media', 'tenant-branding-service',
   'session-page', 'session-page-admin', 'session-json-read', 'session-json-action',
   'agent', 'service', 'provisioning-service', 'export-service', 'billing-export-service', 'central-read-service', 'customer-portal-service', 'customer-mobile-service', 'desktop-native-capability', 'desktop-session-service', 'suite-feedback-scope', 'public-special',
 ]);
@@ -99,6 +100,70 @@ test('feedback suite-bearer recognition is closed to its reviewed route and comp
     assert.equal(feedbackScopeAuthClass('westy_feedback_scope.php', src.replace(marker, 'unchecked_boundary')), null,
       `removing ${marker} cannot retain reviewed authority`);
   }
+});
+
+// Branding credentials and binary session media are reviewed only at these paths.
+const BRAND_SERVICE_PATH = 'api/svc/tenant-branding.php';
+const BRAND_SERVICE_BOUNDARY = [
+  'enforce_https();', "fopen('php://input', 'rb')",
+  "stream_get_contents($stream, 513)", "cfg('tenant_branding', [])",
+  "is_array($config['read_keys'] ?? null) ? $config['read_keys'] : []",
+  'mp_brand_service(static fn(): PDO => db(), $_SERVER, $raw, $keys, time());',
+  "http_response_code($result['status']);",
+  "header('X-8W-Brand-Signature: ' . $result['signature'])", "echo $result['body'];",
+];
+const BRAND_MEDIA_BOUNDARY = [
+  'enforce_https();', "header('Cache-Control: no-store, private')",
+  "header('X-Content-Type-Options: nosniff')",
+  "($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET'", '$_GET !== []',
+  'current_user() === null', 'mp_brand_current_provider(db()) === null',
+  "mp_brand_read(db(), tenant_require())['logo']",
+  "header('Content-Type: ' . $logo['mime'])", "header('Content-Length: ' . $logo['bytes'])",
+  "echo base64_decode($logo['data_base64'], true);",
+  "header('Location: ' . MP_BRAND_DEFAULT, true, 302)",
+];
+function orderedBoundary(src, markers) {
+  let previous = -1;
+  for (const marker of markers) {
+    const position = src.indexOf(marker);
+    if (position <= previous) return false;
+    previous = position;
+  }
+  return true;
+}
+function brandServiceOutsideBoundary(endpoint, src) {
+  return /mp_brand_service\s*\(/.test(src) && endpoint !== BRAND_SERVICE_PATH;
+}
+function tenantBrandAuthClass(endpoint, src) {
+  if (/require_agent\(|require_service\(|mp_cp_auth\(|mp_mobile_auth\(|central_devices_auth\(|mp_logbook_export_authenticate\(|mp_tenant_provision_authenticate\(/.test(src)
+      || /\b(?:INSERT INTO|DELETE FROM|UPDATE \w+ SET)\b/i.test(src)) return null;
+  if (endpoint === BRAND_SERVICE_PATH && !/require_login\(|require_admin\(|current_user\(/.test(src)
+      && orderedBoundary(src, BRAND_SERVICE_BOUNDARY)) return 'tenant-branding-service';
+  if (endpoint === 'tenant-brand-logo.php' && !/mp_brand_service\s*\(|require_admin\(|csrf_check\(|json_out\(/.test(src)
+      && orderedBoundary(src, BRAND_MEDIA_BOUNDARY)) return 'tenant-brand-media';
+  return null;
+}
+test('branding recognition requires its exact route and complete ordered boundary', () => {
+  for (const [endpoint, cls, markers] of [
+    [BRAND_SERVICE_PATH, 'tenant-branding-service', BRAND_SERVICE_BOUNDARY],
+    ['tenant-brand-logo.php', 'tenant-brand-media', BRAND_MEDIA_BOUNDARY],
+  ]) {
+    const src = readN(`portal/public/${endpoint}`);
+    assert.equal(tenantBrandAuthClass(endpoint, src), cls);
+    assert.equal(tenantBrandAuthClass('api/unreviewed.php', src), null);
+    assert.equal(tenantBrandAuthClass(endpoint, src + '\nrequire_service();'), null);
+    for (const marker of markers) {
+      assert.equal(tenantBrandAuthClass(endpoint, src.replace(marker, 'unchecked_boundary')), null,
+        `removing ${marker} cannot retain reviewed authority`);
+    }
+    assert.equal(tenantBrandAuthClass(endpoint, src.replace(markers[0], '') + '\nenforce_https();'), null);
+  }
+  const service = readN(`portal/public/${BRAND_SERVICE_PATH}`);
+  assert.equal(brandServiceOutsideBoundary(BRAND_SERVICE_PATH, service), false);
+  assert.equal(brandServiceOutsideBoundary('api/unreviewed.php', service), true);
+  assert.equal(brandServiceOutsideBoundary('api/unreviewed.php', service + '\ncurrent_user();'), true,
+    'generic session auth cannot admit the branding service at another endpoint');
+  assert.equal(tenantBrandAuthClass(BRAND_SERVICE_PATH, service + '\ncurrent_user();'), null);
 });
 
 /** Parse the doc's inventory rows: | `endpoint.php` | class | ... */
@@ -223,6 +288,12 @@ test('each documented class matches the auth markers actually present in the cod
           bad.push(`${endpoint}: feedback scope requires its exact existing bearer and closed read boundary`);
         }
         break;
+      case 'tenant-brand-media':
+      case 'tenant-branding-service':
+        if (tenantBrandAuthClass(endpoint, src) !== cls) {
+          bad.push(`${endpoint}: branding requires its exact closed path and complete ordered boundary`);
+        }
+        break;
       case 'export-service':
         if (!has(/mp_logbook_export_authenticate\(/)) {
           bad.push(`${endpoint}: export-service without its dedicated authenticator`);
@@ -310,8 +381,11 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
       bad.push(`${endpoint}: feedback scope authorizer outside its one reviewed endpoint`);
     }
     // Fail-closed: no recognized auth marker => must be a documented public-special endpoint.
+    if (brandServiceOutsideBoundary(endpoint, src)) {
+      bad.push(`${endpoint}: branding service outside its one reviewed endpoint`);
+    }
     const authed = /require_login\(|require_admin\(|current_user\(|require_agent\(|require_service\(|mp_tenant_provision_authenticate\(|mp_logbook_export_authenticate\(|mp_coastmark_billing_authenticate\(|central_devices_auth\(|mp_cp_auth\(|mp_mobile_auth\(/.test(src);
-    if (!authed && desktopAuthClass(endpoint, src) === null && feedbackScopeAuthClass(endpoint, src) === null && map.get(endpoint) !== 'public-special') {
+    if (!authed && desktopAuthClass(endpoint, src) === null && feedbackScopeAuthClass(endpoint, src) === null && tenantBrandAuthClass(endpoint, src) === null && map.get(endpoint) !== 'public-special') {
       bad.push(`${endpoint}: no auth marker and not on the closed public-special list`);
     }
     // And the closed list is CLOSED: a public-special row must be one of the known mechanisms below.

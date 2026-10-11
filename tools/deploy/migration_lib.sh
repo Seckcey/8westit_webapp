@@ -544,6 +544,15 @@ MPM_SIZE_BYTES_NATIVE_AGENT_OPERATIONS="2642"
 MPM_MAX_BYTES_NATIVE_AGENT_OPERATIONS="65536"
 MPM_TABLE_NATIVE_AGENT_OPERATIONS="native_job_requests"
 
+MPM_ID_TENANT_BRANDING="tenant_branding"
+MPM_REPO_PATH_TENANT_BRANDING="portal/db/migrations/2026-10-11_tenant_branding.sql"
+MPM_FULL_SHA256_TENANT_BRANDING="d1500199cb7b66e5fcff5f23efb64a5bfacf89eb3391fae22c456e8a53ed5d1a"
+MPM_EXEC_SHA256_TENANT_BRANDING="02b5fed4c62121dc8b851ca52b2e61a361ac3833fdf828d450afb8fef556d6bb"
+MPM_MODE_TENANT_BRANDING="100644"
+MPM_SIZE_BYTES_TENANT_BRANDING="642"
+MPM_MAX_BYTES_TENANT_BRANDING="65536"
+MPM_TABLE_TENANT_BRANDING="tenant_settings"
+
 MPM_ID_AGENT_UPDATE_POLICY="agent_update_policy"
 MPM_REPO_PATH_AGENT_UPDATE_POLICY="portal/db/migrations/2026-10-07_agent_update_policy.sql"
 MPM_FULL_SHA256_AGENT_UPDATE_POLICY="f16e021a34c74e8b8f405ebb6d7a76daa0c504775177f433aa1e89110c98c6b7"
@@ -583,7 +592,7 @@ MPM_TABLE_UNIFI_ACCOUNT_SITES="unifi_accounts"
 
 # mpm_is_known_id <id> — succeed ONLY for an allow-listed identifier. Never expands or evals input.
 mpm_is_known_id() {
-  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "${1:-}" == "$MPM_ID_SELF_HEALING_V2" || "${1:-}" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" || "${1:-}" == "$MPM_ID_SMARTER_ALERTS" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_PROVIDERS" || "${1:-}" == "$MPM_ID_BUSINESS_SIGNUPS" || "${1:-}" == "$MPM_ID_WESTY_FAILURE_OUTBOX" || "${1:-}" == "$MPM_ID_WESTY_DIAGNOSTICS" || "${1:-}" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" || "${1:-}" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" || "${1:-}" == "$MPM_ID_BITDEFENDER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_BITDEFENDER_CUSTOMER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_REPAIR_EXECUTION" || "${1:-}" == "$MPM_ID_WESTY_ALERT_QUEUE" || "${1:-}" == "$MPM_ID_WESTY_CAPABILITY_POLICY" || "${1:-}" == "$MPM_ID_ENDPOINT_TERMINAL" || "${1:-}" == "$MPM_ID_ENDPOINT_SHELL" || "${1:-}" == "$MPM_ID_DESKTOP_SESSIONS" || "${1:-}" == "$MPM_ID_CUSTOMER_PORTAL_ENROLLMENTS" || "${1:-}" == "$MPM_ID_CUSTOMER_DEVICE_OPERATIONS" || "${1:-}" == "$MPM_ID_CUSTOMER_WORKSPACE" || "${1:-}" == "$MPM_ID_CUSTOMER_SECURITY_ORDERS" || "${1:-}" == "$MPM_ID_REPAIR_RECONCILIATION" || "${1:-}" == "$MPM_ID_CENTRAL_DEVICES" || "${1:-}" == "$MPM_ID_ALERT_IGNORES" || "${1:-}" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" || "${1:-}" == "$MPM_ID_NATIVE_AGENT_OPERATIONS" || "${1:-}" == "$MPM_ID_AGENT_UPDATE_POLICY" || "${1:-}" == "$MPM_ID_ANDROID_DEVICE_OPERATIONS" || "${1:-}" == "$MPM_ID_UNIFI_NETWORK" || "${1:-}" == "$MPM_ID_UNIFI_ACCOUNT_SITES" ]]
+  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "${1:-}" == "$MPM_ID_SELF_HEALING_V2" || "${1:-}" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" || "${1:-}" == "$MPM_ID_SMARTER_ALERTS" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_PROVIDERS" || "${1:-}" == "$MPM_ID_BUSINESS_SIGNUPS" || "${1:-}" == "$MPM_ID_WESTY_FAILURE_OUTBOX" || "${1:-}" == "$MPM_ID_WESTY_DIAGNOSTICS" || "${1:-}" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" || "${1:-}" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" || "${1:-}" == "$MPM_ID_BITDEFENDER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_BITDEFENDER_CUSTOMER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_REPAIR_EXECUTION" || "${1:-}" == "$MPM_ID_WESTY_ALERT_QUEUE" || "${1:-}" == "$MPM_ID_WESTY_CAPABILITY_POLICY" || "${1:-}" == "$MPM_ID_ENDPOINT_TERMINAL" || "${1:-}" == "$MPM_ID_ENDPOINT_SHELL" || "${1:-}" == "$MPM_ID_DESKTOP_SESSIONS" || "${1:-}" == "$MPM_ID_CUSTOMER_PORTAL_ENROLLMENTS" || "${1:-}" == "$MPM_ID_CUSTOMER_DEVICE_OPERATIONS" || "${1:-}" == "$MPM_ID_CUSTOMER_WORKSPACE" || "${1:-}" == "$MPM_ID_CUSTOMER_SECURITY_ORDERS" || "${1:-}" == "$MPM_ID_REPAIR_RECONCILIATION" || "${1:-}" == "$MPM_ID_CENTRAL_DEVICES" || "${1:-}" == "$MPM_ID_ALERT_IGNORES" || "${1:-}" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" || "${1:-}" == "$MPM_ID_NATIVE_AGENT_OPERATIONS" || "${1:-}" == "$MPM_ID_AGENT_UPDATE_POLICY" || "${1:-}" == "$MPM_ID_ANDROID_DEVICE_OPERATIONS" || "${1:-}" == "$MPM_ID_UNIFI_NETWORK" || "${1:-}" == "$MPM_ID_UNIFI_ACCOUNT_SITES" || "${1:-}" == "$MPM_ID_TENANT_BRANDING" ]]
 }
 
 # mpm_field <id> <field> — echo a pinned value for a KNOWN id. field ∈ {path,full_sha256,exec_sha256,mode,
@@ -733,6 +742,9 @@ mpm_field() {
   elif [[ "$id" == "$MPM_ID_NATIVE_AGENT_OPERATIONS" ]]; then
     path="$MPM_REPO_PATH_NATIVE_AGENT_OPERATIONS"; full="$MPM_FULL_SHA256_NATIVE_AGENT_OPERATIONS"; esha="$MPM_EXEC_SHA256_NATIVE_AGENT_OPERATIONS"
     mode="$MPM_MODE_NATIVE_AGENT_OPERATIONS"; cap="$MPM_MAX_BYTES_NATIVE_AGENT_OPERATIONS"; table="$MPM_TABLE_NATIVE_AGENT_OPERATIONS"
+  elif [[ "$id" == "$MPM_ID_TENANT_BRANDING" ]]; then
+    path="$MPM_REPO_PATH_TENANT_BRANDING"; full="$MPM_FULL_SHA256_TENANT_BRANDING"; esha="$MPM_EXEC_SHA256_TENANT_BRANDING"
+    mode="$MPM_MODE_TENANT_BRANDING"; cap="$MPM_MAX_BYTES_TENANT_BRANDING"; table="$MPM_TABLE_TENANT_BRANDING"
   elif [[ "$id" == "$MPM_ID_AGENT_UPDATE_POLICY" ]]; then
     path="$MPM_REPO_PATH_AGENT_UPDATE_POLICY"; full="$MPM_FULL_SHA256_AGENT_UPDATE_POLICY"; esha="$MPM_EXEC_SHA256_AGENT_UPDATE_POLICY"
     mode="$MPM_MODE_AGENT_UPDATE_POLICY"; cap="$MPM_MAX_BYTES_AGENT_UPDATE_POLICY"; table="$MPM_TABLE_AGENT_UPDATE_POLICY"
@@ -828,6 +840,8 @@ mpm_migration_entry_ok() {
   baseignores="$(basename "$MPM_REPO_PATH_ALERT_IGNORES")"
   basecentral="$(basename "$MPM_REPO_PATH_CENTRAL_DEVICES")"
   baseandroid="$(basename "$MPM_REPO_PATH_ANDROID_DEVICE_MANAGEMENT")"
+  local basebranding
+  basebranding="$(basename "$MPM_REPO_PATH_TENANT_BRANDING")"
   local baseupdatepolicy
   baseupdatepolicy="$(basename "$MPM_REPO_PATH_AGENT_UPDATE_POLICY")"
   basenativeops="$(basename "$MPM_REPO_PATH_NATIVE_AGENT_OPERATIONS")"
@@ -846,7 +860,7 @@ mpm_migration_entry_ok() {
   fi
   case "$n" in
     manifests/migration-metadata.json) return 0 ;;
-    migration/*) [[ "$n" == "migration/$basebusinesssignups" || "$n" == "migration/$basemanagedproviders" || "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" || "$n" == "migration/$basesnmphealth" || "$n" == "migration/$basesnmpalerts" || "$n" == "migration/$basesnmpinterfaces" || "$n" == "migration/$basesnmplldp" || "$n" == "migration/$basesnmpifh" || "$n" == "migration/$basesnmpnrules" || "$n" == "migration/$baseselfhealing" || "$n" == "migration/$basecatalogprovenance" || "$n" == "migration/$basecommunity" || "$n" == "migration/$basemineindex" || "$n" == "migration/$basesmarteralerts" || "$n" == "migration/$basemanagedcustomer" || "$n" == "migration/$basemanagedcustomeridentity" || "$n" == "migration/$basewestyfailure" || "$n" == "migration/$basewestydiag" || "$n" == "migration/$basewestydiagfollowups" || "$n" == "migration/$basewestyworkflows" || "$n" == "migration/$basebitdefenderdeploy" || "$n" == "migration/$basebitdefendercustomer" || "$n" == "migration/$baserepair" || "$n" == "migration/$basewestyqueue" || "$n" == "migration/$basewestypolicy" || "$n" == "migration/$baseterminal" || "$n" == "migration/$baseshell" || "$n" == "migration/$basedesktop" || "$n" == "migration/$basecustomerenrollments" || "$n" == "migration/$basecustomeroperations" || "$n" == "migration/$basecustomerworkspace" || "$n" == "migration/$basecustomersecurity" || "$n" == "migration/$basereconciliation" || "$n" == "migration/$baseignores" || "$n" == "migration/$basecentral" || "$n" == "migration/$baseandroid" || "$n" == "migration/$basenativeops" || "$n" == "migration/$baseupdatepolicy" || "$n" == "migration/$baseandroidops" || "$n" == "migration/$baseunifi" || "$n" == "migration/$baseunifiaccount" ]] && return 0; return 1 ;;
+    migration/*) [[ "$n" == "migration/$basebusinesssignups" || "$n" == "migration/$basemanagedproviders" || "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" || "$n" == "migration/$basesnmphealth" || "$n" == "migration/$basesnmpalerts" || "$n" == "migration/$basesnmpinterfaces" || "$n" == "migration/$basesnmplldp" || "$n" == "migration/$basesnmpifh" || "$n" == "migration/$basesnmpnrules" || "$n" == "migration/$baseselfhealing" || "$n" == "migration/$basecatalogprovenance" || "$n" == "migration/$basecommunity" || "$n" == "migration/$basemineindex" || "$n" == "migration/$basesmarteralerts" || "$n" == "migration/$basemanagedcustomer" || "$n" == "migration/$basemanagedcustomeridentity" || "$n" == "migration/$basewestyfailure" || "$n" == "migration/$basewestydiag" || "$n" == "migration/$basewestydiagfollowups" || "$n" == "migration/$basewestyworkflows" || "$n" == "migration/$basebitdefenderdeploy" || "$n" == "migration/$basebitdefendercustomer" || "$n" == "migration/$baserepair" || "$n" == "migration/$basewestyqueue" || "$n" == "migration/$basewestypolicy" || "$n" == "migration/$baseterminal" || "$n" == "migration/$baseshell" || "$n" == "migration/$basedesktop" || "$n" == "migration/$basecustomerenrollments" || "$n" == "migration/$basecustomeroperations" || "$n" == "migration/$basecustomerworkspace" || "$n" == "migration/$basecustomersecurity" || "$n" == "migration/$basereconciliation" || "$n" == "migration/$baseignores" || "$n" == "migration/$basecentral" || "$n" == "migration/$baseandroid" || "$n" == "migration/$basenativeops" || "$n" == "migration/$baseupdatepolicy" || "$n" == "migration/$baseandroidops" || "$n" == "migration/$baseunifi" || "$n" == "migration/$baseunifiaccount" || "$n" == "migration/$basebranding" ]] && return 0; return 1 ;;
     *) return 1 ;;
   esac
 }
@@ -902,6 +916,7 @@ mpm_id_for_basename() {
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_CENTRAL_DEVICES")" ]]; then printf '%s\n' "$MPM_ID_CENTRAL_DEVICES"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_ANDROID_DEVICE_MANAGEMENT")" ]]; then printf '%s\n' "$MPM_ID_ANDROID_DEVICE_MANAGEMENT"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_NATIVE_AGENT_OPERATIONS")" ]]; then printf '%s\n' "$MPM_ID_NATIVE_AGENT_OPERATIONS"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_TENANT_BRANDING")" ]]; then printf '%s\n' "$MPM_ID_TENANT_BRANDING"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_AGENT_UPDATE_POLICY")" ]]; then printf '%s\n' "$MPM_ID_AGENT_UPDATE_POLICY"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_ANDROID_DEVICE_OPERATIONS")" ]]; then printf '%s\n' "$MPM_ID_ANDROID_DEVICE_OPERATIONS"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_UNIFI_NETWORK")" ]]; then printf '%s\n' "$MPM_ID_UNIFI_NETWORK"; return 0; fi
@@ -1016,6 +1031,9 @@ mpm_verify_file() {
   fi
   if [[ "$id" == "$MPM_ID_NATIVE_AGENT_OPERATIONS" && "$size" != "$MPM_SIZE_BYTES_NATIVE_AGENT_OPERATIONS" ]]; then
     mp_die "native operations migration payload size mismatch: refused"
+  fi
+  if [[ "$id" == "$MPM_ID_TENANT_BRANDING" && "$size" != "$MPM_SIZE_BYTES_TENANT_BRANDING" ]]; then
+    mp_die "tenant branding payload size mismatch: refused"
   fi
   if [[ "$id" == "$MPM_ID_AGENT_UPDATE_POLICY" && "$size" != "$MPM_SIZE_BYTES_AGENT_UPDATE_POLICY" ]]; then
     mp_die "native operations migration payload size mismatch: refused"

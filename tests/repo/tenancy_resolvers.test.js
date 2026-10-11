@@ -93,6 +93,7 @@ const RESOLVER_CALLERS = new Set([
 /** Files allowed to call tenant_registry_lookup() (the tenants-table reader). */
 const REGISTRY_CALLERS = new Set([
   'portal/lib/auth.php',
+  'portal/lib/tenant_branding_service.php',
 ]);
 
 /**
@@ -260,7 +261,7 @@ test('tenant_resolve_by is called only from the allowlisted files, with literal 
     + badNames.join('\n  '));
 });
 
-test('the tenants-registry reader matches on the slug, never on ids, and only auth.php calls it', () => {
+test('the tenants-registry reader matches on the slug, never on ids, and only allowed files call it', () => {
   const i = SEAM.indexOf('function tenant_registry_lookup');
   assert.ok(i >= 0, `${SEAM_FILE} must define tenant_registry_lookup()`);
   const next = SEAM.indexOf('\nfunction ', i + 1);
