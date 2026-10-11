@@ -10,6 +10,8 @@ records frozen source `2b71fb0`, Agent 1.26.20 / Companion 0.1.16, exact signed 
 publication and the actual serving check. Fleet-wide rollout remains disabled for Frankie testing;
 both real customer delivery paths still need acceptance. Later docs commits do not change that source identity.
 
+**Private 1.26.21 source candidate:** Agent 1.26.21 / MSI 1.26.21.0 / Companion 0.1.17 retain Cua 0.34.0 and the pinned execution runtime 0.160.1. Signed media, publication and Frankie installation/live acceptance remain pending. The published 1.26.20 and historical 1.26.19 receipts retain their original source identities and evidence.
+
 **Historical published checkpoint (October 10, 2026 Pacific):** the
 [normal 1.26.19 release receipt](deployment/NORMAL_WINDOWS_12619_RELEASE_2026_10_10.md)
 records final source `b2c3009`, signed catalog/media, actual publication and serving verification.
