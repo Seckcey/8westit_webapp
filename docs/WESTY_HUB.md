@@ -13,7 +13,7 @@ The hub performs GET reads only. It creates no task, command, approval, provider
 
 Missing diagnostic/task storage is shown as unavailable, never as a successful or empty history. Device and alert read failures remain errors. UTC timestamps and heartbeat-derived Online/Offline labels are saved evidence, not new device probes.
 
-The native Companion header shows `Companion <major.minor.build>` from the **running Companion assembly**. It is available before sign-in and offline. It does not read the installed Agent/MSI version or a catalog target. The logo, existing 104-pixel header, connection controls, and computer-control behavior are retained. The packaging owner remains the sole writer of Agent/MSI/Companion numeric versions and must include this Companion source change in its final patch version before release freeze.
+The native window title shows `Westy Companion <major.minor.build>` from the **running Companion assembly**, including before sign-in and offline. It does not read the installed Agent/MSI version or a catalog target. The duplicate native logo/version banner is removed, returning its 104-pixel layout row to the conversation area. Portal branding, native close/minimize/resize controls, connection controls, and computer-control behavior are retained. The packaging owner remains the sole writer of Agent/MSI/Companion numeric versions and must include this Companion source change in its final patch version before release freeze.
 
 ## Validation and release boundary
 
