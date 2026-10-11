@@ -1,5 +1,11 @@
 # Milepost — Authoritative Product Roadmap
 
+> **October 10 normal Windows 1.26.19 release:** the
+> [published release receipt](deployment/NORMAL_WINDOWS_12619_RELEASE_2026_10_10.md) records
+> exact source, CI, normal signing, paired runtime prerequisites and serving proof. Agent 1.26.19
+> and Companion 0.1.15 are published; fleet-wide rollout remains disabled for the temporary Frankie
+> test phase. Both real customer delivery paths **need testing** before acceptance is complete.
+
 > **September 24 IT 365 closeout:** [current stopping point](IT_365_STOPPING_POINT_2026_09_24.md)
 > records enabled onboarding, accepted releases and remaining work. Earlier dated
 > checkpoints below retain their original evidence; they do not override this activation.
@@ -10,7 +16,7 @@ The operational Bitdefender scope includes customer creation and mapping, packag
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-10-07 UTC.
+Last revised: 2026-10-10 Pacific.
 
 ### October 7 pre-marketing work
 

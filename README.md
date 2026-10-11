@@ -209,6 +209,13 @@ the documented rollback, but production flipped to `immutable` with a real certi
 artifacts on 2026-07-19. The Authenticode gate is now open client-by-client under the ruling above. Details:
 **[`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md)**.
 
+**Normal Windows 1.26.19 (October 10, 2026 Pacific):** the
+[release receipt](docs/deployment/NORMAL_WINDOWS_12619_RELEASE_2026_10_10.md) records the published
+Agent 1.26.19 / Companion 0.1.15 packages and serving checks. The
+[modular packaging guide](docs/WINDOWS_MODULAR_PACKAGING.md) explains the small core, required
+cabinets and older-agent embedded bridge. Fleet-wide rollout remains disabled for Frankie testing;
+both the actual Milepost update and package-creator installation paths still need acceptance.
+
 **Windows install and Remote In release record (2026-08-21):** revision
 `17b8fadf7eb1f468b7e9760aa32a488c36686b3e` introduced the ticket-expiry fix described here;
 it is a historical release identity, not the current production marker. A downloaded Windows bootstrap may be transferred to the target
