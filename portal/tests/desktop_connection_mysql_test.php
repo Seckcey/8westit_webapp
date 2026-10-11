@@ -22,6 +22,24 @@ foreach([
     dx_check(proc_close($child)===0&&$out==='cold-actor-ok'&&$err==='', implode(' then ',$entries).' loads one exact matcher and preserves actor isolation');
 }
 $sid=$pair['pairing_id'];$now=time();
+$deviceReference=mp_cp_device_projection(['id'=>1,'display_name'=>'Synthetic PC','hostname'=>'Synthetic PC','os_name'=>'Windows 11'],
+    ['tenant_id'=>1,'customer_id'=>$uuid(10)],$config['customer_portal']['secret'],$now)['reference'];
+$newLocalPair=desktop_pair($p,['id'=>1,'tenant_id'=>1],['contract'=>MP_DESKTOP_CONTRACT,
+    'windows_sid'=>'S-1-5-21-1-2-3-1001','logon_sid'=>'S-1-5-5-2-3','windows_session'=>2,'companion_version'=>'0.1.0']);
+dx_check(($shellSvc('bind',['session_id'=>$newLocalPair['pairing_id']])['device_reference']??null)===$deviceReference,
+    'first authenticated bind identifies the actual agent without another control grant');
+$p->prepare("UPDATE desktop_interactive_sessions SET state='revoked' WHERE session_id=?")->execute([$newLocalPair['pairing_id']]);
+$localState=$shellSvc('state',['session_id'=>$sid]);
+dx_check(($localState['device_reference']??null)===$deviceReference && $localState['session_id']===$sid,
+    'authorized local state uses the same device reference as the customer picker');
+dx_check(($shellSvc('bind',['session_id'=>$sid])['device_reference']??null)===$deviceReference,
+    'already-bound Companion retains the exact authorized device reference');
+dx_check(mp_cp_device_reference(1,['tenant_id'=>1,'customer_id'=>$uuid(11)],$config['customer_portal']['secret'])!==$deviceReference,
+    'local device reference cannot match a different customer picker');
+dx_feed(['t10u13'=>'1.1']);
+dx_check(dx_denied(fn()=>$shellSvc('state',['session_id'=>$sid])),
+    'revoked current actor cannot receive a local computer selection hint');
+dx_feed();
 $renew=['session_id'=>$sid,'issued_at'=>$now-60,'authority_expires_at'=>$now+7200,'authority_key'=>str_repeat('a',64)];
 dx_check(dx_denied(fn()=>$shellSvc('renew',$renew)),'legacy native poll cannot opt in to renewal');
 $connection=$shellNative('connection',['version'=>1]);
@@ -29,6 +47,13 @@ dx_check($connection['connection']['pairing_id']===$sid&&$connection['connection
 dx_check(dx_denied(fn()=>$shellNative('connection',['version'=>2])),'unknown connection negotiation refused');
 $row=static function()use($p,$sid):array{$q=$p->prepare('SELECT * FROM desktop_interactive_sessions WHERE session_id=?');$q->execute([$sid]);return $q->fetch();};
 $before=$row();$actions=$p->query('SELECT * FROM desktop_interactive_actions ORDER BY action_id')->fetchAll();
+$p->prepare('UPDATE desktop_interactive_sessions SET last_native_at=UTC_TIMESTAMP()-INTERVAL 30 SECOND WHERE session_id=?')->execute([$sid]);
+$offlineState=$shellSvc('state',['session_id'=>$sid]);
+dx_check(($offlineState['device_reference']??null)===$deviceReference && $offlineState['connected']===false,
+    'local identity remains exact while stale native presence is reported disconnected');
+$p->prepare('UPDATE desktop_interactive_sessions SET last_native_at=? WHERE session_id=?')->execute([$before['last_native_at'],$sid]);
+dx_check(!array_key_exists('device_reference',desktop_projection($row()+['device_name'=>'Synthetic PC'])),
+    'a projection without a freshly verified binding supplies no local selection hint');
 $shells=$p->query('SELECT * FROM endpoint_shell_actions ORDER BY action_id')->fetchAll();
 $result=$shellSvc('renew',$renew);$after=$row();
 dx_check($result['expires_at']<=time()+1800&&$result['authority_expires_at']===$renew['authority_expires_at'],'renewal is a bounded connection lease within original issuer deadline');
@@ -48,11 +73,15 @@ dx_check(dx_denied(fn()=>$shellNative('connection',['version'=>1]))&&dx_denied(f
 dx_feed();tenant_bind(1);
 $p->exec('UPDATE agents SET client_id=11 WHERE id=1');
 dx_check(dx_denied(fn()=>$shellNative('connection',['version'=>1]))&&dx_denied(fn()=>$shellSvc('renew',$renew)),'device reassignment blocks both halves');
+dx_check(dx_denied(fn()=>$shellSvc('state',['session_id'=>$sid])),
+    'reassigned computer cannot supply the previous customer local default');
 $p->exec('UPDATE agents SET client_id=10 WHERE id=1');
 $p->prepare("UPDATE desktop_interactive_sessions SET state='active',task_id=?,epoch=?,task_expires_at=UTC_TIMESTAMP()+INTERVAL 60 SECOND WHERE session_id=?")
     ->execute([str_repeat('d',32),str_repeat('e',32),$sid]);
 $shellNative('stop',['task_id'=>str_repeat('d',32),'epoch'=>str_repeat('e',32),'reason'=>'user_took_over']);
 dx_check($shellSvc('state',['session_id'=>$sid])['stop_reason']==='user_took_over','stopped reason comes from this task durable event');
+dx_check(!array_key_exists('device_reference',$shellSvc('stop',['session_id'=>$sid,'task_id'=>str_repeat('d',32)])),
+    'Stop keeps its original projection without a device selection hint');
 $shellNative('connection',['version'=>1]);$shellSvc('renew',$renew);
 dx_check($row()['state']==='stopped'&&!isset($shellNative('poll')['grant']),'renewal after Stop cannot restart a task');
 $p->prepare('UPDATE desktop_interactive_sessions SET expires_at=UTC_TIMESTAMP()+INTERVAL 39 SECOND WHERE session_id=?')->execute([$sid]);
@@ -67,4 +96,6 @@ dx_check(!isset($shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTI
 dx_check(endpoint_terminal_receipt($readTerminal($prepared['action_id']))['reason']==='connection_expiring','late pre-dispatch refusal retains its truthful receipt');
 $p->prepare('UPDATE desktop_interactive_sessions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE session_id=?')->execute([$sid]);
 dx_check(dx_denied(fn()=>$shellSvc('renew',$renew))&&dx_denied(fn()=>$shellNative('connection',['version'=>1])),'expired pairing cannot be revived or resolved through the capability registry');
+dx_check(dx_denied(fn()=>$shellSvc('state',['session_id'=>$sid])),
+    'expired pairing cannot supply a local computer default');
 echo "PASS $checks connection renewal and runtime-admission database assertions\n";
