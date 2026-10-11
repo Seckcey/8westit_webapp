@@ -81,7 +81,7 @@ Windows publication**. They record:
 - Safeharbor runtime `1294c84edb7252b8f38cb91f9c843e3bfa55cabd`, full runtime digest
   `4d44e96c18e9040ed8089060a600fd7733d24e1c2e3706c07c3e8690f3c73d85`, retained its original ten
   private report/approval values and provider clocks. Cron, accounts and vhosts were restored;
-  two natural scheduled runs reported healthy success. Documentation PR #210 / `daf73` does not
+  the cleanup worker's two natural scheduled runs restored healthy status. Documentation PR #210 / `daf73` does not
   change that application runtime.
 - 8 West ID runtime `3a6cce2b180daded7fd6ec767b7fa5e180363165` matched all 318 tracked application files.
   Its original employee SQL `645523269f2240cb21b540173faac13a8c442773103ac9bb73285e65d1ec7b3b`
