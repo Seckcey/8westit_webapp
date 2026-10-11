@@ -96,7 +96,8 @@ turn an earlier unconfirmed outcome into a success.
 Local/isolated validation covers:
 
 - Companion build with zero warnings; 239 portable authority/clock assertions.
-- 16 stdio/lifecycle assertions using owned fake children, including UTF-8,
+- 17 stdio/lifecycle assertions using owned fake children, including UTF-8
+  console/preamble isolation through the existing anonymous-pipe launcher,
   a two-million-character reply, session injection, preserved driver errors,
   response IDs, serialization, blocked writes, Stop and cleanup uncertainty.
 - 108 peer policy/wire assertions, plus 114 UI assertions on a separate test desktop

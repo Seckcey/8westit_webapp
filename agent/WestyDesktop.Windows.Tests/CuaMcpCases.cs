@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using EightWest.Desktop;
+using EightWest.Endpoint;
 
 // Exercise the production client with an owned stdio child. No driver, screen,
 // input, installed Companion, broker, browser or user application is touched.
@@ -20,16 +21,20 @@ internal static class CuaMcpCases
     private static CuaCommand Command(string name, string value = "") => new CuaCommand {
         permissions = new CuaPermissions { browser = true, desktop = true, launch = true },
         method = "tools/call", params_json = Json.Serialize(new { name, arguments = new { session = "foreign", value } }) };
-    private static CuaMcpClient Start(out Process child)
+    private static CuaMcpClient Start(out EndpointRuntimeProcess child)
     {
-        child = Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, "--fake-cua") {
+        child = EndpointRuntimeProcess.StartRoot(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, "--fake-cua") {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true,
-            StandardOutputEncoding = new UTF8Encoding(false, true)
+            StandardOutputEncoding = new UTF8Encoding(false, true),
+            WorkingDirectory = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)
         });
         return CuaMcpClient.ForTest(child, "owned-fixture");
     }
     public static async Task<int> Run()
     {
+        // Reproduce .NET Framework's redirected-stdin preamble on hosted UTF-8
+        // consoles. Production must not change this process-global setting.
+        Console.InputEncoding = new UTF8Encoding(true);
         var native = new CuaPermissions { browser = false, desktop = true, launch = true };
         CuaMcpClient.EnforcePreferences("click", new Dictionary<string, object> { ["pid"] = Process.GetCurrentProcess().Id }, native);
         Check(true, "browser Deny preserves an exact native process target");
@@ -49,6 +54,7 @@ internal static class CuaMcpCases
             var reply = (Dictionary<string, object>)await client.Call(Command("echo", unicode), CancellationToken.None);
             var fields = (Dictionary<string, object>)reply["structuredContent"];
             Check((string)fields["session"] == "owned-fixture" && (string)fields["value"] == unicode, "UTF-8 input and owned session reach the child unchanged");
+            Check(Console.InputEncoding.GetPreamble().Length == 3, "byte-exact process startup preserves the caller's console encoding");
             var huge = new string('x', 2000000);
             reply = (Dictionary<string, object>)await client.Call(Command("large"), CancellationToken.None);
             Check((string)reply["structuredContent"] == huge, "screenshot-sized response survives bounded chunk reads");

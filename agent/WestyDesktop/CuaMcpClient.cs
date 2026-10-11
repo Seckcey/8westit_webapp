@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
+using EightWest.Endpoint;
 
 namespace EightWest.Desktop
 {
@@ -22,7 +23,7 @@ namespace EightWest.Desktop
         internal const int MaxResponse = 3800000;
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = MaxResponse, RecursionLimit = 64 };
         private readonly SemaphoreSlim serial = new SemaphoreSlim(1, 1);
-        private readonly Process process;
+        private readonly EndpointRuntimeProcess process;
         private readonly string session;
         private readonly StreamWriter input;
         private readonly char[] outputBuffer = new char[4096];
@@ -45,10 +46,10 @@ namespace EightWest.Desktop
                     throw new InvalidOperationException("cua_runtime_invalid");
         }
 
-        private CuaMcpClient(Process process, string session)
+        private CuaMcpClient(EndpointRuntimeProcess process, string session)
         {
             this.process = process; this.session = session;
-            input = new StreamWriter(process.StandardInput.BaseStream, new UTF8Encoding(false, true)) { AutoFlush = true };
+            input = process.StandardInput;
         }
         internal static CuaMcpClient Start(DesktopGrant grant)
         {
@@ -63,7 +64,7 @@ namespace EightWest.Desktop
             // flag isolates process ownership; the unqualified envelope extension
             // is excluded because Westy uses the standard MCP wire contract.
             info.EnvironmentVariables.Remove("CUA_DRIVER_MCP_ENVELOPES");
-            var child = Process.Start(info) ?? throw new IOException("cua_runtime_unavailable");
+            var child = EndpointRuntimeProcess.StartRoot(info);
             var client = new CuaMcpClient(child, "westy-" + grant.task_id + "-" + grant.epoch);
             // Drain diagnostics without persisting screen content or typed text.
             _ = Task.Run(async () => { var buffer = new char[2048]; try { while (await child.StandardError.ReadAsync(buffer, 0, buffer.Length).ConfigureAwait(false) != 0) { } } catch (Exception) { } });
@@ -71,7 +72,7 @@ namespace EightWest.Desktop
         }
 
         // A stream-backed entry point keeps lifecycle/wire tests off the desktop.
-        internal static CuaMcpClient ForTest(Process child, string session) => new CuaMcpClient(child, session);
+        internal static CuaMcpClient ForTest(EndpointRuntimeProcess child, string session) => new CuaMcpClient(child, session);
         internal async Task Initialize(CancellationToken cancellation)
         {
             var reply = await Request("initialize", new { protocolVersion = "2025-06-18", capabilities = new { },

@@ -313,8 +313,19 @@ namespace EightWest.Endpoint
         public StreamWriter StandardInput { get; private set; }
         public StreamReader StandardOutput { get; private set; }
         public StreamReader StandardError { get; private set; }
+        public bool HasExited => process.HasExited;
+        public void Kill() => process.Kill();
+        public bool WaitForExit(int milliseconds) => process.WaitForExit(milliseconds);
 
         public static EndpointRuntimeProcess Start(ProcessStartInfo start, EndpointProcessJob job)
+        {
+            if (job == null) throw new ArgumentNullException(nameof(job));
+            return StartOwned(start, job);
+        }
+        // Cua may attach to user applications: own its root and stdio without
+        // assigning those applications to the terminal executor's kill job.
+        public static EndpointRuntimeProcess StartRoot(ProcessStartInfo start) => StartOwned(start, null);
+        private static EndpointRuntimeProcess StartOwned(ProcessStartInfo start, EndpointProcessJob job)
         {
             var result = new EndpointRuntimeProcess();
             SafeFileHandle childInput = null, parentInput = null, parentOutput = null, childOutput = null, parentError = null, childError = null;
@@ -350,8 +361,9 @@ namespace EightWest.Endpoint
                     IntPtr.Zero, IntPtr.Zero, true, 0x08080404, environment, start.WorkingDirectory, ref startup, out info)) throw NativeFailure();
                 created = true;
                 result.process = Process.GetProcessById(info.ProcessId);
-                // The image cannot execute, or create descendants, before job assignment.
-                job.Assign(result.process);
+                // Codex still cannot execute before its required job assignment.
+                // Root-only callers explicitly opt out through StartRoot.
+                job?.Assign(result.process);
                 result.StandardInput = new StreamWriter(new FileStream(parentInput, FileAccess.Write, 4096, false), new UTF8Encoding(false, true)); parentInput = null;
                 result.StandardOutput = new StreamReader(new FileStream(parentOutput, FileAccess.Read, 4096, false), new UTF8Encoding(false, true)); parentOutput = null;
                 result.StandardError = new StreamReader(new FileStream(parentError, FileAccess.Read, 4096, false), new UTF8Encoding(false, true)); parentError = null;
