@@ -10,12 +10,17 @@ function desktop_actor_matches(array $stored,array $current): bool
         if(($stored[$field]??null)!==($current[$field]??null))return false;
     return mp_ca_json($stored)===mp_ca_json($current);
 }
-function desktop_projection(array $row,?PDO $pdo=null): array
+function desktop_projection(array $row,?PDO $pdo=null,?array $verifiedBinding=null): array
 {
     $result=['session_id'=>$row['session_id'],'device_name'=>$row['device_name'],'task_id'=>$row['task_id'],'conversation_id'=>$row['conversation_id'],
         'origin_channel'=>$row['origin_channel'],'state'=>$row['state'],
         'connected'=>strtotime($row['last_native_at'].' UTC')>time()-15,
         'expires_at'=>strtotime($row['expires_at'].' UTC')];
+    // Bind/state pass the current customer binding only after actor, ownership and
+    // employee device grants were re-proved. Stop and other callers keep their
+    // existing behavior without projecting a selection hint from stored authority.
+    if($verifiedBinding!==null)$result['device_reference']=mp_cp_device_reference(
+        (int)$row['agent_id'],$verifiedBinding,mp_cp_config(cfg('customer_portal',[]))['secret']);
     if(desktop_control_v2($row))$result['control_version']=2;
     if($pdo!==null&&desktop_cua_available($pdo,$row))$result['desktop_engine']=MP_CUA_CONTRACT;
     if($pdo!==null&&$row['state']==='stopped'){
@@ -77,12 +82,12 @@ function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvi
             if($session['state']!=='pairing'){
                 $old=json_decode((string)$session['actor_scope_json'],true);
                 if(!is_array($old)||!desktop_actor_matches($old,$scope))throw new DesktopRefused('pairing_already_used',403);
-                return desktop_projection($session,$pdo);
+                return desktop_projection($session,$pdo,$binding);
             }
             tenant_prepare($pdo,"UPDATE desktop_interactive_sessions SET actor_scope_json=?,state='paired' WHERE tenant_id=? AND session_id=? AND state='pairing'")
                 ->execute([json_encode($scope,JSON_THROW_ON_ERROR),$binding['tenant_id'],$session['session_id']]);
             $session['actor_scope_json']=json_encode($scope,JSON_THROW_ON_ERROR);$session['state']='paired';
-            desktop_event($pdo,$session,'paired');return desktop_projection($session,$pdo);
+            desktop_event($pdo,$session,'paired');return desktop_projection($session,$pdo,$binding);
         }
         $stored=json_decode((string)$session['actor_scope_json'],true);
         if(!is_array($stored)||!desktop_actor_matches($stored,$scope))throw new DesktopRefused('actor_unavailable',403);
@@ -92,7 +97,7 @@ function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvi
         }
         desktop_authority($pdo,$session,in_array($action,['action','start','start_auto','select','launch'],true),in_array($action,['state','renew'],true)?null:true);
         if($action==='renew')return desktop_connection_renew($pdo,$session,$input);
-        if($action==='state')return desktop_projection($session,$pdo);
+        if($action==='state')return desktop_projection($session,$pdo,$binding);
         if(in_array($action,['start','start_auto'],true))return desktop_start($pdo,$session,$input,$action==='start_auto');
         if($input['task_id']!==$session['task_id'])throw new DesktopRefused('task_changed');
         if($action==='result')return desktop_result_receipt($pdo,$session,$input);
