@@ -55,8 +55,11 @@ reopen through **Milepost - Westy** in Start or the next logon. Existing update 
 tracking and retry backoff remain. A close failure does not block other authorized Westy work.
 
 This source change is not included in the previously published 1.26.20 / Companion 0.1.16 evidence.
-Unsigned builds and owned Windows fixtures prove source behavior only. SYSTEM delivery, actual MSI
-execution/rollback and a signed installed legacy-to-new update are separate release/acceptance gates.
+Unsigned builds, hosted compile-only MSI fixtures and owned Windows source fixtures establish compilation,
+emitted order/provenance and the reported source behavior. The new fixture's actual SYSTEM delivery,
+close-failure retention, later rollback/nested uninstall and signed installed legacy-to-new update remain
+**Not performed / Not tested** for Frankie's post-release installation acceptance under the current release
+plan. Existing cross-architecture rollback, signing, provenance and normal CI gates remain unchanged.
 
 The device's update section displays the latest automatic request and job status. `queued` means waiting for an allowed claim, `running` means handed to the endpoint, and `done`/`error` describe the endpoint result. Confirm the newly reported agent version before calling an update complete. An `expired` job that was picked up can represent uncertain execution and blocks further automatic admission on that device.
 

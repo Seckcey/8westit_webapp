@@ -89,9 +89,12 @@ removal; later transaction failure retains MSI rollback. A closed Companion rema
 and can be reopened from Start or next logon. Profile, receipts and the existing component/configuration
 preservation remain. No forced process termination or SYSTEM Companion launch is added.
 
-Current evidence is unsigned compiled MSI order/type/embedded-helper provenance and owned source
-fixtures. Actual SYSTEM-to-user delivery, execution/rollback/nested-uninstall evidence and signed installed
-legacy-to-new acceptance remain required. This does not change the frozen published 1.26.20 identity above.
+Current evidence is unsigned compiled MSI order/type/embedded-helper provenance, hosted compile-only
+maintenance fixtures and owned source fixtures. The new fixture's actual SYSTEM-to-user delivery,
+close-failure retention, later rollback/nested-uninstall results and signed installed legacy-to-new acceptance
+remain **Not performed / Not tested** for Frankie's post-release acceptance under the current release plan.
+Original cross-architecture rollback, signing, provenance and normal CI gates remain in force.
+This does not change the frozen published 1.26.20 identity above.
 
 Previously installed agents understand only a single MSI download. When their reported version is
 below 1.26.19, the existing authenticated update route selects the **embedded compatibility bridge**.

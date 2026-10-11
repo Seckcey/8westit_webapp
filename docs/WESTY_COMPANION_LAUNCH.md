@@ -110,8 +110,10 @@ arbitrary click and injects no application code. An unavailable or unsupported n
 a bounded update failure before product changes. The installer never force-kills or relaunches Companion
 as SYSTEM. Reopen with the existing Start shortcut or next logon after maintenance or rollback.
 
-The future event and owned legacy-menu fixtures have separate evidence from the published 0.1.16
-binary. They do not establish installed acceptance or authorize signing/publication.
+The future event and owned legacy-menu fixtures have separate evidence from published 0.1.16.
+Hosted CI compiles/inspects the new maintenance fixture; actual SYSTEM delivery and installed
+legacy-to-new acceptance remain **Not performed / Not tested** for Frankie's post-release acceptance.
+Source fixtures do not establish installed acceptance; existing signing/publication gates remain unchanged.
 
 The signed companion still pairs through `DesktopPairingBroker`, which verifies
 its path, publisher, Windows SID/logon and session. Agent bearer tokens and AI

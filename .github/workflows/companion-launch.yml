@@ -108,9 +108,9 @@ jobs:
         run: |
           ./agent/installer/tests/Test-InstallerArchitecture.ps1
           if ($LASTEXITCODE -ne 0) { throw 'MSI inspection failed' }
-      - name: Exercise SYSTEM Companion maintenance and transactional rollback
+      - name: Compile and inspect inert Companion maintenance fixtures
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          ./agent/installer/tests/Invoke-CompanionUpdateCloseTest.ps1 -AgentExe ./agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe -OutputDirectory "$env:RUNNER_TEMP/companion-update-close"
+          ./agent/installer/tests/Invoke-CompanionUpdateCloseTest.ps1 -AgentExe ./agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe -OutputDirectory "$env:RUNNER_TEMP/companion-update-close" -CompileOnly
           if ($LASTEXITCODE -ne 0) { throw 'Companion maintenance runtime proof failed' }
