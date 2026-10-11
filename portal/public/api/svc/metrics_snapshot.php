@@ -39,9 +39,9 @@ $updOnline  = $pdo->prepare(
 $updOffline = $pdo->prepare('UPDATE agents SET presence=\'offline\' WHERE id=?');
 $upsert = $pdo->prepare(
     'INSERT INTO agent_metrics_latest (agent_id,cpu,mem,disk_c,uptime_secs,logged_user,sampled_at)
-     VALUES (?,?,?,?,?,?,NOW())
+     VALUES (?,?,?,?,?,?,?)
      ON DUPLICATE KEY UPDATE cpu=VALUES(cpu),mem=VALUES(mem),disk_c=VALUES(disk_c),
-       uptime_secs=VALUES(uptime_secs),logged_user=VALUES(logged_user),sampled_at=NOW()'
+       uptime_secs=VALUES(uptime_secs),logged_user=VALUES(logged_user),sampled_at=VALUES(sampled_at)'
 );
 
 $updated = 0;
@@ -76,6 +76,10 @@ foreach ($items as $it) {
     // so we skip just this item and keep going.
     try {
         if ($online) {
+            // Receipt of the actual WSS frame, not the later periodic flush of a cached value.
+            $received = $it['received_at'] ?? null;
+            $sampledAt = is_int($received) && $received > 0 && $received <= time() + 300
+                ? gmdate('Y-m-d H:i:s', $received) : gmdate('Y-m-d H:i:s');
             $localIp  = mb_substr((string)($it['local_ip'] ?? ''), 0, 45);
             $lastUser = mb_substr((string)($it['last_user'] ?? ''), 0, 128);
             $updOnline->execute([$localIp, $lastUser, $aid]);
@@ -85,13 +89,13 @@ foreach ($items as $it) {
             $diskC  = isset($it['disk_c']) ? (float)$it['disk_c'] : null;
             $uptime = isset($it['uptime_secs']) ? (int)$it['uptime_secs'] : null;
             $logged = mb_substr((string)($it['logged_user'] ?? ($it['last_user'] ?? '')), 0, 128);
-            $upsert->execute([$aid, $cpu, $mem, $diskC, $uptime, $logged]);
+            $upsert->execute([$aid, $cpu, $mem, $diskC, $uptime, $logged, $sampledAt]);
 
             // Queue the core numeric samples for the time-series store (back-compat: works for
             // pre-1.1.8 agents that only send these flat fields).
-            if ($cpu   !== null) $histRows[] = [$aid, 'cpu',      '',   $cpu];
-            if ($mem   !== null) $histRows[] = [$aid, 'mem',      '',   $mem];
-            if ($diskC !== null) $histRows[] = [$aid, 'disk_pct', 'C:', $diskC];
+            if ($cpu   !== null) $histRows[] = [$aid, 'cpu',      '',   $cpu, $sampledAt];
+            if ($mem   !== null) $histRows[] = [$aid, 'mem',      '',   $mem, $sampledAt];
+            if ($diskC !== null) $histRows[] = [$aid, 'disk_pct', 'C:', $diskC, $sampledAt];
 
             // Phase 2 wider metric set: the generic `series` channel ([{k,i,v},...]) carries
             // per-volume disk, network, SMART, temperature, etc. Validate every tuple — the keys
@@ -109,7 +113,7 @@ foreach ($items as $it) {
                     if (!is_finite($v)) continue;
                     $inst = preg_replace('/[^A-Za-z0-9 :._\-]/', '', (string)($sp['i'] ?? ''));
                     $inst = mb_substr($inst, 0, 64);
-                    $histRows[] = [$aid, $k, $inst, $v];
+                    $histRows[] = [$aid, $k, $inst, $v, $sampledAt];
                     $n++;
                 }
             }
@@ -151,7 +155,7 @@ if ($histRows) {
                  VALUES ' . $ph
             );
             $args = [];
-            foreach ($chunk as $r) { $args[] = $r[0]; $args[] = $r[1]; $args[] = $r[2]; $args[] = $r[3]; $args[] = $sampledAt; }
+            foreach ($chunk as $r) { $args[] = $r[0]; $args[] = $r[1]; $args[] = $r[2]; $args[] = $r[3]; $args[] = $r[4]; }
             $ins->execute($args);
             $historied += count($chunk);
         }

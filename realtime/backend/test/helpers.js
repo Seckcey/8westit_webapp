@@ -75,10 +75,11 @@ class MockPortal {
 }
 
 /** Boot the real backend with a mock portal on an ephemeral port. */
-async function bootBackend({ cfg = {}, portalHandlers = {} } = {}) {
+async function bootBackend({ cfg = {}, portalHandlers = {}, serverOverrides = {} } = {}) {
   const config = testConfig(cfg);
   const portal = new MockPortal(portalHandlers);
   const app = createServer({
+    ...serverOverrides,
     cfg: config,
     portalClient: portal,
     logger: createLogger(config.LOG_LEVEL),

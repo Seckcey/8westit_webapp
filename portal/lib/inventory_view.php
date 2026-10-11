@@ -24,6 +24,7 @@ function render_inventory(array $inv, string $platform = 'unknown'): void
         return $days > 0 ? $days . 'd ' . $hours . 'h' : $hours . 'h ' . intdiv($value % 3600, 60) . 'm';
     };
     ?>
+    <?php if ($platform === 'windows'): mp_companion_inventory_render($inv['companion_inventory'] ?? null); endif; ?>
     <div class="inv-grid">
       <div>
         <h4>Machine</h4>
@@ -178,4 +179,26 @@ function render_inventory(array $inv, string $platform = 'unknown'): void
       </table>
     </details>
     <?php endif;
+}
+
+function mp_companion_inventory_render(mixed $report): void
+{
+    $report = is_array($report) ? $report : null;
+    ?>
+    <section class="card" data-companion-inventory>
+      <h4>Westy Companion on this computer</h4>
+      <dl class="kv">
+        <dt>Installed Companion</dt><dd data-companion-installed><?= e($report['installed_version'] ?? 'Not reported') ?></dd>
+        <dt>Running Companion</dt><dd data-companion-running><?php
+            $versions = [];
+            foreach (($report['running'] ?? []) as $running) if (is_array($running) && is_string($running['version'] ?? null)) $versions[] = $running['version'];
+            echo e($versions === [] ? 'Unknown — no fresh process report' : 'Last reported: ' . implode(', ', array_unique($versions)));
+        ?></dd>
+      </dl>
+      <p class="muted small" data-companion-time><?php
+        echo e(isset($report['collected_at']) ? 'Last inventory report: ' . gmdate('Y-m-d H:i:s', (int)$report['collected_at']) . ' UTC. Current running state needs a fresh live report.' : 'This endpoint has not reported Companion inventory yet. Older agents may not support it.');
+      ?></p>
+      <p class="muted small">Companion versions are separate from the Agent version and any offered update.</p>
+    </section>
+    <?php
 }

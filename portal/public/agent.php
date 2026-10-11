@@ -619,7 +619,10 @@ $canRdUpdate = $isWindows && $isAdmin && $rdAgentOk && !empty($ru['enabled']) &&
     && preg_match('/^[0-9a-f]{64}$/i', trim((string)($ru['sha256'] ?? '')))
     && $rdVer !== '' && $rdVer !== $rdTarget;
 
-layout_header($agent['display_name'] ?: $agent['hostname'], $user);
+$metricsOrigin = parse_url(rt_metrics_ws_url(), PHP_URL_HOST);
+$metricsPort = parse_url(rt_metrics_ws_url(), PHP_URL_PORT);
+layout_header($agent['display_name'] ?: $agent['hostname'], $user, true, false,
+    is_string($metricsOrigin) ? 'wss://' . $metricsOrigin . ($metricsPort ? ':' . $metricsPort : '') : '');
 
 /* ── Phase 5 Tier B: per-card render closures. Each emits its section's EXACT original
    markup; the classic composition below concatenates them byte-for-byte, and the Technician
@@ -683,7 +686,7 @@ $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liv
 <section class="card mp-live" data-agent-live="<?= $id ?>" data-heartbeat="<?= (int)$agent['heartbeat_secs'] ?>">
   <h3>Current usage
     <span class="mp-fresh<?= $liveStale ? ' mp-stale' : '' ?>" data-live-fresh><?php
-      if ($liveSrc === 'realtime') { echo 'live'; }
+      if ($liveSrc === 'realtime') { echo 'Connecting to current readings'; }
       elseif ($liveSrc === 'snapshot') { echo 'Updated ' . e($fmtAge($liveAge)); }
       else { echo '—'; }
     ?></span>
@@ -691,7 +694,7 @@ $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liv
   </h3>
   <?php
     // Always render the tile grid (with em-dash placeholders when a value is null) so the
-    // 7s poller can fill it in place — including the brand-new agent / fresh-DB case, where
+    // visible viewer can fill it in place — including the brand-new agent / fresh-DB case, where
     // the page starts in 'none' and becomes live with no reload. The hint below is just
     // toggled. Each metric tile carries a (possibly hidden) unit span the poller reconciles.
     $tiles = [['cpu', 'Processor used', $liveCpu], ['mem', 'Memory used', $liveMem], ['disk_c', 'Main disk used (C:)', $liveDisk]];
@@ -702,7 +705,15 @@ $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liv
         <div class="mp-tile-label"><?= $lbl ?></div>
         <div class="mp-tile-val"><span data-metric="<?= $k ?>"><?= e($fmtPct($val)) ?></span><span class="mp-unit" data-unit="<?= $k ?>"<?= $val === null ? ' hidden' : '' ?>>%</span></div>
         <div class="mp-bar"><span class="mp-bar-fill" data-bar="<?= $k ?>" style="width:<?= $val !== null ? max(0, min(100, $val)) : 0 ?>%"></span></div>
+        <svg class="mp-spark" data-spark="<?= $k ?>" viewBox="0 0 160 32" role="img" aria-label="<?= e($lbl) ?> recent readings"></svg>
       </div>
+    <?php endforeach; ?>
+    <?php foreach (['disk_read_bps'=>'Disk read', 'disk_write_bps'=>'Disk write', 'net_down_kbps'=>'Download', 'net_up_kbps'=>'Upload'] as $key=>$label): ?>
+    <div class="mp-tile mp-tile-rate">
+      <div class="mp-tile-label"><?= e($label) ?></div>
+      <div class="mp-tile-val" data-rate="<?= e($key) ?>">Unavailable</div>
+      <svg class="mp-spark" data-spark="<?= e($key) ?>" viewBox="0 0 160 32" role="img" aria-label="<?= e($label) ?> recent readings"></svg>
+    </div>
     <?php endforeach; ?>
     <div class="mp-tile mp-tile-nobar">
       <div class="mp-tile-label">Uptime</div>
@@ -713,6 +724,7 @@ $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liv
       <div class="mp-tile-val mp-user"><span data-metric="user"><?= $liveUser !== null ? e($liveUser) : '—' ?></span></div>
     </div>
   </div>
+  <p class="muted small" data-live-time>Reading and report times appear when available.</p>
   <p class="muted small mp-live-hint" data-live-empty<?= $liveSrc === 'none' ? '' : ' hidden' ?>>Waiting for current usage readings. The device will report them when it checks in.</p>
 </section>
 <?php
@@ -723,6 +735,7 @@ $render_perf = function () use ($id): void {
 <section class="card mp-chart-card" data-metric-history="<?= $id ?>">
   <h3>Performance
     <span class="mp-range" role="group" aria-label="Time range">
+      <button type="button" data-range="1h" aria-pressed="false">1h</button>
       <button type="button" data-range="6h" aria-pressed="false">6h</button>
       <button type="button" data-range="24h" class="active" aria-pressed="true">24h</button>
       <button type="button" data-range="7d" aria-pressed="false">7d</button>
@@ -730,6 +743,12 @@ $render_perf = function () use ($id): void {
       <button type="button" data-range="90d" aria-pressed="false">90d</button>
     </span>
   </h3>
+  <div class="mp-range" role="group" aria-label="Performance metric" data-chart-metrics>
+    <button type="button" data-family="usage" class="active" aria-pressed="true">CPU, memory &amp; space</button>
+    <button type="button" data-family="disk" aria-pressed="false">Disk activity</button>
+    <button type="button" data-family="network" aria-pressed="false">Network</button>
+  </div>
+  <p class="muted small" data-chart-caption>Historical averages. Select a line in the legend to show or hide it.</p>
   <div class="mp-legend" data-chart-legend></div>
   <div class="mp-chart" data-chart-canvas></div>
   <div class="mp-extras" data-chart-extras hidden></div>

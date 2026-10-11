@@ -429,7 +429,7 @@ namespace EightWest.Agent
 
                 case "set_metrics_interval":
                     var s = (int)Num(d, "seconds", _metricsIntervalSecs);
-                    if (s >= 5 && s <= 3600) _metricsIntervalSecs = s;
+                    if (s >= 2 && s <= 3600) _metricsIntervalSecs = s;
                     break;
 
                 case "cmd_result_ack":
@@ -601,6 +601,7 @@ namespace EightWest.Agent
                 ["token"] = token,
                 ["agent_version"] = Worker.Version,
                 ["caps"] = new[] { "metrics", "exec" },
+                ["min_metrics_interval"] = 2,
                 ["boot_ts"] = BootUnix(),
                 ["rustdesk_id"] = _rustDeskIdProvider != null ? (_rustDeskIdProvider() ?? "") : "",
             };
@@ -654,7 +655,7 @@ namespace EightWest.Agent
                 {
                     var d = Dict(env, "d");
                     var mi = (int)Num(d, "metrics_interval", 60);
-                    if (mi >= 5 && mi <= 3600) _metricsIntervalSecs = mi;
+                    if (mi >= 2 && mi <= 3600) _metricsIntervalSecs = mi;
                     _lastMetricsTicks = Environment.TickCount - (_metricsIntervalSecs * 1000); // send soon
                     Volatile.Write(ref _welcomed, 1);
                     return true;

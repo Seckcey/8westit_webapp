@@ -19,6 +19,7 @@ namespace EightWest.Agent
                 ["network"]  = Network(),
                 ["software"] = Software(),
                 ["computer_clock"] = ComputerClock.Collect(),
+                ["companion_inventory"] = CompanionInventory.Collect(),
             };
             return inv;
         }

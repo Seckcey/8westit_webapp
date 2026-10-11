@@ -36,6 +36,14 @@ function rt_agent_ws_url(): string
     return (string)($rt['agent_ws_url'] ?? '');
 }
 
+/** Browser metrics uses the existing agent WSS origin/route, with no credential in its URL. */
+function rt_metrics_ws_url(): string
+{
+    $url = rt_agent_ws_url();
+    return preg_match('#^wss://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/[^?#]*$#D', $url) === 1
+        ? $url . '?view=metrics' : '';
+}
+
 /**
  * Make a signed POST/GET to the backend's /internal/* path.
  * Returns the decoded JSON array, or null on ANY transport/parse error (caller falls back).
@@ -173,7 +181,7 @@ function rt_dispatch_command(int $agentId, int $jobId, string $jobType, string $
  * Returns a map agentId(int) => info array, or [] on any failure (caller falls back to
  * agent_metrics_latest in MySQL and shows "live metrics unavailable").
  */
-function rt_presence(array $agentIds, ?int $tenantId = null): array
+function rt_presence(array $agentIds, ?int $tenantId = null, ?string $viewer = null, bool $watch = false): array
 {
     $ids = array_values(array_filter(array_map('intval', $agentIds), static fn($i) => $i > 0));
     if (!$ids) return [];
@@ -182,6 +190,8 @@ function rt_presence(array $agentIds, ?int $tenantId = null): array
     // matches; unknown/mismatched read as offline, and the MySQL snapshot fallback still renders.
     $query = 'agent_ids=' . implode(',', $ids);
     if ($tenantId !== null && $tenantId > 0) $query .= '&tenant_id=' . $tenantId;
+    if ($viewer !== null && preg_match('/^[a-f0-9]{64}$/D', $viewer) === 1)
+        $query .= '&viewer=' . $viewer . '&watch=' . ($watch ? '1' : '0');
     $res = rt_call('GET', '/internal/presence', [], $query);
     if ($res === null || empty($res['ok']) || !isset($res['agents']) || !is_array($res['agents'])) {
         return [];
@@ -194,9 +204,9 @@ function rt_presence(array $agentIds, ?int $tenantId = null): array
 }
 
 /** Convenience: live presence for a single agent, or null when unavailable. */
-function rt_presence_one(int $agentId, ?int $tenantId = null): ?array
+function rt_presence_one(int $agentId, ?int $tenantId = null, ?string $viewer = null, bool $watch = false): ?array
 {
-    $map = rt_presence([$agentId], $tenantId);
+    $map = rt_presence([$agentId], $tenantId, $viewer, $watch);
     return $map[$agentId] ?? null;
 }
 

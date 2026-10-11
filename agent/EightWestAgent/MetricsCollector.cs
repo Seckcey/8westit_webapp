@@ -5,6 +5,7 @@ using System.IO;
 using System.Management;
 using System.Net.NetworkInformation;
 using System.ServiceProcess;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace EightWest.Agent
@@ -35,13 +36,17 @@ namespace EightWest.Agent
         private PerformanceCounter _cpu;
         private bool _cpuPrimed;
         private bool _disposed;
+        private PerformanceCounter _diskRead, _diskWrite;
+        private string _loggedUser = "";
+        private DateTime _lastUserAt = DateTime.MinValue;
 
         // Network rate state (delta between samples).
         private DateTime _lastNetAt = DateTime.MinValue;
         private long _lastBytesSent = -1;
         private long _lastBytesRecv = -1;
-        private double _netUpBps;    // bytes/sec (flat core field, back-compat)
-        private double _netDownBps;
+        private double? _netUpBps;    // bytes/sec; absent until a real rate is available
+        private double? _netDownBps;
+        private string _lastAdapters = "";
 
         // SMART/temperature cache (refreshed on HealthIntervalSecs).
         private DateTime _lastHealthAt = DateTime.MinValue;
@@ -151,6 +156,13 @@ namespace EightWest.Agent
         {
             try
             {
+                _diskRead = new PerformanceCounter("PhysicalDisk", "Disk Read Bytes/sec", "_Total", true);
+                _diskWrite = new PerformanceCounter("PhysicalDisk", "Disk Write Bytes/sec", "_Total", true);
+                _diskRead.NextValue(); _diskWrite.NextValue();
+            }
+            catch { _diskRead?.Dispose(); _diskWrite?.Dispose(); _diskRead = _diskWrite = null; }
+            try
+            {
                 _cpu = new PerformanceCounter("Processor", "% Processor Time", "_Total", readOnly: true);
                 _cpu.NextValue();
                 _cpuPrimed = true;
@@ -165,9 +177,14 @@ namespace EightWest.Agent
         /// <summary>Collect one telemetry snapshot (core fields + the Phase 2 series array).</summary>
         public Dictionary<string, object> Sample()
         {
+            var started = Stopwatch.StartNew();
+            var sampledAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             // Network first so the flat net_up/net_down fields below reflect this sample.
             var series = new List<Dictionary<string, object>>();
             SampleNetwork(series);
+            AddRate(series, "disk_read_bps", _diskRead);
+            AddRate(series, "disk_write_bps", _diskWrite);
+            var cpu = SampleCpu(); var memory = SampleMemPercent(); var disk = SampleSystemDrivePercent();
             AddDiskSeries(series);
             AddHealthSeries(series);
             AddServiceSeries(series);
@@ -180,16 +197,19 @@ namespace EightWest.Agent
 
             return new Dictionary<string, object>
             {
-                ["cpu"] = Round(SampleCpu()),
-                ["mem"] = Round(SampleMemPercent()),
-                ["disk_c"] = Round(SampleSystemDrivePercent()),
+                ["sampled_at"] = sampledAt,
+                ["cpu"] = cpu,
+                ["mem"] = memory,
+                ["disk_c"] = disk,
                 ["uptime_secs"] = SampleUptimeSecs(),
-                ["logged_user"] = SampleLoggedUser(),
+                ["logged_user"] = CachedLoggedUser(),
                 // Flat byte-rate fields kept for back-compat; the charted throughput lives in `series`
                 // as net_up_kbps / net_down_kbps (kilobits/sec).
-                ["net_up"] = (long)_netUpBps,
-                ["net_down"] = (long)_netDownBps,
+                ["net_up"] = _netUpBps,
+                ["net_down"] = _netDownBps,
                 ["series"] = series,
+                ["companion_inventory"] = CompanionInventory.Collect(),
+                ["sample_duration_ms"] = started.ElapsedMilliseconds,
             };
         }
 
@@ -205,7 +225,7 @@ namespace EightWest.Agent
             });
         }
 
-        private double SampleCpu()
+        private double? SampleCpu()
         {
             try
             {
@@ -224,26 +244,35 @@ namespace EightWest.Agent
                 }
             }
             catch { }
-            return 0;
+            return null;
         }
 
-        private static double SampleMemPercent()
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MemoryStatus
+        {
+            public uint Length, Load;
+            public ulong TotalPhysical, AvailablePhysical, TotalPageFile, AvailablePageFile,
+                TotalVirtual, AvailableVirtual, AvailableExtendedVirtual;
+        }
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
+        [DllImport("kernel32.dll")]
+        private static extern ulong GetTickCount64();
+
+        private static double? SampleMemPercent()
         {
             try
             {
-                foreach (ManagementObject os in new ManagementObjectSearcher(
-                             "SELECT TotalVisibleMemorySize, FreePhysicalMemory FROM Win32_OperatingSystem").Get())
-                {
-                    double total = Convert.ToDouble(os["TotalVisibleMemorySize"]); // KB
-                    double free = Convert.ToDouble(os["FreePhysicalMemory"]);      // KB
-                    if (total > 0) return Clamp((total - free) / total * 100.0, 0, 100);
-                }
+                var m = new MemoryStatus { Length = (uint)Marshal.SizeOf(typeof(MemoryStatus)) };
+                if (GlobalMemoryStatusEx(ref m) && m.TotalPhysical > 0)
+                    return Math.Round((m.TotalPhysical - m.AvailablePhysical) / (double)m.TotalPhysical * 100, 1);
             }
             catch { }
-            return 0;
+            return null;
         }
 
-        private static double SampleSystemDrivePercent()
+        private static double? SampleSystemDrivePercent()
         {
             try
             {
@@ -257,7 +286,20 @@ namespace EightWest.Agent
                 }
             }
             catch { }
-            return 0;
+            return null;
+        }
+
+        private static void AddRate(List<Dictionary<string, object>> series, string key, PerformanceCounter counter)
+        {
+            try { if (counter != null) { var value = counter.NextValue(); if (value >= 0) Add(series, key, "", value); } }
+            catch { /* Missing counters are unavailable, never manufactured zero readings. */ }
+        }
+
+        private string CachedLoggedUser()
+        {
+            if ((DateTime.UtcNow - _lastUserAt).TotalSeconds >= 60)
+            { _loggedUser = SampleLoggedUser(); _lastUserAt = DateTime.UtcNow; }
+            return _loggedUser;
         }
 
         // Per-volume disk: usage % + free GB for every fixed, ready drive (instance = "C:", "D:", …).
@@ -295,6 +337,8 @@ namespace EightWest.Agent
             // by the (sent,received) counter signature so a mirrored link is counted once; the many
             // idle virtual NICs collapse to a single 0/0 entry and contribute nothing.
             var seen = new HashSet<string>();
+            var adapters = new List<string>();
+            _netUpBps = _netDownBps = null;
             try
             {
                 foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
@@ -308,6 +352,7 @@ namespace EightWest.Agent
                         if (!seen.Add(s.BytesSent + "|" + s.BytesReceived)) continue; // mirrored/duplicate adapter
                         sent += s.BytesSent;
                         recv += s.BytesReceived;
+                        adapters.Add(ni.Id);
                         any = true;
                     }
                     catch { /* skip this NIC */ }
@@ -316,20 +361,23 @@ namespace EightWest.Agent
             catch { any = false; }
 
             var now = DateTime.UtcNow;
-            if (any && _lastBytesSent >= 0 && _lastNetAt != DateTime.MinValue)
+            adapters.Sort(StringComparer.Ordinal);
+            var identity = string.Join("|", adapters);
+            if (any && identity == _lastAdapters && _lastBytesSent >= 0 && _lastNetAt != DateTime.MinValue)
             {
                 double elapsed = (now - _lastNetAt).TotalSeconds;
                 if (elapsed > 0)
                 {
                     double upBps = (sent - _lastBytesSent) / elapsed;
                     double downBps = (recv - _lastBytesRecv) / elapsed;
-                    if (upBps < 0) upBps = 0;     // counter reset/rollover guard
-                    if (downBps < 0) downBps = 0;
+                    if (upBps >= 0 && downBps >= 0)
+                    {
                     _netUpBps = upBps;
                     _netDownBps = downBps;
                     // kilobits/sec for the chart (bytes/sec * 8 / 1000).
                     Add(series, "net_up_kbps", "", upBps * 8.0 / 1000.0);
                     Add(series, "net_down_kbps", "", downBps * 8.0 / 1000.0);
+                    }
                 }
             }
             if (any)
@@ -337,7 +385,9 @@ namespace EightWest.Agent
                 _lastBytesSent = sent;
                 _lastBytesRecv = recv;
                 _lastNetAt = now;
+                _lastAdapters = identity;
             }
+            else { _lastBytesSent = _lastBytesRecv = -1; _lastNetAt = DateTime.MinValue; _lastAdapters = ""; }
         }
 
         // SMART disk health (1 = healthy, 0 = failure predicted) + temperatures (°C). WMI root\WMI is
@@ -540,6 +590,7 @@ namespace EightWest.Agent
 
         private static long SampleUptimeSecs()
         {
+            try { return (long)(GetTickCount64() / 1000); } catch { }
             try
             {
                 foreach (ManagementObject os in new ManagementObjectSearcher(
@@ -603,6 +654,7 @@ namespace EightWest.Agent
             if (_disposed) return;
             _disposed = true;
             try { _cpu?.Dispose(); } catch { }
+            try { _diskRead?.Dispose(); _diskWrite?.Dispose(); } catch { }
             _cpu = null;
         }
     }

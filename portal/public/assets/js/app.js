@@ -256,7 +256,7 @@
     setInterval(reconcileJobs, 6000);
   }
 
-  // Live metrics poller on the agent detail page (updates the Live card tiles in place).
+  // Visible live metrics over the existing WSS backend, with an honest HTTP fallback.
   function fmtPct(v) { return String(Math.round(v * 10) / 10); }
   function humanUptime(secs) {
     var s = Math.max(0, Math.floor(secs));
@@ -300,25 +300,146 @@
     if (f) {
       var hb = parseInt(box.getAttribute('data-heartbeat'), 10) || 60;
       var stale = false;
-      if (d.source === 'realtime') f.textContent = 'live';
+      if (d.source === 'realtime') {
+        stale = d.stale || d.sampled_age_secs == null;
+        f.textContent = !d.online ? 'Offline — last reading' : stale ? 'Stale — last reading' :
+          'Live · ' + humanAge(d.sampled_age_secs) + ' · ' + (d.metrics_interval || 60) + 's sampling';
+      }
       else if (d.source === 'snapshot' && d.sampled_age_secs != null) {
-        f.textContent = 'Updated ' + humanAge(d.sampled_age_secs);
         stale = d.sampled_age_secs > Math.max(60, hb) * 2.5;
+        f.textContent = (!d.online ? 'Offline · ' : stale ? 'Stale · ' : 'Last report · ') + humanAge(d.sampled_age_secs);
       } else f.textContent = '—';
       f.classList.toggle('mp-stale', stale);
     }
+    Object.keys(d.rates || {}).forEach(function (key) {
+      var target = box.querySelector('[data-rate="' + key + '"]');
+      if (target) target.textContent = metricValue(d.rates[key], key.indexOf('disk_') === 0 ? 'B/s' : 'kbps');
+    });
+    var times = box.querySelector('[data-live-time]');
+    if (times) times.textContent = 'Reading: ' + (d.sampled_at ? new Date(d.sampled_at * 1000).toLocaleString() : 'not reported') +
+      ' · Report received: ' + (d.received_at ? new Date(d.received_at * 1000).toLocaleString() : 'not reported');
+    var companionBox = document.querySelector('[data-companion-inventory]');
+    if (companionBox) {
+      var report = d.companion_inventory;
+      var installed = companionBox.querySelector('[data-companion-installed]');
+      var running = companionBox.querySelector('[data-companion-running]');
+      var reported = companionBox.querySelector('[data-companion-time]');
+      if (installed && report) installed.textContent = report.installed_version || 'Unavailable';
+      var versions = report && Array.isArray(report.running) ? report.running.map(function (r) { return r.version; }).filter(function (v) { return typeof v === 'string' && /^[0-9.]{1,24}$/.test(v); }) : [];
+      if (running) running.textContent = !d.stale && d.online && versions.length ? versions.filter(function (v, i) { return versions.indexOf(v) === i; }).join(', ') : 'Unknown — no fresh process report';
+      if (reported && report) {
+        var processTimes = (report.running || []).map(function (r) { return new Date(r.reported_at * 1000).toLocaleString(); });
+        reported.textContent = 'Installed checked: ' + (report.installed_checked_at ? new Date(report.installed_checked_at * 1000).toLocaleString() : 'unavailable') +
+          ' · Process report: ' + (processTimes.length ? processTimes.join(', ') : 'unavailable') +
+          ' · Received: ' + (d.received_at ? new Date(d.received_at * 1000).toLocaleString() : 'unavailable');
+      }
+    }
+  }
+  function metricValue(value, unit) {
+    if (typeof value !== 'number' || !isFinite(value)) return 'Unavailable';
+    if (unit === '%') return fmtPct(value) + '%';
+    if (unit === 'B/s') return value >= 1048576 ? (value / 1048576).toFixed(1) + ' MiB/s' :
+      value >= 1024 ? (value / 1024).toFixed(1) + ' KiB/s' : Math.round(value) + ' B/s';
+    if (unit === 'kbps') return value >= 1000 ? (value / 1000).toFixed(1) + ' Mbps' : value.toFixed(1) + ' kbps';
+    return String(value);
   }
   var liveBox = document.querySelector('[data-agent-live]');
   if (liveBox) {
     var liveId = liveBox.getAttribute('data-agent-live');
-    var pull = function () {
-      fetch('agent_live.php?id=' + liveId, { credentials: 'same-origin' })
-        .then(function (r) { return r.json(); })
-        .then(function (d) { if (!d.ok) return; renderLive(liveBox, d); })
-        .catch(function () {});
-    };
-    pull();
-    setInterval(pull, 7000);
+    var random = new Uint8Array(16); window.crypto.getRandomValues(random);
+    var viewer = Array.prototype.map.call(random, function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+    var liveTimer = null, liveSocket = null, liveAbort = null, liveGeneration = 0;
+    var liveVisible = true, versionVisible = false, pageLeaving = false, lastLive = null, lastAt = 0, sparkPoints = {};
+    var versionBox = document.querySelector('[data-companion-inventory]');
+    function visibleLive() { return !pageLeaving && !document.hidden &&
+      ((liveVisible && liveBox.getClientRects().length > 0) || (versionVisible && versionBox && versionBox.getClientRects().length > 0)); }
+    function showReading(d) {
+      lastLive = d; lastAt = Date.now(); renderLive(liveBox, d);
+      if (d.stale || d.source !== 'realtime' || !d.received_at) return;
+      var values = Object.assign({ cpu: d.cpu, mem: d.mem, disk_c: d.disk_c }, d.rates || {});
+      Object.keys(values).forEach(function (key) {
+        var value = values[key], svg = liveBox.querySelector('[data-spark="' + key + '"]');
+        if (!svg || typeof value !== 'number' || !isFinite(value)) return;
+        var points = sparkPoints[key] = sparkPoints[key] || [];
+        if (points.length && points[points.length - 1][0] >= d.received_at) return;
+        points.push([d.received_at, value]);
+        while (points.length > 90 || (points.length && d.received_at - points[0][0] > 180)) points.shift();
+        var max = key === 'cpu' || key === 'mem' || key === 'disk_c' ? 100 : Math.max(1, Math.max.apply(null, points.map(function (p) { return p[1]; })));
+        var from = d.received_at - 180, lines = [], line = [];
+        points.forEach(function (p, i) {
+          if (i && p[0] - points[i - 1][0] > Math.max(10, (d.metrics_interval || 60) * 2.5)) { if (line.length) lines.push(line); line = []; }
+          line.push(((p[0] - from) / 180 * 160).toFixed(1) + ',' + (31 - p[1] / max * 30).toFixed(1));
+        });
+        if (line.length) lines.push(line);
+        svg.innerHTML = lines.map(function (l) { return '<polyline points="' + l.join(' ') + '"/>'; }).join('');
+      });
+    }
+    function releaseLive() {
+      ++liveGeneration; clearTimeout(liveTimer);
+      if (liveAbort) { liveAbort.abort(); liveAbort = null; }
+      if (liveSocket) { var old = liveSocket; liveSocket = null; old.close(); }
+      fetch('agent_live.php?id=' + liveId + '&viewer=' + viewer + '&watch=0',
+        { credentials: 'same-origin', cache: 'no-store', keepalive: true }).catch(function () {});
+    }
+    function pullLive() {
+      if (!visibleLive() || liveSocket || liveAbort) return;
+      clearTimeout(liveTimer); liveTimer = null;
+      var generation = liveGeneration;
+      liveAbort = new AbortController();
+      fetch('agent_live.php?id=' + liveId + '&viewer=' + viewer + '&watch=1&stream=1',
+        { credentials: 'same-origin', cache: 'no-store', signal: liveAbort.signal })
+        .then(function (r) { if (r.status === 401 || r.status === 404) { releaseLive(); pageLeaving = true; throw new Error('view unavailable'); } return r.json(); })
+        .then(function (d) {
+          if (generation !== liveGeneration || !visibleLive() || !d.ok) return;
+          showReading(d);
+          if (!d.stream || !window.WebSocket) return;
+          var ws = liveSocket = new WebSocket(d.stream.url, 'milepost.v1');
+          ws.onopen = function () { if (generation === liveGeneration && visibleLive()) ws.send(JSON.stringify({ t: 'metrics_view', id: null, ts: Math.floor(Date.now() / 1000), ref: null, d: { ticket: d.stream.ticket } })); else ws.close(); };
+          ws.onmessage = function (event) {
+            if (generation !== liveGeneration || !visibleLive()) return;
+            var frame; try { frame = JSON.parse(event.data); } catch (error) { return; }
+            if (frame.t !== 'metrics_view') return;
+            var p = frame.d;
+            if (!p || !p.online) { if (lastLive) { lastLive.online = false; lastLive.stale = true; renderLive(liveBox, lastLive); } ws.close(); return; }
+            var received = p.received_at || p.last_metrics_ts, age = received ? Math.max(0, (p.server_time || Date.now() / 1000) - received) + Math.max(0, p.sample_duration_ms || 0) / 1000 : null;
+            var rates = { disk_read_bps: null, disk_write_bps: null, net_down_kbps: null, net_up_kbps: null };
+            (p.series || []).forEach(function (s) { if (s && Object.prototype.hasOwnProperty.call(rates, s.k) && s.i === '' && typeof s.v === 'number' && isFinite(s.v) && s.v >= 0) rates[s.k] = s.v; });
+            showReading({ source: 'realtime', online: true, cpu: p.cpu, mem: p.mem, disk_c: p.disk_c,
+              uptime_secs: p.uptime_secs, logged_user: p.logged_user || d.logged_user, rates: rates,
+              companion_inventory: p.companion_inventory,
+              received_at: received, sampled_at: p.sampled_at, sampled_age_secs: age,
+              metrics_interval: p.metrics_interval, stale: age === null || age > Math.max(10, (p.metrics_interval || 60) * 2.5) });
+          };
+          ws.onclose = function (event) {
+            if (liveSocket === ws) liveSocket = null;
+            if (generation === liveGeneration && visibleLive()) { clearTimeout(liveTimer); liveTimer = setTimeout(pullLive, event.code === 1000 && event.reason === 'renew portal authorization' ? 0 : 7000); }
+          };
+          ws.onerror = function () { ws.close(); };
+        }).catch(function () { if (generation === liveGeneration && visibleLive() && lastLive) { lastLive.stale = true; renderLive(liveBox, lastLive); } })
+        .finally(function () {
+          if (generation !== liveGeneration) return;
+          liveAbort = null;
+          if (!liveSocket && visibleLive()) { clearTimeout(liveTimer); liveTimer = setTimeout(pullLive, 7000); }
+        });
+    }
+    document.addEventListener('visibilitychange', function () { if (visibleLive()) pullLive(); else releaseLive(); });
+    window.addEventListener('pagehide', function () { pageLeaving = true; releaseLive(); });
+    window.addEventListener('pageshow', function () { pageLeaving = false; pullLive(); });
+    if (window.IntersectionObserver) {
+      var metricObserver = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) { if (entry.target === liveBox) liveVisible = entry.isIntersecting; else versionVisible = entry.isIntersecting; });
+      if (visibleLive()) pullLive(); else releaseLive();
+      });
+      metricObserver.observe(liveBox); if (versionBox) metricObserver.observe(versionBox);
+    }
+    setInterval(function () {
+      if (!lastLive || !visibleLive()) return;
+      var d = Object.assign({}, lastLive);
+      d.sampled_age_secs = lastLive.sampled_age_secs == null ? null : lastLive.sampled_age_secs + (Date.now() - lastAt) / 1000;
+      d.stale = lastLive.stale || d.sampled_age_secs == null || d.sampled_age_secs > Math.max(10, (d.metrics_interval || 60) * 2.5);
+      renderLive(liveBox, d); // Age the reading only; never invent a metric sample.
+    }, 1000);
+    pullLive();
   }
 
   // Performance history chart on the agent detail page (dependency-free SVG line chart).
@@ -334,7 +455,9 @@
     var legendEl  = chartCard.querySelector('[data-chart-legend]');
     var extrasEl  = chartCard.querySelector('[data-chart-extras]');
     var emptyEl   = chartCard.querySelector('[data-chart-empty]');
-    var rangeBtns = chartCard.querySelectorAll('.mp-range button');
+    var rangeBtns = chartCard.querySelectorAll('[data-range]');
+    var familyBtns = chartCard.querySelectorAll('[data-family]');
+    var curFamily = 'usage', hiddenSeries = {}, chartData = null;
     var curRange  = '24h';
     var reqSeq    = 0; // drop out-of-order responses when the range is switched quickly
     var DISK_PALETTE = ['var(--green)', 'var(--blue-light)', 'var(--red)', 'var(--slate)', 'var(--amber)'];
@@ -358,17 +481,18 @@
     function hasPct(series) { return series.some(function (it) { return it.s.points && it.s.points.length; }); }
 
     function buildSvg(d, series) {
-      var W = 720, H = 220, padL = 30, padR = 10, padT = 10, padB = 22;
+      var W = 720, H = 220, padL = 76, padR = 10, padT = 10, padB = 22;
       var plotW = W - padL - padR, plotH = H - padT - padB;
-      var from = d.from, now = Math.floor(Date.now() / 1000);
+      var from = d.from, now = d.server_time || Math.floor(Date.now() / 1000);
+      var maximum = d.unit && d.unit !== '%' ? Math.max(1, Math.max.apply(null, series.reduce(function (all, it) { return all.concat((it.s.points || []).map(function (pt) { return pt[1]; })); }, []))) : 100;
       var span = Math.max(1, now - from);
       function x(ts) { return padL + ((ts - from) / span) * plotW; }
-      function y(v) { return padT + (1 - Math.max(0, Math.min(100, v)) / 100) * plotH; }
+      function y(v) { return padT + (1 - Math.max(0, Math.min(maximum, v)) / maximum) * plotH; }
       var p = ['<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Performance history">'];
-      [0, 25, 50, 75, 100].forEach(function (g) {
+      [0, .25, .5, .75, 1].map(function (fraction) { return maximum * fraction; }).forEach(function (g) {
         var yy = y(g).toFixed(1);
         p.push('<line class="mp-grid" x1="' + padL + '" y1="' + yy + '" x2="' + (W - padR) + '" y2="' + yy + '"/>');
-        p.push('<text class="mp-axis" x="' + (padL - 4) + '" y="' + (y(g) + 3).toFixed(1) + '" text-anchor="end">' + g + '</text>');
+        p.push('<text class="mp-axis" x="' + (padL - 4) + '" y="' + (y(g) + 3).toFixed(1) + '" text-anchor="end">' + metricValue(g, d.unit || '%') + '</text>');
       });
       var ticks = 4;
       for (var i = 0; i <= ticks; i++) {
@@ -378,6 +502,7 @@
       }
       // Colors come from a fixed client-side palette (never server strings) so this innerHTML is safe.
       series.forEach(function (it) {
+        if (hiddenSeries[it.s.key + '|' + it.s.instance]) return;
         var pts = it.s.points || [];
         if (!pts.length) return;
         if (pts.length === 1) {
@@ -399,9 +524,12 @@
       series.forEach(function (it) {
         var pts = it.s.points || [];
         var last = pts.length ? pts[pts.length - 1][1] : null;
-        var span = document.createElement('span'); span.className = 'mp-leg';
+        var span = document.createElement('button'); span.className = 'mp-leg'; span.type = 'button';
+        var identity = it.s.key + '|' + it.s.instance;
+        span.setAttribute('aria-pressed', hiddenSeries[identity] ? 'false' : 'true');
+        span.onclick = function () { hiddenSeries[identity] = !hiddenSeries[identity]; renderLegend(series); canvas.innerHTML = buildSvg(chartData, series); };
         var dot = document.createElement('span'); dot.className = 'dot'; dot.style.background = it.color;
-        var b = document.createElement('b'); b.textContent = (last === null ? '—' : fmtPct(last) + '%');
+        var b = document.createElement('b'); b.textContent = metricValue(last, it.s.unit || '%');
         span.appendChild(dot);
         span.appendChild(document.createTextNode(' ' + it.s.label + ' '));
         span.appendChild(b);
@@ -427,9 +555,9 @@
       latest.forEach(function (l) { (by[l.key] = by[l.key] || []).push(l); });
       var chips = [];
       if (by.net_down_kbps || by.net_up_kbps) {
-        var down = by.net_down_kbps ? by.net_down_kbps[0].value : 0;
-        var up = by.net_up_kbps ? by.net_up_kbps[0].value : 0;
-        chips.push(chip('Network', '↓ ' + fmtRate(down) + '   ↑ ' + fmtRate(up)));
+        var down = by.net_down_kbps ? by.net_down_kbps[0].value : null;
+        var up = by.net_up_kbps ? by.net_up_kbps[0].value : null;
+        chips.push(chip('Network', '↓ ' + metricValue(down, 'kbps') + '   ↑ ' + metricValue(up, 'kbps')));
       }
       (by.disk_free_gb || []).forEach(function (d) {
         chips.push(chip('Disk ' + d.instance + ' free', fmtGb(d.value)));
@@ -448,13 +576,15 @@
     }
 
     function loadChart() {
+      if (document.hidden || !chartCard.getClientRects().length) return;
       var myReq = ++reqSeq;
       fetch((histSrc !== '' ? histSrc + '?range=' + curRange
-                            : 'metrics_history.php?id=' + histId + '&range=' + curRange),
+                            : 'metrics_history.php?id=' + histId + '&range=' + curRange + '&metric=' + curFamily),
             { credentials: 'same-origin' })
         .then(function (r) { return r.json(); })
         .then(function (d) {
           if (myReq !== reqSeq || !d || !d.ok) return; // ignore stale/out-of-order responses
+          chartData = d;
           var series = colorize(d.pct);
           var anyPct = hasPct(series);
           var anyLatest = d.latest && d.latest.length;
@@ -468,8 +598,16 @@
           renderLegend(series);
           canvas.innerHTML = anyPct ? buildSvg(d, series) : '';
           renderExtras(d.latest);
+          var caption = chartCard.querySelector('[data-chart-caption]');
+          if (caption) caption.textContent = 'Historical averages · ' + d.bucket_secs + 's per point · ' + (d.unit || '%') + '. Select a legend line to show or hide it.';
         }).catch(function () {});
     }
+    familyBtns.forEach(function (button) { button.addEventListener('click', function () {
+      curFamily = button.getAttribute('data-family');
+      familyBtns.forEach(function (b) { b.classList.toggle('active', b === button); b.setAttribute('aria-pressed', b === button ? 'true' : 'false'); });
+      loadChart();
+    }); });
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) loadChart(); else ++reqSeq; });
     for (var bi = 0; bi < rangeBtns.length; bi++) {
       rangeBtns[bi].addEventListener('click', function (ev) {
         var b = ev.currentTarget;
