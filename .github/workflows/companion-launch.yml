@@ -17,6 +17,7 @@ on:
       - 'agent/EightWestAgent/DesktopPairingProtocol.cs'
       - 'agent/EightWestAgent/DesktopPairingIdentity.cs'
       - 'agent/EightWestAgent/DesktopPairingDiagnostics.cs'
+      - 'agent/EightWestAgent/CompanionUpdate*.cs'
       - 'agent/installer/**'
       - 'agent/Test-MilepostMsi.ps1'
       - '.github/workflows/companion-launch.yml'
@@ -35,6 +36,7 @@ on:
       - 'agent/EightWestAgent/DesktopPairingProtocol.cs'
       - 'agent/EightWestAgent/DesktopPairingIdentity.cs'
       - 'agent/EightWestAgent/DesktopPairingDiagnostics.cs'
+      - 'agent/EightWestAgent/CompanionUpdate*.cs'
       - 'agent/installer/**'
       - 'agent/Test-MilepostMsi.ps1'
       - '.github/workflows/companion-launch.yml'
@@ -106,3 +108,9 @@ jobs:
         run: |
           ./agent/installer/tests/Test-InstallerArchitecture.ps1
           if ($LASTEXITCODE -ne 0) { throw 'MSI inspection failed' }
+      - name: Exercise SYSTEM Companion maintenance and transactional rollback
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./agent/installer/tests/Invoke-CompanionUpdateCloseTest.ps1 -AgentExe ./agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe -OutputDirectory "$env:RUNNER_TEMP/companion-update-close"
+          if ($LASTEXITCODE -ne 0) { throw 'Companion maintenance runtime proof failed' }
