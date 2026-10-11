@@ -13,6 +13,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/realtime.php';
+require_once __DIR__ . '/../lib/inventory.php';
 enforce_https();
 if (!current_user()) json_err('Unauthorized', 401);
 
@@ -31,7 +32,20 @@ $ms->execute([$id]);
 $snap = $ms->fetch();
 
 // Live presence (self-guards; returns null when rt disabled / backend down / timeout).
-$live = rt_enabled() ? rt_presence_one($id, tenant_effective()) : null;
+$tab = (string)($_GET['viewer'] ?? '');
+$viewer = preg_match('/^[a-f0-9]{32}$/D', $tab) === 1
+    ? hash('sha256', session_id() . ':' . $id . ':' . $tab) : null;
+$watch = ($_GET['watch'] ?? '') === '1';
+// Release the PHP session lock before network I/O so this view never blocks another tab.
+session_write_close();
+$live = rt_enabled() ? rt_presence_one($id, tenant_effective(), $viewer, $watch) : null;
+$stream = null;
+if (($_GET['stream'] ?? '') === '1' && $watch && !empty($live['online']) && rt_metrics_ws_url() !== '') {
+    $ticket = rt_call('POST', '/internal/viewer-open', ['agent_id'=>$id, 'tenant_id'=>tenant_require()]);
+    if (!empty($ticket['ok']) && is_string($ticket['ticket'] ?? null))
+        $stream = ['url'=>rt_metrics_ws_url(), 'ticket'=>$ticket['ticket']];
+}
+header('Cache-Control: no-store');
 
 if ($live && !empty($live['online'])) {
     $source     = 'realtime';
@@ -43,7 +57,7 @@ if ($live && !empty($live['online'])) {
     $loggedUser = ($a['last_user'] !== '') ? $a['last_user'] : null;
 } elseif ($snap) {
     $source     = 'snapshot';
-    $online     = agent_is_online($a);
+    $online     = $live !== null ? !empty($live['online']) : agent_is_online($a);
     $cpu        = $snap['cpu']    !== null ? (float)$snap['cpu']    : null;
     $mem        = $snap['mem']    !== null ? (float)$snap['mem']    : null;
     $diskC      = $snap['disk_c'] !== null ? (float)$snap['disk_c'] : null;
@@ -51,7 +65,7 @@ if ($live && !empty($live['online'])) {
     $loggedUser = ($snap['logged_user'] !== '') ? $snap['logged_user'] : null;
 } else {
     $source     = 'none';
-    $online     = agent_is_online($a);
+    $online     = $live !== null ? !empty($live['online']) : agent_is_online($a);
     $cpu        = null;
     $mem        = null;
     $diskC      = null;
@@ -61,11 +75,21 @@ if ($live && !empty($live['online'])) {
 
 $lastSeen = time_ago($a['last_seen_at']);
 
-// Freshness clock is always derived from the snapshot's sampled_at (DATETIME, treated as UTC),
-// never from the realtime payload's last_metrics_ts (epoch) — a single, well-defined age source.
-$age = ($snap && !empty($snap['sampled_at']))
-    ? max(0, time() - strtotime($snap['sampled_at'] . ' UTC'))
-    : null;
+$receivedAt = $source === 'realtime' ? ($live['received_at'] ?? $live['last_metrics_ts'] ?? null)
+    : (($snap && !empty($snap['sampled_at'])) ? strtotime($snap['sampled_at'] . ' UTC') : null);
+$sampledAt = $source === 'realtime' ? ($live['sampled_at'] ?? null) : null;
+$age = is_numeric($receivedAt) ? max(0, time() - (int)$receivedAt) : null;
+if ($age !== null && $source === 'realtime') $age += max(0, (int)($live['sample_duration_ms'] ?? 0)) / 1000;
+$interval = $source === 'realtime' ? max(2, (int)($live['metrics_interval'] ?? 60)) : null;
+$stale = $age === null || $age > ($source === 'realtime' ? max(10, ($interval ?? 60) * 2.5) : max(60, (int)$a['heartbeat_secs']) * 2.5);
+$rates = ['disk_read_bps'=>null,'disk_write_bps'=>null,'net_up_kbps'=>null,'net_down_kbps'=>null];
+foreach (($source === 'realtime' ? ($live['series'] ?? []) : []) as $reading) {
+    if (is_array($reading) && array_key_exists($reading['k'] ?? '', $rates)
+        && ($reading['i'] ?? '') === '' && is_numeric($reading['v'] ?? null)) {
+        $v = (float)$reading['v'];
+        if (is_finite($v) && $v >= 0) $rates[$reading['k']] = $v;
+    }
+}
 
 json_out([
     'ok'              => true,
@@ -79,4 +103,12 @@ json_out([
     'logged_user'     => $loggedUser,
     'last_seen'       => $lastSeen,
     'sampled_age_secs'=> $age,
+    'sampled_at'      => $sampledAt,
+    'received_at'     => $receivedAt,
+    'server_time'     => time(),
+    'metrics_interval'=> $interval,
+    'stale'           => $stale,
+    'rates'           => $rates,
+    'stream'          => $stream,
+    'companion_inventory' => $source === 'realtime' ? mp_companion_inventory_normalize($live['companion_inventory'] ?? null) : null,
 ]);

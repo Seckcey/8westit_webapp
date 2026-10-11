@@ -58,7 +58,7 @@ function telemetry_prune_cutoffs(int $nowTs, ?array $cfg = null): array
 /** The ordered chart ranges the UI offers (short → long). */
 function telemetry_ranges(): array
 {
-    return ['6h', '24h', '7d', '30d', '90d'];
+    return ['1h', '6h', '24h', '7d', '30d', '90d'];
 }
 
 /**
@@ -70,6 +70,7 @@ function telemetry_ranges(): array
 function telemetry_source_for_range(string $range): ?array
 {
     switch ($range) {
+        case '1h':  return ['source' => 'raw',    'window_secs' => 3600,       'bucket_secs' => 60];
         case '6h':  return ['source' => 'raw',    'window_secs' => 6 * 3600,   'bucket_secs' => 300];
         case '24h': return ['source' => 'raw',    'window_secs' => 24 * 3600,  'bucket_secs' => 900];
         case '7d':  return ['source' => 'raw',    'window_secs' => 7 * 86400,  'bucket_secs' => 7200];

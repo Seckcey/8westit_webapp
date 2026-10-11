@@ -24,6 +24,7 @@ class LiveStore {
     // agentId -> { online, last_metrics_ts, cpu, mem, disk_c, uptime_secs,
     //              logged_user, local_ip, last_user, last_snapshot_at }
     this.presence = new Map();
+    this.listeners = new Set();
 
     this.db = null;
     this._initSqlite();
@@ -98,6 +99,9 @@ class LiveStore {
   /** Mark an agent online (on welcome). tenantId (T-5) is the portal-verified tenant, or null. */
   setOnline(agentId, tenantId = null) {
     const ent = this.presence.get(agentId) || {};
+    // A new authenticated socket has not sampled yet. Do not re-label its predecessor's data.
+    for (const key of ['cpu','mem','disk_c','uptime_secs','sampled_at','sample_duration_ms','last_metrics_ts','series','companion_inventory']) delete ent[key];
+    ent.logged_user = '';
     ent.online = true;
     ent.last_snapshot_at = ent.last_snapshot_at || 0;
     if (Number.isInteger(tenantId) && tenantId > 0) ent.tenant_id = tenantId;
@@ -126,10 +130,11 @@ class LiveStore {
     ent.online = true;
     if (Number.isInteger(tenantId) && tenantId > 0) ent.tenant_id = tenantId;
     ent.last_metrics_ts = Math.floor(this.now() / 1000);
-    if (m.cpu !== undefined) ent.cpu = m.cpu;
-    if (m.mem !== undefined) ent.mem = m.mem;
-    if (m.disk_c !== undefined) ent.disk_c = m.disk_c;
-    if (m.uptime_secs !== undefined) ent.uptime_secs = m.uptime_secs;
+    ent.sampled_at = Number.isInteger(m.sampled_at) && m.sampled_at > 0 ? m.sampled_at : null;
+    ent.sample_duration_ms = Number.isSafeInteger(m.sample_duration_ms) && m.sample_duration_ms >= 0 ? m.sample_duration_ms : null;
+    // A missing reading in a new frame is unavailable; never carry it forward as current.
+    for (const key of ['cpu', 'mem', 'disk_c', 'uptime_secs'])
+      ent[key] = typeof m[key] === 'number' && Number.isFinite(m[key]) && m[key] >= 0 ? m[key] : null;
     if (m.logged_user !== undefined) {
       ent.logged_user = m.logged_user;
       ent.last_user = m.logged_user;
@@ -138,8 +143,22 @@ class LiveStore {
     // Phase 2: the wider metric set rides a generic `series` array ([{k,i,v},...]). The backend
     // carries it opaquely — latest-only, in memory (lossy, never cached to SQLite) — and forwards
     // it in the throttled snapshot so the portal can append each tuple to the time-series store.
-    if (Array.isArray(m.series)) ent.series = m.series;
+    ent.series = Array.isArray(m.series) ? m.series.slice(0, 512) : undefined;
+    ent.companion_inventory = null;
+    const companion = m.companion_inventory;
+    const version = (v) => typeof v === 'string' && /^\d{1,5}\.\d{1,5}\.\d{1,5}(\.\d{1,5})?$/.test(v) ? v : null;
+    const stamp = (v) => Number.isSafeInteger(v) && v > 0 ? v : null;
+    if (companion && companion.schema === 'milepost.companion_inventory.v1') {
+      const running = Array.isArray(companion.running) ? companion.running.slice(0, 64).filter((r) => r &&
+        version(r.version) && stamp(r.reported_at) && Number.isInteger(r.windows_session) && r.windows_session > 0)
+        .map((r) => ({ version: r.version, reported_at: r.reported_at, windows_session: r.windows_session })) : [];
+      ent.companion_inventory = { schema: companion.schema, installed_version: version(companion.installed_version),
+        installed_checked_at: stamp(companion.installed_checked_at), collected_at: stamp(companion.collected_at),
+        running_state: running.length ? 'reported' : 'unknown', running };
+    }
     this.presence.set(agentId, ent);
+
+    for (const listener of this.listeners) listener(agentId);
 
     if (this.db) {
       try {
@@ -197,6 +216,13 @@ class LiveStore {
           mem: ent.mem ?? null,
           disk_c: ent.disk_c ?? null,
           uptime_secs: ent.uptime_secs ?? null,
+          sampled_at: ent.sampled_at ?? null,
+          sample_duration_ms: ent.sample_duration_ms ?? null,
+          received_at: ent.last_metrics_ts || null,
+          series: ent.series || [],
+          logged_user: ent.logged_user || '',
+          companion_inventory: ent.companion_inventory || null,
+          server_time: Math.floor(this.now() / 1000),
         };
       }
     }
@@ -221,11 +247,12 @@ class LiveStore {
       // unknown (pre-T-5 portal identity) — the portal tolerates that while tenancy is 'single'.
       const claim = Number.isInteger(ent.tenant_id) && ent.tenant_id > 0
         ? { tenant_id: ent.tenant_id } : {};
-      if (ent.online) {
+      if (ent.online && ent.last_metrics_ts && ent.last_snapshot_metrics_ts !== ent.last_metrics_ts) {
         items.push({
           agent_id: agentId,
           online: true,
           ...claim,
+          received_at: ent.last_metrics_ts,
           local_ip: ent.local_ip || '',
           last_user: ent.last_user || '',
           cpu: ent.cpu ?? null,
@@ -237,6 +264,7 @@ class LiveStore {
           ...(Array.isArray(ent.series) && ent.series.length ? { series: ent.series } : {}),
         });
         ent.last_snapshot_at = nowSec;
+        ent.last_snapshot_metrics_ts = ent.last_metrics_ts;
       } else if (ent.pendingOffline) {
         items.push({ agent_id: agentId, online: false, ...claim });
         ent.last_snapshot_at = nowSec;
@@ -252,6 +280,7 @@ class LiveStore {
     ent.online = false;
     ent.pendingOffline = true;
     this.presence.set(agentId, ent);
+    for (const listener of this.listeners) listener(agentId);
   }
 
   // ── Result outbox (SQLite ring; survives backend restart) ───────────────

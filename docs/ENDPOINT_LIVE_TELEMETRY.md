@@ -1,0 +1,108 @@
+# Live usage and Companion versions
+
+This source change covers LOCAL-877371b6-968f-46f9-af76-9f1cd6055440 and
+LOCAL-c28967d6-2483-425b-8037-6f1acacbb7df. Source checks and unsigned builds do not prove
+deployment, signing, installation, customer delivery, or physical endpoint acceptance.
+The combined release owner integrates the frozen Cua PR #694 first, then this dependent
+endpoint change, and owns the final package and release sequence. No schema migration is needed.
+
+## What people see
+
+The Windows computer page keeps current CPU, memory and disk space readings in place and adds
+disk read/write activity and network upload/download rates. Space used and disk activity are
+different measurements. Disk rates use B/s, KiB/s or MiB/s; network rates use decimal kbps or
+Mbps. Missing readings show Unavailable. Sparklines contain actual received samples from the
+last three minutes, with gaps for interrupted collection. A timer ages labels only; it never
+creates a new reading or adds history. Reading time comes from the endpoint when supported;
+report receipt time comes from the backend. Device clock differences do not establish freshness.
+New agents also report monotonic collection duration; delayed collection is charged to displayed
+sample age so a slow sensor pass cannot make older usage values appear newly sampled.
+
+Performance history has usage, disk activity and network choices, per-line visibility toggles,
+and 1h/6h/24h/7d/30d/90d ranges. The 1h view has minute buckets; longer ranges retain the existing
+raw/hourly/daily resolution and retention. Charts show historical averages in the selected unit.
+New disk activity history starts when supported agents report it; existing records are preserved.
+Durable snapshots remain approximately once a minute, independent of faster live viewing.
+Snapshots use the actual WSS frame receipt time, and an unchanged cached frame is not appended
+again as a new history sample. The existing online/offline presence writer is retained.
+
+## Existing transport and visible-view lifecycle
+
+The agent continues using the existing `milepost.v1` WSS connection. Updated Windows agents
+advertise `min_metrics_interval: 2` in hello and accept a two-second cadence only while somebody
+is viewing their usage or Companion inventory. Other agents retain their five-second minimum.
+No Agent, Companion, installer or offered-package version is changed by this PR. Actual sampling
+and network delay can exceed the requested interval: two seconds is a requested cadence, not a
+guaranteed end-to-end delivery time or evidence of customer acceptance.
+
+The browser uses the same configured WSS route with `?view=metrics`, the same reverse proxy and
+subprotocol, and the normal envelope `{t,id,ts,ref,d}`. After the existing signed-in portal
+device/tenant check, `agent_live.php?stream=1&watch=1&viewer=<32-hex tab id>` calls the existing
+service-signed backend transport at `POST /internal/viewer-open` with positive `agent_id` and
+`tenant_id`. The backend checks the currently authenticated agent/tenant pair and returns an
+opaque one-use ticket. The browser sends `metrics_view` with `d.ticket` as its first frame.
+No ticket, bearer or secret appears in the WSS URL or logs. This route only reads metrics and
+cannot dispatch commands, control a screen, create a pairing or change device grants.
+
+Tickets expire after ten seconds. A connected viewer expires after thirty seconds and must
+obtain a new ticket through the current portal authorization check. Real metrics frames are
+pushed directly from the existing latest-value store; slow viewers drop intermediate frames
+instead of building a queue. Multiple viewers share the agent cadence. Hiding the browser tab,
+scrolling both live/inventory sections out of view, or leaving the page closes its socket and
+releases its tab lease. The last viewer's release restores the configured default cadence.
+Crashed HTTP fallback leases expire after fifteen seconds and the five-second sweep restores
+cadence within another five seconds. Browser sockets have a thirty-second absolute lifetime.
+The new viewer sweep is stopped with the backend; no desktop preview/server/container is needed.
+
+If the backend is older, unavailable or rejects a WSS connection, the browser uses the existing
+seven-second HTTP fallback. Each request rechecks portal authorization. A snapshot, offline
+device, missing sample, stale sample and reconnect are distinct states. Hidden views stop
+requests; requests do not overlap, and late responses from a released view are discarded.
+An explicit backend offline result takes precedence over the portal's last-seen estimate.
+The page allows only the existing configured WSS origin through its existing CSP seam.
+
+Linux and Mac collectors currently use separate authenticated native telemetry at sixty-second
+intervals (`agent-linux/telemetry.go`, `agent-mac/native_telemetry.go`). Their native summaries,
+history and missing-reading states are retained. They do not advertise this Windows WSS fast
+cadence, and this change does not manufacture fast samples or Companion versions for them.
+
+## Installed versus running Companion
+
+`companion_inventory` is an optional `milepost.companion_inventory.v1` section in Windows
+inventory and live metrics. `installed_version` is file-version metadata read at the existing
+installed Companion path, checked at most once per minute. It is separate from Agent version,
+latest/offered installer version, and a process report. Missing or unreadable metadata is unknown.
+
+The actual running Companion reads its own loaded assembly version and sends a strict
+`companion_report` through the existing authenticated pairing pipe once per minute, including
+idle/unpaired operation. The broker keeps the existing signed-file/path peer verification and
+actual pipe-token identity checks. It binds the report to the kernel client PID, process start,
+Windows session and user/logon identity before caching it. The report cannot mint a pairing,
+return credentials, extend the pairing throttle, or execute work. Its failure cannot change the
+sign-in/control flow. The timer is stopped and disposed during Companion exit.
+
+The Agent verifies the same process still exists with the same start/session before including
+its loaded version. Reports expire after 150 seconds measured with a monotonic clock; access
+failure, restart, PID reuse, exit or missing report yields unknown. SID/logon identity stays in
+the private endpoint cache. Only loaded version, Windows session number and report timestamp
+leave in the bounded `running` array. Installed-check, process-report, collection and server
+receipt times retain their separate meanings. Multiple logged-in sessions may report different
+loaded versions after an update. An installed file version never fills an absent process report.
+
+Inventory is a historical report: initial HTML labels a running version as Last reported.
+Current running state requires a fresh live report. Older endpoints explicitly show that
+Companion inventory has not been reported. Neither registry metadata nor hostname similarity
+is used to infer an actual running version.
+
+## Validation and delivery boundary
+
+Affected existing fixtures cover viewer tenant/signature/one-use boundaries, multi-view release,
+old-agent cadence, expiration, read-only routing, backpressure, real timestamps, unavailable
+gauges, reconnect data separation, private identity removal, installed/running distinction,
+browser hide/age lifecycle, and strict pipe report/pair shapes. Existing Agent, Companion and
+peer projects compile without changing their project/version/build definitions.
+
+The release still needs normal exact-head CI and coordinator review after #694 integration,
+the combined backend/package release, and Frankie's package creator/customer delivery and
+endpoint update testing. No production command, device push/install, signing, new backup,
+Downloads copy, held blue indicator, Cua engine change, or held security change is part of this PR.

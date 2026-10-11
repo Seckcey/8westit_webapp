@@ -51,6 +51,7 @@ t('C: config raw cutoff honored (now - 7d)', $cuts7['raw'] === gmdate('Y-m-d H:i
 t('C: known exact value', $cuts['raw'] === '2026-06-01 00:00:00');
 
 /* ── D. Range → storage source (the rollup tables finally get consumers) ─────────────────── */
+t('D: 1h reads minute buckets', telemetry_source_for_range('1h') === ['source'=>'raw', 'window_secs'=>3600, 'bucket_secs'=>60]);
 t('D: 6h reads raw',  telemetry_source_for_range('6h')  === ['source' => 'raw', 'window_secs' => 21600,  'bucket_secs' => 300]);
 t('D: 24h reads raw', telemetry_source_for_range('24h') === ['source' => 'raw', 'window_secs' => 86400,  'bucket_secs' => 900]);
 t('D: 7d reads raw',  telemetry_source_for_range('7d')  === ['source' => 'raw', 'window_secs' => 604800, 'bucket_secs' => 7200]);
@@ -63,7 +64,7 @@ t('D: empty range returns null', telemetry_source_for_range('') === null);
 
 /* ── E. Range list ⇄ resolver lockstep + every raw range fits inside raw retention ───────── */
 $ranges = telemetry_ranges();
-t('E: ranges are the five short→long', $ranges === ['6h', '24h', '7d', '30d', '90d']);
+t('E: ranges include the one-hour detail view then existing longer ranges', $ranges === ['1h', '6h', '24h', '7d', '30d', '90d']);
 $allResolve = true; $rawFits = true;
 foreach ($ranges as $rg) {
     $s = telemetry_source_for_range($rg);

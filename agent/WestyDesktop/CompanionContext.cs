@@ -32,6 +32,8 @@ namespace EightWest.Desktop
         private readonly System.Windows.Forms.Timer launchTimer = new System.Windows.Forms.Timer { Interval = 200 };
         private readonly System.Windows.Forms.Timer connectionTimer = new System.Windows.Forms.Timer { Interval = 5000 };
         private bool connectionPolling;
+        private readonly System.Windows.Forms.Timer inventoryTimer = new System.Windows.Forms.Timer { Interval = 60000 };
+        private bool inventoryReporting;
         private WebView2 web;
         private bool connected, polling, exiting, checkingLease, connecting, chatFailed;
         private bool desktopActionInFlight;
@@ -87,6 +89,14 @@ namespace EightWest.Desktop
             shellTimer.Tick += async (s, e) => await PollTerminal(); shellTimer.Start();
             launchTimer.Tick += (s, e) => { if (instance.TakeShowRequest()) ShowChat(); }; launchTimer.Start();
             connectionTimer.Tick += async (s, e) => await CheckConnection(); connectionTimer.Start();
+            inventoryTimer.Tick += async (s, e) =>
+            {
+                if (exiting || connecting || inventoryReporting || shutdown.IsCancellationRequested) return;
+                inventoryReporting = true;
+                try { await CompanionInventoryReport.Send(shutdown.Token); }
+                finally { inventoryReporting = false; }
+            };
+            inventoryTimer.Start();
             if (show) ShowChat();
             // Every launch, including the hidden --background logon start, makes one ordinary
             // Connect through the agent broker, exactly as the button does. Only the person's
@@ -627,6 +637,7 @@ namespace EightWest.Desktop
         }
         protected override void ExitThreadCore()
         {
+            inventoryTimer.Stop(); inventoryTimer.Dispose();
             exiting = true; Stop("companion_closed"); shutdown.Cancel();
             cuaCleanup.GetAwaiter().GetResult(); // bounded end_session/EOF before the UI thread exits
             terminal.Dispose(); timer.Stop(); timer.Dispose();

@@ -26,6 +26,28 @@ const MP_INVENTORY_MAX_LOAD = 1_000_000;
 const MP_INVENTORY_MAX_MEMORY_BYTES = 1_152_921_504_606_846_976; // 1 EiB, safely below PHP_INT_MAX.
 const MP_INVENTORY_MAX_HEALTH_COUNT = 1_000_000;
 
+/** Optional, endpoint-reported Companion versions; an installed file never proves a running version. */
+function mp_companion_inventory_normalize(mixed $value): ?array
+{
+    if (!is_array($value) || ($value['schema'] ?? null) !== 'milepost.companion_inventory.v1') return null;
+    $version = static fn(mixed $v): ?string => is_string($v)
+        && preg_match('/^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(\.[0-9]{1,5})?$/D', $v) === 1 ? $v : null;
+    $stamp = static fn(mixed $v): ?int => is_int($v) && $v > 0 && $v <= 253402300799 ? $v : null;
+    $running = [];
+    foreach (array_slice(is_array($value['running'] ?? null) ? $value['running'] : [], 0, 64) as $item) {
+        if (!is_array($item)) continue;
+        $v = $version($item['version'] ?? null); $at = $stamp($item['reported_at'] ?? null);
+        $session = $item['windows_session'] ?? null;
+        if ($v !== null && $at !== null && is_int($session) && $session > 0)
+            $running[] = ['version'=>$v, 'reported_at'=>$at, 'windows_session'=>$session];
+    }
+    return ['schema'=>'milepost.companion_inventory.v1',
+        'installed_version'=>$version($value['installed_version'] ?? null),
+        'installed_checked_at'=>$stamp($value['installed_checked_at'] ?? null),
+        'collected_at'=>$stamp($value['collected_at'] ?? null),
+        'running_state'=>$running === [] ? 'unknown' : 'reported', 'running'=>$running];
+}
+
 /** @return array<int,string> */
 function mp_linux_health_status_codes(): array
 {
@@ -365,6 +387,8 @@ function mp_inventory_normalize(
         ),
     ];
     $clock = mp_computer_clock_normalize($data['computer_clock'] ?? null);
+    $companion = mp_companion_inventory_normalize($data['companion_inventory'] ?? null);
+    if ($companion !== null && $platform === 'windows') $out['companion_inventory'] = $companion;
     if ($clock !== null) $out['computer_clock'] = $clock;
     if (($data['schema'] ?? null) === 'milepost.inventory.v1') $out = ['schema' => 'milepost.inventory.v1'] + $out;
     if (array_key_exists('linux_health', $data)) {

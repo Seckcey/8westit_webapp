@@ -18,6 +18,8 @@
  */
 
 const http = require('http');
+const crypto = require('crypto');
+const protocol = require('./protocol');
 const { WebSocketServer } = require('ws');
 
 const { loadDotEnv, buildConfig, validateConfig } = require('./config');
@@ -47,6 +49,52 @@ function createServer(overrides = {}) {
   const hub = new ConnectionHub(log);
   const nonceStore = new serviceSign.NonceStore(cfg.SERVICE_REPLAY_WINDOW_SECS);
   const terminal = new TerminalManager({ cfg, log, hub });
+  const viewerTickets = new Map();
+  const viewers = new Set();
+  const viewerSockets = new Set();
+  function viewerPayload(agentId, tenantId) {
+    const conn = hub.current(agentId);
+    if (!conn || conn.state !== 'online' || conn.tenantId !== tenantId) return { online: false, metrics_interval: null };
+    const data = store.getPresence([agentId], tenantId)[agentId];
+    return { ...data, metrics_interval: data.online && conn ? conn.metricsInterval : null };
+  }
+  store.listeners.add((agentId) => {
+    for (const view of viewers) if (view.agentId === agentId && view.ws.readyState === 1 &&
+        view.ws.bufferedAmount <= cfg.WS_BUFFER_HIGH_WATER) {
+      try { view.ws.send(protocol.encode(protocol.makeEnvelope('metrics_view', viewerPayload(agentId, view.tenantId)))); }
+      catch { view.ws.close(); } // A disappearing viewer must not interrupt an agent's metrics frame.
+    }
+  });
+
+  function openViewer(ws) {
+    viewerSockets.add(ws);
+    let view = null;
+    const deadline = setTimeout(() => ws.close(1008, 'viewer authentication expired'), 10000);
+    let expires = null;
+    const cleanup = () => {
+      clearTimeout(deadline); clearTimeout(expires);
+      viewerSockets.delete(ws);
+      if (view) { viewers.delete(view); hub.watch(view.agentId, view.tenantId, view.key, false); }
+    };
+    ws.on('close', cleanup); ws.on('error', cleanup);
+    ws.on('message', (raw, isBinary) => {
+      if (isBinary) return ws.close(1003, 'text only');
+      if (view) return ws.close(1008, 'read only viewer');
+      const decoded = protocol.decode(raw);
+      if (!decoded.ok) return ws.close(1008, 'invalid viewer');
+      const input = decoded.env;
+      const ticket = input.t === 'metrics_view' && typeof input.d.ticket === 'string' ? input.d.ticket : '';
+      const grant = viewerTickets.get(ticket);
+      viewerTickets.delete(ticket); // One use, including failed connection admission.
+      if (!grant || grant.expires <= Date.now() || viewers.size >= 1000) return ws.close(1008, 'viewer ticket expired');
+      clearTimeout(deadline);
+      view = { ws, ...grant, key: crypto.randomBytes(32).toString('hex') };
+      viewers.add(view);
+      hub.watch(view.agentId, view.tenantId, view.key, true);
+      ws.send(protocol.encode(protocol.makeEnvelope('metrics_view', viewerPayload(view.agentId, view.tenantId))));
+      expires = setTimeout(() => { cleanup(); ws.close(1000, 'renew portal authorization'); }, overrides.viewerLifetimeMs || 30000);
+    });
+  }
 
   const startedAt = Date.now();
   let portalReachable = true;
@@ -90,6 +138,7 @@ function createServer(overrides = {}) {
         new BrowserTermConnection(ws, terminal).start();
         return;
       }
+      if (url.searchParams.get('view') === 'metrics') { openViewer(ws); return; }
       const conn = new AgentConnection(ws, connCtx);
       conn.start();
     });
@@ -141,6 +190,22 @@ function createServer(overrides = {}) {
   }
 
   function routeInternal(req, res, pathOnly, body) {
+    if (pathOnly === '/internal/viewer-open' && req.method === 'POST') {
+      let request;
+      try { request = JSON.parse(body); } catch { return sendJson(res, 400, { ok: false }); }
+      if (!request || typeof request !== 'object' || Array.isArray(request)) return sendJson(res, 400, { ok: false });
+      const conn = hub.current(request.agent_id);
+      if (!Number.isInteger(request.agent_id) || request.agent_id <= 0 ||
+          !Number.isInteger(request.tenant_id) || request.tenant_id <= 0 || !conn ||
+          conn.state !== 'online' || conn.tenantId !== request.tenant_id)
+        return sendJson(res, 200, { ok: false, reason: 'unavailable' });
+      for (const [key, grant] of viewerTickets) if (grant.expires <= Date.now()) viewerTickets.delete(key);
+      if (viewerTickets.size >= 1000 || viewers.size >= 1000)
+        return sendJson(res, 200, { ok: false, reason: 'busy' });
+      const ticket = crypto.randomBytes(32).toString('base64url');
+      viewerTickets.set(ticket, { agentId: request.agent_id, tenantId: request.tenant_id, expires: Date.now() + 10000 });
+      return sendJson(res, 200, { ok: true, ticket, lifetime_secs: 30 });
+    }
     if (pathOnly === TERM_OPEN_ROUTE && req.method === 'POST') {
       // Async; sends its own response (never throws past its own catch).
       return routeSvcTermOpen(res, body);
@@ -217,7 +282,13 @@ function createServer(overrides = {}) {
       // sees. Both-absent (pre-T-5 caller and identity) stays byte-identical to today.
       const tidParam = url.searchParams.get('tenant_id');
       const tenantId = tidParam !== null && /^\d+$/.test(tidParam) ? parseInt(tidParam, 10) : null;
+      const viewer = url.searchParams.get('viewer');
+      if (ids.length === 1 && viewer) hub.watch(ids[0], tenantId, viewer, url.searchParams.get('watch') === '1');
       const presence = store.getPresence(ids, tenantId);
+      for (const id of ids) if (presence[id] && presence[id].online) {
+        const conn = hub.current(id);
+        presence[id].metrics_interval = conn ? conn.metricsInterval : null;
+      }
       // Re-key as strings to match the spec's JSON ("42": {...}).
       const agents = {};
       for (const [k, v] of Object.entries(presence)) agents[String(k)] = v;
@@ -266,8 +337,15 @@ function createServer(overrides = {}) {
   // ── Background timers ────────────────────────────────────────────────────
   let pingTimer = null;
   let snapshotTimer = null;
+  let viewerSweepTimer = null;
 
   function startTimers() {
+    viewerSweepTimer = setInterval(() => {
+      for (const view of viewers) if (view.ws.readyState === 1) hub.watch(view.agentId, view.tenantId, view.key, true);
+      for (const id of hub.viewers.keys()) hub.refreshCadence(id);
+      for (const [ticket, grant] of viewerTickets) if (grant.expires <= Date.now()) viewerTickets.delete(ticket);
+    }, 5000);
+    viewerSweepTimer.unref();
     pingTimer = setInterval(() => {
       const now = Date.now();
       for (const conn of hub.all()) {
@@ -324,6 +402,9 @@ function createServer(overrides = {}) {
       log.info('shutting down');
       if (pingTimer) clearInterval(pingTimer);
       if (snapshotTimer) clearInterval(snapshotTimer);
+      if (viewerSweepTimer) clearInterval(viewerSweepTimer);
+      viewerTickets.clear();
+      for (const ws of viewerSockets) ws.close(1001, 'server shutdown');
       // Close terminal sessions honestly before dropping agent sockets.
       terminal.closeAll('server_shutdown');
       // Tell agents we're going away (1001), they reconnect with backoff.

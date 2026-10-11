@@ -308,6 +308,21 @@ $pdo->prepare('UPDATE agents SET capabilities_json=?, os_name=? WHERE id=10')
 inv_check(inv_throws(fn() => mp_inventory_store($pdo, $agent, 2, $macNormalized), TenantLifecycleInvalid::class),
     'E7 platform changes before the write cannot persist stale Mac health');
 
+$companion = mp_companion_inventory_normalize(['schema'=>'milepost.companion_inventory.v1',
+    'installed_version'=>'0.1.16.0', 'installed_checked_at'=>1700000000, 'collected_at'=>1700000001,
+    'user_sid'=>'private', 'running_state'=>'reported',
+    'running'=>[['version'=>'0.1.15.0','reported_at'=>1700000000,'windows_session'=>2,'logon_sid'=>'private']]]);
+inv_check($companion['installed_version'] === '0.1.16.0' && $companion['running'][0]['version'] === '0.1.15.0'
+    && !isset($companion['user_sid']) && !isset($companion['running'][0]['logon_sid']), 'F1 installed and loaded versions stay separate; private pipe identities are removed');
+$installedOnly = mp_companion_inventory_normalize(['schema'=>'milepost.companion_inventory.v1','installed_version'=>'0.1.16.0','running_state'=>'reported']);
+inv_check($installedOnly['running_state'] === 'unknown' && $installedOnly['running'] === [], 'F2 installed version never manufactures a running process');
+inv_check(mp_companion_inventory_normalize(null) === null, 'F3 old endpoints have no invented Companion report');
+ob_start(); render_inventory(['companion_inventory'=>$companion], 'windows'); $companionHtml = ob_get_clean();
+inv_check(str_contains($companionHtml, '0.1.16.0') && str_contains($companionHtml, 'Last reported: 0.1.15.0')
+    && str_contains($companionHtml, 'Current running state needs a fresh live report'), 'F4 historical inventory version is labeled as a last report');
+ob_start(); render_inventory([], 'windows'); $unknownCompanion = ob_get_clean();
+inv_check(str_contains($unknownCompanion, 'Unknown — no fresh process report') && str_contains($unknownCompanion, 'Older agents'), 'F5 missing version report has useful older-agent state');
+
 echo "\n" . ($fail === 0 ? 'INVENTORY TESTS PASSED' : 'INVENTORY TESTS FAILED')
     . " ($pass pass, $fail fail)\n";
 exit($fail === 0 ? 0 : 1);

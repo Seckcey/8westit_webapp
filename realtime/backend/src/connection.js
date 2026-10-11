@@ -55,6 +55,7 @@ class AgentConnection {
     this.sessionId = null;
     this.agentUid = null;
     this.metricsInterval = this.cfg.DEFAULT_METRICS_INTERVAL_SECS;
+    this.minMetricsInterval = 5; // Older agents reject cadence below five seconds.
 
     this.lastRecvAt = Date.now();
     this.missedPongs = 0;
@@ -186,6 +187,7 @@ class AgentConnection {
     }
 
     const id = verified.identity;
+    this.minMetricsInterval = d.min_metrics_interval === 2 ? 2 : 5;
     this.agentId = id.agent_id;
     this.clientId = id.client_id;
     // T-5: the tenant the PORTAL asserted for this device at verify time. Echoed as the tenant
@@ -246,6 +248,7 @@ class AgentConnection {
   /** Called by the hub's ping timer. Returns false if the socket looks dead. */
   tick(nowMs) {
     if (this.state !== STATE.ONLINE) return true;
+    this.hub.refreshCadence(this.agentId, nowMs);
 
     // Dead-socket detection: 45s of total silence -> close + let agent reconnect.
     if (nowMs - this.lastRecvAt > 45000) {
@@ -272,6 +275,7 @@ class AgentConnection {
 
   /** Set per-agent metrics cadence (e.g. when a tech is watching). */
   setMetricsInterval(seconds) {
+    seconds = Math.max(this.minMetricsInterval, Math.min(3600, seconds));
     this.metricsInterval = seconds;
     this.send(makeEnvelope('set_metrics_interval', { seconds }));
   }

@@ -252,6 +252,11 @@ label.check input{width:auto;margin-top:3px}
 .mp-extra-k{color:var(--slate);font-weight:600}
 .mp-extra b{color:var(--ink);font-weight:700;font-variant-numeric:tabular-nums}
 .mp-chart-empty{margin:6px 0 0}
+.mp-spark{width:100%;height:32px;display:block;color:var(--blue);order:3}
+.mp-spark polyline{fill:none;stroke:currentColor;stroke-width:1.8}
+.mp-tile-val{font-variant-numeric:tabular-nums;min-height:30px}
+.mp-leg[aria-pressed=false]{opacity:.45}
+button.mp-leg{background:none;border:0;color:inherit;font:inherit;cursor:pointer}
 
 /* alerts */
 .nav-alerts{display:inline-flex;align-items:center;gap:6px}

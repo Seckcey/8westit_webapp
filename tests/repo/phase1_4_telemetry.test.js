@@ -83,3 +83,60 @@ test('the Mission-Control presence-write path is untouched', () => {
   assert.match(SNAP, /UPDATE agents SET presence=\\'offline\\'/, 'the offline presence write must remain');
   assert.match(SNAP, /require_service\(\)/, 'the snapshot endpoint stays service-signed');
 });
+
+test('visible telemetry uses real WSS readings, ages them without invented samples, and releases on hide', async () => {
+  const vm = require('node:vm');
+  const app = readN('portal/public/assets/js/app.js');
+  const start = app.indexOf('  function fmtPct('), end = app.indexOf('  // ── Phase 5.3 UI redesign');
+  assert.ok(start > 0 && end > start);
+  const elements = new Map(), events = {}, windowEvents = {}, requests = [], sockets = [], intervals = [];
+  const element = (key) => {
+    if (!elements.has(key)) elements.set(key, { textContent: '', innerHTML: '', style: {}, hidden: false,
+      classList: { toggle() {} }, setAttribute() {} });
+    return elements.get(key);
+  };
+  const box = { getAttribute: (k) => k === 'data-agent-live' ? '42' : '60', getClientRects: () => [{}], querySelector: element };
+  const document = { hidden: false, querySelector: (q) => q === '[data-agent-live]' ? box : null,
+    addEventListener: (name, handler) => { events[name] = handler; } };
+  let now = 100000, aborts = 0;
+  class Clock extends Date { static now() { return now; } }
+  class Socket {
+    constructor(url, protocol) { this.url = url; this.protocol = protocol; this.messages = []; sockets.push(this); }
+    send(value) { this.messages.push(JSON.parse(value)); }
+    close() { this.closed = true; if (this.onclose) this.onclose({ code: 1000, reason: '' }); }
+  }
+  const window = { crypto: require('node:crypto').webcrypto, WebSocket: Socket,
+    addEventListener: (name, handler) => { windowEvents[name] = handler; } };
+  const initial = { ok: true, source: 'realtime', online: true, cpu: 10, mem: 20, disk_c: 30,
+    sampled_age_secs: 0, received_at: 100, sampled_at: 90, metrics_interval: 2, stale: false,
+    rates: { net_up_kbps: null }, stream: { url: 'wss://example.test/agent?view=metrics', ticket: 'private-ticket' } };
+  vm.runInNewContext('(function(){' + app.slice(start, end) + '})();', {
+    window, document, Date: Clock, Uint8Array, WebSocket: Socket,
+    AbortController: class { constructor() { this.signal = {}; } abort() { aborts++; } },
+    fetch: (url) => { requests.push(url); return Promise.resolve({ status: 200, json: () => Promise.resolve(initial) }); },
+    setInterval: (fn) => { intervals.push(fn); return intervals.length; }, clearInterval() {},
+    setTimeout: () => 1, clearTimeout() {},
+  });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(sockets.length, 1); assert.equal(sockets[0].url.includes('private-ticket'), false);
+  sockets[0].onopen(); assert.equal(sockets[0].messages[0].d.ticket, 'private-ticket');
+  sockets[0].onmessage({ data: JSON.stringify({ t: 'metrics_view', d: { online: true, cpu: 42, mem: 20, disk_c: 30,
+    received_at: 100, sampled_at: 91, server_time: 100, metrics_interval: 2,
+    series: [{ k: 'disk_read_bps', i: '', v: 2048 }, { k: 'net_down_kbps', i: '', v: 1500 }] } }) });
+  assert.equal(element('[data-metric="cpu"]').textContent, '42');
+  assert.equal(element('[data-rate="disk_read_bps"]').textContent, '2.0 KiB/s');
+  assert.equal(element('[data-rate="net_down_kbps"]').textContent, '1.5 Mbps');
+  assert.equal(element('[data-rate="net_up_kbps"]').textContent, 'Unavailable');
+  const spark = element('[data-spark="cpu"]').innerHTML;
+  now += 20000; intervals[0]();
+  assert.match(element('[data-live-fresh]').textContent, /Stale/);
+  assert.equal(element('[data-spark="cpu"]').innerHTML, spark, 'aging never adds a sample');
+  sockets[0].onmessage({ data: JSON.stringify({ t: 'metrics_view', d: { online: true, cpu: 60,
+    received_at: 120, sampled_at: 999999, server_time: 120, sample_duration_ms: 20000, metrics_interval: 2 } }) });
+  assert.match(element('[data-live-fresh]').textContent, /Stale/, 'slow collection is stale even when just received');
+  assert.equal(element('[data-spark="cpu"]').innerHTML, spark, 'a slow frame does not add a fresh sparkline point');
+  document.hidden = true; events.visibilitychange();
+  assert.equal(sockets[0].closed, true); assert.ok(requests.some((url) => url.includes('watch=0')));
+  const before = requests.length; intervals[0](); assert.equal(requests.length, before, 'hidden views do no ongoing work');
+  windowEvents.pagehide(); assert.equal(aborts, 0, 'completed requests need no abort');
+});

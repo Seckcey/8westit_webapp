@@ -16,7 +16,7 @@ using Outcome = EightWest.Agent.DesktopPairingDiagnostics.Outcome;
 
 namespace EightWest.Agent
 {
-    // Only pairing. This pipe has no observation, input, shell, file, approval,
+    // Pairing and a bounded Companion version report. No observation, input, shell, file, approval,
     // token-export or arbitrary HTTP method. Core agent jobs remain unchanged.
     internal sealed class DesktopPairingBroker : IDisposable
     {
@@ -65,6 +65,7 @@ namespace EightWest.Agent
         private async Task Serve(NamedPipeServerStream server)
         {
             if (DateTime.UtcNow < nextRequest) return;
+            var previousRequest = nextRequest;
             nextRequest = DateTime.UtcNow.AddSeconds(5);
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
             {
@@ -108,6 +109,18 @@ namespace EightWest.Agent
                     // WindowsIdentity.Groups filters out the required logon SID.
                     var identity = DesktopPairingIdentity.Read(server, session);
                     timeout.Token.ThrowIfCancellationRequested();
+                    if (DesktopPairingProtocol.AllowsReport(request))
+                    {
+                        // Reporting must not extend the existing pairing throttle or mint a pairing.
+                        nextRequest = previousRequest;
+                        CompanionInventory.Record(pid, session, identity.UserSid, identity.LogonSid, (string)request["version"]);
+                        requestVerified = false;
+                        var acknowledgment = Encoding.UTF8.GetBytes("{\"ok\":true}\n");
+                        await server.WriteAsync(acknowledgment, 0, acknowledgment.Length, timeout.Token);
+                        await server.FlushAsync(timeout.Token);
+                        outcome = Outcome.Sent;
+                        return;
+                    }
 
                     stage = Stage.Api; failure = "pairing_agent_unavailable";
                     DesktopPairingDiagnostics.Record(stage, Outcome.Started, watch.ElapsedMilliseconds);

@@ -21,6 +21,7 @@ internal static class PairingIdentityTests
     // The hosted SYSTEM fixture calls VerifyClient on the real standard-user pipe.
     internal static void Run()
     {
+        ReportShape();
         BufferPolicy();
         Diagnostics();
         WithPipe(TokenImpersonationLevel.Identification, server => VerifyClient(server));
@@ -32,6 +33,20 @@ internal static class PairingIdentityTests
             { refused = true; }
             Program.Check(refused, "anonymous token refused without identity fallback");
         });
+    }
+
+    private static void ReportShape()
+    {
+        var report = new Dictionary<string, object> { ["contract"] = "westy-desktop-v1",
+            ["action"] = "companion_report", ["version"] = "0.1.15.0" };
+        Program.Check(DesktopPairingProtocol.AllowsReport(report) && DesktopPairingProtocol.Allows(report), "actual Companion report has a strict separate shape");
+        foreach (object version in new object[] { "0.1.15\n", "offered", "", null, 15, new[] { "0.1.15" } })
+        { report["version"] = version; Program.Check(!DesktopPairingProtocol.Allows(report), "invalid loaded version report refused"); }
+        report["version"] = "0.1.15.0"; report["windows_sid"] = "caller-provided";
+        Program.Check(!DesktopPairingProtocol.Allows(report), "report cannot supply a Windows identity");
+        report.Remove("windows_sid"); report["action"] = "pair";
+        Program.Check(!DesktopPairingProtocol.Allows(report), "pairing still refuses version/extra fields");
+        report.Remove("version"); Program.Check(DesktopPairingProtocol.Allows(report), "original exact pair shape remains valid");
     }
 
     private static void WithPipe(TokenImpersonationLevel level, Action<NamedPipeServerStream> check)
