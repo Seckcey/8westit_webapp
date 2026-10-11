@@ -1,12 +1,28 @@
-# Westy Cua integration: source candidate
+# Westy Cua integration
 
 This change replaces Westy Companion's custom desktop observer, UIA execution,
 browser-address reader, synthetic-input hooks and pointer-takeover detector with
 the MIT Cua Driver. Westy continues to own sign-in, actor/device pairing, task
 authority, model/provider selection, terminal work, Stop, receipt history,
-ordinary-user startup and its installer/update path. This document records
-source and isolated test evidence; it is not a deployed or laptop acceptance
-receipt. MAIN owns the grouped Milepost/Safeharbor release and physical testing.
+ordinary-user startup and its installer/update path. This document records source and isolated
+test evidence alongside the publication checkpoint below. MAIN owns the grouped release;
+Frankie owns actual customer/device acceptance.
+
+## Published source and package checkpoint — October 11, 2026 Pacific
+
+The [normal 1.26.20 receipt](deployment/NORMAL_WINDOWS_12620_RELEASE_2026_10_11.md) records
+frozen source `2b71fb06702f3898311527c0dfec7f4c98eea428`, compatible deployed backends,
+Agent 1.26.20 / Companion 0.1.16, normal signing, exact media hashes and publication at
+02:49:46 Pacific. The existing serving check passed ten seconds later. This supersedes the
+pre-publication status below, while preserving its original isolated-test and engineering evidence.
+Later documentation-only commits do not replace the frozen runtime or signed-package identity.
+
+Real Cua Windows interaction, installed upgrade behavior, provider-backed work, explicit Stop,
+cleanup and both actual customer delivery paths remain **Needs testing** by Frankie. A signed
+package or healthy backend does not prove those outcomes. PR #695's local selection was included;
+full RustDesk employee remote access is explicitly deferred, and its `58db` prototype was not delivered.
+Any post-1.26.20 recovery must be reviewed against the actual installed-client and backend contract;
+the older 1.26.19 containment procedure is not automatic authority for a new rollback.
 
 ## Runtime and license
 
@@ -125,7 +141,12 @@ requires the Cua advertisement endpoint. Preserve compatible backend source or
 roll back the native package as well; older Companions remain supported by the
 new servers. No fleet publication is authorized by this PR.
 
-## Normal 1.26.20 release preparation
+## Historical normal 1.26.20 release preparation
+
+The following preparation snapshot predates the final `2b71fb0` freeze and publication.
+Its pending integration/signing checklist is retained as history, not a current instruction to
+resume the deferred employee remote work or repeat release operations. Current delivery proof
+and remaining acceptance are recorded in the published checkpoint above.
 
 MAIN allocated Agent **1.26.20**, MSI **1.26.20.0** and Companion **0.1.16** for
 the next combined release. The source declarations and existing version
