@@ -26,6 +26,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `billing-export-service` | Dedicated Coastmark HMAC via `mp_coastmark_billing_authenticate()` | Read-only current device-count evidence; own credential-bound local and permanent suite tenant IDs, exact customer UUID, timestamp and replay nonce. DEFAULT-OFF and pool-only; no historical usage, price or invoice mutation. |
 | `public-special` | Documented per-endpoint mechanism | The closed list below. Anything else unauthenticated is a contract violation. |
 | `customer-portal-service` | Dedicated Safeharbor HMAC via `mp_cp_auth()` | Exact POST/body signature, 60-second timestamp and durable replay nonce; separate secret and allowed provider. Current signed identity authorization and immutable customer binding are independently checked. Enrollment mutations require customer owner/admin. |
+| `suite-feedback-scope` | Original configured suite bearer via `mp_feedback_scope_reply()` | Only `westy_feedback_scope.php`: HTTPS read-only POST, bounded closed contract, existing issuer verification and current active staff/tenant/role/product/MFA/revocation checks before and after reading existing client visibility. No caller-supplied authority, session creation, account provisioning or new credential. |
 
 ## Endpoint inventory
 
@@ -60,7 +61,8 @@ new endpoint file that is not added here — or that matches no known auth class
 | `script_audit.php` | session-page | Read-only Phase 4A.5 script-library safety audit. |
 | `software.php` | session-page | Software inventory + script library. |
 | `terminal.php` | session-page | Phase 6.4 real-time interactive terminal page (admin/tech, tenant-scoped device picker; RT-presence-honest; vendored xterm.js; states sessions are not recorded). |
-| `westy.php` | session-page | GET-only admin/tech staff hub: tenant-bound non-archived computer/client search, existing alerts, own-or-admin saved diagnostics, and existing job history/links. Direct computer selections and current device/client visibility are rechecked. |
+| `westy.php` | session-page | GET-only admin/tech staff hub: tenant-bound non-archived computer/client search, existing alerts, own-or-admin saved diagnostics, existing job history/links, and latest retained reply-feedback metadata from Safeharbor. Feedback filters, sort and paging use the original suite bearer and current staff/client intersection, checked again before output; private conversation text stays unavailable. Direct computer selections and current device/client visibility are rechecked. |
+| `westy_feedback_export.php` | session-page | GET-only current admin/tech feedback CSV, using the same original suite bearer, closed projection, filters and fresh client visibility as the hub. One source read of the first matching set, capped at 1,000 rows or 4 MiB, with actual count/truncation facts and formula-safe cells. No stored export or source mutation. |
 | `westy_diag.php` | session-page | Phase 6.3 Westy remote diagnostics console (admin/tech, tenant-scoped device picker; per-user permission level ask/auto/yolo; read-only probes run by level, mutations always prompt). |
 | `westy_settings.php` | session-page | Tenant administrator capability restrictions and explicit intake Resume. Current role and tenant are rechecked on writes; CSRF, queue mutex and optimistic revision protect POSTs. Enabled defaults never grant credentials, desktop consent or dangerous-action approval. |
 | `westy_queue.php` | session-page | Persistent selected-alert queue and exact-action approval console; active admin/tech, tenant-scoped owner or administrator. Saved sessions are read-only. |
@@ -184,6 +186,12 @@ new endpoint file that is not added here — or that matches no known auth class
 > never called either). Job minting lives in `portal/lib/job_dispatch.php`/`lib/jobs.php`; policy
 > directives reach agents via `api/heartbeat.php`. `tests/repo/tenancy_svc_claims.test.js` pins
 > their absence.
+
+### Suite feedback visibility (original bearer, read-only)
+
+| Endpoint | Class | Purpose |
+|---|---|---|
+| `westy_feedback_scope.php` | suite-feedback-scope | HTTPS POST of only the bounded feedback-scope contract with the original Authorization bearer. Reuses configured suite verification and current active local user, signed tenant, staff role, Milepost product, MFA and revocation helpers; checks authority before and after reading tenant-owned client UUIDs. Returns only subject, tenant slug and current customer IDs. No PHP session, provisioning, new secret or domain write. |
 
 ### Public / special (closed list)
 

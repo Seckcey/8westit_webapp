@@ -32,7 +32,7 @@ const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
 
 const CLASSES = new Set([
   'session-page', 'session-page-admin', 'session-json-read', 'session-json-action',
-  'agent', 'service', 'provisioning-service', 'export-service', 'billing-export-service', 'central-read-service', 'customer-portal-service', 'customer-mobile-service', 'desktop-native-capability', 'desktop-session-service', 'public-special',
+  'agent', 'service', 'provisioning-service', 'export-service', 'billing-export-service', 'central-read-service', 'customer-portal-service', 'customer-mobile-service', 'desktop-native-capability', 'desktop-session-service', 'suite-feedback-scope', 'public-special',
 ]);
 
 // These credentials are reviewed only for these exact routes. Merely naming a
@@ -67,6 +67,37 @@ test('desktop auth recognition is closed to its reviewed routes and complete bou
     assert.equal(desktopAuthClass(endpoint, src.replace(/desktop_http_cleanup_gate/g, 'unchecked_readiness')), null);
     assert.equal(desktopAuthClass(endpoint, src.replace(/HTTP_AUTHORIZATION|desktop_service_auth/g, 'unchecked_auth')), null);
     assert.equal(desktopAuthClass(endpoint, src.replace(/desktop_(native|service)_dispatch/g, 'unchecked_dispatch')), null);
+  }
+});
+
+// This is the reviewed existing suite-bearer flow, never a new generic auth marker.
+const FEEDBACK_SCOPE_BOUNDARY = [
+  'enforce_https();', "($_SERVER['REQUEST_METHOD']??'')!=='POST'", 'application/json',
+  "$_SERVER['HTTP_AUTHORIZATION']", 'strlen($authorization)>16400',
+  "preg_match('/\\ABearer ([A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)\\z/D',$authorization,$matches)!==1",
+  "file_get_contents('php://input',false,null,0,129)", 'strlen($body)>128',
+  'mp_feedback_scope_request($body);', 'json_out(mp_feedback_scope_reply(db(),$matches[1]));',
+];
+function feedbackScopeAuthClass(endpoint, src) {
+  if (endpoint !== 'westy_feedback_scope.php'
+      || /require_login\(|current_user\(|require_agent\(|require_service\(|mp_cp_auth\(|mp_mobile_auth\(/.test(src)
+      || /\b(?:INSERT INTO|DELETE FROM|UPDATE \w+ SET)\b/i.test(src)
+      || !FEEDBACK_SCOPE_BOUNDARY.every(marker => src.includes(marker))) return null;
+  const bearer = src.indexOf(FEEDBACK_SCOPE_BOUNDARY[5]);
+  const body = src.indexOf(FEEDBACK_SCOPE_BOUNDARY[6]);
+  const contract = src.indexOf(FEEDBACK_SCOPE_BOUNDARY[8]);
+  const reply = src.indexOf(FEEDBACK_SCOPE_BOUNDARY[9]);
+  return bearer < body && body < contract && contract < reply ? 'suite-feedback-scope' : null;
+}
+
+test('feedback suite-bearer recognition is closed to its reviewed route and complete boundary', () => {
+  const src = readN('portal/public/westy_feedback_scope.php');
+  assert.equal(feedbackScopeAuthClass('westy_feedback_scope.php', src), 'suite-feedback-scope');
+  assert.equal(feedbackScopeAuthClass('api/unreviewed.php', src), null);
+  assert.equal(feedbackScopeAuthClass('westy_feedback_scope.php', src + '\nrequire_service();'), null);
+  for (const marker of FEEDBACK_SCOPE_BOUNDARY) {
+    assert.equal(feedbackScopeAuthClass('westy_feedback_scope.php', src.replace(marker, 'unchecked_boundary')), null,
+      `removing ${marker} cannot retain reviewed authority`);
   }
 });
 
@@ -187,6 +218,11 @@ test('each documented class matches the auth markers actually present in the cod
           bad.push(`${endpoint}: desktop requires its exact closed credential and dispatch boundary`);
         }
         break;
+      case 'suite-feedback-scope':
+        if (feedbackScopeAuthClass(endpoint, src) !== cls) {
+          bad.push(`${endpoint}: feedback scope requires its exact existing bearer and closed read boundary`);
+        }
+        break;
       case 'export-service':
         if (!has(/mp_logbook_export_authenticate\(/)) {
           bad.push(`${endpoint}: export-service without its dedicated authenticator`);
@@ -270,9 +306,12 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
     if (/desktop_service_auth\(|desktop_service_dispatch\(/.test(src) && endpoint !== 'api/svc/desktop_sessions.php') {
       bad.push(`${endpoint}: desktop service authenticator outside its one closed endpoint`);
     }
+    if (/mp_feedback_scope_reply\(/.test(src) && endpoint !== 'westy_feedback_scope.php') {
+      bad.push(`${endpoint}: feedback scope authorizer outside its one reviewed endpoint`);
+    }
     // Fail-closed: no recognized auth marker => must be a documented public-special endpoint.
     const authed = /require_login\(|require_admin\(|current_user\(|require_agent\(|require_service\(|mp_tenant_provision_authenticate\(|mp_logbook_export_authenticate\(|mp_coastmark_billing_authenticate\(|central_devices_auth\(|mp_cp_auth\(|mp_mobile_auth\(/.test(src);
-    if (!authed && desktopAuthClass(endpoint, src) === null && map.get(endpoint) !== 'public-special') {
+    if (!authed && desktopAuthClass(endpoint, src) === null && feedbackScopeAuthClass(endpoint, src) === null && map.get(endpoint) !== 'public-special') {
       bad.push(`${endpoint}: no auth marker and not on the closed public-special list`);
     }
     // And the closed list is CLOSED: a public-special row must be one of the known mechanisms below.
