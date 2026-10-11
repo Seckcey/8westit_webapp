@@ -68,17 +68,15 @@ internal static class Program
             window.Show(); Application.DoEvents();
             Check(window.Visible && window.Connect.Visible, "manual launch has a visible connection path");
             Check(!window.StopControl.Visible, "opening UI grants no computer control");
-            Check(window.Text == "Westy Companion", "native window uses the Companion product name");
-            var version = (Label)window.Controls.Find("westy-running-version", true)[0];
-            Check(version.Visible && version.Text == "Companion " + typeof(CompanionWindow).Assembly.GetName().Version.ToString(3),
-                "visible version comes from the running Companion assembly");
-            Check(version.AccessibilityObject.Name == "Running Westy " + version.Text,
-                "screen readers receive the actual running version number");
-            var logo = (PictureBox)window.Controls.Find("westy-brand-logo", true)[0];
-            Check(logo.Image != null && logo.Image.Width == 2172 && logo.Image.Height == 724,
-                "authentic horizontal logo is embedded at its original dimensions");
-            Check(((Bitmap)logo.Image).GetPixel(0, 0).A == 0 && logo.SizeMode == PictureBoxSizeMode.Zoom,
-                "logo transparency and aspect ratio are retained");
+            Check(window.Text == "Westy Companion " + typeof(CompanionWindow).Assembly.GetName().Version.ToString(3),
+                "native title includes the product name and running assembly version");
+            Check(window.AccessibilityObject.Name == window.Text,
+                "screen readers receive the running version through the native title");
+            Check(window.Controls.Find("westy-brand-logo", true).Length == 0
+                && window.Controls.Find("westy-running-version", true).Length == 0,
+                "duplicate native branding and version banner is absent");
+            Check(window.ControlBox && window.MinimizeBox && window.MaximizeBox && window.FormBorderStyle == FormBorderStyle.Sizable,
+                "native close, minimize, maximize and resize controls are retained");
             Check(window.Icon != null, "Companion window and tray icon resource is available");
             var original = window.Handle;
             window.Hide(); window.Present(); Application.DoEvents();
@@ -204,18 +202,16 @@ internal static class Program
     }
     private static void CheckLayout(CompanionWindow window)
     {
-        foreach (var control in new Control[] { window.Connect, window.Status, window.Controls.Find("westy-brand-logo", true)[0],
-            window.Controls.Find("welcome-description", true)[0], window.Controls.Find("westy-running-version", true)[0] })
+        foreach (var control in new Control[] { window.Connect, window.Status,
+            window.Controls.Find("welcome-description", true)[0] })
         {
             var corner = window.PointToClient(control.PointToScreen(new Point(control.Width, control.Height)));
             Check(corner.X <= window.ClientSize.Width && corner.Y <= window.ClientSize.Height,
                 "welcome and reconnect controls fit inside the visible window");
         }
         var description = (Label)window.Controls.Find("welcome-description", true)[0];
-        var version = (Label)window.Controls.Find("westy-running-version", true)[0];
-        var logo = window.Controls.Find("westy-brand-logo", true)[0];
-        Check(version.Top >= logo.Bottom && version.Height >= version.GetPreferredSize(new Size(version.Width, 0)).Height,
-            "version remains below the logo and is fully visible");
+        Check(window.PointToClient(window.Content.PointToScreen(Point.Empty)).Y <= window.Content.Margin.Top,
+            "content starts at the top of the client area without a branding row");
         Check(description.Height >= description.GetPreferredSize(new Size(description.Width, 0)).Height,
             "welcome text is fully wrapped");
     }

@@ -17,38 +17,24 @@ namespace EightWest.Desktop
         internal readonly Button StopControl = new Button { Text = "Stop computer control", AutoSize = true,
             Dock = DockStyle.Fill, Padding = new Padding(8), Visible = false, FlatStyle = FlatStyle.Flat };
         private const int WmDpiChanged = 0x02E0, WmDisplayChange = 0x007E, WmSettingChange = 0x001A, SpiSetWorkArea = 0x002F;
-        private readonly Image brandLogo;
         private bool placed, moving, correcting, placementQueued;
         private FormWindowState lastState;
 
         internal CompanionWindow()
         {
-            Text = "Westy Companion";
+            var runningVersion = typeof(CompanionWindow).Assembly.GetName().Version;
+            Text = "Westy Companion " + (runningVersion == null ? "version unavailable" : runningVersion.ToString(3));
             AutoScaleMode = AutoScaleMode.Dpi;
             ClientSize = new Size(420, 640); MinimumSize = new Size(360, 480);
             StartPosition = FormStartPosition.Manual;
             Font = new Font("Segoe UI", 10);
             BackColor = Color.FromArgb(18, 29, 43); ForeColor = Color.FromArgb(235, 240, 245);
-            using (var source = typeof(CompanionWindow).Assembly.GetManifestResourceStream("EightWest.Desktop.WestyLogo.png"))
-                if (source != null) { using (var image = Image.FromStream(source)) brandLogo = new Bitmap(image); }
             using (var source = typeof(CompanionWindow).Assembly.GetManifestResourceStream("EightWest.Desktop.Westy.ico"))
                 if (source != null) { using (var icon = new Icon(source)) Icon = (Icon)icon.Clone(); }
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            var header = new Panel { Dock = DockStyle.Fill, Padding = new Padding(14, 8, 14, 8) };
-            header.Controls.Add(new PictureBox { Name = "westy-brand-logo", Image = brandLogo,
-                AccessibleName = "Westy Companion — 8 West IT", AccessibleRole = AccessibleRole.Graphic,
-                SizeMode = PictureBoxSizeMode.Zoom, Dock = DockStyle.Fill, TabStop = false });
-            var runningVersion = typeof(CompanionWindow).Assembly.GetName().Version;
-            var versionText = "Companion " + (runningVersion == null ? "version unavailable" : runningVersion.ToString(3));
-            header.Controls.Add(new Label { Name = "westy-running-version",
-                Text = versionText, AccessibleName = "Running Westy " + versionText,
-                AutoSize = true, Dock = DockStyle.Bottom,
-                TextAlign = ContentAlignment.MiddleRight, ForeColor = Color.FromArgb(181, 196, 210),
-                Font = new Font("Segoe UI", 8), TabStop = false });
             var welcome = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(26), ColumnCount = 1, RowCount = 4 };
             welcome.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             welcome.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
@@ -66,7 +52,7 @@ namespace EightWest.Desktop
             Connect.FlatAppearance.BorderSize = 0;
             StopControl.BackColor = Color.FromArgb(75, 38, 40);
             footer.Controls.Add(Status); footer.Controls.Add(Connect); footer.Controls.Add(StopControl);
-            layout.Controls.Add(header, 0, 0); layout.Controls.Add(Content, 0, 1); layout.Controls.Add(footer, 0, 2);
+            layout.Controls.Add(Content, 0, 0); layout.Controls.Add(footer, 0, 1);
             Controls.Add(layout);
         }
 
@@ -162,7 +148,7 @@ namespace EightWest.Desktop
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { brandLogo?.Dispose(); Icon?.Dispose(); }
+            if (disposing) { Icon?.Dispose(); }
             base.Dispose(disposing);
         }
     }
