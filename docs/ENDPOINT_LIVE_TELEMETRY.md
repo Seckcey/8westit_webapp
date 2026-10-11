@@ -67,6 +67,16 @@ requests; requests do not overlap, and late responses from a released view are d
 An explicit backend offline result takes precedence over the portal's last-seen estimate.
 The page allows only the existing configured WSS origin through its existing CSP seam.
 
+The October 11 acceptance follow-up found that PHP rejected the browser WSS URL validator's
+regex with `Unknown modifier ']'`: its `#` delimiter also appeared inside `[^?#]`. This returned
+an empty stream URL for the configured `wss://rt.8westit.com/agent`, suppressing both the viewer
+ticket and the page's WSS CSP source. Existing portal requests then used the HTTP fallback.
+The repair changes the regex delimiter to `~`, retaining the same configured WSS route and
+URL rules. The existing PHP telemetry fixture exercises the real helper, treats warnings as
+failures, and checks valid routes, disabled integration, and rejected credentials/query/fragment.
+Source validation of this repair does not establish its deployment or Frankie's actual visible
+one-to-two-second sampling; the release owner and endpoint acceptance remain separate.
+
 Linux and Mac collectors currently use separate authenticated native telemetry at sixty-second
 intervals (`agent-linux/telemetry.go`, `agent-mac/native_telemetry.go`). Their native summaries,
 history and missing-reading states are retained. They do not advertise this Windows WSS fast

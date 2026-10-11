@@ -40,7 +40,7 @@ function rt_agent_ws_url(): string
 function rt_metrics_ws_url(): string
 {
     $url = rt_agent_ws_url();
-    return preg_match('#^wss://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/[^?#]*$#D', $url) === 1
+    return preg_match('~^wss://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/[^?#]*$~D', $url) === 1
         ? $url . '?view=metrics' : '';
 }
 

@@ -6,7 +6,9 @@
  *
  * lib/telemetry.php is pure (gmdate only, no bootstrap/DB), so this requires the REAL file and
  * exercises the retention windows, the inversion (sanity) guard, the prune cutoffs, and the
- * range → storage-source mapping (incl. the 30d/90d rollup routing) directly. No temp tree needed.
+ * range → storage-source mapping (incl. the 30d/90d rollup routing) directly. It also loads the
+ * real RT URL helpers without their bootstrap and checks browser stream URLs with synthetic config.
+ * No temp tree, database, session, service request, or socket is needed.
  */
 declare(strict_types=1);
 
@@ -75,6 +77,44 @@ foreach ($ranges as $rg) {
 }
 t('E: every advertised range resolves to a source', $allResolve);
 t('E: every RAW range fits inside raw retention (no query for pruned samples)', $rawFits);
+
+/* ── F. Browser WSS URL: exercise the real PHP helper, including its regex compilation ──── */
+$rtSource = file_get_contents(dirname(__DIR__) . '/lib/realtime.php');
+$rtBootstrap = "require_once __DIR__ . '/bootstrap.php';";
+if (!is_string($rtSource) || substr_count($rtSource, $rtBootstrap) !== 1) {
+    throw new RuntimeException('Cannot isolate RT URL helpers from bootstrap');
+}
+function cfg(string $key, $default = null)
+{
+    global $RT_TEST_CONFIG;
+    return $RT_TEST_CONFIG[$key] ?? $default;
+}
+eval(substr(str_replace($rtBootstrap, '', $rtSource), 5)); // Strip the PHP opening tag only.
+set_error_handler(static function (int $severity, string $message): void {
+    throw new RuntimeException($message); // A malformed regex must fail the fixture, not look like fallback.
+});
+try {
+    foreach (['wss://rt.8westit.com/agent', 'wss://example.test:8443/socket', 'wss://example.test/'] as $url) {
+        $RT_TEST_CONFIG = ['realtime' => ['enabled' => true, 'agent_ws_url' => $url]];
+        t('F: configured WSS route advertises a browser stream: ' . $url,
+            rt_metrics_ws_url() === $url . '?view=metrics');
+    }
+    foreach (['', 'ws://example.test/agent', 'https://example.test/agent',
+              'wss://user:pass@example.test/agent', 'wss://example.test/agent?token=private',
+              'wss://example.test/agent#fragment'] as $url) {
+        $RT_TEST_CONFIG = ['realtime' => ['enabled' => true, 'agent_ws_url' => $url]];
+        t('F: unsupported or credential-bearing URL is not advertised: ' . json_encode($url),
+            rt_metrics_ws_url() === '');
+    }
+    $RT_TEST_CONFIG = ['realtime' => ['enabled' => false, 'agent_ws_url' => 'wss://example.test/agent']];
+    t('F: disabled RT does not advertise a stream', rt_metrics_ws_url() === '');
+    $RT_TEST_CONFIG = [];
+    t('F: missing RT config does not advertise a stream', rt_metrics_ws_url() === '');
+} catch (Throwable $e) {
+    t('F: browser stream URL helper runs without PHP warnings', false);
+} finally {
+    restore_error_handler();
+}
 
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 1.4 TELEMETRY TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }
