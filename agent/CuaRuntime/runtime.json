@@ -1,0 +1,15 @@
+{
+  "product": "Cua Driver",
+  "release": "0.34.0",
+  "tag": "cua-driver-rs-v0.34.0",
+  "source_commit": "b0968e1b12834e485dda68789541a3cc57664a9f",
+  "license": "MIT",
+  "target": "windows-x86_64",
+  "filename": "cua-driver.exe",
+  "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.34.0/cua-driver-rs-0.34.0-windows-x86_64-binary.zip",
+  "archive_sha256": "bcc520e50861c7092cf775846fec76ae386d7dcd6b5b408608b0ea4423a8b888",
+  "archive_size": 31314221,
+  "sha256": "77f5cac754b42b6a8bae126414fc8f7487432ace93466967965188e24e9e53fb",
+  "size": 35312976,
+  "publisher": "Cua AI, Inc."
+}

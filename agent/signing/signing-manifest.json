@@ -179,6 +179,20 @@
       "timestampMandatory": false,
       "redistributableUnchanged": true,
       "notes": "Third-party. 8 West IT must NEVER re-sign it — doing so would strip the vendor's signature and misrepresent authorship. Integrity is guaranteed by the existing pinned SHA-256 gate in build-templates.ps1 (kept in place). The full MSI that bundles it is signed by 8 West IT as a container; the RustDesk payload keeps its own signature."
+    },
+    {
+      "logicalName": "cua-driver-exe",
+      "pathTemplate": "agent/CuaRuntime/bin/pinned/cua-driver.exe",
+      "type": "exe",
+      "producer": "Cua AI, Inc. 0.34.0",
+      "party": "third-party",
+      "signBeforePackaging": false,
+      "signAfterPackaging": false,
+      "requiredForRelease": true,
+      "neverResign": true,
+      "redistributableUnchanged": true,
+      "expectedPublisher": "Cua AI, Inc.",
+      "notes": "Unmodified MIT-licensed Windows x64 direct MCP runtime, SHA-256 pinned in agent/CuaRuntime/runtime.json. Ships CUA-LICENSE.txt and CUA-NOTICE.txt. No privileged helper or separate installer."
     }
   ],
   "failWhen": [

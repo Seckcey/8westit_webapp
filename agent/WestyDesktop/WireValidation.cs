@@ -19,23 +19,14 @@ namespace EightWest.Desktop
                 && lease.TryGetValue("expires_at", out var expires) && (expires is int || expires is long)
                 && lease.TryGetValue("server_unix_ms", out var now) && (now is int || now is long);
         }
-        public static bool Action(IDictionary<string, object> value)
-        {
-            var strings = new[] { "contract", "action_id", "session_id", "task_id", "epoch", "observation_id", "kind", "window", "effect" };
-            var nullable = new[] { "text", "key", "url", "approval_fingerprint" };
-            var integers = new[] { "process_id", "x", "y", "amount" };
-            var keys = strings.Concat(nullable).Concat(integers).Concat(new[] { "expires_at" }).ToArray();
-            if (value != null && value.TryGetValue("contract", out var contract) && contract as string == DesktopContract.ControlVersion)
-            { strings = strings.Concat(new[] { "review_decision", "review_reason" }).ToArray(); keys = keys.Concat(new[] { "review_decision", "review_reason" }).ToArray(); }
-            return value != null && value.Count == keys.Length && keys.All(value.ContainsKey)
-                && strings.All(k => value[k] is string) && nullable.All(k => value[k] == null || value[k] is string)
-                && integers.All(k => value[k] is int) && (value["expires_at"] is long || value["expires_at"] is int);
-        }
         public static bool Reply(IDictionary<string, object> value)
         {
-            var keys = new[] { "ok", "reason", "state", "grant", "action", "observe", "windows", "observation_request_id", "task_id", "epoch", "shell", "shell_clock", "desktop_clock" };
+            var keys = new[] { "ok", "reason", "state", "grant", "action", "cua", "observe", "windows", "observation_request_id", "task_id", "epoch", "shell", "shell_clock", "desktop_clock" };
             if (value == null || value.Keys.Except(keys).Any() || !value.TryGetValue("ok", out var ok) || !(ok is bool)) return false;
-            if (value.TryGetValue("action", out var action) && action != null && !Action(action as IDictionary<string, object>)) return false;
+            if (value.TryGetValue("action", out var action) && action != null && !(action is IDictionary<string, object>)) return false;
+            if (value.TryGetValue("cua", out var cua) && cua != null && !CuaCommand.Wire(cua as IDictionary<string, object>)) return false;
+            if (cua != null && (action != null || value.TryGetValue("observe", out var legacyObserve) && Equals(legacyObserve, true)
+                || value.TryGetValue("windows", out var legacyWindows) && Equals(legacyWindows, true))) return false;
             if (value.TryGetValue("grant", out var grant) && grant != null && !Grant(grant as IDictionary<string, object>)) return false;
             if (value.TryGetValue("shell", out var shell) && shell != null && !Shell(shell as IDictionary<string, object>)) return false;
             foreach (var clockKey in new[] { "shell_clock", "desktop_clock" }) if (value.TryGetValue(clockKey, out var clock))

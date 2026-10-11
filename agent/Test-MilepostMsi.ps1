@@ -165,6 +165,9 @@ function Test-MilepostMsi {
             cmpCodexRuntime = @('CodexRuntimeExe', 'codex.exe')
             cmpCodexLicense = @('CodexRuntimeLicense', 'LICENSE')
             cmpCodexNotice = @('CodexRuntimeNotice', 'NOTICE')
+            cmpCuaRuntime = @('CuaRuntimeExe', 'cua-driver.exe')
+            cmpCuaLicense = @('CuaRuntimeLicense', 'CUA-LICENSE.txt')
+            cmpCuaNotice = @('CuaRuntimeNotice', 'CUA-NOTICE.txt')
         }
         if ($parents['RUNTIMEFOLDER'] -cne 'INSTALLFOLDER') { throw 'REFUSED: execution runtime must use the protected agent directory.' }
         $runtimeComponents = @(Get-MpMsiRows -Database $database -Query "SELECT ``Component``,``Attributes`` FROM ``Component`` WHERE ``Directory_``='RUNTIMEFOLDER'")
@@ -179,6 +182,14 @@ function Test-MilepostMsi {
         }
         $runtimeSize = Get-MpMsiScalar -Database $database -Query "SELECT ``FileSize`` FROM ``File`` WHERE ``File``='CodexRuntimeExe'"
         if ($runtimeSize -cne '326875440') { throw 'REFUSED: bundled execution runtime has an unexpected size.' }
+        if ($parents['CUAFOLDER'] -cne 'INSTALLFOLDER') { throw 'REFUSED: Cua must use the protected agent directory.' }
+        $cuaComponents = @(Get-MpMsiRows -Database $database -Query "SELECT ``Component``,``Attributes`` FROM ``Component`` WHERE ``Directory_``='CUAFOLDER'")
+        if ($cuaComponents.Count -ne 3 -or (Compare-Object @($cuaComponents | ForEach-Object { $_.Values[0] } | Sort-Object) @('cmpCuaLicense','cmpCuaNotice','cmpCuaRuntime'))) { throw 'REFUSED: Cua payload or license inventory changed.' }
+        $cuaDirectory = Get-MpMsiScalar -Database $database -Query "SELECT ``DefaultDir`` FROM ``Directory`` WHERE ``Directory``='CUAFOLDER'"
+        if (($cuaDirectory -split '\|')[-1] -cne 'Cua') { throw 'REFUSED: Cua folder name changed.' }
+        foreach ($row in $cuaComponents) { if (([int]$row.Values[1] -band 256) -eq 0) { throw 'REFUSED: Cua component is not x64.' } }
+        $cuaSize = Get-MpMsiScalar -Database $database -Query "SELECT ``FileSize`` FROM ``File`` WHERE ``File``='CuaRuntimeExe'"
+        if ($cuaSize -cne '35312976') { throw 'REFUSED: bundled Cua runtime has an unexpected size.' }
         # Component count alone does not prove that the installable feature owns
         # each file. Check the real keypaths, conditions and feature membership.
         $feature = @(Get-MpMsiRows -Database $database `
@@ -224,7 +235,7 @@ function Test-MilepostMsi {
         if ($flatActions -match '_X86') {
             throw 'REFUSED: MSI contains an x86 WiX custom action/helper.'
         }
-        if ($flatActions -match 'CodexRuntime|codex\.exe|exec-server') { throw 'REFUSED: installer cannot launch or modify the execution runtime.' }
+        if ($flatActions -match 'CodexRuntime|codex\.exe|exec-server|CuaRuntime|cua-driver\.exe') { throw 'REFUSED: installer cannot launch or modify the execution runtime.' }
         if ($flatActions -notmatch 'Wix4ExecServiceConfig_X64') {
             throw 'REFUSED: MSI does not contain the expected x64 WiX service-config action.'
         }
@@ -245,7 +256,7 @@ function Test-MilepostMsi {
                 if ((Get-Item -LiteralPath $cab).Length -ne $p.bytes -or (Get-FileHash -LiteralPath $cab -Algorithm SHA256).Hash.ToLowerInvariant() -cne $p.sha256) { throw 'REFUSED: cabinet does not match its sealed hash.' }
             }
             $executionFirst = [int]$media[0].Values[1]; $executionLast = [int]$media[1].Values[1]
-            foreach ($id in @('CodexRuntimeExe','CodexRuntimeLicense','CodexRuntimeNotice')) {
+            foreach ($id in @('CodexRuntimeExe','CodexRuntimeLicense','CodexRuntimeNotice','CuaRuntimeExe','CuaRuntimeLicense','CuaRuntimeNotice')) {
                 $seq = [int](Get-MpMsiScalar -Database $database -Query "SELECT ``Sequence`` FROM ``File`` WHERE ``File``='$id'")
                 if ($seq -le $executionFirst -or $seq -gt $executionLast) { throw 'REFUSED: execution file is not in its selected cabinet.' }
             }

@@ -187,6 +187,8 @@ dotnet build (Join-Path $root 'WestyDesktop\WestyDesktop.csproj') -c $Configurat
 if ($LASTEXITCODE -ne 0) { throw 'Westy desktop build failed.' }
 $runtimeExe = & (Join-Path $root 'EndpointRuntime/Fetch-Runtime.ps1')
 $runtimeBin = Split-Path -Parent $runtimeExe
+$cuaExe = & (Join-Path $root 'CuaRuntime/Fetch-Runtime.ps1')
+$cuaBin = Split-Path -Parent $cuaExe
 $agentExe = Join-Path $binDir "EightWestAgent.exe"
 if (-not (Test-Path $agentExe)) { throw "Agent build output missing." }
 
@@ -260,9 +262,9 @@ foreach ($v in $variants) {
   $layoutArgs = @()
   if ($layout -eq 'modular') { $layoutArgs = @('-d', 'ModularPackage=1') }
   if ($v -eq 'full') {
-    wix build -arch x64 $wxs -ext WixToolset.Util.wixext -d BundleRustDesk=1 "-d" "EnrollDefault=$placeholder" "-d" "AgentVersion=$msiVer" "-d" "WestyBin=$westyBin" "-d" "RuntimeBin=$runtimeBin" @layoutArgs -b "$binDir" -b "$instDir" -o $msi
+    wix build -arch x64 $wxs -ext WixToolset.Util.wixext -d BundleRustDesk=1 "-d" "EnrollDefault=$placeholder" "-d" "AgentVersion=$msiVer" "-d" "WestyBin=$westyBin" "-d" "RuntimeBin=$runtimeBin" "-d" "CuaBin=$cuaBin" @layoutArgs -b "$binDir" -b "$instDir" -o $msi
   } else {
-    wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" "-d" "AgentVersion=$msiVer" "-d" "WestyBin=$westyBin" "-d" "RuntimeBin=$runtimeBin" @layoutArgs -b "$binDir" -b "$instDir" -o $msi
+    wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" "-d" "AgentVersion=$msiVer" "-d" "WestyBin=$westyBin" "-d" "RuntimeBin=$runtimeBin" "-d" "CuaBin=$cuaBin" @layoutArgs -b "$binDir" -b "$instDir" -o $msi
   }
   if ($LASTEXITCODE -ne 0) { throw "wix build ($v template) failed (exit $LASTEXITCODE)." }
   $payloadRecords[$v] = Set-MpPackageMetadata -MsiPath $msi -Layout $layout -VariantName $v -Features $features -Versions $catalog.versions

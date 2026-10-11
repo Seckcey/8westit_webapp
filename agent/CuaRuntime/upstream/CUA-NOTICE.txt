@@ -1,0 +1,7 @@
+Cua Driver 0.34.0
+Copyright (c) 2025 Cua AI, Inc.
+MIT License; see CUA-LICENSE.txt.
+Source: https://github.com/trycua/cua/tree/b0968e1b12834e485dda68789541a3cc57664a9f/libs/cua-driver
+Unmodified vendor-signed Windows executable. Bundled usage resources are embedded by upstream.
+Westy uses direct MCP in the signed-in Windows user session.
+No UIAccess helper, SDK, Node binding, optional perception model or Cua Spaces is bundled.

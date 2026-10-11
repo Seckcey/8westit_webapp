@@ -7,6 +7,8 @@ require_once __DIR__.'/customer_device_ownership.php';
 
 function desktop_action_mutates(array $action):bool
 {
+    if(($action['kind']??null)==='cua')return ($action['method']??null)==='tools/call'
+        &&!in_array($action['tool']??null,['list_apps','list_windows','get_window_state','get_browser_state','start_session','end_session'],true);
     // Focus, scroll and the separately origin-checked navigation primitive remain
     // available for reading. Arbitrary keys, typing and clicks may change state.
     return !in_array($action['kind']??null,['focus','scroll','navigate','select'],true);

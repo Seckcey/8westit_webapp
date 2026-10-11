@@ -16,7 +16,6 @@ namespace EightWest.Desktop
     internal sealed class CompanionContext : ApplicationContext
     {
         private readonly SessionGate gate = new SessionGate();
-        private readonly DesktopObserver observer = new DesktopObserver();
         private readonly NativeTransport transport = new NativeTransport();
         private readonly CancellationTokenSource shutdown = new CancellationTokenSource();
         private readonly NotifyIcon tray;
@@ -24,17 +23,16 @@ namespace EightWest.Desktop
         private Label status => chat.Status;
         private Button connect => chat.Connect;
         private readonly ControlBar bar;
-        private readonly DesktopInputExecutor executor;
-        private readonly NativePhysicalInputControl physicalInput;
+        private CuaMcpClient cua;
+        private CancellationTokenSource desktopCancellation;
+        private Task cuaCleanup = Task.CompletedTask;
+        private const string ControlNotice = "Westy is working on your request. Stop at any time with Ctrl+Alt+F12.";
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1000 };
         private readonly System.Windows.Forms.Timer leaseTimer = new System.Windows.Forms.Timer { Interval = 500 };
         private readonly System.Windows.Forms.Timer launchTimer = new System.Windows.Forms.Timer { Interval = 200 };
         private readonly System.Windows.Forms.Timer connectionTimer = new System.Windows.Forms.Timer { Interval = 5000 };
         private bool connectionPolling;
         private WebView2 web;
-        private WindowChoice target;
-        private DesktopObservation lastObservation;
-        private DesktopWindowInventory lastInventory;
         private bool connected, polling, exiting, checkingLease, connecting, chatFailed;
         private bool desktopActionInFlight;
         private string declinedTask;
@@ -54,9 +52,7 @@ namespace EightWest.Desktop
         {
             terminal = new TerminalPeer(TerminalPeer.InstalledRuntime,
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".westy-terminal"), SendTerminal);
-            executor = new DesktopInputExecutor(gate, observer);
             bar = new ControlBar(() => Stop("native_stop"));
-            physicalInput = new NativePhysicalInputControl(gate, bar, Stop, executor.ReleaseKeys);
             tray = new NotifyIcon { Icon = chat.Icon, Text = "Westy Companion", Visible = true };
             var menu = new ContextMenuStrip();
             menu.Items.Add("Open Westy", null, (s, e) => ShowChat());
@@ -70,7 +66,10 @@ namespace EightWest.Desktop
             SystemEvents.SessionSwitch += SessionSwitch;
             gate.Stopped += (previous, reason) =>
             {
-                lastObservation = null; lastInventory = null; target = null;
+                desktopCancellation?.Cancel();
+                desktopCancellation?.Dispose(); desktopCancellation = null;
+                var owned = cua; cua = null;
+                if (owned != null) cuaCleanup = EndCua(owned, previous?.task_id);
                 bar.Controlling = false;
                 if (terminalRequests == 0) { bar.Hide(); chat.StopControl.Visible = false; }
                 if (previous != null) status.Text = "Computer control stopped. You can continue chatting.";
@@ -84,7 +83,7 @@ namespace EightWest.Desktop
                 }
             };
             timer.Tick += async (s, e) => await Poll(); timer.Start();
-            leaseTimer.Tick += async (s, e) => { gate.Input.Pulse(gate.Grant?.epoch); await CheckLease(); }; leaseTimer.Start();
+            leaseTimer.Tick += async (s, e) => { await CheckLease(); }; leaseTimer.Start();
             shellTimer.Tick += async (s, e) => await PollTerminal(); shellTimer.Start();
             launchTimer.Tick += (s, e) => { if (instance.TakeShowRequest()) ShowChat(); }; launchTimer.Start();
             connectionTimer.Tick += async (s, e) => await CheckConnection(); connectionTimer.Start();
@@ -98,7 +97,7 @@ namespace EightWest.Desktop
         private async Task CheckLease()
         {
             if (terminal.Current != null)
-            { if (!DesktopObserver.IsDefaultDesktop()) Stop("session_unavailable"); }
+            { if (!DesktopEnvironment.IsDefaultDesktop()) Stop("session_unavailable"); }
             if (shellCommand != null) { await CheckShellLease(); return; }
             if (!connected || !gate.Active || checkingLease || shutdown.IsCancellationRequested) return;
             var expected = gate.Grant;
@@ -121,7 +120,7 @@ namespace EightWest.Desktop
                     { Stop("session_unavailable"); return; }
                     if (gate.ConnectionInterrupted && gate.RestoreConnection(expected, DesktopContract.Now, recoveryRevision))
                     {
-                        connectionInterrupted = false; status.Text = PhysicalInputControl.Notice;
+                        connectionInterrupted = false; status.Text = ControlNotice;
                         CompanionDiagnostics.Record("lease", "recovered", expected.task_id);
                     }
                 }
@@ -160,7 +159,7 @@ namespace EightWest.Desktop
             // Off the default desktop (lock, UAC, screen saver) all computer work stops, as
             // before, but the ordinary signed-in connection and presence continue. Expiry,
             // revocation and integrity failures below still disconnect.
-            if (!DesktopObserver.IsDefaultDesktop()) Stop("desktop_locked");
+            if (!DesktopEnvironment.IsDefaultDesktop()) Stop("desktop_locked");
             var expected = transport.PairingId; connectionPolling = true;
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token))
             {
@@ -202,7 +201,10 @@ namespace EightWest.Desktop
             connect.Enabled = false; status.Text = "Connecting…";
             try
             {
+                Stop("connection_lost");
+                await cuaCleanup;
                 await transport.Connect(shutdown.Token);
+                await transport.Send("cua_ready", new { version = CuaCommand.Version }, shutdown.Token);
                 chatFailed = false;
                 try { await OpenChat(); if (chatFailed) throw new InvalidOperationException("chat_unavailable"); }
                 catch { throw new InvalidOperationException("webview_unavailable"); }
@@ -290,7 +292,7 @@ namespace EightWest.Desktop
             try
             {
                 if (gate.Grant != null && gate.Grant.expires_at <= DesktopContract.Now) Stop("task_expired");
-                if (gate.Active && !DesktopObserver.IsDefaultDesktop()) Stop("desktop_locked");
+                if (gate.Active && !DesktopEnvironment.IsDefaultDesktop()) Stop("desktop_locked");
                 // Resume only through an exact active lease. A presence response
                 // or an old poll cannot restore input after an interruption.
                 if (gate.ConnectionInterrupted) return;
@@ -306,108 +308,67 @@ namespace EightWest.Desktop
                     await Consent(reply.grant);
                 if (!gate.CanObserve(DesktopContract.Now)) return;
                 expected = gate.Grant;
-                if (reply.windows)
+                if (reply.cua != null)
                 {
-                    object answer;
-                    try
+                    var command = reply.cua;
+                    var reason = gate.ClaimCua(command, DesktopContract.Now);
+                    CuaResult result;
+                    if (reason != null) result = CuaResult.For(command, "refused", reason: reason);
+                    else
                     {
-                        var inventory = await observer.InventoryAsync(gate);
-                        if (!gate.Matches(expected)) return;
-                        lastInventory = inventory; answer = inventory;
-                    }
-                    // A read that could not run answers this one current request truthfully:
-                    // never an empty list, and lastInventory is left as it was.
-                    catch (InvalidOperationException error) when (DesktopActionPreparation.ReadFailure(error) != null && gate.Matches(expected))
-                    { answer = new DesktopWindowsUnavailable { reason = DesktopActionPreparation.ReadFailure(error), observed_at = DesktopContract.Now }; }
-                    try
-                    {
-                        await transport.Send("windows", new { task_id = expected.task_id, epoch = expected.epoch,
-                            request_id = reply.observation_request_id, inventory = answer }, shutdown.Token);
-                    }
-                    // A server without this form refuses it once; its request then expires as
-                    // before. That is not a logout, and nothing is resent.
-                    catch (InvalidOperationException error) when (answer is DesktopWindowsUnavailable && error.Message == "invalid_inventory") { }
-                    if (answer is DesktopWindowsUnavailable && !exiting)
-                        status.Text = "The window list could not be read yet. Westy can request it again. Take control or Stop remains available.";
-                }
-                if (reply.observe)
-                {
-                    if (target == null) throw new InvalidOperationException("select_window_first");
-                    var observation = await observer.ObserveAsync(target, true, gate);
-                    if (!gate.Matches(expected)) return;
-                    lastObservation = observation;
-                    await transport.Send("observation", new { task_id = expected.task_id, epoch = expected.epoch,
-                        request_id = reply.observation_request_id, observation = lastObservation }, shutdown.Token);
-                }
-                if (reply.action != null && gate.CanObserve(DesktopContract.Now))
-                {
-                    desktopActionInFlight = true;
-                    var action = reply.action;
-                    if (action.contract == DesktopContract.ControlVersion && action.kind == "launch")
-                    {
-                        var launched = await executor.Launch(action, lastInventory);
-                        lastObservation = null; lastInventory = null; target = null;
-                        deliveringResult = true;
-                        await transport.Send("result", launched, shutdown.Token);
-                        if (launched.state == "unknown") Stop("result_unknown");
-                        return;
-                    }
-                    if (action.contract == DesktopContract.ControlVersion && action.kind == "select")
-                    {
-                        var candidate = DesktopObserver.Windows().FirstOrDefault(w => w.Handle.ToInt64().ToString() == action.window && w.ProcessId == action.process_id);
-                        var selected = await executor.Select(candidate, action, lastInventory);
-                        if (selected.state == "executed" && gate.Matches(expected)) { target = candidate; lastObservation = selected.observation; bar.Text = "Westy is controlling " + target.Application; }
-                        deliveringResult = true;
-                        await transport.Send("result", selected, shutdown.Token);
-                        if (selected.state == "unknown") Stop("result_unknown");
-                        return;
-                    }
-                    var actionTarget = target; var reviewed = lastObservation;
-                    var reason = await DesktopActionPreparation.Prepare(gate, action, reviewed,
-                        () => observer.ObserveAsync(actionTarget, false, gate),
-                        () => executor.ReviewRequired(action, reviewed), async () =>
-                    {
-                        gate.BeginHumanReview();
-                        var accepted = MessageBox.Show(bar, "Westy's description: " + action.effect + "\n\nReview: " + action.review_reason + "\n\nApplication: " + actionTarget.Application
-                            + "\nAction: " + action.kind + "\nCoordinates: " + action.x + ", " + action.y
-                            + "\nKey: " + action.key + "\nURL: " + action.url + "\nText: " + action.text
-                            + "\n\nApprove this exact action once?", "Westy needs your approval",
-                            MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
-                        if (accepted && gate.Matches(expected))
+                        desktopActionInFlight = true;
+                        var dispatched = false;
+                        using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token, desktopCancellation.Token))
                         {
-                            gate.ApproveFromHuman(action);
-                            await transport.Send("approval", new { task_id = action.task_id, action_id = action.action_id,
-                                epoch = action.epoch, fingerprint = action.Fingerprint() }, shutdown.Token);
+                            deadline.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, Math.Min(55, command.expires_at - DesktopContract.Now))));
+                            try
+                            {
+                                await cuaCleanup;
+                                if (!gate.Matches(expected)) return;
+                                var active = cua;
+                                if (active == null)
+                                {
+                                    // Publish ownership before the first await so
+                                    // Stop/exit can end even a starting driver.
+                                    cua = active = CuaMcpClient.Start(expected);
+                                    await active.Initialize(deadline.Token);
+                                }
+                                if (!gate.Matches(expected)) return;
+                                dispatched = true;
+                                var response = await active.Call(command, deadline.Token);
+                                result = CuaResult.For(command, "returned", response);
+                            }
+                            catch (CuaPreferenceRefusal)
+                            { result = CuaResult.For(command, "refused", reason: "tool_restriction"); }
+                            catch (Exception error)
+                            {
+                                CompanionDiagnostics.Record("cua", dispatched ? "action_interrupted" : "runtime_unavailable", expected.task_id, error);
+                                if (!dispatched && cua != null) { var failed = cua; cua = null; await EndCua(failed, expected.task_id); }
+                                result = CuaResult.For(command, dispatched ? "unknown" : "refused",
+                                    reason: dispatched ? "cua_interrupted" : "cua_runtime_unavailable");
+                            }
                         }
-                        else { accepted = false; }
-                        // Let the approval dialog finish before returning focus to the target.
-                        await Task.Delay(200, shutdown.Token);
-                        if (gate.Matches(expected) && target != null) NativeMethods.SetForegroundWindow(target.Handle);
-                        gate.EndHumanReview();
-                        return accepted;
-                    }, () => DesktopContract.Now);
-                    var result = reason == null ? await executor.Execute(actionTarget, action, reviewed)
-                        : new DesktopResult { contract = action.contract, session_id = action.session_id, task_id = action.task_id,
-                            epoch = action.epoch, action_id = action.action_id, state = "refused", reason = reason, finished_at = DesktopContract.Now };
-                    if (gate.Matches(expected)) lastObservation = result.observation;
+                    }
+                    // No replay after Stop, loss of authority or an uncertain RPC.
+                    if (!gate.Matches(expected)) return;
                     deliveringResult = true;
-                    await transport.Send("result", result, shutdown.Token);
+                    await transport.Send("cua_result", result, shutdown.Token);
                     if (result.state == "unknown") Stop("result_unknown");
+                }
+                else if (reply.LegacyDesktopRequested)
+                {
+                    // Old tools cannot be translated into new targets or guessed
+                    // Cua tokens. The server/model must use the advertised engine.
+                    Stop("session_unavailable");
+                    status.Text = "This task needs the current computer tools. Westy can start a fresh task.";
                 }
             }
             catch (Exception) when (expected != null && !gate.Matches(expected))
             {
-                // An asynchronous result/read can return after Escape, Stop or
+                // An asynchronous result/read can return after Stop or
                 // server completion. It cannot replace the grant or log us out.
                 if (!exiting && deliveringResult)
                     status.Text = "Computer control stopped. An action receipt could not be delivered; it has not been retried.";
-            }
-            catch (Exception error) when (!shutdown.IsCancellationRequested && CompanionLaunch.TemporaryObservationFailure(error))
-            {
-                // A bounded accessibility read has no OS mutation to replay.
-                // Leave the task/connection intact so its next read can recover;
-                // the outstanding server read has its own finite expiry.
-                if (!exiting) status.Text = "The window could not be read yet. Westy can request a fresh view. Take control or Stop remains available.";
             }
             catch (Exception error) when (!shutdown.IsCancellationRequested && CompanionLaunch.TaskEndReason(error) != null)
             {
@@ -436,12 +397,12 @@ namespace EightWest.Desktop
             CompanionDiagnostics.Record(operation, desktopActionInFlight ? "action_interrupted" : "connection_interrupted", expected?.task_id, error);
             connectionInterrupted = true;
             // Never resume a partially delivered action or replay its result.
-            // Only observation/presence failures take the recoverable path.
+            // Only presence/poll failures take the recoverable path.
             if (desktopActionInFlight) { Stop("connection_lost"); return; }
             if (gate.InterruptConnection(expected))
             {
-                executor.ReleaseKeys(expected.epoch);
-                lastObservation = null; lastInventory = null;
+                var owned = cua; cua = null;
+                if (owned != null) cuaCleanup = EndCua(owned, expected.task_id);
                 status.Text = "Connection interrupted. Westy is checking this task's connection. Take control or Stop remains available.";
             }
             else UpdateIdleStatus();
@@ -450,45 +411,36 @@ namespace EightWest.Desktop
         private async Task Consent(DesktopGrant grant)
         {
             if (!grant.Valid(DesktopContract.Now)) throw new InvalidOperationException("invalid_grant");
-            if (grant.contract == DesktopContract.ControlVersion)
+            if (grant.contract != DesktopContract.ControlVersion || checksPaused || !DesktopEnvironment.IsDefaultDesktop())
             {
-                if (checksPaused || !DesktopObserver.IsDefaultDesktop())
-                { declinedTask = grant.task_id; await transport.Send("decline", new { task_id = grant.task_id, epoch = grant.epoch }, shutdown.Token); return; }
-                var activated = await transport.Send("activate", new { task_id = grant.task_id, epoch = grant.epoch }, shutdown.Token);
-                if (activated.state != "active" || exiting || !connected || checksPaused) return;
-                gate.StartAuthorizedTask(grant, DesktopContract.Now);
-                if (!physicalInput.Ready) { Stop("session_unavailable"); return; }
-                physicalInput.Begin();
-                lastObservation = null; lastInventory = null; target = null;
-                bar.Controlling = true;
-                bar.Text = "Westy is working on your requested task"; bar.Show(); chat.StopControl.Visible = true;
-                status.Text = PhysicalInputControl.Notice;
+                declinedTask = grant.task_id;
+                await transport.Send("decline", new { task_id = grant.task_id, epoch = grant.epoch }, shutdown.Token);
                 return;
             }
-            using (var dialog = new ConsentDialog(grant))
-            {
-                if (dialog.ShowDialog() != DialogResult.OK || dialog.Selected == null)
-                {
-                    declinedTask = grant.task_id;
-                    await transport.Send("decline", new { task_id = grant.task_id, epoch = grant.epoch }, shutdown.Token);
-                    return;
-                }
-                target = dialog.Selected;
-            }
-            if (!connected || exiting) return;
-            await transport.Send("consent", new { task_id = grant.task_id, epoch = grant.epoch,
-                window = target.Handle.ToInt64().ToString(), process_id = target.ProcessId,
-                application = target.Application }, shutdown.Token);
-            await Task.Delay(250, shutdown.Token);
-            if (!connected || exiting) return;
-            if (!NativeMethods.SetForegroundWindow(target.Handle)) throw new InvalidOperationException("target_unavailable");
-            gate.StartFromHumanConsent(grant, target.Handle.ToInt64().ToString(), target.ProcessId, DesktopContract.Now);
-            if (!physicalInput.Ready) { Stop("session_unavailable"); return; }
-            physicalInput.Begin();
+            await cuaCleanup;
+            var activated = await transport.Send("activate", new { task_id = grant.task_id, epoch = grant.epoch }, shutdown.Token);
+            if (activated.state != "active" || exiting || !connected || checksPaused) return;
+            desktopCancellation = new CancellationTokenSource();
+            gate.StartAuthorizedTask(grant, DesktopContract.Now);
             bar.Controlling = true;
-            bar.Text = "Westy is controlling " + target.Application; bar.Show();
-            chat.StopControl.Visible = true;
-            status.Text = PhysicalInputControl.Notice;
+            bar.Text = "Westy is working on your requested task"; bar.Show(); chat.StopControl.Visible = true;
+            status.Text = ControlNotice;
+        }
+
+        private async Task EndCua(CuaMcpClient owned, string task)
+        {
+            var clean = false;
+            try { clean = await owned.End().ConfigureAwait(false); }
+            finally { owned.Dispose(); }
+            if (!clean)
+            {
+                CompanionDiagnostics.Record("cua", "cleanup_unconfirmed", task);
+                if (!exiting && !bar.IsDisposed && bar.IsHandleCreated)
+                    try { bar.BeginInvoke(new Action(() => {
+                        if (!exiting && !gate.Active)
+                            status.Text = "Computer control stopped. Driver cleanup could not be confirmed; interrupted actions have not been repeated.";
+                    })); } catch (InvalidOperationException) { }
+            }
         }
 
         private void Stop(string reason)
@@ -528,7 +480,7 @@ namespace EightWest.Desktop
         private async Task CheckShellLease()
         {
             if(shellCheckingLease || shellCommand == null || shutdown.IsCancellationRequested)return;
-            if(!DesktopObserver.IsDefaultDesktop()){Stop("session_unavailable");return;}
+            if(!DesktopEnvironment.IsDefaultDesktop()){Stop("session_unavailable");return;}
             var current=shellCommand; shellCheckingLease=true;
             using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token))
             {
@@ -554,7 +506,7 @@ namespace EightWest.Desktop
         private async Task PollTerminal()
         {
             if (!connected || !paired || terminalPolling || terminalRequests >= 20 || shellPolling || polling || checkingLease || shutdown.IsCancellationRequested
-                || !DesktopObserver.IsDefaultDesktop()) return;
+                || !DesktopEnvironment.IsDefaultDesktop()) return;
             terminalPolling = true;
             terminalRequests++;
             var pollingReleased = false;
@@ -565,7 +517,7 @@ namespace EightWest.Desktop
                 var state = await terminal.RunOnce((grant, effect) =>
                 {
                     var accepted = TerminalApprovalDialog.Review(chat, grant, effect);
-                    return Task.FromResult(accepted && !checksPaused && DesktopObserver.IsDefaultDesktop());
+                    return Task.FromResult(accepted && !checksPaused && DesktopEnvironment.IsDefaultDesktop());
                 }, (grant, phase) =>
                 {
                     // A claimed process now has its own runtime/receipt lease. The
@@ -574,7 +526,6 @@ namespace EightWest.Desktop
                     if (exiting) return;
                     if (phase == "claimed" || phase == "running")
                     {
-                        lastObservation = null;
                         bar.Text = "Westy is working on this computer"; bar.Show(); chat.StopControl.Visible = true;
                         status.Text = "Westy is running a command as your Windows user. You can stop at any time.";
                     }
@@ -596,7 +547,7 @@ namespace EightWest.Desktop
         }
         private async Task PollShell()
         {
-            if(!connected || checksPaused || shellPolling || polling || checkingLease || shutdown.IsCancellationRequested||!DesktopObserver.IsDefaultDesktop())return;
+            if(!connected || checksPaused || shellPolling || polling || checkingLease || shutdown.IsCancellationRequested||!DesktopEnvironment.IsDefaultDesktop())return;
             shellPolling=true;
             ShellCommand candidate=null;var journalAttempted=false;
             try
@@ -607,7 +558,7 @@ namespace EightWest.Desktop
                 if(command.Deadline==null)throw new InvalidOperationException("native_clock_invalid");
                 shellPolicy.Validate(command,DesktopContract.Now);
                 if(command.session_id!=transport.PairingId)throw new InvalidOperationException("shell_pairing_changed");
-                if(checksPaused||!DesktopObserver.IsDefaultDesktop()){await StopShell(command);return;}
+                if(checksPaused||!DesktopEnvironment.IsDefaultDesktop()){await StopShell(command);return;}
                 shellCommand=command;
                 using(var cancellation=CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token))
                 {
@@ -632,7 +583,6 @@ namespace EightWest.Desktop
                     // Never repeat this start after a lost response. The durable local claim already exists.
                     var start=await transport.Send("shell_start",new { action_id=command.action_id,fingerprint=command.fingerprint,approved },cancellation.Token);
                     if(start.state!="running")throw new InvalidOperationException("shell_start_refused");
-                    lastObservation=null;
                     var result=await new ShellExecutor(shellPolicy).Execute(command,cancellation.Token);
                     // Only the result is sent here. No retry can execute the script again.
                     await transport.Send("shell_finish",new { action_id=command.action_id,fingerprint=command.fingerprint,result },shutdown.Token);
@@ -657,7 +607,7 @@ namespace EightWest.Desktop
             {
                 shellCommand=null;shellCancellation=null;shellPolling=false;
                 if(!exiting && !gate.Active){bar.Hide();chat.StopControl.Visible=false;UpdateConnect();}
-                else if(!exiting){bar.Text=target==null?"Westy is working on your requested task":"Westy is controlling "+target.Application;UpdateConnect();}
+                else if(!exiting){bar.Text="Westy is working on your requested task";UpdateConnect();}
             }
         }
         private async Task ReportStop(DesktopGrant previous, string reason)
@@ -677,7 +627,9 @@ namespace EightWest.Desktop
         }
         protected override void ExitThreadCore()
         {
-            exiting = true; Stop("companion_closed"); physicalInput.Dispose(); shutdown.Cancel(); terminal.Dispose(); timer.Stop(); timer.Dispose();
+            exiting = true; Stop("companion_closed"); shutdown.Cancel();
+            cuaCleanup.GetAwaiter().GetResult(); // bounded end_session/EOF before the UI thread exits
+            terminal.Dispose(); timer.Stop(); timer.Dispose();
             leaseTimer.Stop(); leaseTimer.Dispose();
             shellTimer.Stop(); shellTimer.Dispose();
             launchTimer.Stop(); launchTimer.Dispose();
@@ -687,24 +639,4 @@ namespace EightWest.Desktop
         }
     }
 
-    internal sealed class ConsentDialog : Form
-    {
-        private readonly ComboBox windows = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
-        public WindowChoice Selected => windows.SelectedItem as WindowChoice;
-        public ConsentDialog(DesktopGrant grant)
-        {
-            Text = "Allow Westy to use this computer"; Width = 520; Height = 330;
-            FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterScreen;
-            var text = new Label { Dock = DockStyle.Top, Height = 195, Padding = new Padding(12), Text =
-                grant.display_name + " · " + grant.device_name + "\n\n" + grant.intent
-                + "\n\nChoose the window Westy may observe and control. Its visible pixels and controls will be sent to your organization's AI provider. Hide sensitive content first. You handle passwords, MFA and administrator prompts. Choose Take control or Stop to end control." };
-            windows.Items.AddRange(DesktopObserver.Windows().ToArray());
-            if (windows.Items.Count > 0) windows.SelectedIndex = 0;
-            var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, FlowDirection = FlowDirection.RightToLeft };
-            var allow = new Button { Text = "Allow this task", Width = 130, DialogResult = DialogResult.OK, Enabled = windows.Items.Count > 0 };
-            var cancel = new Button { Text = "Not now", DialogResult = DialogResult.Cancel };
-            buttons.Controls.Add(allow); buttons.Controls.Add(cancel); Controls.Add(windows); Controls.Add(text); Controls.Add(buttons);
-            CancelButton = cancel;
-        }
-    }
 }

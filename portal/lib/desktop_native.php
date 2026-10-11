@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/desktop_sessions.php';
 require_once __DIR__.'/desktop_control_v2.php';
+require_once __DIR__.'/desktop_cua.php';
 
 function desktop_native_session(PDO $pdo,string $capability,string $pairing): array
 {
@@ -27,6 +28,11 @@ function desktop_native_dispatch(PDO $pdo,string $capability,array $request): ar
         if(strtotime($row['expires_at'].' UTC')<=time()||in_array($row['state'],['revoked','expired'],true))
             return ['ok'=>true,'state'=>'revoked'];
         $op=$request['operation'];$data=$request['data'];
+        if($op==='cua_ready'){
+            if(!desktop_keys($data,['version'])||$data['version']!==MP_CUA_CONTRACT)throw new DesktopRefused('invalid_request',400);
+            if(!desktop_cua_available($pdo,$row))desktop_event($pdo,$row,'cua_ready',['version'=>MP_CUA_CONTRACT]);
+            return ['ok'=>true,'state'=>$row['state']];
+        }
         if($op==='connection'){
             if(!desktop_keys($data,['version'])||$data['version']!==1)throw new DesktopRefused('invalid_request',400);
             if($row['state']!=='pairing')desktop_connection_presence($pdo,$row);
@@ -79,7 +85,7 @@ function desktop_native_dispatch(PDO $pdo,string $capability,array $request): ar
             $claimed=tenant_prepare($pdo,"SELECT action_json FROM desktop_interactive_actions WHERE tenant_id=? AND session_id=? AND task_id=? AND state='claimed' LIMIT 1 FOR UPDATE");
             $claimed->execute([$row['tenant_id'],$row['session_id'],$row['task_id']]);$pending=$claimed->fetchColumn();
             if(is_string($pending)){
-                try{desktop_execution_clear($pdo,$row,json_decode($pending,true,8,JSON_THROW_ON_ERROR));}
+                try{$metadata=json_decode($pending,true,8,JSON_THROW_ON_ERROR);desktop_cua_authority($pdo,$row,$metadata);desktop_execution_clear($pdo,$row,$metadata);}
                 catch(DesktopRefused|CustomerPortalRefused $error){desktop_stop($pdo,$row,$error->reason);return ['ok'=>true,'state'=>'stopped'];}
             }
             return ['ok'=>true,'state'=>$row['state'],'task_id'=>$row['task_id'],'epoch'=>$row['epoch']];
@@ -152,6 +158,7 @@ function desktop_native_dispatch(PDO $pdo,string $capability,array $request): ar
             return ['ok'=>true,'state'=>'active'];
         }
         if($op==='result')return desktop_native_result($pdo,$row,$data);
+        if($op==='cua_result')return desktop_cua_result($pdo,$row,$data);
         throw new DesktopRefused('unsupported_action',400);
     });
     if($clockRequested)$reply['desktop_clock']=['version'=>1,'server_unix_ms'=>(int)ceil(microtime(true)*1000)];
@@ -180,6 +187,7 @@ function desktop_native_poll(PDO $pdo,array $row,array $agent): array
         if($action['state']==='queued'){
             try{
                 $metadata=json_decode($action['action_json'],true,8,JSON_THROW_ON_ERROR);
+                desktop_cua_authority($pdo,$row,$metadata);
                 desktop_control_authority($pdo,$row,$metadata['application']??(json_decode((string)($row['target_json']??'null'),true)['application']??null));
                 desktop_execution_clear($pdo,$row,$metadata);
             }
@@ -199,7 +207,7 @@ function desktop_native_poll(PDO $pdo,array $row,array $agent): array
             tenant_prepare($pdo,"UPDATE desktop_interactive_actions SET state='claimed',action_payload=NULL,claimed_at=UTC_TIMESTAMP() WHERE tenant_id=? AND action_id=? AND state='queued'")
                 ->execute([$row['tenant_id'],$action['action_id']]);
             desktop_event($pdo,$row,'action_claimed',[],$action['action_id']);
-            return ['ok'=>true,'state'=>'active','action'=>$payload];
+            return ['ok'=>true,'state'=>'active',($metadata['kind']??null)==='cua'?'cua':'action'=>$payload];
         }
         // A claimed action is never redelivered, including after a lost HTTP response.
         return ['ok'=>true,'state'=>'active'];

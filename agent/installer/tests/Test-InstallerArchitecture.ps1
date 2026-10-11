@@ -150,6 +150,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Westy companion build failed.' }
     $runtimeExe = & (Join-Path $repoRoot 'agent/EndpointRuntime/Fetch-Runtime.ps1')
     $runtimeBin = Split-Path -Parent $runtimeExe
+    $cuaExe = & (Join-Path $repoRoot 'agent/CuaRuntime/Fetch-Runtime.ps1')
+    $cuaBin = Split-Path -Parent $cuaExe
 
     foreach ($name in @('EightWestAgent.exe', 'SharpSnmpLib.dll')) {
         $source = Join-Path $agentBin $name
@@ -163,7 +165,7 @@ try {
         -Destination (Join-Path $bindDir 'rustdesk-setup.exe')
 
     & $wix.Source build -arch x64 $productWxs -ext WixToolset.Util.wixext `
-        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" '-d' "RuntimeBin=$runtimeBin" -b $bindDir -o $x64Msi
+        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" '-d' "RuntimeBin=$runtimeBin" "-d" "CuaBin=$cuaBin" -b $bindDir -o $x64Msi
     if ($LASTEXITCODE -ne 0) { throw "Production x64 MSI build failed with exit code $LASTEXITCODE." }
 
     & $validator -MsiPath $x64Msi -ExpectedVersion $msiVersion
@@ -180,6 +182,13 @@ try {
         if ($entry.Key -ceq 'CodexRuntimeExe') { $null = & (Join-Path $repoRoot 'agent/EndpointRuntime/Test-Runtime.ps1') -Path $packaged[0].FullName }
     }
 
+    foreach ($entry in @{CuaRuntimeExe='cua-driver.exe';CuaRuntimeLicense='CUA-LICENSE.txt';CuaRuntimeNotice='CUA-NOTICE.txt'}.GetEnumerator()) {
+        $packaged = @(Get-ChildItem -LiteralPath $extracted -Recurse -File | Where-Object { $_.Name -ceq $entry.Key -or $_.Name -ceq $entry.Value })
+        if ($packaged.Count -ne 1 -or (Get-FileHash $packaged[0].FullName -Algorithm SHA256).Hash -cne
+            (Get-FileHash (Join-Path $cuaBin $entry.Value) -Algorithm SHA256).Hash) { throw 'Extracted Cua binary/license differs from pinned input.' }
+        if ($entry.Key -ceq 'CuaRuntimeExe') { $null = & (Join-Path $repoRoot 'agent/CuaRuntime/Test-Runtime.ps1') -Path $packaged[0].FullName }
+    }
+
     # Mutate only test-owned copies of the compiled MSI. Each used to be possible
     # despite the old component-count check. These tests never install a package.
     $mutations = @(
@@ -189,6 +198,8 @@ try {
         @("UPDATE ``Feature`` SET ``Level``=0 WHERE ``Feature``='MainFeature'", 'selected for a local default install'),
         @("UPDATE ``Shortcut`` SET ``Arguments``='--background' WHERE ``Shortcut``='WestyStartMenu'", 'Start menu shortcut'),
         @("DELETE FROM ``Registry`` WHERE ``Name``='8WestWesty'", 'ordinary Explorer Run entry'),
+        @("DELETE FROM ``FeatureComponents`` WHERE ``Component_``='cmpCuaRuntime'", 'exact file, unconditional keypath'),
+        @("UPDATE ``File`` SET ``FileSize``=1 WHERE ``File``='CuaRuntimeExe'", 'unexpected size'),
         @("DELETE FROM ``FeatureComponents`` WHERE ``Component_``='cmpCodexRuntime'", 'exact file, unconditional keypath'),
         @("UPDATE ``File`` SET ``FileSize``=1 WHERE ``File``='CodexRuntimeExe'", 'unexpected size'),
         @("UPDATE ``Directory`` SET ``DefaultDir``='Elsewhere' WHERE ``Directory``='RUNTIMEFOLDER'", 'folder name changed')
@@ -303,7 +314,7 @@ try {
     }
     & $wix.Source build -arch x64 $rollbackWxs `
         -ext WixToolset.Util.wixext -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" `
-        '-d' "WestyBin=$westyBin" '-d' "RuntimeBin=$runtimeBin" -b $bindDir -o $rollbackMsi
+        '-d' "WestyBin=$westyBin" '-d' "RuntimeBin=$runtimeBin" "-d" "CuaBin=$cuaBin" -b $bindDir -o $rollbackMsi
     if ($LASTEXITCODE -ne 0) { throw "Rollback-probe MSI build failed with exit code $LASTEXITCODE." }
     & $validator -MsiPath $rollbackMsi -ExpectedVersion $msiVersion
 

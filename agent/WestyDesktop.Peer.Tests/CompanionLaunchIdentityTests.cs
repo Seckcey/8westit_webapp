@@ -93,7 +93,7 @@ public static class CompanionLaunchIdentityTests
     private static Type Observer(string companion)
         // In-memory loading preserves the exact compiled bytes without locking
         // the temporary image during the PowerShell host's cleanup.
-        => Assembly.Load(File.ReadAllBytes(companion)).GetType("EightWest.Desktop.DesktopObserver", true);
+        => Assembly.Load(File.ReadAllBytes(companion)).GetType("EightWest.Desktop.DesktopEnvironment", true);
 
     private static bool Allows(Type observer, int pid)
         => (bool)observer.GetMethod("IsOrdinaryProcess", BindingFlags.Public | BindingFlags.Static)

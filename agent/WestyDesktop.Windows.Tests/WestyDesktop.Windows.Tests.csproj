@@ -4,14 +4,16 @@
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System.Windows.Forms" /><Reference Include="System.Drawing" /><Reference Include="System.Net.Http" />
-    <Reference Include="UIAutomationClient" /><Reference Include="UIAutomationProvider" /><Reference Include="UIAutomationTypes" /><Reference Include="WindowsBase" />
+    <Reference Include="System.Web.Extensions" />
+    <Compile Include="../WestyDesktop/Contract.cs" Link="Contract.cs" />
+    <Compile Include="../WestyDesktop/CuaContract.cs" Link="CuaContract.cs" />
+    <Compile Include="../WestyDesktop/CuaMcpClient.cs" Link="CuaMcpClient.cs" />
+    <Compile Include="../EndpointRuntime/CodexExecutionRuntime.cs" Link="CodexExecutionRuntime.cs" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
     <Compile Include="../WestyDesktop/CompanionInstance.cs" Link="CompanionInstance.cs" />
     <Compile Include="../WestyDesktop/CompanionWindow.cs" Link="CompanionWindow.cs" />
     <Compile Include="../WestyDesktop/CompanionLaunch.cs" Link="CompanionLaunch.cs" />
     <Compile Include="../WestyDesktop/NativeMethods.cs" Link="NativeMethods.cs" />
-    <Compile Include="../WestyDesktop/BoundedDesktopReads.cs" Link="BoundedDesktopReads.cs" />
-    <Compile Include="../WestyDesktop/DesktopReadProcess.cs" Link="DesktopReadProcess.cs" />
     <EmbeddedResource Include="../WestyDesktop/Branding/westy-horizontal-logo-v1.png" LogicalName="EightWest.Desktop.WestyLogo.png" />
     <EmbeddedResource Include="../WestyDesktop/westy.ico" LogicalName="EightWest.Desktop.Westy.ico" />
   </ItemGroup>

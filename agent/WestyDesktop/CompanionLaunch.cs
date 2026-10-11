@@ -11,24 +11,15 @@ namespace EightWest.Desktop
         // still ends its grant, without turning a completed/refused task into a
         // persistent device-wide pause. Windows/session loss cancels local work.
         public static bool PausesNewWork(string reason)
-            => reason == "native_stop" || reason == "user_took_over";
+            => reason == "native_stop";
         public static bool ReportsNativeStop(string reason)
             => reason != "stopped" && reason != "task_expired";
         public static bool StopsAllWork(string reason)
             => PausesNewWork(reason) || reason == "desktop_locked" || reason == "session_unavailable"
                 || reason == "connection_lost" || reason == "companion_closed" || reason == "chat_unavailable";
 
-        // A bounded read that failed, or a read reply the server refused because its
-        // request already expired or was replaced, changed nothing on this computer.
-        // The task and login continue; a later read can recover.
-        public static bool TemporaryObservationFailure(Exception error)
-            => error is InvalidOperationException && (error.Message == "observation_busy"
-                || error.Message == "observation_timeout" || error.Message == "observation_cancelled"
-                || error.Message == "select_window_first"
-                || error.Message == "inventory_unavailable" || error.Message == "observation_unavailable");
-
         // A task-bound reply refused because the server's current task changed, or
-        // a read that found Windows off the default desktop, ends only that task,
+        // Windows leaving the default desktop, ends only that task,
         // with the Stop the lease and the desktop checks already use. Not login loss.
         public static string TaskEndReason(Exception error)
             => !(error is InvalidOperationException) ? null

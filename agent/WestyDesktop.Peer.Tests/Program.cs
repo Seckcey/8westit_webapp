@@ -102,6 +102,7 @@ internal static class Program
     private static void Policy()
     {
         ShellWire();
+        CuaWire();
         var status = new ServicePeerIdentity.Status { Type = 0x10, State = 4, ProcessId = 123 };
         var command = "\"" + DesktopCompanionTrust.AgentPath + "\"";
         ServicePeerIdentity.RequireExpected(123, 0, status, 0x10, command, "LocalSystem"); assertions++;
@@ -157,6 +158,44 @@ internal static class Program
         Refuses(() => PairingResponse.Parse(json.Serialize(extra), now), "pairing_invalid");
         foreach (var wire in new[] { "{}", "null", "[]", "{", "{\"ok\":\"true\"}", "{\"ok\":true,\"reason\":{}}" })
             Refuses(() => PairingResponse.Parse(wire, now), "pairing_invalid");
+    }
+    private static void CuaWire()
+    {
+        var json = new JavaScriptSerializer(); var pairing = new string('c', 32);
+        DesktopContract.Clock.Bind(pairing);
+        Func<Dictionary<string, object>> payload = () => new Dictionary<string, object> {
+            ["ok"] = true, ["state"] = "active",
+            ["desktop_clock"] = new Dictionary<string, object> { ["version"] = 1, ["server_unix_ms"] = 1800000000000L },
+            ["cua"] = new Dictionary<string, object> {
+                ["contract"] = CuaCommand.Version, ["session_id"] = pairing, ["task_id"] = new string('d', 32),
+                ["epoch"] = new string('e', 32), ["action_id"] = new string('f', 32), ["expires_at"] = 1800000060L,
+                ["method"] = "tools/list", ["params_json"] = "{}",
+                ["permissions"] = new Dictionary<string, object> { ["browser"] = true, ["desktop"] = false, ["launch"] = false }
+            }
+        };
+        Func<Dictionary<string, object>, NativeReply> parse = value => NativeTransport.ParseReply(json.Serialize(value), true, "poll", pairing, 1000, 2000);
+        Check(parse(payload()).cua.permissions.browser && !parse(payload()).cua.permissions.desktop, "Cua native wire preserves explicit category choices");
+        var missing = payload(); missing.Remove("desktop_clock");
+        Refuses(() => parse(missing), "desktop_clock_invalid");
+        var foreign = payload(); ((Dictionary<string, object>)foreign["cua"])["session_id"] = new string('a', 32);
+        Refuses(() => parse(foreign), "native_pairing_changed");
+        foreach (var invalid in new object[] { "true", 1, null })
+        {
+            var changed = payload(); var command = (Dictionary<string, object>)changed["cua"];
+            ((Dictionary<string, object>)command["permissions"])["browser"] = invalid;
+            Refuses(() => parse(changed), "invalid_response");
+        }
+        var extra = payload(); ((Dictionary<string, object>)extra["cua"])["untrusted"] = true;
+        Refuses(() => parse(extra), "invalid_response");
+        var legacy = payload(); legacy.Remove("cua"); legacy["action"] = new Dictionary<string, object>();
+        Check(parse(legacy).LegacyDesktopRequested, "old input is only an unsupported-protocol marker, never an executable action");
+        foreach (var kind in new[] { "observe", "windows" })
+        {
+            legacy = payload(); legacy.Remove("cua"); legacy[kind] = true;
+            Check(parse(legacy).LegacyDesktopRequested, "old observations use the same task-stop marker");
+        }
+        var mixed = payload(); mixed["action"] = new Dictionary<string, object>();
+        Refuses(() => parse(mixed), "invalid_response");
     }
     private static void ShellWire()
     {

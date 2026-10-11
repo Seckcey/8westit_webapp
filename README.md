@@ -216,6 +216,10 @@ Agent 1.26.19 / Companion 0.1.15 packages and serving checks. The
 cabinets and older-agent embedded bridge. Fleet-wide rollout remains disabled for Frankie testing;
 both the actual Milepost update and package-creator installation paths still need acceptance.
 
+**Westy Cua source candidate:** the [integration and release handoff](docs/WESTY_CUA_INTEGRATION.md)
+describes the MIT desktop driver, preserved Westy authority, package provenance,
+isolated validation and remaining signing/laptop acceptance. It is not a published release.
+
 **Windows install and Remote In release record (2026-08-21):** revision
 `17b8fadf7eb1f468b7e9760aa32a488c36686b3e` introduced the ticket-expiry fix described here;
 it is a historical release identity, not the current production marker. A downloaded Windows bootstrap may be transferred to the target
