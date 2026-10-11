@@ -351,3 +351,4 @@ $p->prepare('UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERV
 dx_check($shellNative('terminal_progress',$command+['progress'=>$progress])['state']==='unknown','an actually expired connection lease never revives a running process');
 dx_check($readTerminal($prepared['action_id'])['terminal_dispatched_at']!==null,'expiry preserves original dispatch history and cannot authorize replay');
 echo "PASS $checks desktop control v2 database assertions\n";
+require __DIR__.'/desktop_cua_mysql_cases.php';

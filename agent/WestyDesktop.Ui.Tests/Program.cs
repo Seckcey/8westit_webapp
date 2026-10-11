@@ -26,9 +26,6 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args.Length == 1 && args[0] == "--pointer-tag-probe") return PointerTagProbe.Run();
-        if (args.Length == 2 && args[0] == "--default-pointer")
-            return PointerApproachCases.Run(Path.GetFullPath(args[1]));
         // No SwitchDesktop, input injection, hooks, broker, installed companion,
         // network, or user's windows. All HWND tests live on a private desktop.
         if (args.Length > 0 && args[0] == "--isolated")
@@ -79,22 +76,15 @@ internal static class Program
                 return 0;
             }
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
-            if (args.Length == 2 && args[1] == "--pointer-boundary-baseline")
-            { PointerBoundaryCases.Reproduce(production); return 0; }
-            if (args.Length == 2 && args[1] == "--pointer-boundary")
-            { PointerBoundaryCases.Run(production); return 0; }
-            if (args.Length == 2 && (args[1] == "--pointer-confirmation" || args[1] == "--pointer-confirmation-baseline"))
-            { PointerBoundaryCases.Confirmation(production, args[1] == "--pointer-confirmation-baseline"); return 0; }
             if (args.Length == 3 && args[1] == "--existing")
             {
                 var existing = Assembly.LoadFrom(Path.GetFullPath(args[2])).GetType("Program", true);
                 existing.GetMethod("ReachableCases", Static).Invoke(null, null);
                 existing.GetMethod("PlacementCases", Static).Invoke(null, null);
-                existing.GetMethod("TakeoverCallbacks", Static).Invoke(null, new object[] { args[0] });
-                Console.WriteLine("PASS existing caption/restore/takeover focused methods on the isolated desktop.");
+                Console.WriteLine("PASS existing caption/restore focused methods on the isolated desktop.");
                 return 0;
             }
-            Geometry(); Chat(); Bar(); assertions += PositionedMouseCases.Run(production); assertions += PointerBoundaryCases.Run(production);
+            Geometry(); Chat(); Bar();
             Console.WriteLine("PASS " + assertions + " focused UI assertions on an isolated desktop; no physical-input acceptance claim.");
             return 0;
     }
@@ -184,7 +174,7 @@ internal static class Program
                 "clicks request MA_NOACTIVATE while preserving delivery");
             var button = (Button)bar.Controls[0]; var notice = (Label)bar.Controls[1];
             bar.GetType().GetProperty("Controlling").SetValue(bar, true);
-            Check(button.Text == "Take control · Escape" && notice.Text.Contains("ESCAPE"), "Take control and Escape stay visible");
+            Check(button.Text == "Take control · Ctrl+Alt+F12" && notice.Text.Contains("Stop"), "Take control and explicit Stop stay visible: " + button.Text + " / " + notice.Text);
             Check(button.Bounds.Width > 0 && button.Bounds.Height > 0 && bar.ClientRectangle.Contains(button.Bounds), "takeover button is fully visible");
             Check(!button.Bounds.IntersectsWith(notice.Bounds), "notice never covers the takeover button");
             Check(bar.GetChildAtPoint(new Point(button.Left + 10, button.Top + 10)) == button, "takeover button owns its visible hit target");
@@ -217,102 +207,8 @@ internal static class Program
                 Console.WriteLine("Capture exclusion affinity accepted; pixel composition on the user's/laptop desktop is not exercised.");
             }
             else Console.WriteLine("Capture exclusion unavailable on isolated desktop; no pixel-exclusion pass claimed.");
-            Mouse(bar, button, notice, target);
         }
     }
-    private static void Mouse(Form bar, Button button, Label notice, Form target)
-    {
-        var filterType = production.GetType("EightWest.Desktop.ControlBarMouse", true);
-        var filter = Activator.CreateInstance(filterType, Hidden | BindingFlags.Public, null, new object[] { bar }, null);
-        Func<int, Point, bool, bool, string, bool?> route = (message, point, injected, active, epoch)
-            => (bool?)Call(filter, "Filter", message, point, injected, active, epoch);
-        // These policy-only calls do not post an actual UI message. Explicitly
-        // acknowledge simulated consumption; PointerBoundaryCases queues real
-        // private HWND messages and checks the pending interval separately.
-        Action consumedUp = () => Call(bar, "AcknowledgePhysicalRelease", bar, new MouseEventArgs(MouseButtons.Left, 1, 10, 10, 0));
-        var inside = button.PointToScreen(new Point(10, 10)); var outside = target.PointToScreen(new Point(30, 30));
-        Check(route(0x0201, outside, false, true, "a") == null, "outside press retains physical suppression");
-        target.Capture = true;
-        Check(route(0x0201, inside, false, true, "a") == null, "another window's capture cannot receive the bar exception");
-        target.Capture = false;
-        using (var cover = new Form { TopMost = true, StartPosition = FormStartPosition.Manual, Bounds = bar.Bounds, FormBorderStyle = FormBorderStyle.None })
-        {
-            cover.Show(); Pump();
-            Check(route(0x0201, inside, false, true, "a") == null, "an occluding window cannot borrow the bar's rectangle");
-        }
-        Pump();
-        Check(route(0x0201, inside, true, true, "a") == null, "injected input cannot use the physical UI exception");
-        Check(route(0x0202, inside, false, true, "a") == null, "unpaired release cannot leak to the bar");
-        Check(route(0x0201, inside, false, true, "a") == false, "owned visible button accepts physical press");
-        button.Capture = true;
-        Check(route(0x0200, outside, false, true, "a") == false, "owned capture keeps the gesture when pointer leaves bar");
-        Check(route(0x0202, outside, false, true, "a") == false, "owned press receives its matching release through capture");
-        button.Capture = false; consumedUp();
-        Check(route(0x0200, outside, false, true, "a") == false, "ordinary motion remains possible after release without ending control");
-        Check(route(0x020A, outside, false, true, "a") == null && route(0x0201, outside, false, true, "a") == null,
-            "outside wheel and buttons still retain suppression while ordinary motion passes");
-        Check(route(0x0201, inside, false, true, "a") == false, "second owned gesture begins");
-        button.Capture = true; route(0x0200, inside, false, true, "a"); bar.Hide(); Pump();
-        Check(route(0x0202, outside, false, false, null) == true, "hide/Stop drains pending release instead of leaking to another app");
-        bar.Show(); Pump(); inside = button.PointToScreen(new Point(10, 10));
-        route(0x0201, inside, false, true, "a"); button.Capture = true; route(0x0200, inside, false, true, "a");
-        Check(route(0x0202, inside, false, true, "b") == true, "replacement task cannot inherit an old press"); Pump();
-        button.Capture = false;
-        route(0x0201, inside, false, true, "b"); button.Capture = true; route(0x0200, inside, false, true, "b");
-        button.Capture = false;
-        Check(route(0x0202, inside, false, true, "b") == true, "lost owned capture cancels the old press");
-        var grip = notice.PointToScreen(new Point(12, 12));
-        route(0x0201, grip, false, true, "b"); notice.Capture = true;
-        Check(route(0x0200, outside, false, true, "b") == false, "grip drag may leave bar while the owned control holds capture");
-        Check(route(0x0202, outside, false, true, "b") == false, "grip drag delivers release"); notice.Capture = false; consumedUp();
-        // Exercise production Mouse/Keyboard with actual bar HWNDs and synthetic
-        // hook structs. Bypassing constructor avoids installing hooks/watchdog.
-        var gateType = production.GetType("EightWest.Desktop.SessionGate", true);
-        var gate = Activator.CreateInstance(gateType); var input = gateType.GetProperty("Input").GetValue(gate);
-        Call(input, "Start", "fixture");
-        var hookType = production.GetType("EightWest.Desktop.NativePhysicalInputControl", true);
-        var hook = FormatterServices.GetUninitializedObject(hookType);
-        hookType.GetField("gate", Hidden).SetValue(hook, gate); hookType.GetField("barMouse", Hidden).SetValue(hook, filter);
-        var memory = Marshal.AllocHGlobal(64);
-        try {
-            Func<Point, int, int> callback = (point, message) => {
-                Marshal.StructureToPtr(new MouseData { X = point.X, Y = point.Y }, memory, false);
-                return ((IntPtr)Call(hook, "Mouse", 0, new IntPtr(message), memory)).ToInt32();
-            };
-            Check(callback(outside, 0x0201) == 1, "actual hook suppresses outside physical press");
-            Check(callback(outside, 0x0200) == 0 && (bool)input.GetType().GetProperty("Active").GetValue(input),
-                "hook policy passes ordinary outside motion and keeps the lease active; not a hardware movement test");
-            Check(callback(inside, 0x0201) == 0, "actual hook passes owned button press"); button.Capture = true;
-            Check(callback(inside, 0x0202) == 0, "actual hook passes owned button release"); button.Capture = false; consumedUp();
-            Marshal.StructureToPtr(new KeyboardData { Key = 0x1b }, memory, false);
-            Check(((IntPtr)Call(hook, "Keyboard", 0, new IntPtr(0x0100), memory)).ToInt32() == 1
-                && !(bool)input.GetType().GetProperty("Active").GetValue(input), "Escape still immediately releases the synthetic input lease");
-        } finally { Marshal.FreeHGlobal(memory); }
-        var prepare = bar.GetType().GetMethod("PreparePointer", Static);
-        Func<Point, bool> preparePoint = point => (bool)prepare.Invoke(null, new object[] { point });
-        inside = button.PointToScreen(new Point(10, 10));
-        var oldBounds = bar.Bounds;
-        route(0x0201, inside, false, true, "c");
-        Check(!preparePoint(inside) && bar.Bounds == oldBounds, "a pending physical press blocks task pointer input before UI capture begins");
-        button.Capture = true;
-        Check(!preparePoint(inside), "a captured button blocks task pointer input");
-        route(0x0202, inside, false, true, "c");
-        Check(!preparePoint(inside), "capture still protects the queued release after the hook has passed it");
-        button.Capture = false; consumedUp();
-        var focus = GetFocus();
-        Check(preparePoint(inside) && !bar.Bounds.Contains(inside), "released bar moves clear of the exact task point before a mouse batch");
-        Check(GetFocus() == focus, "clearing a task point does not steal focus");
-        inside = button.PointToScreen(new Point(10, 10));
-        notice.Capture = true; oldBounds = bar.Bounds;
-        Check(!preparePoint(outside) && bar.Bounds == oldBounds, "an owned drag blocks all task mouse batches without releasing the user's capture");
-        notice.Capture = false;
-        Check(preparePoint(outside), "mouse preparation resumes when the user releases the drag");
-        route(0x0201, inside, false, true, "c"); button.Capture = true; route(0x0200, inside, false, true, "c");
-        bar.Dispose();
-        Check(route(0x0202, outside, false, true, "c") == true, "destroyed bar drains old release deterministically");
-    }
-    [StructLayout(LayoutKind.Sequential)] private struct MouseData { public int X, Y; public uint Data, Flags, Time; public UIntPtr Extra; }
-    [StructLayout(LayoutKind.Sequential)] private struct KeyboardData { public uint Key, Scan, Flags, Time; public UIntPtr Extra; }
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr CreateDesktop(string name, IntPtr device, IntPtr mode, uint flags, uint access, IntPtr security);
     [DllImport("user32.dll")] private static extern bool CloseDesktop(IntPtr desktop);
     [DllImport("user32.dll")] private static extern IntPtr GetThreadDesktop(uint thread);

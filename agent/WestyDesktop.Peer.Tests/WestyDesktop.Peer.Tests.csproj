@@ -15,7 +15,7 @@
     <Compile Include="../WestyDesktop/ServicePeerIdentity.cs" Link="ServicePeerIdentity.cs" />
     <Compile Include="../WestyDesktop/NativeTransport.cs" Link="NativeTransport.cs" />
     <Compile Include="../WestyDesktop/CompanionDiagnostics.cs" Link="CompanionDiagnostics.cs" />
-    <Compile Include="../WestyDesktop/BrowserAddress.cs" Link="BrowserAddress.cs" />
+    <Compile Include="../WestyDesktop/CuaContract.cs" Link="CuaContract.cs" />
     <Compile Include="../WestyDesktop/PairingLifetime.cs" Link="PairingLifetime.cs" />
     <Compile Include="../WestyDesktop/Contract.cs" Link="Contract.cs" />
     <Compile Include="../WestyDesktop/ShellPolicy.cs" Link="ShellPolicy.cs" />

@@ -64,6 +64,7 @@ namespace EightWest.Desktop
         public string epoch { get; set; }
         public DesktopGrant grant { get; set; }
         public DesktopAction action { get; set; }
+        public CuaCommand cua { get; set; }
         public bool observe { get; set; }
         public bool windows { get; set; }
         public string observation_request_id { get; set; }
@@ -220,12 +221,13 @@ namespace EightWest.Desktop
             if(!WireValidation.Reply(value))throw (Exception)refusal??new InvalidOperationException("invalid_response");
             var result=serializer.Deserialize<NativeReply>(wire);
             if(result==null||!result.ok||!success)throw new InvalidOperationException(result?.reason??"connection_unavailable");
-            if((result.grant!=null&&result.grant.session_id!=pairing)||(result.action!=null&&result.action.session_id!=pairing))
+            if((result.grant!=null&&result.grant.session_id!=pairing)||(result.action!=null&&result.action.session_id!=pairing)
+                ||(result.cua!=null&&result.cua.session_id!=pairing))
                 throw new InvalidOperationException("native_pairing_changed");
             if(operation=="poll")
             {
                 if(result.desktop_clock!=null)DesktopContract.Clock.Sample(pairing,result.desktop_clock.server_unix_ms,started,received);
-                else if(result.grant?.contract==DesktopContract.ControlVersion||result.action?.contract==DesktopContract.ControlVersion)
+                else if(result.grant?.contract==DesktopContract.ControlVersion||result.action?.contract==DesktopContract.ControlVersion||result.cua!=null)
                     throw new InvalidOperationException("desktop_clock_invalid");
             }
             else if(result.desktop_clock!=null)throw new InvalidOperationException("desktop_clock_invalid");

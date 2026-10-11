@@ -10,12 +10,6 @@ namespace EightWest.Desktop
         [STAThread]
         private static void Main(string[] args)
         {
-            if (args != null && args.Length == 1 && args[0] == "--desktop-read")
-            {
-                if (Environment.UserInteractive && DesktopObserver.IsOrdinaryProcess(Process.GetCurrentProcess().Id))
-                    DesktopReadProcess.Serve(DesktopReadWorker.Read);
-                return;
-            }
             if (!CompanionLaunch.TryParse(args, out var show)) return;
             try
             {
@@ -23,7 +17,7 @@ namespace EightWest.Desktop
                 // get a safe explanation without exposing identity or token data.
                 if (!Environment.UserInteractive || Process.GetCurrentProcess().SessionId == 0
                     || WindowsIdentity.GetCurrent().IsSystem) return;
-                if (!DesktopObserver.IsOrdinaryProcess(Process.GetCurrentProcess().Id))
+                if (!DesktopEnvironment.IsOrdinaryProcess(Process.GetCurrentProcess().Id))
                 {
                     if (show) MessageBox.Show(CompanionLaunch.IdentityRefusalMessage, "Milepost — Westy");
                     return;

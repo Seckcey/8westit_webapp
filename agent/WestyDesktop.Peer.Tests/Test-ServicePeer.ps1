@@ -165,11 +165,6 @@ try {
     $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($user.SID, 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
     Set-Acl -LiteralPath $work -AclObject $acl
     Run-Client '--ordinary-process-identity' @($guardAssembly, [string]$PID)
-    # Hosted Windows runs elevated; the real reader and launch resolver must
-    # retain their ordinary-user guard. Run their unchanged assertions with
-    # this same Users-only token/profile, after the production identity checks.
-    Run-Client '--read-clock' @($productionCompanion) -Executable $desktopFixture
-    Run-Client '--launch-resolution' @($productionCompanion) -Executable $desktopFixture
     # Credential process launches can share the caller's desktop logon SID.
     # Direct LogonUser plus bounded impersonation supplies the real distinct SID;
     # both the compiled guard and these checks execute under .NET Framework.

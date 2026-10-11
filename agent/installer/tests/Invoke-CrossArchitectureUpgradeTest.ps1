@@ -546,6 +546,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Westy companion build failed.' }
     $runtimeExe = & (Join-Path $repoRoot 'agent/EndpointRuntime/Fetch-Runtime.ps1')
     $runtimeBin = Split-Path -Parent $runtimeExe
+    $cuaExe = & (Join-Path $repoRoot 'agent/CuaRuntime/Fetch-Runtime.ps1')
+    $cuaBin = Split-Path -Parent $cuaExe
     $agentBin = Join-Path $repoRoot 'agent\EightWestAgent\bin\Release\net48'
     foreach ($name in @('EightWestAgent.exe', 'SharpSnmpLib.dll')) {
         $source = Join-Path $agentBin $name
@@ -559,7 +561,7 @@ try {
     Copy-Item -LiteralPath $legacyExe -Destination (Join-Path $newBind 'rustdesk-setup.exe')
 
     & $wix.Source build -arch x64 $productWxs -ext WixToolset.Util.wixext `
-        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" '-d' "RuntimeBin=$runtimeBin" -b $newBind -o $newStagingMsi
+        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" '-d' "RuntimeBin=$runtimeBin" "-d" "CuaBin=$cuaBin" -b $newBind -o $newStagingMsi
     if ($LASTEXITCODE -ne 0) { throw "Current x64 MSI build failed with exit code $LASTEXITCODE." }
     & $validator -MsiPath $newStagingMsi -ExpectedVersion $msiVersion
 
@@ -569,7 +571,7 @@ try {
         throw 'The CI rollback seam modified production Product.wxs.'
     }
     & $wix.Source build -arch x64 $rollbackWxs -ext WixToolset.Util.wixext `
-        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" '-d' "RuntimeBin=$runtimeBin" -b $newBind -o $rollbackMsi
+        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" '-d' "RuntimeBin=$runtimeBin" "-d" "CuaBin=$cuaBin" -b $newBind -o $rollbackMsi
     if ($LASTEXITCODE -ne 0) { throw "Forced-rollback x64 MSI build failed with exit code $LASTEXITCODE." }
     & $validator -MsiPath $rollbackMsi -ExpectedVersion $msiVersion
 
@@ -1001,7 +1003,7 @@ try {
         (Get-RegistryString -View ([Microsoft.Win32.RegistryView]::Registry64) -Name 'InstallCommitVersion') -cne '1.26.3') {
         throw 'Forced upgrade failure did not restore the 1.26.3 registration and commit marker.'
     }
-    if (Test-Path -LiteralPath (Join-Path $newInstallDir 'Runtime\codex.exe')) {
+    if ((Test-Path -LiteralPath (Join-Path $newInstallDir 'Runtime\codex.exe')) -or (Test-Path -LiteralPath (Join-Path $newInstallDir 'Cua\cua-driver.exe'))) {
         throw 'Forced rollback left the candidate execution runtime installed with the predecessor.'
     }
     Write-Host 'PASS: forced post-removal failure restored the installed 1.26.3 agent and 0.1.0 companion byte-for-byte.'
@@ -1023,6 +1025,12 @@ try {
         }
     }
     $null = & (Join-Path $repoRoot 'agent/EndpointRuntime/Test-Runtime.ps1') -Path (Join-Path $newInstallDir 'Runtime\codex.exe')
+    foreach ($cuaFile in @('cua-driver.exe','CUA-LICENSE.txt','CUA-NOTICE.txt')) {
+        $installedCuaFile = Join-Path (Join-Path $newInstallDir 'Cua') $cuaFile
+        if (!(Test-Path -LiteralPath $installedCuaFile -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $installedCuaFile).Hash -cne (Get-FileHash -LiteralPath (Join-Path $cuaBin $cuaFile)).Hash) { throw 'Cua upgrade payload differs from pinned input.' }
+    }
+    $null = & (Join-Path $repoRoot 'agent/CuaRuntime/Test-Runtime.ps1') -Path (Join-Path $newInstallDir 'Cua\cua-driver.exe')
     $upgradedProducts = @(Get-MilepostRegistrations)
     if ($upgradedProducts.Count -ne 1 -or $upgradedProducts[0].ProductCode -ine $newProductCode -or
         $upgradedProducts[0].Version -cne $msiVersion -or

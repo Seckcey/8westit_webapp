@@ -33,9 +33,10 @@ namespace EightWest.Desktop
         }
         public static bool Reply(IDictionary<string, object> value)
         {
-            var keys = new[] { "ok", "reason", "state", "grant", "action", "observe", "windows", "observation_request_id", "task_id", "epoch", "shell", "shell_clock", "desktop_clock" };
+            var keys = new[] { "ok", "reason", "state", "grant", "action", "cua", "observe", "windows", "observation_request_id", "task_id", "epoch", "shell", "shell_clock", "desktop_clock" };
             if (value == null || value.Keys.Except(keys).Any() || !value.TryGetValue("ok", out var ok) || !(ok is bool)) return false;
             if (value.TryGetValue("action", out var action) && action != null && !Action(action as IDictionary<string, object>)) return false;
+            if (value.TryGetValue("cua", out var cua) && cua != null && !CuaCommand.Wire(cua as IDictionary<string, object>)) return false;
             if (value.TryGetValue("grant", out var grant) && grant != null && !Grant(grant as IDictionary<string, object>)) return false;
             if (value.TryGetValue("shell", out var shell) && shell != null && !Shell(shell as IDictionary<string, object>)) return false;
             foreach (var clockKey in new[] { "shell_clock", "desktop_clock" }) if (value.TryGetValue(clockKey, out var clock))

@@ -102,6 +102,8 @@ try {
   $westyExe = Join-Path $westyBin 'WestyDesktop.exe'
   $runtimeExe = & (Join-Path $agentDir 'EndpointRuntime/Fetch-Runtime.ps1')
   $runtimeBin = Split-Path -Parent $runtimeExe
+  $cuaExe = & (Join-Path $agentDir 'CuaRuntime/Fetch-Runtime.ps1')
+  $cuaBin = Split-Path -Parent $cuaExe
 
   # 4. Sign + verify the actual service executable (BEFORE packaging).
   Step 'Signing + verifying EightWestAgent.exe'
@@ -116,7 +118,7 @@ try {
   # 5. Build the Lite MSI ONLY (no RustDesk download) from the bin dir containing the SIGNED exe.
   Step 'Building Lite MSI (packages the signed exe)'
   $liteMsi = Join-Path $work 'agent-template-lite.msi'
-  & wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" "-d" "WestyBin=$westyBin" "-d" "RuntimeBin=$runtimeBin" -b "$binDir" -b "$instDir" -o $liteMsi
+  & wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" "-d" "WestyBin=$westyBin" "-d" "RuntimeBin=$runtimeBin" "-d" "CuaBin=$cuaBin" -b "$binDir" -b "$instDir" -o $liteMsi
   if ($LASTEXITCODE -ne 0) { throw "wix build (lite) failed (exit $LASTEXITCODE)" }
   if (-not (Test-Path $liteMsi)) { throw 'lite MSI not produced' }
   & (Join-Path $agentDir 'Test-MilepostMsi.ps1') -MsiPath $liteMsi
@@ -142,6 +144,13 @@ try {
   foreach ($notice in @('LICENSE','NOTICE')) {
     if ((Get-FileHash (Join-Path $packagedRuntime[0].DirectoryName $notice)).Hash -cne
         (Get-FileHash (Join-Path $runtimeBin $notice)).Hash) { throw 'Packaged upstream notice differs.' }
+  }
+  $packagedCua = @(Get-ChildItem $extract -Recurse -Filter 'cua-driver.exe')
+  if ($packagedCua.Count -ne 1) { throw 'Packaged Cua runtime is missing or duplicated.' }
+  $null = & (Join-Path $agentDir 'CuaRuntime/Test-Runtime.ps1') -Path $packagedCua[0].FullName
+  foreach ($notice in @('CUA-LICENSE.txt','CUA-NOTICE.txt')) {
+    if ((Get-FileHash (Join-Path $packagedCua[0].DirectoryName $notice)).Hash -cne
+        (Get-FileHash (Join-Path $cuaBin $notice)).Hash) { throw 'Packaged Cua notice differs.' }
   }
   & (Join-Path $agentDir 'installer/tests/Test-WestyIcon.ps1') -MsiPath $liteMsi -ExePath $westyExe
 

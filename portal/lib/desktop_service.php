@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/desktop_sessions.php';
 require_once __DIR__.'/desktop_control_v2.php';
+require_once __DIR__.'/desktop_cua.php';
 
 function desktop_actor_matches(array $stored,array $current): bool
 {
@@ -16,6 +17,7 @@ function desktop_projection(array $row,?PDO $pdo=null): array
         'connected'=>strtotime($row['last_native_at'].' UTC')>time()-15,
         'expires_at'=>strtotime($row['expires_at'].' UTC')];
     if(desktop_control_v2($row))$result['control_version']=2;
+    if($pdo!==null&&desktop_cua_available($pdo,$row))$result['desktop_engine']=MP_CUA_CONTRACT;
     if($pdo!==null&&$row['state']==='stopped'){
         $event=tenant_query($pdo,"SELECT details_json FROM desktop_interactive_events WHERE tenant_id=? AND session_id=? AND task_id=? AND event='stopped' ORDER BY id DESC LIMIT 1",
             [$row['tenant_id'],$row['session_id'],$row['task_id']])->fetchColumn();
@@ -48,6 +50,8 @@ function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvi
         'select'=>['session_id','task_id','request_key','inventory_id','window','process_id'],
         'launch'=>['session_id','task_id','request_key','inventory_id','application','arguments'],
         'action'=>['session_id','task_id','request_key','action'],
+        'cua'=>['session_id','task_id','request_key','method','params_json'],
+        'cua_result'=>['session_id','task_id','action_id'],
         'result'=>['session_id','task_id','action_id'],
         'observation'=>['session_id','task_id','request_key'],
         'stop'=>['session_id','task_id'],
@@ -92,10 +96,12 @@ function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvi
         if(in_array($action,['start','start_auto'],true))return desktop_start($pdo,$session,$input,$action==='start_auto');
         if($input['task_id']!==$session['task_id'])throw new DesktopRefused('task_changed');
         if($action==='result')return desktop_result_receipt($pdo,$session,$input);
+        if($action==='cua_result')return desktop_cua_receipt($pdo,$session,$input);
         if($session['state']!=='active'
             ||strtotime((string)$session['task_expires_at'].' UTC')<=time()
             ||strtotime($session['last_native_at'].' UTC')<time()-15)throw new DesktopRefused('desktop_unavailable');
         desktop_control_authority($pdo,$session,in_array($action,['windows','select','launch'],true)?null:(json_decode((string)($session['target_json']??'null'),true)['application']??null));
+        if($action==='cua')return desktop_cua_queue($pdo,$session,$input);
         if($action==='select')return desktop_control_select($pdo,$session,$input);
         if($action==='launch')return desktop_control_launch($pdo,$session,$input,$review);
         if(in_array($action,['observe','windows'],true)){

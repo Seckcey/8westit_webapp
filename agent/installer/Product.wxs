@@ -41,6 +41,9 @@
   <?ifndef RuntimeBin ?>
   <?define RuntimeBin = "$(sys.SOURCEFILEDIR)..\EndpointRuntime\bin\pinned" ?>
   <?endif?>
+  <?ifndef CuaBin ?>
+  <?define CuaBin = "$(sys.SOURCEFILEDIR)..\CuaRuntime\bin\pinned" ?>
+  <?endif?>
   <?ifndef WestyBin ?>
   <?define WestyBin = "$(sys.SOURCEFILEDIR)..\WestyDesktop\bin\Release\net48" ?>
   <?endif?>
@@ -165,6 +168,7 @@
       <ComponentGroupRef Id="AgentComponents" />
       <ComponentGroupRef Id="WestyComponents" />
       <ComponentGroupRef Id="EndpointRuntimeComponents" />
+      <ComponentGroupRef Id="CuaRuntimeComponents" />
     </Feature>
 
     <StandardDirectory Id="ProgramMenuFolder" />
@@ -177,6 +181,7 @@
         <Directory Id="INSTALLFOLDER" Name="Agent">
           <Directory Id="WESTYFOLDER" Name="Westy" />
           <Directory Id="RUNTIMEFOLDER" Name="Runtime" />
+          <Directory Id="CUAFOLDER" Name="Cua" />
         </Directory>
       </Directory>
     </StandardDirectory>
@@ -263,6 +268,19 @@
       </Component>
       <Component Id="cmpCodexNotice" Guid="*" Bitness="always64">
         <File Id="CodexRuntimeNotice" Source="$(var.RuntimeBin)\NOTICE" KeyPath="yes" DiskId="$(var.ExecutionDisk)" />
+      </Component>
+    </ComponentGroup>
+    <!-- A private child of the ordinary-user Companion; MSI never executes it.
+         Keep the original Cua signature. No SDK/UIAccess helper is installed. -->
+    <ComponentGroup Id="CuaRuntimeComponents" Directory="CUAFOLDER">
+      <Component Id="cmpCuaRuntime" Guid="*" Bitness="always64">
+        <File Id="CuaRuntimeExe" Source="$(var.CuaBin)\cua-driver.exe" KeyPath="yes" DiskId="$(var.ExecutionDisk)" />
+      </Component>
+      <Component Id="cmpCuaLicense" Guid="*" Bitness="always64">
+        <File Id="CuaRuntimeLicense" Source="$(var.CuaBin)\CUA-LICENSE.txt" KeyPath="yes" DiskId="$(var.ExecutionDisk)" />
+      </Component>
+      <Component Id="cmpCuaNotice" Guid="*" Bitness="always64">
+        <File Id="CuaRuntimeNotice" Source="$(var.CuaBin)\CUA-NOTICE.txt" KeyPath="yes" DiskId="$(var.ExecutionDisk)" />
       </Component>
     </ComponentGroup>
     <ComponentGroup Id="WestyComponents" Directory="WESTYFOLDER">
