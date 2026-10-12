@@ -28,6 +28,25 @@ internal static class CompanionUpdateCases
     }
     internal static void Run()
     {
+        var attempt = new DateTime(2026, 10, 12, 3, 0, 0, DateTimeKind.Utc).ToString("o");
+        Check(CompanionUpdateResult.Name("1.26.21", attempt) != CompanionUpdateResult.Name("1.26.22", attempt), "result bound to actual attempt target");
+        Check(CompanionUpdateResult.Name("1.26.21", attempt) != CompanionUpdateResult.Name("1.26.21", new DateTime(2026, 10, 12, 3, 0, 1, DateTimeKind.Utc).ToString("o")), "result bound to actual attempt time");
+        Check(CompanionUpdateResult.Name("../bad", attempt) == null && CompanionUpdateResult.Name("1.26.21", "not-a-time") == null, "invalid receipt identity is unknown");
+        Check(CompanionUpdateResult.Parse("0\r\n").State == CompanionUpdateResult.Status.Completed, "MSI completed result");
+        Check(CompanionUpdateResult.Parse("3010\r\n").State == CompanionUpdateResult.Status.RestartRequired, "restart is distinct from completion");
+        Check(CompanionUpdateResult.Parse("1603").State == CompanionUpdateResult.Status.Failed, "actual MSI failure");
+        Check(CompanionUpdateResult.Parse(null).State == CompanionUpdateResult.Status.Unknown && CompanionUpdateResult.Parse("done").State == CompanionUpdateResult.Status.Unknown, "missing or malformed result is unknown");
+        Check(CompanionUpdateResult.ReadLatest("../bad", attempt).State == CompanionUpdateResult.Status.Unknown, "untrusted identity never reads an arbitrary receipt");
+        var receiptAcl = new DirectorySecurity();
+        receiptAcl.SetOwner(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
+        receiptAcl.SetAccessRuleProtection(true, false);
+        receiptAcl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl, AccessControlType.Allow));
+        receiptAcl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), FileSystemRights.FullControl, AccessControlType.Allow));
+        Check(CompanionUpdateResult.Trusted(receiptAcl), "SYSTEM/admin owned receipt ACL admitted");
+        receiptAcl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.ReadAndExecute, AccessControlType.Allow));
+        Check(CompanionUpdateResult.Trusted(receiptAcl), "ordinary read access does not confer receipt write authority");
+        receiptAcl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.WriteData, AccessControlType.Allow));
+        Check(!CompanionUpdateResult.Trusted(receiptAcl), "ordinary writable receipt is never completion evidence");
         var root = Path.Combine(Path.GetTempPath(), "WestyUpdateClose-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try

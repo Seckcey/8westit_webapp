@@ -106,6 +106,11 @@ remain **Not performed / Not tested** for Frankie's post-release acceptance unde
 Original cross-architecture rollback, signing, provenance and normal CI gates remain in force.
 The frozen 1.26.20 receipt above remains historical and unchanged.
 
+Updater scheduling is not completed replacement. The detached Windows updater preserves an atomic,
+protected numeric MSI receipt for each actual target/attempt; exit 0, restart-required 3010, failure and
+unknown are distinct. Existing receipts are retained. These results and signed package provenance
+do not prove a loaded Companion version or that a particular customer's files were replaced.
+
 Previously installed agents understand only a single MSI download. When their reported version is
 below 1.26.19, the existing authenticated update route selects the **embedded compatibility bridge**.
 This necessary first upgrade is full-size; it must not be called modular or advertised as under 25 MB.

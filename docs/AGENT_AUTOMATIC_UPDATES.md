@@ -54,6 +54,18 @@ removal and service/file changes. Companion instances already closed during a fa
 reopen through **Milepost - Westy** in Start or the next logon. Existing update holds, job gates, result
 tracking and retry backoff remain. A close failure does not block other authorized Westy work.
 
+The Windows self-updater records the numeric MSI result for the actual target and attempt time in
+`C:\ProgramData\8WestIT\Agent\UpdateResults`. A protected per-attempt receipt is published only after
+msiexec returns. Exit 0 means Windows Installer completed; 3010 means a restart is required; other
+codes mean the MSI failed. Missing, malformed or untrusted receipts remain unknown. The next update
+check reports the prior attempt's result, even if a newer directive arrives. Result storage failure does
+not deny another authorized update, and older receipts are preserved.
+
+These receipts do not prove the loaded Companion was replaced or restarted. Its reported running
+assembly version and the installed file version remain separate facts. The reported laptop still
+showing 0.1.16 after a published 0.1.17 update remains a failed/unproven installation result; published
+package bytes alone do not establish its cause.
+
 This source change is not included in the previously published 1.26.20 / Companion 0.1.16 evidence.
 Unsigned builds, hosted compile-only MSI fixtures and owned Windows source fixtures establish compilation,
 emitted order/provenance and the reported source behavior. The new fixture's actual SYSTEM delivery,

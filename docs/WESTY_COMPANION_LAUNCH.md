@@ -115,6 +115,12 @@ Hosted CI compiles/inspects the new maintenance fixture; actual SYSTEM delivery 
 legacy-to-new acceptance remain **Not performed / Not tested** for Frankie's post-release acceptance.
 Source fixtures do not establish installed acceptance; existing signing/publication gates remain unchanged.
 
+The native title and inventory report use the loaded assembly version. Installed file metadata is
+reported separately; an updater launch or MSI exit code never substitutes for a running-version
+report. Windows self-update receipts distinguish completed, restart-required, failed and unknown
+MSI outcomes while retaining the actual prior attempt identity. A laptop showing the old version
+after publication still needs installation/process evidence; do not assume a stale label.
+
 The signed companion still pairs through `DesktopPairingBroker`, which verifies
 its path, publisher, Windows SID/logon and session. Agent bearer tokens and AI
 keys never enter the UI. WebView host objects/messages remain disabled.
