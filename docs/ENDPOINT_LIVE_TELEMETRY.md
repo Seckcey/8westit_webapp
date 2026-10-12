@@ -3,17 +3,20 @@
 This source change covers LOCAL-877371b6-968f-46f9-af76-9f1cd6055440 and
 LOCAL-c28967d6-2483-425b-8037-6f1acacbb7df. Source checks and unsigned builds do not prove
 deployment, signing, installation, customer delivery, or physical endpoint acceptance.
-The combined release owner integrated Cua PR #694 and this dependent endpoint change into
-frozen source `2b71fb06702f3898311527c0dfec7f4c98eea428`. The
-[normal 1.26.20 publication receipt](deployment/NORMAL_WINDOWS_12620_RELEASE_2026_10_11.md)
-records the deployed portal/real-time source and signed Agent 1.26.20 / Companion 0.1.16 packages.
-Publication and the existing serving check passed October 11, 2026 Pacific. Actual endpoint
-delivery, installed/running inventory and live viewing remain **Needs testing** by Frankie.
+The original combined source `2b71fb06702f3898311527c0dfec7f4c98eea428` remains recorded in the
+[historical 1.26.20 receipt](deployment/NORMAL_WINDOWS_12620_RELEASE_2026_10_11.md).
+The current [normal 1.26.21 receipt](deployment/NORMAL_WINDOWS_12621_RELEASE_2026_10_11.md) records
+signed native source `ede94f2`, Agent 1.26.21 / Companion 0.1.17, signing `38183099769`,
+catalog `0ef6610…`, configuration `e4060b9…` and publication at 17:14:07 Pacific October 11.
+The existing serving check passed at 17:14:37. Actual endpoint delivery, installed/running
+inventory and visible live viewing remain **Needs testing / Not performed** for this release.
 No telemetry schema migration was needed.
 
 The portal received the later [October 11 repair below](#october-11-portal-repair-deployment)
 at source `40473617d4f39de8f7c17782dad406a1f91b53cd`. The published Agent/Companion package
-and real-time backend source remain the original `2b71fb0` release recorded above.
+is now 1.26.21; that publication leaves the portal at `40473617` and the real-time backend at `2b71fb0`.
+Browser/Notepad owner failures predate publication; a 1.26.21 physical install was not observed.
+The current decision is to finish publication/docs and stop, with no further Cua diagnosis or retest this round.
 
 ## What people see
 
@@ -100,7 +103,8 @@ MAIN verified the protected portal release on October 11, 2026 Pacific:
 | Visible streaming acceptance | **Pending.** Frankie's original failed observation remains recorded; the tracker is Ready to review after the deployed readiness check |
 
 The operation changed no configuration, schema, feature switch, real-time backend, Agent or
-Companion package. Agent 1.26.20 and Companion 0.1.16 remain the published versions. The repair
+Companion package at that checkpoint, which then remained 1.26.20 / 0.1.16. The later 1.26.21
+native publication leaves this portal repair and real-time runtime unchanged. The repair
 restores browser stream eligibility; signed-in viewer delivery, visible cadence and customer
 acceptance still require their own evidence. Future production work requires fresh ownership,
 lock, drift and rollback checks even though this release window has closed.
@@ -141,8 +145,9 @@ gauges, reconnect data separation, private identity removal, installed/running d
 browser hide/age lifecycle, and strict pipe report/pair shapes. Existing Agent, Companion and
 peer projects compile without changing their project/version/build definitions.
 
-Final-source CI and the combined backend/package publication passed at `2b71fb0`; the release
-receipt identifies their exact runs. The deployed real-time closeout snapshot was healthy with
+Historical combined backend/package publication passed at `2b71fb0`; its receipt retains those runs.
+The current 1.26.21 receipt records exact `ede94f2` CI, signing, native publication and serving,
+separately from portal `40473617` and real-time `2b71fb0`. The earlier real-time closeout snapshot was healthy with
 portal reachability and six connections on both existing networks. That snapshot does not prove
 fresh samples, cadence, history, version inventory or reconnect behavior on Frankie's endpoint.
 The real package-creator/customer installation and Milepost update paths, followed by visible live

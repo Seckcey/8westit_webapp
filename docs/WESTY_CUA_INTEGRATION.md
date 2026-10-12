@@ -10,18 +10,23 @@ Frankie owns actual customer/device acceptance.
 
 ## Published source and package checkpoint — October 11, 2026 Pacific
 
-The [normal 1.26.20 receipt](deployment/NORMAL_WINDOWS_12620_RELEASE_2026_10_11.md) records
-frozen source `2b71fb06702f3898311527c0dfec7f4c98eea428`, compatible deployed backends,
-Agent 1.26.20 / Companion 0.1.16, normal signing, exact media hashes and publication at
-02:49:46 Pacific. The existing serving check passed ten seconds later. This supersedes the
-pre-publication status below, while preserving its original isolated-test and engineering evidence.
-Later documentation-only commits do not replace the frozen runtime or signed-package identity.
+The [normal 1.26.21 receipt](deployment/NORMAL_WINDOWS_12621_RELEASE_2026_10_11.md) records
+frozen native source `ede94f2c7ad10f61eed76e30201e1d8b4f0f0687`, Agent 1.26.21 / Companion 0.1.17,
+normal signing `38183099769`, catalog `0ef6610…`, configuration `e4060b9…` and publication at
+17:14:07 Pacific. The existing `www-data` serving check passed at 17:14:37. Portal runtime remains
+`40473617`; real-time remains `2b71fb0`. Later docs commits do not change those identities.
+The [1.26.20 receipt](deployment/NORMAL_WINDOWS_12620_RELEASE_2026_10_11.md) and the original
+isolated-test/preparation evidence below retain their historical source and acceptance boundaries.
 
-Real Cua Windows interaction, installed upgrade behavior, provider-backed work, explicit Stop,
-cleanup and both actual customer delivery paths remain **Needs testing** by Frankie. A signed
-package or healthy backend does not prove those outcomes. PR #695's local selection was included;
+Frankie's browser and Notepad retests were **FAILED, unchanged before publication**. No 1.26.21
+physical installation was observed; those reports do not establish an installed 1.26.21 failure.
+The latest decision is to finish this signed release and stop: no further Cua diagnosis,
+implementation, retesting, native/source fixes or new development is assigned this round.
+Real Cua interaction, provider-backed work, Stop/cleanup and both actual customer delivery paths
+remain unaccepted. Actual SYSTEM close/failure retention, rollback/nested uninstall and installed
+open-app upgrade remain **Not performed / Not tested**. PR #695's local selection was included;
 full RustDesk employee remote access is explicitly deferred, and its `58db` prototype was not delivered.
-Any post-1.26.20 recovery must be reviewed against the actual installed-client and backend contract;
+Any post-1.26.21 recovery must be reviewed against the actual installed-client and backend contract;
 the older 1.26.19 containment procedure is not automatic authority for a new rollback.
 
 ## Runtime and license

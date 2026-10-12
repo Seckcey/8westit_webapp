@@ -1,13 +1,29 @@
 # Milepost — Authoritative Product Roadmap
 
+> **October 11 current Windows publication and stopping point:** the
+> [normal 1.26.21 receipt](deployment/NORMAL_WINDOWS_12621_RELEASE_2026_10_11.md) records
+> Agent 1.26.21 / MSI 1.26.21.0 / Companion 0.1.17, signed native source `ede94f2`,
+> normal signing `38183099769`, catalog `0ef6610…` and configuration `e4060b9…`.
+> MAIN published at 17:14:07 Pacific; the existing `www-data` serving check passed at 17:14:37.
+> Fleet-wide rollout remains false. Actual portal runtime is `40473617`; real-time runtime is `2b71fb0`.
+> Browser and Notepad owner retests **failed unchanged before publication**; a 1.26.21 installation
+> was not observed. Both actual customer delivery paths and SYSTEM/open-app/rollback acceptance
+> remain **Not performed / Needs testing**. Finish this release and stop; no further Cua diagnosis,
+> implementation, retesting, next release or new worker is assigned this round. Branding/ID/Coastmark
+> schema, keys, enrollment and consumer binding were not activated by native publication;
+> deferred branding and remote-provider runtime prerequisites remain deferred.
+
 > **October 11 portal telemetry repair:** protected deployment
 > [38169469258](https://github.com/Seckcey/8westit_webapp/actions/runs/38169469258)
 > applied portal source `40473617d4f39de8f7c17782dad406a1f91b53cd` at 12:47:44 Pacific.
+> For any future separately authorized portal release, the last verified input is
+> `expected_current_sha=40473617d4f39de8f7c17782dad406a1f91b53cd`, subject to fresh verification.
+> This is not a native-publication instruction or new work assigned this round.
 > The deployed helper now returns the expected browser WebSocket URL without the PHP warning.
 > [Runtime evidence and remaining acceptance](ENDPOINT_LIVE_TELEMETRY.md#october-11-portal-repair-deployment)
 > separate that readiness from Frankie's visible one-to-two-second streaming, which remains pending.
-> The [published 1.26.20 package](deployment/NORMAL_WINDOWS_12620_RELEASE_2026_10_11.md),
-> Agent 1.26.20 and Companion 0.1.16 remain unchanged.
+> At that portal-repair checkpoint the [1.26.20 package](deployment/NORMAL_WINDOWS_12620_RELEASE_2026_10_11.md)
+> was unchanged. The later native 1.26.21 publication above leaves this portal runtime at `40473617`.
 
 > **October 10 normal Windows 1.26.19 release:** the
 > [published release receipt](deployment/NORMAL_WINDOWS_12619_RELEASE_2026_10_10.md) records
@@ -190,12 +206,14 @@ read-only history query took 11.51 ms in the acceptance probe. Configuration and
 installer fingerprints were unchanged. No migration or endpoint session was performed.
 See the [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md).
 
-### Current production and Westy MSP workflow
+### Historical accepted production and Westy MSP workflow
 
-Milepost is deployed at `1cb227bfe009abbb4dbbb3613d52ccdd5c50d9f3`.
-Use `expected_current_sha=1cb227bfe009abbb4dbbb3613d52ccdd5c50d9f3`, after fresh verification.
+The current portal/native/real-time identities are recorded in the October 11 notices above.
+This earlier accepted deployment checkpoint was `1cb227bfe009abbb4dbbb3613d52ccdd5c50d9f3`;
+Its historical input was `expected_current_sha=1cb227bfe009abbb4dbbb3613d52ccdd5c50d9f3`;
+that retained marker is not a current deployment instruction.
 The preceding production revision `144ee6666a936eb1a88459ba3ef7b5eff495fcd0` and the
-earlier `ccc8f72c1372afb0607b9a3b992912cfd52371a1` are historical. The current
+earlier `ccc8f72c1372afb0607b9a3b992912cfd52371a1` are historical. That
 release's CI, protected migration/deployment, zero-delta post-audit and live checks are in
 the [release record](deployment/UNIFI_ACCOUNT_SITES_RELEASE_2026_09_25.md).
 The [Linux command correction](deployment/LINUX_COMMAND_CAPABILITY_FIX_2026_09_24.md) shipped in
