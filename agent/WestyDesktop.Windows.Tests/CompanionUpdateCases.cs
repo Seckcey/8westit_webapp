@@ -47,6 +47,23 @@ internal static class CompanionUpdateCases
         Check(CompanionUpdateResult.Trusted(receiptAcl), "ordinary read access does not confer receipt write authority");
         receiptAcl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.WriteData, AccessControlType.Allow));
         Check(!CompanionUpdateResult.Trusted(receiptAcl), "ordinary writable receipt is never completion evidence");
+        var actor = new CompanionUpdateSession.Identity { User = "S-1-5-21-1", Logon = "S-1-5-5-1-2", Authentication = 1, Session = 1, Integrity = 8192, Elevated = false };
+        var peer = new CompanionUpdateSession.Identity { User = actor.User, Logon = actor.Logon, Authentication = actor.Authentication, Session = actor.Session, Integrity = actor.Integrity, Elevated = false };
+        Check(CompanionUpdatePreflight.Admits(actor, false, peer), "exact ordinary actor admitted");
+        peer.Authentication++;
+        Check(!CompanionUpdatePreflight.Admits(actor, false, peer), "ordinary different logon LUID refused before delivery");
+        peer.Authentication--; peer.Session++;
+        Check(!CompanionUpdatePreflight.Admits(actor, false, peer), "ordinary different session refused before delivery");
+        peer.Session--; peer.Integrity++;
+        Check(!CompanionUpdatePreflight.Admits(actor, false, peer), "ordinary different integrity refused before delivery");
+        peer.Integrity--; actor.Elevated = true;
+        Check(!CompanionUpdatePreflight.Admits(actor, false, peer) && CompanionUpdatePreflight.Admits(actor, true, peer), "elevated flag alone is not administrator membership");
+        var deadline = CompanionUpdatePreflight.Now + 10000;
+        Check(!CompanionUpdateSession.CanFallbackAfterCreationFailure(false, 1314, actor, true, peer, deadline), "created-but-unknown child never gets a second launch");
+        Check(CompanionUpdateSession.CanFallbackAfterCreationFailure(true, 1314, actor, true, peer, deadline), "definite privilege failure has only same-session admitted fallback");
+        peer.Session++;
+        Check(!CompanionUpdateSession.CanFallbackAfterCreationFailure(true, 1314, actor, true, peer, deadline), "fallback cannot change session");
+        Check(!CompanionUpdatePreflight.HasTime(CompanionUpdatePreflight.Now - 1) && !CompanionUpdatePreflight.MatchesOwnImage(new string('0', 64)), "expired bound and wrong image rejected before UI");
         var root = Path.Combine(Path.GetTempPath(), "WestyUpdateClose-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
@@ -60,6 +77,7 @@ internal static class CompanionUpdateCases
                 using (var signal = EventWaitHandle.OpenExisting(CompanionUpdateSignal.Name(target.Pid, target.Creation),
                     EventWaitHandleRights.ReadPermissions | EventWaitHandleRights.Synchronize))
                     Check(CompanionUpdateSignal.HasExactAccess(signal, new SecurityIdentifier(target.User.User)), "shutdown ACL grants only exact user and SYSTEM");
+                Check(!CompanionUpdateShutdown.TrySignal(target, () => false) && !target.Exited, "expired delivery does not signal normal exit");
                 Check(CompanionUpdateShutdown.TrySignal(target), "existing lifecycle channel signaled");
                 Check(child.WaitForExit(6000) && child.ExitCode == 0 && target.Exited, "retained process exit confirmed");
                 Check(File.ReadAllText(Path.Combine(root, "signal.txt")) == "signal\ncleanup\n", "signal performs normal cleanup without watchdog");
@@ -73,7 +91,10 @@ internal static class CompanionUpdateCases
                 Check(child.WaitForExit(6000) && child.ExitCode == 0, "stalled fixture self-cleans without termination");
                 Check(File.ReadAllText(Path.Combine(root, "stalled.txt")) == "watchdog\ncleanup\n", "stalled case retains truthful watchdog result");
             }
-            using (var child = Start("legacy", Path.Combine(root, "legacy.txt")))
+            foreach (var monotonic in new[] { false, true })
+            {
+            var legacyReceipt = Path.Combine(root, monotonic ? "legacy-monotonic.txt" : "legacy.txt");
+            using (var child = Start("legacy", legacyReceipt))
             using (var target = CompanionUpdateSession.Target.Open(child.Id))
             {
                 Check(!CompanionUpdateShutdown.TrySignal(target), "legacy fixture has no lifecycle event");
@@ -83,23 +104,25 @@ internal static class CompanionUpdateCases
                     bool closed = false; Exception failure = null;
                     var worker = new Thread(() =>
                     {
-                        try { closed = CompanionUpdateTray.Close(target, DateTime.UtcNow.AddSeconds(4).Ticks); }
+                        try { closed = monotonic ? CompanionUpdateTray.Close(target, CompanionUpdatePreflight.Now + 8000, true)
+                            : CompanionUpdateTray.Close(target, DateTime.UtcNow.AddSeconds(8).Ticks); }
                         catch (Exception error) { failure = error; }
                     }) { IsBackground = true };
                     worker.SetApartmentState(ApartmentState.MTA); worker.Start();
-                    Check(worker.Join(7000), "UIA fixture client returns within deadline");
+                    Check(worker.Join(12000), "UIA fixture client returns within deadline");
                     try { if (failure != null) throw failure; }
                     catch (InvalidOperationException error) when (error.Message.Contains("shell"))
                     { Console.WriteLine("Legacy tray exposure NOT PERFORMED: " + error.Message); closed = false; }
                     if (closed)
                     {
-                        Check(File.ReadAllText(Path.Combine(root, "legacy.txt")) == "tray\ncleanup\n", "legacy menu invocation runs existing cleanup");
-                        Console.WriteLine("PASS exact owned legacy tray exit with normal cleanup");
+                        Check(File.ReadAllText(legacyReceipt) == "tray\ncleanup\n", "legacy menu invocation runs existing cleanup");
+                        Console.WriteLine("PASS exact owned legacy tray exit with normal cleanup (" + (monotonic ? "monotonic" : "default UTC") + ")");
                     }
                     else if (failure == null) Check(false, "ordinary-user shell must close the owned legacy tray fixture");
                 }
                 else Console.WriteLine("Legacy tray exposure NOT PERFORMED: fixture host is not an ordinary-user UI session.");
                 Check(child.WaitForExit(6000) && child.ExitCode == 0, "legacy fixture eventually self-cleans");
+            }
             }
             Console.WriteLine("Update lifecycle signal/provenance cases passed; legacy UI result reported separately.");
         }
@@ -111,13 +134,13 @@ internal static class CompanionUpdateCases
                 {
                     using (var child = Process.GetProcessById(identity.Item1))
                         if (child.StartTime.ToUniversalTime().ToFileTimeUtc() == identity.Item2
-                            && !child.WaitForExit(8000)) throw new Exception("owned fixture self-exit deadline exceeded");
+                            && !child.WaitForExit(12000)) throw new Exception("owned fixture self-exit deadline exceeded");
                 }
                 catch (ArgumentException) { } // the exact child has already exited
             }
             owned.Clear();
-            // Only the three exact fixture receipts in this owned directory.
-            foreach (var leaf in new[] { "signal.txt", "stalled.txt", "legacy.txt" }) File.Delete(Path.Combine(root, leaf));
+            // Only the exact fixture receipts in this owned directory.
+            foreach (var leaf in new[] { "signal.txt", "stalled.txt", "legacy.txt", "legacy-monotonic.txt" }) File.Delete(Path.Combine(root, leaf));
             Directory.Delete(root, false);
         }
     }
@@ -138,6 +161,7 @@ internal static class CompanionUpdateCases
         private readonly ContextMenuStrip menu;
         private readonly string receipt, mode;
         private bool exiting;
+        private bool ready;
         internal Fixture(string kind, string path)
         {
             mode = kind; receipt = path;
@@ -153,12 +177,14 @@ internal static class CompanionUpdateCases
             }
             timer.Tick += (s, e) =>
             {
+                if (!ready && clock.ElapsedMilliseconds >= 200)
+                { ready = true; Console.WriteLine("ready"); Console.Out.Flush(); }
                 if (mode != "stalled" && instance != null && instance.TakeUpdateRequest())
                 { File.AppendAllText(receipt, "signal\n"); ExitThread(); }
-                else if (clock.ElapsedMilliseconds >= (mode == "legacy" ? 5500 : 2000))
+                else if (clock.ElapsedMilliseconds >= (mode == "legacy" ? 10000 : 2000))
                 { File.AppendAllText(receipt, "watchdog\n"); ExitThread(); }
             };
-            timer.Start(); Console.WriteLine("ready"); Console.Out.Flush();
+            timer.Start();
         }
         protected override void ExitThreadCore()
         {

@@ -150,6 +150,13 @@ namespace EightWest.Agent
 
         internal static bool IsReparse(string path) => (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
         internal static Identity CurrentIdentity() => ReadIdentity(GetCurrentProcess());
+        internal static bool CurrentIsAdministrator()
+        {
+            IntPtr token;
+            if (!OpenProcessToken(GetCurrentProcess(), 8, out token)) throw Error("query installer caller membership");
+            try { using (var identity = new WindowsIdentity(token)) return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator); }
+            finally { CloseHandle(token); }
+        }
         internal static Identity ReadIdentity(IntPtr process)
         {
             IntPtr token;
@@ -193,7 +200,16 @@ namespace EightWest.Agent
             }
             finally { Marshal.FreeHGlobal(buffer); }
         }
-        private static Child LaunchUser(string executable, Target target, long deadline)
+        internal static Child LaunchCurrentImage(string executable, Target target, long deadline, string imageHash, Identity caller, bool administrator)
+        {
+            if (!target.StillOwned() || !CompanionUpdatePreflight.HasTime(deadline) || !CompanionUpdatePreflight.Admits(caller, administrator, target.User))
+                throw new InvalidOperationException("Pre-cost target/deadline changed before exact token delivery.");
+            return LaunchUser(executable, target, deadline, imageHash, caller, administrator);
+        }
+        internal static bool CanFallbackAfterCreationFailure(bool creationFailed, int error, Identity caller, bool administrator, Identity target, long deadline) =>
+            creationFailed && error == 1314 && caller != null && caller.Elevated && administrator && caller.User != "S-1-5-18"
+            && target != null && caller.Session == target.Session && CompanionUpdatePreflight.HasTime(deadline);
+        private static Child LaunchUser(string executable, Target target, long deadline, string imageHash = null, Identity caller = null, bool administrator = false)
         {
             IntPtr token = IntPtr.Zero, primary = IntPtr.Zero;
             try
@@ -207,10 +223,24 @@ namespace EightWest.Agent
                 var command = new StringBuilder("\"" + executable + "\" --close-companion-user "
                     + target.Pid.ToString(System.Globalization.CultureInfo.InvariantCulture) + " "
                     + target.Creation.ToString(System.Globalization.CultureInfo.InvariantCulture) + " "
-                    + deadline.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    + deadline.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    + (imageHash == null ? "" : " monotonic " + imageHash));
+                if (imageHash != null && !CompanionUpdatePreflight.HasTime(deadline)) throw new TimeoutException("Pre-cost deadline expired before process creation.");
                 if (!CreateProcessAsUser(primary, executable, command, IntPtr.Zero, IntPtr.Zero, false,
                     0x08000000, IntPtr.Zero, System.IO.Path.GetDirectoryName(executable), ref startup, out process))
-                    throw Error("launch exact ordinary-user lifecycle helper");
+                {
+                    var failure = Marshal.GetLastWin32Error();
+                    // Only a DEFINITE creation failure can take this same-session
+                    // path. No token/profile/session/privilege changes are made.
+                    if (imageHash == null || !CanFallbackAfterCreationFailure(true, failure, caller, administrator, target.User, deadline))
+                        throw new Win32Exception(failure, "launch exact ordinary-user lifecycle helper");
+                    command = new StringBuilder("\"" + executable + "\" --close-companion-user "
+                        + target.Pid.ToString(System.Globalization.CultureInfo.InvariantCulture) + " "
+                        + target.Creation.ToString(System.Globalization.CultureInfo.InvariantCulture) + " "
+                        + deadline.ToString(System.Globalization.CultureInfo.InvariantCulture) + " monotonic " + imageHash);
+                    if (!CreateProcessWithToken(primary, 0, executable, command, 0x08000000, IntPtr.Zero,
+                        System.IO.Path.GetDirectoryName(executable), ref startup, out process)) throw Error("launch exact same-session lifecycle helper");
+                }
                 CloseHandle(process.thread);
                 return new Child(process.process, unchecked((int)process.pid));
             }
@@ -238,5 +268,6 @@ namespace EightWest.Agent
         [DllImport("advapi32.dll")] private static extern IntPtr GetSidSubAuthority(IntPtr sid, uint index);
         [DllImport("advapi32.dll", SetLastError = true)] private static extern bool DuplicateTokenEx(IntPtr existing, uint access, IntPtr security, int impersonation, int type, out IntPtr primary);
         [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool CreateProcessAsUser(IntPtr token, string application, StringBuilder command, IntPtr processSecurity, IntPtr threadSecurity, bool inherit, uint flags, IntPtr environment, string directory, ref StartupInfo startup, out ProcessInformation process);
+        [DllImport("advapi32.dll", EntryPoint = "CreateProcessWithTokenW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool CreateProcessWithToken(IntPtr token, uint logonFlags, string application, StringBuilder command, uint flags, IntPtr environment, string directory, ref StartupInfo startup, out ProcessInformation process);
     }
 }

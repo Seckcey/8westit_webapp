@@ -183,7 +183,8 @@ function Test-MilepostMsi {
             if ($sequenceByName.ContainsKey($row.Values[0])) { throw 'REFUSED: duplicate installer action.' }
             $sequenceByName[$row.Values[0]] = $row
         }
-        $orderedActions = @('InstallInitialize','CloseCompanionBeforeMaintenance','InstallExecute','RemoveExistingProducts',
+        $orderedActions = @('CloseCompanionBeforeCost','CostInitialize','FileCost','CostFinalize','InstallValidate',
+            'InstallInitialize','CloseCompanionBeforeMaintenance','InstallExecute','RemoveExistingProducts',
             'ProcessComponents','StopServices','DeleteServices','RemoveFiles','InstallFiles','InstallFinalize')
         $previousSequence = -1
         foreach ($action in $orderedActions) {
@@ -192,7 +193,8 @@ function Test-MilepostMsi {
             if ($number -le $previousSequence) { throw 'REFUSED: Companion exit must actually execute before old-product/service/file changes.' }
             $previousSequence = $number
         }
-        if ($sequenceByName.CloseCompanionBeforeMaintenance.Values[1] -cne 'NOT UPGRADINGPRODUCTCODE') {
+        if ($sequenceByName.CloseCompanionBeforeMaintenance.Values[1] -cne 'NOT UPGRADINGPRODUCTCODE' -or
+            $sequenceByName.CloseCompanionBeforeCost.Values[1] -cne 'NOT UPGRADINGPRODUCTCODE') {
             throw 'REFUSED: nested old-product uninstall must skip the lifecycle close action.'
         }
 
@@ -316,6 +318,10 @@ function Test-MilepostMsi {
         $customActions = @(Get-MpMsiRows -Database $database `
             -Query 'SELECT `Action`,`Source`,`Target` FROM `CustomAction`')
         $closeAction = @(Get-MpMsiRows -Database $database -Query "SELECT ``Type``,``Source``,``Target`` FROM ``CustomAction`` WHERE ``Action``='CloseCompanionBeforeMaintenance'")
+        $preCostAction = @(Get-MpMsiRows -Database $database -Query "SELECT ``Type``,``Source``,``Target`` FROM ``CustomAction`` WHERE ``Action``='CloseCompanionBeforeCost'")
+        if ($preCostAction.Count -ne 1 -or ($preCostAction[0].Values -join '|') -cne '2|CompanionUpdateHelper|--close-companion-before-cost') {
+            throw 'REFUSED: pre-cost exit must be a checked synchronous immediate Binary EXE using the actual caller.'
+        }
         if ($closeAction.Count -ne 1 -or ($closeAction[0].Values -join '|') -cne '3074|CompanionUpdateHelper|--close-companion-for-update') {
             throw 'REFUSED: lifecycle close must be a checked synchronous deferred non-impersonating incoming Binary EXE.'
         }

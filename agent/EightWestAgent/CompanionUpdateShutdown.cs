@@ -79,7 +79,7 @@ namespace EightWest.Agent
                 foreach (var target in targets.Values) target.Dispose();
             }
         }
-        private static bool HasInstalledProcess()
+        internal static bool HasInstalledProcess()
         {
             foreach (var process in Process.GetProcessesByName("WestyDesktop"))
             using (process)
@@ -91,7 +91,7 @@ namespace EightWest.Agent
             }
             return false;
         }
-        internal static bool TrySignal(CompanionUpdateSession.Target target)
+        internal static bool TrySignal(CompanionUpdateSession.Target target, Func<bool> available = null)
         {
             try
             {
@@ -99,6 +99,7 @@ namespace EightWest.Agent
                     EventWaitHandleRights.Modify | EventWaitHandleRights.ReadPermissions | EventWaitHandleRights.Synchronize))
                 {
                     if (!target.StillOwned() || !CompanionUpdateSignal.HasExactAccess(signal, new SecurityIdentifier(target.User.User))) return false;
+                    if (available != null && !available()) return false;
                     signal.Set(); return true;
                 }
             }

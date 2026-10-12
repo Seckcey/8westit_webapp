@@ -16,6 +16,7 @@
     <Compile Include="../EightWestAgent/CompanionUpdateSession.cs" Link="CompanionUpdateSession.cs" />
     <Compile Include="../EightWestAgent/CompanionUpdateTray.cs" Link="CompanionUpdateTray.cs" />
     <Compile Include="../EightWestAgent/CompanionUpdateResult.cs" Link="CompanionUpdateResult.cs" />
+    <Compile Include="../EightWestAgent/CompanionUpdatePreflight.cs" Link="CompanionUpdatePreflight.cs" />
     <Compile Include="../WestyDesktop/CompanionWindow.cs" Link="CompanionWindow.cs" />
     <Compile Include="../WestyDesktop/CompanionLaunch.cs" Link="CompanionLaunch.cs" />
     <Compile Include="../WestyDesktop/NativeMethods.cs" Link="NativeMethods.cs" />

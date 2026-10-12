@@ -26,9 +26,13 @@ $manager = [Xml.XmlNamespaceManager]::new($product.NameTable)
 $manager.AddNamespace('w', $product.DocumentElement.NamespaceURI)
 $close = $product.SelectSingleNode("//w:CustomAction[@Id='CloseCompanionBeforeMaintenance']", $manager)
 $closeSequence = $product.SelectSingleNode("//w:Custom[@Action='CloseCompanionBeforeMaintenance']", $manager)
+$preCost = $product.SelectSingleNode("//w:CustomAction[@Id='CloseCompanionBeforeCost']", $manager)
+$preCostSequence = $product.SelectSingleNode("//w:Custom[@Action='CloseCompanionBeforeCost']", $manager)
 $flush = $product.SelectSingleNode('//w:InstallExecute', $manager)
 $major = $product.SelectSingleNode('//w:MajorUpgrade', $manager)
-if ($null -eq $close -or $null -eq $closeSequence -or $null -eq $flush -or $null -eq $major -or
+if ($null -eq $close -or $null -eq $closeSequence -or $null -eq $preCost -or $null -eq $preCostSequence -or $null -eq $flush -or $null -eq $major -or
+    $preCost.ExeCommand -ne '--close-companion-before-cost' -or $preCost.Execute -ne 'immediate' -or
+    $preCost.Return -ne 'check' -or $preCostSequence.Sequence -ne '790' -or $preCostSequence.Condition -ne 'NOT UPGRADINGPRODUCTCODE' -or
     $close.ExeCommand -ne '--close-companion-for-update' -or $close.Execute -ne 'deferred' -or
     $close.Impersonate -ne 'no' -or $close.Return -ne 'check' -or $closeSequence.Sequence -ne '1510' -or
     $closeSequence.Condition -ne 'NOT UPGRADINGPRODUCTCODE' -or
@@ -128,6 +132,8 @@ internal static class MaintenanceFixture
         private NotifyIcon tray;
         private ContextMenuStrip menu;
         private bool exiting;
+        private bool ready;
+        private string[] readiness;
         internal DesktopFixture(string kind, string path)
         {
             root = path; mode = kind;
@@ -146,10 +152,11 @@ internal static class MaintenanceFixture
                     menu.Items.Add("Exit companion", null, (s,e) => Finish("tray"));
                     tray = new NotifyIcon { Icon = SystemIcons.Application, Text = "Westy Companion", ContextMenuStrip = menu, Visible = true };
                 }
-                File.WriteAllLines(Path.Combine(root, "ready.txt"), new[] { self.Id.ToString(), self.StartTime.ToUniversalTime().ToFileTimeUtc().ToString(),
-                    identity.User, identity.Logon, identity.Authentication.ToString(), identity.Session.ToString(), identity.Integrity.ToString(), identity.Elevated.ToString() });
+                readiness = new[] { self.Id.ToString(), self.StartTime.ToUniversalTime().ToFileTimeUtc().ToString(),
+                    identity.User, identity.Logon, identity.Authentication.ToString(), identity.Session.ToString(), identity.Integrity.ToString(), identity.Elevated.ToString() };
             }
             timer.Tick += (s,e) => {
+                if (!ready && clock.ElapsedMilliseconds >= 200) { File.WriteAllLines(Path.Combine(root, "ready.txt"), readiness); ready = true; }
                 if (mode != "stalled" && signal != null && signal.WaitOne(0)) Finish("signal");
                 else if (File.Exists(Path.Combine(root, "release.txt"))) Finish("released by test cleanup");
                 else if (clock.ElapsedMilliseconds > 65000) Finish("watchdog");
@@ -172,6 +179,13 @@ internal static class MaintenanceFixture
         internal InertService(string path) { root = path; ServiceName = "EightWestAgent"; CanStop = true; }
         protected override void OnStart(string[] args) { File.AppendAllText(Path.Combine(root, "service.txt"), "start " + DateTime.UtcNow.Ticks + "\n"); }
         protected override void OnStop() { File.AppendAllText(Path.Combine(root, "service.txt"), "stop " + DateTime.UtcNow.Ticks + "\n"); }
+        protected override void OnCustomCommand(int command)
+        {
+            if (command != 128) return;
+            var mode = File.ReadAllText(Path.Combine(root, "fixture-case.txt"));
+            if (mode != "signal" && mode != "legacy" && mode != "stalled" && mode != "rollback") throw new Exception("Invalid owned case.");
+            Launch(mode == "rollback" ? "signal" : mode, Path.Combine(Path.GetDirectoryName(root), mode));
+        }
     }
     [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] private struct StartupInfo
     { internal int cb; internal string reserved, desktop, title; internal int x,y,cx,cy,charsX,charsY,fill,flags; internal short show,reservedSize; internal IntPtr reservedData,input,output,error; }
@@ -190,6 +204,9 @@ $fixtureProject = Join-Path $outputPath 'MaintenanceFixture.csproj'
 <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net48</TargetFramework><LangVersion>latest</LangVersion><PlatformTarget>x64</PlatformTarget></PropertyGroup>
 <ItemGroup><Reference Include="System.Windows.Forms"/><Reference Include="System.Drawing"/><Reference Include="System.ServiceProcess"/>
 <Compile Include="$(Xml-Value (Join-Path $sourceRoot 'EightWestAgent/CompanionUpdateSession.cs'))" Link="CompanionUpdateSession.cs"/>
+<Compile Include="$(Xml-Value (Join-Path $sourceRoot 'EightWestAgent/CompanionUpdatePreflight.cs'))" Link="CompanionUpdatePreflight.cs"/>
+<Compile Include="$(Xml-Value (Join-Path $sourceRoot 'EightWestAgent/CompanionUpdateShutdown.cs'))" Link="CompanionUpdateShutdown.cs"/>
+<Compile Include="$(Xml-Value (Join-Path $sourceRoot 'EightWestAgent/CompanionUpdateTray.cs'))" Link="CompanionUpdateTray.cs"/>
 <Compile Include="$(Xml-Value (Join-Path $sourceRoot 'WestyDesktop/CompanionUpdateSignal.cs'))" Link="CompanionUpdateSignal.cs"/>
 <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all"/></ItemGroup></Project>
 "@)
@@ -224,12 +241,6 @@ foreach ($case in @('baseline', 'signal', 'legacy', 'stalled', 'rollback')) {
     $launchSequence = ''
     $failureDefinition = ''
     $failureSequence = ''
-    if ($case -ne 'baseline') {
-        $launchDefinition = '<Binary Id="FixtureLauncher" SourceFile="' + (Xml-Value $fixtureExe) + '"/><CustomAction Id="LaunchOwnedCompanion" BinaryRef="FixtureLauncher" ExeCommand="--launch ' + $launchMode + ' &amp;quot;' + (Xml-Value $caseRoot) + '&amp;quot;" Execute="deferred" Impersonate="no" Return="check"/>'
-        # XML attribute quoting must produce literal quotes in the MSI command.
-        $launchDefinition = $launchDefinition.Replace('&amp;quot;', '&quot;')
-        $launchSequence = '<Custom Action="LaunchOwnedCompanion" Sequence="1505" Condition="NOT UPGRADINGPRODUCTCODE"/>'
-    }
     if ($case -eq 'rollback') {
         $failureDefinition = '<CustomAction Id="FixtureRollbackAfterRemove" Error="Owned test failure after old-product removal."/>'
         $failureSequence = '<Custom Action="FixtureRollbackAfterRemove" After="RemoveExistingProducts" Condition="WIX_UPGRADE_DETECTED"/>'
@@ -251,9 +262,10 @@ foreach ($case in @('baseline', 'signal', 'legacy', 'stalled', 'rollback')) {
   <Feature Id="Fixture" Title="Owned inert fixture" Level="1"><ComponentRef Id="FixtureService"/><ComponentRef Id="FixtureDesktop"/><ComponentRef Id="Generation"/></Feature>
   <Binary Id="CompanionUpdateHelper" SourceFile="$(Xml-Value $agentPath)"/>
   $($close.OuterXml)
+  $($preCost.OuterXml)
   $launchDefinition
   $failureDefinition
-  <InstallExecuteSequence>$launchSequence $($closeSequence.OuterXml) $($flush.OuterXml) $failureSequence</InstallExecuteSequence>
+  <InstallExecuteSequence>$($preCostSequence.OuterXml) $launchSequence $($closeSequence.OuterXml) $($flush.OuterXml) $failureSequence</InstallExecuteSequence>
  </Package>
 </Wix>
 "@
@@ -274,12 +286,19 @@ foreach ($case in @('baseline', 'signal', 'legacy', 'stalled', 'rollback')) {
         [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($record)
     }
     $view.Close()
-    $orderedActions = @('InstallInitialize', 'CloseCompanionBeforeMaintenance', 'InstallExecute', 'RemoveExistingProducts', 'ProcessComponents', 'StopServices', 'DeleteServices', 'RemoveFiles', 'InstallFiles', 'InstallFinalize')
+    $orderedActions = @('CloseCompanionBeforeCost', 'CostInitialize', 'FileCost', 'CostFinalize', 'InstallValidate', 'InstallInitialize', 'CloseCompanionBeforeMaintenance', 'InstallExecute', 'RemoveExistingProducts', 'ProcessComponents', 'StopServices', 'DeleteServices', 'RemoveFiles', 'InstallFiles', 'InstallFinalize')
     for ($i = 1; $i -lt $orderedActions.Count; $i++) {
         if (-not $sequences.ContainsKey($orderedActions[$i]) -or $sequences[$orderedActions[$i - 1]] -ge $sequences[$orderedActions[$i]]) {
             throw "Compiled fixture execution sequence differs: $case"
         }
     }
+    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($view)
+    $view = $database.OpenView('SELECT `Type`, `Source`, `Target` FROM `CustomAction` WHERE `Action`=''CloseCompanionBeforeCost''')
+    $view.Execute()
+    $record = $view.Fetch()
+    if ($null -eq $record -or $record.IntegerData(1) -ne 2 -or $record.StringData(2) -ne 'CompanionUpdateHelper' -or $record.StringData(3) -ne '--close-companion-before-cost') { throw 'Fixture pre-cost action differs from checked immediate production helper.' }
+    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($record)
+    $view.Close()
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($view)
     $view = $database.OpenView('SELECT `Type`, `Source`, `Target` FROM `CustomAction` WHERE `Action`=''CloseCompanionBeforeMaintenance''')
     $view.Execute()
@@ -346,17 +365,27 @@ try {
         $activeCase = Join-Path $outputPath $case
         [void](Invoke-OwnedMsi @('/i', ('"' + $paths.baseline + '"')) (Join-Path $activeCase 'baseline-install.log') @(0))
         Assert-OldState
+        # The already-installed OWN inert SYSTEM service starts the user fixture
+        # before the upgrade invokes any costing/validation action.
+        [IO.File]::WriteAllText((Join-Path $outputPath 'baseline/fixture-case.txt'), $case)
+        & (Join-Path $env:WINDIR 'System32/sc.exe') control EightWestAgent 128 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Owned fixture launch control failed.' }
+        $readyClock = [Diagnostics.Stopwatch]::StartNew()
+        while ($readyClock.ElapsedMilliseconds -lt 10000 -and -not (Test-Path -LiteralPath (Join-Path $activeCase 'delivery.txt'))) { Start-Sleep -Milliseconds 50 }
+        if (-not (Test-Path -LiteralPath (Join-Path $activeCase 'delivery.txt'))) { throw 'Pre-cost owned user fixture did not become ready.' }
         $log = Join-Path $activeCase 'upgrade.log'
         $expected = if ($case -in @('stalled', 'rollback')) { @(1603) } else { @(0) }
         $result = Invoke-OwnedMsi @('/i', ('"' + $paths[$case] + '"')) $log $expected
         if (-not (Test-Path -LiteralPath (Join-Path $activeCase 'delivery.txt'))) { throw 'SYSTEM-to-exact-user launch receipt missing.' }
         $text = Get-Content -LiteralPath $log -Raw
         $executions = [regex]::Matches($text, 'Executing op: CustomActionSchedule\(Action=CloseCompanionBeforeMaintenance,').Count
-        if ($executions -ne 1) { throw "Close helper executed $executions times; nested old removal must skip it." }
+        $expectedExecutions = if ($case -eq 'stalled') { 0 } else { 1 }
+        if ($executions -ne $expectedExecutions) { throw "Deferred close executed $executions times; expected $expectedExecutions after pre-cost result/nested skip." }
         $closePosition = $text.IndexOf('Executing op: CustomActionSchedule(Action=CloseCompanionBeforeMaintenance,', [StringComparison]::Ordinal)
         $remove = [regex]::Match($text, '(?m)^Action start [^\r\n]*: RemoveExistingProducts\.')
         if ($case -eq 'stalled') {
             Assert-OldState
+            if ($text -match '(?m)^Action start [^\r\n]*: CostInitialize\.') { throw 'Costing ran after pre-cost close failure.' }
             if ($remove.Success) { throw 'Old removal ran after close failure.' }
         }
         else {

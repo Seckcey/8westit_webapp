@@ -15,28 +15,31 @@ namespace EightWest.Agent
         internal static int Run(string[] args)
         {
             int pid; long creation, deadline;
-            if (args.Length != 4 || !Int32.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out pid)
+            var monotonic = args.Length == 6 && args[4] == "monotonic";
+            if ((!monotonic && args.Length != 4) || !Int32.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out pid)
                 || !Int64.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out creation)
                 || !Int64.TryParse(args[3], NumberStyles.None, CultureInfo.InvariantCulture, out deadline)
-                || pid <= 0 || creation <= 0 || deadline <= DateTime.UtcNow.Ticks) return 42;
+                || pid <= 0 || creation <= 0 || (monotonic ? !CompanionUpdatePreflight.HasTime(deadline) : deadline <= DateTime.UtcNow.Ticks)) return 42;
             try
             {
+                if (monotonic && !CompanionUpdatePreflight.MatchesOwnImage(args[5])) return 42;
                 using (var target = CompanionUpdateSession.Target.Open(pid))
                 {
                     if (target.Creation != creation || !CompanionUpdateShutdown.IsInstalled(target.Path)) return 42;
-                    return Close(target, deadline) ? 0 : 42;
+                    return Close(target, deadline, monotonic) ? 0 : 42;
                 }
             }
             catch (Exception error) { Console.Error.WriteLine("Companion tray exit unavailable: " + error.Message); return 42; }
         }
 
-        internal static bool Close(CompanionUpdateSession.Target target, long deadlineUtcTicks)
+        internal static bool Close(CompanionUpdateSession.Target target, long deadlineUtcTicks, bool monotonic = false)
         {
             var current = CompanionUpdateSession.CurrentIdentity();
             if (!current.Ordinary || !target.User.Same(current))
                 throw new InvalidOperationException("Tray helper does not have the exact ordinary-user Companion logon.");
             if (target.Exited) return true;
-            var remaining = Math.Min(45000, (deadlineUtcTicks - DateTime.UtcNow.Ticks) / TimeSpan.TicksPerMillisecond);
+            var remaining = Math.Min(45000, monotonic ? deadlineUtcTicks - CompanionUpdatePreflight.Now
+                : (deadlineUtcTicks - DateTime.UtcNow.Ticks) / TimeSpan.TicksPerMillisecond);
             if (remaining <= 0) return false;
             var clock = Stopwatch.StartNew();
             Func<bool> available = () => clock.ElapsedMilliseconds < remaining && target.StillOwned();
@@ -48,7 +51,7 @@ namespace EightWest.Agent
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Notification shell belongs to a different user or image.");
                 using (var uia = new Uia())
-                using (var overflow = new Overflow(uia, shellPid))
+                using (var overflow = new Overflow(uia, shellPid, available))
                 {
                     var windows = WindowsFor(target.Pid, false);
                     if (windows.Count > 32) throw new InvalidOperationException("Companion notification-window inventory exceeds the bound.");
@@ -79,13 +82,14 @@ namespace EightWest.Agent
                                 if (!available() || ownerPid != target.Pid || !shell.StillOwned()
                                     || Shell_NotifyIconGetRect(ref iconIdentity, out now) < 0 || !rect.Equals(now)
                                     || !uia.Matches(icon, "Westy Companion", now, shellPid)) continue;
-                                uia.ShowContextMenu(icon);
+                                if (!uia.ShowContextMenu(icon, available)) return target.Exited;
                                 using (var exit = FindExit(uia, target, available))
                                 {
                                     if (exit == null || !available() || uia.ProcessId(exit) != target.Pid) return target.Exited;
                                     using (var invoke = uia.Pattern(exit, 10000, Uia.InvokeId))
                                     {
                                         if (invoke == null) return false;
+                                        if (!available()) return target.Exited;
                                         uia.Invoke(invoke);
                                     }
                                     while (clock.ElapsedMilliseconds < remaining && !target.Exited) Thread.Sleep(50);
@@ -137,9 +141,10 @@ namespace EightWest.Agent
         {
             private readonly Uia uia;
             private readonly uint shellPid;
+            private readonly Func<bool> available;
             private IntPtr owned;
             private Com button;
-            internal Overflow(Uia uia, uint shellPid) { this.uia = uia; this.shellPid = shellPid; }
+            internal Overflow(Uia uia, uint shellPid, Func<bool> available) { this.uia = uia; this.shellPid = shellPid; this.available = available; }
             internal bool TryOpen(Com point, Rect iconRect)
             {
                 if (owned != IntPtr.Zero) return IsWindowVisible(owned);
@@ -155,6 +160,7 @@ namespace EightWest.Agent
                     if (anchor == null) return false;
                     var invoke = uia.Pattern(anchor, 10000, Uia.InvokeId);
                     if (invoke == null) return false;
+                    if (!available()) { invoke.Dispose(); return false; }
                     button = invoke; owned = candidate;
                     uia.Invoke(button);
                     for (var i = 0; i < 10 && !IsWindowVisible(owned); i++) Thread.Sleep(100);
@@ -293,11 +299,16 @@ namespace EightWest.Agent
             internal Com Pattern(Com element, int pattern, Guid iid)
             { IntPtr value; Check(Call<PatternAs>(element, 14)(element.Pointer, pattern, ref iid, out value)); return Wrap(value); }
             internal void Invoke(Com pattern) { Check(Call<NoArgs>(pattern, 3)(pattern.Pointer)); }
-            internal void ShowContextMenu(Com icon)
+            internal bool ShowContextMenu(Com icon, Func<bool> available)
             {
                 var iid = new Guid("8471df34-aee0-4a01-a7de-7db9af12c296"); IntPtr value;
                 Check(Marshal.QueryInterface(icon.Pointer, ref iid, out value));
-                using (var element3 = Wrap(value)) Check(Call<NoArgs>(element3, 91)(element3.Pointer));
+                using (var element3 = Wrap(value))
+                {
+                    if (!available()) return false;
+                    Check(Call<NoArgs>(element3, 91)(element3.Pointer));
+                    return true;
+                }
             }
             public void Dispose() { client?.Dispose(); client = null; CoUninitialize(); }
             private static Com Wrap(IntPtr value) => value == IntPtr.Zero ? null : new Com(value);

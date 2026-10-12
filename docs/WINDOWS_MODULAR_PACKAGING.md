@@ -92,6 +92,24 @@ service and file operations follow, and normal `InstallFinalize` executes the re
 `MajorUpgrade` schedule is therefore `afterInstallExecute`, with the execute action deliberately early.
 Merely queuing a deferred action before removal would not establish close-before-removal behavior.
 
+The published sequence above still checks files in use at `InstallValidate` 1400 before its close
+action. Offline inspection of the signed 1.26.21 media confirms that order and actual Companion
+0.1.17.0 payload metadata/bytes. This is a source sequencing gap; without an endpoint installer receipt
+it is not a demonstrated diagnosis of the laptop that remained on 0.1.16.
+
+The source correction adds checked synchronous immediate Binary EXE action `CloseCompanionBeforeCost`
+at 790, before `CostInitialize`, `FileCost`, `CostFinalize` and `InstallValidate`. It performs only graceful
+lifecycle handling under actual existing caller authority, using the fixed MSI-extracted image and
+exact retained target token. It adds no NoImpersonate flag, SYSTEM-task registration, copied stage,
+ACL/profile/privilege change or force termination in this early action. Existing deferred 1510/flush/
+transactional removal and component/configuration preservation remain unchanged.
+
+Windows image access and actor privileges must actually succeed. Exact ordinary callers handle their
+own identity; SYSTEM and admitted elevated administrators use only supported exact-token delivery,
+with any admin fallback restricted to the caller's session. All pre-cost helpers share one absolute
+monotonic 45-second bound. Unknown children/image lifetime are reported truthfully; MSI owns its
+temporary image after the action ends. No compiled check establishes installed acceptance.
+
 The helper signals an available exact-process lifecycle event or invokes the legacy process's existing
 ordinary-user tray Exit, waits for confirmed exit and rescans. Failed close stops this transaction before
 removal; later transaction failure retains MSI rollback. A closed Companion remains closed after rollback
