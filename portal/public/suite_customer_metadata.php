@@ -55,6 +55,7 @@ try {
     if (!is_array($user)) throw new MpCustomerMetadataException('sign_in', 401);
     session_start_secure();
     if ($method === 'POST') {
+        csrf_token();
         csrf_check();
         foreach ($_POST as $value) if (!is_string($value)) throw new MpCustomerMetadataException('invalid_request', 400);
         $action = (string)($_POST['action'] ?? '');

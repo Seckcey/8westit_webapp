@@ -196,6 +196,7 @@ const CUSTOMER_METADATA_BOUNDARY = [
   "if (!is_array($user)) throw new MpCustomerMetadataException('sign_in', 401);",
   "session_start_secure();",
   "if ($method === 'POST') {",
+  "csrf_token();",
   "csrf_check();",
   "$action = (string)($_POST['action'] ?? '');",
   "if ($action === 'receipt') {",
@@ -234,7 +235,7 @@ test('customer metadata recognition is closed to its original JWT route and orde
   }
   for (const marker of [CUSTOMER_METADATA_BOUNDARY[0], CUSTOMER_METADATA_BOUNDARY[7],
     CUSTOMER_METADATA_BOUNDARY[13], CUSTOMER_METADATA_BOUNDARY[18], CUSTOMER_METADATA_BOUNDARY[25],
-    CUSTOMER_METADATA_BOUNDARY[33], CUSTOMER_METADATA_BOUNDARY[35]]) {
+    CUSTOMER_METADATA_BOUNDARY[26], CUSTOMER_METADATA_BOUNDARY[34], CUSTOMER_METADATA_BOUNDARY[36]]) {
     assert.equal(customerMetadataAuthClass(CUSTOMER_METADATA_PATH, src.replace(marker, '') + '\n' + marker), null,
       `moving ${marker} outside its ordered boundary cannot retain authority`);
   }
