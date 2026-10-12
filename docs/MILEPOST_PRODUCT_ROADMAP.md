@@ -16,6 +16,9 @@
 > **October 11 portal telemetry repair:** protected deployment
 > [38169469258](https://github.com/Seckcey/8westit_webapp/actions/runs/38169469258)
 > applied portal source `40473617d4f39de8f7c17782dad406a1f91b53cd` at 12:47:44 Pacific.
+> For any future separately authorized portal release, the last verified input is
+> `expected_current_sha=40473617d4f39de8f7c17782dad406a1f91b53cd`, subject to fresh verification.
+> This is not a native-publication instruction or new work assigned this round.
 > The deployed helper now returns the expected browser WebSocket URL without the PHP warning.
 > [Runtime evidence and remaining acceptance](ENDPOINT_LIVE_TELEMETRY.md#october-11-portal-repair-deployment)
 > separate that readiness from Frankie's visible one-to-two-second streaming, which remains pending.
@@ -207,7 +210,8 @@ See the [release record](deployment/HOME_RECENT_ENDPOINTS_RELEASE_2026_09_09.md)
 
 The current portal/native/real-time identities are recorded in the October 11 notices above.
 This earlier accepted deployment checkpoint was `1cb227bfe009abbb4dbbb3613d52ccdd5c50d9f3`;
-its `expected_current_sha` was that revision at the time, not a current deployment instruction.
+Its historical input was `expected_current_sha=1cb227bfe009abbb4dbbb3613d52ccdd5c50d9f3`;
+that retained marker is not a current deployment instruction.
 The preceding production revision `144ee6666a936eb1a88459ba3ef7b5eff495fcd0` and the
 earlier `ccc8f72c1372afb0607b9a3b992912cfd52371a1` are historical. That
 release's CI, protected migration/deployment, zero-delta post-audit and live checks are in
