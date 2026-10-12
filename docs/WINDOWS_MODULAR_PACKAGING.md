@@ -5,12 +5,19 @@ Westy Companion and included execution runtime. It does not publish a release or
 selection, enrollment ownership, paid entitlements, customer identity, or runtime control policy.
 
 **Current published checkpoint (October 11, 2026 Pacific):** the
-[normal 1.26.20 release receipt](deployment/NORMAL_WINDOWS_12620_RELEASE_2026_10_11.md)
-records frozen source `2b71fb0`, Agent 1.26.20 / Companion 0.1.16, exact signed media,
-publication and the actual serving check. Fleet-wide rollout remains disabled for Frankie testing;
-both real customer delivery paths still need acceptance. Later docs commits do not change that source identity.
+[normal 1.26.21 release receipt](deployment/NORMAL_WINDOWS_12621_RELEASE_2026_10_11.md)
+records frozen native source `ede94f2`, Agent 1.26.21 / Companion 0.1.17, normal signing
+`38183099769`, catalog `0ef6610…`, configuration `e4060b9…` and publication at 17:14:07 Pacific.
+The serving check passed at 17:14:37. Portal runtime `40473617` and real-time `2b71fb0` remain
+unchanged; fleet-wide rollout remains disabled. Both real customer delivery paths remain unperformed.
+Frankie's browser/Notepad failures predate publication; no 1.26.21 installation was observed.
+Finish this release and stop; no further Cua diagnosis, implementation or retest is assigned this round.
+Later documentation commits do not change the frozen native identity.
 
-**Private 1.26.21 source candidate:** Agent 1.26.21 / MSI 1.26.21.0 / Companion 0.1.17 retain Cua 0.34.0 and the pinned execution runtime 0.160.1. Signed media, publication and Frankie installation/live acceptance remain pending. The published 1.26.20 and historical 1.26.19 receipts retain their original source identities and evidence.
+**Historical published checkpoint (October 11, 2026 Pacific):** the
+[normal 1.26.20 receipt](deployment/NORMAL_WINDOWS_12620_RELEASE_2026_10_11.md) retains source
+`2b71fb0`, Agent 1.26.20 / Companion 0.1.16 and its original publication/acceptance evidence.
+The published 1.26.21 package retains Cua 0.34.0 and executor 0.160.1; physical acceptance remains open.
 
 **Historical published checkpoint (October 10, 2026 Pacific):** the
 [normal 1.26.19 release receipt](deployment/NORMAL_WINDOWS_12619_RELEASE_2026_10_10.md)
@@ -76,7 +83,7 @@ binary measurement, and source-only version labels do not prove the Companion la
 
 ## Compatibility and one installation transaction
 
-The next Windows package source includes automatic Companion close in the common MSI, covering
+The published 1.26.21 Windows package source includes automatic Companion close in the common MSI, covering
 both the immutable customer bootstrap and already-installed endpoint updater. The MSI embeds the
 same incoming Agent executable used in its installed payload; the validator compares their actual
 bytes. A checked synchronous deferred SYSTEM action runs at sequence 1510. An explicit early
@@ -91,12 +98,13 @@ removal; later transaction failure retains MSI rollback. A closed Companion rema
 and can be reopened from Start or next logon. Profile, receipts and the existing component/configuration
 preservation remain. No forced process termination or SYSTEM Companion launch is added.
 
-Current evidence is unsigned compiled MSI order/type/embedded-helper provenance, hosted compile-only
-maintenance fixtures and owned source fixtures. The new fixture's actual SYSTEM-to-user delivery,
+Existing sequence evidence includes unsigned compiled MSI order/type/embedded-helper provenance,
+hosted compile-only maintenance fixtures and owned source fixtures. Signed 1.26.21 media and serving
+are now recorded above. The fixture's actual SYSTEM-to-user delivery,
 close-failure retention, later rollback/nested-uninstall results and signed installed legacy-to-new acceptance
 remain **Not performed / Not tested** for Frankie's post-release acceptance under the current release plan.
 Original cross-architecture rollback, signing, provenance and normal CI gates remain in force.
-This does not change the frozen published 1.26.20 identity above.
+The frozen 1.26.20 receipt above remains historical and unchanged.
 
 Previously installed agents understand only a single MSI download. When their reported version is
 below 1.26.19, the existing authenticated update route selects the **embedded compatibility bridge**.
@@ -227,7 +235,8 @@ selection. The existing Agent harness adds eight pure package cases (931 total);
 count assertion. Existing bootstrap tests exercise complete module prefetch before one mocked MSI
 call and refusal before install on a damaged cabinet. No standalone framework or job was added.
 
-For release acceptance Frankie must initiate and observe **both actual customer delivery paths**:
+The following retained acceptance requirements are unperformed; they are not another test
+assignment at this release's stopping point. Acceptance requires Frankie to observe **both actual customer delivery paths**:
 
 1. The real Milepost push/update path from the existing installation: preserve UID, customer and
    history; record the offered catalog/source, bridge versus modular selection, complete installed
@@ -240,6 +249,7 @@ For release acceptance Frankie must initiate and observe **both actual customer 
    Do not substitute a GitHub MSI or a source-only test for the customer-generated package.
 
 Record both outcomes, including failures or unknown results, against the exact final signed catalog
-and deployed backend release. Private source/controller signing review, signed publication, backend
-deployment, provider behavior and these physical/customer checks are separate gates. They remain
-pending until their respective owners supply evidence; this PR does not mark them accepted.
+and deployed backend release. Normal 1.26.21 signing, publication and serving are recorded above;
+backend runtime identity, provider behavior and physical/customer checks retain their own evidence
+boundaries. Customer acceptance remains open at the requested stopping point. This documentation
+does not assign another test or reopen historical private signing policy.

@@ -1,11 +1,16 @@
 # Westy reply feedback review
 
-MP-PRE-012's backend is published in the
-[normal 1.26.20 release](deployment/NORMAL_WINDOWS_12620_RELEASE_2026_10_11.md): Milepost source
+MP-PRE-012's original backend publication is recorded in the
+[historical 1.26.20 release](deployment/NORMAL_WINDOWS_12620_RELEASE_2026_10_11.md): Milepost source
 `2b71fb06702f3898311527c0dfec7f4c98eea428` and compatible Safeharbor source
 `497a765dbf9233f44dc9290a7a31674d3c1f134e`. Owner receipts record deployment and restored
-Safeharbor report controls. Signed-in owner review/export and provider behavior remain **Needs testing**;
-backend release and package publication do not establish that acceptance.
+Safeharbor report controls. The current [normal 1.26.21 receipt](deployment/NORMAL_WINDOWS_12621_RELEASE_2026_10_11.md)
+records native `ede94f2`, signing `38183099769`, catalog `0ef6610…`, configuration `e4060b9…`
+and publication at 17:14:07 Pacific. Actual Milepost portal runtime remains `40473617`; MAIN reports
+paired Safeharbor PR #216 source `5d…` with report controls restored under its documentation owner.
+Signed-in review/export and provider behavior remain **Needs testing**; neither backend receipts nor
+native publication establish that acceptance. Browser/Notepad failures predate publication, a 1.26.21
+installation was not observed, and no further Cua diagnosis or retest is assigned this round.
 
 Open **Westy → Reply feedback** in Milepost's existing operator hub. Apply the
 model, unknown model-build, task, outcome, reaction and inclusive UTC date
@@ -99,10 +104,11 @@ and checks its verified-subject lookup and current authority flow.
 
 MAIN's combined release deployed the Milepost callback and compatible Safeharbor consumer under
 their existing owners. The callback-before-consumer dependency remains part of recovery planning.
-The receipt linked above records actual source/publication evidence; this documentation closeout
+The historical and current receipts above keep backend and signed-native identities separate; this closeout
 does not redeploy either application or change installer/native/remote/telemetry files.
 
-After release, Frankie can edit and clear a reaction in the existing customer
+The retained future acceptance checklist is not a new assignment this round. Frankie can edit
+and clear a reaction in the existing customer
 workspace, reload it, then review the permitted record in the Milepost hub.
 Check model/Unknown build, reaction/date filters, paging and CSV count/truncation
 against the visible safe summary. These signed-in checks remain pending; source
