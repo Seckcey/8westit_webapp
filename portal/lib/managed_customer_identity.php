@@ -999,6 +999,7 @@ function mp_managed_customer_identity_rename_client(
     }
     $tenantSlug = mp_managed_customer_identity_provider_tenant_slug($pdo, $tenantId);
     $customerId = (string)($client['suite_customer_id'] ?? '');
+    $currentState = mp_managed_customer_current_event($pdo, $tenantId, $tenantSlug, $client)['status'];
     $currentV1 = mp_managed_customer_identity_v1_event(
         $pdo,
         $tenantId,
@@ -1006,7 +1007,7 @@ function mp_managed_customer_identity_rename_client(
         $customerId,
         (int)($client['suite_customer_version'] ?? 0),
         (string)($client['name'] ?? ''),
-        'active'
+        $currentState
     );
     mp_managed_customer_identity_assert_bound_event($pdo, $tenantId, $binding, $currentV1);
 
@@ -1026,7 +1027,7 @@ function mp_managed_customer_identity_rename_client(
         (string)$result['customer_id'],
         (int)$result['source_version'],
         (string)$result['display_name'],
-        'active'
+        $currentState
     );
     $payload = mp_managed_customer_identity_payload_from_v1(
         $nextV1,
@@ -1037,6 +1038,32 @@ function mp_managed_customer_identity_rename_client(
     $stored = mp_managed_customer_identity_store($pdo, $tenantId, $payload);
     if (($stored['outcome'] ?? null) !== 'created') {
         throw new TenantLifecycleInvalid('managed customer identity rename event was not created');
+    }
+    return $result;
+}
+
+/** Retained metadata changes mirror only an already-bound identity, never adopt one. */
+function mp_managed_customer_identity_update_metadata(
+    PDO $pdo, int $tenantId, int $clientId, int $expectedVersion,
+    string $expectedName, string $expectedStatus, string $name, string $status, string $eventId
+): array {
+    $client = mp_managed_customer_lock_client($pdo, $tenantId, $clientId);
+    if ($client === null) throw new TenantLifecycleInvalid('managed customer target is unavailable');
+    $binding = mp_managed_customer_identity_binding_for_client($pdo, $tenantId, $client);
+    if ($binding !== null) {
+        $slug = mp_managed_customer_identity_provider_tenant_slug($pdo, $tenantId);
+        $current = mp_managed_customer_current_event($pdo, $tenantId, $slug, $client);
+        mp_managed_customer_identity_assert_bound_event($pdo, $tenantId, $binding, $current);
+    }
+    $result = mp_managed_customer_update_metadata($pdo, $tenantId, $clientId, $expectedVersion,
+        $expectedName, $expectedStatus, $name, $status, $eventId);
+    if ($binding !== null) {
+        $payload = mp_managed_customer_identity_payload_from_v1($result, (string)$binding['identity_tenant_slug'],
+            $binding['weekly_report_email'], $binding['owner_invite_email'] === null ? null : (string)$binding['owner_invite_email']);
+        $stored = mp_managed_customer_identity_store($pdo, $tenantId, $payload);
+        if (($stored['outcome'] ?? null) !== 'created') {
+            throw new TenantLifecycleInvalid('managed customer identity metadata event was not created');
+        }
     }
     return $result;
 }

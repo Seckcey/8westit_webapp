@@ -392,6 +392,67 @@ function mp_managed_customer_assert_active_sequence(
 }
 
 /** Internal exact-version lookup kept separate from the CLI operator library. */
+/** Validate a retained client's complete sequence without changing its latest lifecycle state. */
+function mp_managed_customer_current_event(PDO $pdo, int $tenantId, string $tenantSlug, array $client): array
+{
+    $customerId = (string)($client['suite_customer_id'] ?? '');
+    $version = (int)($client['suite_customer_version'] ?? 0);
+    if (!mp_managed_customer_uuidv4_valid($customerId) || $version < 1
+        || $version > MP_MANAGED_CUSTOMER_MAX_LINEAGE_EVENTS) {
+        throw new TenantLifecycleInvalid('managed customer retained sequence is unavailable');
+    }
+    $query = tenant_prepare($pdo,
+        'SELECT * FROM managed_customer_outbox WHERE tenant_id = ? AND suite_customer_id = ? ORDER BY source_version LIMIT 1025', $tenantId);
+    $query->execute([$tenantId, $customerId]);
+    $rows = $query->fetchAll(PDO::FETCH_ASSOC);
+    if (count($rows) !== $version) throw new TenantLifecycleInvalid('managed customer retained sequence has a gap');
+    $previous = null;
+    foreach ($rows as $index => $row) {
+        $event = mp_managed_customer_event_from_outbox_row($row, $tenantId, $tenantSlug);
+        if ($event['source_version'] !== $index + 1 || ($index === 0 && $event['status'] !== 'active')) {
+            throw new TenantLifecycleInvalid('managed customer retained sequence is inconsistent');
+        }
+        $previous = $event;
+    }
+    if ($previous === null || $previous['display_name'] !== (string)$client['name']) {
+        throw new TenantLifecycleInvalid('managed customer retained name differs from its receipt');
+    }
+    return $previous;
+}
+
+/** Caller owns the active-tenant transaction, authorization, stable intent and atomic audit. */
+function mp_managed_customer_update_metadata(
+    PDO $pdo, int $tenantId, int $clientId, int $expectedVersion,
+    string $expectedName, string $expectedStatus, string $name, string $status, string $eventId
+): array {
+    if (!$pdo->inTransaction() || tenant_require() !== $tenantId
+        || !mp_managed_customer_display_name_valid($name)
+        || !in_array($status, ['active', 'inactive'], true)
+        || !mp_managed_customer_uuidv4_valid($eventId)) {
+        throw new TenantLifecycleInvalid('managed customer metadata input is invalid');
+    }
+    $slug = mp_managed_customer_active_tenant_slug($pdo, $tenantId);
+    $client = mp_managed_customer_lock_client($pdo, $tenantId, $clientId);
+    if ($client === null || mp_house_reclaim_client_row_reserved($client)
+        || mp_house_reclaim_client_name_reserved($tenantId, $name)) {
+        throw new TenantLifecycleInvalid('managed customer target is unavailable');
+    }
+    $current = mp_managed_customer_current_event($pdo, $tenantId, $slug, $client);
+    if ($current['source_version'] !== $expectedVersion || $current['display_name'] !== $expectedName
+        || $current['status'] !== $expectedStatus || $expectedVersion >= MP_MANAGED_CUSTOMER_MAX_LINEAGE_EVENTS) {
+        throw new TenantLifecycleInvalid('managed customer metadata precondition changed');
+    }
+    $next = $expectedVersion + 1;
+    $update = tenant_prepare($pdo,
+        'UPDATE clients SET name = ?, suite_customer_version = ?
+          WHERE tenant_id = ? AND id = ? AND suite_customer_id = ? AND suite_customer_version = ? AND name = ?', $tenantId);
+    $update->execute([$name, $next, $tenantId, $clientId, $current['customer_id'], $expectedVersion, $expectedName]);
+    if ($update->rowCount() !== 1) throw new TenantLifecycleInvalid('managed customer metadata lost its locked precondition');
+    mp_managed_customer_enqueue($pdo, $tenantId, $slug, $current['customer_id'], $next, $name, $status, null, $eventId);
+    return mp_managed_customer_event_from_outbox_row(
+        mp_managed_customer_event_row($pdo, $tenantId, $eventId), $tenantId, $slug);
+}
+
 function mp_managed_customer_event_for_sequence(
     PDO $pdo,
     int $tenantId,
@@ -547,14 +608,7 @@ function mp_managed_customer_rename_client(
     if ($displayName !== $expectedDisplayName || $sourceVersion !== $expectedSourceVersion) {
         throw new TenantLifecycleInvalid('managed customer rename precondition changed');
     }
-    mp_managed_customer_assert_active_sequence(
-        $pdo,
-        $tenantId,
-        $tenantSlug,
-        $customerId,
-        $sourceVersion,
-        $displayName
-    );
+    $currentEvent = mp_managed_customer_current_event($pdo, $tenantId, $tenantSlug, $client);
     if ($newDisplayName === $displayName) {
         return [
             'renamed' => false,
@@ -573,7 +627,7 @@ function mp_managed_customer_rename_client(
         $customerId,
         $nextVersion,
         $newDisplayName,
-        'active',
+        $currentEvent['status'],
         $eventId
     );
     $update = tenant_prepare(
@@ -602,7 +656,7 @@ function mp_managed_customer_rename_client(
         $customerId,
         $nextVersion,
         $newDisplayName,
-        'active',
+        $currentEvent['status'],
         null,
         $eventId
     );
@@ -749,6 +803,35 @@ function mp_managed_customer_validate_response(string $rawResponse, int $httpSta
     return null;
 }
 
+/** Lexical object-key uniqueness after native JSON validation, including escaped spellings. */
+function mp_managed_customer_json_object_keys_unique(string $body): bool
+{
+    $stack = [];
+    for ($i = 0, $length = strlen($body); $i < $length; $i++) {
+        $char = $body[$i];
+        if ($char === '{') $stack[] = [];
+        elseif ($char === '[') $stack[] = null;
+        elseif ($char === '}' || $char === ']') array_pop($stack);
+        elseif ($char === '"') {
+            $start = $i++;
+            while ($i < $length) {
+                if ($body[$i] === '\\') { $i += 2; continue; }
+                if ($body[$i] === '"') break;
+                $i++;
+            }
+            $next = $i + 1;
+            while ($next < $length && str_contains(" \t\r\n", $body[$next])) $next++;
+            if ($next < $length && $body[$next] === ':') {
+                $key = json_decode(substr($body, $start, $i - $start + 1), true, 2, JSON_THROW_ON_ERROR);
+                $frame = count($stack) - 1;
+                if (array_key_exists($key, $stack[$frame])) return false;
+                $stack[$frame][$key] = true;
+            }
+        }
+    }
+    return true;
+}
+
 /** Decode one frozen outbox row and prove every duplicated routing/version field still agrees. */
 function mp_managed_customer_event_from_outbox_row(
     array $row,
@@ -756,7 +839,11 @@ function mp_managed_customer_event_from_outbox_row(
     string $tenantSlug
 ): array {
     try {
-        $event = json_decode((string)($row['payload_json'] ?? ''), true, 8, JSON_THROW_ON_ERROR);
+        $body = (string)($row['payload_json'] ?? '');
+        $event = json_decode($body, true, 8, JSON_THROW_ON_ERROR);
+        if (!mp_managed_customer_json_object_keys_unique($body)) {
+            throw new TenantLifecycleInvalid('managed customer frozen event is invalid');
+        }
     } catch (Throwable $e) {
         throw new TenantLifecycleInvalid('managed customer frozen event is invalid');
     }

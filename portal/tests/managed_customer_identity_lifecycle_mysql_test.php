@@ -472,6 +472,29 @@ if ($export !== '') {
     if(file_put_contents($export,json_encode($packet,JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT)."\n")===false) throw new RuntimeException('Could not export synthetic wire proof');
 }
 
+// Retained operational lifecycle: existing SQL guards accept it without new DDL.
+$metadataCreated = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+    $tx, 1, 'Metadata Native Fixture', 'metadata-native-fixture', 'reports@example.invalid', null));
+$metadataClient = $metadataCreated['client_id'];
+$metadataCustomer = $metadataCreated['customer_id'];
+$metadataEvent = mp_managed_customer_uuidv4();
+$inactiveMetadata = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_update_metadata(
+    $tx, 1, $metadataClient, 1, 'Metadata Native Fixture', 'active', 'Metadata Inactive', 'inactive', $metadataEvent));
+mcil_mysql_check($inactiveMetadata['source_version'] === 2 && $inactiveMetadata['status'] === 'inactive'
+    && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE id=$metadataClient")->fetchColumn() === 1
+    && $pdo->query('SELECT status FROM managed_customer_identity_outbox WHERE event_id='.$pdo->quote($metadataEvent))->fetchColumn() === 'inactive',
+    'native immutable guards accept retained inactive metadata with one paired event');
+$write(1, static fn(PDO $tx): array => mp_managed_customer_identity_rename_client(
+    $tx, 1, $metadataClient, 'Metadata Inactive', 2, 'Metadata Inactive Renamed'));
+mcil_mysql_check($pdo->query('SELECT status FROM managed_customer_identity_outbox WHERE suite_customer_id='
+    .$pdo->quote($metadataCustomer).' AND source_version=3')->fetchColumn() === 'inactive',
+    'native rename preserves retained inactive identity state');
+$write(1, static fn(PDO $tx): array => mp_managed_customer_identity_update_metadata(
+    $tx, 1, $metadataClient, 3, 'Metadata Inactive Renamed', 'inactive', 'Metadata Explicit Active', 'active', mp_managed_customer_uuidv4()));
+mcil_mysql_check((int)$pdo->query("SELECT suite_customer_version FROM clients WHERE id=$metadataClient")->fetchColumn() === 4
+    && $pdo->query('SELECT status FROM managed_customer_identity_outbox WHERE suite_customer_id='
+        .$pdo->quote($metadataCustomer).' AND source_version=4')->fetchColumn() === 'active',
+    'native retained restoration requires explicit exact-current active input');
 mcil_mysql_check(tenant_bound() === null, 'MySQL lifecycle test clears tenant scope');
 
 echo "\n$passes passed, $failures failed\n";
