@@ -153,7 +153,8 @@ namespace EightWest.Agent
         internal static bool CurrentIsAdministrator()
         {
             IntPtr token;
-            if (!OpenProcessToken(GetCurrentProcess(), 8, out token)) throw Error("query installer caller membership");
+            // Framework membership checking duplicates this primary token internally.
+            if (!OpenProcessToken(GetCurrentProcess(), 10, out token)) throw Error("query installer caller membership"); // QUERY | DUPLICATE
             try { using (var identity = new WindowsIdentity(token)) return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator); }
             finally { CloseHandle(token); }
         }
