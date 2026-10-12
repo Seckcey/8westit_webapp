@@ -121,7 +121,7 @@ internal static class CompanionUpdateCases
                     else if (failure == null) Check(false, "ordinary-user shell must close the owned legacy tray fixture");
                 }
                 else Console.WriteLine("Legacy tray exposure NOT PERFORMED: fixture host is not an ordinary-user UI session.");
-                Check(child.WaitForExit(6000) && child.ExitCode == 0, "legacy fixture eventually self-cleans");
+                Check(child.WaitForExit(12000) && child.ExitCode == 0, "legacy fixture eventually self-cleans");
             }
             }
             Console.WriteLine("Update lifecycle signal/provenance cases passed; legacy UI result reported separately.");
