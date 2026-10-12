@@ -31,6 +31,7 @@ const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replac
 const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
 
 const CLASSES = new Set([
+  'suite-customer-metadata',
   'tenant-brand-media', 'tenant-branding-service',
   'session-page', 'session-page-admin', 'session-json-read', 'session-json-action',
   'agent', 'service', 'provisioning-service', 'export-service', 'billing-export-service', 'central-read-service', 'customer-portal-service', 'customer-mobile-service', 'desktop-native-capability', 'desktop-session-service', 'suite-feedback-scope', 'public-special',
@@ -166,6 +167,98 @@ test('branding recognition requires its exact route and complete ordered boundar
   assert.equal(tenantBrandAuthClass(BRAND_SERVICE_PATH, service + '\ncurrent_user();'), null);
 });
 
+// This dual original-JWT boundary is reviewed only for this exact editor route.
+// A helper name alone cannot authenticate another endpoint or a reordered branch.
+const CUSTOMER_METADATA_PATH = 'suite_customer_metadata.php';
+const CUSTOMER_METADATA_BOUNDARY = [
+  "enforce_https();",
+  "header('Cache-Control: no-store, private');",
+  "$method = $_SERVER['REQUEST_METHOD'] ?? '';",
+  "$json = strtolower(trim(explode(';', (string)($_SERVER['CONTENT_TYPE'] ?? ''))[0])) === 'application/json';",
+  "if ($method === 'POST' && $json) {",
+  "$authorization = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';",
+  "if (!is_string($authorization) || strlen($authorization) > 16400",
+  "preg_match('/\\ABearer ([A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)\\z/D', $authorization, $matches) !== 1",
+  "if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 8192) throw new MpCustomerMetadataException('invalid_request', 413);",
+  "$body = file_get_contents('php://input', false, null, 0, 8193);",
+  "if (!is_string($body)) throw new MpCustomerMetadataException('invalid_request', 400);",
+  "$request = mp_customer_metadata_decode($body);",
+  "if (!in_array($request['action'] ?? null, ['read', 'receipt'], true)) throw new MpCustomerMetadataException('invalid_request', 400);",
+  "json_out(mp_customer_metadata_read(db(), $matches[1], $request));",
+  "if (!in_array($method, ['GET', 'POST'], true)) {",
+  "header('Allow: GET, POST'); http_response_code(405); exit;",
+  "$token = $_COOKIE[(cfg('suite_sso', [])['cookie_name'] ?? 'ewid_token')] ?? '';",
+  "if (!is_string($token) || strlen($token) > 16400) throw new MpCustomerMetadataException('sign_in', 401);",
+  "$actor = mp_customer_metadata_actor(db(), $token);",
+  "$userQuery = tenant_prepare(db(), 'SELECT * FROM users WHERE tenant_id = ? AND id = ?', $actor['tenant_id']);",
+  "$userQuery->execute([$actor['tenant_id'], $actor['user_id']]);",
+  "$user = $userQuery->fetch(PDO::FETCH_ASSOC);",
+  "if (!is_array($user)) throw new MpCustomerMetadataException('sign_in', 401);",
+  "session_start_secure();",
+  "if ($method === 'POST') {",
+  "csrf_token();",
+  "csrf_check();",
+  "$action = (string)($_POST['action'] ?? '');",
+  "if ($action === 'receipt') {",
+  "$pending['action'] = 'receipt';",
+  "$receipt = mp_customer_metadata_read(db(), $token, $pending);",
+  "} elseif ($action === 'mutate') {",
+  "$request = mp_customer_metadata_request([",
+  "], 'mutate');",
+  "if ($actor['role'] !== 'admin') throw new MpCustomerMetadataException('not_permitted', 403);",
+  "session_write_close();",
+  "$result = mp_customer_metadata_mutate(db(), $token, $request);",
+  "$projection = mp_customer_metadata_read(db(), $token, ["
+];
+function customerMetadataOutsideBoundary(endpoint, src) {
+  return /\bmp_customer_metadata_[a-z0-9_]+\s*\(/.test(src) && endpoint !== CUSTOMER_METADATA_PATH;
+}
+function customerMetadataAuthClass(endpoint, src) {
+  if (endpoint !== CUSTOMER_METADATA_PATH
+      || /\b(?:require_login|require_admin|current_user|suite_sso_attempt|require_agent|require_service|mp_cp_auth|mp_mobile_auth|mp_tenant_provision_authenticate|mp_logbook_export_authenticate|mp_coastmark_billing_authenticate|central_devices_auth|desktop_native_dispatch|desktop_service_auth|desktop_service_dispatch|mp_feedback_scope_reply|mp_brand_service)\s*\(/.test(src)
+      || (src.match(/\bmp_customer_metadata_actor\s*\(/g) || []).length !== 1
+      || (src.match(/\bmp_customer_metadata_mutate\s*\(/g) || []).length !== 1
+      || !orderedBoundary(src, CUSTOMER_METADATA_BOUNDARY)) return null;
+  return 'suite-customer-metadata';
+}
+
+test('customer metadata recognition is closed to its original JWT route and ordered read/write boundaries', () => {
+  const src = readN(`portal/public/${CUSTOMER_METADATA_PATH}`);
+  assert.equal(customerMetadataAuthClass(CUSTOMER_METADATA_PATH, src), 'suite-customer-metadata');
+  assert.equal(customerMetadataAuthClass('api/unreviewed.php', src), null);
+  assert.equal(customerMetadataAuthClass(CUSTOMER_METADATA_PATH,
+    'enforce_https(); mp_customer_metadata_actor(db(), $token);'), null,
+    'a helper name alone is not a reviewed authentication mechanism');
+  for (const marker of CUSTOMER_METADATA_BOUNDARY) {
+    assert.equal(customerMetadataAuthClass(CUSTOMER_METADATA_PATH, src.replace(marker, 'unchecked_boundary')), null,
+      `removing ${marker} cannot retain reviewed authority`);
+  }
+  for (const marker of [CUSTOMER_METADATA_BOUNDARY[0], CUSTOMER_METADATA_BOUNDARY[7],
+    CUSTOMER_METADATA_BOUNDARY[13], CUSTOMER_METADATA_BOUNDARY[18], CUSTOMER_METADATA_BOUNDARY[25],
+    CUSTOMER_METADATA_BOUNDARY[26], CUSTOMER_METADATA_BOUNDARY[34], CUSTOMER_METADATA_BOUNDARY[36]]) {
+    assert.equal(customerMetadataAuthClass(CUSTOMER_METADATA_PATH, src.replace(marker, '') + '\n' + marker), null,
+      `moving ${marker} outside its ordered boundary cannot retain authority`);
+  }
+  assert.equal(customerMetadataAuthClass(CUSTOMER_METADATA_PATH,
+    src.replace("['read', 'receipt']", "['read', 'receipt', 'mutate']")), null,
+    'JSON may not expand to mutations');
+  assert.equal(customerMetadataAuthClass(CUSTOMER_METADATA_PATH,
+    src.replace(CUSTOMER_METADATA_BOUNDARY[13],
+      'mp_customer_metadata_mutate(db(), $matches[1], $request);\n' + CUSTOMER_METADATA_BOUNDARY[13])), null,
+    'an extra mutation in the JSON branch cannot be hidden by the later admin boundary');
+  for (const foreign of ['require_login', 'require_admin', 'current_user', 'suite_sso_attempt', 'require_agent',
+    'require_service', 'mp_cp_auth', 'mp_mobile_auth', 'mp_tenant_provision_authenticate',
+    'mp_logbook_export_authenticate', 'mp_coastmark_billing_authenticate', 'central_devices_auth',
+    'desktop_native_dispatch', 'desktop_service_auth', 'desktop_service_dispatch', 'mp_feedback_scope_reply', 'mp_brand_service']) {
+    assert.equal(customerMetadataAuthClass(CUSTOMER_METADATA_PATH, src + `\n${foreign}();`), null,
+      'a foreign mechanism cannot be mixed into the reviewed original-user route');
+  }
+  assert.equal(customerMetadataOutsideBoundary(CUSTOMER_METADATA_PATH, src), false);
+  assert.equal(customerMetadataOutsideBoundary('api/unreviewed.php', src), true);
+  assert.equal(customerMetadataOutsideBoundary('api/unreviewed.php', src + '\ncurrent_user();'), true,
+    'generic session authentication cannot admit metadata helpers at another endpoint');
+});
+
 /** Parse the doc's inventory rows: | `endpoint.php` | class | ... */
 function docInventory() {
   const map = new Map();
@@ -283,6 +376,11 @@ test('each documented class matches the auth markers actually present in the cod
           bad.push(`${endpoint}: desktop requires its exact closed credential and dispatch boundary`);
         }
         break;
+      case 'suite-customer-metadata':
+        if (customerMetadataAuthClass(endpoint, src) !== cls) {
+          bad.push(`${endpoint}: metadata requires its exact original-JWT route and ordered JSON-read/HTML-admin boundary`);
+        }
+        break;
       case 'suite-feedback-scope':
         if (feedbackScopeAuthClass(endpoint, src) !== cls) {
           bad.push(`${endpoint}: feedback scope requires its exact existing bearer and closed read boundary`);
@@ -380,12 +478,15 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
     if (/mp_feedback_scope_reply\(/.test(src) && endpoint !== 'westy_feedback_scope.php') {
       bad.push(`${endpoint}: feedback scope authorizer outside its one reviewed endpoint`);
     }
+    if (customerMetadataOutsideBoundary(endpoint, src)) {
+      bad.push(`${endpoint}: customer metadata helpers outside their one reviewed endpoint`);
+    }
     // Fail-closed: no recognized auth marker => must be a documented public-special endpoint.
     if (brandServiceOutsideBoundary(endpoint, src)) {
       bad.push(`${endpoint}: branding service outside its one reviewed endpoint`);
     }
     const authed = /require_login\(|require_admin\(|current_user\(|require_agent\(|require_service\(|mp_tenant_provision_authenticate\(|mp_logbook_export_authenticate\(|mp_coastmark_billing_authenticate\(|central_devices_auth\(|mp_cp_auth\(|mp_mobile_auth\(/.test(src);
-    if (!authed && desktopAuthClass(endpoint, src) === null && feedbackScopeAuthClass(endpoint, src) === null && tenantBrandAuthClass(endpoint, src) === null && map.get(endpoint) !== 'public-special') {
+    if (!authed && desktopAuthClass(endpoint, src) === null && feedbackScopeAuthClass(endpoint, src) === null && tenantBrandAuthClass(endpoint, src) === null && customerMetadataAuthClass(endpoint, src) === null && map.get(endpoint) !== 'public-special') {
       bad.push(`${endpoint}: no auth marker and not on the closed public-special list`);
     }
     // And the closed list is CLOSED: a public-special row must be one of the known mechanisms below.
