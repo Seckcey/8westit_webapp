@@ -227,10 +227,10 @@ function Invoke-MsiInstallExpectingFailure {
     $arguments = '/i "' + $Path + '" /qn /norestart /l!ie "' + $LogPath + '"'
     $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
         -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
-    if ($process.ExitCode -ne 1603) {
-        throw "Forced-rollback MSI returned $($process.ExitCode); expected transactional failure 1603."
-    }
     if (-not (Test-Path -LiteralPath $LogPath -PathType Leaf)) {
+        if ($process.ExitCode -ne 1603) {
+            throw "Forced-rollback MSI returned $($process.ExitCode); expected transactional failure 1603."
+        }
         throw 'Forced-rollback MSI did not produce its local verification log.'
     }
     $log = [IO.File]::ReadAllText($LogPath)
@@ -246,8 +246,33 @@ function Invoke-MsiInstallExpectingFailure {
         '(?im)^Action start [^\r\n]*: RemoveExistingProducts\.\s*$')
     $failureStart = [regex]::Match($log,
         '(?im)^Action start [^\r\n]*: ForceRollbackAfterRemove\.\s*$')
-    if (-not $removeStart.Success -or -not $failureStart.Success -or
+    if ($process.ExitCode -ne 1603 -or -not $removeStart.Success -or -not $failureStart.Success -or
         $failureStart.Index -le $removeStart.Index) {
+        # Only fixed action names and numeric results may survive exact cleanup.
+        # Never print raw lines, properties, arguments or error-message bodies.
+        $actionPattern = 'FindRelatedProducts|AppSearch|LaunchConditions|CloseCompanionBeforeCost|CostInitialize|FileCost|CostFinalize|InstallValidate|InstallInitialize|CloseCompanionBeforeMaintenance|InstallExecute|RemoveExistingProducts|ForceRollbackAfterRemove|InstallFinalize'
+        $nativePrefix = '(?:MSI \([cs]\) \([0-9a-f]{2}:[0-9a-f]{2}\) \[\d{2}:\d{2}:\d{2}:\d{3}\]:\s*)?'
+        $records = [Collections.Generic.Queue[string]]::new()
+        foreach ($line in ($log -split '\r?\n')) {
+            $start = [regex]::Match($line, ('(?i)^Action start \d{1,2}:\d{2}:\d{2}: (?<action>' + $actionPattern + ')\.\s*$'))
+            $ended = [regex]::Match($line, ('(?i)^Action ended \d{1,2}:\d{2}:\d{2}: (?<action>' + $actionPattern + ')\. Return value (?<result>\d{1,5})\.\s*$'))
+            $actual = [regex]::Match($line, ('(?i)^' + $nativePrefix + 'CustomAction (?<action>' + $actionPattern + ') returned actual error code (?<result>-?\d{1,10})\b'))
+            if ($start.Success) {
+                $records.Enqueue(('action={0} phase=start' -f $start.Groups['action'].Value))
+            }
+            if ($ended.Success) {
+                $records.Enqueue(('action={0} phase=end result={1}' -f $ended.Groups['action'].Value, $ended.Groups['result'].Value))
+            }
+            if ($actual.Success) {
+                $records.Enqueue(('action={0} actual_exit={1}' -f $actual.Groups['action'].Value, $actual.Groups['result'].Value))
+            }
+            while ($records.Count -gt 32) { [void]$records.Dequeue() }
+        }
+        Write-Host ('Bounded rollback-failure evidence: installer_exit={0} records={1}' -f $process.ExitCode, $records.Count)
+        foreach ($record in $records) { Write-Host $record }
+        if ($process.ExitCode -ne 1603) {
+            throw "Forced-rollback MSI returned $($process.ExitCode); expected transactional failure 1603."
+        }
         throw 'MSI execution evidence does not show the forced failure after RemoveExistingProducts.'
     }
     Remove-Item -LiteralPath $LogPath -Force
