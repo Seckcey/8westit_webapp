@@ -43,6 +43,7 @@ namespace EightWest.Agent
         {
             try
             {
+                ReportLastInstallerResult(state);
                 // (a) Local kill-switch.
                 if (cfg == null || !cfg.AutoUpdateEnabledFlag)
                 {
@@ -240,6 +241,9 @@ namespace EightWest.Agent
 
             // (3) Record the attempt BEFORE launching, so a crash-loop is bounded.
             state.RecordUpdateAttempt(target);
+            string resultPath;
+            var hasResult = CompanionUpdateResult.TryPrepare(target, state.LastUpdateAttemptAtUtc, out resultPath);
+            if (!hasResult) Log.Warn("Updater: installer result storage unavailable; completion will remain unknown.");
 
             // (4) Decoupled launch via a one-shot Scheduled Task running as SYSTEM.
             //
@@ -253,7 +257,11 @@ namespace EightWest.Agent
             var cmdPath = Path.Combine(dir, "run-update.cmd");
             File.WriteAllText(cmdPath,
                 "@echo off\r\n" +
-                "msiexec /i \"" + msi + "\" /qn /norestart\r\n" +
+                "start /wait \"\" \"%SystemRoot%\\System32\\msiexec.exe\" /i \"" + msi + "\" /qn /norestart\r\n" +
+                (hasResult ? "set MP_INSTALL_EXIT=%ERRORLEVEL%\r\n" +
+                    "echo %MP_INSTALL_EXIT%> \"" + resultPath + ".pending\"\r\n" +
+                    // REN does not replace an existing destination: preserve old receipts.
+                    "ren \"" + resultPath + ".pending\" \"" + Path.GetFileName(resultPath) + "\" >nul 2>&1\r\n" : "") +
                 // Best-effort cleanup of the one-shot task (ignore failure).
                 "schtasks /delete /tn \"" + TaskName + "\" /f >nul 2>&1\r\n" +
                 "del \"%~f0\"\r\n");
@@ -288,6 +296,21 @@ namespace EightWest.Agent
 
         // One-shot upgrade task name (deleted by the task's own cmd after msiexec returns).
         private const string TaskName = "EightWestAgentUpdate";
+
+        private static string lastResultReported;
+        private static void ReportLastInstallerResult(AgentState state)
+        {
+            if (state == null || String.IsNullOrEmpty(state.LastUpdateAttemptVersion)) return;
+            var priorTarget = state.LastUpdateAttemptVersion;
+            var priorAttempt = state.LastUpdateAttemptAtUtc;
+            var receipt = CompanionUpdateResult.ReadLatest(priorTarget, priorAttempt);
+            var key = priorTarget + ":" + priorAttempt + ":" + receipt.State + ":" + receipt.Code;
+            if (key == lastResultReported) return;
+            lastResultReported = key;
+            Log.Info("Updater: prior attempt " + priorTarget + " at " + priorAttempt +
+                " MSI result=" + receipt.State + (receipt.Code.HasValue ? " exit=" + receipt.Code.Value : "") +
+                "; this is not a running Companion version report.");
+        }
 
         /// <summary>
         /// How long a LAUNCHED upgrade gets to actually take effect before the agent reports it as

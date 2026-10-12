@@ -14,6 +14,11 @@ namespace EightWest.Agent
 
         private static void Main(string[] args)
         {
+            if (args.Length == 1 && args[0] == "--close-companion-before-cost")
+            {
+                Environment.ExitCode = CompanionUpdatePreflight.Run();
+                return;
+            }
             // The incoming MSI uses its own reviewed binary before replacing installed
             // files. Maintenance never starts the service, worker or diagnostics pipeline.
             if (args.Length == 1 && args[0] == "--close-companion-for-update")

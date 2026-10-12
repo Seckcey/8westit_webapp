@@ -41,18 +41,44 @@ If a device reconnects after a newer release appears, only a system job with `st
 
 ## Failure and operator recovery
 
-The incoming Windows MSI closes installed Westy Companion processes before removing or replacing
-the product. Both the customer installer and the endpoint updater use that MSI. Equipped Companion
+The corrected Windows MSI requests graceful exit before file costing and files-in-use validation.
+Both the customer installer and the endpoint updater use that MSI. The checked immediate entry uses
+the actual caller's existing authority; it does not assume SYSTEM. Equipped Companion
 versions consume a protected process-specific shutdown event and run their existing exit cleanup.
 An already-running legacy version uses its existing **Exit companion** tray action through an exact
 same-user UI Automation helper. The installer checks the retained process, executable path, creation
 time, user, logon and session; it does not terminate Companion or replay interrupted work.
 
-The close attempt has a 45-second orchestration deadline. An inaccessible user shell, identity mismatch,
-helper failure or unconfirmed exit fails the MSI at `CloseCompanionBeforeMaintenance`, before old-product
+An exact ordinary caller can invoke its own legacy tray Exit. A caller already running as SYSTEM can
+deliver the existing user helper with the retained target token. An elevated administrator requires
+actual administrator membership and successful Windows process creation; its fallback is limited to
+the same session and never runs after any child has been created. No credentials, privilege/session
+changes, copied stage or scheduled SYSTEM task are added inside MSI. The target must be able to
+read/execute the fixed, hash-bound helper image already extracted by MSI. A genuine access or actor
+failure stops the installer rather than claiming closure. The existing deferred SYSTEM close remains
+as a transactional rescan before old-product removal.
+
+The early close attempt shares one absolute monotonic deadline of at most 45 seconds across helpers.
+An inaccessible user shell, identity mismatch, helper failure or unconfirmed exit fails the MSI at
+`CloseCompanionBeforeCost`; the retained transactional close can fail at `CloseCompanionBeforeMaintenance`, before old-product
 removal and service/file changes. Companion instances already closed during a failed attempt stay closed;
 reopen through **Milepost - Westy** in Start or the next logon. Existing update holds, job gates, result
 tracking and retry backoff remain. A close failure does not block other authorized Westy work.
+
+The Windows self-updater records the numeric MSI result for the actual target and attempt time in
+`C:\ProgramData\8WestIT\Agent\UpdateResults`. A protected per-attempt receipt is published only after
+msiexec returns. Exit 0 means Windows Installer completed; 3010 means a restart is required; other
+codes mean the MSI failed. Missing, malformed or untrusted receipts remain unknown. The next update
+check reports the prior attempt's result, even if a newer directive arrives. Result storage failure does
+not deny another authorized update, and older receipts are preserved.
+
+These receipts do not prove the loaded Companion was replaced or restarted. Its reported running
+assembly version and the installed file version remain separate facts. The reported laptop still
+showing 0.1.16 after a published 0.1.17 update remains a failed/unproven installation result; published
+package bytes alone do not establish its cause.
+
+The pre-cost correction is source work and is not part of the previously published 1.26.21 package.
+Actual MSI caller contexts, legacy delivery/image access and laptop replacement remain unproven.
 
 This source change is not included in the previously published 1.26.20 / Companion 0.1.16 evidence.
 Unsigned builds, hosted compile-only MSI fixtures and owned Windows source fixtures establish compilation,

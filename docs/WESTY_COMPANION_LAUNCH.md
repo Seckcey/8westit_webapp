@@ -110,10 +110,29 @@ arbitrary click and injects no application code. An unavailable or unsupported n
 a bounded update failure before product changes. The installer never force-kills or relaunches Companion
 as SYSTEM. Reopen with the existing Start shortcut or next logon after maintenance or rollback.
 
+The source correction adds an earlier graceful entry before Windows Installer costing. It uses the
+actual already-admitted caller and retains the old transactional SYSTEM rescan. Ordinary callers must
+match all six token fields before event or tray delivery; SYSTEM or actual elevated administrators
+can use the retained exact target token only when Windows grants image/process access. The same-session
+admin fallback specifies `winsta0\default`, uses no profile/credential/session change, and occurs only
+after a definite creation failure. A created but uncertain child never gets another launch.
+
+The pre-cost helper uses MSI's already-extracted image under a read-only hash-bound lease and a
+shared absolute monotonic deadline. That lease lasts only while its process/handle lives. An unknown
+child is reported with its exact process/image; the helper does not claim durable ownership of MSI's
+image or control its later cleanup. No task registration or persistent image stage is added. Compiled
+order and owned fixtures do not prove all actual MSI caller contexts or laptop replacement.
+
 The future event and owned legacy-menu fixtures have separate evidence from published 0.1.16.
 Hosted CI compiles/inspects the new maintenance fixture; actual SYSTEM delivery and installed
 legacy-to-new acceptance remain **Not performed / Not tested** for Frankie's post-release acceptance.
 Source fixtures do not establish installed acceptance; existing signing/publication gates remain unchanged.
+
+The native title and inventory report use the loaded assembly version. Installed file metadata is
+reported separately; an updater launch or MSI exit code never substitutes for a running-version
+report. Windows self-update receipts distinguish completed, restart-required, failed and unknown
+MSI outcomes while retaining the actual prior attempt identity. A laptop showing the old version
+after publication still needs installation/process evidence; do not assume a stale label.
 
 The signed companion still pairs through `DesktopPairingBroker`, which verifies
 its path, publisher, Windows SID/logon and session. Agent bearer tokens and AI

@@ -139,10 +139,13 @@
                   Impersonate="no"
                   Return="ignore" />
     <Binary Id="CompanionUpdateHelper" SourceFile="EightWestAgent.exe" />
+    <CustomAction Id="CloseCompanionBeforeCost" BinaryRef="CompanionUpdateHelper"
+                  ExeCommand="--close-companion-before-cost" Execute="immediate" Return="check" />
     <CustomAction Id="CloseCompanionBeforeMaintenance" BinaryRef="CompanionUpdateHelper"
                   ExeCommand="--close-companion-for-update" Execute="deferred"
                   Impersonate="no" Return="check" />
     <InstallExecuteSequence>
+      <Custom Action="CloseCompanionBeforeCost" Sequence="790" Condition="NOT UPGRADINGPRODUCTCODE" />
       <!-- Deferred actions are queued. Flush only the lifecycle action here,
            before old-product removal and any component/service/file script. -->
       <Custom Action="CloseCompanionBeforeMaintenance" Sequence="1510"
