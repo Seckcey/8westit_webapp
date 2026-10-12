@@ -28,6 +28,10 @@ internal static class CompanionUpdateCases
     }
     internal static void Run()
     {
+        // Exercise the real primary-token API even when membership is false.
+        // A QUERY-only handle threw before any lifecycle work could begin.
+        CompanionUpdateSession.CurrentIsAdministrator();
+        Console.WriteLine("PASS actual primary-token administrator membership query");
         var attempt = new DateTime(2026, 10, 12, 3, 0, 0, DateTimeKind.Utc).ToString("o");
         Check(CompanionUpdateResult.Name("1.26.21", attempt) != CompanionUpdateResult.Name("1.26.22", attempt), "result bound to actual attempt target");
         Check(CompanionUpdateResult.Name("1.26.21", attempt) != CompanionUpdateResult.Name("1.26.21", new DateTime(2026, 10, 12, 3, 0, 1, DateTimeKind.Utc).ToString("o")), "result bound to actual attempt time");
