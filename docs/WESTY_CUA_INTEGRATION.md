@@ -98,6 +98,12 @@ driver's own file behavior, separate from the transient Westy relay.
 
 ## Stop, cleanup and failures
 
+While the control bar is shown, the edges of every monitor glow blue
+(`agent/WestyDesktop/ControlGlow.cs`), so control is visible on whichever screen the person
+is using. The glow follows the bar exactly, takes no input or focus, has no window title,
+and asks Windows to keep it out of screen captures. It pulses slowly unless Windows
+animations are turned off.
+
 Stop remains available in chat, the control bar/tray and Ctrl+Alt+F12. Moving the
 physical pointer alone does not cancel or suppress Westy's input. The removed
 global hook no longer implements Escape as Stop. Lock/logoff, task expiry,

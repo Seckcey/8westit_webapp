@@ -84,7 +84,7 @@ internal static class Program
                 Console.WriteLine("PASS existing caption/restore focused methods on the isolated desktop.");
                 return 0;
             }
-            Geometry(); Chat(); Bar();
+            Geometry(); Glow(); Chat(); Bar();
             Console.WriteLine("PASS " + assertions + " focused UI assertions on an isolated desktop; no physical-input acceptance claim.");
             return 0;
     }
@@ -121,6 +121,61 @@ internal static class Program
         var snapped = new Rectangle(-7, 0, 974, 1047);
         Check(Reach(snapped, 31, new Size(360, 480), new[] { primary }, primary, 8) == snapped,
             "invisible frame of a snapped window is not mistaken for clipping");
+    }
+    private static object GlowCall(string name, params object[] args)
+        => production.GetType("EightWest.Desktop.ControlGlow").GetMethod(name, Static).Invoke(null, args);
+    private static void Glow()
+    {
+        foreach (var monitor in new[] { new Rectangle(0, 0, 1920, 1080), new Rectangle(-1600, -900, 1600, 900),
+            new Rectangle(1920, 300, 1280, 720), new Rectangle(0, 0, 3840, 2160), new Rectangle(5, 5, 30, 20) })
+        foreach (var thickness in new[] { 22, 33, 44 })
+        {
+            var strips = (Rectangle[])GlowCall("Strips", monitor, thickness);
+            var t = Math.Max(1, Math.Min(thickness, Math.Min(monitor.Width, monitor.Height) / 2));
+            var area = strips.Sum(s => (long)Math.Max(0, s.Width) * Math.Max(0, s.Height));
+            Check(strips.All(s => s.Width <= 0 || s.Height <= 0 || monitor.Contains(s)), "glow strips stay on their monitor " + monitor);
+            Check(area == (long)monitor.Width * monitor.Height - (long)(monitor.Width - 2 * t) * (monitor.Height - 2 * t),
+                "glow strips cover exactly the monitor border " + monitor + " at " + thickness);
+            for (var i = 0; i < strips.Length; i++) for (var j = i + 1; j < strips.Length; j++)
+                Check(!strips[i].IntersectsWith(strips[j]), "glow strips never overlap " + monitor);
+        }
+        var alpha = Enumerable.Range(0, 22).Select(d => (int)GlowCall("Alpha", d, 22, 3)).ToArray();
+        Check(alpha[0] == 235 && (int)GlowCall("Alpha", 22, 22, 3) == 0 && (int)GlowCall("Alpha", -1, 22, 3) == 0,
+            "glow is strongest at the screen edge and gone at its inner edge");
+        Check(alpha.Skip(3).Zip(alpha.Skip(4), (a, b) => a >= b).All(x => x), "glow fades steadily inward");
+        var screen = new Rectangle(-100, 50, 400, 300);
+        var strip = (Rectangle[])GlowCall("Strips", screen, 22); var top = strip[0]; var left = strip[2];
+        var topPixels = (int[])GlowCall("Pixels", top, screen, alpha); var leftPixels = (int[])GlowCall("Pixels", left, screen, alpha);
+        int A(int pixel) => (pixel >> 24) & 0xff;
+        Check(A(topPixels[0]) == 235 && A(topPixels[200]) == 235, "top edge row is the crisp line");
+        Check(A(topPixels[21 * top.Width + 5]) == alpha[5] && A(leftPixels[5]) == alpha[5],
+            "corner rows of the top strip continue the left edge without a seam");
+        Check(A(topPixels[21 * top.Width + 200]) == alpha[21] && A(leftPixels[21]) == alpha[21], "glow fades to its inner edge");
+        Check(topPixels.All(p => ((p >> 16) & 0xff) <= A(p) && ((p >> 8) & 0xff) <= A(p) && (p & 0xff) <= A(p)), "glow pixels are premultiplied");
+        var levels = Enumerable.Range(0, 96).Select(i => (int)(byte)GlowCall("Level", i)).ToArray();
+        Check(levels[0] == 255 && levels[48] == 255 && levels.Min() == 158 && levels[24] == 158, "glow pulses between full and 62% every 2.4 seconds");
+    }
+    private static IntPtr[] GlowHandles(Form bar)
+    {
+        var glow = bar.GetType().GetField("glow", Hidden).GetValue(bar);
+        return ((System.Collections.Generic.IEnumerable<IntPtr>)glow.GetType().GetProperty("Handles", Hidden).GetValue(glow)).ToArray();
+    }
+    private static void GlowWindows(Form bar, IntPtr foreground)
+    {
+        const int need = 0x00080000 | 0x20 | 0x80 | 0x08000000 | 0x08; // layered, click-through, tool, no-activate, topmost
+        var handles = GlowHandles(bar);
+        var expected = Screen.AllScreens.Sum(s => ((Rectangle[])GlowCall("Strips", s.Bounds, 22)).Count(r => r.Width > 0 && r.Height > 0));
+        Check(handles.Length == expected && handles.Length >= 4, "every monitor edge glows while the bar is shown: " + handles.Length + " of " + expected);
+        foreach (var handle in handles)
+        {
+            Check(IsWindowVisible(handle) && (GetWindowLong(handle, -20) & need) == need, "glow edge is visible, layered, click-through, tool, no-activate and topmost");
+            Check(GetWindowTextLength(handle) == 0, "glow edge has no title, so it is never listed as a window");
+            Check(SendMessage(handle, 0x0084, IntPtr.Zero, IntPtr.Zero) == new IntPtr(-1), "glow edge passes every hit test through");
+        }
+        Check(GetForegroundWindow() == foreground, "showing the glow preserves foreground");
+        var order = new System.Collections.Generic.List<IntPtr>();
+        for (var window = GetTopWindow(IntPtr.Zero); window != IntPtr.Zero; window = GetWindow(window, 2)) order.Add(window);
+        Check(order.IndexOf(bar.Handle) >= 0 && handles.All(h => order.IndexOf(h) > order.IndexOf(bar.Handle)), "the control bar stays above the glow");
     }
     private static bool CaptionFits(Form window)
     {
@@ -166,6 +221,7 @@ internal static class Program
             var area = Screen.FromControl(bar).WorkingArea;
             Check(area.Contains(bar.Bounds), "shown bar stays within its real monitor work area");
             Check(GetForegroundWindow() == foreground, "showing the bar preserves foreground");
+            GlowWindows(bar, foreground);
             Check(bar.Height <= 52 * Math.Max(96, GetDpiForWindow(bar.Handle)) / 96 && bar.FormBorderStyle == FormBorderStyle.None,
                 "compact single-row bar removes the obstructive extra caption");
             var mouseActivate = Message.Create(bar.Handle, 0x0021, target.Handle, IntPtr.Zero);
@@ -198,8 +254,15 @@ internal static class Program
                     bitmap.Save(Path.Combine(evidence, "control-bar.png"));
                 }
             }
-            var bounds = bar.Bounds; bar.Hide(); bar.Show(); Pump();
+            var glowing = GlowHandles(bar);
+            var bounds = bar.Bounds; bar.Hide(); Pump();
+            Check(GlowHandles(bar).Length == 0 && glowing.All(h => !IsWindow(h)), "hiding the bar removes the glow from every monitor");
+            bar.Show(); Pump();
             Check(bar.Bounds == bounds && GetForegroundWindow() == foreground, "hide/reopen retains edge placement without focus theft");
+            GlowWindows(bar, foreground);
+            if (GetWindowDisplayAffinity(GlowHandles(bar)[0], out var glowAffinity) && glowAffinity == 0x11)
+                Console.WriteLine("Glow capture exclusion accepted on the isolated desktop.");
+            else Console.WriteLine("Glow capture exclusion unavailable on isolated desktop; no pixel-exclusion pass claimed.");
             var accepted = (bool)bar.GetType().GetProperty("CaptureExclusionRequested", Hidden).GetValue(bar);
             if (accepted)
             {
@@ -218,6 +281,12 @@ internal static class Program
     [DllImport("user32.dll")] private static extern int GetDpiForWindow(IntPtr window);
     [DllImport("user32.dll")] private static extern bool GetWindowDisplayAffinity(IntPtr window, out uint affinity);
     [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr window, int index);
+    [DllImport("user32.dll")] private static extern int GetWindowTextLength(IntPtr window);
+    [DllImport("user32.dll")] private static extern IntPtr GetTopWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetUserObjectInformation(IntPtr handle, int index, StringBuilder value, uint length, out uint needed);
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct StartupInfo
     {

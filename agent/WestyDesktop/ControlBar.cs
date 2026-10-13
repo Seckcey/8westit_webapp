@@ -25,6 +25,7 @@ namespace EightWest.Desktop
         }
         private readonly Button button = new TakeControlButton { Width = 174, TabStop = false,
             FlatStyle = FlatStyle.Flat };
+        private readonly ControlGlow glow;
         private bool placed, dragging, correcting, arranging;
         private Point dragOrigin, windowOrigin;
         internal bool CaptureExclusionRequested { get; private set; }
@@ -60,6 +61,10 @@ namespace EightWest.Desktop
             notice.MouseCaptureChanged += (s, e) => { if (!notice.Capture) EndDrag(); };
             Controlling = false; ResumeLayout(true);
             var ignored = Handle;
+            // Every monitor glows while the bar is shown; the bar stays above the glow.
+            glow = new ControlGlow(() => {
+                if (IsHandleCreated && !IsDisposed && Visible) SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200);
+            });
             FormClosing += (s, e) => {
                 stop();
                 if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
@@ -121,6 +126,12 @@ namespace EightWest.Desktop
         {
             if (Visible) Place(); else EndDrag();
             base.OnVisibleChanged(e);
+            if (Visible) glow?.Show(); else glow?.Hide();
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) glow?.Dispose();
+            base.Dispose(disposing);
         }
         protected override void OnHandleCreated(EventArgs e)
         {
@@ -145,5 +156,7 @@ namespace EightWest.Desktop
         }
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool SetWindowDisplayAffinity(IntPtr window, uint affinity);
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     }
 }
