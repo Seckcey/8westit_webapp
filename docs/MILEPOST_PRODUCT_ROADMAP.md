@@ -5,7 +5,7 @@
 > records Agent 1.26.22 / MSI 1.26.22.0 / Companion 0.1.18, signed source
 > `40d28cfc`, normal signing `38476663325`, catalog `3db5f83…` and
 > configuration `955c8bf…`. Publication completed at 16:06:56 Pacific;
-> the existing installer serving check passed at 16:07:18. The full native review,
+> the existing CLI installer drift check passed at 16:07:18. The full native review,
 > required CI, final versioned 602-assertion private UI fixture and signed-media
 > verification passed. The approved renewed certificate was added while preserving
 > four old pins and mandatory signature checks. Fleet-wide rollout remains false.

@@ -71,9 +71,12 @@ modified, re-signed or reattested.
 | Immutable package directory | `/srv/8west/apps/milepost/current/installers/packages/40d28cfcdbf384ee0daf9d29749fcfa0f85a9876` — 8 files / 463,188,246 bytes |
 | Canonical catalog | 3,708 bytes / SHA-256 `3db5f83f0efbe45437712ccf51343ef6b227522411ff022e9175347bd78959d1` |
 | Final configuration | 18,460 bytes / SHA-256 `955c8bf2b33167d63d50b7a849310387378be94f57bce1c5e1e2847245562ce2`; `mpdeploy:www-data`, mode 0640, link count 1 |
-| Serving check | Existing `www-data` installer drift check **PASS**, `2026-10-13T23:07:18Z` |
+| CLI installer drift check | Existing `www-data` `cron/installer_drift_check.php` **PASS**, `2026-10-13T23:07:18Z` |
 | Web/service health | Apache configtest **Syntax OK**, one graceful reload; login HTTP 200; Apache/MySQL active at `23:07:21Z` |
 | Portal source observed at publication | `8ce15b43eed683b36b2cbbb06a9ae37348681247`; unchanged by this native publication |
+
+A positive authenticated installer HTTP download and endpoint installation were
+not performed in this publication verification.
 
 The signing service renewed its certificate. The old and new certificates have
 the same exact `8 West Ventures, LLC` publisher, Microsoft trust root and durable
