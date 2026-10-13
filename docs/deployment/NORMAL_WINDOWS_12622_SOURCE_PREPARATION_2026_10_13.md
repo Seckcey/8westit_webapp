@@ -1,5 +1,9 @@
 # Normal Windows 1.26.22 source preparation — October 13, 2026 Pacific
 
+> The subsequent [normal publication receipt](NORMAL_WINDOWS_12622_RELEASE_2026_10_13.md)
+> records actual signing, serving and pending physical acceptance. The local
+> source-preparation measurements below remain their original, separate evidence.
+
 This change prepares Agent **1.26.22**, MSI **1.26.22.0** and Companion **0.1.18**.
 Executor **0.160.1** and Cua **0.34.0** remain unchanged. This is source preparation;
 it does not record signing, publication, installation or device acceptance.

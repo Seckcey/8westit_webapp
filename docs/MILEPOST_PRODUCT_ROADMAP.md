@@ -1,6 +1,23 @@
 # Milepost — Authoritative Product Roadmap
 
-> **October 11 current Windows publication and stopping point:** the
+> **October 13 current Windows publication:** the
+> [normal 1.26.22 receipt](deployment/NORMAL_WINDOWS_12622_RELEASE_2026_10_13.md)
+> records Agent 1.26.22 / MSI 1.26.22.0 / Companion 0.1.18, signed source
+> `40d28cfc`, normal signing `38476663325`, catalog `3db5f83…` and
+> configuration `955c8bf…`. Publication completed at 16:06:56 Pacific;
+> the existing installer serving check passed at 16:07:18. The full native review,
+> required CI, final versioned 602-assertion private UI fixture and signed-media
+> verification passed. The approved renewed certificate was added while preserving
+> four old pins and mandatory signature checks. Fleet-wide rollout remains false.
+> Actual portal source was observed as `8ce15b43`; native publication changed
+> no portal or real-time source. **8WV-FRANKIE installation and physical acceptance
+> remain Not performed / Needs testing**, including all-monitor glow, input/focus,
+> Stop/hotkey/lock removal and actual screenshot exclusion.
+> Companion includes blue control glow on all monitors; this is published payload
+> content, not a claim of physical acceptance. No device job, next development,
+> provider diagnosis or new worker is assigned by this receipt.
+
+> **Historical October 11 Windows publication and stopping point (superseded above):** the
 > [normal 1.26.21 receipt](deployment/NORMAL_WINDOWS_12621_RELEASE_2026_10_11.md) records
 > Agent 1.26.21 / MSI 1.26.21.0 / Companion 0.1.17, signed native source `ede94f2`,
 > normal signing `38183099769`, catalog `0ef6610…` and configuration `e4060b9…`.
@@ -13,11 +30,12 @@
 > schema, keys, enrollment and consumer binding were not activated by native publication;
 > deferred branding and remote-provider runtime prerequisites remain deferred.
 
-> **October 11 portal telemetry repair:** protected deployment
+> **Historical October 11 portal telemetry repair:** protected deployment
 > [38169469258](https://github.com/Seckcey/8westit_webapp/actions/runs/38169469258)
 > applied portal source `40473617d4f39de8f7c17782dad406a1f91b53cd` at 12:47:44 Pacific.
-> For any future separately authorized portal release, the last verified input is
-> `expected_current_sha=40473617d4f39de8f7c17782dad406a1f91b53cd`, subject to fresh verification.
+> At that checkpoint, the measured portal input was
+> `40473617d4f39de8f7c17782dad406a1f91b53cd`; it is historical, not a current
+> release input. The October 13 observation above supersedes that current-source claim.
 > This is not a native-publication instruction or new work assigned this round.
 > The deployed helper now returns the expected browser WebSocket URL without the PHP warning.
 > [Runtime evidence and remaining acceptance](ENDPOINT_LIVE_TELEMETRY.md#october-11-portal-repair-deployment)
@@ -41,7 +59,7 @@ The operational Bitdefender scope includes customer creation and mapping, packag
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-10-11 Pacific.
+Last revised: 2026-10-13 Pacific.
 
 ### October 7 pre-marketing work
 
