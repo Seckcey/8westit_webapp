@@ -1,5 +1,10 @@
 # Normal Windows 1.26.21 release — October 11, 2026 Pacific
 
+> Historical publication and October 11 stopping-point evidence. The
+> [October 13 normal 1.26.22 release](NORMAL_WINDOWS_12622_RELEASE_2026_10_13.md)
+> supersedes its current-release/stopping-point claims. Measurements and owner
+> decisions below remain dated history, not new assignments or current runtime proof.
+
 **Published; current development stopping point.** MAIN completed publication at
 17:14:07 Pacific (`2026-10-12T00:14:07Z`) from frozen signed-native source
 `ede94f2c7ad10f61eed76e30201e1d8b4f0f0687`. Later documentation-only commits do not
