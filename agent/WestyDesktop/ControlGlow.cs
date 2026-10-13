@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -11,7 +13,8 @@ namespace EightWest.Desktop
     // A soft blue glow on the edges of every monitor while the control bar is shown,
     // so control is visible on whichever screen the person is looking at. The edges
     // never take input or focus, have no title (the driver does not list untitled
-    // windows), and ask to stay out of captures so Westy's screenshots never show them.
+    // windows), and request capture exclusion. Actual capture behavior depends on
+    // Windows and the capture backend; accepting the affinity is not pixel proof.
     internal sealed class ControlGlow : IDisposable
     {
         internal static readonly Color Tint = Color.FromArgb(56, 140, 255);
@@ -19,16 +22,14 @@ namespace EightWest.Desktop
         private readonly List<Edge> edges = new List<Edge>();
         private readonly Timer timer = new Timer { Interval = 50 };
         private readonly Action raise;
-        private readonly bool animate;
+        private bool animate;
         private volatile bool changed;
-        private bool shown;
+        private bool shown, disposed;
         private int ticks;
 
         internal ControlGlow(Action raise)
         {
             this.raise = raise;
-            // A slow pulse marks live control; it holds steady when Windows animations are off.
-            animate = !SystemParametersInfo(0x1042, 0, out var enabled, 0) || enabled;
             timer.Tick += (s, e) => Tick();
             SystemEvents.DisplaySettingsChanged += DisplayChanged;
         }
@@ -37,16 +38,20 @@ namespace EightWest.Desktop
 
         internal void Show()
         {
-            if (shown) return;
-            shown = true; changed = false; ticks = 0; Build(); timer.Start();
+            if (shown || disposed) return;
+            shown = true; changed = false; ticks = 0;
+            try { Build(); timer.Start(); }
+            catch { Hide(); throw; }
         }
         internal void Hide()
         {
-            if (!shown) return;
+            if (!shown && edges.Count == 0) return;
             shown = false; timer.Stop(); Clear();
         }
         public void Dispose()
         {
+            if (disposed) return;
+            disposed = true;
             SystemEvents.DisplaySettingsChanged -= DisplayChanged;
             Hide(); timer.Dispose();
         }
@@ -54,24 +59,38 @@ namespace EightWest.Desktop
 
         private void Build()
         {
-            foreach (var screen in Screen.AllScreens)
-            {
-                var monitor = screen.Bounds; var dpi = Dpi(monitor);
-                var thickness = Thickness * dpi / 96; var line = Math.Max(1, Line * dpi / 96);
-                var alpha = Enumerable.Range(0, thickness).Select(d => Alpha(d, thickness, line)).ToArray();
-                foreach (var strip in Strips(monitor, thickness))
+            // Read again after display/settings changes, including animation preferences.
+            animate = !SystemParametersInfo(0x1042, 0, out var enabled, 0) || enabled;
+            try {
+                foreach (var screen in Screen.AllScreens)
                 {
-                    if (strip.Width <= 0 || strip.Height <= 0) continue;
-                    var edge = new Edge(strip, () => changed = true);
-                    edge.Paint(Pixels(strip, monitor, alpha), Level(0));
-                    edges.Add(edge);
+                    var monitor = screen.Bounds;
+                    // Use an actual target-monitor HWND for PerMonitorV2 DPI. Reuse
+                    // this still-hidden window as the top edge, not a visible probe.
+                    var first = new Edge(monitor.Location, () => changed = true);
+                    edges.Add(first); // Own the HWND before any pixel allocation can throw.
+                    var dpi = Math.Max(96, (int)NativeMethods.GetDpiForWindow(first.Handle));
+                    var thickness = Thickness * dpi / 96; var line = Math.Max(1, Line * dpi / 96);
+                    var alpha = Enumerable.Range(0, thickness).Select(d => Alpha(d, thickness, line)).ToArray();
+                    var strips = Strips(monitor, thickness);
+                    for (var i = 0; i < strips.Length; i++)
+                    {
+                        var strip = strips[i];
+                        if (strip.Width <= 0 || strip.Height <= 0) continue;
+                        var edge = i == 0 ? first : new Edge(strip.Location, () => changed = true);
+                        if (i != 0) edges.Add(edge);
+                        edge.Paint(strip, Pixels(strip, monitor, alpha), Level(0));
+                    }
                 }
-            }
+            } catch (Win32Exception error) {
+                // Native allocation/update failure must not disable Take control.
+                Clear(); Trace.TraceError("Control glow unavailable: " + error.Message + " (" + error.NativeErrorCode + ")");
+            } catch { Clear(); throw; }
             raise();
         }
         private void Clear()
         {
-            foreach (var edge in edges) edge.DestroyHandle();
+            foreach (var edge in edges) edge.Dispose();
             edges.Clear();
         }
         private void Tick()
@@ -79,7 +98,11 @@ namespace EightWest.Desktop
             if (!shown) return;
             if (changed) { changed = false; Clear(); Build(); return; }
             ticks++;
-            if (animate) foreach (var edge in edges) edge.Fade(Level(ticks));
+            if (animate) foreach (var edge in edges)
+                if (!edge.Fade(Level(ticks))) {
+                    Trace.TraceError("Control glow update failed: " + edge.LastError);
+                    Clear(); break;
+                }
             // The taskbar and other topmost windows rise when clicked; keep the glow
             // over them and the control bar over the glow.
             if (ticks % 40 == 0) { foreach (var edge in edges) edge.Raise(); raise(); }
@@ -130,67 +153,89 @@ namespace EightWest.Desktop
             return pixels;
         }
 
-        private static int Dpi(Rectangle monitor)
+        private sealed class Edge : NativeWindow, IDisposable
         {
-            var rect = new NativeRect { Left = monitor.Left, Top = monitor.Top, Right = monitor.Right, Bottom = monitor.Bottom };
-            try {
-                var handle = MonitorFromRect(ref rect, 2);
-                return handle != IntPtr.Zero && GetDpiForMonitor(handle, 0, out var x, out _) == 0 && x >= 96 ? (int)x : 96;
-            } catch (EntryPointNotFoundException) { return 96; } catch (DllNotFoundException) { return 96; }
-        }
-
-        private sealed class Edge : NativeWindow
-        {
-            private readonly Rectangle bounds;
+            private Rectangle bounds;
             private readonly Action changed;
-            internal Edge(Rectangle bounds, Action changed)
+            private IntPtr memory, bitmap, previous;
+            internal int LastError { get; private set; }
+            internal byte LastAppliedLevel { get; private set; }
+            internal bool CleanupSucceeded { get; private set; } = true;
+            internal Edge(Point location, Action changed)
             {
-                this.bounds = bounds; this.changed = changed;
+                this.changed = changed;
                 // WS_POPUP; layered, click-through, tool window, no-activate, topmost.
-                CreateHandle(new CreateParams { Caption = "", X = bounds.X, Y = bounds.Y, Width = bounds.Width, Height = bounds.Height,
+                CreateHandle(new CreateParams { Caption = "", X = location.X, Y = location.Y, Width = 1, Height = 1,
                     Style = unchecked((int)0x80000000), ExStyle = 0x00080000 | 0x20 | 0x80 | 0x08000000 | 0x08 });
                 // Failure leaves the glow visible but in captures; it never blocks control.
                 SetWindowDisplayAffinity(Handle, 0x11);
             }
-            internal void Paint(int[] pixels, byte level)
+            internal void Paint(Rectangle bounds, int[] pixels, byte level)
             {
-                var screen = GetDC(IntPtr.Zero); var memory = CreateCompatibleDC(screen);
-                var info = new BitmapInfo { Size = 40, Width = bounds.Width, Height = -bounds.Height, Planes = 1, BitCount = 32 };
-                var bitmap = CreateDIBSection(screen, ref info, 0, out var bits, IntPtr.Zero, 0);
+                this.bounds = bounds;
+                if (pixels.Length != checked(bounds.Width * bounds.Height)) throw new ArgumentException("Incorrect glow pixel count.", nameof(pixels));
+                var screen = GetDC(IntPtr.Zero);
                 try {
-                    if (bitmap == IntPtr.Zero || bits == IntPtr.Zero) return;
+                    if (screen == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "GetDC returned NULL.");
+                    memory = CreateCompatibleDC(screen);
+                    if (memory == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateCompatibleDC returned NULL.");
+                    var info = new BitmapInfo { Size = 40, Width = bounds.Width, Height = -bounds.Height, Planes = 1, BitCount = 32 };
+                    bitmap = CreateDIBSection(screen, ref info, 0, out var bits, IntPtr.Zero, 0);
+                    if (bitmap == IntPtr.Zero || bits == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateDIBSection returned NULL.");
                     Marshal.Copy(pixels, 0, bits, pixels.Length);
                     var old = SelectObject(memory, bitmap);
-                    var position = new NativePoint { X = bounds.X, Y = bounds.Y }; var origin = new NativePoint();
-                    var size = new NativeSize { Width = bounds.Width, Height = bounds.Height };
-                    var blend = new Blend { Alpha = level, Format = 1 };
-                    UpdateLayeredWindow(Handle, screen, ref position, ref size, memory, ref origin, 0, ref blend, 2);
-                    SelectObject(memory, old);
+                    if (old == IntPtr.Zero || old == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error(), "SelectObject failed.");
+                    previous = old;
+                    if (!Fade(level)) throw new Win32Exception(LastError);
+                } catch {
+                    Dispose(); throw;
                 } finally {
-                    if (bitmap != IntPtr.Zero) DeleteObject(bitmap);
-                    DeleteDC(memory); ReleaseDC(IntPtr.Zero, screen);
+                    if (screen != IntPtr.Zero) {
+                        CleanupSucceeded &= ReleaseDC(IntPtr.Zero, screen) == 1;
+                        if (!CleanupSucceeded) Trace.TraceError("Control glow screen DC release failed.");
+                    }
                 }
                 ShowWindow(Handle, 8); // SW_SHOWNA
             }
-            // Only the overall strength changes, so the pixels are not sent again.
-            internal void Fade(byte level)
+            // ULW_ALPHA requires a source DC under the documented API contract.
+            // Retain the narrow strip's DIB/DC: no allocation or pixel generation per tick.
+            internal bool Fade(byte level)
             {
+                var position = new NativePoint { X = bounds.X, Y = bounds.Y }; var origin = new NativePoint();
+                var size = new NativeSize { Width = bounds.Width, Height = bounds.Height };
                 var blend = new Blend { Alpha = level, Format = 1 };
-                UpdateLayeredWindow(Handle, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0, ref blend, 2);
+                var updated = UpdateLayeredWindow(Handle, IntPtr.Zero, ref position, ref size, memory, ref origin, 0, ref blend, 2);
+                LastError = updated ? 0 : Marshal.GetLastWin32Error();
+                if (updated) LastAppliedLevel = level;
+                return updated;
+            }
+            public void Dispose()
+            {
+                try { DestroyHandle(); }
+                finally {
+                    if (previous != IntPtr.Zero) {
+                        var restored = SelectObject(memory, previous);
+                        CleanupSucceeded &= restored != IntPtr.Zero && restored != new IntPtr(-1);
+                        previous = IntPtr.Zero;
+                    }
+                    // Deleting the DC also deselects its bitmap if restoration failed.
+                    if (memory != IntPtr.Zero) { CleanupSucceeded &= DeleteDC(memory); memory = IntPtr.Zero; }
+                    if (bitmap != IntPtr.Zero) { CleanupSucceeded &= DeleteObject(bitmap); bitmap = IntPtr.Zero; }
+                    if (!CleanupSucceeded) Trace.TraceError("Control glow GDI cleanup failed.");
+                }
             }
             internal void Raise() => SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200);
             protected override void WndProc(ref Message message)
             {
                 if (message.Msg == 0x0084) { message.Result = new IntPtr(-1); return; } // HTTRANSPARENT
                 if (message.Msg == 0x0021) { message.Result = new IntPtr(3); return; }  // MA_NOACTIVATE
-                if (message.Msg == 0x02E0 || message.Msg == 0x007E) changed();         // DPI or display change
+                if (message.Msg == 0x02E0 || message.Msg == 0x007E || message.Msg == 0x001A) changed(); // DPI/display/settings change
                 base.WndProc(ref message);
             }
         }
 
         [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X, Y; }
         [StructLayout(LayoutKind.Sequential)] private struct NativeSize { public int Width, Height; }
-        [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
         [StructLayout(LayoutKind.Sequential, Pack = 1)] private struct Blend { public byte Op, Flags, Alpha, Format; }
         [StructLayout(LayoutKind.Sequential)] private struct BitmapInfo
         {
@@ -200,21 +245,16 @@ namespace EightWest.Desktop
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool UpdateLayeredWindow(IntPtr window, IntPtr destination, ref NativePoint position, ref NativeSize size,
             IntPtr source, ref NativePoint origin, int key, ref Blend blend, int flags);
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern bool UpdateLayeredWindow(IntPtr window, IntPtr destination, IntPtr position, IntPtr size,
-            IntPtr source, IntPtr origin, int key, ref Blend blend, int flags);
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int command);
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
         [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowDisplayAffinity(IntPtr window, uint affinity);
         [DllImport("user32.dll")] private static extern bool SystemParametersInfo(uint action, uint parameter, out bool value, uint flags);
-        [DllImport("user32.dll")] private static extern IntPtr MonitorFromRect(ref NativeRect rect, uint flags);
-        [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint x, out uint y);
-        [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr window);
+        [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr GetDC(IntPtr window);
         [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr window, IntPtr dc);
-        [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr dc);
+        [DllImport("gdi32.dll", SetLastError = true)] private static extern IntPtr CreateCompatibleDC(IntPtr dc);
         [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr dc);
-        [DllImport("gdi32.dll")] private static extern IntPtr CreateDIBSection(IntPtr dc, ref BitmapInfo info, uint usage, out IntPtr bits, IntPtr section, uint offset);
-        [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr dc, IntPtr value);
+        [DllImport("gdi32.dll", SetLastError = true)] private static extern IntPtr CreateDIBSection(IntPtr dc, ref BitmapInfo info, uint usage, out IntPtr bits, IntPtr section, uint offset);
+        [DllImport("gdi32.dll", SetLastError = true)] private static extern IntPtr SelectObject(IntPtr dc, IntPtr value);
         [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr value);
     }
 }
