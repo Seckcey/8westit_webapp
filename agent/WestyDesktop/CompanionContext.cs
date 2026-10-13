@@ -46,7 +46,7 @@ namespace EightWest.Desktop
         private bool shellPolling, shellCheckingLease, checksPaused;
         private readonly TerminalPeer terminal;
         private bool terminalPolling;
-        private int terminalRequests;
+        private int terminalRequests, controlPresentationGeneration;
         private bool paired, connectionInterrupted, chatNavigationFailed;
         private string commands = "checking";
 
@@ -468,6 +468,10 @@ namespace EightWest.Desktop
             }
             gate.Stop(reason);
             if (!CompanionLaunch.StopsAllWork(reason)) return;
+            // Hide immediately, even while cancelled terminal requests settle.
+            // Their delayed UI callbacks must not bring the bar/glow back.
+            controlPresentationGeneration++;
+            bar.Hide(); chat.StopControl.Visible = false;
             terminal.Stop();
             if(shellCommand != null)
             {
@@ -517,12 +521,24 @@ namespace EightWest.Desktop
                 return result.Terminal ?? throw new InvalidOperationException("terminal_response_invalid");
             }
         }
+        private void PresentTerminalPhase(int generation, string phase)
+        {
+            if (exiting || generation != controlPresentationGeneration) return;
+            if (phase == "claimed" || phase == "running")
+            {
+                bar.Text = "Westy is working on this computer"; bar.Show(); chat.StopControl.Visible = true;
+                status.Text = "Westy is running a command as your Windows user. You can stop at any time.";
+            }
+            else status.Text = phase == "completed" ? "The command returned. Westy is reviewing its output."
+                : "The command stopped. Westy will check its recorded outcome before continuing.";
+        }
         private async Task PollTerminal()
         {
             if (!connected || !paired || terminalPolling || terminalRequests >= 20 || shellPolling || polling || checkingLease || shutdown.IsCancellationRequested
                 || !DesktopEnvironment.IsDefaultDesktop()) return;
             terminalPolling = true;
             terminalRequests++;
+            var presentationGeneration = controlPresentationGeneration;
             var pollingReleased = false;
             Action releasePolling = () => { if (!pollingReleased) { pollingReleased = true; terminalPolling = false; } };
             var legacy = false;
@@ -537,14 +553,7 @@ namespace EightWest.Desktop
                     // A claimed process now has its own runtime/receipt lease. The
                     // next timer may claim independent work while it keeps running.
                     if (phase == "claimed") releasePolling();
-                    if (exiting) return;
-                    if (phase == "claimed" || phase == "running")
-                    {
-                        bar.Text = "Westy is working on this computer"; bar.Show(); chat.StopControl.Visible = true;
-                        status.Text = "Westy is running a command as your Windows user. You can stop at any time.";
-                    }
-                    else status.Text = phase == "completed" ? "The command returned. Westy is reviewing its output."
-                        : "The command stopped. Westy will check its recorded outcome before continuing.";
+                    PresentTerminalPhase(presentationGeneration, phase);
                 }, shutdown.Token, evidenceOnly: checksPaused);
                 legacy = state == "unsupported" || state == "idle";
                 commands = state == "unsupported" ? "unavailable" : "ready";

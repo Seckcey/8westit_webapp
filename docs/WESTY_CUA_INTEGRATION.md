@@ -98,6 +98,52 @@ driver's own file behavior, separate from the transient Westy relay.
 
 ## Stop, cleanup and failures
 
+While the control bar is shown, the edges of every monitor glow blue
+(`agent/WestyDesktop/ControlGlow.cs`), so control is visible on whichever screen the person
+is using. The glow follows the bar exactly, takes no input or focus, has no window title,
+and asks Windows to keep it out of screen captures. It pulses slowly unless Windows
+animations are turned off.
+
+The glow uses four non-overlapping, premultiplied BGRA strips per monitor, scaled
+from that monitor's actual PerMonitorV2 window DPI. Each strip retains one memory
+DC and DIB while visible. Pulses submit the same source DC to
+[UpdateLayeredWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-updatelayeredwindow)
+with a changed constant alpha; no pixels or GDI objects are allocated per tick.
+Native allocation, selection and update failures are checked, and hiding,
+rebuilding or disposing releases owned windows and GDI resources. A native glow
+failure leaves the existing Take control bar available. Display/DPI/settings
+notifications schedule rebuilding on the UI timer, including rereading Windows'
+animation preference. All-work Stop and session loss hide the bar/glow immediately
+even while terminal cancellation is settling; delayed terminal UI callbacks from
+that stopped generation cannot bring them back. Cancellation, saved results and
+future work keep their existing behavior.
+
+Capture exclusion is a request, not verified screenshot privacy. In pinned Cua
+0.34.0 source `b0968e1b12834e485dda68789541a3cc57664a9f`, both Win32 and UIA
+window enumeration skip empty captions. Its Windows desktop capture reads the
+primary display through GDI `BitBlt` (`SRCCOPY`); window capture also uses
+`PrintWindow` and screen-region fallbacks. The driver's own overlay-exclusion
+handling does not prove omission of Companion's separate windows. See the pinned
+[window enumeration](https://github.com/trycua/cua/blob/b0968e1b12834e485dda68789541a3cc57664a9f/libs/cua-driver/rust/crates/platform-windows/src/win32/windows.rs),
+[UIA enumeration](https://github.com/trycua/cua/blob/b0968e1b12834e485dda68789541a3cc57664a9f/libs/cua-driver/rust/crates/platform-windows/src/uia/windows_enum.rs)
+and [capture implementation](https://github.com/trycua/cua/blob/b0968e1b12834e485dda68789541a3cc57664a9f/libs/cua-driver/rust/crates/platform-windows/src/capture.rs).
+An accepted `WDA_EXCLUDEFROMCAPTURE` affinity, an untitled HWND or a successful
+native update is not evidence that actual driver screenshots omit the glow.
+Installed-device capture, visible pulse, mixed-DPI/hotplug and physical-input
+acceptance remain separate release checks.
+
+`WestyDesktop.Ui.Tests` runs the production glow and Stop presentation methods
+only on its private `WestyUiFixture-*` desktop. It checks native update success and
+failure, actual DIB memory/stride, Win32 layouts, HWND styles and focus, real timer
+delivery, notification-triggered rebuilds, repeated owned-resource cleanup, and
+Stop/lock/late-callback presentation. Its Stop fixture supplies in-memory context
+dependencies without starting the Companion's broker, provider, hooks or network.
+Synthetic 4K/8K timings include creating, painting and disposing private-desktop
+strip windows; they are not physical-monitor composition or customer acceptance.
+Run the fixture with the **full absolute path** to the newly built
+`agent/WestyDesktop/bin/Release/net48/WestyDesktop.exe`; rerun on the exact final
+versioned source before signing.
+
 Stop remains available in chat, the control bar/tray and Ctrl+Alt+F12. Moving the
 physical pointer alone does not cancel or suppress Westy's input. The removed
 global hook no longer implements Escape as Stop. Lock/logoff, task expiry,
