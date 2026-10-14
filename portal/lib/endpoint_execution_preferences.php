@@ -1,16 +1,19 @@
 <?php
-/** Optional user execution guard. Missing preferences mean Allow. */
+/** Personal execution preferences. Missing guard means Allow; missing YOLO means on. */
 declare(strict_types=1);
 
 function endpoint_execution_preferences_decode(?string $json): array
 {
-    if ($json === null) return ['restrictions'=>endpoint_terminal_restriction_defaults(),'execution_guard'=>'allow'];
+    if ($json === null) return ['restrictions'=>endpoint_terminal_restriction_defaults(),'execution_guard'=>'allow','yolo'=>true];
     $value=json_decode($json,true,8,JSON_THROW_ON_ERROR);
     if (!is_array($value)) throw new InvalidArgumentException('Invalid tool preferences');
     $guard=$value['execution_guard']??'allow';
-    unset($value['execution_guard']);
+    // Stored null follows the specified null-coalescing default; API writes require a bool.
+    $yolo=$value['yolo']??true;
+    unset($value['execution_guard'],$value['yolo']);
     if (!in_array($guard,['allow','deny'],true)) throw new InvalidArgumentException('Invalid execution guard preference');
-    return ['restrictions'=>endpoint_terminal_restrictions($value),'execution_guard'=>$guard];
+    if (!is_bool($yolo)) throw new InvalidArgumentException('Invalid YOLO preference');
+    return ['restrictions'=>endpoint_terminal_restrictions($value),'execution_guard'=>$guard,'yolo'=>$yolo];
 }
 
 /** Callers pass an authenticated customer actor, never tool-supplied preference data.

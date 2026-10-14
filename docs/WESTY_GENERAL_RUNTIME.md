@@ -151,6 +151,57 @@ An offline native executor or one device awaiting exact approval parks that devi
 other eligible devices continue. The generic job poll never executes a job owned
 by the native terminal route and still serves unrelated inventory work.
 
+### YOLO preference compatibility predecessor
+
+This data-compatibility predecessor can decode and preserve an existing personal
+`yolo` key in `endpoint_shell_preferences.tool_restrictions_json`. It retains the
+legacy API: GET does not expose `yolo`, and POST accepts only revision/restrictions
+with or without execution_guard. Any explicit `yolo` field, including false, true
+or null, returns `invalid_request` 400 without mutation, even with a stale revision.
+The future control and API belong to the paired feature release. This version
+does not change command
+review, prompt, input, claim or dispatch approval behavior. A stored `true` alone
+does not waive approval in this version. Safeharbor must not present the choice as
+active YOLO behavior until the paired feature release is verified.
+
+The internal decoder defaults missing preferences, a missing key and stored null
+to `true`. An old-client save leaves an absent key absent and preserves an already
+present false, true or null exactly. It does not materialize a new key from that
+internal default. Both accepted save shapes preserve an omitted execution guard.
+The existing locked revision, authenticated subject, restrictions and separate
+automatic-diagnostics setting retain their semantics. No schema change is needed.
+
+The legacy source at `1d3269dd97d3da68483a05ee8606e9b99632606b` is not a valid
+rollback after YOLO values have been written: its decoder rejects the extra key.
+Replacing only that decoder is insufficient because its writer omits `yolo` on
+the next old-client save. Preserve both compatible files as the rollback floor.
+
+Integration order is: review and merge this compatibility predecessor; refresh
+the feature PR on that base and rerun its affected checks; then coordinate the
+Safeharbor checkbox and proxy with their owner. Production remains a separate
+gate. Before activating YOLO, the release owner must deploy and verify the
+compatible predecessor through the protected portal workflow, preserving the
+current employee/native enforcement source floor and any intervening changes.
+Build the feature package with that verified compatible release as
+`expected_current_sha`; verify `baseline.tsv`, source identities and the retained
+backup before applying it. The receiver backs up actual installed files, so a
+compatible Git commit or archive alone cannot make an older live backup safe.
+
+For the first compatibility installation, verify that actual preexisting rows
+contain no unsupported future key before relying on a legacy backup. On rows
+without that key, this predecessor's old-client saves remain readable and writable
+by the actual legacy implementation, so they do not create a first-window rollback
+hazard. If future keys already exist, retain a compatible fallback instead; do not
+erase them. After final feature writes begin, rollback requires compatible source.
+
+After feature activation, rollback must restore the paired Safeharbor state and that verified compatible
+Milepost backup, never the incompatible legacy files. Prove stored false and
+true each survive a compatible read, an old-client save with the correct CAS
+revision, and a forward feature read with the same value. A finite synthetic
+receipt can establish source compatibility; it cannot establish a production
+backup or authorize a deployment. No production preference rewrite or migration
+is part of this predecessor.
+
 ## Protected schema installation
 
 `tools/deploy/migration_lib.sh` registers the closed `ENDPOINT_TERMINAL` module.

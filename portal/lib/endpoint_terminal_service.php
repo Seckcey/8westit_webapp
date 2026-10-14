@@ -221,16 +221,19 @@ function endpoint_terminal_preferences(PDO $pdo,array $scope,array $binding,arra
         $revision=$row?(int)$row['tool_revision']:0;
         $saved=endpoint_execution_preferences_decode($row?$row['tool_restrictions_json']:null);
         $restrictions=$saved['restrictions'];$guard=$saved['execution_guard'];
+        // The old API preserves future data without creating or advertising the new choice.
+        $stored=json_decode($row?($row['tool_restrictions_json']??'{}'):'{}',true,8,JSON_THROW_ON_ERROR);
+        $preservedYolo=array_key_exists('yolo',$stored)?['yolo'=>$stored['yolo']]:[];
         if($input!==[]){
             if(!is_int($input['revision'])||$input['revision']!==$revision)throw new DesktopRefused('preferences_changed');
             try{$restrictions=endpoint_terminal_restrictions($input['restrictions']);}catch(InvalidArgumentException){throw new DesktopRefused('invalid_request',400);}
-            // Older clients edit only capabilities; they cannot erase an explicit Deny.
+            // Older clients cannot erase an explicit Deny or change the saved YOLO choice.
             if(array_key_exists('execution_guard',$input)){
                 if(!in_array($input['execution_guard'],['allow','deny'],true))throw new DesktopRefused('invalid_request',400);
                 $guard=$input['execution_guard'];
             }
             $revision++;
-            tenant_query($pdo,'INSERT INTO endpoint_shell_preferences(tenant_id,client_id,subject,automatic_diagnostics,tool_revision,tool_restrictions_json,updated_at) VALUES(?,?,?,1,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE tool_revision=VALUES(tool_revision),tool_restrictions_json=VALUES(tool_restrictions_json),updated_at=UTC_TIMESTAMP()',[$binding['tenant_id'],$binding['client_id'],$scope['subject'],$revision,json_encode($restrictions+['execution_guard'=>$guard],JSON_THROW_ON_ERROR)]);
+            tenant_query($pdo,'INSERT INTO endpoint_shell_preferences(tenant_id,client_id,subject,automatic_diagnostics,tool_revision,tool_restrictions_json,updated_at) VALUES(?,?,?,1,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE tool_revision=VALUES(tool_revision),tool_restrictions_json=VALUES(tool_restrictions_json),updated_at=UTC_TIMESTAMP()',[$binding['tenant_id'],$binding['client_id'],$scope['subject'],$revision,json_encode($restrictions+['execution_guard'=>$guard]+$preservedYolo,JSON_THROW_ON_ERROR)]);
             mp_cp_audit($pdo,$binding,'tool_restrictions','revision='.$revision);
         }
         return ['revision'=>$revision,'restrictions'=>$restrictions,'execution_guard'=>$guard,'general_commands_available'=>$restrictions['commands']&&$restrictions['files']&&$restrictions['repairs']];
