@@ -115,8 +115,13 @@ foreach([
     ['provider_slug'=>'other'],['customer_id'=>$uuid(11)],['identity_tenant_slug'=>'beta'],
 ] as $changedScope){
     $actor=array_replace($shellScope,$changedScope);
-    dx_check(dx_denied(fn()=>$shellSvc('terminal_preferences',['revision'=>$currentPrefs['revision'],'restrictions'=>$currentPrefs['restrictions'],
-        'execution_guard'=>'allow','yolo'=>true],$actor))&&$allPreferenceRows()===$preferenceBefore,
+    try{$refused=dx_denied(fn()=>$shellSvc('terminal_preferences',['revision'=>$currentPrefs['revision'],'restrictions'=>$currentPrefs['restrictions'],
+        'execution_guard'=>'allow','yolo'=>true],$actor));}
+    catch(TenantBindInvalid){
+        // The fixture already owns tenant 1; a different provider must not rebind it.
+        $refused=($changedScope['provider_slug']??'')==='other'&&tenant_bound()===1;
+    }
+    dx_check($refused&&!$p->inTransaction()&&$allPreferenceRows()===$preferenceBefore,
         'viewer, subject or realm mismatch cannot write any preference row: '.implode(',',array_keys($changedScope)));
 }
 $restricted=array_replace($currentPrefs['restrictions'],['browser'=>false,'desktop'=>false]);
