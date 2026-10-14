@@ -74,6 +74,7 @@ benefit_check(strlen($p1) === 166 && hash('sha256', $p1) === BENEFIT_VECTOR_P1_S
 benefit_check(strlen($p2) === 216 && array_map('strlen', explode("\n", $p2)) === [31, 4, 35, 34, 10, 32, 64] && !str_ends_with($p2, "\n")
     && substr($p2, -64) === BENEFIT_VECTOR_P1_SHA256, 'P2: lines of 31/4/35/34/10/32/64 bytes, 216 bytes, no final LF');
 benefit_check(hash_hmac('sha256', $p2, (string)hex2bin(MP_CBP_FIXTURE_KEY)) === BENEFIT_VECTOR_P3, 'P3 equals the owner reference');
+benefit_check('000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f' === MP_CBP_FIXTURE_KEY, 'the derived P3 vector key is the exact documented 64 lowercase hex');
 $escaped = str_replace('"action"', '"' . chr(92) . 'u0061ction"', $p1);
 benefit_check(str_contains($escaped, chr(92) . 'u0061ction'), 'the escaped-alias fixture keeps its backslash');
 foreach (['duplicate key' => str_replace('{"version":1,', '{"version":1,"version":1,', $p1), 'escaped key alias' => $escaped,

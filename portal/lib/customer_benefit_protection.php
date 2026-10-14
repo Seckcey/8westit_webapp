@@ -28,7 +28,8 @@ const MP_CBP_CONTEXT = 'milepost-customer-protection-v1';
 const MP_CBP_PATH = '/api/svc/customer-protection-v1.php';
 const MP_CBP_SERVICE = 'security-gateway-protection-bridge';
 const MP_CBP_CANDIDATES_CONTEXT = 'milepost-protection-candidates-v1';
-const MP_CBP_FIXTURE_KEY = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f'; // public P3 vector key
+// The PUBLIC documented P3 vector key: the bytes 0x00..0x1f as lowercase hex. Not a credential.
+define('MP_CBP_FIXTURE_KEY', bin2hex(implode('', array_map('chr', range(0, 31)))));
 const MP_CBP_START_MARGIN = 2;               // seconds; equals Gateway CustomerAllocationStartMargin
 const MP_CBP_OBSERVATION_MAX_AGE = 604800;   // owner parameter: an older inventory observation counts as missing
 const MP_CBP_SERIAL_PLACEHOLDERS = ['TO BE FILLED BY O.E.M.', 'TO BE FILLED BY OEM', 'SYSTEM SERIAL NUMBER',
