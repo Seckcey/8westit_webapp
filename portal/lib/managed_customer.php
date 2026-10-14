@@ -1180,15 +1180,18 @@ function mp_managed_customer_inactive_candidate(
     if (!in_array($tenantSlug, $allowlists['tenant_slugs'], true)) {
         throw new TenantLifecycleInvalid('inactive delivery requires the primary provider allowlist');
     }
-    $sql = 'SELECT o.* FROM managed_customer_outbox o
+    $query = tenant_prepare(
+        $pdo,
+        'SELECT o.* FROM managed_customer_outbox o
              WHERE o.id = ? AND o.tenant_id = ? AND o.event_id = ? AND o.suite_customer_id = ?
                AND o.source_version = ? AND o.status = ? AND o.delivered_at IS NULL
                AND o.dead_lettered_at IS NULL AND o.next_attempt_at <= ? AND o.attempts < o.max_attempts
                AND NOT EXISTS (SELECT 1 FROM managed_customer_outbox prior
                     WHERE prior.tenant_id = ? AND prior.suite_customer_id = o.suite_customer_id
-                      AND prior.source_version < o.source_version AND prior.delivered_at IS NULL)';
-    if ($locked && (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') $sql .= ' FOR UPDATE';
-    $query = tenant_prepare($pdo, $sql, $tenantId);
+                      AND prior.source_version < o.source_version AND prior.delivered_at IS NULL)'
+            . ($locked && (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite' ? ' FOR UPDATE' : ''),
+        $tenantId
+    );
     $query->execute([$expected['outbox_id'], $tenantId, $expected['event_id'], $expected['customer_id'],
         $expected['source_version'], 'inactive', gmdate('Y-m-d H:i:s'), $tenantId]);
     $row = $query->fetch();
