@@ -385,6 +385,7 @@ jobs:
           php portal/tests/bitdefender_customer_deployment_test.php
           php portal/tests/customer_benefit_protection_test.php
           php portal/tests/customer_protection_replacements_test.php
+          php portal/tests/customer_benefit_employee_attribution_test.php
           php tools/deploy/tests/bitdefender_customer_deployments_verifier_test.php
           php portal/tests/bitdefender_workspace_store_test.php
 
@@ -425,6 +426,7 @@ jobs:
           php tools/deploy/tests/customer_benefit_protection_verifier_test.php
           php tools/deploy/tests/customer_security_order_associations_verifier_test.php
           php tools/deploy/tests/customer_protection_replacements_verifier_test.php
+          php tools/deploy/tests/customer_benefit_employee_attributions_verifier_test.php
           php portal/tests/customer_security_order_contract_test.php
 
       - name: Run macOS Remote In readiness tests (PHP, DB-free)
@@ -786,6 +788,7 @@ jobs:
           MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_workspace_restore_test.php
           php portal/tests/customer_security_orders_mysql_test.php
           php portal/tests/customer_protection_replacements_mysql_test.php
+          php portal/tests/customer_benefit_employee_attribution_mysql_test.php
           php portal/tests/customer_access_security_mysql_test.php
           php portal/tests/endpoint_shell_policy_test.php
           php portal/tests/endpoint_terminal_policy_test.php

@@ -40,6 +40,9 @@ try {
             'security_orders','security_review','security_accept','security_continue','security_install','security_refresh'
                 => mp_cso_dispatch(db(),$scope,$request['action'],$request['input']),
             'protection_request' => mp_cbp_owner_request(db(), $config, $request['scope'], $request['input'], time()),
+            'employee_protection_choices' => mp_cbea_choices(db(), $config, $request['scope'], $request['input'], time()),
+            'employee_protection_request' => mp_cbea_request(db(), $config, $request['scope'], $request['input'], time()),
+            'employee_protection_status' => mp_cbea_status(db(), $config, $request['scope'], $request['input']),
             default =>mp_cp_enrollment_action(db(), $config, $request['scope'], $request['action'], $request['input']['reference'], time()),
         };
     });

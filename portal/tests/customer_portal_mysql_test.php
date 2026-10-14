@@ -274,6 +274,55 @@ try {
         'a tenant-2 computer is unavailable to a tenant-1 scope'=>[$scope,$prRef[204]],
     ] as $name=>[$sc,$device]) cp_check(cp_denied(static fn()=>mp_cbp_owner_request($p,$cfg,$sc,['device_reference'=>$device,'request_key'=>str_repeat('8',32)]+$prNew,$now))
         && $p->query($prWrites)->fetch(PDO::FETCH_NUM)===$prBefore,$name.', with zero writes');
+
+    // SBE (joint v2): the three closed employee actions through the real signed dispatcher. The ID reader is
+    // off in this fixture, so this exercises the actor, storage and reader gates and the readback; the locked
+    // flows run in customer_benefit_employee_attribution_mysql_test.php.
+    $emFive=['device_reference'=>$prRef[201],'request_key'=>str_repeat('a',32),'computer'=>'new_computer','same_as_device_reference'=>null,
+        'employee_reference'=>'eyJ'.str_repeat('a',3000).'.'.str_repeat('b',30).'.'.str_repeat('c',36)];
+    $emChoices=['device_reference'=>$prRef[201],'cursor'=>null];
+    cp_check(mp_cp_request(json_encode(['action'=>'employee_protection_request','scope'=>$scope,'input'=>$emFive]))['input']===$emFive
+        && mp_cp_request(json_encode(['action'=>'employee_protection_status','scope'=>$scope,'input'=>$emFive]))['input']===$emFive
+        && mp_cp_request(json_encode(['action'=>'employee_protection_choices','scope'=>$scope,'input'=>$emChoices]))['input']===$emChoices,
+        'the three employee actions validate exactly their closed inputs');
+    cp_check(cp_denied(static fn()=>mp_cp_request(json_encode(['action'=>'protection_request','scope'=>$scope,'input'=>$emFive]))),
+        'the Family protection_request still refuses a fifth input');
+    $emBefore=$p->query($prWrites)->fetch(PDO::FETCH_NUM);
+    foreach(['client_staff','client_viewer'] as $role){
+        $restricted=$scope;$restricted['role']=$role;
+        foreach(['employee_protection_choices'=>$emChoices,'employee_protection_request'=>$emFive,'employee_protection_status'=>$emFive] as $action=>$input){
+            [$emStatus,$emReply]=$call($action,$input,$restricted);
+            cp_check($emStatus===403 && $emReply['reason']==='owner_request_refused' && $p->query($prWrites)->fetch(PDO::FETCH_NUM)===$emBefore,
+                'real HTTP '.$role.' cannot use '.$action);
+        }
+    }
+    [$emStatus,$emReply]=$call('employee_protection_request',$emFive,$scope);
+    cp_check($emStatus===503 && $emReply['reason']==='protection_unavailable' && $p->query($prWrites)->fetch(PDO::FETCH_NUM)===$emBefore,
+        'real HTTP: without the attribution table an employee request records nothing');
+    $emMigration=file_get_contents(__DIR__.'/../db/migrations/2026-10-20_customer_benefit_employee_attributions.sql');
+    cp_check(preg_match('/^CREATE TABLE IF NOT EXISTS customer_benefit_employee_attributions [(].*?^[)] ENGINE=InnoDB[^;]*;$/ms',$emMigration,$m)===1,
+        'the attribution migration defines its table');
+    $p->exec($m[0]);
+    foreach(['cbea_owner_request_equal','cbea_immutable','cbea_retained'] as $trigger){
+        cp_check(preg_match('/^CREATE TRIGGER '.$trigger.' .*?[$][$]$/ms',$emMigration,$m)===1,'the attribution migration defines '.$trigger);
+        $p->exec(substr($m[0],0,-2));
+    }
+    $emWrites='SELECT (SELECT COUNT(*) FROM customer_benefit_owner_requests),(SELECT COUNT(*) FROM customer_benefit_employee_attributions),(SELECT COUNT(*) FROM audit_log)';
+    $emBefore=$p->query($emWrites)->fetch(PDO::FETCH_NUM);
+    foreach(['employee_protection_choices'=>$emChoices,'employee_protection_request'=>$emFive] as $action=>$input){
+        [$emStatus,$emReply]=$call($action,$input,$scope);
+        cp_check($emStatus===503 && $emReply['reason']==='employee_selection_unavailable' && $p->query($emWrites)->fetch(PDO::FETCH_NUM)===$emBefore,
+            'real HTTP: the default-off ID reader makes '.$action.' unavailable with zero writes');
+    }
+    [$emStatus,$emReply]=$call('employee_protection_status',$emFive,$scope);
+    cp_check($emStatus===200 && $emReply['result']===['reference'=>null,'computer'=>'new_computer','state'=>'absent']
+        && $p->query($emWrites)->fetch(PDO::FETCH_NUM)===$emBefore,
+        'real HTTP status readback answers authoritative absence while the reader is off, and writes nothing');
+    [$emStatus,$emReply]=$call('employee_protection_status',['device_reference'=>$prRef[204]]+$emFive,$scope);
+    cp_check($emStatus===404 && $emReply['reason']==='device_unavailable','real HTTP status readback refuses another tenant\'s computer');
+    $emDelegated=$scope+['access'=>['reference'=>str_repeat('f',32),'generation'=>1,'identity_tenant_slug'=>'alpha','identity_role'=>'client_owner']];
+    cp_check(cp_denied(static fn()=>mp_cbea_status($p,$cfg,$emDelegated,$emFive)) && cp_denied(static fn()=>mp_cbea_request($p,$cfg,$emDelegated,$emFive,$now))
+        && $p->query($emWrites)->fetch(PDO::FETCH_NUM)===$emBefore,'delegated access cannot request or read back an employee attribution');
     $p->exec('DELETE FROM agents WHERE id IN ('.implode(',',$prIds).')');
 } finally {proc_terminate($serverProcess);proc_close($serverProcess);}
 foreach(['client_staff','client_viewer'] as $role) {

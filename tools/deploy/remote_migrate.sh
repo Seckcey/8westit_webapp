@@ -222,6 +222,7 @@ case "$MIG_ID" in
   "$MPM_ID_CUSTOMER_BENEFIT_PROTECTION") APPLIER="$HERE/apply_customer_benefit_protection_migration.php" ;;
   "$MPM_ID_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS") APPLIER="$HERE/apply_customer_security_order_associations_migration.php" ;;
   "$MPM_ID_CUSTOMER_PROTECTION_REPLACEMENTS") APPLIER="$HERE/apply_customer_protection_replacements_migration.php" ;;
+  "$MPM_ID_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS") APPLIER="$HERE/apply_customer_benefit_employee_attributions_migration.php" ;;
   "$MPM_ID_REPAIR_RECONCILIATION") APPLIER="$HERE/apply_repair_reconciliation_migration.php" ;;
   "$MPM_ID_ALERT_IGNORES") APPLIER="$HERE/apply_alert_ignores_migration.php" ;;
   "$MPM_ID_CENTRAL_DEVICES") APPLIER="$HERE/apply_central_devices_migration.php" ;;
@@ -1862,7 +1863,7 @@ elif [[ "$MIG_ID" == "$MPM_ID_WESTY_CAPABILITY_POLICY" ]]; then
   [[ "$PRE_RECOVERY_STATE" == "S0" && "$PRE_EXISTS" == "false" && "$PRE_SCHEMA_OK" == "false" \
      && "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
      && "$PRE_ROWS" == "0" ]] || mp_die "REFUSED: capability migration requires pristine S0; partial or unreceipted DDL requires operator recovery, never replay"
-elif [[ "$MIG_ID" == "$MPM_ID_CUSTOMER_DEVICE_OPERATIONS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_SECURITY_ORDERS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_BENEFIT_PROTECTION" || "$MIG_ID" == "$MPM_ID_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_PROTECTION_REPLACEMENTS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_PORTAL_ENROLLMENTS" || "$MIG_ID" == "$MPM_ID_WESTY_ALERT_QUEUE" || "$MIG_ID" == "$MPM_ID_NATIVE_AGENT_OPERATIONS" || "$MIG_ID" == "$MPM_ID_AGENT_UPDATE_POLICY" || "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_OPERATIONS" || "$MIG_ID" == "$MPM_ID_UNIFI_NETWORK" || "$MIG_ID" == "$MPM_ID_UNIFI_ACCOUNT_SITES" ]]; then
+elif [[ "$MIG_ID" == "$MPM_ID_CUSTOMER_DEVICE_OPERATIONS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_SECURITY_ORDERS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_BENEFIT_PROTECTION" || "$MIG_ID" == "$MPM_ID_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_PROTECTION_REPLACEMENTS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_PORTAL_ENROLLMENTS" || "$MIG_ID" == "$MPM_ID_WESTY_ALERT_QUEUE" || "$MIG_ID" == "$MPM_ID_NATIVE_AGENT_OPERATIONS" || "$MIG_ID" == "$MPM_ID_AGENT_UPDATE_POLICY" || "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_OPERATIONS" || "$MIG_ID" == "$MPM_ID_UNIFI_NETWORK" || "$MIG_ID" == "$MPM_ID_UNIFI_ACCOUNT_SITES" ]]; then
   if (find_strong_migration_receipt "$MIG_ID" >/dev/null); then
     [[ "$PRE_RECOVERY_STATE" == "S2" && "$PRE_EXISTS" == "true" && "$PRE_SCHEMA_OK" == "true" \
        && "$PRE_DRIFT" == "false" && "$PRE_PREREQUISITES_OK" == "true" && "$PRE_PARTIAL_CREATE_OK" == "false" \
@@ -2329,7 +2330,7 @@ if [[ "$MIG_ID" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" ]]; then
      && "$APPLY_ROWS_ARE_WESTY_ALERT_WORKFLOWS_OBJECTS" == "true" ]] \
     || mp_die "migration verification failed after apply - the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
-if [[ "$MIG_ID" == "$MPM_ID_ENDPOINT_SHELL" || "$MIG_ID" == "$MPM_ID_DESKTOP_SESSIONS" || "$MIG_ID" == "$MPM_ID_WESTY_CAPABILITY_POLICY" || "$MIG_ID" == "$MPM_ID_CUSTOMER_DEVICE_OPERATIONS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_SECURITY_ORDERS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_BENEFIT_PROTECTION" || "$MIG_ID" == "$MPM_ID_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_PROTECTION_REPLACEMENTS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_PORTAL_ENROLLMENTS" || "$MIG_ID" == "$MPM_ID_WESTY_ALERT_QUEUE" || "$MIG_ID" == "$MPM_ID_NATIVE_AGENT_OPERATIONS" || "$MIG_ID" == "$MPM_ID_AGENT_UPDATE_POLICY" || "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_OPERATIONS" || "$MIG_ID" == "$MPM_ID_UNIFI_NETWORK" || "$MIG_ID" == "$MPM_ID_UNIFI_ACCOUNT_SITES" ]]; then
+if [[ "$MIG_ID" == "$MPM_ID_ENDPOINT_SHELL" || "$MIG_ID" == "$MPM_ID_DESKTOP_SESSIONS" || "$MIG_ID" == "$MPM_ID_WESTY_CAPABILITY_POLICY" || "$MIG_ID" == "$MPM_ID_CUSTOMER_DEVICE_OPERATIONS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_SECURITY_ORDERS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_BENEFIT_PROTECTION" || "$MIG_ID" == "$MPM_ID_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_PROTECTION_REPLACEMENTS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS" || "$MIG_ID" == "$MPM_ID_CUSTOMER_PORTAL_ENROLLMENTS" || "$MIG_ID" == "$MPM_ID_WESTY_ALERT_QUEUE" || "$MIG_ID" == "$MPM_ID_NATIVE_AGENT_OPERATIONS" || "$MIG_ID" == "$MPM_ID_AGENT_UPDATE_POLICY" || "$MIG_ID" == "$MPM_ID_ANDROID_DEVICE_OPERATIONS" || "$MIG_ID" == "$MPM_ID_UNIFI_NETWORK" || "$MIG_ID" == "$MPM_ID_UNIFI_ACCOUNT_SITES" ]]; then
   # shellcheck disable=SC2016
   printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '
     $j=json_decode(stream_get_contents(STDIN),true);

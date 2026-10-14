@@ -428,5 +428,69 @@ $fixed = static function (string $computer, ?string $sameAs) use ($pdo, $scope, 
 $firstRequest = $fixed('new_computer', null);
 benefit_check($fixed('new_computer', null)['reference'] === $firstRequest['reference'], 'the same request key replays');
 benefit_refused(fn() => $fixed('same_computer', $intentB['physical_binding_id']), 'owner_request_changed', 'the same request key cannot change its statement');
+
+// 4j. SBE employee attribution (joint v2): the Family/self request bytes are unchanged; an attributed
+//     request's member is the ID-verified selected employee, the requesting owner stays the actor.
+benefit_check(array_keys($firstRequest) === ['reference', 'computer', 'state']
+    && $pdo->query("SELECT request_hash FROM customer_benefit_owner_requests WHERE reference = '" . $firstRequest['reference'] . "'")->fetchColumn()
+        === hash('sha256', '["' . $uuid . '","t5u1","' . $fixedKey . '"]'),
+    'the Family request keeps its exact three-key result and its request hash of [customer, subject, key]');
+benefit_check(mp_cbea_request_hash($uuid, 't5u1', $fixedKey) !== hash('sha256', '["' . $uuid . '","t5u1","' . $fixedKey . '"]'),
+    'an employee request under the same key lives in its own namespace');
+$beforeTable = $ctxFor(13);
+benefit_check(!mp_cbea_storage_ready($pdo) && $beforeTable['actor_subject'] === $beforeTable['member_subject'] && $beforeTable['attribution_id'] === null,
+    'without the attribution table every request is Family/self: the member is the requesting principal');
+$pdo->exec('CREATE TABLE customer_benefit_employee_attributions (id INTEGER PRIMARY KEY AUTOINCREMENT, attribution_id TEXT UNIQUE, tenant_id INTEGER,
+    client_id INTEGER, customer_id TEXT, agent_id INTEGER, owner_request_id INTEGER, owner_request_reference TEXT, request_hash TEXT,
+    identity_tenant TEXT, actor_subject TEXT, actor_session_version TEXT, actor_role TEXT, actor_member_version TEXT, beneficiary_subject TEXT,
+    beneficiary_member_version TEXT, tenant_version TEXT, computer TEXT, device_reference_sha256 TEXT, same_as_device_reference_sha256 TEXT,
+    employee_reference_sha256 TEXT, reference_expires_at TEXT, selection_issued_at TEXT, selection_expires_at TEXT, attribution_revision INTEGER,
+    created_at TEXT, UNIQUE (tenant_id, owner_request_id), UNIQUE (tenant_id, client_id, request_hash))');
+$agentInsert->execute([18, 'PC-E', sprintf('aaaaaaaa-0000-4000-8000-%012d', 18), $now, $earlier]);
+$inventoryInsert->execute([18, json_encode(['system' => ['manufacturer' => 'Lenovo', 'model' => '20XW', 'serial' => 'EMP18SERIAL']]), $now]);
+$employeeKey = str_repeat('8', 32);
+$employeeHash = mp_cbea_request_hash($uuid, 't5u1', $employeeKey);
+$pdo->beginTransaction();
+$employeeRequest = mp_cbp_record_owner_request($pdo, $scope, $row(18), 'new_computer', null, $employeeKey, time(), $employeeHash);
+$pdo->commit();
+$ownerRow = $pdo->query("SELECT * FROM customer_benefit_owner_requests WHERE reference = '" . $employeeRequest['reference'] . "'")->fetch();
+benefit_check($ownerRow['request_hash'] === $employeeHash && $ownerRow['member_subject'] === 't5u1' && $ownerRow['member_role'] === 'client_owner',
+    'the employee owner request keeps the actual requester, role and its namespaced key; nothing about the employee is written there');
+$pdo->prepare('INSERT INTO customer_benefit_employee_attributions (attribution_id, tenant_id, client_id, customer_id, agent_id, owner_request_id,
+    owner_request_reference, request_hash, identity_tenant, actor_subject, actor_session_version, actor_role, actor_member_version, beneficiary_subject,
+    beneficiary_member_version, tenant_version, computer, device_reference_sha256, employee_reference_sha256, attribution_revision, created_at)
+    VALUES (?,7,21,?,18,?,?,?,\'client-example\',\'t5u1\',\'1.1\',\'client_owner\',\'1\',\'t5u9\',\'23\',\'1\',\'new_computer\',?,?,1,?)')
+    ->execute([str_repeat('e', 32), $uuid, (int)$ownerRow['id'], $employeeRequest['reference'], $employeeHash, str_repeat('d', 64), str_repeat('c', 64), $now]);
+$principals = [];
+$recording = static function (array $principal) use (&$principals): void { $principals[] = $principal; };
+$employeeCtx = mp_cbp_context($pdo, $row(18), $customer, $recording);
+benefit_check($employeeCtx['member_subject'] === 't5u9' && $employeeCtx['actor_subject'] === 't5u1' && $employeeCtx['attribution_id'] === str_repeat('e', 32)
+    && $principals === [['subject' => 't5u1', 'session_version' => '1.1'], ['subject' => 't5u9', 'session_version' => '23.1']],
+    'the attributed member is the selected employee; the actor and the employee are each rechecked on the revocation feed');
+$beneficiaryRevoked = static function (array $principal): void { if ($principal['subject'] === 't5u9') throw new RuntimeException('synthetic revoked employee'); };
+benefit_refused(fn() => mp_cbp_context($pdo, $row(18), $customer, $beneficiaryRevoked), 'benefit_member_unresolved',
+    'a revoked or re-versioned selected employee attributes no member');
+$employeeIntent = mp_cbp_record_intent($pdo, $employeeCtx, $row(18), $tech, $customer, $package, $review(), time());
+benefit_check($employeeIntent['member_subject'] === 't5u9'
+    && $employeeIntent['request_sha256'] === mp_cbp_request_sha256($uuid, 'client-example', 't5u9', $employeeIntent['device_identity_sha256'])
+    && (int)$employeeIntent['requested_by'] === 8 && $employeeIntent['requester_role'] === 'tech' && (int)$employeeIntent['owner_request_id'] === (int)$ownerRow['id'],
+    'the intent and the Gateway digest name the employee; the staff installer stays the separate requester');
+$allocated = [];
+$observe = static function (string $url, array $headers, int $timeout, int $max, string $method, string $body) use (&$allocated): array {
+    $allocated[] = json_decode($body, true);
+    return ['status' => 202, 'error' => '', 'body' => json_encode(['allocation_request_key' => end($allocated)['allocation_request_key'], 'retry_same_key' => true])];
+};
+$jobs = benefit_count($pdo, 'jobs');
+mp_cbp_handle_request($pdo, $employeeCtx, $row(18), $tech, $customer, $package, $review(), $observe);
+benefit_check(count($allocated) === 1 && $allocated[0]['member_subject'] === 't5u9' && $allocated[0]['identity_tenant'] === 'client-example'
+    && benefit_count($pdo, 'jobs') === $jobs, 'the unchanged four-string Gateway request carries the selected employee and starts nothing here');
+$pdo->exec("UPDATE customer_benefit_employee_attributions SET attribution_id = '" . str_repeat('f', 32) . "' WHERE agent_id = 18");
+$intents = benefit_count($pdo, 'customer_benefit_protection_intents');
+benefit_refused(fn() => mp_cbp_record_intent($pdo, $employeeCtx, $row(18), $tech, $customer, $package, $review(), time()), 'benefit_member_unresolved',
+    'an attribution that differs under the lock from the one read before it records nothing');
+benefit_check(benefit_count($pdo, 'customer_benefit_protection_intents') === $intents, 'the locked attribution recheck wrote no intent');
+$familyCtx = $ctxFor(13);
+benefit_check($familyCtx['member_subject'] === 't5u2' && $familyCtx['actor_subject'] === 't5u2' && $familyCtx['attribution_id'] === null,
+    'a Family/self request beside the table is unchanged: no attribution, the requester is the member');
 tenant_unbind();
 echo "CUSTOMER BENEFIT PROTECTION TESTS PASSED ($checks checks)\n";

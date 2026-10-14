@@ -752,6 +752,20 @@ return [
         'gateway'    => ['origin' => '', 'key_id' => '', 'secret' => ''], // origin: absolute HTTPS, host only
     ],
 
+    // --- SBE employee attribution: the private ID member-selection reader (joint v2 SBE) ---
+    // DEFAULT OFF. While 'enabled' is anything but exactly true, the customer portal's
+    // employee_protection_choices and employee_protection_request actions are unavailable; recorded
+    // employee requests stay readable through employee_protection_status. 'origin' is the ID origin
+    // (absolute HTTPS, host only). 'hmac_secret' is the dedicated key of ID's customer_member_selection_service,
+    // shared with ID only, never with Safeharbor, and never a reuse of customer_portal, customer_protection,
+    // security_gateway or customer_security_orders material. Real values belong only in the protected
+    // config.php; see docs/customer-benefit-protection.md. Enabling is a separately approved release.
+    'customer_member_selection' => [
+        'enabled'     => false,
+        'origin'      => '',
+        'hmac_secret' => '', // 64 lowercase hex; protected config.php only
+    ],
+
     // ── Multi-tenancy model (Phase 7). READ BY lib/tenancy.php tenant_mode(). ──────────────────
     // The schema, tenant-aware auth/enrollment/service/RT paths, explicit SQL predicates and the
     // two-tenant leak drill are implemented; production now runs 'pool'. This sample deliberately

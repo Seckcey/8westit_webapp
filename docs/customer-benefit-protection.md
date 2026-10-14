@@ -18,6 +18,11 @@ Milepost loads only `config/config.php` (copied from `config/config.sample.php`)
   `enabled` is true.
 Real values are protected runtime configuration and never reuse another channel's secret.
 
+A separate `customer_member_selection` block (`enabled`, `origin`, `hmac_secret`) is the private ID
+member-selection reader used only by the SBE employee actions below. It is off by default, its key is
+shared with ID only (never with Safeharbor), and it may not reuse the customer portal, protection
+bridge/Gateway, Security Gateway or customer-order material.
+
 ## What starts an installation
 1. The customer's own signed-in ID owner or administrator asks, in the customer portal, for one
    computer's included protection and states which computer it is: a different computer from the
@@ -47,6 +52,43 @@ whose current request names the computer. Its session is rechecked against the s
 feed at the install; ID rechecks the member and tenant versions when the Gateway reads the benefit.
 The staff installer is a separate recorded requester and is never the member. Device-access
 invitations are not used. A shared PC is one unit. No customer Milepost login or new role exists.
+For an SBE employee request (next section) the member is instead the ID-verified selected employee;
+both that employee's and the requesting owner's sessions are rechecked at the install.
+
+## SBE employee attribution (source only, default off)
+Small Business Essentials covers one PC per employee. The customer's owner or administrator picks the
+employee in the customer portal; Safeharbor relays three closed actions over its existing signed
+channel, and only Milepost talks to ID:
+- `employee_protection_choices` (`device_reference`, `cursor`: null first, then ID's opaque cursor)
+  returns exactly `employees`, `next_cursor`, `issued_at`, `expires_at`. Each employee is exactly
+  `display_name` and an opaque `employee_reference`. Pages hold at most 20; every current member is
+  reachable through the cursor. There is no first-member default.
+- `employee_protection_request` takes the Family request's four inputs plus `employee_reference`.
+  Before any lock, Milepost checks the actual owner/admin and its current, owned Windows computer and
+  asks ID to resolve the reference. Under the existing tenant, customer, computer and request locks it
+  reads a fresh clock: a resolution that ended while waiting records nothing. Otherwise it writes ONE
+  owner request (unchanged columns: the requester stays the actor) and ONE immutable
+  `customer_benefit_employee_attributions` row that keeps the actor and the selected employee (subject,
+  member and tenant versions) apart. Result: exactly `reference`, `computer`, `state`
+  (`recorded`/`superseded`).
+- `employee_protection_status` takes the same five facts and returns the matching receipt,
+  `{reference: null, computer, state: absent}`, or 409 when a fact changed. It takes the same locks,
+  so it waits for an in-flight first write's commit or rollback. It needs no ID call and works while
+  the reader is off.
+
+Employee request keys live in their own namespace, so a Family `protection_request` key never
+replays an employee request or the reverse; the Family request's four inputs, three-key result and
+request hash are unchanged. An exact replay returns the original receipt without asking ID, even
+after the reference expired. A changed fact under an existing key is 409, never absence. A
+same-computer statement cannot relabel an earlier employee's unit (`beneficiary_changed`).
+
+ID's references and cursors are signed, not encrypted; Milepost relays and hashes them and never
+decodes one. Milepost authenticates every ID response (status, timestamp, nonce and exact bytes) and
+accepts only ID's closed list/resolve shapes (no role field). The selection grants no role, login,
+device, install or account. INSTALL stays the current tenant admin/tech on the selected Windows PC
+after package review; the Gateway's unchanged benefit-v2 read, one PC per employee and capacity rules
+apply to the selected employee. The SH picker, live ID availability, keys and the migration are
+separate releases.
 
 ## Physical identity
 A permanent server-owned binding (random ID; device identity = SHA-256 of
@@ -130,10 +172,18 @@ These schemas ship only through the fixed protected migration catalog, after a v
   `APPLY MILEPOST CUSTOMER PROTECTION REPLACEMENTS MIGRATION`. It requires the exact benefit schema.
   Its catalog is hand-predicted until the owner measures it on MySQL 8.0.46
   (`MILEPOST_TEST_EXPORT_REPLACEMENT_CATALOG=YES` with `portal/tests/customer_protection_replacements_mysql_test.php`).
+- `customer_benefit_employee_attributions`
+  (`portal/db/migrations/2026-10-20_customer_benefit_employee_attributions.sql`), confirmation
+  `APPLY MILEPOST CUSTOMER BENEFIT EMPLOYEE ATTRIBUTIONS MIGRATION`. It requires the exact benefit
+  schema. Its catalog is hand-PREDICTED until the owner measures it on MySQL 8.0.46
+  (`MILEPOST_TEST_EXPORT_ATTRIBUTION_CATALOG=YES` with
+  `portal/tests/customer_benefit_employee_attribution_mysql_test.php`).
 Each applier admits only pristine S0 or the exact S2 schema pinned by its catalog; any partial or
 drifted state is refused for manual review, never replayed. Applying any of them is a separate
 protected production decision; none enables anything.
 
 ## Rollback
 Turn admission off. Rows are retained (triggers refuse deletes and rewrites); turning off is
-containment, not license cancellation or software removal.
+containment, not license cancellation or software removal. For SBE attribution, stop the Safeharbor
+employee actions first, then turn `customer_member_selection` off: no new selection or attribution
+is made, and recorded attributions stay readable through `employee_protection_status`.

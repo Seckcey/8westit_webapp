@@ -484,6 +484,10 @@ $ddl = [
         tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE customer_protection_replacements (id BIGINT PRIMARY KEY,
         tenant_id INT NOT NULL) ENGINE=InnoDB",
+    // SBE employee attributions join the same sweep. Their full schema is exercised by its protected
+    // applier in customer_benefit_employee_attribution_mysql_test.php.
+    "CREATE TABLE customer_benefit_employee_attributions (id BIGINT PRIMARY KEY,
+        tenant_id INT NOT NULL) ENGINE=InnoDB",
     // Memberships and immutable access history retain independent tenant ownership.
     // Their exact columns and guards are verified by the access migration suite.
     "CREATE TABLE customer_subject_access (id BIGINT PRIMARY KEY,
@@ -539,7 +543,7 @@ foreach (['customer_security_orders', 'customer_security_installations', 'custom
     'customer_benefit_owner_requests', 'customer_benefit_protection_events', 'customer_benefit_protection_intents',
     'customer_physical_binding_aliases', 'customer_physical_bindings', 'customer_physical_observations',
     'customer_security_order_association_assertions', 'customer_security_order_associations',
-    'customer_protection_replacement_events', 'customer_protection_replacements'] as $securityTable) {
+    'customer_protection_replacement_events', 'customer_protection_replacements', 'customer_benefit_employee_attributions'] as $securityTable) {
     $pdo->exec("INSERT INTO $securityTable (id,tenant_id) VALUES (1,2)");
     $securityOwners = mp_pool_preflight_snapshot($pdo);
     t('pool preflight SQL: retained foreign security authority prevents house rollback: ' . $securityTable,

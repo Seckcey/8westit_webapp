@@ -22,6 +22,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/security_gateway.php';
 require_once __DIR__ . '/customer_protection_replacements.php';
+require_once __DIR__ . '/customer_benefit_employee_attribution.php';
 
 const MP_CBP_BINDING_NAMESPACE = 'milepost-physical-binding-v1';
 const MP_CBP_CONTEXT = 'milepost-customer-protection-v1';
@@ -204,6 +205,10 @@ function mp_cbp_storage_ready(PDO $pdo): bool
  * revalidates the member and tenant versions on the Gateway's benefit read. Eligibility grants no
  * role, login, device or install authority.
  *
+ * An SBE employee request (customer_benefit_employee_attribution.php) names a different member: the
+ * ID-verified selected employee becomes the member, and its current session generation is rechecked
+ * too. The requesting owner or administrator stays the separate 'actor_subject'.
+ *
  * @param ?callable(array):void $authorized test seam; defaults to mp_cp_authorized
  */
 function mp_cbp_context(PDO $pdo, array $agentRow, array $customer, ?callable $authorized = null): ?array
@@ -221,6 +226,7 @@ function mp_cbp_context(PDO $pdo, array $agentRow, array $customer, ?callable $a
         WHERE tenant_id = ? AND client_id = ? AND customer_id = ? AND agent_id = ? AND superseded_at IS NULL',
         [$tenantId, (int)$customer['client_id'], $customerId, (int)$agentRow['id']])->fetch(PDO::FETCH_ASSOC);
     if (!is_array($request) || $request['identity_tenant'] !== $identity) throw new MpCbpRefused('benefit_member_unresolved');
+    $beneficiary = mp_cbea_beneficiary($pdo, $tenantId, (int)$request['id']);
     if ($authorized === null) {
         require_once __DIR__ . '/customer_portal.php';
         $authorized = static fn(array $principal) => mp_cp_authorized($principal);
@@ -228,11 +234,16 @@ function mp_cbp_context(PDO $pdo, array $agentRow, array $customer, ?callable $a
     try {
         // Network-capable (the revocation feed): before every transaction and lock.
         $authorized(['subject' => (string)$request['member_subject'], 'session_version' => (string)$request['member_session_version']]);
+        if ($beneficiary !== null) {
+            $authorized(['subject' => (string)$beneficiary['beneficiary_subject'],
+                'session_version' => $beneficiary['beneficiary_member_version'] . '.' . $beneficiary['tenant_version']]);
+        }
     } catch (Throwable) {
         throw new MpCbpRefused('benefit_member_unresolved');
     }
     return ['tenant_id' => $tenantId, 'client_id' => (int)$customer['client_id'], 'customer_id' => $customerId,
-        'identity_tenant' => $identity, 'member_subject' => (string)$request['member_subject'],
+        'identity_tenant' => $identity, 'member_subject' => (string)($beneficiary['beneficiary_subject'] ?? $request['member_subject']),
+        'actor_subject' => (string)$request['member_subject'], 'attribution_id' => $beneficiary['attribution_id'] ?? null,
         'owner_request_id' => (int)$request['id'], 'config' => $config];
 }
 
@@ -370,8 +381,11 @@ function mp_cbp_bind_physical(PDO $pdo, array $ctx, array $agent, array $actor, 
  *
  * @param array $s the verified binding scope: tenant_id, client_id, provider_slug, customer_id,
  *                 identity_tenant_slug, subject, session_version, role
+ * @param ?string $requestHash only the SBE employee request passes its own namespaced key hash; the
+ *                 Family/self request's hash below is unchanged
  */
-function mp_cbp_record_owner_request(PDO $pdo, array $s, array $agent, string $computer, ?string $sameAsBinding, string $requestKey, int $now): array
+function mp_cbp_record_owner_request(PDO $pdo, array $s, array $agent, string $computer, ?string $sameAsBinding, string $requestKey, int $now,
+    ?string $requestHash = null): array
 {
     if (!$pdo->inTransaction()) throw new LogicException('an owner request requires the caller transaction');
     if (array_key_exists('access', $s) || !in_array($s['role'] ?? null, ['client_owner', 'client_admin'], true)
@@ -383,10 +397,11 @@ function mp_cbp_record_owner_request(PDO $pdo, array $s, array $agent, string $c
     }
     if (!in_array($computer, ['new_computer', 'same_computer'], true) || ($computer === 'same_computer') !== ($sameAsBinding !== null)
         || ($sameAsBinding !== null && !mp_cbp_binding_id_valid($sameAsBinding))
-        || preg_match('/^[a-f0-9]{32}$/D', $requestKey) !== 1 || (int)$agent['client_id'] !== (int)$s['client_id']) {
+        || preg_match('/^[a-f0-9]{32}$/D', $requestKey) !== 1 || (int)$agent['client_id'] !== (int)$s['client_id']
+        || ($requestHash !== null && preg_match('/^[a-f0-9]{64}$/D', $requestHash) !== 1)) {
         throw new MpCbpRefused('invalid_request', 400);
     }
-    $hash = hash('sha256', json_encode([$s['customer_id'], $s['subject'], $requestKey], JSON_THROW_ON_ERROR));
+    $hash = $requestHash ?? hash('sha256', json_encode([$s['customer_id'], $s['subject'], $requestKey], JSON_THROW_ON_ERROR));
     $existing = tenant_query($pdo, 'SELECT * FROM customer_benefit_owner_requests WHERE tenant_id = ? AND client_id = ? AND request_hash = ? FOR UPDATE',
         [(int)$s['tenant_id'], (int)$s['client_id'], $hash], (int)$s['tenant_id'])->fetch(PDO::FETCH_ASSOC);
     if (is_array($existing)) {
@@ -515,11 +530,13 @@ function mp_cbp_record_intent(PDO $pdo, array $ctx, array $agentRow, array $user
             return $existing;
         }
         $agent = mp_cbp_agent_for_update($pdo, (int)$agentRow['id']);
-        // The owner request read before these locks must still be this computer's current one.
+        // The owner request read before these locks must still be this computer's current one, with the
+        // same requesting actor and the same (or no) employee attribution.
         $request = tenant_query($pdo, 'SELECT * FROM customer_benefit_owner_requests WHERE tenant_id = ? AND id = ? FOR UPDATE',
             [$ctx['tenant_id'], $ctx['owner_request_id']])->fetch(PDO::FETCH_ASSOC);
         if (!is_array($request) || $request['superseded_at'] !== null || (int)$request['agent_id'] !== (int)$agent['id']
-            || $request['member_subject'] !== $ctx['member_subject'] || $request['identity_tenant'] !== $ctx['identity_tenant']) {
+            || $request['member_subject'] !== ($ctx['actor_subject'] ?? $ctx['member_subject']) || $request['identity_tenant'] !== $ctx['identity_tenant']
+            || (mp_cbea_beneficiary($pdo, $ctx['tenant_id'], (int)$request['id'], true)['attribution_id'] ?? null) !== ($ctx['attribution_id'] ?? null)) {
             throw new MpCbpRefused('benefit_member_unresolved');
         }
         $binding = mp_cbp_bind_physical($pdo, $ctx, $agent, $actor, mp_cbp_observation($pdo, (int)$agent['id'], $now), $request, $now);
