@@ -51,4 +51,19 @@ terminal_reject(fn()=>endpoint_terminal_progress(array_replace($progress,['exit_
 terminal_reject(fn()=>endpoint_terminal_progress(array_replace($progress,['state'=>'completed'])),'completion requires actual exit code');
 terminal_check(endpoint_terminal_progress(array_replace($progress,['state'=>'completed','exit_code'=>7]))['exit_code']===7,'nonzero exit remains evidence');
 terminal_reject(fn()=>endpoint_terminal_progress(array_replace($progress,['stdout'=>str_repeat('x',65537)])),'oversized output refused');
+$defaults=endpoint_terminal_restriction_defaults();
+terminal_check(endpoint_execution_preferences_decode(null)===['restrictions'=>$defaults,'execution_guard'=>'allow','yolo'=>true],'missing preferences return typed YOLO on and execution Allow');
+terminal_check(endpoint_execution_preferences_decode(json_encode($defaults))['yolo']===true,'old stored capability object defaults YOLO on');
+foreach([true,false,null] as $stored){
+    $decoded=endpoint_execution_preferences_decode(json_encode($defaults+['execution_guard'=>'deny','yolo'=>$stored]));
+    terminal_check($decoded['yolo']===($stored??true)&&$decoded['execution_guard']==='deny'&&$decoded['restrictions']===$defaults,
+        'stored YOLO '.json_encode($stored).' follows explicit false or null-coalescing default without changing Deny');
+}
+foreach(['no','false',0,1,[],new stdClass()] as $invalid)
+    terminal_reject(fn()=>endpoint_execution_preferences_decode(json_encode($defaults+['yolo'=>$invalid])),'invalid stored YOLO rejected: '.json_encode($invalid));
+terminal_reject(fn()=>endpoint_execution_preferences_decode(json_encode($defaults+['yolo'=>true,'unknown'=>true])),'YOLO does not relax unknown preference key validation');
+// The pre-YOLO decoder removed only execution_guard before this exact-key validator.
+// Both saved bool values therefore prevent an unmodified old reader from decoding preferences.
+foreach([true,false] as $stored)
+    terminal_reject(fn()=>endpoint_terminal_restrictions($defaults+['yolo'=>$stored]),'old strict restriction reader rejects saved YOLO '.json_encode($stored));
 echo "$checks assertions passed.\n";
