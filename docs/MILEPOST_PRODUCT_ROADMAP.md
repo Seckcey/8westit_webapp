@@ -1,16 +1,18 @@
 # Milepost — Authoritative Product Roadmap
 
-> **October 14 portal compatibility predecessor:** protected deployment
-> [38556715828](https://github.com/Seckcey/8westit_webapp/actions/runs/38556715828)
-> installed `dc726af40ef33d0ca1828619ccbe812b591f6b43` at 04:28:25 Pacific.
-> The protected pre/post audits passed, all 466 live files match that revision,
-> configuration and preference data are unchanged, and the four replaced files
-> have a verified retained backup. The legacy preference API and approval behavior
-> remain in effect; **personal YOLO is not activated**. PR #717's reconciled source
-> and CI passed, but its paired Safeharbor UI/proxy release and runtime acceptance
-> remain pending. See the [release receipt and rollback limits](deployment/YOLO_COMPATIBILITY_PREDECESSOR_RELEASE_2026_10_14.md).
-> This release changes no native package, schema, configuration, feature flag or
-> provider/device state and does not close physical acceptance.
+> **October 14 paired personal YOLO release:** Safeharbor's capability-gated UI
+> was released first, followed by protected Milepost deployment
+> [38576960497](https://github.com/Seckcey/8westit_webapp/actions/runs/38576960497),
+> installing `a0c709ba9021e7b6c0fa2d3b10a0446a5b2129fc` at 07:03:00 Pacific.
+> Pre/post audits passed; all 466 live files match, configuration is unchanged,
+> and the actual compatible predecessor backup is verified. Personal YOLO is
+> enabled by default for eligible reviewed user commands; an explicit OFF choice
+> persists. Signed-in default/OFF/reload/restore acceptance passed, and the existing
+> isolated database fixture passed 303 assertions including older-client omission.
+> See the [runtime receipt and rollback floor](deployment/PAIRED_YOLO_RUNTIME_RELEASE_2026_10_14.md).
+> The earlier [compatibility predecessor receipt](deployment/YOLO_COMPATIBILITY_PREDECESSOR_RELEASE_2026_10_14.md)
+> remains historical evidence. This release changes no native package, schema,
+> configuration or provider/device state and does not close physical acceptance.
 
 > **October 13 current Windows publication:** the
 > [normal 1.26.22 receipt](deployment/NORMAL_WINDOWS_12622_RELEASE_2026_10_13.md)
