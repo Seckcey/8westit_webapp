@@ -23,6 +23,7 @@ const MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATIONS = [
     'adopt' => 'APPLY MANAGED CUSTOMER ADOPT',
     'rename' => 'APPLY MANAGED CUSTOMER RENAME',
     'replay' => 'APPLY MANAGED CUSTOMER REPLAY',
+    'deliver-inactive-event' => 'APPLY MANAGED CUSTOMER DELIVER-INACTIVE-EVENT',
 ];
 
 /** @return array<string,string> */
@@ -893,6 +894,46 @@ function mp_managed_customer_operator_replay(
     ];
 }
 
+/** Plan/apply one original inactive event; this explicit route never changes dispatch allowlists. */
+function mp_managed_customer_operator_deliver_inactive_event(
+    PDO $pdo, int $tenantId, array $options, ?callable $sender
+): array {
+    mp_managed_customer_operator_option_shape($options, [
+        'tenant', 'outbox-id', 'event-id', 'customer-id', 'expected-version', 'expected-status',
+        'expected-name', 'expected-payload-sha256', 'mode',
+    ], ['confirm']);
+    $expected = [
+        'outbox_id' => mp_managed_customer_operator_positive_int($options['outbox-id']),
+        'event_id' => $options['event-id'], 'customer_id' => $options['customer-id'],
+        'source_version' => mp_managed_customer_operator_positive_int($options['expected-version']),
+        'status' => $options['expected-status'], 'display_name' => $options['expected-name'],
+        'payload_sha256' => $options['expected-payload-sha256'],
+    ];
+    if (!mp_managed_customer_uuidv4_valid($expected['event_id'])
+        || !mp_managed_customer_uuidv4_valid($expected['customer_id'])
+        || $expected['source_version'] < 2 || $expected['status'] !== 'inactive'
+        || !mp_managed_customer_display_name_valid($expected['display_name'])
+        || preg_match('/^[a-f0-9]{64}$/D', $expected['payload_sha256']) !== 1) {
+        throw new InvalidArgumentException('invalid inactive event expectation');
+    }
+    $confirmation = mp_managed_customer_operator_confirmation('deliver-inactive-event',
+        $options['tenant'], $options['outbox-id'], $expected['event_id'], $expected['customer_id'],
+        $options['expected-version'], $expected['status'], $expected['display_name'], $expected['payload_sha256']);
+    $mode = mp_managed_customer_operator_mode($options, $confirmation);
+    if (mp_managed_customer_dispatch_transport() === null) {
+        throw new TenantLifecycleInvalid('inactive delivery transport unavailable');
+    }
+    $result = mp_managed_customer_deliver_inactive_event(
+        $pdo, $tenantId, $options['tenant'], $expected, $mode === 'plan', $sender
+    );
+    $output = ['mode' => $mode, 'outbox_id' => $expected['outbox_id'],
+        'event_id' => $expected['event_id'], 'customer_id' => $expected['customer_id'],
+        'source_version' => $expected['source_version'], 'status' => 'inactive',
+        'payload_sha256' => $expected['payload_sha256']] + $result;
+    if ($mode === 'plan') $output['confirmation_required'] = $confirmation;
+    return $output;
+}
+
 /** @return array{exit_code:int,payload:array<string,mixed>} */
 function mp_managed_customer_operator_run(
     array $argv,
@@ -905,7 +946,7 @@ function mp_managed_customer_operator_run(
         if (!is_string($operation)
             || !in_array(
                 $operation,
-                ['inspect', 'create', 'create-identity', 'upgrade-identity', 'adopt', 'rename', 'replay'],
+                ['inspect', 'create', 'create-identity', 'upgrade-identity', 'adopt', 'rename', 'replay', 'deliver-inactive-event'],
                 true
             )) {
             throw new InvalidArgumentException('invalid operator operation');
@@ -955,6 +996,9 @@ function mp_managed_customer_operator_run(
                     ),
                     'adopt' => mp_managed_customer_operator_adopt($database, $tenantId, $options),
                     'rename' => mp_managed_customer_operator_rename($database, $tenantId, $options),
+                    'deliver-inactive-event' => mp_managed_customer_operator_deliver_inactive_event(
+                        $database, $tenantId, $options, $sender
+                    ),
                     'replay' => mp_managed_customer_operator_replay(
                         $database,
                         $tenantId,
@@ -965,6 +1009,11 @@ function mp_managed_customer_operator_run(
             }
         );
         $payload = ['ok' => true, 'operation' => $operation, 'tenant_slug' => $tenantSlug] + $result;
+        if ($operation === 'deliver-inactive-event' && ($result['mode'] ?? null) === 'apply'
+            && ($result['delivered'] ?? null) !== true) {
+            $payload['ok'] = false;
+            return ['exit_code' => 1, 'payload' => $payload];
+        }
         if ($operation === 'replay' && ($result['mode'] ?? null) === 'apply'
             && ($result['replayed'] ?? null) !== true) {
             $payload['ok'] = false;

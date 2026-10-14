@@ -352,3 +352,66 @@ bounded canary evidence are recorded at the top of this document. Logbook activa
 
 See [`deployment/MANAGED_CUSTOMER_OUTBOX_DB_FOUNDATION_2026_08_26.md`](deployment/MANAGED_CUSTOMER_OUTBOX_DB_FOUNDATION_2026_08_26.md)
 for the protected migration states, evidence requirements, and backup/restore boundary.
+
+
+### Exact original inactive-event recovery
+
+The existing CLI operator also supports `deliver-inactive-event` for an explicitly authorized,
+original pending inactive event. This operation is a one-event route decision: it can deliver an
+excluded customer without adding that UUID to configuration. It does not admit future active events,
+change scheduled dispatch selection, or relax the already-delivered-only `replay` contract. Code
+availability is not authority to invoke it for arbitrary production customers. Each production plan
+and apply needs its reviewed event scope and the release owner's current reconciliation/sequence.
+
+Use `portal/cron/managed_customer_operator.php deliver-inactive-event` with these exact long options:
+
+| Option | Required value |
+| --- | --- |
+| `--tenant` | Exact active provider slug in the primary dispatch tenant allowlist |
+| `--outbox-id`, `--event-id`, `--customer-id` | Original local row and immutable event/customer identities |
+| `--expected-version` | Original inactive version, at least 2 |
+| `--expected-status` | Literal `inactive` |
+| `--expected-name` | Exact frozen display name, including case and whitespace |
+| `--expected-payload-sha256` | Lowercase SHA256 of the original raw payload bytes |
+| `--mode` | `plan` or `apply` |
+| `--confirm` | Apply only: exact `confirmation_required` returned by the matching plan |
+
+Options use `--key=value`; quote complete arguments containing spaces. Plan validates the exact
+pending/due/non-dead event, retry limit, enabled master, actual active tenant, primary provider
+admission, original active-v1 lineage and all delivered predecessors. It enters no sender and writes
+no outbox state. Apply requires the confirmation bound to every option above, repeats the candidate
+and byte assertions after taking the active tenant row and exact outbox locks, and enters the existing
+sender at most once. A caller-owned transaction is refused before sending: this operation must own
+its commit. Ordinary scheduled dispatch and replay retain their own routing and transaction behavior.
+
+Apply sends the original raw body, event key, version and occurrence unchanged through the existing
+HTTPS/HMAC sender and strict receipt validation. Only that row's existing delivery/retry bookkeeping
+is updated. A recorded failed send retains normal attempt/backoff/dead-letter behavior; no counters,
+payloads or history are reset, and there is no automatic retry within the invocation. The command
+returns nonzero when delivery is unconfirmed. `delivered=true` and `outcome_recorded=true` require a
+successful local commit. An exception after sender entry, including a failed or lost commit
+acknowledgement, returns `delivered=null`, `outcome_recorded=null`, `sender_entered=true` and
+`delivery_error=delivery_outcome_unknown`. Sender entry is not proof that an HTTP request began.
+A network failure recorded locally can also leave remote acceptance uncertain.
+
+The existing tenant transaction serializes competing managed writes during bounded HTTP. Successful
+concurrent invocations cannot resend a row already committed delivered. This is not a guarantee of
+one HTTP request across crashes, local rollback, later invocations or lost commit acknowledgements:
+a receiver may already have accepted the event while the sender still has a pending row. Preserve
+the command's receipt and stop for reconciliation; database rollback does not undo HTTP.
+
+Before any later invocation, compare the original immutable receiver receipt and current binding,
+current caller/HMAC/transport admission, route authority and technical release custody. A matching
+receipt can support an explicitly authorized retry of the SAME body/key; it never licenses a new
+version or history rewrite. Safeharbor returns a matching original receipt idempotently even when
+its projection has since advanced. An ahead projection without that receipt, mismatched receipt,
+changed tuple or unknown outcome requires investigation. Never infer "never sent" from attempts=0.
+After an inactive receiver event commits, reverting source cannot undo it; a legitimate later
+lifecycle change must use its separately authorized normal event. Do not delete receipts or make
+an already-delivered event pending.
+
+Focused synthetic coverage lives in the existing operator, operator-driver and real-MySQL runtime
+fixtures: exact tuple/confirmation/byte drift, zero-send plan, current gates and locked rechecks,
+nested transaction refusal, two confirmed applies and operator-versus-cron races, normal backoff
+and dead-letter outcomes, actual pre-send lock timeout, post-send database failure, and lost commit
+acknowledgements. Unrelated/future-active rows and ordinary dispatch/replay behavior are preserved.
