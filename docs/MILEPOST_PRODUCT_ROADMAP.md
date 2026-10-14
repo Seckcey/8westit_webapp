@@ -1,5 +1,16 @@
 # Milepost — Authoritative Product Roadmap
 
+> **October 14 original inactive-event recovery:** the existing operator sent
+> original outbox 14 / event `a634b21e-aa6a-4519-8d61-c55356e2c176` once at
+> 07:24:14 Pacific. Milepost durably recorded HTTP 200; Safeharbor's exact
+> inactive-v2 receipt and projection match the unchanged original payload.
+> The signed-in new-ticket selector excludes `8WV-`, Email Intake and Milepost
+> Intake. Both active-v1 history and the client record remain retained.
+> See the [recovery receipt and immutable-history boundary](deployment/ORIGINAL_INACTIVE_EVENT_RECOVERY_2026_10_14.md).
+> No new event, canonical rewrite, route/configuration change, bulk dispatch,
+> hard deletion or endpoint action occurred. Historical delivery uncertainty
+> is preserved; this closes the named original-event case only.
+
 > **October 14 paired personal YOLO release:** Safeharbor's capability-gated UI
 > was released first, followed by protected Milepost deployment
 > [38576960497](https://github.com/Seckcey/8westit_webapp/actions/runs/38576960497),
