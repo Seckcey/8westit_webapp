@@ -54,16 +54,21 @@ dx_check(array_keys($compatDefault)===['revision','restrictions','execution_guar
 $compatRows=static fn():array=>$p->query('SELECT * FROM endpoint_shell_preferences ORDER BY tenant_id,client_id,subject')->fetchAll();
 $compatStored=static fn():array=>json_decode($p->query("SELECT tool_restrictions_json FROM endpoint_shell_preferences WHERE tenant_id=1 AND client_id=10 AND subject='t10u12'")->fetchColumn(),true,8,JSON_THROW_ON_ERROR);
 $compatRestrictions=array_replace($compatDefault['restrictions'],['browser'=>false,'desktop'=>false]);
-foreach([null,$compatRestrictions,$compatRestrictions+['execution_guard'=>'deny']] as $legacyStored){
-    if($legacyStored===null)$p->exec("DELETE FROM endpoint_shell_preferences WHERE tenant_id=1 AND client_id=10 AND subject='t10u12'");
-    else $p->prepare("UPDATE endpoint_shell_preferences SET tool_restrictions_json=? WHERE tenant_id=1 AND client_id=10 AND subject='t10u12'")->execute([json_encode($legacyStored)]);
-    foreach([false,true] as $withGuard){
-        $saved=$shellSvc('terminal_preferences',[]);
-        $old=['revision'=>$saved['revision'],'restrictions'=>$saved['restrictions']];
-        if($withGuard)$old['execution_guard']=$saved['execution_guard'];
-        $next=$shellSvc('terminal_preferences',$old);
-        dx_check(!array_key_exists('yolo',$next)&&!array_key_exists('yolo',$compatStored())&&$next['revision']===$saved['revision']+1,'first-install old-client save leaves an absent key absent for missing and legacy rows');
+foreach([null,$compatRestrictions,$compatRestrictions+['execution_guard'=>'deny']] as $legacyStored)foreach([false,true] as $withGuard){
+    $p->exec("DELETE FROM endpoint_shell_preferences WHERE tenant_id=1 AND client_id=10 AND subject='t10u12'");
+    if($legacyStored!==null){
+        $shellSvc('shell_preferences',['automatic_diagnostics'=>false]);
+        $p->prepare("UPDATE endpoint_shell_preferences SET tool_restrictions_json=? WHERE tenant_id=1 AND client_id=10 AND subject='t10u12'")->execute([json_encode($legacyStored)]);
     }
+    $initial=$p->query("SELECT tool_revision,tool_restrictions_json FROM endpoint_shell_preferences WHERE tenant_id=1 AND client_id=10 AND subject='t10u12'")->fetch();
+    dx_check($legacyStored===null?$initial===false:($initial!==false&&(int)$initial['tool_revision']===0&&$compatStored()==$legacyStored
+        &&!array_key_exists('yolo',$compatStored())&&array_key_exists('execution_guard',$compatStored())===array_key_exists('execution_guard',$legacyStored)),
+        'each initial-state and save-shape pair starts freshly with asserted row absence or exact legacy keys and revision');
+    $saved=$shellSvc('terminal_preferences',[]);
+    $old=['revision'=>$saved['revision'],'restrictions'=>$saved['restrictions']];
+    if($withGuard)$old['execution_guard']=$saved['execution_guard'];
+    $next=$shellSvc('terminal_preferences',$old);
+    dx_check($saved['revision']===0&&!array_key_exists('yolo',$next)&&!array_key_exists('yolo',$compatStored())&&$next['revision']===1,'first-install old-client save leaves an absent key absent for each fresh missing or legacy row');
 }
 $shellSvc('shell_preferences',['automatic_diagnostics'=>false]);
 foreach([false,true,null] as $enabled){
