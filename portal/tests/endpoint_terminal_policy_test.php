@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../lib/endpoint_terminal_policy.php';
+require_once __DIR__.'/../lib/endpoint_execution_preferences.php';
 $checks=0;
 function terminal_check(bool $ok,string $name):void{global $checks;if(!$ok)throw new RuntimeException($name);$checks++;echo "PASS $name\n";}
 function terminal_reject(callable $run,string $name):void{try{$run();}catch(InvalidArgumentException){terminal_check(true,$name);return;}terminal_check(false,$name);}
@@ -18,6 +19,16 @@ terminal_check(endpoint_terminal_fingerprint($payload)!==endpoint_terminal_finge
 terminal_check(endpoint_terminal_fingerprint(endpoint_terminal_payload($command,str_repeat('a',32),str_repeat('b',32),str_repeat('c',32),2000000000,true))!==endpoint_terminal_fingerprint($payload),'renewable process lease version is fingerprint-bound');
 $tenant=['diagnostics'=>true,'shell_commands'=>true,'file_access'=>true,'low_risk_actions'=>true,'system_tools'=>true];
 $personal=endpoint_terminal_restriction_defaults();
+terminal_check(endpoint_execution_preferences_decode(null)['yolo']===true,'missing stored preferences default YOLO on');
+terminal_check(endpoint_execution_preferences_decode(json_encode($personal))['yolo']===true,'legacy stored preferences default YOLO on');
+terminal_check(endpoint_execution_preferences_decode(json_encode($personal+['yolo'=>null]))['yolo']===true,'stored null follows the read default without authorizing null API writes');
+foreach([false,true] as $yolo){
+    terminal_check(endpoint_execution_preferences_decode(json_encode($personal+['execution_guard'=>'deny','yolo'=>$yolo]))
+        ===['restrictions'=>$personal,'execution_guard'=>'deny','yolo'=>$yolo],'compatible decoder preserves the boolean, restrictions and Deny');
+}
+foreach(['false',0,1,1.5,[],new stdClass()] as $invalid){
+    terminal_reject(fn()=>endpoint_execution_preferences_decode(json_encode($personal+['yolo'=>$invalid])),'non-boolean stored YOLO is rejected');
+}
 terminal_check(endpoint_terminal_allowed($tenant,$personal,'user')&&endpoint_terminal_allowed($tenant,$personal,'system'),'default grants allow ordinary user and system execution');
 terminal_check(!endpoint_terminal_allowed($tenant,array_replace($personal,['files'=>false]),'user'),'file restriction also disables arbitrary shell');
 terminal_check(!endpoint_terminal_allowed(array_replace($tenant,['low_risk_actions'=>false]),$personal,'user'),'repair restriction also disables arbitrary shell');

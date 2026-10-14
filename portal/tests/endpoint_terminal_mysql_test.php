@@ -48,6 +48,46 @@ dx_check($preferenceAuditRefused&&!$p->inTransaction()&&tenant_bound()===1&&$pre
     &&(int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn()===$beforePreferenceAudit,'failure after preference write rolls back both setting and audit');
 dx_check($shellSvc('shell_preferences',['automatic_diagnostics'=>$originalAutomatic])['automatic_diagnostics']===$originalAutomatic
     &&$shellSvc('shell_preferences',[])['automatic_diagnostics']===$originalAutomatic,'restoring the prior automatic preference persists through an independent read');
+// Compatibility predecessor stores the future choice without waiving any approval.
+$compatDefault=$shellSvc('terminal_preferences',[]);
+dx_check($compatDefault['yolo']===true,'compatible getter reports the missing YOLO default as a boolean');
+$compatRows=static fn():array=>$p->query('SELECT * FROM endpoint_shell_preferences ORDER BY tenant_id,client_id,subject')->fetchAll();
+$compatRestrictions=array_replace($compatDefault['restrictions'],['browser'=>false,'desktop'=>false]);
+$shellSvc('shell_preferences',['automatic_diagnostics'=>false]);
+foreach([false,true] as $enabled){
+    $saved=$shellSvc('terminal_preferences',[]);
+    $saved=$shellSvc('terminal_preferences',['revision'=>$saved['revision'],'restrictions'=>$compatRestrictions,'execution_guard'=>'deny','yolo'=>$enabled]);
+    dx_check($saved['yolo']===$enabled&&$shellSvc('terminal_preferences',[])['yolo']===$enabled,'current client persists either explicit YOLO boolean');
+    foreach([false,true] as $withGuard){
+        $old=['revision'=>$saved['revision'],'restrictions'=>$saved['restrictions']];
+        if($withGuard)$old['execution_guard']='deny';
+        $next=$shellSvc('terminal_preferences',$old);
+        $stored=json_decode($p->query("SELECT tool_restrictions_json FROM endpoint_shell_preferences WHERE tenant_id=1 AND client_id=10 AND subject='t10u12'")->fetchColumn(),true,8,JSON_THROW_ON_ERROR);
+        dx_check($next['yolo']===$enabled&&$stored['yolo']===$enabled&&$next['revision']===$saved['revision']+1
+            &&$next['restrictions']==$compatRestrictions&&$next['execution_guard']==='deny'
+            &&$shellSvc('shell_preferences',[])['automatic_diagnostics']===false,'older client preserves either YOLO boolean, restrictions, Deny and automatic diagnostics while advancing CAS');
+        $saved=$next;
+    }
+}
+$compatSnapshot=$compatRows();
+foreach([null,'false','true',0,1,1.5,[],new stdClass()] as $invalid)foreach([$saved['revision'],$compatDefault['revision']] as $revision){
+    $refused=false;
+    try{$shellSvc('terminal_preferences',['revision'=>$revision,'restrictions'=>$saved['restrictions'],'execution_guard'=>'allow','yolo'=>$invalid]);}
+    catch(DesktopRefused $error){$refused=$error->reason==='invalid_request'&&$error->status===400;}
+    dx_check($refused&&$compatRows()===$compatSnapshot,'present non-boolean YOLO returns 400 before CAS without changing any row');
+}
+$compatStale=false;
+try{$shellSvc('terminal_preferences',['revision'=>$compatDefault['revision'],'restrictions'=>$saved['restrictions'],'execution_guard'=>'allow','yolo'=>false]);}
+catch(DesktopRefused $error){$compatStale=$error->reason==='preferences_changed';}
+dx_check($compatStale&&$compatRows()===$compatSnapshot,'stale current client cannot overwrite the saved boolean');
+dx_check(dx_denied(fn()=>$shellSvc('terminal_preferences',['revision'=>$saved['revision'],'restrictions'=>$saved['restrictions'],'execution_guard'=>'allow','yolo'=>false],$viewerPreferenceActor))
+    &&$compatRows()===$compatSnapshot,'viewer cannot mutate any preference row');
+$otherSaved=$shellSvc('terminal_preferences',[],$otherPreferenceActor);
+$shellSvc('terminal_preferences',['revision'=>$otherSaved['revision'],'restrictions'=>$otherSaved['restrictions'],'execution_guard'=>'allow','yolo'=>false],$otherPreferenceActor);
+dx_check($shellSvc('terminal_preferences',[])['yolo']===true&&$shellSvc('terminal_preferences',[],$otherPreferenceActor)['yolo']===false,'each authenticated subject retains its own YOLO choice');
+$saved=$shellSvc('terminal_preferences',[]);
+$shellSvc('terminal_preferences',['revision'=>$saved['revision'],'restrictions'=>$compatDefault['restrictions'],'execution_guard'=>'allow','yolo'=>true]);
+$shellSvc('shell_preferences',['automatic_diagnostics'=>$originalAutomatic]);
 $review=static function(array $input,?callable $provider=null)use($p,$shellScope,$binding):array{
     $q=$p->prepare('SELECT * FROM endpoint_shell_actions WHERE tenant_id=1 AND run_id=? AND request_key=?');$q->execute([$input['run_id'],$input['request_key']]);$row=$q->fetch();
     $request=$input;unset($request['approved_fingerprint']);
@@ -57,6 +97,11 @@ $review=static function(array $input,?callable $provider=null)use($p,$shellScope
 $system=static fn(string $op,array $data=[]):array=>endpoint_terminal_agent($p,['tenant_id'=>1,'id'=>1],['contract'=>ENDPOINT_TERMINAL_CONTRACT,'operation'=>$op,'data'=>$data]);
 dx_check($shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['state']==='idle','user runtime presence does not need screen consent');
 dx_check($system('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['state']==='idle','SYSTEM participant advertises independent presence');
+$compatInput=$terminalInput();$shellSvc('terminal_queue',$compatInput);
+$compatReview=$review($compatInput,static fn()=>['ok'=>true,'data'=>['decision'=>'approval','reason'=>'Synthetic approval requirement.']]);
+dx_check($compatReview['state']==='awaiting_approval'&&!isset($shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']),
+    'compatible predecessor does not waive a completed approval review even with stored YOLO true');
+$shellSvc('terminal_cancel',$terminalIdentity($compatInput));
 $peer=$pair['pairing_id'];$marker=endpoint_terminal_tty_marker(1,1,$peer);
 $capScope=$binding+$shellScope;
 $cap=endpoint_terminal_capabilities($p,$capScope,1);

@@ -151,6 +151,47 @@ An offline native executor or one device awaiting exact approval parks that devi
 other eligible devices continue. The generic job poll never executes a job owned
 by the native terminal route and still serves unrelated inventory work.
 
+### YOLO preference compatibility predecessor
+
+This predecessor can read, return and save the personal `yolo` boolean in
+`endpoint_shell_preferences.tool_restrictions_json`. It does not change command
+review, prompt, input, claim or dispatch approval behavior. A stored `true` alone
+does not waive approval in this version. Safeharbor must not present the choice as
+active YOLO behavior until the paired feature release is verified.
+
+Missing preferences or a missing `yolo` key read as `true`. Stored null follows
+the same read default without rewriting the row. Present API values must be JSON
+booleans; null, strings, numbers, arrays and objects return `invalid_request` 400,
+including with a stale revision. A current save supplies `revision`, `restrictions`,
+`execution_guard` and `yolo`. Both older save shapes (revision/restrictions, with
+or without execution_guard) preserve the saved boolean and an omitted guard.
+The existing locked revision, authenticated subject, restrictions and separate
+automatic-diagnostics setting retain their semantics. No schema change is needed.
+
+The legacy source at `1d3269dd97d3da68483a05ee8606e9b99632606b` is not a valid
+rollback after YOLO values have been written: its decoder rejects the extra key.
+Replacing only that decoder is insufficient because its writer omits `yolo` on
+the next old-client save. Preserve both compatible files as the rollback floor.
+
+Integration order is: review and merge this compatibility predecessor; refresh
+the feature PR on that base and rerun its affected checks; then coordinate the
+Safeharbor checkbox and proxy with their owner. Production remains a separate
+gate. Before activating YOLO, the release owner must deploy and verify the
+compatible predecessor through the protected portal workflow, preserving the
+current employee/native enforcement source floor and any intervening changes.
+Build the feature package with that verified compatible release as
+`expected_current_sha`; verify `baseline.tsv`, source identities and the retained
+backup before applying it. The receiver backs up actual installed files, so a
+compatible Git commit or archive alone cannot make an older live backup safe.
+
+Rollback must restore the paired Safeharbor state and that verified compatible
+Milepost backup, never the incompatible legacy files. Prove stored false and
+true each survive a compatible read, an old-client save with the correct CAS
+revision, and a forward feature read with the same value. A finite synthetic
+receipt can establish source compatibility; it cannot establish a production
+backup or authorize a deployment. No production preference rewrite or migration
+is part of this predecessor.
+
 ## Protected schema installation
 
 `tools/deploy/migration_lib.sh` registers the closed `ENDPOINT_TERMINAL` module.
