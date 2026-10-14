@@ -1,5 +1,17 @@
 # Milepost — Authoritative Product Roadmap
 
+> **October 14 portal compatibility predecessor:** protected deployment
+> [38556715828](https://github.com/Seckcey/8westit_webapp/actions/runs/38556715828)
+> installed `dc726af40ef33d0ca1828619ccbe812b591f6b43` at 04:28:25 Pacific.
+> The protected pre/post audits passed, all 466 live files match that revision,
+> configuration and preference data are unchanged, and the four replaced files
+> have a verified retained backup. The legacy preference API and approval behavior
+> remain in effect; **personal YOLO is not activated**. PR #717's reconciled source
+> and CI passed, but its paired Safeharbor UI/proxy release and runtime acceptance
+> remain pending. See the [release receipt and rollback limits](deployment/YOLO_COMPATIBILITY_PREDECESSOR_RELEASE_2026_10_14.md).
+> This release changes no native package, schema, configuration, feature flag or
+> provider/device state and does not close physical acceptance.
+
 > **October 13 current Windows publication:** the
 > [normal 1.26.22 receipt](deployment/NORMAL_WINDOWS_12622_RELEASE_2026_10_13.md)
 > records Agent 1.26.22 / MSI 1.26.22.0 / Companion 0.1.18, signed source
@@ -59,7 +71,7 @@ The operational Bitdefender scope includes customer creation and mapping, packag
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-10-13 Pacific.
+Last revised: 2026-10-14 Pacific.
 
 ### October 7 pre-marketing work
 
