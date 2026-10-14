@@ -16,7 +16,9 @@ declare(strict_types=1);
  * ID's references and cursors are signed, not encrypted. Milepost relays and hashes them and never
  * decodes one. Network-capable ID calls happen before any lock. A selection grants no role, login,
  * device, install or Milepost access: the staff INSTALL seam stays the only way to an intent, and it
- * rechecks the beneficiary there (mp_cbp_context). The Family protection_request is unchanged.
+ * rechecks the beneficiary there (mp_cbp_context). The Family protection_request keeps its wire, hash and
+ * replay; its only addition is that a same-computer statement cannot move an attributed employee's unit to
+ * another person (mp_cbp_record_owner_request, beneficiary_changed).
  */
 require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/customer_benefit_protection.php';

@@ -492,5 +492,23 @@ benefit_check(benefit_count($pdo, 'customer_benefit_protection_intents') === $in
 $familyCtx = $ctxFor(13);
 benefit_check($familyCtx['member_subject'] === 't5u2' && $familyCtx['actor_subject'] === 't5u2' && $familyCtx['attribution_id'] === null,
     'a Family/self request beside the table is unchanged: no attribution, the requester is the member');
+// SBE -> Family (A151): a Family same-computer statement for another person never relabels the employee's unit.
+$employeeBinding = $employeeIntent['physical_binding_id'];
+$requests = benefit_count($pdo, 'customer_benefit_owner_requests');
+$current17 = $pdo->query('SELECT reference FROM customer_benefit_owner_requests WHERE agent_id = 17 AND superseded_at IS NULL')->fetchColumn();
+benefit_refused(fn() => $owner(17, 'same_computer', $employeeBinding), 'beneficiary_changed',
+    'a Family same-computer statement by the owner onto an SBE employee\'s unit');
+benefit_refused(fn() => $owner(17, 'same_computer', $employeeBinding, ['subject' => 't5u2', 'role' => 'client_admin', 'session_version' => '1.2']),
+    'beneficiary_changed', 'a Family same-computer statement by an administrator onto an SBE employee\'s unit');
+benefit_check(benefit_count($pdo, 'customer_benefit_owner_requests') === $requests
+    && $pdo->query('SELECT reference FROM customer_benefit_owner_requests WHERE agent_id = 17 AND superseded_at IS NULL')->fetchColumn() === $current17,
+    'the SBE-to-Family refusals wrote and superseded nothing');
+$sameBeneficiary = $owner(17, 'same_computer', $employeeBinding, ['subject' => 't5u9', 'role' => 'client_admin', 'session_version' => '23.1']);
+benefit_check($sameBeneficiary['computer'] === 'same_computer' && $sameBeneficiary['state'] === 'recorded'
+    && $pdo->query("SELECT same_as_binding_id FROM customer_benefit_owner_requests WHERE reference = '" . $sameBeneficiary['reference'] . "'")->fetchColumn() === $employeeBinding,
+    'the control: the same person as the employee beneficiary may state the same computer');
+$household = $owner(16, 'same_computer', $intentB['physical_binding_id'], ['subject' => 't5u2', 'role' => 'client_admin', 'session_version' => '1.2']);
+benefit_check($intentB['member_subject'] === 't5u1' && $household['state'] === 'recorded',
+    'pure Family: another member\'s same-computer statement onto a household binding is unchanged beside the table');
 tenant_unbind();
 echo "CUSTOMER BENEFIT PROTECTION TESTS PASSED ($checks checks)\n";

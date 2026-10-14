@@ -65,11 +65,13 @@ channel, and only Milepost talks to ID:
   reachable through the cursor. There is no first-member default.
 - `employee_protection_request` takes the Family request's four inputs plus `employee_reference`.
   Before any lock, Milepost checks the actual owner/admin and its current, owned Windows computer and
-  asks ID to resolve the reference. Under the existing tenant, customer, computer and request locks it
-  reads a fresh clock: a resolution that ended while waiting records nothing. Otherwise it writes ONE
+  asks ID to resolve the reference. After the existing tenant, customer, computer and request locks it
+  reads a fresh clock, and a resolution that already ended records nothing. Otherwise it writes ONE
   owner request (unchanged columns: the requester stays the actor) and ONE immutable
   `customer_benefit_employee_attributions` row that keeps the actor and the selected employee (subject,
-  member and tenant versions) apart. Result: exactly `reference`, `computer`, `state`
+  member and tenant versions) apart. After every write that could wait on a lock, immediately before the
+  commit, it reads the clock again. A resolution that ended meanwhile rolls back the new owner request,
+  the supersession, the attribution and the audit row. Result: exactly `reference`, `computer`, `state`
   (`recorded`/`superseded`).
 - `employee_protection_status` takes the same five facts and returns the matching receipt,
   `{reference: null, computer, state: absent}`, or 409 when a fact changed. It takes the same locks,
@@ -79,8 +81,27 @@ channel, and only Milepost talks to ID:
 Employee request keys live in their own namespace, so a Family `protection_request` key never
 replays an employee request or the reverse; the Family request's four inputs, three-key result and
 request hash are unchanged. An exact replay returns the original receipt without asking ID, even
-after the reference expired. A changed fact under an existing key is 409, never absence. A
-same-computer statement cannot relabel an earlier employee's unit (`beneficiary_changed`).
+after the reference expired. A changed fact under an existing key is 409, never absence.
+
+The table's `created_at < selection_expires_at` check only orders the timestamps Milepost provides
+(`created_at` is the clock read after the initial locks). The database does not read the wall clock at
+commit, so that check alone cannot prove the resolution was still open when the row committed. The
+application's pre-commit clock check is what enforces that. In the disposable real-MySQL suite, a separate
+connection holds the existing current owner request so the new request waits past a short resolution;
+the suite checks that this case writes nothing, and that a still-open control records exactly once. On
+MySQL 8.0.46, the owner ran this case against the earlier source, which had no pre-commit check: an
+expired resolution committed there, and the still-open control recorded once. These are source tests,
+not evidence about any running installation.
+
+A same-computer statement cannot move an employee's unit to another person (`beneficiary_changed`, 409,
+nothing written):
+- an employee request naming another member for a binding that already has a unit for an earlier
+  member;
+- a Family `protection_request` naming a binding whose recorded intent belongs to an SBE-attributed
+  employee, made by anyone other than that employee. Its matching replay still returns the original
+  receipt.
+Bindings without an employee attribution keep the household behavior: a Family same-computer statement
+stays one shared unit, whoever in the household makes it.
 
 ID's references and cursors are signed, not encrypted; Milepost relays and hashes them and never
 decodes one. Milepost authenticates every ID response (status, timestamp, nonce and exact bytes) and
@@ -175,9 +196,10 @@ These schemas ship only through the fixed protected migration catalog, after a v
 - `customer_benefit_employee_attributions`
   (`portal/db/migrations/2026-10-20_customer_benefit_employee_attributions.sql`), confirmation
   `APPLY MILEPOST CUSTOMER BENEFIT EMPLOYEE ATTRIBUTIONS MIGRATION`. It requires the exact benefit
-  schema. Its catalog is hand-PREDICTED until the owner measures it on MySQL 8.0.46
+  schema. Its catalog was hand-predicted. The owner then measured it on MySQL 8.0.46
   (`MILEPOST_TEST_EXPORT_ATTRIBUTION_CATALOG=YES` with
-  `portal/tests/customer_benefit_employee_attribution_mysql_test.php`).
+  `portal/tests/customer_benefit_employee_attribution_mysql_test.php`), and it matched byte for byte, so
+  it was not repinned.
 Each applier admits only pristine S0 or the exact S2 schema pinned by its catalog; any partial or
 drifted state is refused for manual review, never replayed. Applying any of them is a separate
 protected production decision; none enables anything.

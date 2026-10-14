@@ -186,7 +186,8 @@ $snapshot = cbeam_migration_snapshot($p, $schema);
 cbea_check($snapshot['recovery_state'] === 'DRIFT' && !$snapshot['prerequisites_ok'], 'without the exact benefit ledger the attribution family is not admitted');
 $benefit = cso_split_statements(cso_exec_section(file_get_contents(__DIR__ . '/../db/migrations/2026-10-15_customer_benefit_protection.sql')));
 cbpm_apply_statements($p, $schema, $benefit);
-// The catalog is hand-PREDICTED; this mode measures the actual MySQL 8.0.46 objects for the owner (A110/A113).
+// The catalog was hand-PREDICTED and the owner's MySQL 8.0.46 measurement matched it byte for byte (A153); this
+// mode measures the actual objects again for the owner (A110/A113).
 if (getenv('MILEPOST_TEST_EXPORT_ATTRIBUTION_CATALOG') === 'YES') {
     foreach ($statements as $statement) $p->exec($statement);
     $catalog = ['tables' => [], 'triggers' => cbeam_trigger_signature($p, $schema)];
@@ -608,5 +609,73 @@ cbea_check($status($five(305, str_repeat('3', 32), $dRef)) === ['reference' => $
     && $status($five(305, str_repeat('0', 32), $lRef)) === $receiptL && $attribution($receiptL)['beneficiary_subject'] === 't10u36',
     'the control superseded the held original once; both stay readable, the original as superseded history');
 $setFake(['issued_offset' => 0]);
+
+// 15. SBE -> Family (A151): the existing Family same-computer request never relabels a unit recorded for an
+//     SBE-attributed employee to another person. Earlier history, the same person and household bindings are unchanged.
+$sameFamily = static fn(array $actor, int $agentId, string $key, int $sameAs): array => mp_cbp_owner_request($p, $cfg, $actor,
+    ['device_reference' => $ref($agentId), 'request_key' => $key, 'computer' => 'same_computer', 'same_as_device_reference' => $ref($sameAs)], time());
+// What the owner-declared binding and the reviewed staff INSTALL record (as in section 13; their own suites prove those paths).
+$bind = static function (int $agentId, string $binding) use ($p, $uuid): array {
+    $request = (int)$p->query('SELECT id FROM customer_benefit_owner_requests WHERE agent_id = ' . $agentId . ' AND superseded_at IS NULL')->fetchColumn();
+    $p->prepare("INSERT INTO customer_physical_bindings (binding_id,tenant_id,client_id,customer_id,binding_sha256,evidence_kind,owner_request_id,created_by_user_id,
+        created_by_role,created_at) VALUES (?,1,10,?,?,'owner_declared_new_computer',?,1,'admin',UTC_TIMESTAMP())")
+        ->execute([$binding, $uuid(10), mp_cbp_binding_sha256($binding), $request]);
+    $p->prepare("INSERT INTO customer_physical_binding_aliases (tenant_id,binding_id,agent_id,agent_uid_sha256,evidence_kind,owner_request_id,attested_by_user_id,
+        attested_by_role,created_at) VALUES (1,?,?,?,'owner_declared_new_computer',?,1,'admin',UTC_TIMESTAMP())")
+        ->execute([$binding, $agentId, hash('sha256', $uuid($agentId)), $request]);
+    return [(int)$p->lastInsertId(), $request];
+};
+$install = static function (int $agentId, string $binding, array $bound, string $member, string $n) use ($p, $uuid): void {
+    $p->prepare("INSERT INTO customer_benefit_protection_intents (intent_id,tenant_id,tenant_key,client_id,customer_id,identity_tenant,member_subject,
+        allocation_request_key,request_sha256,physical_binding_id,physical_binding_revision,device_identity_sha256,agent_id,requested_by,requester_role,company_ref,
+        mapping_revision,package_ref,package_facts_hash,package_facts,review_expires_at,confirmation_receipt_ref,correlation_id,owner_request_id,disposition,
+        gateway_outcome,intent_revision,created_at,updated_at)
+        VALUES (?,1,'8west',10,?,'alpha',?,?,?,?,?,?,?,1,'admin',?,1,?,?,'{}',UTC_TIMESTAMP(),?,'corr-1',?,'recorded','pending',1,UTC_TIMESTAMP(),UTC_TIMESTAMP())")
+        ->execute([str_repeat($n, 31) . '1', $uuid(10), $member, str_repeat($n, 31) . '2', str_repeat('7', 64), $binding, $bound[0],
+            mp_cbp_binding_sha256($binding), $agentId, 'cmp_' . str_repeat('a', 32), 'pkg_' . str_repeat('b', 32), str_repeat('c', 64),
+            'bdc-' . str_repeat($n, 31) . '3', $bound[1]]);
+};
+// [the attribution effects, every computer's current owner request]; the Family request audits even an exact replay.
+$familyEffects = static fn(): array => [$effects(),
+    $p->query('SELECT agent_id, reference FROM customer_benefit_owner_requests WHERE superseded_at IS NULL ORDER BY agent_id')->fetchAll(PDO::FETCH_KEY_PAIR)];
+$familyAudit = static fn(): int => (int)$p->query("SELECT COUNT(*) FROM audit_log WHERE action = 'customer_portal_protection_requested'")->fetchColumn();
+$sameAsOf = static fn(array $receipt): mixed => $p->query('SELECT same_as_binding_id FROM customer_benefit_owner_requests WHERE reference = '
+    . $p->quote($receipt['reference']))->fetchColumn();
+// Computer 312's current request attributes employee 44 (section 12). Its binding exists before any intent does.
+$employeeBinding = str_repeat('9', 32);
+$employeeBound = $bind(312, $employeeBinding);
+cbea_check((int)$p->query('SELECT COUNT(*) FROM customer_benefit_employee_attributions WHERE owner_request_id = ' . $employeeBound[1])->fetchColumn() === 1,
+    'the binding\'s owner request carries an SBE employee attribution');
+$early = $sameFamily($scope, 303, str_repeat('b', 32), 312);
+cbea_check($early['computer'] === 'same_computer' && $early['state'] === 'recorded' && $sameAsOf($early) === $employeeBinding,
+    'a Family same-computer request recorded before any intent exists on that binding');
+$install(312, $employeeBinding, $employeeBound, 't10u44', 'a');
+$before = $familyEffects();
+cbea_check($sameFamily($scope, 303, str_repeat('b', 32), 312) === $early && $familyEffects() === $before,
+    'the earlier Family request still replays exactly after the employee intent exists: original history is unchanged');
+$audit = $familyAudit();
+foreach (['the owner, on the new binding' => [$scope, str_repeat('c', 32), 312], 'an administrator, on the new binding' => [$admin, str_repeat('c', 32), 312],
+    'the owner, on section 13\'s employee binding' => [$scope, str_repeat('d', 32), 304]] as $name => [$actor, $key, $sameAs]) {
+    cbea_check(cbea_refused(fn() => $sameFamily($actor, 303, $key, $sameAs), 'beneficiary_changed') && $familyEffects() === $before && $familyAudit() === $audit,
+        'a Family same-computer request for another person onto an SBE employee\'s unit is 409 with zero writes or supersession: ' . $name);
+}
+$employee44 = ['subject' => 't10u44', 'session_version' => '144.3', 'role' => 'client_admin'] + $scope;
+$same = $sameFamily($employee44, 303, str_repeat('c', 32), 312);
+cbea_check($same === ['reference' => $same['reference'], 'computer' => 'same_computer', 'state' => 'recorded'] && $sameAsOf($same) === $employeeBinding
+    && $effects() === [$before[0][0] + 1, $before[0][1], $before[0][2], $before[0][3]]
+    && $sameFamily($scope, 303, str_repeat('b', 32), 312) === ['reference' => $early['reference'], 'computer' => 'same_computer', 'state' => 'superseded']
+    && $sameFamily($employee44, 303, str_repeat('c', 32), 312) === $same,
+    'the control: the employee beneficiary itself states the same computer once; no attribution, and both requests replay');
+// Pure Family: a household binding whose intent names the owner; the administrator's same-computer statement is unchanged.
+$householdBinding = str_repeat('8', 32);
+$fam306 = $family(306, str_repeat('1', 32));
+$householdBound = $bind(306, $householdBinding);
+$install(306, $householdBinding, $householdBound, 't10u12', 'b');
+$before = $effects();
+$household = $sameFamily($admin, 310, str_repeat('2', 32), 306);
+cbea_check($fam306['state'] === 'recorded' && $household['computer'] === 'same_computer' && $household['state'] === 'recorded'
+    && $sameAsOf($household) === $householdBinding && $effects() === [$before[0] + 1, $before[1], $before[2], $before[3]]
+    && (int)$p->query('SELECT COUNT(*) FROM customer_benefit_employee_attributions WHERE owner_request_id = ' . $householdBound[1])->fetchColumn() === 0,
+    'pure Family: another member\'s same-computer request onto a household unit without an employee attribution is recorded as before');
 
 echo "PASS customer benefit employee attribution MySQL: $checks checks\n";

@@ -412,6 +412,16 @@ function mp_cbp_record_owner_request(PDO $pdo, array $s, array $agent, string $c
         return ['reference' => (string)$existing['reference'], 'computer' => (string)$existing['computer'],
             'state' => $existing['superseded_at'] === null ? 'recorded' : 'superseded'];
     }
+    // A Family same-computer statement never relabels a unit recorded for an SBE-attributed employee to
+    // another person: refused before any write or supersession. Household bindings without an employee
+    // attribution keep their shared-unit behavior; the employee's own request is checked in its own path.
+    if ($requestHash === null && $sameAsBinding !== null && mp_cbea_storage_ready($pdo)) {
+        $employee = tenant_query($pdo, 'SELECT i.intent_id FROM customer_benefit_protection_intents i
+            JOIN customer_benefit_employee_attributions e ON e.tenant_id = i.tenant_id AND e.owner_request_id = i.owner_request_id
+            WHERE i.tenant_id = ? AND i.physical_binding_id = ? AND i.member_subject <> ? LIMIT 1 FOR SHARE',
+            [(int)$s['tenant_id'], $sameAsBinding, $s['subject']], (int)$s['tenant_id'])->fetchColumn();
+        if ($employee !== false) throw new MpCbpRefused('beneficiary_changed', 409);
+    }
     $at = gmdate('Y-m-d H:i:s', $now);
     tenant_query($pdo, 'UPDATE customer_benefit_owner_requests SET superseded_at = ? WHERE tenant_id = ? AND agent_id = ? AND superseded_at IS NULL',
         [$at, (int)$s['tenant_id'], (int)$agent['id']], (int)$s['tenant_id']);
