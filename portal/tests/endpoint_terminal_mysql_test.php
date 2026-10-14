@@ -48,45 +48,60 @@ dx_check($preferenceAuditRefused&&!$p->inTransaction()&&tenant_bound()===1&&$pre
     &&(int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn()===$beforePreferenceAudit,'failure after preference write rolls back both setting and audit');
 dx_check($shellSvc('shell_preferences',['automatic_diagnostics'=>$originalAutomatic])['automatic_diagnostics']===$originalAutomatic
     &&$shellSvc('shell_preferences',[])['automatic_diagnostics']===$originalAutomatic,'restoring the prior automatic preference persists through an independent read');
-// Compatibility predecessor stores the future choice without waiving any approval.
+// The old API preserves future data without advertising or creating a YOLO choice.
 $compatDefault=$shellSvc('terminal_preferences',[]);
-dx_check($compatDefault['yolo']===true,'compatible getter reports the missing YOLO default as a boolean');
+dx_check(array_keys($compatDefault)===['revision','restrictions','execution_guard','general_commands_available'],'compatible getter retains the exact legacy response shape');
 $compatRows=static fn():array=>$p->query('SELECT * FROM endpoint_shell_preferences ORDER BY tenant_id,client_id,subject')->fetchAll();
+$compatStored=static fn():array=>json_decode($p->query("SELECT tool_restrictions_json FROM endpoint_shell_preferences WHERE tenant_id=1 AND client_id=10 AND subject='t10u12'")->fetchColumn(),true,8,JSON_THROW_ON_ERROR);
 $compatRestrictions=array_replace($compatDefault['restrictions'],['browser'=>false,'desktop'=>false]);
+foreach([null,$compatRestrictions,$compatRestrictions+['execution_guard'=>'deny']] as $legacyStored){
+    if($legacyStored===null)$p->exec("DELETE FROM endpoint_shell_preferences WHERE tenant_id=1 AND client_id=10 AND subject='t10u12'");
+    else $p->prepare("UPDATE endpoint_shell_preferences SET tool_restrictions_json=? WHERE tenant_id=1 AND client_id=10 AND subject='t10u12'")->execute([json_encode($legacyStored)]);
+    foreach([false,true] as $withGuard){
+        $saved=$shellSvc('terminal_preferences',[]);
+        $old=['revision'=>$saved['revision'],'restrictions'=>$saved['restrictions']];
+        if($withGuard)$old['execution_guard']=$saved['execution_guard'];
+        $next=$shellSvc('terminal_preferences',$old);
+        dx_check(!array_key_exists('yolo',$next)&&!array_key_exists('yolo',$compatStored())&&$next['revision']===$saved['revision']+1,'first-install old-client save leaves an absent key absent for missing and legacy rows');
+    }
+}
 $shellSvc('shell_preferences',['automatic_diagnostics'=>false]);
-foreach([false,true] as $enabled){
+foreach([false,true,null] as $enabled){
+    $p->prepare("UPDATE endpoint_shell_preferences SET tool_restrictions_json=? WHERE tenant_id=1 AND client_id=10 AND subject='t10u12'")
+        ->execute([json_encode($compatRestrictions+['execution_guard'=>'deny','yolo'=>$enabled])]);
     $saved=$shellSvc('terminal_preferences',[]);
-    $saved=$shellSvc('terminal_preferences',['revision'=>$saved['revision'],'restrictions'=>$compatRestrictions,'execution_guard'=>'deny','yolo'=>$enabled]);
-    dx_check($saved['yolo']===$enabled&&$shellSvc('terminal_preferences',[])['yolo']===$enabled,'current client persists either explicit YOLO boolean');
     foreach([false,true] as $withGuard){
         $old=['revision'=>$saved['revision'],'restrictions'=>$saved['restrictions']];
         if($withGuard)$old['execution_guard']='deny';
         $next=$shellSvc('terminal_preferences',$old);
-        $stored=json_decode($p->query("SELECT tool_restrictions_json FROM endpoint_shell_preferences WHERE tenant_id=1 AND client_id=10 AND subject='t10u12'")->fetchColumn(),true,8,JSON_THROW_ON_ERROR);
-        dx_check($next['yolo']===$enabled&&$stored['yolo']===$enabled&&$next['revision']===$saved['revision']+1
+        $stored=$compatStored();
+        dx_check(!array_key_exists('yolo',$next)&&array_key_exists('yolo',$stored)&&$stored['yolo']===$enabled&&$next['revision']===$saved['revision']+1
             &&$next['restrictions']==$compatRestrictions&&$next['execution_guard']==='deny'
-            &&$shellSvc('shell_preferences',[])['automatic_diagnostics']===false,'older client preserves either YOLO boolean, restrictions, Deny and automatic diagnostics while advancing CAS');
+            &&endpoint_execution_preferences_decode(json_encode($stored))['yolo']===($enabled??true)
+            &&$shellSvc('shell_preferences',[])['automatic_diagnostics']===false,'old API preserves existing false true or null without advertising YOLO, and retains other preferences/CAS');
         $saved=$next;
     }
 }
 $compatSnapshot=$compatRows();
-foreach([null,'false','true',0,1,1.5,[],new stdClass()] as $invalid)foreach([$saved['revision'],$compatDefault['revision']] as $revision){
+foreach([false,true,null,'false','true',0,1,1.5,[],new stdClass()] as $invalid)foreach([$saved['revision'],0] as $revision){
     $refused=false;
     try{$shellSvc('terminal_preferences',['revision'=>$revision,'restrictions'=>$saved['restrictions'],'execution_guard'=>'allow','yolo'=>$invalid]);}
     catch(DesktopRefused $error){$refused=$error->reason==='invalid_request'&&$error->status===400;}
-    dx_check($refused&&$compatRows()===$compatSnapshot,'present non-boolean YOLO returns 400 before CAS without changing any row');
+    dx_check($refused&&$compatRows()===$compatSnapshot,'unsupported YOLO field including bool and null returns 400 before CAS without changing any row');
 }
 $compatStale=false;
-try{$shellSvc('terminal_preferences',['revision'=>$compatDefault['revision'],'restrictions'=>$saved['restrictions'],'execution_guard'=>'allow','yolo'=>false]);}
+try{$shellSvc('terminal_preferences',['revision'=>0,'restrictions'=>$saved['restrictions'],'execution_guard'=>'allow']);}
 catch(DesktopRefused $error){$compatStale=$error->reason==='preferences_changed';}
-dx_check($compatStale&&$compatRows()===$compatSnapshot,'stale current client cannot overwrite the saved boolean');
-dx_check(dx_denied(fn()=>$shellSvc('terminal_preferences',['revision'=>$saved['revision'],'restrictions'=>$saved['restrictions'],'execution_guard'=>'allow','yolo'=>false],$viewerPreferenceActor))
+dx_check($compatStale&&$compatRows()===$compatSnapshot,'stale old-client CAS cannot overwrite the saved choice');
+dx_check(dx_denied(fn()=>$shellSvc('terminal_preferences',['revision'=>$saved['revision'],'restrictions'=>$saved['restrictions'],'execution_guard'=>'allow'],$viewerPreferenceActor))
     &&$compatRows()===$compatSnapshot,'viewer cannot mutate any preference row');
 $otherSaved=$shellSvc('terminal_preferences',[],$otherPreferenceActor);
-$shellSvc('terminal_preferences',['revision'=>$otherSaved['revision'],'restrictions'=>$otherSaved['restrictions'],'execution_guard'=>'allow','yolo'=>false],$otherPreferenceActor);
-dx_check($shellSvc('terminal_preferences',[])['yolo']===true&&$shellSvc('terminal_preferences',[],$otherPreferenceActor)['yolo']===false,'each authenticated subject retains its own YOLO choice');
+$shellSvc('terminal_preferences',['revision'=>$otherSaved['revision'],'restrictions'=>$otherSaved['restrictions'],'execution_guard'=>'allow'],$otherPreferenceActor);
+dx_check($compatStored()['yolo']===null&&$shellSvc('terminal_preferences',[])['execution_guard']==='deny','another subject cannot change the stored choice or guard');
 $saved=$shellSvc('terminal_preferences',[]);
-$shellSvc('terminal_preferences',['revision'=>$saved['revision'],'restrictions'=>$compatDefault['restrictions'],'execution_guard'=>'allow','yolo'=>true]);
+$shellSvc('terminal_preferences',['revision'=>$saved['revision'],'restrictions'=>$compatDefault['restrictions'],'execution_guard'=>'allow']);
+$p->prepare("UPDATE endpoint_shell_preferences SET tool_restrictions_json=? WHERE tenant_id=1 AND client_id=10 AND subject='t10u12'")
+    ->execute([json_encode($compatDefault['restrictions']+['execution_guard'=>'allow','yolo'=>true])]);
 $shellSvc('shell_preferences',['automatic_diagnostics'=>$originalAutomatic]);
 $review=static function(array $input,?callable $provider=null)use($p,$shellScope,$binding):array{
     $q=$p->prepare('SELECT * FROM endpoint_shell_actions WHERE tenant_id=1 AND run_id=? AND request_key=?');$q->execute([$input['run_id'],$input['request_key']]);$row=$q->fetch();

@@ -153,18 +153,21 @@ by the native terminal route and still serves unrelated inventory work.
 
 ### YOLO preference compatibility predecessor
 
-This predecessor can read, return and save the personal `yolo` boolean in
-`endpoint_shell_preferences.tool_restrictions_json`. It does not change command
+This data-compatibility predecessor can decode and preserve an existing personal
+`yolo` key in `endpoint_shell_preferences.tool_restrictions_json`. It retains the
+legacy API: GET does not expose `yolo`, and POST accepts only revision/restrictions
+with or without execution_guard. Any explicit `yolo` field, including false, true
+or null, returns `invalid_request` 400 without mutation, even with a stale revision.
+The future control and API belong to the paired feature release. This version
+does not change command
 review, prompt, input, claim or dispatch approval behavior. A stored `true` alone
 does not waive approval in this version. Safeharbor must not present the choice as
 active YOLO behavior until the paired feature release is verified.
 
-Missing preferences or a missing `yolo` key read as `true`. Stored null follows
-the same read default without rewriting the row. Present API values must be JSON
-booleans; null, strings, numbers, arrays and objects return `invalid_request` 400,
-including with a stale revision. A current save supplies `revision`, `restrictions`,
-`execution_guard` and `yolo`. Both older save shapes (revision/restrictions, with
-or without execution_guard) preserve the saved boolean and an omitted guard.
+The internal decoder defaults missing preferences, a missing key and stored null
+to `true`. An old-client save leaves an absent key absent and preserves an already
+present false, true or null exactly. It does not materialize a new key from that
+internal default. Both accepted save shapes preserve an omitted execution guard.
 The existing locked revision, authenticated subject, restrictions and separate
 automatic-diagnostics setting retain their semantics. No schema change is needed.
 
@@ -184,7 +187,14 @@ Build the feature package with that verified compatible release as
 backup before applying it. The receiver backs up actual installed files, so a
 compatible Git commit or archive alone cannot make an older live backup safe.
 
-Rollback must restore the paired Safeharbor state and that verified compatible
+For the first compatibility installation, verify that actual preexisting rows
+contain no unsupported future key before relying on a legacy backup. On rows
+without that key, this predecessor's old-client saves remain readable and writable
+by the actual legacy implementation, so they do not create a first-window rollback
+hazard. If future keys already exist, retain a compatible fallback instead; do not
+erase them. After final feature writes begin, rollback requires compatible source.
+
+After feature activation, rollback must restore the paired Safeharbor state and that verified compatible
 Milepost backup, never the incompatible legacy files. Prove stored false and
 true each survive a compatible read, an old-client save with the correct CAS
 revision, and a forward feature read with the same value. A finite synthetic
