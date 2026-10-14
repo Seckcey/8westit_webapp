@@ -191,6 +191,8 @@ function mp_cso_recovery_accept(PDO $pdo,array $scope,array $input,?callable $tr
     if ($row['state']!=='accepting') return mp_cso_projection($row,$scope,time());
     $receipt=mp_cso_recovery_receipt($pdo,$scope,$row,$transport);
     mp_cso_current($pdo,$scope,$row['reference']);
+    mp_cso_physical_send($pdo,mp_cso_config(),(int)$scope['tenant_id'],static fn():array=>mp_cso_current($pdo,$scope,$row['reference']),$transport);
+    $row=mp_cso_current($pdo,$scope,$row['reference']);
     $op=mp_cso_operation(mp_cso_request(mp_cso_config(),'gateway','authorize-existing',mp_cso_order_scope($row),
         ['plan_reference'=>$row['plan_reference'],'receipt'=>$receipt],$transport),$row['commercial_reference']);
     // Retain the committed authorization even if the customer disconnects during

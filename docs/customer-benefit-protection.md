@@ -63,7 +63,8 @@ bridge read closes a never-started intent so its absence is definitive.
 `customer_security_orders.physical_binding` (see `config/customer_security_orders.sample.php`) is
 off by default; while it is off nothing below is sent and every order request is unchanged. When
 it is explicitly enabled with its own dedicated key:
-- immediately before `fulfill` and `installation-link`, Milepost sends the order's
+- immediately before `fulfill`, `installation-link` and an approved recovery successor's
+  `authorize-existing`, Milepost sends the order's
   `milepost-commercial-physical-sidecar-v1` statement on its own authenticated channel, then
   re-runs the existing current checks (actor, device, review expiry, online state, work hold) and
   uses that fresh row for the request;

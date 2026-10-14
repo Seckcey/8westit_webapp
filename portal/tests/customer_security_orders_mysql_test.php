@@ -355,6 +355,17 @@ $retainedOf=static fn(array $a):array=>$p->query('SELECT assertion_sha256,assert
 $effects=static fn():array=>[count(array_filter($remote->calls,fn($v)=>$v==='gateway:fulfill')),count(array_filter($remote->calls,fn($v)=>$v==='gateway:installation-link')),
     (int)$p->query('SELECT COUNT(*) FROM customer_security_installations')->fetchColumn(),(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()];
 
+// Order U (R15.4(g)): an accepted order on a computer with no alias, sent here while this customer has no binding at
+// all (customer_unbound) and again after Order W binds another computer (unresolved). Its own capture keeps both off
+// $sidecars.
+$ud=order_device();$ur=mp_cso_review($p,$s,['request_key'=>bin2hex(random_bytes(16)),'device_reference'=>$ud['reference']],$transport);
+mp_cso_accept($p,$s,['reference'=>$ur['reference'],'approval_fingerprint'=>$ur['approval_fingerprint']],$transport);$uo=mp_cso_get($p,$s,$ur['reference']);
+$usent=[];$uCapture=static function(string $url,array $headers,int $timeout,int $max,string $method,string $body)use(&$usent):array {
+    $usent[]=json_decode($body,true,16,JSON_THROW_ON_ERROR);
+    return ['status'=>200,'body'=>json_encode(['recorded'=>true,'sidecar_sha256'=>hash('sha256',$body)],JSON_THROW_ON_ERROR),'error'=>''];
+};
+mp_cso_physical_send($p,mp_cso_config(),1,static fn():array=>mp_cso_current($p,$s,$uo['reference']),$uCapture);
+
 // Order W (A62/A65 #4/A66 #4): Coastmark records the association but its answer is lost. Every later attempt carries
 // a fresh Gateway envelope for the same claim under the SAME key; each refused answer stays pending with no new
 // effect; the complete original replay is recorded with Coastmark's FIRST accepted, retained assertion.
@@ -407,6 +418,49 @@ check(count(array_unique(array_map(static fn(array $q):string=>json_encode([$q['
     'every attempt resent the original scope, key, order reference, request key, receipt and claim');
 $counts=[count($sidecars),count($assertions),count($cmRequests)];mp_cso_refresh($p,$s,$w['reference'],$transport);
 check([count($sidecars),count($assertions),count($cmRequests)]===$counts,'an associated order sends no further assertion or association');
+
+// R15.4(g): the exact typed sidecar field set from server-held rows; the binding fields are all "" unless bound.
+$sidecarKeys=['version','contract','tenant_key','customer_id','plan_reference','order_reference','order_request_key','receipt_sha256','agent_id',
+    'legacy_device_identity_sha256','binding_state','binding_namespace','binding_id','binding_sha256','binding_revision','same_device_evidence',
+    'owner_request_reference','observed_at'];
+$sidecarOf=static fn(array $sc,array $o,string $state):bool=>array_keys($sc)===$sidecarKeys && $sc['version']===1
+    && $sc['contract']===MP_CSO_PHYSICAL_CONTRACT && $sc['tenant_key']==='8west' && $sc['customer_id']===$o['customer_id']
+    && $sc['plan_reference']===$o['plan_reference'] && $sc['order_reference']===$o['commercial_reference'] && $sc['order_request_key']===$o['reference']
+    && $sc['receipt_sha256']===$o['commercial_receipt_hash'] && $sc['agent_id']===(int)$o['agent_id']
+    && $sc['legacy_device_identity_sha256']===$o['device_identity_sha256'] && $sc['binding_state']===$state && is_int($sc['observed_at']);
+$wbinding=substr(hash('sha256','binding:'.(string)$w['agent_id']),0,32);
+check($sidecarOf($sidecars[0],$w,'bound') && $sidecars[0]['binding_namespace']==='milepost-physical-binding-v1' && $sidecars[0]['binding_id']===$wbinding
+    && $sidecars[0]['binding_sha256']===hash('sha256','milepost-physical-binding-v1'.chr(10).$wbinding) && $sidecars[0]['binding_revision']==='1'
+    && $sidecars[0]['same_device_evidence']==='owner_declared_new_computer'
+    && $sidecars[0]['owner_request_reference']===substr(hash('sha256','request:'.(string)$w['agent_id']),0,32),
+    'a bound sidecar carries the exact typed field set, its binding and the alias count as revision');
+mp_cso_physical_send($p,mp_cso_config(),1,static fn():array=>mp_cso_current($p,$s,$uo['reference']),$uCapture);
+$unbound=static fn(array $sc):bool=>[$sc['binding_namespace'],$sc['binding_id'],$sc['binding_sha256'],$sc['binding_revision'],
+    $sc['same_device_evidence'],$sc['owner_request_reference']]===['','','','','',''];
+check(count($usent)===2 && $sidecarOf($usent[0],$uo,'customer_unbound') && $unbound($usent[0])
+    && $sidecarOf($usent[1],$uo,'unresolved') && $unbound($usent[1]),
+    'a computer without an alias is customer_unbound before any binding of its customer and unresolved after one, with no binding field');
+// A sidecar answer that is not the exact recorded hash of the sent body refuses, and fulfil is never requested.
+$fulfils=count(array_filter($remote->calls,fn($v)=>$v==='gateway:fulfill'));$before=$effects();
+foreach([
+    'a wrong sidecar hash'=>[static fn(string $body):array=>['status'=>200,'body'=>json_encode(['recorded'=>true,'sidecar_sha256'=>str_repeat('0',64)],JSON_THROW_ON_ERROR),'error'=>''],
+        'order_evidence_unavailable'],
+    'an extra key'=>[static fn(string $body):array=>['status'=>200,'body'=>json_encode(['recorded'=>true,'sidecar_sha256'=>hash('sha256',$body),'extra'=>true],JSON_THROW_ON_ERROR),'error'=>''],
+        'order_evidence_unavailable'],
+    'a non-200 status'=>[static fn(string $body):array=>['status'=>503,'body'=>json_encode(['recorded'=>true,'sidecar_sha256'=>hash('sha256',$body)],JSON_THROW_ON_ERROR),'error'=>''],
+        'order_service_unavailable'],
+    'a transport error'=>[static function(string $body):array { throw new RuntimeException('synthetic sidecar transport failure'); },'order_service_unavailable'],
+] as $name=>[$reply,$reason]){
+    $replied=0;
+    $refusing=static function(string $url,array $headers,int $timeout,int $max,string $method,string $body)use($transport,$reply,&$replied):array {
+        if (!str_ends_with($url,'/physical-binding-sidecars')) return $transport($url,$headers,$timeout,$max,$method,$body);
+        $replied++;return $reply($body);
+    };
+    $why=null;try { mp_cso_fulfill($p,$s,$uo['reference'],$refusing); } catch (CustomerPortalRefused $refusal) { $why=$refusal->reason; }
+    check($why===$reason && $replied===1 && count(array_filter($remote->calls,fn($v)=>$v==='gateway:fulfill'))===$fulfils
+        && $p->query('SELECT gateway_stage FROM customer_security_orders WHERE id='.(int)$uo['id'])->fetchColumn()===null && $effects()===$before,
+        'a sidecar answer with '.$name.' refuses and sends no fulfil request');
+}
 
 // Order F (A65 #1): post-wait revocation and reassignment, another order's retained assertion, and a failed result
 // write. Each leaves the ORIGINAL key pending; the next reconciliation records the original answer.
@@ -494,12 +548,14 @@ $rt=$boundOrder();$lostAssociate=true;mp_cso_fulfill($p,$s,$rt['reference'],$tra
 $rpending=$associationOf($rt);$rkey=$rpending[0]['association_request_key']??null;$keys=count($cmAssociations);
 check(count($rpending)===1 && $rpending[0]['state']==='pending' && (int)$rpending[0]['root_order_id']===(int)$rt['id']
     && end($cmRequests)['input']['order_request_key']===$rt['reference'],'the lost root answer leaves the root key pending');
-$rsent=count($cmRequests);
+$rsent=[count($sidecars),count($cmRequests)];
 $successor=recovery_review(['reference'=>mp_cso_projection($rt,$s,time())['device_reference']]);recovery_approve($successor);
 $rs=mp_cso_get($p,$s,$successor['reference']);$rroot=mp_cso_get($p,$s,$rt['reference']);
 check($rs['state']==='accepted' && (int)$rs['commercial_root_id']===(int)$rt['id'] && (int)$rroot['superseded_by_id']===(int)$rs['id']
-    && $rs['commercial_reference']===$rt['commercial_reference'] && count($cmRequests)===$rsent && $associationOf($rt)===$rpending,
-    'the approved successor sends no association');
+    && $rs['commercial_reference']===$rt['commercial_reference'] && count($sidecars)===$rsent[0]+1
+    && end($sidecars)['plan_reference']===$rs['plan_reference'] && end($sidecars)['order_request_key']===$rt['reference']
+    && count($cmRequests)===$rsent[1] && $associationOf($rt)===$rpending,
+    'the approved successor sends its sidecar with the root request key and sends no association');
 $sent=count($cmRequests);$signed=count($assertions);$before=$effects();
 check(denied(fn()=>mp_cso_associate($p,$s,$rt['reference'],$transport)) && count($cmRequests)===$sent && count($assertions)===$signed,
     'the superseded root can no longer drive its association');

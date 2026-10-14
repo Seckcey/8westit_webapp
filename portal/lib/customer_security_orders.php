@@ -289,11 +289,13 @@ function mp_cso_gateway_clock(string $value): string
  * and agent locks, from SERVER-HELD rows only. "bound" requires the agent's CURRENT alias, of a
  * binding of this customer, recorded for the SAME enrollment digest the Coastmark quote names.
  * UNTRUSTED inventory, serials and the namespace digest decide nothing. The legacy commercial
- * scope is read, never changed.
+ * scope is read, never changed. An approved recovery successor is still 'accepting' when it sends
+ * before authorize-existing; it carries its root's commercial reference and receipt.
  */
 function mp_cso_physical_sidecar(PDO $pdo,array $row,int $now): array
 {
-    if (!$pdo->inTransaction() || $row['state']!=='accepted' || !mp_cso_hex($row['plan_reference']??null,32)
+    if (!$pdo->inTransaction() || ($row['state']!=='accepted' && ($row['state']!=='accepting' || empty($row['commercial_root_id'])))
+        || !mp_cso_hex($row['plan_reference']??null,32)
         || !mp_cso_hex($row['commercial_reference']??null,32) || !mp_cso_hex($row['commercial_receipt_hash']??null)
         || !mp_cso_hex($row['device_identity_sha256']??null)) mp_cso_fail('order_unavailable');
     $sidecar=['version'=>1,'contract'=>MP_CSO_PHYSICAL_CONTRACT,'tenant_key'=>'8west','customer_id'=>$row['customer_id'],

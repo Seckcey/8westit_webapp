@@ -460,6 +460,24 @@ $ddl = [
         tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE customer_security_agent_locks (id BIGINT PRIMARY KEY,
         tenant_id INT NOT NULL) ENGINE=InnoDB",
+    // Benefit-protection and order-association owners join the same sweep. Their full schemas are
+    // exercised by their protected appliers in customer_security_orders_mysql_test.php.
+    "CREATE TABLE customer_benefit_owner_requests (id BIGINT PRIMARY KEY,
+        tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE customer_benefit_protection_events (id BIGINT PRIMARY KEY,
+        tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE customer_benefit_protection_intents (id BIGINT PRIMARY KEY,
+        tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE customer_physical_binding_aliases (id BIGINT PRIMARY KEY,
+        tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE customer_physical_bindings (id BIGINT PRIMARY KEY,
+        tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE customer_physical_observations (id BIGINT PRIMARY KEY,
+        tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE customer_security_order_association_assertions (id BIGINT PRIMARY KEY,
+        tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE customer_security_order_associations (id BIGINT PRIMARY KEY,
+        tenant_id INT NOT NULL) ENGINE=InnoDB",
     // Memberships and immutable access history retain independent tenant ownership.
     // Their exact columns and guards are verified by the access migration suite.
     "CREATE TABLE customer_subject_access (id BIGINT PRIMARY KEY,
@@ -511,13 +529,18 @@ $operationOwners=mp_pool_preflight_snapshot($pdo);
 t('pool preflight SQL: foreign customer operation authority prevents house rollback',
     mp_pool_preflight_decide($operationOwners,'single')['ok']===false && $operationOwners['foreign_owner_rows']>0);
 $pdo->exec('DELETE FROM customer_device_operations');
-foreach (['customer_security_orders', 'customer_security_installations', 'customer_security_agent_locks'] as $securityTable) {
+foreach (['customer_security_orders', 'customer_security_installations', 'customer_security_agent_locks',
+    'customer_benefit_owner_requests', 'customer_benefit_protection_events', 'customer_benefit_protection_intents',
+    'customer_physical_binding_aliases', 'customer_physical_bindings', 'customer_physical_observations',
+    'customer_security_order_association_assertions', 'customer_security_order_associations'] as $securityTable) {
     $pdo->exec("INSERT INTO $securityTable (id,tenant_id) VALUES (1,2)");
     $securityOwners = mp_pool_preflight_snapshot($pdo);
     t('pool preflight SQL: retained foreign security authority prevents house rollback: ' . $securityTable,
         mp_pool_preflight_decide($securityOwners, 'single')['ok'] === false
         && $securityOwners['foreign_owner_rows'] > 0);
     $pdo->exec("DELETE FROM $securityTable");
+    t('pool preflight SQL: removing the foreign security row restores the house baseline: ' . $securityTable,
+        mp_pool_preflight_snapshot($pdo) === $houseSnapshot);
 }
 foreach (['customer_subject_access', 'customer_subject_access_events', 'agent_auto_updates', 'customer_device_access'] as $accessTable) {
     $pdo->exec("INSERT INTO $accessTable (id,tenant_id) VALUES (1,2)");
