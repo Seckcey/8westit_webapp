@@ -3,6 +3,58 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
+// Re-enter this existing fixture as a barriered recovery/ordinary-dispatch child (synthetic DB only).
+if (in_array($argv[3] ?? '', ['inactive-recovery', 'inactive-dispatch'], true)) {
+    $fixtureRoot = realpath((string)getenv('MILEPOST_MANAGED_CUSTOMER_TEST_FIXTURE'));
+    $tempRoot = realpath(sys_get_temp_dir());
+    if ($fixtureRoot === false || $tempRoot === false
+        || !str_starts_with($fixtureRoot, $tempRoot . DIRECTORY_SEPARATOR)
+        || !str_starts_with(basename($fixtureRoot), 'milepost-managed-customer-mysql-test-')) exit(2);
+    require_once $fixtureRoot . '/portal/lib/managed_customer_operator.php';
+    try {
+        $database = db();
+        $database->exec('SET SESSION innodb_lock_wait_timeout=5');
+        $scenario = (string)$argv[1]; $workerId = (int)$argv[2];
+        if (preg_match('/^[a-z][a-z0-9_]{0,31}$/D', $scenario) !== 1 || !in_array($workerId,[1,2],true)) exit(2);
+        $expected = json_decode($argv[4], true, 8, JSON_THROW_ON_ERROR);
+        $log = (string)$argv[5];
+        if (realpath(dirname($log)) !== $fixtureRoot . '/runtime' || !str_starts_with(basename($log),'delivery-')) exit(2);
+        $database->prepare('INSERT INTO managed_customer_test_barrier_ready(scenario,worker_id) VALUES(?,?)')
+            ->execute([$scenario,$workerId]);
+        $barrier=$database->prepare('SELECT released FROM managed_customer_test_barriers WHERE scenario=?');
+        $deadline=microtime(true)+15;
+        do {
+            $barrier->execute([$scenario]); if((int)$barrier->fetchColumn()===1) break;
+            if(microtime(true)>$deadline) throw new RuntimeException('barrier timeout');
+            usleep(20000);
+        } while(true);
+        $CONFIG['managed_customer_dispatch']['tenant_slugs']=['8west'];
+        $CONFIG['managed_customer_dispatch']['customer_ids']=$argv[3]==='inactive-dispatch' ? [$expected['customer_id']] : [];
+        $sender=static function (string $raw, ?string &$error, ?int &$status) use($log,$expected): bool {
+            if(hash('sha256',$raw)!==$expected['payload_sha256']) throw new RuntimeException('changed body');
+            if(file_put_contents($log, $expected['event_id']."\n", FILE_APPEND|LOCK_EX)===false) throw new RuntimeException('log failed');
+            $status=200; return true;
+        };
+        try {
+            if ($argv[3] === 'inactive-dispatch') {
+                $result=tenant_scope(1, static fn(): array => mp_managed_customer_dispatch_due($database,10,$sender));
+            } else {
+                $confirmation=mp_managed_customer_operator_confirmation('deliver-inactive-event','8west',
+                    (string)$expected['outbox_id'],$expected['event_id'],$expected['customer_id'],
+                    (string)$expected['source_version'],'inactive',$expected['display_name'],$expected['payload_sha256']);
+                $result=mp_managed_customer_operator_run([
+                    'operator.php','deliver-inactive-event','--tenant=8west',
+                    '--outbox-id='.$expected['outbox_id'],'--event-id='.$expected['event_id'],
+                    '--customer-id='.$expected['customer_id'],'--expected-version='.$expected['source_version'],
+                    '--expected-status=inactive','--expected-name='.$expected['display_name'],
+                    '--expected-payload-sha256='.$expected['payload_sha256'],'--mode=apply','--confirm='.$confirmation,
+                ],$database,$sender);
+            }
+        } catch(TenantLifecycleInvalid $error) { $result=['refused'=>true]; }
+        echo json_encode(['ok'=>true,'result'=>$result]), "\n"; exit(0);
+    } catch(Throwable $error) { fwrite(STDERR,"inactive worker failed\n"); exit(1); }
+}
+
 require_once __DIR__ . '/../../tools/deploy/managed_customer_outbox_migration_contract.php';
 require_once __DIR__ . '/../../tools/deploy/managed_customer_identity_outbox_migration_contract.php';
 
@@ -841,6 +893,80 @@ try {
         && $replayHeldTenantLock && $tenantStatusAfterReplay === 'active'
         && serialize($pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll()) === $replaySnapshot,
         'MySQL exact replay holds the active tenant row through send with zero outbox writes');
+
+    $managedMysqlStage = 'inactive_recovery';
+    $newInactive = static function (string $name) use ($pdo): array {
+        $id=mp_active_tenant_write($pdo,1,static fn(PDO $tx): int => mp_managed_customer_create_client($tx,1,$name));
+        $customer=(string)$pdo->query("SELECT suite_customer_id FROM clients WHERE id=$id")->fetchColumn();
+        $deleted=mp_active_tenant_write($pdo,1,static fn(PDO $tx): array => mp_managed_customer_delete_client($tx,1,$id));
+        if(($deleted['ok']??false)!==true) throw new RuntimeException('fixture deletion failed');
+        $pdo->exec("UPDATE managed_customer_outbox SET delivered_at=UTC_TIMESTAMP() WHERE source_version=1 AND suite_customer_id=".$pdo->quote($customer));
+        $row=$pdo->query('SELECT * FROM managed_customer_outbox WHERE source_version=2 AND suite_customer_id='.$pdo->quote($customer))->fetch();
+        return ['outbox_id'=>(int)$row['id'],'event_id'=>$row['event_id'],'customer_id'=>$customer,
+            'source_version'=>2,'status'=>'inactive','display_name'=>$name,'payload_sha256'=>hash('sha256',$row['payload_json'])];
+    };
+    $CONFIG['managed_customer_dispatch']['tenant_slugs']=['8west'];
+    $CONFIG['managed_customer_dispatch']['customer_ids']=[];
+    $CONFIG['managed_customer_dispatch']['tenant_wide_slugs']=[];
+    foreach (['inactive-recovery','inactive-dispatch'] as $competitor) {
+        $target=$newInactive('Synthetic Inactive Race '.$competitor);
+        mp_active_tenant_write($pdo,1,static fn(PDO $tx) => mp_managed_customer_enqueue(
+            $tx,1,'8west',$target['customer_id'],3,$target['display_name'],'active'));
+        $outboxId=$target['outbox_id'];
+        $others=serialize($pdo->query("SELECT * FROM managed_customer_outbox WHERE id<>$outboxId ORDER BY id")->fetchAll());
+        $log=$runtimeDir.'/delivery-inactive-'.bin2hex(random_bytes(8)).'.log';file_put_contents($log,'');
+        $scenario=$competitor==='inactive-recovery'?'inactive_pair':'inactive_cron_pair';
+        $pair=managed_mysql_run_locked_pair($pdo,$locker,$schema,$scenario,__FILE__,
+            ['inactive-recovery',json_encode($target),$log],[$competitor,json_encode($target),$log],$workerEnvironment);
+        $lines=file($log,FILE_IGNORE_NEW_LINES|FILE_SKIP_EMPTY_LINES);
+        $delivered=$pdo->query("SELECT delivered_at FROM managed_customer_outbox WHERE id=$outboxId")->fetchColumn();
+        managed_mysql_check(count($pair)===2 && count($lines)===1 && $delivered!==null
+            && serialize($pdo->query("SELECT * FROM managed_customer_outbox WHERE id<>$outboxId ORDER BY id")->fetchAll())===$others,
+            'MySQL inactive recovery races '.$competitor.' under actual locks: one committed send, future active/unrelated rows untouched');
+    }
+    $target=$newInactive('Synthetic Inactive Failure'); $outboxId=$target['outbox_id'];
+    $calls=0;
+    $failedSender=static function(string $raw,?string &$error,?int &$status) use(&$calls):bool {
+        $calls++;$error='transport_error';$status=0;return false;
+    };
+    $failed=mp_managed_customer_deliver_inactive_event($pdo,1,'8west',$target,false,$failedSender);
+    $failedRow=$pdo->query("SELECT * FROM managed_customer_outbox WHERE id=$outboxId")->fetch();
+    managed_mysql_check($calls===1 && $failed['outcome_recorded']===true && $failed['delivered']===false
+        && (int)$failedRow['attempts']===1 && $failedRow['delivered_at']===null && $failedRow['dead_lettered_at']===null
+        && $failedRow['last_error']==='transport_error' && strtotime($failedRow['next_attempt_at'])>time(),
+        'MySQL inactive transport failure records existing backoff without resetting history or retrying');
+    $refused=managed_mysql_throws(static fn()=>mp_managed_customer_deliver_inactive_event($pdo,1,'8west',$target,false,$failedSender),TenantLifecycleInvalid::class);
+    managed_mysql_check($refused && $calls===1,'MySQL inactive retry before due time does not enter sender');
+    $pdo->exec("UPDATE managed_customer_outbox SET next_attempt_at='2000-01-01 00:00:00',attempts=max_attempts-1 WHERE id=$outboxId");
+    mp_managed_customer_deliver_inactive_event($pdo,1,'8west',$target,false,$failedSender);
+    $dead=$pdo->query("SELECT * FROM managed_customer_outbox WHERE id=$outboxId")->fetch();
+    managed_mysql_check($calls===2 && (int)$dead['attempts']===(int)$dead['max_attempts'] && $dead['dead_lettered_at']!==null,
+        'MySQL inactive final failed attempt uses existing dead-letter accounting');
+
+    $target=$newInactive('Synthetic Post Send Rollback'); $outboxId=$target['outbox_id'];
+    $snapshot=serialize($pdo->query("SELECT * FROM managed_customer_outbox WHERE id=$outboxId")->fetch());
+    $pdo->exec("CREATE TRIGGER inactive_result_fail BEFORE UPDATE ON managed_customer_outbox
+        FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic result write failure'");
+    $calls=0;
+    $unknown=mp_managed_customer_deliver_inactive_event($pdo,1,'8west',$target,false,
+        static function(string $raw,?string &$error,?int &$status)use(&$calls):bool{$calls++;$status=200;return true;});
+    $pdo->exec('DROP TRIGGER inactive_result_fail');
+    managed_mysql_check($calls===1 && $unknown['delivered']===null && $unknown['outcome_recorded']===null
+        && $unknown['delivery_error']==='delivery_outcome_unknown' && !$pdo->inTransaction()
+        && serialize($pdo->query("SELECT * FROM managed_customer_outbox WHERE id=$outboxId")->fetch())===$snapshot,
+        'MySQL failure after successful sender rolls back local writes but reports unknown, never rejection or automatic resend');
+
+    // A real InnoDB lock timeout must occur before sender entry and leave the original pending row intact.
+    $blocked=new PDO($serverDsn.';dbname='.$schema,$user,$password,$options);
+    $blocked->exec('SET SESSION innodb_lock_wait_timeout=1');
+    $locker->beginTransaction();$locker->query('SELECT status FROM tenants WHERE id=1 FOR UPDATE')->fetchColumn();
+    $calls=0;
+    try {
+        $timedOut=managed_mysql_throws(static fn()=>mp_managed_customer_deliver_inactive_event($blocked,1,'8west',$target,false,
+            static function(string $raw,?string &$error,?int &$status)use(&$calls):bool{$calls++;return true;}),PDOException::class);
+    } finally {if($locker->inTransaction())$locker->rollBack();}
+    managed_mysql_check($timedOut && $calls===0 && !$blocked->inTransaction(),
+        'MySQL tenant lock timeout before sending rolls back with zero sender entries and no automatic retry');
 
     $managedMysqlStage = 'rename_rollback';
     $pdo->exec("CREATE TRIGGER managed_customer_runtime_outbox_fail BEFORE INSERT ON managed_customer_outbox

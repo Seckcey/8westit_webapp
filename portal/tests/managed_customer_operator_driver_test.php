@@ -60,6 +60,8 @@ function mp_managed_customer_operator_run(array $argv): array {
     $scenario=(string)getenv('MP_MANAGED_CUSTOMER_OPERATOR_DRIVER_SCENARIO');
     if ($scenario==='throw') throw new RuntimeException('customer=secret internal failure');
     if ($scenario==='invalid') return ['exit_code'=>2,'payload'=>['ok'=>false,'error'=>'invalid_arguments']];
+    if ($scenario==='unknown') return ['exit_code'=>1,'payload'=>['ok'=>false,'operation'=>'deliver-inactive-event',
+        'delivered'=>null,'sender_entered'=>true,'outcome_recorded'=>null,'delivery_error'=>'delivery_outcome_unknown']];
     if ($scenario==='refused') return ['exit_code'=>1,'payload'=>['ok'=>false,'error'=>'operation_refused']];
     return ['exit_code'=>0,'payload'=>[
         'ok'=>true,'operation'=>'inspect','tenant_slug'=>'8west','found'=>false,'selector'=>'name',
@@ -90,6 +92,14 @@ $refused = run_operator_driver($driver, 'refused');
 operator_driver_check($refused['status'] === 1
     && $refused['output'] === '{"ok":false,"error":"operation_refused"}' . "\n",
     'lifecycle refusal is one fixed nonzero JSON result');
+
+$unknown = run_operator_driver($driver, 'unknown');
+$unknownPayload = json_decode($unknown['output'], true);
+operator_driver_check($unknown['status'] === 1 && is_array($unknownPayload)
+    && $unknownPayload['delivered'] === null && $unknownPayload['sender_entered'] === true
+    && $unknownPayload['outcome_recorded'] === null
+    && $unknownPayload['delivery_error'] === 'delivery_outcome_unknown',
+    'entrypoint preserves an unknown delivery receipt and nonzero exit instead of claiming refusal');
 
 $thrown = run_operator_driver($driver, 'throw');
 $outputThrown = run_operator_driver($driver, 'output_throw');

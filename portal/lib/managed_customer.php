@@ -1128,6 +1128,145 @@ function mp_managed_customer_post(string $rawBody, ?string &$error = null, ?int 
     return $error === null;
 }
 
+/** Send and record one already-locked candidate; callers retain their routing and transaction rules. */
+function mp_managed_customer_deliver_locked(PDO $transactionPdo, int $tenantId, array $row, callable $sender): array
+{
+    $error = null;
+    $httpStatus = null;
+    if ($sender((string)$row['payload_json'], $error, $httpStatus)) {
+        tenant_query(
+            $transactionPdo,
+            "UPDATE managed_customer_outbox
+                SET delivered_at = ?, last_error = '', last_http_status = ?
+              WHERE id = ? AND tenant_id = ? AND delivered_at IS NULL",
+            [gmdate('Y-m-d H:i:s'), $httpStatus, (int)$row['id'], $tenantId],
+            $tenantId
+        );
+        return ['sent' => true, 'dead' => false];
+    }
+
+    $attempts = (int)$row['attempts'] + 1;
+    $dead = $attempts >= (int)$row['max_attempts'];
+    $next = gmdate('Y-m-d H:i:s', time() + mp_managed_customer_backoff_seconds($attempts));
+    tenant_query(
+        $transactionPdo,
+        'UPDATE managed_customer_outbox
+            SET attempts = ?, last_error = ?, last_http_status = ?, next_attempt_at = ?,
+                dead_lettered_at = ?
+          WHERE id = ? AND tenant_id = ? AND delivered_at IS NULL AND dead_lettered_at IS NULL',
+        [
+            $attempts,
+            mb_substr((string)($error ?? 'delivery_failed'), 0, 64),
+            $httpStatus,
+            $next,
+            $dead ? gmdate('Y-m-d H:i:s') : null,
+            (int)$row['id'],
+            $tenantId,
+        ],
+        $tenantId
+    );
+    return ['sent' => false, 'dead' => $dead];
+}
+
+/** Exact pending inactive selection, repeated under the tenant/outbox locks before any send. */
+function mp_managed_customer_inactive_candidate(
+    PDO $pdo, int $tenantId, string $tenantSlug, array $expected, bool $locked
+): array {
+    if (tenant_require() !== $tenantId || !mp_managed_customer_dispatch_enabled()
+        || !hash_equals($tenantSlug, mp_managed_customer_active_tenant_slug($pdo, $tenantId))) {
+        throw new TenantLifecycleInvalid('inactive delivery provider unavailable');
+    }
+    $allowlists = mp_managed_customer_dispatch_allowlists_required();
+    if (!in_array($tenantSlug, $allowlists['tenant_slugs'], true)) {
+        throw new TenantLifecycleInvalid('inactive delivery requires the primary provider allowlist');
+    }
+    $query = tenant_prepare(
+        $pdo,
+        'SELECT o.* FROM managed_customer_outbox o
+             WHERE o.id = ? AND o.tenant_id = ? AND o.event_id = ? AND o.suite_customer_id = ?
+               AND o.source_version = ? AND o.status = ? AND o.delivered_at IS NULL
+               AND o.dead_lettered_at IS NULL AND o.next_attempt_at <= ? AND o.attempts < o.max_attempts
+               AND NOT EXISTS (SELECT 1 FROM managed_customer_outbox prior
+                    WHERE prior.tenant_id = ? AND prior.suite_customer_id = o.suite_customer_id
+                      AND prior.source_version < o.source_version AND prior.delivered_at IS NULL)'
+            . ($locked && (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite' ? ' FOR UPDATE' : ''),
+        $tenantId
+    );
+    $query->execute([$expected['outbox_id'], $tenantId, $expected['event_id'], $expected['customer_id'],
+        $expected['source_version'], 'inactive', gmdate('Y-m-d H:i:s'), $tenantId]);
+    $row = $query->fetch();
+    if (!is_array($row)) throw new TenantLifecycleInvalid('inactive delivery candidate unavailable');
+    $event = mp_managed_customer_event_from_outbox_row($row, $tenantId, $tenantSlug);
+    if ((int)$row['id'] !== $expected['outbox_id']
+        || !hash_equals($expected['event_id'], (string)$event['event_id'])
+        || !hash_equals($expected['customer_id'], (string)$event['customer_id'])
+        || $expected['source_version'] !== (int)$event['source_version']
+        || $event['status'] !== 'inactive'
+        || !hash_equals($expected['display_name'], (string)$event['display_name'])
+        || !hash_equals($expected['payload_sha256'], hash('sha256', (string)$row['payload_json']))) {
+        throw new TenantLifecycleInvalid('inactive delivery expectation changed');
+    }
+    return $row;
+}
+
+/**
+ * Operator-only authority for one explicitly confirmed inactive event, never a cron route.
+ * Own the commit boundary, enter the sender at most once, and never retry an uncertain outcome.
+ */
+function mp_managed_customer_deliver_inactive_event(
+    PDO $pdo, int $tenantId, string $tenantSlug, array $expected, bool $plan, ?callable $sender = null
+): array {
+    if ($pdo->inTransaction()) {
+        throw new TenantLifecycleInvalid('inactive delivery must own its transaction');
+    }
+    if (!is_int($expected['outbox_id'] ?? null) || $expected['outbox_id'] <= 0
+        || !mp_managed_customer_uuidv4_valid($expected['event_id'] ?? '')
+        || !mp_managed_customer_uuidv4_valid($expected['customer_id'] ?? '')
+        || !is_int($expected['source_version'] ?? null) || $expected['source_version'] < 2
+        || ($expected['status'] ?? null) !== 'inactive'
+        || !mp_managed_customer_display_name_valid($expected['display_name'] ?? '')
+        || !is_string($expected['payload_sha256'] ?? null)
+        || preg_match('/^[a-f0-9]{64}$/D', $expected['payload_sha256']) !== 1) {
+        throw new TenantLifecycleInvalid('invalid inactive delivery expectation');
+    }
+    mp_managed_customer_inactive_candidate($pdo, $tenantId, $tenantSlug, $expected, false);
+    $sender ??= static function (string $rawBody, ?string &$error, ?int &$httpStatus): bool {
+        return mp_managed_customer_post($rawBody, $error, $httpStatus);
+    };
+    $senderEntered = false;
+    $deliveryError = null;
+    $deliveryHttp = null;
+    $trackedSender = static function (string $rawBody, ?string &$error, ?int &$httpStatus) use (
+        $sender, &$senderEntered, &$deliveryError, &$deliveryHttp
+    ): bool {
+        $senderEntered = true; // This records function entry, not proof that an HTTP request began.
+        $sent = $sender($rawBody, $error, $httpStatus);
+        $deliveryError = $error;
+        $deliveryHttp = $httpStatus;
+        return $sent;
+    };
+    try {
+        $result = mp_active_tenant_write($pdo, $tenantId, static function (PDO $transactionPdo) use (
+            $tenantId, $tenantSlug, $expected, $plan, $trackedSender
+        ): array {
+            $row = mp_managed_customer_inactive_candidate($transactionPdo, $tenantId, $tenantSlug, $expected, true);
+            mp_managed_customer_prove_tenant_wide_lineage($transactionPdo, $tenantId, $tenantSlug, $row);
+            if ($plan) return ['eligible' => true];
+            return mp_managed_customer_deliver_locked($transactionPdo, $tenantId, $row, $trackedSender);
+        });
+    } catch (Throwable $error) {
+        if (!$senderEntered) throw $error;
+        // The receiver may have committed even when our transaction/sender/commit threw. No resend.
+        return ['delivered' => null, 'outcome_recorded' => null, 'sender_entered' => true,
+            'delivery_error' => 'delivery_outcome_unknown', 'http_status' => null];
+    }
+    if ($plan) return $result;
+    $safeError = $result['sent'] ? null : (string)($deliveryError ?? 'delivery_failed');
+    if ($safeError !== null && preg_match('/^[a-z0-9_]{1,64}$/D', $safeError) !== 1) $safeError = 'delivery_failed';
+    return ['delivered' => $result['sent'], 'outcome_recorded' => true, 'sender_entered' => $senderEntered,
+        'delivery_error' => $safeError, 'http_status' => $deliveryHttp === null ? null : max(0, min(999, $deliveryHttp))];
+}
+
 /**
  * Drain due rows for the bound tenant. The earliest undelivered version for each customer is the
  * only eligible row, so an inactive event can never overtake its active predecessor.
@@ -1279,41 +1418,7 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
                     );
                 }
 
-                $error = null;
-                $httpStatus = null;
-                if ($sender((string)$row['payload_json'], $error, $httpStatus)) {
-                    tenant_query(
-                        $transactionPdo,
-                        "UPDATE managed_customer_outbox
-                            SET delivered_at = ?, last_error = '', last_http_status = ?
-                          WHERE id = ? AND tenant_id = ? AND delivered_at IS NULL",
-                        [gmdate('Y-m-d H:i:s'), $httpStatus, (int)$row['id'], $tenantId],
-                        $tenantId
-                    );
-                    return ['sent' => true, 'dead' => false];
-                }
-
-                $attempts = (int)$row['attempts'] + 1;
-                $dead = $attempts >= (int)$row['max_attempts'];
-                $next = gmdate('Y-m-d H:i:s', time() + mp_managed_customer_backoff_seconds($attempts));
-                tenant_query(
-                    $transactionPdo,
-                    'UPDATE managed_customer_outbox
-                        SET attempts = ?, last_error = ?, last_http_status = ?, next_attempt_at = ?,
-                            dead_lettered_at = ?
-                      WHERE id = ? AND tenant_id = ? AND delivered_at IS NULL AND dead_lettered_at IS NULL',
-                    [
-                        $attempts,
-                        mb_substr((string)($error ?? 'delivery_failed'), 0, 64),
-                        $httpStatus,
-                        $next,
-                        $dead ? gmdate('Y-m-d H:i:s') : null,
-                        (int)$row['id'],
-                        $tenantId,
-                    ],
-                    $tenantId
-                );
-                return ['sent' => false, 'dead' => $dead];
+                return mp_managed_customer_deliver_locked($transactionPdo, $tenantId, $row, $sender);
             }
         );
         if ($outcome === null) continue;

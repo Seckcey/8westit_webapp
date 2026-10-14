@@ -76,7 +76,24 @@ if (!function_exists('mb_substr')) {
 require_once $libDir . DIRECTORY_SEPARATOR . 'managed_customer_operator.php';
 require_once $libDir . DIRECTORY_SEPARATOR . 'managed_customer_web_onboarding.php';
 
-$pdo = new PDO('sqlite::memory:', null, null, [
+class InactiveDeliveryFixturePDO extends PDO
+{
+    public string $commitFault = '';
+    public ?Closure $onBegin = null;
+    public function beginTransaction(): bool
+    {
+        if ($this->onBegin !== null) { $hook=$this->onBegin; $this->onBegin=null; $hook(); }
+        return parent::beginTransaction();
+    }
+    public function commit(): bool
+    {
+        if ($this->commitFault === 'before') throw new RuntimeException('synthetic commit failure');
+        $committed = parent::commit();
+        if ($this->commitFault === 'after') throw new RuntimeException('synthetic lost commit acknowledgement');
+        return $committed;
+    }
+}
+$pdo = new InactiveDeliveryFixturePDO('sqlite::memory:', null, null, [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
     PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
 ]);
@@ -637,6 +654,140 @@ operator_check($failedReplay['exit_code'] === 1
     && strlen($failedOutput) <= MP_MANAGED_CUSTOMER_OPERATOR_MAX_OUTPUT_BYTES
     && serialize($pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll()) === $beforeReplay,
     'failed replay output is bounded and sanitizes sender detail while keeping outbox byte-for-byte unchanged');
+
+// One original inactive event through the real operator, with a synthetic excluded customer.
+$makeInactive = static function (string $name) use ($pdo): array {
+    return tenant_scope(1, static function () use ($pdo, $name): array {
+        $id = mp_active_tenant_write($pdo, 1,
+            static fn(PDO $tx): int => mp_managed_customer_create_client($tx, 1, $name));
+        $customer = (string)$pdo->query("SELECT suite_customer_id FROM clients WHERE id=$id")->fetchColumn();
+        $deleted = mp_active_tenant_write($pdo, 1,
+            static fn(PDO $tx): array => mp_managed_customer_delete_client($tx, 1, $id));
+        if (($deleted['ok'] ?? false) !== true) throw new RuntimeException('synthetic deletion failed');
+        $pdo->exec("UPDATE managed_customer_outbox SET delivered_at='2026-08-27 00:00:00' WHERE source_version=1"
+            . ' AND suite_customer_id=' . $pdo->quote($customer));
+        return $pdo->query('SELECT * FROM managed_customer_outbox WHERE source_version=2 AND suite_customer_id='
+            . $pdo->quote($customer))->fetch();
+    });
+};
+$inactive = $makeInactive('Synthetic Retired Customer');
+$inactiveId = (int)$inactive['id'];
+$inactiveCustomer = (string)$inactive['suite_customer_id'];
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [];
+$CONFIG['managed_customer_dispatch']['tenant_wide_slugs'] = [];
+$inactiveOptions = [
+    'tenant'=>'8west', 'outbox-id'=>(string)$inactiveId, 'event-id'=>$inactive['event_id'],
+    'customer-id'=>$inactiveCustomer, 'expected-version'=>'2', 'expected-status'=>'inactive',
+    'expected-name'=>'Synthetic Retired Customer', 'expected-payload-sha256'=>hash('sha256', $inactive['payload_json']),
+];
+$inactiveRun = static function (array $options, ?callable $sender = null) use ($pdo): array {
+    $args = ['operator.php', 'deliver-inactive-event'];
+    foreach ($options as $key=>$value) $args[] = '--' . $key . '=' . $value;
+    return mp_managed_customer_operator_run($args, $pdo, $sender);
+};
+$snapshot = static fn(): string => serialize($pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll());
+$sendCount = 0;
+$inactiveSender = static function (string $raw, ?string &$error, ?int &$status) use (&$sendCount, $inactive): bool {
+    $sendCount++;
+    if ($raw !== $inactive['payload_json']) throw new RuntimeException('changed frozen body');
+    $status = 200;
+    return true;
+};
+$beforeInactive = $snapshot();
+$plan = $inactiveRun($inactiveOptions + ['mode'=>'plan'], $inactiveSender);
+operator_check($plan['exit_code'] === 0 && $plan['payload']['eligible'] === true
+    && $sendCount === 0 && $snapshot() === $beforeInactive,
+    'exact inactive plan validates the excluded customer with no sender or outbox writes');
+$confirmed = $inactiveOptions + ['mode'=>'apply', 'confirm'=>$plan['payload']['confirmation_required'] ?? 'missing'];
+$badConfirmation = $confirmed; $badConfirmation['confirm'] .= ' changed';
+operator_check($inactiveRun($badConfirmation, $inactiveSender)['exit_code'] === 2 && $sendCount === 0,
+    'inactive apply requires the complete exact tuple and raw digest confirmation');
+foreach (['tenant'=>'other', 'outbox-id'=>'4294967295', 'event-id'=>mp_managed_customer_uuidv4(),
+    'customer-id'=>mp_managed_customer_uuidv4(), 'expected-version'=>'3', 'expected-status'=>'active',
+    'expected-name'=>'synthetic retired customer', 'expected-payload-sha256'=>str_repeat('0',64)] as $key=>$value) {
+    $changed = $inactiveOptions; $changed[$key]=$value;
+    operator_check($inactiveRun($changed + ['mode'=>'plan'], $inactiveSender)['exit_code'] !== 0
+        && $sendCount === 0 && $snapshot() === $beforeInactive, 'inactive expectation refuses changed ' . $key);
+}
+$CONFIG['managed_customer_dispatch']['enabled'] = false;
+operator_check($inactiveRun($inactiveOptions + ['mode'=>'plan'])['exit_code'] === 1, 'inactive plan honors master off');
+$CONFIG['managed_customer_dispatch']['enabled'] = true;
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = [];
+operator_check($inactiveRun($inactiveOptions + ['mode'=>'plan'])['exit_code'] === 1, 'inactive plan requires primary provider admission');
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
+$pdo->exec("UPDATE tenants SET status='suspended' WHERE id=1");
+operator_check($inactiveRun($inactiveOptions + ['mode'=>'plan'])['exit_code'] === 1, 'inactive plan refuses suspended actual tenant');
+$pdo->exec("UPDATE tenants SET status='active' WHERE id=1");
+$pdo->beginTransaction();
+$nested = $inactiveRun($confirmed, $inactiveSender);
+operator_check($nested['exit_code'] === 1 && $sendCount === 0 && $pdo->inTransaction(),
+    'inactive apply refuses caller-owned transaction without sending or committing caller work');
+$pdo->rollBack();
+foreach (["next_attempt_at='2999-01-01 00:00:00'", "dead_lettered_at='2026-08-27 00:00:00'", 'attempts=max_attempts'] as $state) {
+    $pdo->exec("UPDATE managed_customer_outbox SET $state WHERE id=$inactiveId");
+    operator_check($inactiveRun($inactiveOptions + ['mode'=>'plan'])['exit_code'] === 1 && $sendCount === 0,
+        'inactive operator preserves due, dead-letter and attempt-limit predicate: ' . $state);
+    $pdo->exec("UPDATE managed_customer_outbox SET next_attempt_at='2000-01-01 00:00:00', dead_lettered_at=NULL, attempts=0 WHERE id=$inactiveId");
+}
+foreach (['master','provider','payload'] as $drift) {
+    $pdo->onBegin=static function () use($pdo,$drift,$inactiveId): void {
+        global $CONFIG;
+        if($drift==='master') $CONFIG['managed_customer_dispatch']['enabled']=false;
+        elseif($drift==='provider') $CONFIG['managed_customer_dispatch']['tenant_slugs']=[];
+        else $pdo->exec("UPDATE managed_customer_outbox SET payload_json=payload_json || ' ' WHERE id=$inactiveId");
+    };
+    operator_check($inactiveRun($confirmed,$inactiveSender)['exit_code']===1 && $sendCount===0,
+        'inactive locked recheck catches '.$drift.' drift after initial selection without sending');
+    $CONFIG['managed_customer_dispatch']['enabled']=true;
+    $CONFIG['managed_customer_dispatch']['tenant_slugs']=['8west'];
+    $pdo->prepare('UPDATE managed_customer_outbox SET payload_json=? WHERE id=?')->execute([$inactive['payload_json'],$inactiveId]);
+}
+// Break lineage in committed synthetic state, then restore it without touching production.
+$pdo->exec('UPDATE managed_customer_outbox SET delivered_at=NULL WHERE source_version=1 AND suite_customer_id='
+    . $pdo->quote($inactiveCustomer));
+operator_check($inactiveRun($inactiveOptions + ['mode'=>'plan'])['exit_code'] === 1 && $sendCount === 0,
+    'inactive candidate cannot overtake its undelivered original active predecessor');
+$pdo->exec("UPDATE managed_customer_outbox SET delivered_at='2026-08-27 00:00:00' WHERE source_version=1 AND suite_customer_id="
+    . $pdo->quote($inactiveCustomer));
+// Future active and all other rows must remain outside this exact operator invocation.
+tenant_scope(1, static fn() => mp_active_tenant_write($pdo,1,
+    static fn(PDO $tx) => mp_managed_customer_enqueue($tx,1,'8west',$inactiveCustomer,3,
+        'Synthetic Retired Customer','active')));
+$otherBefore = serialize($pdo->query("SELECT * FROM managed_customer_outbox WHERE id<>$inactiveId ORDER BY id")->fetchAll());
+$applied = $inactiveRun($confirmed, $inactiveSender);
+operator_check($applied['exit_code'] === 0 && $applied['payload']['delivered'] === true
+    && $applied['payload']['outcome_recorded'] === true && $sendCount === 1
+    && $pdo->query("SELECT delivered_at FROM managed_customer_outbox WHERE id=$inactiveId")->fetchColumn() !== null
+    && serialize($pdo->query("SELECT * FROM managed_customer_outbox WHERE id<>$inactiveId ORDER BY id")->fetchAll()) === $otherBefore
+    && $CONFIG['managed_customer_dispatch']['customer_ids'] === [],
+    'inactive apply sends original bytes once and changes only its delivery metadata, not routes or future active');
+operator_check($inactiveRun($confirmed, $inactiveSender)['exit_code'] === 1 && $sendCount === 1,
+    'a committed delivered event cannot be resent through pending inactive recovery');
+
+foreach (['before','after','sender'] as $fault) {
+    $faultRow = $makeInactive('Synthetic Unknown ' . $fault);
+    $faultOptions = $inactiveOptions;
+    $faultOptions['outbox-id']=(string)$faultRow['id']; $faultOptions['event-id']=$faultRow['event_id'];
+    $faultOptions['customer-id']=$faultRow['suite_customer_id']; $faultOptions['expected-name']='Synthetic Unknown ' . $fault;
+    $faultOptions['expected-payload-sha256']=hash('sha256',$faultRow['payload_json']);
+    $faultPlan=$inactiveRun($faultOptions + ['mode'=>'plan']);
+    $calls=0;
+    $pdo->commitFault=$fault === 'sender' ? '' : $fault;
+    $unknown=$inactiveRun($faultOptions + ['mode'=>'apply','confirm'=>$faultPlan['payload']['confirmation_required']],
+        static function (string $raw, ?string &$error, ?int &$status) use (&$calls,$fault): bool {
+            $calls++; if($fault==='sender') throw new RuntimeException('private transport detail');
+            $status=200; return true;
+        });
+    $pdo->commitFault='';
+    $persisted=$pdo->query('SELECT delivered_at FROM managed_customer_outbox WHERE id='.(int)$faultRow['id'])->fetchColumn();
+    operator_check($unknown['exit_code'] === 1 && $calls === 1
+        && $unknown['payload']['delivered'] === null && $unknown['payload']['outcome_recorded'] === null
+        && $unknown['payload']['sender_entered'] === true
+        && $unknown['payload']['delivery_error'] === 'delivery_outcome_unknown'
+        && !str_contains(mp_managed_customer_operator_output($unknown['payload']), 'private')
+        && (($persisted !== null) === ($fault === 'after')) && !$pdo->inTransaction(),
+        'inactive ' . $fault . ' failure after sender entry is unknown with no automatic resend');
+}
 
 $invalidShape = mp_managed_customer_operator_run(
     ['operator.php', 'inspect', '--tenant=8west', '--tenant=other', '--name=8 West IT'],
