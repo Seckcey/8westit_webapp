@@ -230,6 +230,13 @@ $p->exec('DROP TRIGGER cbor_retained');
 $snapshot = cbeam_migration_snapshot($p, $schema);
 cbea_check($snapshot['recovery_state'] === 'DRIFT' && !$snapshot['prerequisites_ok'], 'a drifted parent ledger is a prerequisite failure, never S2');
 $p->exec((string)$retained);
+// After the ALTER cycle MySQL reports the other CHECK literals as ascii, not the measured utf8mb4, and the strict
+// catalog rightly refuses that (A156). Before any data, rebuild only the disposable table and its three guards from
+// the exact payload through the same protected S0 -> S2 applier; the catalog is never normalized.
+$p->exec('DROP TABLE customer_benefit_employee_attributions');
+cbea_check(cbeam_migration_snapshot($p, $schema)['recovery_state'] === 'S0', 'the empty disposable attribution table and its guards are dropped back to S0');
+$rebuilt = cbeam_apply_statements($p, $schema, $statements);
+cbea_check($rebuilt['post']['schema_ok'] && $rebuilt['post']['row_count'] === 0, 'the protected applier rebuilds the exact empty table and three guards');
 cbea_check(cbeam_migration_snapshot($p, $schema)['schema_ok'], 'exact attribution schema restored in the disposable fixture');
 cbea_check(in_array('customer_benefit_employee_attributions', tenant_scoped_tables(), true)
     && cbea_denied(fn() => tenant_query($p, 'SELECT COUNT(*) FROM customer_benefit_employee_attributions', [])),
