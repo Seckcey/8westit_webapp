@@ -84,6 +84,15 @@ foreach (['duplicate key' => str_replace('{"version":1,', '{"version":1,"version
     'unknown action' => str_replace('"resolve"', '"install"', $p1)] as $name => $bad) {
     benefit_refused(fn() => mp_cbp_bridge_request($bad), 'invalid_request', 'the bridge refuses ' . $name);
 }
+// replacement-read: the closed, read-only fifth action names the ORIGINAL key and the NEW binding digest only.
+$rr = str_replace('"}', '","new_device_identity_sha256":"' . str_repeat('c', 64) . '"}', str_replace('"resolve"', '"replacement-read"', $p1));
+benefit_check(mp_cbp_bridge_request($rr)['new_device_identity_sha256'] === str_repeat('c', 64), 'replacement-read is one closed canonical body');
+foreach (['uppercase digest' => str_replace(str_repeat('c', 64), str_repeat('C', 64), $rr), 'short digest' => str_replace(str_repeat('c', 64), str_repeat('c', 63), $rr),
+    'numeric digest' => str_replace('"' . str_repeat('c', 64) . '"', '1', $rr), 'missing digest' => str_replace('"resolve"', '"replacement-read"', $p1),
+    'a lease' => str_replace('"}', '","lease_expires_at":1}', $rr), 'reordered keys' => str_replace('"allocation_request_key":"0123456789abcdef0123456789abcdef","new_device',
+        '"new_device', str_replace('"}', '","allocation_request_key":"0123456789abcdef0123456789abcdef"}', $rr))] as $name => $bad) {
+    benefit_refused(fn() => mp_cbp_bridge_request($bad), 'invalid_request', 'replacement-read refuses ' . $name);
+}
 benefit_check(mp_cbp_config(['enabled' => false]) === ['admission' => false, 'bridge_key' => null, 'gateway' => null], 'the default configures nothing');
 $bridgeOnly = mp_cbp_config(['enabled' => false, 'bridge_key' => str_repeat('ab', 32), 'gateway' => ['origin' => '', 'key_id' => '', 'secret' => '']]);
 benefit_check($bridgeOnly['admission'] === false && strlen((string)$bridgeOnly['bridge_key']) === 32 && $bridgeOnly['gateway'] === null,
@@ -329,6 +338,12 @@ benefit_refused(fn() => $offDispatch($start($intentC, time() + 50)), 'new_admiss
 benefit_refused(fn() => mp_cbp_bridge_start($pdo, $intentC, json_decode($start($intentC, time() + 50), true), time()), 'new_admission_off',
     'admission off: the last check inside bd_deploy_create refuses a start that raced the switch');
 benefit_check(benefit_count($pdo, 'jobs') === $jobs, 'admission off created no job');
+// Without the relationship table there is no relationship: replacement-read is definitive not_found and writes nothing.
+$replacementRead = json_encode(['version' => 1, 'action' => 'replacement-read', 'tenant_key' => '8west', 'customer_id' => $uuid,
+    'allocation_request_key' => $intentA['allocation_request_key'], 'new_device_identity_sha256' => str_repeat('c', 64)], JSON_UNESCAPED_SLASHES);
+$history = benefit_count($pdo, 'customer_benefit_protection_intents');
+benefit_refused(fn() => $offDispatch($replacementRead), 'not_found', 'admission off, no relationship table: replacement-read is not found');
+benefit_check(benefit_count($pdo, 'customer_benefit_protection_intents') === $history && benefit_count($pdo, 'jobs') === $jobs, 'replacement-read wrote nothing');
 $CONFIG['customer_protection']['enabled'] = true;
 
 // 4f. Claim and delivery carry the benefit binding without touching the agent payload.

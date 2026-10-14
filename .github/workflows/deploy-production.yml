@@ -87,6 +87,7 @@ on:
           - customer_security_orders
           - customer_benefit_protection
           - customer_security_order_associations
+          - customer_protection_replacements
           - repair_reconciliation
           - alert_ignores
           - central_devices

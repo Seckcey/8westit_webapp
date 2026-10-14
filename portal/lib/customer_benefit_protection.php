@@ -21,6 +21,7 @@ declare(strict_types=1);
  */
 require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/security_gateway.php';
+require_once __DIR__ . '/customer_protection_replacements.php';
 
 const MP_CBP_BINDING_NAMESPACE = 'milepost-physical-binding-v1';
 const MP_CBP_CONTEXT = 'milepost-customer-protection-v1';
@@ -41,6 +42,8 @@ const MP_CBP_ACTION_KEYS = [
     'start' => ['version', 'action', 'tenant_key', 'customer_id', 'allocation_request_key', 'allocation_id',
         'protection_resource_id', 'device_identity_sha256', 'request_sha256', 'allocation_revision', 'lease_expires_at',
         'intent_revision'],
+    // Read-only: one original-unit relationship of the ORIGINAL key to the NEW computer's binding digest.
+    'replacement-read' => ['version', 'action', 'tenant_key', 'customer_id', 'allocation_request_key', 'new_device_identity_sha256'],
 ];
 
 final class MpCbpRefused extends RuntimeException
@@ -722,6 +725,10 @@ function mp_cbp_bridge_request(string $body): array
         }
         if (!mp_cbp_uint64($r['allocation_revision']) || !mp_cbp_uint64($r['intent_revision'])) throw new MpCbpRefused('invalid_request', 400);
     }
+    if ($r['action'] === 'replacement-read' && (!is_string($r['new_device_identity_sha256'])
+        || preg_match('/^[a-f0-9]{64}$/D', $r['new_device_identity_sha256']) !== 1)) {
+        throw new MpCbpRefused('invalid_request', 400);
+    }
     return $r;
 }
 
@@ -753,7 +760,8 @@ function mp_cbp_projection(array $row, ?array $deployment): array
 /**
  * Dispatch one authenticated bridge request inside the bound 8west tenant. resolve and read answer
  * for every recorded request by its original key, with admission on or off. start is a NEW
- * effect: refused while admission is off, and nothing is created.
+ * effect: refused while admission is off, and nothing is created. replacement-read reads one
+ * original-unit relationship of this original key, with admission on or off, and writes nothing.
  */
 function mp_cbp_bridge_dispatch(PDO $pdo, array $r, int $now, bool $admission): array
 {
@@ -764,6 +772,7 @@ function mp_cbp_bridge_dispatch(PDO $pdo, array $r, int $now, bool $admission): 
         'resolve' => mp_cbp_projection($row, null),
         'read' => mp_cbp_bridge_read($pdo, $row, $r, $now),
         'start' => $admission ? mp_cbp_bridge_start($pdo, $row, $r, $now) : throw new MpCbpRefused('new_admission_off'),
+        'replacement-read' => mp_cpr_bridge_read($pdo, $row, $r),
     };
 }
 

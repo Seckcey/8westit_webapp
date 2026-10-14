@@ -3,8 +3,8 @@
 Included protection under a trial or funded ID benefit conserves ONE monthly protection unit per
 physical PC, under the same verified original customer, supplier company mapping and
 subscription/product. A replacement closes only on fresh positive evidence that the old PC's
-protection was removed and the new PC is installed, licensed and current; no replacement source
-exists yet. No internal ID is a supplier-issued license, and none is called one.
+protection was removed and the new PC is installed, licensed and current (see "Replacing a
+computer"). No internal ID is a supplier-issued license, and none is called one.
 
 ## Configuration
 Milepost loads only `config/config.php` (copied from `config/config.sample.php`). Its
@@ -60,6 +60,41 @@ A new agent UID, a GUID change, serial shape/match/hash, endpoint disappearance 
 attestation, not hardware proof. A computer whose binding already carries a live Secure Plus
 commercial order is refused (`commercial_protection_exists`); nothing is written.
 
+## Replacing a computer (source only)
+A started original unit can move to a replacement computer only through the same reviewed install:
+- The customer's owner or administrator first states that the new computer is a different computer.
+- A current tenant admin or technician reviews that new computer's package, types
+  `INSTALL BITDEFENDER`, and names the computer it replaces (`replaces_agent_id`).
+- Milepost derives that computer's single started ORIGINAL intent from stored rows. It records the
+  new computer's intent with the unchanged install seam.
+- In one transaction it then writes an immutable `customer_protection_replacements` row and its
+  history row, and creates the new computer's one canonical job. The job carries the ORIGINAL
+  allocation and resource.
+
+No Gateway allocation, provider start, purchase or end fact is made. The existing start checks
+(admission, intent, alias, review window) run after their locks. A refusal writes no relationship
+and no job.
+
+- One relationship per original intent and per new intent. A replacement's own intent is not
+  replaced again in this slice.
+- The relationship must keep the same customer, ID tenant, member and company mapping, on a
+  different physical binding.
+- Admission off, another provider tenant or a customer without an ID tenant binding refuses a
+  replacement request; it is never silently treated as an ordinary install.
+
+The Gateway reads the relationship back over the bridge (`replacement-read`: original key plus the
+new binding digest, read-only, available with admission off). The unit moves only when the Gateway
+proves two things from a CURRENT authenticated supplier read:
+- the old computer's endpoint reports explicit `managedWithBest=false` and explicit `licensed=6`;
+- the new computer is installed, licensed and current.
+
+That read time is not an uninstall time. Anything missing, filtered, refused, stale or conflicting
+leaves the unit where it is, and both histories are kept.
+
+None of this is live acceptance. The staff page that renders the replacement choice is not part of
+this source slice. Whether the supplier returns that combination for a real uninstalled endpoint is
+unverified.
+
 ## Admission off and unknown results
 With admission off, the Gateway can still resolve and read every recorded request by its original
 key; every `start` is refused. A lost or uncertain Gateway or bridge response is recorded as
@@ -84,15 +119,20 @@ A sidecar or association is historical correlation only: never payment, fulfilme
 provider, installed or licensed proof.
 
 ## Protected migrations
-Both schemas ship only through the fixed protected migration catalog, after a verified backup:
+These schemas ship only through the fixed protected migration catalog, after a verified backup:
 - `customer_benefit_protection` (`portal/db/migrations/2026-10-15_customer_benefit_protection.sql`),
   confirmation `APPLY MILEPOST CUSTOMER BENEFIT PROTECTION MIGRATION`;
 - `customer_security_order_associations`
   (`portal/db/migrations/2026-10-18_customer_security_order_associations.sql`), confirmation
-  `APPLY MILEPOST CUSTOMER SECURITY ORDER ASSOCIATIONS MIGRATION`.
+  `APPLY MILEPOST CUSTOMER SECURITY ORDER ASSOCIATIONS MIGRATION`;
+- `customer_protection_replacements`
+  (`portal/db/migrations/2026-10-19_customer_protection_replacements.sql`), confirmation
+  `APPLY MILEPOST CUSTOMER PROTECTION REPLACEMENTS MIGRATION`. It requires the exact benefit schema.
+  Its catalog is hand-predicted until the owner measures it on MySQL 8.0.46
+  (`MILEPOST_TEST_EXPORT_REPLACEMENT_CATALOG=YES` with `portal/tests/customer_protection_replacements_mysql_test.php`).
 Each applier admits only pristine S0 or the exact S2 schema pinned by its catalog; any partial or
-drifted state is refused for manual review, never replayed. Applying either is a separate protected
-production decision; neither enables anything.
+drifted state is refused for manual review, never replayed. Applying any of them is a separate
+protected production decision; none enables anything.
 
 ## Rollback
 Turn admission off. Rows are retained (triggers refuse deletes and rewrites); turning off is

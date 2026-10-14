@@ -155,6 +155,8 @@ function tenant_scoped_tables(): array
         'customer_physical_bindings',
         'customer_physical_observations',
         'customer_portal_enrollments',
+        'customer_protection_replacement_events',
+        'customer_protection_replacements',
         'customer_security_agent_locks',
         'customer_security_installations',
         'customer_security_order_association_assertions',
