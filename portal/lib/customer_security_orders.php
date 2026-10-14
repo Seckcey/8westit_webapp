@@ -284,11 +284,83 @@ function mp_cso_gateway_clock(string $value): string
     return substr($value,0,19).'.'.str_pad($fraction,9,'0').'Z';
 }
 
+/**
+ * This accepted order's physical sidecar, inside the caller's tenant transaction after the order
+ * and agent locks, from SERVER-HELD rows only. "bound" requires the agent's CURRENT alias, of a
+ * binding of this customer, recorded for the SAME enrollment digest the Coastmark quote names.
+ * UNTRUSTED inventory, serials and the namespace digest decide nothing. The legacy commercial
+ * scope is read, never changed.
+ */
+function mp_cso_physical_sidecar(PDO $pdo,array $row,int $now): array
+{
+    if (!$pdo->inTransaction() || $row['state']!=='accepted' || !mp_cso_hex($row['plan_reference']??null,32)
+        || !mp_cso_hex($row['commercial_reference']??null,32) || !mp_cso_hex($row['commercial_receipt_hash']??null)
+        || !mp_cso_hex($row['device_identity_sha256']??null)) mp_cso_fail('order_unavailable');
+    $sidecar=['version'=>1,'contract'=>MP_CSO_PHYSICAL_CONTRACT,'tenant_key'=>'8west','customer_id'=>$row['customer_id'],
+        'plan_reference'=>$row['plan_reference'],'order_reference'=>$row['commercial_reference'],'order_request_key'=>mp_cso_original_request_key($pdo,$row),
+        'receipt_sha256'=>$row['commercial_receipt_hash'],'agent_id'=>(int)$row['agent_id'],
+        'legacy_device_identity_sha256'=>$row['device_identity_sha256'],'binding_state'=>'unresolved','binding_namespace'=>'',
+        'binding_id'=>'','binding_sha256'=>'','binding_revision'=>'','same_device_evidence'=>'','owner_request_reference'=>'',
+        'observed_at'=>$now];
+    $alias=tenant_query($pdo,'SELECT a.binding_id, a.agent_uid_sha256, a.evidence_kind, a.superseded_at, b.customer_id, b.binding_sha256,
+            r.reference AS owner_request_reference
+        FROM customer_physical_binding_aliases a
+        JOIN customer_physical_bindings b ON b.binding_id = a.binding_id AND b.tenant_id = a.tenant_id
+        JOIN customer_benefit_owner_requests r ON r.id = a.owner_request_id AND r.tenant_id = a.tenant_id
+        WHERE a.tenant_id = ? AND a.agent_id = ? FOR SHARE',[$row['tenant_id'],(int)$row['agent_id']])->fetch(PDO::FETCH_ASSOC);
+    if (is_array($alias)) {
+        if ($alias['superseded_at']===null && $alias['customer_id']===$row['customer_id']
+            && hash_equals((string)$alias['agent_uid_sha256'],$row['device_identity_sha256'])) {
+            // Aliases are append-only (supersede once, never deleted): their count only grows.
+            $revision=(int)tenant_query($pdo,'SELECT COUNT(*) FROM customer_physical_binding_aliases WHERE tenant_id = ? AND binding_id = ?',
+                [$row['tenant_id'],$alias['binding_id']])->fetchColumn();
+            $sidecar['binding_state']='bound'; $sidecar['binding_namespace']='milepost-physical-binding-v1';
+            $sidecar['binding_id']=$alias['binding_id']; $sidecar['binding_sha256']=$alias['binding_sha256'];
+            $sidecar['binding_revision']=(string)$revision; $sidecar['same_device_evidence']=$alias['evidence_kind'];
+            $sidecar['owner_request_reference']=$alias['owner_request_reference'];
+        }
+        return $sidecar;
+    }
+    $bound=tenant_query($pdo,'SELECT 1 FROM customer_physical_binding_aliases a
+        JOIN customer_physical_bindings b ON b.binding_id = a.binding_id AND b.tenant_id = a.tenant_id
+        WHERE a.tenant_id = ? AND b.customer_id = ? AND a.superseded_at IS NULL LIMIT 1 FOR SHARE',
+        [$row['tenant_id'],$row['customer_id']])->fetchColumn();
+    if ($bound===false) $sidecar['binding_state']='customer_unbound';
+    return $sidecar;
+}
+
+/** Send the order's sidecar on its own channel immediately before a Gateway effect. OFF unless
+ * configured: then nothing is sent and the existing request is unchanged. One request; any
+ * failure refuses the following effect and is reported as unavailable, never retried here. */
+function mp_cso_physical_send(PDO $pdo,array $config,int $tenantId,callable $current,?callable $transport=null): void
+{
+    $physical=mp_cso_physical_config($config);
+    if ($physical===null) return;
+    $sidecar=mp_active_tenant_write($pdo,$tenantId,static fn():array=>mp_cso_physical_sidecar($pdo,$current(),time()));
+    $body=json_encode($sidecar,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+    $path='/v1/tenants/8west/customers/'.$sidecar['customer_id'].'/physical-binding-sidecars';
+    $stamp=(string)time(); $nonce=bin2hex(random_bytes(16));
+    $headers=['X-8West-Key-Id: '.$physical['key_id'],'X-8West-Timestamp: '.$stamp,'X-8West-Nonce: '.$nonce,
+        'X-8West-Signature: '.mp_security_gateway_sign($physical['secret'],'POST',$path,$stamp,$nonce,$body),
+        'Content-Type: application/json','Accept: application/json'];
+    try { $r=($transport??'mp_security_gateway_transport')($physical['origin'].$path,$headers,15,4096,'POST',$body); }
+    catch (Throwable) { mp_cso_fail('order_service_unavailable',503); }
+    if (!is_array($r) || ($r['error']??null)!=='' || ($r['status']??null)!==200 || !is_string($r['body']??null)) mp_cso_fail('order_service_unavailable',503);
+    try { $data=json_decode($r['body'],true,4,JSON_THROW_ON_ERROR); }
+    catch (JsonException) { mp_cso_fail(); }
+    if (!is_array($data) || !suite_revocation_exact_keys($data,['recorded','sidecar_sha256']) || $data['recorded']!==true
+        || !is_string($data['sidecar_sha256']) || !hash_equals(hash('sha256',$body),$data['sidecar_sha256'])) mp_cso_fail();
+}
+
 function mp_cso_fulfill(PDO $pdo,array $scope,string $reference,?callable $transport=null): array
 {
     $config=mp_cso_config(); $row=mp_cso_current($pdo,$scope,$reference);
     if (in_array($row['gateway_stage'],['ready','unknown','rejected','needs_review'],true)) return mp_cso_projection($row,$scope,time());
     $receipt=mp_cso_commercial_receipt($config,$row,$transport);
+    $row=mp_cso_current($pdo,$scope,$reference);
+    mp_cso_physical_send($pdo,$config,(int)$scope['tenant_id'],static fn():array=>mp_cso_current($pdo,$scope,$reference),$transport);
+    // The sidecar request waited on the network: re-check the actor, device, review expiry,
+    // online state and work hold, and use this FRESH row for the fulfil request (A58).
     $row=mp_cso_current($pdo,$scope,$reference);
     $operation=mp_cso_operation(mp_cso_request($config,'gateway','fulfill',mp_cso_order_scope($row),
         ['plan_reference'=>$row['plan_reference'],'receipt'=>$receipt],$transport),$row['commercial_reference']);
@@ -297,6 +369,7 @@ function mp_cso_fulfill(PDO $pdo,array $scope,string $reference,?callable $trans
     tenant_query($pdo,'UPDATE customer_security_orders SET gateway_stage=?,gateway_json=?,gateway_clock=?
         WHERE tenant_id=? AND id=? AND (gateway_clock IS NULL OR gateway_clock<?)',
         [$operation['stage'],json_encode($operation,JSON_THROW_ON_ERROR),$clock,$scope['tenant_id'],$row['id'],$clock]);
+    mp_cso_associate_after($pdo,$scope,$reference,$config,$transport);
     return mp_cso_projection(mp_cso_current($pdo,$scope,$reference),$scope,time());
 }
 
@@ -316,5 +389,138 @@ function mp_cso_refresh(PDO $pdo,array $scope,string $reference,?callable $trans
     tenant_query($pdo,'UPDATE customer_security_orders SET gateway_stage=?,gateway_json=?,gateway_clock=?
         WHERE tenant_id=? AND id=? AND (gateway_clock IS NULL OR gateway_clock<?)',
         [$operation['stage'],json_encode($operation,JSON_THROW_ON_ERROR),$clock,$scope['tenant_id'],$row['id'],$clock]);
+    mp_cso_associate_after($pdo,$scope,$reference,$config,$transport);
     return mp_cso_order_view($pdo,mp_cso_current($pdo,$scope,$reference,false,false),$scope,time());
+}
+
+/** The request key Milepost used with Coastmark for this ORIGINAL order: the root row's
+ * reference for a reviewed recovery successor (mp_cso_recovery 'resolve'), else its own. */
+function mp_cso_original_request_key(PDO $pdo,array $row): string
+{
+    if (empty($row['commercial_root_id'])) return $row['reference'];
+    $root=tenant_query($pdo,'SELECT reference,commercial_reference FROM customer_security_orders WHERE tenant_id=? AND id=? AND commercial_root_id IS NULL',
+        [$row['tenant_id'],$row['commercial_root_id']])->fetch(PDO::FETCH_ASSOC);
+    if (!$root || $root['commercial_reference']!==$row['commercial_reference'] || !mp_cso_hex($root['reference'],32)) mp_cso_fail();
+    return $root['reference'];
+}
+
+/**
+ * Correlate this ORIGINAL accepted order with its Gateway commercial claim at Coastmark.
+ * Gateway signs the legacy H10 assertion from the original receipt; Milepost relays it
+ * unchanged with ONE association request key per original order, minted once under the
+ * order and agent locks and reused by every retry, so an unknown or failed Coastmark answer
+ * never escapes to a fresh key. Each attempt carries a freshly signed envelope for the same
+ * immutable claim, retained here append-only BEFORE it is sent. Coastmark keeps the binding
+ * of its FIRST accepted assertion and returns that hash on every replay; the finalizer
+ * resolves it to the retained original. Correlation grants no fulfilment, payment or
+ * physical continuity, and changes no order, quote, receipt or Gateway stage.
+ */
+function mp_cso_associate(PDO $pdo,array $scope,string $reference,?callable $transport=null): array
+{
+    $config=mp_cso_config();
+    $row=mp_cso_current($pdo,$scope,$reference,false,false);
+    if ($row['state']!=='accepted' || !mp_cso_hex($row['commercial_reference'],32) || $row['gateway_stage']===null) mp_cso_fail('order_unavailable');
+    $done=tenant_query($pdo,"SELECT association_reference FROM customer_security_order_associations WHERE tenant_id=? AND commercial_reference=? AND state='associated'",
+        [$scope['tenant_id'],$row['commercial_reference']])->fetchColumn();
+    if ($done!==false) return ['state'=>'associated','association_reference'=>$done];
+    $requestKey=mp_cso_original_request_key($pdo,$row);
+    $outer=mp_cso_order_scope($row);
+    $quote=mp_cso_stored_quote($row);
+    // Read-only ORIGINAL receipt, as mp_cso_refresh: correlation of begun work survives expiry.
+    $response=mp_cso_request($config,'coastmark','status',$outer,['reference'=>$row['commercial_reference']],$transport);
+    $receipt=mp_cso_receipt($response,$quote,$row['commercial_reference']);
+    if (!hash_equals($row['commercial_receipt_hash'],$receipt['receipt_sha256'])) mp_cso_fail();
+    mp_cso_current($pdo,$scope,$reference,false,false);
+    $signed=mp_cso_request($config,'gateway','association-assertion',$outer,['plan_reference'=>$row['plan_reference'],'receipt'=>$receipt],$transport);
+    $a=$signed['claim_assertion']??null;
+    if (!suite_revocation_exact_keys($signed,['claim_assertion']) || !is_array($a) || array_keys($a)!==MP_CSO_ASSERTION_FIELDS
+        || $a['benefit_source']!=='commercial_order' || $a['claim_state']!=='committing' || !mp_cso_hex($a['allocation_id'],32)
+        || $a['order_reference']!==$row['commercial_reference'] || $a['order_request_key']!==$requestKey
+        || $a['receipt_sha256']!==$row['commercial_receipt_hash']) mp_cso_fail();
+    foreach (['tenant_key','customer_id','identity_tenant_slug','agent_id','device_identity_sha256'] as $field) if ($a[$field]!==$outer[$field]) mp_cso_fail();
+    // Coastmark's claim_assertion_sha256 is SHA-256 of exactly these bytes (canonical($assertion, true)).
+    $signedJson=json_encode($a,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+    $association=mp_active_tenant_write($pdo,(int)$scope['tenant_id'],static function()use($pdo,$scope,$reference,$row,$a,$signedJson):array {
+        $current=mp_cso_current($pdo,$scope,$reference,false,false);
+        if ($current['commercial_reference']!==$row['commercial_reference']) mp_cso_fail('approval_changed');
+        $root=empty($current['commercial_root_id'])?(int)$current['id']:(int)$current['commercial_root_id'];
+        $find=static fn():array|false=>tenant_query($pdo,'SELECT * FROM customer_security_order_associations WHERE tenant_id=? AND commercial_reference=? FOR UPDATE',
+            [$scope['tenant_id'],$current['commercial_reference']])->fetch(PDO::FETCH_ASSOC);
+        $existing=$find();
+        if (!$existing) {
+            tenant_query($pdo,"INSERT INTO customer_security_order_associations (tenant_id,client_id,root_order_id,commercial_reference,allocation_id,association_request_key,state,created_at)
+                VALUES (?,?,?,?,?,?,'pending',UTC_TIMESTAMP())",[$scope['tenant_id'],$scope['client_id'],$root,$current['commercial_reference'],$a['allocation_id'],bin2hex(random_bytes(16))]);
+            $existing=$find();
+        }
+        // ONE key per original order: another claim or root never mints or moves a key.
+        if (!$existing || (int)$existing['root_order_id']!==$root || $existing['allocation_id']!==$a['allocation_id']) mp_cso_fail();
+        if ($existing['state']==='pending') {
+            // Retained before it is sent, never replaced: one hash names exactly one retained row.
+            $hash=hash('sha256',$signedJson);
+            $held=tenant_query($pdo,'SELECT association_id FROM customer_security_order_association_assertions WHERE tenant_id=? AND assertion_sha256=? FOR UPDATE',
+                [$scope['tenant_id'],$hash])->fetchColumn();
+            if ($held===false) {
+                tenant_query($pdo,'INSERT INTO customer_security_order_association_assertions (tenant_id,association_id,assertion_sha256,assertion_json,created_at) VALUES (?,?,?,?,UTC_TIMESTAMP())',
+                    [$scope['tenant_id'],(int)$existing['id'],$hash,$signedJson]);
+            } elseif ((int)$held!==(int)$existing['id']) mp_cso_fail();
+        }
+        return $existing;
+    });
+    if ($association['state']==='associated') return ['state'=>'associated','association_reference'=>$association['association_reference']];
+    $answer=mp_cso_request($config,'coastmark','associate',$outer,['association_request_key'=>$association['association_request_key'],
+        'order_reference'=>$row['commercial_reference'],'order_request_key'=>$requestKey,'receipt_sha256'=>$row['commercial_receipt_hash'],
+        'claim_assertion'=>$a],$transport);
+    $d=mp_cso_association_answer($answer,$receipt,$quote,['association_request_key'=>$association['association_request_key'],
+        'order_reference'=>$row['commercial_reference'],'order_request_key'=>$requestKey,'receipt_sha256'=>$row['commercial_receipt_hash'],
+        'allocation_id'=>$association['allocation_id']]);
+    // A failed result write leaves the ORIGINAL key pending; it is never reported as associated.
+    try { return mp_cso_associate_finalize($pdo,$scope,$reference,$association,$d); }
+    catch (PDOException) { mp_cso_fail('order_service_unavailable',503); }
+}
+
+/**
+ * Record Coastmark's answer on the ORIGINAL association row: a compare-and-set under the
+ * existing tenant write lock and the order, agent and association row locks, on the original
+ * tenant, row, commercial reference, claim and key. The FIRST accepted hash Coastmark returned
+ * must name an assertion retained for exactly this association; a fresh envelope's hash is
+ * never compared. Only the durable row re-read after the write is returned. Begun work is
+ * reconciled after its review expires (as mp_cso_refresh): no fresh expiry or online check.
+ */
+function mp_cso_associate_finalize(PDO $pdo,array $scope,string $reference,array $association,array $d): array
+{
+    return mp_active_tenant_write($pdo,(int)$scope['tenant_id'],static function()use($pdo,$scope,$reference,$association,$d):array {
+        $current=mp_cso_current($pdo,$scope,$reference,false,false);
+        if ($current['commercial_reference']!==$association['commercial_reference']) mp_cso_fail('approval_changed');
+        $key=[$scope['tenant_id'],(int)$association['id'],$association['commercial_reference'],$association['allocation_id'],$association['association_request_key']];
+        $lock=static fn():array|false=>tenant_query($pdo,'SELECT * FROM customer_security_order_associations
+            WHERE tenant_id=? AND id=? AND commercial_reference=? AND allocation_id=? AND association_request_key=? FOR UPDATE',$key)->fetch(PDO::FETCH_ASSOC);
+        $locked=$lock();
+        if (!$locked) mp_cso_fail();
+        $original=tenant_query($pdo,'SELECT assertion_json FROM customer_security_order_association_assertions WHERE tenant_id=? AND association_id=? AND assertion_sha256=?',
+            [$scope['tenant_id'],(int)$locked['id'],$d['claim_assertion_sha256']])->fetchColumn();
+        if (!is_string($original) || !hash_equals($d['claim_assertion_sha256'],hash('sha256',$original))) mp_cso_fail();
+        $o=json_decode($original,true,4,JSON_THROW_ON_ERROR);
+        if (!is_array($o) || array_keys($o)!==MP_CSO_ASSERTION_FIELDS || $o['allocation_id']!==$locked['allocation_id']
+            || $o['order_reference']!==$locked['commercial_reference']) mp_cso_fail();
+        foreach (['order_reference','order_request_key','receipt_sha256','allocation_id','allocation_request_key','allocation_revision',
+            'protection_resource_id','resource_evidence_revision'] as $field) if ($d[$field]!==$o[$field]) mp_cso_fail();
+        if ($locked['state']==='pending' && tenant_query($pdo,"UPDATE customer_security_order_associations
+                SET state='associated',association_reference=?,claim_assertion_sha256=?,associated_at=UTC_TIMESTAMP()
+                WHERE tenant_id=? AND id=? AND commercial_reference=? AND allocation_id=? AND association_request_key=? AND state='pending'",
+                array_merge([$d['association_reference'],$d['claim_assertion_sha256']],$key))->rowCount()!==1) mp_cso_fail();
+        // The durable winner: this answer, or an earlier finalizer's identical original answer.
+        $durable=$lock();
+        if (!$durable || $durable['state']!=='associated' || $durable['association_reference']!==$d['association_reference']
+            || $durable['claim_assertion_sha256']!==$d['claim_assertion_sha256']) mp_cso_fail();
+        return ['state'=>'associated','association_reference'=>$durable['association_reference']];
+    });
+}
+
+/** Best effort after a durable Gateway stage. An unavailable, refused or unknown association
+ * stays pending with its original key and never changes the order or its returned view. */
+function mp_cso_associate_after(PDO $pdo,array $scope,string $reference,array $config,?callable $transport=null): void
+{
+    if (mp_cso_physical_config($config)===null) return;
+    try { mp_cso_associate($pdo,$scope,$reference,$transport); }
+    catch (CustomerPortalRefused) { }
 }

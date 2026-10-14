@@ -1,0 +1,1412 @@
+{
+    "tables": {
+        "customer_benefit_owner_requests": {
+            "exists": true,
+            "meta": {
+                "engine": "innodb",
+                "collation": "utf8mb4_unicode_ci"
+            },
+            "columns": {
+                "id": {
+                    "type": "bigint unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "auto_increment",
+                    "collation": ""
+                },
+                "tenant_id": {
+                    "type": "int unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "client_id": {
+                    "type": "int unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "customer_id": {
+                    "type": "char(36)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "agent_id": {
+                    "type": "int unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "identity_tenant": {
+                    "type": "varchar(63)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "member_subject": {
+                    "type": "varchar(32)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "member_session_version": {
+                    "type": "varchar(41)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "member_role": {
+                    "type": "enum('client_owner','client_admin')",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "utf8mb4_unicode_ci"
+                },
+                "computer": {
+                    "type": "enum('new_computer','same_computer')",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "utf8mb4_unicode_ci"
+                },
+                "same_as_binding_id": {
+                    "type": "char(32)",
+                    "nullable": true,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "candidates_sha256": {
+                    "type": "char(64)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "reference": {
+                    "type": "char(32)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "request_hash": {
+                    "type": "char(64)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "created_at": {
+                    "type": "datetime",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "superseded_at": {
+                    "type": "datetime",
+                    "nullable": true,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "current_agent_id": {
+                    "type": "int unsigned",
+                    "nullable": true,
+                    "default": null,
+                    "extra": "stored generated",
+                    "collation": ""
+                }
+            },
+            "indexes": {
+                "PRIMARY": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "id"
+                    ]
+                },
+                "fk_cbor_client": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "client_id"
+                    ]
+                },
+                "ix_cbor_agent": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "tenant_id",
+                        "agent_id"
+                    ]
+                },
+                "uq_cbor_current": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "tenant_id",
+                        "current_agent_id"
+                    ]
+                },
+                "uq_cbor_reference": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "tenant_id",
+                        "reference"
+                    ]
+                },
+                "uq_cbor_request": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "tenant_id",
+                        "client_id",
+                        "request_hash"
+                    ]
+                }
+            },
+            "foreign_keys": {
+                "fk_cbor_client": {
+                    "columns": [
+                        "client_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "clients",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                },
+                "fk_cbor_tenant": {
+                    "columns": [
+                        "tenant_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "tenants",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                }
+            },
+            "checks": {
+                "ck_cbor_computer": {
+                    "enforced": true,
+                    "clause": "(((`computer` = _utf8mb4\\'same_computer\\') = (`same_as_binding_id` is not null)) and ((`same_as_binding_id` is null) or regexp_like(`same_as_binding_id`,_utf8mb4\\'^[a-f0-9]{32}$\\')))"
+                },
+                "ck_cbor_member": {
+                    "enforced": true,
+                    "clause": "(regexp_like(`member_subject`,_utf8mb4\\'^t[1-9][0-9]{0,9}u[1-9][0-9]{0,9}$\\') and regexp_like(`identity_tenant`,_utf8mb4\\'^[a-z0-9][a-z0-9-]{1,62}$\\') and regexp_like(`member_session_version`,_utf8mb4\\'^[1-9][0-9]{0,19}[.][1-9][0-9]{0,19}$\\'))"
+                },
+                "ck_cbor_refs": {
+                    "enforced": true,
+                    "clause": "(regexp_like(`reference`,_utf8mb4\\'^[a-f0-9]{32}$\\') and regexp_like(`request_hash`,_utf8mb4\\'^[a-f0-9]{64}$\\') and regexp_like(`candidates_sha256`,_utf8mb4\\'^[a-f0-9]{64}$\\'))"
+                }
+            },
+            "triggers": [
+                "cbor_retained",
+                "cbor_supersede_only"
+            ],
+            "generated": {
+                "current_agent_id": "if((`superseded_at` is null),`agent_id`,NULL)"
+            }
+        },
+        "customer_physical_bindings": {
+            "exists": true,
+            "meta": {
+                "engine": "innodb",
+                "collation": "utf8mb4_unicode_ci"
+            },
+            "columns": {
+                "binding_id": {
+                    "type": "char(32)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "tenant_id": {
+                    "type": "int unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "client_id": {
+                    "type": "int unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "customer_id": {
+                    "type": "char(36)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "binding_sha256": {
+                    "type": "char(64)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "evidence_kind": {
+                    "type": "enum('owner_declared_new_computer')",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "utf8mb4_unicode_ci"
+                },
+                "owner_request_id": {
+                    "type": "bigint unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "created_by_user_id": {
+                    "type": "int unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "created_by_role": {
+                    "type": "enum('admin','tech')",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "utf8mb4_unicode_ci"
+                },
+                "created_at": {
+                    "type": "datetime",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                }
+            },
+            "indexes": {
+                "PRIMARY": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "binding_id"
+                    ]
+                },
+                "fk_cpb_client": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "client_id"
+                    ]
+                },
+                "fk_cpb_request": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "owner_request_id"
+                    ]
+                },
+                "ix_cpb_customer": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "tenant_id",
+                        "customer_id"
+                    ]
+                },
+                "uq_cpb_sha": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "binding_sha256"
+                    ]
+                }
+            },
+            "foreign_keys": {
+                "fk_cpb_client": {
+                    "columns": [
+                        "client_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "clients",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                },
+                "fk_cpb_request": {
+                    "columns": [
+                        "owner_request_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "customer_benefit_owner_requests",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                },
+                "fk_cpb_tenant": {
+                    "columns": [
+                        "tenant_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "tenants",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                }
+            },
+            "checks": {
+                "ck_cpb_id": {
+                    "enforced": true,
+                    "clause": "(regexp_like(`binding_id`,_utf8mb4\\'^[a-f0-9]{32}$\\') and (`binding_id` <> _utf8mb4\\'00000000000000000000000000000000\\'))"
+                },
+                "ck_cpb_namespace": {
+                    "enforced": true,
+                    "clause": "(`binding_sha256` = sha2(concat(_utf8mb4\\'milepost-physical-binding-v1\\',char(10 using ascii),`binding_id`),256))"
+                }
+            },
+            "triggers": [
+                "cpb_immutable",
+                "cpb_retained"
+            ],
+            "generated": []
+        },
+        "customer_physical_binding_aliases": {
+            "exists": true,
+            "meta": {
+                "engine": "innodb",
+                "collation": "utf8mb4_unicode_ci"
+            },
+            "columns": {
+                "id": {
+                    "type": "bigint unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "auto_increment",
+                    "collation": ""
+                },
+                "tenant_id": {
+                    "type": "int unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "binding_id": {
+                    "type": "char(32)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "agent_id": {
+                    "type": "int unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "agent_uid_sha256": {
+                    "type": "char(64)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "evidence_kind": {
+                    "type": "enum('owner_declared_new_computer','owner_declared_same_computer')",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "utf8mb4_unicode_ci"
+                },
+                "owner_request_id": {
+                    "type": "bigint unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "attested_by_user_id": {
+                    "type": "int unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "attested_by_role": {
+                    "type": "enum('admin','tech')",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "utf8mb4_unicode_ci"
+                },
+                "supersedes_id": {
+                    "type": "bigint unsigned",
+                    "nullable": true,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "created_at": {
+                    "type": "datetime",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "superseded_at": {
+                    "type": "datetime",
+                    "nullable": true,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "current_binding_id": {
+                    "type": "char(32)",
+                    "nullable": true,
+                    "default": null,
+                    "extra": "stored generated",
+                    "collation": "ascii_bin"
+                }
+            },
+            "indexes": {
+                "PRIMARY": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "id"
+                    ]
+                },
+                "fk_cpba_binding": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "binding_id"
+                    ]
+                },
+                "fk_cpba_request": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "owner_request_id"
+                    ]
+                },
+                "ix_cpba_binding": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "tenant_id",
+                        "binding_id"
+                    ]
+                },
+                "uq_cpba_agent": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "tenant_id",
+                        "agent_id"
+                    ]
+                },
+                "uq_cpba_current": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "current_binding_id"
+                    ]
+                },
+                "uq_cpba_supersedes": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "supersedes_id"
+                    ]
+                }
+            },
+            "foreign_keys": {
+                "fk_cpba_binding": {
+                    "columns": [
+                        "binding_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "customer_physical_bindings",
+                    "referenced_columns": [
+                        "binding_id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                },
+                "fk_cpba_request": {
+                    "columns": [
+                        "owner_request_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "customer_benefit_owner_requests",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                },
+                "fk_cpba_supersedes": {
+                    "columns": [
+                        "supersedes_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "customer_physical_binding_aliases",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                },
+                "fk_cpba_tenant": {
+                    "columns": [
+                        "tenant_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "tenants",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                }
+            },
+            "checks": {
+                "ck_cpba_evidence": {
+                    "enforced": true,
+                    "clause": "((`evidence_kind` = _utf8mb4\\'owner_declared_new_computer\\') = (`supersedes_id` is null))"
+                },
+                "ck_cpba_uid": {
+                    "enforced": true,
+                    "clause": "regexp_like(`agent_uid_sha256`,_utf8mb4\\'^[a-f0-9]{64}$\\')"
+                }
+            },
+            "triggers": [
+                "cpba_retained",
+                "cpba_supersede_only"
+            ],
+            "generated": {
+                "current_binding_id": "if((`superseded_at` is null),`binding_id`,NULL)"
+            }
+        },
+        "customer_physical_observations": {
+            "exists": true,
+            "meta": {
+                "engine": "innodb",
+                "collation": "utf8mb4_unicode_ci"
+            },
+            "columns": {
+                "id": {
+                    "type": "bigint unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "auto_increment",
+                    "collation": ""
+                },
+                "tenant_id": {
+                    "type": "int unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "customer_id": {
+                    "type": "char(36)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "agent_id": {
+                    "type": "int unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "binding_id": {
+                    "type": "char(32)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "inventory_updated_at": {
+                    "type": "datetime",
+                    "nullable": true,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "manufacturer": {
+                    "type": "varchar(64)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "model": {
+                    "type": "varchar(64)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "serial": {
+                    "type": "varchar(64)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "serial_class": {
+                    "type": "enum('usable','missing','placeholder','virtual','unusable')",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "utf8mb4_unicode_ci"
+                },
+                "recorded_at": {
+                    "type": "datetime",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                }
+            },
+            "indexes": {
+                "PRIMARY": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "id"
+                    ]
+                },
+                "fk_cpo_binding": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "binding_id"
+                    ]
+                },
+                "ix_cpo_binding": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "tenant_id",
+                        "binding_id",
+                        "id"
+                    ]
+                },
+                "ix_cpo_lookup": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "tenant_id",
+                        "customer_id",
+                        "serial_class",
+                        "serial"
+                    ]
+                }
+            },
+            "foreign_keys": {
+                "fk_cpo_binding": {
+                    "columns": [
+                        "binding_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "customer_physical_bindings",
+                    "referenced_columns": [
+                        "binding_id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                },
+                "fk_cpo_tenant": {
+                    "columns": [
+                        "tenant_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "tenants",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                }
+            },
+            "checks": {
+                "ck_cpo_class": {
+                    "enforced": true,
+                    "clause": "((`serial_class` in (_utf8mb4\\'missing\\',_utf8mb4\\'unusable\\')) = (`serial` = _utf8mb4\\'\\'))"
+                },
+                "ck_cpo_text": {
+                    "enforced": true,
+                    "clause": "(regexp_like(`manufacturer`,_utf8mb4\\'^[ -~]{0,64}$\\') and regexp_like(`model`,_utf8mb4\\'^[ -~]{0,64}$\\') and regexp_like(`serial`,_utf8mb4\\'^[ -~]{0,64}$\\'))"
+                }
+            },
+            "triggers": [
+                "cpo_append_only",
+                "cpo_retained"
+            ],
+            "generated": []
+        },
+        "customer_benefit_protection_intents": {
+            "exists": true,
+            "meta": {
+                "engine": "innodb",
+                "collation": "utf8mb4_unicode_ci"
+            },
+            "columns": {
+                "intent_id": {
+                    "type": "char(32)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "tenant_id": {
+                    "type": "int unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "tenant_key": {
+                    "type": "varchar(64)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "client_id": {
+                    "type": "int unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "customer_id": {
+                    "type": "char(36)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "identity_tenant": {
+                    "type": "varchar(63)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "member_subject": {
+                    "type": "varchar(32)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "allocation_request_key": {
+                    "type": "char(32)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "request_sha256": {
+                    "type": "char(64)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "physical_binding_id": {
+                    "type": "char(32)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "physical_binding_revision": {
+                    "type": "bigint unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "device_identity_sha256": {
+                    "type": "char(64)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "agent_id": {
+                    "type": "int unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "requested_by": {
+                    "type": "int unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "requester_role": {
+                    "type": "enum('admin','tech')",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "utf8mb4_unicode_ci"
+                },
+                "company_ref": {
+                    "type": "char(36)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "mapping_revision": {
+                    "type": "bigint unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "package_ref": {
+                    "type": "char(36)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "package_facts_hash": {
+                    "type": "char(64)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "package_facts": {
+                    "type": "json",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "review_expires_at": {
+                    "type": "datetime",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "confirmation_receipt_ref": {
+                    "type": "varchar(80)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "correlation_id": {
+                    "type": "varchar(80)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "owner_request_id": {
+                    "type": "bigint unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "allocation_id": {
+                    "type": "char(32)",
+                    "nullable": true,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "protection_resource_id": {
+                    "type": "char(32)",
+                    "nullable": true,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "deployment_id": {
+                    "type": "bigint unsigned",
+                    "nullable": true,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "job_id": {
+                    "type": "int unsigned",
+                    "nullable": true,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "disposition": {
+                    "type": "enum('recorded','job_created','start_closed')",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "utf8mb4_unicode_ci"
+                },
+                "gateway_outcome": {
+                    "type": "enum('pending','started','active','shared','unknown','refused','conflict')",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "utf8mb4_unicode_ci"
+                },
+                "intent_revision": {
+                    "type": "bigint unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "created_at": {
+                    "type": "datetime",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "updated_at": {
+                    "type": "datetime",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                }
+            },
+            "indexes": {
+                "PRIMARY": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "intent_id"
+                    ]
+                },
+                "fk_cbpi_alias": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "physical_binding_revision"
+                    ]
+                },
+                "fk_cbpi_binding": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "physical_binding_id"
+                    ]
+                },
+                "fk_cbpi_client": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "client_id"
+                    ]
+                },
+                "fk_cbpi_deployment": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "deployment_id"
+                    ]
+                },
+                "fk_cbpi_owner_request": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "owner_request_id"
+                    ]
+                },
+                "ix_cbpi_binding": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "tenant_id",
+                        "physical_binding_id"
+                    ]
+                },
+                "ix_cbpi_customer": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "tenant_id",
+                        "customer_id"
+                    ]
+                },
+                "uq_cbpi_deployment": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "tenant_id",
+                        "deployment_id"
+                    ]
+                },
+                "uq_cbpi_key": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "tenant_id",
+                        "allocation_request_key"
+                    ]
+                },
+                "uq_cbpi_receipt": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "tenant_id",
+                        "confirmation_receipt_ref"
+                    ]
+                }
+            },
+            "foreign_keys": {
+                "fk_cbpi_alias": {
+                    "columns": [
+                        "physical_binding_revision"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "customer_physical_binding_aliases",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                },
+                "fk_cbpi_binding": {
+                    "columns": [
+                        "physical_binding_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "customer_physical_bindings",
+                    "referenced_columns": [
+                        "binding_id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                },
+                "fk_cbpi_client": {
+                    "columns": [
+                        "client_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "clients",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                },
+                "fk_cbpi_deployment": {
+                    "columns": [
+                        "deployment_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "bitdefender_deployments",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                },
+                "fk_cbpi_owner_request": {
+                    "columns": [
+                        "owner_request_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "customer_benefit_owner_requests",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                },
+                "fk_cbpi_tenant": {
+                    "columns": [
+                        "tenant_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "tenants",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                }
+            },
+            "checks": {
+                "ck_cbpi_job": {
+                    "enforced": true,
+                    "clause": "(((`disposition` = _utf8mb4\\'job_created\\') = ((`deployment_id` is not null) and (`job_id` is not null))) and ((`disposition` <> _utf8mb4\\'job_created\\') or ((`allocation_id` is not null) and (`protection_resource_id` is not null))))"
+                },
+                "ck_cbpi_member": {
+                    "enforced": true,
+                    "clause": "(regexp_like(`member_subject`,_utf8mb4\\'^t[1-9][0-9]{0,9}u[1-9][0-9]{0,9}$\\') and regexp_like(`identity_tenant`,_utf8mb4\\'^[a-z0-9][a-z0-9-]{1,62}$\\'))"
+                },
+                "ck_cbpi_refs": {
+                    "enforced": true,
+                    "clause": "(regexp_like(`intent_id`,_utf8mb4\\'^[a-f0-9]{32}$\\') and regexp_like(`allocation_request_key`,_utf8mb4\\'^[a-f0-9]{32}$\\') and regexp_like(`request_sha256`,_utf8mb4\\'^[a-f0-9]{64}$\\') and regexp_like(`device_identity_sha256`,_utf8mb4\\'^[a-f0-9]{64}$\\') and regexp_like(`company_ref`,_utf8mb4\\'^cmp_[a-f0-9]{32}$\\') and regexp_like(`package_ref`,_utf8mb4\\'^pkg_[a-f0-9]{32}$\\') and regexp_like(`package_facts_hash`,_utf8mb4\\'^[a-f0-9]{64}$\\') and regexp_like(`confirmation_receipt_ref`,_utf8mb4\\'^bdc-[a-f0-9]{32}$\\') and ((`allocation_id` is null) or regexp_like(`allocation_id`,_utf8mb4\\'^[a-f0-9]{32}$\\')) and ((`protection_resource_id` is null) or regexp_like(`protection_resource_id`,_utf8mb4\\'^[a-f0-9]{32}$\\')))"
+                },
+                "ck_cbpi_scope": {
+                    "enforced": true,
+                    "clause": "((`tenant_key` = _utf8mb4\\'8west\\') and (`mapping_revision` = 1) and (`intent_revision` >= 1))"
+                }
+            },
+            "triggers": [
+                "cbpi_facts_immutable",
+                "cbpi_insert_event",
+                "cbpi_retained",
+                "cbpi_update_event"
+            ],
+            "generated": []
+        },
+        "customer_benefit_protection_events": {
+            "exists": true,
+            "meta": {
+                "engine": "innodb",
+                "collation": "utf8mb4_unicode_ci"
+            },
+            "columns": {
+                "id": {
+                    "type": "bigint unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "auto_increment",
+                    "collation": ""
+                },
+                "tenant_id": {
+                    "type": "int unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "intent_id": {
+                    "type": "char(32)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "intent_revision": {
+                    "type": "bigint unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "snapshot_json": {
+                    "type": "json",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "created_at": {
+                    "type": "datetime",
+                    "nullable": false,
+                    "default": "current_timestamp",
+                    "extra": "default_generated",
+                    "collation": ""
+                }
+            },
+            "indexes": {
+                "PRIMARY": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "id"
+                    ]
+                },
+                "uq_cbpe_revision": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "intent_id",
+                        "intent_revision"
+                    ]
+                }
+            },
+            "foreign_keys": {
+                "fk_cbpe_intent": {
+                    "columns": [
+                        "intent_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "customer_benefit_protection_intents",
+                    "referenced_columns": [
+                        "intent_id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                }
+            },
+            "checks": [],
+            "triggers": [
+                "cbpe_append_only",
+                "cbpe_retained"
+            ],
+            "generated": []
+        }
+    },
+    "triggers": {
+        "cbor_retained": {
+            "EVENT_MANIPULATION": "DELETE",
+            "EVENT_OBJECT_TABLE": "customer_benefit_owner_requests",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_STATEMENT": "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Owner protection requests are retained'"
+        },
+        "cbor_supersede_only": {
+            "EVENT_MANIPULATION": "UPDATE",
+            "EVENT_OBJECT_TABLE": "customer_benefit_owner_requests",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_STATEMENT": "BEGIN\n  IF NEW.id <> OLD.id OR NEW.tenant_id <> OLD.tenant_id OR NEW.client_id <> OLD.client_id OR NEW.customer_id <> OLD.customer_id\n    OR NEW.agent_id <> OLD.agent_id OR NEW.identity_tenant <> OLD.identity_tenant OR NEW.member_subject <> OLD.member_subject\n    OR NEW.member_session_version <> OLD.member_session_version OR NEW.member_role <> OLD.member_role OR NEW.computer <> OLD.computer\n    OR NOT (NEW.same_as_binding_id <=> OLD.same_as_binding_id) OR NEW.candidates_sha256 <> OLD.candidates_sha256\n    OR NEW.reference <> OLD.reference OR NEW.request_hash <> OLD.request_hash OR NEW.created_at <> OLD.created_at\n    OR OLD.superseded_at IS NOT NULL OR NEW.superseded_at IS NULL THEN\n    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='An owner protection request can only be superseded once';\n  END IF;\nEND"
+        },
+        "cbpe_append_only": {
+            "EVENT_MANIPULATION": "UPDATE",
+            "EVENT_OBJECT_TABLE": "customer_benefit_protection_events",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_STATEMENT": "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Benefit intent history is append-only'"
+        },
+        "cbpe_retained": {
+            "EVENT_MANIPULATION": "DELETE",
+            "EVENT_OBJECT_TABLE": "customer_benefit_protection_events",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_STATEMENT": "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Benefit intent history is retained'"
+        },
+        "cbpi_facts_immutable": {
+            "EVENT_MANIPULATION": "UPDATE",
+            "EVENT_OBJECT_TABLE": "customer_benefit_protection_intents",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_STATEMENT": "BEGIN\n  IF NEW.intent_id <> OLD.intent_id OR NEW.tenant_id <> OLD.tenant_id OR NEW.tenant_key <> OLD.tenant_key\n    OR NEW.client_id <> OLD.client_id OR NEW.customer_id <> OLD.customer_id OR NEW.identity_tenant <> OLD.identity_tenant\n    OR NEW.member_subject <> OLD.member_subject OR NEW.allocation_request_key <> OLD.allocation_request_key\n    OR NEW.request_sha256 <> OLD.request_sha256 OR NEW.physical_binding_id <> OLD.physical_binding_id\n    OR NEW.physical_binding_revision <> OLD.physical_binding_revision OR NEW.device_identity_sha256 <> OLD.device_identity_sha256\n    OR NEW.agent_id <> OLD.agent_id OR NEW.requested_by <> OLD.requested_by OR NEW.requester_role <> OLD.requester_role\n    OR NEW.company_ref <> OLD.company_ref OR NEW.mapping_revision <> OLD.mapping_revision OR NEW.package_ref <> OLD.package_ref\n    OR NEW.package_facts_hash <> OLD.package_facts_hash OR NOT (NEW.package_facts <=> OLD.package_facts)\n    OR NEW.review_expires_at <> OLD.review_expires_at OR NEW.confirmation_receipt_ref <> OLD.confirmation_receipt_ref\n    OR NEW.correlation_id <> OLD.correlation_id OR NEW.created_at <> OLD.created_at\n    OR NEW.owner_request_id <> OLD.owner_request_id\n    OR NEW.intent_revision <> OLD.intent_revision + 1\n    OR (OLD.allocation_id IS NOT NULL AND NOT (NEW.allocation_id <=> OLD.allocation_id))\n    OR (OLD.protection_resource_id IS NOT NULL AND NOT (NEW.protection_resource_id <=> OLD.protection_resource_id))\n    OR (OLD.deployment_id IS NOT NULL AND NOT (NEW.deployment_id <=> OLD.deployment_id))\n    OR (OLD.job_id IS NOT NULL AND NOT (NEW.job_id <=> OLD.job_id))\n    OR (OLD.disposition <> 'recorded' AND NEW.disposition <> OLD.disposition) THEN\n    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Benefit intent facts are immutable; only its outcome advances';\n  END IF;\nEND"
+        },
+        "cbpi_insert_event": {
+            "EVENT_MANIPULATION": "INSERT",
+            "EVENT_OBJECT_TABLE": "customer_benefit_protection_intents",
+            "ACTION_TIMING": "AFTER",
+            "ACTION_STATEMENT": "INSERT INTO customer_benefit_protection_events (tenant_id, intent_id, intent_revision, snapshot_json)\n    VALUES (NEW.tenant_id, NEW.intent_id, NEW.intent_revision, JSON_OBJECT('disposition', NEW.disposition,\n      'gateway_outcome', NEW.gateway_outcome, 'allocation_id', NEW.allocation_id, 'deployment_id', NEW.deployment_id))"
+        },
+        "cbpi_retained": {
+            "EVENT_MANIPULATION": "DELETE",
+            "EVENT_OBJECT_TABLE": "customer_benefit_protection_intents",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_STATEMENT": "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Benefit intents are retained'"
+        },
+        "cbpi_update_event": {
+            "EVENT_MANIPULATION": "UPDATE",
+            "EVENT_OBJECT_TABLE": "customer_benefit_protection_intents",
+            "ACTION_TIMING": "AFTER",
+            "ACTION_STATEMENT": "INSERT INTO customer_benefit_protection_events (tenant_id, intent_id, intent_revision, snapshot_json)\n    VALUES (NEW.tenant_id, NEW.intent_id, NEW.intent_revision, JSON_OBJECT('disposition', NEW.disposition,\n      'gateway_outcome', NEW.gateway_outcome, 'allocation_id', NEW.allocation_id, 'deployment_id', NEW.deployment_id))"
+        },
+        "cpb_immutable": {
+            "EVENT_MANIPULATION": "UPDATE",
+            "EVENT_OBJECT_TABLE": "customer_physical_bindings",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_STATEMENT": "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Physical bindings are permanent'"
+        },
+        "cpb_retained": {
+            "EVENT_MANIPULATION": "DELETE",
+            "EVENT_OBJECT_TABLE": "customer_physical_bindings",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_STATEMENT": "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Physical bindings are retained'"
+        },
+        "cpba_retained": {
+            "EVENT_MANIPULATION": "DELETE",
+            "EVENT_OBJECT_TABLE": "customer_physical_binding_aliases",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_STATEMENT": "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Enrollment aliases are retained'"
+        },
+        "cpba_supersede_only": {
+            "EVENT_MANIPULATION": "UPDATE",
+            "EVENT_OBJECT_TABLE": "customer_physical_binding_aliases",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_STATEMENT": "BEGIN\n  IF NEW.id <> OLD.id OR NEW.tenant_id <> OLD.tenant_id OR NEW.binding_id <> OLD.binding_id OR NEW.agent_id <> OLD.agent_id\n    OR NEW.agent_uid_sha256 <> OLD.agent_uid_sha256 OR NEW.evidence_kind <> OLD.evidence_kind\n    OR NEW.owner_request_id <> OLD.owner_request_id\n    OR NOT (NEW.attested_by_user_id <=> OLD.attested_by_user_id) OR NEW.attested_by_role <> OLD.attested_by_role\n    OR NOT (NEW.supersedes_id <=> OLD.supersedes_id) OR NEW.created_at <> OLD.created_at\n    OR OLD.superseded_at IS NOT NULL OR NEW.superseded_at IS NULL THEN\n    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='An enrollment alias can only be superseded once';\n  END IF;\nEND"
+        },
+        "cpo_append_only": {
+            "EVENT_MANIPULATION": "UPDATE",
+            "EVENT_OBJECT_TABLE": "customer_physical_observations",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_STATEMENT": "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Inventory observations are append-only'"
+        },
+        "cpo_retained": {
+            "EVENT_MANIPULATION": "DELETE",
+            "EVENT_OBJECT_TABLE": "customer_physical_observations",
+            "ACTION_TIMING": "BEFORE",
+            "ACTION_STATEMENT": "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Inventory observations are retained'"
+        }
+    }
+}

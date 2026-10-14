@@ -193,6 +193,10 @@ function mp_csi_link(PDO $pdo,array $installation,array $input,?callable $transp
     [, $row]=mp_active_tenant_write($pdo,tenant_require(),$check);
     $config=mp_cso_config();$receipt=mp_cso_commercial_receipt($config,$row,$transport);
     mp_active_tenant_write($pdo,tenant_require(),$check);
+    mp_cso_physical_send($pdo,$config,tenant_require(),static fn():array=>$check()[1],$transport);
+    // Re-take the installation, order and agent locks after the sidecar wait and use this FRESH
+    // row; the ticket is consumed only by the final locked handoff below (A58).
+    [, $row]=mp_active_tenant_write($pdo,tenant_require(),$check);
     $response=mp_cso_request($config,'gateway','installation-link',mp_cso_order_scope($row),
         ['plan_reference'=>$row['plan_reference'],'receipt'=>$receipt],$transport);
     if (!suite_revocation_exact_keys($response,['installation_url']) || !mp_security_gateway_installer_url_valid($response['installation_url'])) mp_cso_fail();

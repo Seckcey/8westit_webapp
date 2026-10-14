@@ -85,6 +85,8 @@ on:
           - customer_device_operations
           - customer_workspace_recipes
           - customer_security_orders
+          - customer_benefit_protection
+          - customer_security_order_associations
           - repair_reconciliation
           - alert_ignores
           - central_devices

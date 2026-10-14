@@ -1,0 +1,403 @@
+<?php
+declare(strict_types=1);
+/* T04 P6 benefit-backed protection: the owner reference vectors, then an SQLite fixture of the real
+   application paths (owner request, member attribution, physical resolution, intent, bridge auth,
+   decode, start and read with admission on and off, claim binding and the Gateway loop through a
+   fake transport). MySQL DDL, CHECKs and triggers are validated separately. */
+define('MP_BOOTSTRAP_THROW_ON_MISSING_CONFIG', true);
+try { require_once __DIR__ . '/../lib/tenancy.php'; } catch (RuntimeException $e) {
+    if ($e->getMessage() !== 'configuration unavailable') throw $e;
+}
+$CONFIG = ['tenancy' => ['mode' => 'pool'], 'customer_protection' => ['enabled' => true, 'bridge_key' => str_repeat('ab', 32),
+    'gateway' => ['origin' => 'https://gateway.example.invalid', 'key_id' => 'milepost-customer-allocations', 'secret' => str_repeat('g', 40)]]];
+if (!defined('MP_SQL_NOT_AN_ALIAS')) {
+    preg_match('/^const MP_SQL_NOT_AN_ALIAS = \[(.*?)\];/ms', (string)file_get_contents(__DIR__ . '/../lib/tenancy.php'), $match);
+    preg_match_all("/'([A-Z_]+)'/", $match[1], $words); define('MP_SQL_NOT_AN_ALIAS', $words[1]);
+}
+require_once __DIR__ . '/../lib/bitdefender_reconcile_worker.php';
+require_once __DIR__ . '/../lib/customer_benefit_protection.php';
+// Execute the real SQL with only MySQL's locking suffixes removed.
+class BenefitFixturePDO extends PDO {
+    public function prepare(string $query, array $options = []): PDOStatement|false {
+        return parent::prepare(str_replace([' FOR UPDATE', ' FOR SHARE'], '', $query), $options);
+    }
+}
+function benefit_check(bool $ok, string $name): void { global $checks; if (!$ok) throw new RuntimeException($name); $checks++; }
+function benefit_refused(callable $run, string $reason, string $name): void
+{
+    try { $run(); } catch (MpCbpRefused|MpBitdefenderDeployRefused $e) { benefit_check($e->getMessage() === $reason, $name . ': ' . $e->getMessage()); return; }
+    throw new RuntimeException($name . ': accepted');
+}
+function benefit_count(PDO $pdo, string $table): int { return (int)$pdo->query('SELECT COUNT(*) FROM ' . $table)->fetchColumn(); }
+$checks = 0;
+
+// 1. Observation normalization and serial classes (report R10.7 N1-N7, C1-C7).
+foreach ([[' PF2ABCDE ', 'PF2ABCDE'], ['pf2abcde', 'PF2ABCDE'], ["AB\tC  D", 'AB C D'], ['', ''], [null, ''], [42, ''],
+    ["\xC3\x84BC123", false], [str_repeat('A', 65), false], ["A\x01B", false]] as [$in, $out]) {
+    benefit_check(mp_cbp_observation_text($in) === $out, 'observation text ' . bin2hex((string)$in));
+}
+foreach ([['LENOVO', '20XW', 'PF2ABCDE', 'usable'], ['TO BE FILLED BY O.E.M.', 'TO BE FILLED BY O.E.M.', 'TO BE FILLED BY O.E.M.', 'placeholder'],
+    ['DELL INC.', 'OPTIPLEX 7090', '0000000000', 'placeholder'], ['DELL INC.', 'OPTIPLEX 7090', 'ABC', 'placeholder'],
+    ['VMWARE, INC.', 'VMWARE7,1', 'VMWARE-56 4D 12', 'virtual'], ['MICROSOFT CORPORATION', 'VIRTUAL MACHINE', '1234-5678-9012', 'virtual'],
+    ['HP', 'ELITEBOOK', 'SYSTEM SERIAL NUMBER', 'placeholder'], ['LENOVO', '20XW', '', 'missing'], ['LENOVO', '20XW', false, 'unusable']] as [$m, $model, $s, $class]) {
+    benefit_check(mp_cbp_serial_class($m, $model, $s) === $class, 'serial class ' . $class . ' ' . (string)$s);
+}
+
+// 2. The owner's independent reference values (A48). Proposal expectations only: frozen once PHP, Go
+//    and MySQL 8.0.46 all agree; a changed input voids them. Never derived from this implementation.
+const BENEFIT_VECTOR_B1 = 'b2520739d6babed6b68c86ba15767db50d91b3c169b059b2464439e29f3292a9';
+const BENEFIT_VECTOR_B2 = 'bada871706f3768b98a7969fbdd3880a6eb683424ec8bbd8e8a15b1b38c207a9';
+const BENEFIT_VECTOR_R1 = '064ecebcd3714771917e34263416ba7c05212e49c265841fe101706d3ac89002';
+const BENEFIT_VECTOR_P1_SHA256 = '97748c8a12c6ef2a528303054b5abd523561eb53f4196790d39bc96f4074759d';
+const BENEFIT_VECTOR_P3 = 'f3c7371342270399e64e41527e0a9b7cf4654440e00cea4ef1d9d279ba633f20';
+$b1 = MP_CBP_BINDING_NAMESPACE . "\n" . '0123456789abcdef0123456789abcdef';
+benefit_check(strlen($b1) === 61 && bin2hex($b1)
+    === '6d696c65706f73742d706879736963616c2d62696e64696e672d76310a3031323334353637383961626364656630313233343536373839616263646566',
+    'B1 preimage: namespace, one LF, ID, no final LF (61 bytes)');
+benefit_check(mp_cbp_binding_sha256('0123456789abcdef0123456789abcdef') === BENEFIT_VECTOR_B1, 'B1 equals the owner reference');
+benefit_check(mp_cbp_binding_sha256(str_repeat('f', 32)) === BENEFIT_VECTOR_B2, 'B2 equals the owner reference');
+benefit_check(hash('sha256', $b1 . "\n") !== BENEFIT_VECTOR_B1, 'a final LF is a different preimage');
+foreach (['0123456789ABCDEF0123456789ABCDEF', str_repeat('a', 31), str_repeat('a', 33), str_repeat('0', 32)] as $bad) {
+    try { mp_cbp_binding_sha256($bad); throw new RuntimeException('invalid binding ID accepted'); }
+    catch (InvalidArgumentException) { benefit_check(true, 'invalid binding ID refused'); }
+}
+$uuid = '01234567-89ab-4def-8123-456789abcdef';
+$r1 = '8west' . chr(0) . $uuid . chr(0) . 'client-example' . chr(0) . 't5u1' . chr(0) . str_repeat('a', 64);
+benefit_check(strlen($r1) === 127 && mp_cbp_request_sha256($uuid, 'client-example', 't5u1', str_repeat('a', 64)) === BENEFIT_VECTOR_R1,
+    'R1: the Gateway Digest preimage equals the owner reference');
+
+// 3. Bridge body, preimage and signature (P1, P2, P3), the closed decoder and the configuration.
+$p1 = '{"version":1,"action":"resolve","tenant_key":"8west","customer_id":"' . $uuid . '","allocation_request_key":"0123456789abcdef0123456789abcdef"}';
+$p2 = mp_cbp_preimage('1700000000', '000102030405060708090a0b0c0d0e0f', $p1);
+benefit_check(strlen($p1) === 166 && hash('sha256', $p1) === BENEFIT_VECTOR_P1_SHA256 && mp_cbp_bridge_request($p1)['action'] === 'resolve',
+    'P1 is the 166-byte canonical resolve body with the owner reference digest');
+benefit_check(strlen($p2) === 216 && array_map('strlen', explode("\n", $p2)) === [31, 4, 35, 34, 10, 32, 64] && !str_ends_with($p2, "\n")
+    && substr($p2, -64) === BENEFIT_VECTOR_P1_SHA256, 'P2: lines of 31/4/35/34/10/32/64 bytes, 216 bytes, no final LF');
+benefit_check(hash_hmac('sha256', $p2, (string)hex2bin(MP_CBP_FIXTURE_KEY)) === BENEFIT_VECTOR_P3, 'P3 equals the owner reference');
+$escaped = str_replace('"action"', '"' . chr(92) . 'u0061ction"', $p1);
+benefit_check(str_contains($escaped, chr(92) . 'u0061ction'), 'the escaped-alias fixture keeps its backslash');
+foreach (['duplicate key' => str_replace('{"version":1,', '{"version":1,"version":1,', $p1), 'escaped key alias' => $escaped,
+    'reordered keys' => str_replace('"version":1,"action":"resolve"', '"action":"resolve","version":1', $p1),
+    'whitespace' => str_replace('","', '", "', $p1), 'extra key' => str_replace('"}', '","extra":1}', $p1),
+    'string version' => str_replace('"version":1', '"version":"1"', $p1), 'uppercase customer' => str_replace($uuid, strtoupper($uuid), $p1),
+    'short key' => str_replace('0123456789abcdef0123456789abcdef', '0123456789abcdef0123456789abcde', $p1),
+    'unknown action' => str_replace('"resolve"', '"install"', $p1)] as $name => $bad) {
+    benefit_refused(fn() => mp_cbp_bridge_request($bad), 'invalid_request', 'the bridge refuses ' . $name);
+}
+benefit_check(mp_cbp_config(['enabled' => false]) === ['admission' => false, 'bridge_key' => null, 'gateway' => null], 'the default configures nothing');
+$bridgeOnly = mp_cbp_config(['enabled' => false, 'bridge_key' => str_repeat('ab', 32), 'gateway' => ['origin' => '', 'key_id' => '', 'secret' => '']]);
+benefit_check($bridgeOnly['admission'] === false && strlen((string)$bridgeOnly['bridge_key']) === 32 && $bridgeOnly['gateway'] === null,
+    'admission off keeps the bridge key usable on its own');
+benefit_refused(fn() => mp_cbp_config(['enabled' => true, 'bridge_key' => str_repeat('ab', 32)]), 'protection_unavailable', 'admission needs the Gateway identity');
+benefit_refused(fn() => mp_cbp_config(['enabled' => false, 'bridge_key' => MP_CBP_FIXTURE_KEY]), 'protection_unavailable', 'the public P3 key is never a configured key');
+benefit_refused(fn() => mp_cbp_config(['enabled' => false, 'gateway' => ['origin' => 'http://gateway.example.invalid', 'key_id' => 'k', 'secret' => str_repeat('g', 40)]]),
+    'protection_unavailable', 'a non-https Gateway identity is refused');
+
+// 4. Fixture: the 8west tenant, an ID-bound household client and seven computers. There is NO
+//    customer_device_access table: attribution never depends on device-access invitations.
+$pdo = new BenefitFixturePDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+$pdo->sqliteCreateFunction('NOW', static fn(): string => gmdate('Y-m-d H:i:s'));
+foreach ([
+    'CREATE TABLE tenants (id INTEGER PRIMARY KEY, slug TEXT, status TEXT)',
+    'CREATE TABLE clients (id INTEGER PRIMARY KEY, tenant_id INTEGER, suite_customer_id TEXT, name TEXT)',
+    'CREATE TABLE agents (id INTEGER PRIMARY KEY, tenant_id INTEGER, client_id INTEGER, is_archived INTEGER, hostname TEXT, display_name TEXT, os_name TEXT, agent_version TEXT, capabilities_json TEXT, agent_uid TEXT, last_seen_at TEXT, enrolled_at TEXT)',
+    'CREATE TABLE users (id INTEGER PRIMARY KEY, tenant_id INTEGER, role TEXT, is_active INTEGER)',
+    "CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id INTEGER, created_by INTEGER, job_type TEXT, payload TEXT, status TEXT DEFAULT 'queued', queued_at TEXT, picked_at TEXT, finished_at TEXT, exit_code INTEGER, output TEXT)",
+    'CREATE TABLE bitdefender_deployments (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER, agent_id INTEGER, package_ref TEXT, package_name TEXT, removes_competitors TEXT, state TEXT, state_reason TEXT, job_id INTEGER, correlation_id TEXT, idempotency_key TEXT, requested_by INTEGER, ticket_hash TEXT, link_issued_at TEXT, link_delivered_at TEXT, installer_exit_code INTEGER, endpoint_ref TEXT, match_confidence TEXT, created_at TEXT, updated_at TEXT, UNIQUE(tenant_id,idempotency_key))',
+    "CREATE UNIQUE INDEX deployment_one_active ON bitdefender_deployments(tenant_id,agent_id) WHERE state NOT IN ('succeeded','failed','canceled','unknown')",
+    'CREATE TABLE bitdefender_customer_deployments (tenant_id INTEGER, deployment_id INTEGER, client_id INTEGER, job_id INTEGER, tenant_slug TEXT, customer_id TEXT, company_ref TEXT, mapping_revision INTEGER, package_facts TEXT, created_at TEXT, PRIMARY KEY(tenant_id,deployment_id), UNIQUE(tenant_id,job_id))',
+    'CREATE TABLE bitdefender_deployment_events (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER, deployment_id INTEGER, from_state TEXT, to_state TEXT, reason_code TEXT, actor_user_id INTEGER, source TEXT, occurred_at TEXT)',
+    'CREATE TABLE inventory (agent_id INTEGER PRIMARY KEY, data_json TEXT, updated_at TEXT)',
+    'CREATE TABLE managed_customer_identity_bindings (tenant_id INTEGER, suite_customer_id TEXT, identity_tenant_slug TEXT, PRIMARY KEY (tenant_id, suite_customer_id))',
+    'CREATE TABLE service_nonces (nonce TEXT PRIMARY KEY)',
+    // Only the columns the commercial-order predicate reads; the full order ledger has its own MySQL suite.
+    'CREATE TABLE customer_security_orders (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER, agent_id INTEGER, device_identity_sha256 TEXT, superseded_by_id INTEGER, state TEXT)',
+    'CREATE TABLE customer_benefit_owner_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER, client_id INTEGER, customer_id TEXT, agent_id INTEGER, identity_tenant TEXT, member_subject TEXT, member_session_version TEXT, member_role TEXT, computer TEXT, same_as_binding_id TEXT, candidates_sha256 TEXT, reference TEXT, request_hash TEXT, created_at TEXT, superseded_at TEXT, UNIQUE (tenant_id, reference), UNIQUE (tenant_id, client_id, request_hash))',
+    'CREATE UNIQUE INDEX owner_request_one_current ON customer_benefit_owner_requests (tenant_id, agent_id) WHERE superseded_at IS NULL',
+    'CREATE TABLE customer_physical_bindings (binding_id TEXT PRIMARY KEY, tenant_id INTEGER, client_id INTEGER, customer_id TEXT, binding_sha256 TEXT UNIQUE, evidence_kind TEXT, owner_request_id INTEGER, created_by_user_id INTEGER, created_by_role TEXT, created_at TEXT)',
+    'CREATE TABLE customer_physical_binding_aliases (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER, binding_id TEXT, agent_id INTEGER, agent_uid_sha256 TEXT, evidence_kind TEXT, owner_request_id INTEGER, attested_by_user_id INTEGER, attested_by_role TEXT, supersedes_id INTEGER UNIQUE, created_at TEXT, superseded_at TEXT, UNIQUE (tenant_id, agent_id))',
+    'CREATE UNIQUE INDEX alias_one_current ON customer_physical_binding_aliases (binding_id) WHERE superseded_at IS NULL',
+    'CREATE TABLE customer_physical_observations (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER, customer_id TEXT, agent_id INTEGER, binding_id TEXT, inventory_updated_at TEXT, manufacturer TEXT, model TEXT, serial TEXT, serial_class TEXT, recorded_at TEXT)',
+    'CREATE TABLE customer_benefit_protection_intents (intent_id TEXT PRIMARY KEY, tenant_id INTEGER, tenant_key TEXT, client_id INTEGER, customer_id TEXT, identity_tenant TEXT, member_subject TEXT, allocation_request_key TEXT, request_sha256 TEXT, physical_binding_id TEXT, physical_binding_revision INTEGER, device_identity_sha256 TEXT, agent_id INTEGER, requested_by INTEGER, requester_role TEXT, company_ref TEXT, mapping_revision INTEGER, package_ref TEXT, package_facts_hash TEXT, package_facts TEXT, review_expires_at TEXT, confirmation_receipt_ref TEXT, correlation_id TEXT, owner_request_id INTEGER, allocation_id TEXT, protection_resource_id TEXT, deployment_id INTEGER, job_id INTEGER, disposition TEXT, gateway_outcome TEXT, intent_revision INTEGER, created_at TEXT, updated_at TEXT, UNIQUE (tenant_id, allocation_request_key), UNIQUE (tenant_id, confirmation_receipt_ref), UNIQUE (tenant_id, deployment_id))',
+] as $ddl) $pdo->exec($ddl);
+$now = gmdate('Y-m-d H:i:s');
+$earlier = gmdate('Y-m-d H:i:s', time() - 86400);
+$recent = gmdate('Y-m-d H:i:s', time() - 60);
+$quiet = gmdate('Y-m-d H:i:s', time() - 3600);
+$pdo->exec("INSERT INTO tenants VALUES (7,'8west','active')");
+$pdo->exec("INSERT INTO clients VALUES (21,7,'$uuid','Household')");
+$pdo->exec("INSERT INTO users VALUES (7,7,'admin',1),(8,7,'tech',1)");
+$pdo->exec("INSERT INTO managed_customer_identity_bindings VALUES (7,'$uuid','client-example')");
+$agentInsert = $pdo->prepare("INSERT INTO agents VALUES (?,7,21,0,?,'','Windows 11','1.25.2','[\"bitdefender_install\"]',?,?,?)");
+$inventoryInsert = $pdo->prepare('INSERT INTO inventory VALUES (?,?,?)');
+// 12 is PC-A re-enrolled, 15 a live copy of PC-B, 16 PC-B re-enrolled reporting another serial, 17 never stated.
+foreach ([11 => ['PC-A', 'pf2abcde', $earlier], 12 => ['PC-A', ' PF2ABCDE ', $recent], 13 => ['PC-B', 'XYZ98765', $earlier],
+    14 => ['PC-C', 'To be filled by O.E.M.', $earlier], 15 => ['PC-B-COPY', 'XYZ98765', $earlier], 16 => ['PC-B2', 'ZZZ11111', $recent],
+    17 => ['PC-D', 'QWE12345', $earlier]] as $id => [$host, $serial, $enrolled]) {
+    $agentInsert->execute([$id, $host, sprintf('aaaaaaaa-0000-4000-8000-%012d', $id), $now, $enrolled]);
+    $inventoryInsert->execute([$id, json_encode(['system' => ['manufacturer' => 'Lenovo', 'model' => '20XW', 'serial' => $serial]]), $now]);
+}
+tenant_bind(7);
+$binding = ['tenant' => '8west', 'customer_id' => $uuid, 'company_ref' => 'cmp_' . str_repeat('a', 32), 'mapping_revision' => 1];
+$modules = array_fill_keys(array_keys(mp_bd_workspace_module_labels()), 'disabled'); $modules['antimalware'] = 'enabled';
+$package = bd_customer_package(['package_ref' => 'pkg_' . str_repeat('a', 32), 'name' => 'AV package', 'description' => 'Fixture', 'platform' => 'windows',
+    'modules' => $modules, 'removes_competitors' => 'unknown', 'warnings' => [], 'observed_at' => gmdate('c'), 'facts_hash' => str_repeat('a', 64)]);
+benefit_check($package !== null, 'fresh fixture package');
+$customer = ['binding' => $binding, 'client_id' => 21];
+$review = static fn(): array => ['expires' => time() + 900, 'idempotency_key' => 'bdc-' . bin2hex(random_bytes(16)), 'correlation_id' => mp_security_gateway_intent_id('corr')];
+$row = static fn(int $id): array => $pdo->query('SELECT * FROM agents WHERE id = ' . $id)->fetch();
+$tech = ['id' => 8];
+// A SYNTHETIC verified Safeharbor scope, as mp_cp_binding returns it; the channel itself is exercised by the MySQL portal suite.
+$scope = ['tenant_id' => 7, 'client_id' => 21, 'provider_slug' => '8west', 'customer_id' => $uuid, 'identity_tenant_slug' => 'client-example',
+    'subject' => 't5u1', 'session_version' => '1.1', 'role' => 'client_owner'];
+$owner = static function (int $agentId, string $computer = 'new_computer', ?string $sameAs = null, array $change = []) use ($pdo, $scope, $row): array {
+    $pdo->beginTransaction();
+    try {
+        $result = mp_cbp_record_owner_request($pdo, array_replace($scope, $change), $row($agentId), $computer, $sameAs, bin2hex(random_bytes(16)), time());
+        $pdo->commit();
+        return $result;
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
+};
+$allow = static function (array $principal): void {};
+$revoked = static function (array $principal): void { throw new RuntimeException('synthetic revoked session'); };
+$ctxFor = static fn(int $id, ?callable $authorized = null): ?array => mp_cbp_context($pdo, $row($id), $customer, $authorized ?? $allow);
+$record = static fn(int $id): array => mp_cbp_record_intent($pdo, $ctxFor($id), $row($id), $tech, $customer, $package, $review(), time());
+$counts = static fn(): array => [benefit_count($pdo, 'customer_physical_bindings'), benefit_count($pdo, 'customer_physical_binding_aliases'),
+    benefit_count($pdo, 'customer_benefit_protection_intents')];
+
+// 4a. Member attribution: the verified signed-in owner/admin of the customer's own ID tenant whose
+//     current request names this computer. Never the installer, a device-access recipient or a first subject.
+benefit_refused(fn() => $ctxFor(11), 'benefit_member_unresolved', 'a staff INSTALL with no owner request attributes no member');
+foreach (['client_staff' => ['role' => 'client_staff'], 'client_viewer' => ['role' => 'client_viewer'],
+    'a delegated principal of another identity tenant' => ['access' => ['identity_tenant_slug' => 'msp-example']],
+    'another provider tenant' => ['provider_slug' => 'another-msp']] as $name => $change) {
+    benefit_refused(fn() => $owner(11, 'new_computer', null, $change), 'owner_request_refused', 'owner request refused for ' . $name);
+}
+benefit_check(benefit_count($pdo, 'customer_benefit_owner_requests') === 0, 'refused owner requests wrote nothing');
+$owner(11);
+$ctx = $ctxFor(11);
+benefit_check(is_array($ctx) && $ctx['member_subject'] === 't5u1' && $ctx['identity_tenant'] === 'client-example' && $ctx['config']['admission'] === true
+    && strlen((string)$ctx['config']['bridge_key']) === 32, 'the member is the verified requesting principal');
+benefit_refused(fn() => $ctxFor(11, $revoked), 'benefit_member_unresolved', 'a revoked or superseded session attributes no member');
+$pdo->exec("UPDATE managed_customer_identity_bindings SET identity_tenant_slug = 'client-other'");
+benefit_refused(fn() => $ctxFor(11), 'benefit_member_unresolved', 'a request from another identity tenant attributes no member');
+$pdo->exec("UPDATE managed_customer_identity_bindings SET identity_tenant_slug = 'client-example'");
+
+// 4b. The retained intent: no job, exact bindings, one original key per review.
+$first = $review();
+$intentA = mp_cbp_record_intent($pdo, $ctx, $row(11), $tech, $customer, $package, $first, time());
+benefit_check($intentA['disposition'] === 'recorded' && $intentA['gateway_outcome'] === 'pending' && benefit_count($pdo, 'jobs') === 0,
+    'the reviewed intent creates no job');
+benefit_check($intentA['device_identity_sha256'] === mp_cbp_binding_sha256($intentA['physical_binding_id'])
+    && $intentA['request_sha256'] === mp_cbp_request_sha256($uuid, 'client-example', 't5u1', $intentA['device_identity_sha256'])
+    && (int)$intentA['requested_by'] === 8 && $intentA['requester_role'] === 'tech' && $intentA['member_subject'] === 't5u1'
+    && (int)$intentA['owner_request_id'] === $ctx['owner_request_id'],
+    'the intent binds the namespaced device identity, the Gateway digest, the member, its request and the separate staff requester');
+$again = mp_cbp_record_intent($pdo, $ctx, $row(11), $tech, $customer, $package, $first, time());
+benefit_check($again['intent_id'] === $intentA['intent_id'] && $again['allocation_request_key'] === $intentA['allocation_request_key'],
+    'the same review keeps the same original key');
+benefit_refused(fn() => mp_cbp_record_intent($pdo, $ctx, $row(11), ['id' => 7], $customer, $package, $first, time()), 'customer_request_changed',
+    'the same review cannot change its requester');
+
+// 4c. Physical resolution: only the owner's explicit statement, bound to the customer's exact current
+//     computers, binds an unbound agent. Untrusted inventory can only refuse a contradiction.
+$same = $record(11);
+benefit_check($same['physical_binding_id'] === $intentA['physical_binding_id'] && benefit_count($pdo, 'customer_physical_bindings') === 1,
+    'same computer, same enrollment: a new review reuses the binding; nothing is minted');
+$owner(13);
+$intentB = $record(13);
+benefit_check($intentB['physical_binding_id'] !== $intentA['physical_binding_id'], 'an owner-stated different computer gets its own permanent binding');
+$before = $counts();
+$owner(15);
+benefit_refused(fn() => $record(15), 'physical_binding_ambiguous', 'clone: a live copy reporting PC-B\'s hardware, stated as different, is refused');
+$owner(12);
+benefit_refused(fn() => $record(12), 'physical_binding_ambiguous', 're-enrollment: PC-A re-enrolled but stated as different is refused');
+$owner(12, 'same_computer', $intentA['physical_binding_id']);
+benefit_refused(fn() => $record(12), 'physical_binding_conflict', 'stated as the same computer while the earlier enrollment still checks in');
+$pdo->exec("UPDATE agents SET last_seen_at = '$quiet' WHERE id = 13");
+$owner(16, 'same_computer', $intentB['physical_binding_id']);
+benefit_refused(fn() => $record(16), 'physical_binding_conflict', 'changed serial: stated as the same computer but two usable serials differ');
+$pdo->exec("UPDATE agents SET last_seen_at = '$now' WHERE id = 13");
+benefit_refused(fn() => $ctxFor(17), 'benefit_member_unresolved', 'no owner statement: a staff INSTALL alone attributes and binds nothing');
+benefit_check($counts() === $before, 'no refusal minted a binding, moved an alias or wrote an intent');
+$owner(16);                       // stated as different while PC-A and PC-B are the customer's computers
+$owner(14);
+$intentC = $record(14);
+benefit_check($intentC['physical_binding_id'] !== $intentB['physical_binding_id'] && benefit_count($pdo, 'customer_physical_bindings') === 3,
+    'a placeholder serial stated as different is bound on the statement alone, never on its serial');
+benefit_refused(fn() => $record(16), 'physical_binding_resolution_required', 'a statement made before another computer was bound must be renewed');
+$pdo->exec('UPDATE inventory SET data_json = \'{"system":{"manufacturer":"Lenovo","model":"20XW","serial":"NEWSERIAL1"}}\' WHERE agent_id = 13');
+$observations = benefit_count($pdo, 'customer_physical_observations');
+$intentB2 = $record(13);
+benefit_check($intentB2['physical_binding_id'] === $intentB['physical_binding_id'] && benefit_count($pdo, 'customer_physical_bindings') === 3
+    && benefit_count($pdo, 'customer_physical_observations') === $observations + 1,
+    'changed serial on a bound enrollment: the binding is kept and the new observation only recorded');
+
+// 4c'. A live commercial Secure Plus order on this PC's enrollment already holds its protection: a
+//      benefit intent is refused and nothing is written. A released (needs_review) order holds nothing.
+$commercial = $pdo->prepare("INSERT INTO customer_security_orders (tenant_id, agent_id, device_identity_sha256, superseded_by_id, state) VALUES (7,?,?,NULL,?)");
+$commercial->execute([14, hash('sha256', sprintf('aaaaaaaa-0000-4000-8000-%012d', 14)), 'accepted']);
+$before = $counts();
+$observations = benefit_count($pdo, 'customer_physical_observations');
+benefit_refused(fn() => $record(14), 'commercial_protection_exists', 'a live commercial order on this computer refuses a benefit unit');
+benefit_check($counts() === $before && benefit_count($pdo, 'customer_physical_observations') === $observations, 'the commercial refusal wrote nothing');
+$pdo->exec("UPDATE customer_security_orders SET state = 'needs_review' WHERE agent_id = 14");
+$intentC2 = $record(14);
+benefit_check($intentC2['physical_binding_id'] === $intentC['physical_binding_id'], 'an order that never became accepted holds no unit');
+$pdo->exec('DELETE FROM customer_security_orders');
+
+// 4d. Bridge authentication: dedicated key, service, single-use nonce.
+$config = $ctx['config'];
+$signed = static function (string $body, string $nonce, ?string $signature = null) use ($config): array {
+    $ts = (string)time();
+    return ['REQUEST_METHOD' => 'POST', 'REQUEST_URI' => MP_CBP_PATH, 'HTTP_X_8W_SERVICE' => MP_CBP_SERVICE, 'HTTP_X_8W_TIMESTAMP' => $ts,
+        'HTTP_X_8W_NONCE' => $nonce, 'HTTP_X_8W_SIGNATURE' => $signature ?? hash_hmac('sha256', mp_cbp_preimage($ts, $nonce, $body), $config['bridge_key'])];
+};
+$resolveA = str_replace('0123456789abcdef0123456789abcdef', $intentA['allocation_request_key'], $p1);
+benefit_check(mp_cbp_bridge_auth($pdo, $config, $resolveA, $signed($resolveA, str_repeat('1', 32)), time())['allocation_request_key'] === $intentA['allocation_request_key'],
+    'a signed resolve is accepted');
+benefit_refused(fn() => mp_cbp_bridge_auth($pdo, $config, $resolveA, $signed($resolveA, str_repeat('1', 32)), time()), 'service_replay', 'a nonce is single-use');
+benefit_refused(fn() => mp_cbp_bridge_auth($pdo, $config, $resolveA, $signed($resolveA, str_repeat('2', 32), str_repeat('0', 64)), time()),
+    'service_authentication', 'a forged signature is refused');
+$wrongService = $signed($resolveA, str_repeat('3', 32)); $wrongService['HTTP_X_8W_SERVICE'] = 'security-gateway-benefit-v2';
+benefit_refused(fn() => mp_cbp_bridge_auth($pdo, $config, $resolveA, $wrongService, time()), 'service_authentication', 'another service identity is refused');
+
+// 4e. Typed start and read: lease, actor, facts; one job; retries return it; reads never create.
+$dispatch = static fn(string $body): array => mp_cbp_bridge_dispatch($pdo, mp_cbp_bridge_request($body), time(), true);
+$start = static fn(array $i, int $lease, string $allocation = '11111111111111111111111111111111'): string => json_encode(['version' => 1,
+    'action' => 'start', 'tenant_key' => '8west', 'customer_id' => $uuid, 'allocation_request_key' => $i['allocation_request_key'],
+    'allocation_id' => $allocation, 'protection_resource_id' => str_repeat('2', 32), 'device_identity_sha256' => $i['device_identity_sha256'],
+    'request_sha256' => $i['request_sha256'], 'allocation_revision' => '2', 'lease_expires_at' => $lease,
+    'intent_revision' => (string)$i['intent_revision']], JSON_UNESCAPED_SLASHES);
+$read = static fn(array $i, int $lease): array => $dispatch(json_encode(['version' => 1, 'action' => 'read', 'tenant_key' => '8west',
+    'customer_id' => $uuid, 'allocation_request_key' => $i['allocation_request_key'], 'lease_expires_at' => $lease], JSON_UNESCAPED_SLASHES));
+benefit_refused(fn() => $dispatch($start($intentA, time() + 1)), 'benefit_lease_expired', 'a start at the lease edge creates nothing');
+$pdo->exec("UPDATE users SET role = 'viewer' WHERE id = 8");
+benefit_refused(fn() => $dispatch($start($intentA, time() + 50)), 'customer_authorization_changed', 'a demoted requester creates nothing');
+$pdo->exec("UPDATE users SET role = 'tech' WHERE id = 8");
+$moved = $intentA; $moved['device_identity_sha256'] = str_repeat('c', 64);
+benefit_refused(fn() => $dispatch($start($moved, time() + 50)), 'intent_changed', 'other device facts create nothing');
+benefit_check(benefit_count($pdo, 'jobs') === 0 && benefit_count($pdo, 'bitdefender_deployments') === 0, 'no refusal left a job or deployment');
+$started = $dispatch($start($intentA, time() + 50));
+benefit_check($started['disposition'] === 'job_created' && $started['allocation_id'] === str_repeat('1', 32) && benefit_count($pdo, 'jobs') === 1,
+    'the typed start creates the one canonical job');
+$payload = json_decode((string)$pdo->query('SELECT payload FROM jobs')->fetchColumn(), true);
+benefit_check(array_keys($payload) === ['deployment_id', 'package_ref', 'ticket'], 'the agent payload stays exactly three keys');
+$wire = json_encode($started);
+benefit_check(count($started) === 16 && !str_contains($wire, 'ticket') && !str_contains($wire, 'http') && !str_contains($wire, 'requested_by'),
+    'the projection carries no ticket, link or staff user ID');
+benefit_check($dispatch($start($intentA, time() + 50))['deployment'] !== null && benefit_count($pdo, 'jobs') === 1, 'an exact start retry returns the same job');
+benefit_refused(fn() => $dispatch($start($intentA, time() + 50, str_repeat('9', 32))), 'customer_request_changed', 'another allocation cannot claim this job');
+$seen = $read($intentA, time() - 100);
+benefit_check($seen['disposition'] === 'job_created' && $seen['deployment']['state'] === 'authorized' && $seen['deployment']['link_delivered'] === false
+    && $seen['deployment']['endpoint_ref'] === null, 'read returns the original job facts');
+benefit_check($read($intentB, time() + 50)['disposition'] === 'recorded', 'inside the lease, absence is not definitive');
+benefit_check($read($intentB, time() - 10)['disposition'] === 'start_closed', 'after the lease, a read closes the never-started intent');
+$closed = tenant_query($pdo, 'SELECT * FROM customer_benefit_protection_intents WHERE tenant_id = ? AND intent_id = ?', [7, $intentB['intent_id']])->fetch();
+benefit_refused(fn() => $dispatch($start($closed, time() + 50)), 'customer_request_changed', 'a closed intent can never start');
+benefit_check(benefit_count($pdo, 'jobs') === 1, 'reads never create jobs');
+
+// 4e'. Admission OFF: resolve and read of recorded requests keep answering by the original key; every
+//      start is refused and nothing new is recorded. Turning admission off is containment.
+$CONFIG['customer_protection']['enabled'] = false;
+$off = mp_cbp_config();
+benefit_check($off['admission'] === false && strlen((string)$off['bridge_key']) === 32, 'admission off keeps the bridge key');
+benefit_check(mp_cbp_context($pdo, $row(14), $customer, $allow) === null, 'admission off: a reviewed install records no new benefit request');
+$jobs = benefit_count($pdo, 'jobs');
+$offDispatch = static fn(string $body): array => mp_cbp_bridge_dispatch($pdo, mp_cbp_bridge_request($body), time(), $off['admission']);
+benefit_check($offDispatch($resolveA)['intent_id'] === $intentA['intent_id'], 'admission off: resolve answers');
+benefit_check($offDispatch(json_encode(['version' => 1, 'action' => 'read', 'tenant_key' => '8west', 'customer_id' => $uuid,
+    'allocation_request_key' => $intentA['allocation_request_key'], 'lease_expires_at' => time() - 100], JSON_UNESCAPED_SLASHES))['deployment']['state'] === 'authorized',
+    'admission off: the original read-back answers');
+benefit_refused(fn() => $offDispatch($start($intentC, time() + 50)), 'new_admission_off', 'admission off: the bridge refuses a start');
+benefit_refused(fn() => mp_cbp_bridge_start($pdo, $intentC, json_decode($start($intentC, time() + 50), true), time()), 'new_admission_off',
+    'admission off: the last check inside bd_deploy_create refuses a start that raced the switch');
+benefit_check(benefit_count($pdo, 'jobs') === $jobs, 'admission off created no job');
+$CONFIG['customer_protection']['enabled'] = true;
+
+// 4f. Claim and delivery carry the benefit binding without touching the agent payload.
+$intentRow = tenant_query($pdo, 'SELECT * FROM customer_benefit_protection_intents WHERE tenant_id = ? AND intent_id = ?', [7, $intentA['intent_id']])->fetch();
+$deployment = bd_deploy_by_id($pdo, (int)$intentRow['deployment_id']);
+$readPackages = static fn($t, $u): array => ['ok' => true, 'binding' => $binding, 'data' => [$package]];
+$claim = bd_customer_validate_job($pdo, $deployment, [], false, $readPackages);
+benefit_check($claim['ok'] && $claim['benefit']['intent_id'] === $intentA['intent_id'], 'claim and delivery carry the benefit binding');
+
+// 4g. Re-enrollment resolved by the owner: the earlier enrollment is archived, the owner states that the
+//     new agent is the same computer; the binding, its device identity and its one unit stay.
+$pdo->exec('UPDATE agents SET is_archived = 1 WHERE id = 11');
+$owner(12, 'same_computer', $intentA['physical_binding_id']);
+$aliases = benefit_count($pdo, 'customer_physical_binding_aliases');
+$intentD = $record(12);
+benefit_check($intentD['physical_binding_id'] === $intentA['physical_binding_id'] && $intentD['device_identity_sha256'] === $intentA['device_identity_sha256']
+    && benefit_count($pdo, 'customer_physical_bindings') === 3 && benefit_count($pdo, 'customer_physical_binding_aliases') === $aliases + 1,
+    'the re-enrolled agent becomes the binding\'s current alias; nothing is minted');
+benefit_check(mp_cbp_job_binding($pdo, $deployment) === false, 'the superseded enrollment can no longer claim or receive the link');
+$intentE = $record(12);
+benefit_check($intentE['physical_binding_id'] === $intentA['physical_binding_id'] && benefit_count($pdo, 'customer_physical_binding_aliases') === $aliases + 1,
+    'a further review of the attached agent changes no binding or alias');
+// A live commercial order on the PAST enrollment of the same physical binding still holds that PC.
+$commercial->execute([11, hash('sha256', sprintf('aaaaaaaa-0000-4000-8000-%012d', 11)), 'accepted']);
+$before = $counts();
+benefit_refused(fn() => $record(12), 'commercial_protection_exists', 'a commercial order on an earlier enrollment of the same PC refuses a benefit unit');
+benefit_check($counts() === $before, 'the past-enrollment refusal wrote nothing');
+$pdo->exec('DELETE FROM customer_security_orders');
+
+// 4h. The Gateway loop: its typed start runs inside the allocation call; a lost response stays unknown.
+$transport = static function (string $url, array $headers, int $timeout, int $max, string $method, string $body) use ($pdo, $uuid, $start, $dispatch): array {
+    $sent = json_decode($body, true);
+    benefit_check(str_ends_with($url, '/v1/tenants/8west/customers/' . $uuid . '/allocations') && $method === 'POST' && $timeout === 65
+        && array_keys($sent) === ['identity_tenant', 'member_subject', 'device_identity_sha256', 'allocation_request_key']
+        && count(array_filter($headers, static fn(string $h): bool => str_starts_with($h, 'X-8West-Signature: '))) === 1,
+        'one signed four-string POST to the allocation route');
+    $intent = tenant_query($pdo, 'SELECT * FROM customer_benefit_protection_intents WHERE tenant_id = ? AND allocation_request_key = ?', [7, $sent['allocation_request_key']])->fetch();
+    $started = $dispatch($start($intent, time() + 50, str_repeat('5', 32)));
+    return ['status' => 200, 'error' => '', 'body' => json_encode(['allocation_request_key' => $sent['allocation_request_key'], 'allocation' => [
+        'allocation_id' => $started['allocation_id'], 'canonical_allocation_request_key' => $sent['allocation_request_key'], 'allocation_revision' => '3',
+        'state' => 'started', 'allocation_unit' => 'household_device', 'offer_key' => 'home_family_care_2', 'authority_basis' => 'trial',
+        'lease_expires_at' => time() + 50, 'protection_resource_id' => $started['protection_resource_id']]])];
+};
+[$level, , $loopId] = mp_cbp_handle_request($pdo, $ctxFor(13), $row(13), $tech, $customer, $package, $review(), $transport);
+$loop = tenant_query($pdo, 'SELECT * FROM customer_benefit_protection_intents WHERE tenant_id = ? AND intent_id = ?', [7, $loopId])->fetch();
+benefit_check($level === 'ok' && $loop['disposition'] === 'job_created' && $loop['gateway_outcome'] === 'started' && benefit_count($pdo, 'jobs') === 2,
+    'the Gateway start inside the allocation call creates exactly one job, and the outcome is recorded');
+$unknownReview = $review();
+$lost = static function (): array { throw new RuntimeException('connection reset'); };
+[$level, , $unknownId] = mp_cbp_handle_request($pdo, $ctxFor(14), $row(14), $tech, $customer, $package, $unknownReview, $lost);
+$unknown = tenant_query($pdo, 'SELECT * FROM customer_benefit_protection_intents WHERE tenant_id = ? AND intent_id = ?', [7, $unknownId])->fetch();
+benefit_check($level === 'err' && $unknown['gateway_outcome'] === 'unknown' && $unknown['disposition'] === 'recorded' && benefit_count($pdo, 'jobs') === 2,
+    'a lost Gateway response is recorded as unknown and starts nothing here');
+$keys = [];
+$accepted = static function (string $url, array $headers, int $timeout, int $max, string $method, string $body) use (&$keys): array {
+    $keys[] = json_decode($body, true)['allocation_request_key'];
+    return ['status' => 202, 'error' => '', 'body' => json_encode(['allocation_request_key' => end($keys), 'retry_same_key' => true, 'allocation_is_observation' => true])];
+};
+mp_cbp_handle_request($pdo, $ctxFor(14), $row(14), $tech, $customer, $package, $unknownReview, $accepted);
+benefit_check($keys === [$unknown['allocation_request_key']], 'the same review retries with the same original key, never a new one');
+
+// 4i. One current statement per computer: a newer request supersedes (retained); the member is never
+//     chosen among several. The same request key replays and cannot change its statement.
+$owner(13, 'new_computer', null, ['subject' => 't5u2', 'role' => 'client_admin', 'session_version' => '1.2']);
+benefit_check($ctxFor(13)['member_subject'] === 't5u2'
+    && (int)$pdo->query('SELECT COUNT(*) FROM customer_benefit_owner_requests WHERE agent_id = 13 AND superseded_at IS NULL')->fetchColumn() === 1
+    && (int)$pdo->query('SELECT COUNT(*) FROM customer_benefit_owner_requests WHERE agent_id = 13')->fetchColumn() === 2,
+    'the newer request is the current one; the earlier is retained');
+$fixedKey = str_repeat('7', 32);
+$fixed = static function (string $computer, ?string $sameAs) use ($pdo, $scope, $row, $fixedKey): array {
+    $pdo->beginTransaction();
+    try {
+        $result = mp_cbp_record_owner_request($pdo, $scope, $row(17), $computer, $sameAs, $fixedKey, time());
+        $pdo->commit();
+        return $result;
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
+};
+$firstRequest = $fixed('new_computer', null);
+benefit_check($fixed('new_computer', null)['reference'] === $firstRequest['reference'], 'the same request key replays');
+benefit_refused(fn() => $fixed('same_computer', $intentB['physical_binding_id']), 'owner_request_changed', 'the same request key cannot change its statement');
+tenant_unbind();
+echo "CUSTOMER BENEFIT PROTECTION TESTS PASSED ($checks checks)\n";

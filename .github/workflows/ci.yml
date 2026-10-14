@@ -383,6 +383,7 @@ jobs:
           php portal/tests/alert_ignore_test.php
           php portal/tests/bitdefender_provisioning_test.php
           php portal/tests/bitdefender_customer_deployment_test.php
+          php portal/tests/customer_benefit_protection_test.php
           php tools/deploy/tests/bitdefender_customer_deployments_verifier_test.php
           php portal/tests/bitdefender_workspace_store_test.php
 
@@ -420,6 +421,8 @@ jobs:
           php tools/deploy/tests/customer_portal_enrollments_verifier_test.php
           php tools/deploy/tests/customer_device_operations_verifier_test.php
           php tools/deploy/tests/customer_security_orders_verifier_test.php
+          php tools/deploy/tests/customer_benefit_protection_verifier_test.php
+          php tools/deploy/tests/customer_security_order_associations_verifier_test.php
           php portal/tests/customer_security_order_contract_test.php
 
       - name: Run macOS Remote In readiness tests (PHP, DB-free)

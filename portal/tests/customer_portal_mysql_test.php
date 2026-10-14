@@ -139,6 +139,142 @@ try {
     cp_check($call('devices',['after'=>0],$bad)[0]===403,'real HTTP substituted customer refuses');
     $viewer=$scope;$viewer['role']='client_viewer';
     cp_check($call('enrollment_create',['request_key'=>str_repeat('9',32),'platform'=>'windows'],$viewer)[0]===403,'real HTTP read-only role cannot mint grant');
+    // P6 M1 (A58): the closed protection_request action on the R12.5.1 tables, taken from the
+    // migration's own bytes. Its intents table needs bitdefender_deployments, which this
+    // fixture lacks, so only its name is created: mp_cbp_storage_ready probes that name, and this
+    // action never reads or writes the table.
+    $cbpMigration=file_get_contents(__DIR__.'/../db/migrations/2026-10-15_customer_benefit_protection.sql');
+    foreach(['customer_benefit_owner_requests','customer_physical_bindings','customer_physical_binding_aliases'] as $table){
+        cp_check(preg_match('/^CREATE TABLE IF NOT EXISTS '.$table.' [(].*?^[)] ENGINE=InnoDB[^;]*;$/ms',$cbpMigration,$m)===1,'benefit migration defines '.$table);
+        $p->exec($m[0]);
+    }
+    foreach(['cbor_supersede_only','cbor_retained'] as $trigger){
+        cp_check(preg_match('/^CREATE TRIGGER '.$trigger.' .*?[$][$]$/ms',$cbpMigration,$m)===1,'benefit migration defines '.$trigger);
+        $p->exec(substr($m[0],0,-2));
+    }
+    $p->exec('CREATE TABLE customer_benefit_protection_intents (intent_id CHAR(32) PRIMARY KEY) ENGINE=InnoDB');
+    require_once $root.'/lib/customer_device_operations.php'; require_once $root.'/lib/customer_benefit_protection.php';
+    $p->prepare('INSERT INTO clients VALUES(?,?,?,?,?)')->execute([12,1,'delta','',$uuid(12)]);
+    $p->prepare('INSERT INTO managed_customer_identity_bindings VALUES(?,?,?)')->execute([1,$uuid(12),'delta']);
+    $delta=['provider_slug'=>'8west','customer_id'=>$uuid(12),'identity_tenant_slug'=>'delta','subject'=>'t12u5','session_version'=>'1.1','role'=>'client_owner'];
+    $gamma=['provider_slug'=>'other','customer_id'=>$uuid(20),'identity_tenant_slug'=>'gamma','subject'=>'t20u7','session_version'=>'1.1','role'=>'client_owner'];
+    // 201 the computer asked about; 202 an earlier record of it (archived below); 203 delta's bound computer,
+    // later reassigned to alpha (another customer's stale same-client reference); 204 a tenant-2 computer;
+    // 205 an alpha computer that was never bound.
+    $prIds=[];
+    $prInsert=$p->prepare("INSERT INTO agents (tenant_id,client_id,agent_uid,hostname,os_name,os_version,agent_version,last_seen_at) VALUES (?,?,?,?,'Windows 11','test','1.25.2',UTC_TIMESTAMP())");
+    foreach([201=>[1,10],202=>[1,10],203=>[1,12],204=>[2,20],205=>[1,10]] as $n=>[$tenant,$client]){
+        $prInsert->execute([$tenant,$client,$uuid($n),'Synthetic computer '.$n]);$prIds[$n]=(int)$p->lastInsertId();
+    }
+    $prRef=[];foreach($prIds as $n=>$id)$prRef[$n]=mp_cp_device_reference($id,mp_cp_binding($p,$cfg,$scope),$cfg['secret']);
+    $prB=mp_cbp_owner_request($p,$cfg,$scope,['device_reference'=>$prRef[202],'request_key'=>str_repeat('b',32),'computer'=>'new_computer','same_as_device_reference'=>null],$now);
+    $prC=mp_cbp_owner_request($p,$cfg,$delta,['device_reference'=>mp_cp_device_reference($prIds[203],mp_cp_binding($p,$cfg,$delta),$cfg['secret']),
+        'request_key'=>str_repeat('c',32),'computer'=>'new_computer','same_as_device_reference'=>null],$now);
+    cp_check($prB['state']==='recorded' && $prC['state']==='recorded','each owner records a statement for its own computer');
+    // What the staff install (mp_cbp_bind_physical, not runnable in this fixture) records for those two requests.
+    foreach([[str_repeat('1',32),202,10,$uuid(10),$prB],[str_repeat('2',32),203,12,$uuid(12),$prC]] as [$bindingId,$n,$client,$customer,$request]){
+        $requestId=(int)$p->query("SELECT id FROM customer_benefit_owner_requests WHERE reference='".$request['reference']."'")->fetchColumn();
+        $p->prepare("INSERT INTO customer_physical_bindings (binding_id,tenant_id,client_id,customer_id,binding_sha256,evidence_kind,owner_request_id,created_by_user_id,created_by_role,created_at)
+            VALUES (?,1,?,?,?,'owner_declared_new_computer',?,1,'admin',UTC_TIMESTAMP())")->execute([$bindingId,$client,$customer,mp_cbp_binding_sha256($bindingId),$requestId]);
+        $p->prepare("INSERT INTO customer_physical_binding_aliases (tenant_id,binding_id,agent_id,agent_uid_sha256,evidence_kind,owner_request_id,attested_by_user_id,attested_by_role,created_at)
+            VALUES (1,?,?,?,'owner_declared_new_computer',?,1,'admin',UTC_TIMESTAMP())")->execute([$bindingId,$prIds[$n],hash('sha256',strtolower($uuid($n))),$requestId]);
+    }
+    $p->exec('UPDATE agents SET is_archived=1 WHERE id='.$prIds[202]);
+    $p->exec('UPDATE agents SET client_id=10 WHERE id='.$prIds[203]);
+    $prWrites='SELECT (SELECT COUNT(*) FROM customer_benefit_owner_requests),(SELECT COUNT(*) FROM customer_benefit_owner_requests WHERE superseded_at IS NULL),
+        (SELECT COUNT(*) FROM customer_physical_bindings),(SELECT COUNT(*) FROM customer_physical_binding_aliases),(SELECT COUNT(*) FROM audit_log)';
+
+    // The request itself: one closed action, exactly four inputs, a signed single-use body.
+    $prNew=['device_reference'=>$prRef[201],'request_key'=>str_repeat('d',32),'computer'=>'new_computer','same_as_device_reference'=>null];
+    $prBody=json_encode(['action'=>'protection_request','scope'=>$scope,'input'=>$prNew],JSON_THROW_ON_ERROR);
+    cp_check(mp_cp_request($prBody)['input']===$prNew,'protection request validates exactly four inputs');
+    cp_check(cp_denied(static fn()=>mp_cp_request(str_replace('"protection_request"','"protection_requests"',$prBody))),'protection action list stays closed');
+    foreach([
+        'a missing input'=>array_diff_key($prNew,['same_as_device_reference'=>true]),
+        'a fifth input'=>$prNew+['customer_id'=>$uuid(11)],
+        'an unknown statement'=>['computer'=>'replacement']+$prNew,
+        'same computer without the earlier record'=>['computer'=>'same_computer']+$prNew,
+        'new computer naming an earlier record'=>['same_as_device_reference'=>$prRef[202]]+$prNew,
+        'a malformed earlier record'=>['computer'=>'same_computer','same_as_device_reference'=>'202:'.str_repeat('a',63)]+$prNew,
+        'a non-string request key'=>['request_key'=>1]+$prNew,
+    ] as $name=>$bad) cp_check(cp_denied(static fn()=>mp_cp_request(json_encode(['action'=>'protection_request','scope'=>$scope,'input'=>$bad],JSON_THROW_ON_ERROR))),'protection request refuses '.$name);
+    $prServer=['REQUEST_METHOD'=>'POST','REQUEST_URI'=>MP_CP_PATH,'HTTP_X_PORTAL_TIMESTAMP'=>(string)$now,'HTTP_X_PORTAL_NONCE'=>str_repeat('b',32)];
+    $prServer['HTTP_X_PORTAL_SIGNATURE']=hash_hmac('sha256',mp_cp_preimage((string)$now,$prServer['HTTP_X_PORTAL_NONCE'],$prBody),$cfg['secret']);
+    cp_check(cp_denied(static fn()=>mp_cp_auth($p,$cfg,str_replace('new_computer','same_computer',$prBody),$prServer,$now)),'a changed statement breaks the request signature');
+    cp_check(cp_denied(static fn()=>mp_cp_auth($p,$cfg,$prBody,$prServer,$now+61)),'an expired protection request signature refuses');
+    mp_cp_auth($p,$cfg,$prBody,$prServer,$now);
+    cp_check(cp_denied(static fn()=>mp_cp_auth($p,$cfg,$prBody,$prServer,$now)),'a protection request nonce is single use');
+
+    // The requester: the actual signed-in principal and role, rechecked by the real endpoint; no delegation.
+    $prNonce=bin2hex(random_bytes(16));[$prStatus,$prReply]=$call('protection_request',$prNew,$scope,$prNonce);
+    $prRow=$p->query("SELECT * FROM customer_benefit_owner_requests WHERE reference='".($prReply['result']['reference']??'')."'")->fetch(PDO::FETCH_ASSOC);
+    cp_check($prStatus===200 && $prReply['result']['computer']==='new_computer' && $prReply['result']['state']==='recorded' && is_array($prRow)
+        && $prRow['member_subject']==='t10u12' && $prRow['member_session_version']==='1.1' && $prRow['member_role']==='client_owner'
+        && $prRow['identity_tenant']==='alpha' && $prRow['customer_id']===$uuid(10) && (int)$prRow['client_id']===10
+        && (int)$prRow['agent_id']===$prIds[201] && $prRow['same_as_binding_id']===null && $prRow['superseded_at']===null,
+        'real HTTP records the verified owner as the member for this computer');
+    $prAfter=$p->query($prWrites)->fetch(PDO::FETCH_NUM);
+    cp_check($call('protection_request',$prNew,$scope,$prNonce)[0]===401 && $p->query($prWrites)->fetch(PDO::FETCH_NUM)===$prAfter,'real HTTP protection nonce replay writes nothing');
+    foreach(['client_staff','client_viewer'] as $role){
+        $restricted=$scope;$restricted['role']=$role;
+        [$prStatus,$prReply]=$call('protection_request',['request_key'=>str_repeat('e',32)]+$prNew,$restricted);
+        cp_check($prStatus===403 && $prReply['reason']==='owner_request_refused' && $p->query($prWrites)->fetch(PDO::FETCH_NUM)===$prAfter,
+            'real HTTP '.$role.' cannot record a protection request');
+    }
+    $delegated=$scope+['access'=>['reference'=>str_repeat('f',32),'generation'=>1,'identity_tenant_slug'=>'alpha','identity_role'=>'client_owner']];
+    cp_check(cp_denied(static fn()=>mp_cbp_owner_request($p,$cfg,$delegated,['request_key'=>str_repeat('e',32)]+$prNew,$now))
+        && $p->query($prWrites)->fetch(PDO::FETCH_NUM)===$prAfter,'delegated access cannot record a protection request');
+    foreach(['revoked owner'=>['t10u13'=>'1.1'],'changed session generation'=>['t10u12'=>'2.1']] as $name=>$subjects){
+        cp_feed($root,$subjects);
+        [$prStatus,$prReply]=$call('protection_request',['request_key'=>str_repeat('e',32)]+$prNew,$scope);
+        cp_check($prStatus===403 && $prReply['reason']==='identity_unavailable' && $p->query($prWrites)->fetch(PDO::FETCH_NUM)===$prAfter,
+            'real HTTP '.$name.' records nothing');
+    }
+    cp_feed($root,['t10u12'=>'1.1','t10u13'=>'1.1']);
+    $admin=$scope;$admin['subject']='t10u13';$admin['role']='client_admin';
+    [$prStatus,$prReply]=$call('protection_request',['request_key'=>str_repeat('e',32)]+$prNew,$admin);
+    $prAdmin=$p->query("SELECT * FROM customer_benefit_owner_requests WHERE reference='".($prReply['result']['reference']??'')."'")->fetch(PDO::FETCH_ASSOC);
+    cp_check($prStatus===200 && is_array($prAdmin) && $prAdmin['member_subject']==='t10u13' && $prAdmin['member_role']==='client_admin'
+        && $p->query('SELECT superseded_at FROM customer_benefit_owner_requests WHERE id='.(int)$prRow['id'])->fetchColumn()!==null,
+        'a current administrator records a newer request; the earlier one is retained as superseded');
+
+    // SAME-AS and isolation (A58): only this tenant's and this verified customer's binding; zero refusal writes.
+    $prBefore=$p->query($prWrites)->fetch(PDO::FETCH_NUM);
+    [$prStatus,$prReply]=$call('protection_request',['request_key'=>str_repeat('5',32),'computer'=>'same_computer','same_as_device_reference'=>$prRef[203]]+$prNew,$scope);
+    cp_check($prStatus===404 && $prReply['reason']==='device_unavailable' && $p->query($prWrites)->fetch(PDO::FETCH_NUM)===$prBefore,
+        'real HTTP refuses a computer reassigned from another customer as the earlier record');
+    cp_feed($root);
+    $prSame=['request_key'=>str_repeat('6',32),'computer'=>'same_computer','same_as_device_reference'=>$prRef[202]]+$prNew;
+    $prOwned=mp_cbp_owner_request($p,$cfg,$scope,$prSame,$now);
+    cp_check($prOwned['state']==='recorded'
+        && $p->query("SELECT same_as_binding_id FROM customer_benefit_owner_requests WHERE reference='".$prOwned['reference']."'")->fetchColumn()===str_repeat('1',32),
+        'an archived earlier record of this customer names its own binding');
+    $prBefore=$p->query($prWrites)->fetch(PDO::FETCH_NUM);
+    foreach([
+        'another customer binding through a reassigned computer'=>$prRef[203],
+        'the computer itself'=>$prRef[201],
+        'a computer that was never bound'=>$prRef[205],
+        'a reference signed for another customer'=>mp_cp_device_reference($prIds[203],mp_cp_binding($p,$cfg,$delta),$cfg['secret']),
+        'a computer of another tenant'=>$prRef[204],
+    ] as $name=>$sameAs) cp_check(cp_denied(static fn()=>mp_cbp_owner_request($p,$cfg,$scope,['request_key'=>str_repeat('7',32),'same_as_device_reference'=>$sameAs]+$prSame,$now))
+        && $p->query($prWrites)->fetch(PDO::FETCH_NUM)===$prBefore,'same-as refuses '.$name.' with zero writes');
+    $prRows=(int)$p->query('SELECT COUNT(*) FROM customer_benefit_owner_requests')->fetchColumn();
+    cp_check(mp_cbp_owner_request($p,$cfg,$scope,$prSame,$now)===$prOwned && (int)$p->query('SELECT COUNT(*) FROM customer_benefit_owner_requests')->fetchColumn()===$prRows,
+        'the same key and statement replay the original request');
+    $prBefore=$p->query($prWrites)->fetch(PDO::FETCH_NUM);
+    foreach([
+        'a changed statement'=>['computer'=>'new_computer','same_as_device_reference'=>null]+$prSame,
+        'another computer'=>['device_reference'=>$prRef[205]]+$prSame,
+    ] as $name=>$changed) cp_check(cp_denied(static fn()=>mp_cbp_owner_request($p,$cfg,$scope,$changed,$now))
+        && $p->query($prWrites)->fetch(PDO::FETCH_NUM)===$prBefore,'a replayed key with '.$name.' is refused with zero writes');
+    $prGamma=mp_cp_binding($p,$cfg,$gamma);
+    foreach([
+        'another provider tenant cannot record a request'=>[$gamma,mp_cp_device_reference($prIds[204],$prGamma,$cfg['secret'])],
+        'a tenant-1 computer is unavailable to a tenant-2 scope'=>[$gamma,mp_cp_device_reference($prIds[201],$prGamma,$cfg['secret'])],
+        'a tenant-2 computer is unavailable to a tenant-1 scope'=>[$scope,$prRef[204]],
+    ] as $name=>[$sc,$device]) cp_check(cp_denied(static fn()=>mp_cbp_owner_request($p,$cfg,$sc,['device_reference'=>$device,'request_key'=>str_repeat('8',32)]+$prNew,$now))
+        && $p->query($prWrites)->fetch(PDO::FETCH_NUM)===$prBefore,$name.', with zero writes');
+    $p->exec('DELETE FROM agents WHERE id IN ('.implode(',',$prIds).')');
 } finally {proc_terminate($serverProcess);proc_close($serverProcess);}
 foreach(['client_staff','client_viewer'] as $role) {
     $restricted=$scope; $restricted['role']=$role;

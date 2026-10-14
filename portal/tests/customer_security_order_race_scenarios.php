@@ -23,6 +23,10 @@ function order_race(array $device,array $approval,string $action,?array $competi
         $fixture['responses']['activation-status']=['state'=>'not_activated','operation'=>null];
         $fixture['responses']['authorize-existing']=['operation'=>json_decode($prior,true)];
     }
+    if($action==='associate') {
+        // Each contender relays its own freshly signed envelope; Coastmark answers both with its one original association.
+        $fixture['responses']=$competing['responses']+$fixture['responses'];$fixture['slots']=$competing['slots'];
+    }
     if($action==='link') {
         $job=$p->query('SELECT * FROM jobs WHERE agent_id='.(int)$device['id'])->fetch(PDO::FETCH_ASSOC);
         $fixture['job_id']=(int)$job['id'];$payload=json_decode($job['payload'],true);

@@ -119,4 +119,74 @@ foreach([
     $request['input']['customer_id']=$scope['customer_id'];
     refused(fn()=>mp_cp_request(json_encode($request)),'browser scope field refused for '.$action);
 }
+// P6 (R15.4): the commercial physical sidecar channel is OFF unless enabled, and keeps its own key.
+$physical=['enabled'=>true,'key_id'=>'milepost-customer-physical-sidecar','secret'=>str_repeat('p',64)];
+check(mp_cso_physical_config($valid,[])===null && mp_cso_physical_config($valid,['enabled'=>'true']+$physical)===null,'physical sidecar channel default off');
+check(mp_cso_physical_config($valid,$physical)===['origin'=>$valid['gateway']['origin'],'key_id'=>$physical['key_id'],'secret'=>$physical['secret']],
+    'dedicated physical sidecar key accepted');
+$config['security_gateway']=['secret'=>str_repeat('s',64)];
+foreach([
+    'gateway key id'=>['key_id'=>$valid['gateway']['key_id']],
+    'gateway secret'=>['secret'=>$valid['gateway']['secret']],
+    'Coastmark secret'=>['secret'=>$valid['coastmark']['secret']],
+    'portal secret'=>['secret'=>$config['customer_portal']['secret']],
+    'staff secret'=>['secret'=>$config['security_gateway']['secret']],
+    'short secret'=>['secret'=>str_repeat('p',31)],
+    'malformed key id'=>['key_id'=>'bad key'],
+] as $name=>$change) refused(fn()=>mp_cso_physical_config($valid,$change+$physical),'physical sidecar refuses the '.$name);
+unset($config['security_gateway']);
+// P6 M4 (R18.4/R22): the closed Coastmark association answer, the version-2 associate body, old actions unchanged.
+$association=['association_reference'=>str_repeat('9',32),'association_request_key'=>str_repeat('e',32),'order_reference'=>$receipt['reference'],
+    'order_request_key'=>str_repeat('f',32),'receipt_sha256'=>$receipt['receipt_sha256'],'allocation_id'=>str_repeat('1',32),
+    'allocation_request_key'=>$receipt['reference'],'allocation_revision'=>'1','protection_resource_id'=>str_repeat('3',32),
+    'resource_evidence_revision'=>'1','claim_assertion_sha256'=>str_repeat('4',64),'created_at'=>'1791900000'];
+$expected=['association_request_key'=>str_repeat('e',32),'order_reference'=>$receipt['reference'],'order_request_key'=>str_repeat('f',32),
+    'receipt_sha256'=>$receipt['receipt_sha256'],'allocation_id'=>str_repeat('1',32)];
+$answer=['ok'=>true,'version'=>2,'state'=>'associated','association'=>$association,'order'=>$receipt,'fulfillment_authorized'=>false];
+check(mp_cso_association_answer($answer,$receipt,$quote,$expected)===$association,'complete original association and order replay accepted');
+$boundary=$answer;$boundary['association']['created_at']=(string)PHP_INT_MAX;
+check(mp_cso_association_answer($boundary,$receipt,$quote,$expected)['created_at']==='9223372036854775807','created_at int64 boundary accepted');
+foreach([
+    'a top-level extra key'=>static function(array &$a):void { $a['extra']=true; },
+    'version 1'=>static function(array &$a):void { $a['version']=1; },
+    'authorized fulfilment'=>static function(array &$a):void { $a['fulfillment_authorized']=true; },
+    'an extra nested field'=>static function(array &$a):void { $a['association']['extra']='x'; },
+    'a missing nested field'=>static function(array &$a):void { unset($a['association']['created_at']); },
+    'reordered nested fields'=>static function(array &$a):void { $a['association']=array_reverse($a['association'],true); },
+    'a numeric created_at'=>static function(array &$a):void { $a['association']['created_at']=1791900000; },
+    'a zero created_at'=>static function(array &$a):void { $a['association']['created_at']='0'; },
+    'a leading-zero created_at'=>static function(array &$a):void { $a['association']['created_at']='01791900000'; },
+    'a fractional created_at'=>static function(array &$a):void { $a['association']['created_at']='1791900000.5'; },
+    'a created_at above int64'=>static function(array &$a):void { $a['association']['created_at']='9223372036854775808'; },
+    'a zero revision'=>static function(array &$a):void { $a['association']['allocation_revision']='0'; },
+    'a non-hex reference'=>static function(array &$a):void { $a['association']['association_reference']=str_repeat('Z',32); },
+    'another association key'=>static function(array &$a):void { $a['association']['association_request_key']=str_repeat('0',32); },
+    'another order request key'=>static function(array &$a):void { $a['association']['order_request_key']=str_repeat('0',32); },
+    'another claim'=>static function(array &$a):void { $a['association']['allocation_id']=str_repeat('0',32); },
+    'a changed quote with the same receipt hash'=>static function(array &$a):void { $a['order']['quote']['offer']['unit_price_cents']=1; },
+    'a changed scope with the same receipt hash'=>static function(array &$a):void { $a['order']['quote']['scope']['subject']='t9u9'; },
+    'another order with the same receipt hash'=>static function(array &$a):void { $a['order']['reference']=str_repeat('b',32); },
+    'a changed signature with the same receipt hash'=>static function(array &$a):void { $a['order']['signature']=str_repeat('e',64); },
+    'an extra order field'=>static function(array &$a):void { $a['order']['extra']=1; },
+    'a missing order signature'=>static function(array &$a):void { unset($a['order']['signature']); },
+] as $name=>$change){ $bad=$answer;$change($bad);refused(fn()=>mp_cso_association_answer($bad,$receipt,$quote,$expected),'association answer refuses '.$name); }
+$sent=[];
+$capture=static function(string $url,array $headers,int $timeout,int $maxBytes,string $method,string $body)use(&$sent):array {
+    $sent[]=['url'=>$url,'timeout'=>$timeout,'body'=>$body];return ['status'=>200,'body'=>'{"ok":true}','error'=>''];
+};
+$associate=['association_request_key'=>str_repeat('e',32),'order_reference'=>$receipt['reference'],'order_request_key'=>str_repeat('f',32),
+    'receipt_sha256'=>$receipt['receipt_sha256'],'claim_assertion'=>array_fill_keys(MP_CSO_ASSERTION_FIELDS,'x')];
+mp_cso_request($valid,'coastmark','associate',$scope,$associate,$capture);
+mp_cso_request($valid,'coastmark','status',$scope,['reference'=>$receipt['reference']],$capture);
+mp_cso_request($valid,'gateway','association-assertion',$scope,['plan_reference'=>str_repeat('a',32),'receipt'=>$receipt],$capture);
+mp_cso_request($valid,'gateway','fulfill',$scope,['plan_reference'=>str_repeat('a',32),'receipt'=>$receipt],$capture);
+check($sent[0]['body']===json_encode(['version'=>2,'action'=>'associate','scope'=>$scope,'input'=>$associate],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)
+    && $sent[0]['url']==='https://billing.example.test'.MP_CSO_CM_PATH && $sent[0]['timeout']===15,'associate is the only version-2 Coastmark body');
+check($sent[1]['body']===json_encode(['version'=>1,'action'=>'status','scope'=>$scope,'input'=>['reference'=>$receipt['reference']]],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),
+    'existing Coastmark actions keep version 1');
+check($sent[2]['body']===$sent[3]['body'] && $sent[2]['url']==='https://gateway.example.test/v1/tenants/8west/customers/'.$scope['customer_id'].'/security-orders/association-assertion'
+    && $sent[2]['timeout']===15 && $sent[3]['timeout']===65,'association assertion carries the fulfil body with the short read timeout');
+foreach(['missing'=>array_diff_key($associate,['claim_assertion'=>true]),'extra'=>$associate+['force'=>true]] as $name=>$bad)
+    refused(fn()=>mp_cso_request($valid,'coastmark','associate',$scope,$bad,$capture),'associate refuses a '.$name.' input');
+check(count($sent)===4,'refused associate inputs never reach transport');
 echo $count." customer order contract assertions passed.\n";

@@ -31,6 +31,8 @@ portal/db/migrations/2026-10-03_customer_portal_enrollments.sql text eol=lf
 portal/db/migrations/desktop_interactive_sessions_v1.sql text eol=lf
 portal/db/modules/desktop_sessions.json text eol=lf
 portal/db/migrations/2026-10-03_customer_security_orders.sql text eol=lf
+portal/db/migrations/2026-10-15_customer_benefit_protection.sql text eol=lf
+portal/db/migrations/2026-10-18_customer_security_order_associations.sql text eol=lf
 portal/db/migrations/2026-10-04_westy_tenant_policies.sql text eol=lf
 portal/db/migrations/2026-10-06_customer_subject_access.sql text eol=lf
 

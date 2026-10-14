@@ -134,6 +134,8 @@ if ($action === 'link') {
         if (bd_deploy_current_actor($pdo, $requestedBy, true) !== $validation['actor']) throw new RuntimeException('Authorization changed');
         if ($tenantLock->fetchColumn() !== 'active' || ($validation['receipt'] !== null
             && ($owner === null || !bd_customer_owner_matches($owner, $validation['receipt'], $tenantSlug)))) throw new RuntimeException('Ownership changed');
+        // The benefit intent and physical alias are rechecked after the provider wait, under these locks.
+        if (($validation['benefit'] ?? null) !== null && mp_cbp_job_binding($pdo, $deployment, true) !== $validation['benefit']) throw new RuntimeException('Benefit binding changed');
         bd_deploy_mark_link_issued($pdo, $deploymentId);
         if (!bd_deploy_consume_ticket($pdo, $deploymentId, $agentId, $ticket)) throw new RuntimeException('Ticket unavailable');
         $pdo->commit();
