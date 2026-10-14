@@ -80,6 +80,33 @@ $CONFIG['security_gateway'] = [];
 $CONFIG['customer_security_orders'] = ['coastmark' => ['secret' => str_repeat('1c', 32)]];
 attribution_refused(fn() => mp_cbea_config(), 'employee_selection_unavailable', 503, 'a reused order secret is refused');
 $CONFIG['customer_security_orders'] = [];
+// The actual HMAC key bytes, not only the literals (A149). PUBLIC derived fixture: 32 ASCII 'g' bytes used
+// raw by a prior channel, and a new hex key that decodes to those same bytes under a different literal.
+$g = str_repeat('g', 32);
+attribution_check(bin2hex($g) === str_repeat('67', 32) && hex2bin(str_repeat('67', 32)) === $g && strlen($g) === 32
+    && !hash_equals(strtolower($g), bin2hex($g)) && !hash_equals(strtolower(bin2hex(bin2hex($g))), bin2hex($g)),
+    'the public fixture: the hex of 32 g bytes is 67 x 32 and decodes back to them, while the literals differ');
+$saved = $CONFIG;
+$reader = ['hmac_secret' => bin2hex($g)] + $base;
+foreach (['the customer portal secret' => ['customer_portal' => ['secret' => $g]],
+    'the protection bridge key' => ['customer_protection' => ['bridge_key' => $g] + $saved['customer_protection']],
+    'the protection Gateway secret' => ['customer_protection' => ['gateway' => ['secret' => $g]] + $saved['customer_protection']],
+    'a Security Gateway secret' => ['security_gateway' => ['deploy_hmac_secret' => $g]],
+    'the order Gateway secret' => ['customer_security_orders' => ['gateway' => ['secret' => $g]]],
+    'the order Coastmark secret' => ['customer_security_orders' => ['coastmark' => ['secret' => $g]]],
+    'a hex prior that decodes to the new literal' => ['customer_protection' => ['gateway' => ['secret' => bin2hex(bin2hex($g))]] + $saved['customer_protection']],
+] as $name => $change) {
+    $CONFIG = array_replace($saved, $change, ['customer_member_selection' => $reader]);
+    attribution_refused(fn() => mp_cbea_config(), 'employee_selection_unavailable', 503, 'equal key bytes under another literal are refused: ' . $name);
+}
+foreach (['a distinct new key beside a raw g prior' => [['customer_protection' => ['gateway' => ['secret' => $g]] + $saved['customer_protection']],
+        str_repeat('68', 32), str_repeat('h', 32)],
+    'a raw G prior (other bytes) beside the hex of g' => [['customer_protection' => ['gateway' => ['secret' => str_repeat('G', 32)]] + $saved['customer_protection']],
+        bin2hex($g), $g]] as $name => [$change, $hex, $bytes]) {
+    $CONFIG = array_replace($saved, $change, ['customer_member_selection' => ['hmac_secret' => $hex] + $base]);
+    attribution_check(mp_cbea_config() === ['origin' => 'https://id.example.invalid', 'key' => $bytes], 'the valid DISTINCT positive: ' . $name);
+}
+$CONFIG = $saved;
 
 // 3. The three closed portal actions. The Family protection_request keeps its exact four inputs.
 $request = static fn(string $action, array $input, array $s = []): array => mp_cp_request(json_encode(['action' => $action,

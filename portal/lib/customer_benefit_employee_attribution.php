@@ -67,7 +67,8 @@ function mp_cbea_beneficiary(PDO $pdo, int $tenantId, int $ownerRequestId, bool 
 
 /**
  * The dedicated private ID reader: default off, its own HTTPS origin and decoded 32-byte key, never a
- * reuse of another channel's material. Safeharbor never holds this key.
+ * reuse of another channel's material, compared as literals and as actual key bytes. Safeharbor never
+ * holds this key.
  *
  * @return array{origin:string,key:string}
  */
@@ -93,10 +94,19 @@ function mp_cbea_config(?array $raw = null): array
     }
     $orders = (array)cfg('customer_security_orders', []);
     foreach (['gateway', 'coastmark'] as $service) $prior[] = (string)(((array)($orders[$service] ?? []))['secret'] ?? '');
+    $key = (string)hex2bin($secret);
     foreach ($prior as $value) {
-        if ($value !== '' && hash_equals(strtolower($value), $secret)) throw $unavailable();
+        if ($value === '') continue;
+        if (hash_equals(strtolower($value), $secret)) throw $unavailable();
+        // The actual HMAC key bytes, not only the literals: a channel keys with its raw literal or with
+        // its hex decoding, so either form equal to this key's bytes (or its literal) is a reuse.
+        $forms = [$value];
+        if (preg_match('/^(?:[0-9a-fA-F]{2})+$/D', $value) === 1) $forms[] = (string)hex2bin($value);
+        foreach ($forms as $form) {
+            if (hash_equals($form, $key) || hash_equals($form, $secret)) throw $unavailable();
+        }
     }
-    return ['origin' => (string)$origin, 'key' => (string)hex2bin($secret)];
+    return ['origin' => (string)$origin, 'key' => $key];
 }
 
 /** One opaque ID token: three base64url parts, at most 3072 ASCII bytes. Shape only, never decoded. */
@@ -402,11 +412,13 @@ function mp_cbea_choices(PDO $pdo, array $config, array $scope, array $input, in
 /**
  * Customer channel action 'employee_protection_request'. Records attribution, never an install, job,
  * Gateway call or account grant. A NEW attribution needs a fresh authenticated ID resolve (before any
- * lock) that is still open on the clock read after every lock wait. A matching original under the same
- * key returns its receipt with no ID call, even after the reference expired; a changed fact is 409.
+ * lock) that is still open on the clock read after the initial locks AND on a final clock read after
+ * every write, immediately before the commit. A matching original under the same key returns its
+ * receipt with no ID call, even after the reference expired; a changed fact is 409.
  *
  * @param ?Closure():int $clock test seam; defaults to time()
- * @param ?callable():void $beforeCommit test seam: runs inside the transaction, after every write
+ * @param ?callable():void $beforeCommit test seam: runs inside the transaction, after every write and
+ *                 before the final clock read
  */
 function mp_cbea_request(PDO $pdo, array $config, array $scope, array $input, int $now, ?callable $transport = null,
     ?Closure $clock = null, ?callable $beforeCommit = null): array
@@ -440,7 +452,7 @@ function mp_cbea_request(PDO $pdo, array $config, array $scope, array $input, in
             return $result;
         }
         if ($resolved === null) throw new CustomerPortalRefused('employee_selection_unavailable', 503);
-        // A fresh clock after every lock wait: a resolution that ended while waiting attributes nothing.
+        // A fresh clock after the initial lock waits: a resolution that ended while waiting attributes nothing.
         $at = max($now, $clock());
         if ($at >= $resolved['expires_at']) throw new CustomerPortalRefused('employee_selection_stale', 409);
         if ($sameAs !== null) mp_cbea_same_beneficiary($pdo, $s, $sameAs, $resolved['member_subject']);
@@ -463,6 +475,10 @@ function mp_cbea_request(PDO $pdo, array $config, array $scope, array $input, in
             (int)$s['tenant_id']);
         mp_cp_audit($pdo, $s, 'employee_protection_requested', $result['reference']);
         if ($beforeCommit !== null) $beforeCommit();
+        // A final fresh clock after every possibly blocking read and write (the beneficiary FOR SHARE, the
+        // owner request FOR UPDATE and supersession, the inserts, their FKs and guards, the audit row),
+        // immediately before the commit: a resolution that ended meanwhile rolls ALL of them back.
+        if (max($at, $clock()) >= $resolved['expires_at']) throw new CustomerPortalRefused('employee_selection_stale', 409);
         $pdo->commit();
         return $result;
     } catch (MpCbpRefused $e) {

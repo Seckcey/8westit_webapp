@@ -265,7 +265,14 @@ $a = json_decode(base64_decode($argv[1]), true, 32, JSON_THROW_ON_ERROR);
 if ($a['mode'] === 'hold') {
     $pdo = db();
     $pdo->beginTransaction();
-    $pdo->query('SELECT id FROM tenants WHERE id = 1 FOR UPDATE')->fetchAll();
+    if (isset($a['owner_request'])) {
+        // Only one existing owner-request row by its primary key, never the tenant row: a later lock.
+        $lock = $pdo->prepare('SELECT id FROM customer_benefit_owner_requests WHERE id = ? FOR UPDATE');
+        $lock->execute([(int)$a['owner_request']]);
+        $lock->fetchAll();
+    } else {
+        $pdo->query('SELECT id FROM tenants WHERE id = 1 FOR UPDATE')->fetchAll();
+    }
     foreach ($a['sql'] as $statement) $pdo->exec($statement);
     echo "locked\n";
     fflush(STDOUT);
@@ -283,9 +290,11 @@ try {
     echo json_encode(['ok' => false, 'reason' => $e->reason]);
 }
 PHP));
-$hold = static function (int $seconds, array $sql = []) use ($runner): array {
-    $child = cbea_spawn($runner, ['mode' => 'hold', 'seconds' => $seconds, 'sql' => $sql]);
-    cbea_check(fgets($child[1][1]) === "locked\n", 'an independent process holds the tenant row');
+$hold = static function (int $seconds, array $sql = [], ?int $ownerRequest = null) use ($runner): array {
+    $child = cbea_spawn($runner, ['mode' => 'hold', 'seconds' => $seconds, 'sql' => $sql]
+        + ($ownerRequest === null ? [] : ['owner_request' => $ownerRequest]));
+    cbea_check(fgets($child[1][1]) === "locked\n", $ownerRequest === null ? 'an independent process holds the tenant row'
+        : 'an independent process holds only an existing owner-request row');
     return $child;
 };
 $choices = static fn(int $agentId, ?string $cursor = null, array $actor = []): array => mp_cbea_choices($p, $cfg, $actor === [] ? $scope : $actor,
@@ -548,5 +557,56 @@ cbea_check($receiptSame === ['reference' => $receiptSame['reference'], 'computer
     && $rowSame['beneficiary_subject'] === 't10u34' && $rowSame['same_as_device_reference_sha256'] === hash('sha256', $ref(304))
     && $p->query('SELECT same_as_binding_id FROM customer_benefit_owner_requests WHERE reference = ' . $p->quote($receiptSame['reference']))->fetchColumn() === $binding
     && $effects() === $plusOne($before), 'the control: the same employee states the same computer once, bound to that binding');
+
+// 14. A LATE wait after the initial locks (A149): an independent process holds only this computer's existing
+//     current owner request, never the tenant row, so the new key passes its initial locks and its first clock
+//     check, then blocks on the supersede UPDATE. The final clock before the commit decides.
+$lRef = $pick(305, 36);
+$current = (int)$p->query('SELECT id FROM customer_benefit_owner_requests WHERE agent_id = 305 AND superseded_at IS NULL')->fetchColumn();
+cbea_check($current > 0 && $status($five(305, str_repeat('3', 32), $dRef)) === $receiptE, 'the computer\'s existing current owner request is the earlier receipt');
+$onlyLater = static function () use ($other, $current): bool {
+    $other->beginTransaction();
+    try {
+        return (int)$other->query('SELECT id FROM tenants WHERE id = 1 FOR UPDATE NOWAIT')->fetchColumn() === 1
+            && cbea_denied(fn() => $other->query('SELECT id FROM customer_benefit_owner_requests WHERE id = ' . $current . ' FOR UPDATE NOWAIT')->fetchAll());
+    } finally {
+        $other->rollBack();
+    }
+};
+$reads = [];
+$recording = static function () use (&$reads): int { $reads[] = microtime(true); return time(); };
+// The last clock read is the final pre-commit check; the one before it is the initial post-lock check.
+$lateReads = static function (float $t0) use (&$reads): bool {
+    $n = count($reads);
+    return $n >= 2 && $reads[$n - 2] - $t0 < 2.0 && $reads[$n - 1] - $t0 >= 3.5;
+};
+$setFake(['issued_offset' => -27]);
+$before = $effects();
+$holder = $hold(5, [], $current);
+cbea_check($onlyLater(), 'the holder has the owner-request row while the tenant row stays free');
+$reads = [];
+$t0 = microtime(true);
+cbea_check(cbea_refused(fn() => mp_cbea_request($p, $cfg, $scope, $five(305, str_repeat('e', 32), $lRef), time(), $transport, $recording), 'employee_selection_stale')
+    && microtime(true) - $t0 >= 3.5 && $lateReads($t0) && $effects() === $before,
+    'a 3-second resolution that passed the initial locks but expired while the supersede UPDATE waited: 409 with zero new effects');
+cbea_finish($holder);
+cbea_check($status($five(305, str_repeat('3', 32), $dRef)) === $receiptE
+    && $status($five(305, str_repeat('e', 32), $lRef)) === ['reference' => null, 'computer' => 'new_computer', 'state' => 'absent']
+    && (int)$p->query('SELECT COUNT(*) FROM customer_benefit_owner_requests WHERE agent_id = 305 AND superseded_at IS NULL')->fetchColumn() === 1,
+    'the rollback kept the original current and unsuperseded, and left no request, attribution or audit row under the key');
+$setFake(['issued_offset' => -12]);
+$before = $effects();
+$holder = $hold(5, [], $current);
+cbea_check($onlyLater(), 'the control: the same later-row hold with the tenant row free');
+$reads = [];
+$t0 = microtime(true);
+$receiptL = mp_cbea_request($p, $cfg, $scope, $five(305, str_repeat('0', 32), $lRef), time(), $transport, $recording);
+cbea_check($receiptL['state'] === 'recorded' && microtime(true) - $t0 >= 3.5 && $lateReads($t0) && $effects() === $plusOne($before),
+    'the control: the same late wait inside a still-open resolution attributes exactly once');
+cbea_finish($holder);
+cbea_check($status($five(305, str_repeat('3', 32), $dRef)) === ['reference' => $receiptE['reference'], 'computer' => 'new_computer', 'state' => 'superseded']
+    && $status($five(305, str_repeat('0', 32), $lRef)) === $receiptL && $attribution($receiptL)['beneficiary_subject'] === 't10u36',
+    'the control superseded the held original once; both stay readable, the original as superseded history');
+$setFake(['issued_offset' => 0]);
 
 echo "PASS customer benefit employee attribution MySQL: $checks checks\n";
