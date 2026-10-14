@@ -34,6 +34,13 @@ Real values are protected runtime configuration and never reuse another channel'
    requester, owner, package and admission.
 Signup, mapping, enrollment, page loads, reconciliation and bridge `resolve`/`read` never create a job.
 
+The start's review-window and lease checks use the clock read after it holds the intent row and the physical alias
+row. If the start waited on either lock until the review expired, or until the lease was within its 2-second margin,
+it creates no deployment, job, customer receipt or event. Existing Milepost writers of those rows take the tenant row
+lock first, and the start takes the same lock before it reads any clock. The guarantee does not depend on that order,
+though: the disposable real-MySQL order suite holds each row from a separate connection to test it. These are source
+tests, not evidence about any running installation.
+
 ## Who is the member
 The verified signed-in ID principal of the customer's own identity tenant (owner or administrator)
 whose current request names the computer. Its session is rechecked against the suite revocation

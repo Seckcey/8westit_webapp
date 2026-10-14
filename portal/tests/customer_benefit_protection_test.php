@@ -275,6 +275,19 @@ $start = static fn(array $i, int $lease, string $allocation = '11111111111111111
 $read = static fn(array $i, int $lease): array => $dispatch(json_encode(['version' => 1, 'action' => 'read', 'tenant_key' => '8west',
     'customer_id' => $uuid, 'allocation_request_key' => $i['allocation_request_key'], 'lease_expires_at' => $lease], JSON_UNESCAPED_SLASHES));
 benefit_refused(fn() => $dispatch($start($intentA, time() + 1)), 'benefit_lease_expired', 'a start at the lease edge creates nothing');
+// A105: the guard checks the review window and lease on the clock read after its intent and alias locks. The $now
+// that bd_deploy_create read before those waits (here an hour stale) is only a floor; a later injected $now still counts.
+$guard = static fn(array $i, int $lease, int $now) => mp_cbp_start_guard($pdo, ['intent_id' => $i['intent_id'],
+    'intent_revision' => (string)$i['intent_revision'], 'allocation_id' => str_repeat('1', 32), 'protection_resource_id' => str_repeat('2', 32),
+    'lease_expires_at' => $lease], (int)$i['agent_id'], (int)$i['requested_by'], (string)$i['confirmation_receipt_ref'], $now);
+benefit_refused(fn() => $guard($intentA, time() + 1, time() - 3600), 'benefit_lease_expired', 'a stale pre-wait clock never admits a lease at its edge');
+$shortIntent = mp_cbp_record_intent($pdo, $ctx, $row(11), $tech, $customer, $package, ['expires' => time() + 2] + $review(), time());
+sleep(3);
+benefit_refused(fn() => $guard($shortIntent, time() + 50, time() - 3600), 'customer_request_changed', 'a stale pre-wait clock never admits an expired review');
+$guard($intentA, time() + 50, time() - 3600);
+benefit_check(true, 'a still-valid review and lease pass the guard on the current clock');
+benefit_refused(fn() => $guard($intentA, time() + 50, time() + 100), 'benefit_lease_expired', 'a later injected clock is still honored');
+benefit_check(benefit_count($pdo, 'jobs') === 0 && benefit_count($pdo, 'bitdefender_deployments') === 0, 'no guard case created a job or deployment');
 $pdo->exec("UPDATE users SET role = 'viewer' WHERE id = 8");
 benefit_refused(fn() => $dispatch($start($intentA, time() + 50)), 'customer_authorization_changed', 'a demoted requester creates nothing');
 $pdo->exec("UPDATE users SET role = 'tech' WHERE id = 8");

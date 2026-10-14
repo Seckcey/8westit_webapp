@@ -815,7 +815,11 @@ function mp_cbp_bridge_start(PDO $pdo, array $row, array $r, int $now): array
 
 // ---- seams inside bd_deploy_create, validate_job and bd_install --------------------------------
 
-/** Inside bd_deploy_create after the tenant, agent and actor locks: the last check before the job. */
+/**
+ * Inside bd_deploy_create after the tenant, agent and actor locks: the last check before the job.
+ * $now is the caller's reading from before the intent and alias locks; the review window and the
+ * lease are checked on the clock read after both, and never on an earlier time than $now.
+ */
 function mp_cbp_start_guard(PDO $pdo, array $benefit, int $agentId, int $userId, string $key, int $now): void
 {
     // A NEW effect: refused if admission was switched off while this start waited.
@@ -824,14 +828,16 @@ function mp_cbp_start_guard(PDO $pdo, array $benefit, int $agentId, int $userId,
     if ($row['disposition'] !== 'recorded' || (string)$row['intent_revision'] !== $benefit['intent_revision']
         || (int)$row['agent_id'] !== $agentId || (int)$row['requested_by'] !== $userId || $row['confirmation_receipt_ref'] !== $key
         || ($row['allocation_id'] !== null && $row['allocation_id'] !== $benefit['allocation_id'])
-        || ($row['protection_resource_id'] !== null && $row['protection_resource_id'] !== $benefit['protection_resource_id'])
-        || strtotime((string)$row['review_expires_at'] . ' UTC') <= $now) {
+        || ($row['protection_resource_id'] !== null && $row['protection_resource_id'] !== $benefit['protection_resource_id'])) {
         throw new MpBitdefenderDeployRefused('customer_request_changed');
     }
     $alias = tenant_query($pdo, 'SELECT id FROM customer_physical_binding_aliases
         WHERE tenant_id = ? AND agent_id = ? AND binding_id = ? AND superseded_at IS NULL FOR UPDATE',
         [tenant_require(), $agentId, (string)$row['physical_binding_id']])->fetchColumn();
     if ($alias === false || (int)$alias !== (int)$row['physical_binding_revision']) throw new MpBitdefenderDeployRefused('customer_request_changed');
+    // Either lock may have waited: a review or lease that ended during the wait creates nothing.
+    $now = max($now, time());
+    if (strtotime((string)$row['review_expires_at'] . ' UTC') <= $now) throw new MpBitdefenderDeployRefused('customer_request_changed');
     // The Gateway's committing lease with its own margin: a start that waited past it creates nothing.
     if ($now + MP_CBP_START_MARGIN >= (int)$benefit['lease_expires_at']) throw new MpBitdefenderDeployRefused('benefit_lease_expired');
 }

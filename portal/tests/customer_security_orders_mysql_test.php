@@ -618,5 +618,70 @@ foreach(['revoked','reassigned','expired'] as $case){
 check(in_array('customer_security_order_associations',tenant_scoped_tables(),true) && in_array('customer_security_order_association_assertions',tenant_scoped_tables(),true)
     && denied(fn()=>tenant_query($p,'SELECT COUNT(*) FROM customer_security_order_association_assertions',[])),
     'both association tables are tenant scoped and an unscoped read is refused at the seam');
+
+// A105/A107: a benefit start checks its review window and the Gateway lease on a clock read AFTER its intent and alias
+// locks. The canonical owner request, selected intent (current admin, exact package) and Gateway bridge start run on
+// the real schema; the start runs in its own PHP process and connection while the independent $other holds the intent
+// or the alias row until a short review or lease has ended, the fixture being otherwise fresh and valid. Nothing is
+// created. The same waits with a still-valid review and lease create exactly one job. A holder that takes the tenant
+// row first, as every canonical intent and alias writer does, is ordered before the start reads its clock at all.
+$p->exec(file_get_contents(__DIR__.'/../db/migrations/2026-09-14_bitdefender_customer_deployments.sql'));
+$p->exec('ALTER TABLE agents ADD enrolled_at DATETIME NULL');
+require_once $root.'/lib/bitdefender_deploy_store.php';
+$GLOBALS['CONFIG']['customer_protection']=['enabled'=>true,'bridge_key'=>str_repeat('ab',32),
+    'gateway'=>['origin'=>'https://gateway.example.test','key_id'=>'milepost-customer-allocations','secret'=>str_repeat('k',40)]];
+$benefitCustomer=['binding'=>['tenant'=>'8west','customer_id'=>$customer,'company_ref'=>'cmp_'.str_repeat('a',32),'mapping_revision'=>1],'client_id'=>1];
+$benefitIntent=static function(int $reviewFor)use($p,$s,$benefitCustomer):array {
+    order_feed();$d=order_device();$agent=$p->query('SELECT * FROM agents WHERE id='.(int)$d['id'])->fetch(PDO::FETCH_ASSOC);
+    $p->beginTransaction();
+    try { mp_cbp_record_owner_request($p,$s,$agent,'new_computer',null,bin2hex(random_bytes(16)),time());$p->commit(); }
+    catch(Throwable $e){ if($p->inTransaction())$p->rollBack();throw $e; }
+    $package=bd_customer_package(['package_ref'=>'pkg_'.str_repeat('b',32),'name'=>'8 West protection','description'=>'Synthetic package',
+        'platform'=>'windows','modules'=>['antimalware'=>'enabled','edr_sensor'=>'disabled','advanced_threat_control'=>'disabled',
+            'advanced_anti_exploit'=>'disabled','network_attack_defense'=>'disabled','firewall'=>'disabled','content_control'=>'disabled',
+            'device_control'=>'disabled'],'removes_competitors'=>'unknown','warnings'=>[],'observed_at'=>gmdate('c'),'facts_hash'=>str_repeat('c',64)]);
+    if($package===null)throw new RuntimeException('Synthetic benefit package refused');
+    $review=['expires'=>time()+$reviewFor,'idempotency_key'=>'bdc-'.bin2hex(random_bytes(16)),'correlation_id'=>mp_security_gateway_intent_id('corr')];
+    return mp_cbp_record_intent($p,mp_cbp_context($p,$agent,$benefitCustomer),$agent,['id'=>1],$benefitCustomer,$package,$review,time());
+};
+$benefitStart=static fn(array $bi,int $lease):string=>json_encode(['version'=>1,'action'=>'start','tenant_key'=>'8west',
+    'customer_id'=>$bi['customer_id'],'allocation_request_key'=>$bi['allocation_request_key'],
+    'allocation_id'=>substr(hash('sha256','allocation:'.$bi['intent_id']),0,32),'protection_resource_id'=>substr(hash('sha256','resource:'.$bi['intent_id']),0,32),
+    'device_identity_sha256'=>$bi['device_identity_sha256'],'request_sha256'=>$bi['request_sha256'],'allocation_revision'=>'2',
+    'lease_expires_at'=>$lease,'intent_revision'=>(string)$bi['intent_revision']],JSON_UNESCAPED_SLASHES);
+// [deployments, jobs, customer receipts, deployment events, intent history rows, intent disposition] for one intent.
+$benefitEffects=static function(array $bi)use($p):array {
+    $agent=(int)$bi['agent_id'];$intent=$p->quote($bi['intent_id']);
+    return [(int)$p->query("SELECT COUNT(*) FROM bitdefender_deployments WHERE agent_id=$agent")->fetchColumn(),
+        (int)$p->query("SELECT COUNT(*) FROM jobs WHERE agent_id=$agent")->fetchColumn(),
+        (int)$p->query("SELECT COUNT(*) FROM bitdefender_customer_deployments c JOIN jobs j ON j.id=c.job_id WHERE j.agent_id=$agent")->fetchColumn(),
+        (int)$p->query("SELECT COUNT(*) FROM bitdefender_deployment_events e JOIN bitdefender_deployments d ON d.id=e.deployment_id WHERE d.agent_id=$agent")->fetchColumn(),
+        (int)$p->query("SELECT COUNT(*) FROM customer_benefit_protection_events WHERE intent_id=$intent")->fetchColumn(),
+        (string)$p->query("SELECT disposition FROM customer_benefit_protection_intents WHERE intent_id=$intent")->fetchColumn()];
+};
+$holdIntent=static fn(array $bi):array=>[['SELECT intent_id FROM customer_benefit_protection_intents WHERE tenant_id=1 AND intent_id=? FOR UPDATE',[$bi['intent_id']]]];
+$holdAlias=static fn(array $bi):array=>[['SELECT id FROM customer_physical_binding_aliases WHERE tenant_id=1 AND id=? FOR UPDATE',[(int)$bi['physical_binding_revision']]]];
+$holdTenant=static fn(array $bi):array=>[['SELECT status FROM tenants WHERE id=1 FOR UPDATE',[]],...$holdIntent($bi)];
+foreach([
+    'the intent row held past a short lease'=>['customer_benefit_protection_intents',$holdIntent,'lease','benefit_lease_expired'],
+    'the intent row held past a short review'=>['customer_benefit_protection_intents',$holdIntent,'review','customer_request_changed'],
+    'the alias row held past a short lease'=>['customer_physical_binding_aliases',$holdAlias,'lease','benefit_lease_expired'],
+    'the alias row held past a short review'=>['customer_physical_binding_aliases',$holdAlias,'review','customer_request_changed'],
+    'the intent row held while the review and lease stay valid'=>['customer_benefit_protection_intents',$holdIntent,'none',null],
+    'the alias row held while the review and lease stay valid'=>['customer_physical_binding_aliases',$holdAlias,'none',null],
+    'the tenant row held first, past a short lease (canonical serialization)'=>['tenants',$holdTenant,'lease','benefit_lease_expired'],
+] as $name=>[$table,$hold,$short,$reason]){
+    $bi=$benefitIntent($short==='review'?8:900);
+    $lease=$short==='lease'?time()+MP_CBP_START_MARGIN+8:time()+120;
+    $deadline=match($short){'review'=>strtotime($bi['review_expires_at'].' UTC'),'lease'=>$lease-MP_CBP_START_MARGIN,default=>time()+8};
+    check($bi['disposition']==='recorded' && $benefitEffects($bi)===[0,0,0,0,1,'recorded'],'a fresh valid benefit intent before the wait: '.$name);
+    $held=order_held_start($other,$hold($bi),$table,$benefitStart($bi,$lease),$deadline);
+    $after=$benefitEffects($bi);
+    check($held['observed']<$deadline && ($reason===null
+        ? $held['ok']===true && $held['disposition']==='job_created' && $after===[1,1,1,1,2,'job_created']
+        : $held['ok']===false && $held['reason']===$reason && $after===[0,0,0,0,1,'recorded']),
+        ($reason===null?'exactly one job after ':'no deployment, job, customer receipt or start event after ').$name);
+}
+unset($GLOBALS['CONFIG']['customer_protection']);
 unset($GLOBALS['CONFIG']['customer_security_orders']['physical_binding']);$transport=$baseTransport;
 echo "PASS customer security order MySQL authority and commercial progression: $pass assertions\n";
