@@ -182,10 +182,11 @@ function mp_cbp_storage_ready(PDO $pdo): bool
 {
     static $ready = null;
     if ($ready !== null) return $ready;
-    $sql = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
-        ? "SELECT 1 FROM sqlite_master WHERE type='table' AND name='customer_benefit_protection_intents'"
-        : "SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='customer_benefit_protection_intents'";
-    return $ready = (bool)$pdo->query($sql)->fetchColumn();
+    // Static metadata reads, inline so the tenancy guards can see them; no tenant data is touched.
+    $found = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+        ? $pdo->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='customer_benefit_protection_intents'")
+        : $pdo->query("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='customer_benefit_protection_intents'");
+    return $ready = (bool)$found->fetchColumn();
 }
 
 /**

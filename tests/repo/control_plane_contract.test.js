@@ -35,6 +35,7 @@ const CLASSES = new Set([
   'tenant-brand-media', 'tenant-branding-service',
   'session-page', 'session-page-admin', 'session-json-read', 'session-json-action',
   'agent', 'service', 'provisioning-service', 'export-service', 'billing-export-service', 'central-read-service', 'customer-portal-service', 'customer-mobile-service', 'desktop-native-capability', 'desktop-session-service', 'suite-feedback-scope', 'public-special',
+  'customer-protection-bridge-service',
 ]);
 
 // These credentials are reviewed only for these exact routes. Merely naming a
@@ -259,6 +260,105 @@ test('customer metadata recognition is closed to its original JWT route and orde
     'generic session authentication cannot admit metadata helpers at another endpoint');
 });
 
+// The existing Gateway bridge HMAC, reviewed only for this exact route. The endpoint's ordered
+// boundary and the authenticator's own checks in the library must both be intact.
+const CUSTOMER_PROTECTION_BRIDGE_PATH = 'api/svc/customer-protection-v1.php';
+const CUSTOMER_PROTECTION_LIB = readN('portal/lib/customer_benefit_protection.php');
+const CUSTOMER_PROTECTION_BRIDGE_BOUNDARY = [
+  'enforce_https();',
+  '$config = mp_cbp_config();',
+  "if ($config['bridge_key'] === null || !mp_cbp_storage_ready(db())) throw new MpCbpRefused('protection_unavailable', 503);",
+  "$body = file_get_contents('php://input', false, null, 0, 4097);",
+  '$request = mp_cbp_bridge_auth(db(), $config, $body, $_SERVER, time());',
+  `$tenant = db()->prepare("SELECT id FROM tenants WHERE slug = '8west' AND status = 'active'");`,
+  "$result = tenant_scope($tenantId, static fn(): array => mp_cbp_bridge_dispatch(db(), $request, time(), $config['admission']));",
+];
+const CUSTOMER_PROTECTION_BRIDGE_AUTH = [
+  'function mp_cbp_bridge_auth(PDO $pdo, array $config, string $body, array $server, int $now): array',
+  "if (($server['REQUEST_METHOD'] ?? '') !== 'POST' || ($server['REQUEST_URI'] ?? '') !== MP_CBP_PATH",
+  "|| ($server['HTTP_X_8W_SERVICE'] ?? null) !== MP_CBP_SERVICE || strlen($body) > 4096",
+  "|| !is_string($ts) || preg_match('/^[1-9][0-9]{9}$/D', $ts) !== 1 || abs($now - (int)$ts) > 60",
+  "|| !is_string($nonce) || preg_match('/^[a-f0-9]{32}$/D', $nonce) !== 1",
+  "|| !hash_equals(hash_hmac('sha256', mp_cbp_preimage($ts, $nonce, $body), $config['bridge_key']), $signature)) {",
+  "throw new MpCbpRefused('service_authentication', 401);",
+  "$pdo->prepare('INSERT INTO service_nonces (nonce) VALUES (?)')->execute([$nonce]);",
+  'return mp_cbp_bridge_request($body);',
+];
+const CUSTOMER_PROTECTION_BRIDGE_RULES = [
+  "const MP_CBP_PATH = '/api/svc/customer-protection-v1.php';",
+  "const MP_CBP_SERVICE = 'security-gateway-protection-bridge';",
+  "[MP_CBP_CONTEXT, 'POST', MP_CBP_PATH, MP_CBP_SERVICE, $timestamp, $nonce, hash('sha256', $body)]",
+  "$r['version'] !== 1 || $r['tenant_key'] !== '8west'",
+  "'start' => $admission ? mp_cbp_bridge_start($pdo, $row, $r, $now) : throw new MpCbpRefused('new_admission_off'),",
+];
+const CUSTOMER_PROTECTION_BRIDGE_FOREIGN = ['require_login', 'require_admin', 'current_user', 'suite_sso_attempt',
+  'require_agent', 'require_service', 'mp_cp_auth', 'mp_mobile_auth', 'mp_tenant_provision_authenticate',
+  'mp_logbook_export_authenticate', 'mp_coastmark_billing_authenticate', 'central_devices_auth',
+  'desktop_native_dispatch', 'desktop_service_auth', 'desktop_service_dispatch', 'mp_feedback_scope_reply',
+  'mp_brand_service', 'mp_customer_metadata_actor'];
+function customerProtectionBridgeOutsideBoundary(endpoint, src) {
+  return /\bmp_cbp_bridge_(?:auth|dispatch)\s*\(/.test(src) && endpoint !== CUSTOMER_PROTECTION_BRIDGE_PATH;
+}
+function customerProtectionBridgeMechanism(lib) {
+  const start = lib.indexOf(CUSTOMER_PROTECTION_BRIDGE_AUTH[0]);
+  const end = lib.indexOf('\nfunction ', start + 1);
+  return start >= 0 && end > start && orderedBoundary(lib.slice(start, end), CUSTOMER_PROTECTION_BRIDGE_AUTH)
+    && CUSTOMER_PROTECTION_BRIDGE_RULES.every((marker) => lib.includes(marker));
+}
+function customerProtectionBridgeAuthClass(endpoint, src, lib = CUSTOMER_PROTECTION_LIB) {
+  if (endpoint !== CUSTOMER_PROTECTION_BRIDGE_PATH
+      || new RegExp('\\b(?:' + CUSTOMER_PROTECTION_BRIDGE_FOREIGN.join('|') + ')\\s*\\(').test(src)
+      || /\$_(?:GET|POST|COOKIE|REQUEST|FILES)\b/.test(src)
+      || /\b(?:INSERT INTO|DELETE FROM|UPDATE \w+ SET)\b/i.test(src)
+      || (src.match(/\bmp_cbp_bridge_auth\s*\(/g) || []).length !== 1
+      || (src.match(/\bmp_cbp_bridge_dispatch\s*\(/g) || []).length !== 1
+      || !orderedBoundary(src, CUSTOMER_PROTECTION_BRIDGE_BOUNDARY)
+      || !customerProtectionBridgeMechanism(lib)) return null;
+  return 'customer-protection-bridge-service';
+}
+
+test('customer protection bridge recognition is closed to its exact route, boundary and signed mechanism', () => {
+  const src = readN(`portal/public/${CUSTOMER_PROTECTION_BRIDGE_PATH}`);
+  const lib = CUSTOMER_PROTECTION_LIB;
+  assert.equal(customerProtectionBridgeAuthClass(CUSTOMER_PROTECTION_BRIDGE_PATH, src), 'customer-protection-bridge-service');
+  for (const other of ['api/unreviewed.php', 'api/svc/customer_portal.php', 'api/svc/customer-protection-v2.php']) {
+    assert.equal(customerProtectionBridgeAuthClass(other, src), null, `${other} cannot borrow the bridge class`);
+  }
+  assert.equal(customerProtectionBridgeAuthClass(CUSTOMER_PROTECTION_BRIDGE_PATH,
+    'enforce_https(); $request = mp_cbp_bridge_auth(db(), $config, $body, $_SERVER, time());'), null,
+    'a helper name alone is not a reviewed authentication mechanism');
+  for (const marker of CUSTOMER_PROTECTION_BRIDGE_BOUNDARY) {
+    assert.equal(customerProtectionBridgeAuthClass(CUSTOMER_PROTECTION_BRIDGE_PATH, src.replace(marker, 'unchecked_boundary')), null,
+      `removing ${marker} cannot retain reviewed authority`);
+  }
+  for (const marker of [CUSTOMER_PROTECTION_BRIDGE_BOUNDARY[0], CUSTOMER_PROTECTION_BRIDGE_BOUNDARY[4],
+    CUSTOMER_PROTECTION_BRIDGE_BOUNDARY[5]]) {
+    assert.equal(customerProtectionBridgeAuthClass(CUSTOMER_PROTECTION_BRIDGE_PATH, src.replace(marker, '') + '\n' + marker), null,
+      `moving ${marker} outside its ordered boundary cannot retain authority`);
+  }
+  for (const marker of [...CUSTOMER_PROTECTION_BRIDGE_AUTH, ...CUSTOMER_PROTECTION_BRIDGE_RULES]) {
+    assert.equal(customerProtectionBridgeAuthClass(CUSTOMER_PROTECTION_BRIDGE_PATH, src, lib.replace(marker, 'unchecked_mechanism')), null,
+      `removing ${marker} from the authenticator cannot retain reviewed authority`);
+  }
+  assert.equal(customerProtectionBridgeAuthClass(CUSTOMER_PROTECTION_BRIDGE_PATH, src,
+    lib.replace(CUSTOMER_PROTECTION_BRIDGE_AUTH[7], '') + '\n' + CUSTOMER_PROTECTION_BRIDGE_AUTH[7]), null,
+    'a replay nonce outside the authenticator does not count');
+  assert.equal(customerProtectionBridgeAuthClass(CUSTOMER_PROTECTION_BRIDGE_PATH,
+    src + '\n$extra = mp_cbp_bridge_dispatch(db(), $request, time(), true);'), null, 'a second dispatch is refused');
+  assert.equal(customerProtectionBridgeAuthClass(CUSTOMER_PROTECTION_BRIDGE_PATH, src + "\n$tenantKey = $_GET['tenant'];"), null,
+    'the request cannot select a tenant or action outside the signed body');
+  assert.equal(customerProtectionBridgeAuthClass(CUSTOMER_PROTECTION_BRIDGE_PATH, src + "\ndb()->exec('DELETE FROM tenants');"), null,
+    'the endpoint itself writes nothing');
+  for (const foreign of CUSTOMER_PROTECTION_BRIDGE_FOREIGN) {
+    assert.equal(customerProtectionBridgeAuthClass(CUSTOMER_PROTECTION_BRIDGE_PATH, src + `\n${foreign}();`), null,
+      'a foreign mechanism cannot be mixed into the bridge route');
+  }
+  assert.equal(customerProtectionBridgeOutsideBoundary(CUSTOMER_PROTECTION_BRIDGE_PATH, src), false);
+  assert.equal(customerProtectionBridgeOutsideBoundary('api/unreviewed.php', src), true);
+  assert.equal(customerProtectionBridgeOutsideBoundary('api/unreviewed.php', src + '\nrequire_service();'), true,
+    'another credential cannot admit the bridge helpers at another endpoint');
+});
+
 /** Parse the doc's inventory rows: | `endpoint.php` | class | ... */
 function docInventory() {
   const map = new Map();
@@ -392,6 +492,11 @@ test('each documented class matches the auth markers actually present in the cod
           bad.push(`${endpoint}: branding requires its exact closed path and complete ordered boundary`);
         }
         break;
+      case 'customer-protection-bridge-service':
+        if (customerProtectionBridgeAuthClass(endpoint, src) !== cls) {
+          bad.push(`${endpoint}: the protection bridge requires its exact signed route, ordered boundary and authenticator`);
+        }
+        break;
       case 'export-service':
         if (!has(/mp_logbook_export_authenticate\(/)) {
           bad.push(`${endpoint}: export-service without its dedicated authenticator`);
@@ -481,12 +586,15 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
     if (customerMetadataOutsideBoundary(endpoint, src)) {
       bad.push(`${endpoint}: customer metadata helpers outside their one reviewed endpoint`);
     }
+    if (customerProtectionBridgeOutsideBoundary(endpoint, src)) {
+      bad.push(`${endpoint}: customer protection bridge outside its one reviewed endpoint`);
+    }
     // Fail-closed: no recognized auth marker => must be a documented public-special endpoint.
     if (brandServiceOutsideBoundary(endpoint, src)) {
       bad.push(`${endpoint}: branding service outside its one reviewed endpoint`);
     }
     const authed = /require_login\(|require_admin\(|current_user\(|require_agent\(|require_service\(|mp_tenant_provision_authenticate\(|mp_logbook_export_authenticate\(|mp_coastmark_billing_authenticate\(|central_devices_auth\(|mp_cp_auth\(|mp_mobile_auth\(/.test(src);
-    if (!authed && desktopAuthClass(endpoint, src) === null && feedbackScopeAuthClass(endpoint, src) === null && tenantBrandAuthClass(endpoint, src) === null && customerMetadataAuthClass(endpoint, src) === null && map.get(endpoint) !== 'public-special') {
+    if (!authed && desktopAuthClass(endpoint, src) === null && feedbackScopeAuthClass(endpoint, src) === null && tenantBrandAuthClass(endpoint, src) === null && customerMetadataAuthClass(endpoint, src) === null && customerProtectionBridgeAuthClass(endpoint, src) === null && map.get(endpoint) !== 'public-special') {
       bad.push(`${endpoint}: no auth marker and not on the closed public-special list`);
     }
     // And the closed list is CLOSED: a public-special row must be one of the known mechanisms below.

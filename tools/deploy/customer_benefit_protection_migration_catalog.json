@@ -396,7 +396,7 @@
                 },
                 "ck_cpb_namespace": {
                     "enforced": true,
-                    "clause": "(`binding_sha256` = sha2(concat(_utf8mb4\\'milepost-physical-binding-v1\\',char(10 using ascii),`binding_id`),256))"
+                    "clause": "(`binding_sha256` = sha2(concat(_utf8mb4\\'milepost-physical-binding-v1\\',char(10),`binding_id`),256))"
                 }
             },
             "triggers": [
