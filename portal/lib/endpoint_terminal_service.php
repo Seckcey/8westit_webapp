@@ -121,7 +121,7 @@ function endpoint_terminal_service(PDO $pdo,array $scope,array $binding,string $
         if($review['decision']==='refuse')return ['contract'=>ENDPOINT_TERMINAL_CONTRACT,'state'=>'refused','reason'=>$review['reason'],'retry_allowed'=>false];
         $approved=$input['approved_fingerprint']!==null&&hash_equals($inputHash,$input['approved_fingerprint']);
         if($input['approved_fingerprint']!==null&&!$approved)throw new DesktopRefused('approval_changed');
-        if(($review['decision']!=='ordinary'||endpoint_terminal_requires_approval($pdo,$row))&&!$approved)return ['contract'=>ENDPOINT_TERMINAL_CONTRACT,'state'=>'awaiting_approval','approval_fingerprint'=>$inputHash,'chars'=>$input['chars'],'reason'=>$review['reason'],'retry_allowed'=>false];
+        if((endpoint_terminal_requires_approval($pdo,$row)||endpoint_terminal_requires_approval($pdo,$row,$review))&&!$approved)return ['contract'=>ENDPOINT_TERMINAL_CONTRACT,'state'=>'awaiting_approval','approval_fingerprint'=>$inputHash,'chars'=>$input['chars'],'reason'=>$review['reason'],'retry_allowed'=>false];
         $old=$row['terminal_control_json']===null?null:json_decode($row['terminal_control_json'],true,16,JSON_THROW_ON_ERROR);
         if($old!==null&&$old['write_id']===$input['request_key']){
             if(!hash_equals($old['request_hash'],$inputHash))throw new DesktopRefused('request_changed');
@@ -212,7 +212,9 @@ function endpoint_terminal_request_owner(array $row,array $scope,array $binding,
 function endpoint_terminal_preferences(PDO $pdo,array $scope,array $binding,array $input):array
 {
     if(!desktop_keys($input,[])&&!desktop_keys($input,['revision','restrictions'])
-        &&!desktop_keys($input,['revision','restrictions','execution_guard']))throw new DesktopRefused('invalid_request',400);
+        &&!desktop_keys($input,['revision','restrictions','execution_guard'])
+        &&!desktop_keys($input,['revision','restrictions','execution_guard','yolo']))throw new DesktopRefused('invalid_request',400);
+    if(array_key_exists('yolo',$input)&&!is_bool($input['yolo']))throw new DesktopRefused('invalid_request',400);
     return desktop_transaction($pdo,static function()use($pdo,$scope,$binding,$input):array{
         $current=mp_cp_binding($pdo,mp_cp_config(cfg('customer_portal',[])),desktop_scope($scope),true);
         if($current['tenant_id']!==$binding['tenant_id']||$current['client_id']!==$binding['client_id'])throw new DesktopRefused('actor_unavailable');
@@ -220,10 +222,7 @@ function endpoint_terminal_preferences(PDO $pdo,array $scope,array $binding,arra
         $row=tenant_query($pdo,'SELECT tool_revision,tool_restrictions_json FROM endpoint_shell_preferences WHERE tenant_id=? AND client_id=? AND subject=? FOR UPDATE',[$binding['tenant_id'],$binding['client_id'],$scope['subject']])->fetch(PDO::FETCH_ASSOC);
         $revision=$row?(int)$row['tool_revision']:0;
         $saved=endpoint_execution_preferences_decode($row?$row['tool_restrictions_json']:null);
-        $restrictions=$saved['restrictions'];$guard=$saved['execution_guard'];
-        // The old API preserves future data without creating or advertising the new choice.
-        $stored=json_decode($row?($row['tool_restrictions_json']??'{}'):'{}',true,8,JSON_THROW_ON_ERROR);
-        $preservedYolo=array_key_exists('yolo',$stored)?['yolo'=>$stored['yolo']]:[];
+        $restrictions=$saved['restrictions'];$guard=$saved['execution_guard'];$yolo=$saved['yolo'];
         if($input!==[]){
             if(!is_int($input['revision'])||$input['revision']!==$revision)throw new DesktopRefused('preferences_changed');
             try{$restrictions=endpoint_terminal_restrictions($input['restrictions']);}catch(InvalidArgumentException){throw new DesktopRefused('invalid_request',400);}
@@ -232,10 +231,13 @@ function endpoint_terminal_preferences(PDO $pdo,array $scope,array $binding,arra
                 if(!in_array($input['execution_guard'],['allow','deny'],true))throw new DesktopRefused('invalid_request',400);
                 $guard=$input['execution_guard'];
             }
+            if(array_key_exists('yolo',$input)){
+                $yolo=$input['yolo'];
+            }
             $revision++;
-            tenant_query($pdo,'INSERT INTO endpoint_shell_preferences(tenant_id,client_id,subject,automatic_diagnostics,tool_revision,tool_restrictions_json,updated_at) VALUES(?,?,?,1,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE tool_revision=VALUES(tool_revision),tool_restrictions_json=VALUES(tool_restrictions_json),updated_at=UTC_TIMESTAMP()',[$binding['tenant_id'],$binding['client_id'],$scope['subject'],$revision,json_encode($restrictions+['execution_guard'=>$guard]+$preservedYolo,JSON_THROW_ON_ERROR)]);
+            tenant_query($pdo,'INSERT INTO endpoint_shell_preferences(tenant_id,client_id,subject,automatic_diagnostics,tool_revision,tool_restrictions_json,updated_at) VALUES(?,?,?,1,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE tool_revision=VALUES(tool_revision),tool_restrictions_json=VALUES(tool_restrictions_json),updated_at=UTC_TIMESTAMP()',[$binding['tenant_id'],$binding['client_id'],$scope['subject'],$revision,json_encode($restrictions+['execution_guard'=>$guard,'yolo'=>$yolo],JSON_THROW_ON_ERROR)]);
             mp_cp_audit($pdo,$binding,'tool_restrictions','revision='.$revision);
         }
-        return ['revision'=>$revision,'restrictions'=>$restrictions,'execution_guard'=>$guard,'general_commands_available'=>$restrictions['commands']&&$restrictions['files']&&$restrictions['repairs']];
+        return ['revision'=>$revision,'restrictions'=>$restrictions,'execution_guard'=>$guard,'yolo'=>$yolo,'general_commands_available'=>$restrictions['commands']&&$restrictions['files']&&$restrictions['repairs']];
     });
 }

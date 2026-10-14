@@ -93,9 +93,10 @@ Receipt files contain only fingerprint and expiry, never command or output.
 Ordinary work within an authenticated task uses general tools, including commands
 outside the old diagnostic catalog. An independent server review examines the
 actual proposal and task scope. It is not a proof that arbitrary code is harmless.
-Dangerous, disruptive, consequential or unresolved actions require meaningful
-approval of their exact content and target. A proposing model's safety label is
-never an approval. Review failure cannot grant execution.
+The review returns `ordinary`, `approval` or `refuse`. Personal YOLO can waive the
+prompt for a completed `approval` review of the person's own user-context command
+or input under the conditions below. A proposing model's safety label is never
+an independent review. Review failure still requires approval; `refuse` never runs.
 
 Tenant and personal restrictions narrow access. A general shell can manipulate
 files and change the system, so disabling its file or repair grants also disables
@@ -151,56 +152,129 @@ An offline native executor or one device awaiting exact approval parks that devi
 other eligible devices continue. The generic job poll never executes a job owned
 by the native terminal route and still serves unrelated inventory work.
 
-### YOLO preference compatibility predecessor
+### Personal YOLO command preference
 
-This data-compatibility predecessor can decode and preserve an existing personal
-`yolo` key in `endpoint_shell_preferences.tool_restrictions_json`. It retains the
-legacy API: GET does not expose `yolo`, and POST accepts only revision/restrictions
-with or without execution_guard. Any explicit `yolo` field, including false, true
-or null, returns `invalid_request` 400 without mutation, even with a stale revision.
-The future control and API belong to the paired feature release. This version
-does not change command
-review, prompt, input, claim or dispatch approval behavior. A stored `true` alone
-does not waive approval in this version. Safeharbor must not present the choice as
-active YOLO behavior until the paired feature release is verified.
+`terminal_preferences` returns a boolean `yolo` alongside `revision`,
+`restrictions`, `execution_guard` and `general_commands_available`. It is stored
+with the restrictions and guard in the existing
+`endpoint_shell_preferences.tool_restrictions_json`, per tenant/client/subject.
+There is no new tenant switch or migration. Missing preferences or a missing
+`yolo` member mean `true`; explicit `false` persists.
 
-The internal decoder defaults missing preferences, a missing key and stored null
-to `true`. An old-client save leaves an absent key absent and preserves an already
-present false, true or null exactly. It does not materialize a new key from that
-internal default. Both accepted save shapes preserve an omitted execution guard.
-The existing locked revision, authenticated subject, restrictions and separate
-automatic-diagnostics setting retain their semantics. No schema change is needed.
+YOLO waives the prompt only when all of these hold:
 
-The legacy source at `1d3269dd97d3da68483a05ee8606e9b99632606b` is not a valid
-rollback after YOLO values have been written: its decoder rejects the extra key.
-Replacing only that decoder is insufficient because its writer omits `yolo` on
-the next old-client save. Preserve both compatible files as the rollback floor.
+- The independent review completed with `review_available === true` and
+  `decision === 'approval'`.
+- The command runs in the authenticated person's own `user` context, with the
+  existing account, device, pairing and origin checks still satisfied.
+- This is customer work, not staff or alert work.
+- Both the existing tenant and personal `automatic_diagnostics` switches are on.
+- The person's saved `yolo` value is true.
 
-Integration order is: review and merge this compatibility predecessor; refresh
-the feature PR on that base and rerun its affected checks; then coordinate the
-Safeharbor checkbox and proxy with their owner. Production remains a separate
-gate. Before activating YOLO, the release owner must deploy and verify the
-compatible predecessor through the protected portal workflow, preserving the
-current employee/native enforcement source floor and any intervening changes.
-Build the feature package with that verified compatible release as
-`expected_current_sha`; verify `baseline.tsv`, source identities and the retained
-backup before applying it. The receiver backs up actual installed files, so a
-compatible Git commit or archive alone cannot make an older live backup safe.
+An ordinary review retains its existing behavior. Either automatic-diagnostics
+switch off still forces a prompt for ordinary and approval-reviewed work. Review
+failure still prompts, and genuine refusal remains refused. SYSTEM approval,
+Windows elevation, Stop, ownership checks, restrictions and the separate persistent
+execution-guard Allow/Deny choice retain their existing behavior. Staff/alert work
+still uses `westy_diag_fresh_level`; personal YOLO never substitutes for that path.
+Preferences are rechecked at claim/start as well as review. Changing YOLO to false
+before native start can therefore restore the approval requirement.
 
-For the first compatibility installation, verify that actual preexisting rows
-contain no unsupported future key before relying on a legacy backup. On rows
-without that key, this predecessor's old-client saves remain readable and writable
-by the actual legacy implementation, so they do not create a first-window rollback
-hazard. If future keys already exist, retain a compatible fallback instead; do not
-erase them. After final feature writes begin, rollback requires compatible source.
+Each `write_stdin` input gets its own independent review. Both the original
+command's approval requirement and the input's review must permit execution, or
+the exact input needs approval. A failed input review cannot borrow a successful
+command review. No prior command or uncertain result is replayed.
 
-After feature activation, rollback must restore the paired Safeharbor state and that verified compatible
-Milepost backup, never the incompatible legacy files. Prove stored false and
-true each survive a compatible read, an old-client save with the correct CAS
-revision, and a forward feature read with the same value. A finite synthetic
-receipt can establish source compatibility; it cannot establish a production
-backup or authorize a deployment. No production preference rewrite or migration
-is part of this predecessor.
+The repository's legacy `shell_queue` script path still requires approval.
+At Milepost base `da0c6ab4`, a repository-wide search for `run_powershell` finds no
+named adapter. The caller is in Safeharbor: verified snapshot
+`cf56416afef062ecc409b37e22cd4b299674877f`,
+`app/lib/portal_westy_shell.php:68-84` maps `run_powershell` to `mode='script'`,
+and `app/lib/portal_westy_runs.php:191-200` dispatches it through `shell_queue`.
+That snapshot is source evidence, not proof of the current Safeharbor deployment.
+General `terminal_queue` commands also store `mode='script'`; this field alone
+does not identify the legacy script API. This change does not add a caller adapter
+or alter that API.
+
+An update sends `revision`, `restrictions`, `execution_guard` and boolean `yolo`.
+The two older update shapes (`revision`/`restrictions`, with optional
+`execution_guard`) remain accepted and preserve the saved YOLO value, including
+false. A valid update with a stale revision returns `preferences_changed`; a
+present non-boolean `yolo`, including null, returns `invalid_request` (400) before
+revision comparison, without writing. Reads always return a bool. For stored data only, the specified
+null-coalescing decoder treats a corrupt `yolo:null` like an absent member, as true;
+it does not repair the row on read. Other non-bool stored YOLO values are rejected.
+A later valid update persists the effective bool. The API cannot create stored null.
+
+**Release hold:** this is source behavior, not activation evidence. A Milepost
+deployment makes YOLO on for customers without a saved false immediately. Hold
+merge/deployment/default activation for the coordinated Safeharbor checkbox,
+owned separately by General's personal Claude. That UI must expose the choice
+only when the Milepost response contains `yolo`; verify the paired release's
+checked default and saved unchecked state. This PR does not deploy either app.
+
+**Rollback compatibility:** the decoder at `da0c6ab4` removes only
+`execution_guard` before checking the exact restriction keys. A saved `yolo:true`
+or `yolo:false` therefore makes that old reader throw `Invalid tool restrictions`;
+this affects preference reads and customer terminal authority. Once a preference
+update has persisted `yolo`, rolling back only the source to that decoder is not
+a verified rollback. Compatibility must cover both decoding and preference writes.
+At baseline `1d3269dd`, `endpoint_terminal_preferences` serializes only restrictions
+and `execution_guard`: a decoder-only backport would still drop `yolo` when an
+older client saves preferences. A saved false would then become missing and default
+to true after forward restore.
+
+PR #718 supplied the data-compatible predecessor, merged as
+`dc726af40ef33d0ca1828619ccbe812b591f6b43`. Its old API deliberately differs
+from this feature API. Keep tests and release receipts tied to their actual source
+phase, rather than changing expected values based on which functions happen to load:
+
+| Behavior | Compatible predecessor dc726af4 | This feature |
+| --- | --- | --- |
+| GET capability | No `yolo` field | Boolean `yolo` field |
+| Explicit `yolo` POST | Unsupported field: 400, including bool/null | Bool accepted; null/non-bool: 400 before CAS |
+| Old save when key is missing | Key remains absent | Effective default true is persisted |
+| Old save when key is false/true | Existing bool preserved | Existing bool preserved |
+| Existing stored null | Read defaults internally to true; old save preserves raw null | Read defaults to true without repair; valid save persists effective bool |
+| Completed approval review, stored true | Existing approval requirement remains | Own eligible user command/input may waive the prompt under the conditions above |
+
+The pinned predecessor's actual tests retain exact old GET/POST, independently
+seeded missing/legacy rows, no-materialization, raw-null and no-waiver assertions.
+Current tests cover the feature API and behavior. Historical receipts use actual
+legacy `1d3269dd`, merged `dc726af4` and exact feature-head files in separate PHP
+processes against synthetic MySQL. For each initial state and old save shape,
+reset and assert row absence or guard/key presence and revision before GET/save.
+Prove both first-install rollback to the intact legacy reader/writer when no future
+key exists, and forward-written false/true surviving a compatible inverse save and
+forward re-entry. Keep intact legacy-reader rejection and the decoder-only hybrid
+legacy-writer key-loss negative controls distinct. No mirrored reader/writer model
+substitutes for that evidence.
+
+Source reconciliation follows the merged compatibility base without waiting for
+production installation. Release remains separate: before a first installation
+backed by legacy files, verify actual preexisting rows contain no unsupported future
+key. The predecessor creates none on old saves. If future keys already exist,
+retain a compatible fallback; never erase them. Before feature writes, deploy and
+verify the actual compatible installed source/backup through the existing protected
+procedure, preserving employee/native enforcement and intervening changes. Build
+the feature package with that verified source as `expected_current_sha` and verify
+both preference files in `baseline.tsv` and the actual backup. The receiver backs
+up installed files; a Git commit or synthetic archive is not a live backup.
+
+After feature writes, the paired inverse restores the verified compatible Milepost
+source and agreed Safeharbor UI/proxy state. The older GET hides unsupported YOLO
+controls; cached new payloads receive an honest 400. Preserve saved false/true/null,
+CAS, subject/realm boundaries, restrictions, guard Deny and automatic diagnostics.
+Never restore incompatible legacy preference files after future keys exist, delete
+the key, rewrite false to true, reset preferences, or rewrite live data to accommodate
+an old reader/writer. Paired UI/save/read acceptance and the actual source/data/backup
+floor remain release gates, not prerequisites for this source reconciliation.
+
+Validation uses the existing pure policy/decoder and real-MySQL terminal tests,
+plus the unchanged staff/alert suite. Providers, endpoint claims and results are
+synthetic; these tests do not establish signed-in UI, provider or physical-device
+acceptance. No installer, native binary, schema or production configuration changes
+are included.
 
 ## Protected schema installation
 

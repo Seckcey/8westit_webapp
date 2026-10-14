@@ -94,19 +94,28 @@ function endpoint_terminal_content_expired(array $row,array $meta):bool
     return ($meta['content_expired']??false)===true||($row['finished_at']!==null
         &&!in_array($row['state'],['queued','claimed','running'],true)&&strtotime($row['finished_at'].' UTC')<time()-86400);
 }
+function endpoint_terminal_saved_preferences(PDO $pdo,array $row):array
+{
+    $q=tenant_query($pdo,'SELECT tool_restrictions_json FROM endpoint_shell_preferences WHERE tenant_id=? AND client_id=? AND subject=?',[$row['tenant_id'],$row['client_id'],$row['subject']]);
+    $json=$q->fetchColumn();
+    return endpoint_execution_preferences_decode($json===false?null:$json);
+}
 function endpoint_terminal_personal(PDO $pdo,array $row):array
 {
     if($row['origin_channel']==='alert')return endpoint_terminal_restriction_defaults();
-    $q=tenant_query($pdo,'SELECT tool_restrictions_json FROM endpoint_shell_preferences WHERE tenant_id=? AND client_id=? AND subject=?',[$row['tenant_id'],$row['client_id'],$row['subject']]);
-    $json=$q->fetchColumn();
-    return endpoint_execution_preferences_decode($json===false?null:$json)['restrictions'];
+    return endpoint_terminal_saved_preferences($pdo,$row)['restrictions'];
 }
-function endpoint_terminal_requires_approval(PDO $pdo,array $row):bool
+function endpoint_terminal_requires_approval(PDO $pdo,array $row,?array $review=null):bool
 {
     $meta=endpoint_terminal_metadata($row);
-    if($meta['review']['decision']!=='ordinary'||!westy_policy_allows($pdo,'automatic_diagnostics'))return true;
-    if($meta['authority_kind']==='staff')return !in_array(westy_diag_fresh_level($pdo,(int)$row['staff_user_id']),['auto','yolo'],true);
-    return !endpoint_shell_preference($pdo,$row,json_decode($row['actor_scope_json'],true));
+    $review??=$meta['review'];
+    if(!westy_policy_allows($pdo,'automatic_diagnostics'))return true;
+    if($meta['authority_kind']==='staff')
+        return $review['decision']!=='ordinary'||!in_array(westy_diag_fresh_level($pdo,(int)$row['staff_user_id']),['auto','yolo'],true);
+    if(!endpoint_shell_preference($pdo,$row,json_decode($row['actor_scope_json'],true)))return true;
+    if($review['decision']==='ordinary')return false;
+    return !($review['decision']==='approval'&&($review['review_available']??false)===true
+        &&$meta['execution_context']==='user'&&$row['origin_channel']!=='alert'&&endpoint_terminal_saved_preferences($pdo,$row)['yolo']);
 }
 function endpoint_terminal_authority(PDO $pdo,array $row,bool $start=false,bool $requireTtyPresence=true):void
 {
