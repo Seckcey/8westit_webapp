@@ -233,6 +233,8 @@ $p->exec((string)$retained);
 // After the ALTER cycle MySQL reports the other CHECK literals as ascii, not the measured utf8mb4, and the strict
 // catalog rightly refuses that (A156). Before any data, rebuild only the disposable table and its three guards from
 // the exact payload through the same protected S0 -> S2 applier; the catalog is never normalized.
+cbea_check((int)$p->query('SELECT COUNT(*) FROM customer_benefit_employee_attributions')->fetchColumn() === 0,
+    'the disposable attribution table is still empty immediately before it is dropped');
 $p->exec('DROP TABLE customer_benefit_employee_attributions');
 cbea_check(cbeam_migration_snapshot($p, $schema)['recovery_state'] === 'S0', 'the empty disposable attribution table and its guards are dropped back to S0');
 $rebuilt = cbeam_apply_statements($p, $schema, $statements);
@@ -684,5 +686,93 @@ cbea_check($fam306['state'] === 'recorded' && $household['computer'] === 'same_c
     && $sameAsOf($household) === $householdBinding && $effects() === [$before[0] + 1, $before[1], $before[2], $before[3]]
     && (int)$p->query('SELECT COUNT(*) FROM customer_benefit_employee_attributions WHERE owner_request_id = ' . $householdBound[1])->fetchColumn() === 0,
     'pure Family: another member\'s same-computer request onto a household unit without an employee attribution is recorded as before');
+
+// 16. The staff INSTALL rechecks the RESOLVED binding (A159): a Family same-computer request recorded BEFORE an SBE
+//     employee's intent existed on that binding never installs that unit for another person. The same beneficiary and
+//     household bindings still install, through the actual seams.
+require_once $root . '/lib/bitdefender_deploy_store.php';
+// Fixture-only shapes: one active staff technician, and only the columns the commercial-order predicate reads.
+$p->exec('CREATE TABLE users (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,role VARCHAR(16),is_active INT) ENGINE=InnoDB');
+$p->exec('CREATE TABLE customer_security_orders (id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,tenant_id INT UNSIGNED,agent_id INT UNSIGNED,
+    device_identity_sha256 CHAR(64),superseded_by_id BIGINT UNSIGNED NULL,state VARCHAR(16)) ENGINE=InnoDB');
+$p->exec("INSERT INTO users VALUES (9,1,'tech',1)");
+foreach ([315, 316, 317, 318, 319] as $id) $agentInsert->execute([$id, 1, 10, $uuid($id), 'Synthetic computer ' . $id, 'Windows 11']);
+$GLOBALS['CONFIG']['customer_protection'] = ['enabled' => true, 'bridge_key' => str_repeat('ab', 32),
+    'gateway' => ['origin' => 'https://gateway.example.invalid', 'key_id' => 'milepost-customer-allocations', 'secret' => str_repeat('k', 40)]];
+$benefitCustomer = ['binding' => ['tenant' => '8west', 'customer_id' => $uuid(10), 'company_ref' => 'cmp_' . str_repeat('a', 32), 'mapping_revision' => 1],
+    'client_id' => 10];
+$package = ['package_ref' => 'pkg_' . str_repeat('b', 32), 'name' => '8 West protection', 'facts_hash' => str_repeat('c', 64)];
+// The Gateway allocation route: every signed POST is counted and answered 202 (an observation; nothing starts here).
+$posts = [];
+$gateway = static function (string $url, array $headers, int $timeout, int $max, string $method, string $body) use (&$posts): array {
+    $posts[] = json_decode($body, true);
+    return ['status' => 202, 'error' => '', 'body' => json_encode(['allocation_request_key' => end($posts)['allocation_request_key'], 'retry_same_key' => true])];
+};
+$review = static fn(): array => ['expires' => time() + 900, 'idempotency_key' => 'bdc-' . bin2hex(random_bytes(16)), 'correlation_id' => mp_security_gateway_intent_id('corr')];
+$agentRow = static fn(int $id): array => $p->query('SELECT * FROM agents WHERE id = ' . $id)->fetch();
+$noRevocation = static function (array $principal): void {};
+// The benefit branch of the staff INSTALL (bd_deploy_handle_request) in the bound tenant: context, intent, then one Gateway call.
+$staffInstall = static fn(int $agentId, array $reviewed): array => tenant_scope(1, static fn(): array => mp_cbp_handle_request($p,
+    mp_cbp_context($p, $agentRow($agentId), $benefitCustomer, $noRevocation), $agentRow($agentId), ['id' => 9], $benefitCustomer, $package, $reviewed, $gateway));
+$intentOf = static fn(?string $id): mixed => $p->query('SELECT * FROM customer_benefit_protection_intents WHERE intent_id = ' . $p->quote((string)$id))->fetch();
+// [the attribution effects, every alias with its supersession, every computer's current request, then the binding,
+//  observation, intent-event, deployment and audit counts]
+$installEffects = static fn(): array => [$effects(),
+    $p->query('SELECT id, superseded_at FROM customer_physical_binding_aliases ORDER BY id')->fetchAll(PDO::FETCH_KEY_PAIR),
+    $p->query('SELECT agent_id, reference FROM customer_benefit_owner_requests WHERE superseded_at IS NULL ORDER BY agent_id')->fetchAll(PDO::FETCH_KEY_PAIR),
+    array_map(static fn(string $table): int => (int)$p->query('SELECT COUNT(*) FROM ' . $table)->fetchColumn(), ['customer_physical_bindings',
+        'customer_physical_observations', 'customer_benefit_protection_events', 'bitdefender_deployments', 'audit_log'])];
+// Computer 315's current request attributes employee 48, and its binding exists with no intent yet.
+$receipt48 = $request($five(315, str_repeat('a1', 16), $pick(315, 48)));
+$sbeBinding = str_repeat('3', 32);
+$sbeBound = $bind(315, $sbeBinding);
+cbea_check($receipt48['state'] === 'recorded' && $attribution($receipt48)['beneficiary_subject'] === 't10u48'
+    && (int)$attribution($receipt48)['owner_request_id'] === $sbeBound[1], 'computer 315\'s current request attributes employee 48; its binding has no intent yet');
+// The historical Family request: the owner states 316 is the same computer as 315 BEFORE any intent exists there.
+$historic = $sameFamily($scope, 316, str_repeat('a2', 16), 315);
+cbea_check($historic['computer'] === 'same_computer' && $historic['state'] === 'recorded' && $sameAsOf($historic) === $sbeBinding,
+    'a Family same-computer request recorded before any SBE intent exists on that binding');
+// The LATER SBE intent, through the actual INSTALL of the employee's own computer (it keeps its existing alias).
+[, , $intent48] = $staffInstall(315, $review());
+cbea_check($intent48 !== null && $intentOf($intent48)['member_subject'] === 't10u48' && $intentOf($intent48)['physical_binding_id'] === $sbeBinding
+    && count($posts) === 1 && $posts[0]['member_subject'] === 't10u48', 'the later SBE intent: the reviewed INSTALL of 315 names employee 48, one Gateway POST');
+// The employee's earlier enrollment stops speaking for the computer, so only the beneficiary recheck can refuse the old statement.
+$p->exec('UPDATE agents SET is_archived = 1 WHERE id = 315');
+$before = $installEffects();
+$sent = count($posts);
+[$level, $message, $refused] = $staffInstall(316, $review());
+cbea_check($level === 'err' && $refused === null && $message === mp_cbp_reason_text('beneficiary_changed') && $installEffects() === $before
+    && count($posts) === $sent, 'staff INSTALL on the old Family request is refused beneficiary_changed: alias, current, supersession, observation, '
+    . 'intent, event, job and audit unchanged, and no Gateway POST');
+cbea_check($sameFamily($scope, 316, str_repeat('a2', 16), 315) === $historic && array_slice($installEffects(), 0, 3) === array_slice($before, 0, 3),
+    'the old Family request itself still replays exactly as history');
+// The same beneficiary: employee 48's own same-computer statement for 317 installs on that binding.
+$employee48 = ['subject' => 't10u48', 'session_version' => '148.3', 'role' => 'client_admin'] + $scope;
+$own = $sameFamily($employee48, 317, str_repeat('a3', 16), 315);
+$ownReview = $review();
+[, , $intent317] = $staffInstall(317, $ownReview);
+cbea_check($own['state'] === 'recorded' && $intent317 !== null && $intentOf($intent317)['member_subject'] === 't10u48'
+    && $intentOf($intent317)['physical_binding_id'] === $sbeBinding && count($posts) === $sent + 1 && end($posts)['member_subject'] === 't10u48'
+    && (int)$p->query('SELECT agent_id FROM customer_physical_binding_aliases WHERE binding_id = ' . $p->quote($sbeBinding) . ' AND superseded_at IS NULL')->fetchColumn() === 317,
+    'the control: the same beneficiary\'s same-computer request installs on the employee\'s binding, one Gateway POST');
+$intents = (int)$p->query('SELECT COUNT(*) FROM customer_benefit_protection_intents')->fetchColumn();
+$again = tenant_scope(1, static fn(): array => mp_cbp_record_intent($p, mp_cbp_context($p, $agentRow(317), $benefitCustomer, $noRevocation), $agentRow(317),
+    ['id' => 9], $benefitCustomer, $package, $ownReview, time()));
+cbea_check($again['intent_id'] === $intent317 && (int)$p->query('SELECT COUNT(*) FROM customer_benefit_protection_intents')->fetchColumn() === $intents
+    && count($posts) === $sent + 1, 'the same review reads back its existing intent: no second intent and no Gateway call');
+// Pure Family: a household binding whose only intent names the owner; the administrator's same-computer request installs.
+$fam318 = $family(318, str_repeat('a4', 16));
+$householdUnit = str_repeat('2', 32);
+$householdUnitBound = $bind(318, $householdUnit);
+[, , $intent318] = $staffInstall(318, $review());
+$p->exec('UPDATE agents SET is_archived = 1 WHERE id = 318');
+$shared = $sameFamily($admin, 319, str_repeat('a5', 16), 318);
+$sent = count($posts);
+[, , $intent319] = $staffInstall(319, $review());
+cbea_check($fam318['state'] === 'recorded' && $intent318 !== null && $intentOf($intent318)['member_subject'] === 't10u12' && $shared['state'] === 'recorded'
+    && $intent319 !== null && $intentOf($intent319)['member_subject'] === 't10u13' && $intentOf($intent319)['physical_binding_id'] === $householdUnit
+    && count($posts) === $sent + 1
+    && (int)$p->query('SELECT COUNT(*) FROM customer_benefit_employee_attributions WHERE owner_request_id = ' . $householdUnitBound[1])->fetchColumn() === 0,
+    'pure Family: another household member\'s same-computer request installs on a binding with only a Family intent, as before');
 
 echo "PASS customer benefit employee attribution MySQL: $checks checks\n";

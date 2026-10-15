@@ -99,7 +99,14 @@ nothing written):
   member;
 - a Family `protection_request` naming a binding whose recorded intent belongs to an SBE-attributed
   employee, made by anyone other than that employee. Its matching replay still returns the original
-  receipt.
+  receipt;
+- the staff INSTALL of a computer whose resolved binding already has an intent for an SBE-attributed
+  employee other than this install's member. This covers a Family same-computer request recorded before
+  that employee's intent existed, and a newer request for another person on a computer already bound to
+  that unit. The request stays readable and replays as history, but its INSTALL is refused inside the
+  install transaction, after the existing locks. The alias, observation and intent are rolled
+  back, and Milepost makes no Gateway call, job or audit row. The same review of an intent that already
+  exists still reads it back.
 Bindings without an employee attribution keep the household behavior: a Family same-computer statement
 stays one shared unit, whoever in the household makes it.
 

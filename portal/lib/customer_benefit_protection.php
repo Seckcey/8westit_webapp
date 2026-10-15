@@ -550,6 +550,16 @@ function mp_cbp_record_intent(PDO $pdo, array $ctx, array $agentRow, array $user
             throw new MpCbpRefused('benefit_member_unresolved');
         }
         $binding = mp_cbp_bind_physical($pdo, $ctx, $agent, $actor, mp_cbp_observation($pdo, (int)$agent['id'], $now), $request, $now);
+        // The RESOLVED binding may have gained an SBE employee's intent after this computer's request was
+        // recorded (a Family same-computer statement made before it). That unit never moves to another
+        // person: refused here, which rolls back the alias and observation above; no intent, no Gateway call.
+        if (mp_cbea_storage_ready($pdo)) {
+            $employee = tenant_query($pdo, 'SELECT i.intent_id FROM customer_benefit_protection_intents i
+                JOIN customer_benefit_employee_attributions e ON e.tenant_id = i.tenant_id AND e.owner_request_id = i.owner_request_id
+                WHERE i.tenant_id = ? AND i.physical_binding_id = ? AND i.member_subject <> ? LIMIT 1 FOR SHARE',
+                [$ctx['tenant_id'], $binding['binding_id'], $ctx['member_subject']])->fetchColumn();
+            if ($employee !== false) throw new MpCbpRefused('beneficiary_changed', 409);
+        }
         // A live commercial order on ANY current or past enrollment of this physical binding (including
         // the alias just attached) already holds this PC's protection: never a second unit. Claims are
         // never released, so neither is this refusal; nothing is written.
@@ -687,6 +697,7 @@ function mp_cbp_reason_text(string $reason): string
         'physical_binding_conflict' => 'The customer said this is the same computer as an earlier record, but that record is still checking in or reports different hardware. Nothing was sent; the records need review.',
         'physical_binding_changed' => 'This computer\'s protection identity changed. Review it again; nothing was sent.',
         'commercial_protection_exists' => 'This computer already has protection from the customer\'s Secure Plus order. Included protection is not added on top of it; nothing was sent.',
+        'beneficiary_changed' => 'The customer\'s statement makes this the same computer as one whose included protection belongs to a different employee. It is not moved to another person; nothing was sent.',
         'protection_unavailable' => 'Included protection is not configured correctly right now. Nothing was sent.',
         'new_admission_off' => 'New included-protection requests are switched off. Nothing was sent.',
         default => bd_deploy_reason_text($reason),
