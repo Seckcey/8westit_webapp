@@ -60,7 +60,7 @@ $context=['may_request'=>true,'packages'=>[['package_ref'=>'pkg_'.str_repeat('c'
 <link rel="stylesheet" href="assets/w365/w365.css"><link rel="stylesheet" href="assets/css/app.css"></head><body><main class="container" style="max-width:1200px;margin:auto;padding:24px">
 <?php if($flash!==null):?><p role="alert" class="bd-notice"><?=e($flash)?></p><?php endif;?>
 <?php bd_customer_replacement_render($model,$context);?>
-<p id="posts"><?=e(implode(',',$state['posts']))?></p></main></body></html>`;
+<p id="posts" style="overflow-wrap:anywhere"><?=e(implode(',',$state['posts']))?></p></main></body></html>`;
 try {
   await mkdir(path.join(root,'lib')); await mkdir(path.join(root,'public')); await mkdir(shots,{recursive:true});
   await cp(path.join(portal,'lib'),path.join(root,'lib'),{recursive:true});
