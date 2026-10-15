@@ -237,6 +237,14 @@ Each applier admits only pristine S0 or the exact S2 schema pinned by its catalo
 drifted state is refused for manual review, never replayed. Applying any of them is a separate
 protected production decision; none enables anything.
 
+The order-association prerequisite accepts the exact original order ledger or its exact reviewed
+customer-subject-access successor, including `customer_access_json` and its immutable-context
+trigger. All other order-ledger tables and trigger bodies must still match their pinned catalogs.
+When syncing the association applier's server support files, also install
+`customer_subject_access_migration_contract.php` and
+`customer_subject_access_migration_catalog.json` beside it. This check reads the hash-pinned access
+catalog only; it does not read or run the customer-subject-access migration SQL or alter existing rows.
+
 ## Rollback
 Turn admission off. Rows are retained (triggers refuse deletes and rewrites); turning off is
 containment, not license cancellation or software removal. Turning `replacement_enabled` off stops

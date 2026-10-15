@@ -2,6 +2,7 @@
 /** Exact additive Coastmark association key and retained-assertion ledger for original commercial orders. */
 declare(strict_types=1);
 require_once __DIR__.'/customer_security_orders_migration_contract.php';
+require_once __DIR__.'/customer_subject_access_migration_contract.php';
 const MP_CSOA_MIGRATION_ID='customer_security_order_associations';
 const MP_CSOA_MIGRATION_REPO_PATH='portal/db/migrations/2026-10-18_customer_security_order_associations.sql';
 const MP_CSOA_MIGRATION_START_MARKER='SET NAMES utf8mb4;';
@@ -46,12 +47,31 @@ function csoa_expected_catalog(string $schema): array
     if(!is_string($json)||!hash_equals(MP_CSOA_CATALOG_SHA256,hash('sha256',$json)))throw new RuntimeException('Order association schema catalog failed integrity check');
     return json_decode(str_replace('@schema@',$schema,$json),true,64,JSON_THROW_ON_ERROR);
 }
+/** Reads only the pinned customer access catalog; its migration SQL is not part of the installed tools. */
+function csoa_access_catalog(string $schema): array
+{
+    $json=file_get_contents(__DIR__.'/customer_subject_access_migration_catalog.json');
+    if(!is_string($json)||!hash_equals(CSA_CATALOG_SHA256,hash('sha256',$json)))throw new RuntimeException('Customer access schema catalog failed integrity check');
+    return json_decode(str_replace('@schema@',$schema,$json),true,64,JSON_THROW_ON_ERROR);
+}
+/** Exact legacy S2, or exactly S2 plus the reviewed customer access column and guard on the order table. */
+function csoa_order_ledger_ok(PDO $p,string $schema): bool
+{
+    $legacy=cso_migration_snapshot($p,$schema);
+    if($legacy['schema_ok'])return true;
+    if(!$legacy['prerequisites_ok'])return false;
+    $expected=cso_expected_catalog($schema);$access=csoa_access_catalog($schema);
+    $expected['tables']['customer_security_orders']=$access['tables']['customer_security_orders'];
+    $expected['triggers']['cso_customer_access_immutable']=$access['triggers']['cso_customer_access_immutable'];ksort($expected['triggers']);
+    foreach(MP_CSO_TABLES as $table)if(cso_table_signature($p,$schema,$table)!==$expected['tables'][$table])return false;
+    return cso_trigger_signature($p,$schema)===$expected['triggers'];
+}
 function csoa_migration_snapshot(PDO $p,string $schema): array
 {
     $prerequisites=[];
     foreach(['tenants','clients'] as $t)array_push($prerequisites,...wd_prerequisite_table_mismatches($p,$schema,$t));
-    // The association names its original order row: the exact receipted order ledger must already be S2.
-    if(!wd_table_exists($p,$schema,'customer_security_orders') || !cso_migration_snapshot($p,$schema)['schema_ok'])$prerequisites[]='order ledger prerequisite is not the exact schema';
+    // The association names its original order row: the exact receipted order ledger must already be S2 or its reviewed access successor.
+    if(!wd_table_exists($p,$schema,'customer_security_orders') || !csoa_order_ledger_ok($p,$schema))$prerequisites[]='order ledger prerequisite is not the exact schema';
     $catalog=csoa_expected_catalog($schema);$exists=0;$rows=0;$mismatches=[];
     foreach(MP_CSOA_TABLES as $table) {
         $actual=cso_table_signature($p,$schema,$table);
