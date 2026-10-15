@@ -93,7 +93,7 @@ $originalUnit=static function()use($p,$device,$context,$benefitCustomer,$package
 $propose=static fn(array $newAgent,mixed $replaces):array=>mp_cprp_handle_propose($p,$context($newAgent),$newAgent,['id'=>1],$benefitCustomer,$package,$review(),$replaces);
 $count=static fn(string $table):int=>(int)$p->query('SELECT COUNT(*) FROM '.$table)->fetchColumn();
 $jobs=static fn(array $agent):int=>(int)$p->query('SELECT COUNT(*) FROM jobs WHERE agent_id='.(int)$agent['id'])->fetchColumn();
-$latestStep=static fn(array $newAgent):array=>$p->query('SELECT * FROM customer_protection_replacement_steps WHERE new_agent_id='.(int)$newAgent['id'].' ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+$latestStep=static fn(array $newAgent):array|false=>$p->query('SELECT * FROM customer_protection_replacement_steps WHERE new_agent_id='.(int)$newAgent['id'].' ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
 
 // The synthetic Security Gateway: the reconcile, prepare and finalize routes over a fake transport. It
 // reads each step back through the REAL bridge (replacement-prepare-read / replacement-read-v2) and
