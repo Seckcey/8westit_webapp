@@ -50,16 +50,38 @@ MP_BASE_URL="https://support.8westit.com"
 # Optional: deployment lock path (default: <MP_BACKUP_ROOT>/.mp-deploy.lock, outside the application root).
 # MP_LOCK_FILE="/srv/8west/apps/milepost/deploy-state/.mp-deploy.lock"
 
-# Optional: PHP-runtime bounce command, run after the tree switches live and BEFORE the acceptance
-# probe (default shown below). Production runs mod_php, whose per-process caches can serve the
-# pre-deploy release until Apache reloads — without this bounce, the probe (and users) can see stale
-# code even though the deploy succeeded. The default REQUIRES this exact, operator-installed sudoers
-# rule (visudo, or /etc/sudoers.d/milepost-deploy, mode 0440):
+# Optional: PHP-runtime bounce command for the ORDINARY (shared mod_php) path, run after the tree switches
+# live and BEFORE the acceptance probe (default shown below). Production runs mod_php, whose per-process
+# caches can serve the pre-deploy release until Apache reloads — without this bounce, the probe (and users)
+# can see stale code even though the deploy succeeded. The default REQUIRES this exact, operator-installed
+# sudoers rule (visudo, or /etc/sudoers.d/milepost-deploy, mode 0440):
 #   mpdeploy ALL=(root) NOPASSWD: /usr/bin/systemctl reload apache2
 # sudo -n never prompts: if the rule is missing, the deploy fails loudly and rolls the tree back rather
-# than silently serving stale code. Override only for a different SAPI (e.g. php-fpm: "sudo -n
-# /usr/bin/systemctl reload php8.3-fpm") with an equivalently pinned sudoers rule.
+# than silently serving stale code. There is NO FPM variant of this setting: a host with a dedicated
+# Milepost FPM runtime is never hot-reloaded. The ordinary deploy refuses there, and releases run only
+# through the cold window below (an FPM reload does not drain detached work and is not a cold release).
 # MP_RELOAD_CMD="sudo -n /usr/bin/systemctl reload apache2"
+
+# --------------------------------------------------------------------------------------------------
+# R2 cold window (root-installed carrier; NOT configured here)
+#
+# The forced-command key also accepts two exact literals, handled before this file is read:
+#   milepost-cold-deploy   stdin release archive -> sudo -n /usr/local/libexec/8west/cold-window enter milepost
+#   milepost-cold-status   read-only receipt      -> sudo -n /usr/local/libexec/8west/cold-window status milepost
+# They need exactly this root-installed sudoers rule (root:root 0440; the carrier pins its SHA-256):
+#   mpdeploy ALL=(root) NOPASSWD: /usr/local/libexec/8west/cold-window enter milepost, \
+#                                 /usr/local/libexec/8west/cold-window status milepost
+# This deploy-owned file is never root authority: it cannot select the cold entry, phase, paths, metadata
+# contract, recovery input or permit, and every MP_COLD_* / COLD_WINDOW_* name it sets is cleared. The
+# carrier's root-owned profile and per-operation permit (/etc/8west/cold-window/) bind the caller, artifact
+# digest/size, target and expected_current, the accepted CURRENT source tar and sidecar, and the selected
+# metadata entries. The carrier holds this deployment token lock and the SNMP pilot operation lock itself.
+#
+# Timeout: one cold operation is bounded only by the carrier's original 7200-second deadline (15/45/90/120
+# minute gates, 90-120 reserved for the independent inverse). An SSH or CI client timeout never extends,
+# stops or retries it; an unfinished operation keeps root custody and is read with milepost-cold-status.
+# The ordinary path keeps its own bounded 20-second HTTPS acceptance probe.
+# --------------------------------------------------------------------------------------------------
 
 # --------------------------------------------------------------------------------------------------
 # Optional archive resource caps. receiver.conf is the SOLE source for these; any value inherited from

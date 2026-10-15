@@ -1,5 +1,20 @@
 # Milepost — Authoritative Product Roadmap
 
+> **October 15 private-runtime source qualification — production pending:** the
+> [offline renderer and cold adapter](security/PRIVATE_RUNTIME_ISOLATION.md) are
+> being integrated from qualified source `15c09ff61ed6306b87a0eb464abbc2bf66a7355a`
+> onto current main `5e00b133c66c8fa86dc378422286956f814e82c6`, preserving its
+> protected SQL and catalogue tooling. The isolated Coastline run passed all five
+> selected cold-adapter tests (no failures or skips) and all three shell syntax
+> checks; all 1,821 exported source entries matched before and after. Qualification
+> receipt SHA-256: `75b28a9b37c32e880c62efb3d913b1f9a28a0c4929c95f0c94e1cbba688b0e66`.
+> These are synthetic Linux results, not installed runtime acceptance. Final-head
+> PR/main CI remains a publication gate. No FPM package, runtime identity, Apache
+> handler, cron, configuration, database or production release is changed here.
+> Package/startup proof, installed-profile review, final-main staging and Frankie's
+> separate DDL approval remain release gates; the private-cache source lane is
+> separate and is not imported by this integration.
+
 > **October 14 original inactive-event recovery:** the existing operator sent
 > original outbox 14 / event `a634b21e-aa6a-4519-8d61-c55356e2c176` once at
 > 07:24:14 Pacific. Milepost durably recorded HTTP 200; Safeharbor's exact
@@ -84,7 +99,7 @@ The operational Bitdefender scope includes customer creation and mapping, packag
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-10-14 Pacific.
+Last revised: 2026-10-15 Pacific.
 
 ### October 7 pre-marketing work
 
