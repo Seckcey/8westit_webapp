@@ -88,6 +88,7 @@ $libFiles = [
     'capabilities.php',
     'client_dashboard.php',
     'policy.php',
+    'private_file_cache.php',
     'remote_readiness.php',
     'render.php',
     'suite_managed_provider.php',
@@ -96,6 +97,7 @@ $libFiles = [
     'suite_preferences.php',
     'suite_revocation.php',
     'tenancy.php',
+    'trusted_jwks.php',
 ];
 foreach ($libFiles as $file) {
     if (!@copy($portalDir . '/lib/' . $file, $root . '/portal/lib/' . $file)) {
